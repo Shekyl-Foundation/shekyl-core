@@ -7,19 +7,13 @@
 //! table, admission at dispatch, and one refusal per class (`RPC_WIRE.md`
 //! RW-Q1, RW-Q2, RW-Q3, RW-Q7).
 
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{json, Value};
-use shekyl_chain_rules::{AdmissionPolicy, RuleSet};
-use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_mempool::Pool;
 use shekyl_rpc_types::errors::{ErrorClass, RpcError, METHOD_NOT_FOUND};
-use shekyl_rpc_types::method::{RpcMethod, UNARMED};
+use shekyl_rpc_types::method::{Grant, GrantSet, RpcMethod, UNARMED};
 use shekyl_rpc_types::wire::{self, TABLE};
-use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::{BlockHeight, UnixSeconds};
 use tokio::sync::Semaphore;
 
 use super::{answer, codes};
@@ -30,65 +24,18 @@ use crate::hash_budget::HashBudget;
 use crate::options::OptionsAbsent;
 use crate::server::AppState;
 use crate::shard_view::{ShardViewAbsent, ShardViewHandle, TorOff};
-use crate::store_facts::RulesAt;
-use crate::submit::{DaemonTxVerifier, RustPoolShim, StoreChain, SubmitEngine};
 
-/// A scratch directory under the system temp dir, removed on drop.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("shekyl-rpc-dispatch-{tag}-{}", std::process::id()));
-        drop(std::fs::remove_dir_all(&dir));
-        std::fs::create_dir_all(&dir).expect("create scratch dir");
-        Self(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
-/// The state `build_router` serves: a real submit engine over an empty
-/// store and pool, and every node handle absent (each read is
-/// `daemon.unready`). The shard view is the same absence.
-fn state(tag: &str) -> (Scratch, Arc<AppState>) {
-    state_with(tag, Arc::new(ShardViewAbsent))
+/// The state `build_router` serves: every node handle absent (each read
+/// is `daemon.unready`), and no submit engine installed. The shard view is
+/// the same absence.
+pub(crate) fn state() -> Arc<AppState> {
+    state_with(Arc::new(ShardViewAbsent))
 }
 
 /// `state`, with the shard view the test names. A node that was not
 /// supplied is [`ShardViewAbsent`]; a node with Tor off is [`TorOff`].
-fn state_with(tag: &str, shard_view: ShardViewHandle) -> (Scratch, Arc<AppState>) {
-    let scratch = Scratch::new(tag);
-    let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero epoch");
-    let store =
-        Arc::new(ChainStore::create(scratch.0.join("chain.redb"), epoch).expect("create store"));
-    let pool = {
-        let snapshot = store.begin_read().expect("a snapshot");
-        Pool::open(
-            scratch.0.join("pool.redb"),
-            UnixSeconds::from_raw(1),
-            &SnapshotView::new(&snapshot),
-            &RuleSet::GENESIS,
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &AdmissionPolicy::GENESIS,
-        )
-        .expect("open pool")
-        .0
-    };
-    let rules: Arc<dyn RulesAt> = Arc::new(|_: BlockHeight| RuleSet::GENESIS);
-    let shim = RustPoolShim::new(
-        StoreChain::new(store, rules),
-        Arc::new(Mutex::new(pool)),
-        AdmissionPolicy::GENESIS,
-        || UnixSeconds::from_raw(1),
-        shekyl_network::HARNESS_NETWORK_ID,
-    );
-    let state = Arc::new(AppState {
-        submit_engine: Arc::new(SubmitEngine::new(shim, DaemonTxVerifier)),
+fn state_with(shard_view: ShardViewHandle) -> Arc<AppState> {
+    Arc::new(AppState {
         conn_tracker: ConnTracker::new(ConnLimits::default()),
         shard_view,
         options: Arc::new(OptionsAbsent),
@@ -97,8 +44,7 @@ fn state_with(tag: &str, shard_view: ShardViewHandle) -> (Scratch, Arc<AppState>
         hash_budget: Arc::new(HashBudget::new(Instant::now())),
         coinbase_reads: Arc::new(Semaphore::new(1)),
         channel: None,
-    });
-    (scratch, state)
+    })
 }
 
 /// One request's envelope.
@@ -111,7 +57,7 @@ fn call(method: &str, params: Value) -> Value {
 /// The reply to `body`, as JSON. Every reply is a result or an error,
 /// never both and never neither: a refusal is never a result.
 async fn reply_to(state: &Arc<AppState>, authority: Authority, body: &[u8]) -> Value {
-    let reply = serde_json::to_value(answer(state, authority, None, false, body).await)
+    let reply = serde_json::to_value(answer(state, authority, None, false, None, body).await)
         .expect("serializes");
     assert_eq!(reply["jsonrpc"], "2.0", "{reply}");
     assert!(
@@ -123,6 +69,61 @@ async fn reply_to(state: &Arc<AppState>, authority: Authority, body: &[u8]) -> V
 
 async fn send(state: &Arc<AppState>, authority: Authority, request: &Value) -> Value {
     reply_to(state, authority, request.to_string().as_bytes()).await
+}
+
+/// A pool owner over an empty chain, installed as the node's open installs
+/// it, so `tx_submit` reaches the engine through dispatch. Dropped, it
+/// clears the installation and stops the owner before its directory goes.
+struct InstalledPool {
+    owner: Option<shekyl_mempool::owner::OwnerThread>,
+    _dir: tempfile::TempDir,
+}
+
+impl InstalledPool {
+    fn start() -> Self {
+        use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
+        use shekyl_chain_store::store::{ChainStore, SnapshotView};
+        use shekyl_mempool::owner::{Capacity, OwnerParts};
+        let dir = tempfile::tempdir().expect("a directory");
+        let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("non-zero");
+        let store =
+            Arc::new(ChainStore::create(dir.path().join("chain.db"), epoch).expect("a store"));
+        let pool = {
+            let snap = store.begin_read().expect("a read");
+            shekyl_mempool::Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID)
+                .expect("an empty pool")
+        };
+        let budget = shekyl_processor_budget::testing::floor_budget();
+        let owner = shekyl_mempool::owner::spawn(OwnerParts {
+            pool,
+            store,
+            rules: Arc::new(|_| RuleSet::GENESIS),
+            policy: AdmissionPolicy::GENESIS,
+            wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
+            events: Arc::new(|_| {}),
+            source_budget: 1 << 20,
+            workers: Capacity::for_budget(&budget),
+            budget,
+        })
+        .expect("the owner starts");
+        crate::submit::install_production(
+            owner.doors(),
+            crate::submit::SubmitEngine::new(HARNESS_NETWORK_ID, None, None),
+        );
+        Self {
+            owner: Some(owner),
+            _dir: dir,
+        }
+    }
+}
+
+impl Drop for InstalledPool {
+    fn drop(&mut self) {
+        crate::submit::clear_production();
+        if let Some(owner) = self.owner.take() {
+            owner.stop();
+        }
+    }
 }
 
 /// The refusal's JSON-RPC code and dotted diagnostic code, or `None` for a
@@ -140,7 +141,14 @@ fn refusal(reply: &Value) -> Option<(i64, String)> {
     ))
 }
 
-const ADMIN: Authority = Authority::admin_listener(true);
+/// The owner's authority, armed: every grant, the host, the levers on. A
+/// call sent with it here carries no owner's-leg mark, which only
+/// enrollment reads.
+const HOST: Authority = Authority::owner(true);
+
+/// An enrolled channel key holding `submit` alone: a foreign caller that
+/// may submit, which the view listener no longer is (RT-O33).
+const SUBMITTER: Authority = Authority::channel(GrantSet::of(&[Grant::Submit]), false);
 
 /// Every 3.x method name the census lists (`INPUT_GRAMMAR.md` §17's "Served
 /// today" column), JSON-RPC and REST alike with the path's slash dropped,
@@ -216,15 +224,15 @@ const OLD_NAMES: &[&str] = &[
 ];
 
 /// Every 3.x name is method-not-found with the `rpc.method` diagnostic
-/// naming it, on the armed admin listener (every grant) and on the view
+/// naming it, on the armed owner's authority (every grant) and on the view
 /// listener alike. Control: a 4.0 name on the same path is answered.
 /// Red check run: aliasing `get_info` to `daemon_status` in `answer`'s
 /// lookup (`Id::of(if method == "get_info" { "daemon_status" } else {
 /// &method })`) turns this red.
 #[tokio::test]
 async fn every_old_name_is_method_not_found() {
-    let (_scratch, state) = state("old-names");
-    for authority in [ADMIN, Authority::VIEW_LISTENER] {
+    let state = state();
+    for authority in [HOST, Authority::VIEW_LISTENER] {
         for name in OLD_NAMES {
             let reply = send(&state, authority, &call(name, json!({}))).await;
             assert_eq!(
@@ -244,7 +252,7 @@ async fn every_old_name_is_method_not_found() {
     }
 }
 
-/// Every row of the method table is a method on the armed admin listener:
+/// Every row of the method table is a method to the armed owner:
 /// whatever it answers with every handle absent, it is not
 /// method-not-found. The 4.0 port of the 3.x
 /// `every_route_is_one_method_row_and_every_rest_row_is_routed`: there is
@@ -252,10 +260,10 @@ async fn every_old_name_is_method_not_found() {
 /// `fee` from the lookup in `answer` (`Id::of(&method).filter(|id| *id !=
 /// Id::Fee)`) turns this red.
 #[tokio::test]
-async fn every_table_row_is_answered_on_the_admin_listener() {
-    let (_scratch, state) = state("table");
+async fn every_table_row_is_answered_to_the_owner() {
+    let state = state();
     for row in TABLE {
-        let reply = send(&state, ADMIN, &call(row.name, json!({}))).await;
+        let reply = send(&state, HOST, &call(row.name, json!({}))).await;
         assert_ne!(
             refusal(&reply).map(|(code, _)| code),
             Some(METHOD_NOT_FOUND),
@@ -265,22 +273,23 @@ async fn every_table_row_is_answered_on_the_admin_listener() {
     }
 }
 
-/// Enrollment is not a plaintext method. The admin listener holds every
-/// grant and is reachable by any local account until RT-W12; an enrollment
-/// made there would outlive that listener (§5). The owner's socket is the
-/// host and is not refused for the leg: with no channel open it reaches
-/// the store. Red edit: treat a missing `ChannelCall` as the host, and
-/// the admin listener's code is `rpc.client.store`.
+/// Enrollment is served on the owner's leg and over the channel, and
+/// nowhere else (§5): the leg decides, not the grant. A call holding every
+/// grant that arrived on neither is refused for the leg; the view listener
+/// does not hold `enroll` and is refused at admission. The owner's socket
+/// is the host: with no channel open it reaches the store. Red edit: treat
+/// a missing `ChannelCall` as the host, and the legless call's code is
+/// `rpc.client.store`.
 #[tokio::test]
-async fn enrollment_is_refused_on_a_plaintext_listener() {
-    let (_scratch, state) = state("enroll-leg");
+async fn enrollment_is_refused_off_the_owners_leg_and_the_channel() {
+    let state = state();
     let request = call("rpc_client_list", json!({}));
-    // The admin listener holds `enroll`. The refusal is the leg.
-    let admin = send(&state, ADMIN, &request).await;
+    // Every grant, `enroll` among them, and no leg. The refusal is the leg.
+    let legless = send(&state, HOST, &request).await;
     assert_eq!(
-        refusal(&admin).map(|(_, code)| code).as_deref(),
+        refusal(&legless).map(|(_, code)| code).as_deref(),
         Some(crate::channel::codes::PLAINTEXT),
-        "{admin}"
+        "{legless}"
     );
     // The view listener does not hold `enroll`, so admission refuses it
     // before the leg is asked.
@@ -296,6 +305,7 @@ async fn enrollment_is_refused_on_a_plaintext_listener() {
             Authority::owner(false),
             None,
             true,
+            None,
             request.to_string().as_bytes(),
         )
         .await,
@@ -316,11 +326,11 @@ async fn enrollment_is_refused_on_a_plaintext_listener() {
 /// read its `NoParams` (the production change this test forced).
 #[tokio::test]
 async fn an_unknown_parameter_is_refused_for_every_row() {
-    let (_scratch, state) = state("unknown-param");
+    let state = state();
     for row in TABLE {
         let reply = send(
             &state,
-            ADMIN,
+            HOST,
             &call(row.name, json!({"no-such-parameter": true})),
         )
         .await;
@@ -343,7 +353,7 @@ async fn an_unknown_parameter_is_refused_for_every_row() {
 /// `jsonrpc`-less case red.
 #[tokio::test]
 async fn what_is_not_one_request_is_an_envelope_refusal() {
-    let (_scratch, state) = state("envelope");
+    let state = state();
     let version = wire::Version::NAME;
     let envelope = Some((ErrorClass::BadParams.code(), codes::ENVELOPE.to_owned()));
     let cases: Vec<(&str, Vec<u8>, Value)> = vec![
@@ -417,21 +427,22 @@ async fn what_is_not_one_request_is_an_envelope_refusal() {
         ),
     ];
     for (what, body, id) in cases {
-        let reply = reply_to(&state, ADMIN, &body).await;
+        let reply = reply_to(&state, HOST, &body).await;
         assert_eq!(refusal(&reply), envelope, "{what}: {reply}");
         assert_eq!(reply["id"], id, "{what}: {reply}");
     }
     // Control: the same envelope, well formed, is answered; `params` left
     // out is the same request as `{}`.
     let well_formed = json!({"jsonrpc": "2.0", "id": "s", "method": version});
-    let reply = send(&state, ADMIN, &well_formed).await;
+    let reply = send(&state, HOST, &well_formed).await;
     assert_ne!(refusal(&reply), envelope, "control: {reply}");
     assert_eq!(reply["id"], "s");
 }
 
 /// The view listener's methods, written out from the census (§17's Grant
-/// column against `RPC_CHANNEL.md` §6.2's view-listener grants: chain,
-/// pool, health, submit, mining-work, and the version under no grant).
+/// column against `RPC_CHANNEL.md` §6.2's view-listener grants: the `view`
+/// preset's chain, pool and health, and the version under no grant;
+/// `submit` and `mining-work` left it in RT-W12 step 3).
 /// Every other row is refused it. Changing what the view listener reaches
 /// must change this list in a diff a reviewer reads.
 const VIEW_ADMITTED: &[&str] = &[
@@ -454,23 +465,19 @@ const VIEW_ADMITTED: &[&str] = &[
     wire::OptionShow::NAME,
     wire::TxpoolList::NAME,
     wire::TxpoolStats::NAME,
-    wire::TxSubmit::NAME,
-    wire::BlockTemplate::NAME,
-    wire::BlockSubmit::NAME,
-    wire::Pow::NAME,
 ];
 
 /// Admission happens at dispatch, by the method's row: the view listener
 /// is answered on exactly its methods and refused every other with
 /// OutsideTheGrant — the anonymity graph (`relay_stats`) as host-only, the
 /// armed levers as host-only, node administration as outside the grant.
-/// The admin listener is refused nothing while armed, and only the two
-/// levers (`grant.unarmed`) while not. Red check run: skipping
+/// The owner is refused nothing while armed, and only the two levers
+/// (`grant.unarmed`) while not. Red check run: skipping
 /// `authority.admit(row)` in `answer` turns the view-listener arm red.
 #[tokio::test]
 async fn each_listener_is_admitted_to_its_rows_at_dispatch() {
     use shekyl_rpc_types::method::Policy;
-    let (_scratch, state) = state("admission");
+    let state = state();
     let outside = ErrorClass::OutsideTheGrant.code();
     for row in TABLE {
         let request = call(row.name, json!({}));
@@ -484,9 +491,9 @@ async fn each_listener_is_admitted_to_its_rows_at_dispatch() {
             };
             assert_eq!(view, Some((outside, expected.to_owned())), "{}", row.name);
         }
-        let armed = refusal(&send(&state, ADMIN, &request).await);
+        let armed = refusal(&send(&state, HOST, &request).await);
         assert_ne!(armed.map(|(code, _)| code), Some(outside), "{}", row.name);
-        let unarmed = refusal(&send(&state, Authority::admin_listener(false), &request).await);
+        let unarmed = refusal(&send(&state, Authority::owner(false), &request).await);
         if matches!(row.policy, Policy::Armed) {
             assert_eq!(unarmed, Some((outside, UNARMED.to_owned())), "{}", row.name);
         } else {
@@ -520,17 +527,17 @@ async fn each_listener_is_admitted_to_its_rows_at_dispatch() {
 /// OverResourceBound case to NotReady, red.
 #[tokio::test]
 async fn one_refusal_per_class_through_dispatch() {
-    let (_scratch, state) = state("classes");
+    let state = state();
     let over_cap: Vec<u64> = (0..=crate::methods::RESTRICTED_BLOCK_COUNT as u64).collect();
     let cases: Vec<(Authority, Value, ErrorClass, &str)> = vec![
         (
-            ADMIN,
+            HOST,
             call(wire::BlockList::NAME, json!({"height": "high"})),
             ErrorClass::BadParams,
             codes::PARAMS,
         ),
         (
-            Authority::VIEW_LISTENER,
+            SUBMITTER,
             call(wire::TxSubmit::NAME, json!({"body": "not base64!"})),
             ErrorClass::BadParams,
             codes::PARAMS,
@@ -548,7 +555,7 @@ async fn one_refusal_per_class_through_dispatch() {
             crate::methods::codes::BOUND_BLOCK,
         ),
         (
-            ADMIN,
+            HOST,
             call(wire::ChainHeight::NAME, json!({})),
             ErrorClass::NotReady,
             crate::methods::codes::DAEMON_UNREADY,
@@ -564,7 +571,7 @@ async fn one_refusal_per_class_through_dispatch() {
     }
     let unready = send(
         &state,
-        ADMIN,
+        HOST,
         &call(wire::ShardFetch::NAME, json!({"id": 0})),
     )
     .await;
@@ -576,10 +583,10 @@ async fn one_refusal_per_class_through_dispatch() {
         )),
         "{unready}"
     );
-    let (_tor_scratch, tor_off) = state_with("classes-tor-off", Arc::new(TorOff));
+    let tor_off = state_with(Arc::new(TorOff));
     let shard = send(
         &tor_off,
-        ADMIN,
+        HOST,
         &call(wire::ShardFetch::NAME, json!({"id": 0})),
     )
     .await;
@@ -593,13 +600,22 @@ async fn one_refusal_per_class_through_dispatch() {
     );
 
     // A verdict is an answer: bytes that are no transaction are `rejected`
-    // with `malformed`, in `result`, never an error.
-    let verdict = send(
-        &state,
-        Authority::VIEW_LISTENER,
-        &call(wire::TxSubmit::NAME, json!({"body": "AAEC"})),
+    // with `malformed`, in `result`, never an error. The caller is foreign,
+    // so it submits through its connection's own door at the pool.
+    let _pool = InstalledPool::start();
+    let body = call(wire::TxSubmit::NAME, json!({"body": "AAEC"})).to_string();
+    let verdict = serde_json::to_value(
+        answer(
+            &state,
+            SUBMITTER,
+            None,
+            false,
+            crate::submit::connection(),
+            body.as_bytes(),
+        )
+        .await,
     )
-    .await;
+    .expect("serializes");
     assert_eq!(
         verdict["result"],
         json!({"verdict": "rejected", "cause": {"malformed": null}}),
@@ -615,7 +631,7 @@ async fn one_refusal_per_class_through_dispatch() {
 async fn a_panicked_worker_is_an_internal_join_fault() {
     use super::{blocking, on_chain, Failure};
     use crate::methods::RpcFault;
-    let (_scratch, state) = state("join");
+    let state = state();
     let joined = |error: RpcError| {
         assert_eq!(error.class, ErrorClass::Internal);
         assert_eq!(
@@ -644,10 +660,10 @@ async fn a_panicked_worker_is_an_internal_join_fault() {
 /// `request` turns this red.
 #[tokio::test]
 async fn an_unparseable_hash_is_a_params_refusal() {
-    let (_scratch, state) = state("bad-hash");
+    let state = state();
     let reply = send(
         &state,
-        ADMIN,
+        HOST,
         &call(wire::BlockHeaderShow::NAME, json!({"hash": "zz"})),
     )
     .await;

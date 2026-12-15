@@ -15,8 +15,7 @@
 //! old (§4.5). So a test reads a check's start from the core ([`began`],
 //! [`ran`]), never from an action.
 
-use super::super::super::posture::Cause;
-use super::super::{duration_ns, Action, Core, Input, OnionPath, PathReading, Step};
+use super::super::{duration_ns, Action, Core, Input, PathReading, Report, Step};
 use super::super::{
     CHECK_LONGEST, CHECK_SPACING, HELD_PROBE_LONGEST, PROBE_AFTER_MAX, PROBE_LONGEST, PROBE_WITHIN,
     ROUND_WAIT,
@@ -38,25 +37,19 @@ fn ran(core: &mut Core, at: u64) -> (Step, bool) {
     (step, core.last_check_began() != before)
 }
 
+/// The onion-path facts a step's checks report to the host.
 fn readings(step: &Step) -> Vec<PathReading> {
-    step.actions
-        .iter()
-        .filter_map(|action| match action {
-            Action::PathReading(reading) => Some(*reading),
+    step.reports()
+        .filter_map(|report| match report {
+            Report::Checked { reading, .. } => Some(*reading),
             _ => None,
         })
         .collect()
 }
 
+/// The host's want for a reading after `after`.
 fn want(after: u64) -> Input {
-    Input::PathWanted { after, draw: 0 }
-}
-
-fn working(at: u64) -> PathReading {
-    PathReading {
-        path: OnionPath::Working,
-        at,
-    }
+    Input::CheckWanted { after, draw: 0 }
 }
 
 /// **A want with no reading after it starts a check** at once when none
@@ -67,52 +60,6 @@ fn a_want_with_no_reading_starts_a_check() {
     let (_, started) = began(&mut core, want(secs(1)), secs(2));
     assert!(started, "the check began on the want");
     assert_eq!(core.last_check_began(), Some(secs(2)));
-}
-
-/// **A completed onion dial and a new inbound Tor session are working
-/// facts**, each at its own instant, and a want before such a fact is
-/// already answered: no check runs. The edits that make this red: ignoring
-/// either fact, dating it at the fold, or checking anyway.
-#[test]
-fn a_completed_dial_or_a_new_inbound_session_reads_working() {
-    let mut core = published();
-    let opened = core.on(Input::OnionDialOpened { at: secs(5) }, secs(6));
-    assert_eq!(readings(&opened), [working(secs(5))]);
-    let (_, started) = began(&mut core, want(secs(3)), secs(7));
-    assert!(!started, "the dial after the failure answers it");
-    let inbound = core.on(Input::InboundTorSession { at: secs(9) }, secs(9));
-    assert_eq!(readings(&inbound), [working(secs(9))]);
-    let older = core.on(Input::OnionDialOpened { at: secs(8) }, secs(10));
-    assert!(readings(&older).is_empty(), "an older fact changes nothing");
-}
-
-/// **While Tor says it cannot reach its network, a want is answered
-/// impaired at once and no check runs.** Tor's own statement is an impaired
-/// reading the moment it is folded. The edits that make this red: running
-/// the check, or waiting for one.
-#[test]
-fn while_tor_says_it_cannot_reach_its_network_no_check_runs() {
-    let mut core = published();
-    let blocked = core.on(Input::ExternalBlocked, secs(10));
-    assert_eq!(core.status().cause, Cause::ExternalBlocked);
-    assert_eq!(
-        readings(&blocked),
-        [PathReading {
-            path: OnionPath::Impaired,
-            at: secs(10),
-        }],
-        "Tor's statement is an impaired reading"
-    );
-    let (asked, started) = began(&mut core, want(secs(11)), secs(12));
-    assert!(!started, "no check while Tor says so");
-    assert_eq!(
-        readings(&asked),
-        [PathReading {
-            path: OnionPath::Impaired,
-            at: secs(12),
-        }],
-        "the want is answered at once"
-    );
 }
 
 /// **Checks never run closer together than the spacing, however many
@@ -141,7 +88,7 @@ fn checks_never_run_closer_together_than_the_spacing() {
         // The driver answers a first miss's refetch, as it does in the
         // daemon, so the check goes on to its second probe. That probe is
         // the same check: it begins no new one.
-        let refetch_began = step.actions.contains(&Action::RefetchDescriptor)
+        let refetch_began = step.actions().contains(&Action::RefetchDescriptor)
             && began(&mut core, Input::DescriptorRefetched { draw: 0 }, at).1;
         let (_, asked) = began(&mut core, want(at - secs(1)), at);
         if deadline_began || refetch_began || asked {
@@ -186,6 +133,24 @@ fn the_tor_wait_is_the_spacing_plus_one_check() {
     assert_eq!(CHECK_LONGEST, Duration::from_secs(300));
     assert_eq!(super::super::READING_WAIT, CHECK_SPACING + CHECK_LONGEST);
     assert_eq!(super::super::READING_WAIT, Duration::from_secs(20 * 60));
+}
+
+/// **A verdict is fresh for the descriptor's lifetime, the wake's floor,
+/// and one whole check with its refetch** (`TOR_SUPERVISOR_LIFT_ROUND.md`
+/// §7 item 8). A healthy check that misses once and is confirmed by its
+/// second attempt lands inside it. The edits that make this red: a bound
+/// that counts the first attempt's delay and not the second's, or one that
+/// leaves out the refetch between them.
+#[test]
+fn a_verdict_is_fresh_through_one_whole_check() {
+    use std::time::Duration;
+
+    use super::super::{DESCRIPTOR_LIFETIME, REPLY_BOUND, VERDICT_FRESH, WAKE_FLOOR};
+    assert_eq!(
+        VERDICT_FRESH,
+        DESCRIPTOR_LIFETIME + WAKE_FLOOR + CHECK_LONGEST + REPLY_BOUND
+    );
+    assert_eq!(VERDICT_FRESH, Duration::from_secs(3 * 3600 + 8 * 60 + 2));
 }
 
 /// **A want during a check that ends without a fact is asked again at the
@@ -260,10 +225,12 @@ fn while_the_check_stands_down_a_want_is_asked_again() {
 }
 
 /// **A fact between two waiting failures answers only the earlier.** The
-/// open want is the latest failure. A dial that opened between them is a
-/// working fact for the first and leaves the second waiting; a fact after
-/// the later failure ends the want. The edit that makes this red is
-/// clearing every waiter on a fact after the earliest failure.
+/// open want is the latest failure. A fact the host learned between them is
+/// one for the first and leaves the second waiting; a fact after the later
+/// failure ends the want. The host's side, telling each fact with its own
+/// instant, is the node layer's
+/// (`a_fact_the_node_learns_is_told_to_the_instance`). The edit that makes
+/// this red is clearing every waiter on a fact after the earliest failure.
 #[test]
 fn a_fact_between_two_wants_leaves_the_later_one_waiting() {
     let mut core = published();
@@ -275,16 +242,163 @@ fn a_fact_between_two_wants_leaves_the_later_one_waiting() {
         !began(&mut core, want(secs(10)), secs(11)).1,
         "the first check is still in hand"
     );
-    let between = core.on(Input::OnionDialOpened { at: secs(5) }, secs(12));
-    assert_eq!(readings(&between), [working(secs(5))]);
+    core.on(Input::CheckAnswered { at: secs(5) }, secs(12));
     assert!(
         core.path_due().is_some(),
         "the failure at 10s is not answered by a fact at 5s"
     );
-    let answers = core.on(Input::OnionDialOpened { at: secs(11) }, secs(13));
-    assert_eq!(readings(&answers), [working(secs(11))]);
+    core.on(Input::CheckAnswered { at: secs(11) }, secs(13));
     assert!(
         core.path_due().is_none(),
         "a fact after the latest failure ends the want"
     );
+}
+
+/// The longest delay a draw can name: the policy's 15 s floor plus 45 s.
+const SLOWEST_DRAW: u64 = 45_000_000_000;
+
+/// Serve `actions` at `at` as the driver does when the link is dead and Tor
+/// says nothing: each liveness sample reads a full bootstrap, each check's
+/// list names eight directories that never answer, each probe is dialled
+/// and never arrives, and the refetch is answered with the slowest draw.
+/// `Replied` follows each request until nothing is in flight.
+fn serve_silently(core: &mut Core, at: u64, mut actions: Vec<Action>, taken: &mut Vec<Action>) {
+    use super::directories::{ours, sent};
+    loop {
+        for action in &actions {
+            match action {
+                Action::Sample => {
+                    core.on(
+                        Input::DirectorySample {
+                            progress: Some(100),
+                            socks: None,
+                            read: None,
+                        },
+                        at,
+                    );
+                }
+                Action::CheckDirectories => {
+                    core.on(
+                        Input::DirectoriesDrawn {
+                            fetches: sent(1..=8, "cur", SLOWEST_DRAW),
+                            ours: Some(ours()),
+                            open_uploads: core.open_uploads(at),
+                        },
+                        at,
+                    );
+                }
+                Action::Probe => {
+                    core.on(Input::ProbeDialed { minted_at: at }, at);
+                }
+                Action::RefetchDescriptor => {
+                    core.on(Input::DescriptorRefetched { draw: SLOWEST_DRAW }, at);
+                }
+                _ => {}
+            }
+        }
+        taken.extend(actions);
+        if core.in_flight().is_none() {
+            return;
+        }
+        actions = super::replied(core, at).into_actions();
+    }
+}
+
+/// **A want on a dead link, with Tor saying nothing, ends in the two-miss
+/// verdict within [`MISSED_CHECK_LONGEST`]** (Rick, 2026-12-12: the
+/// persona's own check on silence). The onion is reachable; then nothing
+/// arrives for the spacing, and the host wants a check. Its two probes never
+/// arrive and its directories never answer: the check is one check, it
+/// refetches once, and its verdict is `Impaired`, with the inbound facet
+/// down for a timed-out probe. Tor is never heard from, so no cause moves.
+/// The edits that make this red: a wanted check that a miss ends without a
+/// verdict, a want that starts no check once the spacing has passed, or a
+/// bound that leaves out a probe's hold or a reply.
+#[test]
+fn a_want_on_a_dead_link_with_tor_silent_is_impaired_within_the_missed_check() {
+    use super::super::super::posture::{Cause, Inbound, InboundCause};
+    use super::super::MISSED_CHECK_LONGEST;
+    use super::probe::{arrival, uploaded};
+
+    let mut core = published();
+    assert!(began(&mut core, uploaded(0), 0).1, "the round's check");
+    run_to(&mut core, secs(15));
+    core.on(
+        Input::ProbeDialed {
+            minted_at: secs(15),
+        },
+        secs(15),
+    );
+    core.on(arrival(secs(15), secs(18)), secs(18));
+    assert!(
+        matches!(core.status().inbound, Inbound::Reachable { .. }),
+        "{:?}",
+        core.status().inbound
+    );
+
+    // Nothing arrives for the spacing; the host wants a check.
+    let wanted_at = secs(18) + duration_ns(CHECK_SPACING);
+    run_to(&mut core, wanted_at);
+    let (step, started) = began(
+        &mut core,
+        Input::CheckWanted {
+            after: secs(18),
+            draw: SLOWEST_DRAW,
+        },
+        wanted_at,
+    );
+    assert!(started, "the spacing has passed: the check begins at once");
+
+    let limit = wanted_at + duration_ns(MISSED_CHECK_LONGEST);
+    let mut taken = Vec::new();
+    serve_silently(&mut core, wanted_at, step.into_actions(), &mut taken);
+    let mut impaired_at = None;
+    while let Some(due) = core.deadline().filter(|due| *due <= limit) {
+        let step = core.on_deadline(due);
+        let reported = readings(&step);
+        serve_silently(&mut core, due, step.into_actions(), &mut taken);
+        if let Inbound::Unreachable { cause, since } = core.status().inbound {
+            assert_eq!(cause, InboundCause::ProbeTimedOut);
+            assert_eq!(
+                reported
+                    .iter()
+                    .map(|reading| reading.path)
+                    .collect::<Vec<_>>(),
+                [super::super::OnionPath::Impaired],
+                "the two-miss verdict is the check's fact"
+            );
+            impaired_at = Some(since);
+            break;
+        }
+    }
+    let impaired_at = impaired_at.expect("the check reached its verdict inside the bound");
+    assert!(impaired_at <= limit);
+    assert_eq!(
+        core.last_check_began(),
+        Some(wanted_at),
+        "one check, both probes"
+    );
+    let count = |wanted: fn(&Action) -> bool| taken.iter().filter(|a| wanted(a)).count();
+    assert_eq!(count(|a| matches!(a, Action::Probe)), 2, "two probes");
+    assert_eq!(
+        count(|a| matches!(a, Action::RefetchDescriptor)),
+        1,
+        "one refetch between them"
+    );
+    assert_eq!(core.status().cause, Cause::None, "Tor said nothing");
+}
+
+/// **The missed check is two held probes and three replies**: 450 s. The
+/// edits that make this red: a bound that holds only the first probe, as
+/// [`CHECK_LONGEST`] does, or one that leaves out the directory tails.
+#[test]
+fn the_missed_check_is_two_held_probes_and_three_replies() {
+    use std::time::Duration;
+
+    use super::super::{MISSED_CHECK_LONGEST, REPLY_BOUND};
+    assert_eq!(
+        MISSED_CHECK_LONGEST,
+        HELD_PROBE_LONGEST + HELD_PROBE_LONGEST + REPLY_BOUND * 3
+    );
+    assert_eq!(MISSED_CHECK_LONGEST, Duration::from_secs(450));
 }

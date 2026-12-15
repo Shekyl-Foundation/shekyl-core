@@ -1,38 +1,144 @@
 name: nightly/live-daemon-slow-gates
 
 # The GATE_LANE=slow half of scripts/ci/run_live_daemon_gates.sh: the
-# consensus e2e gates too heavy for the per-PR lane in build.yml (depth-3
-# FCMP++ spend ~13 min + emission claim ~19 min, measured 2026-09-08 local
-# Release; the two slice-7 pool-overfill gates ~5 min each, debug,
+# consensus e2e gates too heavy for the per-PR lane in build.yml (emission
+# claim ~19 min, measured 2026-09-08 local Release; the depth-3 FCMP++
+# spend about 1 min on Chain L's body-fill-complete-tree snapshot, which it
+# mined itself in 12.3 min until 2026-12-13, CHAIN_FORGE.md CF-5; the two
+# slice-7 pool-overfill gates ~5 min each, debug,
 # 2026-09-28 — the ARMED_SLOW list in the script is the roster). They are
 # armed gates, not optional smoke — a red here is a consensus regression
 # and blocks release the same as a per-PR red.
 #
+# The GATE_LANE=embargo leg runs the relay embargo's two live walks
+# (ARMED_EMBARGO). Each waits for a real embargo fire, a random draw with
+# a mean of 194 s on the clearnet connector the walks use, so the leg has
+# no fixed run time: the build, then one draw in each walk (polled for up
+# to the longest-transit timer's 1-in-1000 quantile, about 3,530 s) and
+# the second walk's quiet wait of 1,176 s (derived 2026-11-20 from the
+# embargo timer, not yet measured on a runner).
+# It takes those two walks out of the slow leg, where they ran 62 minutes
+# on the fixed interval they replaced. The job's timeout is the
+# hosted-runner maximum, so that a long draw is not reported as a red.
+#
+# The GATE_LANE=tor leg runs the walks that wait on a persona's onion being
+# published on the public Tor network (ARMED_TOR): a bond post is sent only
+# once its persona's onion is up (SINGLE_STAKE_ENTRY.md SV-Q4). It stages
+# the pinned Tor bundle as tor-pin-verify.yml does, without that
+# workflow's signature check: `fetch` refuses a tarball whose SHA-256 is
+# not the pin file's, and the pin itself is tor-pin-verify.yml's subject.
+# Tor's publication takes minutes and varies with the network, so the walks
+# have a leg of their own and a slow network reddens it rather than the
+# consensus gates (Rick, 2026-12-10). The walk's failure says which wait it
+# ran out of: the onion never up is a rerun, an onion up with no send is the
+# driver's regression.
+#
+# The persona body-store fill's two walks are the last two gates of the
+# slow leg. Each opens a Chain L snapshot that the lane builds when it
+# reaches that walk, after the consensus gates listed above it
+# (run_live_daemon_gates.sh, chain_l_snapshot_before). While each built
+# its chain with real spends they had a job of their own, one leg a walk.
+# That split was the stopgap in CHAIN_FORGE.md CF-R29, and it ended (as of
+# 2026-12-05, #1639). On 2026-11-21 the CompleteTree walk passed in 7,214 s.
+# On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a dispatch on
+# dev), each paying its own container, apt set and build, so they rejoined
+# the slow leg and the job ended.
+#
+# The schedule is in schedule-nightly-live-daemon-slow.yml, which calls
+# this file once per branch, each at that branch's own ref: a branch's legs
+# run under its own copy of this file. A scheduled workflow runs from the
+# default branch only, so a schedule here would run main's copy over dev's
+# tree.
+# Inside a call the `github` context is the caller's, so every checkout
+# names its ref; this file's own commit is `job.workflow_sha`.
+#
+# A leg runs a lane only where the CHECKED-OUT revision has it. The matrix
+# is this file's, but each leg checks out matrix.branch and runs that
+# branch's run_live_daemon_gates.sh: a dispatch from a branch whose matrix
+# names a lane the other branch's script does not know would fail there
+# with "unknown GATE_LANE" and open a regression issue for nothing. The
+# step after checkout asks the checked-out tree two things:
+#   - does its run_live_daemon_gates.sh have the lane's case arm?
+#     Yes: the leg runs.
+#   - if not, does its own copy of this workflow name the lane in its
+#     matrix? Yes: the revision claims a lane its runner cannot run, and
+#     the leg is RED. No: the revision predates the lane; the leg ends
+#     green with a notice that says so, and builds nothing.
+# So a leg is skipped only for a revision that never had the lane, and
+# the skip is visible. A branch that defines a lane cannot lose it
+# quietly: the arm gone is red here, a listed name gone or an empty list
+# is red in the script (its name checks and its empty-lane check). The
+# skip ends by itself when the lane reaches the other branch; there is no
+# exclude to remember to delete. The probe reads text: it finds the lane
+# as `"lane":"<lane>"` in the planner's fallback matrix, or as an item of a
+# pre-planner revision's `lane: [...]` list, so the fallback matrix stays
+# on one line and the script's arms stay `<lane>)`.
+#
 # Build recipe mirrors build.yml's ubuntu:24.04 job (the one that runs the
-# per-PR lane): same container, same apt set, same BUILD_DEFAULT_LINUX, so
+# per-PR lane): same container, same apt set, same BUILD_LINUX, so
 # the shekyld under test here is the same shape the per-PR gates run against.
 #
-# A red here is PUSHED at a human, not left to be noticed: the on-failure
-# step opens (or comments on) a tracking issue. That route is the named
-# criterion under which PR #660's rejection of a cost tier reverts — a
-# nightly tier without it "joins a silence" (run_live_daemon_gates.sh header).
-# Removing the notification step voids the split; the slow gates then move
-# back to the per-PR ARMED list.
+# A red here is PUSHED at a human, not left to be noticed: the `report-red`
+# job opens (or comments on) a tracking issue for each red leg. That route
+# is the named criterion under which PR #660's rejection of a cost tier
+# reverts — a nightly tier without it "joins a silence"
+# (run_live_daemon_gates.sh header). Removing it voids the split; the slow
+# gates then move back to the per-PR ARMED list.
+#
+# A leg that runs past its `timeout-minutes` ends `cancelled`, not
+# `failure`, and is red: `report-red` runs on every scheduled run not
+# cancelled as a whole, and scripts/ci/nightly_red.py names a leg cut at its
+# limit as a timeout. A job timeout leaves `!cancelled()` true for the jobs
+# after it, and a run cancelled as a whole reports nothing, whether it was
+# running or waiting (both shown on a scratch probe, 2026-11-22: the
+# reporter ran after a 1-minute timeout and classed it "timed out"). This
+# workflow has no concurrency group, so a scheduled run is never superseded:
+# a run cancelled as a whole was cancelled by hand, and it reports nothing
+# because the person who cancelled it already knows (ruled 2026-11-22).
+# It ran on `failure()` until 2026-11-21, when the slow leg's 240-minute cut
+# opened no issue. The reporter is its own job and the only one that can
+# write: the legs run the code of the branch they check out.
+#
+# A dispatch picks its legs: `lane` runs one lane (the others end green with
+# a notice), `ref` runs one leg over that ref in place of main and dev (to
+# measure a branch's lanes before it merges, as nightly.yml's `ref` does),
+# and `report` sends its reds to the tracking issues as the schedule's do.
 
 on:
-  schedule:
-    - cron: "30 3 * * *"
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
   workflow_dispatch:
+    inputs:
+      lane:
+        description: 'The lane to run; the others end green with a notice'
+        type: choice
+        options: [all, slow, embargo, tor]
+        default: all
+      ref:
+        description: 'Run over this one ref (a branch or a commit) in place of main and dev. For proving a lane on a branch.'
+        required: false
+        default: ''
+      report:
+        description: 'Send this run''s reds to the tracking issues'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  # For the on-failure notification step: a red must reach a human.
-  issues: write
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  BUILD_DEFAULT_LINUX: 'cmake -S . -B build -D ARCH="default" -D CMAKE_BUILD_TYPE=Release && cmake --build build --target all'
-  APT_INSTALL_LINUX: 'apt -y install build-essential cmake git curl clang libclang-dev'
+  BUILD_LINUX: 'cd rust && cargo xtask build --out ../build/bin'
+  # python3: the slow lane fetches Chain L (scripts/ci/fetch_test_chain.py).
+  APT_INSTALL_LINUX: 'apt -y install build-essential git curl clang libclang-dev python3'
   APT_SET_CONF: |
     tee -a /etc/apt/apt.conf.d/80-custom << EOF
     Acquire::Retries "3";
@@ -41,17 +147,74 @@ env:
     EOF
 
 jobs:
-  slow-gates:
-    # Scheduled workflows execute from the default branch (main); the branch
-    # matrix makes each run cover both active branches, the nightly.yml
-    # house pattern. workflow_dispatch with ref=dev exercises a newer config
-    # before it lands on main.
+  plan:
+    # Which legs run tonight (scripts/ci/nightly_skip.py): a leg whose key
+    # (the commit it tests, this file, the toolchain pin, the pinned test
+    # chains, the runner image) matches a scheduled run in the last week
+    # where it passed is skipped, and the summary names that run. Fuzzing,
+    # property tests with no fixed seed and anything whose verdict is about
+    # an outside host are never skipped; a dispatch runs
+    # every leg it selects. If this job does not succeed, every planned job
+    # falls back to its full matrix (its `matrix` expression), a call's to
+    # its own branch's legs: the failure runs more, never less.
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 10  # API reads only: the last week's scheduled runs, their jobs and keys
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      slow-gates: ${{ steps.plan.outputs['slow-gates'] }}
+    steps:
+      # A call's own commit (this file's), never the caller's `github.sha`.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
+          sparse-checkout: |
+            scripts/ci/nightly_skip.py
+            scripts/ci/check_workflows_parse.py
+            .github/workflows/nightly-live-daemon-slow.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: plan tonight's legs
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: python3 scripts/ci/nightly_skip.py --plan --workflow .github/workflows/nightly-live-daemon-slow.yml
+      - name: the keys, for the nights after
+        uses: actions/upload-artifact@v6
+        with:
+          # One per call: two calls share the run, and a name once.
+          name: ${{ inputs.branch && format('nightly-keys-{0}', inputs.branch) || 'nightly-keys' }}
+          path: nightly-keys.json
+          retention-days: 8
+
+  slow-gates:
+    name: slow-gates (${{ matrix.branch }}, ${{ matrix.lane }})
+    needs: [plan]
+    if: ${{ !cancelled() && needs.plan.outputs['slow-gates'] != '{"include":[]}' }}
+    # A call (the schedule) runs its own branch's legs under that branch's
+    # copy of this file; a dispatch runs main and dev, the nightly.yml house
+    # pattern, or with `ref` that one ref in their place.
+    runs-on: ubuntu-latest
+    # One number for both legs (the timeout gate takes a whole number), set
+    # generously below the hosted maximum for the first nightly runs and
+    # tightened from their times (ruled 2026-11-22). Measured on the hosted
+    # runner: the slow leg 163 minutes with the body-fill walks in it
+    # (2026-12-05, a dispatch of the branch that moved them here; their
+    # part, Chain L's snapshots and the two walks, about 26 minutes); the
+    # embargo leg 43 minutes on its first run (2026-11-22, a dispatch on
+    # this branch). 330 is about twice the slow leg. The tor leg is not yet
+    # measured on a runner; locally its walk took 365 s at a replayed draw
+    # of 12 blocks (2026-12-10, debug), and a real draw adds up to 600
+    # blocks of mining and the walk's own 30-minute bound on Tor.
+    timeout-minutes: 330
     strategy:
       fail-fast: false
-      matrix:
-        branch: [main, dev]
+      matrix: ${{ fromJSON(needs.plan.outputs['slow-gates'] || inputs.branch && format('{{"include":[{{"branch":"{0}","lane":"slow"}},{{"branch":"{0}","lane":"embargo"}},{{"branch":"{0}","lane":"tor"}}]}}', inputs.branch) || '{"include":[{"branch":"main","lane":"slow"},{"branch":"main","lane":"embargo"},{"branch":"main","lane":"tor"},{"branch":"dev","lane":"slow"},{"branch":"dev","lane":"embargo"},{"branch":"dev","lane":"tor"}]}') }}
     container:
       image: ubuntu:24.04
       env:
@@ -67,67 +230,188 @@ jobs:
         run: git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ matrix.sha || matrix.branch }}
           submodules: recursive
+      - name: does this revision have the ${{ matrix.lane }} lane
+        # See the header: run where the checked-out script has the lane,
+        # red where the checked-out workflow names a lane its script
+        # lacks, a visible skip where the revision predates the lane.
+        id: lane
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+          BRANCH: ${{ matrix.branch }}
+          SELECTED: ${{ inputs.lane || 'all' }}
+        run: |
+          set -euo pipefail
+          if [ "$SELECTED" != all ] && [ "$SELECTED" != "$LANE" ]; then
+            echo "::notice title=$LANE lane not selected::this dispatch runs the $SELECTED lane only. This leg ran no gate."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          script=scripts/ci/run_live_daemon_gates.sh
+          workflow=.github/workflows/nightly-live-daemon-slow.yml
+          [ -f "$script" ] || {
+            echo "::error::$BRANCH has no $script: the live-daemon gates have no runner"
+            exit 1
+          }
+          if grep -Eq "^[[:space:]]*${LANE}\)" "$script"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -f "$workflow" ] && grep -Eq "\"lane\":\"${LANE}\"|^[[:space:]]*lane:[[:space:]]*\[([^]]*[,[:space:]])?${LANE}([,[:space:]][^]]*)?\]" "$workflow"; then
+            echo "::error::$BRANCH names the $LANE lane in $workflow, but its $script has no '$LANE)' arm: the lane's gates cannot run"
+            exit 1
+          fi
+          echo "::notice title=$LANE lane not on $BRANCH::$BRANCH predates the $LANE lane (neither its $script nor its $workflow names it). This leg ran no gate. It runs once the lane reaches $BRANCH."
+          echo "run=false" >> "$GITHUB_OUTPUT"
       - name: install Rust
         # Composite action (.github/actions/install-rust) — see build.yml
         # for why it must come after checkout and before the daemon build.
+        if: steps.lane.outputs.run == 'true'
         uses: ./.github/actions/install-rust
-      - uses: ./.github/actions/set-make-job-count
       - name: build
+        if: steps.lane.outputs.run == 'true'
+        run: ${{env.BUILD_LINUX}}
+      - name: stage the pinned Tor
+        # The tor lane only (header). The managed Tor's launcher points the
+        # loader at the staged directory, which carries the bundle's own
+        # libevent and OpenSSL.
+        if: steps.lane.outputs.run == 'true' && matrix.lane == 'tor'
+        shell: bash
         env:
-          CMAKE_BUILD_PARALLEL_LEVEL: ${{env.MAKE_JOB_COUNT}}
-        run: ${{env.BUILD_DEFAULT_LINUX}}
-      - name: slow live-daemon gates
+          HOST: x86_64-linux-gnu
+        run: |
+          set -euo pipefail
+          dir="$PWD/tor-staged/tor"
+          python3 scripts/release/tor_bundle.py fetch --host "$HOST" --sources tor-sources
+          python3 scripts/release/tor_bundle.py stage --host "$HOST" --sources tor-sources \
+            --dest "$dir" --licenses "${dir%/tor}/tor-licenses"
+          python3 scripts/release/tor_bundle.py verify --host "$HOST" --dir "$dir" \
+            --sources tor-sources
+          echo "SHEKYL_TEST_TOR_BINARY=$dir/tor" >> "$GITHUB_ENV"
+      - name: ${{ matrix.lane }} live-daemon gates
+        if: steps.lane.outputs.run == 'true'
         # `shell: bash` for the same reason as build.yml's per-PR step: the
         # container default is dash, which rejects `set -o pipefail`.
         shell: bash
         env:
-          GATE_LANE: slow
+          GATE_LANE: ${{ matrix.lane }}
         run: scripts/ci/run_live_daemon_gates.sh
-      - name: notify on red
-        # The visibility route that justifies this lane's existence (header
-        # comment): a slow-gate red opens a tracking issue, or comments on
-        # the open one so repeats thread instead of piling up.
-        #
-        # github-script rather than `gh`: this job runs inside the
-        # ubuntu:24.04 container, which does not ship the GitHub CLI, and
-        # installing it would add GitHub's apt repo to the build image for
-        # one failure path. JS actions already run in this container
-        # (checkout/cache above) because the runner injects its own node.
-        if: failure()
-        uses: actions/github-script@v8
+
+  report-red:
+    # The route to a human (header). Every leg, red or green, scheduled or
+    # dispatched with `report`; not a run cancelled as a whole.
+    # scripts/ci/nightly_red.py --check holds `needs` and this condition.
+    needs: [plan, slow-gates]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.report) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # API calls only; nightly.yml's report-red p90 is 0.1 min
+    permissions:
+      actions: read
+      # checks: each cancelled job's annotations, GitHub's record of
+      # whether it timed out (nightly_red.py).
+      checks: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || '' }}
+          sparse-checkout: |
+            scripts/ci/nightly_red.py
+            scripts/ci/check_workflows_parse.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: the red legs, a timeout among them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A call reads its own legs only: the run holds both calls' jobs,
+          # each named `<branch> / <job>`.
+          CALLER_JOB: ${{ inputs.branch }}
+        run: |
+          python3 scripts/ci/nightly_red.py --run "${{ github.run_id }}" ${CALLER_JOB:+--caller-job "$CALLER_JOB"} > "$RUNNER_TEMP/red.json"
+          cat "$RUNNER_TEMP/red.json"
+      - uses: actions/github-script@v8
+        env:
+          RED: ${{ runner.temp }}/red.json
         with:
           script: |
-            const title = `nightly slow live-daemon gates RED (${{ matrix.branch }})`;
-            const body = [
-              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              'Branch: ${{ matrix.branch }}',
-              'The GATE_LANE=slow consensus gates (depth-3 FCMP++ spend / emission claim) failed.',
-              'A red here is a consensus regression and blocks release the same as a per-PR red.',
-            ].join('\n');
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const red = JSON.parse(fs.readFileSync(process.env.RED, 'utf8'));
+            if (red.length === 0) {
+              core.notice('No red leg in this run.');
+              return;
+            }
             // Exact-title match over open issues, not text search: the search
             // API's in:title is a substring match and lags on freshly created
             // issues, which would fork the thread on back-to-back nightly reds.
             const open = await github.paginate(github.rest.issues.listForRepo, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
+              owner,
+              repo,
               state: 'open',
               per_page: 100,
             });
-            const existing = open.find((i) => !i.pull_request && i.title === title);
-            if (existing) {
-              await github.rest.issues.createComment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: existing.number,
-                body,
-              });
-            } else {
-              await github.rest.issues.create({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                title,
-                body,
-              });
+            const what = {
+              'slow': 'the depth-3 FCMP++ spend, the bonded walks and the body-store fill',
+              'embargo': 'the relay embargo walks',
+              'tor': 'the bond post sent once its persona\'s onion is up on the public Tor network',
+            };
+            // What a failed leg is. The tor leg's walk names the wait it ran
+            // out of, and one of them is the public network, not the code.
+            const failedMeans = {
+              'tor': 'Read the walk\'s panic: "the persona\'s onion was never up" is the public Tor network publishing slowly, a rerun; "the onion was up … and the driver never sent" is a regression and blocks release the same as a per-PR red.',
+            };
+            // A leg is routed by its job's id (nightly_red.py's `key`), never
+            // by parsing its name alone: `plan` has no matrix values. A lane
+            // job's leg is named `<job> (<branch>, <lane>)`; the values are
+            // read from the name as data, and nothing here evaluates them. A
+            // red leg of a job named nowhere here fails this job by name
+            // (nightly_red.py --check holds the jobs named here to `needs`).
+            const laneJobs = ['slow-gates'];
+            for (const leg of red) {
+              // `why` is GitHub's own annotation on a cancelled job, quoted;
+              // `minutes` is null when GitHub recorded no start or end.
+              const ran = leg.minutes === null ? '' : ` after ${leg.minutes} minutes`;
+              const said = leg.why ? ` (GitHub: "${leg.why}")` : '';
+              let title;
+              let how;
+              if (leg.key === 'plan') {
+                title = 'nightly slow-lane planner RED';
+                how = {
+                  'failed': 'The `plan` job (`nightly_skip.py --plan`) failed. Every lane job ran its fallback matrix, so no leg was skipped tonight: a scheduled call ran its own branch\'s legs, and a dispatched run `main` and `dev`, with `ref` too in place of that ref. The call uploaded no keys, so the next scheduled run relies on none of tonight\'s passes. The job\'s log names the step that failed.',
+                  'timed out': `The \`plan\` job ran out of time${ran}${said}. Every lane job ran its full fallback matrix; read the log for the API call it was in.`,
+                  'cancelled': `The \`plan\` job was cancelled${ran}${said}. Every lane job ran its full fallback matrix; read the log for what stopped it.`,
+                }[leg.kind];
+              } else if (laneJobs.includes(leg.key)) {
+                const m = /^\S+ \((.+), (\S+)\)$/.exec(leg.name);
+                if (!m) {
+                  core.setFailed(`report-red cannot read the branch and lane from the leg "${leg.name}"`);
+                  continue;
+                }
+                const [, branch, lane] = m;
+                title = `nightly ${lane} live-daemon gates RED (${branch})`;
+                how = {
+                  'failed': `The GATE_LANE=${lane} gates failed (${what[lane] || lane}). ${failedMeans[lane] || 'A red here is a consensus regression and blocks release the same as a per-PR red.'}`,
+                  'timed out': `The leg ran out of time${ran}${said} (${what[lane] || lane}). This is not a test failure. Read the log for the gate it was in when it was cut.`,
+                  'cancelled': `The leg was cancelled${ran}${said} (${what[lane] || lane}): not a timeout, and not a test failure. Read the log for what stopped it.`,
+                }[leg.kind];
+              } else {
+                core.setFailed(`report-red has no route for the red leg "${leg.name}": name its job here`);
+                continue;
+              }
+              const body = [
+                `Run: ${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`,
+                `Leg: [${leg.name}](${leg.url}): ${leg.kind}`,
+                how,
+              ].join('\n');
+              const existing = open.find((i) => !i.pull_request && i.title === title);
+              if (existing) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+                core.notice(`Commented on #${existing.number}: ${title}`);
+              } else {
+                const { data: issue } = await github.rest.issues.create({ owner, repo, title, body });
+                core.notice(`Opened #${issue.number}: ${title}`);
+              }
             }

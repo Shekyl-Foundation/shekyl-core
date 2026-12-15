@@ -103,9 +103,7 @@ class NodeMetrics:
     curve_tree_root: str = ""
     curve_tree_depth: int = 0
     leaf_count: int = 0
-    # None when the node reports its pool retired (`txpool_retired`): no count,
-    # which is not an empty pool.
-    tx_pool_size: int | None = 0
+    tx_pool_size: int = 0
     difficulty: int = 0
     block_validation_times_ms: list[float] = field(default_factory=list)
     error: str | None = None
@@ -172,16 +170,12 @@ def collect_node_metrics(daemon: DaemonRPC) -> NodeMetrics:
         # `0x` hex is an error, never a difficulty of 0.
         m.difficulty = parse_wide_hex(info["difficulty"])
         # The entries the node has broadcast: one quantity whoever asks, so
-        # it compares across nodes. A node that retired its pool (its pool
-        # file faulted) answers null: kept as None, never read as zero.
-        # `txpool_retired` rides under the status grant; where it is shown,
-        # the two must agree.
-        m.tx_pool_size = info["txpool_count"]
-        retired = info.get("txpool_retired")
-        if retired is not None and (m.tx_pool_size is None) != retired:
-            raise ValueError(
-                f"txpool_count {m.tx_pool_size!r} disagrees with txpool_retired {retired!r}"
-            )
+        # it compares across nodes. A count, read strictly: anything else is
+        # an error, never a pool of 0.
+        count = info["txpool_count"]
+        if not isinstance(count, int) or isinstance(count, bool):
+            raise ValueError(f"txpool_count {count!r} is not a count")
+        m.tx_pool_size = count
 
         tree = daemon.curve_show()
         m.curve_tree_root = tree["root"]
@@ -270,7 +264,7 @@ def print_status_table(metrics: list[NodeMetrics]) -> None:
             m.height,
             m.leaf_count,
             root_short,
-            "retired" if m.tx_pool_size is None else m.tx_pool_size,
+            m.tx_pool_size,
             status,
         ])
 

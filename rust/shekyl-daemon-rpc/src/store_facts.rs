@@ -43,7 +43,9 @@ use shekyl_chain_rules::{
     BlockDrawsFloor, Fault, RuleSet, ViewRead,
 };
 use shekyl_chain_store::store::{ChainStore, ReadSnapshot, SnapshotView, StoreError};
-use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount, KeyImage, TxHash};
+use shekyl_types::{
+    ArchivalLength, BlockCount, BlockHash, BlockHeight, ChainCount, KeyImage, TxHash,
+};
 use shekyl_wire::Block;
 
 use crate::chain_facts::{
@@ -52,7 +54,7 @@ use crate::chain_facts::{
 };
 use crate::info_facts::{
     store_file_size, InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, PoolCounts, PoolScope,
-    PoolState, SessionCounts,
+    SessionCounts,
 };
 use crate::sync_facts::{SyncViewFacts, SyncViewRead};
 
@@ -66,25 +68,23 @@ pub trait NodeFacts: Send + Sync {
     fn sync(&self) -> Result<SyncFacts, FactsFault>;
     /// Chain sync's whole view (CS-5 §7): what `sync_status` renders.
     fn sync_view(&self) -> Result<SyncViewFacts, FactsFault>;
-    /// The pool's population (PR-b's Rust pool), or
-    /// [`PoolState::Retired`].
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault>;
+    /// The pool's population.
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault>;
     /// Whether a transaction the pool shows spends each of `key_images`,
     /// in order. A stem-phase spend answers `false` (S6).
     ///
-    /// A retired pool faults here ([`FactsFault::NotReady`]), never
-    /// answers: a spend the pool may hold is unknowable, and "unspent" is
-    /// what a double spend's first step would be told.
+    /// A pool that cannot be read faults here ([`FactsFault::NotReady`]),
+    /// never answers: a spend the pool may hold is unknowable, and
+    /// "unspent" is what a double spend's first step would be told.
     fn pool_spends(&self, key_images: &[KeyImage]) -> Result<Vec<bool>, FactsFault>;
     /// The body of each of `ids` the pool holds and `scope` may see, in
     /// order: any caller sees what the pool shows, the host its stem
-    /// entries too (S6). [`PoolState::Retired`] when the node has retired
-    /// its pool.
+    /// entries too (S6).
     fn pool_bodies(
         &self,
         ids: &[TxHash],
         scope: PoolScope,
-    ) -> Result<PoolState<Vec<Option<PoolBody>>>, FactsFault>;
+    ) -> Result<Vec<Option<PoolBody>>, FactsFault>;
     /// The Peers part: transport and peerlist detail (the p2p layer).
     fn peers(&self) -> Result<PeerFacts, FactsFault>;
     /// One snapshot of the seam board's handshaken sessions.
@@ -293,6 +293,17 @@ fn reward_of(block: &Block) -> Result<u64, FactsFault> {
         .iter()
         .try_fold(0u64, |sum, out| sum.checked_add(out.amount))
         .ok_or(FactsFault::Inconsistent)
+}
+
+/// The recorded cumulative archival length through `height` (`SHT-Q2`).
+fn archival_cumulative_at(
+    snap: &ReadSnapshot<'_>,
+    height: BlockHeight,
+) -> Result<ArchivalLength, FactsFault> {
+    match snap.block_info(height).map_err(store_fault)? {
+        AtHeight::Recorded(info) => Ok(info.cumulative_archival_len),
+        AtHeight::AboveTip => Err(FactsFault::Inconsistent),
+    }
 }
 
 /// A recorded cumulative difficulty at `height`.
@@ -605,10 +616,13 @@ impl ChainFacts for StoreFacts {
             .collect();
         // An alternative block has no draws row: the count rule writes it
         // when a block connects.
-        let draws = if header.orphan_status {
-            None
+        let (draws, archival_cumulative) = if header.orphan_status {
+            (None, None)
         } else {
-            held_draws(&snap, tip, header.height, self.rules.as_ref())?
+            (
+                held_draws(&snap, tip, header.height, self.rules.as_ref())?,
+                Some(archival_cumulative_at(&snap, header.height)?),
+            )
         };
         let block = Some(BlockFacts {
             tx_hashes: block.transaction_hashes.clone(),
@@ -620,6 +634,7 @@ impl ChainFacts for StoreFacts {
                 .unwrap_or_default(),
             bundle_bodies,
             draws,
+            archival_cumulative,
         });
         Ok(BlockAt {
             block,
@@ -672,7 +687,7 @@ impl InfoFacts for StoreFacts {
         })
     }
 
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault> {
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault> {
         self.node.pool_counts(scope)
     }
 

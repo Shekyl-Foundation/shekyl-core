@@ -10,16 +10,16 @@
 //! Mirrors [`super::fault_injecting_refresh::FaultInjecting`]: three
 //! independent
 //! FIFO queues for the injectable fallible paths (`build`, `submit`,
-//! `discard`), pop-before-delegate semantics, drain inspector, and
-//! `debug_assert!` on [`Drop`]. [`PendingTxEngine::signal_mempool_evicted`]
-//! delegates without a queue (V3.0 tests cover it via the inner engine).
+//! `discard`), pop-before-delegate semantics, drain inspector, and an
+//! `assert!` on [`Drop`] that holds in every build profile the wrapper is
+//! compiled into (it exists only under `test` or `test-helpers`).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use super::dispatch_durability::LedgerCommit;
 use super::error::{PendingTxError, SendError, SubmitError};
-use super::pending::{PendingTx, ReservationId, TxRequest};
+use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxHash, TxRequest};
 use super::traits::pending_tx::PendingTxEngine;
 
 /// Composable failure-injection wrapper over any
@@ -96,24 +96,26 @@ impl<P: PendingTxEngine> Drop for FaultInjecting<P> {
         let build = self
             .queued_build_failures
             .get_mut()
-            .map(|q| q.len())
-            .unwrap_or(0);
+            .map_or_else(|poisoned| poisoned.into_inner().len(), |q| q.len());
         let submit = self
             .queued_submit_failures
             .get_mut()
-            .map(|q| q.len())
-            .unwrap_or(0);
+            .map_or_else(|poisoned| poisoned.into_inner().len(), |q| q.len());
         let discard = self
             .queued_discard_failures
             .get_mut()
-            .map(|q| q.len())
-            .unwrap_or(0);
+            .map_or_else(|poisoned| poisoned.into_inner().len(), |q| q.len());
         let remaining = build + submit + discard;
-        debug_assert!(
-            remaining == 0,
-            "FaultInjecting<P> dropped with {remaining} queued failure(s) un-consumed \
-             (build={build}, submit={submit}, discard={discard})"
-        );
+        // A test-discipline check, so it holds in a release-profile test run
+        // too. Skipped while unwinding: a test that already failed must not
+        // be turned into an abort by a second panic here.
+        if !std::thread::panicking() {
+            assert!(
+                remaining == 0,
+                "FaultInjecting<P> dropped with {remaining} queued failure(s) un-consumed \
+                 (build={build}, submit={submit}, discard={discard})"
+            );
+        }
     }
 }
 
@@ -155,6 +157,27 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         }
     }
 
+    fn submit_bound<C: LedgerCommit>(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+        commit: &C,
+    ) -> impl std::future::Future<Output = Result<super::pending::SubmitReceipt, SubmitError>> + Send
+    {
+        let injected = self
+            .queued_submit_failures
+            .lock()
+            .expect("FaultInjecting submit queue poisoned")
+            .pop_front();
+        async move {
+            if let Some(err) = injected {
+                return Err(err);
+            }
+            self.inner.submit_bound(id, seen_gen, bound, commit).await
+        }
+    }
+
     fn discard(
         &self,
         id: ReservationId,
@@ -171,12 +194,12 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         self.inner.discard(id, reason)
     }
 
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError> {
-        self.inner.signal_mempool_evicted(rid)
+    fn outstanding_reservations(&self) -> OutstandingReservations {
+        self.inner.outstanding_reservations()
     }
 
-    fn outstanding(&self) -> usize {
-        self.inner.outstanding()
+    fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
+        self.inner.watchdog_host()
     }
 }
 
@@ -187,7 +210,7 @@ mod tests {
     use super::*;
     use crate::engine::diagnostics::DiscardReason;
     use crate::engine::dispatch_durability::NoSaveCommit;
-    use crate::engine::pending::{FeePriority, SubmitOutcome, TxHash};
+    use crate::engine::pending::{FeePriority, SubmitOutcome};
     use crate::engine::traits::PendingTxEngine;
 
     struct DelegationStub {
@@ -242,6 +265,18 @@ mod tests {
             }
         }
 
+        fn submit_bound<C: LedgerCommit>(
+            &self,
+            id: ReservationId,
+            seen_gen: u64,
+            _bound: TxHash,
+            commit: &C,
+        ) -> impl std::future::Future<
+            Output = Result<super::super::pending::SubmitReceipt, SubmitError>,
+        > + Send {
+            self.submit(id, seen_gen, commit)
+        }
+
         fn discard(
             &self,
             _id: ReservationId,
@@ -251,12 +286,11 @@ mod tests {
             Ok(())
         }
 
-        fn signal_mempool_evicted(&self, _rid: ReservationId) -> Result<(), PendingTxError> {
-            Ok(())
-        }
-
-        fn outstanding(&self) -> usize {
-            self.outstanding.load(Ordering::SeqCst)
+        fn outstanding_reservations(&self) -> OutstandingReservations {
+            OutstandingReservations {
+                unsubmitted: Vec::new(),
+                submitting: self.outstanding.load(Ordering::SeqCst),
+            }
         }
     }
 
@@ -390,9 +424,11 @@ mod tests {
             .expect("discard");
     }
 
+    /// A wrapper dropped with a failure still queued panics, in every build
+    /// profile: the injection path was never exercised.
     #[test]
     #[should_panic(expected = "FaultInjecting<P> dropped with 1 queued failure(s) un-consumed")]
-    fn drop_debug_assert_on_leftover_build_failure() {
+    fn drop_asserts_on_leftover_build_failure() {
         let wrapper = FaultInjecting::new(DelegationStub::new());
         wrapper.queue_build_failure(SendError::InsufficientFunds {
             needed: 1,

@@ -9,22 +9,13 @@
 
 use shekyl_crypto_pq::output::EncryptedOutputField;
 use shekyl_crypto_pq::output_mask::OutputMask;
-use shekyl_types::{BlockHash, CurveTreeRoot, TxSignableHash};
+use shekyl_fcmp::wide_path::WidePath;
+use shekyl_fcmp::PqcKeyScalar;
+use shekyl_types::{BlockHash, CurveTreeRoot, KeyImage, TxSignableHash};
 use shekyl_units::AtomicUnits;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-#[derive(Clone, Debug)]
-pub struct LeafEntry {
-    /// Compressed Ed25519 output public key O.
-    pub output_key: [u8; 32],
-    /// Key image generator I = Hp(O).
-    pub key_image_gen: [u8; 32],
-    /// Pedersen commitment C to the output amount.
-    pub commitment: [u8; 32],
-    /// The leaf's 4th scalar for this output: `CM.x`, the Wei25519
-    /// x-coordinate of its PQC leaf commitment (`PL-D3`).
-    pub cm_x: [u8; 32],
-}
+use crate::error::TxBuilderError;
 
 /// A spendable input with its secret keys, curve tree membership proof path,
 /// and PQC authentication material.
@@ -54,7 +45,7 @@ pub struct SpendInput {
     // (`PL-D3`) are not fields: the signer re-derives both from `combined_ss`
     // and `output_index` (`shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf`) —
     // the same derivation that produced the published `0x07` entry — and
-    // checks the derived `CM.x` against this output's entry in `leaf_chunk`
+    // checks the derived `CM.x` against this output's entry in `path.leaf`
     // before proving ([`crate::error::TxBuilderError::PqcLeafMismatch`]).
     /// Combined KEM shared secret (X25519 || ML-KEM) for PQC key derivation.
     /// Zeroized on drop.
@@ -62,15 +53,11 @@ pub struct SpendInput {
     /// Output index within the transaction for PQC key derivation.
     pub output_index: u64,
 
-    /// All outputs in the same Selene leaf chunk as this input.
-    /// Each entry contains (O, I, C, CM.x). Must be non-empty and contain
-    /// at most `SELENE_CHUNK_WIDTH` entries.
-    pub leaf_chunk: Vec<LeafEntry>,
-    /// Selene (C1) branch layers, ordered bottom-to-top.
-    /// Each inner `Vec<[u8; 32]>` contains the sibling hashes at that level.
-    pub c1_layers: Vec<Vec<[u8; 32]>>,
-    /// Helios (C2) branch layers, ordered bottom-to-top.
-    pub c2_layers: Vec<Vec<[u8; 32]>>,
+    /// The input's membership path at the circuit's width (`CA-7`): its
+    /// leaf chunk (every output in the same Selene chunk, `(O, I, C, CM.x)`,
+    /// padded past the count) and the Selene (C1) and Helios (C2) branch
+    /// chunks, each ordered bottom-to-top.
+    pub path: WidePath,
 }
 
 impl Drop for SpendInput {
@@ -159,6 +146,12 @@ impl PqcScheme {
     }
 }
 
+/// The scheme of every spend slot this builder signs: one hybrid signer, the
+/// holder of the spend's key. A multisig spend's slots are its ceremony's, not
+/// the builder's. The placeholder auth, the signed auth and the membership
+/// self-verify's key scalar all take it from here.
+pub const SPEND_SLOT_SCHEME: PqcScheme = PqcScheme::Single;
+
 /// Per-input PQC authentication data (hybrid signature).
 ///
 /// Contains the serialized hybrid signature and the serialized public key
@@ -213,4 +206,72 @@ pub struct SignedProofs {
     /// transaction to it: a layout whose prefix or base differs from what
     /// was proved is refused there, not by the daemon.
     pub tx_signable: TxSignableHash,
+    /// Each input's key image `x·Hp(O)`, in input order: the images the
+    /// membership proof was verified against before it was returned.
+    /// [`crate::open_spend`] holds the layout's key images to them, so the
+    /// prefix carries exactly the images the proof verifies under.
+    pub key_images: Vec<KeyImage>,
+    /// Each spend slot's PQC key scalar, in input order: the scalars the
+    /// membership proof was verified against, derived from the hybrid public
+    /// key each slot will carry under [`SPEND_SLOT_SCHEME`].
+    /// [`crate::open_spend`] holds the layout's spend-slot keys to them.
+    pub pqc_keys: Vec<PqcKeyScalar>,
+}
+
+impl SignedProofs {
+    /// Hold what a transaction will carry to what its membership proof was
+    /// verified against: the prefix's key images, and each spend slot's key
+    /// as the consensus verifier derives its scalar from the slot. Every path
+    /// that assembles a spend from these proofs calls this, because the
+    /// self-verify's operands are the signer's and the daemon reads the
+    /// transaction's.
+    ///
+    /// # Errors
+    ///
+    /// [`TxBuilderError::MembershipSelfCheck`] on a count that differs, a key
+    /// image that is not the proof's, or a slot key that does not derive to
+    /// the proof's scalar.
+    pub fn hold_spend_layout(
+        &self,
+        key_images: &[[u8; 32]],
+        spend_slot_keys: &[Vec<u8>],
+    ) -> Result<(), TxBuilderError> {
+        if key_images.len() != self.key_images.len() {
+            return Err(TxBuilderError::MembershipSelfCheck(format!(
+                "the transaction's key images ({}) and the proof's ({}) disagree",
+                key_images.len(),
+                self.key_images.len()
+            )));
+        }
+        if spend_slot_keys.len() != self.pqc_keys.len() {
+            return Err(TxBuilderError::MembershipSelfCheck(format!(
+                "the transaction's spend slots ({}) and the proof's PQC keys ({}) disagree",
+                spend_slot_keys.len(),
+                self.pqc_keys.len()
+            )));
+        }
+        if let Some(index) = key_images
+            .iter()
+            .zip(&self.key_images)
+            .position(|(carried, proved)| carried != proved.as_bytes())
+        {
+            return Err(TxBuilderError::MembershipSelfCheck(format!(
+                "key image {index} is not the image the membership proof was verified against"
+            )));
+        }
+        if let Some(index) =
+            spend_slot_keys
+                .iter()
+                .zip(&self.pqc_keys)
+                .position(|(slot_key, proved)| {
+                    PqcKeyScalar::from_pqc_auth(SPEND_SLOT_SCHEME.id(), slot_key).as_ref()
+                        != Some(proved)
+                })
+        {
+            return Err(TxBuilderError::MembershipSelfCheck(format!(
+                "spend slot {index}'s key is not the key the membership proof was verified against"
+            )));
+        }
+        Ok(())
+    }
 }

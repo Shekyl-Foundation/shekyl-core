@@ -30,7 +30,7 @@
 //! dependency tree compiles again. These programs link `shekyl-chain-rules`
 //! and reuse its harness's build when that ran first (two minutes on the CI
 //! runner), and would pay the whole tree alone (about 19 minutes). Since
-//! 2026-11-09 both tests are `#[ignore]`d and run every night, after the
+//! 2026-11-09 every test here is `#[ignore]`d and run every night, after the
 //! chain-rules harness, by the `trybuild-ignored` lane
 //! (`scripts/ci/ignored_set_trybuild.sh`); a pull request's Rust job only
 //! checks that they are still here. `cargo test --test trybuild --
@@ -53,4 +53,27 @@ fn a_block_arrival_and_an_unfiltered_read_are_not_public() {
     t.pass("tests/trybuild/the_relay_view_reads_every_entry.rs");
     t.compile_fail("tests/trybuild/a_block_arrival_is_not_reachable.rs");
     t.compile_fail("tests/trybuild/an_unfiltered_read_is_the_relay_views.rs");
+}
+
+/// F41 (`POOL_OWNER_ROUND.md` §5f): a concealed answer is read anywhere and
+/// built only by the pool's walk, so no fast path can answer a concealed
+/// offer before the walk that would have admitted it is done.
+#[test]
+#[ignore = "builds its programs over chain-rules' dependency tree, ~19 min cold; run nightly by trybuild-ignored"]
+fn a_concealed_answer_is_built_only_by_the_fresh_walk() {
+    let t = trybuild::TestCases::new();
+    t.pass("tests/trybuild/a_concealed_answer_is_read_anywhere.rs");
+    t.compile_fail("tests/trybuild/a_concealed_answer_needs_the_walk.rs");
+}
+
+/// F-A (the review of #1634): a reservation borrows its door, so the door
+/// cannot close while one is held. A door's drop queues its source's close,
+/// and an offer sent after that would be held for a session that no longer
+/// exists; the order cannot be written.
+#[test]
+#[ignore = "builds its programs over chain-rules' dependency tree, ~19 min cold; run nightly by trybuild-ignored"]
+fn a_reservation_cannot_outlive_its_door() {
+    let t = trybuild::TestCases::new();
+    t.pass("tests/trybuild/a_reservation_is_offered_while_its_door_is_open.rs");
+    t.compile_fail("tests/trybuild/a_reservation_cannot_outlive_its_door.rs");
 }

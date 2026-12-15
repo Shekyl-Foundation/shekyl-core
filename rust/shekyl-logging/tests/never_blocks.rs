@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use shekyl_logging::{Config, LineColour, __test_only_init_with_stderr};
+use shekyl_logging::{__test_only_init_with_stderr, Config, LineColour};
 use tracing::Level;
 
 /// How long a write that starts inside the window waits.

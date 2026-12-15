@@ -1273,3 +1273,40 @@ fn the_doors_no_anchor_exits_each_end_in_a_refusal() {
         );
     });
 }
+
+/// The window's claims, read once per tip (`ReferenceClaims::in_window`,
+/// `POOL_OWNER_ROUND.md` §5i `RV-Q2`), give every transaction the claim its
+/// own read gives (`ReferenceClaims::for_transaction`): the reference's entry
+/// when the window holds it, and none when it does not. So a door handed the
+/// window's claims judges as one that read its transaction's.
+#[test]
+fn the_windows_claims_give_each_transaction_its_own_claim() {
+    let planted = planted_chain();
+    let in_window = anchored_on(&planted, listed(KI));
+    let unrecorded = listed(KI);
+    planted.with_view(|view| {
+        use crate::view::{HeaderView, Tip};
+        let connecting = Tip::connecting_height(view.tip().expect("tip").as_ref());
+        let window = ReferenceClaims::in_window(&view, connecting).expect("the window");
+        let (oldest, newest) =
+            crate::rules::tx_against::admissible_references(connecting).expect("a window");
+        let recorded = (oldest.to_raw()..=newest.to_raw())
+            .filter(|raw| {
+                matches!(
+                    view.header_at(BlockHeight::from_raw(*raw)),
+                    Ok(crate::AtHeight::Recorded(_))
+                )
+            })
+            .count();
+        assert_eq!(window.len(), recorded, "every recorded header is claimed");
+        for (name, tx) in [("in the window", &in_window), ("unrecorded", &unrecorded)] {
+            let own = ReferenceClaims::for_transaction(&view, connecting, tx).expect("claims");
+            let reference =
+                crate::rules::tx_against::proof_reference(tx).expect("a spend names one");
+            assert_eq!(window.get(&reference), own.get(&reference), "{name}");
+        }
+        let reference =
+            crate::rules::tx_against::proof_reference(&in_window).expect("a spend names one");
+        assert!(window.get(&reference).is_some(), "the control is claimed");
+    });
+}

@@ -7,8 +7,9 @@ and the rows that hang off it are re-keyed to the freeze-epoch pull window
 questions it surfaced, `WSS-Q15`…`WSS-Q18` (§6's table), are **RULED 2026-11-18**. **Round opened 2026-09-18**, **Round 0 (pre-flight)
 executed** at `dev` = `8494f2a27` (the #779 merge). **Round 1 RULED 2026-09-19**
 (maintainer; §6's table, each ruling line-local): **every question through
-`WSS-Q18` is ruled**. What is unbuilt is the **fill** (§6.7.4's PR 3), which is
-where `WSS-Q16`'s per-block field lands. Admission is `CEN-J15`, built.
+`WSS-Q18` is ruled**. The **fill** (§6.7.4's PR 3) is **BUILT 2026-11-19**,
+with `WSS-Q16`'s per-block field (§6.5.10). What is unbuilt is PR 5's
+deletions and the `WSS-Q9` handoff. Admission is `CEN-J15`, built.
 `WSS-Q1`(b)'s four measurements are **gradable** bench work, not an open decision. **Substrate re-swept at
 `dev` = `306af9bae`** — `8494f2a27` is an ancestor; every file cited here is
 unchanged or cosmetically changed, so no finding moves, and the one substantive
@@ -19,15 +20,15 @@ parallel of the daemon's DRS lane ([`DAEMON_REDB_STORE.md`](DAEMON_REDB_STORE.md
 breakdown, and a question list; every implementation PR under it is
 separately authorized ([`06-branching`](../../.cursor/rules/06-branching.mdc)).
 **`WSS-Q1` and every other question are RULED — see §6's table and §14.**
-Rule-26 sub-PR discipline is invoked
-([`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc)):
+Rule-126 sub-PR discipline is invoked
+([`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)):
 multi-round, privacy-load-bearing, and FFI-adjacent through
 `shekyl-ffi`'s curve-tree replica family.
 
 **Identifier family:** `WSS-1…WSS-N` (findings), `WSS-Q1…WSS-QN` (round
 questions) — registered in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 by this PR
-([`94-tracking-index`](../../.cursor/rules/94-tracking-index.mdc) §1, at birth).
+([`194-tracking-index`](../../.cursor/rules/194-tracking-index.mdc) §1, at birth).
 
 **Mission hierarchy** ([`00-mission`](../../.cursor/rules/00-mission.mdc)):
 security/PQC → privacy → longevity. Where this round invokes it, the binding
@@ -116,10 +117,10 @@ design-review material awaiting a ruling, and is marked so.
   only closed, final shards, which are **old by construction**, so it cannot
   know the current tip. `P` asks **the daemon the wallet is configured to
   use**. *There is no alternative mechanism to weigh — this is forced, not
-  chosen.* `P`'s transport (`PersonaIsolatedTransport`,
-  `engine/prpc.rs`) resolves to that same configured daemon: `LocalNodeRpc`
-  (loopback) by default, `PRpc` being `P`'s own circuit to its configured
-  remote daemon. **Never a random peer.** *A "tip follower over `P`'s own
+  chosen.* `P` reads through the wallet's own daemon client
+  (`WalletChainReader`, `engine/prpc.rs`): this computer, or an enrolled
+  channel, through the wallet's one connection (RT-W12). **Never a random
+  peer.** *A "tip follower over `P`'s own
   transport" was floated in review and is **withdrawn**; it is not a mechanism
   and is not recorded as one.*
 - **`R-B` — this applies to every consensus-derived task.** Anything the wallet
@@ -393,7 +394,7 @@ Each is a substrate fact at `8494f2a27`, with its file and line.
 | **WSS-15** | **Per-shard file sizes are a fingerprint, and encryption does not hide them.** Under `SHT-Q2` a shard's archival length lies in **`(W − max, W + max)`** (`ARCHIVAL_SHARD_T_DERIVATION.md` §8.6), `max` below `TX_WEIGHT_LIMIT` (149,400 B, about 5 % of `W`) — **variable, not fixed** — and every shard's exact size is **public**, because each transaction's archival length is a txid operand every daemon keeps in its skeleton. So a per-shard file layout would map file size → `shard_id` → `P`, and a file vanishing at drop time would line up with the drop's on-chain timestamp. Encryption hides content; it hides neither sizes nor the times sizes change. **Disposition: ACCEPTED RESIDUAL, not a design constraint.** Exploiting it needs a forensic adversary who cannot get the password but *will* compute every persona's holdings count from the chain and match it against disk capacity; the payoff is modest (holdings counts are probably shared by many archivers, and multiple gigabytes of archival data already says "archiver", padded or not) against padding every shard to `W + max` (about 5 % of storage) plus complexity. **Reopening criteria (rule 21):** evidence that holdings counts are near-unique across the market — the sim can measure the distribution — or forensic tooling that actually targets this. | `WSS-Q12` (residual); the #775 criterion applied to disk |
 | **WSS-16** | **`WSS-Q8` is already answered by landed code, and the landed rule is stronger than any horizon derived from documents.** `EngineServeSetPinner` releases a pin only after the shard has been **absent from the bond record at two consecutive epoch opens** (`EPOCHS_BEFORE_PIN_RELEASE = 2`, `stake_engine/serve_set_source.rs:284`), and `releasable`'s doc comment (`:140-169`) carries the whole argument: a pair is drawable in epoch `E` iff it held the shard at `E`'s open, so a mid-epoch drop does not end the obligation; one epoch is too tight because a challenge issued in the last drawable block still has to **resolve**; and **`W₂` is deliberately not an operand** because it has no landed constant (§9.7 item 6, UNDERIVED) — a full epoch of slack covers any `W₂` below `SETTLEMENT_EPOCH_BLOCKS`, with a **rule-21 reopening criterion** if the rig ever derives `W₂ ≥ one epoch`. Two epoch boundaries also sit far deeper than `ARCHIVAL_REORG_DEPTH_BLOCKS`, so reorg protection is subsumed. **The consumer this round found is covered by it:** the recovery fetch draws from the epoch's drawable set, and the pair stops being drawable before release. *The consumer itself, recorded because it is what makes the horizon non-trivial:* The leaf-era motivation is gone (the FOLLOWUPS row's *"path-assembly serving purpose"* dies with `PDM-Q6`), and the challenge path does filter — the witness skips a pair not held at fire height. **But recovery fetches draw from the epoch's *drawable set*, which is deliberately not filtered at the tip.** `SF-D10` makes organic selection *"a uniform memoryless draw over the drawable holder set of shard `s`"* performed by the organic scheduler, which *"consumes the drawable snapshot and draws"* (`ARCHIVAL_SHARD_FETCH.md:184`, `:1232-1257`); and `SO-D8` Q3 §7.4 ruled that `D` must **not** be filtered by `holds_shard_of` at tip, because a later drop would retroactively falsify the point query and make `D` time-varying — *"A dropped pair stays in `D` for `E`; the filter lives at settlement and at the witness"* (`ARCHIVAL_CHALLENGE_MECHANISM.md:197-203`). With `settlement_epoch_blocks = 10000` (`consensus_constants.json:22`) that is up to ~10 000 blocks in which a recovery fetch can draw a dropped `P` for that shard — against a `D_max` of 720. **Cost of the miss is small but real and lands on someone else:** nothing is lost and nobody is penalised (organic misses are not slashed, per-need exclusion re-draws another holder, and the drop is public so "not held" reveals nothing), but each unlucky draw wastes a Tor circuit belonging to **the daemon that needed the data**. | `WSS-Q8` — answered by the landed gate |
 | **WSS-17** | **`R1`'s invariant holds today and is mechanically checkable.** The store never talks to the daemon: `shekyl-curve-tree`'s dependencies are `redb`, `shekyl-fcmp`, `shekyl-crypto-pq`, `shekyl-consensus`, `shekyl-types` (`Cargo.toml`) — no daemon-RPC edge, and the edge that exists runs the other way (`shekyl-daemon-rpc` imports vocabulary from it, §4.1). **Falsifier: any dependency edge from the store crate to a daemon-RPC crate, checkable with `cargo tree`.** Stated as an invariant with a falsifier rather than left as an accident of the current graph — the fill path (`WSS-Q4`) is exactly the pressure that would add one. | `WSS-Q4`; the increment gates in §9 |
-| **WSS-12** | **`CurveTreeClient` holds the full leaf set in memory.** `entries: Vec<LeafEntry>` (`client.rs:293`) beside `store: Arc<LeafStore>` (`:290`); the store is the durable mirror and `rebuild_from_store` reloads it wholesale at open. Obligation A's working set is therefore RAM-resident and grows with the chain — a device-floor question at the Pi-4 provisioning floor ([`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc)) that no round has asked. | `WSS-Q2`; out of scope for increment 1, named so it is not shed |
+| **WSS-12** | **`CurveTreeClient` holds the full leaf set in memory.** `entries: Vec<LeafEntry>` (`client.rs:293`) beside `store: Arc<LeafStore>` (`:290`); the store is the durable mirror and `rebuild_from_store` reloads it wholesale at open. Obligation A's working set is therefore RAM-resident and grows with the chain — a device-floor question at the Pi-4 provisioning floor ([`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc)) that no round has asked. | `WSS-Q2`; out of scope for increment 1, named so it is not shed |
 
 ---
 
@@ -455,14 +456,14 @@ is claimed by this lane that its owning doc does not assign here.**
 
 `WSS-Q1` is the axis; the rest inherit its answer. **`WSS-Q1`…`WSS-Q18` are
 RULED** — Q1–Q14 on 2026-09-19 (PR #790), Q15–Q18 on 2026-11-18. Each row's
-last column carries its disposition. What is unbuilt is the fill (§6.7.4's
-PR 3), where `WSS-Q16`'s per-block field lands. Admission is `CEN-J15`,
+last column carries its disposition. The fill (§6.7.4's PR 3) is built,
+with `WSS-Q16`'s per-block field (§6.5.10). Admission is `CEN-J15`,
 built. `WSS-Q1`(b)'s four measurements are bench work.
 
 | Q | Question | Input | Default proposed |
 | --- | --- | --- | --- |
 | **WSS-Q1** | **Which identity owns which state** (§6.1 — *not* "one file or two", which was the wrong axis) | §4's attribution; `WSS-13` (the ground), `WSS-4`, `WSS-5`, `WSS-6`, `WSS-7`; CT-1 §3.6; CT-5 §3.1; steering (1) | **Split by identity, in two parts of unequal weight.** **(a) RULED 2026-09-19** — `P`'s serving store is its own file, owned by the `StakeEngine`, and is **the wallet's only redb**; rests on verified code (`WSS-13`) and the firewall. **(b) RULED 2026-09-19 — adopted, subject to §6.3.4's four measurements, all now gradable:** the principal's proving state **is not a store at all** (§6.3) — a public frontier at `F`, a buffer of recent blocks, and per-output membership paths in each identity's existing sealed file . The two budgets §6.3.4 owed were set with this ruling: **spend edge `delta ≤ max(2 s, 15 % of proving)`**, **open edge `≤ 5 s` absolute at local posture**. **The case for (b) strengthened while the round was staged:** `SOK-10` Q7 → A **deleted the daemon's per-output path assembler** — `get_curve_tree_path` removed as spend-revealing at `CORE_RPC_VERSION` 3.34 (line 46 of `shekyl-rpc-types/src/chain.rs` at `8494f2a27`), `rpc_path` gone from `rust/` — so **the wallet is now the only path assembler in the system, with no daemon fallback for paths at all.** §6.3's design is load-bearing by construction, not merely cheaper than a leaf store |
-| **WSS-Q2** | **Does the rebuilt store prune, what bounds obligation A's growth, and does it keep a segment-subroot cache?** **Conditional on §6.3** — if the proving state is not a store, the A-side half of this question does not arise | `WSS-8` (the discard was never wired; prune-disabled is only the `CompleteTree` posture), `WSS-9` / `WSS-14` (the cache is dispensable for correctness and **load-bearing for cost** — `verify_root` runs on every block, `engine/merge.rs:651` — and its boundary cannot be tied to `b_*`), `WSS-12` (full leaf set in RAM), `76-device-provisioning-floor` | **RULED 2026-09-19.** **If A stays a store** (i.e. if `WSS-Q1`(b) is not adopted): B prunes by shard lapse; A does not prune and owes a stated growth bound at the Pi-4 floor. A growth bound is owed either way, and whoever drops the subroot cache owes a sync-cost answer |
+| **WSS-Q2** | **Does the rebuilt store prune, what bounds obligation A's growth, and does it keep a segment-subroot cache?** **Conditional on §6.3** — if the proving state is not a store, the A-side half of this question does not arise | `WSS-8` (the discard was never wired; prune-disabled is only the `CompleteTree` posture), `WSS-9` / `WSS-14` (the cache is dispensable for correctness and **load-bearing for cost** — `verify_root` runs on every block, `engine/merge.rs:651` — and its boundary cannot be tied to `b_*`), `WSS-12` (full leaf set in RAM), `176-device-provisioning-floor` | **RULED 2026-09-19.** **If A stays a store** (i.e. if `WSS-Q1`(b) is not adopted): B prunes by shard lapse; A does not prune and owes a stated growth bound at the Pi-4 floor. A growth bound is owed either way, and whoever drops the subroot cache owes a sync-cost answer |
 | **WSS-Q3** | **Reorg under the answer to Q1** | `WSS-7`; §6.5.5's finality rule; §6.3's recent-block buffer | **RULED 2026-09-19.** **`P`'s store never reorgs, because it fills only *final* shards** — `close_height(k) + D_max ≤ tip` (§6.5.5). **Not "wait until the daemon has discarded the shard":** discard is the first block of `close_epoch(k) + 2` (`PDM-Q2`), so that wait would make every fill the `WSS-Q9` handoff and defeat the in-window local fill that is `PDM-Q9`'s whole mechanism. `W` is the byte length (`SHARD_LENGTH`), not a block horizon. The reorg path stays with the **principal**, in §6.3's recent-block buffer over `D_max` plus the reference-height window |
 | **WSS-Q4** | **When the fill runs, and from where** | `PDM-Q9`; `PDM-Q2`; §5 rows 4–5; `CEN-J15`; Pin 5; `WSS-22` | **RULED 2026-09-19; re-keyed 2026-11-19 (Round 2).** **Fill first, then post** (§6.5.3). The local-read window is the freeze epoch (§6.5.1). When a compact post can connect, including every shard that closed in epoch 0, is §6.5.2. The bytes have one source (§6.5.4): the local full-form read while the daemon holds them, then `archived` and the `WSS-Q9` handoff. What the fill finishes before is §6.5.9. Both sources verify by txid (`WSS-Q5`). `WSS-Q15`…`WSS-Q18` are the rows below, RULED 2026-11-18 |
 | **WSS-Q5** | **What a fill is verified against** | `PDM-Q6`; §5 row 3; `WSS-21` | **RULED 2026-09-19.** **The txid, not the hash rows** (§6.4) — recompute each transaction's txid from the bytes just fetched and compare it with the txid committed in the block. A **recorded difference from `PDM-Q6`'s wording**, with its argument at §6.4: it verifies against the consensus commitment rather than the daemon's cache of two of its components, it needs no DRS row that has not landed, and recovery shards verify identically. **`PDM-Q6`'s superseded sentences are amended in this PR** (`ARCHIVAL_PRUNED_DAEMON_MODE.md:1014`, `:1360`), so the two contracts do not disagree — the rule-16 pattern of a contract left asserting a superseded decision |
@@ -477,7 +478,7 @@ built. `WSS-Q1`(b)'s four measurements are bench work.
 | **WSS-Q11** | **What happens to the landed `SEGMENT_LEAF_COUNT` / `leaves_per_segment()` tie when the freeze deletes** (posed 2026-09-18 as "at E4"; the deletion is the cutover's, `DEL-008`) | `PDM-Q-F33` (ii); `WSS-9`; the FOLLOWUPS partition row | **RULED 2026-09-19.** **The tie is LANDED, not owed** — #780 put one home in `shekyl_fcmp::tree` with the consensus-side compile-time assert in `shekyl-archival-retention`'s production lib, red-checked at `segment_leaf_count = 26030`, and the CT-1 row closed with its dedup. What is open: it **dies at the cutover with the freeze** (`DEL-008`; *was* "at E4 / S-ARCH", corrected 2026-10-10) and is **not re-pointed at `SHARD_BYTES`** (`WSS-9`: one is a leaf count, the other a byte threshold). Its one possible survival is as the boundary of a proving-side subroot cache, which is `WSS-Q2`'s |
 | **WSS-Q15** | **Fill-then-post for `CompleteTree`** | `WSS-Q10`; `ClosedUniverse::final_before`; §6.5.3; §6.5.9 | **RULED 2026-11-18.** The owed set is the closed-and-final universe as consensus types it (`ClosedUniverse::final_before`, `shekyl-chain-rules/src/archival/close.rs:208`). The wallet takes that set from its daemon, or reads it off §6.4.3's checked cumulative length. It keeps no version of its own. A post is refused unless the store holds every shard in the set at assembly. After the post, each newly final shard uses the same fill as every other shard (§6.5.4). An already-joined tree holds a shard before the epoch open at which the shard enters `final_count` (§6.5.9) |
 | **WSS-Q16** | **The offset before shard `k`** | `SHT-Q2`; §6.4.3; the block read | **RULED 2026-11-18.** The cumulative archival length rides the block read every wallet already makes, so no shard-specific query tells a daemon which shards are about to be bonded. The check, the one trusted base, and shard 0's zero are §6.4.3. The field lands in the fill build with its daemon RPC wire bump and its `INPUT_GRAMMAR.md` Part C row |
-| **WSS-Q17** | **The missing-shard alarm** | §6.7.1; rule 82; §6.2.6 | **RULED 2026-11-18.** The alarm is the reconcile's, in the `tx_alarm` shape (§6.7.1): a read the operator sees, re-derived at open, no persisted alarm state. It starts the refill on the §6.5.4 path. A counter of 404s on shards the store does not hold is the backstop. The 404 means only "not held", and the serving path stays blind to the serve set |
+| **WSS-Q17** | **The missing-shard alarm** | §6.7.1; rule 82; §6.2.6 | **RULED 2026-11-18.** The alarm is the reconcile's, in the `tx_alarm` shape (§6.7.1): a read the operator sees, re-derived at open, no persisted alarm state. It starts the refill on the §6.5.4 path. A counter of 404s on shards the store does not hold is the backstop. The 404 means only "not held", and the serving path stays blind to the serve set. **A serve fault on a held shard starts its reconcile at once (RULED 2026-11-20):** the serving path reports the opened shard, and the reconcile checks it if the bond owes it, the alarm and then the refill; the shard row stays unsealed (§6.7.1). **The read carries the last completed check (RULED 2026-11-20):** beside the alarms, `shard_alarm` gives the chain height of the last pass that read every owed shard and how many it read, absent until one completes, because an empty list alone is also the answer before the first check and while none can run |
 | **WSS-Q18** | **The fill build's boundary** | §6.7.4; `WSS-Q8`; `WSS-Q13` | **RULED 2026-11-18.** The build is §6.7.4's PR 3: the fill, the refusal, the reconcile with its alarm and counter, and `caught_up` moved off the curve tree's ingest tip onto the synced daemon height. Today `caught_up` (`stake_engine/serving/task.rs:738-745`) still reads that tip (`serve_set_source.rs:472-484`). PR 4 has landed (`StoreShardProvider` reads the body store, #1261). The release gate already erases from the body store (`EraseShards`, `body_store_actor.rs:203`). The build deletes whatever it leaves without a reader; what `PinnedServeSet` still needs for another job is named with the PR that deletes it |
 
 ### 6.1 `WSS-Q1` — re-grounded on the firewall (steering review, 2026-09-18)
@@ -525,7 +526,7 @@ both now ruled:
 
 **What is still open after the ruling:** nothing on this axis — both sides are
 ruled (`WSS-Q1`(a) and (b)), and `WSS-Q3` with them. What remains is bench work
-(§6.3.4) and the fill build. The offset's shape is ruled (§6.4.3,
+(§6.3.4). The fill is built (§6.5.10), and the offset with it (§6.4.3,
 `WSS-Q16`). Admission is `CEN-J15`. **The mechanics
 findings are retained as supporting evidence, not as grounds** — `WSS-6` says
 the one-file arrangement was never chosen, and `WSS-5` says it cannot be made
@@ -746,7 +747,8 @@ prover, which knows its own leaf. The two sides need different things: the
 and the header commits to it); the **prover** needs only **its own output's
 path** — the full child chunk at each layer from its leaf to the root, plus
 the root. That is pinned to the FCMP++ prover's `Path` type at
-`assemble.rs:18-35` (`shekyl-oxide/crypto/fcmps/src/prover/mod.rs`): the
+`shekyl-curve-tree`'s `assemble.rs` module doc, "Path layout"
+(`shekyl-fcmp-membership/src/prover/mod.rs`): the
 prover consumes `c1_layers` / `c2_layers` chunks and a `tree_root`, and
 nothing else.
 
@@ -839,14 +841,14 @@ record's schema.
 
 **The rig, pinned here because it was not pinned anywhere.** The measurements
 are only comparable across runs if the machine is fixed, and
-[`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc)
+[`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc)
 fixes only the **device class** — *"`Raspberry Pi 4 Model B` (Cortex-A72,
 aarch64, 64-bit userland)"* — which is the floor's whole point but not a bench
 spec. The rest is stated here:
 
 | Pin | Value | Why it must be stated |
 | --- | --- | --- |
-| Device | Pi 4 Model B, Cortex-A72, **aarch64 64-bit userland** | Rule 76's floor. A 32-bit userland on the same board is a different machine for this work |
+| Device | Pi 4 Model B, Cortex-A72, **aarch64 64-bit userland** | Rule 176's floor. A 32-bit userland on the same board is a different machine for this work |
 | RAM | **8 GB** | The Pi 4 ships in 1/2/4/8 GB. A replay measured at 8 GB and graded as the floor would understate every smaller board |
 | Storage | **USB-SSD**, not microSD | Buffer refetch and replay are I/O-bound; microSD and SSD differ by more than the thresholds do |
 | Thermals | **sustained**, not burst — run to steady state before measuring | The A72 throttles. A burst measurement grades a machine that does not exist after a minute |
@@ -969,9 +971,27 @@ cum(h) − cum(h − 1) = Σ archival lengths in the block
 
 A break is refused at fill, before anything is bonded, as a loud
 operator-facing error (rule 82). The only adopted word is `cum` at the
-wallet's restore height. Every later block is checked against it. The field
-lands in the fill build with its daemon RPC wire bump and its
-`INPUT_GRAMMAR.md` Part C row.
+wallet's restore height. Every later block is checked against it.
+
+**As built.** The field is `archival_cumulative` on `block_show` and
+`block_list` (RPC 4.8, `INPUT_GRAMMAR.md` `IG-Q112`), and the wallet refuses
+a main-chain block that lacks it (`block_fetch.rs`). The persona scan makes
+the check: each block's reported total must equal the previous checked total
+plus the lengths its own transactions' txids bind
+(`engine/pscan/exhaustiveness.rs`, `archival_step`), and a total that does
+not add up halts the scan (`ArchivalStepMismatch`). The persona scan verifies
+the chain from genesis, so its restore height is genesis and its base is
+shard 0's zero: no `cum` is adopted. The cursor seals what it checked, per
+closed shard: the closing block's height and hash, the checked total
+entering it, and the shard's rows digest (§6.4.5; `ShardClose`,
+`shekyl-engine-state` `pscan_cursor.rs`). The fill walks the shard's blocks
+pinned to those records by hash and by continuity, places the transactions
+from the sealed total, and must land on the sealed total at the close
+(`stake_engine/fill.rs`). A scan halted on a break leaves the fill without
+the final shards it needs, so the fill refuses (`-29538
+STAKE_SCAN_BEHIND`). A walk off the scanned chain, or totals that do not
+match the sealed ones, refuses `-29540 STAKE_DAEMON_MISMATCH`. Either way
+nothing is written and nothing is bonded.
 
 `c₀`, the cumulative length before shard `k`'s first transaction that carries
 archival good, is that checked series. It is not a second daemon word.
@@ -1003,8 +1023,9 @@ lied at the restore base.
 
 #### 6.4.4 What comes after this, in order
 
-1. **When the fill runs** — from `Engine::assemble_bond_post`, before the
-   bond is posted, on the deadlines in §6.5 (`WSS-Q4`). A shard joining
+1. **When the fill runs** — at the stake request, before the plan is
+   sealed, and again in `Engine::sign_bond_at_due` at the plan's due block,
+   before the bond is signed, on the deadlines in §6.5 (`WSS-Q4`). A shard joining
    holdings is not the trigger: `HoldingsUpdate` is rejected, and the store
    is filled before the post names the shard.
 2. **The serving interface** — a **whole-shard** byte stream to
@@ -1012,6 +1033,23 @@ lied at the restore base.
    (`WSS-Q7`, §6.6).
 3. **Unwinding `WSS-13`** — the serve set and the posture move out of the
    curve-tree actor into the `StakeEngine`.
+
+#### 6.4.5 The rows digest — how the store checks what it holds (built 2026-11-19)
+
+A frame (`shekyl-wire` `shard_frame.rs`) carries each in-domain transaction's
+`pqc_auths` segment and prunable region and nothing else. So the three rows
+each entry is checked against — its `pqc_auth_hash` (or none), its
+`prunable_hash` and its archival length — can be derived from the frame's own
+bytes (`rows_of`), and independently from txid-bound skeleton rows. The
+**rows digest** (`ShardRowsDigest`) is a cSHAKE256 chain over those rows in
+storage order, under `shekyl/shard-rows-digest-v1` with the shard id in every
+step (`rows_digest_step`; registered, mechanism 1, `local:store-codec`). The
+persona scan folds it from bound rows as it verifies the chain, and seals it
+per closed shard. `frame_rows_digest` folds it from a frame. Equal digests
+mean the stored frame holds exactly the shard's archival good. The fill
+checks the frame it built against the sealed digest before writing. The
+reconcile (§6.7.1) opens every chunk of every stored frame under the store
+key and checks it against the same digest, with no daemon read.
 
 ### 6.5 When the fill runs — `WSS-Q4` (**RULED 2026-09-19; re-keyed 2026-11-19 to the freeze-epoch window**)
 
@@ -1107,11 +1145,11 @@ failed fill means the post is not made, and the operator is told.
 A shard joins a bond at `JoinMarket` or never (`HoldingsUpdate` is REJECTED
 with the immutable bond, [`PRINCIPAL_STAKE_LIFECYCLE.md`](PRINCIPAL_STAKE_LIFECYCLE.md)
 §5.3), so fill-then-post is the whole rule. Every `JoinMarket` is assembled by
-one function, `Engine::assemble_bond_post`
-(`shekyl-engine-core/src/engine/bond_orchestrator.rs`), which `first_stake`
-calls and the emission walk's market-bond fixture calls with the shard set it
-names. The fill and the refusal sit there, so no entry reaches the post
-without them.
+one function, `Engine::sign_bond_at_due`
+(`shekyl-engine-core/src/engine/bond_due.rs`), at the due block of a plan that
+`first_stake` seals, or that the emission walk's market-bond fixture seals with
+the shard set it names (`seal_bond_plan`). The fill and the refusal sit there,
+so no entry reaches the post without them.
 
 **This is also what makes §6.4.3's boundary refusal free.** A fill refused
 because shard `k` fails a boundary check happens **before anything is
@@ -1136,8 +1174,10 @@ holds that set (`WSS-Q15`). The deadlines are §6.5.9.
   transaction read in its **full form** — `tx_list` without `prune`
   (`shekyl-daemon-rpc/src/reads.rs:624`; `PDM-Q10` as amended by `SB-Q2`).
   Every other wallet read asks for `prune` and binds the skeleton
-  (`block_fetch.rs`); the fill is the one full-form reader, and it rides
-  `P`'s transport. `SB-Q2` left this read to this round
+  (`block_fetch.rs`); the fill is the one full-form reader. As built it
+  rides the wallet's daemon transport: this computer's node on the owner's
+  leg, or an enrolled channel. No wallet's node is a plaintext address
+  (`RPC_CHANNEL.md` RT-W12 D1), so the read has no locality refusal. `SB-Q2` left this read to this round
   ([`DRS_SB_BELOW_HORIZON.md`](DRS_SB_BELOW_HORIZON.md), "Out of scope, by
   prior ruling").
 - **After the daemon has discarded the shard:** a full-form read answers
@@ -1146,7 +1186,11 @@ holds that set (`WSS-Q15`). The deadlines are §6.5.9.
   come from the **`WSS-Q9` handoff**: the daemon's episodic recovery fetch
   hands the shard across and retains nothing. The wallet has no recovery
   client. `CompleteTree` uses this same handoff. A second reader in the
-  wallet would be a second source for one event.
+  wallet would be a second source for one event. **The handoff is not
+  built.** As built, a fill that meets `archived` writes nothing and refuses
+  `-29539 STAKE_SHARD_DISCARDED`, whose message says the bodies come back
+  only through the node's recovery fetch, which does not exist yet. The
+  reconcile's alarm records the refill as `discarded`.
 
 Both verify against the txid identically (§6.4), **so which of the two
 delivered the bytes is not a correctness variable**, only a latency and
@@ -1188,16 +1232,20 @@ decision, at the bond post, over a set that cannot later change.
   persona, and the fetcher is a circuit, not an identity. The most it links
   is *"the new holder of `k` fetched `k`"*. **No mitigation warranted.**
 - **Losing a bonded shard** (disk failure, corruption) uses the **same path**:
-  refill, on the same path as a fill (§6.5.4), verified by txid. The slash
+  refill, on the same path as a fill (§6.5.4), verified by txid and against
+  the sealed rows digest (§6.4.5). The slash
   exposure in between is the operator's trade, which is how `PDM-Q9` frames
   archiver-store durability. Detecting the loss is the reconcile's
   (`WSS-Q17`, §6.7.1).
 
 #### 6.5.8 Where the fill driver lives
 
-**On the `StakeEngine` side, with `P`'s store.** It asks the daemon for full
-transactions through the engine's daemon client on `P`'s transport, verifies
-them, writes the shard frame
+**On the `StakeEngine` side, with `P`'s store.** As built: one shard's fill
+is `stake_engine/fill.rs`; what is owed, what is final and the fill-only token
+are `engine/holdings_fill.rs`; the reconcile is `engine/body_reconcile.rs`,
+run by the cadence driver's body-store leg (`engine/cadence/body_store.rs`).
+The fill asks the wallet's own node for full transactions on the persona's
+loopback transport, verifies them, writes the shard frame
 ([`shekyl-wire/src/shard_frame.rs`](../../rust/shekyl-wire/src/shard_frame.rs),
 `write_frame`) and hands **verified bytes** to the body-store actor, the
 store's one owner. **The store never talks to the daemon** (`R1`, `WSS-17`),
@@ -1250,6 +1298,37 @@ A market bond is first drawn in the epoch after its join, and the post is
 refused until the named shards are held, so fill-then-post is its deadline.
 The discard deadline is what forces a join-at-discard batch to be filled
 during the freeze epoch, before the post is admissible (§6.5.2).
+
+#### 6.5.10 As built (2026-11-19)
+
+- **Fill first, as a type.** `FilledHoldings` (`holdings_fill.rs`) follows
+  `DurableTxBytes`: a private field, no `Clone`, minted only by
+  `fill_complete_tree` and `fill_market` once every owed shard is held.
+  `Engine::sign_bond_at_due` and the stake engine's `AssembleBond` take it,
+  so no vin is built from holdings a fill did not return.
+- **Owed and final.** A shard is final when its close sits at least the
+  process's reorg cap below the claimed tip (`ClosedUniverse::final_before`
+  for the next block), read from the sealed fold. A `CompleteTree` bond owes
+  every final shard, and its fill needs the scan to have verified that far
+  (`-29538 STAKE_SCAN_BEHIND`). A market bond's named shards must each be
+  final. The P-scan's production horizon reads the same latched cap.
+- **Where it runs.** `first_stake` takes the wallet's daemon target and
+  fills after the preflight funding sweep and before the durable point, so
+  a fill refusal is W1-clean. Each refusal has its own code, `-29538…-29544`
+  (`wallet_rpc.yaml`).
+- **The support deadline.** The body-store leg runs a pass on every chain
+  advance, one pass at a time, on its own runner task. A newly final shard
+  is pulled at the first pass after the scan's fold shows it final, so a
+  shard final in its close epoch is held before its freeze epoch opens. The
+  one-block residual is §6.5.9's. A serve fault on a held shard wakes a
+  pass at once (§6.7.1). Closing the wallet stops the runner: the leg's
+  teardown aborts it and waits until it has dropped the engine and the
+  store handles a pass holds.
+- **The market posture** still refuses before any fill (`-29505`) until
+  shard selection exists. `fill_market` is test-built, used by the emission
+  walk's market-bond fixture. That fixture fills in the close epoch, before
+  the discard block, and posts at the first admissible join (§6.5.2), as the
+  selection round it stands in for must.
 
 ### 6.6 The serving read — `WSS-Q7` (**RULED 2026-09-19**)
 
@@ -1308,7 +1387,7 @@ the unit change almost exactly, and the store must keep every one:
    store is touched.
 3. **Bodies stream in bounded chunks, never materialised.** The doc comment
    states the bill this avoids: `MAX_INFLIGHT × 3.33 MB` resident *"a bill the
-   rule-76 provisioning floor cannot pay"* (`:120-125`). **Peak cost stays one
+   rule-176 provisioning floor cannot pay"* (`:120-125`). **Peak cost stays one
    chunk per connection.**
 4. **It is blind to the serve set** (§6.2.6) — it answers for any shard
    present, and erasing is the release gate's job alone.
@@ -1367,22 +1446,22 @@ future scheme that turns out to need it. **Nothing to mitigate.**
 `R-A` / `R-B` (§1.2), `WSS-Q14` and `WSS-Q8` are **ruled**. §6.7.4's PRs 1 and
 2 **landed 2026-09-20** (#791, #792). PR 4 **landed 2026-11-02** (#1261): the
 provider reads the body store, and `ServingReader` is deleted. **PR 3 is
-unbuilt**: the fill, the refusal, the reconcile, and `caught_up` moving off
-the curve tree. **PR 5's remainder is unbuilt**: the pin messages and the
-posture tables. The unwind table is the shape of what is left. Each unbuilt
-PR is separately authorized.
+BUILT 2026-11-19** (the `WSS-Q4` build): the fill, the refusal, the
+reconcile, and `caught_up` over the synced height. **PR 5's remainder is
+unbuilt**: the pin messages and the posture tables. The unwind table marks
+what is built; the rest is PR 5's, separately authorized.
 
 #### 6.7.1 The unwind, surface by surface
 
 | Today | After |
 | --- | --- |
-| `PinServeSet` on the curve-tree actor (`engine/curve_tree_actor.rs:362-389`) | A **reconcile** message on `P`'s store actor under `StakeEngine`. *Held but not owed* → the release gate, then erasure. *Owed but not held* is data loss, or a shard that has entered the owed set and not yet been filled (§6.5.9). The reconcile compares the two, raises the alarm in the `tx_alarm` shape — a read the operator sees, re-derived at open, no persisted alarm state (`WSS-Q17`) — and starts the refill on the §6.5.4 path. A counter of 404s for a shard the store does not hold is the backstop. The 404 means only "not held". The serving path stays blind to the serve set (§6.2.6) |
+| `PinServeSet` on the curve-tree actor (`engine/curve_tree_actor.rs:362-389`) | **Built (the reconcile):** a pass on every chain advance, on its own task (`engine/body_reconcile.rs`, the cadence body-store leg). It reads what every bonded persona's connected record owes. It pulls quietly what became owed since the session's last pass, the routine pull (§6.5.9). Then, at the session's first pass, at each settlement epoch and after a pull that filled, it opens every owed shard's frame, checks that the authenticated chunks add up to the length the store's unsealed row records, and checks the frame's rows digest (§6.4.5). Between those, each pass checks again every owed shard whose refill failed, and refills it. *Owed but not held*, or held and not verifying, is **data loss**: an alarm (`missing` / `corrupt`) and a refill on the §6.5.4 path, surfaced through `shard_alarm` in the `tx_alarm` shape, beside the last completed check: the height of the last pass that read every owed shard and how many it read (`WSS-Q17`; nothing stored). **A serve fault wakes a pass at once:** a held body that does not read back as it was opened (the store failing mid-body, a body longer or shorter than the length it was opened at) ends that serve short, moves `lookup_failure`, and reports the opened shard to the store's owner (`HeldShardSource::report_fault`). The pass it wakes checks each reported shard the bond owes, raises the alarm and refills what is lost, so a damaged shard is repaired at its first bad serve rather than at the next scheduled pass. A report of a shard whose alarm is unanswered (`failed`, `discarded`) wakes nothing, so a requester drawing on it again does not make the wallet ask its node again; only an opened body can be reported, so a requester cannot name a shard into the queue. The backstop is the serve path's `not_held` counter, which counts 404s for shards the store does not hold and means only "not held"; the serving path stays blind to the serve set (§6.2.6): it reports a fault on a shard it opened, and the reconcile decides what is owed. *Held but not owed* stays the release gate's, which already erases from the body store (`EraseShards`). The curve-tree pin message remains, read by the staleness witness, until PR 5 |
 | The `absent_since` ledger and the two-epoch gate (`serve_set_source.rs:79-190`, `:284`) | **Moves unchanged** — in memory, failing toward *retention* on restart. Becomes **safety-critical**, because release now deletes. **Takes `SyncedChainFacts`** (`WSS-25`, `WSS-Q14`) |
 | `PinCompleteTreePrefix` and the prune-disabled posture (`curve_tree_actor.rs:391-402`) | **Deleted.** The posture existed to stop a prune the new store does not have. `CompleteTree` becomes a reconcile whose *owed* set is **`ClosedUniverse::final_before`** (`WSS-Q15`), read from the daemon or from §6.4.3's checked cumulative length — keeping the `COMPLETETREE_ACTIVATION` D-1/D-5 split: the **store** does not care about holdings kind, only the **owed computation** does |
 | `ServingReader`, `same_store` | **Deleted.** They exist only because two actors shared one redb lock (`WSS-6`). `P`'s store gives the provider its own read handle. **DELETED 2026-11-02 (#1261)**, ahead of PR 5 below; *as landed* the provider reads `P`'s store by message to its owning actor, not through a handle (`WSS-Q13`) |
 | `pinned_segments`, `prune_disabled` in `.curvetree` | **Gone. `.curvetree` then carries no `P` state, which closes `WSS-18`** |
 | `HostSigner::own_height` (`shekyl-p-host/src/signer.rs:97-101`) | **Re-sourced** (§6.7.2) |
-| `caught_up` (`stake_engine/serving/task.rs:738-745`) | **Today** it compares the bond record's `as_of_height` with the curve tree's ingest tip: `host.ingested_tip()` reads `EngineServeSetPinner::store_facts`, which reads `curve_tree.store_facts` (`serve_set_source.rs:472-484`). The body store holds no chain position. **PR 3** moves the comparison to the synced daemon height (`WSS-Q14`, `WSS-Q18`). Whether the bonded shards are held is the reconcile's job, not this check. `568-572` was this function's old line |
+| `caught_up` (`stake_engine/serving/task.rs`) | **Built:** the bond record's `as_of_height` against the wallet's **synced height** (`WSS-Q14`, `WSS-Q18`). Whether the bonded shards are held is the reconcile's job, not this check. `PersonaServingHost::ingested_tip` and `PinnedServeSet::ingested_tip`, left without a reader, are deleted |
 
 **Unchanged constraints, restated because the unwind is where they would be
 lost:** §6.2.6 (the provider stays blind to the serve set; **the release gate
@@ -1435,12 +1514,18 @@ matters.
    delete on an unsynced view.
 3. **`P`'s store, the fill driver and reconcile**, with the release gate moved
    in and taking the synced type, and `caught_up` moved off the curve tree's
-   ingest tip (§6.7.1, `WSS-Q18`).
+   ingest tip (§6.7.1, `WSS-Q18`). **BUILT 2026-11-19** (the `WSS-Q4`
+   build): §6.5.10, §6.7.1. The release gate already erased from the body
+   store.
 4. **Switch the provider** (`shekyl-p-serve`) to `P`'s store. **LANDED**:
    `StoreShardProvider` reads the body store (#1261).
 5. **Delete** the pin messages, `ServingReader` and the posture tables from
    `shekyl-curve-tree`. *`ServingReader` deleted 2026-11-02 (#1261, the
-   close-race fix); the pin messages and posture tables remain.*
+   close-race fix). The pin messages and posture tables remain, read only by
+   the serving witness's staleness reading (`store_facts`,
+   `pruned_frozen_segments`), which PR 5 retires with them. Already
+   test-only: `LeafStore::open_frozen_segment_body`,
+   `LeafStore::prune_frozen`, `PinnedServeSet::dropped_pins`.*
 
 **Rule-22 note.** PRs 1 and 2 are **scoped as separate PRs with a named
 reason — they do not depend on this round** — and are **not deferrals**: PR 1
@@ -1704,17 +1789,18 @@ What must be true before genesis for this lane, in mission order.
 
 | Date | Decision |
 | --- | --- |
+| 2026-11-19 | **PR 3 BUILT (the `WSS-Q4` build, `WSS-Q15`…`WSS-Q18`).** The fill from the wallet's own node, verified by txid and against the sealed rows digest (§6.4.5); `FilledHoldings` as the only input `assemble_bond_post` takes; `archival_cumulative` on the block read, checked per block by the persona scan (§6.4.3); the reconcile, its `shard_alarm` read and the `not_held` counter (§6.7.1); `caught_up` over the synced height. Past discard the fill refuses `-29539` and names the recovery fetch, which is not built (§6.5.4). §6.5.10. |
 | 2026-11-19 | **Round 2 corrected in place.** One byte source (§6.5.4): the local full-form read while the daemon holds the shard, then `archived` and the `WSS-Q9` handoff. The below-horizon read returns no body (`SB-Q2`). The offset has one home (§6.4.3): the restore-height base, the per-block increment, shard 0's `c₀ = 0`, and the predecessor that carries archival good. Join timing follows `first_admissible_compact_join` from `w = 0`, so every shard that closed in epoch 0 joins at the discard block. An already-joined `CompleteTree` holds a shard before the epoch open at which it enters `final_count`; the open block where finality and drawability coincide is the named residual (§6.5.9). `caught_up` still reads the curve tree's ingest tip; PR 3 moves it. `WSS-Q15`…`WSS-Q18` are rows in §6's table. |
 | 2026-11-19 | **SUPERSEDED THE SAME DAY by the row above.** **Round 2 — `WSS-Q4` re-keyed to the freeze-epoch window and the `W`-byte partition (Rick's go on the fill, 2026-11-18).** §6.5 restated: the pull window is the freeze epoch (`PDM-Q9` amended 2026-09-22), every daemon discards at the first block of `close_epoch(k) + 2` (`PDM-Q2` re-ruled), and a post naming `k` connects no earlier than the window opens (`CEN-J15`'s pricing pass, §6.5.2), so the deadline that binds the fill is the end of the freeze epoch. §6.4.3 re-keyed to `SHT-Q2`: every boundary fact is checkable from txid-bound lengths except the offset before the shard. §5 rows 1, 2, 4 and 5, `WSS-15`'s premise, §5.1 items 1 and 3, `WSS-Q6`, and §6.6.2's body description re-keyed. `WSS-Q15`…`WSS-Q18` posed, then **RULED 2026-11-18** (Rick): `CompleteTree` fill-then-post over the consensus-typed closed-and-final universe; the offset as a per-block fact on the block read with a per-block increment check; the alarm in the reconcile in the `tx_alarm` shape, with a blind not-held 404 counter as backstop; the build is §6.7.4's PR 3 with `caught_up` over the synced height and the deletions it leaves without a reader. Selection inside the freeze window recorded in §6.5.2. |
 | 2026-09-20 | **`WSS-Q1`(b)'s first real measurements, and one more ruled row moved.** *Spend edge, x86 dev box:* the worst-case window (765 600 leaves over 725 blocks) replays in **73.9 s** on a quiet box, reproducing to 0.09 % across two runs and now **verified** — the graded depth-6 path checks against its own root, which no earlier run had established (§7.1) against a **1.105 s** denominator, so the **2 s absolute floor** binds (the 15 % arm is 0.17 s) and the delta misses by **~37×** on hardware far faster than the rig — the direction is settled even though the Cortex-A72 magnitude is not, so row 2's pre-registered *amortized replay first* is the landing, and (b) reopens only if the amortized form also fails. **The number that decides what that miss means:** the same replay amortized is **102 ms per block** against a 120 s cadence — under 0.1 %, ~1 % at a 10× A72 multiplier — so the refresh side is affordable and the amortized form's real costs are the deep-reorg recompute (rare, rule-82) and the state discipline. Now emitted as `per_block_advance_worst_case_s` rather than left to a reader's calculator. *First proving denominator for the project:* **1.105 s**, 2-in canonical, depth 6, x86; the rig run yields the A72 figure free. *Open edge, live against `shekyld --regtest`:* 224 µs round-trip floor, **0.19 s** projected over the 790-block buffer. **Its attribution is WITHDRAWN** (2026-09-20, second review pass): `round-trip bound` came from clamping `floor × round_trips` to the total, and at these figures the floor term *exceeds* the projection, so the clamp manufactured a 100 % round-trip share out of two instruments disagreeing. The harness now reports `Inconsistent` and names **no** remedy — **do not act on the companion-file-versus-pipelining choice from this run.** What is empirical is the **measured** half: `2.0` round trips per block, read from each block's shape (`get_transactions` never fires on coinbase-only blocks), which is the support §6.3.4 row 3's amendment actually needs. **Row 3's corpus density is amended above** as a consequence: grading at row 2's adversarial density would have pre-written the companion file, so this row grades at the full-reward zone and the adversarial window is an accepted rule-80 long-tail. The thin-corpus problem is **enforced away**, not noted: `open_edge` withholds its verdict below half the graded density, and the live run reads *"0.5 % — TOO THIN TO GRADE"*. |
 | 2026-09-20 | **The `WSS-Q1`(b) bench is built, and building it moved one ruled row.** [`WSS_Q1B_BENCH_SPEC.md`](WSS_Q1B_BENCH_SPEC.md) + `rust/shekyl-wss-q1b-bench` (bins `spend_edge`, `open_edge`). **Row 3's miss response is amended above**: the original *companion file* remedy was pre-registered on a volume theory of the open-edge cost, and the landed fetch path is **per-block with 2–3 sequential round trips** (`block_fetch.rs:132`, `:491`) — so the cost is attributed to a term before a remedy fires. **Four things the build pinned that this section had left to the bench, each read from a landed owner rather than restated:** (i) the **three block counts are three numbers** — replay window **725**, held buffer **790** (`W + 60`, §6.3.2 row 2), `W` **730** — const-asserted, after a draft used them interchangeably; (ii) the **worst-case leaf rate is 1 056 leaves/block at depth 6** (hence a 765 600-leaf window), derived by *calling* `block_weight_limit` + the `S = 4` surge clamp + `predict_weight`, because `config/consensus_constants.json` **carries no block-weight ceiling** — a draft that derived one from it repeated `WSS-Q8`'s operand-with-no-value error; (iii) **depth and window are independent axes** — a dense depth-6 corpus is **17 778 529 leaves / 2.28 GB**, out of reach on the 8 GB rig, so the denominator is proved on a **synthesized sparse path licensed by a two-rung control** — dense-vs-sparse at depths **4 and 5**, licensing depth 6 one rung beyond the deepest arm — not by citing the prover's padding comment. *(A same-depth single-rung control was this row's first form and was rejected: one rung shows the costs agree at that depth and nothing about how the ratio moves, so it licenses only its own depth.)* (iv) the **rig gate splits into enforced and attested** — arch, userland and RAM are checked, storage and thermals are operator attestations recorded verbatim, because a gate advertising five checks while enforcing three passes for the wrong reason (rule 47). **The denominator is `proof::prove` directly** — the function `sign.rs:171` calls — since driving `sign_transaction` would fold BP+ and PQC signing into it and silently loosen the 15 % arm. |
-| 2026-09-19 | **The bench rig is pinned in §6.3.4 — it was not pinned anywhere, and this document had said it was.** A self-check found `§6.3.4`'s phrase *"beyond the rig / storage / thermals / leaf rate already pinned"* to be an **inherited claim recorded as a property**: only the leaf rate was actually pinned, and [`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc) fixes the **device class** (*"Pi 4 Model B, Cortex-A72, aarch64"*) and nothing else — which is the floor's purpose, not a bench spec. Now stated as a table: device **with 64-bit userland** (a 32-bit userland on the same board is a different machine for this work), **8 GB** RAM (the Pi 4 ships 1–8 GB, and a measurement taken at 8 GB but graded as *the floor* understates every smaller board), **USB-SSD not microSD** (both measurements are I/O-bound, and the media differ by more than the thresholds do), **sustained not burst** thermals (the A72 throttles, so a burst run grades a machine that does not exist after a minute), and worst-case leaf rate. Without these the two thresholds are not reproducible, and an unreproducible threshold cannot fail. |
+| 2026-09-19 | **The bench rig is pinned in §6.3.4 — it was not pinned anywhere, and this document had said it was.** A self-check found `§6.3.4`'s phrase *"beyond the rig / storage / thermals / leaf rate already pinned"* to be an **inherited claim recorded as a property**: only the leaf rate was actually pinned, and [`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc) fixes the **device class** (*"Pi 4 Model B, Cortex-A72, aarch64"*) and nothing else — which is the floor's purpose, not a bench spec. Now stated as a table: device **with 64-bit userland** (a 32-bit userland on the same board is a different machine for this work), **8 GB** RAM (the Pi 4 ships 1–8 GB, and a measurement taken at 8 GB but graded as *the floor* understates every smaller board), **USB-SSD not microSD** (both measurements are I/O-bound, and the media differ by more than the thresholds do), **sustained not burst** thermals (the A72 throttles, so a burst run grades a machine that does not exist after a minute), and worst-case leaf rate. Without these the two thresholds are not reproducible, and an unreproducible threshold cannot fail. |
 | 2026-09-19 | **`WSS-20` FIXED and guarded (PR #793); `WSS-19`'s remaining work is discharged.** The two call sites now log **counts, never ids** — `serve_set_source.rs`'s pin release (`released` plus the epoch gate's `releasable` count, where it had emitted `shard_ids = ?releasable` at **`info`**) and `actor.rs`'s spent-watch quarantine (the held-set size, where it had emitted a `GlobalOutputIndex` at **`error`**). The standing half is `rust/shekyl-logging/tests/p_correlated_ids_absent_from_logs.rs`: a source scan, chosen over a `tracing` capture layer because **four of the five audited paths have no `tracing` dependency at all** — there is nothing for a layer to attach to, and no way to assert "and it stays zero". It refuses a `P`-correlated or wallet-correlating identifier as a field name, a field value or an inline format capture under `stake_engine/`, and refuses `shekyl-p-host` / `shekyl-p-serve` / `shekyl-tor-control-client` / `shekyl-tor-control-wallet` growing **any** logging surface, since a denylist over their zero log sites would be vacuously green (`47-gate-subject-assertion`). Site detection reads a token stream, so no spelling of a macro call evades it, and the three ways to rename what the gate matches on — a `use` alias, a forwarding `macro_rules!`, and Cargo's own `package = "tracing"` — are each refused. **Residue named rather than implied** (module doc): an innocuous binding name, a `Display` that embeds an id (`EmissionVerifyError` admits `shard_id` in three variants, unreachable from the two logged legs today), a wrapper macro defined out of path, `Span::record`, and the framework API. **Still owed:** the store's own seal — `WSS-18` is untouched by this. **Open for a ruling:** `claim.rs:152-157` logs `skipped = ?derived.skipped` at `debug` (the epochs a persona did not claim in, with a verdict each); `AlreadyClaimed` against the public bond record narrows which persona this is — the same channel in kind, weaker in degree — and it is **not** in `WSS-20`'s enumeration. |
 | 2026-09-19 | **`WSS-Q1`(b) RULED — adopted subject to §6.3.4's four measurements, and both budgets set, so all four are now gradable.** **Spend edge: `delta ≤ max(2 s, 15 % of proving time)`**, same rig, same run, same canonical shape — the relative arm grades at realistic proving times, the 2 s floor stops a small denominator failing prep nobody could perceive, and slow-prover laundering is capped because 15 % of a long prove stays a tolerable fraction of a wait already committed to; re-graded on a material prover-pin change. **Open edge: `≤ 5 s` absolute, local-daemon posture** — absolute because there is nothing to be relative to, and the **local scope is part of the ruling**: a remote daemon over Tor is *not* graded by it. Miss responses **as stated on that date**: amortized replay first, then reopen; companion file. *The open-edge half of that sentence no longer holds — §6.3.4 row 3's miss response was amended 2026-09-20 to attribute the cost to a term before firing a remedy, and the companion file is now the **volume-bound** branch of it. Recorded here rather than rewritten, because this row is dated: it says what was ruled that day, and the row above says what is true now.* **Three pins the bench owes were added rather than left implicit:** the canonical tx shape is **2-in/2-out, reused from [`FCMP_PLUS_PLUS.md`](../FCMP_PLUS_PLUS.md) §13 rather than minted** — `PDM` §9 and the firewall round already cite it, so a second canonical shape would be a duplicate source; the **delta/proving boundary must be stated once in the corpus spec**, because the relative arm is undefined until it is and work moving across that line changes the verdict with nothing else changing; and the **absolute delta is reported beside the ratio**, since 15 % of a denominator that does not exist yet is an unknown number of seconds. **One byproduct worth keeping:** the bench must run proving to get its denominator, so it also yields **FCMP++ proving time on a Cortex-A72** — a figure this project lacks and will want for rule-80 progress indication regardless. The FOLLOWUPS row that tracked the missing budgets is **removed** with this ruling (rule 95: resolved items are removed; git history is the archive). |
 | 2026-09-19 | **Round 1 RULED (maintainer), on a clean substrate re-sweep at `dev@306af9bae`.** **Ruled as proposed:** `WSS-Q1`(a), `Q2`–`Q5`, `Q7`, `Q9`, `Q11`–`Q13`, `Q14`, and the **wallet halves** of `Q6` / `Q10`. **`Q8` ruled conditional on `Q14` landing first** — the release gate is the one piece of this design that deletes data, and `WSS-25` shows it is unsafe until "synced" is a type. **`Q5`'s ruling discharged its amendment in this PR:** `PDM-Q6`'s *"verify on fill against the hash rows"* sentences (`ARCHIVAL_PRUNED_DAEMON_MODE.md:1014`, `:1360`) now name the txid, so the two contracts do not disagree. **Still open:** `Q1`(b), pending the two latency budgets (§6.3.4), and the daemon-lane halves of `Q6` / `Q10`, which ride `WSS-22`'s question. **Re-sweep result:** every file this document cites is unchanged or cosmetic since `8494f2a27`; `client.rs` / `engine/signer.rs` are `BlockHash::NULL` only, `fcmp/tree.rs` doc comments only with `SEGMENT_LAYER_J` untouched, `daemon-rpc/methods.rs` a version-vector bump with `chain_facts` (`Q14`'s substrate) untouched. **The one substantive change strengthens `Q1`(b):** `SOK-10` Q7 → A deleted the daemon's per-output path assembler — `get_curve_tree_path` removed as spend-revealing at `CORE_RPC_VERSION` 3.34, `rpc_path` gone from `rust/` — so **the wallet is the only path assembler in the system, with no daemon fallback**, and §6.3's design is load-bearing by construction. The PDM-sweep row's evidence re-checked: `grep -c PDM` still 0 across all four documents. |
 | 2026-09-19 | **Question rows staged for Round 1; `WSS-Q3`'s correction restated in the present tense.** `WSS-Q3` drops the historical "an earlier form said" phrasing for a present-tense rejected alternative — *"Not 'shards at least `W` old': the daemon discards at `W`, so that would make every fill a recovery fetch"* — which keeps the contradiction with `WSS-Q4` named without narrating the edit. **`WSS-Q1` splits into two parts of unequal weight:** (a) `P`'s store as the wallet's only redb rests on verified code and the firewall and is rulable outright; (b) the proving side not being a store rests on code reading **plus four unmeasured things**, so it wants ruling **as adopted subject to** them. **§6.3.4 rewritten to carry a reopening threshold per measurement — and only two of four can be stated.** Rows 1 and 4 are statable now (`rollback_to_fork` must **refuse** rather than silently produce a wrong tree, with a rule-82 remedy; any `build_layers` property-test mismatch reopens outright). **Rows 2 and 3 owe a value:** there is **no landed spend-latency or open-latency budget anywhere in the tree** to grade a Pi-4 replay or a buffer refetch against, so they can be *taken* but not *graded*, and naming a number would repeat the operand-with-no-value error `WSS-Q8` was corrected for. That asymmetry is recorded as the finding rather than smoothed over. **`WSS-Q5` gains the amendment it owes:** ruling it requires amending `PDM-Q6`'s *"against the hash rows"* sentence **in the same PR**, the rule-16 pattern of a contract left asserting a superseded decision. **`WSS-Q8` is made conditional on `WSS-Q14`** — the release gate is the one piece of this design that deletes, and `WSS-25` shows it is unsafe until "synced" is a type, matching §6.7.4's PR order. **`WSS-Q6` and `WSS-Q10` now say which half waits on the daemon lane:** the wallet side is rulable now, while the read path and `CompleteTree` admission semantics need `b_*` and `close_height(k)` as readable daemon facts and ride `WSS-22`'s question. |
 | 2026-09-19 | **§1.2 records steering's rulings `R-A` / `R-B`; §6.7 opens the `WSS-13` unwind as design review; two live findings.** **`R-A` (RULED):** `P`'s height comes from the **configured daemon** — `P`'s store holds only closed, final shards and cannot know the tip, and `P`'s transport resolves to that same daemon (loopback by default, `PRpc` to its configured remote), never a random peer; the "tip follower" phrasing is **withdrawn** and not recorded as a mechanism. **`R-B` (RULED):** every consensus-derived decision reads the configured daemon, and while it reports syncing the answer is **unknown**, failing safe — do not erase, post or sign. **`WSS-24`:** `HostSigner::own_height` reads the curve-tree store's `sync_tip_height` — the **principal's ingest**, not the daemon's tip — while the pre-sign gate admits only `±L = 4` around `own_height − 720`, and nothing bounds the ingest lag below `L`; `caught_up` feeds health reporting only. So more than 4 blocks of scan lag makes an honest `P` refuse valid challenges and be slashed, **live in today's code**. **`WSS-25`:** the release gate derives its epoch from the height the bond record answered at and **never checks synchronization**, so a resync — which the C++→Rust cutover forces on every daemon — notes every held shard absent at an early height, crosses two epoch boundaries as it advances, and fires for all of them; harmless today because release only unpins, **catastrophic after the unwind, when release deletes**. `caught_up` cannot help: it measures **wallet-vs-daemon** lag, and during a resync both are low and in step, so it reports caught up while **daemon-vs-network** lag is the axis that matters. **`WSS-Q14` proposed (not ruled):** make "synced" a type whose constructor refuses an unsynced view, with the submit watchdog's predicate as that constructor and a sweep of every daemon-height / bond-record / chain-facts read, an unclassifiable site being a finding. §6.7's table, the gate constraint and its resync property test, and a five-PR order follow, with PRs 1–2 **scoped separately under rule 22 with a named reason** — they fix live exposure and an engine-wide type, and do not depend on this round. |
-| 2026-09-19 | **§6.6 — `WSS-Q7` restated as the store's *whole-shard* read; the per-tx framing was a conflation this round inherited (`WSS-23`).** `PDM-Q6` item 4 re-keyed `SF-D1` to *"No per-tx addressing on the route either; the read is still whole-shard"*; what became per-transaction is `SF-D8`'s **verification**. The conflation entered through the opening brief's §8 row, which cited the verification ruling as authority for a serving granularity — and had it survived, the store would have carried a per-transaction index it does not need and the route would have grown addressing `SF-D1` forbids. **What `P` serves:** the canonical `tx_id`-ordered concatenation of `prunable ‖ pqc_auths`, **with no framing of its own** — the requester is always a daemon, every daemon keeps the A4 length rows permanently, so it splits the stream from its own trusted rows and knows the total length before the first byte; framing from `P` would be redundant and untrusted. **Frame re-key owed to the RF/SF lane, not here:** `RF-D4`'s `leaf_count` becomes a byte length bounded by `SHARD_BYTES + MAX_TX_SIZE`; the write-zero padding rule **survives** because its argument names no leaf premise (`served_frame.rs:162-169`), passing `PDM` item 4's own reversion test; the countersignature half is untouched. **The landed `ShardProvider` contract carries over entire** — servability settled at open, exact length before the store is touched, bounded chunks (the comment names `MAX_INFLIGHT × 3.33 MB` as the rule-76 bill chunking avoids), and serve-set blindness. **Simplification:** no per-transaction index at all; the store holds the verified concatenation and streams it. **Encryption is chunk-by-chunk** with slot and chunk index as associated data — the only granularity at which the at-rest decision and the one-chunk memory bound are compatible. **Deleted:** `ProviderError::FrozenSegmentPruned`, `ServedFrameHeader::for_segment`, and `flat_header`'s whole-leaves rule, whose validity check becomes the closed-shard byte range. No leak: the requester already knows which shard it asked for. |
+| 2026-09-19 | **§6.6 — `WSS-Q7` restated as the store's *whole-shard* read; the per-tx framing was a conflation this round inherited (`WSS-23`).** `PDM-Q6` item 4 re-keyed `SF-D1` to *"No per-tx addressing on the route either; the read is still whole-shard"*; what became per-transaction is `SF-D8`'s **verification**. The conflation entered through the opening brief's §8 row, which cited the verification ruling as authority for a serving granularity — and had it survived, the store would have carried a per-transaction index it does not need and the route would have grown addressing `SF-D1` forbids. **What `P` serves:** the canonical `tx_id`-ordered concatenation of `prunable ‖ pqc_auths`, **with no framing of its own** — the requester is always a daemon, every daemon keeps the A4 length rows permanently, so it splits the stream from its own trusted rows and knows the total length before the first byte; framing from `P` would be redundant and untrusted. **Frame re-key owed to the RF/SF lane, not here:** `RF-D4`'s `leaf_count` becomes a byte length bounded by `SHARD_BYTES + MAX_TX_SIZE`; the write-zero padding rule **survives** because its argument names no leaf premise (`served_frame.rs:162-169`), passing `PDM` item 4's own reversion test; the countersignature half is untouched. **The landed `ShardProvider` contract carries over entire** — servability settled at open, exact length before the store is touched, bounded chunks (the comment names `MAX_INFLIGHT × 3.33 MB` as the rule-176 bill chunking avoids), and serve-set blindness. **Simplification:** no per-transaction index at all; the store holds the verified concatenation and streams it. **Encryption is chunk-by-chunk** with slot and chunk index as associated data — the only granularity at which the at-rest decision and the one-chunk memory bound are compatible. **Deleted:** `ProviderError::FrozenSegmentPruned`, `ServedFrameHeader::for_segment`, and `flat_header`'s whole-leaves rule, whose validity check becomes the closed-shard byte range. No leak: the requester already knows which shard it asked for. |
 | 2026-09-19 | **§6.5 — `WSS-Q4` proposed: fill first, then post the bond.** The deadline is the **next epoch's open** (Pin 5, `ARCHIVAL_CHALLENGE_MECHANISM.md:274-279`), which can be one block or 10 000 away, so filling before the post removes the race and makes "bonded but not held" unreachable from the normal path. It also makes §6.4.3's boundary refusal free — it fires before anything is bonded — and rule 82 makes it a **loud operator-facing error, never a silent retry**. Source is the local daemon over the operator leg until `PDM-Q2`'s predicate discards the shard, a recovery fetch after; both verify by txid, so the source is not a correctness variable, and at genesis every early archiver fills locally. Only shards with `close_height(k) + D_max ≤ tip` are filled. Ordering fits both entry points, and since a `HoldingsUpdate` add has **no builder** (only `build_join_market_vin` / `build_release_vin` exist, `lib.rs:158`, `:310`) it can be designed in rather than retrofitted. **`WSS-22` raised and sharpened:** nothing checks that a bonded `shard_id` exists or is closed — `ShardSet::new` enforces only cardinality and duplicate-freeness — **and the inherited claim that `frozen_segment_count` bounds admission is unsupported at the call sites** (its three consumers are the D2 escalation operand, the coverage RPC, and freeze / pop-revert). So the byte-range successor has no predecessor to re-key; it is unbuilt, and a reader trusting the inherited claim would not build it. Owed to **S-ARCH / E4** as a question, not assumed here, because the settlement verifier must behave sanely when challenged on a shard that does not exist. Two residuals answered: filling before posting leaks nothing worth mitigating, and losing a bonded shard refills on the same path as the operator's own trade. |
 | 2026-09-19 | **`WSS-19`'s Tor check RUN — negative; the pinned Tor persists nothing per hosted service (§6.2.7).** Measured rather than reasoned, on the **pinned binary itself**: the bundled `tor` at `tor-expert-bundle-15.0.17` hashes to `CURRENT_PIN.sha256` exactly (`binary.rs:113`), which is what makes this the right instrument rather than a system Tor. Launched with the wallet's own spawn arguments (`control/actor.rs:891-900`), bootstrapped on the live network, `ADD_ONION NEW:ED25519-V3` with **no `Detach`**, publication **confirmed** via `HS_DESC UPLOADED` (a service that never published would make the result vacuous), then `SIGNAL HALT` **with the service still live** — the strongest case for persistence, since Tor rewrites `state` on clean shutdown. **Result: the service id appears nowhere under the data directory, before or after shutdown; `state` carries only `Guard` / `CircuitBuildTimeBin` / `TotalBuildTimes` / `Dormant` / `LastWritten` / `TorVersion`; `keys/` is empty; and the onion address is absent from Tor's own log at `notice` and `info`.** What is persisted — entry guards and circuit timings — is required by DQ-T0.7, identical for any Tor client, and does not distinguish a serving wallet from a fetching one. The directory's **existence** stays an accepted residual of `WSS-15`'s class. **Re-run trigger: moving `CURRENT_PIN`.** `WSS-19`'s remaining work is now exactly `WSS-20` — strip the shard ids from the log line. |
 | 2026-09-19 | **§6.4 — `WSS-Q5` proposed against the txid rather than the daemon's hash rows; a recorded difference from `PDM-Q6`'s wording, with its argument.** Verified at source (`WSS-21`): a spend's txid is `H(prefix) · H(base) · H(pqc_auths) · H(prunable)` (`txid.rs:52-58`), `TxidParts` is that txid plus the two rows in one pass (`:43-50`), and the block commits every txid through `merkle(miner_tx_hash ‖ tx_hashes)` in the PoW blob (`header.rs`, `B6`). So a holder of the bytes recomputes the commitment instead of being handed a cache of two of its components. **Three reasons, in order:** it removes the dependency on unlanded DRS work (A4 is still owed) so the fill path is buildable now and survives row-format churn — steering's "decouple what is in flux", applied; it checks the **root of trust** rather than a cache of it, which under `R3` narrows the trusted surface rather than widening it; and recovery shards verify identically, so `WSS-Q9` needs no separate design and no trust in the sender. **The rows are not retired** — they remain the discarding daemon's own need for `DRS-D10` skeleton replay, and `hash_with_supplied_components` (`txid.rs:194-201`) exists for exactly that party. **§6.4.3 states the one unverifiable input:** `b_k`. The wallet can confirm the **end** boundary (the running total must cross `SHARD_BYTES` at the last transaction and not before) but not the **start**, which rests on the local daemon over the operator leg — the existing trust model. **Failure mode recorded:** a wrong `b_k` means the wrong transaction set, nothing detects it at fill, the first challenge misses and the operator is slashed — loud, attributable, operator-local, with no consensus or privacy effect. |

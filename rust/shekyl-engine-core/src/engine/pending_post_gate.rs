@@ -53,7 +53,8 @@ pub(crate) enum UserPendingPost {
     DrainToPrincipal,
     Unstake,
     CollectUnstaked,
-    FirstStake,
+    /// The `stake` entry (`StakeFacade::stake`).
+    Stake,
 }
 
 /// Whether the pending seal's current contents are covered by a save
@@ -187,7 +188,7 @@ mod tests {
         let gate = PendingPostGate::new();
         let gate_for_panic = Arc::clone(&gate);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-            let _fg = ForegroundSession::enter(UserPendingPost::FirstStake, &gate_for_panic);
+            let _fg = ForegroundSession::enter(UserPendingPost::Stake, &gate_for_panic);
             panic!("assembly failed mid-flight");
         }));
         assert!(result.is_err());
@@ -221,7 +222,7 @@ mod tests {
                 include_str!("unstake_facade.rs"),
             ),
             (
-                UserPendingPost::FirstStake,
+                UserPendingPost::Stake,
                 "bond_orchestrator.rs",
                 include_str!("bond_orchestrator.rs"),
             ),
@@ -231,7 +232,7 @@ mod tests {
                 UserPendingPost::DrainToPrincipal => "UserPendingPost::DrainToPrincipal",
                 UserPendingPost::Unstake => "UserPendingPost::Unstake",
                 UserPendingPost::CollectUnstaked => "UserPendingPost::CollectUnstaked",
-                UserPendingPost::FirstStake => "UserPendingPost::FirstStake",
+                UserPendingPost::Stake => "UserPendingPost::Stake",
             };
             // ONE needle binding the variant to the call, not two unbound
             // ones. `contains(token) && contains("ForegroundSession::enter")`

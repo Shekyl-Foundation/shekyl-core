@@ -14,8 +14,10 @@ measured on 2026-10-19 on the floor device, and its stranger was
 re-measured with mac1 on 2026-10-20. RT-P9, the handshake's round trips
 on an onion leg and a LAN leg to the floor device, ran on 2026-10-20, and
 the handshake's deadlines come from it: message 1 within 4 s of `accept`,
-the whole handshake within 11 s (§4.3). RT-P8 is partly reported by the
-Windows lane and not reproduced; its item 6 is still to run.
+the whole handshake within 11 s (§4.3). RT-P8's items 5, 6 and 8 ran on
+2026-12-13 on an installed service, elevated, and item 7 on 2026-12-14 on
+Windows and Linux (§9.1); the other items are the Windows lane's report of
+2026-10-08, not reproduced.
 **Verified against:** `shekyl-core` @ `a86ba6d13f` (`dev`). Every
 `file:line` into this repository was read at that commit. Citations into
 clatter name their own commit (§4.1).
@@ -35,7 +37,7 @@ by the daemon-configuration cutover and ruled 2026-10-14. `RT-O28` and
 ([`RPC_CHANNEL_RT_W10_PREFLIGHT.md`](RPC_CHANNEL_RT_W10_PREFLIGHT.md)),
 ruled 2026-10-25.
 Slice `RT-W15` is the daemon console's move to `shekyl-cli` (§13). No new
-family (rule 94).
+family (rule 194).
 **Decision authority:** Rick.
 **Relationship to R0:** R0's §1 premise (every RPC leg is
 operator-to-operator; the adversary is the path, never the peer) and §3
@@ -248,6 +250,48 @@ and **fails the peer check** is a hard stop: reported as a security
 failure, never retried, never routed around (R0 RT-6: a fallback after a
 failed check is a downgrade oracle).
 
+**One latch per target (Rick, 2026-12-08).** "Never retried" is a latch on
+the target: a failed peer check, or a service found at this computer, is
+kept by the client, and every later call on that target by any holder of
+the client returns it without a dial
+(`shekyl-rpc-transport` `local::LocalRpc`). A program that reads the target
+from more than one place, such as the GUI's node manager and the engine it
+opens, shares one client, so a refusal met by either stops the other. The
+program's own looks at whether its node answers (`LocalRpc::dial`) meet
+the latch as a call does and never clear it. Only the program's node
+manager clears it (`local::LatchKeeper`), and only through a passing peer
+check on a fresh dial to the same target: after it has started its node
+again, or on the person's "Connect again". Never the engine, never a timer,
+never a state change alone. Dials end in no set order. Every dial that
+ends spends its place: a refusal is stored only when no later dial has
+already finished, a keeper's pass clears only then, and a dial that ended
+without a refusal leaves a standing refusal while stopping an older
+refusal from landing after it. A re-check whose own refusal lost to a
+newer pass reports the clear latch. A client with no keeper (the wallet
+RPC, the CLI) keeps its latch for its life.
+
+**A service that starts after the wallet (Rick, 2026-12-14).** A wallet
+session opened on "this computer" while no service record was there opens
+on the owner's leg (`shekyl-rpc-transport` `OwnerUntilService`). Its door is
+decided again once, in the transport, and only when the record appears: a
+call on the owner's leg that finds the service reads the record through the
+checks a resolve runs, and when the record names a channel, makes that call
+and every later one on the channel. This is not a ladder: until the record
+there was no node to reach, so nothing is switched away from. A record that
+names no channel is the service's refusal, latched as above. A record that
+fails a check, or an account key the switch cannot use, is that call's
+fault, and a later call reads the record again. A failed peer check on the
+owner's leg is never the service: it is latched and the record is never
+read, so a swapped record or socket cannot win by a retry. Once on the
+channel, nothing reads the record again. Every fault is then the channel's
+own, and a node restarted under the running wallet is reached on the same
+channel, with no reopen. Nothing switches on a timer. The service's unit
+does not wait for its record before the wallet starts: that would miss a
+node restarted under a running wallet, and a wallet must open while its
+node is down. A named owner's rendezvous and a program's kept client (the
+GUI's) never switch. The CLI's shell makes the same one switch on its
+connection.
+
 **A wallet that starts its own daemon (GS-C3, ruled 2026-11-12).** The
 GUI's child holds an **owning connection** for its life
 ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) IG-Q106): one end of a connected
@@ -263,9 +307,10 @@ through the rendezvous (`shekyl-rpc-transport`'s `local::LocalTarget`, which
 keeps this section's two failures apart). The wallet engine's own calls move
 onto it with RT-W10 step 5: with no daemon address a wallet's daemon is
 "this computer", and the failed peer check is a failure of its own in the
-engine's `Rpc`. A wallet beside a service reads the service's record only
-to say so, naming its view listener as the address to set, and dials
-nothing (Rick, 2026-11-17). §7.1 is unchanged: the rendezvous
+engine's `Rpc`. A wallet beside a service reads the service's record and
+reaches the service on the loopback channel the record names, with this
+account's key enrolled there (RT-W12 D7); a service with no channel
+listener is refused, naming `rpc-listen` as what to set on the node. §7.1 is unchanged: the rendezvous
 watch stays, and either one stops the daemon.
 
 *Plaintext loopback TCP stays as an operator option, at view* (RT-O5,
@@ -378,7 +423,8 @@ type and the minimal required-privilege list (RT-P8 confirms both).
   compares it before the service is started. This is the directory form of
   §7.1's rule for the rendezvous file — a descriptor applied after creation
   is not the same as one applied at it — and, like that rule, it is
-  confirmed by measurement, not assumed (RT-P8 item 6, still to run).
+  confirmed by measurement, not assumed (RT-P8 item 6, run 2026-12-13,
+  §9.1).
 - **Switching modes** moves or re-syncs the chain data; the uniform pruning
   posture keeps a re-sync bounded.
 - **One default instance per machine and network: the service takes
@@ -390,16 +436,20 @@ type and the minimal required-privilege list (RT-P8 confirms both).
   user's session to look for one. So the rule is symmetric in effect
   rather than in mechanism:
   - **A run-as-me default daemon refuses to start** while a service
-    default instance for its network is answering at the machine-wide
-    rendezvous (§7.1), which every user can read.
-  - **A run-as-me default daemon watches the machine-wide rendezvous**, as
-    it watches its own (§7.1). When a service default instance appears
-    there, it logs why and shuts down cleanly. The service never has to
+    default instance for its network is present (§7.1, "Presence"), which
+    every user can check.
+  - **A run-as-me default daemon watches for the service's presence**
+    (§7.1). The watch is armed before the store opens, checks at once, and
+    then every 5 s, so a service that appears during a store repair is
+    already a stop when the open returns. When a service default instance
+    appears, it logs why and shuts down cleanly. The service never has to
     find it.
-  - **Clients resolve one way during any overlap:** a rendezvous counts
-    only while its listener answers and passes the peer check; if both a
-    service and a run-as-me default answer, "this computer" is the
-    service. A failed peer check on either is still a hard stop (RT-15).
+  - **Clients resolve one way during any overlap:** the service's
+    presence first, then its record, then the owner's socket or pipe. A
+    record counts only once presence says the service is there, so a
+    record a crash left counts for nothing. If both a service and a
+    run-as-me default answer, "this computer" is the service. A failed
+    presence or peer check on either is still a hard stop (RT-15).
 
   The service wins because installing and starting it is the machine
   administrator's deliberate act — the daemon knowing its own
@@ -903,7 +953,7 @@ drives it):
   network id, with no separator and no length prefix — the first part is a
   constant and the second has a fixed length. A testnet
   client cannot complete a handshake with a mainnet daemon. Nettype selects
-  data only (rule 71).
+  data only (rule 171).
 - **Record layer — RE-RULED 2026-10-12 (PR #1034). Step 1 landed in
   PR #1038.** The shared crate is `shekyl-noise`. It holds the AEAD
   primitives (`hash`, `hkdf`, `seal`, `open`), crate-private; the handshake
@@ -1040,7 +1090,7 @@ drives it):
     first note. RT-W10's `tx_submit` method refuses any body for which
     that verdict is false when the body has been read.
   - **Tested through hyper:** every `tx_submit` upload, for a
-    transaction of 0, 1, 26,599, 97,585 and `TX_WEIGHT_LIMIT` bytes, is
+    transaction of 0, 1, 26,599 (RT-P5's smallest), `MAX_PAYLOAD` and `TX_WEIGHT_LIMIT` bytes, is
     exactly `SUBMISSION_RECORDS` records, and the handler has them all open
     before it has the body. hyper flushes once per message in both
     directions, which is RT-P5's registered flush policy, observed. Both
@@ -1093,10 +1143,14 @@ drives it):
        is built (RT-W9 step 5) and pinned by a test. The bounds are
        `MAX_TX_EXTRA` (24,576 bytes of `tx_extra`), `TX_WEIGHT_LIMIT` and
        `MAX_TX_SIZE` (1,000,000), all in `shekyl-wire`.
-     - The largest transaction the wallet builds is 97,585 bytes: 8 inputs
-       and 16 outputs at tree depth 24, from the weight crate's size
-       predictor. A valid transaction may carry more `tx_extra` than the
-       wallet's own do.
+     - CEN-H3 refuses a transaction whose weight is above `TX_WEIGHT_LIMIT`
+       (`shekyl-chain-rules` `rules/tx.rs`), whatever `tx_extra` it
+       carries. A transaction's weight is its serialized length plus the
+       Bp+ clawback, which is never negative, so weight ≥ serialized
+       length, and no valid transaction's serialized length exceeds
+       `TX_WEIGHT_LIMIT`. The input cap (`MAX_FCMP_INPUTS`) is derived from
+       the same limit, so the largest shape the wallet builds sits under
+       it.
      - The submission's body is the transaction base64-encoded in the
        JSON-RPC envelope, `66 + 4 × ⌈n / 3⌉` bytes for a transaction of
        `n` (the `bytes` kind's one encoding, IG-6; measured on the 4.x wire,
@@ -1218,10 +1272,10 @@ internals); the log may be specific.
 
 | Failure | Client can distinguish? | Client says | Daemon log says |
 |---|---|---|---|
-| Client holds a stale or wrong daemon bundle; client is on another network; version mismatch | No — all close after message 1, no reply | "The node at ADDRESS closed the connection without answering. It does not recognise this client's copy of its key, is on a different network, or runs a different version. The node's log records which." | Rate-limited, aggregated per source: "unauthenticated channel handshake from IP: the sender does not hold this node's current key, is on another network, or speaks another channel version" |
-| Client fingerprint not enrolled | Yes — daemon answered, then closed after message 3 | "The node answered but has not enrolled this client. Enroll it on the node with: `shekyl-cli rpc client add FINGERPRINT --ceiling GRANTS`." | "refused unenrolled client FINGERPRINT from IP" — the fingerprint is printed so the operator can enroll it |
+| Client holds a stale or wrong daemon bundle; client is on another network; version mismatch | No — all close after message 1, no reply | "The node at ADDRESS closed the connection before sending its proof. Check daemon-bundle-file, the network, and the channel version against that node. The node's log records which." | Rate-limited, aggregated per source: "unauthenticated channel handshake from IP: the sender does not hold this node's current key, is on another network, or speaks another channel version" |
+| Client fingerprint not enrolled | Yes — daemon answered, then closed after message 3 | "The node answered but has not enrolled this client. Enroll it on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "refused unenrolled client FINGERPRINT from IP" — the fingerprint is printed so the operator can enroll it |
 | Client fails the post-quantum confirmation (first record does not decrypt) | Yes — closed after message 4 | "The node rejected this client's identity. Its key files may be damaged; regenerate and re-enroll." | **Warning:** "client FINGERPRINT from IP passed classical authentication and failed post-quantum confirmation" — security-significant |
-| Message 2 does not decrypt at the client | Yes | "Something answered at ADDRESS that is not the node you enrolled with. Do not connect; check the address." No retry | Nothing — a daemon with a different key never sends message 2 |
+| Message 2 does not decrypt at the client | Yes | "Something answered at ADDRESS that is not the node in daemon-bundle-file. Do not connect; check the address and obtain the bundle from your node." No retry | Nothing — a daemon with a different key never sends message 2 |
 | Requested grant exceeds the ceiling | Yes — message 4 carries the ceiling, and the client clamps its request to it | "Connected with GRANT; this client is enrolled for at most CEILING." | "client FINGERPRINT requested REQUEST, granted GRANT" |
 | A call for host-only data or an armed test lever from an enrolled key, whatever its ceiling | Yes | "METHOD is served only on the node's own computer, to its administrator." | — |
 | A request over a resource bound (§6.3) | Yes | "This request asks for N; the node serves at most LIMIT per request." Never truncated | — |
@@ -1229,9 +1283,14 @@ internals); the log may be specific.
 | A call outside the connection's grant | Yes | "This connection is not granted METHOD (granted: GRANT)." — never "method not found" | — |
 | Handshake deadline expired | Yes, after one retry with a fresh ephemeral that also ran out (§4.3) | "The node did not complete the handshake in time." | Timeout, with the stage reached |
 | The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | Aggregated: "answered N handshakes busy in the last minute (budget: B a second)" |
-| Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
-| Starting a run-as-me default daemon while a service default instance answers for its network | (Daemon, at start) "A Shekyl node is already running on this computer as a service for NETWORK." Refuses to start | Same line |
-| Session closed by revocation (§5) | Yes | "The node revoked this client's enrollment." | "revoked FINGERPRINT; closed N open sessions" |
+| Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — the service is present and both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
+| Starting a run-as-me default daemon while a service default instance is present for its network | Yes — presence | (Daemon, at start, `config.service.present`) "a Shekyl node is already running on this computer as a service for NETWORK (STATE); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`". Refuses to start, exit 2 | Same line |
+| The service says it serves no client now (starting, stopping, or on Windows another state but stopped and running) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service and is starting. Try again shortly." (or stopping, or not serving clients). The client tries nothing else | — |
+| The service is present and cannot be confirmed now (its presence socket's queue is full, it said no state in time, any other error the check cannot name) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service, and whether it is serving cannot be told now: WHY. Try again shortly." The client tries nothing else. A run-as-me daemon at start refuses, each with its own code (`config.service.presence.queue-full`, `.no-state`, `.error`) | A run-as-me daemon already running logs "CODE: a service node for NETWORK is on this computer and cannot be confirmed now: WHY; this node keeps running" once per change, and never stops for it |
+| The service runs with no record | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service with its channel off: no wallet can reach it." `shekyl-cli` still reaches its console leg | — |
+| The computer is shutting down (Windows) | Yes — presence | A run-as-me daemon at start refuses (`config.service.presence.shutting-down`) | A run-as-me daemon already running takes the normal stop, clean: "presence.shutting-down: this computer is shutting down; shutting down" |
+| The check finds something wrong at the service's place (a denied check, another account at its place, a state this build does not know) | Yes — presence | Client, each with what was found: "This computer's Shekyl service node could not be checked: access was denied. Not connecting.", "Something other than this computer's Shekyl service node is at its place. Not connecting.", or "This computer's Shekyl service node says a state this build does not know. Not connecting." A run-as-me daemon at start refuses (`config.service.presence.denied`, `.owner`, `.state`) | A run-as-me daemon already running stops, and its exit fails: "CODE: WHAT: FOUND; the daemon stops" |
+| Session closed by revocation (§5) | Yes | "The node revoked this client's enrollment. Enroll it again on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "revoked FINGERPRINT; closed N open sessions" |
 
 **The local leg and target resolution (RT-15).**
 
@@ -1240,7 +1299,7 @@ internals); the log may be specific.
 | Target "this computer", no rendezvous for this user or the machine on this network | "No Shekyl node is running on this computer for NETWORK." If a rendezvous exists for another network: "A node is running for OTHER_NETWORK." | — |
 | Rendezvous present, nothing listening (the daemon stopped without cleaning up) | "The Shekyl node on this computer is not running (it stopped unexpectedly). Start it again." The stale rendezvous is reported, not treated as a fault | The next start replaces it |
 | A daemon was just started and has not published its rendezvous yet | Nothing — the client waits for the publication (an event, not a poll that fails), bounded by the daemon's startup; on expiry: "The node did not finish starting. Its log records why." | Startup progress |
-| Unix: no per-user session directory (started under `sudo -u`, cron, or a container) | (Daemon, at start) "This node has no place for its local socket: there is no login session. Install it as a service, keep your session alive after logout (`loginctl enable-linger`), or name a socket directory." Refuses to start | Same line |
+| Unix: no per-user session directory (started under `sudo -u`, cron, or a container; on FreeBSD, always) | (Daemon, at start) "This node has no place for its local socket: there is no login session." Then the ways forward this platform has. On Linux: install it as a service, name a socket directory, or, if the host runs systemd-logind, keep your session alive after logout (`loginctl enable-linger`). On macOS and FreeBSD: install it as a service, or name a socket directory. Refuses to start | Same line |
 | An explicit socket directory is not owned by this user, is not private to it, or cannot hold a socket | (Daemon, at start) "The socket directory PATH cannot be used: REASON." Refuses to start; never adopts or repairs it | Same line |
 | An instance name that breaks the naming rule (§7.1) | (Daemon, at start) "An instance name is 1 to 16 lower-case letters, digits or hyphens, starting with a letter or digit." For `default`: "'default' names the default instance and cannot be an instance name." Refuses to start | Same line |
 | Unix: the daemon's socket or its directory disappears while it runs (the session ended, or something removed it) | Clients: "No Shekyl node is running on this computer for NETWORK." — accurate, because the daemon has stopped | "local socket PATH is gone (REASON); shutting down" then a clean shutdown |
@@ -1248,7 +1307,7 @@ internals); the log may be specific.
 | Service mode: the console key file is missing, unreadable by this user, or damaged | "This command needs the node's console key, which is missing or cannot be read. Run it as an administrator; if the key is lost, stop the node and reset it (§5)." Never falls back to another leg | — (the daemon is not contacted) |
 | A listener answers at the rendezvous and **fails the peer check** (wrong owner, wrong integrity level) | "Something other than your Shekyl node is answering at its local address. Not connecting." Hard stop; no retry, no other leg | — (the daemon is not the party answering) |
 | Windows: the daemon runs for this user in **another logon session** (the pipe admits its own session only) | "Your Shekyl node is running in another sign-in session and can only be reached from there." Known from the rendezvous before dialling | — |
-| Target "this computer" is a service, and this client is not enrolled | As the channel's not-enrolled row: "The node answered but has not enrolled this client. Enroll it with: `shekyl-cli rpc client add FINGERPRINT --ceiling GRANTS`." | "refused unenrolled client FINGERPRINT from IP" |
+| Target "this computer" is a service, and this client is not enrolled | As the channel's not-enrolled row: "The node answered but has not enrolled this client. Enroll it on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "refused unenrolled client FINGERPRINT from IP" |
 
 ---
 
@@ -1274,10 +1333,8 @@ R0 RT-7 stands: generated material only, never typed from memory.
 - **Enrollment and revocation are operator actions over the channel**:
   the methods `rpc_client_add`, `rpc_client_set`, `rpc_client_remove` and `rpc_client_list`, with `shekyl-cli`'s words `rpc client add <fingerprint> --ceiling <grants>` and the rest (`INPUT_GRAMMAR.md` IG-Q87; a ceiling is stored as its expanded grants, never as a preset's name).
   `rpc_bundle_show` gives the daemon's public bundle. No CA, no issuance key (R0 RT-4's
-  argument carries over). The plaintext listeners do not serve these
-  methods. The admin listener is reachable by any local account until
-  RT-W12 retires it (RT-O33), and an enrollment made there would outlive
-  that listener. A run-as-me daemon's owner enrolls on the owner's socket;
+  argument carries over). The plaintext view listener does not serve these
+  methods. A run-as-me daemon's owner enrolls on the owner's socket;
   a service's administrator enrolls with the console key, over the channel
   on the service's console leg (§7, RT-O37).
 - **Who may enroll, and how far (RULED, RT-O9.1).** Enrollment is the `enroll`
@@ -1390,7 +1447,7 @@ network, never a node.
 | `chain` | Chain reads: `chain_height`, `block_header_show` and `block_header_list` (including their `pow` switch, RT-O9.4), `block_show`, `block_list`, `tx_show`, `tx_list`, `chain_spent`, `fee`, `chain_coinbase_sum` (a public chain fact; moved from the admin set, RT-O9.4), `curve_show`, `archival_claim_show`, `shard_coverage`, `shard_fetch` (public, closed history; moved from `node`, `INPUT_GRAMMAR.md` IG-Q91, and bounded by §6.3's shard-fetch permit); and `daemon_status`'s chain fields (`difficulty`, `difficulty_cumulative`, `block_weight_max` and `block_weight_median`, `tx_count`, the difficulty target in seconds (`block_spacing`), `time_adjusted`, emission and economics fields) |
 | `pool` | The **relayed** pool: `txpool_list`, `txpool_stats`; `daemon_status`'s `txpool_count`, counting relayed entries. Entries not yet relayed are in no grant (host-only, RT-O9.3) |
 | `health` | Whether this node is usable now (`version` is under no grant: every authenticated caller may call it, [`RPC_WIRE.md`](RPC_WIRE.md) RW-Q6): from `daemon_status`, the chain tip (`height`, `hash`), `target_height`, `synchronized`, `syncing`, `offline`, `degraded`, **`peered`** (a boolean, RK-D14 — never a count), `writer` (IG-Q92), `hiding` (an address-hiding session exists now, with no pin state; `INPUT_GRAMMAR.md` IG-Q67), the protocol contract version (the network comes from `version`); `option_show`, whose rows are each present only when the connection holds the grant the row names (§6.4, RT-O24) |
-| `status` | **A level of `health`, not a separate entity: holding `status` holds `health`** (ruled 2026-10-24; Health and Status are levels of detail of one node state, and Status includes everything Health carries). Facts about **this node**, each a fingerprint: the Tor posture, `origination`, the sync connectors and the managed Tor object (`INPUT_GRAMMAR.md` Part E); build revision (`revision`); start time (`started`); free space and database size; the hasher's RandomX cache places (`randomx_cache_places`, a count: an upper bound on the RandomX cache memory at 256 MiB a place, never a reading of it, [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6); aggregate inbound and outbound peer counts; RPC connection count; `txpool_retired` (IG-Q74); alt-blocks count (`alt_count`), `chain_alt`; `p2p_stats`; `option_show`'s `status` rows, this node's rate limits and log settings (§6.4) |
+| `status` | **A level of `health`, not a separate entity: holding `status` holds `health`** (ruled 2026-10-24; Health and Status are levels of detail of one node state, and Status includes everything Health carries). Facts about **this node**, each a fingerprint: the Tor posture, `origination`, the sync connectors and the managed Tor object (`INPUT_GRAMMAR.md` Part E); build revision (`revision`); start time (`started`); free space and database size; the hasher's RandomX cache places (`randomx_cache_places`, a count: an upper bound on the RandomX cache memory at 256 MiB a place, never a reading of it, [`RANDOMX_CACHE_ACTOR.md`](RANDOMX_CACHE_ACTOR.md) §5.6); aggregate inbound and outbound peer counts; RPC connection count; alt-blocks count (`alt_count`), `chain_alt`; `p2p_stats`; `option_show`'s `status` rows, this node's rate limits and log settings (§6.4) |
 | `peers` | The graph: `peer_connections`, `sync_status`, `peer_list`; `daemon_status`'s `connector` map of socket counts and peerlist sizes (IG-Q82); `option_show`'s `peers` rows: the peer, closed-peer and ban rows (§6.4) |
 | `submit` | `tx_submit` |
 | `mining-work` | An external miner's loop: `block_template`, `block_submit`, `pow` (a computation service; moved from the admin set, RT-O9.4) |
@@ -1437,12 +1494,12 @@ can contain either.
   (ruled 2026-10-14, §6.4) are not production capabilities. The regtest
   harnesses depend on `dev_block_generate`
   (`engine/gf7_sealing_run.rs:94`, `engine/daemon_observability.rs`), so
-  RT-W10 carries an **armed-and-pinned override** (rule 71): an explicit
+  RT-W10 carries an **armed-and-pinned override** (rule 171): an explicit
   start switch, `dev-rpc`, logged at every start; when armed, the levers
   are served to the host's administrator only. The switch is the only thing
   that enables them; the network type never does. The switch is refused on
   mainnet with its own error (`INPUT_GRAMMAR.md` IG-Q49): the network type
-  can only restrict the switch, never select the behaviour, so rule 71 and
+  can only restrict the switch, never select the behaviour, so rule 171 and
   IG-Q49 both stand as written (RT-O36, ruled 2026-10-25). `dev_chain_pop`
   has three users, all served there: the regtest roll-back helper, the
   Python framework and the CT-2 fixture generator (§6.4).
@@ -1602,7 +1659,7 @@ What a caller **may** ask for is its grant. How **much** work one request
 may cost is this policy. They are separate: today's restriction encodes
 both as authority, which is why an expensive public fact
 (`chain_coinbase_sum`) and a computation service (`pow`) sat behind
-the admin listener.
+full-access authority.
 
 - **What is bounded:** the four batch caps
   ([`methods.rs:249-255`](../../rust/shekyl-daemon-rpc/src/methods.rs):
@@ -1629,7 +1686,9 @@ the admin listener.
   - Bounded callers share one hash budget, the handshake budget's shape
     (`charges ≤ share × elapsed + capacity`). The share is a quarter of
     one core. One charge is `HASH_CPU_NANOS`, the header series' thread-CPU
-    99th percentile, 1,290,885,199 ns. A one-second burst of the share
+    99th percentile, 1,334,831,554 ns (re-measured 2026-12-05 on the
+    floor of record at rustc 1.97.1, compiled on the device,
+    [`rt_w10_hash_series_20261205.md`](../benchmarks/rt_w10_hash_series_20261205.md)). A one-second burst of the share
     cannot pay that charge, so the bucket holds one hash. A `pow`
     spends that hash after the seed's cache is held and before RandomX.
     A `pow` while the bucket is empty is `OverResourceBound`,
@@ -1642,13 +1701,17 @@ the admin listener.
     and then runs on the blocking pool. The permit is one because a cold
     read waits on disk. It does not pay the hash budget. The host's
     administrator does not take the permit.
-- **Header-read, idle, and a stalled response write.** The header-read
-  bound is the message-1 deadline, 4 seconds, on every listener. A
-  plaintext listener speaks HTTP/1 only and uses hyper's one timer for that bound and for idle,
-  so idle is 4 seconds there too. A channel connection does not set that
-  timer: idle is the record stream's, one hour, and a record already started still fails after 4 seconds
-  without progress. A response write that makes no progress for 4 seconds
-  closes the connection, on every listener.
+- **Header-read, one request per plaintext connection, and a stalled
+  response write.** The header-read bound is the message-1 deadline, 4
+  seconds, on every listener. A plaintext connection (the daemon's
+  plaintext listeners, the tunnel's local listener) speaks HTTP/1 only and
+  carries one request: its answer says `Connection: close`, and the
+  connection closes. None is kept idle, so no client's pool, whatever it
+  keeps, sends on one as the listener closes it and loses the request
+  unanswered, which makes a submit ambiguous. A channel connection does not set that timer: idle is the record
+  stream's, one hour, and a record already started still fails after 4
+  seconds without progress. A response write that makes no progress for
+  4 seconds closes the connection, on every listener.
 - **Sessions per client key** (RT-O37, ruled 2026-11-15). One key holds at
   most `SESSIONS_PER_CLIENT` (4, `shekyl-rpc-channel`) live channel
   sessions; the console key too. The count is read where a session joins
@@ -1669,8 +1732,8 @@ the admin listener.
   is a compromised enrolled host on that network, the internet-facing
   website tunnel the likeliest, filling the connection limit with silent
   connections to lock the administrator out of revoking it. The owner's
-  reserve also covers local accounts reaching the plaintext view listener
-  until RT-W12. A channel connection is identified only at message 3, so
+  reserve also holds against local accounts filling the shared pool through
+  the plaintext view listener. A channel connection is identified only at message 3, so
   the console's reserve is reached through a leg only an administrator can
   open, not through a peer address: an onion service or a tunnel ending on
   the daemon's host delivers a remote client from loopback too.
@@ -1937,7 +2000,7 @@ the Python framework (`daemon.py:217-221`) and the CT-2 fixture generator
 key; paired with an eclipse, it lets someone rewind a node and then feed
 it a chain. RT-W10 step 1 built it: the row's policy is `Armed`, and
 `admit_armed` lives beside that policy (`shekyl-rpc-types` `methods.rs`).
-The HTTP request's authority admits it there, on the admin listener with
+The HTTP request's authority admits it there, on the owner's leg with
 the start switch set
 ([`authority.rs`](../../rust/shekyl-daemon-rpc/src/authority.rs)); the
 router test `pop_blocks_needs_the_armed_switch` holds that gate. The
@@ -1986,7 +2049,11 @@ a demonstrated operator recovery need returns it as a ruled capability.
   listens on the channel at a leg only its account and an administrator
   can open, as the owner reaches a run-as-me daemon on one only it can
   open: on Unix the socket `rpc-console.sock` in the network's data
-  directory (inside the `0700` data home; the socket `0600`), replaced at
+  directory, which must be the service account's alone (the socket `0600`
+  from before it listens, through the listeners' shared bind; the daemon
+  makes the data directory `0700` and refuses an existing one others can
+  enter, `config.data-dir.exposed`, since it also holds the console's key;
+  Rick, 2026-11-22), replaced at
   start under the exclusive lock and removed at a clean stop; on Windows a
   pipe under a fresh random name with the data home's ACL (the service
   account and Administrators), named in `rpc-console.pipe` beside the
@@ -1999,9 +2066,10 @@ a demonstrated operator recovery need returns it as a ruled capability.
   leg at its fixed name in the data directory. The service record's TCP
   address is not the console's way in; it serves every other local client.
 - **A service's data home (Rick, 2026-11-14, amending IG-Q36 and §7.1).**
-  A fixed root per platform: `/var/lib/shekyl` on Linux (the unit's
-  `StateDirectory=shekyl` with `StateDirectoryMode=0700`; the unit passes
-  no `data-dir`), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
+  A fixed root per platform: `/var/lib/shekyl` on Linux (the package's
+  `tmpfiles.d` entry, the account's at mode 0700; the unit passes no
+  `data-dir`, and its `StateDirectory=shekyl/%i` is the network's data
+  directory inside the home), `/var/db/shekyl` on FreeBSD (the rc.d script's prestart
   makes it at mode 0700; the script passes no `data-dir`) and on macOS
   (the installer's), `%ProgramData%\shekyl` on Windows (the service
   account and Administrators only). The launch-recipe
@@ -2010,7 +2078,9 @@ a demonstrated operator recovery need returns it as a ruled capability.
   checks it and never creates it: it exists, is not a link, is owned by
   the daemon's account, has mode 0700 (on Windows that ACL), and the
   daemon is not root; otherwise `config.service.root` names the
-  condition. An explicit `data-dir` with `service` gets the same checks.
+  condition. A service takes no `data-dir` (Rick, 2026-12-11): its data
+  directory is always `<network>` in this home, so its clients find its
+  console where the daemon's own paths put it.
 - **The channel listener is off by default (Rick, 2026-11-14).**
   `rpc-listen` is `none` unless the operator gives it: no channel port is
   ruled. A service always publishes its machine-wide rendezvous (§7.1;
@@ -2021,13 +2091,14 @@ a demonstrated operator recovery need returns it as a ruled capability.
   A start replaces a record a previous run left at its path, so a crash's
   leftover never names the previous endpoint, and announces what the
   record names.
-  Until RT-W12, a same-user tool reaches a run-as-me daemon on the owner's
-  socket or the plaintext admin listener. A service's shell words use its
-  console leg; a wallet reads the service record and names the view
-  listener, and dials nothing the record names (RT-W10 step 5). **RT-W12
-  rules the channel port and gives a service a loopback channel listener
-  by default before it retires the plaintext admin listener.**
-- **Every new surface is Rust-owned** (rule 20). The channel listener's
+  A same-user tool reaches a run-as-me daemon on the owner's socket. A
+  service's shell words use its console leg. A service listens on a
+  loopback channel at its network's channel port by default, and its
+  record names it; a wallet on the machine reaches the service there with
+  this account's enrolled key (RT-W12 D7). No plaintext listener serves a
+  wallet: the full-access one is deleted, and the view listener holds the
+  `view` preset alone (RT-O33).
+- **Every new surface is Rust-owned** (`RULE_20_RUST_VS_CPP`). The channel listener's
   flags, the key paths, the enrolled set, and `rpc client add` / `rpc client remove`
   are parsed, stored and served in `shekyl-daemon-rpc`. Nothing is added
   to C++ `rpc_args` or `core_rpc_server`; the C++ RPC bind and restricted
@@ -2068,7 +2139,7 @@ supported configuration (Rick, 2026-11-19; `INSTALLATION_GUIDE.md`,
 "Supported storage"). A stale record, which a crashed daemon
 left, is replaced by the publish the same way, never removed beside it.
 Every rendezvous path is keyed by the genesis-derived network id, not a
-nettype name (rule 71), so daemons of different networks coexist and a
+nettype name (rule 171), so daemons of different networks coexist and a
 client never reaches the wrong network's node.
 
 - **Unix, run-as-me:** the socket itself, one file per daemon, directly
@@ -2079,15 +2150,17 @@ client never reaches the wrong network's node.
   object there — so the name needs no secret component. **RULED (2026-10-09): the directory lives under
   the per-user session directory, and the daemon's life is its
   rendezvous's.**
-  - **Where.** Linux: `XDG_RUNTIME_DIR`. macOS:
-    `confstr(_CS_DARWIN_USER_TEMP_DIR)`, which has no `XDG_RUNTIME_DIR`.
-    Each is local to the machine, private to the user, and cleared with
-    the session or at reboot — run-as-me's own lifetime (RT-16).
-  - **Neither exists** — under `sudo -u`, cron, and most containers. The
-    daemon refuses to start and names the three ways forward: service mode,
-    for a daemon meant to run unattended; `loginctl enable-linger`, for an
-    operator deliberately keeping a run-as-me daemon past logout; or an
-    explicit socket directory.
+  - **Where.** Linux: `/run/user/<uid>`, read from the platform and never
+    from `XDG_RUNTIME_DIR` (IG-Q14). macOS:
+    `confstr(_CS_DARWIN_USER_TEMP_DIR)`. FreeBSD has none. Each is local
+    to the machine, private to the user, and cleared with the session or
+    at reboot — run-as-me's own lifetime (RT-16).
+  - **Neither exists** — under `sudo -u`, cron, most containers, and
+    always on FreeBSD. The daemon refuses to start and names the ways
+    forward this platform has (IG-Q104): service mode, for a daemon meant
+    to run unattended, or an explicit socket directory, everywhere; and on
+    Linux, if the host runs systemd-logind, `loginctl enable-linger`, for
+    an operator deliberately keeping a run-as-me daemon past logout.
   - **An explicit, operator-named socket directory — RULED (decision
     authority, 2026-10-09).** CI runners and other session-less test hosts
     have no runtime directory, and the regtest harnesses start `shekyld`
@@ -2231,8 +2304,8 @@ client never reaches the wrong network's node.
   address and the daemon's public bundle only when the channel is on, and
   the view listener's endpoint only when that listener is on
   (`shekyl-rpc-rendezvous`'s `ServiceRecord`, format 2). A wallet on the
-  machine reads it only to tell a service from no node: it dials nothing it
-  names, and says what to set (RT-W10 step 5).
+  machine dials the loopback channel it names, pinning the bundle, and is
+  refused when the record names no channel (RT-W12 D7).
   `<name>` is the RT-O10 derivation — the same function and the same
   known-answer test as the Unix socket and the Windows rendezvous file.
   **The service's rendezvous directory is fixed per platform and separate
@@ -2252,18 +2325,49 @@ client never reaches the wrong network's node.
   condition (`config.service.rendezvous`), so a non-service account that
   gives `service` is refused. **On Windows the record is a registry
   value** (amended 2026-11-18, withdrawing the 2026-11-14
-  `%ProgramData%\shekyl\rendezvous` directory). On Windows the service's rendezvous record is a registry value under `HKLM\SOFTWARE\Shekyl\Rendezvous`, always in the 64-bit view, named for the network and instance as the file is elsewhere (Rick, 2026-11-18). **The threat that decided it:** a local account can hold a world-readable file open without delete sharing, and then nothing can replace or remove it, so any local account could block the service's publish; a registry value is written whole and removed whatever readers hold the key. The value is written at each publish and removed at a clean stop only while it still holds this daemon's record. The Windows installer creates the key, once, together with the service account (RT-W14), with its final DACL: owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write; no installer amends an existing key's DACL. The daemon checks the key before it publishes and never creates it: a missing key, or one whose owner, readers or writers differ, refuses the start (`config.service.rendezvous-key`), naming the key and what its DACL must be, as `config.service.root` names the data home. `shekyl-rpc-rendezvous` keeps one reader API over the value and the file. Nothing publishes or reads it until RT-W14 builds the Windows service. RT-P8 measures
-  it when RT-W14 builds the service (item 8). **A client that cannot open a service's record for lack of access
+  `%ProgramData%\shekyl\rendezvous` directory). On Windows the service's rendezvous record is a registry value under `HKLM\SOFTWARE\Shekyl\Rendezvous`, always in the 64-bit view, named for the network and instance as the file is elsewhere (Rick, 2026-11-18). **The threat that decided it:** a local account can hold a world-readable file open without delete sharing, and then nothing can replace or remove it, so any local account could block the service's publish; a registry value is written whole and removed whatever readers hold the key. The value is written at each publish and removed at a clean stop only while it still holds this daemon's record. The Windows installer creates the key, once, together with the service account (RT-W14), with its final DACL: owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write; no installer amends an existing key's DACL. The daemon checks the key before it publishes and never creates it: a missing key, or one whose owner, readers or writers differ, refuses the start (`config.service.rendezvous-key`), naming the key and what its DACL must be, as `config.service.root` names the data home. `shekyl-rpc-rendezvous` keeps one reader API over the value and the file. RT-W14 step 2 built the Windows service that publishes it, and RT-P8 item 8 measured
+  it (§9.1). **A client that cannot open a service's record for lack of access
   reports an access failure, never "not running"**: a denied read is not
   an absent node. A same-user socket or pipe is never served by a
   service.
+- **Presence, every platform** (RT-W14 D5,
+  [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md)
+  §3.1). A record says where the service listens, not that it runs: a
+  crash leaves one behind. So a client reads it only after a presence
+  check says the service is there, and the check reads something only the
+  service could produce. On Linux, FreeBSD and macOS it is a Unix socket
+  beside the record, `shekyl-<name>.presence`, bound before the store
+  opens and the record is published, and released last, after the record
+  is removed and the store has closed (Rick, 2026-12-14). At each
+  connection it sends one byte, the service's own state (starting,
+  running once the record is published, stopping from the start of a
+  stop), and closes; it answers from a thread of its own. The client
+  connects without waiting, takes the peer's uid from the connection
+  (`SO_PEERCRED`, `getpeereid`), requires it to be the directory's owner,
+  the service's account, and only then reads the byte, waiting at most one
+  second and at most the call's remaining time when the caller has a
+  shorter bound. On Windows it is
+  the service manager's state of `shekyld-<network>`, which only an
+  administrator can register and which D1 reports `RUNNING` only once the
+  record is published. Absent is exactly "stopped" or "not found" (a
+  refused connection or no file; `SERVICE_STOPPED` or no such service).
+  Every other state is present, and "starting" is only ever the service's
+  own word, never inferred from a missing record. A full queue (`EAGAIN`),
+  no state in time, or any other error is present and unconfirmed: never
+  a fault, never absence, and it never stops a node. Only a denied
+  access, another account at the place, or an unknown state byte is a
+  fault and a hard stop; on Windows only `ERROR_ACCESS_DENIED` is a
+  fault, and `ERROR_SHUTDOWN_IN_PROGRESS` takes the normal stop
+  (`shekyl-rpc-rendezvous`'s `PresenceAt`, `Presence`).
 - **Named instances.** The rendezvous above is the **default
   instance**: one per user and network, or one per machine and network for
   a service, and the only thing "this computer" resolves to. A daemon
   started with an explicit instance name publishes its rendezvous under
   that name instead and is reached only by a client told the same name. It
   never answers for "this computer" and is never chosen by a client that
-  did not ask for it, so RT-15's single target holds.
+  did not ask for it, so RT-15's single target holds. A service takes no
+  name: it is its machine's one node of the network, at its fixed data
+  directory (Rick, 2026-12-11).
 
   **A name is a label for a second node, not the second node.**
   A named instance needs everything a node owns, and none of it is
@@ -2284,7 +2388,7 @@ client never reaches the wrong network's node.
   installed one, as one user, and without a named form the start-up
   refusal (§4.5) would stop them. The name is the operator's label, not a
   nettype; the network id still keys the rendezvous, through the hash
-  (rule 71). **RULED (2026-10-09):** the name is 1 to 16 characters from
+  (rule 171). **RULED (2026-10-09):** the name is 1 to 16 characters from
   `[a-z0-9-]`, and its first character is a letter or a digit. The reason
   is typeability: an operator types this name on a command line and reads
   it in a log. It is **not** a path-safety rule — since RT-O10 a name
@@ -2329,7 +2433,7 @@ A small Shekyl binary on the consumer's host:
 - listens on the host's **loopback only** — it is plaintext on that side,
   so RT-14 applies: specific address, never a wildcard — through the same
   listen classifier
-  ([`listen.rs`](../../rust/shekyl-rpc-transport/src/listen.rs));
+  ([`listen/mod.rs`](../../rust/shekyl-rpc-transport/src/listen/mod.rs));
 - **pools channel sessions.** A consumer that does not keep HTTP
   connections alive would otherwise pay §4.1's two round trips and three
   KEM pairs per request. The tunnel keeps a bounded pool of live sessions
@@ -2342,11 +2446,22 @@ A small Shekyl binary on the consumer's host:
   when the daemon closes it; a request beyond the cap waits for a session,
   bounded by the handshake deadline; extra sessions close after
   `EXTRA_SESSION_IDLE` (30 s, an Assumption: 2.16 ms per 30 s is 0.0072 %
-  of a core per extra); RT-P10 measures it under load.
+  of a core per extra); RT-P10 measures it under load. **A local
+  connection beyond the cap waits; it is never closed** (Rick,
+  2026-12-11). The tunnel serves one local connection per session, and it
+  takes a session's place before it accepts the next connection, so a
+  fifth waits in the kernel's accept queue and the tunnel holds nothing for
+  it; the consumer's own timeout bounds that wait, which runs from its
+  connect. Every local listener keeps this order: a Windows pipe's next
+  instance is created only once a place is free.
 
 Any local user on the consumer's host can use its loopback port. Where the
 consumer can speak to a socket, the tunnel offers one (R0 §1.1's
-construction) instead of loopback TCP.
+construction) instead of loopback TCP. The loopback port keeps the browser
+boundary (`RPC_TRANSPORT_POSTURE.md` RT-2; Rick, 2026-12-06), judged before
+a request's body is read, so a web page can neither post to the node
+through it nor, by rebinding a name, read its answers; the socket, which
+no browser reaches, keeps none.
 
 **Built in RT-W11** (`shekyl-rpc-tunnel`; its names are `INPUT_GRAMMAR.md`
 Part K). The pool and the channel's client are `shekyl-rpc-transport`'s
@@ -2360,7 +2475,7 @@ within the handshake deadline, and exits naming the revocation. A socket
 another tunnel answers on is not taken over.
 
 **Packaged (Rick, 2026-11-16).** The binary ships in every release
-archive, beside `shekyl-cli` (`cmake/BuildRust.cmake`; Windows included).
+archive, beside `shekyl-cli` (`rust/xtask/matrix.toml`; Windows included).
 Linux gets a systemd unit and FreeBSD an rc.d script
 (`contrib/packaging/linux/shekyl-rpc-tunnel.service`,
 `contrib/packaging/freebsd/shekyl-rpc-tunnel`): the tunnel runs as its own
@@ -2368,14 +2483,24 @@ account `shekyl-tunnel`, never `shekyl` and never root, with its key in its
 own 0700 state directory, its configuration in a named file, and its
 listener on loopback only. The `.deb` and `.rpm` install the unit without
 enabling it: a tunnel needs a configuration and a key before its first
-start. A stop (SIGTERM) is a clean exit. The unit carries a hardening set
+start. They declare the account (`shekyl.sysusers`: no home, no login,
+never in the daemon's group) and make its configuration directory,
+`/etc/shekyl-tunnel` root:shekyl-tunnel 0750 (`shekyl.tmpfiles`); the
+configuration and the node's bundle live there as root:shekyl-tunnel 0640,
+which the tunnel reads and cannot write. The daemon's `/etc/shekyl` is its
+group's alone. On FreeBSD the directory is `/usr/local/etc/shekyl`, made
+root:shekyl-tunnel 0750 by the rc.d script before every start (the FreeBSD
+daemon's configuration is in `/etc/shekyl`). The tunnel reads its account's
+home only for a default path, so the packaged account, which has none,
+runs on the paths its launcher gives (Rick, 2026-11-21). A stop (SIGTERM) is a clean exit. The unit carries a hardening set
 (Rick, 2026-11-16): no capabilities, IP and local sockets only, W^X kept
 (`MemoryDenyWriteExecute`; the tunnel runs no JIT), the `@system-service`
 system calls, native architecture only, and `UMask=0077`, besides the
 kernel, clock, hostname, namespace, real-time and SUID protections.
 shekyld's unit does not carry it: RandomX's JIT needs W^X off. The
 launch-recipe gate holds both launchers to the tunnel's table, and the unit
-to the hardening set at each directive's value (check 6). Windows and macOS run it as a
+to the hardening set at each directive's value (check 6), and the
+package's account and directory declarations (check 8). Windows and macOS run it as a
 user process; their service support is RT-W14's.
 
 ---
@@ -2384,13 +2509,13 @@ user process; their service support is RT-W14's.
 
 | # | Question | How | Revisits on failure |
 |---|---|---|---|
-| RT-P4 | Is ML-KEM-768 decapsulation in the pinned crate constant-time with respect to the ciphertext, including the implicit-rejection path? | Statistical timing test (dudect-style) over valid, invalid, and adversarially structured ciphertexts on the floor device and on x86, plus a source read of the decapsulation path for secret-dependent branches and divisions. **Met 2026-10-11** under a re-registered method, on the floor device and on a Tiger Lake laptop core; the first registration's floor-device run failed and was traced to its harness (`docs/benchmarks/rt_p4_mlkem_decaps_timing_20261010.md`, `docs/benchmarks/rt_p4_mlkem_decaps_timing_20261011.md`). **Standing check, gated from RT-W9 step 6** (`scripts/ci/check_rt_p4_standing.py`, in the bundled grep gates): it reads the toolchain, the lock-file closure of `fips203` (the crates in the decapsulation image), the recognised keys of `[profile.release]`, `cmake/BuildRust.cmake`, the gitian descriptors and `rust/.cargo/config.toml`. Anything it does not recognise fails on its own and is not also a re-run. It compares each attested run (`docs/benchmarks/rt_p4_attestation.toml`) with the recognised snapshot for its target, and every target that carries rustflags is either one of those runs or an explicit unmeasured row. The laptop's run predates `+crt-static` on the MSVC targets (2026-10-19). The re-run with the shipped flags failed its lines on 2026-10-25 ([`rt_p4_mlkem_decaps_timing_20261023.md`](../benchmarks/rt_p4_mlkem_decaps_timing_20261023.md): `valid-vs-invalid` `|t|` 25.43, `fixed-vs-invalid` 21.72, about 16 to 18 ns at the fastest decapsulations), with the decapsulation code identical by disassembly to the passing build's. **Ruled 2026-10-25:** the difference is an observed platform property, accepted under §4.3's bounds, and **RT-P4 stays met** on the identical code and the floor device's run. The standing check accepts a build whose decapsulation code is disassembly-identical to an attested run, with the comparison committed; a change to that code needs a timing run. At its next required run, the pass line is invalid-vs-invalid differing only in the decrypted message, with valid-vs-invalid reported as information | §4.3; the crate choice for the channel's static key |
+| RT-P4 | Is ML-KEM-768 decapsulation in the pinned crate constant-time with respect to the ciphertext, including the implicit-rejection path? | Statistical timing test (dudect-style) over valid, invalid, and adversarially structured ciphertexts on the floor device and on x86, plus a source read of the decapsulation path for secret-dependent branches and divisions. **Met 2026-10-11** under a re-registered method, on the floor device and on a Tiger Lake laptop core; the first registration's floor-device run failed and was traced to its harness (`docs/benchmarks/rt_p4_mlkem_decaps_timing_20261010.md`, `docs/benchmarks/rt_p4_mlkem_decaps_timing_20261011.md`). **Standing check, gated from RT-W9 step 6** (`scripts/ci/check_rt_p4_standing.py`, in the bundled grep gates): it reads the toolchain, the lock-file closure of `fips203` (the crates in the decapsulation image), the recognised keys of `[profile.release]`, `rust/xtask/matrix.toml`, the gitian descriptors and `rust/.cargo/config.toml`. Anything it does not recognise fails on its own and is not also a re-run. It compares each attested run (`docs/benchmarks/rt_p4_attestation.toml`) with the recognised snapshot for its target, and every target that carries rustflags is either one of those runs or an explicit unmeasured row. The laptop's run predates `+crt-static` on the MSVC targets (2026-10-19). The re-run with the shipped flags failed its lines on 2026-10-25 ([`rt_p4_mlkem_decaps_timing_20261023.md`](../benchmarks/rt_p4_mlkem_decaps_timing_20261023.md): `valid-vs-invalid` `|t|` 25.43, `fixed-vs-invalid` 21.72, about 16 to 18 ns at the fastest decapsulations), with the decapsulation code identical by disassembly to the passing build's. **Ruled 2026-10-25:** the difference is an observed platform property, accepted under §4.3's bounds, and **RT-P4 stays met** on the identical code and the floor device's run. The standing check accepts a build whose decapsulation code is disassembly-identical to an attested run, with the comparison committed; a change to that code needs a timing run. At its next required run, the pass line is invalid-vs-invalid differing only in the decrypted message, with valid-vs-invalid reported as information | §4.3; the crate choice for the channel's static key |
 | RT-P5 | Does hyper/axum run over the record channel at full RPC load? | Two registered parts (RT-O21, sequencing re-ruled 2026-10-12). The size distribution is HTTP message sizes per method on the generated traffic, and the classes are derived from it. The adapter is `shekyl-rpc-stream` over `ClassedRecord`, not the interim framer: a block-batch response larger than one record, backpressure under a slow reader, half-close, a request split across records, observed failing with splitting removed. The flush policy is named in the registration; the record boundaries it produces are observed with the adapter. **Sizes part measured 2026-10-17** ([`rt_p5_rpc_message_sizes_20261017.md`](../benchmarks/rt_p5_rpc_message_sizes_20261017.md)): candidate tables for K = 1 to 8, with K = 3 ruled 2026-10-18 (RT-O6); the record also finds that, in the request direction, every K ≥ 2 puts at least one record of every submission in a class no other request uses (at K = 2 the class-union with every other request is one tail in the smaller class), and for K ≥ 3 a submission's classes are shared with at most two other requests and with none for K ≥ 6, against RT-O6's stated mechanism. **Record-boundaries part observed 2026-10-20 in RT-W9 step 5b** with `shekyl-rpc-stream` through hyper (§4.4): hyper flushes once per message in both directions, the registered flush policy (`hyper_flushes_once_per_message`), and the named edit, splitting removed, fails the block-batch test. The 3.x runs are closed, unedited (Rick, 2026-11-12). **The sizes part is measured again on the 4.x wire** ([`rt_p5_rpc_message_sizes_20261115.md`](../benchmarks/rt_p5_rpc_message_sizes_20261115.md), registered 2026-11-15, run 2026-11-16): both registered runs passed and the determinism check passes. Every request other than a submission is at most 197 bytes. Its two findings are ruled (Rick, 2026-11-16): the `K` = 3 rule rounds to 512, 4,096 and 65,535, and the middle class stays 16,384 until the mainnet reopen, because the trace's block reads come from near-empty testnet blocks (F1, RT-O6 part 1); a submission's body is base64, which RT-O6 part 2 now says, and the padded size is unchanged (F2). This measurement is the one RT-W12's gate names | RT-W9's adapter design |
 | RT-P6 | What does a handshake cost on the floor device (Pi 4), each side? | Time each message and the whole handshake, daemon and client, on the floor device; CPU per unauthenticated message 1; the cost of sealing and opening one record at each response class RT-O6 ruled on 2026-10-18: 512, 16,384 and 65,535 bytes. A submission padded to its fixed size is whole 65,535-byte records and a tail, so its cost follows from the largest class's. **Measured 2026-10-19 on the floor device** ([`rt_p6_handshake_cost_20261018.md`](../benchmarks/rt_p6_handshake_cost_20261018.md)): both sides about 2.16 ms of CPU per handshake, 4.3 ms together at the 99th percentile; a stranger's message 1 costs the daemon 818.5 µs at the 99th percentile; the handshake deadlines come from measured onion and clearnet round trips (RT-P9), not from this run (ruled 2026-10-20); the amplification is answered by mac1 and a handshake budget sized from it (§4.3); the client's 2.16 ms is an input to RT-W11's pool. **The stranger re-measured with mac1 on 2026-10-20** ([`rt_p6_mac1_stranger_20261020.md`](../benchmarks/rt_p6_mac1_stranger_20261020.md)): a message 1 without the bundle costs the daemon 34.1 µs at the 99th percentile, refused at mac1; the daemon's whole handshake with mac1 is 2,163.8 µs, the cost the budget now charges | §4.3's amplification bound and the handshake budget's charge; the tunnel pool size (RT-W11). The handshake deadlines come from RT-P9, not from this probe |
 | RT-P7 | Does `hybridXK`'s canonical token order (§4.1) reach the property each stage claims? | ProVerif model: daemon authentication at message 2, client authentication classical at message 3 and hybrid at the first record, secrecy of the transport keys, client-identity hiding — each query observed **failing** under a named edit (e.g. remove `skem` from message 1; move it after `e`; remove `se` from message 3) before its success is trusted | §4.1; **gates RT-W9** |
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
-| RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | The tunnel on the development workstation against a daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, the wait for a session at each percentile, handshakes per minute on the daemon, and the daemon's CPU. The registration fixes the rates and the pass lines before the run. Registered by RT-W11's pre-flight (Rick, 2026-11-15); it does not block RT-W11 | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
+| RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
 
 ---
 
@@ -2428,39 +2553,208 @@ user process; their service support is RT-W14's.
   low-integrity read; an inherited label and an `icacls`-applied label both
   carry `NW` only and admit it, while appearing as a Medium label.
 - **Item 4 — Windows callers today:** the Windows build produces
-  `shekyld.exe`; the wallet stack is linked into
+  `shekyld.exe`, `shekyl-cli.exe` and `shekyl-wallet-rpc.exe`; the wallet
+  stack is also linked into
   the GUI (`src-tauri` path-depends on `shekyl-engine-core`,
   `shekyl-rpc-client`, `shekyl-scanner`; its embedded engine builds its
   daemon client from the same address). Three consumers, one leg: the GUI's
   own daemon RPC (including mining control), the GUI's embedded engine, and
   `shekyld <command>` — all same-user, all on the owner-only pipe. Nothing
-  on Windows uses the channel in run-as-me mode. When WP-W5 ships
-  `shekyl-cli` and `shekyl-wallet-rpc` on Windows (`BuildRust.cmake:390-414`
-  gates them today), they join as same-user callers; the design does not
+  on Windows uses the channel in run-as-me mode. `shekyl-cli` and
+  `shekyl-wallet-rpc`, which ship on Windows since WP-W5, are same-user
+  callers too; the design does not
   change.
-- **Item 5 — partly:** the restricted service-SID type is in production use
-  for network-listening services (9 of 334 on the box, including the
-  firewall's; `NetTcpPortSharing` is the closest precedent: listening,
-  restricted, one privilege). All run as LocalService; the **virtual-account
-  half is unrun** (needs elevation).
-- **Item 6 — partly, and the default is wrong for RT-16:** a fresh
-  `%ProgramData%` subdirectory inherits `BUILTIN\Users` write, so the
-  installer must break inheritance explicitly. `NT SERVICE\shekyld` does
-  not resolve before the service exists, so the service is registered
-  first and the directory created after. Any unelevated user can pre-create
-  `%ProgramData%\<name>`, and as its owner keeps the right to rewrite its
-  DACL — so re-asserting the ACL on an existing directory is not enough.
-  **The installer never adopts an existing path:** one it did not create
-  in this run is moved aside, reported, and replaced by a fresh directory
-  owned by Administrators, created **with** its protected descriptor and
-  not tightened after creation (RT-16 — ruled, and still design reasoning
-  rather than measurement: the ownership point and the atomic creation are
-  what RT-P8 item 6 has yet to observe). The lane's own
-  run broke inheritance after creating the directory, which is the order
-  RT-16 now rules out. The real service ACL is unrun (needs elevation).
 - **Not runnable yet:** item 1 is blocked on RT-W10 — no rendezvous exists
   in the tree, and the lane declined to substitute a model and report it as
-  item 1; item 7 is unimplemented.
+  item 1. Items 5 to 8 are below.
+
+**Items 5, 6 and 8 (2026-12-13, at `ed9f44604d`, RT-W14 step 2).** Run
+elevated on a Windows host of the estate, on the service
+`shekyld-regtest` that `shekyl-cli service daemon install` made from the
+release-profile build of that head. The probes' unprivileged caller is a
+`runas /trustlevel:0x20000` (basic-trust) token of the host's own account:
+its Administrators group is deny-only, at High integrity. It is not a
+second standard account.
+
+- **Item 5 — the service account.** The service runs as
+  `NT SERVICE\shekyld-regtest`, start `AUTO_START (DELAYED)`, service-SID
+  type `RESTRICTED`, required privileges `SeChangeNotifyPrivilege` alone;
+  failure actions restart after 10 s and then 60 s, reset after a day, and
+  apply to a non-crash failure too. The bundled `tor.exe`, from the
+  install's own `tor` directory, is the daemon's child. Both processes'
+  tokens: user the service account, four restricted SIDs (the service
+  SID, Everyone, the logon session, `WRITE RESTRICTED`),
+  `SeChangeNotifyPrivilege` only, High integrity. The node reached "holding
+  its own transactions" with Tor managed, at an uptime of 13 s. A
+  managed Tor ends when the daemon's process is ended from outside, 0.3 s
+  after it. (The Windows lane's survey of 2026-10-08 found the restricted
+  type on 9 of 334 services on its box, all LocalService;
+  `NetTcpPortSharing`, listening, restricted, one privilege, is the
+  nearest.)
+- **Item 6 — the data home.** The fresh `%ProgramData%\shekyl` reads back
+  owner Administrators and the protected DACL
+  `P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;S-1-5-80-0)` (SYSTEM and
+  Administrators full, `NT SERVICE\ALL SERVICES` read and traverse on the
+  root alone); the network directory `regtest` grants SYSTEM,
+  Administrators and the service SID full control, protected. The
+  unprivileged caller can neither list nor create a file in either. A
+  fresh `%ProgramData%` subdirectory inherits `BUILTIN\Users` write, and
+  `NT SERVICE\shekyld-<network>` resolves only once the service exists,
+  so the installer registers the service first and creates the directory
+  with its descriptor in the one call. Any unelevated account can
+  pre-create the path and, as its owner, rewrite its DACL, so the installer
+  never adopts a path it did not create in this run.
+  - **A squat:** the unprivileged caller made `%ProgramData%\shekyl` (its
+    owner, with a planted file in `regtest`); the install moved it aside to
+    `shekyl.untrusted-<n>`, said so, and made a fresh one. The planted file
+    is in the aside.
+  - **A racer:** the unprivileged caller looping the creation of the root,
+    the network directory and a file in each, around an install, three
+    rounds of 3,566, 9,821 and 3,936 attempts. Round 2: the install moved the
+    racer's root aside and finished; the root and network directory read
+    back the installer's descriptors and hold the node's files alone.
+    Round 1: the root reappeared while the install ran; the install moved
+    it aside, refused ("it appeared while the install ran; install again")
+    and undid itself. Round 3: the move aside was denied while the racer
+    held handles inside, and the install refused. No round left a service
+    on a root the installer did not make.
+- **Item 8 — the rendezvous record.** The key
+  `HKLM\SOFTWARE\Shekyl\Rendezvous` reads owner Administrators and
+  `P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)`; its network subkey adds
+  the service SID with write (`CCDCSWRPRC`), and nothing else may write.
+  - The unprivileged caller reads the record and `shekyl-cli daemon status`
+    answers; opening the record for write, creating a subkey under the
+    network key and creating a network key beside it are each refused.
+  - A reader holding the network key open across a stop (6.5 s) and a start
+    (1.2 s) blocks neither: the record goes at the stop and comes back,
+    under the same name, at the start.
+  - With `Users` read removed from the network key, the unprivileged
+    caller's read is refused, and `shekyl-cli` reports that it could not
+    open the channel, naming the record and "Access is denied", not that
+    the node is not running.
+  - With `Users` given full control, and with the network key deleted, the
+    start is refused: the service stops with
+    `ERROR_SERVICE_SPECIFIC_ERROR` and code 2, and the node log names the
+    key and what is wrong with it ("`S-1-5-32-545` may write it"; "it does
+    not exist") and what its DACL must be.
+- **Stopping a service that is still starting** (RT-W14 D1). With the
+  store marked unclosed and its open repairing a 15 GB file (start
+  pending, checkpoint 5), `sc stop` returns at once and the service reads
+  `STOPPED` with exit 0, the process gone, the service manager's log
+  showing the stop and no failure; `shekyl-cli service daemon remove` in
+  the same state succeeds in 0.1 s. The same removal on a daemon that
+  takes no stop while starting (that head's cli on the previous head's
+  daemon, run at `7c45ae1092`) ends its process, says so, and the service,
+  marked for deletion first, does not restart.
+
+**Item 7 (2026-12-14, at `d06ac99c0e`, RT-W14 step 3).** The side-by-side
+refusal, the watch and the clients' precedence, on a Windows host of the
+estate and on a Linux build host, each on a real regtest service made from
+the release-profile build of that head. On Windows the service is the one
+`shekyl-cli service daemon install` makes; on Linux it is a transient
+systemd unit running as a system account `shekyl`, with `/var/lib/shekyl`
+and `/run/shekyl`. Each run-as-me node is the host's login, offline on
+Linux, with Tor managed on Windows. Every refusal below ends its line with
+its code; on Linux each exits 2 (the Windows script did not keep the exit
+codes).
+
+- **Windows, the watch.** A run-as-me node was serving when the install
+  began. It stood down 8.8 s later, saying "a service node for regtest is
+  now starting on this computer; shutting down": the watch read
+  `START_PENDING`. The install finished and the service reached
+  `RUNNING`.
+- **Windows, the refusal and the clients.** `sc sdshow` reads
+  `(A;;LC;;;AU)`: every signed-in account may query the service's state.
+  A run-as-me start beside the running service is refused with
+  `config.service.present` ("running"). The same holds for three other
+  tokens:
+  - a basic-trust token of the login, with Administrators deny-only, at
+    High integrity;
+  - a temporary standard account through a batch logon, at Medium;
+  - that account through an interactive logon (type 2, `INTERACTIVE` in
+    its token, not an administrator).
+
+  For the first two, `sc query` reads `RUNNING`, `sc sdshow` is denied,
+  and their own node is refused as above. Their `shekyl-cli daemon status`
+  reached the service's channel: it answered for the login, and for the
+  standard account it stopped at "no key", that account not being
+  enrolled. The interactive token queried the state alone, and read
+  `RUNNING`.
+- **Windows, stop, start and removal.** The service stopped in 1.6 s, and
+  `daemon status` then said "No Shekyl node is running". A run-as-me node
+  started; ended by force, its owner record stayed, and `daemon status`
+  read it as "not running (it stopped unexpectedly)". Right after
+  `sc start` (`START_PENDING`), `daemon status` said "runs as a service
+  and is starting. Try again shortly", not the stale owner record. Once
+  `RUNNING` (1.6 s), it reached the service. `shekyl-cli service daemon
+  remove --data` removed the service, its registry key and its data
+  directory, and a run-as-me node started again.
+- **Windows, a record from another sign-in session.** At the run's start,
+  with nothing running, `daemon status` said "Your Shekyl node is running
+  in another sign-in session". A node the previous run ended by force had
+  left an owner record naming that run's session, and the client decides
+  this from the record before any dial (§4.5). A run-as-me node then
+  started and replaced the record.
+- **Linux, the watch, the refusal and the clients.** The presence socket
+  `/run/shekyl/shekyl-<hash>.presence` is `srw-rw-rw-`, owned by
+  `shekyl`. A run-as-me node stood down 4 s after the service started,
+  saying "a service node for regtest is now running on this computer;
+  shutting down". A run-as-me start beside the service was refused with
+  `config.service.present` ("running"). So was another user's start; the
+  script cut that line before its code. `daemon status`, for the login and
+  for the other user, reached the service's channel and stopped at "no
+  key".
+- **Linux, stop and start.** At the stop, `/run/shekyl` went. The client
+  sampled through the stop read the service's channel and then "connection
+  refused". The regtest stop was faster than the samples, so "stopping" was
+  not seen; the tests pin it. With a stale owner socket, `daemon status`
+  run the moment `systemctl start` returned read the owner leg ("stopped
+  unexpectedly"). The service had not yet bound its presence socket, and
+  before that bind it is absent. A moment later the record and the socket
+  were there.
+- **Linux, a service ended from outside.** With systemd's
+  `RuntimeDirectoryPreserve=no`, a killed service leaves nothing in
+  `/run/shekyl`. With the directory kept, it leaves its record and its
+  presence socket. A run-as-me node started over them: a refused connect
+  is absent.
+- **Linux, each outcome the ruling names (2026-12-14, §7.1).** A stand-in
+  at the presence place, running as the service's account:
+  - with its queue full, a start is refused with
+    `config.service.presence.queue-full`, and `daemon status` says
+    "whether it is serving cannot be told now: … has a full queue of
+    connections waiting";
+  - silent, `config.service.presence.no-state` ("said no state within
+    1 s");
+  - answering byte 9, `config.service.presence.state` ("says state 9,
+    which this build does not know");
+  - with `/run/shekyl` at `0700`, `config.service.presence.denied`
+    ("Permission denied (os error 13)"), and `daemon status` says
+    "could not be checked: access was denied";
+  - a root-owned socket at the place: `config.service.presence.owner`
+    ("belongs to uid 0, not the service's account").
+
+  A run-as-me node already serving beside a full queue kept serving for
+  20 s, four watch periods, and logged `presence.queue-full` once: "…
+  cannot be confirmed now: …; this node keeps running".
+- **The tests on the host.** On Linux, `shekyl-daemon`'s `side_by_side`
+  integration tests passed 6 of 6 as the login, and
+  `a_service_binds_its_presence_and_removes_it_after_its_record` passed as
+  root. On Windows, the rendezvous, options, RPC transport, daemon,
+  daemon-rpc and cli tests passed, and so did the service-install tests
+  except one, which failed once. That test checked at once that
+  an undone install's service was gone, and the service manager's
+  deletion lags. The test now asks again until the service is gone.
+- **Again at `05de252b56`** (with #1830 and the review commit), on the
+  Windows host: the same results. The run-as-me node stood down 13.2 s
+  after the install began; the refusal, the four tokens, the stop, the
+  "is starting" status and the removal read as above. With no leftover
+  record, status with nothing running said "No Shekyl node is running".
+  The touched crates' tests passed, and the service-install tests passed
+  three times.
+- **After.** Both hosts were left with no service, no data and the
+  Windows testnet node untouched. The temporary Windows account is
+  deleted; its profile's registry hive was still held by the system at
+  the end, so its profile directory goes at the host's next restart.
 
 **The label re-run on the rendezvous subdirectory (2026-11-12, at
 `acd3114d4`; Rick's ruling of that day).** Run by the Windows agent on the
@@ -2484,6 +2778,25 @@ maintainer's Windows 11 laptop (23H2, 22631), not an estate host, through
   subdirectory.
 - The check refuses a directory made with the default descriptor, and
   stops refusing it when the check is removed (the red edit, run).
+
+### 9.2 The timing constants
+
+Each bound on a session, a connection or a call has one owner, and every
+other crate takes it from there. A constant the floor device's work time
+sets is measured there ([`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc));
+each other row says why the device does not enter it.
+
+| Constant | Value | Owner | What settles it |
+|---|---|---|---|
+| `MESSAGE1_DEADLINE` | 4 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to message 1 (1,803.4 ms), rounded up. It is also the plaintext listeners' header read, the tunnel's request-body read, and the stall of a record already started on a channel session: the record stream does not depend on the handshake (RT-O19), so each caller hands it this bound |
+| `HANDSHAKE_DEADLINE` | 11 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to the first record (5,231.9 ms), rounded up |
+| `WRITE_STALL` | 4 s | `shekyl-rpc-stream` | No device measurement: it runs only while the transport takes no bytes, and a byte taken starts it again, so it times the peer and the path, never the node's work |
+| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. What it holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
+| `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measures the pool under load (§8) |
+| `KEEPALIVE_IDLE`, `KEEPALIVE_INTERVAL`, `KEEPALIVE_PROBES`, and `DEAD_PATH` from them | 60 s, 10 s, 3; 90 s | `shekyl-rpc-transport` (`channel`) | No device measurement: the kernel answers a probe whatever the node is doing, and a peer that answers keeps its session however long its own answer takes. The lengths decide only how soon a dead path's place is given back. The plaintext HTTP client takes `KEEPALIVE_IDLE` as its keepalive idle |
+| `POOLED_CONNECTION_IDLE` | 60 s | `shekyl-rpc-transport` (HTTP client) | No device measurement: an idle pooled connection does no work, and a node's plaintext listeners close each connection once they have answered, so against a node the pool holds none |
+| `CALL_WITHIN` | 30 s | `shekyl-rpc-transport` (`local`) | Bounded calls are settled: their longest work on the floor device is one hash, 1.46 s wall at the 99th percentile (RT-W10, [`rt_w10_request_cost_20261102.md`](../benchmarks/rt_w10_request_cost_20261102.md)), and their handshake ends inside `HANDSHAKE_DEADLINE`. The owner's and the console's calls are not bounded, and none is timed on the floor device: a floor run of the slowest of them settles this row |
+| `DEAD_CONNECTION_BOUND` | 60 s | a test (`shekyl-rpc-transport`, `channel::session`) | No measurement: the test asserts that a request ends with its connection, and this ceiling only decides how long a failing run waits |
 
 ## 10. Open items
 
@@ -2620,7 +2933,7 @@ Every item is ruled. What message 4 carries is RT-O30 (§6.2), ruled
   source (§4.3). The registry gate gains a call-site pin for mechanism 7,
   so an unregistered label fails it. RT-O22's codegen standing check
   reads every flag source (`rust/rust-toolchain.toml`, the lock-file
-  closure of the ML-KEM crate, `[profile.release]`, `cmake/BuildRust.cmake`,
+  closure of the ML-KEM crate, `[profile.release]`, `rust/xtask/matrix.toml`,
   the gitian descriptors and `rust/.cargo/config.toml`) and fails on any
   key or flag it does not recognise; an unrecognised key is not also a
   re-run. Its attestation file is seeded with the flags exactly as
@@ -2657,17 +2970,17 @@ probe crate R0 marked disposable — deleted in RT-W8.
 `shekyl-engine-core/src/engine/stake_engine/serving/daemon_tip.rs` no longer
 reads `get_info.restricted`; the peer check reads `has_peers`
 (`shekyl-engine-core/src/engine/stake_engine/serving/daemon_tip.rs:280`,
-RK-5c commit 7, 2026-10-10). RT-W13 confirms the read is gone.
+RK-5c commit 7, 2026-10-10). No code reads `restricted` (RT-W13).
 
 ### 11.2 Still true today; removed by the slice that changes the code
 
 | What describes today's code | Removed by |
 |---|---|
-| The daemon client's `https://` arm (`rust/shekyl-rpc-transport/src/http_client.rs`, its `HttpsConnector`), and with it `hyper-rustls` and native-roots loading in the wallet's graph — not before the channel client exists (RT-O8) | RT-W12 |
 | Shipped Windows guidance that points operators at Task Scheduler (`INSTALLATION_GUIDE.md`'s service-manager paragraph): replaced by RT-16's two run modes (the scheduled task is rejected, §12) | RT-W14 |
 
-RT-W13 is the check that this table is empty: every row above gone, and
-no reader of a deleted flag or field left in the tree.
+RT-W13, after RT-W12 (2026-12-11): this table holds the RT-W14 row alone.
+No reader of a flag or field RT-W12 or the one-latch pair deleted remains.
+The check runs again after RT-W14, when that row goes.
 
 ---
 
@@ -2773,7 +3086,7 @@ no reader of a deleted flag or field left in the tree.
 
 The slices are part of the ruled design. Ruling them does not start them:
 each is authorized on its own, by the decision authority, and has its own
-rule-26 pre-flight before its first production commit.
+rule-126 pre-flight before its first production commit.
 
 **Order (ruled 2026-10-25).** The RT-W9 close-out; RT-W10's pre-flight and
 its authorization; RT-W10; RT-W11; then RT-W12, RT-W13 and RT-W14. The
@@ -2790,7 +3103,7 @@ not only the daemon's owner.
 | RT-W9 | `shekyl-noise` holds `SymmetricState` and the typed `SendDirection` and `RecvDirection` (pinned handshake vectors untouched; the interim framer stays in `shekyl-p2p-transport`); the `hybridXK` handshake; `ClassedSealer` and `ClassedOpener` and the stream adapter `shekyl-rpc-stream` (RT-P5); padded records in size classes derived from RT-P5 (RT-O6). `FixedWindow` is the P2P end state and is not built here. Two exclusion rows in the domain registry, one shared reason, for the two Noise protocol-name literals — the RPC channel's and the P2P handshake's — which are mixed into a handshake hash and are standard pattern names, not Shekyl domain strings; the header-protection label `shekyl/noise-record-header-v1` is a separate mechanism-7 row, landed with the constant; the handshake's deadlines from RT-P9 (4 s for message 1, 11 s for the whole handshake, `shekyl_rpc_channel::deadline`). From RT-P6's follow-through (§4.3, ruled 2026-10-20): mac1 on message 1 (`shekyl/rpc-mac1-v1`), the handshake budget (a quarter of one core, 115 handshakes a second), the busy reply (`shekyl/rpc-busy-v1`) and the replay window. The client's retry policy (`shekyl_rpc_channel::retry`): one silent retry after a timeout, and a jittered back-off after busy (§4.3). The replay residual on a leg that can read the handshake is the operator's (§4.3, §12). **Standing check, from RT-W9 on (ruled 2026-10-11):** the RT-P4 harness is re-run under the same registered lines whenever the decapsulation closure of the ML-KEM crate or the Rust toolchain changes, and a gate attests the release build's codegen settings from every flag source (RT-O22; §10, 2026-10-22) | RT-W8 | **authorized 2026-10-11, decision-anchored to PR #1034**; pre-flight [`RPC_CHANNEL_RT_W9_PREFLIGHT.md`](../completed/RPC_CHANNEL_RT_W9_PREFLIGHT.md); `RT-O16`…`RT-O22` ruled 2026-10-11, and `RT-O16`, `RT-O18`, `RT-O20` and the sequencing of `RT-O21` re-ruled 2026-10-12; step 1 is built (`SymmetricState`, `Direction`, `into_directions`); step 2 is built in PR #1039: the `hybridXK` handshake in `shekyl-rpc-channel`, ending in `into_directions`, compared with the pinned vectors from `rust/shekyl-rpc-channel/src/pinned_handshake.rs` (RT-O18); step 5a builds `ClassedRecord` in `shekyl-noise` (2026-10-20); step 5b builds `shekyl-rpc-stream` (2026-10-20), to RT-O28 and RT-O29 as ruled in the pre-flight's §4a; mac1, the budget and busy are built in PR #1137 and the deadlines and retry policy in PR #1139 (2026-10-20); the close-out of 2026-10-22 is built in PRs #1156 (the stream), #1159 (the noise crate and handshake), #1163 (these docs) and #1173 (step 6: the two exclusion rows, the mechanism-7 call-site pin and the standing-check gate, which passes with the laptop's shipped build attested by its committed disassembly comparison, RT-P4 staying met, §4.3, §9 RT-P4); the time-bound message 1 is out of scope (ruled 2026-10-25, §12). **LANDED 2026-10-25** |
 | RT-W10 | Daemon: same-user socket/pipe and rendezvous, the daemon watching its own rendezvous and shutting down when it goes, the operator-named socket directory, the instance-name rule (§7.1), channel listener, enrollment and revocation, per-connection grants, the host-only class and the armed test-lever switch (§6.1), the resource policy and its floor-device measurement (§6.3); the `restricted` flag deleted from the Rust handlers and the FFI (the restricted listener's C++ flags went on 2026-10-15, in the daemon-configuration cutover); plaintext loopback keeps its method set (RT-O33, ruled 2026-10-25), the console alone moving to the same-user socket: its re-scope to `view` is RT-W12's, with the clients that use it. **The listener logs a connection, counts it against a client and records a last-seen time only from the authenticated client `AuthenticatedSession` yields, never from the fingerprint `DaemonReadyForMessage4` exposes for the enrollment lookup (§4.1, ruled 2026-10-12).** A copied fingerprint is still only a claim. Its pre-flight settles what message 4 carries (§6.2). **The `submit_transaction` route fails closed on the record shape (close-out F2, 2026-10-22):** it refuses any body for which the connection's `InboundShape::ends_in_submission` is false when the body has been read, so a client that did not pad, or armed another connection, is refused rather than answered. **For its pre-flight (close-out, 2026-10-22):** message 3 has no upper length bound (`handshake.rs:716` checks only the minimum); §6.2 rules the message-3 and message-4 payloads fixed-length, so once the grant encoding is fixed the handshake takes the exact lengths as constants, refuses any other length, and the listener knows how many bytes to read; the listener's read bounds; the 4 s and 11 s deadlines in the accept loop; mac1, the budget and busy, wired through | RT-W9, **RT-O9**, RT-P8, **RK-5c** (`get_info` native, §6.1; met 2026-10-13) | **authorized 2026-10-25**; pre-flight [`RPC_CHANNEL_RT_W10_PREFLIGHT.md`](RPC_CHANNEL_RT_W10_PREFLIGHT.md), RT-O30…RT-O36 ruled 2026-10-25; five steps, one pull request each; step 1 (grants as types, the armed switch) built in PR #1197 (2026-10-26); step 2 (the resource policy, `CORE_RPC_VERSION` 3.67) built from the floor run of 2026-11-03; step 3 (the owner's socket, its start-up dial and watch, `instance` and `rpc-socket-dir`, and `service` accepted outside Windows; `INPUT_GRAMMAR.md` IG-Q103…IG-Q105) in PR #1358, beside the wire's 4.1; **step 5** (Rick, 2026-11-13; amended 2026-11-17; built in PR #1426): the wallet engine's `Rpc` over "this computer" (`shekyl-rpc-transport`'s `local::LocalTarget`, built in GS-C3), with `shekyl-cli` and `shekyl-daemon-ctl` moving onto it; it adds the failed peer check to `RpcError`, `DaemonFault` and the wallet-wire codes, with the wire's version bump. Not in GS-C3: it changes the wallet contract the wallet lane is changing. RT-W12 cannot land before it; the rendezvous names live in `shekyl-rpc-rendezvous`, not `shekyl-rpc-channel` (Rick, 2026-11-14), so the client and the daemon's configuration read them without the handshake |
 | RT-W11 | `shekyl-rpc-tunnel`, with session pooling; the pool sized with RT-P6's cost of a session as an input, about 2.16 ms of CPU each side on the floor device (§8, ruled 2026-10-20). **Client contracts for a submission (close-out F2, 2026-10-22):** the tunnel holds its own connections (hyper's `client::conn::http1`, not the pooled `Client`) and arms `SubmissionMark` on the connection it sends the submission on, and that connection carries nothing else until the response; the submission body is one complete, buffered body (`Full`), never a streaming one. **Authorized 2026-11-15** (Rick), one pull request carrying the channel initiator in `shekyl-rpc-transport`, `shekyl-cli`'s enrollment words (IG-Q87) and the tunnel; the daemon gains `SESSIONS_PER_CLIENT`, a per-client cap, and reserved slots for the owner's leg and the console (RT-O37). Pre-flight [`RPC_CHANNEL_RT_W11_PREFLIGHT.md`](RPC_CHANNEL_RT_W11_PREFLIGHT.md). **Built in PR #1403:** the per-key cap and `bound.sessions` (`CORE_RPC_VERSION` 4.7); the reserves and a service's console leg; the initiator, its pool and the synchronous target; the CLI's enrollment words and `rpc key` words; the tunnel; end to end against a real daemon: enroll, dial, call, revoke, and a refused call after the revocation | RT-W9 | **LANDED 2026-11-17** (PR #1403; authorized 2026-11-15) |
-| RT-W12 | Clients on the channel: the engine's daemon client and `shekyl-wallet-rpc` (L1); `shekyl-cli`, which serves the console on `SyncDaemon` (RT-W15, landed 2026-11-03); `shekyl-gui-wallet`, which dials `HttpRpc::new` directly (open since R0's RT-W7 landing review, `RPC_TRANSPORT_POSTURE.md` §7 RT-O4); `shekyl-mobile-wallet`; **deletes the daemon client's `https://` arm**, `hyper-rustls` and native-roots loading with it (RT-O8); shows the engine pages its requests within §6.3's batch caps (RT-O9). **Before the plaintext admin listener goes, a service listens on the channel by default:** this slice rules a channel port and gives a service a loopback channel listener without `rpc-listen` (Rick, 2026-11-14; until then `rpc-listen` is `none` by default, §7). **Once these clients have moved, plaintext loopback is re-scoped to `view` and the plaintext admin listener (`rpc-admin-listen`) is retired (RT-O33, ruled 2026-10-25):** until then the admin listener is reachable by any local user, not only the daemon's owner, which is why this slice follows RT-W11 directly. **Client contracts for a submission (close-out F2, 2026-10-22):** each client holds its own connections (hyper's `client::conn::http1`, not the pooled `Client`) and arms `SubmissionMark` on the connection it sends the submission on, and that connection carries nothing else until the response; the submission body is one complete, buffered body (`Full`), never a streaming one. **Gated on RT-P5's 4.x re-measurement** (Rick, 2026-11-12), which is made ([`rt_p5_rpc_message_sizes_20261115.md`](../benchmarks/rt_p5_rpc_message_sizes_20261115.md)); its findings F1 and F2 are ruled (Rick, 2026-11-16). **Cannot land before RT-W10 step 5** (Rick, 2026-11-13): this slice takes `submit` from the view listener, and until step 5 a GUI's engine sends over that listener, because the owner's leg has no engine `Rpc` yet; landing first breaks the GUI's sending | RT-W9, RT-W10 step 5 | not authorized |
-| RT-W13 | The check that §11.2 is empty: every row gone, no reader of a deleted flag or field left | lands with RT-W10; re-run after RT-W12 and RT-W14 | not authorized |
-| RT-W14 | Service mode (RT-16): the declared-mode switch; console key and its offline reset; enroll at install; machine-wide rendezvous (on Windows a value under `HKLM\SOFTWARE\Shekyl\Rendezvous`: the installer creates the key once, together with the service account, with its final DACL, owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write, and no installer amends an existing key's DACL; the daemon checks it and never creates it; §7.1, Rick 2026-11-18); Windows service under a virtual account and its installer step (service first, fresh data home never adopted, inheritance broken); Linux unit under a dedicated user; machine-wide data home and ACL; Tor as the service's child; side-by-side refusal | RT-W10, RT-P8, the Rust process entry (the daemon-configuration cutover, PR #1066) | not authorized |
-| RT-W15 | R8: `shekyl-cli` serves the daemon console (`INPUT_GRAMMAR.md` §13), on `shekyl-rpc-client` and `shekyl-rpc-types` (RK-D1, `RPC_WIRE.md`); the Rust console's renderers move into it with their tests; its private HTTP client, its reply types and its free-text status matching go; the C++ console, `shekyld <command>`'s client mode and `rpc_client.h` are deleted | — | **LANDED 2026-11-03** (PR #1259). The daemon client posts through `SyncDaemon`. A refusal is the error class and the diagnostic code. The wallet session's HTTP agent is still ureq. |
+| RT-W12 | Clients on the channel: the engine's daemon client and `shekyl-wallet-rpc` (L1); `shekyl-cli`, which serves the console on `SyncDaemon` (RT-W15, landed 2026-11-03); `shekyl-gui-wallet`, which dials `HttpRpc::new` directly (open since R0's RT-W7 landing review, `RPC_TRANSPORT_POSTURE.md` §7 RT-O4); mobile is outside this slice (Rick, 2026-11-25); **deletes the daemon client's `https://` arm**, `hyper-rustls` and native-roots loading with it (RT-O8); shows the engine pages its requests within §6.3's batch caps (RT-O9). **Before the plaintext admin listener goes, a service listens on the channel by default:** this slice rules a channel port and gives a service a loopback channel listener without `rpc-listen` (Rick, 2026-11-14; until then `rpc-listen` is `none` by default, §7). **Once these clients have moved, plaintext loopback is re-scoped to `view` and the plaintext admin listener (`rpc-admin-listen`) is retired (RT-O33, ruled 2026-10-25):** until then the admin listener is reachable by any local user, not only the daemon's owner, which is why this slice follows RT-W11 directly. **Client contracts for a submission (close-out F2, 2026-10-22):** each client holds its own connections (hyper's `client::conn::http1`, not the pooled `Client`) and arms `SubmissionMark` on the connection it sends the submission on, and that connection carries nothing else until the response; the submission body is one complete, buffered body (`Full`), never a streaming one. **Gated on RT-P5's 4.x re-measurement** (Rick, 2026-11-12), which is made ([`rt_p5_rpc_message_sizes_20261115.md`](../benchmarks/rt_p5_rpc_message_sizes_20261115.md)); its findings F1 and F2 are ruled (Rick, 2026-11-16). **Cannot land before RT-W10 step 5** (Rick, 2026-11-13): this slice takes `submit` from the view listener, and until step 5 a GUI's engine sends over that listener, because the owner's leg has no engine `Rpc` yet; landing first breaks the GUI's sending | RT-W9, RT-W10 step 5 | authorized 2026-11-21; [client pre-flight and 2026-11-25 rulings](RPC_CHANNEL_RT_W12_PREFLIGHT.md); its three steps are merged: step 1 in PR #1555 (2026-11-27), step 2 in `shekyl-gui-wallet` PR #110 (2026-12-06), step 3 in PR #1624 (2026-12-05). The acceptance items' evidence is in the pre-flight |
+| RT-W13 | The check that §11.2 is empty: every row gone, no reader of a deleted flag or field left | lands with RT-W10; re-run after RT-W12 and RT-W14 | **authorized 2026-12-06** (Rick). After RT-W12: §11.2 holds RT-W14's row alone, and no name RT-W12's pull requests or the one-latch pair deleted is read anywhere in core or the GUI wallet (the sweep and its command are in the [RT-W12 pre-flight](RPC_CHANNEL_RT_W12_PREFLIGHT.md#acceptance-and-the-rt-w13-sweep-2026-12-11)). It runs again after RT-W14 |
+| RT-W14 | Service mode (RT-16): the declared-mode switch; console key and its offline reset; enroll at install; machine-wide rendezvous (on Windows a value under `HKLM\SOFTWARE\Shekyl\Rendezvous`: the installer creates the key once, together with the service account, with its final DACL, owner Administrators or SYSTEM, every account may read, only the service account, Administrators and SYSTEM may write, and no installer amends an existing key's DACL; the daemon checks it and never creates it; §7.1, Rick 2026-11-18); Windows service under a virtual account and its installer step (service first, fresh data home never adopted, inheritance broken); Linux unit under a dedicated user; machine-wide data home and ACL; Tor as the service's child; side-by-side refusal | RT-W10, RT-P8, the Rust process entry (the daemon-configuration cutover, PR #1066) | **authorized 2026-12-10** (Rick); design and steps in [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md), with one subkey per network under `Rendezvous` on Windows (ruled 2026-12-10); RT-P8 items 5–8 hold the label on its Windows steps |
+| RT-W15 | R8: `shekyl-cli` serves the daemon console (`INPUT_GRAMMAR.md` §13), on `shekyl-rpc-client` and `shekyl-rpc-types` (RK-D1, `RPC_WIRE.md`); the Rust console's renderers move into it with their tests; its private HTTP client, its reply types and its free-text status matching go; the C++ console, `shekyld <command>`'s client mode and `rpc_client.h` are deleted | — | **LANDED 2026-11-03** (PR #1259). A refusal is the error class and the diagnostic code. The daemon client now posts on the owner's leg or an enrolled channel, and the wallet session's agent is the transport's `wallet_http` (RT-W12). |

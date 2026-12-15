@@ -15,7 +15,10 @@
 //!   proofs as one batch. This is the verifier's share of `PB-D1`.
 //! - **`crypto_bench_block_connect`**: `validate_with_memo` over the
 //!   batch's view, `WriteBatch::connect` and the commit, at production
-//!   durability. The store's share, `PB-D1s`.
+//!   durability: the connector's `Apply`. `PB-D1s` (the connect and the
+//!   commit, verification excluded) is inside it, beside the view-bound
+//!   verification, since `connect` takes only a block validated on the
+//!   same batch's view; its seconds are `benches/pb_d1.rs`'s phases.
 //! - **`crypto_bench_block_pop`**: one pop and its commit.
 //!
 //! then **`crypto_bench_ingest_route`**, the router's step for one arrival
@@ -43,7 +46,7 @@
 //!
 //! An instruction count on the CI runner's x86. It says whether a pull
 //! request changed the work, and by how much. It is not a time and never a
-//! floor figure (rule 76): `PB-D1`'s seconds are read at a release cut on
+//! floor figure (rule 176): `PB-D1`'s seconds are read at a release cut on
 //! the two devices, and `block_connect_verify` in `shekyl-verify-cost`
 //! stays the wall-clock instrument a device runs.
 //!

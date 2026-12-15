@@ -46,6 +46,7 @@ use crate::engine::pending::{
     TxDestination, TxRecipient, TxRequest,
 };
 use crate::engine::signer::LocalSigner;
+use crate::engine::spend_readiness::SpendReadiness;
 use crate::engine::traits::FeeEstimates;
 use crate::engine::traits::PendingTxEngine;
 use crate::engine::transaction_submitter::{
@@ -101,7 +102,10 @@ fn test_payment_address() -> String {
 
 /// Spawn a `KeyActor` over the pending-tx test blob.
 fn test_signer_handle() -> KeyEngineHandle {
-    KeyEngineHandle::spawn(test_account_blob())
+    KeyEngineHandle::spawn(
+        crate::engine::local_keys::CheckedKeys::check(test_account_blob())
+            .expect("a seed derives a valid spend key"),
+    )
 }
 
 fn test_ledger() -> LocalLedger {
@@ -205,12 +209,14 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
     tx_hash[8] = seed;
     let output_index = u64::from(seed);
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY),
+        shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &blob.x25519_pk,
         &blob.ml_kem_ek,
         &test_recipient_spend_pk(),
         amount,
-        output_index,
     )
     .expect("construct_output for test wallet output");
     let key = CompressedEdwardsY(constructed.output_key)
@@ -301,12 +307,14 @@ fn populate_ledger(
         let amount = td.amount().to_raw();
         let output_index = td.internal_output_index.to_raw();
         let constructed = construct_output(
-            &shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY),
+            shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
+                .output_positions(usize::try_from(output_index).unwrap() + 1)
+                .at(output_index)
+                .unwrap(),
             &blob.x25519_pk,
             &blob.ml_kem_ek,
             &test_recipient_spend_pk(),
             amount,
-            output_index,
         )
         .expect("construct_output for test ledger output");
 
@@ -508,9 +516,14 @@ impl crate::engine::output_selector::OutputSelector for OutOfSetSelector {
         &self,
         _candidates: &[crate::engine::output_selector::OutputCandidate],
         target: AtomicUnits,
+        _max_inputs: usize,
     ) -> Result<crate::engine::output_selector::SelectedOutputs, Self::Error> {
         Ok(crate::engine::output_selector::SelectedOutputs {
-            indices: vec![usize::MAX],
+            indices: crate::engine::output_selector::SelectedInputs::within_limit(
+                vec![usize::MAX],
+                1,
+            )
+            .expect("one index fits in a transaction"),
             total_covered: target,
         })
     }
@@ -561,6 +574,90 @@ async fn an_out_of_set_selection_is_the_wallets_fault() {
     assert_eq!(pending.outstanding(), 0, "nothing is reserved");
 }
 
+/// Each of the fragmented ledger's outputs: the amount a miner's wallet
+/// holds as many like-sized coinbases.
+const FRAGMENT_ATOMIC: u64 = 1_000_000;
+
+/// A ledger of more like-sized outputs than one transaction spends, as a
+/// miner's wallet holds its coinbases.
+fn fragmented_ledger() -> Arc<LocalLedger> {
+    let count = u8::try_from(shekyl_tx_builder::MAX_INPUTS + 4)
+        .expect("the FCMP generator tables bound the cap at 128, so this fits a seed");
+    let ledger = Arc::new(test_ledger());
+    let outputs = (1..=count)
+        .map(|seed| make_recovered_output(seed, 100 + u64::from(seed), FRAGMENT_ATOMIC))
+        .collect();
+    populate_ledger(ledger.as_ref(), 1, outputs, 20);
+    ledger
+}
+
+/// A send the wallet holds enough for, but only across more inputs than one
+/// transaction spends, is refused as too many inputs with the count it needs
+/// and the cap named, with the request-shape diagnostic and nothing reserved.
+/// Bites if the build lets the batch through to the curve-tree actor, whose
+/// own bound reports it as an outage (the forged chain's coinbase spend,
+/// 2026-11-22: 240 inputs reached it).
+#[tokio::test]
+async fn a_send_past_the_input_cap_is_refused_with_the_cap_named() {
+    use crate::engine::diagnostics::BuildErrorKind;
+    use shekyl_tx_builder::{SignFault, MAX_INPUTS};
+
+    let sink = Arc::new(AssertionSink::new());
+    let pending = test_pending_tx_with_sink(
+        fragmented_ledger(),
+        Arc::clone(&sink) as Arc<dyn DiagnosticSink>,
+    );
+
+    // The cap's worth of outputs and half of one more: covered by the
+    // balance, never by `MAX_INPUTS` of its outputs.
+    let ask = FRAGMENT_ATOMIC * MAX_INPUTS as u64 + FRAGMENT_ATOMIC / 2;
+    let err = pending.build(standard_request(ask)).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            SendError::Sign(SignFault::TooManyInputs { count, limit })
+                if count == MAX_INPUTS + 1 && limit == MAX_INPUTS
+        ),
+        "the send needs one input past the cap: {err:?}"
+    );
+    assert!(
+        sink.recorded_pending().iter().any(|event| matches!(
+            event,
+            PendingTxDiagnostic::BuildFailed {
+                kind: BuildErrorKind::TransactionTooLarge
+            }
+        )),
+        "the build reports the request's shape against the cap"
+    );
+    assert_eq!(pending.outstanding(), 0, "no reservation is held");
+    // `outstanding` does not count these: a refusal that locked its inputs
+    // would block every later send while the count above still read zero.
+    let state = pending.state.lock().expect("state lock not poisoned");
+    assert!(state.output_locks.is_empty(), "no input is locked");
+    assert_eq!(state.next_id, 0, "no reservation id was minted");
+}
+
+/// A send that takes exactly the cap's inputs clears selection: with no
+/// curve tree configured it is refused for the tree, the step after
+/// selection, never as too many inputs. The cover's length is pinned on
+/// the selector (`wallet_greedy_accepts_a_cover_of_exactly_the_cap`); this
+/// bites on a build-layer check that refuses the cap itself.
+#[tokio::test]
+async fn a_send_of_exactly_the_input_cap_clears_selection() {
+    use shekyl_tx_builder::MAX_INPUTS;
+
+    let pending = test_pending_tx(fragmented_ledger());
+    let ask = FRAGMENT_ATOMIC * (MAX_INPUTS as u64 - 1) + FRAGMENT_ATOMIC / 2;
+    let err = pending
+        .build(standard_request(ask))
+        .await
+        .expect_err("no curve tree is configured");
+    assert!(
+        matches!(err, SendError::BuildInvariant { reason } if reason.contains("curve tree")),
+        "the cap's own count clears selection: {err:?}"
+    );
+}
+
 // --- CT-5a commit 4b-1: curve-tree spend-gate KATs (D1/D3) --------------
 
 /// A fresh, empty curve-tree handle over a tempdir store. Its
@@ -578,8 +675,9 @@ fn fresh_tree_handle() -> (TempDir, CurveTreeHandle) {
 /// A curve-tree handle whose resume cursor has been advanced to `cap` by
 /// ingesting empty leaves for every block `0..=cap`. Empty-leaf ingest
 /// advances `ingested_tip_height` without contributing leaves (the
-/// merge-driven ingest KATs rely on the same property), which is all the
-/// spend gate reads — it compares `eligible_height <= covered_through`.
+/// merge-driven ingest KATs rely on the same property), and each block
+/// writes its snapshot ring row, which is what the spend gate's coverage
+/// reads.
 async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
     let (dir, handle) = fresh_tree_handle();
     for h in 0..=cap {
@@ -607,7 +705,45 @@ async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
 /// blocks advance the cursor to `synced`. Pick `owned_block` so the leaves
 /// are drained at the reference height: `owned_block + SPENDABLE_AGE <
 /// synced - REF_ANCHOR_AGE` (`in_tree_at_reference`).
+///
+/// Ends as a refresh ends: the ledger's outputs registered with the tree
+/// ([`funded_ledger_and_unregistered_tree`] stops short of it), since the
+/// spend path neither registers nor rebuilds (`CA-7`).
 async fn funded_ledger_and_tree(
+    specs: &[(u8, u64)],
+    owned_block: u64,
+    synced: u64,
+) -> (Arc<LocalLedger>, TempDir, CurveTreeHandle) {
+    let (ledger, dir, tree) = funded_ledger_and_unregistered_tree(specs, owned_block, synced).await;
+    register_ledger_outputs(&ledger, &tree, None).await;
+    (ledger, dir, tree)
+}
+
+/// The refresh's registration pass over the ledger's outputs, all of them,
+/// or all but the one at `except`'s gindex.
+async fn register_ledger_outputs(
+    ledger: &LocalLedger,
+    tree: &CurveTreeHandle,
+    except: Option<u64>,
+) {
+    let pairs: Vec<_> = {
+        let g = ledger.read();
+        g.ledger
+            .ledger
+            .transfers()
+            .iter()
+            .map(crate::engine::ownership::owned_output)
+            .filter(|(gindex, _)| Some(gindex.to_raw()) != except)
+            .collect()
+    };
+    crate::engine::ownership::curve_tree_sync_owned(tree, &pairs)
+        .await
+        .expect("the registration pass runs");
+}
+
+/// [`funded_ledger_and_tree`] before the refresh registers anything: the
+/// tree holds the outputs' leaves and serves none of them.
+async fn funded_ledger_and_unregistered_tree(
     specs: &[(u8, u64)],
     owned_block: u64,
     synced: u64,
@@ -637,12 +773,14 @@ async fn funded_ledger_and_tree(
     for &(seed, amt) in specs {
         let output_index = u64::from(seed);
         let c = construct_output(
-            &shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY),
+            shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
+                .output_positions(usize::try_from(output_index).unwrap() + 1)
+                .at(output_index)
+                .unwrap(),
             &blob.x25519_pk,
             &blob.ml_kem_ek,
             &test_recipient_spend_pk(),
             amt,
-            output_index,
         )
         .expect("construct_output for consistent tree leaf");
         let commitment = Commitment {
@@ -775,7 +913,8 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     use crate::engine::ownership::{curve_tree_sync_owned, owned_output};
     use crate::engine::traits::LedgerEngine as _;
 
-    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let (ledger, _dir, tree) =
+        funded_ledger_and_unregistered_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
     let pairs: Vec<_> = {
         let g = ledger.read();
         g.ledger
@@ -807,9 +946,9 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     assert_eq!(second.already_held, 2, "a re-offer is held and served");
     assert_eq!(second.reconciliation, None, "and reconciles nothing");
 
-    // The spend path: assembly through the actor over exactly these inputs.
-    // The handler syncs them first and finds them held, then assembles from
-    // their captures — there is no rebuild for it to fall back to.
+    // The spend path: assembly through the actor over exactly these inputs,
+    // from their captures. The handler registers nothing and has no rebuild
+    // to fall back to (`CA-7`).
     let height = ledger.synced_height() - shekyl_curve_tree::REF_ANCHOR_AGE;
     let (root, _) = tree
         .reference_root_and_depth(height)
@@ -837,22 +976,22 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
 }
 
 /// `TreeSpendGate::covers` boundary: the inert (no-tree) gate covers
-/// everything; a fresh tree covers nothing; a cursor at `H` covers
-/// eligibility `<= H` and excludes `H + 1`.
+/// everything; a tree with an empty snapshot ring covers nothing; a ring
+/// holding `[L, H]` covers exactly those heights.
 #[test]
 fn tree_spend_gate_covers_boundary() {
-    assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(0)));
-    assert!(TreeSpendGate::Unenforced.covers(shekyl_types::BlockHeight::from_raw(u64::MAX)));
-    assert!(!TreeSpendGate::Enforced {
-        covered_through: None,
-    }
-    .covers(shekyl_types::BlockHeight::from_raw(0)));
-    let gate = TreeSpendGate::Enforced {
-        covered_through: Some(shekyl_types::BlockHeight::from_raw(11)),
-    };
-    assert!(gate.covers(shekyl_types::BlockHeight::from_raw(0)));
-    assert!(gate.covers(shekyl_types::BlockHeight::from_raw(11)));
-    assert!(!gate.covers(shekyl_types::BlockHeight::from_raw(12)));
+    let at = shekyl_types::BlockHeight::from_raw;
+    assert!(TreeSpendGate::Unenforced.covers(at(0)));
+    assert!(TreeSpendGate::Unenforced.covers(at(u64::MAX)));
+    assert!(!TreeSpendGate::Enforced(Arc::default()).covers(at(0)));
+    let gate = TreeSpendGate::Enforced(Arc::new(SpendReadiness {
+        anchors: Some((at(3), at(11))),
+        ready: Arc::default(),
+    }));
+    assert!(!gate.covers(at(2)), "evicted from the ring");
+    assert!(gate.covers(at(3)));
+    assert!(gate.covers(at(11)));
+    assert!(!gate.covers(at(12)), "beyond the ingested tip");
 }
 
 /// D1/D3 core KAT — the adopting / first-run wallet. Matured balance is in
@@ -884,6 +1023,106 @@ async fn adopting_wallet_spend_unavailable_during_rebuild() {
                 "the whole matured balance awaits the rebuild"
             );
         }
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
+}
+
+/// The tree serves one output and not the other (`CA-7`): the refresh has
+/// registered the first and not yet the second. The selection leaves the
+/// second out, so a send the first covers builds, and one that needs both
+/// is refused as not ready to spend yet, still syncing, with the second
+/// counted as waiting, not as missing.
+#[tokio::test]
+async fn an_output_the_tree_does_not_serve_is_left_out_and_counted_as_syncing() {
+    let (ledger, _dir, tree) =
+        funded_ledger_and_unregistered_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    // gindex = position: the 30_000 output, at 1, is not registered.
+    register_ledger_outputs(&ledger, &tree, Some(1)).await;
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+
+    match pending
+        .build(standard_request(60_000))
+        .await
+        .expect_err("only the served 50_000 is selectable")
+    {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => {
+            assert!(needed >= 60_000, "needed covers the request plus fee");
+            assert_eq!(spendable_now, 50_000, "the served output");
+            assert_eq!(pending_rebuild, 30_000, "the output still syncing");
+        }
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
+
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("the served output covers a small send");
+    assert!(!built.tx_bytes.is_empty());
+}
+
+/// The backstop's refusal moves the declined input from spendable to
+/// waiting and keeps every other figure the selection counted; a reference
+/// the ring has dropped moves every candidate, the unselected ones too; a
+/// hole in the ring and a failure that is neither are not read as either.
+#[test]
+fn the_backstop_counts_the_declined_input_as_syncing() {
+    use shekyl_curve_tree::Gindex;
+    let funds = super::candidates::SelectionFunds {
+        needed: 60_000,
+        spendable_now: 120_000,
+        pending_rebuild: 5_000,
+        selected: vec![(Gindex::from_raw(0), 50_000), (Gindex::from_raw(1), 30_000)],
+    };
+    match funds.not_ready(Gindex::from_raw(1)) {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => assert_eq!(
+            (needed, spendable_now, pending_rebuild),
+            (60_000, 90_000, 35_000)
+        ),
+        other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
+    }
+    use crate::engine::curve_tree_actor::CurveTreeHandleError;
+    use shekyl_curve_tree::ClientError;
+    let declined = CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+        gindex: Gindex::from_raw(1),
+        output_key: shekyl_curve_tree::OneTimePubkey::from_bytes([0x22; 32]),
+    });
+    use crate::engine::spend_readiness::{unserved, Unserved};
+    assert_eq!(
+        unserved(&declined),
+        Some(Unserved::Input(Gindex::from_raw(1)))
+    );
+    assert_eq!(unserved(&CurveTreeHandleError::Unavailable), None);
+
+    // A reference the ring has dropped since the selection read it: no
+    // candidate can be served there, selected or not, so all of them wait.
+    let evicted = CurveTreeHandleError::Client(ClientError::ReferenceBelowSnapshotRing {
+        height: shekyl_curve_tree::BlockHeight::from_raw(14),
+        oldest: shekyl_curve_tree::BlockHeight::from_raw(15),
+    });
+    assert_eq!(unserved(&evicted), Some(Unserved::Reference));
+    // A ring missing a row it should hold is a hole, which syncing does not
+    // write: a fault, not a wait.
+    let hole = CurveTreeHandleError::Client(ClientError::SnapshotRingHole {
+        height: shekyl_curve_tree::BlockHeight::from_raw(14),
+    });
+    assert_eq!(unserved(&hole), None);
+    match funds.none_ready() {
+        SendError::SpendUnavailableRebuilding {
+            needed,
+            spendable_now,
+            pending_rebuild,
+        } => assert_eq!(
+            (needed, spendable_now, pending_rebuild),
+            (60_000, 0, 125_000)
+        ),
         other => panic!("expected SpendUnavailableRebuilding, got {other:?}"),
     }
 }
@@ -1246,7 +1485,7 @@ fn content_fingerprint_is_order_invariant_and_amount_sensitive() {
     );
 }
 
-/// CT-5d (§4 F-G) for `stake_in`'s destination: a persona destination is
+/// CT-5d (§4 F-G) for a stake's funding destination: a persona destination is
 /// compared by its payment keys, so paying a different persona is a content
 /// change, paying the same persona again is not, and a persona never compares
 /// equal to an address.
@@ -1326,6 +1565,76 @@ async fn submit_reanchors_at_horizon_then_broadcasts() {
         0,
         "submit consumed the reservation after re-anchor"
     );
+}
+
+/// **A bound submit sends only the id it was bound to.** A stake's plan names
+/// its funding by id before the send. The same horizon re-anchor as above
+/// gives the bytes a new id: bound to the built id, the submit sends nothing,
+/// keeps the reservation with the re-anchored bytes, and names the new id;
+/// bound to that id, it sends, and the send is the one the plan names. Red
+/// edit: delete the bound check in `submit_async` — the first submit
+/// broadcasts under an id nothing recorded, and this fails at its first
+/// assertion.
+#[tokio::test]
+async fn a_bound_submit_withholds_a_reanchored_id_then_sends_under_it() {
+    let (ledger, _tree_dir, tree) = funded_ledger_and_tree(&[(1, 50_000)], 1, 20).await;
+    let tree_for_advance = tree.clone();
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let built_id = crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes);
+
+    // Past the rebuild horizon, as `submit_reanchors_at_horizon_then_broadcasts`.
+    advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
+    for h in 21..=80 {
+        tree_for_advance
+            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .await
+            .expect("advance tree cursor");
+    }
+
+    let refused = pending
+        .submit_bound(built.id, built.content_gen, built_id, &NoSaveCommit)
+        .await;
+    let Err(SubmitError::BoundIdChanged {
+        reservation_id,
+        txid,
+    }) = refused
+    else {
+        panic!(
+            "a re-anchored id must be withheld from a submit bound to the built id: {refused:?}"
+        );
+    };
+    assert_eq!(reservation_id, built.id);
+    assert_ne!(
+        txid, built_id,
+        "the re-anchor re-proved the bytes under a new id"
+    );
+    assert_eq!(
+        pending.outstanding(),
+        1,
+        "nothing was sent: the reservation is still the consumer's"
+    );
+    ledger.with_wallet_ledger(|wallet| {
+        assert!(
+            wallet.send_journal.tx_bytes(&built_id.to_bytes()).is_none()
+                && wallet.send_journal.tx_bytes(&txid.to_bytes()).is_none(),
+            "no dispatch record was written under either id"
+        );
+    });
+
+    let receipt = pending
+        .submit_bound(built.id, built.content_gen, txid, &NoSaveCommit)
+        .await
+        .expect("bound to the re-anchored id, the submit sends");
+    assert_eq!(
+        receipt.hash(),
+        txid,
+        "the send left under the id it was bound to"
+    );
+    assert_eq!(pending.outstanding(), 0);
 }
 
 /// CT-5d (§3b, F-C upper arm): when the tree lags the chain tip so far that a
@@ -1464,7 +1773,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
             fee,
             ..
         } => (
-            // Wire `curve_trees_tree_depth` is the LMDB depth = proof layer
+            // Wire `curve_trees_tree_depth` is the consensus depth = proof layer
             // count − 1 (`build_wire_tx`); `predict_weight` models the FCMP++
             // proof size from the layer count, so add 1 back.
             u8::try_from(p.tree_depth + 1).expect("tree_depth + 1 fits u8"),
@@ -1476,7 +1785,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
         crate::engine::tx_fee_model::predict_weight(
             InputCount::clamped(tx.prefix.inputs.len()),
             OutputCount::clamped(tx.prefix.outputs.len()),
-            depth,
+            shekyl_tx_weight::ProofLayers::known(depth),
             fee,
         ),
         tx.weight(),
@@ -2729,7 +3038,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_tx_builder::types::OutputInfo;
-    use shekyl_tx_builder::{sign_transaction_with_terms, LeafEntry, SpendInput, TreeContext};
+    use shekyl_tx_builder::{sign_transaction_with_terms, SpendInput, TreeContext};
 
     // ── Bond persona `P` + holdings → bond floor ─────────────────────
     let p_keys = derive_archival_p_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
@@ -2764,12 +3073,14 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     let blob = test_account_blob();
     let output_index = u64::from(spend_seed);
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY),
+        shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &blob.x25519_pk,
         &blob.ml_kem_ek,
         &test_recipient_spend_pk(),
         input_amount,
-        output_index,
     )
     .expect("construct funding output");
     let ciphertext = HybridCiphertext {
@@ -2823,21 +3134,10 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         "the two-leaf consistent fixture yields a real depth-2 tree"
     );
     assert!(
-        !path.c1_layers().is_empty() || !path.c2_layers().is_empty(),
+        !path.wide().c1.is_empty() || !path.wide().c2.is_empty(),
         "a real depth-2 path carries genuine branch layers, not a synthetic leaf chunk"
     );
 
-    // Map curve-tree path → tx-builder signing inputs (mirror types).
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk()
-        .iter()
-        .map(|cl| LeafEntry {
-            output_key: cl.output_key.to_bytes(),
-            key_image_gen: cl.key_image_gen,
-            commitment: cl.commitment.to_bytes(),
-            cm_x: cl.cm_x,
-        })
-        .collect();
     let tree_ctx = TreeContext {
         reference_block: tree.reference_block,
         tree_root: tree.tree_root,
@@ -2853,37 +3153,50 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         commitment_mask: *bundle.commitment_mask,
         combined_ss: bundle.combined_ss.to_vec(),
         output_index,
-        leaf_chunk,
-        c1_layers: path.c1_layers().to_vec(),
-        c2_layers: path.c2_layers().to_vec(),
+        path: path.wide().clone(),
     }];
 
-    // ── Build the bond vin + the change output ───────────────────────
+    // ── Build the bond vin + the two change outputs ──────────────────
     let built = build_join_market_vin(p_keys.bond_post_keys(), holdings.clone(), [0xEE; 32])
         .expect("build JoinMarket vin");
     assert_eq!(built.vin().bond_credit, floor);
     assert_eq!(built.vin().bond_debit, 0);
 
     let change: u64 = input_amount - fee - floor;
-    // Offset the change index so (combined_ss, output_index) never collides
-    // with the input (a collision zeroes the FCMP++ rerandomization scalar).
+    assert!(
+        change >= 2,
+        "fixture invariant violated: change ({change}) must pay two nonzero outputs"
+    );
+    // Split as production's bond post splits it (`[change_lo, change_hi]`;
+    // CEN-I1 admits no fewer than two outputs). Offset the change indices so
+    // (combined_ss, output_index) never collides with the input (a collision
+    // zeroes the FCMP++ rerandomization scalar).
+    let change_lo = change / 2;
     let change_output_index: u64 = output_index + 100;
-    let change_out = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY),
-        &blob.x25519_pk,
-        &blob.ml_kem_ek,
-        &test_recipient_spend_pk(),
-        change,
-        change_output_index,
-    )
-    .expect("construct change output");
-    let outputs = vec![OutputInfo {
-        dest_key: change_out.output_key,
-        amount: AtomicUnits::from_raw(change),
-        commitment_mask: change_out.commitment_mask(),
-        enc_amount: change_out.enc_amount_wire(),
-        enc_label: change_out.enc_label_wire(),
-    }];
+    let outputs: Vec<OutputInfo> = [change_lo, change - change_lo]
+        .into_iter()
+        .zip(change_output_index..)
+        .map(|(amount, index)| {
+            let change_out = construct_output(
+                shekyl_crypto_pq::TxKey::seeded(TEST_OUTPUT_TX_KEY)
+                    .output_positions(usize::try_from(index).unwrap() + 1)
+                    .at(index)
+                    .unwrap(),
+                &blob.x25519_pk,
+                &blob.ml_kem_ek,
+                &test_recipient_spend_pk(),
+                amount,
+            )
+            .expect("construct change output");
+            OutputInfo {
+                dest_key: change_out.output_key,
+                amount: AtomicUnits::from_raw(amount),
+                commitment_mask: change_out.commitment_mask(),
+                enc_amount: change_out.enc_amount_wire(),
+                enc_label: change_out.enc_label_wire(),
+            }
+        })
+        .collect();
 
     // Amount-level credit-funding rule (§7.3): funding == change + fee + credit.
     verify_credit_funding(
@@ -3351,8 +3664,19 @@ async fn submit_retryable_rejection_restores_reservation() {
     assert_eq!(pending.outstanding(), 0);
 }
 
+/// A lost answer hands the send to the journal at once (§2.5
+/// `Err(RpcError)`: hold the locks, resubmit the same bytes). The row is
+/// locked at its own dispatch height, its inputs are F14-locked, the
+/// reservation is gone, and the watchdog's projection holds it as this
+/// session's, so rung 1 re-offers the bytes on the next chain advance.
+/// The stressnet run left 31 such sends in flight for up to eight hours:
+/// no baseline, so the watchdog never saw them, while a resubmit of the
+/// reservation was refused as already pending and its discard as blocked.
+/// Red edit: leave the ambiguous reservation in flight (no edit).
 #[tokio::test]
-async fn submit_timeout_keeps_reservation_in_flight() {
+async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
+    use crate::engine::submit_lifecycle::WatchdogHost;
+
     let sink = Arc::new(AssertionSink::new());
     let (pending, _ledger, _tree_dir) =
         funded_pending_tx_with_sink(Arc::clone(&sink) as Arc<dyn DiagnosticSink>).await;
@@ -3360,6 +3684,7 @@ async fn submit_timeout_keeps_reservation_in_flight() {
         .build(standard_request(7_000))
         .await
         .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
     pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
         kind: AmbiguousErrorKind::DaemonTimeout,
     }));
@@ -3375,7 +3700,49 @@ async fn submit_timeout_keeps_reservation_in_flight() {
             ..
         }
     ));
-    assert_eq!(pending.outstanding(), 1);
+    assert_eq!(pending.outstanding(), 0, "the reservation is handed over");
+    {
+        let state = pending.state.lock().expect("state");
+        assert!(
+            !state.output_locks.values().any(|owner| *owner == built.id),
+            "the journal holds the inputs now, not the reservation"
+        );
+    }
+    {
+        let guard = pending.ledger.read();
+        let row = guard
+            .ledger
+            .send_journal
+            .rows
+            .get(&txid.to_bytes())
+            .expect("the dispatch row");
+        assert_eq!(
+            row.lock_baseline,
+            Some(row.dispatched_at_height.to_raw()),
+            "locked at its own dispatch height"
+        );
+        assert!(row.is_in_flight());
+        let locks = guard.ledger.send_journal.spend_locks();
+        for input in &row.inputs {
+            assert!(
+                locks.contains(shekyl_types::GlobalOutputIndex::from_raw(input.gindex)),
+                "every input of the maybe-out send is F14-locked"
+            );
+        }
+        guard
+            .ledger
+            .check_invariants()
+            .expect("I-2 across the handover");
+    }
+    let held = WatchdogHost::held_submits(&pending);
+    assert!(
+        held.iter().any(|h| h.tx_hash == txid),
+        "the watchdog sees the send: {held:?}"
+    );
+    assert!(
+        WatchdogHost::dispatched_this_session(&pending, &txid),
+        "this session's send, so rung 1 re-offers it without asking"
+    );
 
     let events = sink.recorded_pending();
     let Some(PendingTxDiagnostic::SubmitPendingResolution {
@@ -3387,12 +3754,14 @@ async fn submit_timeout_keeps_reservation_in_flight() {
         panic!("expected SubmitPendingResolution, got {events:?}");
     };
     assert_eq!(*reservation_id, built.id, "the event correlates by id");
-    // The reservation IS still in flight here, so a real hash exists and
-    // must be reported. The negative control is the shape of the retired
-    // `phase1_tx_hash`: the ReservationId little-endian in the low 8
-    // bytes, zeroes after. A value of that shape is a plausible,
-    // NONEXISTENT txid — the thing a mempool monitor would chase.
-    let hash = tx_hash.expect("bytes are in flight, so the hash is real");
+    // The bytes were in flight when the answer was lost, so a real hash
+    // exists and must be reported. The negative control is the shape of
+    // the retired `phase1_tx_hash`: the ReservationId little-endian in
+    // the low 8 bytes, zeroes after. A value of that shape is a
+    // plausible, NONEXISTENT txid — a reader looking it up would find
+    // nothing and believe it.
+    let hash = tx_hash.expect("bytes were in flight, so the hash is real");
+    assert_eq!(hash, txid);
     let manufactured = {
         let mut bytes = [0u8; 32];
         bytes[..8].copy_from_slice(&built.id.raw().to_le_bytes());
@@ -3407,16 +3776,151 @@ async fn submit_timeout_keeps_reservation_in_flight() {
         !events
             .iter()
             .any(|e| matches!(e, PendingTxDiagnostic::Discarded { .. })),
-        "ambiguous submit must not emit Discarded: {events:?}"
+        "a lost answer is not a discard: {events:?}"
     );
 
-    let discard_err = pending
-        .discard(built.id, DiscardReason::ConsumerExplicit)
-        .unwrap_err();
+    // The reservation is gone: neither a resubmit nor a discard can act
+    // on it. The send is the watchdog's.
     assert!(matches!(
-        discard_err,
-        PendingTxError::DiscardBlockedPendingDaemonAck { .. }
+        pending.discard(built.id, DiscardReason::ConsumerExplicit),
+        Err(PendingTxError::ReservationNotFound { .. })
     ));
+    assert!(matches!(
+        pending
+            .submit(built.id, built.content_gen, &NoSaveCommit)
+            .await,
+        Err(SubmitError::ReservationNotFound { .. })
+    ));
+}
+
+/// The whole path a lost answer takes, on the production host: the
+/// ambiguous submit hands the send over, and the watchdog's next tick
+/// re-offers the same bytes (rung 1) without asking anyone, because this
+/// session dispatched them. The daemon takes them, and the send stays held,
+/// locked, until refresh sees it confirm. Red edit: leave the ambiguous
+/// reservation in flight (the tick then has nothing to probe).
+#[tokio::test]
+async fn the_watchdog_re_offers_an_ambiguous_send_on_its_next_tick() {
+    use crate::engine::submit_lifecycle::SubmitLifecycleDriver;
+    use crate::engine::test_support::{TestDaemon, DEFAULT_TEST_SEED};
+
+    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
+    pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
+        kind: AmbiguousErrorKind::DaemonUnavailable,
+    }));
+    pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .expect_err("the answer was lost");
+
+    let daemon = TestDaemon::with_seed(DEFAULT_TEST_SEED);
+    let mut driver = SubmitLifecycleDriver::new();
+    driver.tick(&pending, &daemon, &NoSaveCommit).await;
+
+    assert_eq!(
+        daemon.submitted_count(),
+        1,
+        "rung 1 re-offered the same bytes on the first tick"
+    );
+    let guard = pending.ledger.read();
+    let row = guard
+        .ledger
+        .send_journal
+        .rows
+        .get(&txid.to_bytes())
+        .expect("the dispatch row");
+    assert!(
+        row.is_in_flight(),
+        "re-offered and taken: still held until refresh sees it confirm"
+    );
+}
+
+#[path = "unanswered_send_tests.rs"]
+mod unanswered_send;
+
+/// Records, at each save, whether the reservation still held its inputs.
+struct ReservationAtSave<'a> {
+    pending: &'a TestPendingTx,
+    id: ReservationId,
+    held: std::sync::Mutex<Vec<bool>>,
+}
+
+impl crate::engine::dispatch_durability::LedgerCommit for ReservationAtSave<'_> {
+    fn commit(
+        &self,
+        _ledger: &shekyl_engine_state::WalletLedger,
+    ) -> Result<shekyl_engine_file::Durability, crate::engine::error::PersistenceError> {
+        let holds = self
+            .pending
+            .state
+            .lock()
+            .expect("state lock")
+            .output_locks
+            .values()
+            .any(|owner| *owner == self.id);
+        self.held.lock().expect("held").push(holds);
+        Ok(shekyl_engine_file::Durability::Confirmed)
+    }
+}
+
+/// A verdict that places the F14 lock is applied, and saved, while the
+/// reservation still holds the inputs; only then does the reservation let
+/// them go. Before, the reservation released them under the state lock and
+/// the journal edit landed after it dropped, so a build in between found
+/// the inputs free and could select them again: a second spend of the same
+/// key images. Checked at the verdict's save for an accept, an
+/// already-in-chain answer and a lost answer. Red edit: release the
+/// reservation in the finalizer, before the commit.
+#[tokio::test]
+async fn a_lock_placing_verdict_is_saved_before_the_reservation_lets_go() {
+    let outcomes = |hash| {
+        [
+            Ok(SubmitSuccess::Broadcast {
+                hash,
+                kind: BroadcastKind::Accepted,
+            }),
+            Ok(SubmitSuccess::AlreadyInChain { hash, height: 25 }),
+            Err(SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::DaemonUnavailable,
+            }),
+        ]
+    };
+    for case in 0..3 {
+        let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+        let built = pending
+            .build(standard_request(7_000))
+            .await
+            .expect("build ok");
+        let outcome = outcomes(canonical_tx_id(&built.tx_bytes))
+            .into_iter()
+            .nth(case)
+            .expect("three cases");
+        pending.queue_submit_daemon_outcome(outcome);
+        let commit = ReservationAtSave {
+            pending: &pending,
+            id: built.id,
+            held: std::sync::Mutex::new(Vec::new()),
+        };
+        let submitted = pending.submit(built.id, built.content_gen, &commit).await;
+        assert_eq!(
+            submitted.is_ok(),
+            case < 2,
+            "case {case}: an answer is a receipt, a lost one an error: {submitted:?}"
+        );
+        let held = commit.held.lock().expect("held").clone();
+        assert_eq!(
+            held,
+            vec![true, true],
+            "case {case}: the dispatch save and the verdict save both run while the \
+             reservation holds the inputs"
+        );
+        assert_eq!(pending.outstanding(), 0, "case {case}: then it lets go");
+    }
 }
 
 #[tokio::test]
@@ -3438,120 +3942,60 @@ async fn submit_daemon_unavailable_same_as_timeout() {
             ..
         })
     ));
-    assert_eq!(pending.outstanding(), 1);
+    assert_eq!(
+        pending.outstanding(),
+        0,
+        "an unavailable daemon is a lost answer too: handed to the watchdog"
+    );
 }
 
-// ── Phase 0m: signal_mempool_evicted (STAGE_1_PR_5 §5.6.12 C5β) ─
+// ── A submit still running ──────────────────────────────────
 
-async fn build_in_flight_via_daemon_timeout(pending: &TestPendingTx) -> PendingTx {
+/// A reservation whose submit is still running: moved from
+/// `consumer_held` to `in_flight` as the broadcast gate moves it, with no
+/// verdict yet. A finished submit never leaves one there (a verdict or a
+/// lost answer ends the stay).
+async fn build_in_flight_mid_submit(pending: &TestPendingTx) -> PendingTx {
     let built = pending
         .build(standard_request(7_000))
         .await
         .expect("build ok");
-    pending.queue_submit_daemon_outcome(Err(SubmitterError::Ambiguous {
-        kind: AmbiguousErrorKind::DaemonTimeout,
-    }));
-    assert!(matches!(
-        pending
-            .submit(built.id, built.content_gen, &NoSaveCommit)
-            .await,
-        Err(SubmitError::DaemonAmbiguous {
-            kind: AmbiguousErrorKind::DaemonTimeout,
-            ..
-        })
-    ));
+    {
+        let mut state = pending.state.lock().expect("state lock");
+        let entry = state
+            .consumer_held
+            .remove(&built.id)
+            .expect("a fresh build is consumer-held");
+        state.in_flight.insert(
+            built.id,
+            InFlightSubmit {
+                entry,
+                submitted_at: Instant::now(),
+            },
+        );
+    }
     assert_eq!(pending.outstanding(), 1);
     built
 }
 
+/// A close waits on two kinds of reservation, and the caller acts on each
+/// differently: a built one is named, to submit or discard; a running
+/// submit is counted, to wait for. Before the split, the refusal gave one
+/// count and told the caller to submit or discard every one of them.
 #[tokio::test]
-async fn signal_mempool_evicted_on_in_flight_succeeds() {
+async fn outstanding_names_the_built_handles_and_counts_running_submits() {
     let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("in_flight eviction succeeds");
-    assert_eq!(pending.outstanding(), 0);
-}
+    let submitting = build_in_flight_mid_submit(&pending).await;
+    pending.test_hold_reservation();
 
-#[tokio::test]
-async fn signal_mempool_evicted_on_consumer_held_returns_not_found() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = pending
-        .build(standard_request(7_000))
-        .await
-        .expect("build ok");
-    let err = pending
-        .signal_mempool_evicted(built.id)
-        .expect_err("consumer_held is not eviction-relevant");
-    assert!(matches!(err, PendingTxError::ReservationNotFound { .. }));
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_on_never_existed_returns_not_found() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let err = pending
-        .signal_mempool_evicted(ReservationId::new(99))
-        .expect_err("unknown rid");
-    assert!(matches!(err, PendingTxError::ReservationNotFound { .. }));
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_emits_mempool_evicted_diagnostic() {
-    let sink = Arc::new(AssertionSink::new());
-    let (pending, _ledger, _tree_dir) =
-        funded_pending_tx_with_sink(Arc::clone(&sink) as Arc<dyn DiagnosticSink>).await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("eviction ok");
-    let events = sink.recorded_pending();
+    let outstanding = pending.outstanding_reservations();
+    assert_eq!(outstanding.submitting, 1);
+    assert_eq!(outstanding.unsubmitted.len(), 1);
     assert!(
-        matches!(
-            events.last(),
-            Some(PendingTxDiagnostic::Discarded {
-                reason: DiscardReason::MempoolEvicted,
-                ..
-            })
-        ),
-        "expected MempoolEvicted diagnostic, got {events:?}"
+        !outstanding.unsubmitted.contains(&submitting.id),
+        "a running submit is not the caller's to submit or discard"
     );
-}
-
-#[tokio::test]
-async fn signal_mempool_evicted_releases_output_locks() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("eviction releases locks");
-    assert_eq!(pending.outstanding(), 0);
-    let second = pending
-        .build(standard_request(7_000))
-        .await
-        .expect("outputs released after eviction");
-    assert_eq!(second.id.raw(), 1);
-}
-
-/// F2 ownership boundary: ambiguous `in_flight` admits eviction signal;
-/// post-eviction `discard` is idempotent-not-found, not blocked.
-#[tokio::test]
-async fn signal_mempool_evicted_ownership_boundary() {
-    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
-    let built = build_in_flight_via_daemon_timeout(&pending).await;
-
-    pending
-        .discard(built.id, DiscardReason::ConsumerExplicit)
-        .expect_err("consumer cannot force-discard ambiguous in_flight");
-    pending
-        .signal_mempool_evicted(built.id)
-        .expect("eviction observation succeeds");
-    assert_eq!(pending.outstanding(), 0);
-
-    let err = pending
-        .discard(built.id, DiscardReason::ConsumerExplicit)
-        .expect_err("rid gone after eviction");
-    assert!(matches!(err, PendingTxError::ReservationNotFound { .. }));
+    assert_eq!(pending.outstanding(), 2);
 }
 
 // ── C7 emission/return coherence ──────────────────────────────
@@ -3794,8 +4238,8 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
     use crate::engine::signing_assembly::assemble_tx_to_sign;
     use crate::engine::tx_fee_model::build_fee_directive;
     use shekyl_curve_tree::{
-        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex, PathParts,
-        ReferenceBlock,
+        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CurveTreeRoot, Gindex,
+        ReferenceBlock, WidePath, PADDING_LEAF,
     };
     use shekyl_rpc_client::FeeRate;
 
@@ -3812,7 +4256,8 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         &rate,
         InputCount::clamped(1),
         OutputCount::clamped(request.recipients.len()),
-        1,
+        shekyl_tx_weight::ProofLayers::ONE,
+        &[],
     )
     .expect("the fee fits");
     // The `gindex` must equal the output's `global_output_index` (100) so the
@@ -3834,11 +4279,7 @@ fn assemble_tx_to_sign_rejects_missing_key_image() {
         1,
         vec![(
             asked,
-            PathParts {
-                leaf_chunk: Vec::new(),
-                c1_layers: Vec::new(),
-                c2_layers: Vec::new(),
-            },
+            WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
         )],
     );
     let err = ledger.with_ledger_block(|block| {
@@ -3888,13 +4329,19 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
     // Real tree depth for the 2-leaf consistent fixture is 2.
     let seed = fee_from_weight(
         &rate,
-        predict_weight(InputCount::clamped(n_in), OutputCount::clamped(n_out), 2, 0),
+        predict_weight(
+            InputCount::clamped(n_in),
+            OutputCount::clamped(n_out),
+            shekyl_tx_weight::ProofLayers::known(2),
+            0,
+        ),
     );
     let expected_fee = converge_fee(
         &rate,
         InputCount::clamped(n_in),
         OutputCount::clamped(n_out),
-        2,
+        shekyl_tx_weight::ProofLayers::known(2),
+        &[],
         seed,
     )
     .expect("the built shape's fee fits");
@@ -3911,7 +4358,7 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
             fee,
             ..
         } => (
-            // Wire `curve_trees_tree_depth` is the LMDB depth = proof layer
+            // Wire `curve_trees_tree_depth` is the consensus depth = proof layer
             // count − 1 (`build_wire_tx`); `predict_weight` models the FCMP++
             // proof size from the layer count, so add 1 back.
             u8::try_from(p.tree_depth + 1).expect("tree_depth + 1 fits u8"),
@@ -3923,8 +4370,8 @@ async fn build_then_submit_via_test_daemon_uses_daemon_fee() {
         predict_weight(
             InputCount::clamped(n_in),
             OutputCount::clamped(n_out),
-            depth,
-            fee
+            shekyl_tx_weight::ProofLayers::known(depth),
+            fee,
         ),
         tx.weight(),
         "predict_weight must equal the built tx's canonical weight"
@@ -4034,6 +4481,276 @@ impl crate::engine::dispatch_durability::LedgerCommit for CapturingCommit {
     }
 }
 
+/// A submit dropped at the daemon round trip, in a session that goes on
+/// (the caller timed out, or its task was cancelled): the bytes may be out
+/// and no verdict was named. The send is handed to the watchdog exactly as
+/// a lost answer is: locked at its dispatch height, the reservation gone,
+/// held as this session's. Before, the reservation stayed in flight for
+/// the rest of the session with no baseline, so nothing could settle it
+/// and the wallet could not close. Red edit: drop the guard's handover.
+#[tokio::test]
+async fn a_submit_dropped_mid_round_trip_hands_the_send_to_the_watchdog() {
+    use crate::engine::submit_lifecycle::WatchdogHost;
+
+    let (ledger, _tree_dir, tree) =
+        funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let pending = LocalPendingTx::new(
+        Arc::new(LocalSigner::new(test_signer_handle())),
+        WalletGreedyOutputSelector,
+        DaemonFeeEstimator,
+        test_fee_snapshot_source(),
+        Arc::new(NeverAnswers),
+        Arc::clone(&ledger),
+        Some(tree),
+        Arc::new(TracingDiagnosticSink),
+        ReservationTTLConfig::default(),
+        Network::Mainnet,
+    );
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let txid = canonical_tx_id(&built.tx_bytes);
+
+    let submit = pending.submit(built.id, built.content_gen, &NoSaveCommit);
+    let outcome = tokio::time::timeout(std::time::Duration::from_millis(500), submit).await;
+    assert!(outcome.is_err(), "the submitter never answers");
+
+    assert_eq!(pending.outstanding(), 0, "the reservation is handed over");
+    {
+        let guard = pending.ledger.read();
+        let row = guard
+            .ledger
+            .send_journal
+            .rows
+            .get(&txid.to_bytes())
+            .expect("the dispatch row");
+        assert_eq!(
+            row.lock_baseline,
+            Some(row.dispatched_at_height.to_raw()),
+            "locked at its own dispatch height"
+        );
+        let locks = guard.ledger.send_journal.spend_locks();
+        for input in &row.inputs {
+            assert!(locks.contains(shekyl_types::GlobalOutputIndex::from_raw(input.gindex)));
+        }
+    }
+    assert!(WatchdogHost::held_submits(&pending)
+        .iter()
+        .any(|held| held.tx_hash == txid));
+    assert!(WatchdogHost::dispatched_this_session(&pending, &txid));
+}
+
+/// A submitter that waits in the round trip until told, then answers: an
+/// accept, or a lost answer (the daemon was unreachable once the bytes were
+/// offered).
+struct AnswersWhenTold {
+    gate: Arc<tokio::sync::Notify>,
+    accept: bool,
+}
+
+impl TransactionSubmitter for AnswersWhenTold {
+    async fn submit(&self, tx: DurableTxBytes) -> Result<SubmitSuccess, SubmitterError> {
+        let hash = canonical_tx_id(&tx.into_bytes());
+        self.gate.notified().await;
+        if self.accept {
+            Ok(SubmitSuccess::Broadcast {
+                hash,
+                kind: BroadcastKind::Accepted,
+            })
+        } else {
+            Err(SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::DaemonUnavailable,
+            })
+        }
+    }
+}
+
+/// A send the user abandons while its submit is in the round trip keeps its
+/// inputs locked whatever the round trip ends in, a lost answer or a dropped
+/// submit: the bytes may be out (abandon's C3: locks are released on
+/// evidence, never on intent). The abandon locks it at its dispatch height;
+/// both endings let the reservation go and stamp only a `Dispatched` row.
+/// Red edit: drop the stamp from the abandon edge, and the inputs are free
+/// with the bytes possibly on the network.
+#[tokio::test]
+async fn a_send_abandoned_in_its_round_trip_keeps_its_inputs_locked() {
+    for lost_answer in [false, true] {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (ledger, _tree_dir, tree) =
+            funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+        let pending = LocalPendingTx::new(
+            Arc::new(LocalSigner::new(test_signer_handle())),
+            WalletGreedyOutputSelector,
+            DaemonFeeEstimator,
+            test_fee_snapshot_source(),
+            Arc::new(AnswersWhenTold {
+                gate: Arc::clone(&gate),
+                accept: false,
+            }),
+            Arc::clone(&ledger),
+            Some(tree),
+            Arc::new(TracingDiagnosticSink),
+            ReservationTTLConfig::default(),
+            Network::Mainnet,
+        );
+        let built = pending
+            .build(standard_request(7_000))
+            .await
+            .expect("build ok");
+        let txid = canonical_tx_id(&built.tx_bytes);
+
+        let mut submit = Box::pin(pending.submit(built.id, built.content_gen, &NoSaveCommit));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut submit)
+                .await
+                .is_err(),
+            "the submit waits in the round trip"
+        );
+        let send_end = ledger.send_end_rule();
+        let abandon = ledger
+            .write()
+            .ledger
+            .abandon_send(&txid.to_bytes(), send_end);
+        assert!(
+            matches!(
+                abandon.edge,
+                shekyl_engine_state::AbandonEdge::Applied { .. }
+            ),
+            "the user abandons the send mid round trip: {:?}",
+            abandon.edge
+        );
+
+        if lost_answer {
+            gate.notify_one();
+            assert!(
+                matches!(submit.await, Err(SubmitError::DaemonAmbiguous { .. })),
+                "the answer was lost"
+            );
+        } else {
+            drop(submit);
+        }
+
+        assert_eq!(pending.outstanding(), 0, "the reservation let go");
+        let guard = ledger.read();
+        let row = guard
+            .ledger
+            .send_journal
+            .rows
+            .get(&txid.to_bytes())
+            .expect("the dispatch row");
+        assert_eq!(row.state, shekyl_engine_state::SendState::Abandoned);
+        let locks = guard.ledger.send_journal.spend_locks();
+        for input in &row.inputs {
+            assert!(
+                locks.contains(shekyl_types::GlobalOutputIndex::from_raw(input.gindex)),
+                "lost answer {lost_answer}: input {} is locked",
+                input.gindex
+            );
+        }
+        assert_eq!(
+            row.lock_baseline,
+            Some(row.dispatched_at_height.to_raw()),
+            "lost answer {lost_answer}: locked at its own dispatch height"
+        );
+    }
+}
+
+/// How a submit's round trip ends.
+#[derive(Clone, Copy, Debug)]
+enum RoundTripEnd {
+    Accepted,
+    LostAnswer,
+    Dropped,
+}
+
+/// A submit whose round trip outlasts its send's end date: the merges in it
+/// pass over the row, which has no lock yet, and whatever ends the round
+/// trip (an accept, a lost answer, a dropped submit) places a lock that the
+/// end step reads in the same write, as at every merge. The send ends there,
+/// its inputs free. Red edits: drop the end step from the lost-answer stamp
+/// (the lost answer and the drop stay held), or from the accept's stamp (the
+/// accept stays held), and the send is held past its end until a later
+/// merge or the next open.
+#[tokio::test]
+async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
+    for ending in [
+        RoundTripEnd::Accepted,
+        RoundTripEnd::LostAnswer,
+        RoundTripEnd::Dropped,
+    ] {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let (ledger, _tree_dir, tree) =
+            funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+        let pending = LocalPendingTx::new(
+            Arc::new(LocalSigner::new(test_signer_handle())),
+            WalletGreedyOutputSelector,
+            DaemonFeeEstimator,
+            test_fee_snapshot_source(),
+            Arc::new(AnswersWhenTold {
+                gate: Arc::clone(&gate),
+                accept: matches!(ending, RoundTripEnd::Accepted),
+            }),
+            Arc::clone(&ledger),
+            Some(tree),
+            Arc::new(TracingDiagnosticSink),
+            ReservationTTLConfig::default(),
+            Network::Mainnet,
+        );
+        let built = pending
+            .build(standard_request(7_000))
+            .await
+            .expect("build ok");
+        let txid = canonical_tx_id(&built.tx_bytes);
+
+        let mut submit = Box::pin(pending.submit(built.id, built.content_gen, &NoSaveCommit));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut submit)
+                .await
+                .is_err(),
+            "the submit waits in the round trip"
+        );
+        let row = ledger.read().ledger.send_journal.rows[&txid.to_bytes()].clone();
+        unanswered_send::merge_blocks_to(&ledger, unanswered_send::the_ruled_end(&row), Vec::new());
+        assert_eq!(
+            ledger.read().ledger.send_journal.rows[&txid.to_bytes()].lock_baseline,
+            None,
+            "the merges passed over a row with no lock"
+        );
+
+        match ending {
+            RoundTripEnd::Accepted => {
+                gate.notify_one();
+                assert!(submit.await.is_ok(), "the daemon accepted");
+            }
+            RoundTripEnd::LostAnswer => {
+                gate.notify_one();
+                assert!(
+                    matches!(submit.await, Err(SubmitError::DaemonAmbiguous { .. })),
+                    "the answer was lost"
+                );
+            }
+            RoundTripEnd::Dropped => drop(submit),
+        }
+
+        assert_eq!(
+            pending.outstanding(),
+            0,
+            "{ending:?}: the reservation let go"
+        );
+        assert_eq!(
+            unanswered_send::held_and_locked(&ledger, &txid),
+            (false, false),
+            "{ending:?}: the send ended and its inputs are free"
+        );
+        assert_eq!(
+            ledger.read().ledger.send_journal.rows[&txid.to_bytes()].state,
+            shekyl_engine_state::SendState::PresumedDead,
+            "{ending:?}"
+        );
+    }
+}
+
 /// A19, the crash between the dispatch save and the send. The submitter
 /// never answers and the submit is dropped (the process died with the
 /// bytes in hand); the wallet reopens from what the dispatch save wrote.
@@ -4112,6 +4829,9 @@ async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
     let host = test_pending_tx(Arc::new(LocalLedger::new(
         reopened,
         shekyl_engine_state::LedgerIndexes::empty(),
+        crate::engine::pscan::end_date::send_end_rule(
+            shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
+        ),
     )));
     let tx_hash = shekyl_types::TxHash::from_bytes(txid);
     assert!(
@@ -4128,5 +4848,315 @@ async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
     assert!(
         !WatchdogHost::dispatched_this_session(&host, &tx_hash),
         "and it is not this session's, so resending is the user's decision"
+    );
+}
+
+/// R-37's gate (4a-2a brief §2.5): a solo wallet pays a 3-of-5 group.
+///
+/// The send is priced at the group-aware weight (the group payee's `0x0D`
+/// entry included), and that weight equals the built transaction's; the
+/// journal records the group by fingerprint and stores its address once;
+/// and all five members' scanners find the same coin. Without the group
+/// payee in the fee, the build would price a solo shape and underpay.
+#[tokio::test]
+async fn a_solo_wallet_pays_a_three_of_five_group() {
+    use crate::engine::pending::GroupDestination;
+    use crate::engine::test_support::{TestDaemon, DEFAULT_TEST_SEED};
+    use crate::engine::tx_fee_model::{
+        converge_fee, predict_weight, GroupSize, Signer, SpendShape,
+    };
+    use shekyl_crypto_pq::multisig_receive::GroupReceived;
+    use shekyl_scanner::bench_fixtures::scannable_block_carrying;
+    use shekyl_scanner::group_fixtures::test_group;
+
+    const PAID: u64 = 7_000;
+    let group = test_group(Network::Mainnet, 5, 3);
+    let size = GroupSize::new(5, 3).expect("a 3-of-5 group");
+
+    let daemon = Arc::new(TestDaemon::with_seed(DEFAULT_TEST_SEED));
+    let (ledger, _tree_dir, tree) =
+        funded_ledger_and_tree(&[(1, 500_000), (2, 300_000)], 1, 20).await;
+    let pending = daemon_backed_pending_tx(Arc::clone(&daemon), Arc::clone(&ledger), tree);
+    let destination = GroupDestination::new(group.address.clone());
+    let fingerprint = destination.fingerprint();
+    let built = pending
+        .build(TxRequest {
+            recipients: vec![TxRecipient {
+                destination: TxDestination::Group(destination),
+                amount_atomic_units: AtomicUnits::from_raw(PAID),
+                rid: None,
+            }],
+            priority: FeePriority::Standard,
+        })
+        .await
+        .expect("build ok");
+
+    let tx = shekyl_wire::Transaction::from_bytes(&built.tx_bytes).expect("built tx parses");
+    let n_in = InputCount::clamped(tx.prefix.inputs.len());
+    let n_out = OutputCount::clamped(tx.prefix.outputs.len());
+    let (depth, fee) = match &tx.ct {
+        shekyl_wire::Ct::Fcmp {
+            prunable: Some(p),
+            fee,
+            ..
+        } => (
+            u8::try_from(p.tree_depth + 1).expect("tree_depth + 1 fits u8"),
+            *fee,
+        ),
+        _ => panic!("a spend is Fcmp with prunable"),
+    };
+    let shape = SpendShape {
+        n_in,
+        n_out,
+        layers: shekyl_tx_weight::ProofLayers::known(depth),
+        signer: Signer::Solo,
+        group_payees: &[size],
+    };
+    assert_eq!(
+        shekyl_tx_weight::predict_spend_weight(&shape, fee),
+        Some(tx.weight()),
+        "the group-aware weight is the built transaction's"
+    );
+    assert!(
+        predict_weight(
+            n_in,
+            n_out,
+            shekyl_tx_weight::ProofLayers::known(depth),
+            fee
+        ) < tx.weight(),
+        "a solo shape underweighs a payment to a group"
+    );
+    let snapshot =
+        crate::engine::fee_policy::ValidatedFeeEstimates::try_new(daemon_fee_estimates_distinct())
+            .expect("test daemon tiers are well-formed");
+    let rate = snapshot.rate(FeePriority::Standard);
+    assert_eq!(
+        Some(built.fee_atomic_units.to_raw()),
+        converge_fee(
+            &rate,
+            n_in,
+            n_out,
+            shekyl_tx_weight::ProofLayers::known(depth),
+            &[size],
+            0,
+        ),
+        "the fee is the group-aware shape's"
+    );
+
+    // Every member finds the one output paid to the group, as a coin, and
+    // all five find the same one.
+    let block = scannable_block_carrying(&tx);
+    let mut found = Vec::new();
+    for i in 0..5u8 {
+        let outputs = group
+            .member_scanner(i)
+            .scan(block.clone())
+            .expect("scan")
+            .into_inner();
+        assert_eq!(outputs.len(), 1, "member {i} finds the group's output");
+        let output = &outputs[0];
+        let GroupReceived::Coin(receipt) = output.received() else {
+            panic!("member {i} refused the group's output");
+        };
+        assert_eq!(receipt.amount(), PAID, "member {i}");
+        found.push((
+            output.tx_hash(),
+            output.global_index(),
+            *receipt.output_key(),
+            *receipt.key_image(),
+        ));
+    }
+    assert!(
+        found.windows(2).all(|pair| pair[0] == pair[1]),
+        "all five members find one coin: its place, its key and its key image"
+    );
+
+    // The journal names the group and stores its address once.
+    let txid = pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .expect("submit ok")
+        .hash();
+    let guard = pending.ledger.read();
+    let journal = &guard.ledger.send_journal;
+    let row = journal.rows.get(&txid.to_bytes()).expect("the row");
+    assert_eq!(
+        row.recipients[0].destination,
+        shekyl_engine_state::SendDestination::Group(fingerprint)
+    );
+    assert_eq!(
+        journal
+            .group_address(&fingerprint)
+            .expect("the group's address is stored")
+            .address()
+            .expect("parses"),
+        group.address
+    );
+    assert_eq!(journal.group_payees().count(), 1);
+}
+
+/// A group on another network is refused before any selection, and so is
+/// a payment request answered to a group, whose output's label is always
+/// the sentinel.
+#[test]
+fn a_group_payment_the_wallet_cannot_make_is_refused_at_the_request() {
+    use crate::engine::pending::GroupDestination;
+    use shekyl_scanner::group_fixtures::test_group;
+
+    let pay = |group: &shekyl_scanner::group_fixtures::TestGroup, rid| TxRequest {
+        recipients: vec![TxRecipient {
+            destination: TxDestination::Group(GroupDestination::new(group.address.clone())),
+            amount_atomic_units: AtomicUnits::from_raw(1_000),
+            rid,
+        }],
+        priority: FeePriority::Standard,
+    };
+    let here = test_group(Network::Mainnet, 3, 2);
+    pay(&here, None)
+        .check_recipients(Network::Mainnet)
+        .expect("a group on the wallet's network is paid");
+    let elsewhere = test_group(Network::Testnet, 3, 2);
+    assert!(matches!(
+        pay(&elsewhere, None).check_recipients(Network::Mainnet),
+        Err(SendError::InvalidRecipient {
+            reason: "recipient group address is for another network"
+        })
+    ));
+    assert!(matches!(
+        pay(&here, Some(shekyl_engine_state::PaymentRequestId(5)))
+            .check_recipients(Network::Mainnet),
+        Err(SendError::InvalidRecipient {
+            reason: "a payment to a group cannot answer a payment request"
+        })
+    ));
+}
+
+/// What the balance shows and what a send would select, read off one
+/// ledger: the balance from the readiness `tree` last published, the
+/// selection from a fresh read, as a build reads it. The balance is read
+/// first, since the fresh read publishes too.
+async fn balance_and_selection(
+    ledger: &LocalLedger,
+    tree: &CurveTreeHandle,
+) -> (
+    shekyl_scanner::BalanceSummary,
+    super::candidates::CandidatePartition,
+    Arc<SpendReadiness>,
+) {
+    use shekyl_scanner::WalletLedgerExt;
+
+    let published = tree.published_readiness();
+    let balance = ledger.with_wallet_ledger(|wallet| {
+        wallet.balance_served(|horizon, td| {
+            published
+                .as_deref()
+                .is_some_and(|readiness| readiness.serves(horizon, td))
+        })
+    });
+    let fresh = tree.spend_readiness().await.expect("a live tree answers");
+    let gate = TreeSpendGate::Enforced(Arc::clone(&fresh));
+    let partition = ledger.with_wallet_ledger(|wallet| {
+        let horizon = shekyl_engine_state::SpendHorizon::at_tip(wallet.ledger.height());
+        super::candidates::CandidatePartition::of(wallet, horizon, &gate, &HashSet::new())
+    });
+    (balance, partition, fresh)
+}
+
+/// A rollback publishes the readiness it leaves (`CA-7`), so a refresh that
+/// rolls the tree back below the spend's reference block and then fails
+/// leaves no balance a send would refuse: the balance shows as still
+/// syncing exactly the money selection holds back as the rebuild's.
+///
+/// The outputs stay registered and resolved below the fork, so it is the
+/// tree's coverage, not its registry, that refuses them: a balance reading
+/// only the registry would still call them spendable.
+#[tokio::test]
+async fn a_rollback_the_refresh_does_not_finish_leaves_the_balance_agreeing_with_selection() {
+    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    tree.spend_readiness()
+        .await
+        .expect("the refresh publishes as it ends");
+    let (balance, partition, _) = balance_and_selection(&ledger, &tree).await;
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (80_000, 0),
+        "the fixture's outputs are spendable before the rollback"
+    );
+    assert_eq!(balance.spendable.to_raw(), partition.spendable_now);
+
+    // Kept: the outputs' block has drained, and the reference block
+    // (20 - REF_ANCHOR_AGE) is above what survives.
+    let keep = BlockHeight::from_raw(12);
+    let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
+    assert!(
+        keep < reference,
+        "the rollback takes the tree below the reference"
+    );
+    tree.rollback_to_fork(keep)
+        .await
+        .expect("the rollback lands; the refresh fails after it, publishing nothing");
+
+    let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;
+    assert_eq!(
+        fresh.ready.len(),
+        2,
+        "both outputs are still registered and resolved below the fork"
+    );
+    assert_eq!(
+        fresh.anchors.map(|(_, tip)| tip),
+        Some(keep),
+        "the ring ends at the fork"
+    );
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (0, 80_000),
+        "selection holds both back until the tree reaches the reference again"
+    );
+    assert_eq!(
+        (balance.spendable.to_raw(), balance.syncing.to_raw()),
+        (partition.spendable_now, partition.pending_rebuild),
+        "and the balance says so"
+    );
+}
+
+/// An ingest publishes the readiness it leaves, including the ring's span
+/// (`CA-7`): during a long refresh the tree ingests far past the ledger
+/// before the merge, and its snapshot ring drops the ledger's reference
+/// block, which assembly then refuses (`ReferenceBelowSnapshotRing`). The
+/// balance must say so with selection, though nothing but ingests ran since
+/// the last publication.
+#[tokio::test]
+async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selection() {
+    let (ledger, _dir, tree) = funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    tree.spend_readiness()
+        .await
+        .expect("the refresh publishes as it ends");
+
+    // The ledger stays at 20 while the tree runs on until its ring no longer
+    // holds the ledger's reference block.
+    let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
+    let past = reference.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS + 1;
+    for height in 21..=past {
+        tree.ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
+            .await
+            .expect("an empty block ingests");
+    }
+
+    let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;
+    assert!(
+        fresh.anchors.is_some_and(|(oldest, _)| reference < oldest),
+        "the ring has evicted the reference: {:?}",
+        fresh.anchors
+    );
+    assert_eq!(fresh.ready.len(), 2, "both outputs are still resolved");
+    assert_eq!(
+        (partition.spendable_now, partition.pending_rebuild),
+        (0, 80_000),
+        "selection holds both back until the ledger catches up"
+    );
+    assert_eq!(
+        (balance.spendable.to_raw(), balance.syncing.to_raw()),
+        (partition.spendable_now, partition.pending_rebuild),
+        "and the balance says so"
     );
 }

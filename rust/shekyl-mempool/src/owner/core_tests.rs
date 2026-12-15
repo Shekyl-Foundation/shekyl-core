@@ -1,0 +1,653 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The owner's doors and its handling of what it cannot judge.
+//!
+//! The doors are tested against a bare inbox: what reaches the owner, and
+//! what is answered where it is offered. The owner is tested running, over
+//! an empty chain store and a pool with planted entries, with the lone
+//! check replaced by one that refuses or faults on the chain read, named
+//! by transaction. A panic is not tested: the daemon is built with
+//! `panic = "abort"`, and a test that caught one would prove a behaviour
+//! the daemon does not have. Admitting real spends needs a chain that carries
+//! them, and is the callers' conversion's to test.
+
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::record::{PoolRecord, ReceivedHour};
+use shekyl_chain_rules::harness::fixture::{listed_on, spendable_chain};
+use shekyl_chain_rules::{AdmissionPolicy, CenRow, InvalidBlock, Locus, RuleSet, TxSlot};
+use shekyl_chain_store::store::ChainStore;
+use shekyl_types::archival::SettlementEpochBlocks;
+use shekyl_types::{KeyImage, TxHash, UnixSeconds};
+use shekyl_wire::Transaction;
+
+use super::super::doors::{NodeMsg, OutsideDoor, OutsideMsg};
+use super::super::proof::Judge;
+use super::super::reading::{
+    Answer, Carriage, CarriedAnswer, EventSink, Facts, FirstReading, NotRead, NotReconciled,
+    OfferReply, PoolEvent, PoolRead,
+};
+use super::{spawn_judged, Closed, Inbound, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
+use crate::owner::lanes::{Capacity, Outside, Source};
+use crate::pool::Pool;
+use crate::pool::ReadScope;
+use crate::test_paths::{tmp, TestPath};
+
+/// How long a test waits for the owner's answer before it fails.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// A source bound no test's offers come near.
+const ROOMY_SOURCE_BUDGET: usize = 1 << 20;
+
+/// A planted entry: admitted, public.
+const ADMITTED: PoolRecord = PoolRecord {
+    received: ReceivedHour::from_raw(1),
+    public: true,
+};
+
+/// A planted entry this node holds in its stem phase: not shown.
+const UNPUBLISHED: PoolRecord = PoolRecord {
+    received: ReceivedHour::from_raw(1),
+    public: false,
+};
+
+/// The name of an answer, for a reply to send back.
+const fn name(answer: &Answer) -> &'static str {
+    match answer {
+        Answer::Settled(_) => "settled",
+        Answer::Ignored => "ignored",
+        Answer::Dropped => "dropped",
+        Answer::Fault => "fault",
+    }
+}
+
+/// A reply that sends back the name of its answer.
+struct Told(mpsc::Sender<&'static str>);
+
+impl OfferReply for Told {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let _gone = self.0.send(name(&answer));
+    }
+}
+
+/// A door over a bare inbox, for `source` with a bound of `budget`.
+fn door(source: Source, budget: usize) -> (OutsideDoor, crossbeam_channel::Receiver<OutsideMsg>) {
+    let (inbox, received) = crossbeam_channel::unbounded();
+    (OutsideDoor::on_inbox(source, budget, inbox), received)
+}
+
+/// The lone check, replaced: a chain-read fault for the ids in `faults`, a
+/// refusal for everything else.
+fn judge(faults: Vec<TxHash>) -> Judge {
+    Arc::new(move |tx: &Transaction, _view, _rules, _network| {
+        let txid = tx.txid_parts().hash;
+        if faults.contains(&txid) {
+            return Err(());
+        }
+        Ok(Err(InvalidBlock::new(
+            CenRow::C1,
+            Locus::Tx { slot: TxSlot::Lone },
+        )))
+    })
+}
+
+/// A running owner over an empty chain, its pool holding `planted`. Fields
+/// drop in order: the owner stops before its files go.
+struct Rig {
+    owner: OwnerThread,
+    _chain_path: TestPath,
+}
+
+fn rig(name: &str, planted: Vec<Transaction>, judge: &Judge) -> Rig {
+    let planted = planted.into_iter().map(|tx| (tx, ADMITTED)).collect();
+    rig_planting(name, planted, judge)
+}
+
+fn rig_planting(name: &str, planted: Vec<(Transaction, PoolRecord)>, judge: &Judge) -> Rig {
+    rig_told(name, planted, judge, Arc::new(|_| {}), ROOMY_SOURCE_BUDGET)
+}
+
+/// [`rig_planting`], with the owner's events told to `events`.
+fn rig_told(
+    name: &str,
+    planted: Vec<(Transaction, PoolRecord)>,
+    judge: &Judge,
+    events: EventSink,
+    source_budget: usize,
+) -> Rig {
+    let chain_path = tmp(&format!("{name}-chain"));
+    let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
+    let store = ChainStore::create(&chain_path, epoch).expect("an empty chain");
+    let mut pool = Pool::with_limits(
+        crate::Limits {
+            max_weight: u64::MAX,
+        },
+        shekyl_chain_rules::HARNESS_NETWORK_ID,
+    );
+    for (tx, record) in planted {
+        let _txid = pool.plant(tx, record);
+    }
+    let budget = shekyl_processor_budget::testing::floor_budget();
+    let owner = spawn_judged(
+        OwnerParts {
+            pool,
+            store: Arc::new(store),
+            rules: Arc::new(|_| RuleSet::GENESIS),
+            policy: AdmissionPolicy::GENESIS,
+            wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
+            events,
+            source_budget,
+            workers: Capacity::for_budget(&budget),
+            budget,
+        },
+        judge,
+    )
+    .expect("the owner starts");
+    Rig {
+        owner,
+        _chain_path: chain_path,
+    }
+}
+
+impl Rig {
+    /// What the pool holds, by id.
+    fn held(&self) -> Vec<TxHash> {
+        let read = self.owner.node().read_held().expect("running");
+        let rows: PoolRead = read.recv_timeout(WAIT).expect("answered");
+        rows.iter().map(|row| row.id).collect()
+    }
+}
+
+/// F1: an offer past its source's bound is ignored where it is made and
+/// never reaches the owner's inbox; the bound is released when the owner
+/// drops the offer, and the next one is sent.
+/// Red edit: send the offer first and charge it when the owner takes it.
+#[test]
+fn an_outside_door_charges_its_source_before_anything_reaches_the_owner() {
+    let tx = listed_on(&spendable_chain(), [0x51; 32]);
+    let (door, received) = door(Source::Peer(1), tx.serialized_len());
+    let (told, answers) = mpsc::channel();
+    door.offer(
+        tx.clone(),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    door.offer(
+        tx.clone(),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    assert_eq!(
+        answers.try_recv(),
+        Ok("ignored"),
+        "the second is past the bound and is answered at the door"
+    );
+    let first = received.try_recv().expect("the first was sent");
+    assert!(matches!(first, OutsideMsg::Offer(_)));
+    assert!(
+        received.try_recv().is_err(),
+        "the ignored offer never reached the inbox"
+    );
+    drop(first);
+    door.offer(tx, Carriage::Broadcast, Box::new(Told(told)));
+    assert!(
+        matches!(received.try_recv(), Ok(OutsideMsg::Offer(_))),
+        "the first released its charge when it was dropped"
+    );
+}
+
+/// F-A: a reservation's charge carries the offered transaction only when it
+/// is the blob's length. A transaction offered under a reservation of a few
+/// bytes is charged by its own length: once it is sent, the source holds
+/// its bytes, and another transaction's worth no longer fits.
+/// Red edit: send every offer under its reservation's charge.
+#[test]
+fn a_reservation_carries_only_a_transaction_of_its_blobs_length() {
+    const RESERVED: usize = 16;
+    let chain = spendable_chain();
+    let tx = listed_on(&chain, [0x79; 32]);
+    let len = tx.serialized_len();
+    assert!(
+        len > RESERVED,
+        "the transaction is longer than the reservation"
+    );
+    let (outside, _received) = door(Source::Peer(6), len + RESERVED);
+    let (told, answers) = mpsc::channel();
+    outside.reserve(RESERVED).expect("within the bound").offer(
+        tx,
+        Carriage::Broadcast,
+        Box::new(Told(told)),
+    );
+    assert_eq!(
+        answers.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "sent, charged by its own length"
+    );
+    assert!(
+        outside.reserve(len).is_none(),
+        "the source holds the transaction's bytes, not the reservation's"
+    );
+}
+
+/// What a caller does that offers again the moment its verdict arrives:
+/// tell the verdict, then offer `next` through `door`, its answer told too.
+struct OffersAgain {
+    told: mpsc::Sender<&'static str>,
+    door: Arc<OutsideDoor>,
+    next: Transaction,
+}
+
+impl OfferReply for OffersAgain {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let _gone = self.told.send(name(&answer));
+        self.door
+            .offer(self.next, Carriage::Stem, Box::new(Told(self.told)));
+    }
+}
+
+/// An offer's charge is given back as its verdict is given, never after:
+/// a caller whose source is bounded to one message, and that offers again
+/// the moment its verdict arrives (an RPC connection submits one at a time,
+/// on the last one's verdict), has its next offer taken. Here the verdict
+/// is a duplicate's, given before the proofs, on the owner's thread.
+/// Red edit: release the charge after the verdict: the next offer is
+/// ignored, its source still holding the last one's bytes.
+#[test]
+fn an_offer_made_on_the_last_ones_verdict_finds_its_bound_given_back() {
+    let chain = spendable_chain();
+    let held = listed_on(&chain, [0x7a; 32]);
+    let next = listed_on(&chain, [0x7b; 32]);
+    let one_message = held.serialized_len().max(next.serialized_len());
+    let rig = rig_told(
+        "offer-on-verdict",
+        vec![(held.clone(), ADMITTED)],
+        &judge(Vec::new()),
+        Arc::new(|_| {}),
+        one_message,
+    );
+    let door = Arc::new(rig.owner.outside(Outside::Rpc(9)));
+    let (told, answers) = mpsc::channel();
+    door.offer(
+        held,
+        Carriage::Stem,
+        Box::new(OffersAgain {
+            told,
+            door: Arc::clone(&door),
+            next,
+        }),
+    );
+    assert_eq!(answers.recv_timeout(WAIT), Ok("settled"), "the duplicate");
+    assert_ne!(
+        answers.recv_timeout(WAIT),
+        Ok("ignored"),
+        "the next offer found its source's bound given back"
+    );
+}
+
+/// F2: an outside door reads what is shown and nothing else, one read at
+/// a time, and closing its source is dropping it: no caller names a
+/// source or a scope.
+/// Red edit: let a second read go while the first is unanswered.
+#[test]
+fn an_outside_door_reads_shown_one_at_a_time_and_closes_its_own_source() {
+    let (door, received) = door(Source::Rpc(7), 10);
+    let _first = door.read_shown().expect("the first read is sent");
+    assert_eq!(door.read_shown().err(), Some(NotRead::Waiting));
+    let Ok(OutsideMsg::Read { ask, latch }) = received.try_recv() else {
+        panic!("a read was sent");
+    };
+    assert_eq!(ask.scope, ReadScope::Shown);
+    assert!(latch.is_some(), "an outside read is counted");
+    // What the owner does once it has answered: the read drops.
+    drop(latch);
+    let _second = door.read_shown().expect("answered, the next is sent");
+    assert!(matches!(received.try_recv(), Ok(OutsideMsg::Read { .. })));
+    drop(door);
+    assert!(matches!(
+        received.try_recv(),
+        Ok(OutsideMsg::SourceClosed(Source::Rpc(7)))
+    ));
+}
+
+/// F4: a worker cannot read the chain for one entry. The round does not
+/// happen and says so, and the entry stays, to be judged at the next tip.
+/// Red edit: answer the waiters `Ok(Reconciled::default())`.
+#[test]
+fn an_entry_the_chain_cannot_be_read_for_leaves_the_round_unreconciled_and_says_so() {
+    let chain = spendable_chain();
+    let a = listed_on(&chain, [0x63; 32]);
+    let id_a = a.txid_parts().hash;
+    let rig = rig("reconcile-fault", vec![a], &judge(vec![id_a]));
+    let done = rig
+        .owner
+        .node()
+        .tip_moved()
+        .expect("running")
+        .recv_timeout(WAIT)
+        .expect("every waiter is answered");
+    assert_eq!(done, Err(NotReconciled::Unjudged));
+    assert!(rig.held().contains(&id_a), "kept for the next tip");
+}
+
+/// Item 3: a carried body the chain cannot be read for is parked for the
+/// next reconcile and named, never skipped silently; a body the check
+/// judged is offered.
+/// Red edit: drop the bodies no worker could judge, as before.
+#[test]
+fn a_carried_body_the_chain_cannot_be_read_for_is_parked_and_named() {
+    let chain = spendable_chain();
+    let (c, d) = (listed_on(&chain, [0x64; 32]), listed_on(&chain, [0x65; 32]));
+    let (id_c, id_d) = (c.txid_parts().hash, d.txid_parts().hash);
+    let rig = rig("carried", Vec::new(), &judge(vec![id_d]));
+    let answer = rig
+        .owner
+        .node()
+        .carried(vec![c, d])
+        .expect("running")
+        .recv_timeout(WAIT)
+        .expect("answered");
+    let CarriedAnswer { offers, parked } = answer;
+    assert_eq!(parked, vec![id_d]);
+    assert!(offers.admissions.iter().any(|(id, _)| *id == id_c));
+}
+
+/// A reply that reports, at its first reading, whether it could see one
+/// entry's record and the spender of one key image.
+struct Probes {
+    id: TxHash,
+    image: KeyImage,
+    saw: mpsc::Sender<(bool, bool)>,
+}
+
+impl OfferReply for Probes {
+    fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
+        let _gone = self.saw.send((
+            reading.pool.record(&self.id).is_some(),
+            reading.pool.spender(&self.image).is_some(),
+        ));
+    }
+
+    fn answered(self: Box<Self>, _answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {}
+}
+
+/// Ruling C: what a caller may know is what is in chain, what is shown, and
+/// the operator's own. An entry held unpublished is in neither an outside
+/// door's read nor an outside offer's first reading (its record, the
+/// spender of its key image); the operator and the node see it.
+/// Red edit: give every source the held scope at the first reading, or
+/// read held for an outside door.
+#[test]
+fn an_outside_caller_never_sees_an_entry_held_unpublished() {
+    let chain = spendable_chain();
+    let held = listed_on(&chain, [0x67; 32]);
+    let id = held.txid_parts().hash;
+    let image = *crate::pool::key_images_of(&held)
+        .first()
+        .expect("a spend has a key image");
+    let rig = rig_planting("scope", vec![(held, UNPUBLISHED)], &judge(Vec::new()));
+    let outside = rig.owner.outside(Outside::Peer(9));
+    let shown = outside
+        .read_shown()
+        .expect("sent")
+        .recv_timeout(WAIT)
+        .expect("answered");
+    let rows: PoolRead = shown;
+    assert!(rows.iter().all(|row| row.id != id), "not in the shown read");
+    assert!(rig.held().contains(&id), "the node's read holds it");
+    let (saw, seen) = mpsc::channel();
+    let offered = || listed_on(&chain, [0x68; 32]);
+    outside.offer(
+        offered(),
+        Carriage::Broadcast,
+        Box::new(Probes {
+            id,
+            image,
+            saw: saw.clone(),
+        }),
+    );
+    assert_eq!(
+        seen.recv_timeout(WAIT),
+        Ok((false, false)),
+        "an outside caller"
+    );
+    rig.owner.operator().offer(
+        offered(),
+        Carriage::Stem,
+        Box::new(Probes { id, image, saw }),
+    );
+    assert_eq!(seen.recv_timeout(WAIT), Ok((true, true)), "the operator");
+}
+
+/// A4: while the node is behind, offers that will be relayed wait at the
+/// owner and are not judged, the operator's among them (A1: one source
+/// among the others); reads are still answered. Once it is synchronised
+/// again they are served. A held offer never answers while behind, so the
+/// wait below cannot pass by chance.
+/// Red edit: serve the relayed lane while behind.
+#[test]
+fn relayed_offers_wait_while_the_node_is_behind() {
+    let chain = spendable_chain();
+    let rig = rig("behind", Vec::new(), &judge(Vec::new()));
+    let node = rig.owner.node();
+    node.set_behind(true);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(3));
+    peer.offer(
+        listed_on(&chain, [0x71; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x72; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    assert!(rig.held().is_empty(), "a read is answered while behind");
+    assert_eq!(
+        answers.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "nothing relayed is judged while behind"
+    );
+    node.set_behind(false);
+    for _ in 0..2 {
+        answers
+            .recv_timeout(WAIT)
+            .expect("served once synchronised");
+    }
+}
+
+/// RV-4 at the inbox: the owner reads the node's inbox before the outside
+/// one, message by message. The owner is held inside its event sink while
+/// it handles an operator's flush; meanwhile twice a serve's worth of
+/// outside messages (more flushes) queue, then the node says it showed an
+/// entry. The node's message is handled next: when its event is told, not
+/// one of the outside flushes queued ahead of it has been answered.
+/// Red edit: poll the outside inbox before the node's (or send every door
+/// to one inbox): the node's message is handled after all of them.
+#[test]
+fn a_node_message_is_read_before_outside_messages_queued_ahead_of_it() {
+    let chain = spendable_chain();
+    let stall = listed_on(&chain, [0x73; 32]);
+    let stall_id = stall.txid_parts().hash;
+    let unshown = listed_on(&chain, [0x74; 32]);
+    let unshown_id = unshown.txid_parts().hash;
+    let absent = listed_on(&chain, [0x75; 32]).txid_parts().hash;
+    let (entered, stalled) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let queued: Arc<Mutex<Vec<mpsc::Receiver<Vec<TxHash>>>>> = Arc::default();
+    let (told_order, order) = mpsc::channel();
+    let seen = Arc::clone(&queued);
+    let events: EventSink = Arc::new(move |event| match event {
+        PoolEvent::Departed(_) => {
+            let _gone = entered.send(());
+            let _released = released
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+        }
+        PoolEvent::ShownChanged => {
+            let answered = seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|reply| reply.try_recv().is_ok())
+                .count();
+            let _gone = told_order.send(answered);
+        }
+        PoolEvent::Admitted { .. } => {}
+    });
+    let rig = rig_told(
+        "node-first",
+        vec![(stall, ADMITTED), (unshown, UNPUBLISHED)],
+        &judge(Vec::new()),
+        events,
+        ROOMY_SOURCE_BUDGET,
+    );
+    let operator = rig.owner.operator();
+    let first = operator.flush(Some(vec![stall_id])).expect("running");
+    stalled
+        .recv_timeout(WAIT)
+        .expect("the owner is held in its sink");
+    let ahead = 2 * MESSAGES_PER_SERVE;
+    for _ in 0..ahead {
+        let reply = operator.flush(Some(vec![absent])).expect("running");
+        queued
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(reply);
+    }
+    rig.owner.node().shown(unshown_id);
+    release.send(()).expect("the sink waits");
+    assert_eq!(
+        first.recv_timeout(WAIT),
+        Ok(vec![stall_id]),
+        "the held flush"
+    );
+    assert_eq!(
+        order.recv_timeout(WAIT),
+        Ok(0),
+        "outside flushes answered before the node's message, of {ahead} queued ahead of it"
+    );
+}
+
+/// An offer dropped unanswered is answered as a fault as it drops: here,
+/// one left in the outside inbox when the owner stops and drops its
+/// inboxes, or sent after, which no drain could reach.
+/// Red edit: let an `OwedReply` drop without answering.
+#[test]
+fn an_offer_left_in_the_outside_inbox_when_the_owner_stops_is_answered_as_a_fault() {
+    let chain = spendable_chain();
+    let (outside, received) = door(Source::Operator, ROOMY_SOURCE_BUDGET);
+    let (told, answers) = mpsc::channel();
+    outside.offer(
+        listed_on(&chain, [0x76; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    assert_eq!(
+        answers.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "sent, not yet answered"
+    );
+    drop(received);
+    assert_eq!(answers.try_recv(), Ok("fault"));
+}
+
+/// A stopped owner answers every relayed offer it holds as a fault: here,
+/// two waiting in the lane while the node is behind.
+/// Red edit: let an `OwedReply` drop without answering.
+#[test]
+fn a_stopped_owner_answers_the_offers_it_holds_as_faults() {
+    let chain = spendable_chain();
+    let rig = rig("stopped", Vec::new(), &judge(Vec::new()));
+    rig.owner.node().set_behind(true);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(4));
+    peer.offer(
+        listed_on(&chain, [0x77; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x78; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    // The operator's read comes through the outside inbox behind both
+    // offers: once it is answered, both wait in the lane.
+    let read = rig.owner.operator().read_held().expect("running");
+    assert!(read.recv_timeout(WAIT).expect("answered").is_empty());
+    rig.owner.stop();
+    for _ in 0..2 {
+        assert_eq!(answers.recv_timeout(WAIT), Ok("fault"));
+    }
+}
+
+/// An outside door's read that the owner drops unread, as a stopping owner
+/// drops what is left in its inboxes, releases the door's one read in
+/// flight: the door's next read is told the owner stopped, not that its
+/// last read is still waiting.
+/// Red edit: release the latch only when the owner answers the read.
+#[test]
+fn a_read_dropped_unread_releases_its_doors_read_in_flight() {
+    let (door, received) = door(Source::Rpc(8), 10);
+    let first = door.read_shown().expect("the first read is sent");
+    drop(received);
+    assert!(first.recv().is_err(), "the read was dropped unanswered");
+    assert_eq!(door.read_shown().err(), Some(NotRead::Stopped));
+}
+
+/// An outside door may read again the moment its answer arrives: the owner
+/// releases the door's read in flight once the read is built, before the
+/// answer is sent. Many reads in a row, each sent on the last one's
+/// answer, are each let through.
+/// Red edit: release the latch after the answer is sent (the window is the
+/// owner's few instructions between the two; the reads below find it).
+#[test]
+fn an_outside_door_may_read_again_on_its_answer() {
+    const READS_ON_ANSWERS: usize = 20_000;
+    let rig = rig("read-on-answer", Vec::new(), &judge(Vec::new()));
+    let door = rig.owner.outside(Outside::Peer(5));
+    for read in 0..READS_ON_ANSWERS {
+        let answer = door
+            .read_shown()
+            .unwrap_or_else(|refused| panic!("read {read} was refused: {refused:?}"));
+        answer.recv_timeout(WAIT).expect("answered");
+    }
+}
+
+/// The owner ends only when the node's inbox closes, never because the
+/// outside one did: with no outside sender left, it reads the node's alone,
+/// waiting and polling, and does not turn on the closed side.
+/// Red edit: end the owner when either inbox closes.
+#[test]
+fn a_closed_outside_inbox_leaves_the_node_served() {
+    let (node, node_inbox) = crossbeam_channel::unbounded();
+    let (outside, outside_inbox) = crossbeam_channel::unbounded::<OutsideMsg>();
+    let mut inboxes = Inboxes::new(node_inbox, outside_inbox);
+    drop(outside);
+    assert!(
+        matches!(inboxes.poll(), Ok(None)),
+        "the closed side is empty"
+    );
+    node.send(NodeMsg::Behind(true))
+        .expect("the node's inbox is open");
+    assert!(matches!(
+        inboxes.wait(),
+        Ok(Inbound::Node(NodeMsg::Behind(true)))
+    ));
+    node.send(NodeMsg::Behind(false))
+        .expect("the node's inbox is open");
+    assert!(matches!(
+        inboxes.poll(),
+        Ok(Some(Inbound::Node(NodeMsg::Behind(false))))
+    ));
+    drop(node);
+    assert!(matches!(inboxes.wait(), Err(Closed)));
+}

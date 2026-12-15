@@ -16,10 +16,10 @@ use super::super::{Action, Core, Input, Policy, Step, DESCRIPTOR_LIFETIME};
 use super::probe::{
     arrival, count, not_uploaded, probes, published, republishes, run_timed, secs, uploaded,
 };
-use super::{managed, policy, replied, takes_down};
+use super::{policy, replied, takes_down};
 
 /// The policy's descriptor lifetime: three hours.
-fn lifetime() -> u64 {
+pub(super) fn lifetime() -> u64 {
     secs(3 * 60 * 60)
 }
 
@@ -27,7 +27,7 @@ fn overdue(step: &Step) -> usize {
     count(step, |action| matches!(action, Action::DescriptorOverdue))
 }
 
-fn jump_probes(step: &Step) -> usize {
+pub(super) fn jump_probes(step: &Step) -> usize {
     count(step, |action| matches!(action, Action::ProbeAfterJump))
 }
 
@@ -43,7 +43,7 @@ fn overdue_to(core: &mut Core, at: u64) -> Vec<u64> {
 /// is sent by that `Replied`; the returned step holds `step`'s actions and
 /// those. Any other request is left in flight for the test to answer.
 fn sample_answered(core: &mut Core, step: Step, at: u64) -> Step {
-    let mut actions = step.actions;
+    let mut actions = step.into_actions();
     let mut sampled = actions.contains(&Action::Sample);
     while sampled {
         core.on(
@@ -55,18 +55,15 @@ fn sample_answered(core: &mut Core, step: Step, at: u64) -> Step {
             at,
         );
         let next = replied(core, at);
-        sampled = next.actions.contains(&Action::Sample);
-        actions.extend(next.actions);
+        sampled = next.actions().contains(&Action::Sample);
+        actions.extend(next.into_actions());
     }
-    Step {
-        actions,
-        deadline: core.deadline(),
-    }
+    Step::from_actions(actions, core.deadline())
 }
 
 /// [`overdue_to`], with the times a republish went out beside: in the
 /// deadline's step, or in the step of the sample's `Replied` that sends it.
-fn served_to(core: &mut Core, at: u64) -> (Vec<u64>, Vec<u64>) {
+pub(super) fn served_to(core: &mut Core, at: u64) -> (Vec<u64>, Vec<u64>) {
     let mut asked = Vec::new();
     let mut republished = Vec::new();
     let mut served = None;
@@ -102,7 +99,7 @@ fn jump_sample_answered(core: &mut Core, at: u64) {
 /// A published core whose round began at `round_at`, with its first upload
 /// then and its probe arrived. Returns the core and the first upload, from
 /// which the next lifetime counts.
-fn reached(round_at: u64) -> (Core, u64) {
+pub(super) fn reached(round_at: u64) -> (Core, u64) {
     let mut core = published();
     core.on(
         Input::UploadRoundStarted {
@@ -185,7 +182,7 @@ fn an_overdue_upload_republishes_once() {
     // The republish's `DEL_ONION` is answered, then its `ADD_ONION`,
     // published.
     let deleted = replied(&mut core, due + secs(1));
-    assert!(deleted.actions.contains(&Action::AddOnion));
+    assert!(deleted.actions().contains(&Action::AddOnion));
     core.on(Input::OnionPublished, due + secs(1));
     replied(&mut core, due + secs(1));
     assert_eq!(overdue_to(&mut core, due + lifetime() - secs(1)), []);
@@ -275,7 +272,7 @@ fn a_republishs_empty_round_waits_for_the_other_descriptors_round() {
     let due = uploaded_at + lifetime();
     assert_eq!(overdue_to(&mut core, due), [due]);
     let deleted = replied(&mut core, due);
-    assert!(deleted.actions.contains(&Action::AddOnion));
+    assert!(deleted.actions().contains(&Action::AddOnion));
     core.on(Input::OnionPublished, due);
     replied(&mut core, due);
     assert!(core.republish_is_judging());
@@ -323,7 +320,7 @@ fn a_clock_jump_gives_one_probe_or_none_with_one_in_flight() {
     let (mut core, uploaded_at) = reached(0);
     let jumped = uploaded_at + secs(3600);
     let step = core.on(Input::ClockJumped, jumped);
-    assert!(step.actions.contains(&Action::Sample), "re-evaluate now");
+    assert!(step.actions().contains(&Action::Sample), "re-evaluate now");
     assert_eq!(jump_probes(&step), 0, "the draw waits for the sample");
     core.on(
         Input::DirectorySample {
@@ -351,7 +348,7 @@ fn a_clock_jump_gives_one_probe_or_none_with_one_in_flight() {
     );
     let again = core.on(Input::ClockJumped, probe_at + secs(1));
     assert_eq!(jump_probes(&again), 0, "the probe in flight answers it");
-    assert!(again.actions.contains(&Action::Sample), "re-evaluate now");
+    assert!(again.actions().contains(&Action::Sample), "re-evaluate now");
     jump_sample_answered(&mut core, probe_at + secs(1));
     core.on(arrival(probe_at, probe_at + secs(5)), probe_at + secs(5));
     assert_eq!(
@@ -360,7 +357,7 @@ fn a_clock_jump_gives_one_probe_or_none_with_one_in_flight() {
         "the jump probe's arrival does not move the lifetime"
     );
 
-    let (mut booting, _) = Core::start(policy(), managed(true), 0);
+    let (mut booting, _) = Core::start(policy(), 0);
     booting.on(Input::accepted(), 0);
     booting.on(Input::Spawned, 0);
     let during = booting.on(Input::ClockJumped, secs(1));

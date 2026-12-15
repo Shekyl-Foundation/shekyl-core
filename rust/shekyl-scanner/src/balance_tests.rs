@@ -57,7 +57,10 @@ fn units(raw: u64) -> AtomicUnits {
 fn send(journal: &mut SendJournalBlock, txid: u8, inputs: &[(u64, u64)], paid: u64, fee: u64) {
     journal.record_dispatched(
         [txid; 32],
-        BlockHeight::from_raw(TIP - 1),
+        shekyl_engine_state::DispatchHeights {
+            dispatched_at: BlockHeight::from_raw(TIP - 1),
+            reference: BlockHeight::from_raw(TIP - 1),
+        },
         fee,
         vec![SendRecipient {
             destination: SendDestination::Address("payee".into()),
@@ -75,7 +78,7 @@ fn send(journal: &mut SendJournalBlock, txid: u8, inputs: &[(u64, u64)], paid: u
 
 #[test]
 fn an_empty_wallet_has_no_balance() {
-    let summary = BalanceSummary::compute(&[], at_tip(), &SendJournalBlock::empty());
+    let summary = BalanceSummary::compute_all_served(&[], at_tip(), &SendJournalBlock::empty());
     assert_eq!(summary, BalanceSummary::default());
     assert_eq!(summary.balance(), AtomicUnits::ZERO);
 }
@@ -86,7 +89,8 @@ fn an_empty_wallet_has_no_balance() {
 fn received_money_is_incoming_until_the_rule_admits_it() {
     let old = td(1, 1_000, 10);
     let fresh = td(2, 500, TIP - 2);
-    let summary = BalanceSummary::compute(&[old, fresh], at_tip(), &SendJournalBlock::empty());
+    let summary =
+        BalanceSummary::compute_all_served(&[old, fresh], at_tip(), &SendJournalBlock::empty());
     assert_eq!(summary.spendable, units(1_000));
     assert_eq!(summary.incoming, units(500));
     assert!(summary.incoming_wait.is_some_and(|w| w > BlockCount::ZERO));
@@ -102,7 +106,7 @@ fn a_send_in_flight_moves_its_inputs_to_outgoing_and_change() {
     let other = td(2, 300, 10);
     let mut journal = SendJournalBlock::empty();
     send(&mut journal, 9, &[(1, 1_000)], 600, 50);
-    let summary = BalanceSummary::compute(&[input, other], at_tip(), &journal);
+    let summary = BalanceSummary::compute_all_served(&[input, other], at_tip(), &journal);
     assert_eq!(summary.spendable, units(300));
     assert_eq!(summary.outgoing, units(650));
     assert_eq!(summary.incoming, units(350));
@@ -123,7 +127,7 @@ fn a_scanned_send_counts_its_change_once() {
     let change = td(3, 350, TIP - 1);
     let mut journal = SendJournalBlock::empty();
     send(&mut journal, 9, &[(1, 1_000)], 600, 50);
-    let summary = BalanceSummary::compute(&[input, change], at_tip(), &journal);
+    let summary = BalanceSummary::compute_all_served(&[input, change], at_tip(), &journal);
     assert_eq!(summary.outgoing, AtomicUnits::ZERO);
     assert_eq!(summary.incoming, units(350));
     assert!(summary.incoming_wait.is_some());
@@ -157,7 +161,8 @@ fn unspendable_money_is_beside_the_balance() {
         }
         let mut row = td(1, 1_000, 10);
         row.unspendable = Some(reason);
-        let summary = BalanceSummary::compute(&[row], at_tip(), &SendJournalBlock::empty());
+        let summary =
+            BalanceSummary::compute_all_served(&[row], at_tip(), &SendJournalBlock::empty());
         assert_eq!(summary.unspendable, units(1_000), "{reason:?}");
         assert_eq!(summary.balance(), AtomicUnits::ZERO, "{reason:?}");
     }
@@ -258,7 +263,10 @@ fn build(outputs: &[GenOutput], sends: &[GenSend]) -> (Vec<TransferDetails>, Sen
         let txid = [u8::try_from(n + 1).expect("few sends"); 32];
         journal.record_dispatched(
             txid,
-            BlockHeight::from_raw(TIP - 1),
+            shekyl_engine_state::DispatchHeights {
+                dispatched_at: BlockHeight::from_raw(TIP - 1),
+                reference: BlockHeight::from_raw(TIP - 1),
+            },
             fee,
             vec![SendRecipient {
                 destination: SendDestination::Address("payee".into()),
@@ -331,7 +339,7 @@ proptest! {
         let (rows, journal) = build(&outputs, &sends);
         let horizon = at_tip();
         let locks = journal.spend_locks();
-        let summary = BalanceSummary::compute(&rows, horizon, &journal);
+        let summary = BalanceSummary::compute_all_served(&rows, horizon, &journal);
 
         let mut by_state = [0u64; 4]; // spendable, incoming, in flight, unspendable
         let mut soonest: Option<BlockCount> = None;

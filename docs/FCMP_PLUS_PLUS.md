@@ -671,7 +671,7 @@ Every FCMP++ component is Rust, and there is no FFI. Where each part lives:
 | Concern | Crate (module) |
 |---|---|
 | Transaction wire format, `tx_extra` tags (`0x06`, `0x07`, `0x0D`), signing preimage, txid | `shekyl-wire` (`transaction.rs`, `tx_extra/`, `transaction/signing_preimage.rs`, `transaction/txid.rs`) |
-| Prove, verify, the SAL, leaf scalars, tree hashing | `shekyl-fcmp` (`proof.rs`, `leaf.rs`, `tree.rs`), over `shekyl-fcmp-proofs` and the vendored `shekyl-oxide/crypto/fcmps` |
+| Prove, verify, the SAL, leaf scalars, tree hashing | `shekyl-fcmp` (`proof.rs`, `leaf.rs`, `tree.rs`), over `shekyl-fcmp-proofs` and `shekyl-fcmp-membership` |
 | Multisig SAL (FROST) | `shekyl-fcmp` (`frost_sal.rs`) |
 | Output construction and scan, KEM, derivation, leaf commitment, hybrid signatures | `shekyl-crypto-pq` (`output.rs`, `kem.rs`, `derivation.rs`, `leaf_commitment.rs`, `signature.rs`) |
 | Consensus: reference block, header root (CEN-B5), proofs, signatures, range proofs, the drain | `shekyl-chain-rules` (`rules/tx_against.rs`, `rules/header.rs`, `rules/proofs.rs`, `rules/range_proof.rs`, `drain.rs`) |
@@ -685,8 +685,10 @@ Every FCMP++ component is Rust, and there is no FFI. Where each part lives:
 
 1. **A path carries every branch layer up to the root.** `tree_depth`
    counts the leaf layer, so a path holds one branch layer for each layer
-   above it: `c1_layers.len() + c2_layers.len() + 1 == tree_depth`.
+   above it: `c1.len() + c2.len() + 1 == tree_depth` (`WidePath`).
    `shekyl-curve-tree/src/assemble.rs` refuses a path with fewer or more.
+   Each layer is held at its full width, and the leaf chunk at 38 slots
+   with its count beside them (`CA-7`).
 2. **A layer hash is a point; its parent takes it as a scalar.** Each layer
    stores points on its own curve (Selene, Helios alternating). A branch
    witness converts them to scalars on the parent curve
@@ -708,7 +710,7 @@ Every FCMP++ component is Rust, and there is no FFI. Where each part lives:
 
 The daemon's store is `shekyl-chain-store` (redb). Its tables are declared
 in `rust/shekyl-chain-store/src/schema.rs` and pinned by
-`schemas/tables.snap` (rule 42: a persisted change bumps the schema
+`schemas/tables.snap` (rule 142: a persisted change bumps the schema
 version). The curve tree lives in `curve_tree_leaves`, `curve_tree_layers`,
 `curve_tree_meta`, `curve_tree_roots` (the root at every height, §12) and
 `curve_tree_leaf_counts`, with `output_to_leaf` / `leaf_to_output` mapping
@@ -1168,7 +1170,7 @@ These `cargo-fuzz` targets exercise the FCMP++, post-quantum and multisig bounda
 
 CI compiles every fuzz harness on the pinned stable toolchain (`.github/workflows/fuzz-harness.yml`, one job over the fuzz crates the change reaches, with one shared target directory), and `scripts/ci/check_fuzz_inventory.py` derives the inventory from the tree: every `[[bin]]` a file, every file a `[[bin]]`, every fuzz lockfile at the workspace's versions, and one coverage floor per target (`scripts/ci/fuzz_coverage_floors.tsv`). A pre-push hook (`scripts/hooks/pre-push`) checks that every fuzz lockfile still resolves with `--locked` when a push changes a manifest or lockfile under `rust/`.
 
-Every target is also run every night (`.github/workflows/fuzz-nightly.yml`, on its own 15:17 UTC schedule, clear of the other nightly jobs): each fuzz crate is built once with the address sanitizer on the pinned nightly toolchain (the `fuzz-build` job), and each target runs its built binary for five minutes (the `fuzz` job), from a corpus cached per target and the target's committed `fuzz/seeds/<target>/` where it has one. A leg is red on a crash, with the crashing input attached to the run as an artifact, and red when it did not prove it fuzzed: fewer than 1,000 executions, no final line, an empty corpus, or a final coverage under 90% of the target's floor (`scripts/ci/fuzz_run.py`). A floor is the coverage one cold, seeded run of the target reached; a target whose two floor runs differ by more than 5% has a wider tolerance (100% less twice the spread), and a floor moves only in a commit that names the run that measured it. Each red target opens or threads its own nightly-red issue, which links the crash input. On Sundays the weekly job (19:17 UTC) runs the Noise handshake's reader, transaction decode, block decode, KEM decapsulation and the Bulletproofs+ round trip for thirty minutes each. The fix for a crash lands with its input added to the target's `fuzz/seeds/<target>/`.
+Every target is also run every night (`.github/workflows/fuzz-nightly.yml`, called by `schedule-fuzz-nightly.yml` at 15:17 UTC, clear of the other nightly jobs): each fuzz crate is built once with the address sanitizer on the pinned nightly toolchain (the `fuzz-build` job), and each target runs its built binary for five minutes (the `fuzz` job), from a corpus cached per target and the target's committed `fuzz/seeds/<target>/` where it has one. A leg is red on a crash, with the crashing input attached to the run as an artifact, and red when it did not prove it fuzzed: fewer than 1,000 executions, no final line, an empty corpus, or a final coverage under its tolerance of the target's floor (`scripts/ci/fuzz_run.py`). The tolerance is 90%, or wider when the target's two floor runs differ by more than 5% (100% less twice the spread). A run under that line stays green only when the crate's own sources are unchanged since the floor's commit and coverage still meets the codegen allowance (that default minus one spread-limit, `scripts/ci/fuzz_coverage.py`); the verdict names the fuzz-lock packages that moved, and a drop past the allowance, or any drop after the sources changed, stays red. A floor is the coverage one cold, seeded run of the target reached, and it moves only in a commit that names the run that measured it. Each red target opens or threads its own nightly-red issue, which links the crash input. On Sundays the weekly job (19:17 UTC) runs the Noise handshake's reader, transaction decode, block decode, KEM decapsulation and the Bulletproofs+ round trip for thirty minutes each. The fix for a crash lands with its input added to the target's `fuzz/seeds/<target>/`.
 
 For the full pre-release fuzz campaign (10M runs per harness), run:
 
@@ -1228,30 +1230,32 @@ cd rust/shekyl-crypto-pq && cargo bench --bench pqc_rederivation
 
 The FCMP++ Rust crypto stack descends from the
 [Shekyl Foundation monero-oxide fork](https://github.com/Shekyl-Foundation/monero-oxide)
-(`fcmp++` branch). After the un-vendor (slice 2, `SHEKYL_OXIDE_UNVENDOR.md`), the
-proof/generator/support crates are **first-party** `shekyl-*` crates (relocated out
-of the vendored tree, no longer upstream-tracked); only the research crypto remains
-vendored under `rust/shekyl-oxide/crypto/`. `rust/shekyl-fcmp/Cargo.toml` consumes
+(`fcmp++` branch). Every crate of it is first-party now. The proof/generator/support
+crates were forked out in the un-vendor (slice 2, `SHEKYL_OXIDE_UNVENDOR.md`); the
+research crypto left the vendored set in the first-party round (2026-11-29 and
+2026-12-04). Upstream changes to the code either came from are listed by the
+upstream watch (`SHEKYL_OXIDE_VENDORING.md`). `rust/shekyl-fcmp/Cargo.toml` consumes
 them by path:
 
-- `shekyl-fcmp-proofs` (first-party — the FCMP++ SAL/membership proofs; was `shekyl-fcmp-plus-plus`)
-- `shekyl-curve-generators` (first-party; was `shekyl-generators`)
-- `helioselene` (vendored crypto)
-- `ec-divisors` (vendored crypto)
+- `shekyl-fcmp-proofs` (the FCMP++ SAL/membership proofs; was `shekyl-fcmp-plus-plus`)
+- `shekyl-curve-generators` (was `shekyl-generators`)
+- `shekyl-helioselene` (was the vendored `helioselene`)
+- `shekyl-gbp` (was the vendored `generalized-bulletproofs`)
+- `shekyl-ec-divisors` (was the vendored `ec-divisors`)
 
-### Current Pin
+`shekyl-fcmp-proofs` reaches the membership proof, `shekyl-fcmp-membership` (was the
+vendored `full-chain-membership-proofs`), and its `shekyl-gbp-circuit` and
+`shekyl-ec-gadgets`.
 
-The vendored snapshot source of truth is:
+### The upstream watch
 
-- `rust/shekyl-oxide/UPSTREAM_MONERO_OXIDE_COMMIT`
-
-This metadata records the upstream repo/branch/commit used for the current
-vendored crate copy.
+`rust/UPSTREAM_WATCH.toml` records upstream's repository and branch, the last upstream
+commit reviewed, and which upstream directory each crate came from.
 
 ### Circuit Integration Status
 
-The `full-chain-membership-proofs` circuit in the monero-oxide fork has been
-modified to support Shekyl's 4-scalar leaf format. The `FcmpCurves` trait now
+The membership circuit (`shekyl-fcmp-membership`) has been modified to support
+Shekyl's 4-scalar leaf format. The `FcmpCurves` trait now
 includes `const EXTRA_LEAF_SCALARS: usize = 1`, and `Curves` in the
 `shekyl-fcmp-proofs` wrapper sets this to `1`. `FcmpPlusPlus::verify` takes
 each input's key point `K` (`InputVerification::pqc_key_point`); the
@@ -1337,7 +1341,7 @@ audit signoff:
 | FCMP\_PARAMS safe API | `fcmp/fcmp++/src/lib.rs` | API quality |
 | Generated constant visibility | `fcmp/fcmp++/build.rs` | Encapsulation |
 | DKG offset introspection | Removed (`legacy_multisig.rs` deleted) | Resolved — legacy multisig removed; modern SAL in `sal/multisig.rs` |
-| On-curve constraint for `c` | `crypto/fcmps/src/gadgets/mod.rs` | Correctness |
+| On-curve constraint for `c` | `crypto/fcmps/src/gadgets/mod.rs` (now `rust/shekyl-fcmp-membership/src/gadgets/mod.rs`) | Correctness — answered 2026-12-11, not needed: `c` is an `OnCurve`, and the addition's constraints make it `a + b` (`rust/shekyl-ec-gadgets/README.md`) |
 | Bulk block fetch | `rpc/src/lib.rs` | Sync performance |
 | Bulk height-based fetch | `rpc/src/lib.rs` | Sync performance |
 | Decoy validation | `rpc/src/lib.rs` | Consensus safety |
@@ -1346,16 +1350,11 @@ The 3 RPC items only matter if Shekyl adopts `monero-rpc`/`monero-wallet` for
 wallet functionality. The on-curve constraint and DKG coupling are the items
 most likely to affect proof correctness.
 
-### Upstream Sync Workflow
+### Upstream changes
 
-Use the required workflow in `docs/SHEKYL_OXIDE_VENDORING.md`:
-
-1. Upstream fix lands
-2. Cherry-pick/merge into `Shekyl-Foundation/monero-oxide`
-3. Test fork in isolation
-4. Sync subtree into `rust/shekyl-oxide/`
-5. Run full `shekyl-core` test/build gates
-6. Commit with upstream reference
+The upstream watch lists each upstream commit to read; it is ported into its crate or
+recorded as rejected in the crate's README (`docs/SHEKYL_OXIDE_VENDORING.md`, "Closing a
+red run").
 
 ---
 

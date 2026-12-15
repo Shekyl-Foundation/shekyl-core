@@ -379,22 +379,21 @@ direction was in-place growth, which the ruling forbids.*
 1. `P` has initiated exit (drain confirmed — the "decorrelated" qualifier was retired
    2026-07-16 as phantom under FCMP++, F-W10 / gate-6 §12.9) **or** is in `Exited` posture, and
 2. **Release cooldown** elapsed: grace window past `P`'s last served settlement epoch
-   (gate-4; **shorter than `W`**), **and**
-3. **Slash settlement** reached the anchor: the slash scheduler's settled watermark
-   (`archival_last_slash_epoch`) is `>=` `P`'s last-served anchor, so every epoch up to
-   the anchor has been slash-processed on still-bonded collateral before the release
-   verifies.
+   (gate-4; **shorter than `W`**).
+3. **SUPERSEDED 2026-12-13 (Rick): the slash-settlement check** (the scheduler's settled
+   watermark `>=` `P`'s last-served anchor) is deleted. The L16 pin makes it always hold at
+   any block the cooldown admits, below.
 
-The two-part gate is load-bearing (ratified 2026-07-12). The cooldown alone leaves a
-one-block race: the connect dispatch runs *before* the per-block slash fold
-(`add_transaction` precedes `process_archival_slash_at_height` in `add_block`), so in
-the first block past the anchor epoch's slash deadline a `Release` would exit the record
-ahead of the fold that settles it — the settlement gate closes exactly that. Together they
-guarantee: every epoch through the last serve is slash-settled while bonded (a
-held-but-unserved failure at or before the last serve is already slashed); the epochs
-*after* the last serve — at most the cooldown window, unserved by definition, earning
-nothing — are **exit-forgiven by construction**, because slashability ends at the `Release`
-connect and the refund is never clawed back.
+The cooldown carries the guarantee ratified 2026-07-12 on its own. The slash fold for epoch
+`E` runs in the block at `last_block(E + k)`, `k = SLASH_GRACE_EPOCHS`; a `Release` is judged
+against its parent; and the first block the cooldown admits for anchor `L` has the parent
+`last_block(L + RELEASE_COOLDOWN_EPOCHS − 1)`, which has folded `L` exactly when
+`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS` (the L16 pin, refused by
+`ArchivalParams::validate` and asserted at compile time). So every epoch through the last
+serve is slash-settled while bonded (a held-but-unserved failure at or before the last serve
+is already slashed); the epochs *after* the last serve — at most the cooldown window,
+unserved by definition, earning nothing — are **exit-forgiven by construction**, because
+slashability ends at the `Release` connect and the refund is never clawed back.
 
 On confirm: `bond_debit == bonded_total`; refund output(s) to `P`; zero
 `bonded_total_atomic`; decrement `total_bonded_atomic`; append **clean interval-close** to
@@ -475,7 +474,7 @@ post-state form was chosen over a current-set echo with a separate drop-shard fi
 REJECTED (2026-09-20); the post-state form stays because `Release` and `Reinstate` read uniformly
 under it.
 
-Rust-native verify: `shekyl-archival-retention::bond_post` (rule 20). **Ratified by the maintainer;**
+Rust-native verify: `shekyl-archival-retention::bond_post` (`RULE_20_RUST_VS_CPP`). **Ratified by the maintainer;**
 the current-set-echo alternative is declined.
 
 On block connect for **JoinMarket:** create `ArchivalBondRecord` (§4.1); credit
@@ -483,7 +482,7 @@ On block connect for **JoinMarket:** create `ArchivalBondRecord` (§4.1); credit
 
 On block connect for **Release** (§4.3 "On confirm"; connect fold + pop twin landed
 Rust-native, `shekyl-archival-retention::bond_connect` over
-`shekyl_archival_release_connect` (deleted, `DEL-008`) / `shekyl_archival_release_pop` (deleted, `DEL-008`) — rule 20, P2B-8
+`shekyl_archival_release_connect` (deleted, `DEL-008`) / `shekyl_archival_release_pop` (deleted, `DEL-008`) — `RULE_20_RUST_VS_CPP`, P2B-8
 implementation locus; **C++ dispatch wiring LANDED**: `add_transaction` Release arm →
 `apply_archival_release` single writer, `m_archival_bond_release_log` pre-image
 journal, `pop_block` → `revert_archival_releases_at_height`, verify dispatch in
@@ -668,8 +667,10 @@ applies `slash(P, s)`.
 
 **Atomic write set (entire slash on block connect):**
 
-1. `bonded_total_atomic -= FLOOR` (or **whole balance** for `CompleteTree` — FOUNDATION §3.2)
-2. `holdings` loses shard *s* (or full release for foundation)
+1. `bonded_total_atomic -= FLOOR` (or the **whole balance** for `CompleteTree`: one nominal
+   floor bond covers every shard, so a slash smaller than that bond would be a no-op)
+2. `holdings` loses shard *s* (or, for `CompleteTree`, the record is demoted and its holdings
+   cleared: `ARCHIVAL_CONSENSUS_STATE.md`, the 2026-08-16 correction)
 3. Re-establish `bonded_total_atomic == bond_floor(holdings)` — **`==` pin prevents
    partial-slash theater**; last-shard slash → `0` → out of Market for good on this record
    (re-entry is a new persona's `JoinMarket`; a `0`-record cannot `Reinstate`, P2B-9 Pin 1)
@@ -874,12 +875,12 @@ blobs are rejected at decode (pre-genesis posture: reset data-dir).
 
 ```text
 bond_floor(ShardSetCompact(set)) = ARCHIVAL_BOND_FLOOR × |set|
-bond_floor(CompleteTree)         = ARCHIVAL_BOND_FLOOR × 1   // nominal; FOUNDATION §3.1
+bond_floor(CompleteTree)         = ARCHIVAL_BOND_FLOOR × 1   // nominal: one bond for every shard
 ```
 
-Foundation `CompleteTree` is **excluded from `Market`** but posts **one** floor bond per
-`P`, not `FLOOR × all-shards`. Otherwise genesis foundation slots would owe
-`FLOOR × |all shards|`.
+`CompleteTree` is **excluded from `Market`** but posts **one** floor bond per
+`P`, not `FLOOR × all-shards`. Otherwise a whole-corpus holder would owe
+`FLOOR × |all shards|`, a bond that grows with the chain.
 
 ### 8.2 Numeric cluster (pinned 2026-06-07)
 
@@ -918,9 +919,8 @@ can start no earlier. The shipped values are 2 and 1.
 |-----|----------------|
 | [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) | Mint consumer; §6.4+ amended for join |
 | [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) | §2.4 tx legs; FSM retool target |
-| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | `Market`, `E_join`, no pre-join bits |
+| [`ARCHIVAL_CONSENSUS_STATE.md`](ARCHIVAL_CONSENSUS_STATE.md) | `Market`, `E_join`, no pre-join bits; re-bond after slash (the 2026-08-16 correction: a slashed `CompleteTree` is demoted) |
 | [`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) | Timing + bond-funding around join |
-| [`FOUNDATION_GENESIS_IDENTITY_SET.md`](FOUNDATION_GENESIS_IDENTITY_SET.md) | Re-bond after slash |
 
 ---
 

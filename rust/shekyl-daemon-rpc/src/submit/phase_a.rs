@@ -31,7 +31,7 @@ use shekyl_archival_retention::{
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::transaction::{BondPost, BondPostKind, Ct, Input, Transaction, MAX_TX_SIZE};
 
-use crate::submit::facts::BondProbe;
+use crate::submit::facts::{BondProbe, Probes};
 
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
 
@@ -63,8 +63,7 @@ pub struct ParsedSubmission {
     pub blob: Vec<u8>,
     /// The parsed transaction.
     pub tx: Transaction,
-    /// Canonical engine txid (`shekyl-wire` hash; authoritative for the
-    /// verdict path per §3.4, release-checked against C++ at commit).
+    /// Canonical txid (`shekyl-wire`'s hash; the one txid, §3.4).
     pub txid: TxHash,
     /// Key images of the `txin_to_key` inputs, in vin order (strictly
     /// descending, enforced by `validate()`).
@@ -117,25 +116,27 @@ impl ParsedSubmission {
     /// they ask JoinMarket's question and never reach a verdict that
     /// consumes the answer. One derivation for the engine's snapshot and a
     /// shim's commit-time re-check.
-    pub fn bond_probe(&self) -> Option<BondProbe<'_>> {
-        let (index, bond) = self.bond_post()?;
-        let bond_auth = match &self.tx.ct {
-            Ct::Fcmp { pqc_auths, .. } => {
-                pqc_auths.get(index).map(|a| a.hybrid_public_key.as_slice())
-            }
-            Ct::Null(_) => None,
-        };
-        Some(match (self.bond_post_is_release(), bond_auth) {
-            (true, Some(auth_pubkey)) => BondProbe::Release {
-                p_canonical_id: &bond.p_canonical_id,
-                auth_pubkey,
-                bond_debit: bond.bond_debit,
-            },
-            // No auth slot for the bond vin is a malformed submission the
-            // battery refuses anyway; ask the cheap question rather than
-            // inventing a key, and let Phase C issue the verdict.
-            _ => BondProbe::Join(&bond.p_canonical_id),
+    pub fn bond_probe(&self) -> Option<BondProbe> {
+        let (_, bond) = self.bond_post()?;
+        Some(if self.bond_post_is_release() {
+            BondProbe::Release(bond.p_canonical_id)
+        } else {
+            BondProbe::Join(bond.p_canonical_id)
         })
+    }
+
+    /// What the two readings ask, off these bytes.
+    #[must_use]
+    pub fn probes(&self) -> Probes {
+        Probes {
+            txid: self.txid,
+            key_images: self.key_images.clone(),
+            reference_block: self.reference_block,
+            bond: self.bond_probe(),
+            emission: self
+                .emission_probe()
+                .map(|(id, epochs)| (shekyl_types::PCanonicalId::from_bytes(id), epochs.to_vec())),
+        }
     }
 
     /// Whether the bond-post input (if any) is a `Release` — the **debit**
@@ -442,6 +443,26 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
             return Err(PhaseAReject::new(format!(
                 "key image {i} is outside the prime-order subgroup"
             )));
+        }
+    }
+
+    // Reinstate has no producer, so its submit path is deliberately unbuilt
+    // and it refuses here, under the named rule-21 reopening criterion: a
+    // producer, and a ruled fact set for it (Step 0, item 1). The door
+    // would judge it and could admit it; the wire answer stays `Malformed`.
+    // Discriminant 3 (HoldingsUpdate) is refused at the wire.
+    if let Some(bond) = tx.prefix.inputs.iter().find_map(|input| match input {
+        Input::BondPost(bond) => Some(bond.as_ref()),
+        _ => None,
+    }) {
+        let supported = match &bond.kind {
+            BondPostKind::JoinMarket { .. } => true,
+            BondPostKind::Other(tag) => *tag == RetentionBondPostKind::Release as u8,
+        };
+        if !supported {
+            return Err(PhaseAReject::new(
+                "bond-post: Reinstate has no submit path (rule-21)",
+            ));
         }
     }
 

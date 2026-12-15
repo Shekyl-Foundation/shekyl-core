@@ -19,7 +19,7 @@ It is not “you forgot modules.” Looking at the tree:
 | 7 Stage‑1 traits | Composition root with **7 type params + ~15 fields** |
 | `KeyActor` / `CurveTreeActor` | **Inherent API surface** for almost every user action |
 | Local* implementors | **Cross-domain orchestration** (refresh ↔ merge ↔ pending ↔ submit ↔ stake ↔ pscan) |
-| File / prefs / units crates | **Remaining FILE-baselined modules** (over `NEW_FILE_CAP` 1200): `pscan/scan_step` ~1.9k, `transfer/engine` ~1.8k, `engine/mod` ~1.4k, `local_refresh` ~1.3k, `backing_set` ~1.3k. Carved: `local_pending_tx`, `stake_engine`, `lifecycle`, `refresh`, `local_keys`, `merge`. |
+| File / units crates | **Remaining FILE-baselined modules** (over `NEW_FILE_CAP` 1200): `pscan/scan_step` ~1.9k, `transfer/engine` ~1.8k, `engine/mod` ~1.4k, `local_refresh` ~1.3k, `backing_set` ~1.3k. Carved: `local_pending_tx`, `stake_engine`, `lifecycle`, `refresh`, `local_keys`, `merge`. |
 
 So modularization moved **implementation** out; **identity, wiring, and workflow ownership** stayed on `Engine`. That is normal at Stage 1–2. The next step is not “`Engine<8,9,10 params>`” — it is **stop treating Engine as the place workflows live**.
 
@@ -168,13 +168,13 @@ Suggested ownership:
 |------|--------|-------------|
 | Supervisors | `ScanSupervisor`, `PScanSupervisor`, `SubmitDriver` | spawn/stop + hold handles/slots |
 | Request API | Transfer / Stake / Account façades | sync/async ops, short borrows |
-| Shell | `Engine` | open, close, password, prefs, capability, “are supervisors running?” |
+| Shell | `Engine` | open, close, password, capability, “are supervisors running?” |
 
 `refresh_slot` / `pscan_slot` / `pending_write_lock` / `submit_driver` already look like supervisor state — group them under one `Runtime` or `Supervisors` field so the struct reads as:
 
 ```text
 Engine {
-  identity: network, capability, prefs, persistence,
+  identity: network, capability, persistence,
   caps: Caps { key, ledger, daemon, refresh, pending, economics, tree },
   runtime: Supervisors { refresh_slot, pscan_slot, submit_driver, pending_write_lock },
   stake: Option<StakeEngine>,  // or StakeWorkflow handle
@@ -246,7 +246,7 @@ are façade methods, never inherent `Engine::` ones.
 | Claim | Detail |
 |-------|--------|
 | **The stake workflow is** | `engine/stake_engine/` — `StakeEngine` actor + handle + types + spend helpers |
-| **Engine's role** | Owns `Option<StakeEngineHandle>`; exposes `stake()` as the product view. Pre-façade inherent methods (`first_stake`, `stake_in`, `staking_read_view`, drain, `start_*_if_staker`) still hold the bodies (GUI/CLI); `StakeFacade` forwards. Handle predicate is `has_stake_engine()`, not `stake().is_some()` |
+| **Engine's role** | Owns `Option<StakeEngineHandle>`; exposes `stake()` as the product view. `StakeFacade::stake` is the entry; its body is `Engine::stake_entry` (`pub(crate)`, so it is not an inherent `pub` method). `staking_read_view`, drain and `start_*_if_staker` still hold their bodies on `Engine`; the façade forwards. Handle predicate is `has_stake_engine()`, not `stake().is_some()` |
 | **Layout** | `types.rs` domain values; `helpers.rs` shared funding/vout prep + P-secrets; `actor.rs` the actor struct, spawn, inherent methods and `Actor` impl; `handle.rs` `StakeEngineHandle`; one file per message family (`persona.rs`, `bond.rs`, `claim.rs`, `drain.rs`, `scan.rs`, `retire.rs`); `test_fixtures` + tests EXCLUDE'd |
 | **Do not** | Re-inflate bond/claim/drain assembly into top-level monofiles or Engine inherent soup — and do **not** add a `stake_engine/engine.rs`: actor, messages and handle are deliberately three concerns, not one file |
 | **Module surface** | `mod.rs` re-exports exactly what `crate::engine::…` consumes. Siblings and the in-tree suite import from siblings directly. No `#[allow(unused_imports)]` on the facade: a re-export that stops being consumed must fail rule 45's gate, which is what keeps the list a true statement |
@@ -254,7 +254,7 @@ are façade methods, never inherent `Engine::` ones.
 
 **Deferred:** renaming to `StakeWorkflow`. Named blocker: call-site rename
 across every `stake_handle()` consumer, which is a validation surface of its
-own (rule 19) and shares nothing with the file carve. `TransferFacade` /
+own (rule 119) and shares nothing with the file carve. `TransferFacade` /
 `engine.scan()` wait until a product surface wants the same cut.
 
 ### Inherent `Engine` API — allowed categories
@@ -263,10 +263,13 @@ own (rule 19) and shares nothing with the file carve. `TransferFacade` /
 has to fit `METHODS_CEILING`):
 
 1. **Lifecycle** — create / open / close / password.
-2. **Capability accessors** — network, capability, address, ledger, prefs, daemon, `has_stake_engine`.
+2. **Capability accessors** — network, capability, address, ledger, daemon, `has_stake_engine`.
 3. **Façade constructors** — `stake()` (and later `transfer()` / `scan()`).
 4. **Supervisor start/stop** that is not staking-specific (refresh/rescan).
-5. **Pre-freeze inherent names** that already existed (`first_stake`, `stake_in`,
+5. **Pre-freeze inherent names** that already existed (`stake_entry`, the
+   body of `StakeFacade::stake`, now `pub(crate)` — it was `first_stake`
+   until the single-entry rename, and `stake_in` until that verb was
+   REJECTED 2026-12-09;
    `staking_read_view*`, drain, `start_*_if_staker`, …). Growing those *bodies*
    with new staking behavior is the reconstitution the freeze does not count.
    New behavior lands on `StakeFacade`. Thinning a pre-freeze method to a

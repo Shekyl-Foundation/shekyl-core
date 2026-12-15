@@ -17,22 +17,24 @@ pub enum Error {
     #[error("levin signature mismatch")]
     BadSignature,
 
-    /// A bucket's payload (`m_cb`) exceeds the configured packet-size
-    /// limit — claimed by a received header, or by an emit that would
-    /// write that `m_cb`.
-    #[error("payload length {claimed} exceeds the packet-size limit {limit}")]
+    /// A bucket's payload (`m_cb`) exceeds the cap in force — claimed by a
+    /// received header, or by an emit that would write that `m_cb`.
+    #[error("payload length {claimed} exceeds the cap in force {limit}")]
     OversizePacket {
         /// The `length` field the header claimed, or would claim on emit.
         claimed: u64,
-        /// The limit in force ([`crate::DEFAULT_MAX_PACKET_SIZE`] on emit).
+        /// The cap in force: the command's, [`crate::CAP_BEFORE_SESSION`]
+        /// before the session, [`crate::CAP_NOISE_CLASS`] on emit.
         limit: u64,
     },
 
-    /// More bytes were buffered than the packet-size limit allows
-    /// (mirrors the `handle_recv` cache + fragment-buffer cap).
-    #[error("receive buffer would exceed the packet-size limit {limit}")]
+    /// More bytes were buffered than the ceiling in force allows: one
+    /// handshake bucket before the session
+    /// ([`crate::RECEIVE_BUFFER_BEFORE_SESSION`]), and one bucket at the
+    /// largest cap in force, or at the message being read, after it.
+    #[error("receive buffer would exceed {limit} bytes")]
     BufferLimit {
-        /// The limit in force.
+        /// The ceiling in force.
         limit: u64,
     },
 
@@ -50,6 +52,54 @@ pub enum Error {
         claimed: u64,
         /// Bytes actually available after the inner header.
         available: u64,
+    },
+
+    /// A fragment train's inner message claims more payload than its
+    /// command's cap (or the packet limit) allows. Refused when the inner
+    /// header's last byte arrives, which may be many fragments before the
+    /// train ends: the reassembly buffer never grows toward a length this
+    /// node would refuse. The outer bucket's own refusal is
+    /// [`Error::OversizePacket`].
+    #[error("fragmented inner message length {claimed} exceeds the limit {limit}")]
+    InnerOversize {
+        /// The inner header's `length` field.
+        claimed: u64,
+        /// The limit in force for the inner command.
+        limit: u64,
+    },
+
+    /// A fragment that does not end its train left the reassembly buffer
+    /// holding the whole inner message, or more. A conforming sender pads
+    /// only its last fragment, so every fragment before the last leaves the
+    /// inner message incomplete; this train can only be growing past what
+    /// its own inner header declared.
+    #[error("fragment train holds {held} bytes of a {inner}-byte inner message and has not ended")]
+    FragmentOverrun {
+        /// The inner message's whole length: its header and its payload.
+        inner: u64,
+        /// Bytes the train would hold with this fragment.
+        held: u64,
+    },
+
+    /// A fragment train's inner message is itself of the noise / fragment
+    /// class: its header sets neither `REQUEST` nor `RESPONSE`. A train
+    /// carries one request or response and nothing else; a dummy or a
+    /// fragment inside a train takes no command cap and has no receiver.
+    #[error("fragmented inner message is not a request or response (flags {flags:#x})")]
+    InnerNotDispatch {
+        /// The inner header's flag word.
+        flags: u32,
+    },
+
+    /// A fragment train's inner message is a request or response of a
+    /// command other than the transaction notice. A train carries pieces
+    /// of a transaction notice and nothing else (PWD-B12); any other
+    /// command travels as one bucket under its own cap. Refused when the
+    /// inner header's last byte arrives.
+    #[error("fragmented inner message is command {command}, not the transaction notice")]
+    InnerNotTransactionNotice {
+        /// The command the inner header named.
+        command: u32,
     },
 
     /// The reader already returned a fatal error and was used again. In the

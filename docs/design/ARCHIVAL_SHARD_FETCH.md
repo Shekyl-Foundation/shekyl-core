@@ -11,7 +11,7 @@ carrier; `SF-D8` RULED (signed message and response carrier; AMENDED
 2026-10-04 — the message ends in a nonce-salted digest of the delivered
 response, under the v3 scheme domain); `SF-D9`
 done; `SF-D11` WITHDRAWN; `SF-D12` a corollary of `SF-D10`. **The
-rule-26 halt is lifted:** implementation may begin, in the landing
+rule-126 halt is lifted:** implementation may begin, in the landing
 sequence §9.1 fixes (2026-09-13): (a0) the v2 pass-countersignature
 verifier alone → (a) serve side → (b) `shekyl-p-fetch` → (c) W₂ then
 `N`. This file stays in `docs/design/` because it still owns named
@@ -27,8 +27,8 @@ residue (the "when (c) pins `N`" criterion expired 2026-09-16: `N` is
 pinned and `L` / Sub-PR 2 remain). Organic draw bound `k`
 is `TJ-D`'s, not this PR's.
 Identifier family `SF-` (index row `SF-D1…SF-Dn`, registered at
-birth per rule 94 §1). Process per
-[`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc):
+birth per rule 194 §1). Process per
+[`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc):
 a multi-round design front on an FFI-adjacent, privacy-load-bearing
 surface. Decision authority: Rick. The FOLLOWUPS row is the
 implementation record.
@@ -163,13 +163,13 @@ inherited as "the client waits."
 | Wallet-side isolation precedent | `rust/shekyl-p-transport/src/lib.rs:134` — `derive_socks_user(&PCanonicalId)` per-P `IsolateSOCKSAuth` | P↔principal firewall on the **wallet** Tor instance. A per-`P` credential would put every read of one persona on one circuit, which is what `SF-D3` now prevents; the daemon's credentials are per read |
 | Overlay SOCKS credentials | `Network::publish_managed_running` in `rust/shekyl-p2p/src/network.rs` hands the Tor connector `Proxy::unauthenticated`: SOCKS5 no-auth | What overlay P2P presents on the managed instance. The fetch path no longer matches it: `SF-D3` presents credentials per read |
 | Daemon `SocksPort` flags | `rust/shekyl-tor-control-client/src/control/actor.rs:900` — `--SocksPort` with `SocksPort::Auto`; no `Isolate*` flags on the spawn | Tor's own defaults apply, `IsolateSOCKSAuth` among them, which is what `SF-D3`'s per-read credentials rely on. This client sets no flags |
-| Daemon Tor today | SOCKS is discovered (`rust/shekyl-tor-control-daemon/src/ephemeral/mod.rs:6` crate-doc; `rust/shekyl-daemon/src/tor/mod.rs:761-770` — `GETINFO net/listeners/socks`) and consumed (`src/p2p/net_node.inl` lines 883–884 at `d09bf3ef0b` — `zone.m_connect = &socks_connect`, `zone.m_proxy_address`; *records-was:* `b00e61bbd5` deleted `socks_connect`). Default posture is inbound onion **plus** SOCKS outbound on the tor zone. `--tx-proxy` / `--anonymous-inbound` yield the managed instance (`src/p2p/net_node.inl` lines 815–819 at `565096e3fb`; *records-was:* `409762e066` deleted the branch) | `SF-D2` RULED: reuse **this** zone proxy. Object of reuse is the zone's SOCKS, not always `DaemonTorControl`. Does not re-rule PWD-E7 |
+| Daemon Tor today | SOCKS is discovered (`rust/shekyl-tor-supervisor/src/ephemeral/mod.rs:6` crate-doc; `rust/shekyl-tor-supervisor/src/driver/mod.rs:114-127` — `GETINFO net/listeners/socks`) and consumed (`src/p2p/net_node.inl` lines 883–884 at `d09bf3ef0b` — `zone.m_connect = &socks_connect`, `zone.m_proxy_address`; *records-was:* `b00e61bbd5` deleted `socks_connect`). Default posture is inbound onion **plus** SOCKS outbound on the tor zone. `--tx-proxy` / `--anonymous-inbound` yield the managed instance (`src/p2p/net_node.inl` lines 815–819 at `565096e3fb`; *records-was:* `409762e066` deleted the branch) | `SF-D2` RULED: reuse **this** zone proxy. Object of reuse is the zone's SOCKS, not always `DaemonTorControl`. Does not re-rule PWD-E7 |
 | Discovery | `EU-D3`/`EU-D4` — endpoint = raw 32-byte Ed25519 key on the bond record; witness reads it from the drawable snapshot at epoch open, joined by `p_id` (`DrawablePair`, `rust/shekyl-archival-retention/src/drawable_pair.rs`). **Producer RULED 2026-09-16 (SO-D8 Q3):** the epoch's drawable set as of its open, built by `shekyl-chain-rules` as a `DrawableEpoch` (`drawable_epoch_walked_back`, `ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md` §7.4, `ARCHIVAL_SETTLEMENT_WRITER.md` §16.10) | `SF-D5`'s input: key → onion is derivation, not lookup. `SF-D10` reads the holder set of `s` from the same snapshot |
 | Derived assignment | [`ARCHIVAL_CHALLENGE_MECHANISM.md`](ARCHIVAL_CHALLENGE_MECHANISM.md) §2: assignment for block *h* is a pure function of *h*−1's hash over the epoch-open drawable set. Public at *h*−1's publication; every node including `P` computes it identically. Witness = producer. Window = `CHALLENGE_RESPONSE_BLOCKS`. *(The v1 block-bound `attestation_nonce = H(block_hash(h−1) ‖ cb_out_key ‖ P ‖ s ‖ E)` was deleted with `SF-D8` (a0), 2026-09-13.)* | Assignment stays derived. **It does not go on the fetch.** Both callers send requester-random bytes plus their own chain anchor at `tip − 720` (height and hash; `SF-D5` as amended). Nothing derived from the assignment is a request field |
 | Request parse | `rust/shekyl-p-serve/src/serve.rs:558–560` — `path.strip_prefix(ROUTE_PREFIX)` then `parse::<u64>()`; comment: "Exact decimal id — no path suffix, no query string" | The request unit is a whole shard (`§4`) |
 | Segment size | `rust/shekyl-curve-tree/src/segment.rs` — `LEAF_BYTES`; `shekyl_fcmp::tree::leaves_per_segment()` (re-exported there) | Honest-holder egress of a challenge fetch: one full segment (`leaves_per_segment() × LEAF_BYTES`) |
 | Serving ↔ fetching Tor | `PWD-E9` ([`P2P_2_ENDPOINT_ROUND.md`](P2P_2_ENDPOINT_ROUND.md) §PWD-E9): daemon gets its own tor path, no crossover to the archival-serving persona; launch path takes instance identity as a parameter. Implemented 2026-09-09 (`DaemonTorControl`, `shekyl-tor-control-daemon`) | Closed. Constrains `SF-D2` (RULED): reuse is the **daemon zone's** SOCKS, never the serving persona's |
-| Intro-layer PoW | `rust/shekyl-tor-control-wallet/src/onion_service.rs:146–148` — `HiddenServicePoW` defaults **on**; `rust/shekyl-tor-control-client/src/control/onion.rs:272–292` — PoW throttles rendezvous **arrival**, not egress; over onion the body transfer is symmetric (flow control). `control/actor.rs:2007–2037` — live `ADD_ONION` with PoW. Measurement: [`SP_T3_SKELETON_MEASUREMENT.md`](SP_T3_SKELETON_MEASUREMENT.md) SPIKE-F-15/17/18, §19/§19a | Threat-3 pin: intro flooding is priced; not general Tor lore |
+| Intro-layer PoW | `rust/shekyl-tor-supervisor/src/driver/requests.rs` (`OnionPow::Enabled`) — the shared driver publishes every onion with `HiddenServicePoW` **on**; `rust/shekyl-tor-control-client/src/control/onion.rs:272–292` — PoW throttles rendezvous **arrival**, not egress; over onion the body transfer is symmetric (flow control). `control/actor.rs:2007–2037` — live `ADD_ONION` with PoW. Measurement: [`SP_T3_SKELETON_MEASUREMENT.md`](SP_T3_SKELETON_MEASUREMENT.md) SPIKE-F-15/17/18, §19/§19a | Threat-3 pin: intro flooding is priced; not general Tor lore |
 
 ## 4. Already closed — do not re-litigate
 
@@ -178,7 +178,7 @@ inherited as "the client waits."
 | Test **is** a read; miners are ordinary clients; a distinguishable challenge path is teaching-to-the-test | TJ §9, §9.1 |
 | Witness = producer of block *h* | Challenge mechanism fork 2 (ruled 2026-08-10) |
 | Daemon is client; wallet is server; no wallet-to-wallet; HTTP-over-onion not a Levin message; RPC a separate layer; fetcher beside `shekyl-daemon-rpc` (process locality, not crate membership) | `EU-D1` |
-| **Client crate is `shekyl-p-fetch`.** Counterpart of `shekyl-p-serve`. Codec is `shekyl-curve-tree` (shared, not mirrored). Virt-port home is `shekyl-curve-tree`. Not `shekyl-p-transport` (`PWD-E9`). Dependency cut is a gate: `scripts/ci/check_p_fetch_dep_cut.py`, LANDED 2026-09-13 by (b) (roots parsed from `BuildRust.cmake`, features resolved not grepped, `--selftest` in `grep-gates`) | `SF-D4` RULED 2026-09-12; gate LANDED 2026-09-13 |
+| **Client crate is `shekyl-p-fetch`.** Counterpart of `shekyl-p-serve`. Codec is `shekyl-curve-tree` (shared, not mirrored). Virt-port home is `shekyl-curve-tree`. Not `shekyl-p-transport` (`PWD-E9`). Dependency cut is a gate: `scripts/ci/check_p_fetch_dep_cut.py`, LANDED 2026-09-13 by (b) (roots parsed from the release matrix, `rust/xtask/matrix.toml`, features resolved not grepped, `--selftest` in `grep-gates`) | `SF-D4` RULED 2026-09-12; gate LANDED 2026-09-13 |
 | Endpoint = raw 32-byte Ed25519; address is display form; discovery is a chain read at the epoch-open drawable snapshot | `EU-D3`, `EU-D4` |
 | Onions are enumerable (every `JoinMarket` publishes one; public is its normal state); the serve-side limiter (`shekyl-p-serve::serve::MAX_INFLIGHT`, SPIKE-PIN-2) is load-bearing. **`EU-D6` REJECTED 2026-09-13** as a rotation-rate argument; the enumerability fact and the limiter survive on their own code anchors, not on `EU-D6` |
 | **`EndpointUpdate` (kind 4) REJECTED 2026-09-13** — a bonded persona's endpoint never changes; the endpoint is mandatory on `JoinMarket`, non-zero by consensus, immutable for the record's life (`EU-D3` narrowed). A new address is a new persona via Release + fresh `JoinMarket`. `EU-D2`, `EU-D5`…`EU-D13` rejected with it. Consequence for this round: "no endpoint on record" is unrepresentable, so `SF-D6`'s no-endpoint non-row collapses (see `SF-D6`), and `SF-D13`'s "onion key may rotate" reason is refuted (see `SF-D13`) | `EU` §1, §5 |
@@ -250,7 +250,7 @@ criterion**. Rick ruled them. `SF-D2`…`SF-D7` RULED. `SF-D9` done
 (same-change heading). `SF-D10` RULED. `SF-D11` withdrawn (§4 /
 `PWD-E9`). `SF-D12` a corollary of `SF-D10`, not a coupled question.
 `SF-D13` ruled the signing key before `SF-D8`; `SF-D8` RULED last
-(signed message, then carrier), which lifted the rule-26 halt.
+(signed message, then carrier), which lifted the rule-126 halt.
 `SF-D5`/`SF-D8` were amended later the same day, twice: first to
 requester-random plus published-tip height (SUPERSEDED the same day,
 never landed), then to requester-random plus a buried chain anchor
@@ -282,7 +282,7 @@ archival-fetch on one process (§7 threat 4, named next to `EU-D1` /
 SPIKE-F-12). That residual is accepted: guards are per-process.
 `SF-D3`'s per-read credentials separate circuits, not guards, and a
 second Tor is a second failure domain and a second version to
-supervise on the Pi 4 floor (rule 76). `--no-ephemeral-tor` with no
+supervise on the Pi 4 floor (rule 176). `--no-ephemeral-tor` with no
 `--tx-proxy` leaves no tor zone and no SOCKS: refuse-at-construction,
 not a second Tor and not a fetch-failure. `SF-D6` names that case as
 a non-row so it cannot drift back in as a taxonomy outcome.
@@ -859,7 +859,7 @@ the split — `SF-D10`'s selection-statistics channel reintroduced
 through queue order — for a latency benefit the timing analysis shows
 is unnecessary.
 
-**Rule 76 is the sizing, not a compromise.** Provision at the floor so
+**Rule 176 is the sizing, not a compromise.** Provision at the floor so
 a Pi 4 organic caller is not overcommitted — that is the caller that
 actually runs there. A miner is not constrained by a cap sized for a
 Pi: its binding constraint is uplink and Tor circuit throughput, not
@@ -994,7 +994,7 @@ hole per call.
   `OnionIdentity`. Same rend-spec transform (`shekyl-onion-v3`),
   different types (`PWD-E9`). `BondPost.endpoint` is a
   bare `[u8; BOND_POST_ENDPOINT_LEN]` on the genesis-frozen wire and
-  stays bare (rule 42 — the wire is not touched for type hygiene).
+  stays bare (rule 142 — the wire is not touched for type hygiene).
   The newtype is minted in `shekyl-p-fetch` (the daemon is who dials);
   onion-address derivation is `shekyl-onion-v3`. `shekyl-wire` cannot
   be its home: it depends on
@@ -1008,7 +1008,7 @@ hole per call.
   chain state and still depends on nothing but `shekyl-curve-tree`
   and `shekyl-crypto-pq`; the types carry the provenance obligation
   the crate cannot check itself. A call site that constructs any of
-  these from wire or response bytes is a rule-19 violation the review
+  these from wire or response bytes is a rule-119 violation the review
   catches.
 
 ### `SF-D13` — countersigning key — RULED 2026-09-13
@@ -1468,7 +1468,7 @@ needed a home that is neither the inner frame nor a header:
 - **Reopen if:** the reconstruct caller demonstrates a need for an
   unverified stream (for example partial-segment resume) that cannot
   be met behind the seam. The fixed-width envelope read is the
-  rule-76 answer; it is not a reopen.
+  rule-176 answer; it is not a reopen.
 
 Whether a verify failure is remembered is `SF-D12`: it is not a
 selection input. It is logged (`SF-D12`).
@@ -1685,7 +1685,7 @@ distinction the mechanism deliberately ignores.
   mechanism-side distinction), rather than a log distinction. That
   reopens `SF-D10`'s "never a selection input" with it.
 
-## 7. Threat-model frame (rule 26 A3)
+## 7. Threat-model frame (rule 126 A3)
 
 Named attacker objectives this round's rulings are evaluated against:
 
@@ -1801,7 +1801,7 @@ Named attacker objectives this round's rulings are evaluated against:
    `PWD-E9` (`SF-D11` withdrawn). Blending with overlay volume is a
    side effect, not a cover mechanism — cover is TRC's subject.
 
-## 8. Explicitly out of this round (rule 19)
+## 8. Explicitly out of this round (rule 119)
 
 - **TJ-D storage:** DRS coupling, segment-freeze leaf-exclusion / chunk
   store, actually discarding local leaves. Not the fetch client (§2.1).
@@ -1919,7 +1919,7 @@ change with HTTP framing. Four PRs, each green alone, in this order:
   `archival_attestation_anchor_lag_blocks = 4` PROVISIONAL), with its
   KAT regenerated under an armed regenerator and the decision-log
   entry rule 50 requires. This is a consensus verifier change: it
-  lands on its own (rule 07 shape), not inside a serve-side HTTP PR.
+  lands on its own (rule 107 shape), not inside a serve-side HTTP PR.
   `SM-R-3` is live the moment `P` signs caller-chosen bytes, so a
   defect in the domain-separation construction surfaces here, before
   anything depends on it.

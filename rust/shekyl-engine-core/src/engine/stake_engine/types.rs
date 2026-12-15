@@ -22,7 +22,7 @@ use shekyl_types::{PCanonicalId, SettlementEpoch};
 use crate::engine::bond_assembly::BondAssemblyError;
 use crate::engine::drain_assembly::DrainAssemblyError;
 use crate::engine::emission_claim::EmissionClaimError;
-use crate::engine::emission_source::{ServeAnchor, SlashWatermark};
+use crate::engine::emission_source::ServeAnchor;
 use crate::engine::pscan::persona_scanner::PersonaScanError;
 use crate::engine::pscan::scan_step::DualExtractError;
 
@@ -40,24 +40,24 @@ pub(crate) use shekyl_types::{BlockCount, PSlot};
 /// How many slots past the current cursor `assemble()` pre-derives into the
 /// held set (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, Model D).
 ///
-/// # Rationale and bounds (`75-system-autonomy.mdc`)
+/// # Rationale and bounds (`175-system-autonomy.mdc`)
 ///
 /// `k` is the one tuning knob of Model D. The derive-forward set at open is
 /// `{persisted bonded slots} ∪ {cursor ..= cursor + k}`: the bonded slots are
-/// reachable for releasing, and the `k`-slot window covers activations that
-/// happen *during* the session without re-acquiring the seed. Activation is
-/// sequential (`i → i+1`), so a window of `k` future slots covers `k` in-session
-/// activations before the lookahead is exhausted and the wallet must be reopened
+/// reachable for releasing, and the `k`-slot window covers stakes made
+/// *during* the session without re-acquiring the seed. Stakes take slots in
+/// order (`i → i+1`), so a window of `k` future slots covers `k` in-session
+/// stakes before the lookahead is exhausted and the wallet must be reopened
 /// (the root-free recovery path) to derive further.
 ///
-/// - **Lower bound.** `k = 0` degenerates to "reopen to activate" — still
-///   correct and root-free, but every activation costs a reopen.
+/// - **Lower bound.** `k = 0` degenerates to "reopen to stake" — still
+///   correct and root-free, but every stake costs a reopen.
 /// - **Upper bound.** Each unit of `k` is one extra PQ keygen at open and one
 ///   extra resident `ArchivalPKeys` bundle; the cost is linear in `k` and paid
 ///   only by stakers. Large `k` widens the memory blast radius (held derived
-///   personas) without benefit, since most sessions move the active slot at most once.
-/// - **Chosen value `2`.** Most sessions use one persona and move the active slot at most
-///   once; `k = 2` covers the common case (current + two in-session activations)
+///   personas) without benefit, since most sessions stake at most once.
+/// - **Chosen value `2`.** Most sessions use one persona and stake at most
+///   once; `k = 2` covers the common case (current + two in-session stakes)
 ///   with a two-bundle resident cost. Raising it is a one-line change reviewed
 ///   against this rationale.
 pub(crate) const ARCHIVAL_PERSONA_LOOKAHEAD: u32 = 2;
@@ -75,7 +75,7 @@ pub(crate) const ARCHIVAL_PERSONA_LOOKAHEAD: u32 = 2;
 /// steady-state cost of the window is a map load. The one-time derivation
 /// (~W PQ keygens) is paid at wallet create / first open after upgrade — a
 /// moment that already runs full PQ account keygen, sized to stay small at
-/// the rule-76 device floor.
+/// the rule-176 device floor.
 ///
 /// - **Width.** A restore-from-seed recovers at most `W` slots of staking
 ///   history per open+rescan cycle (`ceil(depth / W)` cycles for deeper
@@ -94,25 +94,29 @@ const _: () = assert!(
 /// A held persona bundle tagged by whether it carries a **live bond**.
 ///
 /// This is **typed contract #4** ([`ARCHIVAL_BOND_CONSTRUCTION.md`] §10.2):
-/// activation-wipe must wipe only personas with *no* live bond, because a
-/// retired-but-bonded persona's `bond_spend` key is needed to release it later
-/// and — under Model D, with the seed gone after `assemble()` — a wiped persona
-/// is unreachable for the wallet's life. Rather than guard that with a runtime
-/// check, the wipe path ([`wipe_ephemeral`]) accepts only an [`EphemeralPersona`]
-/// *by value*: a [`BondedPersona`] cannot be passed to it, so "wipe a persona
-/// with a live bond" does not compile.
+/// a persona with a live bond is never wiped mid-session, because its
+/// `bond_spend` key is needed to release it later and — under Model D, with
+/// the seed gone after `assemble()` — a wiped persona is unreachable for the
+/// wallet's life. Nothing wipes a held persona mid-session except
+/// [`wipe_bonded`], which takes a [`BondedPersona`] by value and is reached
+/// only through the witness-gated retire. Changing which persona serves
+/// wipes nothing (`SINGLE_STAKE_ENTRY.md` SV-Q4). A persona whose bond
+/// record is persisted during the session is promoted to bonded
+/// ([`HeldPersona::note_persisted_bond`]) so the scan finds its funding
+/// without a reopen; until that persist it stays ephemeral and keeps its keys.
 ///
-/// The bonded/ephemeral tag is assigned once at construction from the persisted
-/// `bonded_slots` hint (see [`StakeEngineArgs::bonded`]); it is a reconcilable
-/// hint, not consensus truth (2d reconciles it against actual bond state).
+/// The bonded/ephemeral tag starts from the persisted `bonded_slots` hint
+/// (see [`StakeEngineArgs::bonded`]) and is promoted when this session
+/// persists a bond record for the slot. It is a reconcilable hint, not
+/// consensus truth (2d reconciles it against actual bond state).
 ///
 /// [`ARCHIVAL_BOND_CONSTRUCTION.md`]: ../../../../../docs/design/ARCHIVAL_BOND_CONSTRUCTION.md
 pub(crate) enum HeldPersona {
     /// Carries at least one live bond (`consumer_held` or posted). Never wiped
     /// while bonded — its `bond_spend` key must stay reachable to release.
     Bonded(BondedPersona),
-    /// A pre-derived lookahead persona with no live bond. The *only* variant
-    /// the activation-wipe path accepts.
+    /// A pre-derived lookahead persona with no live bond at open. Wiped only
+    /// at actor stop.
     Ephemeral(EphemeralPersona),
 }
 
@@ -135,6 +139,18 @@ impl HeldPersona {
         match self {
             HeldPersona::Bonded(b) => &b.0,
             HeldPersona::Ephemeral(e) => &e.0,
+        }
+    }
+
+    /// The ledger now has a bond record for this slot. An ephemeral hold
+    /// becomes bonded so [`StakeEngine::bonded_scan_inputs`](super::actor::StakeEngine::bonded_scan_inputs) scans its
+    /// funding; a bonded hold is unchanged.
+    pub(crate) fn note_persisted_bond(self) -> Self {
+        match self {
+            Self::Ephemeral(EphemeralPersona(keys, receipt)) => {
+                Self::Bonded(BondedPersona(keys, receipt))
+            }
+            bonded @ Self::Bonded(_) => bonded,
         }
     }
 
@@ -195,13 +211,11 @@ impl HeldPersona {
 ///
 /// The second field is the slot for the persona's decoded receipt key. It
 /// is a field of the persona, not a map beside the held set, so that every
-/// path that drops the bundle — the activation wipe, the retire wipe,
-/// `on_stop` — drops and wipes a decoded key with it, with no second removal
+/// path that drops the bundle — the retire wipe, `on_stop` — drops and wipes a decoded key with it, with no second removal
 /// to forget.
 pub(crate) struct BondedPersona(pub(crate) ArchivalPKeys, pub(crate) HeldReceiptKey);
 
-/// A held persona with no live bond — the only thing [`wipe_ephemeral`] accepts.
-/// Its second field is the receipt-key slot, as on [`BondedPersona`].
+/// A held persona with no live bond at open. Its second field is the receipt-key slot, as on [`BondedPersona`].
 pub(crate) struct EphemeralPersona(pub(crate) ArchivalPKeys, pub(crate) HeldReceiptKey);
 
 /// The slot for a persona's **decoded receipt key** — Ed25519 + FN-DSA-1024,
@@ -309,19 +323,8 @@ impl HeldReceiptKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReceiptKeyUndecodable;
 
-/// Wipe a retired ephemeral persona.
-///
-/// Takes ownership of an [`EphemeralPersona`] by value — a [`BondedPersona`]
-/// cannot be passed (typed contract #4), so wiping a persona with a live bond is
-/// uncallable. The bundle's per-field `ZeroizeOnDrop` runs at the drop here; the
-/// explicit `drop` makes the wipe a named operation rather than an implicit
-/// scope-end.
-pub(crate) fn wipe_ephemeral(persona: EphemeralPersona) {
-    drop(persona);
-}
-
 /// Wipe a **retired** (terminal) bonded persona — the DQ8 exception to typed
-/// contract #4.
+/// contract #4, and the only mid-session wipe.
 ///
 /// Takes a [`BondedPersona`] by value. It is the *only* path that wipes a bonded
 /// persona, and it is reached only through the witness-gated retire handler
@@ -380,6 +383,21 @@ impl RetirementWitness {
         )
         .then_some(Self { p_canonical_id })
     }
+
+    /// Build a witness for a persona whose planned stake ended without a
+    /// bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled 2026-11-26).
+    /// `drained` is produced only by
+    /// [`PendingPostBlock::drained_plans`](shekyl_engine_state::PendingPostBlock::drained_plans),
+    /// so the value is the predicate: the scan covers the funding block, the
+    /// slot holds no live funding, and no drain is in flight. The persona
+    /// never bonded, so it has no claim window and no `Release` to owe. The
+    /// actor's funded-gate still refuses a slot that gained funding after
+    /// that read.
+    pub(crate) fn from_drained(drained: &shekyl_engine_state::DrainedEndedPlan) -> Self {
+        Self {
+            p_canonical_id: drained.persona(),
+        }
+    }
 }
 
 /// What the witness-gated retire ([`RetireBondedPersona`](crate::engine::stake_engine::retire::RetireBondedPersona)) did. All outcomes are
@@ -392,9 +410,9 @@ pub(crate) enum RetireOutcome {
     /// No bonded persona matched the witness — already retired this session, or
     /// never held (idempotent no-op).
     NotHeld,
-    /// The matching persona is the **active** slot; left in place. A terminal
-    /// persona should not be active, but if it is we do not wipe it mid-use — the
-    /// next activation moves `active` away and the retire re-fires.
+    /// The matching persona is the **serving** slot; left in place. A terminal
+    /// persona should not be serving, but if it is we do not wipe it mid-use —
+    /// once it stops serving the retire re-fires.
     SkippedActive { slot: PSlot },
     /// The matching persona's slot still holds **unspent funding outputs**; left
     /// in place (the **funded-gate**). Wiping it would strand spendable `P`
@@ -439,30 +457,27 @@ impl std::fmt::Debug for FundedSlots {
     }
 }
 
-/// An operation-scoped capability to **activate** a held persona (typed
+/// An operation-scoped capability to use a held persona's keys (typed
 /// contract #2).
 ///
 /// Minted only by [`MintPersonaHandle`](crate::engine::stake_engine::persona::MintPersonaHandle) for a slot actually in the held set, so
-/// "activate an unheld persona" has no expressible form — the membership check
+/// "use an unheld persona" has no expressible form — the membership check
 /// lives at the single slot→handle boundary, not at every use site. The handle
-/// carries the actor's activation [`generation`](crate::engine::stake_engine::actor::StakeEngine::generation) at mint
-/// time, and [`ActivatePersona`](crate::engine::stake_engine::persona::ActivatePersona) consumes it **by value**: a handle authorizes
-/// exactly one activation.
+/// carries the actor's wipe [`generation`](crate::engine::stake_engine::actor::StakeEngine::generation) at mint
+/// time, and the message that uses it consumes it **by value**: a handle
+/// authorizes exactly one operation.
 ///
-/// **Operation-scoped, two ways.** An activation (an activation that changes the
-/// active slot) advances the generation, so any handle minted before it is
-/// stale ([`StakeEngineError::StaleHandle`]); and the activation removes the wiped
-/// ephemeral persona from the held set, so even a same-generation handle to it
-/// fails the membership check. A handle therefore cannot outlive the operation
-/// that minted it, which is what makes "sign against wiped memory" unexpressible.
+/// **Operation-scoped.** A wipe that removes a held slot (the retire wipe)
+/// advances the generation, so any handle minted before it is stale
+/// ([`StakeEngineError::StaleHandle`]). A handle therefore cannot outlive a
+/// wipe, which is what makes "sign against wiped memory" unexpressible.
+/// Changing which persona serves wipes nothing and leaves every handle valid.
 ///
-/// Signing (2c-2b) does **not** retain a handle across the activation: it targets
-/// the persona that activation made *active*, so the handle's single-activation
-/// scope is sufficient. Deliberately **not** `Clone` — there is no caller that
-/// needs to retain or duplicate a handle (mirrors the `AllKeysBlob` Not-Clone
-/// discipline, `21-reversion-clause-discipline.mdc`); reopen this if a 2c-2b
-/// caller emerges that provably needs to drive two actor operations from one
-/// mint, with documented justification.
+/// Deliberately **not** `Clone` — there is no caller that needs to retain or
+/// duplicate a handle (mirrors the `AllKeysBlob` Not-Clone discipline,
+/// `21-reversion-clause-discipline.mdc`); reopen this if a caller emerges that
+/// provably needs to drive two actor operations from one mint, with
+/// documented justification.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PersonaHandle {
     pub(crate) p_slot: PSlot,
@@ -513,7 +528,7 @@ const _: fn() = || {
     let _ = <crate::engine::stake_persist::PersistedBondTicket as AmbiguousIfImpl<_>>::token_must_stay_single_use;
 };
 
-/// The public identity of an activated persona `P`.
+/// The public identity of a held persona `P`.
 ///
 /// Carries **only public material** — the typed [`HybridPublicKey`] that rides
 /// the wire as `P_pubkey`, plus the slot it was derived for. Returning the
@@ -574,8 +589,8 @@ pub(crate) enum ReleaseNotReady {
     },
 
     /// The release cooldown has not elapsed past the record's last served
-    /// epoch. The grace window is sized so every epoch up to the anchor reaches
-    /// its slash deadline before a release can verify.
+    /// epoch. The grace window is sized so every epoch up to the anchor has
+    /// been folded for slashes before a release can connect (the L16 pin).
     #[error(
         "release cooldown has not elapsed: last served {last_served}, \
          current settlement epoch {current_settlement_epoch}"
@@ -591,34 +606,11 @@ pub(crate) enum ReleaseNotReady {
         /// epoch 0 and a record with no anchor at all, which is the exact
         /// collapse [`ServeAnchor`] exists to prevent, one layer further out.
         /// Carrying the anchor costs nothing and reports whatever was actually
-        /// read — so if the predicate's absent arm ever moves, the refusal says
-        /// `never` instead of quietly saying `0`.
+        /// read. The refusal quotes [`ServeAnchor`], so the absent arm cannot
+        /// render as epoch 0.
         last_served: ServeAnchor,
         /// The daemon's settled epoch at the read view.
         current_settlement_epoch: u64,
-    },
-
-    /// The slash scheduler has not settled every epoch through the anchor.
-    ///
-    /// Distinct from the cooldown, and not implied by it: the cooldown alone
-    /// leaves a one-block connect-ordering race open, because a `Release` in the
-    /// first block past the anchor's slash deadline connects *before* that
-    /// block's slash fold. `watermark` is [`SlashWatermark::NothingSettled`]
-    /// when nothing has settled at all — the fail-closed reading, and the one
-    /// case where an absent operand is restrictive rather than permissive.
-    #[error(
-        "slash settlement is pending through {last_served} \
-         (watermark: {watermark})"
-    )]
-    SlashSettlementPending {
-        /// The anchor that must be covered. Typed for the reason given on
-        /// [`Self::CooldownNotElapsed`].
-        last_served: ServeAnchor,
-        /// The scheduler's watermark. Typed as well, so `NothingSettled` names
-        /// itself instead of arriving as a `Debug`-rendered `None` — this is
-        /// the operand whose absence is *restrictive*, and a refusal that turns
-        /// on it should say so in words.
-        watermark: SlashWatermark,
     },
 }
 
@@ -649,13 +641,29 @@ pub(crate) enum StakeEngineError {
     )]
     LookaheadExhausted { requested: PSlot },
 
-    /// A [`PersonaHandle`] was presented after an activation advanced the actor's
-    /// generation — i.e. it was retained across the activation that is its own
-    /// separate operation (typed contract #2: handles are operation-scoped). The
-    /// persona it named may have been wiped; using it would risk a use-after-
-    /// wipe, so it is rejected. Non-terminal: mint a fresh handle and retry.
-    #[error("stale persona handle: re-mint a handle (an activation occurred since it was issued)")]
+    /// A [`PersonaHandle`] was presented after a wipe advanced the actor's
+    /// generation — i.e. it was retained across a wipe (typed contract #2:
+    /// handles are operation-scoped). The persona it named may have been
+    /// wiped; using it would risk a use-after-wipe, so it is rejected.
+    /// Non-terminal: mint a fresh handle and retry.
+    #[error("stale persona handle: re-mint a handle (a persona was wiped since it was issued)")]
     StaleHandle,
+
+    /// Another persona is serving, so the one asked to begin serving waits
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live). Not a
+    /// fault: the waiting stake begins when the serving one stops.
+    #[error(
+        "another persona (slot {serving:?}) is serving; only one serves at a \
+         time, so this one begins when that one stops"
+    )]
+    AnotherPersonaServing { serving: PSlot },
+
+    /// The persona at `p_slot` was ended for good this session (stopped,
+    /// withdrawn, or its plan ended without a bond), so it does not begin
+    /// serving. Not a fault: the attempt that asked read its plan before the
+    /// ending, and is dropped.
+    #[error("the persona at slot {p_slot:?} has ended and does not serve again")]
+    PersonaEnded { p_slot: PSlot },
 
     /// The OS entropy source failed to supply bytes for the entry-gap timing draw
     /// (`PlanBondPost`, S5 / Round 3). A bond-timing draw requires a functional CSPRNG;
@@ -687,6 +695,11 @@ pub(crate) enum StakeEngineError {
          bond request will not help until it does"
     )]
     RngDegeneracy,
+
+    /// The daemon named its own remedy while the bond was being read.
+    /// Nothing was persisted.
+    #[error("{0}")]
+    Daemon(shekyl_rpc_client::DaemonFault),
 
     /// The [`PersonaHandle`] and [`PersistedBondTicket`](crate::engine::stake_persist::PersistedBondTicket) passed to [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost)
     /// name different persona slots. A ticket witnesses the durable persist for a
@@ -810,6 +823,19 @@ pub(crate) enum StakeEngineError {
     ReceiptKeyUndecodable,
 }
 
+impl StakeEngineError {
+    /// The signer's own fault, when the signer is what refused an assembly.
+    /// Each public staking error carries it unflattened, so the wallet RPC
+    /// answers it as it answers a transfer's.
+    pub(crate) const fn sign_fault(&self) -> Option<shekyl_tx_builder::SignFault> {
+        match self {
+            Self::Assembly(BondAssemblyError::Signer(fault))
+            | Self::DrainAssembly(DrainAssemblyError::Signer(fault)) => Some(*fault),
+            _ => None,
+        }
+    }
+}
+
 /// The bonded union's transient scan inputs (SP-3 dual extractor): one
 /// slot-tagged [`GuaranteedScanner`] per bonded persona plus their cleartext
 /// `p_canonical_id` → slot map (the id half drives the bond-post match; the
@@ -855,30 +881,18 @@ pub(crate) struct StakeEngineArgs {
     pub bundles: BTreeMap<PSlot, ArchivalPKeys>,
     /// Slots that carry a live bond (`consumer_held` or posted), from the
     /// persisted `bonded_slots` hint. Bundles in this set are tagged
-    /// [`HeldPersona::Bonded`] so activation never wipes them; the rest are
-    /// [`HeldPersona::Ephemeral`]. A reconcilable hint, not consensus truth.
+    /// [`HeldPersona::Bonded`] (scanned, and retirable on a witness); the
+    /// rest are [`HeldPersona::Ephemeral`]. A reconcilable hint, not
+    /// consensus truth.
     pub bonded: BTreeSet<PSlot>,
-    /// The initially-active slot (the scan-reconciled monotone current slot), or
-    /// `None` when the wallet is staker-flagged but has not activated a persona.
-    /// Must be present in `bundles` when `Some` (the orchestrator guarantees the
-    /// current slot is in the derive-forward set).
+    /// The slot serving at open (`serving_slot_at_open`: the one bonded
+    /// persona whose stake the chain shows posted and not released), or `None`
+    /// when none serves. Must be present in `bundles` when `Some` (a bonded
+    /// slot is always in the derive-forward set).
     pub active: Option<PSlot>,
     /// The id of the network the personas are on; the spends the engine
     /// assembles sign under it (`NETWORK_IDENTITY.md` NI-Q4).
     pub network: shekyl_network::NetworkId,
-    /// **Test + conformance only.** Selects the `on_start` session self-cert (S6)
-    /// behavior. Defaults to [`TestSelfCert::Skip`] so the bulk of the stake
-    /// tests — which are **not** about the self-cert — do not run a real ~15 ms
-    /// statistical grade in every spawn: that is both slow and, because the
-    /// uniformity chi-square has a nonzero false-positive rate at α=1e-6, an
-    /// occasional-flake source (a stray false-fail kills the actor and cascades
-    /// into unrelated assertions). The dedicated S6 tests opt in explicitly. The
-    /// field exists only in `test + conformance` builds. In a **non-test
-    /// `conformance`** build the self-cert always runs (the real `OsRng` grade,
-    /// no selector); in the **default** build the self-cert is compiled out
-    /// entirely and there is no grade.
-    #[cfg(all(test, feature = "conformance"))]
-    pub self_cert: TestSelfCert,
     /// GF-7 measurement-hook observer (`ARCHIVAL_BOND_2C_GF7_HOOKS.md` §3) —
     /// **injected**, `ScanSchedule`-discipline: no hardwired sink. Every
     /// production construction path injects [`shekyl_standoff::gf7::NoOpObserver`]; only the sim
@@ -888,20 +902,6 @@ pub(crate) struct StakeEngineArgs {
     /// field, no calls, no vocabulary.
     #[cfg(feature = "gf7-hooks")]
     pub observer: Box<dyn BroadcastTimelineObserver>,
-}
-
-/// Test-only selector for the S6 session self-cert (see [`StakeEngineArgs`]).
-#[cfg(all(test, feature = "conformance"))]
-#[derive(Clone, Copy, Default)]
-pub(crate) enum TestSelfCert {
-    /// Skip the self-cert entirely (default — every stake test that is not about
-    /// the self-cert, so the real grade's α=1e-6 false-positive cannot flake them).
-    #[default]
-    Skip,
-    /// Grade the real `OsRng` adapter (the S6 pass-path test).
-    RealOsRng,
-    /// Grade a degenerate constant source to force fail-stop (the S6 fail test).
-    Degenerate,
 }
 
 /// The entry-gap guard refused: every pair in the run had equal spreads.

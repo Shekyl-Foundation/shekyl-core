@@ -34,8 +34,10 @@ permissions:
 # The below variables reduce repetitions across similar targets
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  # ARCH="default" (not "native") ensures, that a different execution host can execute binaries compiled elsewhere.
-  BUILD_DEFAULT_LINUX: 'cmake -S . -B build -D ARCH="default" -D CMAKE_BUILD_TYPE=Release && cmake --build build --target all'
+  # The release build for this machine's triple (rust/xtask/matrix.toml's
+  # native row), staged into build/bin. It passes no -march, so a different
+  # execution host can run what it builds.
+  BUILD_LINUX: 'cd rust && cargo xtask build --out ../build/bin'
   # clang + libclang-dev: the live-daemon gates step runs
   # `cargo test -p shekyl-engine-core --lib`, and lib tests build the crate's
   # dev-dependencies -- which include gungraun with `client_requests`, whose
@@ -44,7 +46,7 @@ env:
   # "stdbool.h file not found" otherwise). GitHub-hosted runners ship clang,
   # which is why the Rust workflow never needed this; these jobs run in bare
   # ubuntu containers, which do not.
-  APT_INSTALL_LINUX: 'apt -y install build-essential cmake git curl clang libclang-dev'
+  APT_INSTALL_LINUX: 'apt -y install build-essential git curl clang libclang-dev'
   APT_SET_CONF: |
     tee -a /etc/apt/apt.conf.d/80-custom << EOF
     Acquire::Retries "3";
@@ -75,10 +77,12 @@ jobs:
     timeout-minutes: 10  # p90 0.6 min over 23 runs; the floor
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
-      # Whether the OS builds do their work: not for a docs-only change, and
-      # not on a draft pull request (ruled 2026-11-16). One decision, read by
-      # macOS, Windows and Ubuntu as `!= 'false'`, so a missing value runs
-      # them. A skip blocks no merge and passes none: the required check is
+      # Whether the OS builds do their work: not for a docs-only change, not
+      # for a change they read nothing of (change_scope.py's `build_jobs`:
+      # a workflow, script or action only other jobs use), and not on a
+      # draft pull request (ruled 2026-11-16). One decision, read by macOS,
+      # Windows and Ubuntu as `!= 'false'`, so a missing value runs them. A
+      # skip blocks no merge and passes none: the required check is
       # `cli-pass` (the `pass` job), not these jobs.
       work: ${{ steps.work.outputs.work }}
     # `actions: read` lists this workflow's earlier runs for a push's base.
@@ -97,7 +101,7 @@ jobs:
           set -u
           head="${{ github.sha }}"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
+            base=$(python3 scripts/ci/change_scope.py --pr-base "$head" "${{ github.event.pull_request.head.sha }}")
           else
             # A push is measured from the last commit this workflow passed
             # on, not from `before`: see scripts/ci/push_scope_base.sh. No
@@ -106,9 +110,10 @@ jobs:
           fi
 
           # The classifier is scripts/ci/change_scope.py: it fails closed
-          # (docs_only=false) on anything it cannot decide, and a crash of the
-          # script itself also writes false, so a broken scope runs everything
-          # rather than skipping the jobs that need this one.
+          # (docs_only=false, build_jobs=run) on anything it cannot decide,
+          # and a crash of the script itself writes docs_only=false and no
+          # build_jobs, which the `work` step reads as run, so a broken scope
+          # runs everything rather than skipping the jobs that need this one.
           python3 scripts/ci/change_scope.py --base "$base" --head "$head" \
             || echo "docs_only=false" >> "$GITHUB_OUTPUT"
       - id: work
@@ -116,11 +121,13 @@ jobs:
         shell: bash
         env:
           DOCS_ONLY: ${{ steps.scope.outputs.docs_only }}
+          # `skip` only when nothing changed is theirs; empty runs them.
+          BUILD_JOBS: ${{ steps.scope.outputs.build_jobs }}
           # A draft skips them; marking it ready (`ready_for_review`) runs
           # them on the same head, and `cli-pass` reports once they finish.
           DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
-          if [ "$DOCS_ONLY" = "true" ] || [ "$DRAFT" = "true" ]; then
+          if [ "$DOCS_ONLY" = "true" ] || [ "$BUILD_JOBS" = "skip" ] || [ "$DRAFT" = "true" ]; then
             echo "work=false" >> "$GITHUB_OUTPUT"
           else
             echo "work=true" >> "$GITHUB_OUTPUT"
@@ -199,8 +206,8 @@ jobs:
   build-macos:
     name: 'macOS (brew)'
     needs: changes
-    # Skipped for a docs-only change and on a draft pull request
-    # (`changes.work`).
+    # Skipped for a docs-only change, a change they read nothing of, and on
+    # a draft pull request (`changes.work`).
     if: needs.changes.outputs.work != 'false'
     runs-on: macOS-latest
     timeout-minutes: 45  # p90 20.4 min over 13 runs
@@ -223,28 +230,16 @@ jobs:
             exit 1
           fi
           echo "Cargo path portability guard passed."
-      - uses: ./.github/actions/set-make-job-count
-      - name: install dependencies
-        run: |
-          brew uninstall cmake
-          brew update
-          brew install --quiet cmake
-      # Pinned to match rust/rust-toolchain.toml (avoids a parallel-cargo
-      # auto-install race in the daemon build). Bump both together.
-      - uses: dtolnay/rust-toolchain@1.94.0
+      # Pinned to match rust/rust-toolchain.toml; the build refuses another
+      # channel. Bump both together.
+      - uses: dtolnay/rust-toolchain@1.97.1
       - name: build
-        run: make -j${{env.MAKE_JOB_COUNT}}
+        run: cd rust && cargo xtask build --out ../build/bin
       # The Mach-O half of the hardening gate (MH_PIE, no executable stack,
-      # no LC_RPATH) on the three staged Rust binaries; otool is Xcode's.
-      # The Makefile's build directory carries the OS and the branch name
-      # (`build/Darwin/<branch>/release`), so the staged directory is found,
-      # and the gate itself fails on a path that is not a file.
+      # no LC_RPATH) on the four staged Rust binaries; otool is Xcode's. The
+      # gate fails on a path that is not a file.
       - name: binary hardening on the staged binaries (otool)
-        run: |
-          staged=$(find build -type f -name shekyld -path '*/release/bin/*' -print -quit)
-          if [ -z "$staged" ]; then echo "no staged shekyld under build/" >&2; exit 1; fi
-          bindir=$(dirname "$staged")
-          scripts/ci/check_binary_hardening.sh "$bindir/shekyld" "$bindir/shekyl-cli" "$bindir/shekyl-wallet-rpc" "$bindir/shekyl-rpc-tunnel"
+        run: scripts/ci/check_binary_hardening.sh build/bin/shekyld build/bin/shekyl-cli build/bin/shekyl-wallet-rpc build/bin/shekyl-rpc-tunnel
 
   # Windows MSYS2 and Arch Linux moved to `.github/workflows/weekly-os.yml`.
   # PR Windows coverage is the MSVC daemon job below (the only runner that
@@ -255,10 +250,11 @@ jobs:
   build-ubuntu:
     name: ${{ matrix.name }}
     needs: changes
-    # Skipped for a docs-only change and on a draft pull request
-    # (`changes.work`). A skipped matrix job reports its name expression
-    # unevaluated, not `Ubuntu 24.04`; that blocks nothing, because the
-    # required check is `cli-pass` (the `pass` job below), not this job.
+    # Skipped for a docs-only change, a change they read nothing of, and on
+    # a draft pull request (`changes.work`). A skipped matrix job reports
+    # its name expression unevaluated, not `Ubuntu 24.04`; that blocks
+    # nothing, because the required check is `cli-pass` (the `pass` job
+    # below), not this job.
     if: needs.changes.outputs.work != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 90  # p90 44.7 min over 15 runs (the 24.04 leg)
@@ -283,7 +279,7 @@ jobs:
       # (run_live_daemon_gates.sh): the daemon's chain goes on it and is
       # mined until a commit meets ENOSPC. A container option, because a
       # mount inside the job would need a privileged container.
-      options: --tmpfs /mnt/shekyl-small-disk:rw,size=1m
+      options: --tmpfs /mnt/shekyl-small-disk:rw,size=1m,mode=0700
     steps:
       - name: set apt conf
         run: ${{env.APT_SET_CONF}}
@@ -299,18 +295,15 @@ jobs:
       - name: install Rust
         # Composite action (.github/actions/install-rust): the one
         # hardened download-then-run recipe, installing the
-        # rust-toolchain.toml pin + components up front so the daemon
-        # build's parallel cargos (cmake -j over BuildRust targets)
-        # find the toolchain present instead of racing to auto-install
-        # it (which corrupts ~/.rustup/downloads). Must come AFTER
+        # rust-toolchain.toml pin + components up front so the build
+        # and the gates' cargo runs find the toolchain present instead
+        # of racing to auto-install it (which corrupts
+        # ~/.rustup/downloads). Must come AFTER
         # checkout — a `./`-referenced local action does not exist on
         # the runner until the repo is checked out.
         uses: ./.github/actions/install-rust
-      - uses: ./.github/actions/set-make-job-count
       - name: build
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: ${{env.MAKE_JOB_COUNT}}
-        run: ${{env.BUILD_DEFAULT_LINUX}}
+        run: ${{env.BUILD_LINUX}}
       # Armed #[ignore]d regtest_e2e gates against the shekyld just built.
       # Runs here rather than in the test job because that job installs no
       # Rust by design, and here the binary and the toolchain already coexist.
@@ -333,15 +326,15 @@ jobs:
         run: scripts/ci/check_randomx_symbol_isolation.sh build/bin/shekyld
       # The hardening the link flags claim, read off the staged ELF binaries
       # (PIE, non-executable stack, full RELRO, no run path). The three are
-      # Rust binaries built by one cargo invocation; no CMake flag list
-      # reaches them, so the result is what is asserted. readelf is binutils.
+      # Rust binaries built by one cargo invocation; a native build passes
+      # no C flag list, so the result is what is asserted. readelf is binutils.
       - name: binary hardening on the staged binaries (readelf)
         shell: bash
         run: scripts/ci/check_binary_hardening.sh build/bin/shekyld build/bin/shekyl-cli build/bin/shekyl-wallet-rpc build/bin/shekyl-rpc-tunnel
       # The C++ removal's end state (Rick, 2026-11-06), on what this job
       # built: the staged shekyld needs no C++ runtime and holds no C++
-      # symbol. The tree half (no first-party C or C++ tracked, no CMake
-      # target compiling any) runs in the grep gates. Selftest first, so a
+      # symbol. The tree half (no first-party C or C++ tracked, no build
+      # script compiling any) runs in the grep gates. Selftest first, so a
       # gate that cannot fail is caught before it passes.
       - name: the daemon holds no C++ (no C++ runtime, no C++ symbol)
         shell: bash
@@ -359,13 +352,24 @@ jobs:
         run: scripts/ci/run_live_daemon_gates.sh
 
   build-windows-msvc:
-    name: 'Windows (MSVC, daemon)'
+    name: 'Windows (MSVC)'
     needs: changes
-    # Skipped for a docs-only change and on a draft pull request
-    # (`changes.work`).
+    # Skipped for a docs-only change, a change they read nothing of, and on
+    # a draft pull request (`changes.work`).
     if: needs.changes.outputs.work != 'false'
     runs-on: windows-2025-vs2026
     timeout-minutes: 180  # p90 89.2 min over 13 runs
+    env:
+      # DC-F39's crates, named once: the refused-start step after the build
+      # runs one test of theirs with the same selection, so cargo resolves
+      # the same features and reuses DC-F39's test build instead of
+      # compiling a second one.
+      DC_F39_CRATES: >-
+        -p shekyl-options -p shekyl-daemon-config -p shekyl-daemon
+        -p shekyl-daemon-rpc -p shekyl-process -p shekyl-spawn
+        -p shekyl-rpc-transport -p shekyl-os-account -p shekyl-chain-ingest
+        -p shekyl-chain-store -p shekyl-curve-tree -p shekyl-mempool
+        -p shekyl-node -p shekyl-store-codec -p shekyl-service-install
     steps:
       - uses: actions/checkout@v5
         with:
@@ -379,12 +383,12 @@ jobs:
       # rather than in rust-toolchain.toml on purpose — that file explains why
       # it carries no components (parallel cargo processes would race to
       # auto-install into a shared dir during the daemon build).
-      - uses: dtolnay/rust-toolchain@1.94.0
+      - uses: dtolnay/rust-toolchain@1.97.1
         with:
           components: clippy
-      # Every Rust step below builds into rust/target, the CMake daemon
-      # build included (cmake/BuildRust.cmake sets CARGO_TARGET_DIR there),
-      # so one workspace entry covers the job. Without a cache each run
+      # Every Rust step below builds into rust/target, the release build
+      # included (rust/xtask/matrix.toml pins CARGO_TARGET_DIR there), so
+      # one workspace entry covers the job. Without a cache each run
       # compiled the dependency graph cold, once per profile and feature
       # set. Saved by push runs only: a pull request's save is readable by
       # that pull request alone and evicts the `dev` cache the others
@@ -484,7 +488,7 @@ jobs:
         shell: pwsh
         working-directory: rust
         run: |
-          # As in the WP-W5 step below: a non-zero cargo exit must reach
+          # As in the wallet stack's step below: a non-zero cargo exit must reach
           # $LASTEXITCODE and the printed output, not end the block first.
           $PSNativeCommandUseErrorActionPreference = $false
           cargo test --locked -p shekyl-tor-control-client --lib -- control::launch::tests::the_managed_launch_environment_is_exact --exact *> tb7-env.out
@@ -553,6 +557,51 @@ jobs:
             exit 1
           }
 
+      # The directory cache's tests on Windows (`directory_cache`): what Tor
+      # keeps across boots, and the access list it is made with. Under the
+      # service manager it takes the service home's list, so an
+      # administrator's `remove --data` can delete it; owner-only, it could
+      # not (#1823). The access-list test exists only on Windows. The lib's
+      # test binary is the one the steps above built, so this costs the
+      # run: 4.7 s on a Windows host. Floor = the module's Windows test
+      # count (17).
+      - name: "The directory cache's tests (Windows)"
+        shell: pwsh
+        working-directory: rust
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test --locked -p shekyl-tor-control-client --lib -- directory_cache::tests:: *> directory-cache.out
+          $rc = $LASTEXITCODE
+          Get-Content directory-cache.out
+          if ($rc -ne 0) { exit $rc }
+          $passed = Select-String -Path directory-cache.out -Pattern 'test result: ok\. (\d+) passed' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Select-Object -First 1
+          if (-not $passed -or $passed -lt 17) {
+            Write-Error "the directory cache ran $passed tests on Windows; the floor is 17"
+            exit 1
+          }
+
+      # The redb crates' tests below need two hosted chains, as on Linux
+      # (rust_scoped_tests.sh): shard-fill for its readers in
+      # shekyl-chain-store, Chain L for shekyl-chain-ingest's
+      # network-identity test. Keyed by the pin file, so a runner pulls the
+      # pinned digest once; the fetch checks every layer against the pin
+      # whether it pulled or found it here (CHAIN_FORGE.md §10.4). The
+      # script installs the pinned oras for Windows (its zip and oras.exe).
+      - name: Cache the hosted test chains, by their pins
+        uses: actions/cache@v5
+        with:
+          path: |
+            rust/shekyl-chain-forge/chains/*/hosted
+            ${{ runner.temp }}/shekyl-oras
+          key: test-chains-windows-${{ hashFiles('rust/shekyl-chain-forge/chains/hosted.toml') }}
+      - name: Fetch the hosted shard-fill chain and Chain L
+        shell: pwsh
+        run: |
+          python scripts/ci/fetch_test_chain.py shard-fill
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/ci/fetch_test_chain.py chain-l
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # DC-F39 / DC-F40 / DC-F42 (DAEMON_CONFIG_CUTOVER.md §11): the daemon
       # crates' tests on MSVC, the RPC crate among them (review 3 §3). Nothing ran them here before, and the first Windows
       # run found a lib test that did not link (link.exe resolves every
@@ -565,7 +614,15 @@ jobs:
       # `LocalDumps` policy under HKLM for its own binary (DC-F44) and so
       # needs an elevated session, which this runner is; it refuses with the
       # reason, never skips, when it is not.
+      #
+      # The step's own timeout, about twice its p90 as the job timeouts are
+      # sized: 15 green runs on 2026-12-12 took 42 to 84 min (median 61, p90
+      # 70), and the one hang on record ran to the job's 180 (run
+      # 48934643196). A hang now ends here, and the step below prints what
+      # cargo wrote before it.
       - name: "DC-F39: the daemon crates' tests link and pass on MSVC"
+        id: dc-f39
+        timeout-minutes: 140
         shell: pwsh
         working-directory: rust
         run: |
@@ -580,13 +637,15 @@ jobs:
           # `--color never`: PowerShell's redirect stripped cargo's colour
           # codes, a raw handle keeps them, and "Running" followed by an
           # escape is not the "Running " the floors below look for.
-          cmd /c "cargo test --locked --color never -p shekyl-options -p shekyl-daemon-config -p shekyl-daemon -p shekyl-daemon-rpc -p shekyl-process -p shekyl-spawn -p shekyl-rpc-transport -p shekyl-os-account --no-fail-fast > daemon-crates.out 2>&1"
+          cmd /c "cargo test --locked --color never $env:DC_F39_CRATES --no-fail-fast > daemon-crates.out 2>&1"
           $rc = $LASTEXITCODE
           # shekyl-win-sec's library alone: its probes are the step below.
           # Appended the same way, so its "Running" line is in order too.
           cmd /c "cargo test --locked --color never -p shekyl-win-sec --lib >> daemon-crates.out 2>&1"
           $rc_winsec = $LASTEXITCODE
           Get-Content daemon-crates.out
+          # Printed: the step below need not print it again.
+          New-Item -ItemType File daemon-crates.printed | Out-Null
           if ($rc -ne 0) { exit $rc }
           if ($rc_winsec -ne 0) { exit $rc_winsec }
           # A floor is per test binary, keyed by its name under deps\. The
@@ -615,7 +674,25 @@ jobs:
           # tests); win-sec 5 (the rename and rendezvous tests; the RT-P8
           # probe is ignored), plus the two registry-key tests that need
           # this elevated runner (7).
-          $floors = @{ 'shekyl_options-' = 25; 'shekyl_daemon-' = 30; 'shekyl_daemon_config-' = 60; 'shekyl_daemon_rpc-' = 164; 'dc_q21_a_fault_ends_with_its_code-' = 4; 'shekyl_spawn-' = 3; 'shekyl_rpc_transport-' = 40; 'local_peer_check-' = 1; 'shekyl_os_account-' = 8; 'shekyl_win_sec-' = 7 }
+          # The redb crates the daemon links on Windows (Rick's ruling,
+          # 2026-11-21: redb's file locking is per OS, and the chain store is
+          # the daemon's database): chain-ingest, chain-store, curve-tree,
+          # mempool, node and store-codec beside daemon-rpc above; not
+          # chain-forge or p-store, which shekyld does not link there.
+          # Counted on the Windows host at dev c9ee8f0679 (2026-11-21), with
+          # shard-fill fetched: chain-ingest lib 327 (29 ignored),
+          # chain-store lib 525 (2 ignored), curve-tree lib 220 and its
+          # store_kat 3, mempool lib 28, node lib 58, store-codec lib 17.
+          # chain-store lib recounted by this job at #1581's head dc2b60cfa3
+          # (2026-11-30): 504 (2 ignored), after the pool file's 27 tests
+          # went with the pool file (531 at dev 30c648a8d2).
+          # No test of theirs is unix-only.
+          # shekyl-service-install (RT-W14 step 1): its policy tests and the
+          # four install tests against the real service manager, registry
+          # and file system, under each test's own names, which need this
+          # elevated runner (12). Its service_failure test runs the release
+          # daemon, so it is ignored here and run after the build step.
+          $floors = @{ 'shekyl_options-' = 25; 'shekyl_daemon-' = 30; 'shekyl_daemon_config-' = 60; 'shekyl_daemon_rpc-' = 164; 'dc_q21_a_fault_ends_with_its_code-' = 4; 'shekyl_spawn-' = 3; 'shekyl_rpc_transport-' = 40; 'local_peer_check-' = 1; 'shekyl_os_account-' = 8; 'shekyl_win_sec-' = 7; 'shekyl_service_install-' = 12; 'shekyl_chain_ingest-' = 327; 'shekyl_chain_store-' = 504; 'shekyl_curve_tree-' = 220; 'store_kat-' = 3; 'shekyl_mempool-' = 28; 'shekyl_node-' = 58; 'shekyl_store_codec-' = 17 }
           $lines = Get-Content daemon-crates.out
           foreach ($binary in $floors.Keys) {
             $at = ($lines | Select-String -Pattern ("Running .*\\deps\\" + [regex]::Escape($binary)) | Select-Object -First 1).LineNumber
@@ -636,6 +713,19 @@ jobs:
             }
           }
 
+      # The tests' output when the step above ended before printing it: its
+      # timeout, or the job's. cargo writes to a file the step prints only
+      # once cargo exits, so a hang left the log empty. libtest's "has been
+      # running for over 60 seconds" line in it names the test that hung.
+      - name: "DC-F39: the output of a step that ended before printing it"
+        if: (failure() || cancelled()) && steps.dc-f39.outcome != 'skipped'
+        shell: pwsh
+        working-directory: rust
+        run: |
+          if (Test-Path daemon-crates.printed) { exit 0 }
+          if (-not (Test-Path daemon-crates.out)) { Write-Output "cargo wrote no output file"; exit 0 }
+          Get-Content daemon-crates.out
+
       # The pre-registered probes (docs/design/WINDOWS_WALLET_PROBE_SHEET.md).
       # BLOCKING, and that is the point of writing them down first: each probe
       # carries a prediction made before any Windows machine ran it, and the
@@ -650,118 +740,105 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/windows_probe.ps1 -CiOnly
 
-      # WP-W5 SCOUTING STEP — informational by design, and NOT a gate.
+      # The wallet stack on Windows (WP-W5, WINDOWS_WALLET_SUPPORT.md §8).
+      # BLOCKING. `shekyl-engine-file` owns every Windows file primitive the
+      # wallet has (the atomic write, the keys-file lock, password rotation),
+      # so its own tests run here, not only through the RPC surface: a
+      # rotation that failed on Windows once arrived as an opaque `-32603`
+      # from a lifecycle test instead of four red tests in the crate that
+      # held the defect. The two end-to-end tests run the self-hosted named
+      # pipe under axum: `http_get_version` the wallet RPC's side,
+      # `rpc_session_e2e` shekyl-cli dialling it through the peer check
+      # (WINDOWS_WALLET_PROBE_SHEET.md P-10). The crates' compile for
+      # Windows is the clippy step's workspace lane above. Cargo builds a
+      # package's binaries for its integration tests, so the next step runs
+      # the two wallet binaries this step built.
       #
-      # `WINDOWS_WALLET_SUPPORT.md` §7 plans one deliberate run whose only job
-      # is to drain the remaining Windows error list, because §2's blocking
-      # surface was produced by grep and a compile stops at the first error per
-      # crate. This is that run, made continuous and cheap rather than
-      # one-shot.
-      #
-      # It does not fail the build, and that is a decision rather than an
-      # oversight: the port is incomplete on purpose (WP-D10 keeps the build
-      # gate on until WP-W5), so a red here would mean "still unported", which
-      # is already known and recorded. WP-W5 flips `continue-on-error` off in
-      # the same slice that makes it pass — that flip is the gate, and until
-      # then this step's output is read by a human, not by CI.
-      #
-      # What it observes as of WP-W2: the `cfg(windows)` arms of
-      # `shekyl-wallet-rpc` and `shekyl-cli` — the named-pipe listener seam
-      # and the verified dial — which no Linux box can compile (their graphs
-      # reach `ring`), plus the two end-to-end tests, which run in the same
-      # step regardless of whether the check or each other passed (see
-      # REPORTING below). Coverage as of the rotation fix: BOTH end-to-end
-      # tests have now executed here. The wallet-rpc half found the
-      # mandatory-lock bug (WINDOWS_WALLET_PROBE_SHEET.md §4.3), and the
-      # shekyl-cli half first ran green on 2026-08-24 once the run-everything
-      # change stopped the step aborting before it. They are informational
-      # for the same reason as the check and end the same way — WP-W5 turns
-      # the wallet test lane blocking.
-      #
-      # `shekyl-engine-file` joined the list with that rotation fix, and the
-      # reason is the point: it owns the atomic write, the keys-file lock and
-      # password rotation — every Windows-specific file primitive the wallet
-      # has — and it was covered by NOTHING here. The two crates above only
-      # reach it through the RPC surface, so `rotate_password` failing on
-      # Windows for every wallet arrived as an opaque `-32603` from a
-      # lifecycle test rather than as the four red tests in the crate that
-      # actually owns the defect. A crate whose whole job is platform file
-      # behaviour is the last one that should be tested only by proxy.
-      #
-      # REPORTING (2026-08-21). A `continue-on-error` step shows
-      # `conclusion: success` on the run page whatever its command did; the
-      # first real Windows-only wallet bug (the mandatory keys-file lock,
-      # WINDOWS_WALLET_PROBE_SHEET.md §4.3) was found ~8,000 log lines deep
-      # under a green tick. So: every command runs regardless of the earlier
-      # ones (a compile stops at the first error per crate; this step must
-      # not stop at the first error per command), each exit code lands in a
-      # table on the job summary, and the step fails — still non-blocking —
-      # when any of them did. Exit codes are read directly from
-      # $LASTEXITCODE, never through a pipe (rule 46).
-      - name: "WP-W5 scouting: remaining Windows errors + pipe e2e (informational)"
+      # Every command runs whatever the earlier ones did, each result lands
+      # in a table on the job summary, and the step exits with the first
+      # failure: a Windows-only wallet bug once sat ~8,000 log lines deep
+      # under a green tick (the mandatory keys-file lock, the probe sheet's
+      # §4.3). The exit is read from $LASTEXITCODE, never through a pipe
+      # (rule 46), with $PSNativeCommandUseErrorActionPreference off so a
+      # non-zero exit reaches it (the TB-7 steps above). A floor per command,
+      # the passed tests summed over its test binaries, fails a run whose
+      # tests were filtered or cfg'd away instead of passing it as nothing
+      # run (rule 47). Counted by this job at dev b6b40350bd (2026-12-13):
+      # engine-file 114, http_get_version 23, rpc_session_e2e 6.
+      - name: "The wallet stack's tests (Windows)"
         shell: pwsh
         working-directory: rust
-        continue-on-error: true
         run: |
-          # Commands are argument arrays invoked through the call operator,
-          # not strings through Invoke-Expression: no quoting to reason about,
-          # and nothing that becomes code execution if an argument ever stops
-          # being a constant. The step's exit is the FIRST non-zero code — with
-          # run-everything semantics the earliest failure is the informative
-          # one (a failed check makes the test results moot); every command's
-          # own code is in the table regardless.
-          #
-          # A non-zero cargo exit is DATA here, not an error: it has to reach
-          # $LASTEXITCODE and the table. The daemon-binary step below records
-          # that on this runner $PSNativeCommandUseErrorActionPreference has
-          # promoted expected non-zero native exits into terminating errors
-          # before $LASTEXITCODE could be read; under $ErrorActionPreference
-          # 'Stop' (the Actions pwsh default) that would end this block at
-          # the first failing command and skip the remaining commands, the
-          # table, the summary and the explicit exit. Turning the preference
-          # off for this block is the direct control; `cmd /c` isolation
-          # would work too but would put the commands back into strings.
           $PSNativeCommandUseErrorActionPreference = $false
           $results = @()
           $first_failure = 0
-          foreach ($argv in @(
-            @('cargo', 'check', '--locked', '-p', 'shekyl-engine-core', '-p', 'shekyl-wallet-rpc', '-p', 'shekyl-cli'),
-            @('cargo', 'test', '--locked', '-p', 'shekyl-engine-file'),
-            @('cargo', 'test', '--locked', '-p', 'shekyl-wallet-rpc', '--test', 'http_get_version'),
-            @('cargo', 'test', '--locked', '-p', 'shekyl-cli', '--test', 'rpc_session_e2e')
+          foreach ($run in @(
+            @{ Name = 'engine-file'; Argv = @('test', '--locked', '-p', 'shekyl-engine-file'); Floor = 114 },
+            @{ Name = 'wallet-rpc-e2e'; Argv = @('test', '--locked', '-p', 'shekyl-wallet-rpc', '--test', 'http_get_version'); Floor = 23 },
+            @{ Name = 'cli-e2e'; Argv = @('test', '--locked', '-p', 'shekyl-cli', '--test', 'rpc_session_e2e'); Floor = 6 }
           )) {
-            $shown = $argv -join ' '
+            $shown = 'cargo ' + ($run.Argv -join ' ')
+            $out = "$($run.Name).out"
             Write-Host "::group::$shown"
-            & $argv[0] @($argv[1..($argv.Length - 1)])
+            cargo @($run.Argv) *> $out
             $code = $LASTEXITCODE
+            Get-Content $out
             Write-Host "::endgroup::"
-            $results += [pscustomobject]@{ Command = $shown; Exit = $code }
+            $passed = 0
+            foreach ($hit in @(Select-String -Path $out -Pattern 'test result: ok\. (\d+) passed')) {
+              $passed += [int]$hit.Matches[0].Groups[1].Value
+            }
+            if ($code -ne 0) {
+              $mark = "FAIL (exit $code)"
+            } elseif ($passed -lt $run.Floor) {
+              $mark = "FAIL ($passed passed; the floor is $($run.Floor))"
+              $code = 1
+            } else {
+              $mark = "PASS ($passed passed)"
+            }
+            $results += [pscustomobject]@{ Command = $shown; Result = $mark }
             if ($code -ne 0 -and $first_failure -eq 0) { $first_failure = $code }
           }
-          $lines = @('## WP-W5 scouting (informational, Windows)', '', '| Command | Exit |', '|---|---|')
-          foreach ($r in $results) {
-            $mark = if ($r.Exit -eq 0) { 'PASS' } else { "FAIL ($($r.Exit))" }
-            $lines += "| ``$($r.Command)`` | $mark |"
-          }
-          $lines += ''
-          $lines += 'Non-blocking until WP-W5 flips it; a FAIL here is a finding to read, not a flake to rerun.'
+          $lines = @('## The wallet stack on Windows', '', '| Command | Result |', '|---|---|')
+          foreach ($r in $results) { $lines += "| ``$($r.Command)`` | $($r.Result) |" }
           $lines -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           $results | Format-Table -AutoSize | Out-String | Write-Host
           exit $first_failure
 
-      - name: configure
+      # Both wallet binaries start (WP-W5: Windows CI builds and smoke-tests
+      # them). Each runs its process hardening first (`shekyl_process::start`,
+      # rule 35), then reads its options, and answers `--version` with its
+      # name: a binary that cannot load, or a hardening step Windows refuses,
+      # ends here. These are the images the step above built for its tests;
+      # the release archive's are the MinGW row's, whose hardening and import
+      # names the depends leg checks.
+      - name: the wallet binaries start
         shell: pwsh
+        working-directory: rust
         run: |
-          cmake -S . -B build `
-            -G "Visual Studio 18 2026" -A x64 `
-            -DCMAKE_BUILD_TYPE=Release
-      # Daemon only: the Rust wallet binaries are not built for Windows
-      # targets — see docs/design/WINDOWS_WALLET_SUPPORT.md. Slice WP-W5 of
-      # that design round owns renaming this job back.
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($program in @('shekyl-cli', 'shekyl-wallet-rpc')) {
+            $exe = "target\debug\$program.exe"
+            if (-not (Test-Path -LiteralPath $exe)) { Write-Host "no ${exe}: the check has no subject"; exit 1 }
+            $out = "$program-version.out"
+            & $exe --version *> $out
+            $code = $LASTEXITCODE
+            Get-Content $out
+            if ($code -ne 0) { Write-Host "$program --version exited $code"; exit $code }
+            if (-not (Select-String -Path $out -Pattern ('^' + [regex]::Escape($program) + ' \S') -Quiet)) {
+              Write-Host "$program --version did not print its name and version"
+              exit 1
+            }
+          }
+
+      # The matrix's MSVC row: the daemon and the tunnel. The release
+      # archive's Windows binaries, the wallet's included, are the MinGW
+      # row's (gitian, and the depends leg's checks).
       - name: build daemon
         shell: pwsh
-        # The link gate is the script: shekyld exists, and the link log
-        # has no LNK4098.
+        # The link gate is the script: `cargo xtask build` (the matrix's
+        # x86_64-pc-windows-msvc row) stages into build\bin, shekyld exists,
+        # and the link log has no LNK4098.
         run: |
           pwsh -NoProfile -File scripts/ci/msvc_static_crt.ps1 -Stage link
       # The PE half of the hardening gate on the linked daemon: PE32+ and
@@ -771,12 +848,12 @@ jobs:
       # developer shell. `/GS` leaves no header mark and is not read here.
       - name: binary hardening on the linked daemon (PE headers)
         shell: bash
-        run: scripts/ci/check_binary_hardening.sh build/bin/Release/shekyld.exe build/bin/Release/shekyl-rpc-tunnel.exe
+        run: scripts/ci/check_binary_hardening.sh build/bin/shekyld.exe build/bin/shekyl-rpc-tunnel.exe
       - name: smoke-test daemon boot and stop
         shell: pwsh
         # The daemon's runtime gate on Windows: boot the built shekyld.exe
-        # offline on regtest with a fresh data directory and a free RPC port,
-        # wait until it answers daemon_status, ask it to stop over
+        # offline on regtest with a fresh data directory, wait until it
+        # answers daemon_status on its owner's pipe, ask it to stop over
         # daemon_stop, and assert it exits 0 within a timeout having
         # created its chain store
         # (scripts/ci/daemon_boot_stop_smoke.ps1, which asserts each of its
@@ -798,7 +875,33 @@ jobs:
         # Ctrl-Break takes its one stop path (Rick, 2026-10-22). RT-W14 later
         # adds a service-manager case (install, start, SERVICE_RUNNING, stop).
         run: |
-          pwsh -NoProfile -File scripts/ci/daemon_boot_stop_smoke.ps1 -Daemon 'build\bin\Release\shekyld.exe'
+          pwsh -NoProfile -File scripts/ci/daemon_boot_stop_smoke.ps1 -Daemon 'build\bin\shekyld.exe'
+      # RT-W14 step 2 (Rick, 2026-12-12): a refused start under the real
+      # service manager, on the daemon built above. The install's failure
+      # policy restarts it once per delay and then takes no action, so it
+      # ends stopped with its exit code readable and is not started again
+      # (shekyl-service-install's tests/service_failure.rs, ignored by
+      # default because it needs this release build and an elevated
+      # session). DC-F39's crates, so cargo reuses that step's test build
+      # and compiles nothing. Measured on a Windows host after DC-F39's
+      # build: 66 s, 26 s of it cargo finding that build fresh and 38 s the
+      # test, most of that the platform's scan of the daemon's fresh copy
+      # before its first start.
+      - name: "RT-W14: a refused start under the service manager"
+        shell: pwsh
+        working-directory: rust
+        timeout-minutes: 10
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cmd /c "cargo test --locked --color never $env:DC_F39_CRATES --test service_failure -- --ignored --exact a_refused_start_is_restarted_by_the_schedule_then_ends_stopped_with_its_code > service-failure.out 2>&1"
+          $rc = $LASTEXITCODE
+          Get-Content service-failure.out
+          if ($rc -ne 0) { exit $rc }
+          # Its subject ran: one test passed, none was filtered away (rule 47).
+          if (-not (Select-String -Path service-failure.out -Pattern 'test result: ok\. 1 passed' -Quiet)) {
+            Write-Error "the refused-start test did not run"
+            exit 1
+          }
 
   source-archive:
     name: "source archive"

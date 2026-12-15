@@ -67,12 +67,36 @@ fetch = ["dep:shekyl-rpc-client", "dep:shekyl-rpc-types"]
 # it: `harness` is TEST_ONLY and no feature of this crate may turn it on
 # (check_test_only_features.py). The bench target requires both, and the
 # capture script names both on its command line.
-bench-internals = ["pipeline", "dep:tempfile"]
+bench-internals = ["pipeline", "dep:tempfile", "dep:shekyl-processor-budget"]
+# forged-snapshot: a hosted forged chain's snapshot at a named event
+# (`forged_snapshot.rs`, CHAIN_FORGE.md §8) for a reader outside this
+# crate: on Chain L the emission-claim bench row, shekyl-engine-core's
+# body-fill walks and depth-3 spend, which open it as a daemon's chain
+# store before the daemon starts, and shekyl-node's pool tests, which open
+# it as an in-process node's; on Chain M the PB-D1 row. A TEST_ONLY feature
+# (check_test_only_features.py): no feature here enables it. The enablers
+# are shekyl-engine-core's and shekyl-node's [dev-dependencies] edges and
+# the emission-claim and PB-D1 benches' required-features. shekyl-chain-forge's own dev edge to this
+# crate does not name it, but a workspace build (`cargo test --workspace`,
+# `cargo clippy --workspace`) unifies features across the selected
+# packages' dev edges, so engine-core's edge turns it on for chain-forge's
+# tests too, and that test binary links a second chain-forge copy. The
+# executor already uses this crate. The second copy stays harmless because
+# this feature's public types are this crate's own: a record, a height, the
+# rules, a sealed directory. No chain-forge type crosses the edge, and
+# `snapshot` stays crate-private, so a consumer opens a store only through
+# the event, which holds the copy to the seal and the pinned digest.
+forged-snapshot = [
+    "pipeline",
+    "dep:sha2",
+    "dep:shekyl-processor-budget",
+    "dep:shekyl-chain-forge",
+]
 replay-cli = [
     "pipeline",
     "fetch",
     "dep:clap",
-    "dep:shekyl-hash-budget",
+    "dep:shekyl-processor-budget",
     "dep:shekyl-rpc-transport",
 ]
 # harness: the driver's emission-claim assembly (`emission_assembly.rs`,
@@ -88,7 +112,7 @@ harness = [
     "shekyl-chain-rules/harness",
     "dep:shekyl-crypto-pq",
     "dep:shekyl-tx-builder",
-    "dep:shekyl-curve-generators",
+
     "dep:curve25519-dalek",
     "dep:zeroize",
 ]
@@ -115,7 +139,7 @@ forge = [
     "shekyl-chain-rules/harness",
     "dep:shekyl-crypto-pq",
     "dep:shekyl-tx-builder",
-    "dep:shekyl-curve-generators",
+
     "dep:curve25519-dalek",
     "dep:zeroize",
     "dep:shekyl-harness-wallet",
@@ -123,10 +147,19 @@ forge = [
     "shekyl-harness-spender/seeded-rng",
     "shekyl-tx-builder/seeded-rng",
     "shekyl-crypto-pq/seeded-rng",
+    # The wallet's fee loop, over a forged transaction's measured weight
+    # (`priced`, CHAIN_FORGE.md §11.4).
+    "dep:shekyl-tx-weight",
     "dep:shekyl-genesis-tool",
-    "dep:shekyl-hash-budget",
+    "dep:shekyl-processor-budget",
     "dep:tempfile",
 ]
+
+# A refused connector start is logged as the caller's fault, not as a
+# panic. Its own binary: it sets the process's log subscriber.
+[[test]]
+name = "connector_launch_log"
+required-features = ["pipeline"]
 
 # The block path's instruction counts (BENCHMARK_ALIGNMENT.md BA-T2,
 # BA-T41): form, connect with its commit, pop and three store reads, over
@@ -143,6 +176,24 @@ required-features = ["bench-internals", "harness"]
 name = "block_path_full_iai"
 harness = false
 required-features = ["bench-internals", "harness"]
+
+# An emission claim's block connected (BA-T2's emission-claim shape, as
+# BA-T41 counts a connect), over Chain L's first-settled-epoch snapshot:
+# a 34 MB store and the pinned chain, so the nightly capture's.
+[[bench]]
+name = "emission_claim_iai"
+harness = false
+required-features = ["bench-internals", "harness", "forged-snapshot"]
+
+# PB-D1 on Chain M (DAEMON_REDB_STORE.md §1.3a.7, shape 8): each measured
+# block's validate, connect and commit on the wall clock beside its
+# control's, and its section's share, each on its parent's snapshot
+# (max-bundle-<k>-eve). A floor-device row, run
+# by scripts/bench/pb_d1_floor.py; in no capture set.
+[[bench]]
+name = "pb_d1"
+harness = false
+required-features = ["bench-internals", "harness", "forged-snapshot"]
 
 # One body response built from the store (BA-T44): the sync owner's
 # `serve_bodies`, over the block-path driver's store.
@@ -200,7 +251,7 @@ shekyl-pow-randomx = { path = "../shekyl-pow-randomx" }
 # PassedThrough by construction), LogicalStateDigestV0 (the checkpoint
 # shape, assembled by one function on both sides).
 shekyl-chain-store = { path = "../shekyl-chain-store" }
-# `Network`: which public schedule a run resolves rules from (rule 71 —
+# `Network`: which public schedule a run resolves rules from (rule 171 —
 # data, never control flow). Default features only.
 shekyl-address = { path = "../shekyl-address" }
 # The network table: a run's network, its schedule, and the levers its row
@@ -221,6 +272,9 @@ shekyl-units = { path = "../shekyl-units" }
 # Block / Transaction parsing and hashing — the corpus verifies every record
 # against the header's list (RD-F15).
 shekyl-wire = { path = "../shekyl-wire" }
+# `k·G` for the input-cap mutation. Already in the graph through shekyl-wire;
+# named here because `mutation` calls it.
+shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 thiserror = { workspace = true }
 # The graded-run artifact and the extracted register are JSON (RD-Q6:
 # drs_artifact.py's schema discipline; the register comes from the coverage
@@ -236,7 +290,7 @@ serde_json = { workspace = true }
 shekyl-hasher = { path = "../shekyl-hasher", optional = true }
 # replay-cli: the budget the replay binary starts its own hasher over, one
 # permit per `--hashers`. The library names no budget.
-shekyl-hash-budget = { path = "../shekyl-hash-budget", optional = true }
+shekyl-processor-budget = { path = "../shekyl-processor-budget", optional = true }
 # pipeline: the miner's job board and found-block sink, which the ingest
 # service's tip follower feeds and receives from (DX-Q2 item 5, DX-Q4).
 shekyl-miner = { path = "../shekyl-miner", optional = true }
@@ -244,6 +298,7 @@ shekyl-miner = { path = "../shekyl-miner", optional = true }
 # tip, a switch's returns and an alternative block's bodies offered to its
 # door, a compact block's bodies resolved from what it shows.
 shekyl-mempool = { path = "../shekyl-mempool", optional = true }
+shekyl-tx-weight = { path = "../shekyl-tx-weight", optional = true }
 # pipeline: the node's one block template, built by the tip follower on one
 # snapshot (`DRS_X_STORE_FLIP.md` DX-Q3, N2), and the reward-aware fill it lists
 # bodies under (#1152).
@@ -272,6 +327,14 @@ shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched", optiona
 
 # bench-internals: the bench store's own directory (`bench_support.rs`).
 tempfile = { workspace = true, optional = true }
+# The snapshot cache's file digest (`snapshot.rs`, forged-snapshot and tests).
+sha2 = { workspace = true, optional = true }
+# The forged chains' pins and fetched files, for the TEST_ONLY
+# `forged-snapshot` feature alone. shekyl-chain-forge's own edge to this
+# crate is a dev edge, so the library graph has no cycle. A workspace test
+# build that also enables `forged-snapshot` links a second chain-forge
+# copy; see the feature comment.
+shekyl-chain-forge = { path = "../shekyl-chain-forge", optional = true }
 
 # replay-cli: argument parsing as shekyl-cli does it; HTTP transport for
 # `fetch`; SETTLEMENT_EPOCH_BLOCKS — a consensus constant, not a flag.
@@ -291,20 +354,25 @@ shekyl-genesis-tool = { path = "../shekyl-genesis-tool", optional = true }
 # the driver. Optional here, enabled by `harness` alone.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq", optional = true }
 shekyl-tx-builder = { path = "../shekyl-tx-builder", optional = true }
-shekyl-curve-generators = { path = "../shekyl-curve-generators", optional = true }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc"], optional = true }
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+sha2 = { workspace = true }
 # The hosted shard-fill chain's pin and the check a fetched copy passes
 # (`forged_fill`, CHAIN_FORGE.md CF-4a). The forge's library only: no
 # driver, no seeded entry point (its own normal edges are the plan's and
 # the manifest's formats). That crate's test-kind targets depend on this
 # one; its library does not, so the edge makes no cycle.
 shekyl-chain-forge = { path = "../shekyl-chain-forge" }
+# The pool's owner with its step-1 runs counted (`owner-test-seams`), for
+# the constant-work test. Dev edge only; check_test_only_features.py holds
+# that the normal dependency above leaves it off.
+shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
+shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 # The budget a test starts its own hasher over, and the one the service
 # tests' gate takes its jobs' permits from. The library names no budget.
-shekyl-hash-budget = { path = "../shekyl-hash-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 # The Tor status a store test hands `daemon_status`, as the daemon's
 # supervisor would answer it.
 shekyl-tor-status = { path = "../shekyl-tor-status" }
@@ -321,6 +389,10 @@ shekyl-levin = { path = "../shekyl-levin" }
 # Each test store's own directory (`test_support::tmp`), which takes the
 # store's sidecar files with it when the test ends.
 tempfile = { workspace = true }
+# The process's log, captured by `tests/connector_launch_log.rs` to show
+# a refused connector start is not logged as a panic. Already a dependency
+# of shekyl-daemon and shekyl-logging (rule 17); test-only here.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 # Its workers' ledger rows, counted by the same tests.
 shekyl-thread-ledger = { path = "../shekyl-thread-ledger" }
 # `BoundTx::modify` for the below-horizon test's edited body (TEST_ONLY,
@@ -390,9 +462,9 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 hex = "0.4"
 # The wallet's block fetch over the store-backed handlers (the review of
-# #1165, ruling 7): the wallet's own client and transport, against a local
-# HTTP stand-in that serves `get_block`, `get_transactions` and
-# `get_o_indexes.bin` from `StoreFacts`.
+# #1165, ruling 7): the wallet's own client and transport, against a
+# stand-in on this computer's owner leg (`test-override`'s `FakeOwner`)
+# that serves `block_show` and `tx_list` from `StoreFacts`.
 # `test-helpers`: the staged receipt capability over a harness persona's
 # keys (`__test_helpers::resident_receipt_key`), for the bundle producer's
 # gate test (SO-D12 increment 4c). TEST_ONLY; this dev edge enables it.
@@ -403,7 +475,7 @@ shekyl-engine-core = { path = "../shekyl-engine-core", features = ["test-helpers
 shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 shekyl-p-host = { path = "../shekyl-p-host", features = ["test-signer"] }
 shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
-shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
+shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "sync", "net", "io-util", "time", "test-util"] }
 
 [lints]

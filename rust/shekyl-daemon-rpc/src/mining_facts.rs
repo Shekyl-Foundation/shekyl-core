@@ -96,8 +96,6 @@ pub struct MiningState {
     pub address: Option<String>,
     /// The posted job.
     pub posted: Option<PostedSummary>,
-    /// The pool file faulted.
-    pub pool_retired: bool,
     /// Why no job is posted, when none is.
     pub absent: Option<Diagnostic>,
 }

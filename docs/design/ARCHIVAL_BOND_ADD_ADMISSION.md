@@ -181,14 +181,16 @@ is `rules/tx_bond.rs` and `archival/close.rs`.
 
 `J15` reads these and mints none of them:
 
-- **Closed and final** — `closed_and_final(view, shard, parent, rule_set.reorg_cap())`.
-  The cap is `RuleSet::reorg_cap()`, the reorg-cap job. A shard at or past the
-  frontier fails the closed leg (`rust/shekyl-chain-rules/src/archival/close.rs:302`);
-  that failure is the existence leg.
+- **Closed and final** — `final_close_height(view, shard, parent, rule_set.reorg_cap())`,
+  `closed_and_final`'s decision with the height that closed the shard (one
+  placement of the close, which the age below reads; 2026-11-23). The cap is
+  `RuleSet::reorg_cap()`, the reorg-cap job. A shard at or past the frontier
+  fails the closed leg (`rust/shekyl-chain-rules/src/archival/close.rs`,
+  `final_close_height`); that failure is the existence leg.
 - **The price** — `view.r_market(shard, last_settled_slash_epoch)`. Absent
   watermark or absent row refuses (slice 8 Q4; `rust/shekyl-chain-rules/src/rules/tx_bond.rs:504`).
 - **Viability** — `check_admission` over that price and the age of the close
-  `closed_and_final` just placed. A complete tree gathers nothing and is
+  `final_close_height` returned. A complete tree gathers nothing and is
   admitted (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:483`).
 
 *Was:* a gate that the predicate could not be implemented before the A4
@@ -198,11 +200,11 @@ length rows (S-CHAIN-W) and S-PRUNE's `b_*` forward pass, with
 `shard_of(cumulative_archival_len)` (`CHAIN_RULES_SLICE_8.md` §3.4). The
 wallet fill reads the cumulative archival length per block and checks it
 by the increment (`WALLET_SIDE_STORE.md` §6.4.3, `WSS-Q16`). `close_height(k)`
-is already readable as `shard_coverage`'s `freeze_height`. The field lands
-with the fill build. Admission reads the fold, the price, and the viability
-check above.
+is already readable as `shard_coverage`'s `freeze_height`. The field is
+`archival_cumulative` on the block read (RPC 4.8), built with the fill.
+Admission reads the fold, the price, and the viability check above.
 
-**Rule 94.** This document mints no family. The answer's family is `CEN-J15`
+**Rule 194.** This document mints no family. The answer's family is `CEN-J15`
 (#983), stamped on this document's row in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §7. The questions point
 at the lane, and the lane's row points back.
@@ -215,8 +217,8 @@ at the lane, and the lane's row points back.
 - **`WSS-Q6` / `WSS-Q10`'s daemon-lane halves.** The admission rule those
   halves were waiting on is `CEN-J15` (§4), built. What remains for the
   wallet fill is the per-block cumulative length (`WSS-Q16`,
-  [`WALLET_SIDE_STORE.md`](WALLET_SIDE_STORE.md) §6.4.3), landing with that
-  build. `close_height(k)` is already readable as `shard_coverage`'s
+  [`WALLET_SIDE_STORE.md`](WALLET_SIDE_STORE.md) §6.4.3), built with the
+  fill (`archival_cumulative`, RPC 4.8). `close_height(k)` is readable as `shard_coverage`'s
   `freeze_height`. The A4 / S-PRUNE gate is dissolved (§4.1).
 - **`CompleteTree`'s *owed* set** is *"every closed, final shard"*
   (`WALLET_SIDE_STORE.md` `WSS-Q10`), the same predicate the admission guard

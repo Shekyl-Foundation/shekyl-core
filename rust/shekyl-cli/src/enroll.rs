@@ -33,20 +33,25 @@
 
 use std::path::{Path, PathBuf};
 
-use shekyl_daemon_config::{paths, RunMode};
 use shekyl_rpc_client::wire;
+use shekyl_rpc_client::RpcMethod;
 use shekyl_rpc_grants::GrantSet;
+use shekyl_rpc_transport::channel::default_key_file;
 use shekyl_rpc_transport::channel::{
-    bundle_from_text, bundle_text, create_client_key, fingerprint_hex, read_client_key,
-    ChannelDaemon, ChannelTarget, Leg,
+    bundle_text, create_client_key, fingerprint_hex, held_target, read_client_key, ChannelDaemon,
+    Held,
 };
 use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::kinds::NoParams;
-use shekyl_rpc_types::wire::rpc::{ClientCeiling, ClientFingerprint};
+use shekyl_rpc_types::operator::{Ceiling, Command};
+use shekyl_rpc_types::wire::rpc::{codes, ClientCeiling, ClientFingerprint};
 use shekyl_wallet_rpc::Network;
 
 use crate::node_leg::NodeLeg;
 use crate::resolve::Enroll;
+
+/// The authenticated endpoint used by the enrollment commands.
+pub use shekyl_rpc_transport::channel::RemoteNode as Remote;
 
 /// What the enrollment words need from the shell's options.
 #[derive(Clone, Debug)]
@@ -76,80 +81,6 @@ impl EnrollOptions {
     }
 }
 
-/// A node on another host (IG-Q108).
-#[derive(Clone, Debug)]
-pub struct Remote {
-    /// The node's channel. Built from a peer-endpoint and, for an onion,
-    /// an endpoint (`INPUT_GRAMMAR.md` IG-Q31).
-    pub leg: Leg,
-    /// `daemon-bundle-file`: the node's bundle, as `rpc bundle show` prints
-    /// it.
-    pub bundle_file: PathBuf,
-}
-
-/// The channel address an enrollment needs when `daemon-bundle-file` is set.
-///
-/// The CLI's daemon address otherwise defaults to the plaintext RPC port.
-/// `rpc-listen` has no default port, so that default is not a channel.
-pub const CHANNEL_ADDRESS_REQUIRED: &str = "This command reaches the node over its channel, so it \
-     needs the channel's address (--daemon-address): an IP and a port, or an onion and a port. \
-     The usual daemon port is the plaintext listener, which is not the channel.";
-
-/// This client's key file when `--rpc-key-file` is unset: the account root
-/// and `rpc-shekyl-cli-<network>.key` (IG-Q108). The root is the daemon's
-/// (`paths::root`), not a home directory joined by hand.
-///
-/// # Errors
-///
-/// The account has no home (`config.path.no-home`).
-fn default_key_file(network: Network) -> Result<PathBuf, String> {
-    let platform = shekyl_process::platform::current();
-    let root = paths::root(&platform, RunMode::User, "rpc-key-file").map_err(|d| d.render())?;
-    Ok(root.join(format!("rpc-shekyl-cli-{}.key", network.name())))
-}
-
-/// The channel leg for an enrollment on another host.
-///
-/// `address` is a peer-endpoint and `proxy`, when set, an endpoint: the
-/// kinds `daemon-endpoint` and `daemon-socks` have. A URL, a hostname, or
-/// an onion without a proxy is refused with that kind's diagnostic.
-///
-/// # Errors
-///
-/// The value is not the kind, or the onion has no proxy.
-pub fn channel_leg(address: &str, proxy: Option<&str>) -> Result<Leg, String> {
-    use shekyl_options::{EndpointRule, Kind, PeerEndpoint, PeerRule, Source, Value};
-    let peer = Kind::PeerEndpoint(PeerRule::Any)
-        .parse_text(address)
-        .map_err(|fault| fault.at("--daemon-address", Source::Cli).render())?;
-    let proxy = match proxy {
-        None => None,
-        Some(text) => match Kind::Endpoint(EndpointRule::Any)
-            .parse_text(text)
-            .map_err(|fault| fault.at("--proxy", Source::Cli).render())?
-        {
-            Value::Endpoint(addr) => Some(addr),
-            _ => unreachable!("an endpoint kind produces an endpoint"),
-        },
-    };
-    match peer {
-        Value::Peer(PeerEndpoint::Ip(addr)) => Ok(Leg::ip(addr, proxy)),
-        Value::Peer(PeerEndpoint::Onion { host, port }) => {
-            let Some(proxy) = proxy else {
-                return Err(shekyl_options::Diagnostic::new(
-                    shekyl_options::Code::ValueRequires,
-                    shekyl_options::Source::Cli,
-                )
-                .option("--daemon-address")
-                .param("requires", "--proxy, an IP and a port, to reach an onion")
-                .render());
-            };
-            Ok(Leg::onion(host, port, proxy))
-        }
-        _ => unreachable!("a peer-endpoint kind produces a peer"),
-    }
-}
-
 /// Run one word.
 ///
 /// # Errors
@@ -167,20 +98,39 @@ pub fn run(options: &EnrollOptions, word: &Enroll) -> Result<String, String> {
             fingerprint,
             ceiling,
         } => {
-            leg.call_text::<wire::RpcClientAdd>(&ClientCeiling {
-                fingerprint: hash(fingerprint)?,
-                ceiling: ceiling.clone(),
-            })?;
+            enrolling::<wire::RpcClientAdd>(
+                &leg,
+                &ClientCeiling {
+                    fingerprint: hash(fingerprint)?,
+                    ceiling: ceiling.clone(),
+                },
+                Sibling {
+                    refused: codes::ENROLLED,
+                    command: Command::ClientSet {
+                        fingerprint,
+                        ceiling: Ceiling::Chosen,
+                    },
+                    does: "changes its ceiling",
+                },
+            )?;
             Ok(format!("enrolled {fingerprint}"))
         }
         Enroll::ClientSet {
             fingerprint,
             ceiling,
         } => {
-            leg.call_text::<wire::RpcClientSet>(&ClientCeiling {
-                fingerprint: hash(fingerprint)?,
-                ceiling: ceiling.clone(),
-            })?;
+            enrolling::<wire::RpcClientSet>(
+                &leg,
+                &ClientCeiling {
+                    fingerprint: hash(fingerprint)?,
+                    ceiling: ceiling.clone(),
+                },
+                Sibling {
+                    refused: codes::NOT_ENROLLED,
+                    command: Command::ClientAdd { fingerprint },
+                    does: "enrolls it",
+                },
+            )?;
             Ok(format!("changed {fingerprint}'s ceiling"))
         }
         Enroll::ClientRemove { fingerprint } => {
@@ -223,33 +173,20 @@ fn resolve_leg(options: &EnrollOptions) -> Result<NodeLeg, String> {
     let Some(remote) = &options.remote else {
         return NodeLeg::this_computer(options.network, request);
     };
-    let text = std::fs::read_to_string(&remote.bundle_file).map_err(|error| {
-        format!(
-            "the node's bundle {} could not be read: {error}",
-            remote.bundle_file.display()
-        )
-    })?;
-    let daemon = bundle_from_text(&text).ok_or_else(|| {
-        format!(
-            "{} does not hold a node's bundle as `rpc bundle show` prints one",
-            remote.bundle_file.display()
-        )
-    })?;
-    let key_file = options.key_file()?;
-    let key = read_client_key(&key_file)?.ok_or_else(|| {
-        format!(
-            "this client has no key at {}; make one with `rpc key create`, then enroll \
-             its fingerprint on the node",
-            key_file.display()
-        )
-    })?;
-    let target = ChannelTarget::new(
-        options.network.network_id(),
-        daemon,
-        key,
+    // The key is read, never made: a node enrolls through a key it already
+    // granted `enroll`, which a key made here cannot be.
+    let target = match held_target(
+        options.network,
         remote.leg.clone(),
-    );
-    ChannelDaemon::connect(&target, request)
+        remote.bundle(options.network).map_err(|e| e.to_string())?,
+        options.key_file.as_deref(),
+    )
+    .map_err(|e| e.to_string())?
+    {
+        Held::Ready(target) => target,
+        Held::NoKey(path) => return Err(no_key_line(&path)),
+    };
+    ChannelDaemon::connect(&target, request, shekyl_rpc_transport::local::CALL_WITHIN)
         .map(NodeLeg::Channel)
         .map_err(|fault| fault.to_string())
 }
@@ -264,36 +201,106 @@ fn key_create(path: &Path) -> Result<String, String> {
 fn key_show(path: &Path) -> Result<String, String> {
     read_client_key(path)?
         .map(|key| fingerprint_hex(key.public()))
-        .ok_or_else(|| {
-            format!(
-                "this client has no key at {}; make one with `rpc key create`",
-                path.display()
-            )
-        })
+        .ok_or_else(|| no_key_line(path))
+}
+
+/// A word that reads this client's key found none at `path`. No word that
+/// reads the key makes one; only a wallet opening its channel does (D2),
+/// or [`Command::KeyCreate`]. The run's options chose the key's path, so
+/// the reply names the word, to give with those options.
+pub(crate) fn no_key_line(path: &Path) -> String {
+    format!(
+        "this client has no key at {}; `{}`, with the same options, makes one and prints its \
+         fingerprint for the node's operator to enroll",
+        path.display(),
+        Command::KeyCreate.words()
+    )
+}
+
+/// The word that does what an enrollment call meant, when the daemon
+/// refuses it with `refused`: `rpc client add` of a fingerprint already
+/// enrolled means `rpc client set`, and the reverse.
+#[derive(Clone, Copy)]
+struct Sibling<'a> {
+    /// The refusal's code.
+    refused: &'static str,
+    /// The word that does what was meant.
+    command: Command<'a>,
+    /// What it does, after the word.
+    does: &'static str,
+}
+
+/// One enrollment call. A refusal with `sibling`'s code names the sibling
+/// word: the run's options chose the node (this computer's, or a remote
+/// one), so the reply names the word, to give with those options.
+fn enrolling<M: RpcMethod>(
+    leg: &NodeLeg,
+    request: &M::Request,
+    sibling: Sibling<'_>,
+) -> Result<M::Reply, String> {
+    leg.call::<M>(request)
+        .map_err(|error| refused_with(&error.to_string(), error.refusal_code(), &sibling))
+}
+
+/// A failed enrollment call's text: the daemon's refusal with `sibling`'s
+/// code goes on with the sibling word; any other failure is as it was.
+fn refused_with(text: &str, code: Option<&str>, sibling: &Sibling<'_>) -> String {
+    if code == Some(sibling.refused) {
+        format!(
+            "{text}. `{}`, with the same options, {}.",
+            sibling.command.words(),
+            sibling.does
+        )
+    } else {
+        text.to_owned()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The channel leg is a peer-endpoint. A URL and a hostname are refused
-    /// by that kind, and an onion without a proxy is refused. Red edit:
-    /// strip `://` and a trailing slash in `channel_leg`, and the URL is
-    /// dialed.
+    /// An add the daemon refuses as already enrolled names the set that
+    /// changes the ceiling, and a set it refuses as not enrolled names the
+    /// add, each as the owner spells it; any other failure is left as it
+    /// was. Red edit: drop the code check, and every failed add names a
+    /// set.
     #[test]
-    fn the_channel_leg_is_a_peer_endpoint() {
-        let ip = channel_leg("203.0.113.5:29501", None).expect("an address");
-        assert!(matches!(ip, Leg::Ip { proxy: None, .. }));
-        let proxied =
-            channel_leg("203.0.113.5:29501", Some("127.0.0.1:9050")).expect("through a proxy");
-        assert!(matches!(proxied, Leg::Ip { proxy: Some(_), .. }));
-        assert!(channel_leg("http://203.0.113.5:29501/json_rpc", None).is_err());
-        assert!(channel_leg("node.example:29501", None).is_err());
-        assert!(channel_leg("socks5h://127.0.0.1:9050", None).is_err());
-        let onion = "gj56z5xbxm7mi6iucpe3apa3raxkkiwub4vbc2who5sm6slpzikuqiyd.onion:14021";
-        let missing = channel_leg(onion, None).expect_err("an onion needs a proxy");
-        assert!(missing.contains("proxy"), "{missing}");
-        assert!(channel_leg(onion, Some("not-an-endpoint")).is_err());
-        assert!(channel_leg(onion, Some("127.0.0.1:9050")).is_ok());
+    fn a_refused_enrollment_names_the_word_that_does_what_was_meant() {
+        let fingerprint = "ab".repeat(32);
+        let set = Sibling {
+            refused: codes::ENROLLED,
+            command: Command::ClientSet {
+                fingerprint: &fingerprint,
+                ceiling: Ceiling::Chosen,
+            },
+            does: "changes its ceiling",
+        };
+        let said = refused_with("refused: already enrolled", Some(codes::ENROLLED), &set);
+        assert_eq!(
+            said,
+            format!(
+                "refused: already enrolled. `{}`, with the same options, changes its ceiling.",
+                set.command.words()
+            )
+        );
+        assert_eq!(
+            refused_with("refused: beyond", Some(codes::BEYOND_CALLER), &set),
+            "refused: beyond"
+        );
+        assert_eq!(refused_with("timed out", None, &set), "timed out");
+
+        let add = Sibling {
+            refused: codes::NOT_ENROLLED,
+            command: Command::ClientAdd {
+                fingerprint: &fingerprint,
+            },
+            does: "enrolls it",
+        };
+        let said = refused_with("refused: not enrolled", Some(codes::NOT_ENROLLED), &add);
+        assert!(said.ends_with(&format!(
+            "`{}`, with the same options, enrolls it.",
+            add.command.words()
+        )));
     }
 }

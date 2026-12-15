@@ -78,10 +78,11 @@ Section "Shekyl Core (required)" SecCore
   SectionIn RO
   SetOutPath "$INSTDIR"
 
-  ; What the Windows archive ships: the daemon and the RPC tunnel. Windows
-  ; ships no shekyl-cli or shekyl-wallet-rpc (cmake/BuildRust.cmake), so the
-  ; installer names neither.
+  ; What the Windows archive ships (rust/xtask/matrix.toml): the daemon,
+  ; the wallet, the wallet RPC and the RPC tunnel.
   File "${BIN_DIR}\shekyld.exe"
+  File "${BIN_DIR}\shekyl-cli.exe"
+  File "${BIN_DIR}\shekyl-wallet-rpc.exe"
   File "${BIN_DIR}\shekyl-rpc-tunnel.exe"
   ; The rendered example settings file, every option commented out
   ; (INPUT_GRAMMAR.md IG-Q64). A daemon run as the user has no machine-wide
@@ -120,20 +121,29 @@ Section "Shekyl Core (required)" SecCore
     "NoRepair" 1
 
   ; Windows Error Reporting reports a faulting process and offers to send
-  ; its memory. The daemon forbids its own dumps from inside
-  ; (DAEMON_CONFIG_CUTOVER.md DC-Q21, DC-F38): its top-level exception
-  ; filter and its panic hook end the process before WER's fault path
-  ; runs. What they cannot reach is a fail-fast the process does not
-  ; route (an allocation failure's abort, OS-heap corruption, a C++ /GS
-  ; check). For those this value, the one WerAddExcludedApplication
-  ; writes, is the backstop: it excludes the name from WER's *reporting*,
-  ; so no report leaves the machine. It does not stop a machine-wide
+  ; its memory. Every program installed here forbids its own dumps from
+  ; inside (DAEMON_CONFIG_CUTOVER.md DC-Q21, DC-F38): its first statement,
+  ; shekyl_process::start, hardens the process and installs the panic hook,
+  ; and the hook and the top-level exception filter end the process before
+  ; WER's fault path runs. What they cannot reach is a fail-fast the process
+  ; does not route (an allocation failure's abort, OS-heap corruption, a
+  ; C++ /GS check). For those this value, the one WerAddExcludedApplication
+  ; writes, is the backstop: it excludes the name from WER's *reporting*, so
+  ; no report leaves the machine. The wallet and the wallet RPC hold the
+  ; wallet's keys and password in memory and the tunnel its channel key, so
+  ; each is excluded beside the daemon. It does not stop a machine-wide
   ; LocalDumps policy (`...\Windows Error Reporting\LocalDumps`) writing a
   ; dump of those cases; the operator guide says so. WER is a per-machine
   ; setting, so it is written here, where the installer already holds the
   ; machine, in the 64-bit view (.onInit).
   WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" \
     "shekyld.exe" 1
+  WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" \
+    "shekyl-cli.exe" 1
+  WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" \
+    "shekyl-wallet-rpc.exe" 1
+  WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" \
+    "shekyl-rpc-tunnel.exe" 1
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
@@ -151,26 +161,26 @@ Section "Start Menu Shortcuts" SecShortcuts
   CreateDirectory "$SMPROGRAMS\Shekyl"
   CreateShortCut "$SMPROGRAMS\Shekyl\Shekyl Daemon.lnk" "$INSTDIR\shekyld.exe"
   CreateShortCut "$SMPROGRAMS\Shekyl\Uninstall.lnk" "$INSTDIR\uninstall.exe"
-  ; An earlier installer made a shortcut to shekyl-cli.exe, which Windows
-  ; never shipped; installing over it removes the dead shortcut.
+  ; An earlier installer made a shortcut to shekyl-cli.exe when the archive
+  ; shipped none; installing over it removes that dead shortcut. The wallet
+  ; is a console program, run from a terminal (the PATH section).
   Delete "$SMPROGRAMS\Shekyl\Shekyl CLI Wallet.lnk"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The Shekyl daemon, its pinned Tor, and the RPC tunnel."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The Shekyl daemon and its pinned Tor, the wallet, the wallet RPC, and the RPC tunnel."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Add Shekyl installation directory to the system PATH."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecShortcuts} "Create Start Menu shortcuts."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
   Delete "$INSTDIR\shekyld.exe"
+  Delete "$INSTDIR\shekyl-cli.exe"
+  Delete "$INSTDIR\shekyl-wallet-rpc.exe"
   Delete "$INSTDIR\shekyl-rpc-tunnel.exe"
   Delete "$INSTDIR\shekyld.example.toml"
   RMDir /r "$INSTDIR\tor"
   RMDir /r "$INSTDIR\tor-licenses"
-  ; What an earlier installer put here and this one no longer ships.
-  Delete "$INSTDIR\shekyl-cli.exe"
-  Delete "$INSTDIR\shekyl-wallet-rpc.exe"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
@@ -192,6 +202,9 @@ Section "Uninstall"
   PathCleanDone:
 
   DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyld.exe"
+  DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyl-cli.exe"
+  DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyl-wallet-rpc.exe"
+  DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyl-rpc-tunnel.exe"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl"
   DeleteRegKey HKLM "Software\Shekyl"
 SectionEnd

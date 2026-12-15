@@ -1,9 +1,10 @@
 // Provenance: this crate and all its modules are forked from monero-oxide
 // (Shekyl-Foundation/monero-oxide, fcmp++ lineage), originally
-// `shekyl-oxide/fcmp/fcmp++`, last vendored at 2753111c50. Relocated to a
-// first-party shekyl-* crate in the shekyl-oxide un-vendor (slice 2); renamed off the
-// `++` spelling to resolve the collision with the native `shekyl-fcmp` (which consumes
-// this). No longer upstream-tracked. See docs/design/SHEKYL_OXIDE_UNVENDOR.md.
+// `shekyl-oxide/fcmp/fcmp++`, last vendored at 2753111c50. Relocated to a first-party
+// shekyl-* crate in the shekyl-oxide un-vendor (slice 2); renamed off the `++` spelling
+// to resolve the collision with the native `shekyl-fcmp` (which consumes this). Upstream
+// changes are read through the upstream watch (rust/UPSTREAM_WATCH.toml). See
+// docs/completed/SHEKYL_OXIDE_UNVENDOR.md.
 
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![doc = include_str!("../README.md")]
@@ -21,21 +22,18 @@ use generic_array::typenum::U;
 
 use blake2::{Blake2b512, Digest};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint};
-use helioselene::{Helios, Selene};
+use shekyl_ed25519::Ed25519;
+use shekyl_helioselene::{Helios, Selene};
 
 pub use fcmps;
 use fcmps::*;
-use generalized_bulletproofs_ec_gadgets::*;
+use shekyl_ec_gadgets::*;
 
-use shekyl_curve_generators::{
-    FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, HELIOS_HASH_INIT, PQC_LEAF_COMMITMENT_J, SELENE_HASH_INIT,
-    T,
-};
+use shekyl_curve_generators::{ed25519, HELIOS_HASH_INIT, SELENE_HASH_INIT};
 use shekyl_types::TxSignableHash;
 
 /// The Spend-Authorization and Linkability proof.
@@ -93,10 +91,10 @@ pub static FCMP_PARAMS: LazyLock<FcmpParams<Curves>> = LazyLock::new(|| {
         *HELIOS_HASH_INIT,
         // G, T, U, V, and the PQC leaf commitment blinding generator J (PL-D3)
         <Ed25519 as Ciphersuite>::generator(),
-        EdwardsPoint(*T),
-        EdwardsPoint(*FCMP_PLUS_PLUS_U),
-        EdwardsPoint(*FCMP_PLUS_PLUS_V),
-        EdwardsPoint(*PQC_LEAF_COMMITMENT_J),
+        *ed25519::T,
+        *ed25519::FCMP_PLUS_PLUS_U,
+        *ed25519::FCMP_PLUS_PLUS_V,
+        *ed25519::PQC_LEAF_COMMITMENT_J,
     )
     // Upstream `FcmpParams::new` is infallible (returns `Self`); it would panic
     // internally only on identity generators, which these fixed constants are not.
@@ -243,8 +241,10 @@ impl FcmpPlusPlus {
         FcmpPlusPlus { inputs, fcmp }
     }
 
-    /// The size of a FCMP++ proof.
-    pub fn proof_size(inputs: usize, layers: usize) -> usize {
+    /// The size of a FCMP++ proof. A `const fn`: the transaction weight model
+    /// in `shekyl-wire` computes the input cap from it at compile time.
+    #[must_use]
+    pub const fn proof_size(inputs: usize, layers: usize) -> usize {
         // Per input: the partial input tuple plus a full SAL leg. The per-leg sizes
         // are owned by their respective types, so this stays correct if a leg's
         // field set changes.
@@ -307,9 +307,9 @@ impl FcmpPlusPlus {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier_ed: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
-        verifier_1: &mut generalized_bulletproofs::BatchVerifier<Selene>,
-        verifier_2: &mut generalized_bulletproofs::BatchVerifier<Helios>,
+        verifier_ed: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier_1: &mut shekyl_gbp::BatchVerifier<Selene>,
+        verifier_2: &mut shekyl_gbp::BatchVerifier<Helios>,
         tree: TreeRoot<<Curves as FcmpCurves>::C1, <Curves as FcmpCurves>::C2>,
         layers: usize,
         signable_tx_hash: TxSignableHash,
@@ -445,9 +445,9 @@ impl FcmpMembershipOnly {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier_ed: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
-        verifier_1: &mut generalized_bulletproofs::BatchVerifier<Selene>,
-        verifier_2: &mut generalized_bulletproofs::BatchVerifier<Helios>,
+        verifier_ed: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier_1: &mut shekyl_gbp::BatchVerifier<Selene>,
+        verifier_2: &mut shekyl_gbp::BatchVerifier<Helios>,
         tree: TreeRoot<<Curves as FcmpCurves>::C1, <Curves as FcmpCurves>::C2>,
         layers: usize,
         signable_tx_hash: TxSignableHash,

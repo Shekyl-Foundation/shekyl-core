@@ -15,8 +15,11 @@ description = "Agent-based staker-archival coverage simulation (docs/design/STAK
 # the economics sim is.
 
 [dependencies]
+sha2.workspace = true
 serde = { workspace = true }
-serde_json = "1"
+# The handoff is a decimal rendering of the writer's f64 epoch means.
+# Preserve each source bit before the population makes a price comparison.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # `--budget-throttle` (F-B1c-c2 reopen evidence, budget_throttle.rs): the
 # release-multiplier floor is read from `EconomicParams::default()` — the
 # build-generated view of `config/economics_params.json` — instead of
@@ -48,3 +51,8 @@ shekyl-standoff = { path = "../shekyl-standoff", features = ["gf7-hooks"] }
 # shared `certify_draw`; the sim binary itself does not grade.
 [dev-dependencies]
 shekyl-standoff = { path = "../shekyl-standoff", features = ["conformance"] }
+
+# Rule 145. This crate does not inherit the workspace's lints, so it carries the
+# workspace's `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).
+[lints.rust]
+unsafe_code = "deny"

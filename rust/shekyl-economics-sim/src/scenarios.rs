@@ -361,17 +361,10 @@ fn gate7_scenario(
     }
 }
 
-fn lock_model(
-    replicas: u64,
-    blocks_per_shard: u64,
-    n_p: u64,
-    admission_min: u64,
-    run: &SimParams,
-) -> ArchivalLockModel {
+fn lock_model(replicas: u64, n_p: u64, admission_min: u64, run: &SimParams) -> ArchivalLockModel {
     ArchivalLockModel {
         bond_floor_atomic: run.archival().bond_floor_atomic,
         replicas_per_shard: replicas,
-        blocks_per_shard,
         n_p,
         admission_min_atomic: admission_min,
     }
@@ -409,7 +402,6 @@ fn gate7_asserted_comparator(
 }
 
 pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
-    let seb = params.archival().settlement_epoch_blocks;
     let floor = params.archival().bond_floor_atomic;
     let floor_coins = floor as f64 / crate::burden::COIN as f64;
     vec![
@@ -417,32 +409,23 @@ pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
         gate7_scenario(
             params,
             "gate7_bonds_only_lean",
-            "Arm A bonds-only; lean attractor (N_P=79, R=6, shard per SEB)",
+            "Arm A bonds-only; lean attractor (N_P=79, R=6, shards on archival bytes)",
             false,
-            lock_model(R_FULL, seb, NP_LEAN, 0, params),
+            lock_model(R_FULL, NP_LEAN, 0, params),
         ),
         gate7_scenario(
             params,
             "gate7_bonds_only_thick",
             "Arm A bonds-only; thick population (N_P=154, R=6)",
             false,
-            lock_model(R_FULL, seb, NP_THICK, 0, params),
+            lock_model(R_FULL, NP_THICK, 0, params),
         ),
         gate7_scenario(
             params,
             "gate7_bonds_only_thin",
             "Arm A bonds-only; fee-era-thinned (N_P=40, R=4 partial deep coverage)",
             false,
-            lock_model(R_THIN, seb, NP_THIN, 0, params),
-        ),
-        // Shard-geometry sensitivity: geometry is not consensus-pinned, so
-        // show the read is robust to a 10x denser shard cadence.
-        gate7_scenario(
-            params,
-            "gate7_bonds_only_lean_dense_shards",
-            "Arm A bonds-only; 10x denser shard geometry (shard per 1_000 blocks)",
-            false,
-            lock_model(R_FULL, seb / 10, NP_LEAN, 0, params),
+            lock_model(R_THIN, NP_THIN, 0, params),
         ),
         // Arm B (hard admission lock) MIN grid, order-of-magnitude around the
         // bond floor, lean population.
@@ -454,7 +437,7 @@ pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
                 floor_coins
             ),
             false,
-            lock_model(R_FULL, seb, NP_LEAN, floor, params),
+            lock_model(R_FULL, NP_LEAN, floor, params),
         ),
         gate7_scenario(
             params,
@@ -464,7 +447,7 @@ pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
                 floor_coins * 100.0
             ),
             false,
-            lock_model(R_FULL, seb, NP_LEAN, floor * 100, params),
+            lock_model(R_FULL, NP_LEAN, floor * 100, params),
         ),
         gate7_scenario(
             params,
@@ -474,7 +457,7 @@ pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
                 floor_coins * 10_000.0
             ),
             false,
-            lock_model(R_FULL, seb, NP_LEAN, floor * 10_000, params),
+            lock_model(R_FULL, NP_LEAN, floor * 10_000, params),
         ),
         // Volume-stress reads (burn gauge under load) for arm A and the
         // largest arm-B MIN.
@@ -483,14 +466,14 @@ pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
             "gate7_bonds_only_lean_growth",
             "Arm A bonds-only; lean; 20%/yr volume growth (burn under load)",
             true,
-            lock_model(R_FULL, seb, NP_LEAN, 0, params),
+            lock_model(R_FULL, NP_LEAN, 0, params),
         ),
         gate7_scenario(
             params,
             "gate7_admission_min_10000x_lean_growth",
             "Arm B 10_000x MIN; lean; 20%/yr volume growth",
             true,
-            lock_model(R_FULL, seb, NP_LEAN, floor * 10_000, params),
+            lock_model(R_FULL, NP_LEAN, floor * 10_000, params),
         ),
         // Comparators: the assumption being re-priced.
         gate7_asserted_comparator(params, false, "gate7_comparator_asserted_stake"),
@@ -501,14 +484,17 @@ pub fn gate7_scenarios(params: &SimParams) -> Vec<ScenarioConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_economics::ClosedShardCount;
 
-    /// The gate-7 lock the design quotes (`ECONOMY_EXPLAINED.md`, 117 coins),
-    /// held by no test until Phase 0: the lean bonds-only arm at the end of
-    /// year 1 locks 26 shards' bonds at six replicas and 0.75 SKL a shard.
-    /// The lock model is a floor on the lock, not an estimate
-    /// (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §4).
+    /// The gate-7 lock the design quotes (`ECONOMY_EXPLAINED.md`, 117
+    /// coins) is the lean bonds-only arm's bonds on 26 closed shards: six
+    /// replicas at 0.75 SKL a shard. Twenty-six is what the retired
+    /// block-count model closed in year one (one shard per settlement
+    /// epoch); the byte fold closes the shards the chain's archival bytes
+    /// partition into, so the run's year-one figure is far larger, and the
+    /// quoted 117 stays under its DRIFT banner until EUP-4 replaces it.
     #[test]
-    fn the_lean_bonds_only_lock_is_117_coins_at_the_end_of_year_one() {
+    fn the_lean_bonds_only_lock_is_117_coins_on_26_shards() {
         let params = SimParams::default();
         let lean = gate7_scenarios(&params)
             .into_iter()
@@ -516,7 +502,7 @@ mod tests {
             .expect("the lean arm");
         let lock = lean.archival_lock.expect("gate-7 runs the lock model");
         assert_eq!(
-            lock.locked_atomic(params.blocks_per_year()),
+            lock.locked_atomic(ClosedShardCount::new(26)),
             117 * u128::from(crate::burden::COIN)
         );
     }

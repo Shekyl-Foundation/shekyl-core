@@ -50,7 +50,7 @@ The round arrived briefed as a new document with a new identifier family
    was minted to escape ([`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md)
    §"CT-ACT-": *"a bare `CT-4` would be ambiguous in exactly the place it would
    be read"*).
-3. **Rule 94 registration is irreversible-ish**, which is exactly why the
+3. **Rule 194 registration is irreversible-ish**, which is exactly why the
    pre-flight ran before the registration and not after it. It found that the
    name already existed (§3).
 
@@ -71,7 +71,7 @@ programme's own next slice — the one CT-5's closeout routed forward.
 | This document | **New, living.** Home for `CT-6` and its questions |
 | [`CT5_SERIES_CLOSEOUT.md`](../completed/CT5_SERIES_CLOSEOUT.md) §5 | **Not amended** — it is a completed record of what *was*. The residue row stays as written |
 | [`CURVE_TREE_CLIENT.md`](CURVE_TREE_CLIENT.md) §"What REMAINS" | **Re-points** (a) and (b) to this document. Owed by the registering PR |
-| [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) | **The existing `CT-1…CT-5` family row is amended to `CT-1…CT-6`** (rule 94 §1) — *not* a new row. `check_index_prefix_uniqueness` holds one row per prefix and rejected a separate `CT-6` row as a `CT` collision, which is this section's ruling restated as a gate: extending a family and minting one are different edits, and the index can tell them apart |
+| [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) | **The existing `CT-1…CT-5` family row is amended to `CT-1…CT-6`** (rule 194 §1) — *not* a new row. `check_index_prefix_uniqueness` holds one row per prefix and rejected a separate `CT-6` row as a `CT` collision, which is this section's ruling restated as a gate: extending a family and minting one are different edits, and the index can tell them apart |
 | `assemble.rs:106`'s comment | Named this work *"the store-backed / per-input-reconstruction assembly follow-up"*. **Re-pointed at implementation (increment 3, 2026-09-24):** the comment described a follow-up that has now landed, so it states the shape that is there — the positions are indexed once for the batch — rather than naming itself as owed work |
 
 ---
@@ -264,7 +264,7 @@ round's fixed points, each inherited from a verified source.
 | **C6** | The frontier advance is **public and identity-free**; path capture filters it to the wallet's own outputs. **`identity-free` is a claim about the bytes, never about access**: that the content reveals no ownership does not make the file carrying it shared, and a design that reads public content out of another identity's sealed file is `WSS-13` relocated, not C6 satisfied. **Amended 2026-09-30 — the clause read *"a per-identity filter"* and *"no component sees two identities' ownership"*.** `Q5`'s dissolution (2026-09-22) established there is no second proving consumer, and records in its own row that *"C6's second capture side is not built"* — so that half has **no subject**, not a smaller one. The bytes-vs-access half is untouched and is the part that survives, because it governs **persistence** (`Q3`) rather than the number of capture sides | §6.3.3 |
 | **C7** | A reorg deeper than the horizon **refuses**; it never silently produces a wrong tree, and it says so as a rule-82 failure mode (the remedy is a full resync: remove the `.curvetree` file and then clear scan history; neither alone lifts the refusal). **BUILT 2026-09-30 (increment 5).** The horizon is `W` = `FINALITY_DEPTH_BLOCKS`, not the ring's `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`: between the two a rollback is past the snapshot tier and still repairable by folding, so the bound is `> W`. The seats are the producer's fork walk and the ingest backstop (`engine::reorg_finality`), **not** `LeafStore::rollback_to_fork` — the store must perform a deep truncation correctly (F9; the replica generator depends on it), and the policy is about whether a wallet refresh may ask. The walk confirms a fork only when a stored hash matches inside `W`; a short record on a tall chain is not a confirmed fork. Rule-82 copy reaches the caller as `ResyncRequired` (`-29211`, contract 0.10.0; `-29204` is `REFRESH_CANCELLED`) carrying the depth, `W`, and whether the depth was measured. A rescan reports the same code with `history_cleared`, rather than the server-side log `internal_detail` would have left the remedy in | §6.3.4 row 1 |
 | **C8** | Everything here is derived-from-canon: recovery is **refuse-and-resync**, never a migration. Persistence is a cache | `WSS` R3 |
-| **C9** | The graded quantity is §6.3.4 rows 2 and 3, on rule 76's floor, by the landed `shekyl-wss-q1b-bench` harness | §6.3.4; `WSS_Q1B_BENCH_SPEC.md` |
+| **C9** | The graded quantity is §6.3.4 rows 2 and 3, on rule 176's floor, by the landed `shekyl-wss-q1b-bench` harness | §6.3.4; `WSS_Q1B_BENCH_SPEC.md` |
 
 ---
 
@@ -304,12 +304,12 @@ have re-imported the dependency this round exists outside of.
 
 | # | Increment | Discharges | Gated on |
 | --- | --- | --- | --- |
-| **1** | **Registration + this document.** The `CT-1…CT-5` family row is **amended to `CT-1…CT-6`** (rule 94 §1) — not a new row, per §1.1; `CURVE_TREE_CLIENT.md` re-point | — | **Tripped 2026-09-22** by Q2 and Q3's rulings together with Q5's dissolution and Q6's named dependency: a complete Round-1 disposition, with Q1 and Q4 pending **as derivations with named inputs** rather than as open judgments |
+| **1** | **Registration + this document.** The `CT-1…CT-5` family row is **amended to `CT-1…CT-6`** (rule 194 §1) — not a new row, per §1.1; `CURVE_TREE_CLIENT.md` re-point | — | **Tripped 2026-09-22** by Q2 and Q3's rulings together with Q5's dissolution and Q6's named dependency: a complete Round-1 disposition, with Q1 and Q4 pending **as derivations with named inputs** rather than as open judgments |
 | **2** | **The C1 oracle, height-keyed.** At every fixture height `h`, root, depth, and drained-leaf count equal `assemble_leaf_stream` + `root_from_scalars` over the leaves drained through `h - 1`. That cutoff is written in the test, not read from `drained_through`. Depth is graded at the two leaf counts where `layer_count_for_leaves` steps (`0`, and `SELENE_CHUNK_WIDTH * HELIOS_CHUNK_WIDTH`). **Q2 examiner armed here, graded at increment 4:** `examine_tier_readings` compares a `TierReading` (root and depth) per tier. `TierCoverage::OutsideSpan` is the only non-answer; a tier error has no variant to hide in. Agreeing overlap is success, a root or depth mismatch is `Disagree`, and a height in neither `HeightSpan` is `Uncovered`. The 2026-09-23 decision-log row records why the examiner is armed before its tiers exist | §6.3.4 row 4; Q2 | Q2 (**ruled**); Q1's *shape* only — its constants are not inputs to the oracle |
 | **3** | **Per-transaction reconstruction reuse.** `drained`/`layers` once per tx, `gindex → drain-position` index | **Closeout (a)** — F3b | 2 |
 | **4** | **The snapshot ring + advance — BUILT (§10).** One dense ring over the reorg horizon, total by construction (`Q1` RULED 2026-09-28, §9) — no tiers, no spacing, no eviction. `shekyl_curve_tree::frontier::Frontier` advances inside `ingest_block`; the ring is the `frontier_snapshots` table of the wallet's own `LeafStore`, written and evicted in the block's own transaction; `root_and_depth_at` reads it for in-horizon heights and falls through to `root_at_count` elsewhere. `per_block_advance_worst_case_s` is **re-derived from the built advance** (Q4). The increment-2 examiner grades the real segment tier against the real snapshot tier, **unmodified** | **Closeout (b)** — F3a | 2, 3; Q2, Q3 (**ruled**); **`Q1` RULED by derivation (§9); `Q4` pre-registered with its re-point as a landing condition** — the gate is open |
-| **5** | **Path capture** — **one capture side, not two** (Q5 closed) — and the reorg refusal path (C7) with its rule-82 copy. **C7 BUILT 2026-09-30** (the fork walk and the tree-tip backstop share one comparison; the hash window holds `W` plus the kept block; `ResyncRequired` is `-29211`; a rescan sets `history_cleared`; §10.3's framing corrected); **path capture is BUILT** — its *instrument* landed first (the structural red-bite, the O(chain) before-figure, and §11.6's gate spec, PRs #927/#931), and **§11.6's integrity gate is BUILT**: `verify_path_against_its_branches` recomputes the root from an assembled path's own branches and refuses with `PathRootMismatch`, so the artifact is checked rather than the store compared with itself. **The capture mechanism is BUILT** (PR #945): the fold captures every chunk that closes over a registered output, reconciliation backfills what a late registration is owed, and assembly reads captures and the frontier snapshot without touching `entries` — `assembly_today_depends_on_every_foreign_leaf` is at **state 3 of 3** as `capture::a_path_from_captures_equals_the_rebuilt_one_with_every_foreign_leaf_gone`. **The registrant is BUILT** (PR #966, its own by rule 19) and **the rebuild is deleted**: the curve-tree actor registers a spend's inputs in the same handler invocation that assembles them, and the refresh's ingest offers everything the wallet will hold once it has merged — ledger, the persona's funding outputs, and that result's own detections — between its rollback and its first fold, so a found output is captured as it folds and a resume is a mass late registration, cheap because a held pair is `AlreadyHeld` — §11.12. **Registration at construction is BUILT** (the PR after #966): the persona's pending records already hold its unconfirmed transactions, so their outputs are named to the tree by `(tx_hash, vout, O)` and registered as their block folds — §11.13. `assemble_paths` has no fallback; an unregistered input is refused by name. The §6.3.3 precondition this row used to carry is **discharged** — that sentence was reconciled on `dev` (`WALLET_SIDE_STORE.md` §6.3.3 now reads *"There is one capture side, not two"*), so nothing waits on it | §6.3.3; C7; §11.6 | 4. **Q5's gate is removed**: the dissolution leaves nothing for this increment to wait on |
-| **6** | **Re-grade rows 2 and 3** on the amortized form, same harness, same rig — **and it is also `Q4`'s only seat.** Increment 4 re-derived the advance field and measured it off-rig; a fraction of cadence computed anywhere but the pinned Pi 4 is a property of the machine that computed it (rule 76). The blocker is the board, not the code | §6.3.4; Q4 | 4 |
+| **5** | **Path capture** — **one capture side, not two** (Q5 closed) — and the reorg refusal path (C7) with its rule-82 copy. **C7 BUILT 2026-09-30** (the fork walk and the tree-tip backstop share one comparison; the hash window holds `W` plus the kept block; `ResyncRequired` is `-29211`; a rescan sets `history_cleared`; §10.3's framing corrected); **path capture is BUILT** — its *instrument* landed first (the structural red-bite, the O(chain) before-figure, and §11.6's gate spec, PRs #927/#931), and **§11.6's integrity gate is BUILT**: `verify_path_against_its_branches` recomputes the root from an assembled path's own branches and refuses with `PathRootMismatch`, so the artifact is checked rather than the store compared with itself. **The capture mechanism is BUILT** (PR #945): the fold captures every chunk that closes over a registered output, reconciliation backfills what a late registration is owed, and assembly reads captures and the frontier snapshot without touching `entries` — `assembly_today_depends_on_every_foreign_leaf` is at **state 3 of 3** as `capture::a_path_from_captures_equals_the_rebuilt_one_with_every_foreign_leaf_gone`. **The registrant is BUILT** (PR #966, its own by rule 119) and **the rebuild is deleted**: the wallet's load registers every output its persisted state names, before its curve-tree actor exists, so a resume is one mass late registration at open; the refresh's ingest offers the same derivation plus that result's own detections between its rollback and its first fold, so a found output is captured as it folds; a spend registers nothing (`CA-7`) — §11.12. **Registration at construction is BUILT** (the PR after #966): the persona's pending records already hold its unconfirmed transactions, so their outputs are named to the tree by `(tx_hash, vout, O)` and registered as their block folds — §11.13. `assemble_paths` has no fallback; an unregistered input is refused by name. The §6.3.3 precondition this row used to carry is **discharged** — that sentence was reconciled on `dev` (`WALLET_SIDE_STORE.md` §6.3.3 now reads *"There is one capture side, not two"*), so nothing waits on it | §6.3.3; C7; §11.6 | 4. **Q5's gate is removed**: the dissolution leaves nothing for this increment to wait on |
+| **6** | **Re-grade rows 2 and 3** on the amortized form, same harness, same rig — **and it is also `Q4`'s only seat.** Increment 4 re-derived the advance field and measured it off-rig; a fraction of cadence computed anywhere but the pinned Pi 4 is a property of the machine that computed it (rule 176). The blocker is the board, not the code | §6.3.4; Q4 | 4 |
 | **7** | **`.curvetree` retirement** | `WSS-18` | **P-store lane** (Q6) |
 
 ---
@@ -318,7 +318,7 @@ have re-imported the dependency this round exists outside of.
 
 | Date | Decision | Ground |
 | --- | --- | --- |
-| 2026-09-20 | **Discharge, not a new family.** `CT-6` extends `CT-`; `WPS-` not minted | §1 — the tree already names the work; one lane, one family; rule 94 registration is irreversible-ish |
+| 2026-09-20 | **Discharge, not a new family.** `CT-6` extends `CT-`; `WPS-` not minted | §1 — the tree already names the work; one lane, one family; rule 194 registration is irreversible-ish |
 | 2026-09-20 | **Item 3 removed from the round, not answered** | F1 — landed, privacy-canonical, reversion-clause-carrying. The brief's default would have moved `REF_ANCHOR_AGE` from 6 to 5 |
 | 2026-09-20 | **The reorg horizon is consumed as a constant, never restated** | F2 — `SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` is `ARCHIVAL_REORG_DEPTH_BLOCKS` from one JSON authority |
 | 2026-09-20 | **The round's subject is the unfrozen tail, not "root-at-`h` is unsolved"** | F3 — `root_at_count` amortizes past the freeze horizon and recomputes ~29 segments per call inside it |
@@ -652,7 +652,7 @@ or leaf collection: those are unchanged by this increment, and the quantity
 scope `537.59 ms` was modelled at, which also counted no table writes.
 
 **The grade is not here.** `Q4`'s threshold is a fraction of block cadence on
-rule 76's floor. Increment 4 ran off-rig, so the record carries the figure, the
+rule 176's floor. Increment 4 ran off-rig, so the record carries the figure, the
 ratio and `rig.grading: false`; **increment 6 is the seat for the graded run**,
 and the blocker is the board rather than the code.
 
@@ -782,7 +782,7 @@ This is the finding, and it corrects a line in production:
 > case)."
 
 The quoted figure is `worst_case_window_leaves` under an S = 4 surge clamp
-(580 000 leaves under the S = 3 clamp) — the **725-block replay window**, about
+(580 000 leaves under the S = 3 clamp of that day; 382 800 at today's S = 2) — the **725-block replay window**, about
 one day of chain at a 120 s target. Assembly is not bounded by it.
 `CurveTreeClient::entries` is append-only (`extend` on ingest, replaced
 wholesale only by a rollback's rebuild, never `retain`ed, `drain`ed or
@@ -831,7 +831,7 @@ path, and the figure it owes is increment 6's graded run on the floor.
 
 **This is an observational before-figure, not an attested one.** The record's
 `rig.attested` reads `["not requested"]`, and the word *attested* in this
-project means the rule-76 rig pins, which this run neither requested nor
+project means the rule-176 rig pins, which this run neither requested nor
 carries. The claim was overstated when this section first landed and is
 corrected here.
 
@@ -871,19 +871,19 @@ substitute for the bracket.
 **221 µs/leaf is the staker-class x86 host's figure, and nothing else's.**
 The host *role* is named beside every number below — rule 37 keeps the host
 itself in `shekyl-dev` — because this project uses *floor* for the Pi (rule
-76), and `min_leaves_for_depth(6)` is also called a rung **floor**. An
+176), and `min_leaves_for_depth(6)` is also called a rung **floor**. An
 unqualified "floor" beside a duration invites a reader to merge a staker
 measurement with a floor-device one. They are different numbers on different
 hardware.
 
-Projecting each per-leaf rate at 576 000 leaves/day (800 leaves/block at
-depth 6 under the S = 3 surge clamp):
+Projecting each per-leaf rate at 380 160 leaves/day (528 leaves/block at
+depth 6 under today's S = 2 surge clamp):
 
 | assembly population | `n` | staker-class x86 (observed, 221 µs/leaf) | floor device, projected (509 µs/leaf) |
 | --- | --- | --- | --- |
-| replay window, ~1 day of chain | 580 000 | ~128 s | ~4.9 min |
-| `min_leaves_for_depth(6)`, ~31 days | 17 778 529 | ~65 min | ~2.5 h |
-| one year of chain | 210 240 000 | ~13 h | ~30 h |
+| replay window, ~1 day of chain | 382 800 | ~85 s | ~3.2 min |
+| `min_leaves_for_depth(6)`, ~47 days | 17 778 529 | ~65 min | ~2.5 h |
+| one year of chain | 138 758 400 | ~8.5 h | ~20 h |
 
 The staker column applies the **observed before-figure**, a per-leaf rate; the
 arm it was observed on is the 2026-10-02 record's 765 600-leaf `rung_top`,
@@ -892,7 +892,7 @@ that**: 509 µs/leaf is `537.59 ms` ÷ `1 056` leaves/block, the per-block repla
 rate §9 measured at that leaf rate, and no Pi has run this instrument. It is
 here to size the gap, not to grade anything.
 
-**Increment 6 does not owe a Pi measurement of today's cost.** Rule 76 pins a
+**Increment 6 does not owe a Pi measurement of today's cost.** Rule 176 pins a
 *graded* figure to the floor device, and what increment 6 grades is capture —
 the form that replaces this one. Measuring O(chain) on the Pi would spend half
 a day of a contended host to price code that is being deleted.
@@ -940,8 +940,8 @@ reading once in this session:
 | axis | value | what it is |
 | --- | --- | --- |
 | rate model | `GRADED_TREE_DEPTH` = 6 | what a path's proof weight is priced at, which fixes a block's leaf rate |
-| replay window | 5 | the depth of the tree 580 000 leaves makes — and it is 5 at every model depth 3…7, since the leaf rate moves 4.0 % across them (580 000…603 200 leaves) while a rung needs 38× |
-| the chain | grows | what the curve tree actually is; it crosses `min_leaves_for_depth(6)` after ~31 days, so `GRADED_TREE_DEPTH`'s stated band is satisfied in weeks and its rule-21 reopener was never unsatisfiable |
+| replay window | 4 | the depth of the tree 382 800 leaves makes at S = 2 — and it is 4 at every model depth 3…7, since the leaf rate moves 6.1 % across them (382 800…406 000 leaves) while the rung above needs 18× (it was 5 at S = 3) |
+| the chain | grows | what the curve tree actually is; it crosses `min_leaves_for_depth(6)` after ~47 days, so `GRADED_TREE_DEPTH`'s stated band is satisfied in weeks and its rule-21 reopener was never unsatisfiable |
 
 Two set relations are pinned by test so the conflation cannot return: the
 window's leaf count stays strictly below the floor of the rung the rate model
@@ -991,7 +991,7 @@ widen the bound or derive from `chunk_width`. Named blocker.
   before-figure** — `rig.attested` reads `not requested`, and the control
   brackets only the last arm, so between-arm comparability is uncontrolled
   (§11.2 states the scope and the cheap bracket that would close it). It is
-  not a graded figure either: grading means a budget on the rule-76 rig, and
+  not a graded figure either: grading means a budget on the rule-176 rig, and
   there is no budget for this form because capture replaces it — what
   increment 6 grades is capture, on the floor device. Two further runs were discarded before the kept one, both for the
   same cause: the **harness** differed between two samples that are only
@@ -1011,11 +1011,16 @@ widen the bound or derive from `chunk_width`. Named blocker.
 
 ### 11.6 The gate did not cover the path material — and now does
 
-**Current state:** `assemble_paths` refuses a path that does not commit to
-the root it claims, with `ClientError::PathRootMismatch`. The refusing step
-is `PathRootFault`: `ChildAbsent` when the leaf's scalar is missing from its
+**Current state:** a path that does not commit to the root it claims is
+refused by the spend, not by `assemble_paths`. The signer's membership
+self-verify (the daemon's verifier, in `shekyl-tx-builder`) or the prover
+rejects it, and only then does `AssembledPaths::diagnose` fold each path and
+name the fault as `ClientError::PathRootMismatch`. The refusing step is
+`PathRootFault`: `ChildAbsent` when the leaf's scalar is missing from its
 parent branch, `RootDisagrees` when the folded root is not the claimed root.
-The check runs for every assembled path.
+The fold runs only after that failure: its time follows the spent output's
+position (`CA-7`, CRYPTO_AUDIT.md §7). An assembled path is therefore not
+root-checked until a spend proves it.
 
 **What it closed, in the past tense it belongs in.** Building §11.5's red-bite
 turned up the gap. With `entries` reduced to the owned leaf alone,
@@ -1047,7 +1052,8 @@ and refuses on disagreement. That verifies the artifact, so it catches every way
 the branches can diverge rather than the one case a test happened to construct.
 
 **Built as the capture build's first production commit.**
-`verify_path_against_its_branches` runs after each path is assembled. It
+`verify_path_against_its_branches` runs in `AssembledPaths::diagnose`, after a
+spend's self-verify or proving fails (`CA-7`). It
 hashes the leaf chunk to a Selene point, then at each layer requires that
 point's converted scalar to be **present in the branch** before hashing the
 branch to the next point, and finally compares against `TreeContext::tree_root`.
@@ -1114,7 +1120,7 @@ enforcement: the FOLLOWUPS gates check a row's target, owner and prose, never
 its discharge.
 
 **No nettype branch exists or may be added.** A table that refused on mainnet
-would be `nettype` selecting a code path on `rust/**`, which rule 71 forbids —
+would be `nettype` selecting a code path on `rust/**`, which rule 171 forbids —
 and it would defeat the reason for plaintext, since testnet would then never
 exercise the persistence mainnet ships.
 
@@ -1206,9 +1212,11 @@ simply works.
 
 **The registry does not persist.** `resume` starts empty. A copy of the
 wallet's output list kept here would be the copy that rots when the two
-diverge; the wallet re-registers what it holds. The consequence is stated
-rather than hidden: after every resume, each held output is `AfterDrain`, and
-what that leaves owed is reconciliation's whole job.
+diverge; the wallet derives it again from its own persisted state when it
+loads (§11.12's load step), before anything reads what a spend can be served.
+The consequence is stated rather than hidden: after every resume, each held
+output is `AfterDrain`, and what that leaves owed is reconciliation's whole
+job.
 
 **Positions come from the fold, because the fold is the one instrument.** A
 leaf's position is its index in drain order, which is what the frontier counts
@@ -1492,17 +1500,29 @@ backfill onward. `reconciliation_resolves_the_position_so_the_fold_continues`
 grows the fixture to the chunk count that closes a layer-1 node after the
 reconcile, because that is the only way to observe it.
 
-### 11.12 The registrant: two sites, one batch call, no fallback
+### 11.12 The registrant: two sites, one derivation, no fallback
 
-**Where ownership enters the tree.** Two sites, both through one client call,
-`sync_owned(&[(gindex, O)])`, which registers what it can, reconciles **once**
-iff anything was owed, and reports — not refuses — the pairs whose key the
-tree disagrees with.
+**Where ownership enters the tree.** Two sites, both one offer
+(`OfferOwned::apply`: replace the expectations, `sync_owned(&[(gindex, O)])`,
+then the sweep when the offer is whole), and both from one derivation of the
+wallet's persisted state (Rick, 2026-12-06). `sync_owned` registers what it
+can, reconciles **once** iff anything was owed, and reports — not refuses —
+the pairs whose key the tree disagrees with. The spend registers nothing
+(`CA-7`, Rick 2026-12-04): it selects only what the tree serves.
 
 | site | when | what it buys |
 | --- | --- | --- |
-| the refresh's ingest (`merge::curve_tree_ingest_scan_result`) | every refresh, between the ingest's rollback and its first fold, with everything the wallet will hold once this refresh has merged (`Engine::owned_outputs`) | **registration before the leaf folds**, so the chunk is captured as it closes and nothing is rebuilt; and **resume as a mass late registration** — the registry does not persist, so the first refresh after open is one reconcile (zero hashing when the captures are there) and every later one is all `AlreadyHeld` |
-| the curve-tree actor's `AssembleTx` handler | before every assembly, in the same handler invocation (E1: no ingest or rollback interleaves) | **the capture path is total.** A spend's inputs already carry `(gindex, O)`; the handler registers them and then assembles. Whatever reached the actor — a spend, a claim, a bond, a release — assembles from captures, whether the refresh registered it earlier or not. A held pair is `AlreadyHeld` and costs a map lookup |
+| the load step (`ownership::load_ownership`, from `Engine::assemble`) | every load of a wallet, a new one included, on the client value before its actor exists, with every output the ledger and the persona's seals name | **resume as a mass late registration, at open** — the registry does not persist, so the load is one reconcile (zero hashing when the captures are there), and what a send can spend is derived before anything reads it. A reopened wallet spends without waiting for a refresh, and `-29111` keeps one meaning: the tree is catching up. Its offer is the sweep's first complete one, and it sweeps only when the persisted state can name everything the store may hold captures for: both persona seals read, and the tree not ingested past the ledger's synced height |
+| the refresh's ingest (`merge::curve_tree_ingest_scan_result`) | every refresh, between the ingest's rollback and its first fold, with the load's derivation and this result's detections (`Engine::owned_outputs`) | **registration before the leaf folds**, so the chunk is captured as it closes and nothing is rebuilt; every held pair is `AlreadyHeld` and costs a map lookup. The refresh updates what the load derived and does not create it |
+
+**One registration only the session holds.** A persona output the ingest
+matched to an expectation (§11.13) is registered from the block that mined it
+until the persona's scan seals it as a funding record, and nothing persisted
+names its `gindex` in that window: the tree keeps no transaction hash for an
+ingested leaf, and matching by key alone would take a copied key. Across a
+restart in that window the output registers when its record is sealed, late,
+and its closed chunks are rebuilt from the leaves. The persona spends only
+from sealed records, so nothing waits on it.
 
 **Why inside the ingest, and why at that point.** One scan result spans
 everything from the ledger's height to the tip (`local_refresh.rs`:
@@ -1632,9 +1652,9 @@ row).
 
 **And the rebuild is deleted.** #945's dispatch comment promised the registrant
 PR would retire the fallback, and the first site is what makes that honest
-rather than a tense change: with registration only at refresh, a wallet that
-opened and spent before its first refresh would have taken the `O(chain)`
-rebuild through a door nothing closed. Now `assemble_paths` has one path.
+rather than a tense change: the wallet registers what it holds when it loads,
+so no spend reaches assembly with an input the registry has not been offered.
+Now `assemble_paths` has one path.
 An input with no resolved position is refused by name —
 `OutputNotRegistered` if the pair is not held (a direct caller that skipped
 the sync, or a pair the sync reported stale), `OutputNotDrained` if it is
@@ -1655,11 +1675,27 @@ chunks, and the re-offer is held *with the captures present* — asserted on the
 rows, not the verdict, because the verdict alone would also come from a rule
 that never reconciled.
 
-**Unspent only**, in all three sources: the ledger's flag, the seal's own
-pruning of spent funding records, and the result's observed key images.
-Capture serves spending, and a spent output's chunks are plaintext rows for
-nothing. The set is offered every refresh, so an output a reorg makes
-unspent again is picked up when its flag flips.
+**Held until the spend is final** (`CA-7`, Rick 2026-12-04). A ledger output
+or detection stays in the offer while it is unspent, and after its spend until
+no reorg can replace the spend's block, judged from the ledger's flag and
+height or the result's observed key images; a reorg that replaces it makes the
+output spendable again. A reorg replaces at most
+`SEGMENT_FREEZE_REORG_MARGIN_BLOCKS` blocks (the daemon retires the
+alternatives at or below `tip − depth`), so the spend is final once its block
+is at or below the last block the offer has seen minus that depth. Past that
+the refresh stops naming it. Every whole offer, the first after open included, ends in the client's
+sweep (`CurveTreeClient::sweep_captures`): a registration the offer neither
+names nor expects leaves the registry, and every captured chunk that no
+remaining registration is due is deleted, from the table and the held set,
+in one transaction. The candidates come from the held set, so the sweep reads
+no table to find them. The persona's funding records leave the seal when its
+scan sees their spend, which it reads only at the archival reorg depth (the
+constant the margin is defined as), so their chunks go at the next sweep, and
+a prune the wallet closed or crashed before sweeping goes at the first sweep
+after open. A spent output's chunks are then no longer rows every spend reads
+for nothing. A chunk swept wrongly costs a rebuild: the next offer that names
+the output registers it after the drain, and the backfill writes the same
+bytes again. The set is offered every refresh.
 
 **What the instrument times now.** `shekyl-wss-q1b-bench`'s `assemble_once`
 timed the rebuild through #931; it now registers the rig's inputs outside the
@@ -1823,7 +1859,8 @@ The sibling-points question is answered on the layer-0 row in §11.8: the
 path types take points, and the circuit tape does not.
 
 *The sibling-points read (rule 30) — ANSWERED 2026-10-06, off
-`rust/shekyl-oxide/crypto/fcmps`.* The pins:
+`rust/shekyl-oxide/crypto/fcmps` at `e35b6383ac` (now `rust/shekyl-fcmp-membership`).*
+The pins:
 
 - `Circuit::first_layer` opens the *spent* output's `O`, `I`, `C` and `CM`
   as full points, then `tuple_member_of_list` over `{O.x, I.x, C.x, CM.x}`

@@ -46,9 +46,38 @@ import fsync_probe  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import armed_lever  # noqa: E402
 import owner_socket  # noqa: E402
+import posted_template  # noqa: E402
 
 ROOT = A.ROOT
 HERE = os.path.dirname(os.path.abspath(__file__))
+# A daemon's data directory is its account's alone: the daemon makes its own
+# that way and refuses an existing one others can enter
+# (`config.data-dir.exposed`; shekyl_os_account::OWNER_ONLY_DIR_MODE).
+DATA_DIR_MODE = 0o700
+
+
+def owner_dir(path):
+    """Make `path` owner-only, with any parent it lacks, and set an existing
+    `path` to that mode; return its absolute path.
+
+    The daemon also refuses a data directory under a directory any other
+    principal can write (`config.data-dir.ancestor-writable`), its account's
+    own group included. A directory made at the process umask is
+    group-writable where the umask is 002, and one others can enter where it
+    is 022. So every daemon data directory these harnesses make, and every
+    directory they make above one, comes from here. The directories above
+    the first that exists are the operator's; the daemon's refusal names
+    them."""
+    path = os.path.abspath(path)
+    missing = []
+    probe = path
+    while not os.path.isdir(probe):
+        missing.append(probe)
+        probe = os.path.dirname(probe)
+    for directory in reversed(missing):
+        os.mkdir(directory, DATA_DIR_MODE)
+    os.chmod(path, DATA_DIR_MODE)
+    return path
 
 
 def _fail(msg):
@@ -72,26 +101,22 @@ def _reserve_ports(n):
     return ports, socks
 
 
-def _rpc(port, method, params=None, timeout=60):
-    """One JSON-RPC 2.0 call to the daemon's `/json_rpc`. `params` is the
-    method's named object; None leaves it out. The raw reply: a `result`,
-    or an `error` whose code is the class and whose data the diagnostic."""
-    envelope = {"jsonrpc": "2.0", "id": 0, "method": method}
-    if params is not None:
-        envelope["params"] = params
-    body = json.dumps(envelope).encode()
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/json_rpc", data=body,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+def _rpc(socket_dir, method, params=None, timeout=60):
+    """One JSON-RPC 2.0 call to the daemon whose owner's socket is in
+    `socket_dir` (its `--rpc-socket-dir`). The owner's socket serves the
+    armed levers, submissions and mining work, which no plaintext listener
+    does (RT-W12). `params` is the method's named object; None leaves it
+    out. The raw reply: a `result`, or an `error` whose code is the class
+    and whose data the diagnostic."""
+    return owner_socket.json_rpc(socket_dir, method, params, timeout=timeout)
 
 
-def chain_count(port, timeout=60):
+def chain_count(socket_dir, timeout=60):
     """Blocks held, genesis included: the tip's height plus one.
 
     `chain_height` answers the tip's height, an ordinal.
     """
-    return _rpc(port, "chain_height", timeout=timeout)["result"]["height"] + 1
+    return _rpc(socket_dir, "chain_height", timeout=timeout)["result"]["height"] + 1
 
 
 def _dir_bytes(path, apparent):
@@ -318,7 +343,7 @@ def _peak_rss_bytes(pid):
     return None
 
 
-def _wait_rpc(port, timeout, proc=None):
+def _wait_rpc(socket_dir, timeout, proc=None):
     """Wait for the daemon's RPC to answer. Returns the timestamp, or None.
 
     `proc` makes a dead daemon fail fast: a process that exited will never
@@ -330,7 +355,7 @@ def _wait_rpc(port, timeout, proc=None):
             return None
         try:
             answered = isinstance(
-                _rpc(port, "daemon_status", timeout=5).get("result"), dict)
+                _rpc(socket_dir, "daemon_status", timeout=5).get("result"), dict)
             if answered:
                 return time.time()
         except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError):
@@ -352,15 +377,15 @@ def _stop(proc, timeout):
 class _RunningDaemon:
     """One shekyld: wait for RPC on enter, terminate (then kill) on exit."""
 
-    def __init__(self, proc, rpc_port, startup_timeout, shutdown_timeout):
+    def __init__(self, proc, socket_dir, startup_timeout, shutdown_timeout):
         self.proc = proc
-        self.rpc_port = rpc_port
+        self.socket_dir = socket_dir
         self.startup_timeout = startup_timeout
         self.shutdown_timeout = shutdown_timeout
         self.ready_at = None
 
     def __enter__(self):
-        self.ready_at = _wait_rpc(self.rpc_port, self.startup_timeout, self.proc)
+        self.ready_at = _wait_rpc(self.socket_dir, self.startup_timeout, self.proc)
         return self
 
     def __exit__(self, *exc):
@@ -376,23 +401,15 @@ class _RunningDaemon:
         return self.proc.pid
 
 
-def _await_posted(port, timeout):
-    """Wait until the daemon on `port` answers `block_template`: its node
-    has posted a template, so `dev_block_generate` will not be refused at
-    start. Fails the run when no template is posted within `timeout`."""
-    deadline = time.time() + timeout
-    last = None
-    while time.time() < deadline:
-        try:
-            resp = _rpc(port, "block_template")
-            if "result" in resp:
-                return
-            last = resp.get("error")
-        except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError) as e:
-            last = repr(e)
-        time.sleep(0.1)
-    _fail(f"the seed on 127.0.0.1:{port} posted no template within {timeout}s; "
-          f"last answer: {last}")
+def _await_posted(socket_dir, timeout):
+    """Wait until the daemon on the owner's socket in `socket_dir` has
+    posted a template, so `dev_block_generate` will not be refused at start
+    (`posted_template.py`). Fails the run when no template is posted within
+    `timeout`."""
+    try:
+        posted_template.await_posted_on_socket(socket_dir, timeout)
+    except RuntimeError as refused:
+        _fail(str(refused))
 
 
 def mining_address(timeout):
@@ -418,24 +435,25 @@ def mining_address(timeout):
         _fail(f"expected exactly one REGTEST_MINING_ADDR line from the emitter, found "
               f"{len(hits)}. The emitter passed but did not report an address, so there "
               f"is nothing to mine to.\n{proc.stdout[-2000:]}")
-    addr = hits[0]
-    if addr.count("/") != 2 or not addr.startswith("shekyl1"):
-        _fail(f"emitted address is not the expected three-segment form: {addr[:60]}...")
-    return addr
+    # The format has one judge: the emitter passes only when its address
+    # decodes through the daemon's regtest decoder, and the daemon refuses a
+    # `--mine-address` it cannot read. A shape test here would be a second
+    # copy of the format, stale on the next change to it.
+    return hits[0]
 
 
 def measure(args):
-    """Run the LMDB IBD baseline and emit an artifact, or refuse.
+    """Run the IBD measurement and emit an artifact, or refuse.
 
     The subject is what the artifact describes. The seed is fixture. The seed
     is reused across runs (generation dominates at the reference height); the
     subject is always wiped (an IBD from a partial chain is a different
     experiment).
     """
-    work = os.path.abspath(args.work_dir)
-    os.makedirs(work, exist_ok=True)
-    seed_dir = os.path.abspath(args.seed_dir or os.path.join(work, "seed"))
-    os.makedirs(seed_dir, exist_ok=True)
+    # The work directory and a seed kept from an earlier run are this
+    # script's own, so their mode is set here (`owner_dir`).
+    work = owner_dir(args.work_dir)
+    seed_dir = owner_dir(args.seed_dir or os.path.join(work, "seed"))
     daemon = daemon_executable(args.daemon)
     pre = A.measurement_preflight(daemon=daemon, work_dir=work,
         seed_dir=seed_dir, disk_class=args.disk_class)
@@ -445,10 +463,10 @@ def measure(args):
 
     subj_dir = os.path.join(work, "subject")
     shutil.rmtree(subj_dir, ignore_errors=True)
-    os.makedirs(subj_dir)
+    owner_dir(subj_dir)
     if args.fresh_seed:
         shutil.rmtree(seed_dir, ignore_errors=True)
-        os.makedirs(seed_dir)
+        owner_dir(seed_dir)
 
     # The control channel (§1.3a rule 2): the fsync probe on the subject's
     # filesystem from before the seed starts to after the sync ends, so the
@@ -480,11 +498,17 @@ def _measure_with_probe(args, work, seed_dir, daemon, addr, subj_dir):
     # (a fresh chain is a fresh data directory). The daemon takes no sync-mode
     # option (IG-Q4): its constant is DRS-D9's, and each run's durability is the
     # one its daemon reports at start.
-    common = ["--network", "regtest", "--dev-difficulty", "1", "--p2p-local",
+    # `--config-file none`: the default file is the machine's (`/etc/shekyl`),
+    # where a host's own regtest node keeps its settings.
+    common = ["--network", "regtest", "--config-file", "none",
+              "--dev-difficulty", "1", "--p2p-local",
               "--tor", "off", "--log-level", args.log_level]
-    (sp2p, srpc, bp2p, brpc), held = _reserve_ports(4)
+    (sp2p, bp2p), held = _reserve_ports(2)
     for sk in held:
         sk.close()
+    # Each role's owner socket, one directory for the run: a respawn of the
+    # role binds it again (a dead socket is replaced, a live one refused).
+    srpc, brpc = owner_socket.directory("seed"), owner_socket.directory("subject")
 
     def spawn(tag, d, argv_extra, offline=False):
         p2p, rpcp = (sp2p, srpc) if tag == "seed" else (bp2p, brpc)
@@ -496,9 +520,8 @@ def _measure_with_probe(args, work, seed_dir, daemon, addr, subj_dir):
         # it (`_readback_line`), and two daemons on one host no longer share
         # the binary's default log file.
         argv = [daemon] + common + ["--data-dir", d] + net + [
-            "--rpc-admin-listen", f"127.0.0.1:{rpcp}",
             "--log-file", os.path.join(work, f"{tag}.daemon.log")] + argv_extra + \
-            owner_socket.argv(tag)
+            ["--rpc-socket-dir", rpcp]
         with open(os.path.join(work, f"{tag}.argv"), "a", encoding="utf-8") as fh:
             fh.write(" ".join(argv) + "\n")
         # The SUBJECT's log is truncated; the seed's is appended. That asymmetry is
@@ -520,8 +543,8 @@ def _measure_with_probe(args, work, seed_dir, daemon, addr, subj_dir):
             log.close()
         return proc, argv
 
-    def running(proc, rpc_port):
-        return _RunningDaemon(proc, rpc_port, args.startup_timeout,
+    def running(proc, socket_dir):
+        return _RunningDaemon(proc, socket_dir, args.startup_timeout,
                               args.shutdown_timeout)
 
     # Genesis alone is height 1; N generated blocks leave height N+1.
@@ -540,7 +563,7 @@ def _measure_with_probe(args, work, seed_dir, daemon, addr, subj_dir):
         offline=True)
     with running(proc, srpc) as seed:
         if not seed.ready:
-            _fail(f"seed RPC on 127.0.0.1:{srpc} never came up "
+            _fail(f"seed RPC on its socket in {srpc} never came up "
                   f"(exited={seed.proc.poll()}); see {work}/seed.log and seed.argv")
         if not armed_lever.announced_since(seed_log, seed_from):
             _fail(f"the generating seed did not announce {armed_lever.ANNOUNCEMENT!r} "
@@ -562,7 +585,7 @@ def _measure_with_probe(args, work, seed_dir, daemon, addr, subj_dir):
         seed_reused = have_h > 1
         # A Rust seed posts its first template once its follower has looped
         # after open (the owner's state at open, by the declaration); a
-        # dev_block_generate sent before that post is refused `mine.not_synced`
+        # dev_block_generate sent before that post is refused `mine.syncing`
         # by a daemon whose RPC is already up. The regtest harness waits the same way
         # (`await_posted`).
         _await_posted(srpc, args.startup_timeout)
@@ -591,13 +614,13 @@ def _measure_with_probe(args, work, seed_dir, daemon, addr, subj_dir):
     proc, _ = spawn("seed", seed_dir, [])
     with running(proc, srpc) as seed:
         if not seed.ready:
-            _fail(f"networked seed RPC on 127.0.0.1:{srpc} never came up "
+            _fail(f"networked seed RPC on its socket in {srpc} never came up "
                   f"(exited={seed.proc.poll()}); see {work}/seed.log and seed.argv")
         subj_proc, subj_argv = spawn(
             "subject", subj_dir, ["--p2p-closed-peer", f"127.0.0.1:{sp2p}"])
         with running(subj_proc, brpc) as subj:
             if not subj.ready:
-                _fail(f"subject RPC on 127.0.0.1:{brpc} never came up "
+                _fail(f"subject RPC on its socket in {brpc} never came up "
                       f"(exited={subj.proc.poll()}); see {work}/subject.log and "
                       f"subject.argv. A non-offline daemon's startup is variable "
                       f"here (tens of seconds to minutes) and is EXCLUDED from the "

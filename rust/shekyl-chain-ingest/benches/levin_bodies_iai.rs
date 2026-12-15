@@ -29,15 +29,15 @@
 //! `shekyl-chain-sync-runtime`, so a change to the decoder selects both.
 //!
 //! An instruction count on the CI runner's x86, never a floor figure
-//! (rule 76).
+//! (rule 176).
 
 use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use shekyl_chain_sync_runtime::serve::serve_bodies;
 use shekyl_levin::{
-    notify, BucketReader, PortableMap, Received, RequestBodies, ResponseBodies,
-    DEFAULT_MAX_PACKET_SIZE,
+    notify, AnswerCommand, BucketReader, PortableMap, ReceiveCaps, Received, RequestBodies,
+    ResponseBodies, TipCaps,
 };
 
 #[path = "support/tail.rs"]
@@ -74,7 +74,14 @@ fn served(corpus: &[u8]) -> (Vec<[u8; 32]>, Vec<u8>) {
 fn framed(corpus: &[u8]) -> (BucketReader, Vec<u8>) {
     let (_, payload) = served(corpus);
     let mut reader = BucketReader::new();
-    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+    let caps = ReceiveCaps::new(TipCaps::of_empty_sections());
+    reader.complete_handshake(caps.clone());
+    // The answer this reader awaits, at its own size: the bench reads the
+    // frame, not the cap.
+    caps.await_answer(
+        AnswerCommand::Bodies,
+        u64::try_from(payload.len()).expect("a payload length fits u64"),
+    );
     (reader, notify(RESPONSE_BODIES, &payload))
 }
 

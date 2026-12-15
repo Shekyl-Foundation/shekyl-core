@@ -7,11 +7,12 @@
 //! [`ARCHIVAL_RETENTION_GATE2.md`](../../docs/design/ARCHIVAL_RETENTION_GATE2.md) §3.1
 //! and [`ARCHIVAL_TIMING_CONSTANTS.md`](../../docs/design/ARCHIVAL_TIMING_CONSTANTS.md).
 
-/// `k` — the slash grace after `H_close`, **in settlement epochs**: the
-/// slash fold for epoch `E` runs at the first block strictly above
-/// `H_slash_deadline(E) = last_block(E) + k·SEB = last_block(E + k)`
-/// ([`crate::SettlementSchedule::slash_deadline_height`]; `failure_window.rs`
-/// carries the connect-order coupling and the `k ≥ 1` floor const-assert).
+/// `k` — the slash grace after `H_close`, **in settlement epochs**.
+/// Epoch `E` folds in the block at
+/// `H_slash_deadline(E) = last_block(E) + k·SEB = last_block(E + k)`,
+/// the last block of epoch `E + k`
+/// ([`crate::SettlementSchedule::slash_due_at`]). `failure_window.rs`
+/// carries the connect-order coupling and the `k ≥ 1` floor const-assert.
 ///
 /// **Ratified `1` (DRS-E4, 2026-09-30): a persona gets one full settlement
 /// epoch after close to land one transaction.** That is what makes the slash
@@ -41,6 +42,17 @@
 /// asked of it. On the production pin the coupling is
 /// `SLASH_GRACE_EPOCHS · SETTLEMENT_EPOCH_BLOCKS ≥ CHALLENGE_RESPONSE_BLOCKS`.
 pub const SLASH_GRACE_EPOCHS: u64 = 1;
+
+// The grace is at least the response window on every schedule, forged
+// ones included, not only the shipped one `ArchivalParams::validate`
+// checks. A schedule's W₂ is `⌊SEB / W2_EPOCH_DIVISOR⌋`
+// (`SettlementSchedule::challenge_response_blocks`), so
+// `SLASH_GRACE_EPOCHS · SEB ≥ W₂` holds for every `SEB` exactly when
+// `SLASH_GRACE_EPOCHS · W2_EPOCH_DIVISOR ≥ 1`.
+const _: () = assert!(
+    SLASH_GRACE_EPOCHS.saturating_mul(W2_EPOCH_DIVISOR) >= 1,
+    "the slash grace is at least the response window on every schedule"
+);
 
 /// W₂ — blocks after a challenge's issuing block to accept its serve-credit
 /// response. **Pinned at one twentieth of a settlement epoch
@@ -125,7 +137,7 @@ pub const SLASH_GRACE_EPOCHS: u64 = 1;
 /// that). Raising W₂ then means **widening the band deliberately**, re-running
 /// the ruling rather than editing past the assert.
 ///
-/// **What is not a reopening trigger:** whether a rule-76 Pi-4 can serve ~97
+/// **What is not a reopening trigger:** whether a rule-176 Pi-4 can serve ~97
 /// concurrent rendezvous circuits. That reads like a W₂ question, is not one,
 /// and on inspection is not a question at all: `λ·D/E` ≈ 97 is *draws per block
 /// assigned to that block's producer*, a producer is a miner, and nobody mines
@@ -155,6 +167,14 @@ pub const CHALLENGE_RESPONSE_BLOCKS: u64 =
 /// Named rather than inline so a re-pin is a visible edit to a documented
 /// quantity instead of a digit change inside an expression.
 pub const W2_EPOCH_DIVISOR: u64 = 20;
+
+/// The drawable pairs of the economics simulation's mature network
+/// (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §12): the `D` the count rule's evidence
+/// runs at, and the one `PB-D1`'s shape 8 is pass/fail at
+/// (`DAEMON_REDB_STORE.md` §1.3a.7), 292 records a bundle and 584 a section.
+/// A chain that measures that block on a shorter epoch takes the `D` whose
+/// section budget at its epoch equals this `D`'s at the shipped one.
+pub const MATURE_NETWORK_PAIRS: u32 = 324_000;
 
 /// Lower and upper edge of the band the W₂ ruling defends.
 ///
@@ -262,11 +282,11 @@ pub enum SettlementEpochOverrideError {
 /// behind [`effective_settlement_epoch_blocks`] /
 /// [`arm_settlement_epoch_override_for_regtest`].
 ///
-/// Bounds rationale (rule 75): the lever exists only to *shorten* epochs
+/// Bounds rationale (rule 175): the lever exists only to *shorten* epochs
 /// so a regtest chain reaches close boundaries in minutes — a value above
 /// the genesis pin has no consumer and is rejected. The lower bound is the
 /// cap's: `SEB > D_max` is an invariant of every valid configuration on
-/// every nettype (`ARCHIVAL_PRUNED_DAEMON_MODE.md` Q2, rule 71), so a
+/// every nettype (`ARCHIVAL_PRUNED_DAEMON_MODE.md` Q2, rule 171), so a
 /// regtest that shortens the epoch below the production cap lowers the
 /// cap lever with it. The node's rule set names that cap through
 /// `CappedEpoch` (`RuleSet::with_levers`); this parser is the latch's

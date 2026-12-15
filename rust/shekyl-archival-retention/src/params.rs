@@ -10,7 +10,7 @@
 //! whose keys the consensus digest covers. Production reads only the
 //! shipped set, through [`archival_params`]; a node on another set forks
 //! itself off, so there is no CLI flag, configuration key or RPC for it
-//! (rules 71 and 83). The economics sim builds other sets and calls the
+//! (rules 171 and 83). The economics sim builds other sets and calls the
 //! same functions with them; [`ArchivalParams::validate`] is the door, so a
 //! sweep cannot build a set the shipped build would refuse.
 //!
@@ -185,6 +185,15 @@ pub enum ArchivalParamsError {
     /// A bond floor below 2 has no cover strictly inside one rung.
     #[error("bond floor {0} is below 2 atomic units")]
     BondFloorBelowTwo(u64),
+    /// At the most pairs and support members bonds can lock under this
+    /// floor, `u64::MAX ÷ floor` each, the section byte bound would pass
+    /// [`crate::SECTION_BYTES_MAX`] at one block an epoch: the caps built on
+    /// it would need a refusal for counts a chain under this set can hold
+    /// (`SO-D12u`, [`crate::section_byte_bound`]).
+    #[error(
+        "bond floor {0} lets the section byte bound pass SECTION_BYTES_MAX at the bondable maximum"
+    )]
+    SectionBoundTooLarge(u64),
 }
 
 /// [`ArchivalParams`]' serde wire: the same fields, converted through
@@ -270,6 +279,13 @@ impl ArchivalParams {
     /// Refuse a set the chain cannot run. Every check is a coupling the
     /// shipped build asserts at compile time, so a sweep is held to what
     /// production is.
+    ///
+    /// It checks the shipped schedule only. A forged or levered schedule
+    /// never reaches it: every schedule's couplings are checked by the
+    /// rule-set builder, `shekyl_chain_rules::CappedEpoch::new` (the reorg
+    /// cap inside the epoch and the seed epoch, the response window inside
+    /// the anchor depth), and the grace against the response window by the
+    /// compile-time assertion beside [`SLASH_GRACE_EPOCHS`].
     ///
     /// The W₂ band confines the epoch length: at the divisor of 20 and the
     /// band `[200, 500]`, an epoch is 4 000 to 10 000 blocks. A sweep past
@@ -369,6 +385,13 @@ impl ArchivalParams {
                 self.bond_floor_atomic,
             ));
         }
+        // After the floor, the cap multiple and the section multiple are
+        // checked: the bound's terms are then far inside `u128`.
+        if !crate::section_bytes::fits_at_bondable_max(self) {
+            return Err(ArchivalParamsError::SectionBoundTooLarge(
+                self.bond_floor_atomic,
+            ));
+        }
         Ok(())
     }
 
@@ -398,6 +421,54 @@ impl ArchivalParams {
 impl Default for ArchivalParams {
     fn default() -> Self {
         Self::SHIPPED
+    }
+}
+
+/// An [`ArchivalParams`] that [`ArchivalParams::validate`] accepted.
+///
+/// The fields of [`ArchivalParams`] are public, so a set built field by
+/// field is not known to be valid. Arithmetic proved only for a valid set
+/// reads one of these: a [`crate::ParamSet`]'s set, which the bonded
+/// counts ([`crate::DrawablePairs`], [`crate::SupportMembers`]) carry and
+/// the section byte bound reads from them, its terms held within
+/// [`crate::SECTION_BYTES_MAX`] at
+/// the bondable maximum by `validate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ValidArchivalParams(ArchivalParams);
+
+impl ValidArchivalParams {
+    /// The shipped set, valid at compile time.
+    pub const SHIPPED: Self = match Self::new(ArchivalParams::SHIPPED) {
+        Ok(valid) => valid,
+        Err(_) => panic!("config/consensus_constants.json's archival set fails validate"),
+    };
+
+    /// `params`, once [`ArchivalParams::validate`] accepts it.
+    ///
+    /// # Errors
+    ///
+    /// The first coupling `params` breaks.
+    pub const fn new(params: ArchivalParams) -> Result<Self, ArchivalParamsError> {
+        match params.validate() {
+            Ok(()) => Ok(Self(params)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The set.
+    #[must_use]
+    pub const fn params(&self) -> &ArchivalParams {
+        &self.0
+    }
+
+    /// The most drawable pairs, and the most support members, a chain
+    /// under this set can hold: `u64::MAX ÷ bond_floor_atomic`. Every pair
+    /// locks at least the floor for its shard, every complete tree at least
+    /// one floor, and every amount is a `u64`.
+    #[must_use]
+    pub const fn bondable_max(&self) -> u64 {
+        // `validate` refuses a floor below 2.
+        u64::MAX / self.0.bond_floor_atomic
     }
 }
 

@@ -9,10 +9,14 @@
 # grew a schedule predicate.
 #
 # Two crons, twelve hours from 03:00 and off the hour, where GitHub's
-# start delay is worst. `check_fuzz_inventory.py --plan` is the one place
-# a cron becomes the nightly run (every target, five minutes) or the
-# weekly run (the long targets, thirty minutes). The workflow declares
-# exactly the crons that planner knows.
+# start delay is worst, in schedule-fuzz-nightly.yml: it calls this file
+# on `dev`, at `dev`'s own ref, so dev is fuzzed under dev's copy of this
+# file (a schedule here would run main's copy over dev's tree), and hands it the
+# run the cron names as `cadence`: the nightly run (every target, five
+# minutes) or the weekly run (the long targets, thirty minutes).
+# `check_fuzz_inventory.py` holds the caller to exactly the crons its
+# planner knows, and `--plan` reads the run from `cadence`. Inside a call
+# the `github` context is the caller's, so the checkout names its ref.
 #
 # `fuzz-targets` checks out the branch and records the commit. Every later
 # job checks out that commit, so a dev that moves between jobs cannot
@@ -26,9 +30,16 @@
 name: nightly/fuzz
 
 on:
-  schedule:
-    - cron: "17 15 * * *"
-    - cron: "17 19 * * 0"
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "The run the caller's cron names: nightly or weekly."
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       plan:
@@ -62,19 +73,19 @@ env:
   # value. cargo-fuzz is pinned beside it and installed with `--locked`,
   # from source: a prebuilt musl cargo-fuzz builds the harness for musl,
   # where the address sanitizer is refused.
-  FUZZ_TOOLCHAIN: nightly-2026-04-01
+  FUZZ_TOOLCHAIN: nightly-2026-06-13
   CARGO_FUZZ_VERSION: 0.13.1
 
 jobs:
   fuzz-targets:
     # The run this event owes, read from the tree under test. The inventory
-    # check and both scripts' selftests run first. A dispatch naming
+    # check and the three scripts' selftests run first. A dispatch naming
     # `fuzz_target` narrows the list to it.
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # reads the tree and runs two selftests; no build
+    timeout-minutes: 10  # reads the tree and runs three selftests; no build
     strategy:
       matrix:
-        branch: ${{ fromJSON(inputs.ref && format('[{0}]', toJSON(inputs.ref)) || '["dev"]') }}
+        branch: ${{ fromJSON(inputs.ref && format('[{0}]', toJSON(inputs.ref)) || inputs.branch && format('[{0}]', toJSON(inputs.branch)) || '["dev"]') }}
     outputs:
       nightly: ${{ steps.lists.outputs.nightly }}
       weekly: ${{ steps.lists.outputs.weekly }}
@@ -86,21 +97,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ inputs.branch && (job.workflow_sha || inputs.branch) || matrix.branch }}
           persist-credentials: false
 
       - name: The inventory and the run's verdict, checked
         run: |
           set -eu
           python3 scripts/ci/check_fuzz_inventory.py --selftest
+          python3 scripts/ci/fuzz_coverage.py --selftest
           python3 scripts/ci/fuzz_run.py --selftest
           python3 scripts/ci/check_fuzz_inventory.py
 
       - id: lists
         name: The targets, their crates and this commit
         env:
-          FUZZ_SCHEDULE: ${{ github.event.schedule || '' }}
-          FUZZ_PLAN: ${{ inputs.plan || '' }}
+          FUZZ_PLAN: ${{ inputs.cadence || inputs.plan || '' }}
           FUZZ_TARGET: ${{ inputs.fuzz_target || '' }}
           FUZZ_BRANCH: ${{ matrix.branch }}
         run: |
@@ -128,11 +139,18 @@ jobs:
           ref: ${{ needs.fuzz-targets.outputs.commit }}
           persist-credentials: false
 
-      - name: Install the fuzzing toolchain
+      # The pinned stable toolchain is the default, and builds cargo-fuzz:
+      # its locked rustix takes a nightly for a compiler that allows the
+      # `rustc_*` layout attributes, and nightly-2026-06-13 refuses them.
+      # The harness builds on the fuzzing nightly beside it
+      # (`fuzz_run.py --build` runs `cargo +$FUZZ_TOOLCHAIN fuzz build`).
+      - name: Install the pinned toolchain
         uses: ./.github/actions/install-rust
         with:
-          toolchain: ${{ env.FUZZ_TOOLCHAIN }}
           components: ''
+
+      - name: Install the fuzzing toolchain
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
 
       - name: Install cargo-fuzz
         working-directory: ${{ runner.temp }}
@@ -253,6 +271,10 @@ jobs:
       issues: write
     steps:
       - uses: actions/github-script@v8
+        env:
+          # A call's jobs are named `<caller job> / <job>` in the caller's
+          # run; this reads its own call's, named as in a run of its own.
+          CALLER_JOB: ${{ inputs.branch }}
         with:
           script: |
             // A lane marked `perTarget` names its legs `<job> (<branch>, <target>)`.
@@ -260,7 +282,7 @@ jobs:
             // `/` read as `_`, the name `fuzz_run.leg_names` builds.
             const fuzzLines = [
               'Reproduce a crash in `rust/<crate>` with `cargo +nightly fuzz run <target> <input>`, the input being the crash artifact linked above. The fix lands with the input added to the crate\'s `fuzz/seeds/<target>/`, the committed regression corpus every run reads.',
-              'A red with no crash is a run that did not prove it fuzzed (under 1,000 executions, no final line, an empty corpus, or coverage under the floor) or a target whose crate did not build (its `fuzz-build` leg is red too); the job summary says which (`scripts/ci/fuzz_run.py`).',
+              'A red with no crash is a run that did not prove it fuzzed (under 1,000 executions, no final line, an empty corpus, or coverage under its floor past the allowance for an unchanged crate) or a target whose crate did not build (its `fuzz-build` leg is red too); the job summary says which, and a coverage miss says whether the crate\'s sources changed (`scripts/ci/fuzz_run.py`).',
             ];
             const lanes = {
               'fuzz': {
@@ -297,12 +319,14 @@ jobs:
             };
             const flat = (part) => part.replaceAll('/', '_');
             const { owner, repo } = context.repo;
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            const callPrefix = process.env.CALLER_JOB ? `${process.env.CALLER_JOB} / ` : '';
+            const jobs = (await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner,
               repo,
               run_id: context.runId,
               per_page: 100,
-            });
+            })).filter((job) => job.name.startsWith(callPrefix))
+              .map((job) => ({ ...job, name: job.name.slice(callPrefix.length) }));
             const red = jobs
               .filter((job) => job.conclusion === 'failure')
               .map((job) => /^(\S+) \((.+)\)$/.exec(job.name))

@@ -31,6 +31,37 @@ fn an_empty_store_holds_the_pinned_genesis_and_the_chain_handle_answers_it() {
     assert_eq!(node.handles().pool.broadcast_count().expect("pool"), 0);
     node.stop();
 }
+/// Every network's node opens an empty store by connecting that network's
+/// pinned genesis through the door, whatever its recipients file pays:
+/// eleven outputs on mainnet, stagenet and testnet, five on regtest. The
+/// other tests open regtest and testnet only. Red edit: a genesis rule that
+/// admits only one network's output count.
+#[test]
+fn every_networks_node_connects_its_own_pinned_genesis() {
+    for network in Network::ALL {
+        let dir = tempfile::tempdir().expect("temp");
+        let config = config_on(dir.path(), network.name(), &[]);
+        let node = Node::open(OpenArgs {
+            config: &config,
+            version: "test".to_owned(),
+            protocol_version: 1,
+            release_build: false,
+            supervisor: None,
+            progress: std::sync::Arc::new(|| {}),
+            request_stop: Arc::new(|| {}),
+            plan: test_plan(&config),
+        })
+        .unwrap_or_else(|e| panic!("{network}: a node opens on an empty store: {e}"));
+        let want = BlockHash::from_bytes(shekyl_rpc_types::genesis_hash_for(network));
+        let at = node
+            .handles()
+            .chain
+            .block_hash_at(BlockHeight::ZERO)
+            .expect("height 0");
+        assert_eq!(at.hash, Some(want), "{network}");
+        node.stop();
+    }
+}
 /// `Node::stop` waits, so it refuses to run inside a tokio runtime
 /// (`# Panics`); afterwards the node still stops from outside one. Red
 /// edit: drop the `debug_assert`.
@@ -114,6 +145,7 @@ fn stop_closes_the_store_withdraws_the_board_and_a_second_stop_is_a_no_op() {
         ApplyPolicy::Full,
         horizons,
         &GenesisPin::NONE,
+        &shekyl_chain_store::store::OpenProgress::none(),
     )
     .expect("the store closed, so it opens again");
     let snap = store.begin_read().expect("read");
@@ -145,7 +177,7 @@ fn a_requested_stop_publishes_no_end() {
 /// A `pow_hash` waiting on a hasher permit does not hold the facts
 /// lock: a chain read returns while that wait is in progress.
 ///
-/// [`shekyl_hash_budget::Budget::waiting`] is the signal. It rises
+/// [`shekyl_processor_budget::Budget::waiting`] is the signal. It rises
 /// inside `acquire`, which runs inside the read, so the chain read
 /// starts only once the slot guard would already be held. The permits
 /// stay held until that read returns, so a guard that spanned the wait
@@ -161,7 +193,7 @@ fn a_pow_hash_in_flight_does_not_hold_the_facts_lock() {
 
     use shekyl_daemon_rpc::chain_facts::ChainFacts;
     use shekyl_daemon_rpc::read_facts::{ChainReadFacts, PowAnswer, PowSeed};
-    use shekyl_hash_budget::Class;
+    use shekyl_processor_budget::Class;
 
     /// The hash thread has not reached its permit wait.
     const ENTER_BOUND: Duration = Duration::from_secs(5);
@@ -195,7 +227,9 @@ fn a_pow_hash_in_flight_does_not_hold_the_facts_lock() {
     // of hashing, which is the wait a chain read must not share. The loan
     // itself takes no permit.
     let held: Vec<_> = (0..budget.permits())
-        .map_while(|_| budget.try_acquire(Class::Chain))
+        .map_while(|_| {
+            shekyl_processor_budget::testing::HeldElsewhere::try_acquire(&budget, Class::Chain)
+        })
         .collect();
     assert!(
         budget.try_acquire(Class::CalcPow).is_none(),
@@ -279,6 +313,7 @@ fn a_newer_chain_file_is_refused_an_older_one_replaced_and_a_corrupt_one_kept() 
             protocol_version: 1,
             release_build: false,
             supervisor: None,
+            progress: std::sync::Arc::new(|| {}),
             request_stop: Arc::new(|| {}),
             plan: test_plan(&config),
         })
@@ -340,6 +375,7 @@ fn a_regtest_node_refuses_a_testnet_store_and_leaves_it_unwritten() {
             protocol_version: 1,
             release_build: false,
             supervisor: None,
+            progress: std::sync::Arc::new(|| {}),
             request_stop: Arc::new(|| {}),
             plan: test_plan(config),
         })
@@ -373,35 +409,96 @@ fn a_regtest_node_refuses_a_testnet_store_and_leaves_it_unwritten() {
         "a refused store keeps its modification time"
     );
 }
-/// A pool file at another version is recreated and the node starts. A
-/// pool file that is not a pool file is refused and kept. Red edit:
-/// refuse the version, or delete the corrupt file.
+/// Every entry of `dir`: its name, and for a file its bytes and
+/// modification time.
+fn directory(
+    dir: &std::path::Path,
+) -> std::collections::BTreeMap<std::ffi::OsString, Option<(Vec<u8>, std::time::SystemTime)>> {
+    std::fs::read_dir(dir)
+        .expect("the data directory")
+        .map(|entry| {
+            let entry = entry.expect("an entry");
+            let meta = entry.metadata().expect("its metadata");
+            let file = meta.is_file().then(|| {
+                (
+                    std::fs::read(entry.path()).expect("its bytes"),
+                    meta.modified().expect("its mtime"),
+                )
+            });
+            (entry.file_name(), file)
+        })
+        .collect()
+}
+
+/// A reader holding the chain file (the replay tool takes no daemon lock)
+/// stops the writable open, so the start refuses before it writes: the
+/// preflight and the open agree and the directory keeps its bytes and
+/// modification times. Red edit: drop the claim from the stores' checks.
 #[test]
-fn a_foreign_pool_file_is_recreated_and_a_corrupt_one_is_kept() {
-    use shekyl_chain_store::pool::POOL_SCHEMA_VERSION;
+fn a_start_a_live_reader_stops_writes_nothing_to_the_data_directory() {
     let dir = tempfile::tempdir().expect("temp");
-    let node = open_at(dir.path(), Arc::new(|| {}));
-    node.stop();
-    let pool = dir.path().join("pool.db");
-    put_pool_version(&pool, POOL_SCHEMA_VERSION.get() + 1);
-    let node = open_at(dir.path(), Arc::new(|| {}));
-    assert_eq!(node.handles().pool.broadcast_count().expect("pool"), 0);
-    node.stop();
-    let garbage = b"not a pool file";
-    std::fs::write(&pool, garbage).expect("overwrite");
+    open_at(dir.path(), Arc::new(|| {})).stop();
+    let reader = redb::Builder::new()
+        .open_read_only(dir.path().join("chain.db"))
+        .expect("a reader");
+    let before = directory(dir.path());
     let config = config_at(dir.path());
+    let preflight = Node::preflight(&config).expect_err("the preflight refuses a held store");
     let opened = Node::open(OpenArgs {
         config: &config,
         version: "test".to_owned(),
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     });
-    assert!(opened.is_err(), "a corrupt pool file is refused");
-    assert_eq!(std::fs::read(&pool).expect("still there"), garbage);
+    let refused = match opened {
+        Err(refused) => refused,
+        Ok(node) => {
+            node.stop();
+            panic!("a node opened over a store a reader holds");
+        }
+    };
+    assert_eq!(preflight.to_string(), refused.to_string());
+    assert_eq!(
+        directory(dir.path()),
+        before,
+        "a refused start wrote to the data directory"
+    );
+    drop(reader);
 }
+
+/// A chain store that is not there must be created, so a directory the
+/// account cannot write refuses the start before anything in it is
+/// written: the marker and the RPC files an earlier start left stay as
+/// they were. An account that may write anyway (root) is admitted. Red
+/// edit: drop `files_creatable` from `StoreSites::check`.
+#[cfg(unix)]
+#[test]
+fn a_store_the_directory_cannot_hold_refuses_before_anything_is_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    open_at(&data, Arc::new(|| {})).stop();
+    std::fs::remove_file(data.join(shekyl_daemon_config::marker::CHAIN_STORE_FILE))
+        .expect("the chain file");
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o500)).expect("read-only");
+    let probe = data.join("can-this-account-write");
+    let writable = std::fs::File::create(&probe).is_ok();
+    if writable {
+        std::fs::remove_file(&probe).expect("the probe");
+    }
+    let before = directory(&data);
+    let checked = Node::preflight(&config_at(&data));
+    let after = directory(&data);
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).expect("restored");
+    assert_eq!(checked.is_ok(), writable, "{checked:?}");
+    assert_eq!(after, before, "the preflight wrote to the data directory");
+}
+
 /// One regtest lever is filled from production on the other side and
 /// the node opens. A cap that is not strictly inside the epoch is
 /// refused. Red edit: require the two levers to be set together, or
@@ -416,6 +513,7 @@ fn one_archival_lever_opens_and_a_cap_outside_the_epoch_does_not() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })
@@ -436,6 +534,7 @@ fn one_archival_lever_opens_and_a_cap_outside_the_epoch_does_not() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&refused),
     });
@@ -446,7 +545,7 @@ fn one_archival_lever_opens_and_a_cap_outside_the_epoch_does_not() {
 }
 
 /// **The state at open reads the declaration, never the network** (rule
-/// 71; CS-Q2 step 8, Rick 2026-11-01). Both connectors off is `Offline`
+/// 171; CS-Q2 step 8, Rick 2026-11-01). Both connectors off is `Offline`
 /// and synced from open; clearnet on with no closed list is `Open` and
 /// has no view. The same declaration gives the same state on every
 /// network. Red edit: select the opening state by network, as
@@ -470,6 +569,7 @@ fn the_state_at_open_reads_the_declaration_not_the_network() {
                 protocol_version: 1,
                 release_build: false,
                 supervisor: None,
+                progress: std::sync::Arc::new(|| {}),
                 request_stop: Arc::new(|| {}),
                 plan: test_plan(&config),
             })

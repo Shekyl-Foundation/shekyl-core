@@ -5,8 +5,7 @@
 
 //! Consensus validation (`shekyl-chain-rules`, DRS-E6).
 //!
-//! One crate, one home for every consensus rule the C++ spread across
-//! `blockchain.cpp`, `tx_pool.cpp`, `cryptonote_core.cpp` and the LMDB layer.
+//! One crate, one home for every consensus rule.
 //! Two stages: [`form`] takes a candidate block, a `RuleSet` and a
 //! [`Substrate`] (clock, longhash — the world, not the chain) and yields a
 //! [`StructurallyValid`], stateless and outside any transaction;
@@ -135,6 +134,7 @@ mod genesis_pin;
 mod header_facts;
 mod header_ladder;
 mod header_path;
+mod lone;
 mod policy;
 mod reorg;
 mod rule_set;
@@ -163,10 +163,12 @@ pub mod relay_floor;
 
 pub use alt::{alt_against, AltChainView, AltValid, Fork, InvertedFork};
 pub use archival::{
-    admission_plan, closed_and_final, drawable_epoch_walked_back, remember_window_epochs,
-    shard_close, shard_close_height, Accrual, AdmissionPlan, AdmissionPlanFault, ArchivalDelta,
-    ClosedUniverse, DrawableDigestWrite, DrawableMemo, EpochClose, EpochGather, EpochIssues,
-    RecordWrite, RecordWriteKind, ReleasePreImage, Settlement, Slash, SupportIssue,
+    admission_plan, branch_span_section_sizes, closed_and_final, drawable_epoch_walked_back,
+    remember_window_epochs, shard_close, shard_close_height, span_section_sizes,
+    tip_covers_section, tip_section_sizes, Accrual, AdmissionPlan, AdmissionPlanFault,
+    ArchivalDelta, BranchSizesFault, ClaimRefused, ClaimedJoins, ClosedUniverse,
+    DrawableDigestWrite, DrawableMemo, EpochClose, EpochGather, EpochIssues, IncludingBlocks,
+    RecordWrite, RecordWriteKind, ReleasePreImage, SectionOf, Settlement, Slash, SupportIssue,
     SupportSettlement, WALK_BACK_EPOCHS,
 };
 pub use genesis_pin::GenesisPin;
@@ -206,6 +208,7 @@ pub use header_path::{
     bind_body, form_header, judge_header, judge_header_cheap, HeaderJudged, HeaderProspect,
     ProspectFault,
 };
+pub use lone::{judge_lone_against, judge_lone_stateless, AgainstPass, StatelessPass};
 pub use policy::{policy_form, PolicyRefused};
 pub use relay_floor::{
     fee_ladder_at, fee_operands_at, relay_floor_at, relay_floor_under, relay_floor_window,
@@ -240,8 +243,8 @@ pub use rules::tx_against::{
 };
 pub use rules::tx_bond::{bond_post_vin, release_last_served};
 pub use rules::tx_emission_against::{
-    emission_epoch_facts, EmissionEpochFacts, EmissionEpochSnapshot, EmissionEpochStanding,
-    EpochCloseBondFacts,
+    emission_epoch_facts, ClaimProofs, EmissionEpochFacts, EmissionEpochSnapshot,
+    EmissionEpochStanding, EmissionProofs, EpochCloseBondFacts,
 };
 pub use rules::{recorded, recorded_header};
 pub use shekyl_archival_retention::{CarriedBodies, DrawableEpoch, DrawableEpochError};
@@ -255,8 +258,8 @@ pub use trust::Trust;
 #[cfg(any(test, feature = "harness"))]
 pub use trust::HARNESS_NETWORK_ID;
 pub use validate::{
-    form, form_judged, judge_lone_stateless, judge_slot_stateless, tx_against, tx_form, validate,
-    validate_with_memo, FormClaims, StatelessPass,
+    form, form_judged, judge_slot_stateless, tx_against, tx_form, validate, validate_with_memo,
+    FormClaims,
 };
 pub use verdict::{refused, ChainValid, InvalidBlock, Locus, TxSlot, Verdict};
 pub use view::{

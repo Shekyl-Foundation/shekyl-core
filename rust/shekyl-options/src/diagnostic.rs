@@ -42,6 +42,11 @@ pub enum Code {
     ValueUnit,
     /// The value is not one of the row's words.
     ValueWord,
+    /// The map key is one its owner knows and this binary does not take:
+    /// a log subsystem the binary writes nothing under. Named apart from
+    /// [`Code::ValueWord`] because the key is real, only not this binary's
+    /// (Rick, 2026-11-28).
+    ValueKeyNotTaken,
     /// A placeholder in a command is not one the row names.
     ValuePlaceholder,
     /// The option needs another option that is not set.
@@ -67,6 +72,26 @@ pub enum Code {
     DataDirUnusable,
     /// Another daemon holds the data directory's lock.
     DataDirLocked,
+    /// The data directory exists and accounts other than the daemon's can
+    /// enter it (Unix: its mode has a group or other bit). It holds the
+    /// daemon's keys, a service's console key (`rpc-console.key`, the
+    /// host's administrator) among them, and the console's socket, so it is
+    /// the daemon's account's alone on its
+    /// own account, which the console socket's directory check enforces;
+    /// a directory above it is not counted. The daemon refuses it and never
+    /// changes a mode it did not create; the operator's fix is
+    /// `chmod 700` (Rick, 2026-11-22).
+    DataDirExposed,
+    /// A directory above the data directory can be written by an account
+    /// other than root and the daemon's, so that account could swap it for
+    /// a link and redirect the daemon's keys. The config file's ancestor
+    /// rule, with no exception for a sticky directory (Rick, 2026-11-23).
+    DataDirAncestorWritable,
+    /// A directory the daemon just made came out without the owner's own
+    /// bits because of the process umask. The daemon never changes a mode,
+    /// so it refuses and names the umask's owner digit, the part that caused
+    /// it (Rick, 2026-11-23).
+    DataDirUmask,
     /// The data directory's marker names another network.
     MarkerNetwork,
     /// The marker names this network with a different network id.
@@ -83,8 +108,6 @@ pub enum Code {
     BanFileLine,
     /// A runtime set names a row that is not marked runtime.
     RuntimeStartupOnly,
-    /// The service run mode is not available on this platform yet.
-    ServicePlatform,
     /// The service run mode was asked for outside the service manager.
     ServiceNoManager,
     /// The service run mode's machine-wide root is missing, mis-owned, or
@@ -120,12 +143,47 @@ pub enum Code {
     /// Another daemon of this user, network and instance answers at the
     /// owner's socket.
     SocketRunning,
+    /// This computer's service node for the network is there, so a
+    /// run-as-me default daemon does not start beside it (RT-16;
+    /// `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D5).
+    ServicePresent,
+    /// This computer's service node for the network is there and its
+    /// presence socket's queue is full (`EAGAIN`): present, so a run-as-me
+    /// default daemon does not start (RT-W14 §3.1; Rick, 2026-12-14).
+    ServicePresenceQueueFull,
+    /// This computer's service node for the network took the presence
+    /// check's connection and said no state in time: present.
+    ServicePresenceNoState,
+    /// This computer is shutting down (Windows): a run-as-me default daemon
+    /// does not start.
+    ServicePresenceShuttingDown,
+    /// The check for this computer's service node failed with an error it
+    /// does not name: present, until it can be told.
+    ServicePresenceError,
+    /// The check for this computer's service node was denied: a fault.
+    ServicePresenceDenied,
+    /// Something other than this computer's service node is at its place:
+    /// a fault.
+    ServicePresenceOwner,
+    /// This computer's service node says a state this build does not know:
+    /// a fault.
+    ServicePresenceState,
     /// Something that is not this user's daemon holds the owner's socket
     /// path.
     SocketImpostor,
     /// The number given as the owning connection is not an open, connected
     /// stream socket (`INPUT_GRAMMAR.md` IG-Q106).
     OwningConnectionUnusable,
+    /// `tor-onion-key-file` names no file. The start does not fall back to a
+    /// new onion: this node's onion is that key.
+    OnionKeyMissing,
+    /// `tor-onion-key-file` cannot be opened or read.
+    OnionKeyUnreadable,
+    /// An account other than this one and the superuser can read or write
+    /// `tor-onion-key-file`, or it is a link or not a regular file.
+    OnionKeyExposed,
+    /// `tor-onion-key-file` is not Tor's own `hs_ed25519_secret_key`.
+    OnionKeyNotAKey,
 }
 
 impl Code {
@@ -144,6 +202,7 @@ impl Code {
             Self::ValueRange => "config.value.range",
             Self::ValueUnit => "config.value.unit",
             Self::ValueWord => "config.value.word",
+            Self::ValueKeyNotTaken => "config.value.key-not-taken",
             Self::ValuePlaceholder => "config.value.placeholder",
             Self::ValueRequires => "config.value.requires",
             Self::ValueConflict => "config.value.conflict",
@@ -156,6 +215,9 @@ impl Code {
             Self::PathNoHome => "config.path.no-home",
             Self::DataDirUnusable => "config.data-dir.unusable",
             Self::DataDirLocked => "config.data-dir.locked",
+            Self::DataDirExposed => "config.data-dir.exposed",
+            Self::DataDirAncestorWritable => "config.data-dir.ancestor-writable",
+            Self::DataDirUmask => "config.data-dir.umask",
             Self::MarkerNetwork => "config.marker.network",
             Self::MarkerNetworkId => "config.marker.network-id",
             Self::MarkerMissing => "config.marker.missing",
@@ -164,7 +226,6 @@ impl Code {
             Self::BanFileUnreadable => "config.ban-file.unreadable",
             Self::BanFileLine => "config.ban-file.line",
             Self::RuntimeStartupOnly => "config.runtime.startup-only",
-            Self::ServicePlatform => "config.service.platform",
             Self::ServiceNoManager => "config.service.no-manager",
             Self::ServiceRoot => "config.service.root",
             Self::ServiceRendezvous => "config.service.rendezvous",
@@ -176,8 +237,20 @@ impl Code {
             Self::ServiceRendezvousKey => "config.service.rendezvous-key",
             Self::SocketDirPlatform => "config.socket-dir.platform",
             Self::SocketRunning => "config.socket.running",
+            Self::ServicePresent => "config.service.present",
+            Self::ServicePresenceQueueFull => "config.service.presence.queue-full",
+            Self::ServicePresenceNoState => "config.service.presence.no-state",
+            Self::ServicePresenceShuttingDown => "config.service.presence.shutting-down",
+            Self::ServicePresenceError => "config.service.presence.error",
+            Self::ServicePresenceDenied => "config.service.presence.denied",
+            Self::ServicePresenceOwner => "config.service.presence.owner",
+            Self::ServicePresenceState => "config.service.presence.state",
             Self::SocketImpostor => "config.socket.impostor",
             Self::OwningConnectionUnusable => "config.owning-connection.unusable",
+            Self::OnionKeyMissing => "config.onion-key.missing",
+            Self::OnionKeyUnreadable => "config.onion-key.unreadable",
+            Self::OnionKeyExposed => "config.onion-key.exposed",
+            Self::OnionKeyNotAKey => "config.onion-key.not-a-key",
         }
     }
 }
@@ -319,6 +392,12 @@ impl Diagnostic {
                 p("value"),
                 p("words")
             ),
+            Code::ValueKeyNotTaken => format!(
+                "`{}` does not take '{}' for `{opt}`; it takes {}",
+                p("binary"),
+                p("value"),
+                p("words")
+            ),
             Code::ValuePlaceholder => format!(
                 "the placeholder `{{{}}}` in `{opt}` is not one this command offers; it offers {}",
                 p("placeholder"),
@@ -331,17 +410,28 @@ impl Diagnostic {
                 p("networks"),
                 p("network")
             ),
-            Code::FileMissing => format!(
+            // The configuration file has its own remedy; any other file an
+            // option names is that option's to correct.
+            Code::FileMissing if opt == "config-file" => format!(
                 "the configuration file {} does not exist; create it, or name an existing file with `--config-file`",
+                p("path")
+            ),
+            Code::FileMissing => format!(
+                "`{opt}` names {}, which does not exist; create it, or name an existing file",
                 p("path")
             ),
             Code::FileUnreadable => {
                 format!("{} cannot be read: {}", p("path"), p("error"))
             }
-            Code::FilePermissions => format!(
-                "{} can be written by {}, who is not permitted to change the daemon's configuration; restrict it to {}",
+            Code::FilePermissions | Code::DataDirAncestorWritable => format!(
+                "{} can be written by {}, who is not permitted to change this {}; restrict it to {}",
                 p("path"),
                 p("principal"),
+                if matches!(self.code, Code::FilePermissions) {
+                    "configuration"
+                } else {
+                    "data directory"
+                },
                 p("permitted")
             ),
             Code::FileSecretReadable => format!(
@@ -362,6 +452,18 @@ impl Diagnostic {
             Code::DataDirLocked => format!(
                 "another daemon is using the data directory {}; stop it, or give this one a different `--data-dir`",
                 p("path")
+            ),
+            Code::DataDirExposed => format!(
+                "the data directory {} has mode {}, so other accounts on this host can enter it, and it holds the daemon's keys (a service's console key among them) and its console socket; make it this account's alone with `chmod 700 {}` (the daemon does not change a mode it did not set)",
+                p("path"),
+                p("mode"),
+                p("path")
+            ),
+            Code::DataDirUmask => format!(
+                "{} was created with mode {} because this process's umask ({}) removes the owner's own permission; start the daemon under a umask that keeps it, such as 077 (the daemon does not change a mode)",
+                p("path"),
+                p("mode"),
+                p("umask")
             ),
             Code::MarkerNetwork => format!(
                 "the data directory {} belongs to {}, and this daemon is starting on {}; start it on {}, or give it a different `--data-dir`",
@@ -401,12 +503,8 @@ impl Diagnostic {
             Code::RuntimeStartupOnly => format!(
                 "`{opt}` can only be set at startup; change it in the configuration file and restart"
             ),
-            Code::ServicePlatform => format!(
-                "`{opt}` is not available on this platform yet: {}",
-                p("reason")
-            ),
             Code::ServiceNoManager => format!(
-                "`{opt}` is for the Windows service manager; install the service and start it with the service manager"
+                "`{opt}` is for the Windows service manager, which starts the installed service; to run the node in this window, leave `{opt}` out"
             ),
             Code::ServiceRoot => format!(
                 "the service root {} cannot be used: {}; the installer creates it with the right owner and access",
@@ -419,8 +517,9 @@ impl Diagnostic {
                 p("path")
             ),
             Code::SocketDirNone => format!(
-                "this account has no session directory ({}) to hold the owner's socket, so a daemon run as this user cannot start here; run it unattended with `--service`, keep this user's session past logout with `loginctl enable-linger`, or name a directory you own with `--rpc-socket-dir`",
-                p("looked")
+                "this account has no session directory ({}) to hold the owner's socket, so a daemon run as this user cannot start here; {}",
+                p("looked"),
+                p("ways")
             ),
             Code::SocketDirUnusable => format!(
                 "the owner's socket directory {} cannot be used: {}; it must be a local directory owned by this account with mode 0700",
@@ -458,6 +557,45 @@ impl Diagnostic {
                 p("instance"),
                 p("path")
             ),
+            Code::ServicePresent => format!(
+                "a Shekyl node is already running on this computer as a service for {} ({}); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`",
+                p("network"),
+                p("state")
+            ),
+            Code::ServicePresenceQueueFull => format!(
+                "a Shekyl node runs on this computer as a service for {}, and its presence socket's queue is full ({}); a node run as this user does not start beside it",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceNoState => format!(
+                "a Shekyl node runs on this computer as a service for {}, and it did not say its state in time ({}); a node run as this user does not start beside it",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceShuttingDown => format!(
+                "this computer is shutting down ({}); a node run as this user does not start",
+                p("found")
+            ),
+            Code::ServicePresenceError => format!(
+                "the check for a Shekyl node running on this computer as a service for {} failed ({}); a node run as this user does not start until the check can tell",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceDenied => format!(
+                "the check for a Shekyl node running on this computer as a service for {} was denied ({}); a node run as this user does not start until it can check",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceOwner => format!(
+                "something other than this computer's Shekyl service node for {} is at its place ({}); a node run as this user does not start; remove it once you know what put it there",
+                p("network"),
+                p("found")
+            ),
+            Code::ServicePresenceState => format!(
+                "this computer's Shekyl service node for {} says a state this build does not know ({}); a node run as this user does not start beside it",
+                p("network"),
+                p("found")
+            ),
             Code::SocketImpostor => format!(
                 "the owner's socket path {} is held by something that is not this account's daemon ({}); remove it once you know what put it there",
                 p("path"),
@@ -467,6 +605,25 @@ impl Diagnostic {
                 "`{opt}` {} cannot be the owning connection: {}; the process that starts the daemon passes one end of a connected stream socket pair it created, inherited by the daemon",
                 p("value"),
                 p("found")
+            ),
+            Code::OnionKeyMissing => format!(
+                "`{opt}` {} does not exist; this node's onion is that key, so the start does not fall back to a new onion",
+                p("path")
+            ),
+            Code::OnionKeyUnreadable => format!(
+                "`{opt}` {} cannot be read: {}",
+                p("path"),
+                p("error")
+            ),
+            Code::OnionKeyExposed => format!(
+                "`{opt}` {} {}; only this account and the superuser may reach it, so it is refused, not repaired",
+                p("path"),
+                p("why")
+            ),
+            Code::OnionKeyNotAKey => format!(
+                "`{opt}` {} {}; it must be Tor's own hs_ed25519_secret_key",
+                p("path"),
+                p("why")
             ),
         };
         format!("{what} [{} from {}]", self.code, self.source)
@@ -541,6 +698,7 @@ mod tests {
             Code::ValueRange,
             Code::ValueUnit,
             Code::ValueWord,
+            Code::ValueKeyNotTaken,
             Code::ValuePlaceholder,
             Code::ValueRequires,
             Code::ValueConflict,
@@ -553,6 +711,9 @@ mod tests {
             Code::PathNoHome,
             Code::DataDirUnusable,
             Code::DataDirLocked,
+            Code::DataDirExposed,
+            Code::DataDirAncestorWritable,
+            Code::DataDirUmask,
             Code::MarkerNetwork,
             Code::MarkerNetworkId,
             Code::MarkerMissing,
@@ -561,7 +722,6 @@ mod tests {
             Code::BanFileUnreadable,
             Code::BanFileLine,
             Code::RuntimeStartupOnly,
-            Code::ServicePlatform,
             Code::ServiceNoManager,
             Code::ServiceRoot,
             Code::ServiceRendezvous,
@@ -573,8 +733,20 @@ mod tests {
             Code::ReplaceReadOnly,
             Code::ServiceRendezvousKey,
             Code::SocketRunning,
+            Code::ServicePresent,
+            Code::ServicePresenceQueueFull,
+            Code::ServicePresenceNoState,
+            Code::ServicePresenceShuttingDown,
+            Code::ServicePresenceError,
+            Code::ServicePresenceDenied,
+            Code::ServicePresenceOwner,
+            Code::ServicePresenceState,
             Code::SocketImpostor,
             Code::OwningConnectionUnusable,
+            Code::OnionKeyMissing,
+            Code::OnionKeyUnreadable,
+            Code::OnionKeyExposed,
+            Code::OnionKeyNotAKey,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for code in all {

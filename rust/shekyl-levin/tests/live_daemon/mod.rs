@@ -11,7 +11,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -22,22 +22,31 @@ use shekyl_levin::{
     COMMAND_HANDSHAKE,
 };
 
+#[path = "../support/owner_rpc.rs"]
+mod owner_rpc;
+
 #[path = "../support/owner_socket_dir.rs"]
 mod owner_socket_dir;
+
+#[path = "../support/sealed_stream.rs"]
+pub mod sealed_stream;
+
+use sealed_stream::SealedStream;
 
 pub struct Daemon {
     pub child: Child,
     pub data_dir: PathBuf,
-    /// The owner's socket directory. Not under [`Self::data_dir`]: that
-    /// path is too long for `sun_path` on macOS.
-    socket_dir: PathBuf,
+    /// The owner's socket directory, where a test calls the daemon's RPC
+    /// ([`rpc_body`]). Not under [`Self::data_dir`]: that path is too long
+    /// for `sun_path` on macOS.
+    pub socket_dir: PathBuf,
     pub p2p_port: u16,
-    pub rpc_port: u16,
 }
 
 impl Daemon {
-    /// Spawn the daemon on a fresh data directory, clearnet listener and
-    /// admin listener on loopback, Tor off, and wait until it answers.
+    /// Spawn the daemon on a fresh data directory, clearnet listener on
+    /// loopback, its owner's socket in a private directory, Tor off, and
+    /// wait until it answers.
     pub fn start(test: &str) -> Self {
         Self::start_with(test, None, "warn")
     }
@@ -46,6 +55,16 @@ impl Daemon {
     /// `descriptor_limit` (Unix: `ulimit -n` in the shell that execs the
     /// daemon, so nothing but the child is limited) and the log level given.
     pub fn start_with(test: &str, descriptor_limit: Option<u64>, log_level: &str) -> Self {
+        Self::start_with_options(test, descriptor_limit, log_level, &[])
+    }
+
+    /// [`Self::start_with`], with `options` after the rig's own.
+    pub fn start_with_options(
+        test: &str,
+        descriptor_limit: Option<u64>,
+        log_level: &str,
+        options: &[&str],
+    ) -> Self {
         let bin = PathBuf::from(std::env::var_os("SHEKYLD_BIN").unwrap_or_else(|| {
             panic!(
                 "SHEKYLD_BIN not set. Build the daemon and run e.g. \
@@ -53,13 +72,13 @@ impl Daemon {
                  --test {test} -- --ignored --nocapture"
             )
         }));
-        // One draw. Two probes of port 0 can return the same number, and
-        // the daemon dies if its admin listener and its clearnet listener
-        // are that number.
-        let [rpc_port, p2p_port] = distinct_ports();
-        let data_dir = std::env::temp_dir().join(format!("shekyl-{test}-{p2p_port}"));
+        let p2p_port = free_port();
+        let data_dir = shekyl_os_account::test_fixture::path(&format!("{test}-{p2p_port}"))
+            .expect("a fixture path");
         drop(std::fs::remove_dir_all(&data_dir));
-        std::fs::create_dir_all(&data_dir).expect("create data dir");
+        // Made as the daemon makes a data directory: it refuses an existing
+        // one other accounts can enter (`config.data-dir.exposed`).
+        shekyl_os_account::create_account_dir_all(&data_dir).expect("create data dir");
         let log = std::fs::File::create(data_dir.join("daemon.log")).expect("daemon log");
         // A short private directory, not under `data_dir` (`sun_path`).
         let socket_dir = owner_socket_dir::owner_socket_dir(p2p_port);
@@ -68,17 +87,19 @@ impl Daemon {
         // constant (`out-peers` is a rejected row). Regtest's default is the
         // managed Tor; `--tor off` keeps this rig clearnet-only
         // (DAEMON_CONFIG_CUTOVER.md §5.1).
-        let args = [
+        let rig = [
             "--network",
             "regtest",
             "--tor",
             "off",
+            // The default file is the machine's (`/etc/shekyl`); a host
+            // that runs a regtest node keeps its settings there.
+            "--config-file",
+            "none",
             "--dev-difficulty",
             "1",
             "--clearnet-listen",
             &format!("127.0.0.1:{p2p_port}"),
-            "--rpc-admin-listen",
-            &format!("127.0.0.1:{rpc_port}"),
             "--data-dir",
             data_dir.to_str().expect("utf8 data dir"),
             "--log-file",
@@ -88,10 +109,11 @@ impl Daemon {
             "--rpc-socket-dir",
             socket_dir.to_str().expect("utf8 socket dir"),
         ];
+        let args: Vec<&str> = rig.iter().copied().chain(options.iter().copied()).collect();
         let mut command = match descriptor_limit {
             None => {
                 let mut c = Command::new(&bin);
-                c.args(args);
+                c.args(&args);
                 c
             }
             Some(limit) => {
@@ -103,7 +125,7 @@ impl Daemon {
                     .arg("sh")
                     .arg(limit.to_string())
                     .arg(&bin)
-                    .args(args);
+                    .args(&args);
                 c
             }
         };
@@ -118,7 +140,6 @@ impl Daemon {
             data_dir,
             socket_dir,
             p2p_port,
-            rpc_port,
         };
         d.await_ready();
         d
@@ -134,7 +155,7 @@ impl Daemon {
     }
 
     fn await_ready(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
                 let out =
@@ -145,7 +166,8 @@ impl Daemon {
                     tail.into_iter().rev().collect::<Vec<_>>().join("\n")
                 );
             }
-            if rpc_ok(self.rpc_port) && TcpStream::connect(("127.0.0.1", self.p2p_port)).is_ok() {
+            if rpc_ok(&self.socket_dir) && TcpStream::connect(("127.0.0.1", self.p2p_port)).is_ok()
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -197,21 +219,17 @@ pub fn distinct_ports<const N: usize>() -> [u16; N] {
     ports
 }
 
-pub fn rpc_ok(rpc_port: u16) -> bool {
-    let Ok(mut s) = TcpStream::connect(("127.0.0.1", rpc_port)) else {
-        return false;
-    };
-    drop(s.set_read_timeout(Some(Duration::from_secs(2))));
-    let body = r#"{"jsonrpc":"2.0","id":0,"method":"daemon_status"}"#;
-    let req = format!(
-        "POST /json_rpc HTTP/1.1\r\nHost: 127.0.0.1:{rpc_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    if s.write_all(req.as_bytes()).is_err() {
-        return false;
-    }
-    let mut buf = Vec::new();
-    s.read_to_end(&mut buf).is_ok() && String::from_utf8_lossy(&buf).contains("\"height\"")
+/// The body of a `json_rpc` call of `method` with no parameters on the
+/// daemon whose owner's socket is in `socket_dir`, or `None` when the daemon
+/// did not answer.
+pub fn rpc_body(socket_dir: &Path, method: &str) -> Option<String> {
+    owner_rpc::json_rpc_body(socket_dir, method)
+}
+
+/// Whether the daemon whose owner's socket is in `socket_dir` answers
+/// `daemon_status` with a height.
+pub fn rpc_ok(socket_dir: &Path) -> bool {
+    rpc_body(socket_dir, "daemon_status").is_some_and(|body| body.contains("\"height\""))
 }
 
 /// Why a simulated peer could not reach the daemon.
@@ -350,7 +368,10 @@ pub fn spawn_peer(
         drop(stream.set_read_timeout(Some(Duration::from_millis(500))));
         drop(stream.set_write_timeout(Some(Duration::from_secs(10))));
         drop(stream.set_nodelay(true));
-        let mut s = stream;
+        // A daemon past its ceiling closes the socket here.
+        let Ok(mut s) = SealedStream::open(stream, &regtest_network_id()) else {
+            return PeerOutcome::Closed;
+        };
         let mut reader = BucketReader::new();
         let req = HandshakeRequest {
             node_data: BasicNodeData {
@@ -374,6 +395,7 @@ pub fn spawn_peer(
             return PeerOutcome::Failed;
         }
         let mut buf = [0u8; 8192];
+        let mut pending = Vec::new();
         let outcome = |shaken: bool| {
             if shaken {
                 PeerOutcome::Admitted
@@ -394,17 +416,18 @@ pub fn spawn_peer(
                     Err(_) => return outcome(shook.load(Ordering::SeqCst)),
                 }
             }
-            match s.read(&mut buf) {
-                Ok(0) => return outcome(shook.load(Ordering::SeqCst)),
-                Ok(n) => {
-                    if reader.feed(&buf[..n]).is_err() {
-                        return outcome(shook.load(Ordering::SeqCst));
-                    }
+            if pending.is_empty() {
+                match s.read(&mut buf) {
+                    Ok(0) => return outcome(shook.load(Ordering::SeqCst)),
+                    Ok(n) => pending.extend_from_slice(&buf[..n]),
+                    Err(ref e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::TimedOut => {}
+                    Err(_) => return outcome(shook.load(Ordering::SeqCst)),
                 }
-                Err(ref e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(_) => return outcome(shook.load(Ordering::SeqCst)),
+            }
+            if !pending.is_empty() && reader.feed_pending(&mut pending).is_err() {
+                return outcome(shook.load(Ordering::SeqCst));
             }
         }
         outcome(shook.load(Ordering::SeqCst))

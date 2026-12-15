@@ -615,7 +615,7 @@ struct InFlight {
     bulk: bool,
 }
 
-/// Spawn-time configuration ([`Actor::Args`]).
+/// What [`TorControlClient::launch`] starts the actor from.
 pub struct TorControlClientConfig {
     /// How the actor obtains its control port — spawn-and-own `tor`, or attach to a
     /// running one. The **launch mode** is the thing that varies, not a nullable
@@ -642,15 +642,6 @@ pub enum TorLaunch {
         control_addr: SocketAddr,
         /// Path to `DataDirectory/control_auth_cookie`.
         cookie_path: PathBuf,
-    },
-    /// A control connection that is already open and authenticated, with no process
-    /// behind it the actor owns: the unit tests' fake tor. Test builds only.
-    #[cfg(test)]
-    Connected {
-        /// The fake tor's replies and events.
-        read: ControlRead,
-        /// Where the actor writes its commands.
-        write: ControlWrite,
     },
 }
 
@@ -817,9 +808,9 @@ pub struct ManagedTor {
     pub(crate) leak: Option<launch::LeakTorEnd>,
 }
 
-/// How long a managed launch waits for tor's first reply (`GETINFO version`),
-/// the actor's startup. The actor cannot be stopped until its startup ends,
-/// so this wait is the owner's to end.
+/// How long a managed launch waits for tor's first reply (`GETINFO version`).
+/// [`TorControlClient::launch`] waits it before the actor exists, so this
+/// wait is the owner's to end.
 #[derive(Debug)]
 pub enum HandshakeWait {
     /// Each read up to `HANDSHAKE_READ_TIMEOUT` (30 s).
@@ -1180,22 +1171,47 @@ impl BootstrapReadiness {
     }
 }
 
-impl Actor for TorControlClient {
-    type Args = TorControlClientConfig;
-    type Error = ControlError;
+/// A control connection the actor arms on: a managed tor that answered its
+/// first reply, or an attached control port that authenticated. Only
+/// [`TorControlClient::launch`] makes one, after every step that can fail, so
+/// the actor's start cannot fail. (Test builds also make one for the unit
+/// tests' fake tor, whose connection is open from the start.)
+pub struct Driveable {
+    read: ControlRead,
+    write: ControlWrite,
+    framer: ReplyFramer,
+    events: EventSink,
+    readiness: BootstrapReadiness,
+    child: Option<TorChild>,
+}
 
-    async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
+impl TorControlClient {
+    /// Launch or attach, and spawn the actor once tor answers.
+    ///
+    /// Managed: spawn tor with its end of the control connection and confirm it
+    /// answers. Attached: connect to the given port and authenticate. Every step
+    /// that can fail runs here, before the actor exists, and its error comes back
+    /// to the caller. A start error would reach kameo instead, which logs every
+    /// one as a panic (`ActorStopReason::Panicked`, at `ERROR`), so a refusal
+    /// such as [`ControlError::Abandoned`] would read as a crash. Work added to
+    /// the start that can fail goes here, never into `on_start`.
+    ///
+    /// A managed tor that fails its first reply is killed and reaped before the
+    /// error returns. A launch dropped while it waits leaves its tor to
+    /// `kill_on_drop`.
+    ///
+    /// # Errors
+    /// The launch's own [`ControlError`]: [`ControlError::Spawn`] or
+    /// [`ControlError::SystemDirectory`] when tor could not be started,
+    /// [`ControlError::Abandoned`] when the owner ended the wait
+    /// ([`HandshakeWait::Until`]), and the handshake's read and status errors.
+    pub async fn launch(config: TorControlClientConfig) -> Result<ActorRef<Self>, ControlError> {
         let TorControlClientConfig {
             launch,
             events,
             readiness,
-        } = args;
-
-        // Managed: spawn tor with its end of the control connection, and confirm it
-        // answers. Attached: connect to the given port and authenticate. The poll and
-        // every command after that are identical; the mode-specific steps are the
-        // spawn and `on_stop`'s kill (managed only).
-        let (control_addr, cookie_path) = match launch {
+        } = config;
+        let (read, write, framer, child) = match launch {
             TorLaunch::Managed(mut managed) => {
                 let wait = std::mem::replace(&mut managed.handshake, HandshakeWait::Bounded);
                 let (mut child, mut read, mut write) = spawn_managed_tor(managed).await?;
@@ -1207,37 +1223,63 @@ impl Actor for TorControlClient {
                     kill_and_reap(&mut child.child).await;
                     return Err(e);
                 }
-                return Ok(Self::arm(
-                    &actor_ref,
-                    read,
-                    write,
-                    framer,
-                    events,
-                    readiness,
-                    Some(child),
-                ));
+                (read, write, framer, Some(child))
             }
             TorLaunch::Attached {
                 control_addr,
                 cookie_path,
-            } => (control_addr, cookie_path),
-            #[cfg(test)]
-            TorLaunch::Connected { read, write } => {
-                return Ok(Self::arm(
-                    &actor_ref,
-                    read,
-                    write,
-                    ReplyFramer::default(),
-                    events,
-                    readiness,
-                    None,
-                ));
+            } => {
+                let (read, write, framer) = handshake(control_addr, &cookie_path).await?;
+                (read, write, framer, None)
             }
         };
+        Ok(<Self as kameo::actor::Spawn>::spawn(Driveable {
+            read,
+            write,
+            framer,
+            events,
+            readiness,
+            child,
+        }))
+    }
 
-        let (reader, writer, framer) = handshake(control_addr, &cookie_path).await?;
+    /// The actor on a control connection that is already open and authenticated,
+    /// with no process behind it the actor owns: the unit tests' fake tor.
+    #[cfg(test)]
+    pub(crate) fn connected(
+        read: ControlRead,
+        write: ControlWrite,
+        events: EventSink,
+        readiness: BootstrapReadiness,
+    ) -> ActorRef<Self> {
+        <Self as kameo::actor::Spawn>::spawn(Driveable {
+            read,
+            write,
+            framer: ReplyFramer::default(),
+            events,
+            readiness,
+            child: None,
+        })
+    }
+}
+
+impl Actor for TorControlClient {
+    type Args = Driveable;
+    /// The start only arms: everything that can fail ran in
+    /// [`TorControlClient::launch`].
+    type Error = std::convert::Infallible;
+
+    async fn on_start(args: Self::Args, actor_ref: ActorRef<Self>) -> Result<Self, Self::Error> {
+        let Driveable {
+            read,
+            write,
+            framer,
+            events,
+            readiness,
+            child,
+        } = args;
         Ok(Self::arm(
-            &actor_ref, reader, writer, framer, events, readiness, None,
+            &actor_ref, read, write, framer, events, readiness, child,
         ))
     }
 
@@ -2105,11 +2147,7 @@ mod socks_port_arg {
 /// The actor against a fake tor on an in-memory connection, in the unit gate.
 #[cfg(test)]
 mod fake_tor {
-    use super::{
-        BootstrapReadiness, Command, EventSink, TorControlClient, TorControlClientConfig,
-        TorLaunch, EVENT_QUEUE_EVENTS,
-    };
-    use kameo::actor::Spawn;
+    use super::{BootstrapReadiness, Command, EventSink, TorControlClient, EVENT_QUEUE_EVENTS};
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
@@ -2151,14 +2189,7 @@ mod fake_tor {
         let (read, write) = tokio::io::split(ours);
         let (events, mut received) = EventSink::bounded();
         let (readiness, _ready) = BootstrapReadiness::new();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
-            launch: TorLaunch::Connected {
-                read: Box::pin(read),
-                write: Box::pin(write),
-            },
-            events,
-            readiness,
-        });
+        let actor = TorControlClient::connected(Box::pin(read), Box::pin(write), events, readiness);
 
         let reply = tokio::time::timeout(
             STEP_BOUND,
@@ -2203,7 +2234,6 @@ mod live_tests {
         BootstrapReadiness, Command, DeathSignal, DiskWrites, EventSink, ManagedTor,
         TorControlClient, TorControlClientConfig, TorExit, TorLaunch,
     };
-    use kameo::actor::Spawn;
     use std::net::{SocketAddr, TcpListener};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command as ProcCommand, Stdio};
@@ -2351,14 +2381,16 @@ mod live_tests {
         // poll task runs harmlessly against `DisableNetwork 1` (never reaches Ready) and
         // is aborted on drop. Keep the receiver alive so the poll task doesn't stop early.
         let (readiness, _ready_rx) = BootstrapReadiness::new();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Attached {
                 control_addr: tor.control_addr,
                 cookie_path: tor.cookie_path.clone(),
             },
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
 
         // GETINFO version: proves the handshake (on_start), the DelegatedReply
         // correlation, and the read loop end-to-end against real Tor.
@@ -2411,7 +2443,7 @@ mod live_tests {
         let (events, _events) = EventSink::bounded();
         let (readiness, mut ready_rx) = BootstrapReadiness::new();
         let (exit_tx, exit_rx) = oneshot::channel();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
                 data_dir: dir.path().to_path_buf(),
@@ -2426,7 +2458,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
 
         // Bootstrap first — intro-point circuits need a working network.
         let deadline = Instant::now() + Duration::from_secs(180);
@@ -2565,7 +2599,7 @@ mod live_tests {
         let (readiness, _ready_rx) = BootstrapReadiness::new();
         let (events, _events) = EventSink::bounded();
         let (exit_tx, exit_rx) = oneshot::channel();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
                 data_dir: data_dir.clone(),
@@ -2579,7 +2613,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
         // A handshake means tor has finished reading its configuration.
         let reply = actor
             .ask(Command::GetInfo(vec!["version".to_owned()]))
@@ -2640,7 +2676,7 @@ mod live_tests {
         let (readiness, _ready_rx) = BootstrapReadiness::new();
         let (events, _events) = EventSink::bounded();
         let (exit_tx, exit_rx) = oneshot::channel();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
                 data_dir: dir.path().to_path_buf(),
@@ -2654,7 +2690,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
         let reply = actor
             .ask(Command::GetInfo(vec!["config-text".to_owned()]))
             .await
@@ -2700,6 +2738,7 @@ mod live_tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY"]
+    #[allow(unsafe_code)]
     async fn the_managed_tor_inherits_its_control_end_and_nothing_else() {
         use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2715,7 +2754,7 @@ mod live_tests {
         let (readiness, _ready_rx) = BootstrapReadiness::new();
         let (events, _events) = EventSink::bounded();
         let (exit_tx, exit_rx) = oneshot::channel();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
                 data_dir: data_dir.clone(),
@@ -2729,7 +2768,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
         let reply = actor
             .ask(Command::GetInfo(vec!["version".to_owned()]))
             .await
@@ -2794,7 +2835,7 @@ mod live_tests {
         let (exit_tx, exit_rx) = oneshot::channel();
         let (events, mut received) = EventSink::bounded();
         let (readiness, mut ready_rx) = BootstrapReadiness::new();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
                 data_dir: dir.path().to_path_buf(),
@@ -2808,7 +2849,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
         let version = actor
             .ask(Command::GetInfo(vec!["version".to_owned()]))
             .await
@@ -2879,14 +2922,12 @@ mod live_tests {
                     ..
                 } => circuit = true,
                 TorEvent::Log(_) => notice = true,
-                TorEvent::HsDesc(desc) => {
-                    if desc.address.as_ref() == Some(&service_id) {
-                        upload |= desc.action == HsDescAction::Upload;
-                        triggered = rounds
-                            .observe(desc)
-                            .iter()
-                            .any(|mark| matches!(mark, RoundMark::FirstUploaded { .. }));
-                    }
+                TorEvent::HsDesc(desc) if desc.address.as_ref() == Some(&service_id) => {
+                    upload |= desc.action == HsDescAction::Upload;
+                    triggered = rounds
+                        .observe(desc)
+                        .iter()
+                        .any(|mark| matches!(mark, RoundMark::FirstUploaded { .. }));
                 }
                 _ => {}
             }
@@ -2925,7 +2966,7 @@ mod live_tests {
         let (sleeper_tx, sleeper_rx) = oneshot::channel();
         let (readiness, _ready_rx) = BootstrapReadiness::new();
         let (events, _events) = EventSink::bounded();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
                 data_dir: dir.path().to_path_buf(),
@@ -2942,7 +2983,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
         let reply = actor
             .ask(Command::GetInfo(vec!["process/pid".to_owned()]))
             .await
@@ -2984,6 +3027,7 @@ mod live_tests {
     }
 
     /// Kill tor by pid, as a crash would: no signal it can catch.
+    #[allow(unsafe_code)]
     fn kill_by_pid(pid: u32) {
         #[cfg(unix)]
         {
@@ -3041,7 +3085,7 @@ mod live_tests {
         // doesn't stop early; it is aborted on shutdown regardless.
         let (readiness, _ready_rx) = BootstrapReadiness::new();
         let (events, _events) = EventSink::bounded();
-        let actor = TorControlClient::spawn(TorControlClientConfig {
+        let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
                 // The declared test bypass of the hash-pin gate: this lifecycle
                 // test injects an arbitrary tor (any version works — we are
@@ -3058,7 +3102,9 @@ mod live_tests {
             }),
             events,
             readiness,
-        });
+        })
+        .await
+        .expect("the control connection comes up");
 
         // Spawn proof: the actor drives the tor it launched, over the inherited
         // connection.

@@ -34,7 +34,7 @@ async fn test_rpc() {
 
     let guard = SEQUENTIAL.lock().await;
 
-    let rpc = HttpRpc::new(DAEMON_RPC_URL.to_string()).await.unwrap();
+    let rpc = HttpRpc::new(DAEMON_RPC_URL.to_string()).unwrap();
 
     {
         // Block-metadata routes that survive the oxide block/tx serializer removal
@@ -69,30 +69,3 @@ async fn test_rpc() {
 
     drop(guard);
 }
-
-// This test passes yet requires a mainnet node, which we don't have reliable access to in CI.
-/*
-#[tokio::test]
-async fn test_zero_out_tx_o_indexes() {
-  use shekyl_rpc_client::Rpc;
-
-  let guard = SEQUENTIAL.lock().await;
-
-  let rpc = HttpRpc::new("https://node.sethforprivacy.com".to_string()).await.unwrap();
-
-  assert_eq!(
-    rpc
-      .get_o_indexes(
-        hex::decode("17ce4c8feeb82a6d6adaa8a89724b32bf4456f6909c7f84c8ce3ee9ebba19163")
-          .unwrap()
-          .try_into()
-          .unwrap()
-      )
-      .await
-      .unwrap(),
-    Vec::<u64>::new()
-  );
-
-  drop(guard);
-}
-*/

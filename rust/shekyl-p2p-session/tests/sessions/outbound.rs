@@ -12,7 +12,7 @@ use crate::common::{
     Rig, Settings, NETWORK, OTHER_NETWORK, OUR_HEIGHT, PEER_HEIGHT,
 };
 use crate::session_test;
-use shekyl_levin::{notify, NewTransactions, PortableMap, Received, INITIAL_MAX_PACKET_SIZE};
+use shekyl_levin::{notify, NewTransactions, PortableMap, Received, CAP_BEFORE_SESSION};
 use shekyl_p2p_session::{
     ClaimCarrier, CloseCause, CloseKind, Command, ConnectorId, DialAim, DialEnd, DialOutcome,
     Direction, Intervals,
@@ -255,10 +255,40 @@ session_test!(
     }
 );
 
+// A fragment-train refusal while this node's own dial waits for its
+// handshake response keeps what the form end is evidence of there, the
+// dialed peer's refusal, beside the refusal's own cause (PWD-B12).
+//
+// Red edit: build the end from `form_failure()` whatever the state (the
+// evidence turns local), or close with `form_end()` (the cause turns
+// `LevinHandshakeRejected`).
+session_test!(
+    a_fragment_train_refusal_during_an_outbound_handshake_is_the_peers_with_its_own_cause,
+    async {
+        let mut rig = Rig::new(Settings::default());
+        let layer = rig.layer.clone();
+        let dial =
+            tokio::spawn(async move { layer.dial(outbound_clearnet(9), DialAim::Keep).await });
+        let mut wire = within("the dialed wire", rig.dialed.recv())
+            .await
+            .expect("loopback");
+        let _ = wire.read().await;
+        let dummy = shekyl_levin::BucketHead::make(0, 0, shekyl_levin::Flags::END, false);
+        wire.inject(common::first_fragment(&dummy.write())).await;
+        let end = within("the outcome", dial)
+            .await
+            .expect("task")
+            .expect_err("a train is not a response");
+        assert_eq!(kind(end), CloseKind::InnerMessageNotDispatch);
+        assert!(matches!(end.failure().evidence(), Evidence::Destination(_)));
+        assert_eq!(end.failure().retry(), Retry::Final);
+    }
+);
+
 /// A 2002 carrying one blob, framed so the whole bucket is larger than
-/// the pre-handshake packet limit.
+/// the cap that holds every bucket before the session.
 fn new_transactions_above_the_initial_limit() -> Vec<u8> {
-    let blob = usize::try_from(INITIAL_MAX_PACKET_SIZE).expect("fits usize") + 1024;
+    let blob = usize::try_from(CAP_BEFORE_SESSION).expect("fits usize") + 1024;
     let payload = NewTransactions {
         txs: vec![vec![7; blob]],
         padding: Vec::new(),
@@ -268,8 +298,8 @@ fn new_transactions_above_the_initial_limit() -> Vec<u8> {
     .expect("batch stores");
     let frame = notify(Command::NewTransactions.wire_id(), &payload);
     assert!(
-        u64::try_from(frame.len()).expect("fits u64") > INITIAL_MAX_PACKET_SIZE,
-        "the frame is above the pre-handshake limit"
+        u64::try_from(frame.len()).expect("fits u64") > CAP_BEFORE_SESSION,
+        "the frame is above the pre-handshake cap"
     );
     frame
 }
@@ -281,7 +311,7 @@ fn new_transactions_above_the_initial_limit() -> Vec<u8> {
 // handshake took, so every object response above that size was refused
 // (shekyl-dev `4fab39a`). Here the ceiling moves in `establish()`, the
 // one place either direction becomes `Established`; the dialed side is
-// the side to pin.
+// the side to pin. The ceiling is now the handshake's own cap (`PWD-T6`).
 session_test!(
     a_dialed_session_reads_a_frame_above_the_pre_handshake_limit,
     async {

@@ -326,10 +326,8 @@ fn spaced(tokens: impl ToTokens) -> String {
 fn domain_kind(ty: &str) -> Option<(&'static str, &'static str)> {
     let (kind, rest) = if let Some(rest) = ty.strip_prefix("IdDomain<") {
         ("id", rest)
-    } else if let Some(rest) = ty.strip_prefix("NameDomain<") {
-        ("name", rest)
     } else {
-        return None;
+        ("name", ty.strip_prefix("NameDomain<")?)
     };
     Some((kind, if rest.contains("W64") { "64" } else { "32" }))
 }
@@ -603,7 +601,7 @@ fn retired_reuse<'a>(registry: &'a str, sources: &[(String, String)]) -> Vec<(&'
 /// Production Rust sources, repository-relative and `/`-separated.
 ///
 /// The gate reads them through the same `read` the controls override.
-/// `tests`, `benches`, `examples`, `shekyl-oxide` and `target` stay out
+/// `tests`, `benches`, `examples` and `target` stay out
 /// of the walk, and so do `tests.rs`, `*_tests.rs` and `*_test.rs`:
 /// those files are the `#[path]` bodies of test modules, and a
 /// standalone parse would treat them as production.
@@ -620,7 +618,7 @@ fn production_sources() -> Vec<String> {
             if path.is_dir() {
                 if !matches!(
                     name.as_str(),
-                    "target" | ".git" | "shekyl-oxide" | "tests" | "benches" | "examples"
+                    "target" | ".git" | "tests" | "benches" | "examples"
                 ) {
                     walk(&path, root, out);
                 }

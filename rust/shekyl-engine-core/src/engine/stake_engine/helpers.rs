@@ -10,14 +10,16 @@ use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::derivation::{derive_output_secrets, derive_pqc_public_key};
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::label::sentinel_plaintext;
-use shekyl_crypto_pq::output::recover_combined_ss;
+use shekyl_crypto_pq::output::{recover_combined_ss, spend_key_image};
 use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_standoff::draw::{draw_entry_gap, GapRng};
+use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
+use shekyl_curve_tree::{WideLeafChunk, WidePath};
 use shekyl_tx_builder::outputs::{BuiltOutput, BuiltSpend, Payee, Recipient};
-use shekyl_tx_builder::{LeafEntry, SpendInput};
+use shekyl_tx_builder::SpendInput;
 use shekyl_types::GlobalOutputIndex;
 use zeroize::Zeroizing;
 
@@ -38,6 +40,20 @@ pub(crate) struct PreparedInput {
     pub(crate) key_image: [u8; 32],
     pub(crate) pqc_pubkey: Vec<u8>,
     pub(crate) gindex: GlobalOutputIndex,
+}
+
+/// `amount` as [`MIN_NON_COINBASE_OUTPUTS`] nonzero shares summing to it, the
+/// last taking the remainder. `None` when the amount cannot give every output
+/// one atomic unit: consensus requires the output count and the prover refuses
+/// a zero-valued output, so no such transaction exists (`ICD-F19`).
+pub(crate) fn split_across_minimum_outputs(amount: u64) -> Option<[u64; MIN_NON_COINBASE_OUTPUTS]> {
+    const OUTPUTS: u64 = MIN_NON_COINBASE_OUTPUTS as u64;
+    if amount < OUTPUTS {
+        return None;
+    }
+    let mut shares = [amount / OUTPUTS; MIN_NON_COINBASE_OUTPUTS];
+    shares[MIN_NON_COINBASE_OUTPUTS - 1] += amount % OUTPUTS;
+    Some(shares)
 }
 
 /// One constructed vout batch to `P`'s base address — the shared
@@ -132,7 +148,7 @@ pub(crate) struct DerivedSpendParts {
 pub(crate) fn derive_spend_parts(
     keys: &ArchivalPKeys,
     rec: &PFundingOutputRecord,
-    leaf_chunk: &[LeafEntry],
+    leaf_chunk: &WideLeafChunk,
 ) -> Result<DerivedSpendParts, BondAssemblyError> {
     let ciphertext = HybridCiphertext {
         x25519: rec.ciphertext_x25519,
@@ -141,10 +157,7 @@ pub(crate) fn derive_spend_parts(
     let bundle = derive_p_source_secrets_bundle(keys, &ciphertext, rec.index_in_transaction)
         .map_err(|e| BondAssemblyError::build("spend-bundle derivation", e))?;
 
-    if !leaf_chunk
-        .iter()
-        .any(|leaf| leaf.output_key == rec.output_key)
-    {
+    if !shekyl_tx_builder::chunk_holds_output(leaf_chunk, &rec.output_key) {
         return Err(BondAssemblyError::build(
             "leaf-chunk lookup",
             "funding output missing from its own leaf chunk",
@@ -167,14 +180,8 @@ pub(crate) fn derive_spend_parts(
 
 impl DerivedSpendParts {
     /// The tx-builder [`SpendInput`] over these parts, moving the
-    /// membership vecs in (never deep-copying them).
-    pub(crate) fn into_spend_input(
-        self,
-        rec: &PFundingOutputRecord,
-        leaf_chunk: Vec<LeafEntry>,
-        c1_layers: Vec<Vec<[u8; 32]>>,
-        c2_layers: Vec<Vec<[u8; 32]>>,
-    ) -> SpendInput {
+    /// membership path in (never deep-copying it).
+    pub(crate) fn into_spend_input(self, rec: &PFundingOutputRecord, path: WidePath) -> SpendInput {
         SpendInput {
             output_key: rec.output_key,
             commitment: rec.commitment,
@@ -184,9 +191,7 @@ impl DerivedSpendParts {
             commitment_mask: *self.bundle.commitment_mask,
             combined_ss: self.bundle.combined_ss.to_vec(),
             output_index: rec.index_in_transaction,
-            leaf_chunk,
-            c1_layers,
-            c2_layers,
+            path,
         }
     }
 }
@@ -197,9 +202,9 @@ impl DerivedSpendParts {
 /// re-derived from each record's `(ciphertext, index)` inside the actor,
 /// never carried in the message).
 ///
-/// Consumes `funding` by value: the curve-tree membership vecs (`leaf_chunk`,
-/// `c1_layers`, `c2_layers` — many 32-byte node vecs per tree layer) MOVE into
-/// each `SpendInput` rather than deep-copy. The returned set is sorted
+/// Consumes `funding` by value: each curve-tree membership path (a leaf chunk
+/// and a branch chunk per tree layer, all at the circuit's width) MOVES into
+/// its `SpendInput` rather than deep-copy. The returned set is sorted
 /// strictly DESCENDING by key image — the consensus order shared by the
 /// proof, the wire key-image list, and the pqc_auths slots (same rule as the
 /// transfer path).
@@ -215,7 +220,7 @@ pub(crate) fn prepare_funding_inputs(
     let mut prepared = Vec::with_capacity(funding.len());
     for ctx in funding {
         let rec = &ctx.record;
-        let mut parts = derive_spend_parts(keys, rec, &ctx.leaf_chunk)?;
+        let mut parts = derive_spend_parts(keys, rec, &ctx.path.leaf)?;
 
         // KI = x·Hp(O) — the single shared definition (see
         // `key_image_from_spend_key_x`; the watch path derives through the
@@ -227,7 +232,7 @@ pub(crate) fn prepare_funding_inputs(
         let pqc_pubkey = std::mem::take(&mut parts.pqc_pubkey);
         let gindex = rec.gindex;
         prepared.push(PreparedInput {
-            spend: parts.into_spend_input(rec, ctx.leaf_chunk, ctx.c1_layers, ctx.c2_layers),
+            spend: parts.into_spend_input(rec, ctx.path),
             key_image,
             pqc_pubkey,
             gindex,
@@ -343,17 +348,20 @@ pub(crate) fn derive_funding_key_image(
 /// assemble path, which already holds the derived bundle (it needs the
 /// bundle's other secrets too) and must compute the same `KI = x·Hp(O)` the
 /// FCMP++ verifier checks.
+///
+/// The multiplication is [`spend_key_image`]: this adapter only forms
+/// `Hp(O)`, the same compressed point the signer's key-image generator
+/// forms, and does not open `x` (rule 36). Watch and sweep both call here,
+/// so the funding image cannot diverge from the image the membership proof
+/// is checked against.
 pub(crate) fn key_image_from_spend_key_x(
     spend_key_x: &[u8; 32],
     output_key: [u8; 32],
 ) -> Result<[u8; 32], String> {
-    let x_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(*spend_key_x))
-            .ok_or_else(|| "non-canonical x".to_owned())?,
-    );
-    Ok((biased_hash_to_point(output_key) * *x_scalar)
-        .compress()
-        .to_bytes())
+    let hp_of_output = biased_hash_to_point(output_key).compress().to_bytes();
+    spend_key_image(spend_key_x, &hp_of_output)
+        .map(|image| *image.as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 /// At most one correct-source refusal per this many guarded draws.
@@ -369,7 +377,7 @@ pub(crate) const ENTRY_GAP_DEGENERACY_BOUND: u128 = 100_000_000;
 /// `window + 1`, the number of spreads in `[0, window]`.
 ///
 /// `None` when `window` is 0: every spread is 0, so a pair cannot differ.
-/// `u128::from` is not const on the 1.94 toolchain; the cast widens.
+/// `u128::from` is not const on stable Rust (1.97); the cast widens.
 const fn entry_gap_pair_base(window: u64) -> Option<u128> {
     let base = (window as u128) + 1;
     if base > 1 {

@@ -618,7 +618,10 @@ pub use views::{Faulted, FaultingView, NoBundleRows, WithheldRead, WithholdingVi
 
 pub mod fixture;
 mod price;
+mod proof_share;
 mod staker_pool;
+
+pub use proof_share::listed_proof;
 
 pub use staker_pool::{burned_staker_chain, StakerPoolChain};
 

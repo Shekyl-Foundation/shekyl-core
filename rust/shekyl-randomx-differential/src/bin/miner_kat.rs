@@ -12,6 +12,8 @@
 //! `[expected-hash-hex]` (64 hex digits) the run fails unless the hash
 //! equals it; without, it prints the hash (capture).
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::process::ExitCode;
 

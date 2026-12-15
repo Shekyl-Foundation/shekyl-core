@@ -32,6 +32,8 @@
 //! about **one persona's readers**, not about co-serving, which is exactly the
 //! variable the withdrawn concurrency arm confused.
 
+#![deny(unsafe_code)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 

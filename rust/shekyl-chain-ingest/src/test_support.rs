@@ -72,7 +72,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::{Block, BlockHeader, Input, Transaction};
 
 #[cfg(feature = "pipeline")]
-use crate::connector::{Connector, ConnectorArgs};
+use crate::connector::{Connector, ConnectorArgs, ConnectorTask, Launched};
 use crate::source::{IngestEvent, SequenceNo, Sequenced, Source};
 use crate::trace::{Digest, Facts, Trace, TraceWriter};
 use shekyl_corpus::CorpusWriter;
@@ -123,6 +123,7 @@ pub const EPOCH: SettlementEpochBlocks = match SettlementEpochBlocks::new(10_000
 /// temporary ends the directory at the end of that statement.
 pub struct TestPath {
     path: std::path::PathBuf,
+    /// Held for its drop, which removes the directory.
     _dir: tempfile::TempDir,
 }
 
@@ -442,6 +443,46 @@ pub fn corpus_of_reorg(r: &Reorg) -> Vec<u8> {
     w.finish().expect("count").into_inner()
 }
 
+/// The corpus of `r` as a network meets it (layout 5): every main block
+/// as an `extend`, then each fork block as an `offer` after the blocks it
+/// competes with. No rewind and no switch: the fork choice derives it.
+pub fn corpus_of_offers(r: &Reorg) -> Vec<u8> {
+    let fork = r.after.len() - usize::try_from(r.to).expect("small") - 1;
+    corpus_offering(r, &(0..fork).collect::<Vec<_>>())
+}
+
+/// [`corpus_of_offers`] with the fork's blocks offered in `order`, each an
+/// index into the fork (its first block is 0): an order that leaves one
+/// out, or puts a child before its parent, is a negative control.
+pub fn corpus_offering(r: &Reorg, order: &[usize]) -> Vec<u8> {
+    corpus_offering_then(r, order, None)
+}
+
+/// [`corpus_offering`], then the fork's block `extend` written as an
+/// `extend` after the offers: the first block a corpus writes after a
+/// switch, which the format takes when its parent is an offered block.
+pub fn corpus_offering_then(r: &Reorg, order: &[usize], extend: Option<usize>) -> Vec<u8> {
+    let mut w = CorpusWriter::create(std::io::Cursor::new(Vec::new()), Network::Regtest, h(0))
+        .expect("header");
+    for (b, txs) in &r.main {
+        let (bytes, bodies) = wire(b, txs);
+        w.append(&bytes, &bodies).expect("append");
+    }
+    let fork = &r.after[usize::try_from(r.to).expect("small") + 1..];
+    for &index in order {
+        let (b, txs) = &fork[index];
+        let (bytes, bodies) = wire(b, txs);
+        w.offer(&bytes, &bodies, &[], &[]).expect("offer fork");
+    }
+    if let Some(index) = extend {
+        let (b, txs) = &fork[index];
+        let (bytes, bodies) = wire(b, txs);
+        w.append(&bytes, &bodies)
+            .expect("an extend on an offered block is a corpus the format takes");
+    }
+    w.finish().expect("count").into_inner()
+}
+
 pub fn wire(b: &Block, txs: &[Transaction]) -> (Vec<u8>, Vec<Vec<u8>>) {
     let bodies = txs
         .iter()
@@ -651,17 +692,14 @@ pub fn open_store_under(
 #[cfg(feature = "pipeline")]
 pub struct JoinedConnector {
     pub actor: kameo::actor::ActorRef<Connector>,
-    task: tokio::task::JoinHandle<
-        Result<(Connector, kameo::error::ActorStopReason), kameo::error::PanicError>,
-    >,
+    task: ConnectorTask,
 }
 
 #[cfg(feature = "pipeline")]
 impl JoinedConnector {
     pub fn spawn(args: ConnectorArgs) -> Self {
-        let prepared = kameo::actor::PreparedActor::<Connector>::new(kameo::mailbox::unbounded());
-        let actor = prepared.actor_ref().clone();
-        let task = prepared.spawn(args);
+        let Launched { actor, task } =
+            Connector::launch(args).expect("a test store starts a connector");
         Self { actor, task }
     }
 
@@ -784,12 +822,12 @@ pub struct OwnHasher {
 /// [`OwnHasher`] over a budget of this host's parallelism.
 #[cfg(feature = "pipeline")]
 pub fn own_hasher() -> OwnHasher {
-    own_hasher_on(shekyl_hash_budget::Budget::of_host())
+    own_hasher_on(shekyl_processor_budget::Budget::of_host())
 }
 
 /// [`OwnHasher`] over `budget`.
 #[cfg(feature = "pipeline")]
-pub fn own_hasher_on(budget: shekyl_hash_budget::Budget) -> OwnHasher {
+pub fn own_hasher_on(budget: shekyl_processor_budget::Budget) -> OwnHasher {
     let (hasher, owner) = shekyl_hasher::Hasher::start(budget).expect("the builder thread starts");
     let metrics = std::sync::Arc::new(crate::metrics::Metrics::new());
     OwnHasher {
@@ -806,4 +844,89 @@ pub fn own_hasher_on(budget: shekyl_hash_budget::Budget) -> OwnHasher {
 pub fn unranked_hasher() -> shekyl_hasher::Hasher {
     static IDLE: std::sync::OnceLock<OwnHasher> = std::sync::OnceLock::new();
     IDLE.get_or_init(own_hasher).hasher.clone()
+}
+
+/// The line the chain-ingest ignored lane prints for each of its tests,
+/// ahead of the test's name and its time
+/// (`scripts/ci/ignored_set_chain_ingest.sh` reads it and holds it to the
+/// lane's set, by name).
+#[cfg(test)]
+pub(crate) const LANE_TIME: &str = "chain-ingest-ignored time:";
+
+/// How long one test of the ignored lane took, printed when the test ends
+/// (passed or panicked). Taken with [`lane_time`] as the test's first
+/// statement, so the time is the test's own, and its name is the one
+/// libtest gives it: the lane's cost is read per test, not only whole.
+#[cfg(test)]
+pub(crate) struct LaneTime {
+    test: String,
+    started: std::time::Instant,
+}
+
+#[cfg(test)]
+impl LaneTime {
+    /// The timer for the test whose path `here` is: the type name of a
+    /// function item [`lane_time`] declares in the test's body. The
+    /// crate's name, an async body's `{{closure}}` and the item's own name
+    /// are dropped, which leaves libtest's name for the test.
+    pub(crate) fn of(here: &'static str) -> Self {
+        let mut segments: Vec<&str> = here
+            .split("::")
+            .skip(1)
+            .filter(|segment| *segment != "{{closure}}")
+            .collect();
+        assert_eq!(
+            segments.pop(),
+            Some("here"),
+            "lane_time! names its own item `here`: {here}"
+        );
+        Self {
+            test: segments.join("::"),
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for LaneTime {
+    fn drop(&mut self) {
+        eprintln!(
+            "{LANE_TIME} {} {:.1} s",
+            self.test,
+            self.started.elapsed().as_secs_f64()
+        );
+    }
+}
+
+/// A [`LaneTime`] for the test it is written in. The first statement of
+/// every test `scripts/ci/ignored_set_chain_ingest.sh` runs.
+#[cfg(test)]
+macro_rules! lane_time {
+    () => {{
+        fn here() {}
+        $crate::test_support::LaneTime::of(::std::any::type_name_of_val(&here))
+    }};
+}
+#[cfg(test)]
+pub(crate) use lane_time;
+
+#[cfg(test)]
+mod lane_time_tests {
+    #[test]
+    fn a_sync_test_is_named_as_libtest_names_it() {
+        let lane = crate::test_support::lane_time!();
+        assert_eq!(
+            lane.test,
+            "test_support::lane_time_tests::a_sync_test_is_named_as_libtest_names_it"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_async_test_is_named_as_libtest_names_it() {
+        let lane = crate::test_support::lane_time!();
+        assert_eq!(
+            lane.test,
+            "test_support::lane_time_tests::an_async_test_is_named_as_libtest_names_it"
+        );
+    }
 }

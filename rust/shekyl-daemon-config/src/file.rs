@@ -74,17 +74,25 @@ impl ConfigFile {
 
 /// Who may write the file and its directories, as a refusal names them.
 #[cfg(unix)]
-const PERMITTED: &str = "root and the daemon's account, with no group or other write bit";
+const PERMITTED: &str = "root and this account, with no group or other write bit";
 #[cfg(windows)]
-const PERMITTED: &str = "SYSTEM, Administrators, TrustedInstaller and the daemon's account";
+const PERMITTED: &str = "SYSTEM, Administrators, TrustedInstaller and this account";
 
 /// Who may read a file that holds a secret, as a refusal names them.
 #[cfg(unix)]
-const READ_PERMITTED: &str = "root, the daemon's account and the daemon's group when that \
-    account is its only member (root:<daemon group> 0640 for a service, or 0600 owned by the \
-    daemon's account)";
+const READ_PERMITTED: &str = "root, this account, and this account's group when this account \
+    is its only member (root:<group> 0640 for a service, or 0600 owned by this account)";
 #[cfg(windows)]
 const READ_PERMITTED: &str = PERMITTED;
+
+/// Who outside the permitted set can read an open secret file, by the rule
+/// a configuration file holding a secret is judged by. The wallet binaries
+/// hold their password and recovery-words files to it (`INPUT_GRAMMAR.md`
+/// §12.1, §12.2).
+#[must_use]
+pub fn secret_file_reader(file: &File, path: &Path) -> Option<String> {
+    reader_outside_permitted(file, path)
+}
 
 /// Opens and checks the file at `path`.
 ///
@@ -134,6 +142,8 @@ pub fn open(path: &Path, named: bool) -> Result<Option<ConfigFile>, Diagnostic> 
 }
 
 /// Every directory from the file's parent to the root, nearest first.
+/// Windows only: Unix resolves through [`directories_through`].
+#[cfg(windows)]
 fn ancestors(path: &Path) -> Vec<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -189,10 +199,16 @@ pub(crate) mod unix {
     }
 
     impl Entry {
+        /// An owner other than root and the daemon's account. An owner can
+        /// read and write whatever its mode says, and change the mode.
+        fn foreign_owner(self, me: u32) -> Option<String> {
+            (self.uid != 0 && self.uid != me).then(|| format!("its owner, uid {}", self.uid))
+        }
+
         /// A principal outside the permitted set who can write.
         fn writer(self, me: u32) -> Option<String> {
-            if self.uid != 0 && self.uid != me {
-                return Some(format!("its owner, uid {}", self.uid));
+            if let Some(owner) = self.foreign_owner(me) {
+                return Some(owner);
             }
             if self.mode & OTHER_WRITE != 0 {
                 return Some("every account (world-writable)".to_owned());
@@ -207,11 +223,12 @@ pub(crate) mod unix {
         /// bits alone: every account, or a group other than the daemon's own
         /// (`my_group`, the daemon's effective group).
         ///
-        /// The owner is root or the daemon's account, which the write check
-        /// has already required. A secret file is judged by [`secret_reader`],
-        /// which also takes the access-control list and the group's
-        /// membership: these bits are the whole read policy only when that
-        /// list is [`AclProbe::ModeOnly`] and the group is the daemon alone.
+        /// The owner is not judged here. A secret file is judged by
+        /// [`secret_reader`], which also refuses a foreign owner and takes
+        /// the access-control list and the group's membership: these bits
+        /// are the whole read policy only when the owner is root or the
+        /// daemon's account, that list is [`AclProbe::ModeOnly`], and the
+        /// group is the daemon alone.
         pub fn reader(self, my_group: u32) -> Option<String> {
             if self.mode & OTHER_READ != 0 {
                 return Some("every account (world-readable)".to_owned());
@@ -229,17 +246,25 @@ pub(crate) mod unix {
         }
     }
 
-    /// Who outside the permitted set can read a secret file: the mode bits,
-    /// unless the access-control list names someone else or could not be
-    /// read; and when the daemon's own group can read, `members` is asked
-    /// who else is in it (Rick, 2026-10-22). The membership is read only
-    /// then, so a private file never consults it.
+    /// Who outside the permitted set can read a secret file: an owner other
+    /// than root and `me`; the mode bits, unless the access-control list
+    /// names someone else or could not be read; and when the daemon's own
+    /// group can read, `members` is asked who else is in it (Rick,
+    /// 2026-10-22). The membership is read only then, so a private file
+    /// never consults it.
+    ///
+    /// The owner is judged here, not left to a write check: a password or
+    /// recovery-words file has no write check before its read.
     pub(crate) fn secret_reader(
         entry: Entry,
+        me: u32,
         my_group: u32,
         acl: AclProbe,
         members: &dyn Fn() -> Result<Membership, String>,
     ) -> Option<String> {
+        if let Some(owner) = entry.foreign_owner(me) {
+            return Some(owner);
+        }
         match acl {
             AclProbe::Named => return Some(ACL_NAMED.to_owned()),
             AclProbe::Unreadable => return Some(UNREADABLE.to_owned()),
@@ -282,6 +307,19 @@ pub(crate) mod unix {
         if let Some(who) = file.writer(me) {
             return Some((file_shown.display().to_string(), who));
         }
+        directory_writer_outside_permitted(me, dirs, probe)
+    }
+
+    /// The first of `dirs` (each as `probe` reports it, nearest first) a
+    /// principal outside the permitted set can write, with who: the rule for
+    /// the directories above the configuration file and above the data
+    /// directory alike. A directory the probe cannot read is refused as
+    /// unknown.
+    pub fn directory_writer_outside_permitted(
+        me: u32,
+        dirs: &[std::path::PathBuf],
+        probe: &dyn Fn(&Path) -> Option<Entry>,
+    ) -> Option<(String, String)> {
         for dir in dirs {
             let Some(entry) = probe(dir) else {
                 return Some((dir.display().to_string(), UNREADABLE.to_owned()));
@@ -310,9 +348,66 @@ fn writer_outside_permitted(file: &File, path: &Path) -> Option<(String, String)
     let Ok(meta) = file.metadata() else {
         return Some((path.display().to_string(), unix::UNREADABLE.to_owned()));
     };
-    unix::writer_outside_permitted(me, unix::entry_of(&meta), path, &ancestors(path), &|dir| {
+    let dirs = match directories_through(path) {
+        Ok(dirs) => dirs,
+        Err(at) => return Some((at.display().to_string(), unix::UNREADABLE.to_owned())),
+    };
+    unix::writer_outside_permitted(me, unix::entry_of(&meta), path, &dirs, &|dir| {
         std::fs::metadata(dir).ok().as_ref().map(unix::entry_of)
     })
+}
+
+/// The directories [`shekyl_os_account::directory::directories_entered`]
+/// reports for `path`, nearest first. A resolution that cannot be opened
+/// (a cycle, or a component that cannot be read) is the path it stopped at,
+/// which the caller refuses as unreadable.
+#[cfg(unix)]
+pub(crate) fn directories_through(path: &Path) -> Result<Vec<PathBuf>, PathBuf> {
+    shekyl_os_account::directory::directories_entered(path)
+        .map_err(|fault| fault.at().to_path_buf())
+}
+
+/// Refuses a data directory with a directory above it that an account other
+/// than root and the daemon's can write (`config.data-dir.ancestor-writable`;
+/// Rick, 2026-11-23): the configuration file's own rule, on the same function
+/// and with no exception for a sticky directory. Whoever can write one could
+/// swap it for a link and redirect the keys kept below it. The directories
+/// are the ones one open of the path searches, both legs of a symbolic link
+/// included. A directory not made yet has nothing to judge; a path through
+/// a non-directory is [`crate::probe`]'s to refuse, as
+/// `config.data-dir.unusable`.
+///
+/// # Errors
+/// `config.data-dir.ancestor-writable`, naming the directory and who can write it.
+#[cfg(unix)]
+pub(crate) fn refuse_writable_ancestor(data_dir: &Path) -> Result<(), Diagnostic> {
+    let me = rustix::process::geteuid().as_raw();
+    let dirs = match directories_through(data_dir) {
+        Ok(dirs) => dirs,
+        Err(at) => {
+            return Err(ancestor_writable(
+                at.display().to_string(),
+                unix::UNREADABLE.to_owned(),
+            ));
+        }
+    };
+    let found = unix::directory_writer_outside_permitted(me, &dirs, &|dir| {
+        std::fs::metadata(dir).ok().as_ref().map(unix::entry_of)
+    });
+    match found {
+        None => Ok(()),
+        Some((where_, principal)) => Err(ancestor_writable(where_, principal)),
+    }
+}
+
+/// `config.data-dir.ancestor-writable` for `where_` and `principal`.
+#[cfg(unix)]
+fn ancestor_writable(where_: String, principal: String) -> Diagnostic {
+    Diagnostic::new(Code::DataDirAncestorWritable, Source::Machine)
+        .option("data-dir")
+        .param("path", where_)
+        .param("principal", principal)
+        .param("permitted", PERMITTED)
 }
 
 #[cfg(unix)]
@@ -324,6 +419,7 @@ fn reader_outside_permitted(file: &File, _path: &Path) -> Option<String> {
     };
     unix::secret_reader(
         unix::entry_of(&meta),
+        me,
         my_group,
         crate::acl::probe(file),
         &|| crate::group::members_besides_me(my_group, me),
@@ -514,19 +610,19 @@ mod tests {
         let service = entry(0, MINE, reg(0o640));
         let sole = || Ok(Membership::Sole);
         assert_eq!(
-            secret_reader(private, MINE, AclProbe::ModeOnly, &sole),
+            secret_reader(private, ME, MINE, AclProbe::ModeOnly, &sole),
             None
         );
         assert_eq!(
-            secret_reader(service, MINE, AclProbe::ModeOnly, &sole),
+            secret_reader(service, ME, MINE, AclProbe::ModeOnly, &sole),
             None
         );
         assert_eq!(
-            secret_reader(service, MINE, AclProbe::Named, &sole).as_deref(),
+            secret_reader(service, ME, MINE, AclProbe::Named, &sole).as_deref(),
             Some(ACL_NAMED)
         );
         assert_eq!(
-            secret_reader(private, MINE, AclProbe::Unreadable, &sole).as_deref(),
+            secret_reader(private, ME, MINE, AclProbe::Unreadable, &sole).as_deref(),
             Some(UNREADABLE)
         );
     }
@@ -541,7 +637,7 @@ mod tests {
         const MINE: u32 = 50;
         let service = entry(0, MINE, reg(0o640));
         let judge = |members: Result<Membership, String>| {
-            secret_reader(service, MINE, AclProbe::ModeOnly, &|| members.clone())
+            secret_reader(service, ME, MINE, AclProbe::ModeOnly, &|| members.clone())
         };
         assert_eq!(judge(Ok(Membership::Sole)), None);
         assert_eq!(
@@ -568,12 +664,83 @@ mod tests {
             panic!("a membership was read for a file the group cannot read")
         };
         assert_eq!(
-            secret_reader(entry(ME, ME, reg(0o600)), MINE, AclProbe::ModeOnly, &never),
+            secret_reader(
+                entry(ME, ME, reg(0o600)),
+                ME,
+                MINE,
+                AclProbe::ModeOnly,
+                &never
+            ),
             None
         );
         assert_eq!(
-            secret_reader(entry(0, 9, reg(0o640)), MINE, AclProbe::ModeOnly, &never).as_deref(),
+            secret_reader(
+                entry(0, 9, reg(0o640)),
+                ME,
+                MINE,
+                AclProbe::ModeOnly,
+                &never
+            )
+            .as_deref(),
             Some("its group, gid 9")
+        );
+    }
+
+    /// **A secret file another account owns is refused, whatever its mode**:
+    /// its owner reads it and can change the mode. A password or
+    /// recovery-words file has no write check before its read, so the read
+    /// check judges the owner itself. Root and the daemon's account pass.
+    /// The owner is judged before the membership, which is never read for
+    /// it. Red edit: drop the owner arm in [`secret_reader`], and the 0640
+    /// file owned by uid 4242 in the daemon's sole-member group is read.
+    #[test]
+    fn a_secret_file_another_account_owns_is_refused() {
+        const MINE: u32 = 50;
+        let never = || -> Result<Membership, String> {
+            panic!("a membership was read for a file another account owns")
+        };
+        let sole = || Ok(Membership::Sole);
+        assert_eq!(
+            secret_reader(
+                entry(4242, MINE, reg(0o640)),
+                ME,
+                MINE,
+                AclProbe::ModeOnly,
+                &never
+            )
+            .as_deref(),
+            Some("its owner, uid 4242")
+        );
+        assert_eq!(
+            secret_reader(
+                entry(4242, 4242, reg(0o600)),
+                ME,
+                MINE,
+                AclProbe::ModeOnly,
+                &never
+            )
+            .as_deref(),
+            Some("its owner, uid 4242")
+        );
+        assert_eq!(
+            secret_reader(
+                entry(ME, MINE, reg(0o640)),
+                ME,
+                MINE,
+                AclProbe::ModeOnly,
+                &sole
+            ),
+            None
+        );
+        assert_eq!(
+            secret_reader(
+                entry(0, MINE, reg(0o640)),
+                ME,
+                MINE,
+                AclProbe::ModeOnly,
+                &sole
+            ),
+            None
         );
     }
 

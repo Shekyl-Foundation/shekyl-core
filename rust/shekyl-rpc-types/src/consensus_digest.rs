@@ -123,7 +123,20 @@ mod tests {
         };
         let relay_path = format!("{}/../../{RELAY}", env!("CARGO_MANIFEST_DIR"));
         let relay = keys(&std::fs::read_to_string(relay_path).expect("the relay file is readable"));
-        assert!(relay.len() >= 7, "the relay file holds the policy's keys");
+        // The relay file holds exactly the policy's keys; a key added or
+        // removed (the claim hold left it with #1570) is named here.
+        let expected: std::collections::BTreeSet<String> = [
+            "fee_decimal_places",
+            "high_rung_factor",
+            "relay_admission_slack_bp",
+            "relay_floor_lookback",
+            "relay_floor_reference_tx_weight",
+            "standard_rung_over_economy",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(relay, expected, "the relay file holds the policy's keys");
         for (file, text) in live_files() {
             let shared: Vec<_> = keys(&text).intersection(&relay).cloned().collect();
             assert!(shared.is_empty(), "{file} and {RELAY} share {shared:?}");

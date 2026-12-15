@@ -53,16 +53,16 @@ members = [
     # Windows security primitives for the wallet transport (WP-D2): owner-only
     # security descriptors built from SDDL, the current-user SID the pipe name
     # is derived from, and the client-side peer check. Its own crate rather
-    # than a module because BOTH sides need the same Win32 token/SID calls and
-    # one of them (`shekyl-wallet-rpc`) is `#![deny(unsafe_code)]`. Compiles to
-    # nothing off Windows. See docs/design/WINDOWS_WALLET_SUPPORT.md.
+    # than a module because BOTH sides need the same Win32 token/SID calls:
+    # one crate holds that `unsafe`, reviewed once, and its callers keep none.
+    # Compiles to nothing off Windows. See docs/design/WINDOWS_WALLET_SUPPORT.md.
     "shekyl-win-sec",
     "shekyl-thread-priority",
 
     # The daemon's one RandomX hasher budget (DRS-X PR2-Q3): permits shared
     # by the ingest service's form workers, the miner and calc_pow, granted
     # by priority class. See docs/design/DRS_X_STORE_FLIP.md.
-    "shekyl-hash-budget",
+    "shekyl-processor-budget",
 
     # The one owner of every RandomX cache (docs/design/RANDOMX_CACHE_ACTOR.md,
     # HA-R1…HA-R8): three places, jobs before warm residency.
@@ -97,7 +97,7 @@ members = [
     # (docs/design/ARCHIVAL_FIREWALL_GATE6.md §10.12), plus its generic
     # goodness-of-fit home. `shekyl-standoff` carries the wallet-importable
     # draw + feature-gated conformance; `shekyl-stats` is the dependency-free
-    # statistics utility both it and `shekyl-crypto-pq` reuse (rule 18).
+    # statistics utility both it and `shekyl-crypto-pq` reuse (rule 118).
     "shekyl-standoff",
     "shekyl-stats",
 
@@ -133,6 +133,70 @@ members = [
     # records its one thread here and does not gain a Tokio runtime to
     # do it. See docs/design/P2P_TRANSPORT_LAYER.md.
     "shekyl-thread-ledger",
+
+    # The Helios/Selene curve cycle (FCMP++'s tower over Ed25519). First-party
+    # since 2026-11-29: it left the vendored crypto set, the first crate of the
+    # first-party round. src/field/verified/ is the Veridise-assessed code; see
+    # its README.
+    "shekyl-helioselene",
+
+    # Generalized Bulletproofs, the proof system FCMP++'s membership proof runs
+    # on. First-party since the first-party round (2026-12-04); audited by
+    # Cypher Stack and zkSecurity, see its README.
+    "shekyl-gbp",
+    # Its circuit abstraction (from fcmps/circuit-abstraction), audited by
+    # Veridise with fcmps; see its README.
+    "shekyl-gbp-circuit",
+    # The embedded-curve gadgets FCMP++'s circuit runs (from fcmps/ec-gadgets),
+    # audited by Veridise with fcmps; see its README.
+    "shekyl-ec-gadgets",
+    # The divisor calculator the FCMP++ prover's witness comes from (from
+    # divisors, published as ec-divisors). Never audited; see its README.
+    "shekyl-ec-divisors",
+    # FCMP++'s full-chain membership proof (from fcmps, published as
+    # full-chain-membership-proofs), Shekyl's PL-D3 fork of it. Audited by
+    # Veridise; Shekyl's additions are not. See its README.
+    "shekyl-fcmp-membership",
+    # FROST threshold signing (serai's modular-frost), the multisig ceremony's
+    # signature scheme. First-party since the serai round (2026-12-04); see its
+    # README.
+    "shekyl-frost",
+    # Schnorr signatures over a ciphersuite (serai's schnorr-signatures), used by
+    # the FROST DKG's proofs of knowledge. First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-schnorr",
+    # Recovery of a group key from its threshold shares (serai's dkg-recovery).
+    # First-party since the serai round (2026-12-04); see its README.
+    "shekyl-dkg-recovery",
+    # A trusted dealer's key generation (serai's dkg-dealer), the dealer split
+    # of a new multisig group. First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-dkg-dealer",
+    # Distributed key generation's common types: threshold parameters, keys and
+    # interpolation (serai's dkg). First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-dkg",
+    # Multi-scalar multiplication, constant-time and variable-time, with batch
+    # verification (serai's multiexp). First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-multiexp",
+    # Ed25519's scalar field and group over curve25519-dalek, the 2^255-19 field,
+    # and the Ed25519 and Ristretto ciphersuites (serai's dalek-ff-group 0.5).
+    # First-party since the serai round (2026-12-04); see its README.
+    "shekyl-ed25519",
+    # The Ciphersuite trait over ff/group (serai's ciphersuite), which the FCMP++
+    # curves, FROST and the DKG are generic over. First-party since the serai round
+    # (2026-12-04); see its README.
+    "shekyl-ciphersuite",
+    # Fiat-Shamir transcripts (serai's flexible-transcript): the Blake2b-based
+    # recommended transcript. First-party since the serai round (2026-12-04);
+    # see its README.
+    "shekyl-transcript",
+
+    # The value barrier for constant-time code: an empty asm! register
+    # identity. Canonical here; another repository carries a hash-checked
+    # copy (COPY_MANIFEST). See rust/shekyl-ct-barrier/AUDIT.md.
+    "shekyl-ct-barrier",
 
     # The daemon's built-in miner loop (DRS-X DX-Q4): workers over the
     # RandomX verifier, one ledger row each, below the daemon's priority
@@ -275,16 +339,16 @@ members = [
     "shekyl-types",
 
     # The build identity (version, release flag, release name) read from the
-    # environment cmake/Version.cmake sets, and the protocol version
+    # environment `cargo xtask` sets, and the protocol version
     # (DAEMON_CONFIG_CUTOVER.md DC-Q20). A leaf: no dependencies.
     "shekyl-version",
 
     # First-party crates relocated out of the vendored shekyl-oxide tree in the
     # un-vendor slice-2 Track B (docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 B2): the
     # FCMP++ application/support layer is ours, no longer upstream-tracked. Renamed
-    # to role-honest names; provenance stamped per file. The pristine FCMP++ crypto
-    # research crates remain workspace-excluded (see the `exclude` list below) and
-    # vendored — those are the only "vendored" crates left.
+    # to role-honest names; provenance stamped per file. The FCMP++ crypto crates
+    # followed in the first-party round (shekyl-helioselene, shekyl-gbp and the rest,
+    # above); nothing is vendored.
     "shekyl-curve-io",
     "shekyl-curve-generators",
     "shekyl-curve-primitives",
@@ -306,6 +370,10 @@ members = [
     # Per-P archival-firewall network transport (2d-2 SP-T1)
     "shekyl-p-transport",
     "shekyl-p2p-transport",
+    # The link layer below messages, shared by every connector (WSZ-0,
+    # docs/design/WIRE_SIZE_SYSTEM.md). Slice 1: the cell codec; nothing
+    # calls it yet (docs/design/LINK_LAYER_SLICE_1_BRIEF.md).
+    "shekyl-link",
     # What the P2P handshake and the RPC channel share: the Noise symmetric
     # primitives, the symmetric state and the record layer (RPC_CHANNEL.md
     # section 4.4, RT-O17). No handshake, no socket.
@@ -381,7 +449,7 @@ members = [
     "shekyl-p-serve",
 
     # The serving host: composes `shekyl-p-serve`'s loopback endpoint with
-    # `shekyl-tor-control-wallet`'s onion supervisor over a serve-set derived from the bond
+    # a persona's instance of the shared Tor supervisor, over a serve-set derived from the bond
     # record (ARCHIVAL_CHALLENGE_MECHANISM.md §9.5 item 3, §9.6 item 4). Holds
     # the read-only store handle and never a wallet seed — §7.2(iii) custody.
     "shekyl-p-host",
@@ -394,7 +462,7 @@ members = [
 
     # Dev-only loopback between `PServeEndpoint` and `PFetchClient`.
     # SF-D4 keeps that edge out of both shipped graphs: nothing in
-    # `cmake/BuildRust.cmake` builds this crate, and neither end depends
+    # rust/xtask/matrix.toml builds this crate, and neither end depends
     # on it except as a dev-dependency.
     "shekyl-p-loopback",
 
@@ -431,11 +499,9 @@ members = [
     "shekyl-heap-secret",
 
     # Capability families (PWD-E9): the client speaks the protocol for any
-    # owner; the wallet crate is archival-P's Tor instance (`WalletTorControl`);
-    # the daemon crate is the P2P overlay's ephemeral-per-boot instance
-    # (`DaemonTorControl`, PWD-E7 piece 2). Client is the only shared edge —
+    # owner. Archival-P's Tor and the daemon's are each an instance of the
+    # shared supervisor (`shekyl-tor-supervisor`), with their own hosts —
     # wallet and daemon never name each other.
-    "shekyl-tor-control-wallet",
     "shekyl-tor-control-client",
     # Spawning a child that inherits one end of a connected pair: the one spawn
     # lock, the child's descriptor hygiene, and the pair with its window. A
@@ -452,7 +518,15 @@ members = [
     # dependency, shekyl-crypto-hash: the daemon, its configuration and the
     # clients that find it read the names without the channel's handshake.
     "shekyl-rpc-rendezvous",
-    "shekyl-tor-control-daemon",
+    # Installs and removes the node as a Windows service (RT-W14): the order,
+    # the refusals and the descriptors. shekyl-cli's `service` words and the
+    # installer call it; every Windows call is shekyl-win-sec's.
+    "shekyl-service-install",
+    # One managed Tor instance's driver, shared as code by every host that
+    # runs one: the daemon, and a persona's wallet process (TSR-W2). It
+    # holds what was shekyl-tor-control-daemon. No logging of its own; its
+    # host renders what it says.
+    "shekyl-tor-supervisor",
     # The Tor status as it crosses the wire, and the one renderer that
     # turns it into words (`docs/design/TOR_STATUS_CRATE.md`). No I/O;
     # serde only. The supervisor, the RPC types and the CLI depend on it.
@@ -479,9 +553,6 @@ members = [
     # v1 two-file wallet envelope orchestrator (.wallet.keys + .wallet)
     "shekyl-engine-file",
 
-    # Plaintext-with-HMAC user preferences (layer 2 of WALLET_PREFS.md)
-    "shekyl-engine-prefs",
-
     # V3 proof protocol (tx_proof, reserve_proof)
     "shekyl-proofs",
 
@@ -503,8 +574,8 @@ members = [
     # the table, precedence, the file, the lock, the marker, the sections.
     "shekyl-daemon-config",
 
-    # The daemon's process: hardening (DC-Q21), the panic hook, the account's
-    # roots from the operating system (IG-13).
+    # A Shekyl program's process: hardening and the panic hook (DC-Q21), the
+    # account's roots from the operating system (IG-13).
     "shekyl-process",
 
     # The daemon's Rust main() and its one signal owner (DAEMON_CONFIG_CUTOVER.md
@@ -542,6 +613,11 @@ members = [
     # Shard data-source abstraction (list + aggregate lookup) consumed by the
     # GUI shard view. Fixtures-backed today; ArchivalEngine impl at Stage 5.
     "shekyl-shard-source",
+
+    # The release build (`cargo xtask`, rust/.cargo/config.toml): reads
+    # rust/xtask/matrix.toml and runs the one cargo build per host. A build
+    # tool, never a shipped binary (scripts/ci/shipped_graph.py).
+    "xtask",
 ]
 # Local-only harnesses that must not participate in the parent
 # workspace. Excluded here (rather than relying on the nested
@@ -557,41 +633,27 @@ exclude = [
     "shekyl-engine-state/fuzz",
     "shekyl-p2p-transport/fuzz",
     "shekyl-noise/fuzz",
-    # FCMP++ research crypto, vendored from the monero-oxide fork (pinned by
-    # UPSTREAM_MONERO_OXIDE_COMMIT). The clean upstream-formatted mirror lives on
-    # the fork — the EC-membership review artifact; this vendored copy is
-    # reformatted to the workspace rustfmt style (the fork uses nightly-only
-    # rustfmt options Shekyl's stable toolchain can't replicate). Excluded from
-    # the workspace so upstream code is not subjected to Shekyl's clippy `-D`
-    # gate (it builds as a path-dep of consumers; `cargo fmt --all` still formats
-    # it to workspace style). The A1 content gate (CRYPTO_CONTENT_MANIFEST.sha256)
-    # verifies its integrity. See docs/design/SHEKYL_OXIDE_UNVENDOR.md §6 (A0/A1).
-    "shekyl-oxide/crypto/helioselene",
-    "shekyl-oxide/crypto/divisors",
-    "shekyl-oxide/crypto/generalized-bulletproofs",
-    "shekyl-oxide/crypto/fcmps/circuit-abstraction",
-    "shekyl-oxide/crypto/fcmps/ec-gadgets",
-    "shekyl-oxide/crypto/fcmps",
+    "shekyl-link/fuzz",
 ]
 resolver = "2"
 
 [workspace.package]
 version = "3.1.0"
 edition = "2021"
-# MSRV binding constraints (workspace floor = max of consumers):
-#   - `kameo = "=0.20.0"`: 1.88.0 (crates.io index, 2026-05-29)
-#   - `redb = "4.4.0"` (CT-1 LeafStore, the daemon store): 1.90
-#   - `shekyl-pow-randomx`: `Box::new_zeroed_slice` (stable 1.92.0)
-# Workspace pins 1.94.0 intentionally (RandomX PoW + CT-1 redb) and
-# aligns with `shekyl-gui-wallet/src-tauri/
-# rust-toolchain.toml`. Per `RANDOMX_V2_PHASE2B_PLAN.md` §9: the
-# declared floor produces a clean cargo MSRV error rather than a
-# cryptic compile failure deep in the graph. CI runs an explicit
-# `rust-msrv-gate` job at 1.94.0 in addition to `@stable`; no
-# workspace `rust-toolchain.toml` — the gate is the declaration plus
-# the job, not a pinned local channel. Guix substrate does not exist
-# today per `RANDOMX_V2_RUST.md` §22; when it lands, its rustc must
-# be ≥ MSRV.
+# The declared floor is the pinned toolchain, patch release included:
+# `rust/rust-toolchain.toml` names the same release.
+# `shekyl-gui-wallet/src-tauri/rust-toolchain.toml` still names 1.94.0,
+# so the GUI's build of these crates stops at this floor until its pin
+# moves (`docs/FOLLOWUPS.md`: the GUI builds core's crates on its own
+# toolchain and profile). 1.97.1 is the floor
+# because rustc before 1.97.0 miscompiles a by-value `Copy` argument
+# (rust-lang/rust issue 155241; the canary in
+# `shekyl-pow-randomx/tests/toolchain_canary.rs`), and 1.97.1 fixes an
+# LLVM miscompile 1.97.0 made likelier. A build with an older rustc
+# stops with cargo's version error, not a compile failure deep in the
+# graph (`RANDOMX_V2_PHASE2B_PLAN.md` §9). The dependencies alone need
+# less: `kameo = "=0.20.0"` 1.88.0, `redb = "4.4.0"` 1.90,
+# `Box::new_zeroed_slice` in `shekyl-pow-randomx` 1.92.0.
 #
 # Enforcement: this declaration is inherited by every first-party crate
 # via `rust-version.workspace = true` in each member's `[package]`. The
@@ -600,7 +662,7 @@ edition = "2021"
 # `rust-version` (literal or `.workspace = true`). Propagating the
 # inherit to all members makes the gate real per-crate rather than a
 # virtual-root annotation; a future bump touches only the value here.
-rust-version = "1.94"
+rust-version = "1.97.1"
 license = "BSD-3-Clause"
 repository = "https://github.com/radawson/Shekyl"
 
@@ -610,9 +672,18 @@ serde = { version = "1", features = ["derive"] }
 # Single source of truth for the secret-wiping crate, replacing the
 # per-crate pins that had drifted across two version floors (`1` / `^1.5`)
 # and two derive-feature spellings (`derive` / `zeroize_derive`). First-party
-# crates reference this as `{ workspace = true }`; the vendored `shekyl-oxide/crypto/*`
-# crates keep their own `default-features = false` pins (rule 10).
+# crates reference this as `{ workspace = true }`; the FCMP++ crates from monero-oxide
+# keep their own `default-features = false` pins, as upstream writes them, so a port
+# from upstream reads against the same manifest.
 zeroize = { version = "1.5", features = ["derive"] }
+
+# Multi-scalar multiplication for the FCMP++ prover, tree roots and batch
+# verification. 0.5 is the floor: 0.4's non-vartime `multiexp` indexes its
+# Straus tables and Pippenger buckets by secret scalar bits, and the prover
+# calls it on secrets; 0.5 selects every entry with `conditional_assign`.
+# `alloc` is load-bearing: without it 0.5's `multiexp` is a naive sum. The
+# FCMP++ crates from monero-oxide keep their own pins, as upstream writes them.
+shekyl-multiexp = { path = "shekyl-multiexp", default-features = false, features = ["alloc"] }
 
 # RandomX v2 verifier primitives (Phase 2b). Both verified at source
 # in `RANDOMX_V2_PHASE2B_PLAN.md` §4 and §5.6.
@@ -620,10 +691,11 @@ zeroize = { version = "1.5", features = ["derive"] }
 # `aes` provides the `hazmat::cipher_round` / `equiv_inv_cipher_round`
 # round primitives for AesGenerator1R/4R and AesHash1R per `specs.md`
 # §§3.2-3.4. The `hazmat` feature gates the single-round API per
-# `aes-0.9.0/Cargo.toml:43-44`; without it the API is unreachable.
-# Soft fallback is constant-time fixslicing per `aes-0.9.0/src/lib.rs:20-22`
+# `aes-0.9.4/Cargo.toml:43`; without it the API is unreachable.
+# Soft fallback is constant-time fixslicing per `aes-0.9.4/src/lib.rs:20-22`
 # (not load-bearing for RandomX since the "keys" are public, but
-# strictly better than `soft_aes.cpp`'s LUT path).
+# strictly better than `soft_aes.cpp`'s LUT path). The locked release is
+# the crypto-closure record's (`.cargo/crypto-closure.toml`).
 aes = { version = "0.9", default-features = false, features = ["hazmat"] }
 #
 # `blake2` provides `Blake2b512` for the §3.5 BlakeGenerator's
@@ -640,7 +712,7 @@ blake2 = { version = "0.10", default-features = false }
 # `shekyl-randomx-differential`'s `Cargo.toml`). All three are
 # already widely-used direct deps across the workspace with
 # independent per-crate pins (`sha2` in `shekyl-engine-core`,
-# `shekyl-crypto-pq`, `shekyl-proofs`, `shekyl-engine-prefs`;
+# `shekyl-crypto-pq`, `shekyl-proofs`;
 # `rand_chacha` in `shekyl-engine-core`, `shekyl-crypto-pq`,
 # `shekyl-fcmp`, `shekyl-fcmp-proofs`; `serde_json` across
 # ~14 crates). This section adds them to `[workspace.dependencies]`
@@ -718,7 +790,62 @@ tempfile = "3.27"
 # built-in types existing tables use declare a niche only under
 # `experimental-niches`, and the `NonZero` integer types, which 4.4 adds and
 # which do declare one unconditionally, key or store no table here).
-redb = "4.4.0"
+# 4.6 (released 2026-11-13; the post-alpha.12 dependency round): repair no
+# longer falls back to a commit slot that failed its checksum (which could
+# open a damaged store as an empty one), `commit()` refuses a transaction
+# whose table was leaked, and a read in progress at close no longer returns
+# a later commit's data: closing a database waits for the reads and
+# writes in progress. Verified at source: the file format is still
+# version 3 and no table encoding changes (4.5's `&str` key comparison on
+# raw bytes gives the same order); the one layout change is that a new
+# file starts at 72 KiB instead of about 1 MiB. 4.5 deprecates
+# `Builder::create_file`, which in 4.4 is
+# `Database::new(Box::new(FileBackend::new(file)?), ...)`, the body of
+# `create_with_backend`; every caller here makes that call directly. 4.5's multi-process modes are not used (the
+# default, `ExclusiveWriter`, locks the whole file as 4.4 does). MSRV 1.90,
+# as 4.4.
+redb = "4.6"
+
+# The TOML reader of every configuration file (shekyl-options,
+# shekyl-daemon-config) and of the chain forge's plans
+# and pins; shekyl-chain-store reads manifests with it in a test. Files are
+# TOML 1.1 (INPUT_GRAMMAR.md R2): over TOML 1.0 that adds newlines and
+# trailing commas in inline tables, the `\e` and `\xHH` escapes, and times
+# without seconds; the key grammar is unchanged. Verified at source
+# (1.2.1+spec-1.1.0, rule 17): `std`, `serde` and `parse` give `from_str`,
+# `Table`, `Value`, `Spanned` (re-exported unconditionally, `lib.rs`) and
+# `de::Error::{message, span}` (`de/error.rs`). `display` is off: no caller
+# serializes a `toml` value back to text (`to_string` / `to_string_pretty`).
+# Unlike 0.8, `str::parse::<Value>()`
+# parses one value, not a document: a document is a `Table`. Already in
+# Cargo.lock at this version (through trybuild), and the GUI wallet's graph
+# carries the same line through tauri, so core's config parser is never
+# chosen by the GTK3 compile-time chain's toml 0.8.
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+
+# FIPS 203 (ML-KEM), 204 (ML-DSA) and 205 (SLH-DSA): one declaration each,
+# every consumer inherits it. Pinned EXACT, all three: each crate's seeded
+# entry points (fips203 `KeyGen::keygen_from_seed` / `encaps_from_seed`,
+# fips204 `try_sign_with_seed` and seeded keygen, fips205
+# `KeyGen::keygen_from_seed`) serve the seed through an internal
+# `DummyRng` whose `fill_bytes` (and `next_u32` / `next_u64`) is
+# `unimplemented!()`, safe only while the internals draw through
+# `try_fill_bytes`. An upstream refactor that calls `fill_bytes` is a
+# runtime panic, so a version moves only by a deliberate bump, re-reading
+# `traits.rs`, with the KAT battery re-run (KEM_DERIVE_V1_KAT.json,
+# PQC_HYBRID_V2_KAT.json, the SLH-DSA ACVP vectors; WALLET_MESSAGE_SIGNING.md
+# SM-R-8). Checked again at 0.5.0 (rule 17): `DummyRng` is unchanged in
+# all three (fips203 `traits.rs:313`, fips204 `traits.rs:391`, fips205
+# `traits.rs:163`); all three still build on rand_core 0.6. Checked again
+# for fips204 at 0.5.1: its `traits.rs` is unchanged from 0.5.0, `DummyRng`
+# still at `traits.rs:391`. fips204 is the crates.io release with no
+# `[patch]`: 0.5.1 carries the fixes the Shekyl fork of 0.5.0 did
+# (GHSA-76g4-mq38-7mcv, no conditional branch on a secret coefficient under
+# `overflow-checks = true`; GHSA-qm6h-6xvj-x26r, inv_ntt reduces its own
+# input), so the fork is retired.
+fips203 = "=0.5.0"
+fips204 = "=0.5.1"
+fips205 = "=0.5.0"
 
 # `kameo` actor framework — pinned per the 2026-04-27 *Engine binary
 # boundary* decision in
@@ -757,15 +884,15 @@ subtle = { opt-level = 3 }
 curve25519-dalek = { opt-level = 3 }
 ff = { opt-level = 3 }
 group = { opt-level = 3 }
-crypto-bigint = { opt-level = 3 }
-dalek-ff-group = { opt-level = 3 }
-helioselene = { opt-level = 3 }
-multiexp = { opt-level = 3 }
-ec-divisors = { opt-level = 3 }
-generalized-bulletproofs = { opt-level = 3 }
-generalized-bulletproofs-circuit-abstraction = { opt-level = 3 }
-generalized-bulletproofs-ec-gadgets = { opt-level = 3 }
-full-chain-membership-proofs = { opt-level = 3 }
+fiat-crypto = { opt-level = 3 }
+shekyl-ed25519 = { opt-level = 3 }
+shekyl-helioselene = { opt-level = 3 }
+shekyl-multiexp = { opt-level = 3 }
+shekyl-ec-divisors = { opt-level = 3 }
+shekyl-gbp = { opt-level = 3 }
+shekyl-gbp-circuit = { opt-level = 3 }
+shekyl-ec-gadgets = { opt-level = 3 }
+shekyl-fcmp-membership = { opt-level = 3 }
 shekyl-curve-io = { opt-level = 3 }
 shekyl-curve-generators = { opt-level = 3 }
 shekyl-curve-primitives = { opt-level = 3 }
@@ -789,7 +916,10 @@ shekyl-tx-weight = { opt-level = 3 }
 # cache and hashes in light mode, and an unoptimised verifier made the
 # miner's one default-lane test take 158 s of every debug `cargo test` run.
 # Optimisation does not change the hash: the crate is spec-vector tested
-# and release builds are what the daemon ships.
+# and release builds are what the daemon ships. The toolchain canary
+# (`tests/toolchain_canary.rs`) is compiled with this override. On a
+# compiler that has rust-lang/rust issue 155241 the closure fails here
+# and passes at opt-level 0, so at opt-level 0 the canary is blind.
 shekyl-pow-randomx = { opt-level = 3 }
 # Its three hashing dependencies: the cache's Argon2d fill and its BLAKE2b
 # compression, and the AES rounds of every program.
@@ -826,10 +956,18 @@ overflow-checks = true
 [profile.bench]
 overflow-checks = true
 
+[workspace.lints.rust]
+# Rule 45: no crate needs `unsafe` for its logic. Each library and binary root
+# also says `#![deny(unsafe_code)]`; this entry reaches the roots that line does
+# not, every integration test, bench, example and build script of a member that
+# inherits the workspace's lints. A member that does not inherit them, and every
+# package outside the workspace, carries the same entry in its own
+# `[lints.rust]` (rule 145; scripts/ci/check_unsafe_code_denied.py holds it).
+# `deny`, not `forbid`: an item or module that calls the operating system or a
+# C library allows it, with a `// SAFETY:` comment.
+unsafe_code = "deny"
+
 [workspace.lints.clippy]
-incompatible_msrv = "allow"
-unwrap_or_default = "allow"
-map_unwrap_or = "allow"
 # Belt-and-braces for the `shekyl-logging::init(...)` footgun. The primary
 # defense is `#[must_use]` on `LoggerGuard`, which fires on the common
 # unbound shape `init(cfg)?;`. This lint catches only the narrower
@@ -874,11 +1012,17 @@ redundant_closure_for_method_calls = "deny"
 redundant_else = "deny"
 string_add_assign = "deny"
 unchecked_time_subtraction = "deny"
+# Rule 125: an `unsafe` block states why it is sound in a `// SAFETY:` comment
+# directly above it, one per block; a `SAFETY` comment on code that is not
+# unsafe is refused, so the word keeps its meaning.
+undocumented_unsafe_blocks = "deny"
 uninlined_format_args = "deny"
 unnecessary_box_returns = "deny"
 unnecessary_join = "deny"
+unnecessary_safety_comment = "deny"
 unnecessary_wraps = "deny"
 unnested_or_patterns = "deny"
 unused_async = "deny"
 unused_self = "deny"
 zero_sized_map_values = "deny"
+

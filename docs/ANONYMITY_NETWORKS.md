@@ -32,15 +32,30 @@ transaction input (`pqc_auth_weight()`; see `docs/V3_ROLLOUT.md`).
 Practical consequences for anonymity relay:
 
 - A one-input, two-output transaction is 13,240 bytes at the genesis curve
-  tree depth (2) and 17,080 bytes at the deepest (24), with the fee varint at
-  its widest. Two inputs and two outputs is 21,224 bytes at depth 2 and
-  26,088 at depth 24, and the largest admissible transaction (8 inputs,
-  16 outputs, depth 24) is 97,585 bytes (`shekyl-tx-weight`
+  tree depth (2) and 16,312 bytes at the deepest (14, `MAX_TREE_DEPTH`), with
+  the fee varint at its widest. Two inputs and two outputs is 21,224 bytes at
+  depth 2 and 24,040 at depth 14 (`shekyl-tx-weight`
   `predict_size_and_weight`).
-- On Tor a relay cell carries 498 bytes, so a one-input, two-output
-  transaction is a burst of about 27 to 35 cells, and the largest about 196.
-  In TRC-1's guard-connection reading (#1388) every send was 13,619 bytes,
-  at least 28 cells.
+- No admissible transaction weighs more than `TX_WEIGHT_LIMIT`
+  (`shekyl-wire`: half the minimum block weight, less the coinbase
+  reserve; CEN-H3 refuses a heavier one), and the input cap is derived
+  from that limit (`MAX_FCMP_INPUTS`). The limit is in weight units, not
+  bytes. A transaction's weight is its serialized length plus the Bp+
+  clawback, which is never negative (`bp_plus_clawback_weight`), so its
+  serialized length is at most its weight, and so at most
+  `TX_WEIGHT_LIMIT`. The largest admissible serialized transaction is
+  bounded by the limit, and it moves when the limit does, not with a shape
+  quoted here.
+- On Tor a relay cell carries at most 498 bytes of payload, so a
+  transaction's own bytes fill at least ⌈bytes / 498⌉ cells: 27 to 33 for
+  a one-input, two-output transaction. No admissible transaction's bytes
+  fill more than ⌈`TX_WEIGHT_LIMIT` / 498⌉, by the length bound above.
+  Both count fully packed cells of transaction payload alone. Message
+  framing and other traffic on the circuit add cells, so the burst on the
+  wire is at least this, and no bound on it is derived here
+  ([TRC-1](benchmarks/trc1_guard_connection_20261112.md), Amendment 1,
+  item 4). In TRC-1's guard-connection reading (#1388) every send was
+  13,619 bytes, at least 28 cells.
 - Nothing pads or hides that burst on mainnet today. The cover carrier runs
   only under a testnet development flag and is being redesigned.
 
@@ -53,7 +68,7 @@ Practical consequences for anonymity relay:
 | Active bandwidth shaping | High | No second anonymity network is integrated | Tor circuits remain vulnerable |
 | Stream reuse (2+ tx same circuit) | Medium | Outgoing-only selection, 5-min rotation, 20-min change lock time | Small fixed outgoing pool → non-trivial reuse probability |
 | v3 tx size burst (new) | High | None on mainnet: the cover carrier is a testnet development flag, being redesigned | A guard-connection observer picks out the node's own sends (`TOR_COVER_POSTURE.md` banner) |
-| Levin 8-byte signature (DPI) | Low | Noise (`Noise_NNhfs_25519+MLKEM768_ChaChaPoly_BLAKE2s`) behind `dev-clearnet-encrypt`: testnet, stagenet and regtest only, off by default | Clearnet is plaintext Levin until the flag becomes the default; with it on, each connection still opens with a fixed eight-byte prefix per network, so clearnet traffic stays identifiable |
+| Levin 8-byte signature (DPI) | Low | Noise (`Noise_NNhfs_25519+MLKEM768_ChaChaPoly_BLAKE2s`) on every clearnet connection | Each connection still opens with a fixed eight-byte prefix per network, so clearnet traffic stays identifiable |
 
 ### Recommended Pre-Mainnet Testing
 
@@ -72,7 +87,8 @@ own transactions go only over a route that hides its address. When no such
 route is available, the node holds them, says so in its posture line, and
 keeps them until one is. It never falls back to clearnet on its own.
 `tor = off` with `clearnet = on` sends them over clearnet, and the posture line
-says that the open network is unencrypted. The posture table is in
+says that the link is encrypted and that peers can see the node's address.
+The posture table is in
 [`design/TOR_SUPERVISOR.md`](design/TOR_SUPERVISOR.md) §1.
 
 `shekyl-cli` and `shekyl-wallet-rpc` can reach a daemon through a SOCKS proxy.
@@ -183,9 +199,9 @@ HiddenServicePort 11029 127.0.0.1:11029
 Then point the wallet at that onion through the Tor SOCKS port:
 
 ```
-./shekyl-cli --wallet mywallet \
-    --proxy socks5h://127.0.0.1:9050 \
-    --daemon-address <56 characters>.onion:11029
+./shekyl-cli --wallet-file ~/.shekyl/wallets/mainnet/mywallet.wallet \
+    --daemon-socks 127.0.0.1:9050 \
+    --daemon-endpoint <56 characters>.onion:11029
 ```
 
 An onion address authenticates the service and encrypts the connection end to
@@ -356,7 +372,7 @@ commitment stand or fall together.
   to support *hosting* onion services as of early 2026 (Arti 2.x, committed LTS
   branch), which would let the archival pseudonym run a `.onion` responder
   **in-process** without a C dependency — fitting the Rust-canonical posture
-  ([`20-rust-vs-cpp-policy.mdc`](completed/RULE_20_RUST_VS_CPP.md)). The
+  ([`RULE_20_RUST_VS_CPP.md`](completed/RULE_20_RUST_VS_CPP.md)). The
   older "Arti has no onion-service support" notes are claimed stale (client-only
   1.x line). **Verify at source before relying on it.**
 - **I2P — reasonable secondary.** Inward-facing (good for a closed P2P overlay),

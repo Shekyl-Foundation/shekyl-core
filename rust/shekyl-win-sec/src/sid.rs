@@ -113,11 +113,12 @@ impl std::error::Error for SidError {}
 /// `TOKEN_USER` buffer must be, the second fills it. The same discipline the
 /// deleted envelope FFI used, for the same reason — a fixed-size guess here is
 /// a buffer overrun waiting for an unusual account.
+#[allow(unsafe_code)]
 pub fn current_user_sid() -> Result<SidString, SidError> {
+    let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle that needs no close.
     // `token` is written only on success, and `TokenGuard` closes it on every
     // path out of this function.
-    let mut token: HANDLE = std::ptr::null_mut();
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) };
     if opened == 0 {
         return Err(SidError::OpenToken(last_error()));
@@ -133,6 +134,7 @@ pub fn current_user_sid() -> Result<SidString, SidError> {
 /// SID this way to assert same-user before believing a refusal, alongside the
 /// logon SID from [`logon_sid_of`]. The caller owns `token` and keeps it open
 /// across the call; nothing here closes it.
+#[allow(unsafe_code)]
 pub(crate) fn user_sid_of(token: HANDLE) -> Result<SidString, SidError> {
     // Sizing call. It is EXPECTED to fail with ERROR_INSUFFICIENT_BUFFER; the
     // value we want is `needed`, so the return code is deliberately ignored
@@ -196,10 +198,11 @@ const LOGON_SID_PREFIX: &str = "S-1-5-5-";
 /// caller carries the user SID but no logon SID, so a user-SID grant admits the
 /// very `IPC$` caller the logon SID refuses. See `sddl.rs` for why that
 /// distinction is the whole point of WP-D6.
+#[allow(unsafe_code)]
 pub fn current_logon_sid() -> Result<SidString, SidError> {
+    let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: pseudo-handle needing no close; `token` written only on success
     // and closed by `TokenGuard` on every path out.
-    let mut token: HANDLE = std::ptr::null_mut();
     let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) };
     if opened == 0 {
         return Err(SidError::OpenToken(last_error()));
@@ -220,6 +223,7 @@ pub fn current_logon_sid() -> Result<SidString, SidError> {
 ///
 /// The caller owns `token` and must keep it open across the call. Nothing here
 /// closes it.
+#[allow(unsafe_code)]
 pub(crate) fn logon_sid_of(token: HANDLE) -> Result<SidString, SidError> {
     let mut needed: u32 = 0;
     // SAFETY: the documented sizing form (null buffer, zero length).
@@ -249,10 +253,11 @@ pub(crate) fn logon_sid_of(token: HANDLE) -> Result<SidString, SidError> {
         return Err(SidError::QueryToken(last_error()));
     }
 
+    let groups = buf.as_ptr().cast::<TOKEN_GROUPS>();
     // SAFETY: on success the buffer holds a `TOKEN_GROUPS` whose `Groups` array
     // is `GroupCount` long and lives in the same allocation.
-    let groups = buf.as_ptr().cast::<TOKEN_GROUPS>();
     let count = unsafe { (*groups).GroupCount } as usize;
+    // SAFETY: as above; this takes the array's address and reads nothing.
     let first = unsafe { std::ptr::addr_of!((*groups).Groups) }
         .cast::<windows_sys::Win32::Security::SID_AND_ATTRIBUTES>();
 
@@ -298,6 +303,7 @@ pub(crate) fn logon_sid_of(token: HANDLE) -> Result<SidString, SidError> {
 
 /// Format a SID pointer as a string. Shared by both readers above and by the
 /// P-16 file-owner readback.
+#[allow(unsafe_code)]
 pub(crate) fn sid_to_string(sid: *mut c_void) -> Result<SidString, SidError> {
     let mut wide: *mut u16 = std::ptr::null_mut();
     // SAFETY: `sid` points into a live token buffer owned by the caller.
@@ -314,6 +320,7 @@ pub(crate) fn sid_to_string(sid: *mut c_void) -> Result<SidString, SidError> {
 struct TokenGuard(HANDLE);
 
 impl Drop for TokenGuard {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `self.0` is a handle from a successful `OpenProcessToken`
         // and is closed exactly once, here.
@@ -326,6 +333,7 @@ impl Drop for TokenGuard {
 pub(crate) struct LocalFreeGuard(pub(crate) *mut u16);
 
 impl Drop for LocalFreeGuard {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `self.0` came from a Win32 call documented to allocate with
         // `LocalAlloc`, and is freed exactly once, here.
@@ -335,16 +343,22 @@ impl Drop for LocalFreeGuard {
 
 /// # Safety
 /// `p` must be a valid, NUL-terminated wide string.
+#[allow(unsafe_code)]
 pub(crate) unsafe fn wide_to_string(p: *const u16) -> String {
     let mut len = 0usize;
+    // SAFETY: the caller's contract: `p` is a NUL-terminated wide string, so
+    // every unit up to and including the NUL is readable.
     while unsafe { *p.add(len) } != 0 {
         len += 1;
     }
+    // SAFETY: the `len` units before the NUL were just read, so they are
+    // readable and initialised, and the string outlives this call.
     let slice = unsafe { std::slice::from_raw_parts(p, len) };
     String::from_utf16_lossy(slice)
 }
 
 /// `GetLastError`, narrowed to a plain code. Callers only ever report it.
+#[allow(unsafe_code)]
 pub(crate) fn last_error() -> u32 {
     // SAFETY: no preconditions; reads a thread-local.
     unsafe { windows_sys::Win32::Foundation::GetLastError() }

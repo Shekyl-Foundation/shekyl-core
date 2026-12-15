@@ -1,0 +1,531 @@
+# GAP-7 floor capture — the block-verification sweep at CEN-I4's shapes, depths 2 to 14
+# phase=rust
+# captured_utc=20261128T062911Z
+# host=<floor-device>  kernel=7.0.0-1024-raspi  aarch64
+# device_row: Raspberry Pi 4 Model B (PERFORMANCE_BASELINE.md §8.2); governor ondemand; one core (load 1.00-1.08 across the bench)
+# git_rev=0abe0ca4b113454409a6ecbe5e720f79d955fd38
+# rustc=rustc 1.94.0 (4a4ef493e 2026-03-02)
+# RUSTFLAGS=<unset> (the shipping generic-aarch64 regime)
+# node stopped for the bench; ssh_sessions_during_bench=0; thermal max 58.4 C
+# sections: the per-slot sweep (SHEKYL_DEPTH_SWEEP=2-14), the door's terms and RandomX, the zone fill at each of depths 2, 7 and 14's costliest shape (fill shapes 2:19,7:16,14:10), and the composition
+# composition: surge_max = (40 s - RandomX) / zone fill, zone 600 000 B; each bracket picks its own argmax with its range-proof term inside it
+
+## sweep
+block_connect_sweep/d2/in1_w13198_OneInput
+                        time:   [128.00 ms 128.02 ms 128.05 ms]
+                        thrpt:  [100.66 KiB/s 100.68 KiB/s 100.70 KiB/s]
+block_connect_sweep/d2/in2_w21182_BeforeStep
+                        time:   [156.34 ms 156.43 ms 156.52 ms]
+                        thrpt:  [132.16 KiB/s 132.24 KiB/s 132.31 KiB/s]
+block_connect_sweep/d2/in3_w27182_PastStep
+                        time:   [212.85 ms 212.92 ms 212.98 ms]
+                        thrpt:  [124.64 KiB/s 124.67 KiB/s 124.71 KiB/s]
+block_connect_sweep/d2/in4_w34398_BeforeStep
+                        time:   [237.60 ms 237.67 ms 237.75 ms]
+                        thrpt:  [141.29 KiB/s 141.34 KiB/s 141.38 KiB/s]
+block_connect_sweep/d2/in5_w38798_PastStep
+                        time:   [351.17 ms 351.33 ms 351.54 ms]
+                        thrpt:  [107.78 KiB/s 107.84 KiB/s 107.89 KiB/s]
+block_connect_sweep/d2/in8_w58782_BeforeStep
+                        time:   [421.23 ms 421.40 ms 421.63 ms]
+                        thrpt:  [136.15 KiB/s 136.22 KiB/s 136.28 KiB/s]
+block_connect_sweep/d2/in9_w64398_PastStep
+                        time:   [488.38 ms 488.57 ms 488.74 ms]
+                        thrpt:  [128.68 KiB/s 128.72 KiB/s 128.77 KiB/s]
+block_connect_sweep/d2/in10_w69246_PastStep
+                        time:   [649.34 ms 649.48 ms 649.63 ms]
+                        thrpt:  [104.10 KiB/s 104.12 KiB/s 104.14 KiB/s]
+block_connect_sweep/d2/in16_w107423_BeforeStep
+                        time:   [788.29 ms 788.61 ms 788.88 ms]
+                        thrpt:  [132.98 KiB/s 133.03 KiB/s 133.08 KiB/s]
+block_connect_sweep/d2/in17_w112911_PastStep
+                        time:   [902.28 ms 902.67 ms 903.18 ms]
+                        thrpt:  [122.08 KiB/s 122.15 KiB/s 122.21 KiB/s]
+block_connect_sweep/d2/in18_w119103_BeforeStep
+                        time:   [924.18 ms 925.73 ms 928.28 ms]
+                        thrpt:  [125.30 KiB/s 125.64 KiB/s 125.85 KiB/s]
+block_connect_sweep/d2/in19_w123951_PastStep
+                        time:   [1.2349 s 1.2357 s 1.2367 s]
+                        thrpt:  [97.876 KiB/s 97.959 KiB/s 98.021 KiB/s]
+block_connect_sweep/d2/in22_w142527_MostInputs
+                        time:   [1.3058 s 1.3062 s 1.3068 s]
+                        thrpt:  [106.51 KiB/s 106.55 KiB/s 106.59 KiB/s]
+block_connect_sweep/d3/in1_w13582_OneInput
+                        time:   [132.44 ms 132.50 ms 132.54 ms]
+                        thrpt:  [100.07 KiB/s 100.11 KiB/s 100.14 KiB/s]
+block_connect_sweep/d3/in2_w20350_PastStep
+                        time:   [193.63 ms 193.68 ms 193.72 ms]
+                        thrpt:  [102.59 KiB/s 102.61 KiB/s 102.64 KiB/s]
+block_connect_sweep/d3/in3_w27950_BeforeStep
+                        time:   [222.31 ms 222.35 ms 222.38 ms]
+                        thrpt:  [122.74 KiB/s 122.76 KiB/s 122.78 KiB/s]
+block_connect_sweep/d3/in4_w33822_PastStep
+                        time:   [316.22 ms 316.28 ms 316.34 ms]
+                        thrpt:  [104.41 KiB/s 104.43 KiB/s 104.45 KiB/s]
+block_connect_sweep/d3/in5_w39822_PastStep
+                        time:   [367.39 ms 367.63 ms 368.02 ms]
+                        thrpt:  [105.67 KiB/s 105.78 KiB/s 105.85 KiB/s]
+block_connect_sweep/d3/in6_w46654_BeforeStep
+                        time:   [392.89 ms 392.99 ms 393.09 ms]
+                        thrpt:  [115.90 KiB/s 115.93 KiB/s 115.96 KiB/s]
+block_connect_sweep/d3/in7_w52142_PastStep
+                        time:   [560.85 ms 560.99 ms 561.13 ms]
+                        thrpt:  [90.745 KiB/s 90.767 KiB/s 90.791 KiB/s]
+block_connect_sweep/d3/in8_w58718_BeforeStep
+                        time:   [585.94 ms 586.20 ms 586.50 ms]
+                        thrpt:  [97.770 KiB/s 97.820 KiB/s 97.863 KiB/s]
+block_connect_sweep/d3/in9_w64334_PastStep
+                        time:   [654.50 ms 654.67 ms 654.83 ms]
+                        thrpt:  [95.943 KiB/s 95.966 KiB/s 95.991 KiB/s]
+block_connect_sweep/d3/in12_w83934_BeforeStep
+                        time:   [731.86 ms 732.23 ms 732.59 ms]
+                        thrpt:  [111.89 KiB/s 111.94 KiB/s 112.00 KiB/s]
+block_connect_sweep/d3/in13_w89166_PastStep
+                        time:   [1.0431 s 1.0435 s 1.0439 s]
+                        thrpt:  [83.414 KiB/s 83.444 KiB/s 83.476 KiB/s]
+block_connect_sweep/d3/in16_w108383_BeforeStep
+                        time:   [1.1231 s 1.1239 s 1.1249 s]
+                        thrpt:  [94.091 KiB/s 94.175 KiB/s 94.244 KiB/s]
+block_connect_sweep/d3/in17_w113871_PastStep
+                        time:   [1.2396 s 1.2399 s 1.2402 s]
+                        thrpt:  [89.662 KiB/s 89.685 KiB/s 89.709 KiB/s]
+block_connect_sweep/d3/in22_w145599_MostInputs
+                        time:   [1.3719 s 1.3724 s 1.3729 s]
+                        thrpt:  [103.57 KiB/s 103.61 KiB/s 103.65 KiB/s]
+block_connect_sweep/d4/in1_w14222_OneInput
+                        time:   [136.72 ms 136.79 ms 136.83 ms]
+                        thrpt:  [101.50 KiB/s 101.54 KiB/s 101.58 KiB/s]
+block_connect_sweep/d4/in2_w21630_PastStep
+                        time:   [202.54 ms 202.65 ms 202.81 ms]
+                        thrpt:  [104.15 KiB/s 104.23 KiB/s 104.29 KiB/s]
+block_connect_sweep/d4/in3_w28398_PastStep
+                        time:   [256.19 ms 256.33 ms 256.46 ms]
+                        thrpt:  [108.13 KiB/s 108.19 KiB/s 108.25 KiB/s]
+block_connect_sweep/d4/in4_w34398_PastStep
+                        time:   [352.08 ms 352.19 ms 352.33 ms]
+                        thrpt:  [95.341 KiB/s 95.379 KiB/s 95.409 KiB/s]
+block_connect_sweep/d4/in5_w40526_PastStep
+                        time:   [423.32 ms 423.65 ms 424.03 ms]
+                        thrpt:  [93.332 KiB/s 93.417 KiB/s 93.490 KiB/s]
+block_connect_sweep/d4/in6_w47486_BeforeStep
+                        time:   [451.60 ms 451.86 ms 452.12 ms]
+                        thrpt:  [102.57 KiB/s 102.63 KiB/s 102.69 KiB/s]
+block_connect_sweep/d4/in7_w53102_PastStep
+                        time:   [623.90 ms 624.11 ms 624.33 ms]
+                        thrpt:  [83.060 KiB/s 83.090 KiB/s 83.118 KiB/s]
+block_connect_sweep/d4/in8_w59806_BeforeStep
+                        time:   [650.57 ms 650.98 ms 651.51 ms]
+                        thrpt:  [89.644 KiB/s 89.717 KiB/s 89.775 KiB/s]
+block_connect_sweep/d4/in9_w65550_PastStep
+                        time:   [769.46 ms 769.70 ms 769.96 ms]
+                        thrpt:  [83.139 KiB/s 83.167 KiB/s 83.193 KiB/s]
+block_connect_sweep/d4/in12_w85535_BeforeStep
+                        time:   [858.89 ms 859.08 ms 859.25 ms]
+                        thrpt:  [97.213 KiB/s 97.233 KiB/s 97.254 KiB/s]
+block_connect_sweep/d4/in13_w90895_PastStep
+                        time:   [1.1780 s 1.1784 s 1.1787 s]
+                        thrpt:  [75.306 KiB/s 75.329 KiB/s 75.350 KiB/s]
+block_connect_sweep/d4/in16_w110495_BeforeStep
+                        time:   [1.2689 s 1.2697 s 1.2705 s]
+                        thrpt:  [84.929 KiB/s 84.986 KiB/s 85.037 KiB/s]
+block_connect_sweep/d4/in17_w116111_PastStep
+                        time:   [1.4894 s 1.4902 s 1.4911 s]
+                        thrpt:  [76.045 KiB/s 76.091 KiB/s 76.133 KiB/s]
+block_connect_sweep/d4/in22_w148479_MostInputs
+                        time:   [1.6463 s 1.6478 s 1.6499 s]
+                        thrpt:  [87.886 KiB/s 87.997 KiB/s 88.078 KiB/s]
+block_connect_sweep/d5/in1_w14606_OneInput
+                        time:   [139.60 ms 139.62 ms 139.66 ms]
+                        thrpt:  [102.13 KiB/s 102.16 KiB/s 102.18 KiB/s]
+block_connect_sweep/d5/in2_w22142_PastStep
+                        time:   [208.36 ms 208.42 ms 208.47 ms]
+                        thrpt:  [103.72 KiB/s 103.75 KiB/s 103.78 KiB/s]
+block_connect_sweep/d5/in3_w27822_PastStep
+                        time:   [331.94 ms 332.20 ms 332.62 ms]
+                        thrpt:  [81.685 KiB/s 81.787 KiB/s 81.851 KiB/s]
+block_connect_sweep/d5/in4_w35166_BeforeStep
+                        time:   [363.48 ms 363.62 ms 363.74 ms]
+                        thrpt:  [94.413 KiB/s 94.444 KiB/s 94.481 KiB/s]
+block_connect_sweep/d5/in5_w40334_PastStep
+                        time:   [581.17 ms 581.35 ms 581.56 ms]
+                        thrpt:  [67.729 KiB/s 67.754 KiB/s 67.775 KiB/s]
+block_connect_sweep/d5/in8_w61086_BeforeStep
+                        time:   [675.33 ms 675.58 ms 675.85 ms]
+                        thrpt:  [88.265 KiB/s 88.300 KiB/s 88.334 KiB/s]
+block_connect_sweep/d5/in9_w66958_PastStep
+                        time:   [798.18 ms 798.57 ms 798.96 ms]
+                        thrpt:  [81.842 KiB/s 81.883 KiB/s 81.923 KiB/s]
+block_connect_sweep/d5/in10_w72702_PastStep
+                        time:   [1.1196 s 1.1199 s 1.1203 s]
+                        thrpt:  [63.375 KiB/s 63.396 KiB/s 63.415 KiB/s]
+block_connect_sweep/d5/in16_w112799_BeforeStep
+                        time:   [1.3186 s 1.3195 s 1.3206 s]
+                        thrpt:  [83.415 KiB/s 83.485 KiB/s 83.539 KiB/s]
+block_connect_sweep/d5/in17_w118543_PastStep
+                        time:   [1.5462 s 1.5469 s 1.5476 s]
+                        thrpt:  [74.802 KiB/s 74.834 KiB/s 74.871 KiB/s]
+block_connect_sweep/d5/in19_w131823_BeforeStep
+                        time:   [1.6181 s 1.6198 s 1.6224 s]
+                        thrpt:  [79.350 KiB/s 79.474 KiB/s 79.560 KiB/s]
+block_connect_sweep/d5/in20_w137311_PastStep
+                        time:   [2.2526 s 2.2537 s 2.2546 s]
+                        thrpt:  [59.476 KiB/s 59.500 KiB/s 59.527 KiB/s]
+block_connect_sweep/d5/in21_w143887_MostInputs
+                        time:   [2.2900 s 2.2909 s 2.2918 s]
+                        thrpt:  [61.311 KiB/s 61.335 KiB/s 61.359 KiB/s]
+block_connect_sweep/d6/in1_w15246_OneInput
+                        time:   [144.25 ms 144.29 ms 144.37 ms]
+                        thrpt:  [103.13 KiB/s 103.18 KiB/s 103.22 KiB/s]
+block_connect_sweep/d6/in2_w21950_PastStep
+                        time:   [237.68 ms 237.80 ms 237.94 ms]
+                        thrpt:  [90.087 KiB/s 90.140 KiB/s 90.185 KiB/s]
+block_connect_sweep/d6/in3_w27886_PastStep
+                        time:   [383.58 ms 383.94 ms 384.46 ms]
+                        thrpt:  [70.832 KiB/s 70.929 KiB/s 70.996 KiB/s]
+block_connect_sweep/d6/in4_w35230_BeforeStep
+                        time:   [416.20 ms 416.33 ms 416.47 ms]
+                        thrpt:  [82.608 KiB/s 82.636 KiB/s 82.663 KiB/s]
+block_connect_sweep/d6/in5_w41614_PastStep
+                        time:   [594.66 ms 594.83 ms 595.00 ms]
+                        thrpt:  [68.300 KiB/s 68.320 KiB/s 68.339 KiB/s]
+block_connect_sweep/d6/in6_w47742_PastStep
+                        time:   [718.93 ms 719.57 ms 720.32 ms]
+                        thrpt:  [64.726 KiB/s 64.793 KiB/s 64.851 KiB/s]
+block_connect_sweep/d6/in9_w68751_BeforeStep
+                        time:   [823.78 ms 824.68 ms 825.80 ms]
+                        thrpt:  [81.303 KiB/s 81.413 KiB/s 81.502 KiB/s]
+block_connect_sweep/d6/in10_w74623_PastStep
+                        time:   [1.1548 s 1.1554 s 1.1561 s]
+                        thrpt:  [63.032 KiB/s 63.073 KiB/s 63.108 KiB/s]
+block_connect_sweep/d6/in11_w80623_PastStep
+                        time:   [1.3807 s 1.3812 s 1.3817 s]
+                        thrpt:  [56.982 KiB/s 57.004 KiB/s 57.026 KiB/s]
+block_connect_sweep/d6/in19_w134895_BeforeStep
+                        time:   [1.6939 s 1.6950 s 1.6962 s]
+                        thrpt:  [77.664 KiB/s 77.719 KiB/s 77.772 KiB/s]
+block_connect_sweep/d6/in20_w140511_PastStep
+                        time:   [2.3484 s 2.3499 s 2.3517 s]
+                        thrpt:  [58.348 KiB/s 58.392 KiB/s 58.431 KiB/s]
+block_connect_sweep/d6/in21_w147215_MostInputs
+                        time:   [2.3954 s 2.3967 s 2.3984 s]
+                        thrpt:  [59.943 KiB/s 59.984 KiB/s 60.017 KiB/s]
+block_connect_sweep/d7/in1_w14670_OneInput
+                        time:   [179.69 ms 179.74 ms 179.81 ms]
+                        thrpt:  [79.676 KiB/s 79.704 KiB/s 79.725 KiB/s]
+block_connect_sweep/d7/in2_w21502_PastStep
+                        time:   [312.27 ms 312.41 ms 312.53 ms]
+                        thrpt:  [67.186 KiB/s 67.214 KiB/s 67.243 KiB/s]
+block_connect_sweep/d7/in3_w28398_PastStep
+                        time:   [390.21 ms 390.37 ms 390.54 ms]
+                        thrpt:  [71.010 KiB/s 71.041 KiB/s 71.071 KiB/s]
+block_connect_sweep/d7/in4_w35038_PastStep
+                        time:   [572.37 ms 573.59 ms 575.64 ms]
+                        thrpt:  [59.441 KiB/s 59.654 KiB/s 59.781 KiB/s]
+block_connect_sweep/d7/in5_w42382_BeforeStep
+                        time:   [609.00 ms 609.27 ms 609.58 ms]
+                        thrpt:  [67.897 KiB/s 67.931 KiB/s 67.962 KiB/s]
+block_connect_sweep/d7/in6_w48638_PastStep
+                        time:   [735.61 ms 736.02 ms 736.63 ms]
+                        thrpt:  [64.481 KiB/s 64.533 KiB/s 64.570 KiB/s]
+block_connect_sweep/d7/in7_w55854_BeforeStep
+                        time:   [774.92 ms 775.08 ms 775.29 ms]
+                        thrpt:  [70.355 KiB/s 70.374 KiB/s 70.388 KiB/s]
+block_connect_sweep/d7/in8_w61982_PastStep
+                        time:   [1.1080 s 1.1083 s 1.1086 s]
+                        thrpt:  [54.600 KiB/s 54.614 KiB/s 54.627 KiB/s]
+block_connect_sweep/d7/in10_w76031_BeforeStep
+                        time:   [1.1854 s 1.1863 s 1.1872 s]
+                        thrpt:  [62.543 KiB/s 62.590 KiB/s 62.635 KiB/s]
+block_connect_sweep/d7/in11_w82159_PastStep
+                        time:   [1.4188 s 1.4195 s 1.4202 s]
+                        thrpt:  [56.496 KiB/s 56.523 KiB/s 56.550 KiB/s]
+block_connect_sweep/d7/in15_w109871_BeforeStep
+                        time:   [1.5878 s 1.5885 s 1.5894 s]
+                        thrpt:  [67.505 KiB/s 67.543 KiB/s 67.577 KiB/s]
+block_connect_sweep/d7/in16_w115743_PastStep
+                        time:   [2.2410 s 2.2420 s 2.2432 s]
+                        thrpt:  [50.388 KiB/s 50.414 KiB/s 50.437 KiB/s]
+block_connect_sweep/d7/in20_w143199_MostInputs
+                        time:   [2.4255 s 2.4269 s 2.4283 s]
+                        thrpt:  [57.588 KiB/s 57.622 KiB/s 57.655 KiB/s]
+block_connect_sweep/d8/in1_w15310_OneInput
+                        time:   [184.18 ms 184.24 ms 184.29 ms]
+                        thrpt:  [81.129 KiB/s 81.152 KiB/s 81.175 KiB/s]
+block_connect_sweep/d8/in2_w22270_PastStep
+                        time:   [318.47 ms 318.67 ms 318.87 ms]
+                        thrpt:  [68.203 KiB/s 68.246 KiB/s 68.289 KiB/s]
+block_connect_sweep/d8/in3_w29166_PastStep
+                        time:   [398.08 ms 398.27 ms 398.46 ms]
+                        thrpt:  [71.482 KiB/s 71.516 KiB/s 71.549 KiB/s]
+block_connect_sweep/d8/in4_w36062_PastStep
+                        time:   [583.48 ms 584.09 ms 585.01 ms]
+                        thrpt:  [60.199 KiB/s 60.294 KiB/s 60.356 KiB/s]
+block_connect_sweep/d8/in5_w42446_PastStep
+                        time:   [712.25 ms 712.51 ms 712.74 ms]
+                        thrpt:  [58.157 KiB/s 58.177 KiB/s 58.197 KiB/s]
+block_connect_sweep/d8/in7_w57134_BeforeStep
+                        time:   [792.96 ms 793.38 ms 793.97 ms]
+                        thrpt:  [70.274 KiB/s 70.325 KiB/s 70.363 KiB/s]
+block_connect_sweep/d8/in8_w63519_PastStep
+                        time:   [1.1343 s 1.1351 s 1.1359 s]
+                        thrpt:  [54.607 KiB/s 54.649 KiB/s 54.685 KiB/s]
+block_connect_sweep/d8/in9_w69647_PastStep
+                        time:   [1.3661 s 1.3674 s 1.3688 s]
+                        thrpt:  [49.690 KiB/s 49.740 KiB/s 49.788 KiB/s]
+block_connect_sweep/d8/in15_w112175_BeforeStep
+                        time:   [1.6482 s 1.6491 s 1.6499 s]
+                        thrpt:  [66.394 KiB/s 66.427 KiB/s 66.462 KiB/s]
+block_connect_sweep/d8/in16_w118303_PastStep
+                        time:   [2.3206 s 2.3214 s 2.3222 s]
+                        thrpt:  [49.750 KiB/s 49.768 KiB/s 49.784 KiB/s]
+block_connect_sweep/d8/in17_w124431_PastStep
+                        time:   [2.7670 s 2.7684 s 2.7699 s]
+                        thrpt:  [43.869 KiB/s 43.893 KiB/s 43.916 KiB/s]
+block_connect_sweep/d8/in20_w145183_MostInputs
+                        time:   [2.9254 s 2.9267 s 2.9279 s]
+                        thrpt:  [48.424 KiB/s 48.443 KiB/s 48.465 KiB/s]
+block_connect_sweep/d9/in1_w15566_OneInput
+                        time:   [187.54 ms 187.61 ms 187.68 ms]
+                        thrpt:  [80.996 KiB/s 81.026 KiB/s 81.054 KiB/s]
+block_connect_sweep/d9/in2_w22654_PastStep
+                        time:   [323.23 ms 323.37 ms 323.55 ms]
+                        thrpt:  [68.376 KiB/s 68.414 KiB/s 68.443 KiB/s]
+block_connect_sweep/d9/in3_w29806_PastStep
+                        time:   [406.61 ms 406.86 ms 407.14 ms]
+                        thrpt:  [71.493 KiB/s 71.541 KiB/s 71.585 KiB/s]
+block_connect_sweep/d9/in4_w36702_PastStep
+                        time:   [594.86 ms 595.13 ms 595.41 ms]
+                        thrpt:  [60.197 KiB/s 60.225 KiB/s 60.252 KiB/s]
+block_connect_sweep/d9/in5_w43214_PastStep
+                        time:   [728.11 ms 728.30 ms 728.48 ms]
+                        thrpt:  [57.930 KiB/s 57.945 KiB/s 57.960 KiB/s]
+block_connect_sweep/d9/in6_w50814_BeforeStep
+                        time:   [771.53 ms 771.91 ms 772.40 ms]
+                        thrpt:  [64.246 KiB/s 64.286 KiB/s 64.317 KiB/s]
+block_connect_sweep/d9/in7_w57326_PastStep
+                        time:   [1.1115 s 1.1139 s 1.1174 s]
+                        thrpt:  [50.100 KiB/s 50.259 KiB/s 50.365 KiB/s]
+block_connect_sweep/d9/in8_w64671_BeforeStep
+                        time:   [1.1585 s 1.1590 s 1.1596 s]
+                        thrpt:  [54.463 KiB/s 54.491 KiB/s 54.516 KiB/s]
+block_connect_sweep/d9/in9_w70927_PastStep
+                        time:   [1.3978 s 1.3994 s 1.4017 s]
+                        thrpt:  [49.416 KiB/s 49.494 KiB/s 49.552 KiB/s]
+block_connect_sweep/d9/in12_w92703_BeforeStep
+                        time:   [1.5491 s 1.5497 s 1.5505 s]
+                        thrpt:  [58.390 KiB/s 58.416 KiB/s 58.442 KiB/s]
+block_connect_sweep/d9/in13_w98959_PastStep
+                        time:   [2.2149 s 2.2156 s 2.2167 s]
+                        thrpt:  [43.597 KiB/s 43.617 KiB/s 43.631 KiB/s]
+block_connect_sweep/d9/in16_w120479_BeforeStep
+                        time:   [2.3803 s 2.3814 s 2.3826 s]
+                        thrpt:  [49.382 KiB/s 49.405 KiB/s 49.429 KiB/s]
+block_connect_sweep/d9/in17_w126735_PastStep
+                        time:   [2.8388 s 2.8404 s 2.8423 s]
+                        thrpt:  [43.544 KiB/s 43.573 KiB/s 43.598 KiB/s]
+block_connect_sweep/d9/in20_w147871_MostInputs
+                        time:   [3.0121 s 3.0143 s 3.0165 s]
+                        thrpt:  [47.871 KiB/s 47.907 KiB/s 47.942 KiB/s]
+block_connect_sweep/d10/in1_w14990_OneInput
+                        time:   [213.70 ms 213.77 ms 213.86 ms]
+                        thrpt:  [68.451 KiB/s 68.477 KiB/s 68.502 KiB/s]
+block_connect_sweep/d10/in2_w22206_PastStep
+                        time:   [370.96 ms 371.13 ms 371.30 ms]
+                        thrpt:  [58.405 KiB/s 58.431 KiB/s 58.458 KiB/s]
+block_connect_sweep/d10/in3_w30574_BeforeStep
+                        time:   [414.74 ms 415.03 ms 415.38 ms]
+                        thrpt:  [71.880 KiB/s 71.940 KiB/s 71.991 KiB/s]
+block_connect_sweep/d10/in4_w36510_PastStep
+                        time:   [696.14 ms 696.31 ms 696.48 ms]
+                        thrpt:  [51.192 KiB/s 51.205 KiB/s 51.217 KiB/s]
+block_connect_sweep/d10/in6_w51966_BeforeStep
+                        time:   [789.49 ms 789.82 ms 790.16 ms]
+                        thrpt:  [64.225 KiB/s 64.253 KiB/s 64.279 KiB/s]
+block_connect_sweep/d10/in7_w57646_PastStep
+                        time:   [1.3273 s 1.3283 s 1.3293 s]
+                        thrpt:  [42.350 KiB/s 42.381 KiB/s 42.413 KiB/s]
+block_connect_sweep/d10/in12_w94623_BeforeStep
+                        time:   [1.5943 s 1.5950 s 1.5958 s]
+                        thrpt:  [57.907 KiB/s 57.933 KiB/s 57.960 KiB/s]
+block_connect_sweep/d10/in13_w100175_PastStep
+                        time:   [2.6735 s 2.6744 s 2.6754 s]
+                        thrpt:  [36.566 KiB/s 36.579 KiB/s 36.591 KiB/s]
+block_connect_sweep/d10/in19_w143599_MostInputs
+                        time:   [3.0572 s 3.0604 s 3.0655 s]
+                        thrpt:  [45.746 KiB/s 45.823 KiB/s 45.869 KiB/s]
+block_connect_sweep/d11/in1_w15246_OneInput
+                        time:   [216.22 ms 216.39 ms 216.60 ms]
+                        thrpt:  [68.737 KiB/s 68.806 KiB/s 68.860 KiB/s]
+block_connect_sweep/d11/in2_w22590_PastStep
+                        time:   [376.15 ms 376.28 ms 376.40 ms]
+                        thrpt:  [58.609 KiB/s 58.629 KiB/s 58.648 KiB/s]
+block_connect_sweep/d11/in3_w30126_PastStep
+                        time:   [569.24 ms 569.48 ms 569.76 ms]
+                        thrpt:  [51.636 KiB/s 51.661 KiB/s 51.683 KiB/s]
+block_connect_sweep/d11/in4_w37150_PastStep
+                        time:   [707.94 ms 708.23 ms 708.53 ms]
+                        thrpt:  [51.204 KiB/s 51.225 KiB/s 51.246 KiB/s]
+block_connect_sweep/d11/in5_w45134_BeforeStep
+                        time:   [759.24 ms 759.98 ms 760.97 ms]
+                        thrpt:  [57.921 KiB/s 57.997 KiB/s 58.053 KiB/s]
+block_connect_sweep/d11/in6_w51902_PastStep
+                        time:   [1.1028 s 1.1031 s 1.1035 s]
+                        thrpt:  [45.932 KiB/s 45.947 KiB/s 45.961 KiB/s]
+block_connect_sweep/d11/in7_w58671_PastStep
+                        time:   [1.3520 s 1.3528 s 1.3535 s]
+                        thrpt:  [42.330 KiB/s 42.354 KiB/s 42.377 KiB/s]
+block_connect_sweep/d11/in11_w88815_BeforeStep
+                        time:   [1.5801 s 1.5808 s 1.5815 s]
+                        thrpt:  [54.844 KiB/s 54.866 KiB/s 54.889 KiB/s]
+block_connect_sweep/d11/in12_w95327_PastStep
+                        time:   [2.2611 s 2.2621 s 2.2631 s]
+                        thrpt:  [41.134 KiB/s 41.153 KiB/s 41.172 KiB/s]
+block_connect_sweep/d11/in13_w101967_PastStep
+                        time:   [2.7239 s 2.7264 s 2.7297 s]
+                        thrpt:  [36.479 KiB/s 36.523 KiB/s 36.557 KiB/s]
+block_connect_sweep/d11/in19_w146159_MostInputs
+                        time:   [3.1459 s 3.1478 s 3.1497 s]
+                        thrpt:  [45.316 KiB/s 45.344 KiB/s 45.371 KiB/s]
+block_connect_sweep/d12/in1_w15630_OneInput
+                        time:   [219.28 ms 219.34 ms 219.40 ms]
+                        thrpt:  [69.570 KiB/s 69.589 KiB/s 69.608 KiB/s]
+block_connect_sweep/d12/in2_w23102_PastStep
+                        time:   [380.96 ms 381.26 ms 381.69 ms]
+                        thrpt:  [59.108 KiB/s 59.174 KiB/s 59.220 KiB/s]
+block_connect_sweep/d12/in3_w29806_PastStep
+                        time:   [666.24 ms 666.43 ms 666.63 ms]
+                        thrpt:  [43.664 KiB/s 43.677 KiB/s 43.689 KiB/s]
+block_connect_sweep/d12/in5_w46030_BeforeStep
+                        time:   [771.81 ms 772.21 ms 772.65 ms]
+                        thrpt:  [58.178 KiB/s 58.211 KiB/s 58.241 KiB/s]
+block_connect_sweep/d12/in6_w51966_PastStep
+                        time:   [1.3159 s 1.3166 s 1.3174 s]
+                        thrpt:  [38.521 KiB/s 38.546 KiB/s 38.566 KiB/s]
+block_connect_sweep/d12/in10_w82879_BeforeStep
+                        time:   [1.5617 s 1.5626 s 1.5635 s]
+                        thrpt:  [51.765 KiB/s 51.797 KiB/s 51.826 KiB/s]
+block_connect_sweep/d12/in11_w89647_PastStep
+                        time:   [2.0240 s 2.0257 s 2.0279 s]
+                        thrpt:  [43.172 KiB/s 43.217 KiB/s 43.253 KiB/s]
+block_connect_sweep/d12/in12_w96159_PastStep
+                        time:   [2.7191 s 2.7202 s 2.7214 s]
+                        thrpt:  [34.506 KiB/s 34.521 KiB/s 34.535 KiB/s]
+block_connect_sweep/d12/in18_w141375_MostInputs
+                        time:   [3.1717 s 3.1734 s 3.1750 s]
+                        thrpt:  [43.483 KiB/s 43.507 KiB/s 43.530 KiB/s]
+block_connect_sweep/d13/in1_w15886_OneInput
+                        time:   [221.41 ms 221.53 ms 221.64 ms]
+                        thrpt:  [69.994 KiB/s 70.031 KiB/s 70.067 KiB/s]
+block_connect_sweep/d13/in2_w23486_PastStep
+                        time:   [386.90 ms 387.12 ms 387.44 ms]
+                        thrpt:  [59.197 KiB/s 59.246 KiB/s 59.281 KiB/s]
+block_connect_sweep/d13/in3_w30318_PastStep
+                        time:   [676.17 ms 676.75 ms 677.33 ms]
+                        thrpt:  [43.712 KiB/s 43.750 KiB/s 43.787 KiB/s]
+block_connect_sweep/d13/in4_w38558_BeforeStep
+                        time:   [730.35 ms 730.54 ms 730.72 ms]
+                        thrpt:  [51.531 KiB/s 51.543 KiB/s 51.557 KiB/s]
+block_connect_sweep/d13/in5_w45966_PastStep
+                        time:   [1.0843 s 1.0845 s 1.0847 s]
+                        thrpt:  [41.383 KiB/s 41.391 KiB/s 41.400 KiB/s]
+block_connect_sweep/d13/in6_w52863_PastStep
+                        time:   [1.3354 s 1.3368 s 1.3387 s]
+                        thrpt:  [38.562 KiB/s 38.616 KiB/s 38.657 KiB/s]
+block_connect_sweep/d13/in9_w76431_BeforeStep
+                        time:   [1.5307 s 1.5314 s 1.5322 s]
+                        thrpt:  [48.713 KiB/s 48.738 KiB/s 48.760 KiB/s]
+block_connect_sweep/d13/in10_w83455_PastStep
+                        time:   [2.2248 s 2.2256 s 2.2265 s]
+                        thrpt:  [36.604 KiB/s 36.619 KiB/s 36.633 KiB/s]
+block_connect_sweep/d13/in11_w90223_PastStep
+                        time:   [2.6940 s 2.6955 s 2.6969 s]
+                        thrpt:  [32.670 KiB/s 32.688 KiB/s 32.706 KiB/s]
+block_connect_sweep/d13/in18_w143807_MostInputs
+                        time:   [3.2602 s 3.2618 s 3.2634 s]
+                        thrpt:  [43.034 KiB/s 43.055 KiB/s 43.076 KiB/s]
+block_connect_sweep/d14/in1_w16270_OneInput
+                        time:   [224.86 ms 224.98 ms 225.16 ms]
+                        thrpt:  [70.567 KiB/s 70.624 KiB/s 70.661 KiB/s]
+block_connect_sweep/d14/in2_w23998_PastStep
+                        time:   [392.11 ms 392.19 ms 392.28 ms]
+                        thrpt:  [59.742 KiB/s 59.755 KiB/s 59.767 KiB/s]
+block_connect_sweep/d14/in3_w30958_PastStep
+                        time:   [683.19 ms 683.70 ms 684.38 ms]
+                        thrpt:  [44.175 KiB/s 44.219 KiB/s 44.252 KiB/s]
+block_connect_sweep/d14/in4_w39326_BeforeStep
+                        time:   [740.84 ms 741.11 ms 741.38 ms]
+                        thrpt:  [51.801 KiB/s 51.820 KiB/s 51.839 KiB/s]
+block_connect_sweep/d14/in5_w45902_PastStep
+                        time:   [1.2930 s 1.2934 s 1.2937 s]
+                        thrpt:  [34.649 KiB/s 34.659 KiB/s 34.669 KiB/s]
+block_connect_sweep/d14/in9_w77839_BeforeStep
+                        time:   [1.5676 s 1.5682 s 1.5687 s]
+                        thrpt:  [48.457 KiB/s 48.473 KiB/s 48.490 KiB/s]
+block_connect_sweep/d14/in10_w84031_PastStep
+                        time:   [2.6693 s 2.6710 s 2.6726 s]
+                        thrpt:  [30.705 KiB/s 30.723 KiB/s 30.743 KiB/s]
+block_connect_sweep/d14/in18_w146367_MostInputs
+                        time:   [3.3676 s 3.3687 s 3.3700 s]
+                        thrpt:  [42.414 KiB/s 42.430 KiB/s 42.445 KiB/s]
+
+## terms
+block_connect_terms/pqc_per_input/in1_out2_w13198
+                        time:   [1.0067 ms 1.0089 ms 1.0122 ms]
+                        thrpt:  [12.435 MiB/s 12.475 MiB/s 12.502 MiB/s]
+block_connect_terms/bp_lone/in1_out2_w13198
+                        time:   [18.874 ms 18.879 ms 18.890 ms]
+                        thrpt:  [682.30 KiB/s 682.70 KiB/s 682.88 KiB/s]
+block_connect_terms/parse/in1_out2_w13198
+                        time:   [5.1664 µs 5.1698 µs 5.1731 µs]
+                        thrpt:  [2.3761 GiB/s 2.3776 GiB/s 2.3792 GiB/s]
+block_connect_bp_batch/bp_batch46/out2
+                        time:   [172.06 ms 172.08 ms 172.09 ms]
+                        thrpt:  [267.30  elem/s 267.32  elem/s 267.35  elem/s]
+block_connect_pow/randomx_once_per_block
+                        time:   [1.2800 s 1.2807 s 1.2819 s]
+
+## fill
+block_connect_sweep_fill/d2_in19/budget600000_n4
+                        time:   [4.9511 s 4.9530 s 4.9547 s]
+                        thrpt:  [97.723 KiB/s 97.756 KiB/s 97.794 KiB/s]
+block_connect_sweep_fill/d2_in19/budget2400000_n19
+                        time:   [23.545 s 23.553 s 23.562 s]
+                        thrpt:  [97.609 KiB/s 97.646 KiB/s 97.680 KiB/s]
+block_connect_sweep_fill/d7_in16/budget600000_n5
+                        time:   [11.224 s 11.228 s 11.232 s]
+                        thrpt:  [50.317 KiB/s 50.336 KiB/s 50.353 KiB/s]
+block_connect_sweep_fill/d7_in16/budget2400000_n20
+                        time:   [44.848 s 44.856 s 44.866 s]
+                        thrpt:  [50.385 KiB/s 50.397 KiB/s 50.406 KiB/s]
+block_connect_sweep_fill/d14_in10/budget600000_n7
+                        time:   [18.708 s 18.711 s 18.715 s]
+                        thrpt:  [30.694 KiB/s 30.699 KiB/s 30.706 KiB/s]
+block_connect_sweep_fill/d14_in10/budget2400000_n28
+                        time:   [74.734 s 74.746 s 74.758 s]
+                        thrpt:  [30.736 KiB/s 30.740 KiB/s 30.745 KiB/s]
+
+## composition
+terms: RandomX 1280.7 ms, lone Bp+ 18.879 ms, batched Bp+ per proof (46) 3.741 ms, f*T 40000.0 ms, zone 600000 B
+
+depth | lone: argmax us/B surge | batched(46-term): argmax surge | cap8 lone: argmax surge | cap8 batched: argmax surge | cells<=8
+d2  | in1   11.13  5.80 | in19  6.45 | in1   5.80 | in1   6.46 | [1, 2, 3, 4, 5, 8]
+d3  | in13  11.91  5.42 | in13  5.49 | in1   5.79 | in7   5.96 | [1, 2, 3, 4, 5, 6, 7, 8]
+d4  | in13  13.17  4.90 | in13  4.96 | in7   5.33 | in7   5.46 | [1, 2, 3, 4, 5, 6, 7, 8]
+d5  | in20  16.55  3.90 | in20  3.93 | in5   4.34 | in5   4.45 | [1, 2, 3, 4, 5, 8]
+d6  | in11  17.37  3.72 | in11  3.76 | in6   4.17 | in6   4.26 | [1, 2, 3, 4, 5, 6]
+d7  | in16  19.53  3.30 | in16  3.33 | in8   3.55 | in8   3.60 | [1, 2, 3, 4, 5, 6, 7, 8]
+d8  | in17  22.40  2.88 | in17  2.90 | in8   3.55 | in8   3.60 | [1, 2, 3, 4, 5, 7, 8]
+d9  | in13  22.58  2.86 | in17  2.88 | in7   3.27 | in7   3.31 | [1, 2, 3, 4, 5, 6, 7, 8]
+d10 | in13  26.89  2.40 | in13  2.41 | in7   2.76 | in7   2.79 | [1, 2, 3, 4, 6, 7]
+d11 | in13  26.92  2.40 | in13  2.41 | in7   2.76 | in7   2.79 | [1, 2, 3, 4, 5, 6, 7]
+d12 | in12  28.48  2.27 | in12  2.28 | in6   2.51 | in6   2.54 | [1, 2, 3, 5, 6]
+d13 | in11  30.09  2.14 | in11  2.16 | in6   2.52 | in6   2.54 | [1, 2, 3, 4, 5, 6]
+d14 | in10  32.01  2.02 | in10  2.03 | in5   2.26 | in5   2.28 | [1, 2, 3, 4, 5]
+
+fills (direct, batched at the block's own count):
+d2 in19 budget600000 n4: 4.953 s, zone 5.994 s, surge 6.46
+d2 in19 budget2400000 n19: 23.553 s, zone 6.001 s, surge 6.45
+d7 in16 budget600000 n5: 11.228 s, zone 11.641 s, surge 3.33
+d7 in16 budget2400000 n20: 44.856 s, zone 11.626 s, surge 3.33
+d14 in10 budget600000 n7: 18.711 s, zone 19.086 s, surge 2.03
+d14 in10 budget2400000 n28: 74.746 s, zone 19.061 s, surge 2.03

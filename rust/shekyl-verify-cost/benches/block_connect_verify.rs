@@ -17,7 +17,7 @@
 //! whether or not its transactions came through our pool. The two states
 //! GAP-7 was written for pay it like any other block:
 //!
-//! 1. **Initial sync on the provisioning floor** (rule 76: Raspberry Pi 4),
+//! 1. **Initial sync on the provisioning floor** (rule 176: Raspberry Pi 4),
 //!    where every historical block is connected in turn; and
 //! 2. **the withhold-then-announce adversary**, who keeps transactions out of
 //!    relay and announces a full block. On this path withholding buys no
@@ -25,7 +25,7 @@
 //!    does — so the adversary's lever is the block's *contents* (the argmax
 //!    below), not its novelty.
 //!
-//! # SHAPE, NOT FLOOR — rule 76 §3/§4, do not misread these numbers
+//! # SHAPE, NOT FLOOR — rule 176 §3/§4, do not misread these numbers
 //!
 //! This bench runs on a development machine and establishes **which component
 //! dominates and how cost scales with the constants census-C2 R2 ratifies**.
@@ -33,7 +33,7 @@
 //!
 //! - *"Any constant derived from measured work time is provisioned at the
 //!   floor device, not at the machine that happened to be available"*
-//!   (rule 76 §1) — record the machine beside every number.
+//!   (rule 176 §1) — record the machine beside every number.
 //! - *"Cross-machine ratios are measured, never assumed"* (§3).
 //! - *"Values AND INCREMENTS for the floor device are measured ON it, never
 //!   scaled to it"* (§4) — the rule's own counter-example saw aggregate
@@ -119,10 +119,11 @@
 //! **The 30 MB figure is RECORDS-WAS, and the value it refuted is gone
 //! (2026-09-12).** `2 × 50 × LTEM` was the ceiling under the inherited ×50.
 //! This extrapolation is what fired against that value: C2-R2 Q3 struck ×50 as
-//! REFUTED-not-superseded; the signed value is **S = 3** (C2-R2 Q3,
-//! re-signed 2026-11-08, an Assumption — see the interim below),
-//! single-sourced in `config/consensus_constants.json`. The reachable ceiling
-//! is therefore `2 × 3 × LTEM` = **1.8 MB at launch**, which sits INSIDE the
+//! REFUTED-not-superseded; the signed value is **S = 2** (C2-R2 Q3,
+//! re-signed 2026-11-28 from this bench's depth sweep, an Assumption — see
+//! the 2026-11-28 results below), single-sourced in
+//! `config/consensus_constants.json`. The reachable ceiling
+//! is therefore `2 × 2 × LTEM` = **1.2 MB at launch**, which sits INSIDE the
 //! measured span rather than 6.25× beyond it. The 30 MB extrapolation is kept
 //! because it is the evidence, not because it describes a state the chain can
 //! now enter — do not read it as the current bound.
@@ -139,11 +140,11 @@
 //! batched regime directly. The figures stand as the record they are; the
 //! next run of each phase replaces them.
 //!
-//! # Results — dev box, first run (SHAPE data; re-read the rule-76 section)
+//! # Results — dev box, first run (SHAPE data; re-read the rule-176 section)
 //!
 //! **Machine: Intel i9-11950H (8C/16T, 5.0 GHz boost), Linux 6.12, `cargo
 //! bench` profile, 2026-09-04.** Every number below is a dev-box SHAPE
-//! observation; none is a floor value (rule 76 §1/§4 above).
+//! observation; none is a floor value (rule 176 §1/§4 above).
 //!
 //! Per-term, per-tx (median):
 //!
@@ -203,7 +204,7 @@
 //! is noise (µs against ms). Neither can move the constants.
 //!
 //! **Outcome statement (steering's two-way), stated as HEADROOM on the
-//! measured machine — never as a floor prediction (rule 76 §3/§4 forbid
+//! measured machine — never as a floor prediction (rule 176 §3/§4 forbid
 //! assumed cross-machine ratios):** at the permanent floor operating point
 //! (600 kB) the worst-case cold block costs ≈ 1.5 s on this machine —
 //! crypto 1.17 s + RandomX 0.32 s (the PoW term is ~21 % of the zone-point
@@ -244,7 +245,7 @@
 //! exactly linear (marginal ≡ aggregate).
 //!
 //! Per-term at the argmax (1-in/2-out), floor vs i9 ratio bracketed:
-//! adm 128.97 ms [5.65×; per-input marginal 40.2 ms = 5.98× — rule 76 §4's
+//! adm 128.97 ms [5.65×; per-input marginal 40.2 ms = 5.98× — rule 176 §4's
 //! own cited figure, reproduced]; pqc 934 µs [5.25×]; RandomX (flagless)
 //! 1.222 s/block [3.86×]; C++ Bp+ single 13.59 ms @ 2-out / 71.8 ms @
 //! 16-out — **2.56× FASTER than this file's single-proof cell on the A72,
@@ -253,7 +254,7 @@
 //! 1.745 ms/proof (amortization 7.79× vs i9's 8.3× — algorithmic-first,
 //! confirmed). **Four-plus per-term floor ratios spanning 3.86× to ≈12×,
 //! one of them INVERTED: no single assumed scaling factor could have been
-//! right anywhere (rule 76 §3, measured).** Dev-box RELATIVE shape costs
+//! right anywhere (rule 176 §3, measured).** Dev-box RELATIVE shape costs
 //! are not floor relative costs — the sub-argmax ordering flipped.
 //!
 //! **The 2.56× was the eager `Â`, and the batched term is now measured.**
@@ -278,12 +279,12 @@
 //! (`…_rust_eager_20261108T231752Z.txt`): it reproduces the September lone
 //! cells within 1.5 %, so the load did not bend the cells, and the folded
 //! figures are read against it. Eager lone minus folded lone is 15.96 ms,
-//! one `Â` multiexp; eager batch minus folded batch is 15.98 ms per proof:
+//! one `Â` shekyl_multiexp; eager batch minus folded batch is 15.98 ms per proof:
 //! the fold removed exactly the 46 `Â` multiexps.
 //!
 //! The control's decomposition also explains the batched figure. Per
 //! proof, a batch of 46 pays a residue of about 2.9 ms that it cannot
-//! share, and about 0.7 ms of the one shared multiexp; 2.9 + 0.7 is the
+//! share, and about 0.7 ms of the one shared shekyl_multiexp; 2.9 + 0.7 is the
 //! 3.66 ms measured. A lone proof pays the whole multiexp, about 15.9 ms
 //! of its 18.84. The multiexp is a larger share of the lone cost on the
 //! floor device than on x86, so the fold amortises more there: the batched
@@ -307,10 +308,21 @@
 //! the C++-term composition below (6.52 / 5.69 / 3.97). Both put 4 above
 //! the bound the d24 tier sets. The conservative bracket, the folded lone
 //! proof (18.84 ms) in place of the batched term, is ≈ 5.75 at d2, ≈ 5.10
-//! at d7 and **≈ 3.67 at d24**. **The signed S is 3, the integer below that
-//! bracket** (C2-R2 Q3, re-signed 2026-11-08 per Rick's ruling): an
-//! Assumption, because the other terms are still the September capture's;
-//! BA-T10 re-runs the full sweep, the depth sweep included, and re-derives S.
+//! at d7 and **≈ 3.67 at d24**. S was signed 3 on that bracket (2026-11-08)
+//! and re-signed 2 on 2026-11-28 (below).
+//!
+//! **2026-11-28: the depth sweep at CEN-I4's shapes, and S = 2.** One floor
+//! session (`gap7_block_verify_pi4_rust_20261128T062911Z.txt`, #1543 at
+//! `0abe0ca4b1`, one core, node stopped): every candidate shape at depths 2
+//! to 14 at the derived cap, the door's terms, RandomX 1.2807 s, and a zone
+//! fill at depths 2, 7 and 14's costliest shape. Each bracket picks its own
+//! argmax with its range-proof term inside it. `surge_max` in the
+//! conservative bracket (each slot's work plus the lone range proof,
+//! 18.879 ms): 5.80 at d2, 3.30 at d7, 2.88 at d8 and **2.02 at d14**; the
+//! batched bracket and the direct fills agree within 1 %. **S = 2 is the
+//! integer below the deepest legal tree's figure** (C2-R2 Q3, re-signed
+//! 2026-11-28 per Rick's ruling): an Assumption. At a cap of 8 the d14
+//! figure is 2.26, so most of the fall is depth, not the cap.
 //!
 //! **Regime note:** the sweep was measured with the FA-6 §8.2 flags; a
 //! one-point comparison against the shipping configuration (generic
@@ -406,22 +418,33 @@
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use rand_core::OsRng;
 
+use shekyl_curve_generators::SpendLayers;
 use shekyl_verify_cost::connect::{
     bp_verify, bp_verify_block, build_bp, build_connect_tx, parse_wire, pqc_verify,
     ConnectTxFixture,
 };
+use shekyl_wire::transaction::weight::{max_inputs_at, NonCoinbaseOutputs};
+use shekyl_wire::transaction::MAX_OUTPUTS;
+
 use shekyl_verify_cost::relay::{admission_verify, masks_check, membership_verify, ChunkLayout};
+use shekyl_verify_cost::sweep::{sweep_candidates, SWEEP_OUTPUTS};
 
 /// The candidate worst-case shapes. The argmax must EMERGE from the sweep —
 /// these are the two density extremes plus the interior, not a presumed
 /// winner.
 const SWEEP_SHAPES: [(usize, usize); 6] = [
-    (1, 2),  // modal control (relay bench's pinned shape)
-    (8, 2),  // max input density — fcmp + pqc heavy
-    (1, 16), // max output density — bp + extra heavy
-    (8, 16), // both caps
-    (4, 4),  // interior
-    (2, 8),  // interior
+    (1, NonCoinbaseOutputs::FEWEST.get()), // modal control (relay bench's pinned shape)
+    (
+        max_inputs_at(NonCoinbaseOutputs::FEWEST, SpendLayers::SHALLOWEST),
+        NonCoinbaseOutputs::FEWEST.get(),
+    ), // max input density — fcmp + pqc heavy
+    (1, MAX_OUTPUTS),                      // max output density — bp + extra heavy
+    (
+        max_inputs_at(NonCoinbaseOutputs::MOST, SpendLayers::SHALLOWEST),
+        MAX_OUTPUTS,
+    ), // both at their limit
+    (4, 4),                                // interior
+    (2, 8),                                // interior
 ];
 
 /// Today's production topology: depth 2, scattered inputs. The depth axis is
@@ -504,7 +527,7 @@ fn bench_budget_fill(c: &mut Criterion) {
         assert_verifies(&fx);
 
         // Multi-point span so the marginal per-byte cost is MEASURED, not
-        // inferred from endpoints (rule 76 §4's failure mode within one
+        // inferred from endpoints (rule 176 §4's failure mode within one
         // machine). 600 000 = 2 × zone, the permanent floor operating point.
         for budget in [600_000usize, 1_200_000, 2_400_000, 4_800_000] {
             let n_txs = budget / fx.weight;
@@ -576,11 +599,122 @@ fn bench_randomx_once(c: &mut Criterion) {
     group.finish();
 }
 
+/// The depths `SHEKYL_DEPTH_SWEEP` names: `2-14`, `8,14`, or one depth.
+/// `None` when it is unset, so an ordinary run of this bench (the PR-tier
+/// capture among them) builds none of the sweep's deep fixtures.
+fn depths_from_env(var: &str) -> Option<Vec<u8>> {
+    let spec = std::env::var(var).ok()?;
+    let mut depths = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if let Some((lo, hi)) = part.split_once('-') {
+            let lo: u8 = lo.parse().expect("a depth range's low end");
+            let hi: u8 = hi.parse().expect("a depth range's high end");
+            depths.extend(lo..=hi);
+        } else {
+            depths.push(part.parse().expect("a depth"));
+        }
+    }
+    Some(depths)
+}
+
+/// The block-verification sweep at the new shapes
+/// (`CEN_I4_INPUT_CAP_DERIVATION.md` §3 and §8): every candidate of
+/// [`sweep_candidates`] at each depth `SHEKYL_DEPTH_SWEEP` names, timed as
+/// one listed slot's whole work ([`slot_verify`]: the parse, the mask row,
+/// one hybrid signature per input, the proof). The range proof is not in it;
+/// a block verifies those together, and the fill below times that.
+///
+/// From these the argmax per weight byte is read at each depth, and only
+/// there is a whole block filled (`SHEKYL_SWEEP_FILL`). Off by default:
+/// building a deep proof per candidate takes the floor device hours, and the
+/// PR-tier capture runs this bench.
+fn bench_depth_sweep(c: &mut Criterion) {
+    let Some(depths) = depths_from_env("SHEKYL_DEPTH_SWEEP") else {
+        return;
+    };
+    let mut group = c.benchmark_group("block_connect_sweep");
+    group.sample_size(10);
+    for depth in depths {
+        let layers = SpendLayers::new(depth).expect("SHEKYL_DEPTH_SWEEP names spend depths");
+        for shape in sweep_candidates(layers) {
+            let fx = build_connect_tx(
+                &mut OsRng,
+                shape.n_in,
+                SWEEP_OUTPUTS.get(),
+                depth,
+                ChunkLayout::Spread,
+            );
+            assert_verifies(&fx);
+            group.throughput(weight_bytes(fx.weight));
+            group.bench_with_input(
+                BenchmarkId::new(
+                    format!("d{depth}"),
+                    format!("in{}_w{}_{:?}", shape.n_in, fx.weight, shape.role),
+                ),
+                &fx,
+                |b, f| b.iter(|| slot_verify(f)),
+            );
+        }
+    }
+    group.finish();
+}
+
+/// A zone-sized block of one sweep shape, each slot verified and the
+/// block's range proofs batched, at the shapes `SHEKYL_SWEEP_FILL` names as
+/// `depth:inputs` pairs (`14:13,7:9`): the argmax the per-slot sweep found.
+/// The batch holds that shape's own count of proofs, not the old argmax's
+/// 46. Off by default, as the sweep is.
+fn bench_sweep_fill(c: &mut Criterion) {
+    let Ok(spec) = std::env::var("SHEKYL_SWEEP_FILL") else {
+        return;
+    };
+    let mut group = c.benchmark_group("block_connect_sweep_fill");
+    group.sample_size(10);
+    for pair in spec.split(',') {
+        let (depth, n_in) = pair.trim().split_once(':').expect("depth:inputs");
+        let depth: u8 = depth.parse().expect("a depth");
+        let n_in: usize = n_in.parse().expect("an input count");
+        let fx = build_connect_tx(
+            &mut OsRng,
+            n_in,
+            SWEEP_OUTPUTS.get(),
+            depth,
+            ChunkLayout::Spread,
+        );
+        assert_verifies(&fx);
+        for budget in [600_000usize, 2_400_000] {
+            let n_txs = budget / fx.weight;
+            assert!(n_txs >= 1, "budget below one tx weight");
+            assert!(bp_verify_block(&fx.bp, n_txs), "the block's fold verifies");
+            group.throughput(weight_bytes(n_txs * fx.weight));
+            group.bench_with_input(
+                BenchmarkId::new(
+                    format!("d{depth}_in{n_in}"),
+                    format!("budget{budget}_n{n_txs}"),
+                ),
+                &fx,
+                |b, f| {
+                    b.iter(|| {
+                        for _ in 0..n_txs {
+                            slot_verify(f);
+                        }
+                        assert!(bp_verify_block(&f.bp, n_txs));
+                    })
+                },
+            );
+        }
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_terms,
     bench_bp_batch,
     bench_budget_fill,
-    bench_randomx_once
+    bench_randomx_once,
+    bench_depth_sweep,
+    bench_sweep_fill
 );
 criterion_main!(benches);

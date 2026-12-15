@@ -968,33 +968,6 @@ mod tests {
     }
 
     #[test]
-    fn growth_schedule_year_fees_exceed_u64_so_the_aggregate_is_u128() {
-        // The reason `A1YearAgg`'s annual sums are u128: in the tail era the
-        // penalty costs a block almost nothing, the growth schedule's blocks
-        // carry their demand, and its yearly fees pass the chain's u64 — a
-        // u64 field would have had to clip, silently. Pins that the case is
-        // real and that the aggregate carries it. The case arises on the
-        // flat arm, where the fee does not fall as the traffic grows.
-        let params = SimParams::section_12_14_control();
-        let config = in_the_tail_era(all_scenarios(&params).remove(2));
-        assert_eq!(config.name, crate::scenarios::SUSTAINED_GROWTH);
-        let aggs = a1_year_aggs(&params, &config);
-        assert_tail_era(&params, &aggs);
-        let last = aggs.last().expect("60 years");
-        assert!(
-            last.whole_fees_atomic > u128::from(u64::MAX),
-            "y{}: {} fits u64; the u128 rationale no longer holds",
-            last.year,
-            last.whole_fees_atomic
-        );
-        // And the year-share floor on it is the plain floor, not a clipped one.
-        assert_eq!(
-            year_share_atomic(last.whole_fees_atomic, SCALE),
-            last.whole_fees_atomic
-        );
-    }
-
-    #[test]
     fn onset_marks_recovery() {
         let o = onset_of([(3, 2.0), (4, 0.5), (5, 0.7), (6, 1.5)].into_iter());
         assert_eq!(

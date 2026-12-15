@@ -162,6 +162,7 @@ impl PeerCheck {
     /// dangling or foreign handle is undefined behaviour — and the caller is
     /// the only party that knows the handle is still valid, which is why this
     /// is `unsafe` rather than defensively checked.
+    #[allow(unsafe_code)]
     pub unsafe fn verify(
         handle: HANDLE,
         expected_owner: &SidString,
@@ -232,6 +233,7 @@ impl PeerCheck {
 /// Same contract as the internal parser: `sacl` must be null or a valid ACL
 /// that outlives the call.
 #[cfg(feature = "test-utils")]
+#[allow(unsafe_code)]
 pub unsafe fn label_from_sacl_for_testing(
     sacl: *mut windows_sys::Win32::Security::ACL,
 ) -> Option<IntegrityLevel> {
@@ -266,6 +268,7 @@ const MANDATORY_LABEL_AUTHORITY: [u8; SID_AUTHORITY_LEN] = [0, 0, 0, 0, 0, 16];
 /// # Safety
 /// `sacl` must point to a valid ACL that outlives the call, and `index` must
 /// be less than its `AceCount`.
+#[allow(unsafe_code)]
 unsafe fn ace_at(
     sacl: *mut windows_sys::Win32::Security::ACL,
     index: u32,
@@ -299,6 +302,7 @@ unsafe fn ace_at(
 ///
 /// # Safety
 /// `sacl` must be null or point to a valid ACL that outlives the call.
+#[allow(unsafe_code)]
 unsafe fn label_from_sacl(sacl: *mut windows_sys::Win32::Security::ACL) -> Option<IntegrityLevel> {
     if sacl.is_null() {
         return Some(IntegrityLevel::Medium);
@@ -391,6 +395,7 @@ unsafe fn label_from_sacl(sacl: *mut windows_sys::Win32::Security::ACL) -> Optio
     Some(IntegrityLevel::Medium)
 }
 
+#[allow(unsafe_code)]
 fn sid_to_string(sid: *mut c_void) -> Result<SidString, PeerCheckError> {
     let mut wide: *mut u16 = std::ptr::null_mut();
     // SAFETY: `sid` points into a live security descriptor.
@@ -406,6 +411,7 @@ fn sid_to_string(sid: *mut c_void) -> Result<SidString, PeerCheckError> {
 struct SecurityDescriptorGuard(PSECURITY_DESCRIPTOR);
 
 impl Drop for SecurityDescriptorGuard {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `GetSecurityInfo` documents `LocalAlloc` ownership of the
         // descriptor it writes; freed exactly once, here. The owner and label

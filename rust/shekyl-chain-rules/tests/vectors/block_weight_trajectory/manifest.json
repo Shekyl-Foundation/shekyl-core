@@ -5,11 +5,11 @@
   "invocation": "python3 rust/shekyl-chain-rules/tests/vectors/block_weight_trajectory/block_weight.py > rust/shekyl-chain-rules/tests/vectors/block_weight_trajectory/trajectory.txt (from the repository root)",
   "regenerate_check": "python3 rust/shekyl-chain-rules/tests/vectors/block_weight_trajectory/block_weight.py | cmp - rust/shekyl-chain-rules/tests/vectors/block_weight_trajectory/trajectory.txt",
   "generator_reads": {
-    "config/consensus_constants.json block_weight_short_term_surge_factor": 3
+    "config/consensus_constants.json block_weight_short_term_surge_factor": 2
   },
-  "generated_at_dev_sha": "08cbc7310d",
+  "generated_at_dev_sha": "520fdbafda",
   "generated_with": "Python 3.13.5",
-  "trajectory_sha256": "2044e90619260d5c30592cff65e7329d50f5d71795133e0fce896d7245171231",
+  "trajectory_sha256": "40f03eea3956a6cea35da5c3e5f12428c8577cf28618d1974f91d594931e3727",
   "format": "one line per block, 'H <block>, BW <weight>, EMBW <effective median>, LTBW <long-term weight>'; three runs, each restarting at H 0 with both windows full of the zone",
   "schedule": [
     {"run": 0, "blocks": 10000, "weight": "2 * EMBW, the largest block the limit admits"},

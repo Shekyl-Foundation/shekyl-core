@@ -35,10 +35,9 @@ use super::*;
 fn ready() -> ReleaseRecordState {
     ReleaseRecordState {
         p_id: PCanonicalId::from_bytes([7u8; 32]),
-        bonded_total_atomic: 3 * 750_000_000,
+        bonded_total_atomic: BONDED_TOTAL,
         bad_interval_count: 0,
         last_served: ServeAnchor::ServedAt(4),
-        last_settled_slash: SlashWatermark::SettledThrough(4),
         // The boundary, read from the config-generated constant rather than
         // written out: a fixture that hardcodes the genesis value states the
         // cooldown a second time, and the copy is what goes stale.
@@ -114,6 +113,28 @@ fn the_refusal_order_is_the_verifiers_where_two_conditions_both_hold() {
 /// the balance rule is an equation, not a threshold.
 const EXIT_FEE: u64 = 10_000;
 
+/// The bond these tests' records hold, which the `Release` debits.
+const BONDED_TOTAL: u64 = 3 * 750_000_000;
+
+/// The funding inputs [`exit_funding`] builds, and the depth of their tree.
+const EXIT_FUNDING_INPUTS: usize = 2;
+const EXIT_FUNDING_DEPTH: u8 = 2;
+
+/// The exit these tests build ([`exit_funding`]'s inputs beside the `Release`
+/// of [`BONDED_TOTAL`]) paying [`EXIT_FEE`]: the actor builds at that fee and
+/// confirms the bytes weigh what the shape predicts.
+fn exit_at_test_fee() -> crate::engine::p_lane_fee::PricedShape {
+    use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+    PricedShape::at_fee(
+        PLaneShape::new(
+            PLaneLeg::exit(BONDED_TOTAL),
+            shekyl_tx_weight::InputCount::clamped(EXIT_FUNDING_INPUTS),
+            shekyl_tx_weight::ProofLayers::new(EXIT_FUNDING_DEPTH).expect("a proof depth"),
+        ),
+        shekyl_units::AtomicUnits::from_raw(EXIT_FEE),
+    )
+}
+
 /// Two REAL P-paid funding inputs for `slot` in one depth-consistent
 /// synthetic leaf chunk — the same machinery the drain's actor tests use,
 /// so these exits are **proved**, not stubbed. Without real inputs the
@@ -138,8 +159,8 @@ fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
         MintLineageOutput::ExternalTransfer,
     );
     let leaf_chunk = vec![leaf0, leaf1];
-    let depth = 2u8;
-    let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
+    let depth = EXIT_FUNDING_DEPTH;
+    let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
     let tree_ctx = TreeContext {
         reference_block: BlockHash::from_bytes([7u8; 32]),
         tree_root,
@@ -148,16 +169,9 @@ fn exit_funding(slot: u32) -> (Vec<FundingInputContext>, TreeContext) {
     let funding = vec![
         FundingInputContext {
             record: rec0,
-            leaf_chunk: leaf_chunk.clone(),
-            c1_layers: c1_layers.clone(),
-            c2_layers: c2_layers.clone(),
+            path: path.clone(),
         },
-        FundingInputContext {
-            record: rec1,
-            leaf_chunk,
-            c1_layers,
-            c2_layers,
-        },
+        FundingInputContext { record: rec1, path },
     ];
     (funding, tree_ctx)
 }
@@ -197,10 +211,9 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
                 shard_ids: ShardSet::new(vec![4]).expect("one shard"),
             },
             claimed_settlement_epochs: vec![1],
-            bonded_total_atomic: 3 * 750_000_000,
+            bonded_total_atomic: BONDED_TOTAL,
             bad_interval_count: 0,
             last_served: ServeAnchor::ServedAt(4),
-            last_settled_slash: SlashWatermark::SettledThrough(4),
         }),
         epochs: vec![],
     };
@@ -215,7 +228,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             record: ReleaseRecordState::from_claim_source(&theirs).expect("bond record"),
             funding,
             tree_ctx: tree_ctx.clone(),
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect_err("a record read for another persona must not build this exit");
@@ -239,7 +252,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             record: ReleaseRecordState::from_claim_source(&ours).expect("bond record"),
             funding,
             tree_ctx,
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect("this persona's own record assembles");
@@ -267,9 +280,8 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
 /// compares `funding_total + bond_debit` against the fee and released
 /// collateral alone clears it, and `verify_debit_funding` closes
 /// tautologically because the outputs are derived from that same `sources`
-/// term. Before the guard the refusal arrived from inside the prover as
-/// `Build { stage: "proving" }` wrapping `TxBuilderError::NoInputs` —
-/// naming the pipeline stage where a condition belongs.
+/// term. Without the guard the refusal arrives from inside the prover as the
+/// signer's `no-inputs` fault, a bug report for a state the wallet can name.
 ///
 /// The positive control is the sibling actor tests: both assemble an
 /// equivalently ready record with two real funding inputs from the same
@@ -302,7 +314,7 @@ async fn an_exit_with_no_funding_inputs_is_refused_by_name() {
             record,
             funding: vec![],
             tree_ctx,
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect_err("an exit with no funding input must not assemble");
@@ -362,10 +374,9 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
                     shard_ids: ShardSet::new(vec![4]).expect("one shard"),
                 },
                 claimed_settlement_epochs: vec![1],
-                bonded_total_atomic: 3 * 750_000_000,
+                bonded_total_atomic: BONDED_TOTAL,
                 bad_interval_count: 0,
                 last_served: ServeAnchor::ServedAt(4),
-                last_settled_slash: SlashWatermark::SettledThrough(4),
             }),
             epochs: vec![],
         },
@@ -377,13 +388,54 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
             record: ReleaseRecordState::from_claim_source(&ours).expect("bond record"),
             funding,
             tree_ctx,
-            fee: EXIT_FEE,
+            exit: exit_at_test_fee(),
         })
         .await
         .expect("the exit assembles");
 
     let mut cursor: &[u8] = post.bound_tx.bytes();
     let tx = Transaction::read(&mut cursor).expect("assembled bytes parse whole");
+
+    // The weight the P-lane fee prices before it builds is the built exit's:
+    // the extra-input model over this exit's counts, depth, fee and its own
+    // bond-post input's length, against the proved and signed bytes.
+    {
+        let Ct::Fcmp {
+            prunable: Some(ref prunable),
+            ..
+        } = tx.ct
+        else {
+            panic!("an assembled exit is an FCMP transaction with its proof")
+        };
+        let bond_input = tx
+            .prefix
+            .inputs
+            .iter()
+            .find(|i| matches!(i, Input::BondPost(_)))
+            .expect("the exit carries its bond-post input");
+        let fcmp_inputs = tx.prefix.inputs.iter().filter(|i| i.is_spend()).count();
+        // The wire carries the curve-tree depth, one less than the proof's
+        // layer count (the daemon reads `fcmp_layers = tree_depth + 1`).
+        let layers = u8::try_from(prunable.tree_depth + 1).expect("tree_depth + 1 fits u8");
+        assert_eq!(
+            shekyl_tx_weight::predict_weight_with_extra_input(
+                shekyl_tx_weight::InputCount::clamped(fcmp_inputs),
+                shekyl_tx_weight::OutputCount::clamped(tx.prefix.outputs.len()),
+                shekyl_tx_weight::ProofLayers::new(layers).expect("the exit's layers"),
+                EXIT_FEE,
+                bond_input.serialized_len().expect("a written input"),
+            ),
+            tx.weight(),
+            "the extra-input model must weigh the built exit exactly"
+        );
+        // And the exit's fee reads that input's length before any key
+        // exists, from the record's balance alone.
+        assert_eq!(
+            shekyl_wire::transaction::weight::release_input_len(BONDED_TOTAL),
+            bond_input.serialized_len().expect("a written input"),
+            "the wire's Release input length must be the built one's"
+        );
+    }
 
     // The slot the pin reads: the bond post's own index in `vin`.
     let Ct::Fcmp { ref pqc_auths, .. } = tx.ct else {
@@ -479,7 +531,6 @@ fn the_record_carries_the_persona_it_was_read_for() {
             bonded_total_atomic: 2_250_000_000,
             bad_interval_count: 1,
             last_served: ServeAnchor::ServedAt(4),
-            last_settled_slash: SlashWatermark::SettledThrough(4),
         }),
         epochs: vec![],
     };
@@ -530,7 +581,6 @@ fn a_record_served_at_epoch_zero_is_refused_by_its_own_anchor() {
     );
     let mut r = ready();
     r.last_served = ServeAnchor::ServedAt(0);
-    r.last_settled_slash = SlashWatermark::SettledThrough(0);
     r.current_settlement_epoch = 0;
 
     let err = r
@@ -546,8 +596,8 @@ fn a_record_served_at_epoch_zero_is_refused_by_its_own_anchor() {
     let rendered = err.to_string();
     assert!(rendered.contains("last served epoch 0"), "{rendered}");
     assert!(
-        !rendered.contains("never"),
-        "a record served at epoch 0 must not read as never served: {rendered}"
+        !rendered.contains("outside"),
+        "a record served at epoch 0 must not read as outside the window: {rendered}"
     );
 }
 
@@ -574,56 +624,15 @@ fn the_cooldown_boundary_is_refused_below_and_allowed_at() {
         .expect("the boundary epoch itself is elapsed");
 }
 
-/// Slash settlement is a separate gate from the cooldown and is NOT implied
-/// by it: this record's cooldown has elapsed and it is still refused,
-/// because the scheduler has not folded the anchor epoch. That is the
-/// one-block connect-ordering race the second predicate closes.
+/// A record with no pass inside the cooldown's window exits immediately:
+/// the cooldown is vacuous, as there is no anchor to cover. The permissive
+/// branch is correct when the daemon asserts it — the producer must not be
+/// fail-closed on a fact not in doubt.
 #[test]
-fn slash_settlement_is_checked_even_when_the_cooldown_has_elapsed() {
+fn a_record_outside_the_window_is_ready_at_any_epoch() {
     let mut r = ready();
-    r.last_settled_slash = SlashWatermark::SettledThrough(3);
-    assert!(release_cooldown_elapsed(
-        r.last_served.as_verify_operand(),
-        r.current_settlement_epoch,
-        shekyl_archival_retention::archival_params()
-    ));
-    assert_eq!(
-        r.ensure_exit_ready(),
-        Err(ReleaseNotReady::SlashSettlementPending {
-            last_served: ServeAnchor::ServedAt(4),
-            watermark: SlashWatermark::SettledThrough(3),
-        })
-    );
-}
-
-/// A watermark of "nothing settled yet" refuses a served record — the one
-/// operand whose absence is restrictive rather than permissive. A shared
-/// "absent" encoding across both anchors would have made this permissive by
-/// construction, which is why they are separate types.
-#[test]
-fn an_unsettled_scheduler_refuses_a_served_record() {
-    let mut r = ready();
-    r.last_settled_slash = SlashWatermark::NothingSettled;
-    assert_eq!(
-        r.ensure_exit_ready(),
-        Err(ReleaseNotReady::SlashSettlementPending {
-            last_served: ServeAnchor::ServedAt(4),
-            watermark: SlashWatermark::NothingSettled,
-        })
-    );
-}
-
-/// A never-served record exits immediately: both predicates are vacuous,
-/// and the watermark being absent does not matter because there is no
-/// anchor to cover. The permissive branch is correct when the daemon
-/// asserts it — the producer must not be fail-closed on a fact not in
-/// doubt.
-#[test]
-fn a_never_served_record_is_ready_regardless_of_the_watermark() {
-    let mut r = ready();
-    r.last_served = ServeAnchor::NeverServed;
-    r.last_settled_slash = SlashWatermark::NothingSettled;
+    r.last_served = ServeAnchor::OutsideWindow;
     r.current_settlement_epoch = 0;
     r.ensure_exit_ready()
-        .expect("nothing served means nothing whose settlement an exit could outrun");
+        .expect("no pass in the window means nothing whose settlement an exit could outrun");
 }

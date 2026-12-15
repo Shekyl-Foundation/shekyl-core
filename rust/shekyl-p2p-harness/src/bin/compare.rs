@@ -9,6 +9,8 @@
 //! and the field. [`shekyl_p2p_harness::Field::ByteBounds`] is classified
 //! away. An unknown version line is a parse failure.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::path::Path;
 use std::process::ExitCode;

@@ -1,10 +1,10 @@
 use rand_core::OsRng;
 
-use ciphersuite::group::Group;
-use dalek_ff_group::{EdwardsPoint, Scalar};
-use multiexp::BatchVerifier;
+use shekyl_ciphersuite::group::Group;
+use shekyl_ed25519::{EdwardsPoint, Scalar};
+use shekyl_multiexp::BatchVerifier;
 
-use shekyl_curve_generators::T;
+use shekyl_curve_generators::ed25519;
 
 use crate::{sal::*, Output};
 
@@ -20,7 +20,7 @@ fn full_sal_roundtrip_with_dst() {
     let x = Scalar::random(&mut OsRng);
     let y = Scalar::random(&mut OsRng);
 
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = EdwardsPoint::random(&mut OsRng);
     let C = EdwardsPoint::random(&mut OsRng);
 
@@ -68,7 +68,7 @@ fn test_sal() {
     let x = Scalar::random(&mut OsRng);
     let y = Scalar::random(&mut OsRng);
 
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = EdwardsPoint::random(&mut OsRng);
     let C = EdwardsPoint::random(&mut OsRng);
 

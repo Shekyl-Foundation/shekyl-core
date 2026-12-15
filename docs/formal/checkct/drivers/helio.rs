@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-// helioselene::HelioseleneField (vendored shekyl-oxide), the Helios scalar / Selene base field.
+// shekyl_helioselene::HelioseleneField, imported below as helioselene::
+// (package alias). The Helios scalar / Selene base field.
 // Operands are secret elements of the full field (64 secret bytes through
 // the field's wide reduction); from_repr takes unrestricted secret bytes and
 // resolves its CtOption with the constant-time `unwrap_or`, and is its own
@@ -145,7 +146,7 @@ pub fn helio_wide_reduce() {
     black_box(wide_reduce({ let mut w = [0u8; 64]; black_box(PublicRng::new().next_u32()); PrivateRng::new().fill_bytes(&mut w); w }));
 }
 
-// dalek-ff-group 0.5.0 enables curve25519-dalek/alloc, so the freestanding
+// shekyl-ed25519 (Field25519) enables curve25519-dalek/alloc, so the freestanding
 // driver must link `alloc` and name an allocator. Nothing on these paths
 // allocates; a null-returning allocator makes any allocation a panic, which
 // ends that path and would show as a leak if it depended on a secret.

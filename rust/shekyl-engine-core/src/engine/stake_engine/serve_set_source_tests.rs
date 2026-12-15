@@ -58,7 +58,6 @@ impl Rpc for ClaimSourceDaemon {
     /// half of every test below.
     fn post(
         &self,
-        route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
         let is_status = crate::engine::test_support::requested_method(&body)
@@ -84,14 +83,7 @@ impl Rpc for ClaimSourceDaemon {
         };
         let reply = serde_json::to_vec(&serde_json::json!({ "result": result }))
             .expect("fixture result encodes");
-        let ok = route == "json_rpc";
-        async move {
-            if ok {
-                Ok(reply)
-            } else {
-                Err(RpcError::InternalError("unexpected route".into()))
-            }
-        }
+        async move { Ok(reply) }
     }
 }
 
@@ -100,7 +92,7 @@ impl Rpc for ClaimSourceDaemon {
 // production wiring must satisfy, so the test transport has to satisfy it
 // too — a fixture exempt from the pin would test a signature nothing else
 // can call.
-impl PersonaIsolatedTransport for ClaimSourceDaemon {}
+impl WalletChainReader for ClaimSourceDaemon {}
 
 /// A claim-source reply at `chain_height`, holding `shard_ids` (or no
 /// bond record at all when `shard_ids` is `None`).
@@ -132,8 +124,7 @@ fn daemon_of_kind(
             claimed_settlement_epochs: Vec::new(),
             bonded_total_atomic: 0,
             bad_interval_count: 0,
-            last_served: crate::engine::emission_source::ServeAnchor::NeverServed,
-            last_settled_slash: crate::engine::emission_source::SlashWatermark::NothingSettled,
+            last_served: crate::engine::emission_source::ServeAnchor::OutsideWindow,
         }),
         epochs: Vec::new(),
     })))
@@ -587,7 +578,6 @@ impl Rpc for ScheduledDaemon {
 
     fn post(
         &self,
-        route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
         let method = crate::engine::test_support::requested_method(&body);
@@ -623,27 +613,18 @@ impl Rpc for ScheduledDaemon {
                     claimed_settlement_epochs: Vec::new(),
                     bonded_total_atomic: 0,
                     bad_interval_count: 0,
-                    last_served: crate::engine::emission_source::ServeAnchor::NeverServed,
-                    last_settled_slash:
-                        crate::engine::emission_source::SlashWatermark::NothingSettled,
+                    last_served: crate::engine::emission_source::ServeAnchor::OutsideWindow,
                 }),
                 epochs: Vec::new(),
             })
         };
         let reply = serde_json::to_vec(&serde_json::json!({ "result": result }))
             .expect("fixture result encodes");
-        let ok = route == "json_rpc";
-        async move {
-            if ok {
-                Ok(reply)
-            } else {
-                Err(RpcError::InternalError("unexpected route".into()))
-            }
-        }
+        async move { Ok(reply) }
     }
 }
 
-impl PersonaIsolatedTransport for ScheduledDaemon {}
+impl WalletChainReader for ScheduledDaemon {}
 
 /// The heights a resync walks through: a pre-bond height, then a climb
 /// crossing **four** settlement-epoch opens — far past the two the gate

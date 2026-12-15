@@ -35,7 +35,6 @@ use crate::handles::Handles;
 use crate::middleware::DEFAULT_BODY_LIMIT;
 use crate::options::{OptionsAbsent, OptionsFacts};
 use crate::shard_view::ShardViewFacts;
-use crate::submit::DaemonSubmitEngine;
 
 use crate::authority::Authority;
 use crate::hash_budget::HashBudget;
@@ -50,9 +49,6 @@ use tower_http::limit::RequestBodyLimitLayer;
 use tracing::info;
 
 pub struct AppState {
-    /// The Rust admission engine behind `tx_submit`
-    /// (`docs/design/DAEMON_SUBMIT_VERDICT.md` §3).
-    pub submit_engine: Arc<DaemonSubmitEngine>,
     /// Live connection accounting; shared with the [`LimitedListener`] and read
     /// by `daemon_status` to report `rpc_connections`.
     pub conn_tracker: Arc<ConnTracker>,
@@ -92,7 +88,7 @@ pub struct ServerConfig {
     /// The daemon's Tor supervisor. The default answers not ready.
     pub tor: crate::tor_facts::TorHandle,
     /// The node's armed-lever switch (`dev-rpc`, `RPC_CHANNEL.md` §6.1): the
-    /// admin listener serves the armed test levers only while it is on.
+    /// owner's leg serves the armed test levers only while it is on.
     pub armed: bool,
     /// The RPC channel's state, opened under the data directory's lock.
     pub channel: Option<Arc<crate::channel::Channel>>,
@@ -190,6 +186,39 @@ pub fn build_router(state: Arc<AppState>, cors_origins: &[String], authority: Au
         .with_state(state)
 }
 
+/// The view listener's router: [`build_router`] at
+/// [`Authority::VIEW_LISTENER`], behind the browser boundary.
+///
+/// The view listener is plaintext HTTP on loopback with no credential, so
+/// a web page could make a browser post to it. The boundary
+/// (`shekyl_rpc_types::endpoint::browser_boundary`) refuses a body-carrying
+/// request that is not `application/json` (415) and one addressed by a
+/// name other than an IP literal or `localhost` (421), outermost, before
+/// CORS, the body limit or the handler. The owner's socket and the channel
+/// are not reachable from a browser and carry no boundary.
+pub fn view_router(state: Arc<AppState>, cors_origins: &[String]) -> Router {
+    behind_the_browser_boundary(build_router(state, cors_origins, Authority::VIEW_LISTENER))
+}
+
+/// `router` behind the browser boundary, judged with
+/// [`HostRule::Unrebindable`](shekyl_rpc_types::endpoint::HostRule): no
+/// listener it guards has a credential.
+fn behind_the_browser_boundary(router: Router) -> Router {
+    router.layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            use axum::response::IntoResponse as _;
+            use shekyl_rpc_types::endpoint::{browser_boundary, HostRule};
+            // Taken before the await: the request moves into `next.run`.
+            let verdict =
+                browser_boundary(request.method(), request.headers(), HostRule::Unrebindable);
+            match verdict {
+                Ok(()) => next.run(request).await,
+                Err(refusal) => (refusal.status(), Json(refusal.body())).into_response(),
+            }
+        },
+    ))
+}
+
 /// The channel listener's router: the same routes and layers, not stamped.
 /// Each channel connection stamps its own authority and caller
 /// (`crate::channel::listener`).
@@ -211,27 +240,25 @@ where
     }))
 }
 
-/// Serves the RPC section's two listener sets on one node: `admin` at the
-/// admin listener's authority (every grant, and the host's) and `view` at the
-/// view listener's (`crate::authority::Authority::VIEW_LISTENER`), with one
-/// submit engine and ONE connection
+/// Serves the RPC section's listeners on one node: `view` at the view
+/// listener's authority (`crate::authority::Authority::VIEW_LISTENER`), the
+/// owner's leg and the channel, with one submit engine and ONE connection
 /// tracker between them: the cap is per daemon, as the section says, and
 /// `daemon_status` must count every socket. A tracker per listener made a cap of
 /// N admit 2N — the same mistake `submit/gate.rs` records for the F39
 /// verification cap ("one cap per daemon, not per listener"), re-made here
-/// once already. An empty set serves nothing; both empty is a daemon with no
-/// RPC, which returns once the stop arrives.
+/// once already. An empty set serves nothing; every set empty is a daemon
+/// with no RPC, which returns once the stop arrives. The plaintext admin
+/// listener is deleted (RT-W12 step 3).
 ///
 /// `owner` is the owner's socket (`RPC_CHANNEL.md` RT-15, §7.1), served at
 /// the owner's authority ([`Authority::owner`]) through the same tracker.
 pub async fn serve_listeners(
     config: ServerConfig,
-    submit_engine: Arc<DaemonSubmitEngine>,
     listeners: Listeners,
     shutdown: watch::Receiver<bool>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Listeners {
-        admin,
         view,
         owner,
         channel_listen,
@@ -242,7 +269,6 @@ pub async fn serve_listeners(
     let coinbase_reads = Arc::new(Semaphore::new(1));
     let state_for = || {
         Arc::new(AppState {
-            submit_engine: submit_engine.clone(),
             conn_tracker: conn_tracker.clone(),
             shard_view: Arc::clone(&config.handles.shard_view),
             options: config.options.clone(),
@@ -253,8 +279,6 @@ pub async fn serve_listeners(
             channel: config.channel.clone(),
         })
     };
-    let router_at =
-        |authority: Authority| build_router(state_for(), &config.cors_origins, authority);
     // Surface the CORS posture at startup. Default-deny is intentional (a
     // browser cannot reach an unconfigured daemon cross-origin), but it changed
     // from the old permissive reflection, so make it observable rather than a
@@ -290,9 +314,13 @@ pub async fn serve_listeners(
 
     let owner = owner.map(|listener| {
         // Outside the authority stamp, so it runs first: the owner's leg
-        // carries [`OwnerLeg`], and the plaintext listeners, which stamp
-        // the same host authority, do not.
-        let router = router_at(Authority::owner(config.armed)).layer(axum::middleware::from_fn(
+        // carries [`OwnerLeg`], and no other listener does.
+        let router = build_router(
+            state_for(),
+            &config.cors_origins,
+            Authority::owner(config.armed),
+        )
+        .layer(axum::middleware::from_fn(
             |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
                 request.extensions_mut().insert(crate::authority::OwnerLeg);
                 next.run(request).await
@@ -314,14 +342,7 @@ pub async fn serve_listeners(
         (_, false) => None,
     };
     serve_bound(
-        vec![
-            (
-                Listener::Admin,
-                router_at(Authority::admin_listener(config.armed)),
-                admin,
-            ),
-            (Listener::View, router_at(Authority::VIEW_LISTENER), view),
-        ],
+        (view_router(state_for(), &config.cors_origins), view),
         owner,
         channel,
         conn_tracker,
@@ -332,14 +353,12 @@ pub async fn serve_listeners(
 
 /// Every listener a start bound, as [`serve_listeners`] takes them.
 pub struct Listeners {
-    /// The plaintext admin listener's sockets.
-    pub admin: Vec<BoundListener>,
     /// The plaintext view listener's sockets.
     pub view: Vec<BoundListener>,
     /// The owner's socket or pipe (RT-15).
     pub owner: Option<crate::owner::ServedListener>,
     /// The channel's `rpc-listen` sockets.
-    pub channel_listen: Vec<BoundListener>,
+    pub channel_listen: Vec<crate::bind::BoundChannelListener>,
     /// A service's console leg (RT-O37).
     pub console: Option<crate::channel::console_leg::ConsoleListener>,
 }
@@ -350,31 +369,12 @@ pub struct Listeners {
 pub(crate) struct ChannelServed {
     pub(crate) router: Router,
     pub(crate) channel: Arc<crate::channel::Channel>,
-    pub(crate) network: Vec<BoundListener>,
+    pub(crate) network: Vec<crate::bind::BoundChannelListener>,
     pub(crate) console: Option<crate::channel::console_leg::ConsoleListener>,
 }
 
-/// Which listener a bound socket is. An enrollment preset
-/// (`shekyl_rpc_grants::Preset`) is a different thing: the view listener
-/// also serves submit and mining work until RT-W12, which the enrollment
-/// preset `View` does not.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Listener {
-    Admin,
-    View,
-}
-
-impl Listener {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Admin => "admin",
-            Self::View => "view",
-        }
-    }
-}
-
 /// The lifecycle half of [`serve_listeners`], independent of the core so it
-/// can be tested as one: one plaintext HTTP/1 serve per bound socket, every
+/// can be tested as one: one HTTP/1 serve per bound socket, every
 /// accepted connection admitted through the shared tracker, and every acceptor
 /// stopped by the same level-triggered signal — including one that has not
 /// been polled when the signal arrives, which is the ordering that used to
@@ -384,7 +384,7 @@ impl Listener {
 /// returned once every acceptor has finished
 /// ([`first_error_stops_the_rest`]).
 pub(crate) async fn serve_bound(
-    sets: Vec<(Listener, Router, Vec<BoundListener>)>,
+    view: (Router, Vec<BoundListener>),
     owner: Option<(Router, crate::owner::ServedListener)>,
     channel: Option<ChannelServed>,
     conn_tracker: Arc<ConnTracker>,
@@ -446,20 +446,16 @@ pub(crate) async fn serve_bound(
             ));
         }
     }
-    for (role, app, bound) in sets.into_iter().flat_map(|(role, app, listeners)| {
-        listeners
-            .into_iter()
-            .map(move |bound| (role, app.clone(), bound))
-    }) {
+    let (view_app, view) = view;
+    for bound in view {
         // The operator's startup line, in the category the daemon shows at
         // default verbosity (`global=info`, where the C++ `MGINFO` this
         // replaced lived); this crate's own target is filtered to errors
         // there, and a bound socket must not need --log-level 1 to be seen.
         info!(
             target: "global",
-            "shekyl-daemon-rpc listening on {} ({} listener)",
-            bound.local_addr(),
-            role.name()
+            "shekyl-daemon-rpc listening on {} (view listener)",
+            bound.local_addr()
         );
         let (_, listener) = bound.into_parts();
         // Every accepted connection is admitted through (and accounted in)
@@ -467,7 +463,7 @@ pub(crate) async fn serve_bound(
         let listener = LimitedListener::new(listener, conn_tracker.clone());
         serves.spawn(crate::listener_http::serve_plaintext(
             listener,
-            app,
+            view_app.clone(),
             stop_on(shutdown.clone(), fail_rx.clone()),
         ));
     }
@@ -585,8 +581,8 @@ mod tests {
     #[tokio::test]
     async fn only_json_rpc_is_routed() {
         for authority in [
-            Authority::admin_listener(true),
-            Authority::admin_listener(false),
+            Authority::owner(true),
+            Authority::owner(false),
             Authority::VIEW_LISTENER,
         ] {
             assert_eq!(
@@ -611,7 +607,7 @@ mod tests {
     /// path the wallet RPC used to serve (`/`) among them.
     #[tokio::test]
     async fn an_unrouted_path_is_told_where_json_rpc_is() {
-        for authority in [Authority::admin_listener(false), Authority::VIEW_LISTENER] {
+        for authority in [Authority::owner(false), Authority::VIEW_LISTENER] {
             for (method, path) in [
                 ("POST", "/"),
                 ("GET", "/no_such_endpoint"),
@@ -671,6 +667,72 @@ mod tests {
         );
     }
 
+    /// One `version` call through `router`, sent with `content_type` and
+    /// addressed to `host`: the status and the JSON body.
+    async fn version_through(
+        router: Router,
+        content_type: &str,
+        host: &str,
+    ) -> (StatusCode, serde_json::Value) {
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(JSON_RPC_PATH)
+                    .header("content-type", content_type)
+                    .header("host", host)
+                    .body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"version"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).expect("a JSON body"))
+    }
+
+    /// **The view listener keeps the browser boundary** (Rick, 2026-12-06):
+    /// it is plaintext on loopback with no credential, so a web page could
+    /// make a browser post to it. A `text/plain` POST, which a page can send
+    /// cross-origin without a preflight, is 415 with the boundary's body,
+    /// and the handler, which would answer it, never runs. A request
+    /// addressed by a name DNS could re-point is 421. The IP literals and
+    /// `localhost` are served. The owner's socket, which no browser can
+    /// reach, carries no boundary. Red edit: build the view listener's
+    /// router without `behind_the_browser_boundary` in [`view_router`].
+    #[tokio::test]
+    async fn the_view_listener_keeps_the_browser_boundary() {
+        use shekyl_rpc_types::endpoint::BrowserRefusal;
+        let state = crate::handlers::rpc::tests::state();
+        let view = || view_router(Arc::clone(&state), &[]);
+        let refusals = [
+            BrowserRefusal::MediaType.body(),
+            BrowserRefusal::Host.body(),
+        ];
+
+        let (status, body) = version_through(view(), "text/plain", "127.0.0.1:11029").await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body, BrowserRefusal::MediaType.body());
+
+        let (status, body) =
+            version_through(view(), "application/json", "evil.example:11029").await;
+        assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+        assert_eq!(body, BrowserRefusal::Host.body());
+
+        for host in ["127.0.0.1:11029", "[::1]:11029", "localhost:11029"] {
+            let (status, body) = version_through(view(), "application/json", host).await;
+            assert_eq!(status, StatusCode::OK, "{host}: {body}");
+            assert!(body.get("id").is_some_and(|id| id == 1), "{host}: {body}");
+            assert!(!refusals.contains(&body), "{host}: {body}");
+        }
+
+        let owner = build_router(Arc::clone(&state), &[], Authority::owner(false));
+        let (status, body) = version_through(owner, "text/plain", "evil.example").await;
+        assert_eq!(status, StatusCode::OK, "the owner's socket: {body}");
+    }
+
     /// Optional live-daemon smoke (Axum-only shekyld). Not run in CI by default.
     #[tokio::test]
     #[ignore = "requires a running Axum-only shekyld; optional e2e smoke"]
@@ -683,7 +745,7 @@ mod tests {
 
 #[cfg(test)]
 mod lifecycle_tests {
-    use super::{first_error_stops_the_rest, serve_bound, Listener};
+    use super::{first_error_stops_the_rest, serve_bound};
     use crate::bind::bind_listener;
     use crate::conn_limit::{ConnLimits, ConnTracker};
     use std::time::Duration;
@@ -705,6 +767,7 @@ mod lifecycle_tests {
     }
 
     /// One request over a bound socket; the status line's code.
+    #[cfg(unix)]
     async fn status_of(addr: std::net::SocketAddr, path: &str) -> u16 {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -723,45 +786,13 @@ mod lifecycle_tests {
             .expect("a status line")
     }
 
-    /// Each listener set serves its own router and no other's: a path the
-    /// admin router carries answers on the admin socket and is absent on the
-    /// view socket, through one `serve_bound` over both sets (the shape the
-    /// one RPC start builds from its section, §2.3).
-    #[tokio::test]
-    async fn each_listener_serves_its_own_router_on_its_own_sockets() {
-        let admin_listener = bind_listener("127.0.0.1:0".parse().unwrap()).await.unwrap();
-        let view_listener = bind_listener("127.0.0.1:0".parse().unwrap()).await.unwrap();
-        let admin_addr = admin_listener.local_addr();
-        let view_addr = view_listener.local_addr();
-        let admin = axum::Router::new()
-            .route("/", axum::routing::get(|| async { "ok" }))
-            .route("/admin_only", axum::routing::get(|| async { "secret" }));
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        let serving = tokio::spawn(serve_bound(
-            vec![
-                (Listener::Admin, admin, vec![admin_listener]),
-                (Listener::View, router(), vec![view_listener]),
-            ],
-            None,
-            None,
-            ConnTracker::new(ConnLimits::default()),
-            rx,
-        ));
-        assert_eq!(status_of(admin_addr, "/admin_only").await, 200);
-        assert_eq!(status_of(view_addr, "/admin_only").await, 404);
-        assert_eq!(status_of(view_addr, "/").await, 200);
-        tx.send_replace(true);
-        tokio::time::timeout(Duration::from_secs(5), serving)
-            .await
-            .expect("stops")
-            .expect("joins")
-            .expect("a clean stop is Ok");
-    }
-
-    /// The owner's socket is served beside the TCP listeners, at the
-    /// authority it is given, through the one connection tracker, and stops
-    /// on the same signal. Red edit: drop the owner arm in `serve_bound` and
-    /// the dial finds nothing listening.
+    /// The owner's socket is served beside the view listener, at the
+    /// authority it is given and with its own router, through the one
+    /// connection tracker, and stops on the same signal: a path only the
+    /// owner's router carries is absent on the view socket. The connection
+    /// is counted while it is open and leaves the count once it has
+    /// answered its one request. Red edit: drop the owner arm in
+    /// `serve_bound` and the dial finds nothing listening.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_owners_socket_is_served_at_its_authority_through_the_one_tracker() {
@@ -779,41 +810,64 @@ mod lifecycle_tests {
         let listener = crate::owner::serve_ready(listener).unwrap();
         // The handler reports the authority the gate stamped.
         let owner_app = gate(
-            axum::Router::new().route(
-                "/",
-                axum::routing::get(
-                    |axum::Extension(a): axum::Extension<Authority>| async move {
-                        format!("host={} armed={}", a.host(), a.armed_switch())
-                    },
-                ),
-            ),
+            axum::Router::new()
+                .route(
+                    "/",
+                    axum::routing::get(
+                        |axum::Extension(a): axum::Extension<Authority>| async move {
+                            format!("host={} armed={}", a.host(), a.armed_switch())
+                        },
+                    ),
+                )
+                .route("/owner_only", axum::routing::get(|| async { "secret" })),
             Authority::owner(true),
         );
+        let view = two_loopback_listeners().await;
+        let view_addr = view[0].local_addr();
         let tracker = ConnTracker::new(ConnLimits::default());
         let (tx, rx) = tokio::sync::watch::channel(false);
         let serving = tokio::spawn(serve_bound(
-            vec![(Listener::Admin, router(), two_loopback_listeners().await)],
+            (router(), view),
             Some((owner_app, listener)),
             None,
             tracker.clone(),
             rx,
         ));
+        let counted_at = |want: u64| {
+            let tracker = tracker.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while tracker.active_total() != want {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .is_ok()
+            }
+        };
         let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+        assert!(counted_at(1).await, "the owner's connection is counted");
         stream
             .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
             .await
             .unwrap();
-        let mut reply = vec![0u8; 512];
-        let n = stream.read(&mut reply).await.unwrap();
-        let reply = String::from_utf8_lossy(&reply[..n]).into_owned();
+        // One request per connection: the reply, then the end.
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).await.unwrap();
+        let reply = String::from_utf8_lossy(&reply).into_owned();
         assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
         assert!(reply.ends_with("host=true armed=true"), "{reply}");
-        assert_eq!(
-            tracker.active_total(),
-            1,
-            "the owner's connection is counted"
+        assert!(
+            reply.to_ascii_lowercase().contains("connection: close"),
+            "the answer says the connection closes: {reply}"
+        );
+        assert!(
+            counted_at(0).await,
+            "the owner's connection leaves the count once it has answered"
         );
         drop(stream);
+        assert_eq!(status_of(view_addr, "/").await, 200);
+        assert_eq!(status_of(view_addr, "/owner_only").await, 404);
         tx.send_replace(true);
         tokio::time::timeout(Duration::from_secs(5), serving)
             .await
@@ -840,7 +894,7 @@ mod lifecycle_tests {
         tokio::time::timeout(
             Duration::from_secs(5),
             serve_bound(
-                vec![(Listener::Admin, router(), listeners)],
+                (router(), listeners),
                 None,
                 None,
                 ConnTracker::new(ConnLimits::default()),
@@ -890,7 +944,7 @@ mod lifecycle_tests {
             let listeners = two_loopback_listeners().await;
             let (tx, rx) = tokio::sync::watch::channel(false);
             let serving = tokio::spawn(serve_bound(
-                vec![(Listener::Admin, router(), listeners)],
+                (router(), listeners),
                 None,
                 None,
                 ConnTracker::new(ConnLimits::default()),

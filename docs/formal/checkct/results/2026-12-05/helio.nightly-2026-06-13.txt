@@ -1,0 +1,23 @@
+workspace: helio
+cargo-checkct: shekyl-checkct:85271e5   options: --timeout 900
+toolchain: nightly-2026-06-13
+profile.release: panic = "abort" overflow-checks = true 
+targets + rustflags: target = ["x86_64-unknown-linux-gnu"] rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld", "-C", "relocation-model=static"] 
+run window (UTC): Sat Dec  5 05:21:05 AM UTC 2026 -> Sat Dec  5 05:22:15 AM UTC 2026
+
+Summary:
+  driver  target                    entrypoint                           status
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_add             secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_from_repr       secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_invert          secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_is_odd          secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_mul             secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_neg             secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_pow_secret_exp  secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_sqrt            secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_square          secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_sub             secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_to_repr         secure
+  helio   x86_64-unknown-linux-gnu  helio::driver::helio_wide_reduce     secure
+SECURE
+Sat Dec  5 05:22:15 AM UTC 2026

@@ -90,9 +90,14 @@ use shekyl_types::GlobalOutputIndex;
 use shekyl_units::AtomicUnits;
 
 use super::bond_assembly::{finalize_bond_tx, FundingInputContext, PBoundBytes};
+use super::p_lane_fee::{BuiltWeightFault, PricedShape};
 use super::sign_bridge::assemble_transfer_wire;
-use super::stake_engine::{prepare_funding_inputs, PersonaHandle, StakeEngineError};
+use super::stake_engine::{
+    prepare_funding_inputs, split_across_minimum_outputs, PersonaHandle, StakeEngineError,
+};
 use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient};
+
+use crate::engine::error::{ClassifiedFailure, PipelineFailure};
 
 /// Why an [`assemble_drain_tx`] pipeline step refused or failed.
 ///
@@ -166,14 +171,48 @@ pub(crate) enum DrainAssemblyError {
         /// Rendered cause.
         detail: String,
     },
+
+    /// The signer refused the drain, with its own bounded fault, which
+    /// reaches the wallet RPC as it does for a transfer. Nothing was
+    /// persisted (§3.6).
+    #[error("the signer refused the drain: {0}")]
+    Signer(shekyl_tx_builder::SignFault),
+
+    /// The built drain does not weigh what its fee was priced on: a defect in
+    /// the weight model or the assembly, refused before the bytes are
+    /// returned. Nothing was persisted (§3.6).
+    #[error("the built drain weighs {built} bytes; its shape predicted {predicted}")]
+    WeightMispredicted {
+        /// The weight the fee was priced on.
+        predicted: usize,
+        /// The built transaction's weight.
+        built: usize,
+    },
+}
+
+impl From<BuiltWeightFault> for DrainAssemblyError {
+    fn from(fault: BuiltWeightFault) -> Self {
+        match fault {
+            BuiltWeightFault::Unreadable => {
+                Self::build("built drain", "the wallet's own bytes do not parse")
+            }
+            BuiltWeightFault::Mispredicted { predicted, built } => {
+                Self::WeightMispredicted { predicted, built }
+            }
+        }
+    }
 }
 
 impl DrainAssemblyError {
-    /// Shorthand for the pipeline-step failure arm.
-    pub(crate) fn build(stage: &'static str, err: impl std::fmt::Display) -> Self {
-        Self::Build {
-            stage,
-            detail: err.to_string(),
+    /// The one constructor for a step that failed. A signer refusal — a
+    /// builder error, a [`KeyEngineError::Sign`](crate::engine::error::KeyEngineError::Sign),
+    /// or a bond-path [`Signer`](super::bond_assembly::BondAssemblyError::Signer)
+    /// — keeps its fault. Every other failure is the [`Build`](Self::Build)
+    /// arm. See [`PipelineFailure`].
+    pub(crate) fn build(stage: &'static str, err: impl PipelineFailure) -> Self {
+        match err.carry().classify(stage, "drain") {
+            ClassifiedFailure::Signer(fault) => Self::Signer(fault),
+            ClassifiedFailure::Pipeline { stage, detail } => Self::Build { stage, detail },
         }
     }
 }
@@ -223,8 +262,9 @@ pub(crate) struct AssembleDrain {
     /// Value to pay to the principal. The `P`-space change is
     /// `available - payment_amount - fee`, possibly zero.
     pub payment_amount: u64,
-    /// The fee the Engine-side selection was run against.
-    pub fee: u64,
+    /// The drain priced over `funding`: the fee the Engine-side selection was
+    /// run against, and the weight the built drain must have.
+    pub priced: PricedShape,
 }
 
 /// Reply of [`AssembleDrain`]: the persona-bound wire bytes (minted at the
@@ -256,9 +296,10 @@ pub(super) async fn assemble_drain_tx(
     funding: Vec<FundingInputContext>,
     tree_ctx: TreeContext,
     payment_amount: u64,
-    fee: u64,
+    priced: PricedShape,
     network: &shekyl_network::NetworkId,
 ) -> Result<AssembledDrain, StakeEngineError> {
+    let fee = priced.fee().to_raw();
     // ── Step 0: parameter precondition. A drain moves value OUT of `P` to the
     // principal, so it must pay a nonzero amount there; a zero payment forms no
     // valid principal output. Refuse here as a caller-input error rather than
@@ -328,17 +369,14 @@ pub(super) async fn assemble_drain_tx(
             p_change_spec,
         ]
     } else {
-        // Drain-all: split `payment_amount` into two nonzero halves, both to the
-        // principal. Requires `payment_amount >= 2`; a 1-atomic net drain cannot
-        // form two nonzero outputs (refused loudly — T-DS-6 never yields a 1-out).
-        if payment_amount < 2 {
-            return Err(DrainAssemblyError::PaymentUnsplittable {
+        // Drain-all: split `payment_amount` into nonzero shares, all to the
+        // principal. A net drain too small to give each output one atomic unit
+        // is refused loudly (T-DS-6 never yields a 1-out).
+        let [second, first] = split_across_minimum_outputs(payment_amount).ok_or(
+            DrainAssemblyError::PaymentUnsplittable {
                 net: payment_amount,
-            }
-            .into());
-        }
-        let second = payment_amount / 2; // >= 1 for payment_amount >= 2
-        let first = payment_amount - second; // >= 1
+            },
+        )?;
         [
             OutSpec {
                 spend_pk: &dest.spend_pk,
@@ -481,6 +519,11 @@ pub(super) async fn assemble_drain_tx(
     // same reason as Step 4.
     let bound_tx = finalize_bond_tx(persona, &wire)
         .map_err(|e| DrainAssemblyError::build("drain finalize", e))?;
+
+    // ── Step 10: the built drain weighs what its fee was priced on. ──
+    priced
+        .confirm(bound_tx.bytes())
+        .map_err(DrainAssemblyError::from)?;
 
     Ok(AssembledDrain {
         bound_tx,

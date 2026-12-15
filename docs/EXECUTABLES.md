@@ -1,7 +1,7 @@
 # Shekyl Executables
 
 This document describes every binary produced by a Shekyl build.
-All binaries are placed in `build/release/bin/` (or `build/debug/bin/`).
+`cargo xtask build` stages them in `build/bin/`.
 
 ## Quick reference
 
@@ -10,9 +10,7 @@ All binaries are placed in `build/release/bin/` (or `build/debug/bin/`).
 | `shekyld` | Full-node daemon (P2P, consensus, RPC) |
 | `shekyl-cli` | Interactive command-line wallet (Rust) |
 | `shekyl-wallet-rpc` | Headless wallet exposed via JSON-RPC |
-| `shekyl-utils-deserialize` | Decode hex blobs to human-readable JSON |
-
-The `shekyl-utils-*` executables are only built when `BUILD_DEBUG_UTILITIES=ON`.
+| `shekyl-rpc-tunnel` | Reaches a daemon's RPC channel from another host (`docs/design/RPC_CHANNEL.md` §8) |
 
 ---
 
@@ -24,7 +22,10 @@ The `shekyl-utils-*` executables are only built when `BUILD_DEBUG_UTILITIES=ON`.
 | Testnet | 12021 | 12029 | 12025 |
 | Stagenet | 13021 | 13029 | 13025 |
 
-Select a network with `--testnet` or `--stagenet`. Mainnet is the default.
+Mainnet is the default: leave `--network` out on mainnet, and give
+`--network testnet`, `--network stagenet` or `--network regtest` for any
+other network. A command a Shekyl program prints for you to type does the
+same: it leaves `--network` out on mainnet and names any other network.
 
 ---
 
@@ -55,12 +56,12 @@ file is TOML with the same names (see the example in `USER_GUIDE.md`).
 | `rpc-console-key-reset` | switch | — | command line | no | Replace a service's console key and exit without starting: takes the data directory's lock, writes the new key's private half, and touches no other enrollment. Service mode only; refused while the daemon runs. |
 | `config-verify` | switch | — | command line | no | Check the configuration as a start would and exit without starting: nothing is created, no lock is taken and no network is joined. Prints the account checked and the effective configuration; a refusal is start's own. |
 | `network` | `mainnet` / `testnet` / `stagenet` / `regtest` | `mainnet` | command line | no | The network to run: mainnet, testnet, stagenet or regtest. Chooses the configuration file. |
-| `service` | switch | — | command line | no | Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows it arrives with the service-manager dispatcher (RT-W14). |
+| `service` | switch | — | command line | no | Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows only the service manager starts it: the installed service's command line carries it. |
 | `owning-connection` | integer ≥ 3 | — | command line | no | The descriptor (a socket handle on Windows) of one end of a connected stream socket pair the starting process created for this daemon. The daemon writes a ready line on it once its owner's socket is served, and stops when the other end closes. For a wallet that starts its own daemon; not with service. |
-| `instance` | name (an instance name) | — | both | no | This node's name, for a second node of the same network on this machine: 1 to 16 lower-case letters, digits or hyphens. Unset is the default instance. A named instance needs its own data-dir. |
-| `config-file` | absolute path, or `none` | /etc/shekyl/shekyld-<network>.toml on Linux, FreeBSD and macOS; the daemon's root and shekyld-<network>.toml on Windows | command line | no | The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused; `none` reads no file, for a program that starts its own daemon on the command line alone. |
-| `data-dir` | absolute path | the daemon's root and the network's subdirectory | both | no | The data directory. An explicit path is used as given. |
-| `log-file` | absolute path | the daemon's root, logs/shekyld-<network>.log | both | no | The log file. |
+| `instance` | name (an instance name) | — | both | no | This node's name, for a second node of the same network on this machine: 1 to 16 lower-case letters, digits or hyphens. Unset is the default instance. A named instance needs its own data-dir. Not with service: a service is the machine's one node of its network. |
+| `config-file` | absolute path, or `none` | /etc/shekyl/shekyld-\<network>.toml on Linux, FreeBSD and macOS; the daemon's root and shekyld-\<network>.toml on Windows | command line | no | The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused; `none` reads no file, for a program that starts its own daemon on the command line alone. |
+| `data-dir` | absolute path | the daemon's root, \<network> | both | no | The data directory. An explicit path is used as given. Not with service: a service's data directory is always its root's \<network>. |
+| `log-file` | absolute path | the daemon's root, \<network>/shekyld-\<network>.log | both | no | The log file. |
 | `log-level` | `error` / `warn` / `info` / `debug` / `trace` | `warn` | both | yes | The log level: error, warn, info, debug or trace. |
 | `log-category` | map to `error` / `warn` / `info` / `debug` / `trace` | `none` | both | yes | A log level for one subsystem, as subsystem=level; `none` is no overrides. |
 | `log-size-max` | bytes, such as `512MiB` (at least 1) | `1GiB` | both | no | The disk the log may use, live file and archives together. |
@@ -71,6 +72,7 @@ file is TOML with the same names (see the example in `USER_GUIDE.md`).
 | `tor-socks-password` | secret (file only, never shown) | — | file | no | The SOCKS password for tor-socks. |
 | `tor-onion` | v3 onion with a port | — | both | no | This node's onion service and virtual port, on the operator's Tor. |
 | `tor-onion-listen` | IP endpoint (`address:port`) | — | both | no | The local endpoint the operator's Tor forwards tor-onion to; required with it. |
+| `tor-onion-key-file` | absolute path | — | both | no | This node's persistent onion: Tor's own hs_ed25519_secret_key; tor = managed only. Unset, the managed Tor's onion is new at every boot. |
 | `tor-file` | absolute path | tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix | both | no | The managed Tor binary; tor = managed only. It is verified against the pin wherever it is. |
 | `clearnet-socks` | IP endpoint (`address:port`) | — | both | no | A SOCKS proxy for clearnet dials. |
 | `clearnet-socks-username` | secret (file only, never shown) | — | file | no | The SOCKS username for clearnet-socks. |
@@ -90,13 +92,12 @@ file is TOML with the same names (see the example in `USER_GUIDE.md`).
 | `mine` | `on` / `off` | `off` | both | no | Start the miner at start, to mine-address. |
 | `mine-address` | Shekyl address | — | both | no | The address the miner pays. |
 | `mine-threads` | integer ≥ 1, or `auto` | `auto` | both | no | The mining thread count, or `auto`. |
-| `rpc-listen` | list of IP endpoint (`address:port`) (`none` for empty) | `none` | both | no | The authenticated channel's listeners: enrolled clients reach the node here over the Noise channel, from this host or another. Any address, a wildcard included; `none` is no channel listener. |
+| `rpc-listen` | list of IP endpoint (`address:port`) (`none` for empty) | for a service, 127.0.0.1 and the network's channel port; for a node run as its owner, none | both | no | The authenticated channel's listeners: enrolled clients reach the node here over the Noise channel, from this host or another. Any address, a wildcard included; `none` is no channel listener. |
 | `rpc-socket-dir` | absolute path | — | both | no | The directory for the owner's socket, where the account has no session directory (a test host). It must be local, owned by this account, with mode 0700. Unset uses the session directory. |
-| `rpc-admin-listen` | list of IP endpoint (`address:port`) (`none` for empty) | 127.0.0.1 and the network's rpc port | both | no | The plaintext full-access listeners, loopback only; `none` is no admin listener. |
 | `rpc-view-listen` | list of IP address, with or without a port (`address[:port]`) (`none` for empty) | `none` | both | no | The plaintext view listeners, loopback only; an address with no port takes the network's view port. |
 | `rpc-cors-origin` | list of web origin (`none` for empty) | `none` | both | no | Web origins allowed to call the RPC; `none` denies all. `*` is refused. |
 | `rpc-connections-max` | integer ≥ 1 | `25` | both | no | The RPC connection cap. |
-<!-- development rows, live on the named networks only and not in --help: dev-clearnet-encrypt (testnet, stagenet, regtest); dev-sync (regtest); dev-relay-cover (testnet, stagenet, regtest); dev-rpc (regtest); dev-difficulty (regtest); dev-pow-seed-epoch-blocks (regtest); dev-pow-seed-epoch-lag (regtest); dev-settlement-epoch-blocks (regtest); dev-archival-reorg-depth (regtest) -->
+<!-- development rows, live on the named networks only and not in --help: dev-sync (regtest); dev-relay-cover (testnet, stagenet, regtest); dev-rpc (regtest); dev-difficulty (regtest); dev-pow-seed-epoch-blocks (regtest); dev-pow-seed-epoch-lag (regtest); dev-settlement-epoch-blocks (regtest); dev-archival-reorg-depth (regtest) -->
 <!-- shekyld-options: end -->
 
 ### Daemon commands
@@ -132,12 +133,13 @@ Mining (`mine start`, `mine stop`, `mine status`) and the node's health
 # Start a mainnet full node with default settings
 shekyld
 
-# Start a testnet node (RPC on loopback; a wildcard or network bind is refused)
+# Start a testnet node (this account reaches it on its owner's socket)
 shekyld --network testnet
 
-# Add a view-only listener for your own wallet on a second port; admin
-# stays on rpc-admin-listen. RPC is operator-to-operator — this is not a
-# public remote node (shekyld does not advertise RPC over P2P).
+# Add a plaintext view listener for a reader on this machine: chain, pool
+# and health reads only. A wallet reaches the node on the owner's socket or
+# an enrolled channel, never here. RPC is operator-to-operator — this is
+# not a public remote node (shekyld does not advertise RPC over P2P).
 shekyld --rpc-view-listen 127.0.0.1:11030 \
         --config-file /etc/shekyl/shekyld-mainnet.toml
 
@@ -152,8 +154,9 @@ shekyld --data-dir /mnt/ssd/shekyl-data
 
 A Rust-native interactive CLI wallet. It is a pure JSON-RPC client of
 `shekyl-wallet-rpc` (Shape B): by default it self-hosts a wallet-RPC server
-in-process over a private, owner-only local endpoint; with `--rpc-url` it
-connects to an external one instead. The contract is
+in-process over a private, owner-only local endpoint; with
+`--wallet-rpc-endpoint` or `--wallet-rpc-socket-file` it connects to an
+external one instead. The contract is
 [`docs/api/wallet_rpc.yaml`](api/wallet_rpc.yaml); the capability ledger is
 [`docs/CLI_PARITY_MATRIX.md`](CLI_PARITY_MATRIX.md).
 
@@ -163,21 +166,29 @@ removed.
 ### Usage
 
 ```
-shekyl-cli [options]
+shekyl-cli [options] [command words]
 ```
 
-### Key options
+Options come before the command. `shekyl-cli help` lists the commands.
+
+### Options
+
+The full list, generated from the option table, is
+[`docs/generated/shekyl-cli_options.md`](generated/shekyl-cli_options.md).
+The ones most runs use:
 
 | Option | Description |
 |--------|-------------|
-| `--daemon-address <host:port\|url>` | Daemon to connect to. Default: "this computer", the node this account runs for `--network`, on its own socket or pipe; when this computer's node runs as a service, the daemon words reach its console leg (an administrator's), and a wallet session is told the service's view listener to name here. With `--rpc-url` the self-hosted wallet RPC is not started, but the REPL still queries the daemon directly. `--proxy` without an address is refused in a self-hosted run. A daemon that is not loopback is disclosed on stderr at startup (USER_GUIDE "Connecting to a daemon"; `RPC_TRANSPORT_POSTURE.md` §1) |
-| `--rpc-url <url>` | Connect to an external `shekyl-wallet-rpc` instead of self-hosting one (`http://host:port`, or `uds:///path/to.sock` on Unix). The URL names the server; calls go to its `/json_rpc` |
-| `--network <type>` | Network the self-hosted wallet server binds to: `mainnet` (default), `testnet`, `stagenet`. With `--rpc-url` that server is not started, and the flag is then read only to supply the default daemon port for the REPL's own daemon queries — so a run that names its own `--daemon-address` never consults it |
-| `--testnet` / `--stagenet` | Shorthand for `--network testnet` / `--network stagenet` — the same flags `shekyld` takes (CU-1). The prompt names the selected network |
-| `--wallet-dir <path>` | Directory for wallet files. Default: the per-network `wallets/<network>/` in the per-account root (`~/.shekyl`, or `%LOCALAPPDATA%\Shekyl` on Windows; INPUT_GRAMMAR IG-13), created on demand, so wallets on different networks never share a directory (CU-1). Ignored with `--rpc-url`. `--engine-dir` is a hidden alias (CU-2) |
-| `--wallet <name>` | Open a wallet immediately on startup. `--engine-file` is a hidden alias (CU-2) |
-| `--proxy <socks5h://host:port>` | SOCKS proxy for the daemon connections. Prefer `socks5h://`: the REPL's direct daemon queries honor the scheme, and `socks5://` resolves the hostname locally (a DNS leak, warned at startup). An `https://` daemon uses the system root store |
-| `--debug` | Show structured RPC error details on failures |
+| `--network <name>` | `testnet`, `stagenet` or `regtest`; left out, `mainnet`, the default |
+| `--daemon-endpoint <ip:port or onion:port>` | A daemon on another computer. Unset, this computer's node on `--network`, on its own socket or pipe. A daemon that is not loopback is disclosed on stderr at startup |
+| `--daemon-socks <ip:port>` | A SOCKS5 proxy for connections to another computer; it resolves names |
+| `--wallet-dir <path>` | Directory for wallet files. Default: `wallets/<network>/` in the per-account root (`~/.shekyl`, or `%LOCALAPPDATA%\Shekyl` on Windows; INPUT_GRAMMAR IG-13), created when a wallet is made |
+| `--wallet-file <path>` | Open this wallet at start: the absolute path of its `<name>.wallet` file |
+| `--wallet-password-file <path or stdin>` | The wallet password, from a file only this account can read or one line of standard input. Required when standard input is not a terminal |
+| `--wallet-rpc-endpoint <ip:port>`, `--wallet-rpc-socket-file <path>` | Use an external `shekyl-wallet-rpc` instead of hosting one |
+| `--log-level`, `--log-category`, `--log-file`, `--log-size-max` | Logging, as the daemon's. No file is written unless `--log-file` names one |
+| `--config-verify` | Check the configuration, print the effective configuration, and exit |
+| `--json`, `--script-file <path>`, `--debug` | One JSON object per command; run a file of commands; show machine error detail |
 
 ### Interactive commands
 
@@ -191,10 +202,10 @@ is [`docs/CLI_PARITY_MATRIX.md`](CLI_PARITY_MATRIX.md).
 
 | Command | Description |
 |---------|-------------|
-| `wallet create <name>` | Create a new wallet (also non-interactive: `shekyl-cli create <name> --seed-out <path>`) |
+| `wallet create <name> [--mnemonic-file <path>]` | Create a new wallet. With the flag, the seed goes to a new owner-only file instead of the screen |
 | `wallet open <name>` | Open an existing wallet |
 | `wallet close` | Close the current wallet |
-| `wallet restore <name> <seed...>` | Restore from the recovery words |
+| `wallet restore <name> [--mnemonic-file <path>] [--wallet-restore-height <n>]` | Restore from the recovery words, read from the file or asked for without echo |
 | `wallet password` | Change the wallet password |
 | `wallet refresh` | Sync with the daemon |
 | `wallet rescan [hard]` | Rebuild transaction history from the chain (`hard` accepted; same rescan) |
@@ -236,7 +247,7 @@ is [`docs/CLI_PARITY_MATRIX.md`](CLI_PARITY_MATRIX.md).
 | `stake balance` | Staked-balance breakdown |
 | `stake outputs` | Unspent staking-side outputs |
 | `stake available` | How much staking money can be moved back to this wallet |
-| `stake add <amount> [--yes]` | Add funds to the staking balance (prints a privacy note, then confirms) |
+| `stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]` | Stake that amount: funds a new persona and posts its bond automatically (prints a privacy note, then confirms). `--archival-complete-tree` is the Foundation posture, unbounded disk and no reward; it requires the phrase `serve without reward`, typed or, in a script, as `--archival-acknowledge` ending the line |
 | `stake return <amount> [--yes]` | Move staking funds back to this wallet (fee and destination automatic) |
 | `stake release [--yes]` | Post the permanent exit for the staked bond (irreversible; confirms first) |
 | `stake collect [--yes]` | Collect the released exit funds back into this wallet (one pass at a time) |
@@ -264,7 +275,7 @@ The retired spellings `start_mining`, `stop_mining` and `mining_status`
 do not run; each names its `mine` replacement. Does not require an open
 wallet. Requires the unrestricted RPC listener and a daemon on the same
 network as the CLI. The default daemon is loopback. A remote
-`--daemon-address` is
+`--daemon-endpoint` is
 allowed, and `mine start` reminds you that mining will run on that
 machine's CPU.
 A still-syncing daemon refuses `mine start` until it is caught up.
@@ -303,12 +314,12 @@ Offline cold signing (`describe_transfer` / `sign_transfer` /
 shekyl-cli
 
 # Open an existing testnet wallet against the testnet daemon on this
-# machine (the default daemon address and wallet directory follow the flag)
-shekyl-cli --testnet --wallet miner
+# machine (the default daemon and wallet directory follow the network)
+shekyl-cli --network testnet --wallet-file ~/.shekyl/wallets/testnet/miner.wallet
 
 # Reach a node of yours on another machine through its onion service
-shekyl-cli --proxy socks5h://127.0.0.1:9050 \
-           --daemon-address mynode.onion:11029
+shekyl-cli --daemon-socks 127.0.0.1:9050 \
+           --daemon-endpoint <56 characters>.onion:11029
 ```
 
 ---
@@ -320,30 +331,31 @@ users never start it by hand: `shekyl-cli` hosts one in-process over a
 private, owner-only local endpoint. Run it standalone for tooling that speaks
 JSON-RPC over HTTP, or to serve several wallets from one process.
 
-> The flags below are those of the Rust binary under `rust/shekyl-wallet-rpc`.
-> An earlier revision of this section described the retired C++
-> `shekyl-wallet-rpc` (`--rpc-bind-port`, `--rpc-ssl*`, `--confirm-external-bind`,
-> digest auth); none of those exist.
-
 ### Usage
 
 ```
-shekyl-wallet-rpc [--wallet-dir <dir>] [--rpc-bind <addr>] [--rpc-login <user:pass>] [options]
+shekyl-wallet-rpc [options]
 ```
 
 ### Options
 
+The full list, generated from the option table, is
+[`docs/generated/shekyl-wallet-rpc_options.md`](generated/shekyl-wallet-rpc_options.md).
+
 | Option | Description |
 |--------|-------------|
-| `--wallet-dir <dir>` | Directory of wallet files (default `.`); `create_wallet` / `open_wallet` operate here |
-| `--rpc-bind <addr>` | Listen address: a numeric `IP:PORT` (TCP; default `127.0.0.1:29500`; IPv6 as `[::1]:29500`; hostnames such as `localhost` are **not** resolved) or `uds:///path/to.sock` (Unix only). **Wildcard addresses (`0.0.0.0`, `::`, `[::]`) are refused** — bind a specific IP address. **A non-loopback address refuses to start without `--rpc-login`** |
-| `--rpc-login <user:pass>` | HTTP basic authentication, `NAME:PASSWORD` with **both halves non-empty** — a value without `:`, or with a blank half, is refused at startup. Required for any non-loopback `--rpc-bind` (where the server also logs that Basic travels in the clear until the TLS leg lands); omitted = auth disabled, accepted only on loopback or a UDS socket |
-| `--disable-rpc-login` | Run without authentication. Refused on a non-loopback bind, and refused together with `--rpc-login` (a contradiction, not a precedence) |
-| `--daemon-address <url>` | Daemon JSON-RPC base URL. Default: "this computer", the node this account runs for `--network`, on its own socket or pipe; a node run as a service is refused with its view listener as the address to set (`-29214`). `--proxy` without an address is refused. A daemon that is not loopback is disclosed in the log at startup, `--proxy` or not (`RPC_TRANSPORT_POSTURE.md` §1) |
-| `--proxy <socks5h://host:port>` | SOCKS5h proxy for the daemon connection; the proxy resolves the hostname |
-| `--network <mainnet\|testnet\|stagenet>` | Network every create/open binds to (default `mainnet`) |
-| `--log-file <path>` | Optional file sink for `tracing` events |
-| `--version` | Print the release version (the daemon's string, e.g. `3.1.0-alpha.11-release`) and exit |
+| `--wallet-dir <dir>` | Directory of wallet files. Default: `wallets/<network>/` in the account's root |
+| `--rpc-listen <ip:port>` | Listen address (default `127.0.0.1:29500`; IPv6 as `[::1]:29500`). Hostnames are not resolved, and a wildcard is refused. Only loopback addresses are accepted |
+| `--rpc-socket-file <path>` | A Unix socket in place of `rpc-listen`, in a directory that is this account's alone (made 0700 if missing). Not on Windows |
+| `rpc-username`, `rpc-password` | HTTP basic authentication, both or neither, in the configuration file only |
+| `--daemon-endpoint <ip:port or onion:port>` | The daemon. Unset, this computer's node on `--network`; a node run as a service is refused with its view listener as the value to set (`-29214`) |
+| `--daemon-socks <ip:port>` | A SOCKS5 proxy for the daemon connection; it resolves names. Required for an onion |
+| `--network <name>` | Network every create and open binds to (default `mainnet`) |
+| `--log-level`, `--log-category`, `--log-file`, `--log-size-max` | Logging, as the daemon's. No file is written unless `--log-file` names one |
+| `--config-verify` | Check the configuration, print the effective configuration, and exit |
+| `--version` | Print the release version and exit |
+
+The server prints its effective configuration at every start.
 
 ### Why the two bind refusals exist
 
@@ -361,39 +373,22 @@ my network" is not a reason to disable authentication. Design record:
 ### Examples
 
 ```bash
-# Local tooling over loopback, with authentication
+# Local tooling over loopback (the login, if any, is in the config file)
 shekyl-wallet-rpc --wallet-dir ~/wallets \
-                  --rpc-bind 127.0.0.1:29500 \
-                  --rpc-login user:password \
-                  --daemon-address http://127.0.0.1:11029
+                  --rpc-listen 127.0.0.1:29500 \
+                  --daemon-endpoint 127.0.0.1:11029
 
 # Local deployment over a Unix socket (filesystem permissions carry the
 # authorization; auth may be left disabled)
 shekyl-wallet-rpc --wallet-dir ~/wallets \
-                  --rpc-bind uds:///run/user/1000/shekyl.sock
+                  --rpc-socket-file /run/user/1000/shekyl/wallet.sock
 
-# Reachable on one specific address — authentication is mandatory here,
-# and the transport is cleartext HTTP: see RPC_TRANSPORT_POSTURE.md for
-# the remote-transport round before exposing a wallet beyond the machine
+# Reachable on one specific address: rpc-username and rpc-password must be
+# in the config file, and the transport is cleartext HTTP. See
+# RPC_TRANSPORT_POSTURE.md before exposing a wallet beyond the machine
 shekyl-wallet-rpc --wallet-dir ~/wallets \
-                  --rpc-bind 192.168.1.20:29500 \
-                  --rpc-login user:password
+                  --rpc-listen 192.168.1.20:29500
 ```
-
-## 4. Debug Utilities
-
-Built only when `BUILD_DEBUG_UTILITIES=ON` is set at CMake configure time.
-
-### `shekyl-utils-deserialize`
-
-Decodes a hex-encoded block, transaction, or `tx_extra` blob into
-human-readable JSON.
-
-```bash
-shekyl-utils-deserialize --input <hex-string>
-```
-
----
 
 ## Common options
 
@@ -409,6 +404,5 @@ These options are accepted by most executables:
 | `--max-log-files <n>` | Number of rotated log files to keep |
 | `--max-concurrency <n>` | Cap thread usage |
 | `--config-file <file>` | Read options from a config file |
-| `--testnet` | Use testnet (port and data directory defaults change) |
-| `--stagenet` | Use stagenet |
+| `--network <name>` | `testnet`, `stagenet` or `regtest` (port and data directory defaults change); left out, `mainnet` |
 | `--data-dir <path>` | Override the data directory |

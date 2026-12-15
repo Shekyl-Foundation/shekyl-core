@@ -27,6 +27,7 @@ use shekyl_options::{Code, Diagnostic, PeerEndpoint, Secret, Source};
 use crate::network::Network;
 use crate::platform::{Platform, RunMode};
 use crate::resolve::Resolved;
+use crate::table::ConsoleSession;
 use crate::LEVELS;
 
 mod ban;
@@ -35,6 +36,7 @@ mod posture;
 mod read;
 
 pub use ban::read_ban_file;
+pub(crate) use materialize::listen_default;
 
 #[cfg(test)]
 mod tests;
@@ -117,6 +119,11 @@ pub enum Tor {
     Managed {
         /// The binary, when the operator names one; otherwise discovered.
         binary: Option<PathBuf>,
+        /// Tor's own `hs_ed25519_secret_key` for this node's onion, which
+        /// then persists across boots (`tor-onion-key-file`); `None`, a new
+        /// onion every boot. The start refuses a key it cannot use rather
+        /// than fall back to a new onion.
+        onion_key: Option<PathBuf>,
     },
     /// The operator's own Tor.
     Operator {
@@ -161,8 +168,6 @@ pub struct P2p {
 /// The RPC service's section.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rpc {
-    /// The plaintext full-access listeners, loopback only.
-    pub admin_listen: Vec<SocketAddr>,
     /// The plaintext view listeners, loopback only.
     pub view_listen: Vec<SocketAddr>,
     /// The web origins allowed; empty denies all.
@@ -200,13 +205,7 @@ impl Logging {
     /// refuses anything else, so a built section's words are in that set.
     #[must_use]
     pub fn directive(&self) -> shekyl_logging::filter::Directive {
-        let overrides: Vec<(&str, &str)> = self
-            .categories
-            .iter()
-            .map(|(subsystem, level)| (subsystem.as_str(), *level))
-            .collect();
-        shekyl_logging::subsystem::directive_from_words(self.level, &overrides)
-            .expect("the table admits only level words and subsystem keys")
+        log_directive(self.level, &self.categories)
     }
 
     /// The file sink, sized within the budget by the logging owner.
@@ -222,6 +221,19 @@ impl Logging {
         );
         shekyl_logging::FileSink::within_budget(dir, prefix, self.size_max)
     }
+}
+
+/// The filter for a base level and per-subsystem levels.
+fn log_directive(
+    level: &str,
+    categories: &[(String, &'static str)],
+) -> shekyl_logging::filter::Directive {
+    let overrides: Vec<(&str, &str)> = categories
+        .iter()
+        .map(|(subsystem, level)| (subsystem.as_str(), *level))
+        .collect();
+    shekyl_logging::subsystem::directive_from_words(level, &overrides)
+        .expect("the table admits only level words and subsystem keys")
 }
 
 /// The notify runner's three commands.
@@ -280,8 +292,6 @@ pub struct Dev {
     pub difficulty: Option<u64>,
     /// Chain synchronisation with peers.
     pub sync: bool,
-    /// Encrypt the clearnet transport.
-    pub clearnet_encrypt: bool,
     /// The relay's development cover carrier.
     pub relay_cover: bool,
     /// Serve the armed test levers (`dev_block_generate`, `dev_chain_pop`) to the
@@ -384,11 +394,16 @@ pub(crate) fn build(
     config_file: Option<&Path>,
 ) -> Result<DaemonConfig, Vec<Diagnostic>> {
     let mut faults = materialize::fill(resolved, network, run_mode, platform);
-    if cfg!(windows) && run_mode == RunMode::Service {
-        faults.push(windows_service_not_yet(resolved));
-    }
     let mut r = Reader::new(resolved);
     let data_dir = taken_path(&mut r, "data-dir");
+    // A service's data directory is never given: its clients find its
+    // console leg where these paths put it (Rick, 2026-12-11).
+    if run_mode == RunMode::Service && r.given("data-dir") {
+        r.conflict(
+            "data-dir",
+            "`service` is set: a service's data directory is its fixed root's, one per network",
+        );
+    }
     let log_file = taken_path(&mut r, "log-file");
     let logging = logging_section(&mut r, log_file);
     let clearnet = posture::clearnet(&mut r);
@@ -426,7 +441,6 @@ pub(crate) fn build(
         tor,
         p2p,
         rpc: Rpc {
-            admin_listen: rpc.admin_listen,
             view_listen: rpc.view_listen,
             cors_origins: rpc.cors_origins,
             connections_max: rpc
@@ -443,21 +457,6 @@ pub(crate) fn build(
     })
 }
 
-/// `service` on Windows: the switch also answers the service manager, and
-/// that dispatcher is RT-W14's (IG-Q105), so until it is built a Windows
-/// start refuses the switch, naming RT-W14.
-fn windows_service_not_yet(resolved: &Resolved) -> Diagnostic {
-    Diagnostic::new(
-        Code::ServicePlatform,
-        resolved.source("service").cloned().unwrap_or(Source::Cli),
-    )
-    .option("service")
-    .param(
-        "reason",
-        "on Windows the service run mode answers the service manager (RPC_CHANNEL.md RT-16), and RT-W14 builds that dispatcher",
-    )
-}
-
 /// The path [`materialize`] wrote, or the path the operator gave. Absence
 /// means that write already recorded why (no home, no service root); a
 /// wrong arm is already a fault. Neither invents a path here.
@@ -468,15 +467,33 @@ fn taken_path(r: &mut Reader<'_>, option: &str) -> PathBuf {
     }
 }
 
-fn logging_section(r: &mut Reader<'_>, file: PathBuf) -> Option<Logging> {
+/// The logging rows, read once: the level, the per-subsystem overrides, and
+/// the byte budget. Both words and the budget are read before either is
+/// required, so one bad row does not hide the other.
+struct LogRead {
+    level: &'static str,
+    categories: Vec<(String, &'static str)>,
+    size_max: u64,
+}
+
+fn read_logging(r: &mut Reader<'_>) -> Option<LogRead> {
     let words = read_log_words(r);
     let size_max = r.required_bytes("log-size-max");
     let (level, categories) = words?;
-    Some(Logging {
-        file,
+    Some(LogRead {
         level,
         categories,
         size_max: size_max?,
+    })
+}
+
+fn logging_section(r: &mut Reader<'_>, file: PathBuf) -> Option<Logging> {
+    let read = read_logging(r)?;
+    Some(Logging {
+        file,
+        level: read.level,
+        categories: read.categories,
+        size_max: read.size_max,
     })
 }
 
@@ -498,8 +515,9 @@ fn read_log_words(r: &mut Reader<'_>) -> Option<(&'static str, Vec<(String, &'st
 
 /// The logging section of another binary's resolved table whose logging
 /// rows are the daemon's (`log-level`, `log-category`, `log-size-max`, of
-/// the kinds [`crate::table::LEVEL`], [`crate::table::LOG_CATEGORY`] and
-/// [`crate::table::BYTES`]), its log at `file`: one mapping to the logging
+/// the kinds [`crate::table::LEVEL`], [`crate::table::log_category`] over
+/// the binary's own subsystems, and [`crate::table::BYTES`]), its log at
+/// `file`: one mapping to the logging
 /// owner for every binary that has these rows (`shekyl-rpc-tunnel`).
 ///
 /// # Errors
@@ -511,6 +529,43 @@ pub fn logging(resolved: &Resolved, file: PathBuf) -> Result<Logging, Vec<Diagno
         return Err(r.faults);
     }
     Ok(logging.expect("the logging rows were read or a fault was recorded"))
+}
+
+/// The logging of a binary that writes a file only when `log-file` names
+/// one (`shekyl-cli` and `shekyl-wallet-rpc`, Rick 2026-11-23): nothing about
+/// a wallet's activity lands on disk unasked. Its rows are the daemon's
+/// kinds. Unnamed, it logs to standard error at the same filter; named, the
+/// file and its archives share the `log-size-max` budget.
+///
+/// # Errors
+/// A logging row absent where the table fills it, or a word outside it.
+pub fn logging_to_named_file(
+    resolved: &Resolved,
+) -> Result<shekyl_logging::Config, Vec<Diagnostic>> {
+    let mut r = Reader::new(resolved);
+    let file = match r.optional_path("log-file") {
+        Read::Present(path) => Some(path),
+        Read::Absent | Read::Unreadable => None,
+    };
+    let read = read_logging(&mut r);
+    if !r.faults.is_empty() {
+        return Err(r.faults);
+    }
+    let read = read.expect("the logging rows were read or a fault was recorded");
+    let directive = log_directive(read.level, &read.categories);
+    let file_sink = file.map(|file| {
+        Logging {
+            file,
+            level: read.level,
+            categories: read.categories,
+            size_max: read.size_max,
+        }
+        .file_sink()
+    });
+    Ok(shekyl_logging::Config {
+        directive,
+        file_sink,
+    })
 }
 
 /// Installs the logging rows on the live filter.
@@ -602,7 +657,6 @@ fn rate_cap(bound: RateBound) -> Option<u64> {
 /// The RPC rows. `connections_max` is `None` only after a fault, so the
 /// listeners stay available for the client-endpoint check.
 struct RpcRead {
-    admin_listen: Vec<SocketAddr>,
     view_listen: Vec<SocketAddr>,
     cors_origins: Vec<String>,
     connections_max: Option<NonZeroU32>,
@@ -611,16 +665,22 @@ struct RpcRead {
     channel_listen: Vec<SocketAddr>,
 }
 
-/// The RPC rows, and the two rules between them and the run mode
+/// The RPC rows, and the rules between them and the run mode
 /// (`RPC_CHANNEL.md` §7.1): a named instance is a second node and names its
-/// own data home, so `instance` needs an explicit `data-dir`; and a service
-/// serves no owner socket, so `rpc-socket-dir` is refused with `service`
-/// (IG-Q105) rather than ignored.
+/// own data home, so `instance` needs an explicit `data-dir`; a service is
+/// its machine's one node of a network at a fixed data directory, so it
+/// takes no `instance`; and a service serves no owner socket, so
+/// `rpc-socket-dir` is refused with `service` (IG-Q105) rather than ignored.
 fn rpc_section(r: &mut Reader<'_>, run_mode: RunMode) -> RpcRead {
     let instance = match r.name("instance") {
         Read::Present(text) => match shekyl_rpc_rendezvous::InstanceName::parse(&text) {
             Ok(name) => {
-                if !r.given("data-dir") {
+                if run_mode == RunMode::Service {
+                    r.conflict(
+                        "instance",
+                        "`service` is set: a service is its machine's one node of the network",
+                    );
+                } else if !r.given("data-dir") {
                     r.requires(
                         "instance",
                         "an explicit `data-dir`: a named instance is a second node and keeps its own state",
@@ -647,13 +707,13 @@ fn rpc_section(r: &mut Reader<'_>, run_mode: RunMode) -> RpcRead {
         );
     }
     RpcRead {
-        admin_listen: r.endpoint_list("rpc-admin-listen", true),
         view_listen: r.endpoint_list("rpc-view-listen", true),
         cors_origins: r.origin_list("rpc-cors-origin"),
         connections_max: r.required_count("rpc-connections-max"),
         instance,
         socket_dir: if cfg!(windows) { None } else { socket_dir },
-        channel_listen: r.endpoint_list("rpc-listen", true),
+        // Absent is a node run as its owner: no channel listener.
+        channel_listen: r.endpoint_list("rpc-listen", false),
     }
 }
 
@@ -735,7 +795,6 @@ fn dev_section(r: &mut Reader<'_>) -> Dev {
     Dev {
         difficulty: r.optional_integer("dev-difficulty"),
         sync,
-        clearnet_encrypt: r.switch("dev-clearnet-encrypt"),
         relay_cover: r.switch("dev-relay-cover"),
         rpc: r.switch("dev-rpc"),
         pow_seed_epoch_blocks: r.optional_integer("dev-pow-seed-epoch-blocks"),
@@ -750,10 +809,10 @@ fn dev_section(r: &mut Reader<'_>) -> Dev {
 /// the service manager holds a service's life, so a service is handed no
 /// owning connection (IG-Q106).
 fn session_section(r: &mut Reader<'_>, run_mode: RunMode) -> Session {
-    let console_key_reset = r.switch("rpc-console-key-reset");
+    let console_key_reset = r.switch(ConsoleSession::ConsoleKeyReset.name());
     if console_key_reset && run_mode != RunMode::Service {
         r.requires(
-            "rpc-console-key-reset",
+            ConsoleSession::ConsoleKeyReset.name(),
             "`service`: only the machine's service instance has a console key",
         );
     }
@@ -765,7 +824,7 @@ fn session_section(r: &mut Reader<'_>, run_mode: RunMode) -> Session {
         );
     }
     Session {
-        verify: r.switch("config-verify"),
+        verify: r.switch(ConsoleSession::ConfigVerify.name()),
         console_key_reset,
         owning_connection,
     }
@@ -810,7 +869,7 @@ pub fn log_location_writable(file: &Path) -> Result<(), Diagnostic> {
     log_location_creatable(file)?;
     let fail = log_unwritable(file);
     if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(&fail)?;
+        shekyl_os_account::create_account_dir_all(dir).map_err(&fail)?;
     }
     std::fs::OpenOptions::new()
         .append(true)

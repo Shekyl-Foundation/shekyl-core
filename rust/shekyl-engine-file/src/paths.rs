@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Companion-path helpers for the two-file wallet envelope.
+//! Path rules for wallet files: companion names, and the default directory.
 //!
 //! A Shekyl v1 wallet is always a pair of files sharing a base name:
 //!
@@ -44,6 +44,14 @@
 //! learn; the migration discontinuity is in the file *format*, not in
 //! the file *naming*.
 //!
+//! # The default wallet directory
+//!
+//! [`wallet_dir_in`] names the directory a wallet binary uses when the
+//! person names none: `wallets/<network>` in the per-account root, the
+//! network's name from its row, mainnet included. In this tree
+//! `shekyl-cli` is the caller. The GUI wallet takes the same function
+//! up in its own repository.
+//!
 //! # What this module does not do
 //!
 //! It does not touch the filesystem. All functions are pure path
@@ -51,6 +59,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+use crate::Network;
 
 /// Extension suffix appended to the user-provided base path to derive
 /// the keys-file path. Appended as raw bytes, not via `set_extension`,
@@ -241,8 +251,92 @@ pub fn pending_post_path_from(base: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// Extension suffix appended to the base path to derive a group wallet's
+/// ceremony-records path (`.wallet.multisig`, R-30). Appended as raw bytes
+/// (same rule as [`KEYS_FILE_SUFFIX`]) so a base like `group.wallet`
+/// becomes `group.wallet.multisig`, a visible sibling of the `.wallet` /
+/// `.wallet.keys` pair.
+pub const MULTISIG_STATE_SUFFIX: &str = ".multisig";
+
+/// Derive the `.wallet.multisig` path from a user-provided base, the same
+/// way [`pscan_state_path_from`] does (append to the full base, never
+/// replace an extension).
+///
+/// ```
+/// use std::path::Path;
+/// use shekyl_engine_file::paths::multisig_state_path_from;
+/// assert_eq!(
+///     multisig_state_path_from(Path::new("/tmp/group.wallet")),
+///     Path::new("/tmp/group.wallet.multisig"),
+/// );
+/// ```
+pub fn multisig_state_path_from(base: &Path) -> PathBuf {
+    let mut os: OsString = base.as_os_str().to_owned();
+    os.push(MULTISIG_STATE_SUFFIX);
+    PathBuf::from(os)
+}
+
+/// The wallet directory's name inside the per-account root (rule 83 IG-13).
+pub const WALLET_DIR_NAME: &str = "wallets";
+
+/// The default wallet directory for `network` inside the per-account root
+/// `root` (`shekyl_os_account::per_account_root`): `wallets/<network>`, the
+/// network's name from its row, so wallets on different networks never
+/// share a directory. Where a wallet binary keeps its wallets when the
+/// person names no other place; `shekyl-cli` and the GUI wallet read it
+/// here. A directory the person names is taken as given, never joined.
+#[must_use]
+pub fn wallet_dir_in(root: &Path, network: Network) -> PathBuf {
+    root.join(WALLET_DIR_NAME).join(network.name())
+}
+
+/// The extension of a wallet's state file, `<name>.wallet` (the keys file
+/// is that path plus [`KEYS_FILE_SUFFIX`]). A wallet binary knows a wallet
+/// by its name in one directory.
+pub const WALLET_FILE_EXTENSION: &str = "wallet";
+
+/// The base path of the wallet `name` in `wallet_dir`:
+/// `<wallet_dir>/<name>.wallet`.
+#[must_use]
+pub fn wallet_base_in(wallet_dir: &Path, name: &str) -> PathBuf {
+    wallet_dir.join(format!("{name}.{WALLET_FILE_EXTENSION}"))
+}
+
+/// `file` as the folder and name of a wallet: `<folder>/<name>.wallet`,
+/// the inverse of [`wallet_base_in`]. `None` for any other shape, so the
+/// `wallet-file` option is refused rather than read as something else.
+#[must_use]
+pub fn wallet_file_parts(file: &Path) -> Option<(PathBuf, String)> {
+    if file.extension()?.to_str()? != WALLET_FILE_EXTENSION {
+        return None;
+    }
+    let name = file.file_stem()?.to_str()?;
+    if name.is_empty() {
+        return None;
+    }
+    Some((file.parent()?.to_path_buf(), name.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
+    /// A wallet's base path and its parts are each other's inverse, and a
+    /// path of another shape is no wallet.
+    #[test]
+    fn a_wallet_file_is_its_folder_and_name() {
+        use super::{wallet_base_in, wallet_file_parts};
+        use std::path::Path;
+        let dir = Path::new("/srv/wallets/testnet");
+        let base = wallet_base_in(dir, "seed");
+        assert_eq!(base, Path::new("/srv/wallets/testnet/seed.wallet"));
+        assert_eq!(
+            wallet_file_parts(&base),
+            Some((dir.to_path_buf(), "seed".to_owned()))
+        );
+        assert_eq!(wallet_file_parts(Path::new("/srv/seed.keys")), None);
+        assert_eq!(wallet_file_parts(Path::new("/srv/.wallet")), None);
+        assert_eq!(wallet_file_parts(Path::new("/srv/seed")), None);
+    }
+
     /// Two wallets must never derive the same Tor directory: a shared
     /// `DataDirectory` is a shared entry-guard set, which links every persona
     /// served through it.
@@ -353,5 +447,27 @@ mod tests {
             p_store_path_from(base).parent(),
             state_path_from(base).parent()
         );
+    }
+
+    /// The default wallet directory is `wallets/<network>` in the per-account
+    /// root for every network, mainnet included, pinned by name as the
+    /// wallets lay it out rather than recomputed from the row. Red edit: the
+    /// daemon's data subdirectory (`Network::subdirectory`), which names no
+    /// directory for mainnet, puts mainnet's wallets beside the others'.
+    #[test]
+    fn every_network_has_its_own_wallet_directory() {
+        let root = Path::new("root");
+        for (network, name) in [
+            (Network::Mainnet, "mainnet"),
+            (Network::Testnet, "testnet"),
+            (Network::Stagenet, "stagenet"),
+            (Network::Regtest, "regtest"),
+        ] {
+            assert_eq!(
+                wallet_dir_in(root, network),
+                root.join("wallets").join(name),
+                "{network:?}"
+            );
+        }
     }
 }

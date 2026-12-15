@@ -3,6 +3,9 @@
 **Status: OPEN — reopened 2026-11-15 (Rick). Relay volume is not cover on
 Tor.** The redesign was ruled the same day in the cover-traffic lane's
 Round 0; this document records those rulings with the lane's build.
+**That build (#1431) is on hold, unmerged (Rick, 2026-11-19): a second
+approach, cover by shape, is in Round 0 in
+[`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md).**
 §8 step 3 is met. TRC-1's guard-connection reading
 ([`trc1_guard_connection_20261112.md`](../benchmarks/trc1_guard_connection_20261112.md),
 #1388) watched the relay's three
@@ -36,7 +39,7 @@ one relay and one daemon on a quiet testnet, kernel counters read every
 
 RULED 2026-09-04, recorded 2026-09-12. UPDATE 2026-10-08: own transactions
 ride a stem slot (§1). Identifier family `TRC-1…TRC-n` (index row registered
-at birth per rule 94 §1). Decision authority: Rick. This document records a
+at birth per rule 194 §1). Decision authority: Rick. This document records a
 decision that was reached in design conversation and never written; the
 ruling is not new, its record is.
 
@@ -364,7 +367,7 @@ selection stays Tor's.
 Discharged in the 2026-09-12 recording change that landed this document.
 
 - Register `TRC-1…TRC-n` in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md)
-  at birth (rule 94 §1), after the prefix uniqueness gate.
+  at birth (rule 194 §1), after the prefix uniqueness gate.
 - [`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md): restate the
   carrier's scope as encrypted zones other than Tor. §1.6 is **not** triggered;
   the do-not-delete argument stands with narrowed scope. Correct any text

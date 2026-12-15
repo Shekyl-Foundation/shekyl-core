@@ -118,9 +118,13 @@ pub struct DescriptorKey(u64);
 
 impl DescriptorKey {
     /// The key with this place in the order. Keys come from
-    /// [`UploadRounds::observe`]; this is for the core's tests.
-    #[cfg(test)]
-    pub(crate) const fn new(place: u64) -> Self {
+    /// [`UploadRounds::observe`]; this is for tests: the core's own, and
+    /// the daemon's action trace, which feeds the core rounds as the
+    /// tracker would (`unpinned-tor-for-tests`, which no release edge
+    /// enables).
+    #[cfg(any(test, feature = "unpinned-tor-for-tests"))]
+    #[must_use]
+    pub const fn new(place: u64) -> Self {
         Self(place)
     }
 }

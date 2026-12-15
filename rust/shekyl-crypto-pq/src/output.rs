@@ -34,6 +34,7 @@
 //! `O = ho·G + B + y·T`. The amount, the commitment and the ML-DSA key
 //! belong to the scan, not to the image.
 
+use crate::secret_scalar::canonical_secret_scalar;
 use curve25519_dalek::{
     constants::{ED25519_BASEPOINT_POINT as G, X25519_BASEPOINT},
     edwards::{CompressedEdwardsY, EdwardsPoint},
@@ -86,9 +87,11 @@ use crate::kem::{
     combine_shared_secrets, SharedSecret, ML_KEM_768_CT_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN,
     SHARED_SECRET_LEN,
 };
+use crate::keys::{prime_order_edwards, SpendPublicKey};
 use crate::label::{decrypt_label_plaintext, encrypt_label_plaintext, sentinel_plaintext};
 use crate::leaf_commitment::{pqc_leaf_commitment, PqcLeafCommitment};
 use crate::output_mask::OutputMask;
+use crate::output_order::OutputPosition;
 use crate::tx_key::TxKey;
 use crate::CryptoError;
 
@@ -270,26 +273,25 @@ impl std::fmt::Debug for ScannedOutput {
 /// not a scalar. This preserves the V4 FROST SAL migration path where B
 /// may be a multisig aggregate key unknown to any single party as a scalar.
 ///
-/// KEM encapsulation is deterministic: the transaction key, the recipient's
-/// public keys and `output_index` determine the X25519 ephemeral key and
-/// the ML-KEM ciphertext. The sender re-derives `combined_ss` at proof time
-/// from the key it stored ([`TxKey::store`]) and public data
+/// KEM encapsulation is deterministic: the transaction key and the
+/// output's index, which `position` carries (R-34), and the recipient's
+/// public keys determine the X25519 ephemeral key and the ML-KEM
+/// ciphertext. The sender re-derives `combined_ss` at proof time from the
+/// key it stored ([`TxKey::store`]) and public data
 /// ([`TxKey::rederive_combined_ss`]).
 pub fn construct_output(
-    tx_key: &TxKey,
+    position: OutputPosition<'_>,
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     spend_key: &[u8; 32],
     amount: u64,
-    output_index: u64,
 ) -> Result<OutputData, CryptoError> {
     construct_output_with_label_plaintext(
-        tx_key,
+        position,
         x25519_pk,
         ml_kem_ek,
         spend_key,
         amount,
-        output_index,
         &sentinel_plaintext(),
     )
 }
@@ -300,21 +302,20 @@ pub fn construct_output(
 /// [`crate::label::encode_request_plaintext`] (engine-core's
 /// `outbound_label` chooses it); every other output passes the sentinel.
 pub fn construct_output_with_label_plaintext(
-    tx_key: &TxKey,
+    position: OutputPosition<'_>,
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     spend_key: &[u8; 32],
     amount: u64,
-    output_index: u64,
     label_plaintext: &[u8; 8],
 ) -> Result<OutputData, CryptoError> {
+    let output_index = position.index();
     let core = construct_output_core(
-        tx_key,
+        position,
         x25519_pk,
         ml_kem_ek,
         spend_key,
         amount,
-        output_index,
         label_plaintext,
     )?;
 
@@ -374,9 +375,10 @@ fn encapsulate_from(
     ml_kem_ek: &[u8],
     output_index: u64,
 ) -> Result<Encapsulated, CryptoError> {
-    if ml_kem_ek.len() != ML_KEM_768_EK_LEN {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    // The KEM key is parsed once. A low-order X25519 point and an
+    // unparseable ML-KEM key are refused before the seed is derived:
+    // `derive_kem_seed` accepts any bytes.
+    let ek = parse_recipient_kem(x25519_pk, ml_kem_ek)?;
 
     let per_output_seed = derive_kem_seed(tx_key_secret, x25519_pk, ml_kem_ek, output_index);
 
@@ -392,17 +394,10 @@ fn encapsulate_from(
     );
     let eph_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(*x25519_eph_secret_bytes));
     let eph_mont_pub = *eph_scalar * X25519_BASEPOINT;
+    // `parse_recipient_kem` refused a low-order point, so this product is
+    // a shared secret and not a fixed value.
     let recipient_mont = MontgomeryPoint(*x25519_pk);
-    if crate::montgomery::is_low_order_montgomery(&recipient_mont) {
-        return Err(CryptoError::LowOrderPoint);
-    }
     let x25519_raw_ss = Zeroizing::new(*eph_scalar * recipient_mont);
-
-    let ek_bytes: [u8; ML_KEM_768_EK_LEN] = ml_kem_ek
-        .try_into()
-        .map_err(|_| CryptoError::InvalidKeyMaterial)?;
-    let ek = ml_kem_768::EncapsKey::try_from_bytes(ek_bytes)
-        .map_err(|e| CryptoError::EncapsulationFailed(format!("invalid encap key: {e}")))?;
 
     let ml_kem_encaps_seed: [u8; 32] = per_output_seed[32..64]
         .try_into()
@@ -437,26 +432,18 @@ pub(crate) struct OutputCore {
 }
 
 pub(crate) fn construct_output_core(
-    tx_key: &TxKey,
+    position: OutputPosition<'_>,
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     spend_key: &[u8; 32],
     amount: u64,
-    output_index: u64,
     label_plaintext: &[u8; 8],
 ) -> Result<OutputCore, CryptoError> {
-    // --- Input validation ---
-
-    let b_point = CompressedEdwardsY(*spend_key)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-
-    if b_point == EdwardsPoint::default() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
-    if !b_point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    let tx_key = position.tx_key();
+    let output_index = position.index();
+    // The spend point. The KEM key is parsed by the encapsulation below,
+    // the same parse [`check_recipient_keys`] makes.
+    let b_point = recipient_spend_point(spend_key)?;
 
     // --- Deterministic KEM encapsulation from tx_key ---
 
@@ -471,18 +458,12 @@ pub(crate) fn construct_output_core(
     // `ho`, `y`, `z` are per-output secret scalars derived from the combined
     // shared secret; `Zeroizing` wipes their limbs on drop (`Scalar` is
     // `Zeroize` but not `ZeroizeOnDrop`).
-    let ho: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.ho))
-            .expect("ho from wide_reduce is always canonical"),
-    );
-    let y_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.y))
-            .expect("y from wide_reduce is always canonical"),
-    );
-    let z_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.z))
-            .expect("z from wide_reduce is always canonical"),
-    );
+    let ho: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.ho).expect("ho from wide_reduce is always canonical");
+    let y_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.y).expect("y from wide_reduce is always canonical");
+    let z_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.z).expect("z from wide_reduce is always canonical");
 
     // --- Output key: O = ho*G + B + y*T ---
 
@@ -600,14 +581,18 @@ pub fn recover_combined_ss(
 
 /// X25519 of the view secret against the on-chain ephemeral point.
 ///
-/// A low-order ephemeral point is rejected before the multiplication. The
+/// The scalar is [`crate::montgomery::ed25519_sk_as_montgomery_scalar`]'s
+/// unclamped reading of the view secret, the one place it is formed. A
+/// low-order ephemeral point is rejected before the multiplication. The
 /// scalar and the shared secret are `Zeroizing`, so an early return wipes
 /// them (`Scalar` and `MontgomeryPoint` are `Zeroize` but not `ZeroizeOnDrop`).
 pub(crate) fn x25519_shared_secret(
     view_x25519_sk: &[u8; 32],
     kem_ct_x25519: &[u8; 32],
 ) -> Result<Zeroizing<MontgomeryPoint>, CryptoError> {
-    let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(*view_x25519_sk));
+    let view_scalar = Zeroizing::new(crate::montgomery::ed25519_sk_as_montgomery_scalar(
+        view_x25519_sk,
+    ));
     let eph_mont = MontgomeryPoint(*kem_ct_x25519);
     if crate::montgomery::is_low_order_montgomery(&eph_mont) {
         return Err(CryptoError::LowOrderPoint);
@@ -640,7 +625,7 @@ fn decap_ml_kem_and_combine(
         .try_into()
         .map_err(|_| CryptoError::InvalidKeyMaterial)?;
     let dk = ml_kem_768::DecapsKey::try_from_bytes(dk_bytes)
-        .map_err(|e| CryptoError::DecapsulationFailed(format!("invalid decap key: {e}")))?;
+        .map_err(|e| CryptoError::MalformedDecapsKey(e.into()))?;
 
     let ct_bytes: [u8; ML_KEM_768_CT_LEN] = kem_ct_ml_kem
         .try_into()
@@ -731,14 +716,63 @@ pub fn ml_kem_decap_prefilter_with_parsed_dk(
     }
 }
 
-/// `point` is a prime-order Edwards point. The identity and a point that
-/// is not torsion-free are [`CryptoError::InvalidKeyMaterial`]: neither is
-/// a base for `I = x·Hp(O)`.
-pub(crate) fn prime_order_point(point: EdwardsPoint) -> Result<EdwardsPoint, CryptoError> {
-    if point == EdwardsPoint::default() || !point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
+/// A recipient's spend key as a prime-order point:
+/// [`CryptoError::InvalidKeyMaterial`] for bytes that do not decompress,
+/// the identity, or a point with a small-order component.
+pub(crate) fn recipient_spend_point(spend_key: &[u8; 32]) -> Result<EdwardsPoint, CryptoError> {
+    SpendPublicKey::from_canonical_bytes(*spend_key).prime_order_point()
+}
+
+/// The recipient's KEM key as the encapsulation key an output is paid to.
+///
+/// Length, the X25519 low-order refusal and the ML-KEM parse live here.
+/// The payee check and the encapsulation both call it, so a key one accepts
+/// is a key the other encapsulates to. Low order is refused before the
+/// ML-KEM parse: that is the order construction reports.
+///
+/// # Errors
+///
+/// - [`CryptoError::InvalidKeyMaterial`]: `ml_kem_ek` is not
+///   [`ML_KEM_768_EK_LEN`] bytes.
+/// - [`CryptoError::LowOrderPoint`]: the X25519 key has low order, so
+///   every shared secret with it is fixed.
+/// - [`CryptoError::EncapsulationFailed`]: the ML-KEM-768 key does not
+///   parse.
+pub(crate) fn parse_recipient_kem(
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+) -> Result<ml_kem_768::EncapsKey, CryptoError> {
+    let ek_bytes = <[u8; ML_KEM_768_EK_LEN]>::try_from(ml_kem_ek)
+        .map_err(|_| CryptoError::InvalidKeyMaterial)?;
+    if crate::montgomery::is_low_order_montgomery(&MontgomeryPoint(*x25519_pk)) {
+        return Err(CryptoError::LowOrderPoint);
     }
-    Ok(point)
+    ml_kem_768::EncapsKey::try_from_bytes(ek_bytes)
+        .map_err(|e| CryptoError::EncapsulationFailed(format!("invalid encap key: {e}")))
+}
+
+/// Whether an output can be built to these recipient keys: exactly the
+/// refusals [`construct_output`] makes on its keys, in its order, whatever
+/// the transaction key. A sender checks a payee here before it selects
+/// inputs or proves anything.
+///
+/// # Errors
+///
+/// - [`CryptoError::InvalidKeyMaterial`]: the spend key is not a
+///   prime-order point, or the ML-KEM-768 key is not
+///   [`ML_KEM_768_EK_LEN`] bytes.
+/// - [`CryptoError::LowOrderPoint`]: the X25519 key has low order, so
+///   every shared secret with it is fixed.
+/// - [`CryptoError::EncapsulationFailed`]: the ML-KEM-768 key does not
+///   parse.
+pub fn check_recipient_keys(
+    spend_key: &[u8; 32],
+    x25519_pk: &[u8; 32],
+    ml_kem_ek: &[u8],
+) -> Result<(), CryptoError> {
+    recipient_spend_point(spend_key)?;
+    parse_recipient_kem(x25519_pk, ml_kem_ek)?;
+    Ok(())
 }
 
 /// Decompress `hp_of_output` and require a prime-order point.
@@ -746,7 +780,7 @@ pub(crate) fn decompress_hp(hp_of_output: &[u8; 32]) -> Result<EdwardsPoint, Cry
     let point = CompressedEdwardsY(*hp_of_output)
         .decompress()
         .ok_or(CryptoError::InvalidKeyMaterial)?;
-    prime_order_point(point)
+    prime_order_edwards(point)
 }
 
 /// `I = x · Hp(O)`.
@@ -776,14 +810,10 @@ pub(crate) fn output_key_holds(
     let spend_public = CompressedEdwardsY(*spend_public)
         .decompress()
         .ok_or(CryptoError::InvalidKeyMaterial)?;
-    let ho: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(*ho))
-            .expect("ho from wide_reduce is always canonical"),
-    );
-    let y: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(*y))
-            .expect("y from wide_reduce is always canonical"),
-    );
+    let ho: Zeroizing<Scalar> =
+        canonical_secret_scalar(ho).expect("ho from wide_reduce is always canonical");
+    let y: Zeroizing<Scalar> =
+        canonical_secret_scalar(y).expect("y from wide_reduce is always canonical");
     let expected: EdwardsPoint = (G * *ho) + spend_public + (*T * *y);
     Ok(expected.compress().to_bytes() == *output_key)
 }
@@ -905,10 +935,8 @@ pub fn scan_output_with_ml_kem_dk(
 
     // `z` is the commitment mask, a per-output secret scalar. `Zeroizing`
     // wipes its limbs on drop (`Scalar` is `Zeroize` but not `ZeroizeOnDrop`).
-    let z_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.z))
-            .expect("z from wide_reduce is always canonical"),
-    );
+    let z_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.z).expect("z from wide_reduce is always canonical");
 
     // --- Commitment verification: C == z*G + amount*H ---
 
@@ -1101,18 +1129,12 @@ pub fn scan_output_recover_with_ml_kem_dk(
     // shared secret; `Zeroizing` wipes their limbs on drop. `curve25519-dalek`'s
     // `Scalar` is `Zeroize` but not `ZeroizeOnDrop`, so the bare locals would
     // otherwise be left resident on the stack on every exit path.
-    let ho: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.ho))
-            .expect("ho from wide_reduce is always canonical"),
-    );
-    let y_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.y))
-            .expect("y from wide_reduce is always canonical"),
-    );
-    let z_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.z))
-            .expect("z from wide_reduce is always canonical"),
-    );
+    let ho: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.ho).expect("ho from wide_reduce is always canonical");
+    let y_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.y).expect("y from wide_reduce is always canonical");
+    let z_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.z).expect("z from wide_reduce is always canonical");
 
     let recovered_b = o_point - (G * *ho) - (*T * *y_scalar);
     let recovered_spend_key = recovered_b.compress().to_bytes();
@@ -1200,6 +1222,24 @@ pub fn sign_pqc_auth_for_output(
 /// instruction count taken over it moves with the nonce. This entry passes
 /// `ml_dsa_seed` through [`crate::signature::HybridEd25519MlDsa::sign_with_ml_dsa_seed`].
 ///
+/// The seed the output's ML-DSA-65 key is generated from: the
+/// `ml_dsa_seed` [`sign_pqc_auth_for_output`] derives and feeds to
+/// [`crate::derivation::keygen_from_seed`], wrapped so it wipes on drop.
+///
+/// For CA-3's timing harness only (`examples/ca3_pq_sign_timing.rs`), which
+/// matches two keys on the rejection-sampling work their generation does by
+/// design (`docs/design/CRYPTO_AUDIT.md` §3.2). Behind the TEST_ONLY
+/// `seeded-rng` feature, like the seeded twin below; production derives and
+/// wipes the seed inside [`sign_pqc_auth_for_output`] and never returns it.
+#[cfg(any(test, feature = "seeded-rng"))]
+#[must_use]
+pub fn output_ml_dsa_seed_for_tests(
+    combined_ss: &[u8; SHARED_SECRET_LEN],
+    output_index: u64,
+) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(derive_output_secrets(combined_ss, output_index).ml_dsa_seed)
+}
+
 /// Deterministic signing only (the TEST_ONLY `seeded-rng` feature, or this
 /// crate's own tests). Production signatures stay on [`sign_pqc_auth_for_output`].
 #[cfg(any(test, feature = "seeded-rng"))]
@@ -1395,27 +1435,15 @@ pub fn derive_output_key(
     spend_key: &[u8; 32],
     output_index: u64,
 ) -> Result<[u8; 32], CryptoError> {
-    let b_point = CompressedEdwardsY(*spend_key)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-    if b_point == EdwardsPoint::default() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
-    if !b_point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
-    }
+    let b_point = recipient_spend_point(spend_key)?;
 
     let secrets = derive_output_secrets(combined_ss, output_index);
 
     // Per-output secret scalars; `Zeroizing` wipes their limbs on drop.
-    let ho: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.ho))
-            .expect("ho from wide_reduce is always canonical"),
-    );
-    let y_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.y))
-            .expect("y from wide_reduce is always canonical"),
-    );
+    let ho: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.ho).expect("ho from wide_reduce is always canonical");
+    let y_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.y).expect("y from wide_reduce is always canonical");
 
     let output_point = (G * *ho) + b_point + (*T * *y_scalar);
     Ok(output_point.compress().to_bytes())
@@ -1437,14 +1465,10 @@ pub fn recover_recipient_spend_pubkey(
     let secrets = derive_output_secrets(combined_ss, output_index);
 
     // Per-output secret scalars; `Zeroizing` wipes their limbs on drop.
-    let ho: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.ho))
-            .expect("ho from wide_reduce is always canonical"),
-    );
-    let y_scalar: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(secrets.y))
-            .expect("y from wide_reduce is always canonical"),
-    );
+    let ho: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.ho).expect("ho from wide_reduce is always canonical");
+    let y_scalar: Zeroizing<Scalar> =
+        canonical_secret_scalar(&secrets.y).expect("y from wide_reduce is always canonical");
 
     let recovered_b = o_point - (G * *ho) - (*T * *y_scalar);
 
@@ -1533,20 +1557,38 @@ pub fn compute_output_key_image(
     // `ZeroizeOnDrop`). `x`'s bytes are the signing secret this function
     // returns; [`image_from_spend_scalar`] does not encode them.
     let opening = derive_output_opening(combined_ss, output_index);
-    let ho: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(opening.ho))
-            .expect("ho from wide_reduce is always canonical"),
-    );
-    let spend_secret: Zeroizing<Scalar> = Zeroizing::new(
-        Option::from(Scalar::from_canonical_bytes(*spend_secret))
-            .ok_or(CryptoError::InvalidKeyMaterial)?,
-    );
+    let ho: Zeroizing<Scalar> =
+        canonical_secret_scalar(&opening.ho).expect("ho from wide_reduce is always canonical");
+    let spend_secret: Zeroizing<Scalar> =
+        canonical_secret_scalar(spend_secret).ok_or(CryptoError::InvalidKeyMaterial)?;
     let x: Zeroizing<Scalar> = Zeroizing::new(*ho + *spend_secret);
     let key_image = image_from_spend_scalar(&x, &hp_point);
     Ok(KeyImageResult {
         key_image,
         spend_secret_x: Zeroizing::new(x.to_bytes()),
     })
+}
+
+/// The key image `I = x·Hp(O)` of an output whose spend secret `x` the
+/// caller already holds: the signer's (`SpendInput::spend_key_x` in
+/// `shekyl-tx-builder`), which verifies the membership proof it has just made
+/// against the key image the transaction will carry. A caller holding the
+/// wallet's spend key instead derives the image with
+/// [`compute_output_key_image`] or [`crate::held_key_image`].
+///
+/// `hp_of_output` is `Hp(O)`, as for [`compute_output_key_image`].
+///
+/// # Errors
+///
+/// [`CryptoError::InvalidKeyMaterial`] when `spend_secret_x` is not a
+/// canonical scalar, or when `hp_of_output` is not a prime-order point.
+pub fn spend_key_image(
+    spend_secret_x: &[u8; 32],
+    hp_of_output: &[u8; 32],
+) -> Result<crate::key_image::KeyImage, CryptoError> {
+    let hp_point = decompress_hp(hp_of_output)?;
+    let x = canonical_secret_scalar(spend_secret_x).ok_or(CryptoError::InvalidKeyMaterial)?;
+    Ok(image_from_spend_scalar(&x, &hp_point))
 }
 
 /// Internal helper: derive ML-DSA-65 keypair from seed bytes, returning
@@ -1596,9 +1638,28 @@ fn compute_pqc_leaf(
 mod tests {
     use super::*;
     use crate::kem::{HybridX25519MlKem, KeyEncapsulation};
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
 
     fn random_tx_key() -> TxKey {
         TxKey::random().expect("the OS draws a key")
+    }
+
+    /// Scanning parses the wallet's stored ML-KEM decapsulation key. fips203
+    /// 0.5.0 refuses one with a secret coefficient of q or more (here the
+    /// first, set to 0xFFF: the low 12 bits of the first two bytes), and the
+    /// scan reports a malformed key, not a failed decapsulation.
+    #[test]
+    fn a_stored_decaps_key_with_a_coefficient_of_q_or_more_is_malformed() {
+        let kem = HybridX25519MlKem;
+        let (public, secret) = kem.keypair_generate().unwrap();
+        let (_, ct) = kem.encapsulate(&public).unwrap();
+        recover_combined_ss(&secret.x25519, &secret.ml_kem, &ct.x25519, &ct.ml_kem)
+            .expect("the honest key recovers");
+        let mut dk = secret.ml_kem.clone();
+        dk[0] = 0xFF;
+        dk[1] |= 0x0F;
+        let err = recover_combined_ss(&secret.x25519, &dk, &ct.x25519, &ct.ml_kem).unwrap_err();
+        assert!(matches!(err, CryptoError::MalformedDecapsKey(_)), "{err:?}");
     }
 
     #[test]
@@ -1615,12 +1676,14 @@ mod tests {
         let output_index = 0u64;
 
         let out = construct_output(
-            &tx_key,
+            tx_key
+                .output_positions(usize::try_from(output_index).unwrap() + 1)
+                .at(output_index)
+                .unwrap(),
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
             amount,
-            output_index,
         )
         .expect("construct_output should succeed");
 
@@ -1685,12 +1748,14 @@ mod tests {
         for idx in 0..4u64 {
             let amount = 100_000 * (idx + 1);
             let out = construct_output(
-                &tx_key,
+                tx_key
+                    .output_positions(usize::try_from(idx).unwrap() + 1)
+                    .at(idx)
+                    .unwrap(),
                 &recipient_pk.x25519,
                 &recipient_pk.ml_kem,
                 &spend_key,
                 amount,
-                idx,
             )
             .unwrap();
 
@@ -1729,12 +1794,11 @@ mod tests {
             .to_bytes();
 
         let out = construct_output(
-            &tx_key,
+            tx_key.output_positions(1).at(0).unwrap(),
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
             500,
-            0,
         )
         .unwrap();
 
@@ -1781,12 +1845,11 @@ mod tests {
             .to_bytes();
 
         let out = construct_output(
-            &tx_key,
+            tx_key.output_positions(1).at(0).unwrap(),
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
             1000,
-            0,
         )
         .unwrap();
 
@@ -1854,12 +1917,11 @@ mod tests {
             .to_bytes();
 
         let out = construct_output(
-            &tx_key,
+            tx_key.output_positions(1).at(0).unwrap(),
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
             7777,
-            0,
         )
         .unwrap();
 
@@ -1895,8 +1957,66 @@ mod tests {
 
         let tx_key = random_tx_key();
         let identity = EdwardsPoint::default().compress().to_bytes();
-        let result = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &identity, 100, 0);
+        let result = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &identity,
+            100,
+        );
         assert!(result.is_err(), "identity spend key must be rejected");
+    }
+
+    /// A key [`check_recipient_keys`] accepts still encapsulates, and each
+    /// refusal class construction reports is the class the check reports.
+    /// The two share [`recipient_spend_point`] and [`parse_recipient_kem`],
+    /// so the agreement is the functions, and these cases pin the classes.
+    #[test]
+    fn check_recipient_keys_agrees_with_construct_output() {
+        let kem = HybridX25519MlKem;
+        let (pk, _) = kem.keypair_generate().unwrap();
+        let prime = (ED25519_BASEPOINT_POINT * Scalar::from(7u64))
+            .compress()
+            .to_bytes();
+        // y = p + 3: an encoding at or above the field prime, of large
+        // mixed order. Only the torsion-free requirement refuses it.
+        let mut non_canonical = [0xffu8; 32];
+        non_canonical[0] = 0xf0;
+        non_canonical[31] = 0x7f;
+        let identity = EdwardsPoint::default().compress().to_bytes();
+        let mut u_one = [0u8; 32];
+        u_one[0] = 1;
+        let tx_key = random_tx_key();
+        let position = tx_key.output_positions(1).at(0).unwrap();
+
+        let accepted = check_recipient_keys(&prime, &pk.x25519, &pk.ml_kem);
+        let built = construct_output(position, &pk.x25519, &pk.ml_kem, &prime, 100);
+        assert!(
+            accepted.is_ok() && built.is_ok(),
+            "a key the check accepts still encapsulates: {accepted:?} / {built:?}"
+        );
+
+        let refusals: [([u8; 32], [u8; 32], Vec<u8>); 8] = [
+            ([0u8; 32], pk.x25519, pk.ml_kem.clone()),
+            (non_canonical, pk.x25519, pk.ml_kem.clone()),
+            (identity, pk.x25519, pk.ml_kem.clone()),
+            (prime, [0u8; 32], pk.ml_kem.clone()),
+            (prime, u_one, pk.ml_kem.clone()),
+            (prime, pk.x25519, pk.ml_kem[..100].to_vec()),
+            (prime, pk.x25519, Vec::new()),
+            (prime, pk.x25519, vec![0xffu8; ML_KEM_768_EK_LEN]),
+        ];
+        for (spend, x25519, ml_kem) in refusals {
+            let checked =
+                check_recipient_keys(&spend, &x25519, &ml_kem).expect_err("this class is refused");
+            let built = construct_output(position, &x25519, &ml_kem, &spend, 100)
+                .expect_err("construction refuses the same class");
+            assert_eq!(
+                core::mem::discriminant(&checked),
+                core::mem::discriminant(&built),
+                "{checked} against {built}"
+            );
+        }
     }
 
     #[test]
@@ -1906,7 +2026,13 @@ mod tests {
 
         let tx_key = random_tx_key();
         let garbage = [0xFFu8; 32];
-        let result = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &garbage, 100, 0);
+        let result = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &garbage,
+            100,
+        );
         assert!(result.is_err(), "garbage spend key must be rejected");
     }
 
@@ -1920,7 +2046,14 @@ mod tests {
             .to_bytes();
 
         let tx_key = random_tx_key();
-        let out = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 0, 0).unwrap();
+        let out = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            0,
+        )
+        .unwrap();
 
         let scanned = scan_output(
             &sk.x25519,
@@ -1952,8 +2085,14 @@ mod tests {
             .compress()
             .to_bytes();
 
-        let out =
-            construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, u64::MAX, 0).unwrap();
+        let out = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            u64::MAX,
+        )
+        .unwrap();
 
         let scanned = scan_output(
             &sk.x25519,
@@ -1985,8 +2124,22 @@ mod tests {
             .compress()
             .to_bytes();
 
-        let out0 = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 100, 0).unwrap();
-        let out1 = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 100, 1).unwrap();
+        let out0 = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            100,
+        )
+        .unwrap();
+        let out1 = construct_output(
+            tx_key.output_positions(2).at(1).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            100,
+        )
+        .unwrap();
 
         assert_ne!(
             out0.output_key, out1.output_key,
@@ -2016,7 +2169,14 @@ mod tests {
             .compress()
             .to_bytes();
 
-        let out = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 999, 0).unwrap();
+        let out = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            999,
+        )
+        .unwrap();
 
         let scanned = scan_output(
             &sk.x25519,
@@ -2164,7 +2324,14 @@ mod tests {
             .compress()
             .to_bytes();
 
-        let out = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 500, 0).unwrap();
+        let out = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            500,
+        )
+        .unwrap();
 
         let scanned = scan_output(
             &sk.x25519,
@@ -2239,8 +2406,22 @@ mod tests {
             .compress()
             .to_bytes();
 
-        let out1 = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 42, 7).unwrap();
-        let out2 = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 42, 7).unwrap();
+        let out1 = construct_output(
+            tx_key.output_positions(8).at(7).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            42,
+        )
+        .unwrap();
+        let out2 = construct_output(
+            tx_key.output_positions(8).at(7).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            42,
+        )
+        .unwrap();
 
         assert_eq!(out1.output_key, out2.output_key, "O must be deterministic");
         assert_eq!(out1.commitment, out2.commitment, "C must be deterministic");
@@ -2294,8 +2475,17 @@ mod tests {
         let amount = 500_000u64;
         let idx = 3u64;
 
-        let out =
-            construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, amount, idx).unwrap();
+        let out = construct_output(
+            tx_key
+                .output_positions(usize::try_from(idx).unwrap() + 1)
+                .at(idx)
+                .unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            amount,
+        )
+        .unwrap();
 
         let (ss_re, x25519_eph_re, ml_kem_ct_re) = tx_key
             .rederive_combined_ss(&pk.x25519, &pk.ml_kem, idx)
@@ -2374,8 +2564,17 @@ mod tests {
             .to_bytes();
 
         for idx in 0..4u64 {
-            let out =
-                construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 1000, idx).unwrap();
+            let out = construct_output(
+                tx_key
+                    .output_positions(usize::try_from(idx).unwrap() + 1)
+                    .at(idx)
+                    .unwrap(),
+                &pk.x25519,
+                &pk.ml_kem,
+                &spend_key,
+                1000,
+            )
+            .unwrap();
 
             let (ss, _, _) = tx_key
                 .rederive_combined_ss(&pk.x25519, &pk.ml_kem, idx)
@@ -2467,9 +2666,14 @@ mod tests {
             .to_bytes();
 
         let amounts = [0u64, 1, 999, 1_000_000_000, u64::MAX];
+        let positions = tx_key.output_positions(amounts.len());
         for (idx, &amount) in amounts.iter().enumerate() {
             let out = construct_output(
-                &tx_key, &pk.x25519, &pk.ml_kem, &spend_key, amount, idx as u64,
+                positions.at(idx as u64).unwrap(),
+                &pk.x25519,
+                &pk.ml_kem,
+                &spend_key,
+                amount,
             )
             .unwrap();
 
@@ -2497,7 +2701,14 @@ mod tests {
             .compress()
             .to_bytes();
 
-        let out = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 12345, 0).unwrap();
+        let out = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            12345,
+        )
+        .unwrap();
 
         let (ss, _, _) = tx_key
             .rederive_combined_ss(&pk.x25519, &pk.ml_kem, 0)
@@ -2529,7 +2740,17 @@ mod tests {
         let spend_key = (G * spend_scalar).compress().to_bytes();
         let idx = 2u64;
 
-        let out = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 1000, idx).unwrap();
+        let out = construct_output(
+            tx_key
+                .output_positions(usize::try_from(idx).unwrap() + 1)
+                .at(idx)
+                .unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            1000,
+        )
+        .unwrap();
 
         let (ss, _, _) = tx_key
             .rederive_combined_ss(&pk.x25519, &pk.ml_kem, idx)
@@ -2614,8 +2835,17 @@ mod tests {
         let idx = 1u64;
 
         // Step 1: Sender constructs output
-        let out =
-            construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, amount, idx).unwrap();
+        let out = construct_output(
+            tx_key
+                .output_positions(usize::try_from(idx).unwrap() + 1)
+                .at(idx)
+                .unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            amount,
+        )
+        .unwrap();
         eprintln!(
             "[pipeline] constructed output O={}",
             hex::encode(out.output_key)
@@ -2747,8 +2977,14 @@ mod tests {
         let spend_key = (G * Scalar::random(&mut rand::rngs::OsRng))
             .compress()
             .to_bytes();
-        let od =
-            construct_output(&random_tx_key(), &pk.x25519, &pk.ml_kem, &spend_key, 100, 0).unwrap();
+        let od = construct_output(
+            random_tx_key().output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            100,
+        )
+        .unwrap();
 
         assert_eq!(
             decrypt_label_plaintext(od.enc_label_wire().ciphertext(), &od.k_label),
@@ -2769,8 +3005,22 @@ mod tests {
         let tx_key1 = random_tx_key();
         let tx_key2 = random_tx_key();
 
-        let out1 = construct_output(&tx_key1, &pk.x25519, &pk.ml_kem, &spend_key, 100, 0).unwrap();
-        let out2 = construct_output(&tx_key2, &pk.x25519, &pk.ml_kem, &spend_key, 100, 0).unwrap();
+        let out1 = construct_output(
+            tx_key1.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            100,
+        )
+        .unwrap();
+        let out2 = construct_output(
+            tx_key2.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            100,
+        )
+        .unwrap();
 
         assert_ne!(
             out1.output_key, out2.output_key,
@@ -2827,12 +3077,14 @@ mod tests {
 
         // Sender constructs with view-key-derived X25519
         let out = construct_output(
-            &tx_key,
+            tx_key
+                .output_positions(usize::try_from(idx).unwrap() + 1)
+                .at(idx)
+                .unwrap(),
             &x25519_pub,
             &full_pk.ml_kem,
             &spend_key,
             amount,
-            idx,
         )
         .unwrap();
 
@@ -2881,12 +3133,14 @@ mod tests {
         for idx in 0u64..5 {
             let amount = (idx + 1) * 1_000_000;
             let out = construct_output(
-                &tx_key,
+                tx_key
+                    .output_positions(usize::try_from(idx).unwrap() + 1)
+                    .at(idx)
+                    .unwrap(),
                 &x25519_pub,
                 &full_pk.ml_kem,
                 &spend_key,
                 amount,
-                idx,
             )
             .unwrap();
 
@@ -2919,12 +3173,11 @@ mod tests {
             .compress()
             .to_bytes();
         let out = construct_output(
-            &tx_key,
+            tx_key.output_positions(1).at(0).unwrap(),
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
             100,
-            0,
         )
         .unwrap();
 
@@ -3047,7 +3300,14 @@ mod tests {
         let spend_key = (G * Scalar::random(&mut rand::rngs::OsRng))
             .compress()
             .to_bytes();
-        let out = construct_output(&tx_key, &pk.x25519, &pk.ml_kem, &spend_key, 100, 0).unwrap();
+        let out = construct_output(
+            tx_key.output_positions(1).at(0).unwrap(),
+            &pk.x25519,
+            &pk.ml_kem,
+            &spend_key,
+            100,
+        )
+        .unwrap();
 
         let view_scalar = Scalar::random(&mut rand::rngs::OsRng);
         let x25519_sec = ed25519_sk_as_montgomery_scalar(&view_scalar.to_bytes());

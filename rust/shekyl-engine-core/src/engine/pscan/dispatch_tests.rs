@@ -16,25 +16,32 @@
 //! boundaries (gate 1), one-per-tick + deterministic ordering (gate 2),
 //! seal-before-send (gate 3), byte-identical resubmit (gate 4),
 //! confirmation retire + reservation release in one seal / state-agnostic
-//! confirmation (gate 5), terminal rejection removal (gate 6), the
+//! confirmation (gate 5), a terminal verdict held to the end date (gate 6,
+//! BD-Q3 Rule 2), the
 //! alarm-horizon resubmit bound (§3.4), and gate 5b — reservation
 //! settlement for the claim/drain kinds.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use shekyl_types::{BlockCount, ChainCount, PSlot, TxHash};
 
 use super::*;
+use crate::engine::bond_plan::{canonical_reference, PlanAttempt};
 use crate::engine::transaction_submitter::BroadcastKind;
-use shekyl_engine_state::pending_post_block::OutcomeKind;
+use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait};
 use shekyl_engine_state::PendingPostBlock;
 
 /// One scripted submit verdict (the `BondBroadcast` return shape).
 type Verdict = Result<SubmitSuccess, BroadcastSubmitError>;
-/// The driver under test: in-memory seal store + scripted broadcast.
-type TestDriver = DispatchDriver<std::sync::Arc<MemStore>, std::sync::Arc<ScriptedBroadcast>>;
+/// The driver under test: in-memory seal store + scripted broadcast +
+/// scripted signer.
+type TestDriver = DispatchDriver<
+    std::sync::Arc<MemStore>,
+    std::sync::Arc<ScriptedBroadcast>,
+    std::sync::Arc<ScriptedSigner>,
+>;
 
 // -- test doubles --------------------------------------------------------
 
@@ -129,26 +136,232 @@ impl BondBroadcast for std::sync::Arc<ScriptedBroadcast> {
     }
 }
 
+/// Scripted [`BondPlanSigner`]: each `sign_at_due` takes the next scripted
+/// attempt (an empty script signs). Signing replaces the plan (or re-signs
+/// the post never sent) in the in-memory store at the canonical reference for
+/// the tick's tip, through the same checked block methods the engine seals
+/// with, so the driver sees what production's engine would leave behind.
+#[derive(Default)]
+struct ScriptedSigner {
+    store: std::sync::Arc<MemStore>,
+    script: Mutex<VecDeque<PlanAttempt>>,
+    signed: Mutex<Vec<PCanonicalId>>,
+    drains: Mutex<Vec<(PSlot, PCanonicalId)>>,
+    ended: Mutex<Vec<PSlot>>,
+    serving: Mutex<Vec<PSlot>>,
+    retired: Mutex<Vec<PSlot>>,
+    /// What the journal says about each funding send; a send not named is
+    /// still pending.
+    fates: Mutex<BTreeMap<TxHash, shekyl_engine_state::FundingFate>>,
+    /// Funding sends offered to the daemon again, in order.
+    resent: Mutex<Vec<TxHash>>,
+    /// Every attempt answers this, as production's signer answers for a
+    /// post it cannot fund (the gf7 sealing run's synthetic posts).
+    cannot_sign: Option<PlanAttempt>,
+    /// Personas whose onion is not confirmed; every other onion is.
+    dark: Mutex<BTreeSet<PSlot>>,
+    /// A persona whose onion goes dark once it has been asked this many
+    /// times: the confirmation lost between the selection and the send.
+    dark_after: Mutex<Option<(PSlot, u32)>>,
+}
+
+impl ScriptedSigner {
+    fn over(store: std::sync::Arc<MemStore>) -> Self {
+        Self {
+            store,
+            ..Self::default()
+        }
+    }
+
+    fn signed(&self) -> Vec<PCanonicalId> {
+        self.signed.lock().expect("signed").clone()
+    }
+
+    fn drains(&self) -> Vec<(PSlot, PCanonicalId)> {
+        self.drains.lock().expect("drains").clone()
+    }
+
+    fn ended(&self) -> Vec<PSlot> {
+        self.ended.lock().expect("ended").clone()
+    }
+
+    fn retired(&self) -> Vec<PSlot> {
+        self.retired.lock().expect("retired").clone()
+    }
+
+    fn serving(&self) -> Vec<PSlot> {
+        self.serving.lock().expect("serving").clone()
+    }
+
+    fn set_fate(&self, tx: TxHash, fate: shekyl_engine_state::FundingFate) {
+        self.fates.lock().expect("fates").insert(tx, fate);
+    }
+
+    fn resent(&self) -> Vec<TxHash> {
+        self.resent.lock().expect("resent").clone()
+    }
+
+    fn set_onion(&self, p_slot: PSlot, up: bool) {
+        let mut dark = self.dark.lock().expect("dark");
+        if up {
+            dark.remove(&p_slot);
+        } else {
+            dark.insert(p_slot);
+        }
+    }
+}
+
+impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
+    async fn sign_at_due(&self, persona: PCanonicalId, tip: ChainCount) -> PlanAttempt {
+        self.signed.lock().expect("signed").push(persona);
+        if let Some(refused) = self.cannot_sign {
+            return refused;
+        }
+        if let Some(scripted) = self.script.lock().expect("script").pop_front() {
+            if scripted != PlanAttempt::Signed {
+                return scripted;
+            }
+        }
+        let reference = canonical_reference(tip).expect("a tip past the first reference");
+        let mut guard = self.store.block.lock().expect("mem store");
+        let block = guard.as_mut().expect("a seeded block");
+        let generation = block.generation();
+        // Copy the row out first: the stage borrow cannot overlap the seal.
+        // A sent post is Rule 1 and builds nothing.
+        enum Row {
+            Plan {
+                p_slot: PSlot,
+                funding: Vec<shekyl_types::GlobalOutputIndex>,
+            },
+            Unsent(PendingBondPost),
+        }
+        let row = match block.stake_stage(&persona) {
+            Some(shekyl_engine_state::StakeStage::Plan(plan)) => Some(Row::Plan {
+                p_slot: plan.p_slot,
+                funding: plan.funding_gindexes.clone(),
+            }),
+            Some(shekyl_engine_state::StakeStage::Unsent(post)) => Some(Row::Unsent(post.clone())),
+            Some(
+                shekyl_engine_state::StakeStage::Sent(_)
+                | shekyl_engine_state::StakeStage::Ended(_),
+            )
+            | None => None,
+        };
+        let Some(row) = row else {
+            return PlanAttempt::Raced;
+        };
+        let admission = match row {
+            Row::Plan { p_slot, funding } => block.sign_plan(
+                signed_post(p_slot, persona, funding, reference, tip),
+                generation,
+            ),
+            Row::Unsent(held) => block.resign_post(
+                PendingBondPost {
+                    wait: None,
+                    reference_height: reference,
+                    ..held
+                },
+                generation,
+            ),
+        };
+        match admission {
+            shekyl_engine_state::SignAdmission::Signed => PlanAttempt::Signed,
+            _ => PlanAttempt::Raced,
+        }
+    }
+
+    async fn drain_ended(&self, p_slot: PSlot, persona: PCanonicalId) {
+        self.drains.lock().expect("drains").push((p_slot, persona));
+    }
+
+    async fn persona_ended(&self, p_slot: PSlot) {
+        self.ended.lock().expect("ended").push(p_slot);
+    }
+
+    async fn persona_serving(&self, p_slot: PSlot) {
+        self.serving.lock().expect("serving").push(p_slot);
+    }
+
+    fn onion_confirmed(&self, p_slot: PSlot) -> bool {
+        if let Some((slot, asks)) = self.dark_after.lock().expect("dark_after").as_mut() {
+            if *slot == p_slot {
+                if *asks == 0 {
+                    return false;
+                }
+                *asks -= 1;
+            }
+        }
+        !self.dark.lock().expect("dark").contains(&p_slot)
+    }
+
+    async fn slot_retired(&self, p_slot: PSlot) {
+        self.retired.lock().expect("retired").push(p_slot);
+    }
+
+    async fn funding_fates(
+        &self,
+        txs: BTreeSet<TxHash>,
+    ) -> BTreeMap<TxHash, shekyl_engine_state::FundingFate> {
+        let fates = self.fates.lock().expect("fates");
+        txs.into_iter()
+            .map(|tx| {
+                let fate = fates
+                    .get(&tx)
+                    .copied()
+                    .unwrap_or(shekyl_engine_state::FundingFate::Pending);
+                (tx, fate)
+            })
+            .collect()
+    }
+
+    async fn resend_funding(&self, tx: TxHash) {
+        self.resent.lock().expect("resent").push(tx);
+    }
+}
+
 fn persona(byte: u8) -> PCanonicalId {
     PCanonicalId::from_bytes([byte; 32])
 }
 
-fn post(persona_byte: u8, anchor: u64, offset: u64, gindexes: &[u64]) -> PendingBondPost {
+fn signed_post(
+    p_slot: PSlot,
+    persona: PCanonicalId,
+    funding_gindexes: Vec<shekyl_types::GlobalOutputIndex>,
+    reference_height: BlockHeight,
+    due: ChainCount,
+) -> PendingBondPost {
+    let byte = persona.as_bytes()[0];
     PendingBondPost {
-        p_slot: PSlot::from_raw(u32::from(persona_byte)),
-        persona: persona(persona_byte),
-        tx_bytes: vec![persona_byte, 0xBE, 0xEF],
-        bond_post_offset_blocks: BlockCount::from_raw(offset),
-        anchor_t0: ChainCount::from_raw(anchor),
-        funding_gindexes: gindexes
+        wait: None,
+        p_slot,
+        persona,
+        tx_bytes: vec![byte, 0xBE, 0xEF],
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        due,
+        funded_through: BlockHeight::from_raw(1_000),
+        funding_gindexes,
+        state: PendingPostState::Pending,
+        reference_height,
+        terminal: None,
+    }
+}
+
+/// A post signed at its due count `anchor + offset`: its reference is the
+/// canonical one for that count, so it is first sent at a tick of exactly
+/// that count (a later tick re-signs it first, BD-Q3 Rule 1).
+fn post(persona_byte: u8, anchor: u64, offset: u64, gindexes: &[u64]) -> PendingBondPost {
+    let due = ChainCount::from_raw(anchor + offset);
+    signed_post(
+        PSlot::from_raw(u32::from(persona_byte)),
+        persona(persona_byte),
+        gindexes
             .iter()
             .copied()
             .map(shekyl_types::GlobalOutputIndex::from_raw)
             .collect(),
-        state: PendingPostState::Pending,
-        reference_height: shekyl_types::BlockHeight::from_raw(anchor.saturating_sub(6)),
-        terminal: None,
-    }
+        canonical_reference(due).expect("a due past the first reference"),
+        due,
+    )
 }
 
 fn test_config() -> DispatchConfig {
@@ -157,6 +370,7 @@ fn test_config() -> DispatchConfig {
         // No dispersal sleep in tests: the draw's decorrelation is a
         // WI-4-graded behavior, not a unit-testable invariant.
         dispersal_bound: Duration::ZERO,
+        reorg_depth: BlockCount::from_raw(720),
     }
 }
 
@@ -176,6 +390,36 @@ fn driver_with_posts(
     std::sync::Arc<MemStore>,
     std::sync::Arc<ScriptedBroadcast>,
 ) {
+    driver_signing(posts, outcomes, None)
+}
+
+/// [`driver_with_posts`], with a signer whose every attempt answers
+/// `cannot_sign` when it is `Some`.
+fn driver_signing(
+    posts: Vec<PendingBondPost>,
+    outcomes: Vec<Verdict>,
+    cannot_sign: Option<PlanAttempt>,
+) -> (
+    TestDriver,
+    std::sync::Arc<MemStore>,
+    std::sync::Arc<ScriptedBroadcast>,
+) {
+    let (driver, store, broadcast, _) = driver_and_signer(posts, outcomes, cannot_sign);
+    (driver, store, broadcast)
+}
+
+/// [`driver_signing`], also returning the signer, so a test can change what
+/// it answers between ticks.
+fn driver_and_signer(
+    posts: Vec<PendingBondPost>,
+    outcomes: Vec<Verdict>,
+    cannot_sign: Option<PlanAttempt>,
+) -> (
+    TestDriver,
+    std::sync::Arc<MemStore>,
+    std::sync::Arc<ScriptedBroadcast>,
+    std::sync::Arc<ScriptedSigner>,
+) {
     let store = std::sync::Arc::new(MemStore::default());
     // Seeded through the shared admission, like production — a fixture that
     // could insert past it would be able to stage states production cannot.
@@ -190,8 +434,18 @@ fn driver_with_posts(
     }
     *store.block.lock().expect("mem store") = Some(block);
     let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(outcomes));
-    let driver = DispatchDriver::new(store.clone(), broadcast.clone(), test_config(), test_lock());
-    (driver, store, broadcast)
+    let signer = std::sync::Arc::new(ScriptedSigner {
+        cannot_sign,
+        ..ScriptedSigner::over(store.clone())
+    });
+    let driver = DispatchDriver::new(
+        store.clone(),
+        broadcast.clone(),
+        signer.clone(),
+        test_config(),
+        test_lock(),
+    );
+    (driver, store, broadcast, signer)
 }
 
 fn sealed_state(store: &MemStore, persona: &PCanonicalId) -> Option<PendingPostState> {
@@ -221,13 +475,22 @@ fn ambiguous() -> Verdict {
 }
 
 async fn tick(driver: &mut TestDriver, tip: u64) {
+    // Nothing spent: every reserved output is still live, as it is in
+    // production until a record's own transaction spends it.
+    let live = driver
+        .store()
+        .read(PendingPostBlock::reserved_gindexes)
+        .await
+        .expect("read the seal");
     driver
         .on_tick(
             ChainCount::from_raw(tip),
             TickEvidence {
                 confirmed_posts: &BTreeSet::new(),
-                live_funding: &BTreeSet::new(),
+                live_funding: &live,
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -257,6 +520,8 @@ async fn tick_with(
                 confirmed_posts: &confirmed,
                 live_funding: &live,
                 scanned_through: Some(shekyl_types::BlockHeight::from_raw(scanned_through)),
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -271,74 +536,6 @@ fn sealed_block(store: &MemStore) -> PendingPostBlock {
         .expect("mem store")
         .clone()
         .expect("sealed")
-}
-
-// -- gate 1: due-check boundaries ----------------------------------------
-
-/// `due = anchor_t0 + offset`, boundary-exact: nothing fires at
-/// `due − 1`, the dispatch fires at `due`, and a late tick (`due + k`)
-/// still fires (late is monotone noise, §3.6).
-#[tokio::test]
-async fn due_check_boundaries() {
-    // anchor 100 + offset 10 ⇒ due at 110.
-    let (mut driver, _store, broadcast) = driver_with_posts(
-        vec![post(1, 100, 10, &[7])],
-        (0..3).map(|_| accepted()).collect(),
-    );
-
-    tick(&mut driver, 109).await;
-    assert!(broadcast.sent().is_empty(), "tip = due − 1 must not fire");
-
-    tick(&mut driver, 110).await;
-    assert_eq!(broadcast.sent().len(), 1, "tip = due fires");
-
-    // A later overdue tick would resubmit only on unknown outcome; the
-    // accepted verdict holds it — covered below. Late-first-dispatch:
-    let (mut late_driver, _s, late_broadcast) =
-        driver_with_posts(vec![post(2, 100, 10, &[8])], vec![accepted()]);
-    // Late, but before the end date (reference 94 + 100 = 194). Past it the
-    // post is never sent (`selector_skips_held_resubmits_recorded_verdicts_and_dead_posts`).
-    tick(&mut late_driver, 190).await;
-    assert_eq!(
-        late_broadcast.sent().len(),
-        1,
-        "tip = due + k fires (lateness only adds delay, never a re-draw)"
-    );
-}
-
-// -- gate 2: one-per-tick + deterministic ordering ------------------------
-
-/// A catch-up backlog (every post overdue on one tick) dispatches exactly
-/// one post per tick, lowest due block first; ties break by `anchor_t0`
-/// then persona id.
-#[tokio::test]
-async fn one_per_tick_and_deterministic_ordering() {
-    // due: A=130 (anchor 100), B=120 (anchor 90), C=120 (anchor 80),
-    // D=120 (anchor 80, higher persona byte than C).
-    let posts = vec![
-        post(0xAA, 100, 30, &[1]),
-        post(0xBB, 90, 30, &[2]),
-        post(0xCC, 80, 40, &[3]),
-        post(0xDD, 80, 40, &[4]),
-    ];
-    let (mut driver, _store, broadcast) =
-        driver_with_posts(posts, (0..4).map(|_| accepted()).collect());
-
-    // Every post overdue at once — the downtime catch-up shape (§3.2) — and
-    // still inside every end date (the earliest, C's and D's, is 174).
-    for _ in 0..4 {
-        tick(&mut driver, 150).await;
-    }
-    let sent: Vec<PCanonicalId> = broadcast.sent().iter().map(|(p, _)| *p).collect();
-    assert_eq!(
-        sent,
-        vec![persona(0xCC), persona(0xDD), persona(0xBB), persona(0xAA)],
-        "order: lowest due first (C/D/B at 120 before A at 130); the C/D tie breaks by \
-         anchor_t0 (equal) then persona id (0xCC < 0xDD)"
-    );
-
-    // And strictly one per tick: 4 ticks, 4 sends.
-    assert_eq!(broadcast.sent().len(), 4);
 }
 
 // -- gate 3: seal-before-send ---------------------------------------------
@@ -378,6 +575,8 @@ async fn failed_seal_sends_nothing() {
                 confirmed_posts: &BTreeSet::new(),
                 live_funding: &BTreeSet::new(),
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -393,6 +592,83 @@ async fn failed_seal_sends_nothing() {
     store.fail_saves.store(false, Ordering::Relaxed);
     tick(&mut driver, 101).await;
     assert_eq!(broadcast.sent().len(), 1, "retried next tick");
+}
+
+/// SV-Q4's post gate: a post is sent only while its persona's onion is
+/// confirmed reachable, the first send and each resubmit alike, and it
+/// waits, still `Pending`, until then.
+///
+/// Red edit: drop the `onion_confirmed` filter in `select_dispatch_candidate`
+/// and the first tick sends a post naming an onion nobody can reach.
+#[tokio::test]
+async fn a_post_goes_out_only_while_its_onion_is_published() {
+    let (mut driver, store, broadcast, signer) = driver_and_signer(
+        vec![post(1, 100, 0, &[7])],
+        vec![ambiguous(), ambiguous()],
+        None,
+    );
+    let slot = PSlot::from_raw(1);
+    signer.set_onion(slot, false);
+
+    tick(&mut driver, 100).await;
+    assert!(broadcast.sent().is_empty(), "the onion is not up");
+    assert_eq!(
+        sealed_state(&store, &persona(1)),
+        Some(PendingPostState::Pending),
+        "the post waits unsent"
+    );
+
+    signer.set_onion(slot, true);
+    tick(&mut driver, 100).await;
+    assert_eq!(broadcast.sent().len(), 1, "sent once the onion is up");
+
+    signer.set_onion(slot, false);
+    tick(&mut driver, 101).await;
+    assert_eq!(
+        broadcast.sent().len(),
+        1,
+        "no resubmit while the onion is down"
+    );
+
+    signer.set_onion(slot, true);
+    tick(&mut driver, 102).await;
+    assert_eq!(
+        broadcast.sent().len(),
+        2,
+        "the resubmit follows the onion back"
+    );
+}
+
+/// SV-Q4's gate is asked again at the send: an onion confirmed at the
+/// selection and not at the send sends nothing. The post stays
+/// `Dispatched`, maybe sent, and goes out from a later tick that finds it
+/// confirmed.
+///
+/// Red edit: drop the `may_leave` check before the send in `on_tick` and
+/// the first tick sends a post whose onion is no longer confirmed.
+#[tokio::test]
+async fn a_post_whose_onion_is_lost_before_the_send_is_not_sent() {
+    let (mut driver, store, broadcast, signer) =
+        driver_and_signer(vec![post(1, 100, 0, &[7])], vec![ambiguous()], None);
+    let slot = PSlot::from_raw(1);
+    *signer.dark_after.lock().expect("dark_after") = Some((slot, 1));
+
+    tick(&mut driver, 100).await;
+    assert!(
+        broadcast.sent().is_empty(),
+        "the onion was lost after the selection"
+    );
+    assert!(
+        matches!(
+            sealed_state(&store, &persona(1)),
+            Some(PendingPostState::Dispatched { .. })
+        ),
+        "the post is marked before any send, and stays marked"
+    );
+
+    *signer.dark_after.lock().expect("dark_after") = None;
+    tick(&mut driver, 101).await;
+    assert_eq!(broadcast.sent().len(), 1, "sent once confirmed again");
 }
 
 // -- gate 4 (driver half): byte-identical resubmit -------------------------
@@ -453,6 +729,7 @@ async fn restart_reprobes_a_dispatched_post_once() {
     let mut driver2 = DispatchDriver::new(
         store.clone(),
         broadcast2.clone(),
+        std::sync::Arc::new(ScriptedSigner::over(store.clone())),
         test_config(),
         test_lock(),
     );
@@ -493,6 +770,8 @@ async fn confirmation_retires_bytes_and_reservation_in_one_seal() {
                 confirmed_posts: &confirmed,
                 live_funding: &BTreeSet::new(),
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -571,7 +850,8 @@ fn driver_with_reservations() -> (TestDriver, std::sync::Arc<MemStore>) {
     let store = std::sync::Arc::new(MemStore::default());
     *store.block.lock().expect("mem store") = Some(block);
     let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(vec![]));
-    let driver = DispatchDriver::new(store.clone(), broadcast, test_config(), test_lock());
+    let signer = std::sync::Arc::new(ScriptedSigner::over(store.clone()));
+    let driver = DispatchDriver::new(store.clone(), broadcast, signer, test_config(), test_lock());
     (driver, store)
 }
 
@@ -602,6 +882,8 @@ async fn a_bond_post_confirmation_never_retires_a_reservation_observed_record() 
                 confirmed_posts: &confirmed,
                 live_funding: &live,
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -649,6 +931,8 @@ async fn a_settled_reservation_retires_the_claim_the_drain_and_the_release() {
                 confirmed_posts: &BTreeSet::new(),
                 live_funding: &BTreeSet::new(),
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -751,6 +1035,7 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
     let mut driver = DispatchDriver::new(
         store.clone(),
         std::sync::Arc::new(ScriptedBroadcast::scripted(vec![])),
+        std::sync::Arc::new(ScriptedSigner::over(store.clone())),
         test_config(),
         test_lock(),
     );
@@ -766,6 +1051,8 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
                 confirmed_posts: &BTreeSet::new(),
                 live_funding: &live,
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -879,6 +1166,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
     let mut driver = DispatchDriver::new(
         store.clone(),
         std::sync::Arc::new(ScriptedBroadcast::scripted(vec![])),
+        std::sync::Arc::new(ScriptedSigner::over(store.clone())),
         test_config(),
         test_lock(),
     );
@@ -895,6 +1183,8 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
                 confirmed_posts: &BTreeSet::new(),
                 live_funding: &all_live,
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -920,6 +1210,8 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
                 confirmed_posts: &BTreeSet::new(),
                 live_funding: &claim_gone,
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -968,6 +1260,8 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
                 confirmed_posts: &BTreeSet::new(),
                 live_funding: &drain_only,
                 scanned_through: None,
+                funding: &BTreeMap::new(),
+                retired: &BTreeSet::new(),
             },
             &CancellationToken::new(),
         )
@@ -1043,31 +1337,50 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     // accident a refactor moving them inline would revoke in silence. The
     // `false` arm now ASSERTS the absence, so acquiring an inline tests module
     // fails loudly with instructions instead of quietly widening the scan.
+    //
+    // The fifth column is how the seam takes its seal basis: directly
+    // through `load_seal_basis`, or through `sweep_bond_funding`, the one
+    // sweep body both stake halves share, which takes it there. The stake
+    // has two writers since BD-Q3: the request seals the plan
+    // (`seal_plan`, through `classify_seal`), and the due block replaces the
+    // plan with its signed post (`sign_plan`, which rechecks the generation
+    // and every other record's reservation itself).
     const TESTS_MARKER: &str = "\n#[cfg(test)]\nmod tests {";
-    for (name, src, seal, inline_tests) in [
+    for (name, src, seal, inline_tests, basis) in [
         (
             "drain_dispatch.rs",
             include_str!("../drain_dispatch.rs"),
             ".seal_drain(",
             true,
+            "load_seal_basis(",
         ),
         (
             "claim_dispatch.rs",
             include_str!("../claim_dispatch.rs"),
             ".seal_claim(",
             true,
+            "load_seal_basis(",
         ),
         (
             "bond_orchestrator.rs",
             include_str!("../bond_orchestrator.rs"),
-            ".seal_post(",
+            ".seal_plan(",
             false,
+            "load_seal_basis(",
+        ),
+        (
+            "bond_due.rs",
+            include_str!("../bond_due.rs"),
+            ".sign_plan(",
+            false,
+            "sweep_bond_funding(",
         ),
         (
             "release_dispatch.rs",
             include_str!("../release_dispatch.rs"),
             ".seal_release(",
             true,
+            "load_seal_basis(",
         ),
     ] {
         let production = if inline_tests {
@@ -1130,8 +1443,8 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
         // itself would be free to concurrently join them again, which is
         // exactly the regression review #572 round 6 found.
         assert!(
-            code.contains("load_seal_basis("),
-            "{name} builds its seal basis without `load_seal_basis`, so nothing \
+            code.contains(basis),
+            "{name} builds its seal basis without `{basis}`, so nothing \
              holds the pending read ahead of the pscan load"
         );
     }
@@ -1170,20 +1483,25 @@ async fn a_terminal_verdict_holds_the_post_and_never_resends() {
 
     // The cause is durable: a restarted driver over the same seal does not
     // resend either.
-    let mut restarted =
-        DispatchDriver::new(store.clone(), broadcast.clone(), test_config(), test_lock());
+    let mut restarted = DispatchDriver::new(
+        store.clone(),
+        broadcast.clone(),
+        std::sync::Arc::new(ScriptedSigner::over(store.clone())),
+        test_config(),
+        test_lock(),
+    );
     tick(&mut restarted, 102).await;
     assert_eq!(broadcast.sent().len(), 1, "a restart does not resend it");
 
-    // At the end date (reference 94 + 100), with the post unmatched and its
+    // At the end date (reference 93 + 100), with the post unmatched and its
     // inputs live, the chain has decided: it did not land.
-    tick_with(&mut restarted, 900, &[], &[7, 8], 193).await;
+    tick_with(&mut restarted, 900, &[], &[7, 8], 192).await;
     assert_eq!(
         sealed_block(&store).posts().len(),
         1,
         "a block short of the end date: held"
     );
-    tick_with(&mut restarted, 900, &[], &[7, 8], 194).await;
+    tick_with(&mut restarted, 900, &[], &[7, 8], 193).await;
     let block = sealed_block(&store);
     assert!(block.posts().is_empty(), "released at the end date");
     assert!(
@@ -1194,6 +1512,56 @@ async fn a_terminal_verdict_holds_the_post_and_never_resends() {
         block.outcomes()[0].outcome,
         OutcomeKind::Rejected(TerminalCause::DoubleSpend),
         "the outcome carries the daemon's reason"
+    );
+}
+
+/// Every tick begins serving the persona of each post with no terminal
+/// verdict (`SINGLE_STAKE_ENTRY.md` SV-Q4), so a reopen, which starts with
+/// none serving, brings a posted persona back before its post lands. A post
+/// the daemon refused for good is not served again.
+#[tokio::test]
+async fn every_tick_serves_each_post_without_a_terminal_verdict() {
+    let terminal = Err(BroadcastSubmitError::Submit(
+        SubmitterError::RejectedTerminal {
+            kind: crate::engine::error::TerminalErrorKind::DoubleSpend,
+        },
+    ));
+    let store = std::sync::Arc::new(MemStore::default());
+    let mut block = PendingPostBlock::empty();
+    for post in [post(1, 100, 0, &[7]), post(2, 200, 0, &[8])] {
+        let g = block.generation();
+        assert_eq!(
+            block.seal_post(post, g),
+            shekyl_engine_state::pending_post_block::SealAdmission::Admit
+        );
+    }
+    *store.block.lock().expect("mem store") = Some(block);
+    let broadcast = std::sync::Arc::new(ScriptedBroadcast::scripted(vec![terminal]));
+    let signer = std::sync::Arc::new(ScriptedSigner::over(store.clone()));
+    let mut driver = DispatchDriver::new(
+        store.clone(),
+        broadcast.clone(),
+        signer.clone(),
+        test_config(),
+        test_lock(),
+    );
+    let count = |slot: u32| {
+        signer
+            .serving()
+            .iter()
+            .filter(|s| **s == PSlot::from_raw(slot))
+            .count()
+    };
+
+    tick(&mut driver, 100).await; // post 1 is sent and refused for good
+    assert_eq!(broadcast.sent().len(), 1);
+    assert_eq!((count(1), count(2)), (1, 1), "both posted personas serve");
+
+    tick(&mut driver, 101).await;
+    assert_eq!(
+        (count(1), count(2)),
+        (1, 2),
+        "the refused post's persona is not served again; the other still is"
     );
 }
 
@@ -1210,12 +1578,12 @@ async fn resends_stop_at_the_end_date_and_the_record_waits_for_the_scan() {
         vec![ambiguous(), ambiguous(), ambiguous()],
     );
 
-    tick(&mut driver, 100).await; // dispatch, at = 100
-    tick(&mut driver, 194).await; // ambiguous: the last height it can land at
+    tick(&mut driver, 100).await; // dispatch, at = 100; reference 93
+    tick(&mut driver, 193).await; // ambiguous: the last height it can land at
     assert_eq!(broadcast.sent().len(), 2);
 
+    tick(&mut driver, 194).await;
     tick(&mut driver, 195).await;
-    tick(&mut driver, 196).await;
     assert_eq!(
         broadcast.sent().len(),
         2,
@@ -1230,7 +1598,7 @@ async fn resends_stop_at_the_end_date_and_the_record_waits_for_the_scan() {
         "with its reservation"
     );
 
-    tick_with(&mut driver, 1_000, &[], &[7], 194).await;
+    tick_with(&mut driver, 1_000, &[], &[7], 193).await;
     let block = sealed_block(&store);
     assert!(block.posts().is_empty());
     assert_eq!(block.outcomes()[0].outcome, OutcomeKind::Expired);
@@ -1305,27 +1673,44 @@ fn selector_skips_held_resubmits_recorded_verdicts_and_dead_posts() {
     let tip = ChainCount::from_raw(100);
 
     let held: BTreeSet<PCanonicalId> = [persona(1)].into();
-    let picked = select_dispatch_candidate(&posts, tip, &held).expect("a candidate exists");
+    let picked =
+        select_dispatch_candidate(&posts, tip, &held, |_| true).expect("a candidate exists");
     assert_eq!(picked.persona, persona(1), "Pending ignores held");
 
     let mut verdict = posts.clone();
     verdict[0].terminal = Some(TerminalCause::FeeTooLow);
-    let picked = select_dispatch_candidate(&verdict, tip, &BTreeSet::new()).expect("one left");
+    let picked =
+        select_dispatch_candidate(&verdict, tip, &BTreeSet::new(), |_| true).expect("one left");
     assert_eq!(
         picked.persona,
         persona(2),
         "a recorded verdict is never resent"
     );
 
-    // Reference 94 (anchor 100 − 6): the end date is 194. A send at tip
-    // count 194 lands at height 194 at the soonest: still in. At 195 it
-    // cannot land anywhere.
-    let last = ChainCount::from_raw(194);
-    assert!(select_dispatch_candidate(&posts, last, &BTreeSet::new()).is_some());
-    let dead = ChainCount::from_raw(195);
+    // Reference 93 (the canonical reference for count 100): the end date is
+    // 193. A post already sent is resent at tip count 193, landing at height
+    // 193 at the soonest: still in. At 194 it cannot land anywhere.
+    let sent: Vec<PendingBondPost> = posts
+        .iter()
+        .cloned()
+        .map(|mut p| {
+            p.state = PendingPostState::Dispatched {
+                at: ChainCount::from_raw(100),
+                attempts: 1,
+            };
+            p
+        })
+        .collect();
+    let last = ChainCount::from_raw(193);
+    assert!(select_dispatch_candidate(&sent, last, &BTreeSet::new(), |_| true).is_some());
+    let dead = ChainCount::from_raw(194);
     assert!(
-        select_dispatch_candidate(&posts, dead, &BTreeSet::new()).is_none(),
+        select_dispatch_candidate(&sent, dead, &BTreeSet::new(), |_| true).is_none(),
         "nothing is sent past the end date"
+    );
+    assert!(
+        select_dispatch_candidate(&posts, last, &BTreeSet::new(), |_| true).is_none(),
+        "a post never sent goes out only at its canonical reference (BD-Q3 Rule 1)"
     );
 }
 
@@ -1385,43 +1770,107 @@ async fn gf7_emits_bond_post_dispatched_per_submit() {
     );
 }
 
-/// **A post due after its end date is never sent, and ends `expired`**
-/// (WR-Q3; the FOLLOWUPS row "The bond-post delay does not decorrelate the
-/// funding transfer from the bond" is the defect behind it). The post is
-/// signed at the stake request with its reference at `anchor − 6` and due
-/// `offset` blocks later; with an offset of 300 its end date (`anchor + 94`)
-/// passes before it is due. The driver never sends it, holds the reservation
-/// until the scan covers the end date, and releases it there.
+/// The sealing run seeds its synthetic posts inside each dispatch tick, at
+/// the tip that tick reads (Rick, 2026-12-08), so no block can land between
+/// a seed and the tick that sends it. A synthetic post cannot be re-signed:
+/// sealed against a count the tick no longer reads, it is never selected.
+/// The run's own seams ([`crate::engine::gf7_sealing_run::one_wallet_seams`])
+/// drive the driver here, and its signer cannot sign, as production's cannot
+/// fund a synthetic post; every tick reads a tip two blocks past the last.
+/// The first send is ambiguous, so the second tick resends it, and the
+/// second slot's post is sealed only on the tick after, once every live post
+/// has a terminal verdict. Red edits: seal at the count one block below the
+/// tick's tip (a block between the seed and the tick, the loop before), and
+/// the first tick sends nothing; seal beside a post still selectable, and
+/// the second slot's post loses the second tick to the resend and is never
+/// sent. Then the persona's next round: its terminal record holds the slot
+/// to its end date (BD-Q3 Rule 2), so nothing is sealed while the scan is one
+/// block short of it, and the tick whose scan covers it releases the record
+/// and seals and sends round 1. Red edits: release a terminal record before
+/// its end date (round 1 goes out a tick early), or only past it (round 1
+/// never goes out at the end).
+#[cfg(feature = "gf7-hooks")]
 #[tokio::test]
-async fn a_post_due_after_its_end_date_is_never_sent_and_expires() {
-    let anchor: u64 = 10_000;
-    let offset: u64 = 300;
-    let (mut driver, store, broadcast) =
-        driver_with_posts(vec![post(1, anchor, offset, &[7])], Vec::new());
-    let end = anchor - 6 + 100;
-    assert!(
-        anchor + offset > end,
-        "the fixture's premise: due after the end date"
+async fn a_sealing_run_post_is_sealed_at_the_tip_its_tick_reads() {
+    let terminal = || {
+        Err(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: crate::engine::error::TerminalErrorKind::Malformed,
+            },
+        ))
+    };
+    let (mut driver, _store, broadcast) = driver_signing(
+        Vec::new(),
+        vec![ambiguous(), terminal(), terminal(), terminal()],
+        Some(PlanAttempt::Wait(PlanWait::AssemblyFailed)),
     );
+    let (observer, seeder) = crate::engine::gf7_sealing_run::one_wallet_seams();
+    driver.set_observer(observer);
+    driver.set_seeder(seeder);
+    let sent = |broadcast: &std::sync::Arc<ScriptedBroadcast>| -> Vec<String> {
+        broadcast
+            .sent()
+            .into_iter()
+            .map(|(_, bytes)| String::from_utf8(bytes).expect("synthetic bytes are text"))
+            .collect()
+    };
+    let first = "gf7-sealing-run synthetic post slot=0 round=0";
+    let second = "gf7-sealing-run synthetic post slot=1 round=0";
 
-    tick(&mut driver, anchor + offset).await;
-    tick(&mut driver, anchor + offset + 1).await;
-    assert!(
-        broadcast.sent().is_empty(),
-        "a post that cannot land is never sent"
-    );
+    tick(&mut driver, 1_001).await;
     assert_eq!(
-        sealed_block(&store).posts().len(),
-        1,
-        "held until the scan decides"
+        sent(&broadcast),
+        vec![first],
+        "the post sealed at this tick's tip goes out in this tick"
     );
 
-    tick_with(&mut driver, anchor + offset + 2, &[], &[7], end - 1).await;
-    assert_eq!(sealed_block(&store).posts().len(), 1);
-    tick_with(&mut driver, anchor + offset + 3, &[], &[7], end).await;
-    let block = sealed_block(&store);
-    assert!(block.posts().is_empty() && block.reserved_gindexes().is_empty());
-    assert_eq!(block.outcomes()[0].outcome, OutcomeKind::Expired);
+    tick(&mut driver, 1_003).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first],
+        "the ambiguous send is resent; nothing is sealed beside it"
+    );
+
+    tick(&mut driver, 1_005).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first, second],
+        "with every live post terminal, the next slot is sealed and sent at this tip"
+    );
+
+    // Slot 0's end date, from its sealed reference and the consensus limit.
+    let reference = driver
+        .store()
+        .read(|block| {
+            block
+                .posts()
+                .iter()
+                .find(|post| post.tx_bytes == first.as_bytes())
+                .map(|post| post.reference_height)
+        })
+        .await
+        .expect("read the seal")
+        .expect("slot 0's round-0 record is held");
+    let end = reference.to_raw() + crate::consensus_constants::FCMP_REFERENCE_BLOCK_MAX_AGE;
+
+    tick_with(&mut driver, end, &[], &[], end - 1).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![first, first, second],
+        "one block short of its end date, the terminal record still holds the slot"
+    );
+
+    tick_with(&mut driver, end + 2, &[], &[], end).await;
+    assert_eq!(
+        sent(&broadcast),
+        vec![
+            first,
+            first,
+            second,
+            "gf7-sealing-run synthetic post slot=0 round=1"
+        ],
+        "the scan covers the end date: the record is released and round 1 goes out"
+    );
 }
 
 // -- Coverage: a loaded record is sent only under a confirmed save ----------
@@ -1446,6 +1895,7 @@ async fn a_bond_post_whose_seal_was_unconfirmed_is_not_sent_on_the_next_tick() {
     let mut driver = DispatchDriver::new(
         store.clone(),
         broadcast.clone(),
+        std::sync::Arc::new(ScriptedSigner::over(store.clone())),
         test_config(),
         crate::engine::pending_post_gate::PendingPostGate::new(),
     );
@@ -1532,3 +1982,6 @@ async fn a_post_whose_mark_is_unconfirmed_is_not_sent() {
         "an unconfirmed mark sends nothing"
     );
 }
+
+#[path = "plan_dispatch_tests.rs"]
+mod plan_dispatch;

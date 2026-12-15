@@ -69,46 +69,31 @@ pub const FLUFF_RETURN: DerivationMs = DerivationMs::model(3_250);
 /// the design round can move it and watch the embargo follow.
 pub const EMBARGO_FULL_TRAVEL_PROBABILITY: f64 = 0.90;
 
-/// The false-retry rate for an **origin's** re-broadcast, as `1 / one_in` —
-/// derived from [`EMBARGO_FULL_TRAVEL_PROBABILITY`], not chosen beside it.
+/// How many stem completions the network asks for before one judgment is
+/// early, as `1 / one_in`, derived from [`EMBARGO_FULL_TRAVEL_PROBABILITY`].
 ///
-/// # Why the origin's retry is the network's question asked by a different actor
+/// At `alpha = 0.90`, nine stems in ten finish before any node on the path
+/// fires. The residual `1 - alpha` is the rate at which calling a stem
+/// complete is early, so `one_in = 1 / (1 - alpha)`. If `alpha` moves, this
+/// follows (§94.8). It is not a second chosen bar.
 ///
-/// `EMBARGO_FULL_TRAVEL_PROBABILITY` pins the confidence at which a *relaying*
-/// node decides a stem has probably completed: at `alpha = 0.90`, a node's
-/// embargo is solved so that 9 stems in 10 finish before any node on the path
-/// fires. An origin re-broadcasting its own transaction is asking the same
-/// question — *has this stem probably completed?* — so it should ask it at the
-/// same confidence. The residual `1 - alpha` IS the rate at which retrying is
-/// premature, so `one_in = 1 / (1 - alpha)`.
+/// The name is the question this rate was derived to answer: an origin's
+/// re-broadcast, at that same confidence. The re-broadcast is gone (Rick,
+/// 2026-11-18). Once a transaction has been sent, this node's own draws the
+/// same embargo as a relayed one. Nothing arms a timer from this rate. It
+/// prices two reads that do not know which connector carried the stem: the
+/// age at which the daemon reports an unpublished own transaction overdue
+/// (`shekyl-relay`'s `origin_publication_budget_ms`, status only), and how
+/// long a test watches for an embargo fire that must not come
+/// (`embargo_quiet_wait_secs`).
 ///
-/// Deriving rather than choosing is the point (§94.8's argument, one layer
-/// down): if `alpha` moves, this follows automatically instead of decoupling
-/// silently, and there is no self-invented bar to defend. The alternative on
-/// offer was a point inside a bracket, which is a bar of exactly that kind.
-///
-/// # What it replaces, and why the shipped value was a defect rather than a
-/// tuning question
-///
-/// The inherited `MIN_RELAY_TIME` (300 s) governs the pool's re-broadcast loop
-/// for `local`, `fluff` and `block`. §15.4 cleared it from the embargo's
-/// neighbourhood on the ground that it *"governs an already-fluffed
-/// transaction, a different state from the embargo"* — true when written, and
-/// **vacated** by the own-edge plan, which keeps a hidden-address origin
-/// at `Local` for its whole life, so that class is never fluffed and lives
-/// on that branch until the stem is observed.
-///
-/// At 300 s that origin re-emits **below the anonymity embargo's median**
-/// (346 s): more than half the embargoes along its own stem are still running,
-/// so the retry fires while the transaction is propagating normally. That is
-/// the under-provisioning direction, on the origination path, where the thing
-/// being protected is the fact of origination.
+/// `MIN_RELAY_TIME` (300 s) is not this rate. It governed a pool
+/// re-broadcast of an already-fluffed transaction, and it sits below the
+/// median of the embargo over the longest transit.
 #[must_use]
 pub fn origin_retry_one_in() -> u64 {
-    // Rounded, then checked in `origin_retry_rate_is_the_reciprocal_of_alpha`:
-    // an `alpha` that is not of the form `1 - 1/N` cannot be expressed as an
-    // integer rate, and the test reds rather than this silently asking a
-    // different question than the network does.
+    // Rounded. An `alpha` that is not `1 - 1/N` cannot be an integer rate,
+    // and this cast is the whole expression of that rate.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let one_in = (1.0 / (1.0 - EMBARGO_FULL_TRAVEL_PROBABILITY)).round() as u64;
     one_in
@@ -257,6 +242,17 @@ impl StemGraph {
         }
     }
 }
+
+/// The fewest hops a fluff takes back to the node that stemmed the
+/// transaction: two.
+///
+/// A node that fluffs sends to every session but the one the transaction
+/// came from, so the stem's last hop never sends the fluff straight back up
+/// the stem. The shortest return is the fluffing node to a third node, and
+/// that node to the one that stemmed. Each of the two is a flush wait
+/// ([`crate::schedule::FluffScheduler::single_path_return_millis`]) and one
+/// hop ([`DandelionParams::embargo_floor_hops_ms`]).
+pub const SINGLE_PATH_RETURN_HOPS: u32 = 2;
 
 /// The complete Dandelion++ parameter set, expressed as design inputs.
 ///
@@ -432,21 +428,23 @@ impl DandelionParams {
     }
 
     /// The parameter set production ships — [`Self::inherited`] with the
-    /// `hop` input derived from measured provenance (§80, §85.3, §72.2).
+    /// `hop` input derived from measured provenance (§80, §72.2; the floor
+    /// session of `CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`).
     ///
     /// # What moved, and what deliberately did not
     ///
     /// **`time_between_hop_ms` is derived through
     /// [`crate::verify_cost::adopted_hop_ms`]** — the spec machine's modal
     /// verification cell (the pool door's sequence at 1 input, genesis tree:
-    /// 144.31 ms on the Pi 4), its node crypto (0.96 ms), and the labelled
-    /// 50 ms transit assumption: 195 ms, where the inherited set restates
+    /// 141.08 ms on the Pi 4), its node crypto (0.96 ms), and the labelled
+    /// 50 ms transit assumption: 192 ms, where the inherited set restates
     /// `175`. The inherited number was never pure transit (§71.3 — a ~80 ms
     /// Monero-era verification figure plus one ocean crossing); our
-    /// verification is larger, so the clearnet embargo is 194 s against the
-    /// inherited set's 190 s. (A longer measured transit takes a longer hop —
-    /// see [`Self::adopted_for_transit_ms`]. The wallet failed-send wait is
-    /// the longest measured transit's quantile, currently 2352 s —
+    /// verification is larger, so the clearnet embargo draw's mean is 193 s
+    /// against the inherited set's 190 s. (A longer measured transit takes a
+    /// longer hop — see [`Self::adopted_for_transit_ms`]. The wallet
+    /// failed-send wait is the longest measured transit's quantile, floor
+    /// included, currently 2407 s —
     /// `ADOPTED_PROPAGATION_TIMEOUT_SECS` — and is a deletion target per
     /// §89.6.)
     ///
@@ -471,15 +469,15 @@ impl DandelionParams {
     /// Embargo timers still use the **modal shape** (1 input, genesis
     /// tree) for each zone's hop. §83.1 prices the choice: the modal embargo
     /// is effectively constant across the whole depth range (~3 s of drift),
-    /// while the tail rows are where per-shape derivation pays. Per-shape
-    /// consumption is the next RP cut and is blocked on recovering the full
-    /// 48-cell surface (`docs/FOLLOWUPS.md`).
+    /// while the tail rows are where per-shape derivation pays. Every legal
+    /// shape is now priced on the floor device (`ICD-R5`), so per-shape
+    /// consumption, the next RP cut, has its surface (`docs/FOLLOWUPS.md`).
     ///
     /// # Panics
     ///
-    /// Panics if the modal genesis cell is unpopulated — a build-breaking
-    /// contradiction, since [`crate::verify_cost::SPEC_VERIFY_COST`] pins it
-    /// and the test suite asserts it.
+    /// Panics if the table refuses the modal genesis shape — a build-breaking
+    /// contradiction, since [`crate::verify_cost::SPEC_VERIFY_COST`] prices
+    /// every legal shape and the test suite asserts it.
     #[must_use]
     pub fn adopted() -> Self {
         Self::adopted_for_transit_ms(crate::verify_cost::ADOPTED_TRANSIT)
@@ -498,7 +496,7 @@ impl DandelionParams {
             crate::verify_cost::GENESIS_TREE_DEPTH,
             transit,
         )
-        .expect("the modal genesis cell is a pinned §85.3 measurement");
+        .expect("the modal genesis cell is a floor measurement");
         Self {
             time_between_hop_ms: hop,
             ..Self::inherited()
@@ -528,6 +526,80 @@ impl DandelionParams {
             "fluff probability must be non-zero — k = 1/q is otherwise unbounded"
         );
         100.0 / f64::from(self.fluff_probability_pct)
+    }
+
+    /// The stem length the network's own confidence covers: the smallest
+    /// `h` that a stem exceeds no more often than one time in
+    /// [`origin_retry_one_in`], the integer form of
+    /// [`EMBARGO_FULL_TRAVEL_PROBABILITY`].
+    ///
+    /// Stem length is geometric on `{1, 2, …}` (the origin always stems its
+    /// own transaction, RD-4), so `P(stem > h) = (1 - q)^h`, and this is the
+    /// smallest `h` with `(1 - q)^h <= 1 / one_in`. At the shipped `q = 20 %`
+    /// and one in ten it is 11 hops. Computed in integers, with no `ln` and
+    /// no `pow`, like the derivation it sits beside ([`crate::derive`]).
+    ///
+    /// It is not a second bar. Both inputs are the ones the embargo mean is
+    /// solved from, so it moves when either of them moves.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fluff probability is zero (no stem ever ends) or above
+    /// 100 %.
+    #[must_use]
+    pub fn full_travel_stem_hops(&self) -> u32 {
+        /// A percentage's whole.
+        const PCT: u128 = 100;
+        /// One, in the fixed point the tail `(1 - q)^h` is carried at.
+        const ONE: u128 = 1 << 64;
+        assert!(
+            self.fluff_probability_pct > 0,
+            "fluff probability must be non-zero — no stem length covers a stem that never ends"
+        );
+        let stay = PCT
+            .checked_sub(u128::from(self.fluff_probability_pct))
+            .expect("a fluff probability is at most 100 %");
+        let one_in = u128::from(origin_retry_one_in());
+        // The tail is rounded up at every step, so it is never read as
+        // shorter than it is and the count never comes out a hop short.
+        let shorten = |tail: u128| (tail * stay).div_ceil(PCT);
+        let mut tail = shorten(ONE);
+        let mut hops = 1_u32;
+        while tail.checked_mul(one_in).expect("stem tail fits u128") > ONE {
+            tail = shorten(tail);
+            hops += 1;
+        }
+        hops
+    }
+
+    /// The hop part of the embargo floor, in milliseconds: every hop a
+    /// stemmed transaction and its returning fluff cross before the node
+    /// that stemmed it can hear it again (Rick, 2026-11-22).
+    ///
+    /// ```text
+    /// (full_travel_stem_hops + SINGLE_PATH_RETURN_HOPS) · hop
+    /// ```
+    ///
+    /// The stem's hops out, on a stem of the length the network's confidence
+    /// covers ([`Self::full_travel_stem_hops`]), and the hops of the shortest
+    /// way a fluff can come back ([`SINGLE_PATH_RETURN_HOPS`]). The origin
+    /// has the longest slack on any stem ([`crate::derive`]: node `i` of a
+    /// stem of length `h` waits `(h - i)·hop` plus the return), and every
+    /// node takes this one figure. A node does not know its place on a stem,
+    /// and a floor that read whether a transaction is the node's own would be
+    /// the own/relayed difference `shekyl-relay`'s embargo removed.
+    ///
+    /// The floor's other part is the wait at each returning hop, which is the
+    /// flush scheduler's and lives beside it:
+    /// [`crate::schedule::FluffScheduler::single_path_return_millis`]. The
+    /// sum is [`crate::schedule::EmbargoTimer::adopted_floor_millis`], which
+    /// states why there is a floor at all.
+    #[must_use]
+    pub fn embargo_floor_hops_ms(&self) -> u64 {
+        u64::from(self.full_travel_stem_hops())
+            .checked_add(u64::from(SINGLE_PATH_RETURN_HOPS))
+            .and_then(|hops| hops.checked_mul(u64::from(self.time_between_hop_ms.ms())))
+            .expect("embargo floor fits u64")
     }
 
     /// Paper appendix B.5 closed-form `Tbase` — **diagnosis only**.
@@ -773,6 +845,60 @@ mod tests {
         );
     }
 
+    /// The floor's stem length is the one the full-travel confidence covers:
+    /// at most one stem in `origin_retry_one_in` is longer, and one hop
+    /// fewer does not meet that.
+    /// Red edit: a literal hop count in `full_travel_stem_hops`.
+    #[test]
+    fn the_floor_stem_length_follows_the_fluff_probability() {
+        let one_in = f64::from(u32::try_from(origin_retry_one_in()).expect("small"));
+        for q in [1_u32, 5, 10, 20, 25, 50, 90, 99] {
+            let p = DandelionParams {
+                fluff_probability_pct: q,
+                ..DandelionParams::adopted()
+            };
+            let hops = p.full_travel_stem_hops();
+            let stay = 1.0 - f64::from(q) / 100.0;
+            let exceeds = |h: u32| stay.powi(i32::try_from(h).expect("small"));
+            assert!(exceeds(hops) <= 1.0 / one_in + 1e-12, "q {q}: {hops} hops");
+            assert!(
+                hops == 1 || exceeds(hops - 1) > 1.0 / one_in - 1e-12,
+                "q {q}: {hops} hops is one more than needed"
+            );
+        }
+        let certain = DandelionParams {
+            fluff_probability_pct: 100,
+            ..DandelionParams::adopted()
+        };
+        assert_eq!(certain.full_travel_stem_hops(), 1);
+        assert_eq!(DandelionParams::adopted().full_travel_stem_hops(), 11);
+    }
+
+    /// The floor's hop part is the covered stem out and the two hops of the
+    /// shortest return, per transit. The figures are the ones
+    /// `DAEMON_RELAY_PRIVACY.md` §100 states.
+    /// Red edit: either term dropped from `embargo_floor_hops_ms`.
+    #[test]
+    fn the_embargo_floor_counts_the_covered_stem_and_the_return_hops() {
+        for (transit, hops_ms) in [
+            (crate::verify_cost::ADOPTED_TRANSIT, 2_496_u64),
+            (crate::verify_cost::ANON_ZONE_TRANSIT, 22_971),
+        ] {
+            let p = DandelionParams::adopted_for_transit_ms(transit);
+            assert_eq!(
+                p.embargo_floor_hops_ms(),
+                (u64::from(p.full_travel_stem_hops()) + u64::from(SINGLE_PATH_RETURN_HOPS))
+                    * u64::from(p.time_between_hop_ms.ms())
+            );
+            assert_eq!(
+                p.embargo_floor_hops_ms(),
+                hops_ms,
+                "transit {} ms",
+                transit.ms()
+            );
+        }
+    }
+
     #[test]
     fn embargo_scales_with_stem_length() {
         // Halving the fluff probability doubles k, which more than triples the
@@ -822,7 +948,7 @@ mod tests {
 
     /// The adopted set differs from the inherited one in the `hop` input
     /// alone: the Pi modal cell's door sequence plus the stated transit
-    /// assumption is 195 ms against the inherited 175 (§72.2). Every other
+    /// assumption is 192 ms against the inherited 175 (§72.2). Every other
     /// field is the inherited value. If the hop assertion fails, a table cell
     /// or the transit assumption moved — a legitimate act, but one that
     /// re-derives the embargo (the §80.2 price list moves with it) and owes a
@@ -830,7 +956,7 @@ mod tests {
     #[test]
     fn adopted_params_differ_from_inherited_only_in_the_hop() {
         let adopted = DandelionParams::adopted();
-        assert_eq!(adopted.time_between_hop_ms.ms(), 195);
+        assert_eq!(adopted.time_between_hop_ms.ms(), 192);
         assert_eq!(DandelionParams::inherited().time_between_hop_ms.ms(), 175);
         assert_eq!(
             DandelionParams {
@@ -850,7 +976,7 @@ mod tests {
         );
         assert_eq!(
             DandelionParams::adopted().time_between_hop_ms.ms(),
-            195,
+            192,
             "the clearnet hop moved off its derived value (§88, §72.2)"
         );
         // The adopted hop carries the clearnet transit's basis: an assumption.
@@ -869,7 +995,7 @@ mod tests {
         let anon = DandelionParams::adopted_for_transit_ms(crate::verify_cost::ANON_ZONE_TRANSIT);
         // *Records-was:* §89.2 keyed this hop on `RelayZone::Tor`. The live
         // input is that connector's measured transit.
-        assert_eq!(anon.time_between_hop_ms.ms(), 1_770);
+        assert_eq!(anon.time_between_hop_ms.ms(), 1_767);
         assert!(
             anon.time_between_hop_ms.ms() > DandelionParams::adopted().time_between_hop_ms.ms(),
             "the anonymity hop must exceed clearnet's: a rendezvous path is six \

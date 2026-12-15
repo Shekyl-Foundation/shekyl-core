@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use shekyl_options::{Code, Diagnostic, Source};
 
 #[cfg(unix)]
-use crate::directory::{require_service_account, DirectoryAccount, ACCOUNT_ONLY_MODE};
+use crate::directory::{require_service_account, DirectoryFacts, OWNER_ONLY_DIR_MODE};
 use crate::network::Network;
 use shekyl_rpc_rendezvous::SERVICE_DATA_HOME;
 
@@ -60,12 +60,25 @@ pub fn root(platform: &Platform, mode: RunMode, option: &str) -> Result<PathBuf,
 }
 
 /// A service's data home, checked and never created (Rick, 2026-11-14): the
-/// data directory when `data-dir` is given, otherwise the service's root.
-/// It exists, it is not a link, it is owned by the daemon's account, its
-/// mode is 0700, and the daemon is not root; otherwise the start refuses,
-/// naming the condition (`config.service.root`). A run-as-user daemon is
-/// not checked here. On Windows `service` is refused before the walk until
-/// RT-W14 builds its dispatcher, and the installer's ACL is that slice's.
+/// service's root, as a service takes no `data-dir` (Rick, 2026-12-11).
+/// A run-as-user daemon is not checked here.
+///
+/// On Unix the root exists, it is not a link, it is owned by the daemon's
+/// account, its mode is 0700, and the daemon is not root. The network's
+/// data directory `data_dir`, when it exists, is
+/// [`shekyl_os_account::directory::account_alone`]: the fact the console
+/// leg's bind and [`crate::Lock::creatable`] hold it to, so a set-id bit is
+/// not a refusal and a directory another account can enter is. A missing
+/// network directory passes; the start makes it.
+///
+/// On Windows the root and, when it exists, the network directory are
+/// directories rather than reparse points, and each carries the installer's
+/// descriptor (`shekyl-service-install`'s `root_sddl`, and `network_dir_sddl`
+/// of this process's account). A directory someone loosened after the
+/// install is refused the same way a Unix directory another account can
+/// enter is. A missing network directory passes; the start makes it. Tor's
+/// own directories are judged when they are opened, which refuses a reparse
+/// point.
 ///
 /// # Errors
 ///
@@ -73,21 +86,83 @@ pub fn root(platform: &Platform, mode: RunMode, option: &str) -> Result<PathBuf,
 pub fn check_service_data_home(
     platform: &Platform,
     mode: RunMode,
-    explicit_data_dir: Option<&Path>,
+    data_dir: &Path,
 ) -> Result<(), Diagnostic> {
     #[cfg(unix)]
     {
         check_service_data_home_as(
             platform,
             mode,
-            explicit_data_dir,
+            data_dir,
             rustix::process::geteuid().as_raw(),
         )
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = (platform, mode, explicit_data_dir);
+        check_service_data_home_windows(platform, mode, data_dir)
+    }
+}
+
+/// [`check_service_data_home`] on Windows: the installer's descriptors, read
+/// back. The account is this process's, which under the service manager is
+/// the service's own.
+#[cfg(windows)]
+fn check_service_data_home_windows(
+    platform: &Platform,
+    mode: RunMode,
+    data_dir: &Path,
+) -> Result<(), Diagnostic> {
+    use shekyl_service_install::{network_dir_sddl, root_sddl};
+    use shekyl_win_sec::install::{path_kind, PathKind};
+
+    if mode != RunMode::Service {
+        return Ok(());
+    }
+    let home = root(platform, mode, "service")?;
+    let refuse = |path: &Path, found: String| {
+        Diagnostic::new(Code::ServiceRoot, Source::Machine)
+            .option("service")
+            .param("path", path.display().to_string())
+            .param("found", found)
+    };
+    require_installer_directory(&home, &root_sddl(), &refuse)?;
+    match path_kind(data_dir).map_err(|error| refuse(data_dir, error.to_string()))? {
+        PathKind::Missing => Ok(()),
+        PathKind::Directory => {
+            let sid = shekyl_win_sec::current_user_sid()
+                .map_err(|error| refuse(data_dir, error.to_string()))?;
+            require_installer_directory(data_dir, &network_dir_sddl(sid.as_str()), &refuse)
+        }
+        PathKind::ReparsePoint => Err(refuse(data_dir, "is a reparse point".to_owned())),
+        PathKind::File => Err(refuse(data_dir, "is a file".to_owned())),
+    }
+}
+
+/// `path` is a directory, not a reparse point, carrying `sddl` as the
+/// installer writes it.
+#[cfg(windows)]
+fn require_installer_directory(
+    path: &Path,
+    sddl: &str,
+    refuse: &impl Fn(&Path, String) -> Diagnostic,
+) -> Result<(), Diagnostic> {
+    use shekyl_win_sec::install::{canonical_sddl, path_kind, path_sddl, PathKind};
+
+    match path_kind(path).map_err(|error| refuse(path, error.to_string()))? {
+        PathKind::Directory => {}
+        PathKind::Missing => return Err(refuse(path, "is not there".to_owned())),
+        PathKind::ReparsePoint => return Err(refuse(path, "is a reparse point".to_owned())),
+        PathKind::File => return Err(refuse(path, "is a file".to_owned())),
+    }
+    let found = path_sddl(path).map_err(|error| refuse(path, error.to_string()))?;
+    let asked = canonical_sddl(sddl).map_err(|error| refuse(path, error.to_string()))?;
+    if found == asked {
         Ok(())
+    } else {
+        Err(refuse(
+            path,
+            format!("its access list is {found}, not the installer's {asked}"),
+        ))
     }
 }
 
@@ -97,36 +172,53 @@ pub fn check_service_data_home(
 fn check_service_data_home_as(
     platform: &Platform,
     mode: RunMode,
-    explicit_data_dir: Option<&Path>,
+    data_dir: &Path,
     me: u32,
 ) -> Result<(), Diagnostic> {
     if mode != RunMode::Service {
         return Ok(());
     }
-    let (home, option) = match explicit_data_dir {
-        Some(dir) => (dir.to_path_buf(), "data-dir"),
-        None => (root(platform, mode, "data-dir")?, "service"),
-    };
-    let shown = home.display().to_string();
-    let refuse = |found: String| {
+    let home = root(platform, mode, "data-dir")?;
+    let refuse = |path: &Path, found: String| {
         Diagnostic::new(Code::ServiceRoot, Source::Machine)
-            .option(option)
-            .param("path", shown.clone())
+            .option("service")
+            .param("path", path.display().to_string())
             .param("found", found)
     };
-    require_service_account(me).map_err(refuse)?;
-    let account =
-        DirectoryAccount::inspect(&home).map_err(|fault| refuse(fault.clause(Some(&shown))))?;
-    let account = account
-        .require_owner(me)
-        .map_err(|fault| refuse(fault.clause(Some(&shown))))?;
-    let mode = account.mode();
-    if mode != ACCOUNT_ONLY_MODE {
-        return Err(refuse(format!(
-            "{shown} has mode {mode:04o}, not {ACCOUNT_ONLY_MODE:04o}"
-        )));
+    require_service_account(me).map_err(|found| refuse(&home, found))?;
+    service_owned(&home, me).map_err(|found| refuse(&home, found))?;
+    // The network directory is the console's socket directory. It is the
+    // account-alone fact, not the home's exact 0700: a set-id bit the home
+    // refuses is not another account entering. Only a directory that is not
+    // there yet passes unjudged; the start makes it 0700.
+    match shekyl_os_account::directory::account_alone(data_dir, me) {
+        Ok(_)
+        | Err(shekyl_os_account::directory::AccountAloneFault::Walk(
+            shekyl_os_account::directory::DirectoryFault::Missing,
+        )) => Ok(()),
+        Err(fault) => Err(refuse(
+            data_dir,
+            fault.clause(Some(&data_dir.display().to_string())),
+        )),
     }
-    Ok(())
+}
+
+/// `dir` is a directory, not a link, owned by `me`, mode 0700; otherwise the
+/// clause naming what it is instead.
+#[cfg(unix)]
+fn service_owned(dir: &Path, me: u32) -> Result<(), String> {
+    let shown = dir.display().to_string();
+    let facts = DirectoryFacts::inspect(dir)
+        .and_then(|facts| facts.require_owner(me))
+        .map_err(|fault| fault.clause(Some(&shown)))?;
+    if facts.is_owner_only_mode() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{shown} has mode {:04o}, not {OWNER_ONLY_DIR_MODE:04o}",
+            facts.mode()
+        ))
+    }
 }
 
 /// The configuration file's default path for a network.
@@ -146,20 +238,18 @@ pub fn config_file_default(
     }
 }
 
-/// The default data directory: the root and the network's subdirectory.
+/// The default data directory: the network's name under the root, for
+/// every network and in both run modes (Rick, 2026-12-11).
 #[must_use]
 pub fn data_dir_default(root: &Path, network: Network) -> PathBuf {
-    match network.subdirectory() {
-        Some(sub) => root.join(sub),
-        None => root.to_path_buf(),
-    }
+    root.join(network.name())
 }
 
-/// The default log file: `logs/shekyld-<network>.log` under the root.
+/// The default log file: `shekyld-<network>.log` in the default data
+/// directory.
 #[must_use]
 pub fn log_file_default(root: &Path, network: Network) -> PathBuf {
-    root.join("logs")
-        .join(format!("shekyld-{}.log", network.name()))
+    data_dir_default(root, network).join(format!("shekyld-{}.log", network.name()))
 }
 
 #[cfg(test)]
@@ -183,11 +273,10 @@ mod tests {
             assert_eq!(d.code, Code::ServiceRoot);
             d.get("found").unwrap_or_default().to_owned()
         };
-        let check = |explicit: Option<&Path>, uid| {
-            check_service_data_home_as(&platform, RunMode::Service, explicit, uid)
-        };
+        let network = home.join("testnet");
+        let check = |uid| check_service_data_home_as(&platform, RunMode::Service, &network, uid);
 
-        assert!(found(check(None, 4242)).contains("does not exist"));
+        assert!(found(check(4242)).contains("does not exist"));
         assert!(!home.exists(), "the check created nothing");
         std::fs::create_dir(&home).unwrap();
         // An ordinary account's own home, whoever runs the tests: run as
@@ -200,19 +289,68 @@ mod tests {
             me
         };
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o750)).unwrap();
-        assert!(found(check(None, me)).contains("not 0700"));
+        assert!(found(check(me)).contains("not 0700"));
         std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
-        check(None, me).expect("the service's own 0700 home");
-        assert!(found(check(None, me + 1)).contains("owned by uid"));
-        assert!(found(check(None, 0)).contains("runs as root"));
+        check(me).expect("the service's own 0700 home");
+        assert!(found(check(me + 1)).contains("owned by uid"));
+        assert!(found(check(0)).contains("runs as root"));
 
-        let link = parent.path().join("link");
-        std::os::unix::fs::symlink(&home, &link).unwrap();
-        assert!(found(check(Some(&link), me)).contains("symbolic link"));
-        check(Some(&home), me).expect("an explicit data directory, checked the same way");
+        // The home itself a link: refused, wherever it points.
+        let linked_parent = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(&home, linked_parent.path().join("shekyl")).unwrap();
+        let linked = Platform {
+            service_parent: Some(linked_parent.path().to_path_buf()),
+            ..Platform::default()
+        };
+        let linked_network = linked_parent.path().join("shekyl").join("testnet");
+        assert!(found(check_service_data_home_as(
+            &linked,
+            RunMode::Service,
+            &linked_network,
+            me
+        ))
+        .contains("symbolic link"));
 
-        check_service_data_home_as(&platform, RunMode::User, None, me)
+        check_service_data_home_as(&platform, RunMode::User, &network, me)
             .expect("a run-as-user daemon is not checked here");
+
+        // The network's data directory in the default layout, held to the
+        // console leg's account-alone fact: absent passes (the start makes
+        // it 0700); a link, or a mode another account can enter, is named.
+        // Set-id and the sticky bit are not that. Red edit: require exact
+        // 0700, and the 2700 directory is refused.
+        check(me).expect("no network directory yet");
+        let elsewhere = parent.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &network).unwrap();
+        let refused = check(me).expect_err("a linked network directory");
+        assert_eq!(refused.get("path"), network.to_str());
+        assert!(found(Err(refused)).contains("symbolic link"));
+        std::fs::remove_file(&network).unwrap();
+        std::fs::create_dir(&network).unwrap();
+        // The home's account owns it, as the home was given above when the
+        // tests run as root, so the mode is what this case judges.
+        std::os::unix::fs::chown(&network, Some(me), None).unwrap();
+        std::fs::set_permissions(&network, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(found(check(me)).contains("other accounts can enter"));
+        for mode in [0o700, 0o2700, 0o1700] {
+            std::fs::set_permissions(&network, std::fs::Permissions::from_mode(mode)).unwrap();
+            check(me).expect("no other account can enter");
+        }
+
+        // A network directory that cannot be read is refused, never taken
+        // for an absent one. Not as root, which reads through any mode. Red
+        // edit: `symlink_metadata(..).is_ok()` in place of the `Missing` arm.
+        if !rustix::process::geteuid().is_root() {
+            let sealed = home.join("sealed");
+            std::fs::create_dir(&sealed).unwrap();
+            std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let unreadable = sealed.join("testnet");
+            let refused = check_service_data_home_as(&platform, RunMode::Service, &unreadable, me);
+            std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(found(refused).contains("cannot be read"));
+        }
     }
 
     use super::*;
@@ -251,26 +389,99 @@ mod tests {
         );
     }
 
+    /// Every network's data directory is its name under the root, mainnet
+    /// included, and its log file sits inside it. Red edit: return the
+    /// root itself for mainnet, and the first row fails.
     #[test]
     fn defaults_follow_the_network() {
         let r = Path::new("/r");
-        assert_eq!(data_dir_default(r, Network::Mainnet), PathBuf::from("/r"));
-        assert_eq!(
-            data_dir_default(r, Network::Testnet),
-            PathBuf::from("/r/testnet")
-        );
-        assert_eq!(
-            data_dir_default(r, Network::Regtest),
-            PathBuf::from("/r/regtest")
-        );
-        assert_eq!(
-            log_file_default(r, Network::Stagenet),
-            PathBuf::from("/r/logs/shekyld-stagenet.log")
-        );
+        for (network, dir) in [
+            (Network::Mainnet, "/r/mainnet"),
+            (Network::Testnet, "/r/testnet"),
+            (Network::Stagenet, "/r/stagenet"),
+            (Network::Regtest, "/r/regtest"),
+        ] {
+            assert_eq!(data_dir_default(r, network), PathBuf::from(dir));
+            assert_eq!(
+                log_file_default(r, network),
+                PathBuf::from(format!("{dir}/shekyld-{}.log", network.name()))
+            );
+        }
         #[cfg(not(windows))]
         assert_eq!(
             config_file_default(&Platform::default(), RunMode::User, Network::Testnet).unwrap(),
             PathBuf::from("/etc/shekyl/shekyld-testnet.toml")
+        );
+    }
+
+    /// A Windows service home is the installer's directory, checked and
+    /// never created. The network directory passes when it is absent or
+    /// carries this process's descriptor, and a loosened list, a reparse
+    /// point's stand-in (a file), or a missing home is `config.service.root`.
+    /// A run-as-user daemon is not checked. Red edit: accept any existing
+    /// directory, and the loosened home passes. It makes the installer's
+    /// home, owned by Administrators, so it needs an elevated session.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_service_home_must_be_the_installers() {
+        use shekyl_service_install::{network_dir_sddl, root_sddl};
+        use shekyl_win_sec::install::{create_directory, is_elevated};
+
+        assert!(
+            is_elevated().expect("this process's token"),
+            "this test makes a directory owned by Administrators, as the installer does; run it \
+             from an elevated session (CI's runner is one)"
+        );
+        let parent = tempfile::tempdir().unwrap();
+        let platform = Platform {
+            service_parent: Some(parent.path().to_path_buf()),
+            ..Platform::default()
+        };
+        let home = parent.path().join("shekyl");
+        let network = home.join("testnet");
+        let found = |result: Result<(), Diagnostic>| {
+            let diagnostic = result.expect_err("refused");
+            assert_eq!(diagnostic.code, Code::ServiceRoot);
+            diagnostic.get("found").unwrap_or_default().to_owned()
+        };
+
+        assert!(
+            found(check_service_data_home(
+                &platform,
+                RunMode::Service,
+                &network
+            ))
+            .contains("is not there"),
+            "a missing home"
+        );
+        check_service_data_home(&platform, RunMode::User, &network).expect("a user is not checked");
+
+        create_directory(&home, &root_sddl()).expect("the installer's home");
+        check_service_data_home(&platform, RunMode::Service, &network)
+            .expect("a missing network directory is made at the start");
+
+        let sid = shekyl_win_sec::current_user_sid().expect("this process's account");
+        create_directory(&network, &network_dir_sddl(sid.as_str())).expect("the network directory");
+        check_service_data_home(&platform, RunMode::Service, &network)
+            .expect("the installer's network directory");
+
+        let loosened = home.join("loose");
+        create_directory(&loosened, &root_sddl()).expect("a directory with the root's list");
+        assert!(
+            found(check_service_data_home(
+                &platform,
+                RunMode::Service,
+                &loosened
+            ))
+            .contains("not the installer's"),
+            "the network directory is not the root's list"
+        );
+
+        let file = home.join("a-file");
+        std::fs::write(&file, b"not a directory").unwrap();
+        assert!(
+            found(check_service_data_home(&platform, RunMode::Service, &file))
+                .contains("is a file")
         );
     }
 }

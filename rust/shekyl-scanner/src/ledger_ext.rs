@@ -30,12 +30,16 @@
 
 use std::ops::Range;
 
+use shekyl_crypto_pq::multisig_receive::GroupReceived;
 use shekyl_engine_state::{
-    transfer::eligible_height, LedgerBlock, LedgerIndexes, ReceiveAttribution, TransferDetails,
+    transfer::eligible_height, ChainPlace, GroupCoin, GroupLedgerBlock, GroupOutput, LedgerBlock,
+    LedgerIndexes, ReceiveAttribution, RefusedGroupOutput, TransferDetails,
 };
 use shekyl_types::{BlockHash, BlockHeight};
 
-use crate::{balance::BalanceSummary, output::WalletOutput, scan::Timelocked};
+use crate::{
+    balance::BalanceSummary, multisig_scan::GroupScanned, output::WalletOutput, scan::Timelocked,
+};
 
 /// Extension methods for [`TransferDetails`] that depend on scanner-only types.
 pub trait TransferDetailsExt {
@@ -179,6 +183,55 @@ impl LedgerIndexesExt for LedgerIndexes {
     }
 }
 
+/// Group-ledger ingest that depends on the scanner's output types (R-30).
+pub trait GroupLedgerBlockExt {
+    /// Append a member's scan of one block to a group ledger, building each
+    /// record from what the receive check returned and the output's place
+    /// on the chain, and advance the scan pointer to the block. The
+    /// output's spendable height is the solo rule's
+    /// ([`eligible_height`]): the curve tree inserts a group output when it
+    /// inserts any other. Returns the range of `outputs` the block
+    /// appended.
+    fn process_group_scan(
+        &mut self,
+        block_height: BlockHeight,
+        block_hash: BlockHash,
+        scanned: GroupScanned,
+    ) -> Range<usize>;
+}
+
+impl GroupLedgerBlockExt for GroupLedgerBlock {
+    fn process_group_scan(
+        &mut self,
+        block_height: BlockHeight,
+        block_hash: BlockHash,
+        scanned: GroupScanned,
+    ) -> Range<usize> {
+        let outputs = scanned
+            .into_inner()
+            .into_iter()
+            .map(|output| {
+                let (received, tx_hash, global_index, timelock) = output.into_parts();
+                let place = ChainPlace {
+                    tx_hash,
+                    global_output_index: shekyl_types::GlobalOutputIndex::from_raw(global_index),
+                    block_height,
+                    eligible_height: eligible_height(block_height, timelock),
+                };
+                match received {
+                    GroupReceived::Coin(receipt) => {
+                        GroupOutput::Coin(GroupCoin::received(&receipt, place))
+                    }
+                    GroupReceived::Refused(refusal) => {
+                        GroupOutput::Refused(RefusedGroupOutput::refused(&refusal, place))
+                    }
+                }
+            })
+            .collect();
+        self.ingest_block(block_height, block_hash, outputs)
+    }
+}
+
 /// Whole-wallet balance projection: the scan-derived ledger and the
 /// journal-derived F14 locks read under one type (PR-SJ-1b).
 ///
@@ -190,8 +243,17 @@ impl LedgerIndexesExt for LedgerIndexes {
 /// that genuinely needs a transfer-slice balance calls
 /// [`BalanceSummary::compute`] and passes the send journal explicitly.
 pub trait WalletLedgerExt {
-    /// The balance at the wallet's synced tip.
+    /// The balance at the wallet's synced tip, every spendable output
+    /// counted as served ([`BalanceSummary::compute_all_served`]).
     fn balance(&self) -> BalanceSummary;
+
+    /// The balance at the wallet's synced tip, a spendable output the
+    /// wallet's curve tree cannot serve yet at that tip's horizon (`served`
+    /// is false) counted as [`BalanceSummary::syncing`].
+    fn balance_served(
+        &self,
+        served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
+    ) -> BalanceSummary;
 
     /// The balance at an explicit horizon (tests / historical views).
     fn balance_at(&self, horizon: shekyl_engine_state::SpendHorizon) -> BalanceSummary;
@@ -204,8 +266,20 @@ impl WalletLedgerExt for shekyl_engine_state::WalletLedger {
         ))
     }
 
+    fn balance_served(
+        &self,
+        served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
+    ) -> BalanceSummary {
+        BalanceSummary::compute(
+            self.ledger.transfers(),
+            shekyl_engine_state::SpendHorizon::at_tip(self.ledger.height()),
+            &self.send_journal,
+            served,
+        )
+    }
+
     fn balance_at(&self, horizon: shekyl_engine_state::SpendHorizon) -> BalanceSummary {
-        BalanceSummary::compute(self.ledger.transfers(), horizon, &self.send_journal)
+        BalanceSummary::compute_all_served(self.ledger.transfers(), horizon, &self.send_journal)
     }
 }
 

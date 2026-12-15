@@ -90,16 +90,17 @@ def _argv(binary):
     return [binary, TEST, "--ignored", "--exact", "--nocapture", "--test-threads", "1"]
 
 
-def _env(port, **extra):
-    env = dict(os.environ, SHEKYL_BENCH_DAEMON_RPC=str(port))
+def _env(socket_dir, **extra):
+    # The source submits, which only the owner's socket serves (RT-W12).
+    env = dict(os.environ, SHEKYL_BENCH_DAEMON_SOCKET_DIR=socket_dir)
     env.update({k: str(v) for k, v in extra.items()})
     return env
 
 
-def address(binary, port, timeout):
-    """The source's address, from a wallet created against the daemon on
-    `port`."""
-    proc = subprocess.run(_argv(binary), env=_env(port, SHEKYL_BENCH_TX_SOURCE="address"),
+def address(binary, socket_dir, timeout):
+    """The source's address, from a wallet created against the daemon whose
+    owner's socket is in `socket_dir`."""
+    proc = subprocess.run(_argv(binary), env=_env(socket_dir, SHEKYL_BENCH_TX_SOURCE="address"),
                           capture_output=True, text=True, timeout=timeout)
     hits = [e[1] for e in map(parse_line, proc.stdout.splitlines()) if e and e[0] == "address"]
     # Rule 47: the runner's exit says the test passed, not that it printed.
@@ -110,16 +111,17 @@ def address(binary, port, timeout):
 
 
 class Spender:
-    """One spend run against the daemon on `port`, read as it goes."""
+    """One spend run against the daemon whose owner's socket is in
+    `socket_dir`, read as it goes."""
 
-    def __init__(self, binary, port, amount, log_path):
+    def __init__(self, binary, socket_dir, amount, log_path):
         self.acked = []
         self.stopped = None
         self.first = threading.Event()
         self.done = threading.Event()
         self._log = open(log_path, "a", encoding="utf-8")
         self.proc = subprocess.Popen(
-            _argv(binary), env=_env(port, SHEKYL_BENCH_TX_SOURCE="spend",
+            _argv(binary), env=_env(socket_dir, SHEKYL_BENCH_TX_SOURCE="spend",
                                     SHEKYL_BENCH_SPEND_ATOMIC=amount),
             stdout=subprocess.PIPE, stderr=self._log, text=True)
         self._reader = threading.Thread(target=self._read, daemon=True)

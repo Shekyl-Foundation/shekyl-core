@@ -37,6 +37,7 @@ struct LowLabelled {
 }
 
 impl LowLabelled {
+    #[allow(unsafe_code)]
     fn new() -> Self {
         let me = shekyl_win_sec::current_user_sid().expect("this account's SID");
         let sddl = format!("D:P(A;;GA;;;{})S:(ML;;NW;;;LW)", me.as_str());
@@ -63,6 +64,7 @@ impl LowLabelled {
         }
     }
 
+    #[allow(unsafe_code)]
     fn create(&mut self, name: &str, first: bool) -> NamedPipeServer {
         // SAFETY: the attributes and the descriptor they point at live as
         // long as `self`, which outlives the call.
@@ -79,6 +81,7 @@ impl LowLabelled {
 }
 
 impl Drop for LowLabelled {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `psd` came from the conversion and is freed once.
         unsafe { LocalFree(self.psd.cast()) };

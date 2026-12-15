@@ -20,11 +20,11 @@ use shekyl_crypto_pq::bip39::{entropy_from_mnemonic, mnemonic_from_entropy};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::{
     CapabilityInput, Credentials, DaemonClient, DaemonExpectation, Engine, EngineCreateParams,
-    Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade, StakePosture,
+    Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade, StakePosture, TorFile,
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
-use shekyl_engine_prefs::WalletPrefs;
+use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
 
@@ -89,7 +89,7 @@ pub(crate) async fn create_wallet(
 
     // Short critical section: refuse if busy, reserve the opening slot,
     // snapshot config, then release the tenant mutex before slow work.
-    let (base, network, daemon) = {
+    let (base, network, daemon, tor_file) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
@@ -99,13 +99,19 @@ pub(crate) async fn create_wallet(
             return Err(WalletRpcError::WalletFileExists);
         }
         state.tenant.begin_opening();
-        (base, state.network, state.daemon.clone())
+        (
+            base,
+            state.network,
+            state.daemon.clone(),
+            state.tor_file.clone(),
+        )
     };
 
     // Move password into Zeroizing before any slow work so the serde
     // String is consumed (no residual plaintext copy beside the wipeable vec).
     let password = Zeroizing::new(p.password.into_bytes());
-    let created = create_wallet_engine(&base, network, &daemon, password, kdf).await;
+    let created = make_daemon(&tokio::runtime::Handle::current(), &daemon, network)
+        .and_then(|daemon| create_wallet_engine(&base, network, daemon, &password, kdf));
     let (engine, backup) = match created {
         Ok(v) => v,
         Err(e) => {
@@ -118,7 +124,7 @@ pub(crate) async fn create_wallet(
     // A freshly created wallet is a non-staker (no bond record), so
     // `start_pscan_if_staker` parks `None` here; the call is unconditional so
     // the embedder never branches on staking state (`81-no-protocol-knowledge`).
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &daemon).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -136,17 +142,16 @@ pub(crate) async fn create_wallet(
     Ok(result)
 }
 
-/// Slow half of create: daemon connect + seed gen + Argon2 `Engine::create`.
+/// Slow half of create: seed gen + Argon2 `Engine::create`.
 /// Runs without holding the tenant mutex.
-async fn create_wallet_engine(
+fn create_wallet_engine(
     base: &Path,
     network: Network,
-    daemon: &DaemonTarget,
-    password: Zeroizing<Vec<u8>>,
+    daemon: DaemonClient,
+    password: &[u8],
     kdf: KdfParams,
 ) -> Result<(Engine<SoloSigner>, SeedBackup), WalletRpcError> {
-    let daemon = make_daemon(daemon, network).await?;
-    let creds = Credentials::password_only(password.as_slice());
+    let creds = Credentials::password_only(password);
 
     let (seed, backup) = generate_seed_material()?;
 
@@ -164,7 +169,6 @@ async fn create_wallet_engine(
         restore_height_hint: 0,
         kdf,
         overrides: SafetyOverrides::none(),
-        prefs: WalletPrefs::default(),
     };
 
     // Engine::create is sync and may run Argon2; keep the async runtime
@@ -211,7 +215,7 @@ pub(crate) async fn restore_wallet(
     let mnemonic = Zeroizing::new(p.mnemonic);
     let password = Zeroizing::new(p.password.into_bytes());
 
-    let (base, network, daemon) = {
+    let (base, network, daemon, tor_file) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
@@ -221,19 +225,26 @@ pub(crate) async fn restore_wallet(
             return Err(WalletRpcError::WalletFileExists);
         }
         state.tenant.begin_opening();
-        (base, state.network, state.daemon.clone())
+        (
+            base,
+            state.network,
+            state.daemon.clone(),
+            state.tor_file.clone(),
+        )
     };
 
-    let restored = restore_wallet_engine(
-        &base,
-        network,
-        &daemon,
-        password,
-        &mnemonic,
-        restore_height,
-        kdf,
-    )
-    .await;
+    let restored =
+        make_daemon(&tokio::runtime::Handle::current(), &daemon, network).and_then(|daemon| {
+            restore_wallet_engine(
+                &base,
+                network,
+                daemon,
+                &password,
+                &mnemonic,
+                restore_height,
+                kdf,
+            )
+        });
     let engine = match restored {
         Ok(v) => v,
         Err(e) => {
@@ -244,7 +255,7 @@ pub(crate) async fn restore_wallet(
 
     let restore_hint = (restore_height > 0).then_some(i64::from(restore_height));
     let handle = wallet_handle(&p.name, &engine, restore_hint);
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &daemon).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -257,19 +268,18 @@ pub(crate) async fn restore_wallet(
     Ok(json!({ "wallet": handle }))
 }
 
-/// Slow half of restore: daemon connect + mnemonic derivation + Argon2
+/// Slow half of restore: mnemonic derivation + Argon2
 /// `Engine::create`. Runs without holding the tenant mutex.
-async fn restore_wallet_engine(
+fn restore_wallet_engine(
     base: &Path,
     network: Network,
-    daemon: &DaemonTarget,
-    password: Zeroizing<Vec<u8>>,
+    daemon: DaemonClient,
+    password: &[u8],
     mnemonic: &str,
     restore_height: u32,
     kdf: KdfParams,
 ) -> Result<Engine<SoloSigner>, WalletRpcError> {
-    let daemon = make_daemon(daemon, network).await?;
-    let creds = Credentials::password_only(password.as_slice());
+    let creds = Credentials::password_only(password);
 
     // The words are the seed's spelling on every network. Validation lives
     // in the decoder; the message is stable and detail-free — the seed is
@@ -289,7 +299,6 @@ async fn restore_wallet_engine(
         restore_height_hint: restore_height,
         kdf,
         overrides: SafetyOverrides::none(),
-        prefs: WalletPrefs::default(),
     };
 
     let engine =
@@ -304,25 +313,45 @@ pub(crate) async fn open_wallet(
     params: &Value,
 ) -> Result<Value, WalletRpcError> {
     let p: OpenWalletParams = parse_required_object(params, "open_wallet")?;
-    validate_wallet_name(&p.name)?;
+    // Same password hand-off as create: consume the serde String into
+    // Zeroizing before daemon connect / Argon2.
+    let password = Zeroizing::new(p.password.into_bytes());
+    let handle = open_named(tenants, p.name, &password).await?;
+    Ok(json!({ "wallet": handle }))
+}
 
-    let (base, network, daemon) = {
+/// Open the wallet `name` in the wallet directory as this server's tenant:
+/// the one open body, for `open_wallet` and for the wallet the server opens
+/// at start (`wallet-file`, SWR-Q1). The single-tenant slot, the P-scan
+/// start that rebuilds a staker's plan, and serving's start (fail-closed at
+/// open) all run here, so neither caller can skip one.
+pub(crate) async fn open_named(
+    tenants: &tokio::sync::Mutex<TenantState>,
+    name: String,
+    password: &[u8],
+) -> Result<WalletHandle, WalletRpcError> {
+    validate_wallet_name(&name)?;
+
+    let (base, network, daemon, tor_file) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
         }
-        let base = wallet_base(&state.wallet_dir, &p.name);
+        let base = wallet_base(&state.wallet_dir, &name);
         if !keys_path_from(&base).exists() {
             return Err(WalletRpcError::WalletFileNotFound);
         }
         state.tenant.begin_opening();
-        (base, state.network, state.daemon.clone())
+        (
+            base,
+            state.network,
+            state.daemon.clone(),
+            state.tor_file.clone(),
+        )
     };
 
-    // Same password hand-off as create: consume the serde String into
-    // Zeroizing before daemon connect / Argon2.
-    let password = Zeroizing::new(p.password.into_bytes());
-    let opened = open_wallet_engine(&base, network, &daemon, password).await;
+    let opened = make_daemon(&tokio::runtime::Handle::current(), &daemon, network)
+        .and_then(|daemon| open_wallet_engine(&base, network, daemon, password));
     let (engine, restore_hint) = match opened {
         Ok(v) => v,
         Err(e) => {
@@ -331,30 +360,29 @@ pub(crate) async fn open_wallet(
         }
     };
 
-    let handle = wallet_handle(&p.name, &engine, restore_hint);
+    let handle = wallet_handle(&name, &engine, restore_hint);
     // Auto-start the P-scan task for a staker (WI-1); a non-staker parks `None`.
     // A corrupt sealed P-scan state fails the open closed (see
     // `wrap_and_start_pscan`).
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &daemon).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
             return Err(e);
         }
     };
-    tenants.lock().await.tenant.set_open(p.name, shared, tasks);
-    Ok(json!({ "wallet": handle }))
+    tenants.lock().await.tenant.set_open(name, shared, tasks);
+    Ok(handle)
 }
 
-/// Slow half of open: daemon connect + Argon2 `Engine::open_full`.
-async fn open_wallet_engine(
+/// Slow half of open: Argon2 `Engine::open_full`.
+fn open_wallet_engine(
     base: &Path,
     network: Network,
-    daemon: &DaemonTarget,
-    password: Zeroizing<Vec<u8>>,
+    daemon: DaemonClient,
+    password: &[u8],
 ) -> Result<(Engine<SoloSigner>, Option<i64>), WalletRpcError> {
-    let daemon = make_daemon(daemon, network).await?;
-    let creds = Credentials::password_only(password.as_slice());
+    let creds = Credentials::password_only(password);
 
     let opened = tokio::task::block_in_place(|| {
         Engine::<SoloSigner>::open_full(base, &creds, network, daemon, SafetyOverrides::none())
@@ -395,38 +423,32 @@ async fn take_and_close_tenant(
     tenants: &tokio::sync::Mutex<TenantState>,
     expected_name: Option<&str>,
 ) -> Result<String, WalletRpcError> {
-    let (name, shared, tasks, daemon) = {
+    let (name, shared, tasks, tor_file) = {
         let mut state = tenants.lock().await;
-        let daemon = state.daemon.clone();
+        let tor_file = state.tor_file.clone();
         if let Some(expected) = expected_name {
             // Same mutex hold as `take_open`: check-then-take is atomic.
             if state.tenant.open_name() != Some(expected) {
-                return Err(WalletRpcError::InternalError(
-                    "the open wallet changed while the request was in flight; \
-                     nothing was closed — retry"
-                        .into(),
-                ));
+                return Err(WalletRpcError::WalletChanged);
             }
         }
         let (name, shared, tasks) = state
             .tenant
             .take_open()
             .ok_or(WalletRpcError::WalletNotOpen)?;
-        (name, shared, tasks, daemon)
+        (name, shared, tasks, tor_file)
     };
     tasks.shutdown().await;
     let lock = match Arc::try_unwrap(shared) {
         Ok(lock) => lock,
         Err(shared) => {
-            let tasks = restart_tasks(&shared, &daemon).await;
+            let tasks = restart_tasks(&shared, &tor_file).await;
             tenants
                 .lock()
                 .await
                 .tenant
                 .restore_open(name, shared, tasks);
-            return Err(WalletRpcError::InternalError(
-                "cannot close: wallet engine still in use by another task".into(),
-            ));
+            return Err(WalletRpcError::WalletInUse);
         }
     };
     let engine = lock.into_inner();
@@ -437,7 +459,7 @@ async fn take_and_close_tenant(
         // spawn a second driver. The open-wallet ⇒ driver-running property
         // still holds — `restart_tasks` is unconditional on this path.
         let shared: SharedEngine = Arc::new(RwLock::new(engine));
-        let tasks = restart_tasks(&shared, &daemon).await;
+        let tasks = restart_tasks(&shared, &tor_file).await;
         tenants.lock().await.tenant.set_open(name, shared, tasks);
         return Err(WalletRpcError::from(e));
     }
@@ -559,7 +581,7 @@ fn wallet_handle(
 }
 
 fn wallet_base(wallet_dir: &Path, name: &str) -> PathBuf {
-    wallet_dir.join(format!("{name}.wallet"))
+    shekyl_engine_file::paths::wallet_base_in(wallet_dir, name)
 }
 
 fn validate_wallet_name(name: &str) -> Result<(), WalletRpcError> {
@@ -583,25 +605,20 @@ fn validate_wallet_name(name: &str) -> Result<(), WalletRpcError> {
 
 /// Build a [`DaemonClient`] for the tenant's daemon endpoint. Shared with
 /// the wallet-less proof-check handlers (`proofs.rs`), which dial the
-/// verifier's daemon without any open wallet — through the same endpoint
-/// (address + proxy), so a proof check never bypasses the proxy posture.
-pub(crate) async fn make_daemon(
+/// verifier's daemon without any open wallet — through the same target
+/// (this computer, or the enrolled channel and its proxy), so a proof check
+/// never bypasses the proxy posture.
+///
+/// `runtime` is the server's own: a channel's connections live on it for
+/// as long as the client is held (`DaemonTarget::connect`).
+pub(crate) fn make_daemon(
+    runtime: &tokio::runtime::Handle,
     daemon: &DaemonTarget,
     network: Network,
 ) -> Result<DaemonClient, WalletRpcError> {
-    // "This computer" is the owner's leg (RT-W10 step 5). A named address
-    // goes through its SOCKS5h proxy when one is set: the daemon's block scan
-    // then resolves the node hostname *at the proxy*, never leaking it to
-    // the local resolver.
-    let rpc = daemon.connect(None).await.map_err(|e| {
-        // Startup already refused a malformed address/proxy
-        // (`validate_endpoint` in `server`), so what remains here is
-        // connectivity-shaped; the client-facing error stays stable, but
-        // the cause is never discarded (rule 82) — it lands in the
-        // server log.
-        tracing::warn!(error = %e, "daemon transport construction failed");
-        WalletRpcError::DaemonUnreachable
-    })?;
+    let rpc = daemon
+        .connect(runtime, None)
+        .map_err(|error| crate::error::from_daemon_rpc_error(&error))?;
     // Identity-verifying (VC-4): the daemon must prove it is this network,
     // running this build's rules and RPC contract, before the first request.
     // The match is exact on every network, regtest included (VC-R3).
@@ -628,9 +645,9 @@ pub(crate) async fn make_daemon(
 /// legitimately win the start race, and one live host is the goal either way.
 async fn wrap_and_start_tasks(
     engine: Engine<SoloSigner>,
-    daemon: &DaemonTarget,
+    tor_file: &TorFile,
 ) -> Result<(SharedEngine, OpenTasks), WalletRpcError> {
-    let (shared, cadence) = engine.into_shared(daemon);
+    let (shared, cadence) = engine.into_shared(tor_file);
     let pscan = match StakeFacade::start_pscan_if_staker(shared.clone()).await {
         Ok(handle) => handle,
         Err(e) => {
@@ -660,7 +677,7 @@ async fn wrap_and_start_tasks(
     // open. The task itself does not publish immediately; it waits the gate-6
     // §10.9 launch standoff first, precisely so the onion does not reanimate
     // in lockstep with this open.
-    match StakeFacade::start_serving_if_staker(shared.clone(), daemon).await {
+    match StakeFacade::start_serving_if_staker(shared.clone(), tor_file).await {
         Ok(Some(handle)) => cadence.adopt_serving(handle),
         // `Ok(None)`: not a serving persona. `AlreadyRunning`: the driver's
         // first tick fired before this call and won the start race; the
@@ -697,10 +714,13 @@ async fn wrap_and_start_tasks(
     ))
 }
 
-/// Params for `stake` (the wallet-level first-stake entry,
-/// `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.1 SA-DQ-1/SA-R1-d).
+/// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
+/// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
 #[derive(serde::Deserialize)]
 struct StakeParams {
+    /// Decimal atomic-units string: the stake, before the system-drawn
+    /// cover. The cover is the protocol's and never a parameter.
+    amount: shekyl_units::AtomicUnitsString,
     /// Wallet password — load-bearing, not UX: a mid-session wallet holds no
     /// seed (dropped at open), and only a credentialed reopen re-materializes
     /// it for the bootstrap persona derivation. Crosses a local transport
@@ -709,11 +729,9 @@ struct StakeParams {
     /// Which archival obligation this bond takes on
     /// (`COMPLETETREE_ACTIVATION.md` D-3/D-4).
     ///
-    /// **Absent means `Market`, and that is what makes this additive**: a
-    /// caller written before the parameter existed keeps its exact
-    /// behaviour. The default is deliberately the *bounded* posture — a
-    /// defaulted parameter that could land on the unbounded one is the
-    /// §9.1 footgun this round exists to close.
+    /// **Absent means `Market`.** The default is deliberately the
+    /// *bounded* posture — a defaulted parameter that could land on the
+    /// unbounded one is the §9.1 footgun this round exists to close.
     #[serde(default)]
     posture: StakePostureParam,
     /// D-4's acknowledgment gate: required `true` for
@@ -743,26 +761,25 @@ enum StakePostureParam {
     SupportCompleteTree,
 }
 
-/// `stake` — make the open wallet a staker (the #332 activation entry).
+/// `stake` — stake `amount` at the next persona (`SINGLE_STAKE_ENTRY.md`
+/// SV-Q1).
 ///
 /// The user asks to stake; the protocol dance is hidden (rule 81). What
-/// actually runs (`ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.0, SA-R1-b order):
+/// actually runs:
 ///
-/// 1. Idempotency fast-path reads (SA-DQ-1). No capability gate: every
-///    wallet is FULL (rule 23).
-/// 2. If no StakeEngine is resident (fresh first-stake): a credentialed
+/// 1. If no StakeEngine is resident, or its P-scan is dark: a credentialed
 ///    close → reopen **with the transient first-stake intent** (SA-R1-a) so
-///    the actor spawns pre-persist, then the on-demand P-scan starts (the
-///    `stake_in` funding must be scan-discovered before it can validate).
-/// 3. The engine-side continuation (`StakeFacade::first_stake`): preflight sweep
-///    (W1-clean) → `persist_bond_record` → sign/assemble → the durable
-///    `.wallet.pending` seal. **No broadcast** — the bond dispatch driver
-///    sends at its GF-7 offset (SA-DQ-5, hold-across-reopen).
+///    the actor spawns before the record exists, and the P-scan starts (the
+///    funding must be scan-discovered before the plan can sign).
+/// 2. The engine (`StakeFacade::stake`): the gates (a stake in
+///    flight, an ended stake's returning funds, the amount, the fill), the
+///    funding built to the cursor persona, the record and the plan
+///    persisted, then the funding sent. The bond post is signed and sent
+///    at its due block (BD-Q2), after the funding is found.
 ///
-/// A refusal (`-29500..-29503`) leaves the wallet open and, for `-29500`,
-/// wrote nothing durable — fund/sync and call `stake` again. A mid-flow
-/// failure after the durable point is the W2 window; re-invoking `stake`
-/// resumes it (the engine detects the durable-but-postless slot).
+/// A refusal before the durable point wrote nothing. A funding the daemon
+/// refused ends the plan unfunded (SV-Q2): the slot retires and the next
+/// `stake` takes the next one.
 pub(crate) async fn stake(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
@@ -789,32 +806,21 @@ pub(crate) async fn stake(
         }
     };
 
-    // Phase 1 — inspect the open tenant: capability gate, idempotency reads,
-    // slot choice (the engine's monotone cursor for a fresh stake; the
-    // recorded bonded slot for a W2 resume — the user never names a slot,
-    // rule 81). The tenant lock is held once for the engine clone, the
-    // wallet name (which binds the later close to THIS wallet — a swapped
-    // tenant refuses instead of being closed), and the parked-scan flag.
-    // Auth note: on the continue/resume path (a StakeEngine already
-    // resident) the password is NOT re-verified — the open session is the
-    // authorization boundary, exactly as for every other method on an open
-    // wallet; the password is consumed only when a credentialed reopen is
-    // actually needed. Slot note: the resume pick is the FIRST bonded slot —
-    // the single-slot genesis case; a multi-slot W2 resume re-invokes after
-    // the arm-#3 open-time GC has collected the true phantoms.
+    // Inspect the open tenant: the slot is always the engine's monotone
+    // cursor (the user never names a slot, rule 81). The tenant lock is held
+    // once for the engine clone, the wallet name (which binds the later
+    // close to THIS wallet — a swapped tenant refuses instead of being
+    // closed), and the parked-scan flag. Auth note: with a StakeEngine
+    // already resident the password is NOT re-verified — the open session
+    // is the authorization boundary, exactly as for every other method on
+    // an open wallet; the password is consumed only when a credentialed
+    // reopen is actually needed.
     //
     // This read is deliberately PRE-reconcile and therefore defeasible: the
     // credentialed reopen below runs the SP-R0 open-time reconcile, which may
-    // move the record: collect this slot as a phantom (arm #3) or burn the
-    // cursor past it (arm #2). The engine re-validates against its own
-    // reconciled state and refuses `WrongSlot`, surfaced as the `-29503`
+    // burn the cursor past this slot. The engine re-validates against its
+    // own reconciled state and refuses `WrongSlot`, surfaced as the `-29503`
     // domain code (re-invoke, nothing written) — never as an internal fault.
-    // (Arm #4 adoption resolves to `-29502 AlreadyStaked` instead: the wallet
-    // discovered it already holds a confirmed bond.) Resolving the
-    // slot *after* reconciliation would delete the staleness outright, but the
-    // elect tag is applied at spawn from the intent, so that is a change to
-    // the intent's shape (`open_full_with_first_stake_intent`) and the spawn
-    // gate — a different validation surface, tracked in `FOLLOWUPS.md`.
     let (shared, name, has_scan) = {
         let state = tenants.lock().await;
         let shared = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
@@ -829,17 +835,7 @@ pub(crate) async fn stake(
         let g = shared.read().await;
         // No capability gate: every wallet is FULL (rule 23); the
         // envelope refuses any other capability byte at open.
-        let ledger = g.ledger();
-        let staking = &ledger.staking;
-        let slot = if staking.staking_enabled {
-            staking
-                .bonded_slots
-                .first()
-                .copied()
-                .unwrap_or_else(|| staking.monotone_current_slot_from_record())
-        } else {
-            staking.monotone_current_slot_from_record()
-        };
+        let slot = g.ledger().staking.monotone_current_slot_from_record();
         // A resident actor with NO parked scan (a start failure on an
         // earlier intent reopen, or a scan lost to a failed-close restore)
         // also takes the reopen: retrying into a dark scan would spin on a
@@ -854,7 +850,7 @@ pub(crate) async fn stake(
         // Sole-ownership: this clone must drop before the close inside the
         // reopen reclaims the arc.
         drop(shared);
-        reopen_with_first_stake_intent(tenants, &name, password, slot).await?
+        reopen_with_stake_intent(tenants, &name, password, slot).await?
     } else {
         drop(password); // unused on the continue path — zeroizes here
         shared
@@ -862,85 +858,17 @@ pub(crate) async fn stake(
     // The posture the caller named, gated above. `Market` (the default, and
     // every pre-parameter caller) still surfaces `NoShardsAvailable` until
     // the assignment round builds the arm it needs.
-    let outcome = StakeFacade::first_stake(shared, slot, posture)
+    // The fill reads the bond's shards from the wallet's own node, the
+    // tenant's daemon target (`WSS-Q4`).
+    let outcome = StakeFacade::stake(shared, slot, p.amount.to_atomic_units(), posture)
         .await
-        .map_err(|e| {
-            use shekyl_engine_core::FirstStakeError as E;
-            match e {
-                E::BondInFlight => WalletRpcError::StakeInFlight,
-                E::AlreadyStaked => WalletRpcError::AlreadyStaked,
-                E::Funding(detail) => WalletRpcError::StakeNotReady { detail },
-                // Neither -29500 ("fund and retry" — funding more worsens
-                // fragmentation) nor an internal fault (the funding is
-                // intact): its own code, rule 82.
-                E::FundingFragmented { max } => WalletRpcError::StakeFundingFragmented { max },
-                // A failed fee query: the build path's mapping, so the same
-                // cause answers the same code — never the "fund and retry"
-                // misdiagnosis (rule 82).
-                E::FeeEstimate(e) => e.into(),
-                // The daemon ANSWERED and the wallet refused the answer. The
-                // same -29102/-29109 split the send path draws, for the same
-                // reason: "check the connection and retry" is the wrong
-                // remedy when the connection worked (rule 82). The bond fee
-                // is charged to persona working capital with no user-facing
-                // control, so this refusal is the only place the operator
-                // ever learns the daemon quoted an absurd rate — it has to
-                // say which check fired and what the bound was.
-                E::FeeUnreasonable(v) => WalletRpcError::DaemonFeeUnreasonable {
-                    reason: v.reason(),
-                    rate: v.rate(),
-                    bound: v.bound(),
-                },
-                // W1-clean internal failures: state file / persona-id reads.
-                // Funding cannot fix these, so they are not `-29500`.
-                E::State(d) => WalletRpcError::InternalError(format!(
-                    "stake preflight failed ({d}); nothing durable was written"
-                )),
-                E::NoStakeEngine => {
-                    WalletRpcError::InternalError("stake: no stake engine after intent open".into())
-                }
-                E::RecoveredPendingReopen => WalletRpcError::StakeRecoveredPendingReopen,
-                // NOT an internal fault: the slot above is read from the engine
-                // BEFORE the credentialed reopen, and that reopen runs the SP-R0
-                // open-time reconcile — which can GC the picked slot as a phantom
-                // (arm #3) or burn the cursor past it for a retired persona
-                // (arm #2), either of which moves the record out from under the
-                // read. The engine refuses fail-closed; the operator's remedy is to
-                // call `stake` again, which reads the reconciled record. Rule 82: a
-                // legitimate domain state gets a domain code, never `-32603`.
-                //
-                // Arm #4 adoption lands on `-29502 AlreadyStaked` instead, not
-                // here: it re-arms `staking_enabled` with a slot that has a
-                // matching bond post, so `first_stake`'s already-staked scan wins
-                // the race to refuse — and it is the right answer.
-                E::WrongSlot { .. } => WalletRpcError::StakeRecordMoved,
-                // W2: durable slot may exist without a post — a `stake` re-invoke
-                // resumes. Say so in the operator-facing text (rule 82).
-                // The post's seal was not confirmed on disk: nothing was
-                // sent, the seal was removed, and the save's cause answers
-                // (Rick, 2026-11-19).
-                E::SealNotSaved(error) => shekyl_wallet_contract::error::from_unsaved_send(
-                    &error,
-                    shekyl_wallet_contract::error::SaveOf::Staking,
-                ),
-                E::Persist(d) | E::Engine(d) => WalletRpcError::InternalError(format!(
-                    "stake failed mid-flow ({d}); call stake again to resume"
-                )),
-                // A designed refusal with a named remedy, not an internal
-                // fault and not a funding problem: shard assignment is an
-                // unbuilt round, so market staking has nothing to bond over
-                // yet. Its own code rather than a reused one — `-29500`'s
-                // remedy is "fund and retry", which would send an operator to
-                // top up a wallet that is funded fine (rule 82).
-                E::NoShardsAvailable => WalletRpcError::StakeNoShardsAvailable,
-            }
-        })?;
+        .map_err(WalletRpcError::from)?;
 
     Ok(json!({
         "slot": outcome.p_slot,
-        "swept_inputs": outcome.swept_inputs,
-        "resumed": outcome.resumed,
-        "state": "pending_dispatch",
+        "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
+        // The planned record's state, the word `staking_info` reads for it.
+        "state": StakingRecordState::Pending.as_str(),
     }))
 }
 
@@ -960,18 +888,19 @@ pub(crate) async fn stake(
 /// the only reopen failures left are real file/system faults; those attempt
 /// a best-effort plain reopen (same verified credentials) before giving up,
 /// so even that residue usually restores the session.
-async fn reopen_with_first_stake_intent(
+async fn reopen_with_stake_intent(
     tenants: &tokio::sync::Mutex<TenantState>,
     expected_name: &str,
     password: Zeroizing<Vec<u8>>,
     slot: u32,
 ) -> Result<SharedEngine, WalletRpcError> {
-    let (base, network, endpoint, shared) = {
+    let (base, network, endpoint, tor_file, shared) = {
         let state = tenants.lock().await;
         (
             wallet_base(&state.wallet_dir, expected_name),
             state.network,
             state.daemon.clone(),
+            state.tor_file.clone(),
             state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?,
         )
     };
@@ -1015,7 +944,7 @@ async fn reopen_with_first_stake_intent(
         other => WalletRpcError::InternalError(format!("stake: password verification: {other}")),
     })?;
     // Connect-then-close: a daemon refusal also lands pre-close.
-    let daemon = make_daemon(&endpoint, network).await?;
+    let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
 
     // Close via the shared choreography (identical restore-on-failure
     // semantics as `close_wallet`), name-bound so a concurrently swapped
@@ -1033,7 +962,7 @@ async fn reopen_with_first_stake_intent(
     // only on this call path and is `None` in every other open).
     let reopened = tokio::task::block_in_place(|| {
         let creds = Credentials::password_only(password.as_slice());
-        Engine::<SoloSigner>::open_full_with_first_stake_intent(
+        Engine::<SoloSigner>::open_full_with_stake_intent(
             &base,
             &creds,
             network,
@@ -1051,9 +980,10 @@ async fn reopen_with_first_stake_intent(
             // staker — the user should not be logged out by a fault in a
             // non-close RPC.
             let restored = async {
-                let pw = Zeroizing::new(password.as_slice().to_vec());
-                let (engine, _hint) = open_wallet_engine(&base, network, &endpoint, pw).await?;
-                wrap_and_start_tasks(engine, &endpoint).await
+                let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
+                let (engine, _hint) =
+                    open_wallet_engine(&base, network, daemon, password.as_slice())?;
+                wrap_and_start_tasks(engine, &tor_file).await
             }
             .await;
             let mut state = tenants.lock().await;
@@ -1087,12 +1017,12 @@ async fn reopen_with_first_stake_intent(
     };
 
     // On-demand P-scan under intent (fail-closed: without the scan the
-    // `stake_in` funding can never validate, so a dark scan here is a
+    // persona never finds its funding, so a dark scan here is a
     // guaranteed-stuck stake, not a degraded one). On a start failure the
     // wallet stays open with the actor resident and NO parked scan — the
     // exact state the `stake` entry's `has_pscan` check routes back through
     // this reopen, so a retry re-attempts the scan instead of spinning dark.
-    let (shared, cadence) = engine.into_shared(&endpoint);
+    let (shared, cadence) = engine.into_shared(&tor_file);
     match Engine::start_pscan(shared.clone()).await {
         Ok(handle) => {
             // The scan is the fail-closed one on this path (above); serving is
@@ -1100,7 +1030,7 @@ async fn reopen_with_first_stake_intent(
             // stake the operator is in the middle of. The driver's
             // serving-liveness leg re-attempts it on the next chain advance
             // (`ENGINE_CADENCE_DRIVER.md` §3 leg 2).
-            match StakeFacade::start_serving_if_staker(shared.clone(), &endpoint).await {
+            match StakeFacade::start_serving_if_staker(shared.clone(), &tor_file).await {
                 Ok(Some(h)) => cadence.adopt_serving(h),
                 // `None`: not a serving persona. `AlreadyRunning`: the
                 // driver's leg won the start race and parked the handle.
@@ -1160,8 +1090,8 @@ async fn reopen_with_first_stake_intent(
 /// already-shared form of the wrap (`ENGINE_CADENCE_DRIVER.md` §1) — and
 /// that one is infallible: the driver polls its way to health rather than
 /// failing to start.
-async fn restart_tasks(shared: &SharedEngine, daemon: &DaemonTarget) -> OpenTasks {
-    let cadence = Engine::start_cadence(shared, daemon);
+async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
+    let cadence = Engine::start_cadence(shared, tor_file).await;
     let pscan = match StakeFacade::start_pscan_if_staker(shared.clone()).await {
         Ok(handle) => handle,
         Err(e) => {
@@ -1181,7 +1111,7 @@ async fn restart_tasks(shared: &SharedEngine, daemon: &DaemonTarget) -> OpenTask
     // re-attempts on the next chain advance. A fresh standoff is drawn either
     // way, so the re-armed host does not republish in lockstep with the
     // failed close.
-    match StakeFacade::start_serving_if_staker(shared.clone(), daemon).await {
+    match StakeFacade::start_serving_if_staker(shared.clone(), tor_file).await {
         Ok(Some(handle)) => cadence.adopt_serving(handle),
         // `None`: not a serving persona. `AlreadyRunning`: the freshly
         // re-armed driver's first tick won the start race and parked the
@@ -1204,13 +1134,19 @@ async fn restart_tasks(shared: &SharedEngine, daemon: &DaemonTarget) -> OpenTask
 
 #[cfg(test)]
 mod tests {
-    use super::{close_wallet, create_wallet, open_wallet, restore_wallet, stake};
-    use crate::tenant::{DaemonTarget, TenantState};
+    use super::{
+        close_wallet, create_wallet, open_wallet, restore_wallet, stake, take_and_close_tenant,
+    };
+    use crate::error::WalletRpcErrorCode;
+    use crate::tenant::TenantState;
+
+    /// A stake amount for the tests that refuse before the amount is weighed.
+    const STAKE: &str = "1000000000000";
 
     use serde_json::json;
     use shekyl_crypto_pq::wallet_envelope::KdfParams;
-    use shekyl_engine_core::Network;
     use shekyl_engine_core::__test_helpers::make_staker_for_test;
+    use shekyl_engine_core::Network;
     use tokio::sync::Mutex;
 
     /// The fastest valid Argon2 profile (`m_log2` lower bound 8, `t`/`p` = 1) —
@@ -1232,10 +1168,8 @@ mod tests {
             // engine tolerates an unreachable daemon; the P-scan task's first
             // tip fetch fails-and-retries inside the spawned loop), so the
             // lifecycle wiring is exercised without a live node.
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".to_string(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon(),
+            crate::server::TorFile::discover(),
         ))
     }
 
@@ -1274,13 +1208,116 @@ mod tests {
             .expect("close after reopen");
     }
 
+    /// **A close during a slow request is `-29020 WALLET_IN_USE`, and
+    /// closing again once it ends succeeds** (Rick, 2026-12-07; wallet RPC
+    /// 0.35.0). A request holds the engine as every handler does, a clone
+    /// of the tenant's engine and a read guard on it, and is still running
+    /// when the close comes. The close refuses with its own code, not
+    /// `-32603`, and its remedy is to wait and send the close again, never to
+    /// restart: the wallet stays open, and once the request ends the same
+    /// close succeeds. Red edit: in `take_and_close_tenant`, refuse with
+    /// `InternalError` again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_close_during_a_slow_request_is_wallet_in_use_and_closing_again_succeeds() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        create_wallet(
+            &tenants,
+            &json!({"name": "busy", "password": "pw"}),
+            fast_kdf(),
+        )
+        .await
+        .expect("create");
+
+        let shared = tenants
+            .lock()
+            .await
+            .tenant
+            .engine()
+            .expect("engine open after create");
+        let (running, started) = tokio::sync::oneshot::channel::<()>();
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let request = tokio::spawn(async move {
+            let _engine = shared.read().await;
+            running.send(()).expect("the test waits for the request");
+            finished.await.expect("the test ends the request");
+        });
+        started.await.expect("the request runs");
+
+        let err = close_wallet(&tenants, &json!({}))
+            .await
+            .expect_err("a close while a request holds the wallet refuses");
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletInUse, "got {err:?}");
+        assert_eq!(err.code() as i32, -29020);
+        assert_eq!(err.code().name(), "WALLET_IN_USE");
+        let said = err.message();
+        assert!(said.contains("send this one again"), "the remedy: {said}");
+        assert!(!said.contains("restart"), "no restart: {said}");
+        // `stake` refuses with the same code before it has done anything,
+        // and its caller asked for no close.
+        assert!(!said.contains("close"), "names no close: {said}");
+        assert_eq!(
+            tenants.lock().await.tenant.open_name(),
+            Some("busy"),
+            "the wallet stays open"
+        );
+
+        finish.send(()).expect("the request is waiting");
+        request.await.expect("the request ends");
+        close_wallet(&tenants, &json!({}))
+            .await
+            .expect("closing again once the request ends succeeds");
+        assert_eq!(tenants.lock().await.tenant.open_name(), None);
+    }
+
+    /// **A close bound to a wallet that is no longer the open one is
+    /// `-29021 WALLET_CHANGED`, and closes nothing** (Rick, 2026-12-07;
+    /// wallet RPC 0.35.0). `stake` closes the wallet it named before it
+    /// reopens it; if another wallet is open by then, the close refuses
+    /// with its own code, not `-32603`, and the open wallet stays open.
+    /// Red edit: in `take_and_close_tenant`, refuse with `InternalError`
+    /// again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_close_bound_to_another_wallet_is_wallet_changed_and_closes_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        create_wallet(
+            &tenants,
+            &json!({"name": "open-one", "password": "pw"}),
+            fast_kdf(),
+        )
+        .await
+        .expect("create");
+
+        let err = take_and_close_tenant(&tenants, Some("named-one"))
+            .await
+            .expect_err("a close bound to another wallet refuses");
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletChanged, "got {err:?}");
+        assert_eq!(err.code() as i32, -29021);
+        assert_eq!(err.code().name(), "WALLET_CHANGED");
+        let said = err.message();
+        assert!(
+            said.contains("open the wallet you meant"),
+            "the remedy: {said}"
+        );
+        assert!(!said.contains("close"), "names no close: {said}");
+        assert_eq!(
+            tenants.lock().await.tenant.open_name(),
+            Some("open-one"),
+            "nothing was closed"
+        );
+        close_wallet(&tenants, &json!({}))
+            .await
+            .expect("the open wallet still closes");
+    }
+
     /// Staker lifecycle — **the check that survives `pub`.** Once the wallet is a
     /// staker, `open_wallet` spawns the StakeEngine and the embedder auto-starts
     /// the P-scan task (a parked handle), and `close_wallet` shuts that task down
     /// before reclaiming the engine arc. Deleting the start wiring makes the
     /// staker reopen park no handle (first assert fails); deleting the
     /// shutdown-before-`try_unwrap` wiring makes the final close fail-loud as
-    /// "still in use" (last step fails). A `pub` fn in a lib crate cannot be
+    /// `-29020 WALLET_IN_USE` (last step fails). A `pub` fn in a lib crate cannot be
     /// caught by `dead_code`, so this behavioral gate is what keeps the call
     /// site live.
     #[tokio::test(flavor = "multi_thread")]
@@ -1332,7 +1369,7 @@ mod tests {
         .await;
 
         // shutdown-before-try_unwrap: a live task's clone of the engine arc would
-        // make `Arc::try_unwrap` fail and surface as the "still in use" error.
+        // make `Arc::try_unwrap` fail and surface as `-29020 WALLET_IN_USE`.
         close_wallet(&tenants, &json!({}))
             .await
             .expect("close shuts the P-scan task down and succeeds (shutdown wiring)");
@@ -1361,14 +1398,14 @@ mod tests {
     /// fault itself still has coverage one layer down —
     /// `lifecycle_tests::first_stake_refuses_cleanly_before_the_durable_point`
     /// drives `first_stake` with `SupportCompleteTree` against the same
-    /// dead daemon and asserts `FirstStakeError::FeeEstimate`.
+    /// dead daemon and asserts `StakeError::FeeEstimate`.
     #[tokio::test(flavor = "multi_thread")]
     async fn stake_runs_the_intent_dance_and_refuses_w1_clean_without_shard_assignment() {
         let dir = tempfile::tempdir().expect("tempdir");
         let tenants = tenants_in(dir.path());
 
         // Not open yet: WalletNotOpen.
-        let err = stake(&tenants, &json!({ "password": "pw" }))
+        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
             .await
             .expect_err("no wallet open");
         assert!(matches!(err, crate::error::WalletRpcError::WalletNotOpen));
@@ -1381,7 +1418,7 @@ mod tests {
         .await
         .expect("create");
 
-        // Param shape: password required.
+        // Param shape: the amount and the password are required.
         let err = stake(&tenants, &json!({})).await.expect_err("params");
         assert!(matches!(
             err,
@@ -1389,7 +1426,7 @@ mod tests {
         ));
 
         // The real call: intent dance + the W1-clean posture refusal.
-        let err = stake(&tenants, &json!({ "password": "pw" }))
+        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
             .await
             .expect_err("market staking has no shard assignment yet");
         assert!(
@@ -1412,7 +1449,7 @@ mod tests {
 
         // Retry: the continue path (actor resident + scan parked, no
         // reopen) — same clean outcome, still nothing durable.
-        let err = stake(&tenants, &json!({ "password": "pw" }))
+        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
             .await
             .expect_err("retry fails identically");
         assert!(matches!(
@@ -1444,7 +1481,7 @@ mod tests {
 
         let err = stake(
             &tenants,
-            &json!({ "password": "pw", "posture": "support_complete_tree" }),
+            &json!({ "amount": STAKE, "password": "pw", "posture": "support_complete_tree" }),
         )
         .await
         .expect_err("the foundation posture is unreachable without the acknowledgment");
@@ -1485,7 +1522,7 @@ mod tests {
     /// existed no RPC-level test could reach the daemon-touching pre-persist
     /// step at all. Against the never-connecting daemon that step is the fee
     /// estimate, mapped to `-29102` — the code whose remedy matches, never
-    /// the `-29500` "fund and retry" misdiagnosis (rule 82).
+    /// an internal fault (rule 82).
     ///
     /// This also proves the acknowledgment is *plumbed*, not merely
     /// accepted: reaching a daemon fault at all means `first_stake` ran with
@@ -1506,6 +1543,7 @@ mod tests {
         let err = stake(
             &tenants,
             &json!({
+                "amount": STAKE,
                 "password": "pw",
                 "posture": "support_complete_tree",
                 "acknowledge_non_earning_unbounded": true
@@ -1551,10 +1589,13 @@ mod tests {
         .await
         .expect("create");
 
-        let explicit = stake(&tenants, &json!({ "password": "pw", "posture": "market" }))
-            .await
-            .expect_err("market has no shard assignment yet");
-        let absent = stake(&tenants, &json!({ "password": "pw" }))
+        let explicit = stake(
+            &tenants,
+            &json!({ "amount": STAKE, "password": "pw", "posture": "market" }),
+        )
+        .await
+        .expect_err("market has no shard assignment yet");
+        let absent = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
             .await
             .expect_err("and neither does the default");
         assert!(matches!(
@@ -1575,10 +1616,8 @@ mod tests {
         Mutex::new(TenantState::new(
             dir.to_path_buf(),
             Network::Stagenet,
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".to_string(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            crate::server::TorFile::discover(),
         ))
     }
 
@@ -1790,7 +1829,7 @@ mod tests {
         .await
         .expect("create");
 
-        let err = stake(&tenants, &json!({ "password": "wrong" }))
+        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "wrong" }))
             .await
             .expect_err("wrong password refuses");
         assert!(
@@ -1804,5 +1843,52 @@ mod tests {
             .await
             .expect("wallet still open after the refusal");
         close_wallet(&tenants, &json!({})).await.expect("close");
+    }
+
+    /// An amount that cannot bond answers `-29546` with what a bond needs
+    /// and how far short the amount is (`ARCHIVAL_BOND_POST_DELAY.md`
+    /// §3.7; `SINGLE_STAKE_ENTRY.md` SV-Q1). The stake builds nothing
+    /// for it. Red edit: answer the shortfall as `required`.
+    #[test]
+    fn a_stake_too_small_to_bond_names_the_shortfall() {
+        use shekyl_engine_core::StakeError;
+        use shekyl_wallet_contract::error::WalletRpcErrorCode;
+
+        let err = crate::error::WalletRpcError::from(StakeError::AmountCannotBond {
+            amount: 300,
+            required: 1_000,
+        });
+        assert_eq!(err.code(), WalletRpcErrorCode::StakeAmountCannotBond);
+        assert!(
+            matches!(
+                err,
+                crate::error::WalletRpcError::StakeAmountCannotBond {
+                    required: 1_000,
+                    shortfall: 700,
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// A cover overflow is an internal fault whose wire message names no
+    /// amount: the cover is what hides the stake on-chain, so it stays in
+    /// the wallet's own log. Red edit: render the error's Display into the
+    /// `InternalError`.
+    #[test]
+    fn a_cover_overflow_keeps_the_amounts_off_the_wire() {
+        use shekyl_engine_core::StakeError;
+        use shekyl_wallet_contract::error::WalletRpcErrorCode;
+
+        let err = crate::error::WalletRpcError::from(StakeError::CoverOverflow {
+            stake: 7_000_001,
+            cover: 3_000_003,
+        });
+        assert_eq!(err.code(), WalletRpcErrorCode::InternalError);
+        let message = err.message();
+        assert!(
+            !message.contains("7000001") && !message.contains("3000003"),
+            "amounts must not reach the wire: {message}"
+        );
     }
 }

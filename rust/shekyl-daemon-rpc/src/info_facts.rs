@@ -151,32 +151,14 @@ pub struct PoolCounts {
     pub unbroadcast: Option<u64>,
 }
 
-/// A pool read's answer, or the state in which the pool has none.
-///
-/// Only the Rust node retires its pool: when the pool's file faults, the
-/// node stops reading the pool until it restarts, while it goes on
-/// following the chain. A read that would need the pool answers
-/// [`PoolState::Retired`] where a reply can carry "no answer" for the pool
-/// alone (`daemon_status`'s counts, `tx_list`'s pool lookups), and
-/// faults where it cannot (`chain_spent`: an unknown pool spend
-/// must not read as unspent).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PoolState<T> {
-    /// The pool answered.
-    Live(T),
-    /// The node has retired its pool.
-    Retired,
-}
-
 /// The reads behind `daemon_status`.
 pub trait InfoFacts: Send + Sync {
     /// The chain at its tip. One chain state: see the module docs.
     fn chain(&self) -> Result<InfoChainFacts, FactsFault>;
     /// The pool's population. With [`PoolScope::WithUnbroadcast`] both
-    /// counts are of one pool state, read under one hold of the pool's lock;
-    /// with [`PoolScope::Broadcast`] the second is not counted at all.
-    /// [`PoolState::Retired`] when the node has retired its pool.
-    fn pool_counts(&self, scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault>;
+    /// counts are of one pool state, read at once; with
+    /// [`PoolScope::Broadcast`] the second is not counted at all.
+    fn pool_counts(&self, scope: PoolScope) -> Result<PoolCounts, FactsFault>;
     /// The chain store's size on disk, in bytes.
     ///
     /// # Errors

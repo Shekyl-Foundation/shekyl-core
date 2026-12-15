@@ -6,7 +6,9 @@
 //! redb-backed `LeafStore` tables and transactional operations.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
+
+use super::held::{check_capture_widths, HeldBody, HeldCaptures};
 
 use redb::backends::InMemoryBackend;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -242,6 +244,15 @@ pub enum PostureDeclaration {
 /// Persistent curve-tree leaf store (redb).
 pub struct LeafStore {
     db: Database,
+    /// The capture table, held in memory and read whole at spend (`CA-7`).
+    /// Changed only after a write to the table commits, by the method that
+    /// wrote it; loaded from the table at open.
+    held: RwLock<HeldCaptures>,
+    /// Every read transaction this store opened, by the method that opened
+    /// it: the test that a spend's assembly reads storage only for the ring
+    /// row reads it (`CA-7`).
+    #[cfg(test)]
+    reads: std::sync::Mutex<Vec<&'static str>>,
 }
 
 impl std::fmt::Debug for LeafStore {
@@ -256,7 +267,7 @@ impl std::fmt::Debug for LeafStore {
 /// **Chunked rather than one `Vec`** because the serving loop holds one
 /// reader per in-flight connection. Materialising a whole segment would
 /// make that endpoint's concurrency cap a multiple of ~3.33 MB resident —
-/// a bound the rule-76 provisioning floor cannot pay, and one nothing in
+/// a bound the rule-176 provisioning floor cannot pay, and one nothing in
 /// the serving contract admits to. Peak cost here is one chunk, so the cap
 /// bounds egress and descriptors, which is what it claims to bound.
 ///
@@ -305,7 +316,7 @@ impl FrozenSegmentBody {
         }
         let leaves_wanted = u64::try_from((max_bytes / LEAF_BYTES).max(1)).expect("chunk fits u64");
         let stop = self.end.min(self.next + leaves_wanted);
-        let txn = self.store.db.begin_read()?;
+        let txn = self.store.read_txn("next_chunk")?;
         let table = txn.open_table(LEAVES_TABLE)?;
         let mut out = Vec::with_capacity(
             usize::try_from(stop - self.next).expect("chunk fits usize") * LEAF_BYTES,
@@ -401,6 +412,14 @@ pub enum StoreError {
         /// Index of the offending entry within the append batch.
         batch_index: usize,
     },
+    /// An append was handed a leaf whose identity carries no amount
+    /// commitment. No leaf is built without one (`try_build_leaf`), and the
+    /// leaf-meta codec refuses a stored row without one, so the store
+    /// refuses to write it rather than write a row its own readers refuse.
+    LeafWithoutCommitment {
+        /// Index of the offending entry within the append batch.
+        batch_index: usize,
+    },
     /// `rollback_to_fork` was asked to roll back above the synced tip —
     /// a caller bug (there is nothing above the tip to roll back), never
     /// a recoverable store state.
@@ -481,6 +500,24 @@ pub enum StoreError {
         /// The store's current sync tip.
         sync_tip: u64,
     },
+    /// A capture was offered at a width its layer does not hold. Every body
+    /// is its layer's full width whatever the chunk's fill
+    /// ([`captured_body_width`](super::held::captured_body_width)), because
+    /// the spend reads every held body by one fixed pattern (`CA-7`). Refused
+    /// before anything is written: a caller bug, not a store state.
+    CaptureNotFullWidth {
+        /// The row the chunk was offered for.
+        end_leaf: u64,
+        /// The chunk's layer.
+        layer: u8,
+        /// The width offered.
+        len: usize,
+    },
+    /// The held captures' lock was poisoned: a panic interrupted a change to
+    /// the held set, so it may no longer equal the capture table. Every read
+    /// of it is refused until the store is opened again, which reloads it
+    /// from the table.
+    HeldCapturesPoisoned,
 }
 
 impl StoreError {
@@ -507,6 +544,7 @@ impl StoreError {
             StoreError::CorruptMeta(_)
             | StoreError::MixedComposition(_)
             | StoreError::InvalidLeafBytes { .. }
+            | StoreError::LeafWithoutCommitment { .. }
             | StoreError::PendingRowMissing { .. }
             | StoreError::DuplicateGindex { .. }
             | StoreError::FrozenSegmentRecordMissing { .. }
@@ -520,7 +558,9 @@ impl StoreError {
             | StoreError::UnrepresentableShardId { .. }
             | StoreError::InvalidRollback { .. }
             | StoreError::PendingGindexCollision { .. }
-            | StoreError::SnapshotBelowSyncTip { .. } => StoreOpenFault::Internal,
+            | StoreError::SnapshotBelowSyncTip { .. }
+            | StoreError::CaptureNotFullWidth { .. }
+            | StoreError::HeldCapturesPoisoned => StoreOpenFault::Internal,
         }
     }
 }
@@ -583,6 +623,33 @@ impl From<redb::DatabaseError> for StoreError {
     }
 }
 
+/// One leaf row, or `None` when both tables lack the position.
+///
+/// A function cannot name redb's table lifetime: `ReadableTable`'s value
+/// type borrows the table. [`LeafStore::read_drained_range`] stops at the
+/// first `None`. One table holding the position and the other not is
+/// [`StoreError::CorruptMeta`].
+macro_rules! read_leaf_slot {
+    ($leaves:expr, $meta:expr, $pos:expr) => {{
+        match ($leaves.get($pos)?, $meta.get($pos)?) {
+            (Some(leaf), Some(meta_row)) => {
+                let stored = decode_stored_leaf_meta(meta_row.value())?;
+                Ok(Some(LeafEntry {
+                    gindex: stored.gindex,
+                    maturity: stored.maturity,
+                    creation_height: stored.creation_height,
+                    leaf: *leaf.value(),
+                    identity: stored.identity,
+                }))
+            }
+            (None, None) => Ok(None),
+            _ => Err(StoreError::CorruptMeta(
+                "leaves/leaf_meta key-set asymmetry",
+            )),
+        }
+    }};
+}
+
 impl LeafStore {
     /// Open (or create) a persistent store at `path`.
     ///
@@ -597,11 +664,17 @@ impl LeafStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let existed = path.as_ref().exists();
         let db = Database::create(path).map_err(StoreError::from)?;
-        let store = Self { db };
+        let store = Self {
+            db,
+            held: RwLock::new(HeldCaptures::default()),
+            #[cfg(test)]
+            reads: std::sync::Mutex::new(Vec::new()),
+        };
         if existed {
             store.check_schema_version()?;
         }
         store.init_tables()?;
+        store.load_held_captures()?;
         Ok(store)
     }
 
@@ -610,9 +683,136 @@ impl LeafStore {
         let db = Database::builder()
             .create_with_backend(InMemoryBackend::new())
             .map_err(StoreError::from)?;
-        let store = Self { db };
+        let store = Self {
+            db,
+            held: RwLock::new(HeldCaptures::default()),
+            #[cfg(test)]
+            reads: std::sync::Mutex::new(Vec::new()),
+        };
         store.init_tables()?;
         Ok(store)
+    }
+
+    /// Load the held captures from the table (`CA-7`): one scan at open,
+    /// so the spend reads no capture row.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] when a row does not decode or a body is
+    /// not its layer's width.
+    fn load_held_captures(&self) -> Result<(), StoreError> {
+        let txn = self.read_txn("load_held_captures")?;
+        let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+        let mut rows = Vec::new();
+        for row in table.iter()? {
+            let (key, value) = row?;
+            rows.push((key.value().to_raw(), decode_captured_chunks(value.value())?));
+        }
+        *self.held_mut()? = HeldCaptures::from_rows(rows)?;
+        Ok(())
+    }
+
+    /// A read transaction, named by the method that opens it so a test can
+    /// see which reads a call made (`take_reads_for_test`, test builds only).
+    fn read_txn(
+        &self,
+        site: &'static str,
+    ) -> Result<redb::ReadTransaction, redb::TransactionError> {
+        #[cfg(test)]
+        self.reads
+            .lock()
+            .expect("the tests do not poison the lock")
+            .push(site);
+        #[cfg(not(test))]
+        let _ = site;
+        self.db.begin_read()
+    }
+
+    /// The read transactions opened since the last call, by method.
+    #[cfg(test)]
+    pub(crate) fn take_reads_for_test(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.reads.lock().expect("the tests do not poison the lock"))
+    }
+
+    /// The held captures, for a change after a write commits.
+    fn held_mut(&self) -> Result<RwLockWriteGuard<'_, HeldCaptures>, StoreError> {
+        self.held
+            .write()
+            .map_err(|_| StoreError::HeldCapturesPoisoned)
+    }
+
+    /// Hold the rows a merge just committed.
+    fn hold_merged(&self, rows: &[(TreePosition, Vec<CapturedChunk>)]) -> Result<(), StoreError> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let mut held = self.held_mut()?;
+        for (end_leaf, chunks) in rows {
+            held.merge(end_leaf.to_raw(), chunks);
+        }
+        Ok(())
+    }
+
+    /// Each target's body at `layer` from the held captures, by one pass
+    /// over every held body ([`HeldCaptures::select`]): the spend's only
+    /// read of the captures, and no table read.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::HeldCapturesPoisoned`] when the held set may no longer
+    /// equal the table.
+    pub(crate) fn held_bodies(
+        &self,
+        layer: u8,
+        targets: &[u64],
+    ) -> Result<Vec<HeldBody>, StoreError> {
+        let held = self
+            .held
+            .read()
+            .map_err(|_| StoreError::HeldCapturesPoisoned)?;
+        Ok(held.select(layer, targets))
+    }
+
+    /// Every captured `(end_leaf, layer)`, from the held set: no table read
+    /// ([`crate::CurveTreeClient::sweep_captures`]'s candidates).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::HeldCapturesPoisoned`] when the held set may no longer
+    /// equal the table.
+    pub(crate) fn held_capture_keys(&self) -> Result<Vec<(u64, u8)>, StoreError> {
+        let held = self
+            .held
+            .read()
+            .map_err(|_| StoreError::HeldCapturesPoisoned)?;
+        Ok(held.keys())
+    }
+
+    /// The held captures as table rows, for the mirror tests.
+    #[cfg(test)]
+    pub(crate) fn held_rows_for_test(&self) -> Vec<(u64, Vec<CapturedChunk>)> {
+        self.held
+            .read()
+            .expect("the tests do not poison the lock")
+            .rows()
+    }
+
+    /// The capture table's rows, decoded, for the mirror tests.
+    #[cfg(test)]
+    pub(crate) fn capture_rows_for_test(&self) -> Vec<(u64, Vec<CapturedChunk>)> {
+        let txn = self.db.begin_read().expect("read txn");
+        let table = txn.open_table(CAPTURED_CHUNKS_TABLE).expect("table");
+        table
+            .iter()
+            .expect("iter")
+            .map(|row| {
+                let (key, value) = row.expect("row");
+                (
+                    key.value().to_raw(),
+                    decode_captured_chunks(value.value()).expect("row decodes"),
+                )
+            })
+            .collect()
     }
 
     /// Read-and-check the schema version of an existing store, in a read
@@ -620,7 +820,7 @@ impl LeafStore {
     /// cell — or without a meta table at all — is the implicit version-1
     /// (CT-1/CT-2) layout.
     fn check_schema_version(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("check_schema_version")?;
         let found = match txn.open_table(META_TABLE) {
             Ok(meta) => meta
                 .get(META_SCHEMA_VERSION)?
@@ -687,12 +887,13 @@ impl LeafStore {
         txn.delete_table(FRONTIER_SNAPSHOTS_TABLE)?;
         txn.delete_table(META_TABLE)?;
         txn.commit()?;
+        self.held_mut()?.clear();
         self.init_tables()
     }
 
     /// Drained leaf count in the store.
     pub fn leaf_count(&self) -> Result<u64, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("leaf_count")?;
         let meta = txn.open_table(META_TABLE)?;
         Ok(meta.get(META_LEAF_COUNT)?.map(|v| v.value()).unwrap_or(0))
     }
@@ -708,7 +909,7 @@ impl LeafStore {
     /// quietly report as zero. The serving host's staleness reading relies
     /// on this (`shekyl-p-host`'s `Staleness::RolledBack`).
     pub fn sync_tip_height(&self) -> Result<BlockHeight, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("sync_tip_height")?;
         let meta = txn.open_table(META_TABLE)?;
         Ok(BlockHeight::from_raw(
             meta.get(META_SYNC_TIP)?.map(|v| v.value()).unwrap_or(0),
@@ -758,7 +959,7 @@ impl LeafStore {
     /// exists to report the prefix, not to trust a value the prefix cannot
     /// have. Same decoder as `verify_frozen_tail`.
     pub fn next_freeze_seg(&self) -> Result<u64, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("next_freeze_seg")?;
         let meta = txn.open_table(META_TABLE)?;
         next_freeze_seg_in(&meta)
     }
@@ -767,7 +968,7 @@ impl LeafStore {
     /// [`Self::set_prune_disabled`]. Absent reads `false`: a store that
     /// never declared the posture prunes as before.
     pub fn prune_disabled(&self) -> Result<bool, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("prune_disabled")?;
         let meta = txn.open_table(META_TABLE)?;
         prune_disabled_in(&meta)
     }
@@ -807,7 +1008,7 @@ impl LeafStore {
         // every tick, and the only transition is false→true, so an
         // already-declared store answers with an MVCC read — no write
         // serialization, no commit. The durable write happens exactly
-        // once. This matters at the provisioning floor (rule 76): a
+        // once. This matters at the provisioning floor (rule 176): a
         // needless per-refresh fsync is flash wear on the Pi-class
         // devices a foundation node may run on. The read-then-write race
         // is benign — a concurrent declaration can only have written the
@@ -848,7 +1049,7 @@ impl LeafStore {
     ///
     /// Store failure.
     pub fn pruned_frozen_segments(&self) -> Result<Vec<u64>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("pruned_frozen_segments")?;
         let frozen = txn.open_table(FROZEN_SEGMENTS_TABLE)?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let e = leaves_per_segment() as u64;
@@ -913,7 +1114,7 @@ impl LeafStore {
     ///
     /// Store I/O opening the read transaction or the pinned-segment table.
     pub fn members_missing_pins(&self, shard_ids: &[u64]) -> Result<Vec<u64>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("members_missing_pins")?;
         let pinned = txn.open_table(PINNED_SEGMENTS_TABLE)?;
         let mut missing = Vec::new();
         for &shard_id in shard_ids {
@@ -961,7 +1162,9 @@ impl LeafStore {
     ///
     /// Leaf bytes in both `drained` and `pending_added` are validated as
     /// four canonical Selene scalars ([`StoreError::InvalidLeafBytes`],
-    /// `batch_index` counting `drained` first, then `pending_added`). Any
+    /// `batch_index` counting `drained` first, then `pending_added`), and
+    /// each entry must carry its amount commitment
+    /// ([`StoreError::LeafWithoutCommitment`], counted the same way). Any
     /// error aborts the whole transaction — no delta partially lands.
     ///
     /// All-empty deltas still advance the tip and freeze clock, exactly
@@ -1055,6 +1258,9 @@ impl LeafStore {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes { batch_index });
                 }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment { batch_index });
+                }
                 let pos = TreePositionKey::from_raw(leaf_count);
                 leaves.insert(pos, &entry.leaf)?;
                 leaf_meta.insert(pos, &encode_leaf_meta(entry))?;
@@ -1073,6 +1279,11 @@ impl LeafStore {
             for (offset, entry) in pending_added.iter().enumerate() {
                 if !leaf_bytes_are_canonical(&entry.leaf) {
                     return Err(StoreError::InvalidLeafBytes {
+                        batch_index: drained.len() + offset,
+                    });
+                }
+                if entry.identity.commitment.is_none() {
+                    return Err(StoreError::LeafWithoutCommitment {
                         batch_index: drained.len() + offset,
                     });
                 }
@@ -1121,7 +1332,7 @@ impl LeafStore {
             meta.insert(META_NEXT_FREEZE_SEG, &next_freeze_seg)?;
         }
         txn.commit()?;
-        Ok(())
+        self.hold_merged(captures)
     }
 
     /// Write `height`'s frontier snapshot and drop everything that has
@@ -1180,7 +1391,7 @@ impl LeafStore {
     /// would make a ring that never captured anything indistinguishable from
     /// one that is working.
     pub fn frontier_snapshot_at(&self, height: BlockHeight) -> Result<Option<Vec<u8>>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("frontier_snapshot_at")?;
         let ring = txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
         Ok(ring
             .get(BlockHeightKey::from(height))?
@@ -1225,7 +1436,7 @@ impl LeafStore {
     /// claim coverage for every height in the window including the ones a
     /// pre-ring store never wrote.
     pub fn frontier_snapshot_span(&self) -> Result<Option<(BlockHeight, BlockHeight)>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("frontier_snapshot_span")?;
         let ring = txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
         let Some(first) = ring.first()? else {
             return Ok(None);
@@ -1247,7 +1458,7 @@ impl LeafStore {
     /// [`StoreError::CorruptMeta`] — no skip-and-continue, a corrupt
     /// pending row is a hard error, not a silently dropped output.
     pub fn read_pending_candidates(&self) -> Result<Vec<LeafEntry>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("read_pending_candidates")?;
         let pending = txn.open_table(PENDING_TABLE)?;
         let mut out = Vec::new();
         for row in pending.iter()? {
@@ -1282,7 +1493,7 @@ impl LeafStore {
     ///   design-doc assumption into a precondition verified on every
     ///   resume, at one comparison per row.
     pub fn read_drained_entries(&self) -> Result<Vec<LeafEntry>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("read_drained_entries")?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let meta = txn.open_table(LEAF_META_TABLE)?;
         let mut out = Vec::new();
@@ -1402,7 +1613,7 @@ impl LeafStore {
         if leaf_count == 0 {
             return Ok(selene_hash_init());
         }
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("root_at_count")?;
         // Bounds check and leaf reads share the one read txn (one snapshot).
         let stored = {
             let meta = txn.open_table(META_TABLE)?;
@@ -1467,6 +1678,7 @@ impl LeafStore {
             ring.retain(|_, _| false)?;
         }
         txn.commit()?;
+        self.held_mut()?.truncate_from(pos.to_raw());
         Ok(())
     }
 
@@ -1775,6 +1987,7 @@ impl LeafStore {
             }
         }
         txn.commit()?;
+        self.held_mut()?.truncate_from(partition);
         Ok(())
     }
 
@@ -1933,13 +2146,13 @@ impl LeafStore {
     /// Without it a pin from a previous session — or from before a holdings
     /// drop — is invisible, and invisible pins are exactly the leak
     /// `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.7 item 5 prices at ~13.6 GB
-    /// against a rule-76 Pi-4 floor.
+    /// against a rule-176 Pi-4 floor.
     ///
     /// # Errors
     ///
     /// [`StoreError`] on a read fault.
     pub fn pinned_shard_ids(&self) -> Result<Vec<u64>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("pinned_shard_ids")?;
         let pinned = txn.open_table(PINNED_SEGMENTS_TABLE)?;
         pinned
             .iter()?
@@ -2096,7 +2309,7 @@ impl LeafStore {
             merge_captured_chunks(&txn, *end_leaf, chunks)?;
         }
         txn.commit()?;
-        Ok(())
+        self.hold_merged(rows)
     }
 
     /// Remove the leaf **and** meta rows at `position`, leaving
@@ -2156,6 +2369,9 @@ impl LeafStore {
             )?;
         }
         txn.commit()?;
+        let mut held = self.held_mut()?;
+        held.remove_row(end_leaf.to_raw());
+        held.merge(end_leaf.to_raw(), chunks);
         Ok(())
     }
 
@@ -2176,6 +2392,7 @@ impl LeafStore {
             drop(table.remove(TreePositionKey::from(end_leaf))?);
         }
         txn.commit()?;
+        self.held_mut()?.remove_row(end_leaf.to_raw());
         Ok(())
     }
 
@@ -2215,7 +2432,65 @@ impl LeafStore {
         let txn = self.db.begin_write()?;
         merge_captured_chunks(&txn, end_leaf, chunks)?;
         txn.commit()?;
-        Ok(())
+        self.hold_merged(&[(end_leaf, chunks.to_vec())])
+    }
+
+    /// Delete the named layers' bodies at each `end_leaf`, in **one**
+    /// transaction, and the row itself once it holds no layer; returns how
+    /// many bodies were deleted.
+    ///
+    /// The sweep's delete ([`crate::CurveTreeClient::sweep_captures`]): the
+    /// caller has already left out every `(end_leaf, layer)` a remaining
+    /// owned output is due, so this deletes what it is told. A layer the row does not hold, or a
+    /// row that is not there, is nothing to delete and not an error, so a
+    /// release offered twice deletes once. The held set drops the same
+    /// bodies after the commit.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::CorruptMeta`] if a row does not decode;
+    /// [`StoreError::HeldCapturesPoisoned`] if the held set cannot follow
+    /// the commit; [`StoreError`] on a read or write failure, which
+    /// abandons the whole release.
+    pub fn release_captured_layers(
+        &self,
+        rows: &[(TreePosition, Vec<u8>)],
+    ) -> Result<usize, StoreError> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut deleted = 0usize;
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
+            for (end_leaf, layers) in rows {
+                let key = TreePositionKey::from(*end_leaf);
+                let Some(held) = table
+                    .get(key)?
+                    .map(|v| decode_captured_chunks(v.value()))
+                    .transpose()?
+                else {
+                    continue;
+                };
+                let before = held.len();
+                let kept: Vec<CapturedChunk> = held
+                    .into_iter()
+                    .filter(|chunk| !layers.contains(&chunk.layer))
+                    .collect();
+                deleted += before - kept.len();
+                if kept.is_empty() {
+                    drop(table.remove(key)?);
+                } else if kept.len() != before {
+                    table.insert(key, encode_captured_chunks(&kept).as_slice())?;
+                }
+            }
+        }
+        txn.commit()?;
+        let mut held = self.held_mut()?;
+        for (end_leaf, layers) in rows {
+            held.remove_layers(end_leaf.to_raw(), layers);
+        }
+        Ok(deleted)
     }
 
     /// Drained entries at positions `start..=end`, in position order.
@@ -2241,34 +2516,17 @@ impl LeafStore {
         start: TreePosition,
         end: TreePosition,
     ) -> Result<Vec<LeafEntry>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("read_drained_range")?;
         let leaves = txn.open_table(LEAVES_TABLE)?;
         let meta = txn.open_table(LEAF_META_TABLE)?;
         let mut out = Vec::new();
         for raw in start.to_raw()..=end.to_raw() {
             let pos = TreePositionKey::from_raw(raw);
-            match (leaves.get(pos)?, meta.get(pos)?) {
-                (Some(leaf), Some(meta_row)) => {
-                    let stored = decode_stored_leaf_meta(meta_row.value())?;
-                    out.push(LeafEntry {
-                        gindex: stored.gindex,
-                        maturity: stored.maturity,
-                        creation_height: stored.creation_height,
-                        leaf: *leaf.value(),
-                        identity: stored.identity,
-                    });
-                }
-                // Absence of BOTH is the end of the drained range, which a
+            match read_leaf_slot!(leaves, meta, pos)? {
+                Some(entry) => out.push(entry),
+                // Absence of both is the end of the drained range, which a
                 // caller sizing a chunk against a partial tail should see.
-                (None, None) => break,
-                // One table holding a position the other does not is the
-                // asymmetry `read_drained_entries` refuses across the whole
-                // table; this refuses it across the range it reads.
-                _ => {
-                    return Err(StoreError::CorruptMeta(
-                        "leaves/leaf_meta key-set asymmetry",
-                    ))
-                }
+                None => break,
             }
         }
         Ok(out)
@@ -2283,7 +2541,7 @@ impl LeafStore {
         &self,
         end_leaf: TreePosition,
     ) -> Result<Vec<CapturedChunk>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("captured_chunks")?;
         let table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
         match table.get(TreePositionKey::from(end_leaf))? {
             Some(v) => decode_captured_chunks(v.value()),
@@ -2293,7 +2551,7 @@ impl LeafStore {
 
     /// Read frozen segment record, if present.
     pub fn frozen_segment(&self, id: SegmentId) -> Result<Option<FrozenSegmentRecord>, StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("frozen_segment")?;
         let frozen = txn.open_table(FROZEN_SEGMENTS_TABLE)?;
         Ok(frozen.get(id)?.map(|v| decode_frozen_segment(v.value())))
     }
@@ -2331,7 +2589,7 @@ impl LeafStore {
         let e = leaves_per_segment() as u64;
         let start = u64::from(id.0) * e;
         {
-            let txn = self.db.begin_read()?;
+            let txn = self.read_txn("open_frozen_segment_body")?;
             let frozen = txn.open_table(FROZEN_SEGMENTS_TABLE)?;
             if frozen.get(id)?.is_none() {
                 return Ok(None);
@@ -2360,7 +2618,7 @@ impl LeafStore {
     /// checks after `rollback_to_fork`. This is intentionally O(one
     /// segment), not a full-store scan.
     pub(crate) fn verify_frozen_tail(&self) -> Result<(), StoreError> {
-        let txn = self.db.begin_read()?;
+        let txn = self.read_txn("verify_frozen_tail")?;
         let next_freeze_seg = {
             let meta = txn.open_table(META_TABLE)?;
             next_freeze_seg_in(&meta)?
@@ -2437,6 +2695,7 @@ fn merge_captured_chunks(
     if chunks.is_empty() {
         return Ok(());
     }
+    check_capture_widths(end_leaf.to_raw(), chunks)?;
     let key = TreePositionKey::from(end_leaf);
     let mut table = txn.open_table(CAPTURED_CHUNKS_TABLE)?;
     let mut merged = match table.get(key)? {
@@ -2780,13 +3039,17 @@ fn decode_stored_leaf_meta(buf: &[u8; 192]) -> Result<StoredLeafMeta, StoreError
         BlockHeight::from_raw(u64::from_be_bytes(buf[8..16].try_into().expect("8 bytes")));
     let mut output_key = [0u8; 32];
     output_key.copy_from_slice(&buf[16..48]);
+    // Every row this codec stores is a leaf, drained or pending, and
+    // `try_build_leaf` builds no leaf for an output without a commitment.
+    // So a row without one is not a row this store writes: refused here,
+    // once, for every reader (the spend's leaf read included).
     let commitment = match buf[48] {
-        0 => None,
         1 => {
             let mut c = [0u8; 32];
             c.copy_from_slice(&buf[49..81]);
             Some(c)
         }
+        0 => return Err(StoreError::CorruptMeta("a leaf row has no commitment")),
         _ => return Err(StoreError::CorruptMeta("invalid leaf commitment tag")),
     };
     let mut cm = [0u8; 32];
@@ -2919,13 +3182,13 @@ mod tests {
     }
     use crate::segment::leaves_per_segment;
     use crate::types::OutputIdentity;
-    use ciphersuite::{
+    use rand_chacha::rand_core::{RngCore, SeedableRng};
+    use rand_chacha::ChaCha20Rng;
+    use shekyl_ciphersuite::{
         group::ff::{Field, PrimeField},
         Ciphersuite,
     };
-    use helioselene::Selene;
-    use rand_chacha::rand_core::{RngCore, SeedableRng};
-    use rand_chacha::ChaCha20Rng;
+    use shekyl_helioselene::Selene;
 
     fn sample_entry(gindex: u64, maturity: u64) -> LeafEntry {
         LeafEntry {
@@ -2942,6 +3205,27 @@ mod tests {
                 target: TargetKind::TaggedKey,
             },
         }
+    }
+
+    #[test]
+    fn append_drained_refuses_a_leaf_without_a_commitment() {
+        // The codec refuses such a row on read, so the store refuses to
+        // write one; the failed batch leaves no partial state.
+        let store = LeafStore::open_ephemeral().unwrap();
+        let mut bad = sample_entry(1, 0);
+        bad.identity.commitment = None;
+        let err = store
+            .append_drained(&[sample_entry(0, 0), bad], BlockHeight::from_raw(1))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::LeafWithoutCommitment { batch_index: 1 }
+        ));
+        assert_eq!(
+            store.leaf_count().unwrap(),
+            0,
+            "aborted batch must not partially land"
+        );
     }
 
     #[test]
@@ -3599,13 +3883,8 @@ mod tests {
         rng.fill_bytes(&mut output_key);
         let mut cm = [0u8; 32];
         rng.fill_bytes(&mut cm);
-        let commitment = if rng.next_u32().is_multiple_of(2) {
-            let mut c = [0u8; 32];
-            rng.fill_bytes(&mut c);
-            Some(c)
-        } else {
-            None
-        };
+        let mut commitment = [0u8; 32];
+        rng.fill_bytes(&mut commitment);
         let target = match rng.next_u32() % 3 {
             0 => TargetKind::TaggedKey,
             1 => TargetKind::Key,
@@ -3618,7 +3897,7 @@ mod tests {
             leaf: random_canonical_leaf(rng),
             identity: OutputIdentity {
                 output_key: crate::types::OneTimePubkey::from_bytes(output_key),
-                commitment: commitment.map(crate::types::CommitmentBytes::from_bytes),
+                commitment: Some(crate::types::CommitmentBytes::from_bytes(commitment)),
                 cm,
                 target,
             },
@@ -3769,6 +4048,20 @@ mod tests {
         buf[48] = 2;
         let err = decode_stored_leaf_meta(&buf).unwrap_err();
         assert!(matches!(err, StoreError::CorruptMeta(_)));
+    }
+
+    #[test]
+    fn decode_leaf_meta_refuses_a_row_without_a_commitment() {
+        // A leaf always has a commitment, so a row without one is corrupt:
+        // refused at the codec, never handed to a reader that would expect
+        // it (the spend's leaf read reads closed chunks' rows too).
+        let mut buf = encode_leaf_meta(&sample_entry(0, 0));
+        buf[48] = 0;
+        let err = decode_stored_leaf_meta(&buf).unwrap_err();
+        assert!(matches!(
+            err,
+            StoreError::CorruptMeta("a leaf row has no commitment")
+        ));
     }
 
     #[test]
@@ -4142,6 +4435,99 @@ mod tests {
         assert_eq!(store.next_freeze_seg().unwrap(), 3);
         assert!(store.frozen_segment(SegmentId(2)).unwrap().is_some());
         assert!(store.frozen_segment(SegmentId(3)).unwrap().is_none());
+    }
+
+    /// A store opened on a file holds the captures its table holds
+    /// (`CA-7`): the held set is loaded at open, so a resumed wallet's spend
+    /// reads no capture row.
+    #[test]
+    fn a_reopened_store_holds_its_table_captures() {
+        let width = |layer| super::super::held::captured_body_width(layer);
+        let rows = vec![
+            (
+                37,
+                vec![CapturedChunk {
+                    layer: 0,
+                    bytes: vec![1u8; width(0)],
+                }],
+            ),
+            (
+                683,
+                vec![
+                    CapturedChunk {
+                        layer: 0,
+                        bytes: vec![2u8; width(0)],
+                    },
+                    CapturedChunk {
+                        layer: 1,
+                        bytes: vec![3u8; width(1)],
+                    },
+                ],
+            ),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.redb");
+        {
+            let store = LeafStore::open(&path).unwrap();
+            let keyed: Vec<_> = rows
+                .iter()
+                .map(|(end_leaf, chunks)| (TreePosition::from_raw(*end_leaf), chunks.clone()))
+                .collect();
+            store.merge_captured_chunk_rows(&keyed).unwrap();
+            assert_eq!(store.held_rows_for_test(), rows);
+        }
+        let reopened = LeafStore::open(&path).unwrap();
+        assert_eq!(reopened.held_rows_for_test(), rows);
+        assert_eq!(reopened.capture_rows_for_test(), rows);
+    }
+
+    /// A release deletes exactly the named layers, drops a row once it is
+    /// empty, ignores what is not there, and the held set and a reopened
+    /// store agree with the table after it (`CA-7`).
+    #[test]
+    fn a_release_deletes_the_named_layers_and_an_emptied_row() {
+        let width = |layer| super::super::held::captured_body_width(layer);
+        let chunk = |layer, fill| CapturedChunk {
+            layer,
+            bytes: vec![fill; width(layer)],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.redb");
+        {
+            let store = LeafStore::open(&path).unwrap();
+            store
+                .merge_captured_chunk_rows(&[
+                    (TreePosition::from_raw(37), vec![chunk(0, 1)]),
+                    (TreePosition::from_raw(683), vec![chunk(0, 2), chunk(1, 3)]),
+                ])
+                .unwrap();
+            let deleted = store
+                .release_captured_layers(&[
+                    // Layer 0 of a two-layer row: the row stays.
+                    (TreePosition::from_raw(683), vec![0]),
+                    // The only layer: the row goes.
+                    (TreePosition::from_raw(37), vec![0]),
+                    // Nothing held here, at either key.
+                    (TreePosition::from_raw(721), vec![0]),
+                    (TreePosition::from_raw(683), vec![2]),
+                ])
+                .unwrap();
+            assert_eq!(deleted, 2, "two bodies were held under the named layers");
+            let left = vec![(683, vec![chunk(1, 3)])];
+            assert_eq!(store.capture_rows_for_test(), left);
+            assert_eq!(store.held_rows_for_test(), left);
+            assert_eq!(
+                store
+                    .release_captured_layers(&[(TreePosition::from_raw(683), vec![0])])
+                    .unwrap(),
+                0,
+                "a release offered twice deletes once"
+            );
+        }
+        let reopened = LeafStore::open(&path).unwrap();
+        let left = vec![(683, vec![chunk(1, 3)])];
+        assert_eq!(reopened.capture_rows_for_test(), left);
+        assert_eq!(reopened.held_rows_for_test(), left);
     }
 
     /// The cursor is persisted state, not session state: it survives a
@@ -4599,7 +4985,7 @@ mod tests {
         let end = 40_u64;
         let chunks = vec![CapturedChunk {
             layer: 1,
-            bytes: vec![7u8; 32],
+            bytes: vec![7u8; super::super::held::captured_body_width(1)],
         }];
 
         // Above the edge: the chunk's last leaf survives, so the chunk does.
@@ -4614,6 +5000,7 @@ mod tests {
             chunks,
             "a cut whose first removed position is end_leaf + 1 leaves the chunk whole"
         );
+        assert_eq!(keep.held_rows_for_test(), keep.capture_rows_for_test());
 
         // At the edge: the chunk's last leaf is removed, so the chunk is not
         // final any more.
@@ -4629,6 +5016,10 @@ mod tests {
                 .is_empty(),
             "a cut whose first removed position IS end_leaf takes the chunk's last leaf, \
              so the capture must go"
+        );
+        assert!(
+            drop.held_rows_for_test().is_empty(),
+            "the held set drops it too"
         );
     }
 

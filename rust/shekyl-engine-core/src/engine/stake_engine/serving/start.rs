@@ -13,7 +13,7 @@ use super::task::{
     spawn_serving_task, ServingConfig, CLAIM_SOURCE_TIMEOUT, SERVING_MAX_STREAMS,
     SERVING_VIRTUAL_PORT,
 };
-use super::tor_config::{tor_service_config, TorConfigError};
+use super::tor_config::{tor_service_config, TorConfigError, TorFile};
 use super::ServingHandle;
 
 /// Why a staker's serving host could not be started.
@@ -40,22 +40,6 @@ pub enum ServingStartError {
     /// `StakeEngineError` (same shape as `PScanStartError::LoadFailed`).
     #[error("the persona's serving identity is unavailable")]
     Identity(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// The daemon this wallet talks to is not on loopback, so there is no
-    /// persona-isolated transport to derive the serve-set over.
-    ///
-    /// Serving currently requires an **own node** — which is the documented
-    /// privacy default (SP-T2: "run-your-own-node is the privacy default"), and
-    /// the ② remote posture that would lift this is the unbuilt 2c
-    /// config-source slice. Refused loudly with the remedy named rather than
-    /// silently serving a set derived over the principal's shared connection.
-    ///
-    /// The source may name the refused URL; do not stringify it onto a client
-    /// surface.
-    #[error(
-        "serving derives its shard set over a persona-isolated transport, which \
-         currently requires your own node on loopback"
-    )]
-    DaemonNotLoopback(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// A serving host is already running for this wallet — the single-flight
     /// slot is held. Two hosts would publish the same onion and fight over
     /// one Tor data directory.
@@ -81,11 +65,12 @@ where
     /// active persona** — the lifecycle auto-start, sibling to
     /// [`start_pscan_if_staker`](Self::start_pscan_if_staker).
     ///
-    /// Returns `Ok(None)` for a non-staker, and for a staker with no *active*
-    /// persona: there is nothing to serve until one is activated, and
-    /// first-stake mid-session already collapses onto reopen under Model D, so
-    /// the serving start follows the same rule rather than inventing a
-    /// mid-session activation hook.
+    /// Returns `Ok(None)` for a non-staker, and for a staker with no serving
+    /// persona: there is nothing to serve until one begins, at its due or at
+    /// an open that finds its bond (`SINGLE_STAKE_ENTRY.md` SV-Q4). The
+    /// cadence driver's serving-liveness leg calls this on every chain
+    /// advance, so a persona that begins mid-session is served from the next
+    /// one.
     ///
     /// The returned [`ServingHandle`] parks with the **engine cadence driver**
     /// (`CadenceHandle::adopt_serving`) for the wallet's open lifetime: the
@@ -112,19 +97,18 @@ where
     /// corpus is, and a host that refused to start would have to be started
     /// by something later noticing — the polling nobody writes.
     ///
-    /// # The daemon endpoint is the caller's
+    /// # The daemon is the wallet's own
     ///
-    /// The serve-set is derived over a persona-isolated transport, and the
-    /// wallet's daemon address lives with the embedder rather than on the
-    /// `Engine` — the same shape `submit_emission_claim` already uses for the
-    /// claim path. The caller passes the address it already holds; this method
-    /// builds the ① local-posture transport from it and refuses anything that
-    /// is not loopback.
+    /// The serve-set is read from the wallet's daemon, re-bounded for the
+    /// claim source ([`DaemonEngine::bounded`](crate::engine::traits::DaemonEngine::bounded)):
+    /// this computer, or an enrolled channel, through the wallet's one
+    /// connection (RT-W12). A refusal on it reaches the serving host's reads,
+    /// whose tip refresher retries.
     ///
     /// # No filesystem I/O under the engine lock
     ///
     /// The read borrow clones spawn inputs (stake handle, curve-tree handle,
-    /// wallet path, device prefs). Directory creation and the loopback
+    /// wallet path). Directory creation and the loopback
     /// transport constructor run after the lock is released — the same
     /// discipline [`start_pscan`](Self::start_pscan) documents.
     ///
@@ -138,15 +122,18 @@ where
     /// the embedder's open-time start and the cadence driver's
     /// serving-liveness leg, and losing it means the other starter won — one
     /// host is up either way.
+    ///
+    /// `tor_file` is the serving host's `tor-file` option, resolved when the
+    /// host read its options ([`TorFile`]).
     pub async fn start_serving_if_staker(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
+        tor_file: &TorFile,
     ) -> Result<Option<ServingHandle>, ServingStartError> {
         // Brief read borrow: clone the spawn inputs. Filesystem work stays
         // outside this lock — `tor_service_config` creates and chmods a
         // directory, and holding the engine `RwLock` across that would stall
         // every other reader on disk.
-        let (stake, curve_tree, base_path, device) = {
+        let (stake, curve_tree, base_path, synced_height, alarms, claim_rpc) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -155,24 +142,51 @@ where
                 }
                 None => return Ok(None),
             };
+            let ledger = std::sync::Arc::clone(&g.ledger);
+            let synced_height: super::task::SyncedHeight =
+                std::sync::Arc::new(move || ledger.synced_height());
             (
                 stake,
                 g.curve_tree.clone(),
                 g.persistence().base_path().to_path_buf(),
-                g.prefs().device.clone(),
+                synced_height,
+                g.operator_alarms(),
+                g.daemon().bounded(CLAIM_SOURCE_TIMEOUT),
             )
         };
 
-        let tor = tor_service_config(&base_path, &device).map_err(ServingStartError::TorConfig)?;
+        let tor = tor_service_config(&base_path, tor_file).map_err(ServingStartError::TorConfig)?;
 
         let Some(active) = stake
             .active_persona()
             .await
             .map_err(|e| ServingStartError::Identity(Box::new(e)))?
         else {
-            // A staker with no active persona has nothing to serve yet.
+            // A staker with no serving persona has nothing to serve yet.
             return Ok(None);
         };
+        // A saved stop is final (SV-Q5): a persona the ledger holds stopped
+        // is not served, whatever the serving slot still says. The slot
+        // still naming it means the stop's own `end_serving` did not reach
+        // the stake engine; it is ended here, or the next due stake would
+        // wait on it for good. The serving leg runs this on every chain
+        // advance, so a refusal now is retried.
+        if self_arc
+            .read()
+            .await
+            .ledger
+            .stopped_slots()
+            .contains(&active.p_slot.index())
+        {
+            if let Err(error) = stake.end_serving(active.p_slot).await {
+                tracing::warn!(
+                    %error,
+                    "staking: a stopped persona is still on the serving slot and could not be \
+                     taken off it; the serving leg tries again at the next block"
+                );
+            }
+            return Ok(None);
+        }
 
         // The serving host reads bodies by message to the body store's
         // owning actor, chunk by chunk, through a weak reference: it holds
@@ -183,13 +197,13 @@ where
             std::sync::Arc::new(stake.bodies.reads());
 
         // Claim only once we know we will start a host. An idle staker must
-        // not occupy the slot; a second start after activation must.
-        let slot_guard = {
+        // not occupy the lane; a second start while one serves must.
+        let lane = {
             let g = self_arc.read().await;
             g.open_slots
                 .serving
-                .try_claim()
-                .ok_or(ServingStartError::AlreadyRunning)?
+                .try_claim(active.p_slot)
+                .map_err(|super::lane::LaneBusy| ServingStartError::AlreadyRunning)?
         };
 
         let identity = stake
@@ -203,17 +217,7 @@ where
                 .map_err(|e| ServingStartError::Identity(Box::new(e)))?,
         );
 
-        // ① local posture. `LocalNodeRpc` refuses a non-loopback URL by
-        // construction, so the refusal below is the type's, not a check here.
-        let claim_rpc = crate::engine::prpc::LocalNodeRpc::new(daemon, CLAIM_SOURCE_TIMEOUT)
-            .await
-            .map_err(|e| ServingStartError::DaemonNotLoopback(Box::new(e)))?;
-
-        // The `SF-D5` gate's height (`WSS-24`), on the same loopback transport,
-        // cloned rather than re-derived: one construction, one loopback proof,
-        // and no second place that could be pointed somewhere else. (The
-        // circled numerals elsewhere in this file number the *postures*, not
-        // these steps — this is still ① local.)
+        // The `SF-D5` gate's height (`WSS-24`), on this same reader.
         //
         // Both timings come off the block target, which is already
         // single-sourced here for the staleness bound below.
@@ -224,11 +228,18 @@ where
         // stamped, or known unstampable, before a caller can observe a started
         // persona. A failure is not fatal — the refresher retries on its
         // cadence and an unstamped cache refuses, which is the safe direction.
-        let _first_reading = daemon_tip::refresh_tip_once(&claim_rpc, &tip).await;
+        //
+        // It is also the read "at once on a start": the serving task holds
+        // the host's start until the cache answers (`tip_gate`), and a
+        // daemon already following the chain releases it here, with no
+        // polling interval to wait out.
+        let (tip_source, tip_feed) = super::tip_gate::tip_channel();
+        tip_source.publish(daemon_tip::refresh_tip_once(&claim_rpc, &tip).await);
         tokio::spawn(daemon_tip::run_daemon_tip_refresher(
             claim_rpc.clone(),
             std::sync::Arc::downgrade(&tip),
             daemon_tip::tip_refresh_interval(block_target),
+            tip_source,
         ));
 
         let pinner = crate::engine::stake_engine::serve_set_source::EngineServeSetPinner::new(
@@ -241,6 +252,7 @@ where
         Ok(Some(spawn_serving_task(
             tor,
             PersonaServing {
+                slot: active.p_slot,
                 identity,
                 virtual_port: SERVING_VIRTUAL_PORT,
                 max_streams: SERVING_MAX_STREAMS,
@@ -262,7 +274,10 @@ where
                 bodies,
             },
             pinner,
-            std::sync::Arc::new(shekyl_operator_alarm::OperatorAlarms::new()),
+            // The engine's board, not one per start: a restart of the host
+            // must not drop a fault still awaiting acknowledgment, and a
+            // reader finds every condition in one place.
+            alarms,
             ServingConfig::production(
                 crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE,
                 // Single-sourced from the same place the submit driver's
@@ -275,8 +290,16 @@ where
             // store grows on. Tor's data dir is deliberately not used:
             // it can be a different mount, and the disk that matters
             // is the one the corpus lands on.
-            base_path.clone(),
-            slot_guard,
+            super::task::ServingSite {
+                store_fs_path: base_path.clone(),
+                // `caught_up` compares the bond record's height with how far
+                // this wallet has synced (`WSS-Q18`), read from the engine's
+                // ledger without holding the engine.
+                synced_height,
+                admission: super::admission::Admission::of_process(),
+                tip_feed,
+            },
+            lane,
         )))
     }
 }
@@ -302,19 +325,17 @@ mod tests {
     }
 
     async fn activate(engine: &Engine<SoloSigner>, slot: u32) {
-        crate::engine::test_support::activate_persona(engine, slot).await;
+        crate::engine::test_support::serve_persona(engine, slot).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn start_serving_if_staker_is_none_for_a_non_staker() {
         let (_tmp, engine) = non_staker_engine();
         let arc = Arc::new(RwLock::new(engine));
-        let started = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
-        )
-        .await
-        .expect("non-staker auto-start must not error");
+        let started =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("non-staker auto-start must not error");
         assert!(started.is_none(), "a non-staker gets no serving host");
         assert!(
             !arc.read().await.open_slots.serving.is_claimed(),
@@ -326,12 +347,10 @@ mod tests {
     async fn an_idle_staker_gets_no_host_and_does_not_claim_the_slot() {
         let (_tmp, engine) = staker_engine(3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let started = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
-        )
-        .await
-        .expect("idle staker is Ok(None), not an error");
+        let started =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("idle staker is Ok(None), not an error");
         assert!(
             started.is_none(),
             "nothing to serve until a persona is active"
@@ -342,34 +361,57 @@ mod tests {
         );
     }
 
+    /// A serving start reports onto the engine's own board, the one
+    /// [`Engine::operator_alarms`] returns, and its rows still read there
+    /// after the host is gone. Red edit: hand `spawn_serving_task` a fresh
+    /// `OperatorAlarms` again; the engine's serving rows then stay
+    /// `Unreported` and nothing a reader holds ever hears from serving.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_remote_daemon_is_refused_rather_than_served_over_the_principal() {
+    async fn a_serving_start_reports_onto_the_engines_board() {
+        use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
+
         let (_tmp, engine) = staker_engine(3).await;
         activate(&engine, 3).await;
+        let board = engine.operator_alarms();
         let arc = Arc::new(RwLock::new(engine));
-        let Err(err) = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://example.com:18081"),
-        )
-        .await
-        else {
-            panic!("non-loopback must fail closed");
+        let handle =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("start")
+                .expect("active persona starts a host");
+
+        let serving_row = |condition: AlarmCondition| condition.covered_when_host_down();
+        let reported = |b: &shekyl_operator_alarm::AlarmBoard| {
+            AlarmCondition::ALL
+                .iter()
+                .copied()
+                .filter(|condition| serving_row(*condition))
+                .all(|condition| {
+                    b.condition(condition).arming() != Arming::Disarmed(DisarmedReason::Unreported)
+                })
         };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !reported(&board.board()) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         assert!(
-            matches!(err, ServingStartError::DaemonNotLoopback(_)),
-            "got {err:?}"
+            reported(&board.board()),
+            "every serving row is reported on the engine's board: {:?}",
+            board.board()
         );
-        assert!(
-            !arc.read().await.open_slots.serving.is_claimed(),
-            "a refused start must release the slot"
-        );
-        // The public Display must not carry the refused URL — that string
-        // crosses JSON-RPC via the wallet-rpc From impl.
-        let shown = err.to_string();
-        assert!(
-            !shown.contains("example.com"),
-            "the refused host must not leak onto a client surface: {shown}"
-        );
+
+        handle.shutdown().await;
+        for condition in AlarmCondition::ALL
+            .iter()
+            .copied()
+            .filter(|condition| serving_row(*condition))
+        {
+            assert_eq!(
+                board.board().condition(condition).arming(),
+                Arming::Disarmed(DisarmedReason::NotServing),
+                "{condition:?} reads not serving once the host is gone"
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -377,20 +419,14 @@ mod tests {
         let (_tmp, engine) = staker_engine(3).await;
         activate(&engine, 3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let first = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
-        )
-        .await
-        .expect("first start")
-        .expect("active persona starts a host");
+        let first =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
+                .await
+                .expect("first start")
+                .expect("active persona starts a host");
         assert!(arc.read().await.open_slots.serving.is_claimed());
 
-        match Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:1"),
-        )
-        .await
+        match Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover()).await
         {
             Err(ServingStartError::AlreadyRunning) => {}
             Ok(_) => panic!("expected AlreadyRunning, got a second handle"),

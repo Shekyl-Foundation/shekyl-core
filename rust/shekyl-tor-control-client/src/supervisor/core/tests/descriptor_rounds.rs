@@ -53,7 +53,7 @@ fn refused(core: &super::super::Core) -> bool {
 }
 
 fn stuck(step: &Step) -> Vec<DescriptorKey> {
-    step.actions
+    step.actions()
         .iter()
         .filter_map(|action| match action {
             Action::RoundStuck { descriptor } => Some(*descriptor),

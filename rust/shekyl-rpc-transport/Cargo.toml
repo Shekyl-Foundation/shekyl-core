@@ -11,7 +11,7 @@ license = "BSD-3-Clause"
 repository = "https://github.com/Shekyl-Foundation/shekyl-core"
 authors = ["Luke Parker <lukeparker5132@gmail.com>", "Shekyl Foundation <dev@shekyl.org>"]
 edition = "2021"
-rust-version = "1.75"
+rust-version.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
@@ -24,23 +24,31 @@ workspace = true
 # TEST_ONLY (scripts/ci/check_test_only_features.py): `LocalTarget::test_override`,
 # a test node's own directories in place of "this computer"'s. Enabled on
 # dev-dependency edges alone, so no production client can name a directory.
-test-override = []
+# It forwards the rendezvous crate's, whose stand-in is a test service's
+# presence.
+test-override = ["shekyl-rpc-rendezvous/test-override"]
 
 [dependencies]
+# Publish complete owner-only client keys without replacing another wallet's key.
+tempfile = "3"
 hex = { version = "0.4", default-features = false, features = ["alloc"] }
 zeroize = { version = "^1.5", default-features = false, features = ["alloc", "std"] }
-digest_auth = { version = "0.3", default-features = false }
-# sync = Mutex (auth serialization), time = request timeout, net = the TCP
+# sync = the channel session's locks, time = request timeout, net = the TCP
 # stream the SOCKS connector dials. Previously pulled in transitively via
 # simple-request; made explicit now that it is gone.
-tokio = { version = "1", default-features = false, features = ["sync", "time", "net", "io-util", "rt"] }
+# macros: `select!` in the channel session, which ends a request when its
+# connection does.
+tokio = { version = "1", default-features = false, features = ["sync", "time", "net", "io-util", "rt", "macros"] }
 
 # Small hyper client owned in `http_client` (re-absorbed from simple-request so
-# a SOCKS5h connector can be added). Feature flags mirror what simple-request's
-# `tls` feature pulled: native roots via ring, http1, the legacy pooled client.
-hyper = { version = "1", default-features = false, features = ["http1", "client"] }
+# a SOCKS5h connector can be added): plain `http://` alone, http1, the legacy
+# pooled client. No TLS: a daemon is reached on the owner's leg or the channel
+# (RPC_CHANNEL.md RT-W12 D8).
+# 1.12 at least: a response body cut by its connection's end is an error
+# there (the body sender's drop guard), not a clean, short answer, so a
+# session whose task ends mid-answer reads as closed.
+hyper = { version = "1.12", default-features = false, features = ["http1", "client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["http1", "client-legacy", "tokio"] }
-hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "rustls-native-certs", "native-tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tower-service = { version = "0.3", default-features = false }
 # SOCKS5h (remote-DNS) handshake. The proxy resolves the hostname. This
@@ -48,7 +56,7 @@ tower-service = { version = "0.3", default-features = false }
 shekyl-socks = { path = "../shekyl-socks" }
 
 shekyl-rpc-client = { path = "../shekyl-rpc-client", default-features = false, features = ["std"] }
-# The one JSON-RPC framing (`SyncDaemon::json_rpc`) reads a refusal through
+# The one JSON-RPC framing (`call_via`) reads a refusal through
 # `read_error_object` (RW-Q3). This crate already reaches the types through
 # `shekyl-rpc-client`; the direct edge is the call.
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
@@ -59,6 +67,9 @@ serde_json = { workspace = true }
 # network whose id the name hashes.
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 shekyl-network = { path = "../shekyl-network" }
+# A grammar peer (`PeerEndpoint`) is the route a client dials
+# (`channel::PeerRoute`).
+shekyl-options = { path = "../shekyl-options" }
 
 # The account's root and, on Unix, the peer's account for the owner's leg's
 # check (`SO_PEERCRED`, `getpeereid`): the leaf with no network stack that
@@ -75,6 +86,22 @@ shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 tracing = "0.1"
 
+# A channel's TCP connection's dead-path settings (`channel::leg`), on every
+# platform: `all` is the feature of the probe count and of Linux's bound on
+# unacknowledged data. On Unix also the shared socket bind (`listen::bind_owner_only_socket`): bind,
+# narrow to 0600, then listen, which tokio's and std's one-call bind cannot
+# order, and the replace decision's bounded probe, without unsafe code.
+# Close-on-exec before the bind (atomic at creation on Linux and FreeBSD,
+# just after it on macOS). Already in the workspace lockfile (through
+# tokio), and a direct dependency of shekyl-levin.
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(unix)'.dependencies]
+# The bind holds the socket directory and works from that descriptor:
+# `statat` and `unlinkat` for the replace decision, `fchmod` for the mode.
+# Already in the workspace lockfile (through shekyl-daemon-config).
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 # The logon session, and the pipe's open with its peer check
 # (`open_verified`).
@@ -83,7 +110,6 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 [dev-dependencies]
 # This crate's own integration tests name a test node's directory.
 shekyl-rpc-transport = { path = ".", features = ["test-override"] }
-tempfile = "3"
 # rt for #[tokio::test]; io-util for the in-test SOCKS5 acceptor's
 # read_exact/write_all (the ATYP=DOMAIN wire pin in `http_client`).
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "io-util"] }

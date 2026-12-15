@@ -8,6 +8,7 @@
 use shekyl_address::Network;
 
 use super::{IoError, KeyError};
+use crate::engine::pending::OutstandingReservations;
 
 // --- Open / lifecycle ------------------------------------------------------
 
@@ -55,28 +56,34 @@ pub enum OpenError {
     },
 
     /// `Engine::close` was called while at least one [`PendingTx`] was
-    /// still in the reservation ledger. Caller must
-    /// [`Engine::submit_pending_tx`](crate::engine::Engine::submit_pending_tx) or
-    /// [`Engine::discard_pending_tx`](crate::engine::Engine::discard_pending_tx)
-    /// each handle before close. See
-    /// cross-cutting lock 4.
+    /// still in the reservation ledger. The caller
+    /// [`Engine::submit_pending_tx`](crate::engine::Engine::submit_pending_tx)s or
+    /// [`Engine::discard_pending_tx`](crate::engine::Engine::discard_pending_tx)s
+    /// each unsubmitted handle, which the refusal names, and waits for each
+    /// running submit to return. See cross-cutting lock 4.
     ///
     /// [`PendingTx`]: crate::engine::Engine
-    #[error("close refused: {count} PendingTx in flight; submit or discard first")]
+    #[error(
+        "close refused: {} built transaction(s) not submitted, {} still submitting; \
+         submit or discard each built one and wait for the rest",
+        .outstanding.unsubmitted.len(),
+        .outstanding.submitting
+    )]
     OutstandingPendingTx {
-        /// How many in-flight reservations the close call observed.
-        count: usize,
+        /// The reservations the close call observed.
+        outstanding: OutstandingReservations,
     },
 
-    /// Final ledger/prefs flush during [`crate::engine::Engine::close`] failed.
+    /// Final ledger flush during [`crate::engine::Engine::close`] failed.
     /// Distinct from [`Self::Io`] so save-path vocabulary is not
     /// squeezed into open-shaped variants (PR 6 R10 / §2.6).
     #[error("persistence failure during close: {0}")]
     Persistence(#[from] PersistenceError),
 
-    /// This computer's random-number source failed the check the stake engine
-    /// runs before it starts (S6), so the wallet did not open. Staking on a
-    /// source that fails the check could link the wallet's stakes.
+    /// This computer's random-number source failed the check the open runs
+    /// before it starts a staker's stake engine (S6), so the wallet did not
+    /// open. Staking on a source that fails the check could link the
+    /// wallet's stakes.
     ///
     /// A unit variant in every build, so an exhaustive match names it whether
     /// or not `conformance` is on. Only that build runs the check and returns
@@ -84,39 +91,26 @@ pub enum OpenError {
     /// here, so the default build has no float grader.
     #[error("wallet open refused: this computer's random-number source failed the stake check")]
     StakeRngSelfCertFailed,
-}
 
-/// Why the stake engine's startup random-number check failed (S6).
-///
-/// Conformance build only. Structured so the grade reaches the log instead
-/// of being stringified at the actor boundary. The open path logs this value
-/// and returns the unit [`OpenError::StakeRngSelfCertFailed`], which does
-/// not carry it.
-#[cfg(feature = "conformance")]
-#[derive(Debug, Clone, thiserror::Error)]
-pub(crate) enum StakeSelfCertFailure {
-    /// The OS CSPRNG graded **non-conformant** for the entry-gap timing draws.
-    /// Carries the full [`CertifyReport`](shekyl_standoff::conformance::CertifyReport)
-    /// (chi-square, the three property verdicts) — the data worth keeping.
-    #[error("the OS CSPRNG graded non-conformant for entry-gap timing draws: {0:?}")]
-    NonConformant(shekyl_standoff::conformance::CertifyReport),
-
-    /// `on_start` failed before the grade completed — typically a panic from the
-    /// OS entropy source failing mid-draw, or (future) another startup error.
-    /// A panic / foreign start error has no richer structure than its rendered
-    /// cause, so this case is honestly a string.
-    #[error("StakeEngine startup failed before the self-cert completed: {0}")]
-    StartupFailed(String),
+    /// This binary's address-derivation corpus does not hash to its pin, so
+    /// its derivation cannot be trusted to produce the addresses a seed
+    /// should. Raised before any key is derived and before any file is
+    /// touched, on create, restore and open.
+    #[error("wallet refused: this {platform} build failed its address-derivation self-check")]
+    DerivationSelfCheckFailed {
+        /// The platform this binary was built for, as `<os> <arch>`.
+        platform: String,
+    },
 }
 
 // --- Persistence -----------------------------------------------------------
 
 /// Failures from [`crate::engine::traits::persistence::PersistenceEngine`] steady-state
-/// save / rotate paths (`save_state`, `save_prefs`, `rotate_password`).
+/// save / rotate paths (`save_state`, `rotate_password`).
 ///
 /// Mapped at the lifecycle boundary: [`OpenError::Persistence`] on
-/// [`crate::engine::Engine::close`](crate::engine::Engine::close);
-/// [`ChangePasswordError`] on [`crate::engine::Engine::change_password`](crate::engine::Engine::change_password).
+/// [`crate::engine::Engine::close`](crate::engine::Engine::close); returned
+/// as is from [`crate::engine::Engine::change_password`](crate::engine::Engine::change_password).
 #[derive(Debug, thiserror::Error)]
 pub enum PersistenceError {
     /// On-disk wallet envelope / atomic-write failure. The target was not
@@ -132,22 +126,4 @@ pub enum PersistenceError {
     /// file system and a move to an NTFS volume (Rick, 2026-11-18).
     #[error("the wallet save was applied but not confirmed on disk: {0}")]
     DurabilityUnconfirmed(shekyl_engine_file::Unconfirmed),
-
-    /// Prefs sidecar load/save/HMAC failure.
-    #[error("prefs error: {0}")]
-    Prefs(#[from] shekyl_engine_prefs::PrefsError),
-}
-
-/// Failures from [`crate::engine::Engine::change_password`](crate::engine::Engine::change_password)
-/// when rotation and prefs flush are separate steps (PR 6 §5.10 / segment 2b).
-#[derive(Debug, thiserror::Error)]
-pub enum ChangePasswordError {
-    /// Password rotation (keys-file rewrap) failed before prefs were touched.
-    #[error("password rotation failed: {0}")]
-    RotateFailed(#[from] PersistenceError),
-
-    /// Keys-file rotation succeeded but prefs flush failed — on-disk password
-    /// and prefs may be inconsistent until the user retries or restores.
-    #[error("password rotated but prefs flush failed: {0}")]
-    RotatedButPrefsFlushFailed(PersistenceError),
 }

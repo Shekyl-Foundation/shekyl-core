@@ -26,8 +26,7 @@ use crate::chain_facts::{
 };
 use crate::core::{ConnectionsSnapshot, P2pRead, PeerEntry};
 use crate::info_facts::{
-    InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, PoolCounts, PoolScope, PoolState,
-    SessionCounts,
+    InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, PoolCounts, PoolScope, SessionCounts,
 };
 use crate::mining_facts::{LocalOutcome, MiningState, Pending, PopOutcome, PostedTemplate};
 use crate::read_facts::{
@@ -74,29 +73,6 @@ where
 /// A chain-read handle.
 pub type ChainReadHandle = Arc<dyn ChainRead>;
 
-static LIVE: std::sync::Mutex<Option<Handles>> = std::sync::Mutex::new(None);
-
-/// The handles the running daemon's console reads. Set when the RPC starts.
-pub fn publish_live(handles: &Handles) {
-    *LIVE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handles.clone());
-}
-
-/// The published handles, or `None` before the RPC has started.
-#[must_use]
-pub fn live_handles() -> Option<Handles> {
-    LIVE.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-/// The published chain, or `None` before the RPC has started.
-#[must_use]
-pub fn live_chain() -> Option<ChainReadHandle> {
-    live_handles().map(|handles| handles.chain)
-}
-
 /// One pool entry, as a listing reads it: never when it arrived (S7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolEntryFacts {
@@ -133,14 +109,13 @@ pub trait PoolFacts: Send + Sync {
     fn entries(&self, scope: PoolScope) -> Result<Vec<PoolEntryFacts>, FactsFault>;
 
     /// Remove `ids` from the pool, or every entry when `ids` is empty
-    /// (`txpool_flush`); the removed ids. It writes the pool file, so it
-    /// waits: the node runs it on a blocking thread.
+    /// (`txpool_flush`); the removed ids. It waits for the pool's owner's
+    /// answer: the node runs it on a blocking thread.
     ///
     /// # Errors
     ///
-    /// [`FactsFault::NotReady`] when no pool was supplied, or the pool is
-    /// retired; [`FactsFault::StoreUnreadable`] when the pool file faults,
-    /// which retires the pool.
+    /// [`FactsFault::NotReady`] when no pool was supplied, or its owner has
+    /// stopped.
     fn flush(&self, ids: Vec<TxHash>) -> Pending<'_, Vec<TxHash>>;
 
     /// Offer `ids` to the relay again through the stem entry a fresh
@@ -478,7 +453,7 @@ impl InfoFacts for ChainReadAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn pool_counts(&self, _scope: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault> {
+    fn pool_counts(&self, _scope: PoolScope) -> Result<PoolCounts, FactsFault> {
         Err(FactsFault::NotReady)
     }
 

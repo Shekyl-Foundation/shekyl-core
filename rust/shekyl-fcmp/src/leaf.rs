@@ -87,8 +87,8 @@ impl PqcKeyScalar {
     /// the whole key for a solo slot, the committed form (never the
     /// revealed signer keys) for a multisig one. `None` when the slot's
     /// key blob is not well formed for its scheme; the slot is refused.
-    /// Both consensus verifiers (CEN-I15 and the submit verifier's K12)
-    /// call this.
+    /// CEN-I15 calls this, on the block path and at the pool's door
+    /// (daemon-rpc's K12 runs CEN-I15's body).
     #[must_use]
     pub fn from_pqc_auth(scheme_id: u8, key_blob: &[u8]) -> Option<Self> {
         shekyl_crypto_pq::signature::pqc_leaf_key_bytes(scheme_id, key_blob)
@@ -147,11 +147,14 @@ impl PqcKeyScalar {
     /// compress/decompress round-trip. Multiplies over the generator's
     /// precomputed basepoint table.
     #[must_use]
-    pub fn key_point(&self) -> dalek_ff_group::EdwardsPoint {
+    pub fn key_point(&self) -> shekyl_ed25519::EdwardsPoint {
         use curve25519_dalek::scalar::Scalar;
         // Canonical by the constructors' invariant; reduction is the identity.
         let k = Scalar::from_bytes_mod_order(self.0);
-        dalek_ff_group::EdwardsPoint(&*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k)
+        // Unchecked: a multiple of the prime-order generator `G_k`.
+        shekyl_ed25519::EdwardsPoint::from_dalek_unchecked(
+            &*shekyl_curve_generators::PQC_LEAF_COMMITMENT_G_K_TABLE * &k,
+        )
     }
 }
 
@@ -220,8 +223,8 @@ impl ShekylLeaf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ciphersuite::group::ff::PrimeField;
-    use helioselene::HelioseleneField;
+    use shekyl_ciphersuite::group::ff::PrimeField;
+    use shekyl_helioselene::HelioseleneField;
 
     // The byte pins for `PqcKeyScalar::from_pqc_public_key` live in
     // `docs/test_vectors/PQC_KEY_SCALAR_KAT.json`, consumed at the SSOT owner
@@ -360,7 +363,7 @@ mod tests {
     /// between them would split the prover's and verifier's public input.
     #[test]
     fn key_point_agrees_with_compressed_point() {
-        use ciphersuite::group::GroupEncoding;
+        use shekyl_ciphersuite::group::GroupEncoding;
         let s = PqcKeyScalar::from_pqc_public_key(&[0xab; 1952]);
         assert_eq!(s.key_point().to_bytes(), s.point());
     }

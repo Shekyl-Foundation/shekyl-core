@@ -91,7 +91,11 @@ async fn wallet_file_store_round_trips_a_pscan_state_through_the_real_seal() {
     // matches so the privacy-sensitive reconcile evidence is exercised through the
     // real `.wallet.pscan` AEAD seal + atomic write, not just postcard.
     let state_a = PScanState::new(
-        PScanCursor::at(BlockHeight::from_raw(5_000), [0x1A; 32]),
+        PScanCursor::at(
+            BlockHeight::from_raw(5_000),
+            [0x1A; 32],
+            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
+        ),
         accruals(&[(0, 100), (1, 250)]),
         pending(&[(0xAB, 1)]),
         vec![
@@ -129,7 +133,11 @@ async fn wallet_file_store_round_trips_a_pscan_state_through_the_real_seal() {
 
     // Crash-recovery: the latest seal is the single durable resume point.
     let state_b = PScanState::new(
-        PScanCursor::at(BlockHeight::from_raw(9_000), [0x2B; 32]),
+        PScanCursor::at(
+            BlockHeight::from_raw(9_000),
+            [0x2B; 32],
+            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
+        ),
         accruals(&[(0, 100), (1, 250), (2, 75)]),
         pending(&[(0xAB, 1)]),
         Vec::new(),
@@ -418,12 +426,9 @@ async fn run_blocking_io_runs_on_a_multi_thread_runtime() {
 /// mislocated gate is paid by whoever debugs it.
 ///
 /// This bites against the bond broadcast dropping the
-/// `BroadcastSubmitter::local` construction, bypassing `submit_bound`'s
+/// `BroadcastSubmitter::for_wallet` construction, bypassing `submit_bound`'s
 /// persona-pairing check, or reaching for a raw daemon client (T-DS-2). It
-/// does NOT cover the inverse direction — that no production site *selects*
-/// the ② `OwnRemote` arm — which is crate-wide and lives in
-/// `tests/broadcast_own_remote_production_census.rs`; and like its siblings
-/// it is a source-text pin, not a reachability proof.
+/// checks the bond dispatch site. The crate-wide census covers the other callers.
 #[test]
 fn the_bond_broadcast_seam_stays_on_the_local_choke_point() {
     // Since this suite moved to a `#[path]` sibling, `start.rs` is
@@ -444,7 +449,7 @@ fn the_bond_broadcast_seam_stays_on_the_local_choke_point() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let choke_construct = "BroadcastSubmitter::local(";
+    let choke_construct = "BroadcastSubmitter::for_wallet(";
     assert!(
         code.contains(choke_construct),
         "the bond broadcast must construct on the audited ① choke point"
@@ -465,6 +470,48 @@ fn the_bond_broadcast_seam_stays_on_the_local_choke_point() {
         "the bond broadcast must route through the persona transport, never a \
          default DaemonClient (T-DS-2)"
     );
+}
+
+/// A signing seam for a test that seeds no plan: it is never asked to sign,
+/// and answers `Raced` if it were.
+#[cfg(windows)]
+struct NoSigner;
+
+#[cfg(windows)]
+impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
+    async fn sign_at_due(
+        &self,
+        _persona: shekyl_types::PCanonicalId,
+        _tip: shekyl_types::ChainCount,
+    ) -> crate::engine::bond_plan::PlanAttempt {
+        crate::engine::bond_plan::PlanAttempt::Raced
+    }
+
+    async fn drain_ended(
+        &self,
+        _p_slot: shekyl_types::PSlot,
+        _persona: shekyl_types::PCanonicalId,
+    ) {
+    }
+
+    async fn persona_ended(&self, _p_slot: shekyl_types::PSlot) {}
+
+    async fn persona_serving(&self, _p_slot: shekyl_types::PSlot) {}
+
+    fn onion_confirmed(&self, _p_slot: shekyl_types::PSlot) -> bool {
+        false
+    }
+
+    async fn slot_retired(&self, _p_slot: shekyl_types::PSlot) {}
+
+    async fn funding_fates(
+        &self,
+        _txs: std::collections::BTreeSet<shekyl_types::TxHash>,
+    ) -> std::collections::BTreeMap<shekyl_types::TxHash, shekyl_engine_state::FundingFate> {
+        std::collections::BTreeMap::new()
+    }
+
+    async fn resend_funding(&self, _tx: shekyl_types::TxHash) {}
 }
 
 /// Records every hand-off it is given and answers each as accepted.
@@ -530,11 +577,13 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
     let reference_height = BlockHeight::from_raw(1_000);
     let tip = ChainCount::from_raw(1_010);
     let bond_post = move |byte: u8| PendingBondPost {
+        wait: None,
         p_slot: PSlot::from_raw(u32::from(byte)),
         persona: persona(byte),
         tx_bytes: vec![byte; 4],
-        bond_post_offset_blocks: BlockCount::from_raw(0),
-        anchor_t0: ChainCount::from_raw(1_005),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        due: ChainCount::from_raw(1_005),
+        funded_through: BlockHeight::from_raw(990),
         funding_gindexes: gindexes(u64::from(byte)),
         state: PendingPostState::Pending,
         reference_height,
@@ -657,9 +706,11 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
             engine: arc.clone(),
         },
         broadcast.clone(),
+        NoSigner,
         DispatchConfig {
             alarm_horizon_blocks: BlockCount::from_raw(100),
             dispersal_bound: Duration::ZERO,
+            reorg_depth: BlockCount::from_raw(720),
         },
         gate,
     );
@@ -671,6 +722,8 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
                     confirmed_posts: &std::collections::BTreeSet::new(),
                     live_funding: &std::collections::BTreeSet::new(),
                     scanned_through: None,
+                    funding: &std::collections::BTreeMap::new(),
+                    retired: &std::collections::BTreeSet::new(),
                 },
                 &CancellationToken::new(),
             )

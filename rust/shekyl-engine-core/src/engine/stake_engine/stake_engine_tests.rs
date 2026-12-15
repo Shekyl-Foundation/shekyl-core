@@ -45,7 +45,7 @@ use super::*;
 use super::helpers::{
     draw_entry_gap_guarded, entry_gap_degeneracy_run, entry_gap_degeneracy_run_is_minimal,
 };
-use super::persona::{ActivatePersona, ActivePersona, MintPersonaHandle};
+use super::persona::{ActivePersona, BeginServing, EndServing, MintPersonaHandle};
 use super::types::PersonaIdentity;
 use crate::engine::bond_assembly::FundingInputContext;
 use crate::engine::emission_claim::self_check_claims;
@@ -71,49 +71,73 @@ fn bond_id_bytes(identity: &PersonaIdentity) -> Vec<u8> {
         .expect("persona bond id is canonical")
 }
 
-/// Mint a handle for `slot` and activate it, returning the public identity.
-/// The common caller flow: a handle authorizes exactly one activation.
-async fn mint_and_activate(
-    handle: &StakeEngineHandle,
-    slot: u32,
-) -> Result<PersonaIdentity, StakeEngineError> {
-    let h = handle.mint_handle(PSlot::from_raw(slot)).await?;
-    handle.activate_persona(h).await
+/// Begin serving `slot`, returning the public identity.
+async fn serve(handle: &StakeEngineHandle, slot: u32) -> Result<PersonaIdentity, StakeEngineError> {
+    handle.begin_serving(PSlot::from_raw(slot)).await
 }
 
-/// GF-2 boundary (the firewall-critical half of `Engine::stake_in`): the
-/// payment destination the actor hands over for the active persona — public
+/// The funding a stake pays goes to the slot its handle names, whatever
+/// persona is active (SV-Q1, SV-Q4): the destination for a handle on slot
+/// `b` is `b`'s keys, not the active slot `a`'s.
+#[tokio::test]
+async fn persona_payment_destination_names_the_handles_slot() {
+    let (a, b) = (3u32, 4u32);
+    let stake = spawn_over(&[a, b], &[], Some(a));
+    let handle = stake.mint_handle(PSlot::from_raw(b)).await.expect("held");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("a held persona hands over a payment destination");
+    assert_eq!(
+        destination.spend_pk().as_canonical_bytes(),
+        derive_bundle(b).spend_pk.as_canonical_bytes(),
+        "the funding goes to the handle's slot"
+    );
+    assert_ne!(
+        destination.spend_pk().as_canonical_bytes(),
+        derive_bundle(a).spend_pk.as_canonical_bytes(),
+        "never to the active slot"
+    );
+}
+
+/// GF-2 boundary (the firewall-critical half of a stake's funding): the
+/// payment destination the actor hands over for a handle's persona — public
 /// keys only, taken in-actor, no re-derivation — is one `P`'s own dual-scan
 /// recovers. Construct an output to the handed-over keys, then recover it with
 /// `P`'s secret bundle (the `derive_bundle` oracle — test-side only; production
 /// never re-derives). A wrong handover (wrong keys / wrong persona) fails
 /// recovery.
 #[tokio::test]
-async fn active_persona_payment_destination_is_recovered_by_p_dual_scan() {
+async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
     use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
     use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 
     let slot = 3u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
-    let destination = stake
-        .active_persona_payment_destination()
+    let stake = spawn_over(&[slot], &[], None);
+    let handle = stake
+        .mint_handle(PSlot::from_raw(slot))
         .await
-        .expect("accessor")
-        .expect("an active persona hands over a payment destination");
+        .expect("held");
+    let destination = stake
+        .persona_payment_destination(handle)
+        .await
+        .expect("a held persona hands over a payment destination");
 
-    // The keys `stake_in` pays, used as they are: no address in between.
+    // The keys `first_stake` pays, used as they are: no address in between.
     let x25519_pk =
         ed25519_pk_to_x25519_pk(destination.view_pk().as_canonical_bytes()).expect("montgomery");
 
     let amount = 50_000u64;
     let output_index = 7u64;
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded([0x5Au8; 32]),
+        shekyl_crypto_pq::TxKey::seeded([0x5Au8; 32])
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &x25519_pk,
         destination.ml_kem_ek(),
         destination.spend_pk().as_canonical_bytes(),
         amount,
-        output_index,
     )
     .expect("construct an output to P's payment destination");
 
@@ -144,16 +168,6 @@ async fn active_persona_payment_destination_is_recovered_by_p_dual_scan() {
         keys.spend_pk.as_canonical_bytes(),
         "the output is owned by P (the handed-over spend key is P's)"
     );
-
-    // Idle actor hands over nothing (the `NoActivePersona` path).
-    let idle = spawn_over(&[slot], &[], None);
-    assert!(
-        idle.active_persona_payment_destination()
-            .await
-            .expect("accessor")
-            .is_none(),
-        "an idle actor hands over no payment destination"
-    );
 }
 
 /// WI-2 D-A1/D-A3 — the P-side spend-bundle re-derivation is
@@ -179,12 +193,14 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
 
     for output_index in [0u64, 1, 7, 255, 1_000_000] {
         let constructed = construct_output(
-            &tx_key,
+            tx_key
+                .output_positions(usize::try_from(output_index).unwrap() + 1)
+                .at(output_index)
+                .unwrap(),
             &keys.x25519_pk,
             &keys.ml_kem_ek,
             keys.spend_pk.as_canonical_bytes(),
             50_000u64.wrapping_add(output_index),
-            output_index,
         )
         .expect("construct_output succeeds for a P-paid synthetic output");
         let ciphertext = HybridCiphertext {
@@ -273,16 +289,14 @@ async fn idle_actor_has_no_active_persona() {
     assert!(active.is_none(), "no initial active slot ⇒ idle");
 }
 
-// §10.1 — activating a held persona projects its public identity, which
+// §10.1 — serving a held persona projects its public identity, which
 // matches the genesis-frozen derivation oracle.
 #[tokio::test]
-async fn activate_returns_genesis_frozen_identity() {
+async fn serve_returns_genesis_frozen_identity() {
     let handle = spawn_over(&[0], &[], None);
     let oracle0 = oracle_bond_id(0);
 
-    let identity = mint_and_activate(&handle, 0)
-        .await
-        .expect("activation of a held persona");
+    let identity = serve(&handle, 0).await.expect("serving a held persona");
     assert_eq!(identity.p_slot, PSlot::from_raw(0));
     assert_eq!(
         bond_id_bytes(&identity),
@@ -294,7 +308,7 @@ async fn activate_returns_genesis_frozen_identity() {
         .active_persona()
         .await
         .expect("active query succeeds")
-        .expect("a persona is active after activation");
+        .expect("a persona serves");
     assert_eq!(active.p_slot, PSlot::from_raw(0));
     assert_eq!(bond_id_bytes(&active), oracle0);
 }
@@ -306,12 +320,12 @@ async fn activate_returns_genesis_frozen_identity() {
 async fn identity_is_deterministic_across_respawn() {
     let first = {
         let handle = spawn_over(&[0], &[], None);
-        bond_id_bytes(&mint_and_activate(&handle, 0).await.expect("activate 0"))
+        bond_id_bytes(&serve(&handle, 0).await.expect("serve 0"))
         // handle (and its actor) drop here
     };
     let second = {
         let handle = spawn_over(&[0], &[], None);
-        bond_id_bytes(&mint_and_activate(&handle, 0).await.expect("activate 0"))
+        bond_id_bytes(&serve(&handle, 0).await.expect("serve 0"))
     };
     assert_eq!(
         first, second,
@@ -342,7 +356,7 @@ async fn the_onion_credential_matches_the_pinned_derivation() {
             .await
             .expect("held slot yields a credential");
 
-        let oracle = shekyl_tor_control_wallet::service::OnionIdentity::from_keypair(
+        let oracle = shekyl_p_host::OnionIdentity::from_keypair(
             shekyl_crypto_pq::archival_p::derive_p_onion_keypair(
                 &super::test_fixtures::TEST_SEED,
                 shekyl_crypto_pq::account::Network::Mainnet,
@@ -406,120 +420,252 @@ async fn mint_unheld_slot_is_lookahead_exhausted() {
     );
 }
 
-// §10.1 robustness #2 — activation replaces the active persona in a single
-// transition: after activating to slot 1, slot 1 is the *only* active persona.
+// SV-Q4 — at most one persona serves: beginning a second while the first
+// serves is refused and names the one serving; once the first ends, the
+// second begins.
 #[tokio::test]
-async fn activation_replaces_active_persona() {
+async fn one_persona_serves_at_a_time() {
     let handle = spawn_over(&[0, 1], &[0, 1], None);
 
-    let id0 = mint_and_activate(&handle, 0).await.expect("activate 0");
-    let id1 = mint_and_activate(&handle, 1)
+    let id0 = serve(&handle, 0).await.expect("serve 0");
+    let err = serve(&handle, 1).await.expect_err("slot 0 still serves");
+    assert!(
+        matches!(err, StakeEngineError::AnotherPersonaServing { serving } if serving == PSlot::from_raw(0)),
+        "expected AnotherPersonaServing{{0}}, got {err:?}"
+    );
+    let serving = handle
+        .active_persona()
         .await
-        .expect("activate slot 1");
+        .expect("active query")
+        .expect("slot 0 serves");
+    assert_eq!(bond_id_bytes(&serving), bond_id_bytes(&id0));
+
+    handle
+        .end_serving(PSlot::from_raw(0))
+        .await
+        .expect("end serving 0");
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "none serves once slot 0 ends"
+    );
+    let id1 = serve(&handle, 1).await.expect("serve 1 after 0 ended");
     assert_ne!(
         bond_id_bytes(&id0),
         bond_id_bytes(&id1),
         "distinct slots project distinct personas"
     );
-    assert_eq!(id1.p_slot, PSlot::from_raw(1));
-
-    let active = handle
-        .active_persona()
-        .await
-        .expect("active query")
-        .expect("a persona is active");
-    assert_eq!(active.p_slot, PSlot::from_raw(1));
-    assert_eq!(bond_id_bytes(&active), bond_id_bytes(&id1));
+    assert_eq!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .expect("slot 1 serves")
+            .p_slot,
+        PSlot::from_raw(1)
+    );
 }
 
-// Typed contract #4 — activation wipes the retired *ephemeral* persona: after
-// moving away from a released slot, that slot is no longer held, so a
-// subsequent mint is `LookaheadExhausted`.
+// SV-Q4, SV-Q5 — an ended persona does not serve again: once ended, the
+// slot neither begins serving nor draws a gap, refused by name in the same
+// turn that reads the serving slot, so an attempt that read its plan before
+// the ending cannot bring it back. Another slot still begins.
+//
+// Red edit: drop the `ended` check from `BeginServing`, and slot 0 begins
+// serving again after its end.
 #[tokio::test]
-async fn activation_wipes_ephemeral_retired() {
-    let handle = spawn_over(&[0, 1], &[], None); // both ephemeral
-
-    mint_and_activate(&handle, 0).await.expect("activate 0");
-    mint_and_activate(&handle, 1)
+async fn an_ended_persona_does_not_serve_again() {
+    let handle = spawn_over(&[0, 1], &[0, 1], None);
+    serve(&handle, 0).await.expect("serve 0");
+    handle
+        .end_serving(PSlot::from_raw(0))
         .await
-        .expect("activate slot 1 (wipes ephemeral 0)");
+        .expect("end serving 0");
+
+    let err = serve(&handle, 0).await.expect_err("slot 0 has ended");
+    assert!(
+        matches!(err, StakeEngineError::PersonaEnded { p_slot } if p_slot == PSlot::from_raw(0)),
+        "expected PersonaEnded{{0}}, got {err:?}"
+    );
+    let err = handle
+        .draw_stop_gap(PSlot::from_raw(0))
+        .await
+        .expect_err("slot 0 has ended");
+    assert!(
+        matches!(err, StakeEngineError::PersonaEnded { p_slot } if p_slot == PSlot::from_raw(0)),
+        "expected PersonaEnded{{0}}, got {err:?}"
+    );
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "nothing serves"
+    );
+
+    // Ending a slot that never served ends it too: a withdrawn plan's
+    // persona ends before its due.
+    handle
+        .end_serving(PSlot::from_raw(1))
+        .await
+        .expect("end slot 1 before it serves");
+    let err = serve(&handle, 1).await.expect_err("slot 1 has ended");
+    assert!(
+        matches!(err, StakeEngineError::PersonaEnded { p_slot } if p_slot == PSlot::from_raw(1)),
+        "expected PersonaEnded{{1}}, got {err:?}"
+    );
+}
+
+// SV-Q7 — the gap after another persona's stop is drawn only once that one
+// has stopped: while it serves the draw is refused and names it; afterwards
+// the draw lies in the window and begins nothing. An unheld slot is the
+// slot-boundary domain error.
+#[tokio::test]
+async fn the_gap_after_a_stop_is_drawn_only_once_the_other_has_stopped() {
+    let handle = spawn_over(&[0, 1], &[0, 1], Some(0));
+    let err = handle
+        .draw_stop_gap(PSlot::from_raw(1))
+        .await
+        .expect_err("slot 0 still serves");
+    assert!(
+        matches!(err, StakeEngineError::AnotherPersonaServing { serving } if serving == PSlot::from_raw(0)),
+        "expected AnotherPersonaServing{{0}}, got {err:?}"
+    );
+
+    handle
+        .end_serving(PSlot::from_raw(0))
+        .await
+        .expect("end serving 0");
+    let gap = handle
+        .draw_stop_gap(PSlot::from_raw(1))
+        .await
+        .expect("slot 0 has stopped");
+    assert!(gap.to_raw() <= DEFAULT_ENTRY_GAP.as_blocks());
+    assert!(
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .is_none(),
+        "drawing the gap begins nothing"
+    );
 
     let err = handle
-        .mint_handle(PSlot::from_raw(0))
+        .draw_stop_gap(PSlot::from_raw(5))
         .await
-        .expect_err("retired ephemeral slot 0 was wiped");
+        .expect_err("slot 5 is not held");
     assert!(
-        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(0)),
-        "expected LookaheadExhausted{{0}} after ephemeral wipe, got {err:?}"
+        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(5)),
+        "expected LookaheadExhausted{{5}}, got {err:?}"
     );
-
-    let active = handle
-        .active_persona()
-        .await
-        .expect("active query")
-        .expect("slot 1 active");
-    assert_eq!(active.p_slot, PSlot::from_raw(1));
 }
 
-// Typed contract #4 — activation keeps a retired *bonded* persona resident:
-// releasing it later stays reachable, so it can be re-activated after a
-// activation that passed over it.
+// Ending a slot that is not the serving one leaves the serving one serving:
+// a late end for a predecessor cannot stop its successor.
 #[tokio::test]
-async fn activation_keeps_bonded_retired() {
-    let handle = spawn_over(&[0, 1], &[0], None); // slot 0 bonded, slot 1 ephemeral
-
-    let id0 = mint_and_activate(&handle, 0).await.expect("activate 0");
-    mint_and_activate(&handle, 1)
+async fn end_serving_another_slot_leaves_the_serving_one() {
+    let handle = spawn_over(&[0, 1], &[0, 1], Some(0));
+    handle
+        .end_serving(PSlot::from_raw(1))
         .await
-        .expect("activate slot 1 (bonded 0 stays)");
-
-    // Slot 0 is still held — re-mintable and re-activatable.
-    let id0_again = mint_and_activate(&handle, 0)
-        .await
-        .expect("bonded slot 0 survived the activation");
+        .expect("ending a slot that does not serve is a no-op");
     assert_eq!(
-        bond_id_bytes(&id0_again),
-        bond_id_bytes(&id0),
-        "re-activated bonded persona is the same identity"
+        handle
+            .active_persona()
+            .await
+            .expect("active query")
+            .expect("slot 0 still serves")
+            .p_slot,
+        PSlot::from_raw(0)
     );
 }
 
-// Typed contract #2 — a handle minted before an activation is stale afterward:
-// the activation advanced the actor's generation, so the retained handle is
-// rejected rather than acting against a possibly-wiped persona.
+// Beginning to serve an unheld slot is the slot-boundary domain error.
 #[tokio::test]
-async fn stale_handle_after_activation_is_rejected() {
-    // Both bonded so the activation cannot wipe — isolating the generation
-    // guard from the membership guard.
-    let handle = spawn_over(&[0, 1], &[0, 1], None);
+async fn serve_an_unheld_slot_is_lookahead_exhausted() {
+    let handle = spawn_over(&[0], &[], None);
+    let err = serve(&handle, 5).await.expect_err("slot 5 is not held");
+    assert!(
+        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(5)),
+        "expected LookaheadExhausted{{5}}, got {err:?}"
+    );
+}
 
-    // Mint a handle for slot 0 up front, then rotate via a *different*
-    // handle, leaving the slot-0 handle straddling the activation.
-    let stale = handle
+// Serving wipes no persona: a slot that stopped serving stays held, and a
+// handle minted before the change of serving persona stays good, because
+// only a retirement wipes (`retire_bonded_persona`).
+#[tokio::test]
+async fn serving_changes_wipe_no_persona() {
+    let handle = spawn_over(&[0, 1], &[], None); // both ephemeral
+
+    let before = handle
         .mint_handle(PSlot::from_raw(0))
         .await
         .expect("mint slot 0");
-    mint_and_activate(&handle, 1)
+    serve(&handle, 0).await.expect("serve 0");
+    handle
+        .end_serving(PSlot::from_raw(0))
         .await
-        .expect("activate slot 1 (advances generation)");
+        .expect("end serving 0");
+    serve(&handle, 1).await.expect("serve 1");
+
+    handle
+        .persona_payment_destination(before)
+        .await
+        .expect("a handle minted before a change of serving persona is not stale");
+    handle
+        .mint_handle(PSlot::from_raw(0))
+        .await
+        .expect("slot 0 stopped serving and is still held");
+}
+
+// A handle minted before a retirement wipe is stale afterward: the wipe
+// advanced the actor's generation, so the retained handle is refused rather
+// than acting against a persona that may be gone.
+#[tokio::test]
+async fn stale_handle_after_a_retirement_wipe_is_rejected() {
+    let handle = spawn_over(&[0, 1], &[0, 1], None);
+    let stale = handle
+        .mint_handle(PSlot::from_raw(1))
+        .await
+        .expect("mint slot 1");
+    let witness = RetirementWitness::from_confirmed_release(
+        canonical_id(0),
+        SettlementEpoch::from_raw(0),
+        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
+    )
+    .expect("eligible");
+    assert_eq!(
+        handle
+            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
+            .await
+            .expect("retire"),
+        RetireOutcome::Retired {
+            slot: PSlot::from_raw(0)
+        }
+    );
 
     let err = handle
-        .activate_persona(stale)
+        .persona_payment_destination(stale)
         .await
-        .expect_err("a handle retained across an activation is stale");
+        .expect_err("a handle retained across a wipe is stale");
     assert!(
         matches!(err, StakeEngineError::StaleHandle),
         "expected StaleHandle, got {err:?}"
     );
 }
 
-// Activating the already-active slot is idempotent (same identity, no error,
-// no generation advance — the handle's generation still matches).
+// Beginning to serve the serving slot again is idempotent (same identity, no
+// error): a plan tick re-begins every posted persona.
 #[tokio::test]
-async fn activate_same_slot_is_idempotent() {
+async fn serve_the_serving_slot_is_idempotent() {
     let handle = spawn_over(&[2], &[], Some(2));
-    let a = mint_and_activate(&handle, 2).await.expect("activate 2");
-    let b = mint_and_activate(&handle, 2).await.expect("re-activate 2");
+    let a = serve(&handle, 2).await.expect("serve 2");
+    let b = serve(&handle, 2).await.expect("re-serve 2");
     assert_eq!(bond_id_bytes(&a), bond_id_bytes(&b));
 }
 
@@ -544,7 +690,8 @@ fn spawn_without_ambient_runtime_panics() {
 fn message_and_reply_types_are_send() {
     fn assert_send<T: Send>() {}
     assert_send::<MintPersonaHandle>();
-    assert_send::<ActivatePersona>();
+    assert_send::<BeginServing>();
+    assert_send::<EndServing>();
     assert_send::<ActivePersona>();
     assert_send::<super::body_store_actor::OpenHeldShard>();
     assert_send::<super::body_store_actor::ReadHeldChunk>();
@@ -577,8 +724,8 @@ impl Message<InjectPanic> for StakeEngine {
 async fn panic_fail_stops_and_calls_are_terminally_unavailable() {
     let handle = spawn_over(&[0], &[], None);
 
-    // Sanity: a live mint+activate works before the panic.
-    assert!(mint_and_activate(&handle, 0).await.is_ok());
+    // Sanity: a live serve works before the panic.
+    assert!(serve(&handle, 0).await.is_ok());
 
     // Inject the panic; on_panic → Break (fail-stop). The panicking ask
     // resolves to a transport error as the actor dies.
@@ -813,12 +960,9 @@ fn verify_credit_funding_rejects_wrong_total() {
 #[tokio::test]
 async fn plan_bond_post_slot_mismatch_is_rejected() {
     use crate::engine::stake_persist::PersistedBondTicket;
-    use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind};
 
     let handle = spawn_over(&[0, 1], &[], None);
-    mint_and_activate(&handle, 0)
-        .await
-        .expect("activate slot 0");
+    serve(&handle, 0).await.expect("serve slot 0");
     let h0 = handle
         .mint_handle(PSlot::from_raw(0))
         .await
@@ -828,12 +972,8 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
     // via the test-only constructor on PersistedBondTicket).
     let ticket_for_slot_1 = PersistedBondTicket::__test_only_forge(PSlot::from_raw(1));
 
-    let holdings = HoldingsDescriptor {
-        kind: HoldingsKind::ShardSetCompact,
-        shard_ids: ShardSet::new(vec![7, 42]).unwrap(),
-    };
     let err = handle
-        .plan_bond_post(h0, ticket_for_slot_1, holdings)
+        .plan_bond_post(h0, ticket_for_slot_1)
         .await
         .expect_err("slot mismatch must fail");
 
@@ -865,7 +1005,6 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
     use crate::engine::stake_engine::types::StakeEngineArgs;
     use crate::engine::stake_persist::PersistedBondTicket;
     use kameo::actor::Spawn;
-    use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind};
     use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 
     struct Recorder(Arc<Mutex<Vec<TimelineEvent>>>);
@@ -885,8 +1024,6 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             bonded: BTreeSet::new(),
             active: None,
             network: shekyl_network::HARNESS_NETWORK_ID,
-            #[cfg(feature = "conformance")]
-            self_cert: crate::engine::stake_engine::types::TestSelfCert::Skip,
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
@@ -897,12 +1034,8 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
         .await
         .expect("mint handle for slot 0");
     let ticket = PersistedBondTicket::__test_only_forge(PSlot::from_raw(0));
-    let holdings = HoldingsDescriptor {
-        kind: HoldingsKind::ShardSetCompact,
-        shard_ids: ShardSet::new(vec![7, 42]).unwrap(),
-    };
-    let post = handle
-        .plan_bond_post(h0, ticket, holdings)
+    let draw = handle
+        .plan_bond_post(h0, ticket)
         .await
         .expect("plan_bond_post succeeds for a held, matching slot");
 
@@ -944,8 +1077,8 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             );
             assert_eq!(
                 bond_post_offset_blocks,
-                post.bond_post_offset_blocks.to_raw(),
-                "schedule event must match the offset riding the reply"
+                draw.to_raw(),
+                "schedule event must match the draw the plan seals"
             );
         }
         ref other => panic!("second event must be the schedule, got {other:?}"),
@@ -1180,8 +1313,8 @@ async fn retire_defers_a_funded_persona_then_wipes_once_drained() {
     );
 }
 
-/// The active persona is never wiped mid-use — retire skips it (the next
-/// activation moves `active` away, then the retire re-fires).
+/// The serving persona is never wiped mid-use — retire skips it (the persona
+/// stops serving first, then the retire re-fires).
 #[tokio::test]
 async fn retire_skips_the_active_persona() {
     let handle = spawn_over(&[0], &[0], Some(0)); // persona 0 bonded AND active
@@ -1223,86 +1356,6 @@ async fn retire_an_unheld_persona_is_notheld() {
     );
 }
 
-/// S6 — session RNG self-cert wiring (conformance build only).
-#[cfg(feature = "conformance")]
-mod s6_self_cert {
-    use super::*;
-
-    // `actor` is private to `stake_engine`; this module is a descendant, so it
-    // reaches the `pub(super)` decision helper by path rather than widening the
-    // facade for a test-only item.
-    use crate::engine::stake_engine::actor::{run_session_self_cert, StakeEngineStartError};
-    use crate::engine::stake_engine::test_fixtures::{spawn_with_self_cert, TestSelfCert};
-
-    /// The **decision**: a stuck RNG (constant output) grades non-conformant,
-    /// so the extracted self-cert returns the typed start error. Proves
-    /// fail-stop *decides* correctly without spawning. The spawn's fail-stop
-    /// is `degenerate_self_cert_fail_stops_spawn` below; the wallet open's
-    /// refusal is the lifecycle suite's
-    /// `a_failed_random_source_check_refuses_the_open_and_stops_its_actors`.
-    #[test]
-    fn run_session_self_cert_rejects_stuck_rng() {
-        struct ConstRng(u64);
-        impl GapRng for ConstRng {
-            fn next_u64(&mut self) -> u64 {
-                self.0
-            }
-        }
-        let mut rng = ConstRng(0x42);
-        let result = run_session_self_cert(&mut rng);
-        assert!(
-            matches!(result, Err(StakeEngineStartError::RngSelfCertFailed(_))),
-            "a stuck RNG must fail the session self-cert, got {result:?}"
-        );
-    }
-
-    /// The **wiring**: the production `OsRng` adapter grades conformant, so a
-    /// freshly spawned StakeEngine starts cleanly and the eager observation
-    /// path (`wait_for_self_cert`) returns `Ok`. Multi-thread so the actor
-    /// task keeps running while the test awaits its startup. (A single real
-    /// grade per run keeps the α=1e-6 false-positive negligible — the flake
-    /// risk only became real when every spawn graded; see `StakeEngineArgs`.)
-    #[tokio::test(flavor = "multi_thread")]
-    async fn session_self_cert_passes_over_os_rng_at_spawn() {
-        let handle = spawn_with_self_cert(&[0], TestSelfCert::RealOsRng);
-        // Name deliberately avoids `cert` — CodeQL treats that substring as a
-        // PEM/TLS credential source; this value is an RNG statistical grade
-        // (`CertifyReport`: chi-square / lag-1), not a secret.
-        let grade = handle.wait_for_self_cert().await;
-        assert!(
-            grade.is_ok(),
-            "the production OsRng adapter must pass the session self-cert, got {grade:?}"
-        );
-        // The actor is alive and serving after a passing self-cert.
-        assert!(handle.active_persona().await.is_ok());
-    }
-
-    /// The full **fail-stop path** (R0-D# / Round 2): a degenerate self-cert
-    /// source makes `on_start` return `Err`, kameo turns that into a startup
-    /// failure (the actor never enters its message loop), the eager
-    /// observation (`wait_for_self_cert`) surfaces it as `Err`, and the actor
-    /// is dead — any later op collapses to the terminal `StakeActorUnavailable`.
-    /// (At the wallet-open path this same failure is logged, and the open
-    /// returns the unit `OpenError::StakeRngSelfCertFailed`.)
-    #[tokio::test(flavor = "multi_thread")]
-    async fn degenerate_self_cert_fail_stops_spawn() {
-        // Force a degenerate source so `on_start` returns Err and the actor
-        // fail-stops (the spawn helper builds args directly with the mode).
-        let handle = spawn_with_self_cert(&[0], TestSelfCert::Degenerate);
-
-        let grade = handle.wait_for_self_cert().await;
-        assert!(
-            grade.is_err(),
-            "a degenerate self-cert source must fail-stop the spawn, got {grade:?}"
-        );
-        // The actor fail-stopped: subsequent ops are terminally unavailable.
-        assert!(matches!(
-            handle.active_persona().await,
-            Err(StakeEngineError::StakeActorUnavailable)
-        ));
-    }
-}
-
 /// PR-3 commit 4 — [`AssembleEmissionClaim`]'s end-to-end **daemon-side
 /// differential**: parse the produced bytes, re-derive every consensus
 /// operand (`archival_emission_index`, the erase-rule signable hash, the
@@ -1321,19 +1374,22 @@ mod emission_claim_assembly {
     use shekyl_chain_ingest::emission_assembly::{assemble_emission_claim, ClaimTerms};
     use shekyl_crypto_pq::archival_p::ArchivalPKeys;
     use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
-    use shekyl_tx_builder::{LeafEntry, SpendInput};
+    use shekyl_tx_builder::SpendInput;
     use shekyl_types::BlockHeight;
     use shekyl_wire::{Ct, Transaction};
 
-    use crate::engine::backing_set::{BackingSet, ClaimOperands, MembershipPath};
+    use crate::engine::backing_set::{BackingSet, ClaimOperands};
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
+    use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
-    use crate::engine::emission_claim::{
-        assemble_claims, derive_claimable_epochs, EMISSION_CLAIMS_SIZE_BUDGET,
-    };
+    use crate::engine::emission_claim::{derive_claimable_epochs, size_claims, EmissionClaimError};
     use crate::engine::emission_source::EmissionClaimSource;
+    use crate::engine::fee_policy::ValidatedFeeEstimates;
     use crate::engine::stake_engine::helpers::derive_spend_parts;
     use crate::engine::synthetic_tree::consistent_synthetic_path;
+    use crate::engine::traits::FeeEstimates;
+    use shekyl_curve_tree::WidePath;
+    use shekyl_rpc_client::FeeRate;
 
     /// The known-claimable source shape shared with the `emission_claim`
     /// step-7 differential (settled = 10, epochs 4 and 5 claimable) — one
@@ -1355,9 +1411,7 @@ mod emission_claim_assembly {
         source: EmissionClaimSource,
         backing_record: PFundingOutputRecord,
         fee_record: PFundingOutputRecord,
-        leaf_chunk: Vec<LeafEntry>,
-        c1_layers: Vec<Vec<[u8; 32]>>,
-        c2_layers: Vec<Vec<[u8; 32]>>,
+        path: WidePath,
         tree_ctx: TreeContext,
         fee: u64,
     }
@@ -1374,15 +1428,13 @@ mod emission_claim_assembly {
             // 2`); the synthetic single-path tree is depth-consistent at any
             // depth.
             let depth = 2u8;
-            let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
+            let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
             Self {
                 keys,
                 source: claimable_source(),
                 backing_record,
                 fee_record,
-                leaf_chunk,
-                c1_layers,
-                c2_layers,
+                path,
                 tree_ctx: TreeContext {
                     reference_block: BlockHash::from_bytes([7u8; 32]),
                     tree_root,
@@ -1390,6 +1442,49 @@ mod emission_claim_assembly {
                 },
                 fee: 10_000,
             }
+        }
+
+        /// The fee rates the differential is priced at: the lowest a daemon
+        /// can quote, one atomic unit per byte on every tier.
+        fn estimates() -> ValidatedFeeEstimates {
+            let one = || FeeRate::new(1).expect("a non-zero rate");
+            ValidatedFeeEstimates::try_new(FeeEstimates {
+                economy: one(),
+                standard: one(),
+                high: one(),
+            })
+            .expect("a monotone band")
+        }
+
+        /// Learn the claim's own fee from the actor's refusal of a swept fee
+        /// that is not that own fee. Nothing is proved on that send
+        /// ([`EmissionClaimError::FeeNotTheClaimsOwn`]). Production prices
+        /// the fee before it sweeps, so it does not take this round trip.
+        async fn priced(mut self, handle: &StakeEngineHandle) -> Self {
+            let h = handle
+                .mint_handle(PSlot::from_raw(0))
+                .await
+                .expect("slot 0 held");
+            match handle
+                .assemble_emission_claim(AssembleEmissionClaim {
+                    handle: h,
+                    operands: self.operands(),
+                    tree_ctx: self.tree_ctx.clone(),
+                    estimates: Self::estimates(),
+                    tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
+                })
+                .await
+            {
+                Err(StakeEngineError::EmissionClaim(EmissionClaimError::FeeNotTheClaimsOwn {
+                    swept,
+                    own,
+                })) => {
+                    assert_eq!(swept, self.fee, "the refusal names the swept fee");
+                    self.fee = own;
+                }
+                other => panic!("the first send is refused with the claim's own fee: {other:?}"),
+            }
+            self
         }
 
         /// Mint the sealed operands through the ONLY route there is:
@@ -1416,17 +1511,13 @@ mod emission_claim_assembly {
                 &records,
                 PSlot::from_raw(0),
                 &Default::default(),
-                AtomicUnits::from_raw(self.fee),
+                crate::engine::backing_set::ClaimFee {
+                    fee: AtomicUnits::from_raw(self.fee),
+                    funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
+                },
             )
             .expect("the fee sweep mints the sealed witness");
-            let paths: Vec<MembershipPath> = swept
-                .path_records()
-                .map(|_| MembershipPath {
-                    leaf_chunk: self.leaf_chunk.clone(),
-                    c1_layers: self.c1_layers.clone(),
-                    c2_layers: self.c2_layers.clone(),
-                })
-                .collect();
+            let paths: Vec<WidePath> = swept.path_records().map(|_| self.path.clone()).collect();
             swept
                 .with_paths(paths)
                 .expect("one path per witness record")
@@ -1436,14 +1527,9 @@ mod emission_claim_assembly {
         /// [`SpendInput`] over the same `derive_spend_parts` the handler
         /// runs, with the shape's one path.
         fn spend_input(&self, record: &PFundingOutputRecord) -> SpendInput {
-            derive_spend_parts(&self.keys, record, &self.leaf_chunk)
+            derive_spend_parts(&self.keys, record, &self.path.leaf)
                 .expect("the record's parts derive")
-                .into_spend_input(
-                    record,
-                    self.leaf_chunk.clone(),
-                    self.c1_layers.clone(),
-                    self.c2_layers.clone(),
-                )
+                .into_spend_input(record, self.path.clone())
         }
     }
 
@@ -1476,7 +1562,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build();
+        let shape = DifferentialShape::build().priced(&handle).await;
         let DifferentialShape {
             keys,
             source,
@@ -1493,12 +1579,9 @@ mod emission_claim_assembly {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: tree_ctx.clone(),
-                // Value gate disabled: this differential's subject is the
-                // daemon-side wire re-derivation, not the §4 floor (the
-                // fixture-family rewards sit below the production floor by
-                // construction; the gate has its own boundary test in
-                // `emission_claim.rs`).
-                fee_floor: 0,
+                // Priced at the lowest rate, the fee settled on the claim's
+                // own by `priced`.
+                estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
             })
             .await
@@ -1713,7 +1796,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build();
+        let shape = DifferentialShape::build().priced(&handle).await;
         // One key, pinned, so the two assemblies share it.
         const TX_KEY: [u8; 32] = [0x5cu8; 32];
 
@@ -1723,7 +1806,7 @@ mod emission_claim_assembly {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: shape.tree_ctx.clone(),
-                fee_floor: 0,
+                estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::seeded(TX_KEY),
             })
             .await
@@ -1731,10 +1814,10 @@ mod emission_claim_assembly {
 
         // The driver's claim over the same records, the same terms the
         // handler derived (the claims leg is the handler's own
-        // `derive_claimable_epochs` → `assemble_claims`; the driver
+        // `derive_claimable_epochs` → `size_claims`; the driver
         // takes the terms as given), the same fee, tree and key.
         let derived = derive_claimable_epochs(&shape.source).expect("epochs 4 and 5 derive");
-        let claims = assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, 0)
+        let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)
             .expect("the differential's claims assemble");
         assert_eq!(claims.total_reward, reply.total_reward);
         let drivers = assemble_emission_claim(
@@ -1845,6 +1928,26 @@ mod drain_assembly_shape {
     use crate::engine::drain_assembly::{AssembleDrain, DrainAssemblyError, DrainDestination};
     use crate::engine::synthetic_tree::consistent_synthetic_path;
 
+    /// The funding inputs [`drain_fixture`] builds, and the depth of their
+    /// tree.
+    const DRAIN_FUNDING_INPUTS: usize = 2;
+    const DRAIN_FUNDING_DEPTH: u8 = 2;
+
+    /// The drain [`drain_fixture`]'s funding makes, paying `fee`, which each
+    /// test chooses: the actor builds at that fee and confirms the bytes
+    /// weigh what the shape predicts.
+    fn drain_at_fee(fee: u64) -> crate::engine::p_lane_fee::PricedShape {
+        use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+        PricedShape::at_fee(
+            PLaneShape::new(
+                PLaneLeg::Drain,
+                shekyl_tx_weight::InputCount::clamped(DRAIN_FUNDING_INPUTS),
+                shekyl_tx_weight::ProofLayers::new(DRAIN_FUNDING_DEPTH).expect("a proof depth"),
+            ),
+            AtomicUnits::from_raw(fee),
+        )
+    }
+
     /// Two REAL P-paid funding inputs (`600_000 + 400_000`) in one
     /// depth-consistent synthetic leaf chunk, plus a valid principal
     /// destination (a distinct persona's public triple — the drain does not
@@ -1868,8 +1971,8 @@ mod drain_assembly_shape {
             MintLineageOutput::ExternalTransfer,
         );
         let leaf_chunk = vec![leaf0, leaf1];
-        let depth = 2u8;
-        let (c1_layers, c2_layers, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
+        let depth = DRAIN_FUNDING_DEPTH;
+        let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, depth);
         let tree_ctx = TreeContext {
             reference_block: BlockHash::from_bytes([7u8; 32]),
             tree_root,
@@ -1878,16 +1981,9 @@ mod drain_assembly_shape {
         let funding = vec![
             FundingInputContext {
                 record: rec0,
-                leaf_chunk: leaf_chunk.clone(),
-                c1_layers: c1_layers.clone(),
-                c2_layers: c2_layers.clone(),
+                path: path.clone(),
             },
-            FundingInputContext {
-                record: rec1,
-                leaf_chunk,
-                c1_layers,
-                c2_layers,
-            },
+            FundingInputContext { record: rec1, path },
         ];
         // Principal = a different persona's public keys (valid points/encap
         // key), so the payment vout is genuinely NOT a P-space output.
@@ -1919,7 +2015,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 600_000, // change = 1_000_000 - 600_000 - 10_000 > 0
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect("drain assembly completes end-to-end");
@@ -1982,6 +2078,56 @@ mod drain_assembly_shape {
         );
     }
 
+    /// A drain priced over fewer funding inputs than it spends is refused
+    /// after it proves: its fee paid for a lighter transaction than the one
+    /// built. Bites against the actor building at the priced fee without
+    /// confirming the bytes weigh what was priced.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drain_priced_over_fewer_inputs_than_it_spends_is_refused() {
+        use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let (funding, tree_ctx, dest, _available) = drain_fixture();
+        let fee = AtomicUnits::from_raw(10_000);
+        let layers =
+            shekyl_tx_weight::ProofLayers::new(DRAIN_FUNDING_DEPTH).expect("a proof depth");
+        let drain_over = |inputs: usize| {
+            PLaneShape::new(
+                PLaneLeg::Drain,
+                shekyl_tx_weight::InputCount::clamped(inputs),
+                layers,
+            )
+        };
+        let lighter = drain_over(DRAIN_FUNDING_INPUTS - 1);
+        let under_priced = PricedShape::at_fee(lighter, fee);
+        let err = handle
+            .assemble_drain(AssembleDrain {
+                handle: h,
+                funding,
+                tree_ctx,
+                dest,
+                payment_amount: 600_000,
+                priced: under_priced,
+            })
+            .await
+            .expect_err("a drain heavier than its price is refused");
+        let StakeEngineError::DrainAssembly(DrainAssemblyError::WeightMispredicted {
+            predicted,
+            built,
+        }) = err
+        else {
+            panic!("expected DrainAssembly(WeightMispredicted), got {err:?}");
+        };
+        assert_eq!(Some(predicted), lighter.weight_paying(fee.to_raw()));
+        assert_eq!(
+            Some(built),
+            drain_over(DRAIN_FUNDING_INPUTS).weight_paying(fee.to_raw())
+        );
+    }
+
     /// A drain-**all** (`payment == available - fee`, change == 0) STILL
     /// emits two nonzero outputs: with no residual `P` value to return, the
     /// principal payment is SPLIT into two nonzero principal outputs (a sweep
@@ -2005,7 +2151,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: available - fee, // change == 0
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect("drain-all assembly completes end-to-end");
@@ -2047,7 +2193,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 1,
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect_err("a 1-atomic net drain-all cannot be a modal 2-out");
@@ -2085,7 +2231,7 @@ mod drain_assembly_shape {
                 tree_ctx,
                 dest,
                 payment_amount: 0,
-                fee,
+                priced: drain_at_fee(fee),
             })
             .await
             .expect_err("a zero-payment drain pays nothing to principal");
@@ -2125,7 +2271,7 @@ mod drain_assembly_shape {
                     tree_ctx,
                     dest,
                     payment_amount: 600_000, // change = available - 600_000 - fee > 0
-                    fee,
+                    priced: drain_at_fee(fee),
                 })
                 .await
                 .expect("partial drain assembles");
@@ -2153,7 +2299,7 @@ mod drain_assembly_shape {
                     tree_ctx,
                     dest,
                     payment_amount: available - fee, // change == 0 ⇒ split
-                    fee,
+                    priced: drain_at_fee(fee),
                 })
                 .await
                 .expect("drain-all assembles");
@@ -2181,6 +2327,107 @@ mod drain_assembly_shape {
             crate::engine::test_support::whole_tx_wire_bytes(&drain_all_norm),
             "partial drain and drain-all are wire-identical modulo hidden \
                  leaves — the split-on-drain-all path did not perturb the skeleton"
+        );
+    }
+}
+
+/// The bond post confirms its built bytes against the shape its fee was
+/// priced on (Bugbot, #1570): a post priced over fewer funding inputs than
+/// it spends is refused after it proves, by name, with both weights.
+mod bond_post_weight {
+    use super::*;
+
+    use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
+    use shekyl_engine_state::pscan_state::MintLineageOutput;
+
+    use crate::engine::bond_assembly::BondAssemblyError;
+    use crate::engine::holdings_fill::FilledHoldings;
+    use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+    use crate::engine::stake_persist::PersistedBondTicket;
+    use crate::engine::synthetic_tree::consistent_synthetic_path;
+
+    /// The funding inputs [`bond_funding`] builds, and the depth of their
+    /// tree.
+    const BOND_FUNDING_INPUTS: usize = 2;
+    const BOND_FUNDING_DEPTH: u8 = 2;
+
+    /// The cheapest bond: a CompleteTree bond, whose input carries no shard
+    /// ids.
+    fn complete_tree() -> HoldingsDescriptor {
+        HoldingsDescriptor {
+            kind: HoldingsKind::CompleteTree,
+            shard_ids: ShardSet::empty(),
+        }
+    }
+
+    /// [`BOND_FUNDING_INPUTS`] REAL funding inputs of persona 0, in one
+    /// depth-consistent synthetic leaf chunk, together holding one bond
+    /// floor of the cheapest bond and `surplus` past it.
+    fn bond_funding(surplus: u64) -> (Vec<FundingInputContext>, TreeContext) {
+        let keys = derive_bundle(0);
+        let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
+        let (rec0, leaf0) =
+            constructed_record(&keys, 31, 5, floor, 0, MintLineageOutput::ExternalTransfer);
+        let (rec1, leaf1) = constructed_record(
+            &keys,
+            32,
+            6,
+            surplus,
+            1,
+            MintLineageOutput::ExternalTransfer,
+        );
+        let leaf_chunk = vec![leaf0, leaf1];
+        let (path, tree_root) = consistent_synthetic_path(&leaf_chunk, BOND_FUNDING_DEPTH);
+        let tree_ctx = TreeContext {
+            reference_block: BlockHash::from_bytes([7u8; 32]),
+            tree_root,
+            tree_depth: BOND_FUNDING_DEPTH,
+        };
+        let funding = [rec0, rec1]
+            .into_iter()
+            .map(|record| FundingInputContext {
+                record,
+                path: path.clone(),
+            })
+            .collect();
+        (funding, tree_ctx)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bond_post_priced_over_fewer_inputs_than_it_spends_is_refused() {
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let fee = AtomicUnits::from_raw(10_000);
+        let (funding, tree_ctx) = bond_funding(1_000_000);
+        let layers = shekyl_tx_weight::ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth");
+        let leg = PLaneLeg::bond_post(&complete_tree()).expect("the cheapest bond posts");
+        let post_over = |inputs: usize| {
+            PLaneShape::new(leg, shekyl_tx_weight::InputCount::clamped(inputs), layers)
+        };
+        let lighter = post_over(BOND_FUNDING_INPUTS - 1);
+        let err = handle
+            .assemble_bond(
+                h,
+                PersistedBondTicket::__test_only_forge(PSlot::from_raw(0)),
+                FilledHoldings::__test_only_forge(complete_tree()),
+                funding,
+                tree_ctx,
+                PricedShape::at_fee(lighter, fee),
+            )
+            .await
+            .expect_err("a post heavier than its price is refused");
+        let StakeEngineError::Assembly(BondAssemblyError::WeightMispredicted { predicted, built }) =
+            err
+        else {
+            panic!("expected Assembly(WeightMispredicted), got {err:?}");
+        };
+        assert_eq!(Some(predicted), lighter.weight_paying(fee.to_raw()));
+        assert_eq!(
+            Some(built),
+            post_over(BOND_FUNDING_INPUTS).weight_paying(fee.to_raw())
         );
     }
 }

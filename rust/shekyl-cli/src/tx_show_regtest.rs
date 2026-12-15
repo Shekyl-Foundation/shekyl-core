@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use shekyl_rpc_client::{wire, Rpc, RpcMethod};
-use shekyl_rpc_transport::HttpRpc;
+use shekyl_rpc_transport::local::{LocalRpc, LocalTarget};
 use shekyl_rpc_types::kinds::{Count, Height, NoParams};
 use shekyl_rpc_types::wire::block::{BlockSelect, GenerateCount, HeaderSelect};
 use shekyl_rpc_types::wire::shared::{Selector, Slot};
@@ -93,7 +93,7 @@ fn tx_show_reads_the_wallet_or_the_daemon() {
     );
     let printed = body_line(&body).expect("a base64 body line");
     let decoded = decode_body(printed);
-    let wire = daemon_body_bytes(&daemon.url, &found.held);
+    let wire = daemon_body_bytes(&daemon.owner, &found.held);
     assert_eq!(
         decoded, wire,
         "--body's base64 is the bytes the daemon returned"
@@ -117,10 +117,8 @@ fn a_failed_wallet_read_does_not_ask_the_daemon() {
         .build()
         .expect("runtime");
     runtime.block_on(async {
-        let rpc = HttpRpc::with_custom_timeout(daemon.url.clone(), Duration::from_secs(30))
-            .await
-            .expect("rpc client");
-        await_ready(&rpc, &daemon.logs).await;
+        let rpc = LocalRpc::within(daemon.owner.clone(), Duration::from_secs(30));
+        await_ready(&rpc, &daemon).await;
     });
     drop(runtime);
 
@@ -132,11 +130,10 @@ fn a_failed_wallet_read_does_not_ask_the_daemon() {
             .expect("the dead socket still constructs a session");
     session.set_open("wallet");
     let client = crate::daemon::DaemonClient::new(
-        shekyl_rpc_transport::DaemonTarget::address(daemon.url.as_str()),
+        shekyl_rpc_transport::DaemonTarget::Owner(daemon.owner.clone()),
         None,
         Network::Regtest,
-    )
-    .expect("daemon client");
+    );
     let at = daemon.marks();
     let error = super::command(&session, Some(&client), &"ab".repeat(32), false)
         .expect_err("the wallet read fails");
@@ -171,11 +168,9 @@ fn section_13_words_answer_a_regtest_daemon() {
         .build()
         .expect("runtime");
     runtime.block_on(async {
-        let rpc = HttpRpc::with_custom_timeout(daemon.url.clone(), Duration::from_secs(30))
-            .await
-            .expect("rpc client");
-        await_ready(&rpc, &daemon.logs).await;
-        await_template(&rpc).await;
+        let rpc = LocalRpc::within(daemon.owner.clone(), Duration::from_secs(30));
+        await_ready(&rpc, &daemon).await;
+        await_template(&rpc, &daemon).await;
     });
     drop(runtime);
 
@@ -326,16 +321,15 @@ fn section_13_words_answer_a_regtest_daemon() {
         "startup row is the daemon's class and diagnostic: {startup}"
     );
 
-    let view = daemon.view_client();
-    let grant = crate::console::execute(
-        &view,
-        &View::OptionSet {
-            name: "log-level".to_owned(),
-            value: "info".to_owned(),
-        },
-    )
-    .expect_err("the view listener refuses option set");
-    assert!(grant.contains("OutsideTheGrant"), "{grant}");
+    let grant = daemon.view_call(
+        <wire::OptionSet as RpcMethod>::NAME,
+        &serde_json::json!({ "value": { "log-level": "info" } }),
+    );
+    assert_eq!(
+        grant["error"]["code"],
+        shekyl_rpc_types::errors::ErrorClass::OutsideTheGrant.code(),
+        "the view listener refuses option set: {grant}"
+    );
 
     let flushed =
         crate::console::execute(&client, &View::TxpoolFlush { id: None }).expect("txpool flush");
@@ -358,11 +352,10 @@ fn section_13_words_answer_a_regtest_daemon() {
 
     let marks = daemon.marks();
     let wrong = crate::daemon::DaemonClient::new(
-        shekyl_rpc_transport::DaemonTarget::address(daemon.url.as_str()),
+        shekyl_rpc_transport::DaemonTarget::Owner(daemon.owner.clone()),
         None,
         Network::Mainnet,
-    )
-    .expect("a mainnet client of the same daemon");
+    );
     let mismatch = crate::console::execute(&wrong, &View::ChainHeight).expect_err("wrong network");
     assert!(mismatch.contains("network mismatch"), "{mismatch}");
     let asked = daemon.delta_since(&marks);
@@ -405,15 +398,15 @@ fn decode_body_ok(line: &str) -> bool {
         .is_ok_and(|bytes| !bytes.is_empty())
 }
 
-fn daemon_body_bytes(url: &str, id: &str) -> Vec<u8> {
-    let rpc =
-        shekyl_rpc_transport::SyncDaemon::connect(url.to_owned(), None, Duration::from_secs(30))
-            .expect("daemon client");
+fn daemon_body_bytes(rpc: &LocalTarget, id: &str) -> Vec<u8> {
     let reply = rpc
-        .call::<wire::TxList>(&wire::tx::TxListQuery {
-            id: vec![shekyl_rpc_types::hash::HashHex::from_hex(id).expect("an id")],
-            prune: false,
-        })
+        .call::<wire::TxList>(
+            &wire::tx::TxListQuery {
+                id: vec![shekyl_rpc_types::hash::HashHex::from_hex(id).expect("an id")],
+                prune: false,
+            },
+            shekyl_rpc_transport::local::CALL_WITHIN,
+        )
         .expect("tx_list");
     match reply.into_iter().next() {
         Some(Slot::Item(entry)) => entry.body.0,
@@ -427,10 +420,17 @@ struct Found {
 }
 
 struct Regtest {
-    child: Child,
+    /// Locked so a wait on the daemon's readiness, which holds `&self`
+    /// across its awaits, can ask whether the daemon has exited.
+    child: std::sync::Mutex<Child>,
     data_dir: PathBuf,
-    config_dir: PathBuf,
-    url: String,
+    /// The owner's socket directory: this account's, mode 0700, one per
+    /// spawn. Held until the harness drops, after the daemon is killed.
+    /// Unix only: on Windows the owner's pipe is named in this account's
+    /// rendezvous directory, and the daemon refuses `rpc-socket-dir`.
+    #[cfg(unix)]
+    _socket_dir: shekyl_os_account::test_fixture::FixtureDir,
+    owner: LocalTarget,
     view_url: String,
     logs: Vec<PathBuf>,
 }
@@ -453,10 +453,13 @@ impl Regtest {
             .local_addr()
             .expect("addr")
             .port();
-        let data_dir = std::env::temp_dir().join(format!("shekyl-tx-show-{rpc_port}"));
+        let data_dir = shekyl_os_account::test_fixture::path(&format!("tx-show-{rpc_port}"))
+            .expect("a fixture path");
         drop(std::fs::remove_dir_all(&data_dir));
-        std::fs::create_dir_all(&data_dir).expect("data dir");
-        let config_dir = private_config_dir(rpc_port);
+        // Made as the daemon makes a data directory: it refuses an existing
+        // one other accounts can enter (`config.data-dir.exposed`).
+        shekyl_os_account::create_account_dir_all(&data_dir).expect("data dir");
+        let owner = OwnerLeg::for_spawn(rpc_port);
         let stdout = std::fs::File::create(data_dir.join("daemon.log")).expect("stdout log");
         let stderr = stdout.try_clone().expect("stderr log");
         let mine = mine_address(&SEED);
@@ -471,68 +474,89 @@ impl Regtest {
             "off",
             "--clearnet",
             "off",
-            "--rpc-admin-listen",
-            &format!("127.0.0.1:{rpc_port}"),
             "--rpc-view-listen",
             &format!("127.0.0.1:{view_port}"),
             "--data-dir",
             data_dir.to_str().expect("utf8 data dir"),
+            // The default file is the machine's (`/etc/shekyl`), where a
+            // host's own regtest node keeps its settings.
             "--config-file",
-            config_dir
-                .join("shekyld.toml")
-                .to_str()
-                .expect("utf8 config"),
+            "none",
             "--log-file",
             data_dir.join("shekyld.log").to_str().expect("utf8 log"),
-            // The owner's socket in the private configuration directory:
-            // a harness names it (`RPC_CHANNEL.md` §7.1).
-            "--rpc-socket-dir",
-            config_dir.to_str().expect("utf8 config"),
             "--log-level",
             "info",
             "--mine-address",
             &mine,
         ])
+        .args(owner.args())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr))
         .stdin(Stdio::null());
         let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).unwrap_or_else(|error| {
             drop(std::fs::remove_dir_all(&data_dir));
-            drop(std::fs::remove_dir_all(&config_dir));
             panic!("spawn shekyld: {error}");
         });
         Self {
-            child,
+            child: std::sync::Mutex::new(child),
             logs: vec![data_dir.join("shekyld.log"), data_dir.join("daemon.log")],
             data_dir,
-            config_dir,
-            url: format!("http://127.0.0.1:{rpc_port}"),
+            owner: owner.target(),
+            #[cfg(unix)]
+            _socket_dir: owner.dir,
             view_url: format!("http://127.0.0.1:{view_port}"),
         }
     }
 
     fn client(&self) -> crate::daemon::DaemonClient {
         crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address(self.url.as_str()),
+            shekyl_rpc_transport::DaemonTarget::Owner(self.owner.clone()),
             None,
             Network::Regtest,
         )
-        .expect("daemon client")
     }
 
-    fn view_client(&self) -> crate::daemon::DaemonClient {
-        crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address(self.view_url.as_str()),
-            None,
-            Network::Regtest,
-        )
-        .expect("view client")
+    /// `method` with `params`, posted to the view listener as a reader
+    /// does: a view reader, never a wallet's client (RT-W12 D1). The
+    /// daemon's reply envelope.
+    fn view_call(&self, method: &str, params: &serde_json::Value) -> serde_json::Value {
+        let view =
+            shekyl_rpc_transport::HttpRpc::new(self.view_url.clone()).expect("a view reader");
+        let body = serde_json::to_vec(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 0, "method": method, "params": params,
+        }))
+        .expect("a call");
+        let reply = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(view.post(body))
+            .expect("the view listener answers");
+        serde_json::from_slice(&reply).expect("a reply envelope")
+    }
+
+    /// The daemon's exit status once it has exited, `None` while it runs.
+    fn exited(&self) -> Option<std::process::ExitStatus> {
+        self.child
+            .lock()
+            .expect("the daemon's process")
+            .try_wait()
+            .ok()
+            .flatten()
+    }
+
+    /// Every log, for a failure message.
+    fn log_text(&self) -> String {
+        self.logs
+            .iter()
+            .map(|path| std::fs::read_to_string(path).unwrap_or_default())
+            .collect()
     }
 
     fn wait_exit(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if self.child.try_wait().ok().flatten().is_some() {
+            if self.exited().is_some() {
                 return;
             }
             if Instant::now() >= deadline {
@@ -581,11 +605,9 @@ impl Regtest {
     }
 
     async fn wallet_and_genesis(&self) -> Found {
-        let rpc = HttpRpc::with_custom_timeout(self.url.clone(), Duration::from_secs(180))
-            .await
-            .expect("rpc client");
-        await_ready(&rpc, &self.logs).await;
-        await_template(&rpc).await;
+        let rpc = LocalRpc::within(self.owner.clone(), Duration::from_secs(180));
+        await_ready(&rpc, self).await;
+        await_template(&rpc, self).await;
 
         let dir = tempfile::tempdir().expect("wallet dir");
         let wallet_path = dir.path().join("wallet");
@@ -603,7 +625,6 @@ impl Regtest {
                 p: 1,
             },
             overrides: shekyl_engine_file::SafetyOverrides::none(),
-            prefs: shekyl_engine_prefs::WalletPrefs::default(),
         };
         let wallet = shekyl_engine_core::Engine::<shekyl_engine_core::SoloSigner>::create(
             params,
@@ -668,10 +689,21 @@ impl Regtest {
 
 impl Drop for Regtest {
     fn drop(&mut self) {
-        drop(self.child.kill());
-        drop(self.child.wait());
+        let child = self
+            .child
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        drop(child.kill());
+        drop(child.wait());
+        // A killed node leaves its rendezvous record, as a crash does (a
+        // clean stop removes it). On Windows that record is in this
+        // account's rendezvous directory, not in a directory of the
+        // harness's, so the harness removes the one its spawn named.
+        #[cfg(windows)]
+        if let Some(record) = self.owner.path() {
+            drop(std::fs::remove_file(record));
+        }
         drop(std::fs::remove_dir_all(&self.data_dir));
-        drop(std::fs::remove_dir_all(&self.config_dir));
     }
 }
 
@@ -694,117 +726,163 @@ fn mine_address(seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES]) -> String {
 
 /// The announcement sentence has three owners. This spawn checks it
 /// through `scripts/armed_lever.py --check-log`, the same check the
-/// shell harness uses, so the sentence is not copied here.
+/// shell harness uses, so the sentence is not copied here. The checker
+/// exits 0 when a log holds the sentence and 1 when it does not; any other
+/// end means it did not run, which fails here with what it said, never
+/// reads as "not announced".
 fn this_spawn_announced(logs: &[PathBuf]) -> bool {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/armed_lever.py");
     logs.iter().any(|path| {
-        std::process::Command::new("python3")
+        let mut checker = python();
+        let ran = checker
             .arg(&script)
             .arg("--check-log")
             .arg(path)
-            .status()
-            .is_ok_and(|status| status.success())
+            .output()
+            .unwrap_or_else(|e| panic!("the armed-lever checker did not start ({checker:?}): {e}"));
+        match ran.status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            _ => panic!(
+                "the armed-lever checker did not run ({checker:?}, {}): {}{}",
+                ran.status,
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            ),
+        }
     })
 }
 
-async fn await_ready(rpc: &HttpRpc, logs: &[PathBuf]) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+/// A Python 3 interpreter: `python3` on Unix; on Windows the `py` launcher,
+/// which a Python install puts on the path, where `python3` may be the
+/// Microsoft Store's stand-in that only offers to install one.
+fn python() -> std::process::Command {
+    #[cfg(windows)]
+    {
+        let mut py = std::process::Command::new("py");
+        py.arg("-3");
+        py
+    }
+    #[cfg(not(windows))]
+    std::process::Command::new("python3")
+}
+
+/// Until the daemon answers its status. A daemon that exits first fails
+/// at once, with its logs, rather than at the start bound.
+async fn await_ready(rpc: &LocalRpc, daemon: &Regtest) {
+    let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
     let mut last = String::new();
     while Instant::now() < deadline {
         match rpc.call::<wire::DaemonStatus>(NoParams).await {
             Ok(_) => {
-                let text: String = logs
-                    .iter()
-                    .map(|path| std::fs::read_to_string(path).unwrap_or_default())
-                    .collect();
                 assert!(
-                    this_spawn_announced(logs),
-                    "the daemon did not announce the armed lever at start:\n{text}"
+                    this_spawn_announced(&daemon.logs),
+                    "the daemon did not announce the armed lever at start:\n{}",
+                    daemon.log_text()
                 );
                 return;
             }
             Err(error) => last = error.to_string(),
         }
+        if let Some(status) = daemon.exited() {
+            panic!(
+                "the daemon exited ({status}) before its RPC was ready: {last}\n{}",
+                daemon.log_text()
+            );
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let tail: String = logs
-        .iter()
-        .map(|path| std::fs::read_to_string(path).unwrap_or_default())
-        .collect();
-    panic!("daemon RPC never became ready: {last}\n{tail}");
+    panic!(
+        "daemon RPC never became ready: {last}\n{}",
+        daemon.log_text()
+    );
 }
 
-async fn await_template(rpc: &HttpRpc) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+/// Until the daemon posts its first template. A daemon that exits first
+/// fails at once, with its logs.
+async fn await_template(rpc: &LocalRpc, daemon: &Regtest) {
+    // The first template is the end of a regtest start: it posts once the
+    // follower reads `Synced`.
+    let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
     let mut last = String::new();
     while Instant::now() < deadline {
         match rpc.call::<wire::BlockTemplate>(NoParams).await {
             Ok(_) => return,
             Err(error) => last = error.to_string(),
         }
+        if let Some(status) = daemon.exited() {
+            panic!(
+                "the daemon exited ({status}) before it posted a block template: {last}\n{}",
+                daemon.log_text()
+            );
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("the daemon posted no block template: {last}");
 }
 
-fn file_len(path: &Path) -> u64 {
-    std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+/// How the harness names the daemon's owner leg, and how its client finds
+/// it. On Unix, a private socket directory per spawn (`RPC_CHANNEL.md`
+/// §7.1). On Windows the pipe is named in this account's rendezvous
+/// directory, the only place it goes (`rpc-socket-dir` is refused there),
+/// so each spawn is a named instance instead and does not meet another's.
+struct OwnerLeg {
+    #[cfg(unix)]
+    dir: shekyl_os_account::test_fixture::FixtureDir,
+    #[cfg(windows)]
+    instance: String,
 }
 
-/// A directory only this account can enter, holding one empty configuration
-/// file. The daemon refuses a file with a directory above it that another
-/// account could write, which rules out the data directory under `TMPDIR`.
-fn private_config_dir(rpc_port: u16) -> PathBuf {
-    let parent = config_base().join(".shekyl-regtest");
-    let dir = parent.join(format!("tx-show-{rpc_port}"));
-    drop(std::fs::remove_dir_all(&dir));
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&dir).expect("private config dir");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    drop(
-        options
-            .open(dir.join("shekyld.toml"))
-            .expect("empty config file"),
-    );
-    dir
-}
-
-fn config_base() -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let me = std::fs::metadata("/proc/self")
-            .map(|meta| meta.uid())
-            .expect("this process's uid");
-        let candidates = [
-            std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
-            std::env::var_os("HOME").map(PathBuf::from),
-            Some(PathBuf::from("/run")),
-        ];
-        for base in candidates.into_iter().flatten() {
-            let owned = base.ancestors().all(|dir| {
-                std::fs::metadata(dir)
-                    .map(|meta| (meta.uid() == 0 || meta.uid() == me) && meta.mode() & 0o022 == 0)
-                    .unwrap_or(false)
-            });
-            if base.is_dir() && owned {
-                return base;
-            }
+impl OwnerLeg {
+    fn for_spawn(
+        #[cfg_attr(
+            not(windows),
+            expect(
+                unused_variables,
+                reason = "the port names the instance on Windows only"
+            )
+        )]
+        rpc_port: u16,
+    ) -> Self {
+        Self {
+            #[cfg(unix)]
+            dir: shekyl_os_account::test_fixture::tempdir().expect("a socket directory"),
+            #[cfg(windows)]
+            instance: format!("tx-show-{rpc_port}"),
         }
     }
-    panic!(
-        "no directory this account owns the whole way up for the daemon's empty configuration file"
-    );
+
+    fn args(&self) -> [&str; 2] {
+        #[cfg(unix)]
+        return [
+            "--rpc-socket-dir",
+            self.dir.path().to_str().expect("utf8 socket dir"),
+        ];
+        #[cfg(windows)]
+        return ["--instance", &self.instance];
+    }
+
+    fn target(&self) -> LocalTarget {
+        #[cfg(unix)]
+        return LocalTarget::test_override(
+            Network::Regtest,
+            &shekyl_rpc_rendezvous::Instance::Default,
+            Some(self.dir.path()),
+            None,
+        );
+        #[cfg(windows)]
+        return LocalTarget::test_override(
+            Network::Regtest,
+            &shekyl_rpc_rendezvous::Instance::Named(
+                shekyl_rpc_rendezvous::InstanceName::parse(&self.instance)
+                    .expect("a valid instance name"),
+            ),
+            None,
+            None,
+        );
+    }
+}
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
 }

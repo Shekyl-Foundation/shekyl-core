@@ -144,7 +144,6 @@ mod tests {
     use shekyl_crypto_pq::account::SEED_BYTES;
     use shekyl_engine_file::SafetyOverrides;
     use shekyl_engine_state::{SetNoteError, TxSecretKey, TX_NOTE_MAX_BYTES};
-    use shekyl_rpc_transport::HttpRpc;
     use shekyl_types::TxHash;
 
     use crate::engine::lifecycle::EngineCreateParams;
@@ -165,10 +164,10 @@ mod tests {
 
     /// A `DaemonClient` over an unreachable URL — setting a note is a local,
     /// crash-atomic operation with no daemon I/O on any path under test.
-    async fn daemon() -> DaemonClient {
-        let rpc = HttpRpc::new("http://127.0.0.1:1".to_string())
-            .await
-            .expect("construct HttpRpc against unreachable URL");
+    fn daemon() -> DaemonClient {
+        let rpc =
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+                .transport();
         DaemonClient::new(rpc)
     }
 
@@ -187,7 +186,7 @@ mod tests {
         let creds = Credentials::password_only(b"set_tx_note tests");
         let s = seed(7);
         let params = EngineCreateParams::for_test_full(&base_path, &creds, &s);
-        let engine = Engine::<SoloSigner>::create(params, daemon().await).expect("create");
+        let engine = Engine::<SoloSigner>::create(params, daemon()).expect("create");
         let txid = TxHash::from_bytes([0x11; 32]);
         mark_known(&engine, txid);
 
@@ -234,7 +233,7 @@ mod tests {
         let creds = Credentials::password_only(b"set_tx_note too long");
         let s = seed(3);
         let params = EngineCreateParams::for_test_full(&base_path, &creds, &s);
-        let engine = Engine::<SoloSigner>::create(params, daemon().await).expect("create");
+        let engine = Engine::<SoloSigner>::create(params, daemon()).expect("create");
         let txid = TxHash::from_bytes([0x33; 32]);
         mark_known(&engine, txid);
 
@@ -266,7 +265,7 @@ mod tests {
         let creds = Credentials::password_only(b"set_tx_note unknown");
         let s = seed(5);
         let params = EngineCreateParams::for_test_full(&base_path, &creds, &s);
-        let engine = Engine::<SoloSigner>::create(params, daemon().await).expect("create");
+        let engine = Engine::<SoloSigner>::create(params, daemon()).expect("create");
         let unknown = TxHash::from_bytes([0x44; 32]);
 
         // A non-empty note for a txid the wallet does not know is refused,
@@ -310,7 +309,7 @@ mod tests {
 
         let params = EngineCreateParams::for_test_full(&base_path, &creds, &s);
         let network = params.network;
-        let engine = Engine::<SoloSigner>::create(params, daemon().await).expect("create");
+        let engine = Engine::<SoloSigner>::create(params, daemon()).expect("create");
         mark_known(&engine, txid);
         engine.set_tx_note(txid, "keep me".to_owned()).expect("set");
         // Release the advisory lock before reopening.
@@ -321,7 +320,7 @@ mod tests {
             &base_path,
             &creds,
             network,
-            daemon().await,
+            daemon(),
             SafetyOverrides::none(),
         )
         .expect("reopen FULL wallet");

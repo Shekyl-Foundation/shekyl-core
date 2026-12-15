@@ -39,6 +39,221 @@ the original reasoning and assume it was arbitrary.
 
 ---
 
+## 2026-12-09 — Staking is one verb; `stake_in` is REJECTED
+
+**Decision.** `stake {amount, posture, acknowledge_non_earning_unbounded,
+password}` is the only way to stake. It gates the amount, the posture, an
+owed drain, a stake in flight and the fill, funds the cursor persona with
+one structured output (the amount plus the system-drawn cover), persists
+the persona and its plan, saves the funding bytes, then submits. Each call
+stakes a new persona. `stake_in` is deleted from the wallet RPC, the CLI
+and the engine; its name stays in the method registry as REJECTED, and a
+call is refused with its reason (`-32601`). The CLI's `stake add <amount>`
+calls `stake`, and the Foundation posture is that verb's
+`--archival-complete-tree` flag, not a startup option. Ruled by Rick
+(`SINGLE_STAKE_ENTRY.md` SV-Q1).
+
+**Rationale.** Two steps, a funding and then a stake, let a wallet fund a
+persona that no bond plan owned. Stressnet finding a12-18 found that no
+production path made a persona active at all. The separate funding could
+also arrive as several outputs, and the bond post that spends them all
+shows their count on chain (GF4b-2). One verb that funds and plans in one
+act closes both: no persona is funded without a plan, and its funding is
+one output by construction. The startup option staked again at every
+launch, while a stake is one act.
+
+**Reopening.** Never. A second funding entry would bring back the
+unowned persona this ruling removes.
+
+## 2026-11-23 — The account-alone fact is one judgment, and one open is one resolution
+
+**Decision.** A directory no other account can enter is
+`shekyl_os_account::directory::account_alone`. The data-directory lock, a
+socket listener's directory and a service's network directory in the
+default layout all call it. A set-id bit or the sticky bit is not entry, so
+a service configuration check no longer refuses a network directory the
+console's bind would accept. The service home and the owner's socket
+directory stay exact mode `0700`, which was already their rule. The
+directories above a data directory or a configuration file are the
+directories one open of that path searches
+(`directories_entered`): each component is read without following, a link
+continues at its target, and the hop bound is that one resolution's. The
+socket bind holds the directory and creates, removes and narrows the socket
+through that descriptor.
+
+**Rationale.** The network-directory check had been written with the service
+home's exact `0700`, while the console and the lock refuse only when
+another account can enter. The ancestor walk was a second resolver, with
+one hop budget for every leg and a later `metadata` that followed what the
+walk had stopped following. The socket's mode was set on a path. One
+judgment and one resolution are what the next caller cannot miss. The
+socket's directory entry is what a connect checks; narrowing that name
+through the held directory does not follow a link planted in place of the
+directory.
+
+## 2026-11-23 — The daemon never changes a mode, and nothing above its data directory can be swapped
+
+**Decision (Rick, 2026-11-23).** The daemon creates each new directory with
+mode `0700` and never changes a mode, new or existing, by path or by handle.
+After creating one it checks the result with a no-follow `lstat`. A umask that
+stripped the owner's own bits refuses the start, naming the umask's owner
+digit, such as `02xx` (`config.data-dir.umask`). That digit is read from the
+new directory's mode: reading the whole umask would mean writing the
+process-wide mask, or making a probe other accounts could enter. Before it creates or uses the data directory, the
+daemon runs the configuration loader's ancestor check on every directory above
+it, on the same function with the same wording: any owner but root or the
+daemon's account, or any group or other write bit, refuses
+(`config.data-dir.ancestor-writable`). A sticky world-writable directory is
+refused too, so a data directory under `/tmp` is refused. A symbolic link is
+judged on both legs: the directory holding the link, where another account
+could replace it, and every directory above where it resolves. **The
+configuration file loader is stricter by the same rule**, since it reads the
+same walk. This narrows the 2026-11-22 entry below: a umask that strips the
+owner's bits is now refused rather than repaired.
+
+**Rationale.** Three findings in a row landed on the one mode change after
+`mkdir`: the new name swapped for a link, the same swap spelled with a trailing
+`/`, and an ancestor swapped for a link, which redirected the change to a
+same-named directory of the daemon's elsewhere (reproduced, `0750` to `0700`).
+Each fix guarded the last component while the path was resolved again. Removing
+the mode change closes that class, and refusing a writable ancestor closes the
+race at its cause: nothing above the data directory can be swapped by another
+account.
+
+**Fixtures.** The real check runs on every test fixture, with no exception. A
+fixture lives in `~/.shekyl-test/<pid>-<name>` (`shekyl_os_account::test_fixture`)
+and is removed when its test ends; a run removes what dead processes left.
+The build's target directory is not used: a checkout under umask `002`, or a CI
+workspace another account owns, would not pass the check.
+
+**Windows.** Not checked here, as in the 2026-11-22 entry: the keys and the
+console's pipe carry owner-only descriptors of their own.
+
+## 2026-11-22 — The data directory's account check is the shared directory walk
+
+**Decision.** `Lock::owner_only` reads
+`shekyl_os_account::directory::DirectoryFacts`, the same walk the service
+home and the socket listeners read. A missing directory still passes: the
+start creates it owner-only. An existing directory the group or others can
+enter is still `config.data-dir.exposed`. A symbolic link, a non-directory,
+an unreadable path, or another account's directory is
+`config.data-dir.unusable`, in the walk's own clause. The daemon still does
+not change a mode it did not create. A socket listener's directory refusal
+is that same clause; each listener adds only its own frame.
+
+**Rationale.** The mode had been re-read with `metadata`, which follows a
+symbolic link and does not ask who owns the directory. The service check
+and the console leg already refused a link and another account's directory,
+so a user-mode configuration check could accept a path the start's socket
+bind refused. The three mode policies stay with their callers: a service
+home and the owner's socket directory are mode `0700` exactly, a data
+directory and a socket directory are refused when another account can enter,
+and a service rendezvous is refused when the group or others can write. The
+fact of the directory is spoken once. This does not change the `0700`
+creation or the exposed refusal in the entry below.
+
+## 2026-11-22 — The daemon's data directory is its account's alone; the daemon makes it 0700 and refuses a wider one
+
+**Decision (Rick, 2026-11-22).** Every directory the daemon creates on its
+data directory's path, the data home and the network directory included, is
+`0700` on Unix whatever the umask
+(`shekyl_os_account::create_account_dir_all`, which `Lock::take` and the log
+location use, and the wallet binaries' `ensure_per_account_root` too). An
+existing data directory other accounts can enter refuses the start with
+`config.data-dir.exposed`, naming the directory and `chmod 700 <dir>`; the
+configuration check refuses it the same way. The daemon never changes a mode
+it did not create. The FreeBSD rc script already makes the service's data home
+`0700`; the network directory inside it is the daemon's, now `0700`. The
+release notes name the one-time `chmod 700` for an existing node.
+
+**Rationale.** The data directory holds an administrator's secret. A service's
+console key, `rpc-console.key`, is the host's administrator
+(`shekyl-daemon-rpc/src/authority.rs`), and it lives in the network's data
+directory beside the console's socket. A `0755` data directory lets every
+account on the host list and walk the directory where they sit. So the data
+directory is owner-only on its own account, not only through a directory
+above it, and the console socket's directory check (the entry below) enforces
+it. The check found the gap: the daemon made the network directory with the
+umask's mode (`create_dir_all`), so a FreeBSD service's `/var/db/shekyl/<network>`
+and any daemon started without `--data-dir` had a `0755` data directory, which
+the console leg's mandatory check refuses. Making it `0700` at creation fixes
+a new node; refusing an existing wider one, rather than narrowing it, leaves an
+operator's mode the operator's.
+
+**Windows.** Not checked here. The console key and the console leg's record
+are created with owner-only descriptors in their creating calls and refused
+on read when anyone else can read them, and the console's pipe is owner-only;
+Windows enforces each object's descriptor on every open, so the directory is
+not their containment the way it is for a socket on a BSD-derived system.
+
+## 2026-11-22 — Every socket listener is 0600 before it listens; its directory stays the containment
+
+**Decision.** Every Unix socket listener — the wallet RPC server, the
+daemon's owner socket, the daemon's console leg and the RPC tunnel — binds
+through one function, `shekyl_rpc_transport::listen::bind_owner_only_socket`.
+In order: the socket's directory must be this account's alone; what is at the
+path must be nothing, or a socket this account owns whose server is gone
+(the listeners' shared replace decision); then the socket is created and
+close-on-exec before its bind (atomically on Linux and FreeBSD; just after
+creation on macOS, where every production spawn's `shekyl_spawn::inherit`
+closes it in the child), bound, narrowed to `0600`, and only then listens. Each
+listener keeps only its own wording of a refusal, and the post-bind chmod
+steps are deleted. This supersedes the 2026-11-21 ruling's acceptance
+(#1490) that a socket's own `0600` comes after its bind and its directory
+alone covers startup.
+
+**Rationale.** tokio's and std's Unix binds listen in the same call, so a
+chmod after them leaves a window in which a connect is accepted at the
+umask's mode. A FreeBSD CI run on 2026-11-22 (umask 002) connected inside
+that window and found the wallet RPC's socket `0775`. The `0700` directory
+held, so no other account could reach it, but the claim that the socket is
+the owner's whenever it can be reached was false, and an operator who puts a
+listener's socket in a directory of their own (`--rpc-unix`, the tunnel's
+socket) had only that directory between the socket and every other account.
+The rejected alternative was to make the test wait for the mode: that keeps
+the window and teaches the test to agree with it. With bind, narrow, listen,
+a connect before the narrowing is refused, so the mode holds from the first
+moment anything can connect. The directory check stays mandatory in all four
+listeners: it is the containment, because BSD-derived systems may not
+enforce a socket's mode on connect. The tunnel's socket becoming `0600` (it
+had the umask's mode) is not a compatibility change: its owner-only
+directory already kept every other account out.
+
+The shared replace decision also refuses a socket another account owns (the
+daemon's owner socket refused one by uid before the decision was shared),
+and it is synchronous, so the daemon's owner socket, bound before its
+runtime serves it, takes the same steps as the listeners that bind inside
+one.
+
+---
+
+## 2026-11-22 — A send past the input cap is refused with the cap named; consolidation is its own round
+
+**Decision (Rick, 2026-11-22).** A send the balance covers, but only across
+more inputs than one transaction spends (`shekyl_tx_builder::MAX_INPUTS`), is
+refused when its inputs are selected, as the signer's
+`SignFault::TooManyInputs`: `-29123 TOO_MANY_INPUTS` on the wire, with the
+count the send needs and the cap. The refusal reads the constant, so it
+follows the cap wherever the cap's derivation lands. Automatic consolidation
+is a design round of its own, with its privacy priced.
+
+**Rationale.** The selection had no bound. Largest-first kept adding outputs
+until the amount was covered, and the batch reached the curve-tree actor,
+whose own bound refused it as `CurveTreeUnavailable`: an outage, answered by a
+rescan that cannot help. A wallet of many like-sized outputs hits this as soon
+as it sends more than its largest inputs can cover in one transaction, and every solo miner and staker
+holds such a wallet. It was found when the harness wallet on a forged chain
+asked to send a quarter of about 950 coinbases and selected 240 of them. The
+signer's refusal already named this failure and its remedy; the build reaches
+it before anything is reserved. Because largest-first takes the fewest inputs
+that cover an amount, a selection past the cap means no selection fits.
+
+**Not decided here.** The cap's value: 8 is inherited, without a derivation,
+and a separate lane derives it (`docs/FOLLOWUPS.md`, CEN-I4's entry).
+Consolidation is its own round: how the wallet merges outputs for the user,
+how many transactions the cap forces, when they are sent, and what a burst
+of them in one window discloses.
+
 ## 2026-09-20 — A persona's bond is immutable for its life
 
 **Decision.** A persona's bond is **immutable for its life**. The holdings set
@@ -1196,7 +1411,7 @@ plan/phase:
   wallet rewrite.**
 
 **Rationale.** The audit report
-([`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md))
+([`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md))
 identifies these as different operations and explicitly recommends
 treating them differently. Conflating them is the trap.
 
@@ -1256,7 +1471,7 @@ Phases 1–3 (expected) or must precede Phase 1 (only if a public type
 signature changes in a way the wallet would compose against).
 
 **Cross-link.** PR 0.4 audit
-[`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md);
+[`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md);
 PR 0.6 vendor-bump in the rewrite plan
 [`.cursor/plans/shekyl_v3_wallet_rust_rewrite_3ecef1fb.plan.md`](../.cursor/plans/shekyl_v3_wallet_rust_rewrite_3ecef1fb.plan.md);
 un-pin follow-up
@@ -1277,7 +1492,7 @@ turned out to be strictly metadata-only at the shekyl-core level. Phase 1
 
 **Review-gate findings (per the five-item checklist in the rewrite plan).**
 
-1. **PR 0.4 vendor-status (`docs/MONERO_OXIDE_VENDOR_STATUS.md`).**
+1. **PR 0.4 vendor-status (`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`).**
    Confirmed the Operation A / Operation B split is the correct
    decomposition. Operation A (5 commits, only `182b648` carries content
    delta) is cheap; Operation B (40 commits including the cypherstack
@@ -1368,7 +1583,7 @@ and can be turned around in minutes once the audit confirms which paths
 actually changed.
 
 **Cross-link.**
-[`docs/MONERO_OXIDE_VENDOR_STATUS.md`](MONERO_OXIDE_VENDOR_STATUS.md)
+[`docs/completed/MONERO_OXIDE_VENDOR_STATUS.md`](completed/MONERO_OXIDE_VENDOR_STATUS.md)
 §"PR 0.6 vendor-bump execution (2026-04-25)";
 [`docs/CHANGELOG.md`](CHANGELOG.md) `[Unreleased]`/Changed entry for
 PR 0.6;
@@ -3943,7 +4158,9 @@ FOLLOWUPS dispositions defer to subsequent PRs. Discipline-
 citation matrix per design doc §5.6.9; G1–G5 V3.0 dispositions
 per §5.6.10; G6–G8 V3.x FOLLOWUPS per §5.6.11.
 
-- **G1 — Mempool eviction.** Diagnostic-stream variant
+- **G1 — Mempool eviction.** (REJECTED 2026-12-07: the variant, the
+  method and the actor are deleted; "Mempool eviction ends no send"
+  below. The `tx_hash` projection stays.) Diagnostic-stream variant
   (`DiscardReason::MempoolEvicted`) + projection field
   (`tx_hash: TxHash` on `PendingTxDiagnostic::SubmitSucceeded`
   and `SubmitPendingResolution`) + new narrow
@@ -4036,7 +4253,7 @@ variant stub — deferred to V3.x consumer-actor PR), Phase 0h
 (`FeeEstimator` trait), Phase 0k (`SubmissionStrategyActor`
 topology slot — V3.0-reserved), Phase 0l (`ReservationTTLConfig`
 per-collection TTL), Phase 0m (`signal_mempool_evicted` trait
-method). Phase 0c is **removed** (R12 (a) closure).
+method; REJECTED 2026-12-07, "Mempool eviction ends no send"). Phase 0c is **removed** (R12 (a) closure).
 
 **Cross-references.**
 
@@ -4283,6 +4500,18 @@ payload_version)`. The pipeline bytes themselves remain frozen as of
 the 2026-06-10 entry; the landed items harden enforcement, not
 definition.
 
+**The operator surface moved (Rick, 2026-11-23).** `shekyl-cli
+derivation-freeze-self-check` is deleted. `wallet create`, `wallet restore`
+and every wallet open now call `address_derivation_manifest_self_check()`
+before any derivation and refuse on failure, naming the binary's platform
+(`-29018 DERIVATION_SELF_CHECK_FAILED`). The ruling set one condition on the
+open path, a cost under about 50 ms on the floor device. Measured on a
+4 GB Raspberry Pi 4 (Cortex-A72, no SHA-2 instructions; a 77,007-byte
+corpus; release build, rustc 1.94.0): 0.619 ms median over repeated calls
+(p99 at most 0.706 ms, maximum 0.883 ms), 0.774 ms median for the first call
+in a fresh process (maximum 0.966 ms), and 1.390 ms median with the page
+cache dropped (maximum 1.538 ms).
+
 **Reference.** `rust/shekyl-crypto-pq/src/account.rs` module docstring
 (authoritative diagram); `docs/WALLET_FILE_FORMAT_V1.md`;
 `docs/design/WALLET_REWRITE_PLAN.md` §"Key signature";
@@ -4452,7 +4681,7 @@ external-review-scoped"; *`shekyl-*` crate* = "ours, no upstream."
 - **MOVED-OUT → first-party** (relocate, PR #188 / dissolve, PR #189), renamed to
   role-honest names: `io → shekyl-curve-io`, `generators → shekyl-curve-generators`,
   `primitives → shekyl-curve-primitives` (kept distinct from `shekyl-types` — these
-  are transform-shaped, rule 18), `fcmp/bulletproofs → shekyl-bulletproofs` (name
+  are transform-shaped, rule 118), `fcmp/bulletproofs → shekyl-bulletproofs` (name
   kept; Q6 path label updated), `fcmp/fcmp++ → shekyl-fcmp-proofs`, `rpc →
   shekyl-rpc-client`, `rpc/simple-request → shekyl-rpc-transport`. The main crate
   **dissolved**: `Timelock → shekyl-types` (block-height-only — the CryptoNote `Time`
@@ -4726,7 +4955,7 @@ serialization, and is never placed on the wire or shared cross-node — verified
 the call graph before minting. Its only consumers compare two ids derived by the
 **same** code version within one wallet process. Nothing persisted or transmitted
 ever compares a pre- to a post-change id, so this is a **fresh mint, not a
-re-spelling**. No persisted-state change ⇒ no rule-42 (serialization-schema) bump.
+re-spelling**. No persisted-state change ⇒ no rule-142 (serialization-schema) bump.
 
 **Reference.** SA-3c (PR in flight, `feat/sa3c-snapshot-id-cshake`);
 `SIGNATURE_ALIGNMENT.md` §5 (the through-line rule) and §3 table;
@@ -5253,7 +5482,7 @@ present iff `post_kind == JoinMarket` and **mandatory** there (a bond
 without an endpoint was the discovery gap), immutable for the record's life.
 Ruled by Rick (`docs/design/ARCHIVAL_ENDPOINT_UPDATE.md` `EU-D3`,
 2026-09-11; narrowed to JoinMarket-only by the 2026-09-13 entry below);
-landed under `07-consensus-atomic-cutovers.mdc` as PR #724 (`f103acd38`,
+landed under `107-consensus-atomic-cutovers.mdc` as PR #724 (`f103acd38`,
 2026-09-13).
 
 **What moves.** Every serialized JoinMarket vin gains 32 bytes after
@@ -5683,7 +5912,7 @@ fingerprint; short of that, the rejection is not revisited on latency grounds.
   local `R_k` is the skeleton the **daemon's** store keeps after discarding
   leaves. Four objects must agree across that boundary, and they are not one
   kind of thing. (1) **Leaf bytes** (128 B = 4 Selene scalars): already
-  consensus — the hash preimage, PL-D3 frozen, rule-42 pinned, `LEAF_BYTES`
+  consensus — the hash preimage, PL-D3 frozen, rule-142 pinned, `LEAF_BYTES`
   derived from `SCALARS_PER_LEAF` with a const-assert (`segment.rs:36`);
   nothing to share. (2) **The segment partition** — `SEGMENT_LAYER_J = 2`,
   `outputs_per_node(j)`, `SegmentId` numbering (`segment.rs:18,:42,:48`) —
@@ -6139,7 +6368,7 @@ same date, on review of #992 and #993).** `SCS-P1`–`P12`, specification
 5. **A record keeps its input tag and `j`** (`SCS-P5`). The pair is
    derived from `(seed, h, j)`; `h` rides the carrier beside the seed;
    the witness key and signature are the carrier's prunable part. One
-   rule-42 bump covers record and carrier.
+   rule-142 bump covers record and carrier.
 6. **The set commitment covers the seed and `h`** (`SCS-P6`), with a
    fifth vector.
 7. **No bound on `anchor_height` at admission** (`SCS-P7`). A lower bound
@@ -6375,7 +6604,7 @@ that horizon.
   A slash missed below one half observed is accepted: the network has
   larger problems than one free rider at that point.
 - **Why now.** Adding the bound when pruning lands would be a consensus
-  change at that point (rule 07). In the rule from the first commit, the
+  change at that point (rule 107). In the rule from the first commit, the
   prune is not one.
 
 **Cost recorded.** A pair with ten misses, more than a retention window of
@@ -6415,7 +6644,7 @@ in [`ARCHIVAL_CHALLENGE_MECHANISM.md`](design/ARCHIVAL_CHALLENGE_MECHANISM.md)
 4. **Uniform, with no knob.** Priority shows only under contention, and
    timing already reveals load; if every `P` runs the same default the
    setting tells an observer nothing, and an opt-out would create a
-   population that behaves differently. Unconditional, under rule 75.
+   population that behaves differently. Unconditional, under rule 175.
 5. **Failure is a warning and a counter, never a refusal to serve.** A
    thread whose priority could not be lowered serves at normal priority.
    The host counts the threads still in that state — a thread that has
@@ -7358,3 +7587,281 @@ gives every wallet the same shapes. The wallet's own reservations already
 keep built and staking-held outputs out of selection.
 
 **Reopens** only on a named user job those reservations do not cover.
+
+## 2026-11-21 — The wallet prefs file is deleted
+
+**Decision** (Rick: option (b), deleting the file rather than fixing its
+torn write).
+
+- **A wallet keeps no preferences file.** `<base>.prefs.toml`, its
+  `.prefs.toml.hmac` companion and the `shekyl-engine-prefs` crate are
+  deleted, with the prefs HMAC key, its derivation (the label
+  `shekyl-prefs-hmac-v1` leaves the domain registry with its code), the load at open, the
+  saves at create, close, shutdown and password change, and the
+  quarantine. A password change is the rotation alone.
+- **The one live field becomes an option of the process.** Which Tor
+  binary a serving wallet runs is the machine's, not the wallet's: it is
+  `tor-file` on `shekyl-wallet-rpc`, and on `shekyl-cli` for its
+  in-process server (`INPUT_GRAMMAR.md` §12.1, §12.4), with the daemon's
+  behaviour (IG-Q41): unset is discovery; a path naming no file on this
+  machine refuses the start with its remedy, never replaced by discovery;
+  a path naming a file must pass the pin. The deleted override fell back to
+  discovery only because a path stored beside the wallet travelled with
+  it; an option of the machine has no such residue.
+- **The coin-selection knobs are REJECTED:** `min_output_count`,
+  `min_output_value`, `ignore_outputs_above`, `ignore_outputs_below` and
+  `merge_destinations`, refused by name in the CLI's table with the reason
+  below. That table is the only record: the wallet contract never exposed
+  these names.
+- **Every other field is deleted** with a one-line reason each
+  (`WALLET_SETTINGS.md` §6.2): Monero's settings carried over with no
+  reader. Auto-lock (`inactivity_lock_timeout`) is required by no live
+  design; if the GUI builds it, it is a GUI setting.
+- **No migration and no compatibility code.** A pair an earlier build left
+  beside a wallet is not read, moved or deleted.
+- `WALLET_PREFS.md` is retired to `docs/completed/`; what still holds is
+  restated in `WALLET_SETTINGS.md`, and rule 142's placement order loses the
+  advisory tier.
+
+**Why.** Fixing the torn write (the body and its HMAC were two replaces,
+and a kill between them quarantined good settings as tampered) would have
+treated a symptom. One field had a production reader, and it was
+machine-scoped; the rest had none. The file promised hand editing while
+its HMAC made every hand edit a tamper event that reset all settings. For
+the coin-selection knobs, the reason given for the user freeze
+(2026-11-15): a human choice on a visible transaction parameter becomes a
+pattern, while deterministic selection gives every wallet the same shapes.
+
+**Reopens.** The coin-selection knobs, only on a named user job the
+wallet's own selection does not cover. A per-wallet setting, only as
+sealed state (rule 142), never as an advisory file.
+
+## 2026-11-26 — A stake is signed at its due block; how a plan ends
+
+**Decision** (Rick, 2026-10-16 for BD-Q1–Q3 and BD-Q5; 2026-11-26 for how a
+plan ends; `ARCHIVAL_BOND_POST_DELAY.md` §3, §3.6).
+
+- **The request plans; the due block signs.** The stake request reserves the
+  persona's funding, draws the delay once and seals a plan with no bytes.
+  The delay is measured from the first block the funding can be bonded
+  (BD-Q2). At the due block the dispatch driver has the engine fill,
+  quote, sign at the canonical reference and seal, and sends in the same
+  tick, so the first send carries reference age 6.
+- **A persona sees one funding and one drain.** A plan that ends without a
+  bond ends its persona: its funding is drained to the principal, its slot is
+  retired and never reused, and staking again is a new persona with a new
+  funding and a new draw.
+- **Endings:** signed and sent (the end date ends it); spent elsewhere; withdrawn
+  by the owner before it is signed; shards that can no longer be bonded; the
+  maximum wait from the due block. Each has its own outcome.
+- **The maximum** is measured from the due block: one draw window (ruled
+  2026-11-27; the floor's median window, 100 000 blocks or about 139 days,
+  is no use as a limit on reserved funds). It moves with the window. 94 is
+  not used.
+- **The drain owed is one persisted state**, written in the same save that
+  ends the plan, and retried without a maximum.
+- **The slice's own choices, ruled 2026-11-27 as built**
+  (`ARCHIVAL_BOND_POST_DELAY.md` §3.6 lists them): draining a
+  spent-elsewhere remainder; the fill-failure classes, with an unnamed
+  assembly failure limited and each named cause keeping its own outcome;
+  `unstake` as the withdrawal verb; `start_pscan` taking the wallet's node; a
+  never-sent post ending at the maximum; an owed drain blocking a new stake,
+  refused with its own reason (`STAKE_FUNDS_RETURNING`, -29545); the market
+  posture plannable; absence counted only once scanned; an ending
+  deactivating its persona and retiring its slot in the same session; the
+  wait reason on the row that waits.
+
+**Why.** Signing at the request leaked the request time through the
+reference age and sent most posts after they could land. A persona that
+re-staked from an old funding would be a second link to the principal.
+
+**Recorded dependency.** The automatic drain's timing is safe only once a
+drain looks like an ordinary transfer; PR A (the fee on each transaction's
+own weight) removes the P-lane ceiling fee that marks it today.
+
+
+## 2026-11-28 — Every P-lane spend pays the floor rate on its own weight; the stake_in gate; the claim pays its own fee
+
+**Decision** (Rick: the fee on each transaction's own weight, 2026-11-23;
+the `stake_in` gate, 2026-11-27 and 2026-11-28; the claim hold deleted,
+2026-11-28; `ARCHIVAL_BOND_POST_DELAY.md` §3.7, `ENGINE_CADENCE_DRIVER.md`
+§4).
+
+- **The fee is the floor rate on the transaction's own weight,** for every
+  `P`-lane spend: the drain, the bond post, the exit, unstake's passes and the
+  emission claim. Until now the drain, the bond post, the exit and unstake's
+  passes each paid the economy rate on the weight limit, several times an
+  ordinary transfer's fee for the same shape, and the claim paid it on a
+  fixed allowance of 51 200 weight bytes. A drain now pays exactly what an
+  ordinary transfer of its shape, depth and rate pays; a claim heavier than
+  the allowance pays more than it did.
+  Every fee is priced before the build. A leg whose input count is the
+  eligible set (a bond post, a claim, an exit, a terminal drain sweep)
+  prices that count once. A built weight that is not the prediction is
+  refused by name; the transaction is not rebuilt. The claim, whose
+  epochs determine its emission input, is sized before any membership
+  path is assembled, proved once, and checked the same way (Rick,
+  2026-11-28).
+- **The exit reserve** is computed from the heaviest legal `Release`, 148 388
+  weight at 600 atomic per unit (89 033 000 atomic, `ICD-R10`).
+- **`stake_in` refuses an amount that cannot bond**, local and before
+  anything is built, with its own code (`-29546`, wallet RPC 0.30.0) naming
+  the shortfall. It tests the caller's amount alone, never the amount plus
+  the cover draw, against the cheapest bond, its post's fee and the exit's
+  fee at today's rate. No shard request is added; when shard assignment
+  exists the gate is sized for the whole assigned set, since a persona is
+  funded once.
+- **A claim is made when its reward covers its own fee.** The fixed
+  1.398 SKL hold is deleted, reversing the "floored by the hold" half of
+  ruling 9 (2026-10-24). The gate judges the epochs the size bound keeps.
+
+**Why.** A fee on the weight limit marked every `P`-lane spend: the drain, the
+one the persona design needs to look like an ordinary transfer, paid about
+six times one. A persona funded below what can bond paid for a funding and
+then for its drain and got nothing. The hold, fixed in SKL at the genesis
+rate while the reward shrinks, never bound early and would force late
+forfeits while the real fee was a small fraction of it.
+
+**Recorded dependency.** The claim's fee stays a small share of its reward
+only while the fee floor follows the block reward; when the floor is
+decoupled (EUP-5 G, FL-R13's round), the claim rule is re-checked
+(`FOLLOWUPS.md`).
+
+
+## 2026-12-07 — A dispatched send ends at its end date
+
+**Decision** (Rick, 2026-12-07, on #1721). A dispatched send ends when its
+WR-Q3 end date, `end_date(reference_height, FCMP_REFERENCE_BLOCK_MAX_AGE)`,
+is final on the wallet's own chain: synced at or past the end date plus
+`max_reorg_depth`, the session's depth, including a session override that
+raises it. The rule is keyed on the reference height of the bytes that
+left, which the send's journal row now carries (`SendRecord::reference_height`;
+`SEND_JOURNAL_BLOCK_VERSION` 8, `WALLET_LEDGER_FORMAT_VERSION` 28). The
+merge applies it after the scan's confirm edge, so a send whose key image
+landed is spent, not ended, and the wallet applies it again when it opens.
+A daemon's stale verdict only stops the watchdog's resubmits and raises the
+alarm; it is neither a precondition for ending nor evidence for it. Stale
+is a `StaleRoot` refusal. A reference too recent or unknown to the daemon
+is a daemon behind the bytes: it raises no alarm, and the watchdog keeps
+re-offering the same bytes (`RetryableRejectCause`'s dispositions). A send
+no daemon ever answered ends at the same height. `tx_resend`'s `ended` is
+true only when the refusal itself released the inputs, which a retryable
+refusal never does. A resend of an id the end step has already released is
+not held. The message says the funds are free when those outputs are
+still unspent, and that they are not available when the ledger shows
+them spent or gone.
+
+**Why.** The first fix for stressnet issue 3a released a send on a stale
+refusal once the wallet had synced past the dispatch height plus the proof's
+age limit and the reorg margin. That made a daemon's word the trigger and
+keyed the date on the wrong height. It also needed a guard that refused a
+dispatch whose reference was above its recorded height; that guard is
+deleted with it, since nothing else relied on the bound. The end date is the
+one height past which no block on any chain the wallet tolerates can
+include the transaction, and the wallet can read it from its own records.
+
+**Not changed here.** A terminal refusal of re-offered bytes still releases
+the send (§2.6 release path 2).
+
+## 2026-12-07 — Mempool eviction ends no send
+
+**Decision** (Rick, 2026-12-07, on #1721). REJECTED: a signal that a
+submitted transaction was evicted from a pool, and the reservation release
+it drove. `PendingTxEngine::signal_mempool_evicted`,
+`DiscardReason::MempoolEvicted` and the Stage-4 `MempoolMonitorActor` that
+was to call them are deleted. They had no production caller. The
+`MempoolMonitorActor` FOLLOWUPS row that the method's STAGED comment cited
+did not exist.
+
+**Why.** Evicting a send gave its inputs back, which is a second way for a
+send to end. One pool evicting a transaction says nothing about other pools
+or a miner holding the same bytes. Freeing the inputs would let the user pay
+again while the first payment can still land, so the recipient is paid
+twice. A dispatched send ends only when its end date is final on the
+wallet's own chain (the same #1721).
+
+**Reopen** only if a pool observation can prove that a transaction will
+never be mined.
+
+`scanned_pool_txs` (`TxMetaBlock`) was provisioned for the same actor. It
+stays, because the tx-key retention check and invariant I-2 read it, but
+nothing writes it.
+
+## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds
+
+**Decision** (Rick, 2026-12-09). Genesis on mainnet, stagenet and testnet
+pays each of the Foundation's six seed nodes 60 SHEKYL, beside the five
+20,000 SHEKYL founder allocations: 100,360 SHEKYL in all. Each seed node
+posts a CompleteTree archival bond from its first blocks. The genesis tool
+takes the allocation from its recipients file and fixes no count or amount
+of its own; the transaction's 16-output ceiling is the only limit it adds.
+Testnet and stagenet regenesis (NI-R5 amended, `NETWORK_IDENTITY.md`), and
+mainnet's provisional pin moves with them.
+
+**Why.** Every daemon discards a shard's transaction bodies two epochs after
+the shard closes (10,000-block epochs, so from block 20,000). After that only
+an archival server holds them, and a CompleteTree server that bonds after the
+first discard cannot serve what it never held. A bond needs funds, and a seed
+node cannot mine enough in time, so genesis pays them. A CompleteTree bond
+lists no shards, so it is valid before the first shard exists.
+
+**Reopen** only if shard bodies stop being discarded, or if something other
+than a funded bond can hold the earliest shards.
+
+## 2026-12-09 — Rate-triggered cleanup and the economic filter are REJECTED
+
+**Decision** (Rick, 2026-12-09, on #1785). REJECTED: adding inputs because
+the fee rate is low. The rejected shape is the research's cleanup arm: a
+gate, a public fee reference the gate compares the served rate with, up to
+two of the smallest economic outputs, and a trigger of more than 24
+economic outputs. No code symbol and no FOLLOWUPS row. The quirk in which
+those extra inputs did not count toward the cover goes with the arm.
+
+REJECTED, same day: an economic filter that withholds an output worth no
+more than one input's marginal fee when the other outputs can cover. Under
+largest-first the filter is inert. The replay's filter arm equalled
+largest-first in every cell, and the live gate stayed green with the
+filtered pass skipped. No code symbol and no FOLLOWUPS row.
+
+**Reopen** the filter only if the cover stops being largest-first.
+**Reopen** the cleanup only if stressnet shows uneconomic outputs per wallet
+still growing across an alpha with the change floor in place.
+
+A send does one other thing, and it does not consult whether the rate is
+low. A change worth less than one input's marginal fee, at the rung the
+send pays, takes one more input, the largest remaining, when that output
+lifts the change to the floor. A remainder that leaves the change short of
+the floor is not taken, and no smaller remainder is tried. The marginal fee
+is the difference of two `converge_fee` quotes for the same outputs. The
+floor sits above `OutputSelector`, whose surface stays as ruled. An output
+below the floor is still spendable, and the balance is unchanged.
+
+The floor's first threshold was the high rung. At the neutral state the
+ladder's high is 66_666 and its standard is 1_332 (`ladder.rs`), about
+50×, which put the floor near 34 SKL. The floor is the rung the send pays.
+## 2026-12-09 — The genesis foundation identity set is rejected
+
+**Decision** (Rick, 2026-12-09). REJECTED: the genesis foundation identity set
+(`completed/FOUNDATION_GENESIS_IDENTITY_SET.md`). This was a genesis list of
+Foundation persona keys, three active and nine reserve, and only a listed
+`CompleteTree` holder counted toward `durability_count`. Genesis enumerates no
+archiver identity. Any bonded, good-standing `CompleteTree` record covers every
+shard. The Foundation's seed nodes post ordinary `CompleteTree` bonds, and a
+seed node rotates its persona the way any archiver does. Genesis funds those
+bonds (the entry above); the amount and the addresses live only in
+`GENESIS_ALLOCATIONS.md` and are not restated here. The CompleteTree posture
+warning loses its fifth item ("durability credit is genesis-gated"), which described
+this gate to users, and its reinstatement sentence says a fresh `CompleteTree`
+bond under a new persona.
+
+**Why.** "I hate carveouts." The set was designed before `CompleteTree` was
+built, as an exception for named identities. The `CompleteTree` bond on chain
+now names the persona and its holdings, and that is all anyone needs. No code
+ever implemented the set, so the warning told users about a rule the chain does
+not have. Counting any `CompleteTree` bond buys an attacker no reward: the bond
+earns nothing, costs one floor bond plus the whole archive's storage, and is
+challenged over the entire frozen corpus.
+
+**Reopen** only if `durability_count` comes to drive something an attacker
+could profit from, such as a reward or a pruning decision. A bonded
+`CompleteTree` record would then need a cost that scales with that profit.

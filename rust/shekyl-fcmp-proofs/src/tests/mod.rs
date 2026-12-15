@@ -3,18 +3,16 @@ mod sal;
 
 use rand_core::OsRng;
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorCurve, ScalarDecomposition};
-use helioselene::{Helios, Selene};
-use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
+use shekyl_helioselene::{Helios, Selene};
+use shekyl_multiexp::multiexp_vartime;
 
-use shekyl_curve_generators::{
-    FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, PQC_LEAF_COMMITMENT_G_K, PQC_LEAF_COMMITMENT_J, T,
-};
+use shekyl_curve_generators::ed25519;
 
 use crate::{
     fcmps::{
@@ -39,8 +37,8 @@ pub(crate) struct PqcLeaf {
 pub(crate) fn random_pqc_leaf() -> PqcLeaf {
     let k = Scalar::random(&mut OsRng);
     let r = Scalar::random(&mut OsRng);
-    let K = EdwardsPoint(*PQC_LEAF_COMMITMENT_G_K) * k;
-    let cm = K + (EdwardsPoint(*PQC_LEAF_COMMITMENT_J) * r);
+    let K = *ed25519::PQC_LEAF_COMMITMENT_G_K * k;
+    let cm = K + (*ed25519::PQC_LEAF_COMMITMENT_J * r);
     PqcLeaf {
         K,
         blind: r,
@@ -52,9 +50,10 @@ pub(crate) fn random_pqc_leaf() -> PqcLeaf {
 /// The blind for a leaf's commitment opening leg.
 pub(crate) fn k_blind(leaf: &PqcLeaf) -> KBlind<EdwardsPoint> {
     KBlind::new(
-        EdwardsPoint(*PQC_LEAF_COMMITMENT_J),
+        *ed25519::PQC_LEAF_COMMITMENT_J,
         ScalarDecomposition::new(leaf.blind).unwrap(),
     )
+    .unwrap()
 }
 
 #[test]
@@ -62,7 +61,7 @@ fn test() {
     let x = Scalar::random(&mut OsRng);
     let y = Scalar::random(&mut OsRng);
 
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = EdwardsPoint::random(&mut OsRng);
     let C = EdwardsPoint::random(&mut OsRng);
 
@@ -124,22 +123,26 @@ fn test() {
 
         let output_blinds = OutputBlinds::new(
             OBlind::new(
-                EdwardsPoint(*T),
+                *ed25519::T,
                 ScalarDecomposition::new(rerandomized_output.o_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             IBlind::new(
-                EdwardsPoint(*FCMP_PLUS_PLUS_U),
-                EdwardsPoint(*FCMP_PLUS_PLUS_V),
+                *ed25519::FCMP_PLUS_PLUS_U,
+                *ed25519::FCMP_PLUS_PLUS_V,
                 ScalarDecomposition::new(rerandomized_output.i_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             IBlindBlind::new(
-                EdwardsPoint(*T),
+                *ed25519::T,
                 ScalarDecomposition::new(rerandomized_output.i_blind_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             CBlind::new(
                 EdwardsPoint::generator(),
                 ScalarDecomposition::new(rerandomized_output.c_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             k_blind(&pqc),
         );
 
@@ -153,9 +156,9 @@ fn test() {
 
     let fcmp_plus_plus = FcmpPlusPlus::new(vec![(input, spend_auth_and_linkability)], fcmp);
 
-    let mut ed_verifier = multiexp::BatchVerifier::new(1);
-    let mut c1_verifier = generalized_bulletproofs::Generators::batch_verifier();
-    let mut c2_verifier = generalized_bulletproofs::Generators::batch_verifier();
+    let mut ed_verifier = shekyl_multiexp::BatchVerifier::new(1);
+    let mut c1_verifier = shekyl_gbp::Generators::batch_verifier();
+    let mut c2_verifier = shekyl_gbp::Generators::batch_verifier();
 
     fcmp_plus_plus
         .verify(

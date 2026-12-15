@@ -3,927 +3,984 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Submit-engine control-flow and race-classification tests — the
-//! deterministic-mock race suite (`docs/design/DAEMON_SUBMIT_VERDICT.md`
-//! §10 item 2). Every §3.1 race interleaving is scripted as a Phase-D
-//! `Raced{fresh}` and the classifier's most-terminal-first order asserted,
-//! including the multi-premise races where the order is load-bearing.
+//! Submit-engine control flow and the race classification — the
+//! deterministic race suite (`docs/design/DAEMON_SUBMIT_VERDICT.md` §10
+//! item 2).
+//!
+//! The pool's door is the only judge (Step 0, ruled 2026-11-23): the engine
+//! parses, offers once, and names the wire verdict from the door's answer
+//! and the facts at the two readings. The control flow is driven through a
+//! scripted [`OfferDoor`]; every race interleaving is scripted as the door's
+//! answer with the facts at its reading, and [`classify`]'s
+//! most-terminal-first order asserted, including the multi-premise races
+//! where the order is load-bearing.
 
 mod submit_fixtures;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use shekyl_daemon_rpc::submit::OriginPublication;
+use shekyl_chain_rules::{CenRow, InvalidBlock, Locus, PolicyRefused, PolicyRow};
 use shekyl_daemon_rpc::submit::{
-    parse_submission, BondProbe, CommitOutcome, EngineFault, KeyImageConflict, SubmitCaller,
-    SubmitEngine, SubmitFacts, VerifyFailure,
+    classify, parse_submission, EngineFault, KeyImageConflict, OfferDoor, OriginPublication,
+    ParsedSubmission, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
 };
+use shekyl_mempool::owner::{Answer, OfferReply};
+use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
 use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
-use shekyl_types::{BlockHeight, ChainCount};
-use submit_fixtures::{
-    admitting_facts, emission_tx, spend_tx, tx_bytes, MockShim, MockVerifier, FIXTURE_ROOT,
-};
+use shekyl_types::{BlockHeight, ChainCount, TxHash};
+use shekyl_wire::Transaction;
+use submit_fixtures::{admitting_facts, emission_tx, spend_tx, tx_bytes, FIXTURE_TREE_DEPTH};
 
-type MockEngine = SubmitEngine<Arc<MockShim>, Arc<MockVerifier>>;
-
-/// Engine over scripted facts + commit outcome, single-permit gate.
-fn engine(
-    facts: SubmitFacts,
-    outcome: CommitOutcome,
-) -> (MockEngine, Arc<MockShim>, Arc<MockVerifier>) {
-    let shim = MockShim::new(facts, outcome);
-    let verifier = MockVerifier::passing();
-    let engine = SubmitEngine::new(Arc::clone(&shim), Arc::clone(&verifier));
-    (engine, shim, verifier)
-}
-
-fn already_in_pool(publication: Publication) -> Verdict {
-    Verdict::AlreadyInPool { publication }
-}
+// ── Fixtures ────────────────────────────────────────────────────────────
 
 fn spend_bytes() -> Vec<u8> {
     tx_bytes(&spend_tx(1_000_000))
 }
 
+fn spend() -> ParsedSubmission {
+    parse_submission(&spend_bytes()).expect("fixture spend parses")
+}
+
 fn base_facts() -> SubmitFacts {
-    let parsed = parse_submission(&spend_bytes()).expect("fixture spend parses");
-    admitting_facts(&parsed)
+    admitting_facts(&spend())
 }
 
 fn rejected(cause: Rejection) -> Verdict {
     Verdict::Rejected { cause }
 }
 
-// ── Phase A short-circuit ───────────────────────────────────────────────
-
-#[test]
-fn phase_a_failure_never_touches_the_shim() {
-    let (engine, shim, verifier) = engine(base_facts(), CommitOutcome::Committed);
-    let verdict = engine
-        .submit(b"not a transaction", SubmitCaller::Owner)
-        .expect("verdict, not fault");
-    assert_eq!(verdict, rejected(Rejection::Malformed));
-    assert_eq!(shim.snapshot_count(), 0, "Phase A is FFI-free (§3.1)");
-    assert_eq!(shim.commit_count(), 0);
-    assert_eq!(verifier.call_count(), 0);
+fn already_in_pool(publication: Publication) -> Verdict {
+    Verdict::AlreadyInPool { publication }
 }
 
-// ── Phase B identity short-circuits ─────────────────────────────────────
+fn admitted() -> Answer {
+    Answer::Settled(Admission::Admitted {
+        evicted: Vec::new(),
+    })
+}
+
+fn refused(judged: Judged) -> Answer {
+    Answer::Settled(Admission::Refused(judged))
+}
+
+/// The door's chain-bound half refused under `row`.
+fn chain(row: CenRow) -> Answer {
+    refused(Judged::Chain(InvalidBlock::new(row, Locus::Block)))
+}
+
+/// Step 1 refused under `row`: deterministic for the bytes.
+fn stateless(row: CenRow) -> Answer {
+    refused(Judged::Stateless(InvalidBlock::new(row, Locus::Block)))
+}
+
+/// The admission policy refused under `row`.
+fn policy(row: PolicyRow) -> Answer {
+    refused(Judged::Policy(PolicyRefused { rule: row }))
+}
+
+/// The spend's verdict for `answer`, the first reading `baseline` and the
+/// answer's reading `fresh`.
+fn verdict(
+    answer: &Answer,
+    baseline: &SubmitFacts,
+    fresh: &SubmitFacts,
+    caller: SubmitCaller,
+) -> Result<Verdict, EngineFault> {
+    classify(&spend(), answer, Some(baseline), Some(fresh), caller).0
+}
+
+/// A refusal raced under facts that moved from the base to `fresh`.
+fn raced(row: CenRow, fresh: &SubmitFacts, caller: SubmitCaller) -> Verdict {
+    verdict(&chain(row), &base_facts(), fresh, caller).expect("a verdict, not a fault")
+}
+
+// ── The scripted door ───────────────────────────────────────────────────
+
+/// What the scripted door does with the one offer it takes.
+#[derive(Clone, Copy)]
+enum Script {
+    /// Answer at once, with no facts read.
+    Answer(fn() -> Answer),
+    /// Drop the reply unanswered: the owner stopped.
+    Drop,
+}
+
+/// An [`OfferDoor`] that records what it was offered and answers as
+/// scripted.
+struct ScriptedDoor {
+    script: Script,
+    offered: Mutex<Vec<Vec<u8>>>,
+}
+
+impl ScriptedDoor {
+    fn new(script: Script) -> Self {
+        Self {
+            script,
+            offered: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn offers(&self) -> Vec<Vec<u8>> {
+        self.offered.lock().expect("unpoisoned").clone()
+    }
+}
+
+impl OfferDoor for ScriptedDoor {
+    fn offer(&self, tx: Transaction, reply: Box<dyn OfferReply>) {
+        self.offered
+            .lock()
+            .expect("unpoisoned")
+            .push(tx.serialize());
+        match self.script {
+            Script::Answer(answer) => reply.answered(answer(), None),
+            Script::Drop => drop(reply),
+        }
+    }
+}
+
+type Nudged = Arc<Mutex<Vec<(TxHash, Vec<u8>)>>>;
+
+/// An engine whose relay nudges are recorded.
+fn engine() -> (SubmitEngine, Nudged) {
+    let nudged: Nudged = Arc::new(Mutex::new(Vec::new()));
+    let nudge: RelayNudge = Arc::new({
+        let nudged = Arc::clone(&nudged);
+        move |txid: &TxHash, blob: &[u8]| {
+            nudged
+                .lock()
+                .expect("unpoisoned")
+                .push((*txid, blob.to_vec()));
+        }
+    });
+    let engine = SubmitEngine::new(shekyl_network::HARNESS_NETWORK_ID, None, Some(nudge));
+    (engine, nudged)
+}
+
+// ── Control flow ────────────────────────────────────────────────────────
+
+#[test]
+fn phase_a_failure_never_reaches_the_door() {
+    let (engine, nudged) = engine();
+    let door = ScriptedDoor::new(Script::Answer(admitted));
+    let verdict = engine
+        .submit(b"not a transaction", SubmitCaller::Owner, &door)
+        .expect("verdict, not fault");
+    assert_eq!(verdict, rejected(Rejection::Malformed));
+    assert!(
+        door.offers().is_empty(),
+        "Phase A runs before the door (§3.1)"
+    );
+    assert!(nudged.lock().unwrap().is_empty());
+}
+
+/// The one offer carries exactly the submitted bytes, and an admission
+/// nudges the relay with exactly this txid and these bytes (§4.3).
+#[test]
+fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
+    let (engine, nudged) = engine();
+    let door = ScriptedDoor::new(Script::Answer(admitted));
+    let parsed = spend();
+    assert_eq!(
+        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        Ok(Verdict::Accepted)
+    );
+    assert_eq!(
+        door.offers(),
+        vec![parsed.blob.clone()],
+        "one offer, these bytes"
+    );
+    assert_eq!(*nudged.lock().unwrap(), vec![(parsed.txid, parsed.blob)]);
+}
+
+/// F23 / defect 0.7: a pool full at this rate is `FeeTooLow`, and what the
+/// pool did not admit is never nudged.
+#[test]
+fn a_full_pool_is_fee_too_low_and_never_nudged() {
+    let (engine, nudged) = engine();
+    let door = ScriptedDoor::new(Script::Answer(|| Answer::Settled(Admission::PoolFull)));
+    assert_eq!(
+        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        Ok(rejected(Rejection::FeeTooLow))
+    );
+    assert!(nudged.lock().unwrap().is_empty());
+}
+
+/// A door that drops the reply unanswered has stopped: a fault, never a
+/// verdict, and nothing is nudged.
+#[test]
+fn an_unanswered_offer_is_the_pool_stopping() {
+    let (engine, nudged) = engine();
+    let door = ScriptedDoor::new(Script::Drop);
+    assert_eq!(
+        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        Err(EngineFault::PoolStopped)
+    );
+    assert!(nudged.lock().unwrap().is_empty());
+}
+
+/// A refusal answered with no facts read cannot be named: a fault, never
+/// a guessed verdict (§3.4's loud failure), and nothing is nudged.
+#[test]
+fn a_refusal_without_its_facts_is_a_fault() {
+    let (engine, nudged) = engine();
+    let door = ScriptedDoor::new(Script::Answer(|| chain(CenRow::I7)));
+    assert_eq!(
+        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        Err(EngineFault::FactsUnread)
+    );
+    assert!(nudged.lock().unwrap().is_empty());
+}
+
+#[test]
+fn answers_that_are_not_judgements_are_faults() {
+    let facts = base_facts();
+    for (answer, fault) in [
+        (Answer::Fault, EngineFault::PoolFault),
+        (Answer::Dropped, EngineFault::PoolFault),
+        (Answer::Ignored, EngineFault::PastBound),
+    ] {
+        assert_eq!(
+            verdict(&answer, &facts, &facts, SubmitCaller::Owner),
+            Err(fault)
+        );
+    }
+}
+
+/// Only an admission nudges: every other answer reports `false`.
+#[test]
+fn only_an_admission_reports_admitted() {
+    let facts = base_facts();
+    let parsed = spend();
+    assert!(
+        classify(
+            &parsed,
+            &admitted(),
+            Some(&facts),
+            Some(&facts),
+            SubmitCaller::Owner
+        )
+        .1
+    );
+    for answer in [
+        Answer::Settled(Admission::PoolFull),
+        chain(CenRow::I7),
+        policy(PolicyRow::M3),
+        Answer::Fault,
+    ] {
+        assert!(
+            !classify(
+                &parsed,
+                &answer,
+                Some(&facts),
+                Some(&facts),
+                SubmitCaller::Owner
+            )
+            .1,
+            "{answer:?}"
+        );
+    }
+}
+
+// ── Identity ────────────────────────────────────────────────────────────
 
 #[test]
 fn already_in_chain_outranks_in_pool() {
-    let mut facts = base_facts();
-    facts.in_chain = Some(BlockHeight::from_raw(180));
-    facts.in_pool = true; // transiently both, just-mined: settled fact wins
-    let (engine, shim, verifier) = engine(facts, CommitOutcome::Committed);
+    let mut fresh = base_facts();
+    fresh.in_chain = Some(BlockHeight::from_raw(180));
+    fresh.in_pool = true; // transiently both, just-mined: settled fact wins
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        Verdict::AlreadyInChain {
+        verdict(
+            &Answer::Settled(Admission::Duplicate(Duplicate::OnChain)),
+            &base_facts(),
+            &fresh,
+            SubmitCaller::Owner
+        ),
+        Ok(Verdict::AlreadyInChain {
             mined_height: Height(180),
-        },
+        }),
         "the F40 confirming height rides the verdict"
     );
-    assert_eq!(verifier.call_count(), 0, "identity precedes verification");
-    assert_eq!(shim.commit_count(), 0);
+}
+
+/// The door said "on chain" and the reading has no height: the facts
+/// contradict the door, a fault.
+#[test]
+fn on_chain_without_a_height_is_a_fault() {
+    assert_eq!(
+        verdict(
+            &Answer::Settled(Admission::Duplicate(Duplicate::OnChain)),
+            &base_facts(),
+            &base_facts(),
+            SubmitCaller::Owner
+        ),
+        Err(EngineFault::FactsUnread)
+    );
 }
 
 #[test]
-fn already_in_pool_short_circuits() {
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    let (engine, shim, verifier) = engine(facts, CommitOutcome::Committed);
+fn already_in_pool_is_told_untracked_without_an_origin_row() {
+    let mut fresh = base_facts();
+    fresh.in_pool = true;
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        already_in_pool(Publication::Untracked),
+        verdict(
+            &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+            &base_facts(),
+            &fresh,
+            SubmitCaller::Owner
+        ),
+        Ok(already_in_pool(Publication::Untracked)),
         "a pool row with no origin row is not a hold"
     );
-    assert_eq!(verifier.call_count(), 0);
-    assert_eq!(shim.commit_count(), 0);
 }
 
+/// Defect 0.4's regression: a key-image hit at the first reading is a
+/// premise, never a verdict. The door admitted: the submit is accepted.
 #[test]
-fn snapshot_key_image_conflict_is_not_a_verdict() {
-    // Defect 0.4's regression: a Phase-B key-image hit is a re-check input,
-    // never a verdict. With the commit clean, the submit must proceed to
-    // Accepted — the snapshot's `Other` may have been a raced observation
-    // of a tx that got evicted/mined before our commit lock.
-    let mut facts = base_facts();
-    facts.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Free];
-    let (engine, shim, verifier) = engine(facts, CommitOutcome::Committed);
+fn a_first_reading_key_image_conflict_is_not_a_verdict() {
+    let mut baseline = base_facts();
+    baseline.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Free];
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        Verdict::Accepted
-    );
-    assert_eq!(verifier.call_count(), 1, "verification still runs");
-    assert_eq!(shim.commit_count(), 1, "commit decides, not the snapshot");
-}
-
-// ── Phase C policy gates ────────────────────────────────────────────────
-
-#[test]
-fn unknown_reference_block_rejects_reference_not_found() {
-    let mut facts = base_facts();
-    facts.reference = None;
-    let (engine, shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::ReferenceUnknown)
-    );
-    assert_eq!(verifier.call_count(), 0, "no crypto on an unanchored proof");
-    assert_eq!(shim.commit_count(), 0);
-}
-
-#[test]
-fn too_recent_reference_rejects_reference_too_recent() {
-    // chain_height 200, MIN_AGE 5: admissible ref heights are <= 195.
-    let mut facts = base_facts();
-    facts.reference.as_mut().unwrap().height = BlockHeight::from_raw(196);
-    let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::ReferenceTooRecent)
+        verdict(&admitted(), &baseline, &base_facts(), SubmitCaller::Owner),
+        Ok(Verdict::Accepted)
     );
 }
 
+// ── The reference, the fee, the bytes ───────────────────────────────────
+
+/// A reference neither reading knew is unknown; one the first reading knew
+/// and the second does not is a reorg, rebuilt against a fresh root.
 #[test]
-fn young_chain_rejects_reference_too_recent() {
-    // chain_height below MIN_AGE: every reference is too recent (the C++
-    // comparison shape, blockchain.cpp:3745-3754).
+fn an_unknown_reference_is_unknown_and_a_vanished_one_is_stale() {
+    let mut gone = base_facts();
+    gone.reference = None;
+    for row in [CenRow::I10, CenRow::I11, CenRow::I13] {
+        assert_eq!(
+            verdict(&chain(row), &gone, &gone, SubmitCaller::Owner),
+            Ok(rejected(Rejection::ReferenceUnknown)),
+            "{row:?}, never known"
+        );
+        assert_eq!(
+            verdict(&chain(row), &base_facts(), &gone, SubmitCaller::Owner),
+            Ok(rejected(Rejection::StaleRoot)),
+            "{row:?}, known at the first reading"
+        );
+    }
+}
+
+/// The age window's edges (chain count 200, MIN_AGE 5, MAX_AGE 100):
+/// heights 100 and 195 are in the window, so the door's fee refusal is the
+/// cause; 196 is too recent and 99 too old, and either outranks the fee.
+#[test]
+fn the_age_window_splits_a_fee_refusal_at_its_edges() {
+    for (height, cause) in [
+        (99, Rejection::StaleRoot),
+        (100, Rejection::FeeTooLow),
+        (195, Rejection::FeeTooLow),
+        (196, Rejection::ReferenceTooRecent),
+    ] {
+        let mut facts = base_facts();
+        facts.reference.as_mut().unwrap().height = BlockHeight::from_raw(height);
+        assert_eq!(
+            verdict(&policy(PolicyRow::M3), &facts, &facts, SubmitCaller::Owner),
+            Ok(rejected(cause)),
+            "reference at {height}"
+        );
+    }
+}
+
+/// A chain shorter than MIN_AGE: every reference is too recent (the C++
+/// comparison shape, blockchain.cpp:3745-3754).
+#[test]
+fn a_young_chain_makes_every_reference_too_recent() {
     let mut facts = base_facts();
     facts.chain_height = ChainCount::from_raw(3);
     facts.reference.as_mut().unwrap().height = BlockHeight::from_raw(0);
-    let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::ReferenceTooRecent)
+        verdict(&chain(CenRow::I11), &facts, &facts, SubmitCaller::Owner),
+        Ok(rejected(Rejection::ReferenceTooRecent))
     );
 }
 
+/// A declared depth deeper than the tree at the reference is a stale root
+/// (CEN-I13); under a proof row, any declared depth that is not the tree's
+/// is a stale root, and the same proof refusal at the tree's own depth is
+/// the bytes' fault.
 #[test]
-fn aged_out_reference_rejects_stale_root() {
-    // chain_height 200, MAX_AGE 100: admissible ref heights are >= 100.
-    let mut facts = base_facts();
-    facts.reference.as_mut().unwrap().height = BlockHeight::from_raw(99);
-    let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
+fn a_declared_depth_that_is_not_the_trees_is_a_stale_root() {
+    let mut shallow = base_facts();
+    shallow.reference.as_mut().unwrap().tree_depth = FIXTURE_TREE_DEPTH - 1;
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::StaleRoot)
-    );
-}
-
-#[test]
-fn age_window_boundaries_admit() {
-    // Exactly MAX_AGE old (height 100 at chain 200) and exactly MIN_AGE
-    // old (height 195 at chain 200) are both in-window.
-    for ref_height in [100u64, 195] {
-        let mut facts = base_facts();
-        facts.reference.as_mut().unwrap().height = BlockHeight::from_raw(ref_height);
-        let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
-        assert_eq!(
-            engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-            Verdict::Accepted,
-            "ref height {ref_height} must be in-window"
-        );
-    }
-}
-
-#[test]
-fn tree_depth_out_of_range_rejects_stale_root() {
-    // Fixture tx carries tree_depth 3; a snapshot depth of 2 makes the
-    // proof's depth out of range (row K10).
-    let mut facts = base_facts();
-    facts.reference.as_mut().unwrap().tree_depth = 2;
-    let (engine, _shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::StaleRoot)
-    );
-    assert_eq!(verifier.call_count(), 0);
-}
-
-#[test]
-fn weight_over_limit_rejects_malformed() {
-    // Deterministic for the bytes → Malformed, decided before the fee gate
-    // (C++ order: Rule 4 weight precedes add_tx's fee check).
-    let mut facts = base_facts();
-    facts.weight_limit = 100;
-    facts.fee_floor_window = Some(vec![u64::MAX]); // the fee would also fail: weight must win
-    let (engine, _shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::Malformed)
-    );
-    assert_eq!(verifier.call_count(), 0);
-}
-
-#[test]
-fn fee_below_floor_rejects_fee_too_low() {
-    let mut facts = base_facts();
-    facts.fee_floor_window = Some(vec![1_000_000]);
-    let (engine, shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::FeeTooLow)
+        verdict(&chain(CenRow::I13), &shallow, &shallow, SubmitCaller::Owner),
+        Ok(rejected(Rejection::StaleRoot))
     );
     assert_eq!(
-        verifier.call_count(),
-        0,
-        "fee gate precedes the crypto battery"
-    );
-    assert_eq!(shim.commit_count(), 0);
-}
-
-#[test]
-fn a_fee_short_of_the_tip_floor_is_refused_before_the_commit() {
-    // The band FL-R23 deleted: a fee within 2 % below the tip floor's
-    // requirement. Phase C admitted it, the commit's zero-slack window
-    // refused it, and the `Raced` came back with no premise to classify,
-    // answered HTTP 500. The commit is scripted to do exactly that again;
-    // the fee must stop at Phase C, so the commit is never reached.
-    let parsed = parse_submission(&spend_bytes()).expect("fixture spend parses");
-    let fee_per_byte = parsed.fee / parsed.weight + 1;
-    let needed = shekyl_economics::quantized_fee(parsed.weight, fee_per_byte).expect("in range");
-    assert!(
-        parsed.fee < needed && (needed - parsed.fee) * 50 <= needed,
-        "fixture fee {} must sit within 2 % below {needed}",
-        parsed.fee
-    );
-    let mut facts = admitting_facts(&parsed);
-    facts.fee_floor_window = Some(vec![fee_per_byte]);
-    let raced_unchanged = CommitOutcome::Raced(Box::new(facts.clone()));
-    let (engine, shim, verifier) = engine(facts, raced_unchanged);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::FeeTooLow)
-    );
-    assert_eq!(
-        verifier.call_count(),
-        0,
-        "fee gate precedes the crypto battery"
-    );
-    assert_eq!(
-        shim.commit_count(),
-        0,
-        "a short fee never reaches the commit"
-    );
-}
-
-#[test]
-fn verifier_failures_map_to_their_causes() {
-    for (failure, cause) in [
-        (VerifyFailure::Malformed, Rejection::Malformed),
-        (VerifyFailure::StaleRoot, Rejection::StaleRoot),
-        (
-            VerifyFailure::DoubleSpendConflict,
-            Rejection::DoubleSpendConflict,
+        verdict(
+            &stateless(CenRow::I15),
+            &shallow,
+            &shallow,
+            SubmitCaller::Owner
         ),
-    ] {
-        let shim = MockShim::new(base_facts(), CommitOutcome::Committed);
-        let verifier = MockVerifier::failing(failure);
-        let engine = SubmitEngine::new(Arc::clone(&shim), Arc::clone(&verifier));
+        Ok(rejected(Rejection::StaleRoot))
+    );
+    assert_eq!(
+        verdict(
+            &stateless(CenRow::I15),
+            &base_facts(),
+            &base_facts(),
+            SubmitCaller::Owner
+        ),
+        Ok(rejected(Rejection::Malformed)),
+        "a proof that fails at the tree's own depth is the bytes'"
+    );
+}
+
+/// A refusal on the bytes is `Malformed` whatever the facts say: a weight
+/// over the limit (CEN-H3) is that even with the reference gone, and the
+/// policy's extra cap and unlock ban are deterministic for the bytes.
+#[test]
+fn a_refusal_on_the_bytes_is_malformed() {
+    let mut gone = base_facts();
+    gone.reference = None;
+    assert_eq!(
+        verdict(
+            &stateless(CenRow::H3),
+            &base_facts(),
+            &gone,
+            SubmitCaller::Owner
+        ),
+        Ok(rejected(Rejection::Malformed))
+    );
+    for row in [PolicyRow::M4, PolicyRow::M5] {
         assert_eq!(
-            engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-            rejected(cause)
-        );
-        assert_eq!(
-            shim.commit_count(),
-            0,
-            "a failed verification never commits"
+            verdict(&policy(row), &base_facts(), &gone, SubmitCaller::Owner),
+            Ok(rejected(Rejection::Malformed)),
+            "{row:?}"
         );
     }
 }
 
-// ── Phase D: commit outcomes ────────────────────────────────────────────
-
+/// The fee floor refused with the reference standing: `FeeTooLow`, a
+/// verdict and never a fault. FL-R23's band (a fee just short of the tip
+/// floor) once answered HTTP 500 when nothing moved between the readings;
+/// the door's refusal is the verdict now.
 #[test]
-fn committed_accepts_relays_and_binds_the_certificate() {
-    let (engine, shim, _verifier) = engine(base_facts(), CommitOutcome::Committed);
-    let parsed = parse_submission(&spend_bytes()).unwrap();
-
+fn a_fee_refusal_with_nothing_moved_is_fee_too_low() {
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        Verdict::Accepted
-    );
-
-    // Relay nudge fired for exactly this txid (§4.3).
-    assert_eq!(*shim.relays.lock().unwrap(), vec![parsed.txid]);
-
-    // The commit saw the exact blob, the engine txid, the meta, and a
-    // certificate minted for this txid against the snapshot's root at the
-    // snapshot's reference height (§3.3 / §3.5 binding).
-    let commits = shim.commits.lock().unwrap();
-    let record = &commits[0];
-    assert_eq!(record.blob, parsed.blob);
-    assert_eq!(record.txid, parsed.txid);
-    assert_eq!(record.cert_txid, parsed.txid);
-    assert_eq!(record.cert_reference_block, parsed.reference_block);
-    assert_eq!(record.cert_ref_height, BlockHeight::from_raw(150));
-    assert_eq!(record.cert_root, FIXTURE_ROOT);
-    assert_eq!(record.meta.weight, parsed.weight);
-    assert_eq!(record.meta.fee, parsed.fee);
-    assert_eq!(
-        record.expected,
-        base_facts(),
-        "commit re-checks against the B snapshot"
+        verdict(
+            &policy(PolicyRow::M3),
+            &base_facts(),
+            &base_facts(),
+            SubmitCaller::Owner
+        ),
+        Ok(rejected(Rejection::FeeTooLow))
     );
 }
 
+/// S5 (the review of #1102): the engine has no fee gate of its own, so it
+/// and the door cannot give one transaction two fee verdicts. A fee below
+/// every floor the door admitted is accepted; the door's own refusal of it
+/// is the answer.
 #[test]
-fn pruned_on_insert_rejects_fee_too_low() {
-    // F23 / defect 0.7: admitted then evicted by the tail's prune().
-    let (engine, shim, _verifier) = engine(base_facts(), CommitOutcome::PrunedOnInsert);
+fn the_engine_has_no_fee_gate_of_its_own() {
+    let blob = tx_bytes(&spend_tx(1));
+    let parsed = parse_submission(&blob).expect("parses");
+    let facts = admitting_facts(&parsed);
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::FeeTooLow)
+        classify(
+            &parsed,
+            &admitted(),
+            Some(&facts),
+            Some(&facts),
+            SubmitCaller::Owner
+        )
+        .0,
+        Ok(Verdict::Accepted)
     );
-    assert_eq!(shim.relay_count(), 0, "an evicted tx must not be nudged");
+    assert_eq!(
+        classify(
+            &parsed,
+            &policy(PolicyRow::M3),
+            Some(&facts),
+            Some(&facts),
+            SubmitCaller::Owner
+        )
+        .0,
+        Ok(rejected(Rejection::FeeTooLow))
+    );
 }
 
+/// R-B (Rick, 2026-10-29): a chain row no premise explains is a verdict
+/// naming the row, not a fault.
 #[test]
-fn a_chain_row_refused_at_commit_is_a_consensus_rule_rejection_naming_the_row() {
-    // R-B (Rick, 2026-10-29): the door judged a chain-bound row the engine's
-    // verifier does not; the answer is a verdict, not a fault, and the row
-    // rides as the reply's diagnostic parameter.
-    let facts = base_facts();
-    let (engine, shim, _verifier) = engine(
-        facts.clone(),
-        CommitOutcome::ChainRefused {
-            row: shekyl_chain_rules::CenRow::J15,
-            fresh: Box::new(facts),
-        },
-    );
+fn a_chain_row_no_premise_explains_names_the_row() {
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
+        raced(CenRow::J15, &base_facts(), SubmitCaller::Owner),
         Verdict::Rejected {
             cause: Rejection::ConsensusRule(Text("CEN-J15".to_owned())),
         }
     );
-    assert_eq!(shim.relay_count(), 0, "a refused tx must not be nudged");
+    assert_eq!(
+        raced(CenRow::I7, &base_facts(), SubmitCaller::Owner),
+        rejected(Rejection::DoubleSpendConflict),
+        "CEN-I7 is a double spend"
+    );
 }
 
+/// The door refuses a double spend as a chain row (CEN-I7); a public
+/// conflict is told to every caller.
 #[test]
-fn a_premise_that_moved_under_a_chain_row_refusal_outranks_the_row() {
-    // The door refuses a double spend as a chain row (CEN-I7); the engine
-    // answers it as the race it is, in the same most-terminal-first order
-    // and with the same concealment a `Raced` gets, never as the row.
-    let facts = base_facts();
-    let mut fresh = facts.clone();
+fn a_public_conflict_under_a_chain_row_is_told_to_every_caller() {
+    let mut fresh = base_facts();
     fresh.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Free];
-    let refused = CommitOutcome::ChainRefused {
-        row: shekyl_chain_rules::CenRow::I7,
-        fresh: Box::new(fresh),
-    };
     for caller in [SubmitCaller::Owner, SubmitCaller::Foreign] {
-        let (under_test, _shim, _verifier) = engine(facts.clone(), refused.clone());
         assert_eq!(
-            under_test.submit(&spend_bytes(), caller).unwrap(),
+            raced(CenRow::I7, &fresh, caller),
             rejected(Rejection::DoubleSpendConflict),
-            "a public conflict is told to every caller ({caller:?})"
+            "{caller:?}"
         );
     }
 }
 
-#[test]
-fn internal_fault_is_a_fault_not_a_verdict() {
-    let (engine, shim, _verifier) = engine(base_facts(), CommitOutcome::InternalFault);
-    assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Owner)
-            .unwrap_err(),
-        EngineFault::CommitFault
-    );
-    assert_eq!(shim.relay_count(), 0);
-}
+// ── Races, most-terminal-first (§3.1) ───────────────────────────────────
 
-#[test]
-fn snapshot_fault_is_a_fault_not_a_verdict() {
-    // §3.4's loud-failure gate on the Phase-B side: a shim that cannot
-    // produce facts (DB exception, marshalling fault) must surface as the
-    // transport Err arm, never as a verdict — and verification never runs.
-    struct FaultingShim;
-    impl shekyl_daemon_rpc::submit::SubmitStateShim for FaultingShim {
-        fn network_id(&self) -> shekyl_network::NetworkId {
-            shekyl_network::HARNESS_NETWORK_ID
-        }
-
-        fn snapshot_facts(
-            &self,
-            _txid: &shekyl_types::TxHash,
-            _key_images: &[[u8; 32]],
-            _reference_block: &shekyl_types::BlockHash,
-            _bond_probe: Option<BondProbe<'_>>,
-            _emission_probe: Option<(&[u8; 32], &[u64])>,
-        ) -> Result<SubmitFacts, shekyl_daemon_rpc::submit::ShimFault> {
-            Err(shekyl_daemon_rpc::submit::ShimFault)
-        }
-        fn commit(
-            &self,
-            _blob: &[u8],
-            _txid: &shekyl_types::TxHash,
-            _meta: &shekyl_daemon_rpc::submit::TxMeta,
-            _cert: &shekyl_daemon_rpc::submit::VerificationCertificate,
-            _expected: &SubmitFacts,
-        ) -> CommitOutcome {
-            panic!("commit must be unreachable after a snapshot fault");
-        }
-        fn relay(&self, _txid: &shekyl_types::TxHash) {
-            panic!("relay must be unreachable after a snapshot fault");
-        }
-    }
-
-    let verifier = MockVerifier::passing();
-    let engine = SubmitEngine::new(FaultingShim, Arc::clone(&verifier));
-    assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Owner)
-            .unwrap_err(),
-        EngineFault::SnapshotFault
-    );
-    assert_eq!(verifier.call_count(), 0);
-}
-
-// ── Phase D: race classification, most-terminal-first (§3.1) ────────────
-
+/// A reorg landed our tx AND a conflicting spend appeared AND the root
+/// moved: the settled fact wins (StaleRoot would send the wallet through a
+/// wasted rebuild).
 #[test]
 fn raced_in_chain_wins_over_every_other_premise() {
-    // A reorg landed our tx AND a conflicting spend appeared AND the root
-    // moved: the settled fact must win (order is load-bearing — StaleRoot
-    // here would send the wallet through a wasted rebuild).
     let mut fresh = base_facts();
     fresh.in_chain = Some(BlockHeight::from_raw(201));
     fresh.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Free];
     fresh.reference = None;
-    fresh.fee_floor_window = Some(vec![u64::MAX]);
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
+        raced(CenRow::I7, &fresh, SubmitCaller::Owner),
         Verdict::AlreadyInChain {
             mined_height: Height(201),
         },
-        "the F40 height rides the fresh facts through reclassification"
+        "the F40 height rides the fresh facts"
     );
 }
 
+/// Defect 0.4's self-duplicate race: a concurrent submit of the same bytes
+/// won.
 #[test]
 fn raced_in_pool_classifies_already_in_pool() {
-    // Defect 0.4's self-duplicate race: a concurrent submit of the same
-    // bytes won the commit.
     let mut fresh = base_facts();
     fresh.in_pool = true;
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
+        raced(CenRow::I7, &fresh, SubmitCaller::Owner),
         already_in_pool(Publication::Untracked)
     );
 }
 
 /// B2 (the review of #1102): a conflict against a spender this node holds
-/// in its stem phase is disclosed to the owner tier and answered to a
-/// foreign caller exactly as a fresh accept — so the public endpoint is no
-/// map of the stem graph. A public spender's conflict is disclosed to both.
+/// in its stem phase is disclosed to the owner tier alone, so the public
+/// endpoint is no map of the stem graph. The pool judges a foreign caller
+/// without the stem spender and answers it as an admission (F41,
+/// `POOL_OWNER_ROUND.md` §5f); a CEN-I7 refusal told to a foreign caller
+/// on a stem spender alone is a fault, never a verdict. A public spender's
+/// conflict is disclosed to both. Red edit: drop the foreign I7 fault in
+/// `refused`: the foreign arm reads `DoubleSpendConflict`.
 #[test]
 fn an_embargoed_conflict_is_the_owners_alone() {
-    let raced = |conflict| {
-        let submit = |caller| {
-            let mut fresh = base_facts();
-            fresh.key_image_conflicts = vec![conflict, KeyImageConflict::Free];
-            let (engine, _shim, _verifier) =
-                engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
-            engine.submit(&spend_bytes(), caller).unwrap()
-        };
-        (submit(SubmitCaller::Owner), submit(SubmitCaller::Foreign))
-    };
-    let conflict = Verdict::Rejected {
-        cause: Rejection::DoubleSpendConflict,
-    };
+    let mut embargoed = base_facts();
+    embargoed.key_image_conflicts = vec![KeyImageConflict::Embargoed, KeyImageConflict::Free];
+    let conflict = rejected(Rejection::DoubleSpendConflict);
     assert_eq!(
-        raced(KeyImageConflict::Embargoed),
-        (conflict.clone(), Verdict::Accepted),
-        "the stem spender is concealed from a foreign caller"
+        raced(CenRow::I7, &embargoed, SubmitCaller::Owner),
+        conflict,
+        "the owner is told the stem spender"
+    );
+    assert!(
+        matches!(
+            verdict(
+                &chain(CenRow::I7),
+                &base_facts(),
+                &embargoed,
+                SubmitCaller::Foreign
+            ),
+            Err(EngineFault::Unexplained(_))
+        ),
+        "a foreign caller is never told it"
     );
     assert_eq!(
-        raced(KeyImageConflict::Other),
-        (conflict.clone(), conflict),
-        "a public spender is not"
+        verdict(
+            &Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+            &base_facts(),
+            &embargoed,
+            SubmitCaller::Foreign
+        ),
+        Ok(Verdict::Accepted),
+        "it is told what an admission is told"
     );
+    let mut public = base_facts();
+    public.key_image_conflicts = vec![KeyImageConflict::Other, KeyImageConflict::Embargoed];
+    for caller in [SubmitCaller::Owner, SubmitCaller::Foreign] {
+        assert_eq!(
+            raced(CenRow::I7, &public, caller),
+            conflict,
+            "a public spender is told to {caller:?}"
+        );
+    }
 }
 
 /// A concealed answer is the fresh answer under every public change
 /// (Copilot, #1102). Under the same change to the public state — nothing,
-/// a drifted reference, a moved fee floor, a pool full at this rate — a
+/// a vanished reference, a risen fee floor, a pool full at this rate — a
 /// foreign caller gets one verdict whether this node holds the hidden
 /// transaction (a stem spender of the same image, or these very bytes in
-/// their stem phase) or not. Without it, the commit itself answers: it
-/// commits, races on the moved premise, or is pruned on insert. The owner
-/// tier is still told the truth.
+/// their stem phase) or not. The pool judges both against what the caller
+/// may know (F41, `POOL_OWNER_ROUND.md` §5f), so its answer is the same
+/// walk's: it admits (concealed when hidden), refuses the vanished
+/// reference (CEN-I10), refuses the floor (CEN-M3), or finds the pool full.
+/// The owner tier is still told the truth.
 #[test]
 fn a_concealed_answer_is_the_fresh_answer_under_every_public_change() {
     type Change = fn(&mut SubmitFacts);
-    let changes: [(&str, Change); 4] = [
-        ("nothing moved", |_| {}),
-        ("the reference drifted", |f| f.reference = None),
-        ("the fee floor rose", |f| {
-            f.fee_floor_window = Some(vec![u64::MAX]);
-        }),
-        ("the pool is full at this rate", |f| {
-            f.pool_refuses_for_room = Some(true);
-        }),
+    type Door = fn() -> Answer;
+    let changes: [(&str, Change, Door, Door); 4] = [
+        (
+            "nothing moved",
+            |_| {},
+            admitted,
+            || Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+        ),
+        (
+            "the reference vanished",
+            |f| f.reference = None,
+            || chain(CenRow::I10),
+            || chain(CenRow::I10),
+        ),
+        (
+            "the fee floor rose",
+            |_| {},
+            || policy(PolicyRow::M3),
+            || policy(PolicyRow::M3),
+        ),
+        (
+            "the pool is full at this rate",
+            |_| {},
+            || Answer::Settled(Admission::PoolFull),
+            || Answer::Settled(Admission::PoolFull),
+        ),
     ];
-    let submit = |phase_b: SubmitFacts, outcome: CommitOutcome, caller| {
-        let (engine, _shim, _verifier) = engine(phase_b, outcome);
-        engine.submit(&spend_bytes(), caller).unwrap()
-    };
-    for (what, change) in changes {
-        // Without the hidden transaction: the commit's own answer.
+    for (what, change, door, hidden_door) in changes {
         let mut moved = base_facts();
         change(&mut moved);
-        let fresh = if moved == base_facts() {
-            CommitOutcome::Committed
-        } else if moved.pool_refuses_for_room == Some(true) {
-            CommitOutcome::PrunedOnInsert
-        } else {
-            CommitOutcome::Raced(Box::new(moved.clone()))
-        };
-        let absent = submit(base_facts(), fresh, SubmitCaller::Foreign);
+        let absent = verdict(&door(), &base_facts(), &moved, SubmitCaller::Foreign)
+            .expect("the fresh answer is a verdict");
 
-        // A stem spender of the same image: the commit races on it.
+        // A stem spender of the same image.
         let mut conflict = moved.clone();
         conflict.key_image_conflicts = vec![KeyImageConflict::Embargoed, KeyImageConflict::Free];
-        let raced = || CommitOutcome::Raced(Box::new(conflict.clone()));
         assert_eq!(
-            submit(base_facts(), raced(), SubmitCaller::Foreign),
-            absent,
+            verdict(
+                &hidden_door(),
+                &base_facts(),
+                &conflict,
+                SubmitCaller::Foreign
+            ),
+            Ok(absent.clone()),
             "{what}: a stem spender is concealed as the fresh answer"
         );
         assert_eq!(
-            submit(base_facts(), raced(), SubmitCaller::Owner),
+            raced(CenRow::I7, &conflict, SubmitCaller::Owner),
             rejected(Rejection::DoubleSpendConflict),
             "{what}: the owner is told the conflict"
         );
 
-        // These bytes, held in their stem phase: Phase B sees them, and the
-        // commit races on the duplicate.
-        let mut held = base_facts();
-        held.in_pool = true;
+        // These bytes, held in their stem phase.
         let mut duplicate = moved.clone();
         duplicate.in_pool = true;
-        duplicate.key_image_conflicts = vec![KeyImageConflict::OwnTx; 2];
-        let raced = || CommitOutcome::Raced(Box::new(duplicate.clone()));
+        duplicate.key_image_conflicts = vec![KeyImageConflict::Free; 2];
         assert_eq!(
-            submit(held.clone(), raced(), SubmitCaller::Foreign),
-            absent,
+            verdict(
+                &hidden_door(),
+                &base_facts(),
+                &duplicate,
+                SubmitCaller::Foreign
+            ),
+            Ok(absent),
             "{what}: a stem duplicate is concealed as the fresh answer"
         );
         assert_eq!(
-            submit(held, raced(), SubmitCaller::Owner),
-            already_in_pool(Publication::Untracked),
+            verdict(
+                &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+                &base_facts(),
+                &duplicate,
+                SubmitCaller::Owner
+            ),
+            Ok(already_in_pool(Publication::Untracked)),
             "{what}: the owner is told the duplicate"
         );
     }
 }
 
+/// A competing spend AND a root drift: the terminal fact wins — StaleRoot
+/// would cost the wallet a rebuild just to hear DoubleSpendConflict.
 #[test]
 fn raced_key_image_conflict_beats_stale_root() {
-    // Competing spend AND root drift in the same race window: the terminal
-    // fact must win — StaleRoot would cost the wallet a proof rebuild and
-    // a resubmit just to hear DoubleSpendConflict.
     let mut fresh = base_facts();
     fresh.key_image_conflicts = vec![KeyImageConflict::Free, KeyImageConflict::Other];
     fresh.reference = None;
-    fresh.fee_floor_window = Some(vec![u64::MAX]);
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
+        raced(CenRow::I10, &fresh, SubmitCaller::Owner),
         rejected(Rejection::DoubleSpendConflict)
     );
 }
 
+/// `OwnTx` is identity, not conflict: with a root drift beside it, no
+/// foreign spender exists, so the stale root is the cause.
 #[test]
 fn raced_own_tx_key_image_is_not_a_conflict() {
-    // `OwnTx` is identity, not conflict — it can classify AlreadyInPool
-    // via the identity premise but never DoubleSpendConflict. Paired here
-    // with a root drift: StaleRoot must win because no *foreign* spender
-    // exists.
     let mut fresh = base_facts();
     fresh.key_image_conflicts = vec![KeyImageConflict::OwnTx, KeyImageConflict::OwnTx];
     fresh.reference = None;
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
+        raced(CenRow::I10, &fresh, SubmitCaller::Owner),
         rejected(Rejection::StaleRoot)
     );
 }
 
+/// The reference moved between the readings — same height, another root
+/// (a reorg to an equal-height alternative), or another height — under a
+/// row it does not explain: rebuild against a fresh root.
 #[test]
-fn raced_reference_gone_classifies_stale_root() {
-    // The reference existed at B (it anchored the certificate) and is gone
-    // at D: a reorg — rebuild against a fresh root.
-    let mut fresh = base_facts();
-    fresh.reference = None;
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::StaleRoot)
-    );
+fn a_reference_that_moved_between_the_readings_is_a_stale_root() {
+    let mut root = base_facts();
+    root.reference.as_mut().unwrap().root = shekyl_types::CurveTreeRoot::from_bytes([0xBB; 32]);
+    let mut height = base_facts();
+    height.reference.as_mut().unwrap().height = BlockHeight::from_raw(151);
+    for fresh in [root, height] {
+        assert_eq!(
+            raced(CenRow::J15, &fresh, SubmitCaller::Owner),
+            rejected(Rejection::StaleRoot)
+        );
+    }
 }
 
-#[test]
-fn raced_root_mismatch_classifies_stale_root() {
-    // Same height, different root: root-table motion / reorg to an
-    // equal-height alternative — the certificate's root premise failed.
-    let mut fresh = base_facts();
-    fresh.reference.as_mut().unwrap().root = shekyl_types::CurveTreeRoot::from_bytes([0xBB; 32]);
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::StaleRoot)
-    );
-}
-
+/// Blocks landed while the proofs ran and pushed the reference past
+/// MAX_AGE: chain count 251 with the reference at 150 is out of window.
 #[test]
 fn raced_reference_aged_out_classifies_stale_root() {
-    // Blocks landed during Phase C and pushed the reference past MAX_AGE:
-    // fresh height 251 with ref at 150 (MAX_AGE 100) is out of window.
     let mut fresh = base_facts();
     fresh.chain_height = ChainCount::from_raw(251);
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
+        raced(CenRow::I11, &fresh, SubmitCaller::Owner),
         rejected(Rejection::StaleRoot)
     );
 }
 
-#[test]
-fn raced_fee_floor_rise_classifies_fee_too_low() {
-    // F34: the floor moved during Phase C with everything else stable —
-    // the exact zombie-Accepted shape the redesign abolishes.
-    let mut fresh = base_facts();
-    fresh.fee_floor_window = Some(vec![1_000_000]);
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        rejected(Rejection::FeeTooLow)
-    );
-}
-
-#[test]
-fn raced_with_no_changed_premise_is_a_shim_contract_fault() {
-    // `Raced` whose fresh facts re-classify nothing is a shim defect —
-    // loud fault, never a guessed verdict.
-    let fresh = base_facts();
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
-    assert!(matches!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Owner)
-            .unwrap_err(),
-        EngineFault::ShimContract(_)
-    ));
-}
-
-// ── §3.1 identity-category pin: the foreign-disclosure boundary ─────────
+// ── The foreign-disclosure boundary (§3.1 identity-category pin) ────────
 //
-// `in_pool` (relay_category::all) is the internal presence truth; a foreign
-// caller (restricted/public endpoint) may learn only `in_pool_broadcast`
-// (relay_category::broadcasted). Disclosing embargoed presence to a foreigner
-// would turn POST /submit_transaction into a Dandelion++ stem-presence
-// oracle, so an embargoed pool-resident tx is concealed — verified in full
-// and reported Accepted, indistinguishable from a fresh submission.
+// `in_pool` is the internal presence truth; a foreign caller may learn only
+// `in_pool_broadcast`. Disclosing stem presence to a foreigner would make
+// the public submit a Dandelion++ stem-presence oracle, so a stem
+// pool-resident tx is concealed — reported as a fresh submission would be.
 
+/// The door found these bytes in their stem phase: a foreign caller is told
+/// Accepted (it is in the pool and will relay), never AlreadyInPool.
 #[test]
-fn foreign_embargoed_presence_is_concealed_at_phase_b() {
-    // Pool-resident at `all` but not broadcast-visible (embargoed). A
-    // foreign caller must NOT get a fast AlreadyInPool: it runs the full
-    // battery and (clean commit) reports Accepted.
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    facts.in_pool_broadcast = false;
-    let (engine, shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Foreign)
-            .unwrap(),
-        Verdict::Accepted
-    );
-    assert_eq!(
-        verifier.call_count(),
-        1,
-        "foreign caller pays full verification — no early identity leak"
-    );
-    assert_eq!(shim.commit_count(), 1);
-}
-
-#[test]
-fn foreign_broadcast_presence_reveals_already_in_pool() {
-    // Already fluffed (broadcast-visible): no embargo secret, so disclosing
-    // AlreadyInPool to a foreign caller is safe — exactly what the
-    // `relay_category::broadcasted` identity check discloses.
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    facts.in_pool_broadcast = true;
-    let (engine, _shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Foreign)
-            .unwrap(),
-        already_in_pool(Publication::Public)
-    );
-    assert_eq!(
-        verifier.call_count(),
-        0,
-        "broadcast-visible presence short-circuits"
-    );
-}
-
-#[test]
-fn owner_embargoed_presence_reveals_already_in_pool() {
-    // The owner (unrestricted endpoint) keeps the F31 resubmit-as-status
-    // query: an embargoed self-tx returns AlreadyInPool immediately.
-    // Inside the budget the zone has recorded a hold, and that is what
-    // the owner is told.
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    facts.in_pool_broadcast = false;
-    facts.origin_publication = Some(OriginPublication::Held);
-    let (engine, _shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        already_in_pool(Publication::Held)
-    );
-    assert_eq!(verifier.call_count(), 0);
-}
-
-#[test]
-fn owner_without_an_origin_row_is_told_untracked() {
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    facts.in_pool_broadcast = false;
-    facts.origin_publication = None;
-    let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        already_in_pool(Publication::Untracked)
-    );
-}
-
-#[test]
-fn owner_held_overdue_is_told_overdue() {
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    facts.in_pool_broadcast = false;
-    facts.origin_publication = Some(OriginPublication::HeldOverdue);
-    let (engine, _shim, verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner).unwrap(),
-        already_in_pool(Publication::Overdue)
-    );
-    assert_eq!(verifier.call_count(), 0);
-}
-
-#[test]
-fn broadcast_outranks_a_stale_held_overdue() {
-    let mut facts = base_facts();
-    facts.in_pool = true;
-    facts.in_pool_broadcast = true;
-    facts.origin_publication = Some(OriginPublication::HeldOverdue);
-    let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
-    assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Foreign)
-            .unwrap(),
-        already_in_pool(Publication::Public)
-    );
-}
-
-#[test]
-fn foreign_raced_embargoed_duplicate_conceals_as_accepted() {
-    // A foreign caller whose commit raced against an embargoed pool-resident
-    // tx is told Accepted (it is in the pool and will relay), never
-    // AlreadyInPool — the race outcome must not be an oracle either.
+fn foreign_stem_presence_is_concealed() {
     let mut fresh = base_facts();
     fresh.in_pool = true;
     fresh.in_pool_broadcast = false;
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Foreign)
-            .unwrap(),
-        Verdict::Accepted
+        verdict(
+            &Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+            &base_facts(),
+            &fresh,
+            SubmitCaller::Foreign
+        ),
+        Ok(Verdict::Accepted)
+    );
+    // The pool judged the held bytes against what the caller may know, so
+    // a refusal is the one bytes it does not hold get (F41).
+    for row in [CenRow::I7, CenRow::I10] {
+        assert_eq!(
+            raced(row, &fresh, SubmitCaller::Foreign),
+            raced(row, &base_facts(), SubmitCaller::Foreign),
+            "{row:?}: a refusal tells nothing of the stem entry"
+        );
+    }
+}
+
+/// The pool never conceals from the operator: a concealed answer to the
+/// owner tier is a fault, never a verdict (F41). Red edit: answer a
+/// concealed owner as `Accepted` in `classify`.
+#[test]
+fn a_concealed_answer_to_the_owner_is_a_fault() {
+    let mut stem = base_facts();
+    stem.in_pool = true;
+    assert!(matches!(
+        verdict(
+            &Answer::Settled(Admission::Concealed(FreshWork::for_tests())),
+            &base_facts(),
+            &stem,
+            SubmitCaller::Owner
+        ),
+        Err(EngineFault::Unexplained(_))
+    ));
+}
+
+/// The seal (F41, `POOL_OWNER_ROUND.md` §5f): a duplicate a foreign caller
+/// may not know of is answered only with the pool's proof that it did a
+/// fresh offer's work. An unsealed one is a fault, never a verdict, so a
+/// pool that answered it sooner is caught here rather than told as
+/// `Accepted`. The owner, and a shown duplicate, may be told at once. Red
+/// edit: conceal an unsealed duplicate in `classify` again.
+#[test]
+fn an_unsealed_duplicate_to_conceal_is_a_fault() {
+    let mut stem = base_facts();
+    stem.in_pool = true;
+    stem.in_pool_broadcast = false;
+    let unsealed = Answer::Settled(Admission::Duplicate(Duplicate::InPool));
+    assert!(
+        matches!(
+            verdict(&unsealed, &base_facts(), &stem, SubmitCaller::Foreign),
+            Err(EngineFault::Unexplained(_))
+        ),
+        "an unsealed stem duplicate was concealed"
+    );
+    assert_eq!(
+        verdict(&unsealed, &base_facts(), &stem, SubmitCaller::Owner),
+        Ok(already_in_pool(Publication::Untracked)),
+        "the owner may be told at once"
+    );
+    let mut shown = stem.clone();
+    shown.in_pool_broadcast = true;
+    assert_eq!(
+        verdict(&unsealed, &base_facts(), &shown, SubmitCaller::Foreign),
+        Ok(already_in_pool(Publication::Public)),
+        "a shown duplicate may be told at once"
     );
 }
 
+/// Already shown: no stem secret, so AlreadyInPool is safe to tell a
+/// foreign caller — exactly what the broadcast-category identity check
+/// discloses.
 #[test]
-fn foreign_raced_broadcast_duplicate_reveals_already_in_pool() {
-    // Broadcast-visible at the race window: safe to disclose AlreadyInPool.
+fn foreign_broadcast_presence_reveals_already_in_pool() {
     let mut fresh = base_facts();
     fresh.in_pool = true;
     fresh.in_pool_broadcast = true;
-    let (engine, _shim, _verifier) = engine(base_facts(), CommitOutcome::Raced(Box::new(fresh)));
     assert_eq!(
-        engine
-            .submit(&spend_bytes(), SubmitCaller::Foreign)
-            .unwrap(),
-        already_in_pool(Publication::Public)
-    );
-}
-
-// ─── The emission arm (§8.7.2 E6/E7 plumbing + race classification) ─────
-
-#[test]
-fn emission_snapshot_carries_the_probe_and_missing_facts_fault() {
-    // The engine derives the probe from the decoded vin and passes it to
-    // the shim; a snapshot that comes back without the E6/E7 bundle is a
-    // ShimContract fault, never a guessed verdict.
-    let tx = emission_tx(1_000_000);
-    let parsed = parse_submission(&tx_bytes(&tx)).expect("emission clears Phase A");
-    let facts = admitting_facts(&parsed); // emission: None — the contract breach
-    let shim = MockShim::new(facts, CommitOutcome::Committed);
-    let engine = SubmitEngine::new(Arc::clone(&shim), MockVerifier::passing());
-    assert!(
-        matches!(
-            engine.submit(&tx_bytes(&tx), SubmitCaller::Owner),
-            Err(EngineFault::ShimContract(_))
+        verdict(
+            &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+            &base_facts(),
+            &fresh,
+            SubmitCaller::Foreign
         ),
-        "an emission snapshot without the E6/E7 bundle must fault loudly"
+        Ok(already_in_pool(Publication::Public))
     );
-    let snapshots = shim.snapshots.lock().unwrap();
-    let (p_id, epochs) = snapshots[0]
-        .emission_probe
-        .as_ref()
-        .expect("the snapshot request carried the emission probe");
-    assert_eq!(epochs, &vec![11, 12]);
-    assert_ne!(*p_id, [0u8; 32]);
+    assert_eq!(
+        raced(CenRow::I7, &fresh, SubmitCaller::Foreign),
+        already_in_pool(Publication::Public),
+        "and through a raced refusal"
+    );
 }
 
+/// The owner keeps the F31 resubmit-as-status query: a stem self-tx is
+/// AlreadyInPool, told the zone's hold — held, overdue, or untracked when
+/// the zone records none — and broadcast outranks a stale hold.
 #[test]
-fn emission_claim_slot_race_classifies_double_spend_conflict() {
-    // §8.7.2 E6 at Phase D: the fresh facts carry the claim-slot conflict
-    // bit (record gone / epoch consumed) — most-terminal classification is
-    // DoubleSpendConflict, and no relay follows.
-    let tx = emission_tx(1_000_000);
-    let parsed = parse_submission(&tx_bytes(&tx)).expect("emission clears Phase A");
-    let mut facts = admitting_facts(&parsed);
-    facts.emission = Some(shekyl_daemon_rpc::submit::EmissionFacts {
-        bond: None,
-        snapshots: Vec::new(),
-        schedule: shekyl_archival_retention::SettlementSchedule::GENESIS,
-    });
-    let mut fresh = facts.clone();
-    fresh.emission_claim_conflict = Some(true);
-    let shim = MockShim::new(facts, CommitOutcome::Raced(Box::new(fresh)));
-    let engine = SubmitEngine::new(Arc::clone(&shim), MockVerifier::passing());
-    assert_eq!(
-        engine
-            .submit(&tx_bytes(&tx), SubmitCaller::Owner)
-            .expect("no engine fault"),
-        Verdict::Rejected {
-            cause: Rejection::DoubleSpendConflict,
-        },
-    );
-    assert_eq!(shim.relay_count(), 0, "raced ⇒ no relay nudge");
+fn the_owner_is_told_the_hold() {
+    let duplicate = Answer::Settled(Admission::Duplicate(Duplicate::InPool));
+    for (origin, shown, publication) in [
+        (Some(OriginPublication::Held), false, Publication::Held),
+        (
+            Some(OriginPublication::HeldOverdue),
+            false,
+            Publication::Overdue,
+        ),
+        (None, false, Publication::Untracked),
+        (
+            Some(OriginPublication::HeldOverdue),
+            true,
+            Publication::Public,
+        ),
+    ] {
+        let mut fresh = base_facts();
+        fresh.in_pool = true;
+        fresh.in_pool_broadcast = shown;
+        fresh.origin_publication = origin;
+        assert_eq!(
+            verdict(&duplicate, &base_facts(), &fresh, SubmitCaller::Owner),
+            Ok(already_in_pool(publication)),
+            "{origin:?}, shown {shown}"
+        );
+    }
 }
 
-/// S5 (the review of #1102): given the relay floor window, the engine's fee
-/// gate is CEN-M3's own predicate, `relay_floor_admits` — so the engine and
-/// the pool's door give one transaction one fee verdict. A fee of exactly
-/// the requirement at the window's minimum is accepted; one lattice step
-/// below it is `FeeTooLow`. Without the window (the C++ shim) the gate
-/// admits on the tip floor alone, and that tip refuses the same fee.
+/// A shown entry is public whatever the origin's stale hold says, and a
+/// foreign caller is told so: broadcast presence outranks `HeldOverdue` for
+/// every tier, and the hold itself is the owner's alone. Red edit: read the
+/// origin row before broadcast presence in `disclosed_relay`; the foreign
+/// caller is told `Overdue`.
 #[test]
-fn with_the_window_the_engines_fee_gate_is_the_doors() {
-    use shekyl_economics::{quantized_fee, relay_floor_admits, FEE_QUANTIZATION_MASK};
-
-    let (low, tip) = (1_000, 2_000);
-    let floors = vec![tip, low, tip];
-    let weight_of = |fee| {
-        parse_submission(&tx_bytes(&spend_tx(fee)))
-            .expect("parses")
-            .weight
-    };
-    // A fee in the varint width the requirement will have (2^21..2^28).
-    let weight = weight_of(10_000_000);
-    let exact = quantized_fee(weight, low).expect("priced");
+fn broadcast_outranks_a_stale_hold_for_a_foreign_caller() {
+    let mut fresh = base_facts();
+    fresh.in_pool = true;
+    fresh.in_pool_broadcast = true;
+    fresh.origin_publication = Some(OriginPublication::HeldOverdue);
     assert_eq!(
-        weight_of(exact),
-        weight,
-        "the fee's varint keeps the weight"
+        verdict(
+            &Answer::Settled(Admission::Duplicate(Duplicate::InPool)),
+            &base_facts(),
+            &fresh,
+            SubmitCaller::Foreign
+        ),
+        Ok(already_in_pool(Publication::Public))
     );
-    let below = exact - (FEE_QUANTIZATION_MASK + 1);
-    assert_eq!(weight_of(below), weight);
+}
 
-    let verdict = |fee, window: Option<Vec<u64>>| {
-        let blob = tx_bytes(&spend_tx(fee));
-        let mut facts = admitting_facts(&parse_submission(&blob).expect("parses"));
-        facts.fee_floor_window = window;
-        let (engine, _shim, _verifier) = engine(facts, CommitOutcome::Committed);
-        engine.submit(&blob, SubmitCaller::Owner).unwrap()
+// ── The emission arm (§8.7.2 E6/E7) ─────────────────────────────────────
+
+/// The probe is derived from the decoded vin: the claimant and the claimed
+/// epochs reach both readings.
+#[test]
+fn an_emission_carries_its_claim_probe() {
+    let parsed =
+        parse_submission(&tx_bytes(&emission_tx(1_000_000))).expect("emission clears Phase A");
+    let (claimant, epochs) = parsed
+        .probes()
+        .emission
+        .expect("the emission probe is carried");
+    assert_eq!(epochs, vec![11, 12]);
+    assert_ne!(claimant.to_bytes(), [0u8; 32]);
+}
+
+/// §8.7.2 E6: the claim slot taken — the record gone or an epoch consumed —
+/// is a double spend, under the door's claim row or another row it
+/// raced under; with the slot free, the claim row is the bytes' fault.
+#[test]
+fn an_emission_claim_slot_taken_is_a_double_spend_conflict() {
+    let parsed =
+        parse_submission(&tx_bytes(&emission_tx(1_000_000))).expect("emission clears Phase A");
+    let mut baseline = admitting_facts(&parsed);
+    baseline.emission_claim_conflict = Some(false);
+    let mut taken = baseline.clone();
+    taken.emission_claim_conflict = Some(true);
+    let named = |answer: Answer, fresh: &SubmitFacts| {
+        classify(
+            &parsed,
+            &answer,
+            Some(&baseline),
+            Some(fresh),
+            SubmitCaller::Owner,
+        )
+        .0
     };
-    let too_low = Verdict::Rejected {
-        cause: Rejection::FeeTooLow,
-    };
-    assert!(relay_floor_admits(exact, weight, &floors));
-    assert_eq!(verdict(exact, Some(floors.clone())), Verdict::Accepted);
-    assert!(!relay_floor_admits(below, weight, &floors));
-    assert_eq!(verdict(below, Some(floors)), too_low.clone());
-    assert_eq!(verdict(exact, None), too_low, "the tip rule refuses it");
+    for row in [CenRow::J25, CenRow::J15] {
+        assert_eq!(
+            named(chain(row), &taken),
+            Ok(rejected(Rejection::DoubleSpendConflict)),
+            "{row:?}"
+        );
+    }
+    assert_eq!(
+        named(chain(CenRow::J25), &baseline),
+        Ok(rejected(Rejection::Malformed))
+    );
 }

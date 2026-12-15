@@ -3,14 +3,14 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Persona lifecycle messages (mint, activate, identity, PlanBondPost).
+//! Persona lifecycle messages (mint, begin and end serving, identity,
+//! PlanBondPost).
 
 use kameo::message::{Context, Message};
 
-use shekyl_archival_bond_builder::{build_join_market_vin, JoinMarketVin};
-use shekyl_archival_retention::{HoldingsDescriptor, PassTranscript};
+use shekyl_archival_retention::PassTranscript;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
-use shekyl_tor_control_wallet::service::OnionIdentity;
+use shekyl_p_host::OnionIdentity;
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
@@ -24,8 +24,8 @@ use super::types::*;
 /// Mint a [`PersonaHandle`] for slot `p_slot` — the single slot→handle boundary
 /// (typed contract #2). Succeeds iff the slot is in the held derive-forward set;
 /// an unheld slot is [`StakeEngineError::LookaheadExhausted`] (reopen to extend
-/// the lookahead). The minted handle carries the current activation generation, so
-/// it is valid only until the next activation (operation-scoped).
+/// the lookahead). The minted handle carries the current wipe generation, so it
+/// is valid only until the next wipe (operation-scoped).
 pub(crate) struct MintPersonaHandle {
     pub p_slot: PSlot,
 }
@@ -51,62 +51,173 @@ impl Message<MintPersonaHandle> for StakeEngine {
     }
 }
 
-/// Activate the persona named by `handle`, returning its public identity.
-///
-/// No derivation happens — the bundle is already held (Model D). If a different
-/// slot is active this is an **activation**: a single assignment installs the new
-/// active slot, the retired slot is wiped iff ephemeral (typed contract #4), and
-/// the generation advances (invalidating every prior handle). There is never a
-/// window with two active personas and never a gap with none (§10.1 #2 / §10.9).
-pub(crate) struct ActivatePersona {
-    pub handle: PersonaHandle,
+/// The ledger persisted a bond record for `p_slot`. An ephemeral hold becomes
+/// bonded so the persona scan finds the funding this session
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q6). Idempotent for a slot already bonded.
+/// An unheld slot is [`StakeEngineError::LookaheadExhausted`].
+pub(crate) struct NotePersistedBond {
+    /// The slot whose bond record was just saved.
+    pub p_slot: PSlot,
 }
 
-impl Message<ActivatePersona> for StakeEngine {
+impl Message<NotePersistedBond> for StakeEngine {
+    type Reply = Result<(), StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: NotePersistedBond,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let Some(held) = self.held.remove(&msg.p_slot) else {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        };
+        self.held.insert(msg.p_slot, held.note_persisted_bond());
+        Ok(())
+    }
+}
+
+/// Make the persona at `p_slot` the one this wallet serves, returning its
+/// public identity (`SINGLE_STAKE_ENTRY.md` SV-Q4). Sent when its stake
+/// comes due: a persona's onion comes up at its due, not at its funding.
+///
+/// At most one persona serves, so this refuses with
+/// [`StakeEngineError::AnotherPersonaServing`] while a different slot is
+/// serving; that one stops first ([`EndServing`]). A slot this session ended
+/// is [`StakeEngineError::PersonaEnded`]: the check and the change are one
+/// turn of the actor, so an attempt that read its plan before the ending
+/// cannot begin it. Idempotent for the slot already serving. An unheld slot
+/// is [`StakeEngineError::LookaheadExhausted`].
+///
+/// Nothing is wiped and the generation does not advance: changing which
+/// persona serves removes no key, so every handle stays valid.
+pub(crate) struct BeginServing {
+    /// The slot whose stake came due.
+    pub p_slot: PSlot,
+}
+
+impl Message<BeginServing> for StakeEngine {
     type Reply = Result<PersonaIdentity, StakeEngineError>;
 
     async fn handle(
         &mut self,
-        msg: ActivatePersona,
+        msg: BeginServing,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.validate_handle(&msg.handle)?;
-        let target = msg.handle.p_slot;
-
-        // Idempotent: already active for this slot → return its identity, no
-        // activation, no generation advance.
-        if self.active == Some(target) {
-            return Ok(self.identity_of(target));
+        if !self.held.contains_key(&msg.p_slot) {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
         }
-
-        // Single atomic transition: install the new active slot first, then wipe
-        // the retired slot (iff ephemeral). The new persona is already held, so
-        // there is never a moment with two *active* personas and never a gap.
-        let retired = self.active.replace(target);
-        if let Some(retired) = retired {
-            self.wipe_retired_if_ephemeral(retired);
+        if self.ended.contains(&msg.p_slot) {
+            return Err(StakeEngineError::PersonaEnded { p_slot: msg.p_slot });
         }
-        // The active slot changed, so this activation is an operation boundary:
-        // advance the generation to invalidate every handle minted before it
-        // (typed contract #2 — handles are single-activation). The handle just
-        // consumed was validated above against the pre-activation generation, so
-        // the ordering is correct.
-        self.generation = self.generation.saturating_add(1);
+        match self.active {
+            Some(serving) if serving != msg.p_slot => {
+                Err(StakeEngineError::AnotherPersonaServing { serving })
+            }
+            _ => {
+                self.set_active(Some(msg.p_slot));
+                Ok(self.identity_of(msg.p_slot))
+            }
+        }
+    }
+}
 
-        Ok(self.identity_of(target))
+/// Draw the gap after another persona's stop for the plan at `p_slot`
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the plan came due while that persona
+/// served, and the gap `U[0, W]` counts from the first tick that sees it
+/// stopped. The check and the draw are one turn of the actor: while another
+/// slot still serves this refuses with
+/// [`StakeEngineError::AnotherPersonaServing`] and draws nothing. An unheld
+/// slot is [`StakeEngineError::LookaheadExhausted`], and a slot this session
+/// ended is [`StakeEngineError::PersonaEnded`]. Nothing begins serving:
+/// [`BeginServing`] runs at the gap's end.
+pub(crate) struct DrawStopGap {
+    /// The slot whose plan awaited the stop.
+    pub p_slot: PSlot,
+}
+
+impl Message<DrawStopGap> for StakeEngine {
+    type Reply = Result<BlockCount, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: DrawStopGap,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        if !self.held.contains_key(&msg.p_slot) {
+            return Err(StakeEngineError::LookaheadExhausted {
+                requested: msg.p_slot,
+            });
+        }
+        if self.ended.contains(&msg.p_slot) {
+            return Err(StakeEngineError::PersonaEnded { p_slot: msg.p_slot });
+        }
+        match self.active {
+            Some(serving) if serving != msg.p_slot => {
+                Err(StakeEngineError::AnotherPersonaServing { serving })
+            }
+            _ => super::actor::draw_gap_from_os().map(BlockCount::from_raw),
+        }
+    }
+}
+
+/// End the persona at `p_slot` for good: it stops being the one this wallet
+/// serves, if it is, and never begins again this session. Its planned stake
+/// ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
+/// 2026-11-26), was withdrawn, or the persona was stopped (SV-Q5); in each
+/// case staking again is a new persona. The persona stays held (its drain
+/// and exit are signed with its keys); the serving host for it is shut down
+/// by the cadence driver's serving-liveness leg, which sees the serving slot
+/// gone. Idempotent.
+pub(crate) struct EndServing {
+    /// The slot whose plan ended.
+    pub p_slot: PSlot,
+}
+
+impl Message<EndServing> for StakeEngine {
+    type Reply = Result<(), StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: EndServing,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.ended.insert(msg.p_slot);
+        if self.active == Some(msg.p_slot) {
+            self.set_active(None);
+        }
+        Ok(())
+    }
+}
+
+/// Subscribe to the serving slot (`SINGLE_STAKE_ENTRY.md` SV-Q4): the
+/// receiver sees each change of the slot this wallet serves, so the serving
+/// host's owner brings a persona's onion up when it begins serving, at its
+/// due. The receiver holds no persona key and does not keep the actor alive;
+/// it closes when the actor stops.
+pub(crate) struct SubscribeServing;
+
+impl Message<SubscribeServing> for StakeEngine {
+    type Reply = Result<tokio::sync::watch::Receiver<Option<PSlot>>, StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        _msg: SubscribeServing,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.serving.subscribe())
     }
 }
 
 /// Report the public identity of the **held** persona at `p_slot` — a pure
-/// projection, like [`ActivePersona`]: no activation, no retired-slot wipe, no
-/// generation advance, so every outstanding handle stays valid. The claim
-/// request path (CB-3) uses this to derive the claimant's canonical id from
-/// actor-held state without the lifecycle side effects of
-/// [`ActivatePersona`] — a claim is a read-and-sign operation, and activating
-/// on it would both invalidate any in-flight operation's handles and wipe a
-/// retired ephemeral persona as a side effect of an unrelated request.
-/// An unheld slot is [`StakeEngineError::LookaheadExhausted`], exactly as
-/// at the mint boundary.
+/// projection, like [`ActivePersona`]: the serving slot is unchanged. The
+/// claim request path (CB-3) uses this to derive the claimant's canonical id
+/// from actor-held state; a claim is a read-and-sign operation and changes
+/// nothing about which persona serves. An unheld slot is
+/// [`StakeEngineError::LookaheadExhausted`], exactly as at the mint boundary.
 pub(crate) struct PersonaIdentityOf {
     pub p_slot: PSlot,
 }
@@ -148,8 +259,7 @@ impl Message<PersonaIdentityOf> for StakeEngine {
 /// the expanded bytes *is* the persona on the network, so every copy is named
 /// where it is made.
 ///
-/// A read-only projection like [`PersonaIdentityOf`]: no activation, no
-/// retired-slot wipe, no generation advance. An unheld slot is
+/// A read-only projection like [`PersonaIdentityOf`]. An unheld slot is
 /// [`StakeEngineError::LookaheadExhausted`], as at every other slot boundary.
 pub(crate) struct PersonaOnionIdentityOf {
     pub p_slot: PSlot,
@@ -252,8 +362,8 @@ impl Message<ReceiptKeyIsBuilt> for StakeEngine {
     }
 }
 
-/// Report the public identity of the currently-active persona, or `None` when
-/// idle. Inspection only — never the secret bundle.
+/// Report the public identity of the persona this wallet serves, or `None`
+/// when none serves. Inspection only — never the secret bundle.
 pub(crate) struct ActivePersona;
 
 impl Message<ActivePersona> for StakeEngine {
@@ -268,145 +378,80 @@ impl Message<ActivePersona> for StakeEngine {
     }
 }
 
-/// The currently-active persona's payment destination, or `None` when idle —
-/// the funding side of `Engine::stake_in`. The reply holds public keys only
-/// (rule 36) and is taken **in-actor** from the live bundle. Distinct from
-/// [`ActivePersona`], which reports the *identity* (`bond_id`, a signing
-/// key), not where a payment to the persona goes.
-pub(crate) struct ActivePersonaPaymentDestination;
+/// The payment destination of the persona a handle names: where a stake's
+/// funding goes (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q4: the funding is paid
+/// to the slot being staked, not to whichever persona serves). The reply
+/// holds public keys only (rule 36) and is taken **in-actor** from the live
+/// bundle.
+pub(crate) struct PersonaPaymentDestination {
+    /// Proves the slot is held at the generation the message was minted for.
+    pub handle: PersonaHandle,
+}
 
-impl Message<ActivePersonaPaymentDestination> for StakeEngine {
-    type Reply = Result<Option<PersonaDestination>, StakeEngineError>;
+impl Message<PersonaPaymentDestination> for StakeEngine {
+    type Reply = Result<PersonaDestination, StakeEngineError>;
 
     async fn handle(
         &mut self,
-        _msg: ActivePersonaPaymentDestination,
+        msg: PersonaPaymentDestination,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self.active.map(|slot| self.payment_destination_of(slot)))
+        self.validate_handle(&msg.handle)?;
+        Ok(self.payment_destination_of(msg.handle.p_slot))
     }
 }
 
-/// Request the StakeEngine to construct a JoinMarket archival bond-post vin
-/// and draw its placement, consuming the persist-before-use typestate
-/// (Bond-PR 2c-2b, S1/S2). Formerly `SignBond`; renamed when SA-2b deleted
-/// on-vin signing — the handler constructs and plans, it signs nothing
-/// (surface-A signing is the assemble path).
+/// Plan a stake at the request (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, BD-Q3):
+/// validate the persist-before-use typestate and draw the bond-post delay,
+/// once. Nothing is built or signed: the post is assembled at its due block
+/// by [`AssembleBond`](super::bond::AssembleBond), which never draws.
 ///
 /// Both `handle` and `ticket` must name the same persona slot: the handle
 /// proves the slot is currently held at the generation this message was minted
 /// for; the ticket proves its live-bond record was durably committed before
-/// construction. This structural pairing makes "construct before persist" and
-/// "construct for an unheld persona" unexpressible (typed contracts #1 and #2).
+/// the plan. This structural pairing makes "plan before persist" and "plan
+/// for an unheld persona" unexpressible (typed contracts #1 and #2).
 ///
-/// The entry-gap timing draw runs inside the handler (S4/S5): the OS entropy
-/// source is preflighted via `try_fill_bytes` (fail-loud on source failure —
-/// no silent fallback to a weaker source), then [`super::helpers::draw_entry_gap_guarded`]
+/// The draw runs inside the handler (S4/S5): the OS entropy source is
+/// preflighted via `try_fill_bytes` (fail-loud on source failure — no silent
+/// fallback to a weaker source), then [`super::helpers::draw_entry_gap_guarded`]
 /// draws a run of pairs. An equal pair is drawn again inside the guard. The
 /// handler rejects only when the whole run collided, which is a stuck source.
 ///
-/// The `ArchivalPKeys` bundle is borrowed inside the actor and never crosses
-/// the actor boundary (rule 36-secret-locality). `build_join_market_vin` is
-/// called here with **public** key halves only; the reply is a
-/// [`BondPostPlacement`] carrying the constructed `JoinMarketVin` **and** the
-/// bond-post placement offset from this request's entry-gap draw — the caller
-/// receives the placement offset with the bytes it places, so the draw cannot
-/// be lost between construction and scheduling. On-vin signing is gone (SA-2b);
-/// surface-A `pqc_auths` signing happens later in assemble.
-///
-/// Does **not** advance the activation generation — this path does not change
-/// the active slot or wipe any persona.
+/// Does **not** advance the generation — this path wipes no persona.
 ///
 /// # Caller workflow
 ///
 /// ```text
-/// stake.mint_handle(slot)      → handle1
-/// stake.activate_persona(handle1)           (sets active slot; handle1 consumed)
 /// engine.persist_bond_record(slot) → ticket (durable; Engine, not actor)
-/// stake.mint_handle(slot)      → handle2
-/// stake.plan_bond_post(handle2, ticket, holdings) → BondPostPlacement
+/// stake.mint_handle(slot)          → handle
+/// stake.plan_bond_post(handle, ticket) → draw (sealed in the plan)
 /// ```
 pub(crate) struct PlanBondPost {
     /// Operation-scoped capability proving the slot is currently held (typed
     /// contract #2). Must match `ticket.p_slot()`.
     pub handle: PersonaHandle,
     /// Proof that the live-bond record was durably persisted for this slot
-    /// before construction (typed contract #1). Must match `handle.p_slot()`.
+    /// before the plan (typed contract #1). Must match `handle.p_slot()`.
     pub ticket: crate::engine::stake_persist::PersistedBondTicket,
-    /// Holdings to compute `bond_floor` from. Passed to
-    /// [`build_join_market_vin`] inside the actor.
-    pub holdings: HoldingsDescriptor,
-}
-
-/// Reply of [`PlanBondPost`]: the constructed bond vin **and** the block-timed
-/// placement offset derived from the same request's entry-gap draw.
-///
-/// Pairing them in one reply is the seam discipline: the caller that receives
-/// the bytes to place also receives *where to place them* (blocks from its
-/// private intent anchor `t0`), so the placement offset cannot be lost between
-/// construction and scheduling. The offset is relative; the anchor itself never
-/// leaves the caller. The vin carries no on-vin signature (SA-2b).
-#[derive(Debug)]
-#[allow(dead_code)] // 2c-2b: the field readers land with the request path — this is `PlanBondPost`'s reply, not `AssembleBond`'s (that is `AssembledBondPost`).
-pub(crate) struct BondPostPlacement {
-    /// The constructed JoinMarket bond vin, ready for transaction assembly.
-    /// Authorization is the later surface-A `pqc_auths` slot, not an on-vin blob.
-    pub vin: JoinMarketVin,
-    /// Blocks from the private-intent anchor `t0` to the bond-post broadcast —
-    /// the drawn entry-gap spread. (No entry offset: only the bond post is
-    /// chain-attributable, so there is no second event to place.) A
-    /// [`BlockCount`] (height-semantics C4), not an instant.
-    pub bond_post_offset_blocks: BlockCount,
 }
 
 impl Message<PlanBondPost> for StakeEngine {
-    type Reply = Result<BondPostPlacement, StakeEngineError>;
+    type Reply = Result<BlockCount, StakeEngineError>;
 
     async fn handle(
         &mut self,
         msg: PlanBondPost,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // Steps 1–5 (validate + slot cross-check + entropy preflight + guarded
-        // draw + entry-seam plan + GF-7 hooks) are the shared bond-handler
-        // prologue; see `validate_and_draw_bond_offset`.
-        //
-        // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the jitter that
-        // prologue draws decorrelates the bond-post from `P`'s own observable
-        // funding/entry event (the funding-seam ordering prior) **only** — NOT
-        // from the principal's lifecycle timeline, nor from `P`'s other
-        // broadcasts. That correlation (GATE6 §10.12 GF-7) remains a **genesis
-        // gate**; the measurement pipeline that will quantify it is the
-        // `gf7-hooks` observer seam the prologue emits to
-        // (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`), evaluated in `shekyl-staking-sim`.
-        //
-        // TODO(2d) — the write-side *seam* the plan will drive is built:
-        // `PTransactionSubmitter` (per-`P` CX-2) + `BroadcastPosture`
-        // (no-③-by-type) in `transaction_submitter.rs` / `posture.rs` (SP-T4a).
-        // The remaining CONSUMER wiring is the 2c-2a assemble / 2d dispatch path
-        // (see `AssembleBond`); this handler plans + constructs the vin, it does not
-        // broadcast.
-        let (handle_slot, bond_post_offset_blocks) =
-            self.validate_and_draw_bond_offset(&msg.handle, msg.ticket.p_slot())?;
-
-        // 6. Borrow the held bundle — slot membership confirmed by step 1.
-        let keys = self
-            .held
-            .get(&handle_slot)
-            .expect("validate_handle confirmed slot is held")
-            .keys();
-
-        // 7. Construct the JoinMarket vin inside the actor (public keys only;
-        //    SA-2b — no on-vin signature). `ArchivalPKeys` is borrowed here and
-        //    never returned to the caller (rule 36-secret-locality): only the
-        //    constructed `JoinMarketVin` (paired with its placement offset)
-        //    crosses the actor boundary.
-        let endpoint = keys.onion_keypair().public_key();
-        let vin = build_join_market_vin(keys.bond_post_keys(), msg.holdings, endpoint)
-            .map_err(StakeEngineError::BondBuild)?;
-        Ok(BondPostPlacement {
-            vin,
-            bond_post_offset_blocks,
-        })
+        // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the delay
+        // decorrelates the bond post from `P`'s own observable funding event
+        // (BD-Q2: measured from the funding's anchor) **only** — NOT from the
+        // principal's lifecycle timeline, nor from `P`'s other broadcasts.
+        // That correlation (GATE6 §10.12 GF-7) remains a **genesis gate**; the
+        // measurement pipeline is the `gf7-hooks` observer seam the draw
+        // emits to (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`).
+        let handle_slot = self.validate_bond_handle(&msg.handle, msg.ticket.p_slot())?;
+        self.draw_bond_delay(handle_slot)
     }
 }

@@ -1,0 +1,4036 @@
+connector	scope	window_s	segment	windows	empty_share	p50_bytes	p90_bytes	p99_bytes	max_bytes
+clearnet	sum	0.1	all	2731301	0.968603	0	0	5994	275120
+clearnet	sum	0.1	resync	139303	0.980209	0	0	406	78532
+clearnet	sum	0.1	idle	648000	0.977052	0	0	221	86880
+clearnet	sum	0.1	low	648000	0.975444	0	0	221	82372
+clearnet	sum	0.1	typical	648000	0.969769	0	0	488	130108
+clearnet	sum	0.1	high	647998	0.949653	0	0	16490	275120
+clearnet	sum	0.1	median_busy	1332000	0.95999	0	0	14480	275120
+clearnet	sum	0.1	median_quiet	1296000	0.976825	0	0	221	57034
+clearnet	link0	0.1	all	40124	0.993695	0	0	0	1854
+clearnet	link1	0.1	all	120176	0.995074	0	0	0	35043
+clearnet	link2	0.1	all	11	0.818182	0	302	1224	1224
+clearnet	link3	0.1	all	119504	0.994728	0	0	0	35043
+clearnet	link4	0.1	all	118814	0.995043	0	0	0	62849
+clearnet	link27	0.1	all	11	0.818182	0	302	1224	1224
+clearnet	link28	0.1	all	105631	0.995153	0	0	0	35043
+clearnet	link29	0.1	all	11	0.909091	0	0	302	302
+clearnet	link30	0.1	all	103981	0.995143	0	0	0	57920
+clearnet	link109	0.1	all	11	0.818182	0	302	1224	1224
+clearnet	link110	0.1	all	11	0.909091	0	0	1224	1224
+clearnet	link111	0.1	all	55571	0.995195	0	0	0	39266
+clearnet	link135	0.1	all	2611095	1	0	0	0	0
+clearnet	link152	0.1	all	2611095	1	0	0	0	0
+clearnet	link153	0.1	all	2611095	1	0	0	0	0
+clearnet	link156	0.1	all	2611095	1	0	0	0	0
+clearnet	link164	0.1	all	2611095	1	0	0	0	0
+clearnet	link165	0.1	all	2611095	1	0	0	0	0
+clearnet	link168	0.1	all	5114	0.994134	0	0	0	1595
+clearnet	link204	0.1	all	3830	0.995039	0	0	0	1668
+clearnet	link205	0.1	all	11	0.909091	0	0	302	302
+clearnet	link222	0.1	all	2597394	0.994144	0	0	0	217200
+clearnet	link224	0.1	all	2597394	0.993379	0	0	0	121632
+clearnet	link238	0.1	all	11	0.909091	0	0	1224	1224
+clearnet	link245	0.1	all	2590733	0.993388	0	0	0	123865
+clearnet	link246	0.1	all	2590593	0.993595	0	0	0	174849
+clearnet	link253	0.1	all	11	0.818182	0	302	1224	1224
+clearnet	link254	0.1	all	2577770	0.993359	0	0	0	115840
+clearnet	link255	0.1	all	11	0.818182	0	302	1224	1224
+clearnet	link256	0.1	all	11	0.909091	0	0	302	302
+clearnet	link257	0.1	all	11	0.909091	0	0	302	302
+clearnet	link258	0.1	all	2294041	0.99312	0	0	0	123865
+clearnet	link1203	0.1	all	274489	0.995246	0	0	0	19466
+clearnet	sum	1	all	273130	0.768081	0	442	52266	1.34399e+06
+clearnet	sum	1	resync	13931	0.829158	0	221	7975	275301
+clearnet	sum	1	idle	64800	0.799691	0	221	13704	235686
+clearnet	sum	1	low	64800	0.792577	0	221	13925	159784
+clearnet	sum	1	typical	64800	0.768673	0	221	40948	271008
+clearnet	sum	1	high	64799	0.698252	0	14480	96852	1.34399e+06
+clearnet	sum	1	median_busy	133200	0.735833	0	3190	73322	1.34399e+06
+clearnet	sum	1	median_quiet	129600	0.798596	0	221	13704	121612
+clearnet	link0	1	all	4012	0.943669	0	0	1594	2297
+clearnet	link1	1	all	12017	0.953316	0	0	569	64003
+clearnet	link2	1	all	0					
+clearnet	link3	1	all	11949	0.951209	0	0	1594	78483
+clearnet	link4	1	all	11880	0.95202	0	0	1594	78532
+clearnet	link27	1	all	0					
+clearnet	link28	1	all	10562	0.955027	0	0	1594	78483
+clearnet	link29	1	all	0					
+clearnet	link30	1	all	10397	0.954891	0	0	1594	156883
+clearnet	link109	1	all	0					
+clearnet	link110	1	all	0					
+clearnet	link111	1	all	5556	0.956084	0	0	488	78532
+clearnet	link135	1	all	261109	1	0	0	0	0
+clearnet	link152	1	all	261109	1	0	0	0	0
+clearnet	link153	1	all	261109	1	0	0	0	0
+clearnet	link156	1	all	261109	1	0	0	0	0
+clearnet	link164	1	all	261109	1	0	0	0	0
+clearnet	link165	1	all	261109	1	0	0	0	0
+clearnet	link168	1	all	511	0.949119	0	0	1595	1717
+clearnet	link204	1	all	382	0.95288	0	0	1595	1668
+clearnet	link205	1	all	0					
+clearnet	link222	1	all	259739	0.945676	0	0	13704	311846
+clearnet	link224	1	all	259739	0.944348	0	0	13704	326806
+clearnet	link238	1	all	0					
+clearnet	link245	1	all	259073	0.944537	0	0	13704	341065
+clearnet	link246	1	all	259059	0.945275	0	0	13704	298225
+clearnet	link253	1	all	0					
+clearnet	link254	1	all	257776	0.943796	0	0	13704	237316
+clearnet	link255	1	all	0					
+clearnet	link256	1	all	0					
+clearnet	link257	1	all	0					
+clearnet	link258	1	all	229403	0.941975	0	0	13704	326585
+clearnet	link1203	1	all	27448	0.954277	0	0	1595	33946
+clearnet	sum	10	all	27313	0.0902501	663	66617	312100	1.81711e+06
+clearnet	sum	10	resync	1394	0.182927	627	5076	12901	784141
+clearnet	sum	10	idle	6480	0.104167	488	10012	78532	393661
+clearnet	sum	10	low	6480	0.0901235	488	10646	102370	327579
+clearnet	sum	10	typical	6480	0.0856481	663	57345	203049	514251
+clearnet	sum	10	high	6479	0.0611205	884	192135	487068	1.81711e+06
+clearnet	sum	10	median_busy	13320	0.0814565	709	123774	406999	1.81711e+06
+clearnet	sum	10	median_quiet	12960	0.0986883	442	9888	82445	283648
+clearnet	link0	10	all	401	0.543641	0	1595	3188	3618
+clearnet	link1	10	all	1201	0.616153	0	709	2426	118286
+clearnet	link2	10	all	0					
+clearnet	link3	10	all	1194	0.596315	0	1595	3285	118286
+clearnet	link4	10	all	1187	0.605729	0	1594	2688	155446
+clearnet	link27	10	all	0					
+clearnet	link28	10	all	1055	0.629384	0	831	2586	117970
+clearnet	link29	10	all	0					
+clearnet	link30	10	all	1039	0.618864	0	709	2307	157064
+clearnet	link109	10	all	0					
+clearnet	link110	10	all	0					
+clearnet	link111	10	all	554	0.620939	0	488	39266	117798
+clearnet	link135	10	all	26110	1	0	0	0	0
+clearnet	link152	10	all	26110	1	0	0	0	0
+clearnet	link153	10	all	26110	1	0	0	0	0
+clearnet	link156	10	all	26110	1	0	0	0	0
+clearnet	link164	10	all	26110	1	0	0	0	0
+clearnet	link165	10	all	26110	1	0	0	0	0
+clearnet	link168	10	all	51	0.666667	0	1595	1938	1938
+clearnet	link204	10	all	38	0.605263	0	1668	1919	1919
+clearnet	link205	10	all	0					
+clearnet	link222	10	all	25973	0.567012	0	13704	59284	349748
+clearnet	link224	10	all	25973	0.564317	0	13704	59330	341286
+clearnet	link238	10	all	0					
+clearnet	link245	10	all	25907	0.564403	0	13704	59063	341553
+clearnet	link246	10	all	25905	0.568539	0	13704	59330	392537
+clearnet	link253	10	all	0					
+clearnet	link254	10	all	25777	0.564612	0	13704	60420	341823
+clearnet	link255	10	all	0					
+clearnet	link256	10	all	0					
+clearnet	link257	10	all	0					
+clearnet	link258	10	all	22939	0.55604	0	13704	62158	341065
+clearnet	link1203	10	all	2744	0.614431	0	1595	13925	34167
+tor	sum	0.1	all	2731301	0.899072	0	88	28040	4.57409e+06
+tor	sum	0.1	resync	139303	0.932945	0	0	1384	354462
+tor	sum	0.1	idle	648000	0.913486	0	0	1384	342935
+tor	sum	0.1	low	648000	0.906821	0	0	1571	261124
+tor	sum	0.1	typical	648000	0.898914	0	88	27340	280464
+tor	sum	0.1	high	647998	0.869784	0	187	61507	4.57409e+06
+tor	sum	0.1	median_busy	1332000	0.88228	0	187	46744	4.57409e+06
+tor	sum	0.1	median_quiet	1296000	0.913722	0	0	1384	159648
+tor	link5	0.1	all	61	0.983607	0	0	268	268
+tor	link6	0.1	all	11	1	0	0	0	0
+tor	link7	0.1	all	101	1	0	0	0	0
+tor	link8	0.1	all	61	1	0	0	0	0
+tor	link9	0.1	all	71	1	0	0	0	0
+tor	link10	0.1	all	61	0.983607	0	0	72	72
+tor	link11	0.1	all	31	1	0	0	0	0
+tor	link12	0.1	all	81	1	0	0	0	0
+tor	link13	0.1	all	51	1	0	0	0	0
+tor	link14	0.1	all	61	1	0	0	0	0
+tor	link15	0.1	all	41	1	0	0	0	0
+tor	link16	0.1	all	451	1	0	0	0	0
+tor	link17	0.1	all	831	0.998797	0	0	0	72
+tor	link18	0.1	all	61	0.983607	0	0	72	72
+tor	link19	0.1	all	81	1	0	0	0	0
+tor	link20	0.1	all	101	1	0	0	0	0
+tor	link21	0.1	all	41	1	0	0	0	0
+tor	link22	0.1	all	41	1	0	0	0	0
+tor	link23	0.1	all	61	1	0	0	0	0
+tor	link24	0.1	all	221	1	0	0	0	0
+tor	link25	0.1	all	31	0.967742	0	0	268	268
+tor	link26	0.1	all	11	1	0	0	0	0
+tor	link31	0.1	all	42439	0.995099	0	0	0	2944
+tor	link32	0.1	all	21	0.952381	0	0	268	268
+tor	link33	0.1	all	61	0.983607	0	0	268	268
+tor	link34	0.1	all	101	0.990099	0	0	0	268
+tor	link35	0.1	all	41	0.97561	0	0	268	268
+tor	link36	0.1	all	51	0.980392	0	0	268	268
+tor	link37	0.1	all	103221	0.995108	0	0	0	260962
+tor	link38	0.1	all	41	0.97561	0	0	268	268
+tor	link39	0.1	all	51	0.980392	0	0	268	268
+tor	link40	0.1	all	103191	0.995319	0	0	0	78415
+tor	link41	0.1	all	103181	0.995212	0	0	0	78415
+tor	link42	0.1	all	64266	0.995114	0	0	0	2189
+tor	link43	0.1	all	103151	0.995143	0	0	0	78415
+tor	link44	0.1	all	103141	0.995249	0	0	0	78415
+tor	link45	0.1	all	103131	0.995249	0	0	0	78415
+tor	link46	0.1	all	41	0.95122	0	0	268	268
+tor	link47	0.1	all	31	0.967742	0	0	268	268
+tor	link48	0.1	all	41	0.97561	0	0	268	268
+tor	link49	0.1	all	22969	0.994906	0	0	0	1787
+tor	link50	0.1	all	41408	0.995049	0	0	0	1600
+tor	link51	0.1	all	102981	0.995057	0	0	0	117598
+tor	link52	0.1	all	11	0.909091	0	0	1425	1425
+tor	link53	0.1	all	11	0.909091	0	0	1425	1425
+tor	link54	0.1	all	11	0.909091	0	0	1425	1425
+tor	link55	0.1	all	21	0.952381	0	0	1425	1425
+tor	link56	0.1	all	11	1	0	0	0	0
+tor	link57	0.1	all	11	0.909091	0	0	1425	1425
+tor	link58	0.1	all	11	1	0	0	0	0
+tor	link59	0.1	all	102478	0.995355	0	0	0	94254
+tor	link60	0.1	all	11	0.909091	0	0	1425	1425
+tor	link61	0.1	all	11	1	0	0	0	0
+tor	link62	0.1	all	21	0.952381	0	0	1425	1425
+tor	link63	0.1	all	102458	0.995227	0	0	0	78415
+tor	link64	0.1	all	11	0.909091	0	0	1425	1425
+tor	link65	0.1	all	11	0.909091	0	0	1425	1425
+tor	link66	0.1	all	102428	0.995275	0	0	0	156781
+tor	link67	0.1	all	76129	0.995324	0	0	0	2189
+tor	link68	0.1	all	11	1	0	0	0	0
+tor	link69	0.1	all	62856	0.99545	0	0	0	1600
+tor	link70	0.1	all	21	0.952381	0	0	1425	1425
+tor	link71	0.1	all	41	0.97561	0	0	268	268
+tor	link72	0.1	all	11	0.909091	0	0	1425	1425
+tor	link73	0.1	all	64307	0.995102	0	0	0	1600
+tor	link74	0.1	all	41	0.97561	0	0	268	268
+tor	link75	0.1	all	30775	0.995288	0	0	0	2189
+tor	link76	0.1	all	91714	0.995322	0	0	0	215040
+tor	link77	0.1	all	31	0.967742	0	0	268	268
+tor	link78	0.1	all	17080	0.994789	0	0	0	1561
+tor	link79	0.1	all	41368	0.995262	0	0	0	2189
+tor	link80	0.1	all	18800	0.99516	0	0	0	2189
+tor	link81	0.1	all	80010	0.995501	0	0	0	141181
+tor	link82	0.1	all	42329	0.995299	0	0	0	2189
+tor	link83	0.1	all	18390	0.995269	0	0	0	1600
+tor	link84	0.1	all	79990	0.995412	0	0	0	129024
+tor	link85	0.1	all	18269	0.995128	0	0	0	1561
+tor	link86	0.1	all	21	0.952381	0	0	268	268
+tor	link87	0.1	all	11	1	0	0	0	0
+tor	link88	0.1	all	11	0.909091	0	0	1425	1425
+tor	link89	0.1	all	7673	0.995699	0	0	0	1561
+tor	link90	0.1	all	63531	0.995451	0	0	0	118246
+tor	link91	0.1	all	62974	0.995427	0	0	0	235147
+tor	link92	0.1	all	71	1	0	0	0	0
+tor	link93	0.1	all	61511	0.995529	0	0	0	197632
+tor	link94	0.1	all	61501	0.995577	0	0	0	292705
+tor	link95	0.1	all	61454	0.995444	0	0	0	62815
+tor	link96	0.1	all	11	0.909091	0	0	1425	1425
+tor	link97	0.1	all	61091	0.995384	0	0	0	117598
+tor	link98	0.1	all	1581	0.995572	0	0	0	1561
+tor	link99	0.1	all	1051	1	0	0	0	0
+tor	link100	0.1	all	20918	0.995554	0	0	0	1561
+tor	link101	0.1	all	59833	0.995571	0	0	0	91347
+tor	link102	0.1	all	71	0.985915	0	0	268	268
+tor	link103	0.1	all	11	1	0	0	0	0
+tor	link104	0.1	all	21	0.952381	0	0	1425	1425
+tor	link105	0.1	all	2622	0.995423	0	0	0	1561
+tor	link106	0.1	all	1061	0.999057	0	0	0	72
+tor	link107	0.1	all	21	0.952381	0	0	268	268
+tor	link108	0.1	all	11	1	0	0	0	0
+tor	link112	0.1	all	1041	1	0	0	0	0
+tor	link113	0.1	all	51	0.980392	0	0	268	268
+tor	link114	0.1	all	11	1	0	0	0	0
+tor	link115	0.1	all	11	0.909091	0	0	1425	1425
+tor	link116	0.1	all	1072	0.994403	0	0	0	1561
+tor	link117	0.1	all	91	0.989011	0	0	268	268
+tor	link118	0.1	all	11	0.909091	0	0	1425	1425
+tor	link119	0.1	all	39193	0.995662	0	0	0	117598
+tor	link120	0.1	all	11	1	0	0	0	0
+tor	link121	0.1	all	17987	0.996219	0	0	0	1561
+tor	link122	0.1	all	661	1	0	0	0	0
+tor	link123	0.1	all	37682	0.995515	0	0	0	129024
+tor	link124	0.1	all	11	1	0	0	0	0
+tor	link125	0.1	all	1050	0.999048	0	0	0	72
+tor	link126	0.1	all	36972	0.995375	0	0	0	117598
+tor	link127	0.1	all	36503	0.995507	0	0	0	141181
+tor	link128	0.1	all	35936	0.995297	0	0	0	117598
+tor	link129	0.1	all	81	0.987654	0	0	268	268
+tor	link130	0.1	all	11	1	0	0	0	0
+tor	link131	0.1	all	81	0.975309	0	0	268	268
+tor	link132	0.1	all	20890	0.994495	0	0	0	78415
+tor	link133	0.1	all	71	0.985915	0	0	268	268
+tor	link134	0.1	all	2611095	1	0	0	0	0
+tor	link136	0.1	all	2611095	1	0	0	0	0
+tor	link137	0.1	all	2611095	1	0	0	0	0
+tor	link138	0.1	all	2611095	1	0	0	0	0
+tor	link139	0.1	all	2611095	1	0	0	0	0
+tor	link140	0.1	all	2611095	1	0	0	0	0
+tor	link141	0.1	all	2611095	1	0	0	0	0
+tor	link142	0.1	all	2611095	1	0	0	0	0
+tor	link143	0.1	all	2611095	1	0	0	0	0
+tor	link144	0.1	all	2611095	1	0	0	0	0
+tor	link145	0.1	all	2611095	1	0	0	0	0
+tor	link146	0.1	all	2611095	1	0	0	0	0
+tor	link147	0.1	all	2611095	1	0	0	0	0
+tor	link148	0.1	all	2611095	1	0	0	0	0
+tor	link149	0.1	all	2611095	1	0	0	0	0
+tor	link150	0.1	all	2611095	1	0	0	0	0
+tor	link151	0.1	all	2611095	1	0	0	0	0
+tor	link154	0.1	all	2611095	1	0	0	0	0
+tor	link155	0.1	all	2611095	1	0	0	0	0
+tor	link157	0.1	all	2611095	1	0	0	0	0
+tor	link158	0.1	all	2611095	1	0	0	0	0
+tor	link159	0.1	all	2611095	1	0	0	0	0
+tor	link160	0.1	all	2611095	1	0	0	0	0
+tor	link161	0.1	all	2611095	1	0	0	0	0
+tor	link162	0.1	all	2611095	1	0	0	0	0
+tor	link163	0.1	all	2611095	1	0	0	0	0
+tor	link166	0.1	all	31	1	0	0	0	0
+tor	link167	0.1	all	11	1	0	0	0	0
+tor	link169	0.1	all	5077	0.994485	0	0	0	1600
+tor	link170	0.1	all	65	0.969231	0	0	268	268
+tor	link171	0.1	all	115	0.991304	0	0	0	268
+tor	link172	0.1	all	61	0.983607	0	0	268	268
+tor	link173	0.1	all	71	0.971831	0	0	268	268
+tor	link174	0.1	all	61	0.983607	0	0	268	268
+tor	link175	0.1	all	51	0.980392	0	0	268	268
+tor	link176	0.1	all	1071	0.999066	0	0	0	268
+tor	link177	0.1	all	51	0.980392	0	0	268	268
+tor	link178	0.1	all	1071	1	0	0	0	0
+tor	link179	0.1	all	61	0.983607	0	0	268	268
+tor	link180	0.1	all	51	0.980392	0	0	268	268
+tor	link181	0.1	all	411	0.997567	0	0	0	268
+tor	link182	0.1	all	51	0.980392	0	0	268	268
+tor	link183	0.1	all	4863	0.99527	0	0	0	1561
+tor	link184	0.1	all	4843	0.995251	0	0	0	1600
+tor	link185	0.1	all	4833	0.995034	0	0	0	1561
+tor	link186	0.1	all	4823	0.994609	0	0	0	1561
+tor	link187	0.1	all	4803	0.995211	0	0	0	1561
+tor	link188	0.1	all	4803	0.994795	0	0	0	1561
+tor	link189	0.1	all	4783	0.995191	0	0	0	1561
+tor	link190	0.1	all	4773	0.995181	0	0	0	1561
+tor	link191	0.1	all	4763	0.994961	0	0	0	1600
+tor	link192	0.1	all	4743	0.99494	0	0	0	1600
+tor	link193	0.1	all	1051	1	0	0	0	0
+tor	link194	0.1	all	11	0.909091	0	0	1425	1425
+tor	link195	0.1	all	11	0.909091	0	0	1425	1425
+tor	link196	0.1	all	11	0.909091	0	0	1425	1425
+tor	link197	0.1	all	11	0.909091	0	0	1425	1425
+tor	link198	0.1	all	11	0.909091	0	0	1425	1425
+tor	link199	0.1	all	21	0.952381	0	0	1425	1425
+tor	link200	0.1	all	11	1	0	0	0	0
+tor	link201	0.1	all	81	0.987654	0	0	69	69
+tor	link202	0.1	all	3903	0.995132	0	0	0	1561
+tor	link203	0.1	all	11	1	0	0	0	0
+tor	link206	0.1	all	21	1	0	0	0	0
+tor	link207	0.1	all	21	0.952381	0	0	268	268
+tor	link208	0.1	all	11	0.909091	0	0	1425	1425
+tor	link209	0.1	all	11	1	0	0	0	0
+tor	link210	0.1	all	11	1	0	0	0	0
+tor	link211	0.1	all	1066	1	0	0	0	0
+tor	link212	0.1	all	396	0.997475	0	0	0	268
+tor	link213	0.1	all	1144	0.994755	0	0	0	1561
+tor	link214	0.1	all	1134	0.995591	0	0	0	1561
+tor	link215	0.1	all	11	1	0	0	0	0
+tor	link216	0.1	all	1094	0.99543	0	0	0	1561
+tor	link217	0.1	all	765	0.994771	0	0	0	1561
+tor	link218	0.1	all	107	0.990654	0	0	0	268
+tor	link219	0.1	all	11	0.909091	0	0	1425	1425
+tor	link220	0.1	all	460028	0.994085	0	0	0	251660
+tor	link221	0.1	all	460048	0.994166	0	0	0	251660
+tor	link223	0.1	all	2022097	0.994218	0	0	0	333086
+tor	link225	0.1	all	3252	0.995387	0	0	0	23632
+tor	link226	0.1	all	1389365	0.993447	0	0	0	610679
+tor	link227	0.1	all	287735	0.993164	0	0	0	251660
+tor	link228	0.1	all	808674	0.993402	0	0	0	282102
+tor	link229	0.1	all	1389134	0.993579	0	0	0	333086
+tor	link230	0.1	all	1389014	0.993604	0	0	0	335785
+tor	link231	0.1	all	460048	0.993553	0	0	0	251660
+tor	link232	0.1	all	48600	0.995185	0	0	0	23632
+tor	link233	0.1	all	2597394	0.994283	0	0	0	325297
+tor	link234	0.1	all	1178574	0.993377	0	0	0	340861
+tor	link235	0.1	all	1326022	0.99334	0	0	0	340861
+tor	link236	0.1	all	1389074	0.993427	0	0	0	311676
+tor	link237	0.1	all	460048	0.993759	0	0	0	256226
+tor	link239	0.1	all	772	1	0	0	0	0
+tor	link240	0.1	all	11	0.909091	0	0	1425	1425
+tor	link241	0.1	all	11	1	0	0	0	0
+tor	link242	0.1	all	11	1	0	0	0	0
+tor	link243	0.1	all	171	0.988304	0	0	113	268
+tor	link244	0.1	all	11	1	0	0	0	0
+tor	link247	0.1	all	61	1	0	0	0	0
+tor	link248	0.1	all	11	1	0	0	0	0
+tor	link249	0.1	all	11	0.909091	0	0	72	72
+tor	link250	0.1	all	91	0.978022	0	0	268	268
+tor	link251	0.1	all	11	1	0	0	0	0
+tor	link252	0.1	all	1698655	0.994022	0	0	0	311676
+tor	link259	0.1	all	61	1	0	0	0	0
+tor	link260	0.1	all	11	1	0	0	0	0
+tor	link261	0.1	all	11	0.909091	0	0	72	72
+tor	link262	0.1	all	51	0.980392	0	0	268	268
+tor	link263	0.1	all	11	1	0	0	0	0
+tor	link264	0.1	all	11	0.909091	0	0	268	268
+tor	link265	0.1	all	11	1	0	0	0	0
+tor	link266	0.1	all	412699	0.993768	0	0	0	208593
+tor	link267	0.1	all	1191	1	0	0	0	0
+tor	link268	0.1	all	1340525	0.99377	0	0	0	311676
+tor	link269	0.1	all	483153	0.993689	0	0	0	391845
+tor	link270	0.1	all	1277313	0.993693	0	0	0	333086
+tor	link271	0.1	all	750123	0.993566	0	0	0	282102
+tor	link272	0.1	all	5242	0.996185	0	0	0	13670
+tor	link273	0.1	all	91	1	0	0	0	0
+tor	link274	0.1	all	11	0.909091	0	0	72	72
+tor	link275	0.1	all	11	0.909091	0	0	72	72
+tor	link276	0.1	all	1339435	0.99345	0	0	0	325484
+tor	link277	0.1	all	2547514	0.994286	0	0	0	391845
+tor	link278	0.1	all	121	0.991736	0	0	0	268
+tor	link279	0.1	all	742811	0.99374	0	0	0	599748
+tor	link280	0.1	all	409408	0.993764	0	0	0	216705
+tor	link281	0.1	all	31	0.967742	0	0	268	268
+tor	link282	0.1	all	81	0.987654	0	0	72	72
+tor	link283	0.1	all	11	1	0	0	0	0
+tor	link284	0.1	all	774907	0.993631	0	0	0	325297
+tor	link285	0.1	all	11	1	0	0	0	0
+tor	link286	0.1	all	1337144	0.99383	0	0	0	391845
+tor	link287	0.1	all	41	1	0	0	0	0
+tor	link288	0.1	all	11	0.909091	0	0	72	72
+tor	link289	0.1	all	11	1	0	0	0	0
+tor	link290	0.1	all	61	1	0	0	0	0
+tor	link291	0.1	all	11	1	0	0	0	0
+tor	link292	0.1	all	11	1	0	0	0	0
+tor	link293	0.1	all	11	1	0	0	0	0
+tor	link294	0.1	all	71	1	0	0	0	0
+tor	link295	0.1	all	11	0.909091	0	0	72	72
+tor	link296	0.1	all	11	1	0	0	0	0
+tor	link297	0.1	all	41	0.97561	0	0	268	268
+tor	link298	0.1	all	11	1	0	0	0	0
+tor	link299	0.1	all	71	1	0	0	0	0
+tor	link300	0.1	all	11	0.909091	0	0	72	72
+tor	link301	0.1	all	71	0.985915	0	0	268	268
+tor	link302	0.1	all	11	1	0	0	0	0
+tor	link303	0.1	all	51	1	0	0	0	0
+tor	link304	0.1	all	61	1	0	0	0	0
+tor	link305	0.1	all	51	1	0	0	0	0
+tor	link306	0.1	all	41	0.97561	0	0	268	268
+tor	link307	0.1	all	11	1	0	0	0	0
+tor	link308	0.1	all	11	0.909091	0	0	1425	1425
+tor	link309	0.1	all	1142047	0.993475	0	0	0	325297
+tor	link310	0.1	all	41	0.97561	0	0	268	268
+tor	link311	0.1	all	41	0.97561	0	0	268	268
+tor	link312	0.1	all	11	1	0	0	0	0
+tor	link313	0.1	all	151	1	0	0	0	0
+tor	link314	0.1	all	21	1	0	0	0	0
+tor	link315	0.1	all	31	1	0	0	0	0
+tor	link316	0.1	all	21	0.904762	0	0	268	268
+tor	link317	0.1	all	11	1	0	0	0	0
+tor	link318	0.1	all	21	0.952381	0	0	268	268
+tor	link319	0.1	all	11	1	0	0	0	0
+tor	link320	0.1	all	71	0.985915	0	0	268	268
+tor	link321	0.1	all	11	1	0	0	0	0
+tor	link322	0.1	all	51	1	0	0	0	0
+tor	link323	0.1	all	51	1	0	0	0	0
+tor	link324	0.1	all	61	1	0	0	0	0
+tor	link325	0.1	all	41	0.97561	0	0	268	268
+tor	link326	0.1	all	101	0.980198	0	0	113	268
+tor	link327	0.1	all	11	1	0	0	0	0
+tor	link328	0.1	all	21	0.904762	0	0	268	268
+tor	link329	0.1	all	11	1	0	0	0	0
+tor	link330	0.1	all	61	1	0	0	0	0
+tor	link331	0.1	all	51	1	0	0	0	0
+tor	link332	0.1	all	51	1	0	0	0	0
+tor	link333	0.1	all	41	0.95122	0	0	268	268
+tor	link334	0.1	all	121	0.983471	0	0	113	268
+tor	link335	0.1	all	11	1	0	0	0	0
+tor	link336	0.1	all	21	0.857143	0	44	268	268
+tor	link337	0.1	all	11	1	0	0	0	0
+tor	link338	0.1	all	11	1	0	0	0	0
+tor	link339	0.1	all	21	0.952381	0	0	268	268
+tor	link340	0.1	all	101	0.990099	0	0	0	72
+tor	link341	0.1	all	71	0.985915	0	0	72	72
+tor	link342	0.1	all	21	0.904762	0	0	268	268
+tor	link343	0.1	all	11	1	0	0	0	0
+tor	link344	0.1	all	81	1	0	0	0	0
+tor	link345	0.1	all	91	0.978022	0	0	268	268
+tor	link346	0.1	all	11	1	0	0	0	0
+tor	link347	0.1	all	11	1	0	0	0	0
+tor	link348	0.1	all	111	1	0	0	0	0
+tor	link349	0.1	all	81	1	0	0	0	0
+tor	link350	0.1	all	141	0.992908	0	0	0	72
+tor	link351	0.1	all	81	0.987654	0	0	268	268
+tor	link352	0.1	all	11	1	0	0	0	0
+tor	link353	0.1	all	21	0.952381	0	0	268	268
+tor	link354	0.1	all	11	1	0	0	0	0
+tor	link355	0.1	all	11	1	0	0	0	0
+tor	link356	0.1	all	11	1	0	0	0	0
+tor	link357	0.1	all	11	1	0	0	0	0
+tor	link358	0.1	all	71	0.985915	0	0	268	268
+tor	link359	0.1	all	71	1	0	0	0	0
+tor	link360	0.1	all	121	0.991736	0	0	0	72
+tor	link361	0.1	all	111	1	0	0	0	0
+tor	link362	0.1	all	71	0.985915	0	0	268	268
+tor	link363	0.1	all	11	1	0	0	0	0
+tor	link364	0.1	all	91	1	0	0	0	0
+tor	link365	0.1	all	61	1	0	0	0	0
+tor	link366	0.1	all	51	1	0	0	0	0
+tor	link367	0.1	all	41	0.95122	0	0	268	268
+tor	link368	0.1	all	11	1	0	0	0	0
+tor	link369	0.1	all	21	1	0	0	0	0
+tor	link370	0.1	all	21	1	0	0	0	0
+tor	link371	0.1	all	11	1	0	0	0	0
+tor	link372	0.1	all	11	1	0	0	0	0
+tor	link373	0.1	all	11	0.909091	0	0	268	268
+tor	link374	0.1	all	11	1	0	0	0	0
+tor	link375	0.1	all	1101590	0.993447	0	0	0	311676
+tor	link376	0.1	all	61	1	0	0	0	0
+tor	link377	0.1	all	81	1	0	0	0	0
+tor	link378	0.1	all	51	1	0	0	0	0
+tor	link379	0.1	all	61	0.983607	0	0	268	268
+tor	link380	0.1	all	11	1	0	0	0	0
+tor	link381	0.1	all	51	1	0	0	0	0
+tor	link382	0.1	all	91	0.989011	0	0	72	72
+tor	link383	0.1	all	61	1	0	0	0	0
+tor	link384	0.1	all	61	0.983607	0	0	268	268
+tor	link385	0.1	all	11	1	0	0	0	0
+tor	link386	0.1	all	11	1	0	0	0	0
+tor	link387	0.1	all	11	0.909091	0	0	268	268
+tor	link388	0.1	all	61	0.983607	0	0	268	268
+tor	link389	0.1	all	11	1	0	0	0	0
+tor	link390	0.1	all	11	0.909091	0	0	268	268
+tor	link391	0.1	all	121	0.991736	0	0	0	268
+tor	link392	0.1	all	11	1	0	0	0	0
+tor	link393	0.1	all	61	1	0	0	0	0
+tor	link394	0.1	all	61	1	0	0	0	0
+tor	link395	0.1	all	61	1	0	0	0	0
+tor	link396	0.1	all	61	0.983607	0	0	268	268
+tor	link397	0.1	all	11	1	0	0	0	0
+tor	link398	0.1	all	21	0.952381	0	0	268	268
+tor	link399	0.1	all	81	0.987654	0	0	72	72
+tor	link400	0.1	all	71	1	0	0	0	0
+tor	link401	0.1	all	81	1	0	0	0	0
+tor	link402	0.1	all	61	0.967213	0	0	268	268
+tor	link403	0.1	all	11	1	0	0	0	0
+tor	link404	0.1	all	51	0.980392	0	0	268	268
+tor	link405	0.1	all	71	1	0	0	0	0
+tor	link406	0.1	all	61	0.983607	0	0	72	72
+tor	link407	0.1	all	51	0.980392	0	0	72	72
+tor	link408	0.1	all	31	0.967742	0	0	268	268
+tor	link409	0.1	all	11	1	0	0	0	0
+tor	link410	0.1	all	51	0.980392	0	0	72	72
+tor	link411	0.1	all	51	1	0	0	0	0
+tor	link412	0.1	all	21	0.952381	0	0	268	268
+tor	link413	0.1	all	61	0.983607	0	0	69	69
+tor	link414	0.1	all	51	0.980392	0	0	268	268
+tor	link415	0.1	all	71	1	0	0	0	0
+tor	link416	0.1	all	71	1	0	0	0	0
+tor	link417	0.1	all	91	1	0	0	0	0
+tor	link418	0.1	all	41	0.97561	0	0	268	268
+tor	link419	0.1	all	11	1	0	0	0	0
+tor	link420	0.1	all	11	1	0	0	0	0
+tor	link421	0.1	all	11	0.909091	0	0	268	268
+tor	link422	0.1	all	51	1	0	0	0	0
+tor	link423	0.1	all	61	1	0	0	0	0
+tor	link424	0.1	all	71	0.985915	0	0	72	72
+tor	link425	0.1	all	21	0.904762	0	0	268	268
+tor	link426	0.1	all	929107	0.993465	0	0	0	347164
+tor	link427	0.1	all	1553428	0.994234	0	0	0	311676
+tor	link428	0.1	all	333214	0.992887	0	0	0	282102
+tor	link429	0.1	all	71	0.985915	0	0	268	268
+tor	link430	0.1	all	11	1	0	0	0	0
+tor	link431	0.1	all	21	0.952381	0	0	268	268
+tor	link432	0.1	all	51	0.980392	0	0	268	268
+tor	link433	0.1	all	11	1	0	0	0	0
+tor	link434	0.1	all	61	1	0	0	0	0
+tor	link435	0.1	all	41	1	0	0	0	0
+tor	link436	0.1	all	61	1	0	0	0	0
+tor	link437	0.1	all	31	0.967742	0	0	268	268
+tor	link438	0.1	all	51	1	0	0	0	0
+tor	link439	0.1	all	91	1	0	0	0	0
+tor	link440	0.1	all	61	1	0	0	0	0
+tor	link441	0.1	all	61	0.983607	0	0	268	268
+tor	link442	0.1	all	111	0.990991	0	0	0	268
+tor	link443	0.1	all	11	1	0	0	0	0
+tor	link444	0.1	all	61	1	0	0	0	0
+tor	link445	0.1	all	71	1	0	0	0	0
+tor	link446	0.1	all	61	1	0	0	0	0
+tor	link447	0.1	all	81	0.987654	0	0	268	268
+tor	link448	0.1	all	11	1	0	0	0	0
+tor	link449	0.1	all	21	0.952381	0	0	268	268
+tor	link450	0.1	all	11	1	0	0	0	0
+tor	link451	0.1	all	21	0.904762	0	0	268	268
+tor	link452	0.1	all	11	1	0	0	0	0
+tor	link453	0.1	all	81	1	0	0	0	0
+tor	link454	0.1	all	51	1	0	0	0	0
+tor	link455	0.1	all	101	1	0	0	0	0
+tor	link456	0.1	all	11	1	0	0	0	0
+tor	link457	0.1	all	11	0.909091	0	0	268	268
+tor	link458	0.1	all	21	0.952381	0	0	268	268
+tor	link459	0.1	all	11	1	0	0	0	0
+tor	link460	0.1	all	2471	0.991501	0	0	0	77543
+tor	link461	0.1	all	371	1	0	0	0	0
+tor	link462	0.1	all	71	0.985915	0	0	268	268
+tor	link463	0.1	all	11	1	0	0	0	0
+tor	link464	0.1	all	11	1	0	0	0	0
+tor	link465	0.1	all	8242	0.991264	0	0	0	298657
+tor	link466	0.1	all	71	0.985915	0	0	268	268
+tor	link467	0.1	all	21	0.904762	0	0	268	268
+tor	link468	0.1	all	381	1	0	0	0	0
+tor	link469	0.1	all	4922	0.988623	0	0	1384	143141
+tor	link470	0.1	all	121	0.983471	0	0	113	268
+tor	link471	0.1	all	11	1	0	0	0	0
+tor	link472	0.1	all	11	1	0	0	0	0
+tor	link473	0.1	all	11	1	0	0	0	0
+tor	link474	0.1	all	111	1	0	0	0	0
+tor	link475	0.1	all	121	1	0	0	0	0
+tor	link476	0.1	all	171	1	0	0	0	0
+tor	link477	0.1	all	151	1	0	0	0	0
+tor	link478	0.1	all	41	0.95122	0	0	268	268
+tor	link479	0.1	all	11	1	0	0	0	0
+tor	link480	0.1	all	101	1	0	0	0	0
+tor	link481	0.1	all	121	1	0	0	0	0
+tor	link482	0.1	all	11	0.909091	0	0	1425	1425
+tor	link483	0.1	all	21	0.904762	0	0	268	268
+tor	link484	0.1	all	141	0.992908	0	0	0	268
+tor	link485	0.1	all	11	1	0	0	0	0
+tor	link486	0.1	all	21	0.904762	0	0	268	268
+tor	link487	0.1	all	11	1	0	0	0	0
+tor	link488	0.1	all	81	0.987654	0	0	72	72
+tor	link489	0.1	all	61	1	0	0	0	0
+tor	link490	0.1	all	51	1	0	0	0	0
+tor	link491	0.1	all	71	0.985915	0	0	268	268
+tor	link492	0.1	all	11	1	0	0	0	0
+tor	link493	0.1	all	11	0.909091	0	0	268	268
+tor	link494	0.1	all	11	1	0	0	0	0
+tor	link495	0.1	all	511	1	0	0	0	0
+tor	link496	0.1	all	81	1	0	0	0	0
+tor	link497	0.1	all	511	0.998043	0	0	0	72
+tor	link498	0.1	all	141	0.992908	0	0	0	268
+tor	link499	0.1	all	11	1	0	0	0	0
+tor	link500	0.1	all	11	1	0	0	0	0
+tor	link501	0.1	all	31	0.967742	0	0	268	268
+tor	link502	0.1	all	11	1	0	0	0	0
+tor	link503	0.1	all	11	0.909091	0	0	268	268
+tor	link504	0.1	all	81	0.987654	0	0	268	268
+tor	link505	0.1	all	11	1	0	0	0	0
+tor	link506	0.1	all	1051	1	0	0	0	0
+tor	link507	0.1	all	81	0.987654	0	0	268	268
+tor	link508	0.1	all	11	1	0	0	0	0
+tor	link509	0.1	all	101	0.990099	0	0	0	72
+tor	link510	0.1	all	91	1	0	0	0	0
+tor	link511	0.1	all	51	1	0	0	0	0
+tor	link512	0.1	all	61	0.983607	0	0	268	268
+tor	link513	0.1	all	11	1	0	0	0	0
+tor	link514	0.1	all	81	0.987654	0	0	268	268
+tor	link515	0.1	all	11	1	0	0	0	0
+tor	link516	0.1	all	21	0.904762	0	0	268	268
+tor	link517	0.1	all	11	1	0	0	0	0
+tor	link518	0.1	all	61	1	0	0	0	0
+tor	link519	0.1	all	61	0.983607	0	0	72	72
+tor	link520	0.1	all	61	0.983607	0	0	72	72
+tor	link521	0.1	all	61	0.983607	0	0	268	268
+tor	link522	0.1	all	11	1	0	0	0	0
+tor	link523	0.1	all	81	0.975309	0	0	268	268
+tor	link524	0.1	all	11	1	0	0	0	0
+tor	link525	0.1	all	41	1	0	0	0	0
+tor	link526	0.1	all	51	0.980392	0	0	72	72
+tor	link527	0.1	all	61	1	0	0	0	0
+tor	link528	0.1	all	21	1	0	0	0	0
+tor	link529	0.1	all	11	1	0	0	0	0
+tor	link530	0.1	all	41	0.97561	0	0	268	268
+tor	link531	0.1	all	11	1	0	0	0	0
+tor	link532	0.1	all	1052	1	0	0	0	0
+tor	link533	0.1	all	51	0.960784	0	0	268	268
+tor	link534	0.1	all	11	1	0	0	0	0
+tor	link535	0.1	all	41	0.97561	0	0	268	268
+tor	link536	0.1	all	101	1	0	0	0	0
+tor	link537	0.1	all	51	1	0	0	0	0
+tor	link538	0.1	all	51	1	0	0	0	0
+tor	link539	0.1	all	81	0.975309	0	0	268	268
+tor	link540	0.1	all	11	1	0	0	0	0
+tor	link541	0.1	all	41	0.97561	0	0	268	268
+tor	link542	0.1	all	1051	1	0	0	0	0
+tor	link543	0.1	all	81	0.987654	0	0	268	268
+tor	link544	0.1	all	88747	0.990693	0	0	0	388662
+tor	link545	0.1	all	11	0.909091	0	0	1425	1425
+tor	link546	0.1	all	529361	0.993957	0	0	0	361420
+tor	link547	0.1	all	81	1	0	0	0	0
+tor	link548	0.1	all	71	0.985915	0	0	72	72
+tor	link549	0.1	all	161	1	0	0	0	0
+tor	link550	0.1	all	71	0.971831	0	0	268	268
+tor	link551	0.1	all	11	1	0	0	0	0
+tor	link552	0.1	all	580471	0.993796	0	0	0	311676
+tor	link553	0.1	all	41	0.97561	0	0	268	268
+tor	link554	0.1	all	11	1	0	0	0	0
+tor	link555	0.1	all	1082099	0.994523	0	0	0	235743
+tor	link556	0.1	all	227705	0.993997	0	0	0	282438
+tor	link557	0.1	all	1052	1	0	0	0	0
+tor	link558	0.1	all	41	0.97561	0	0	268	268
+tor	link559	0.1	all	181	0.994475	0	0	0	268
+tor	link560	0.1	all	31	1	0	0	0	0
+tor	link561	0.1	all	11	1	0	0	0	0
+tor	link562	0.1	all	11	1	0	0	0	0
+tor	link563	0.1	all	11	1	0	0	0	0
+tor	link564	0.1	all	61	1	0	0	0	0
+tor	link565	0.1	all	61	1	0	0	0	0
+tor	link566	0.1	all	51	1	0	0	0	0
+tor	link567	0.1	all	31	0.935484	0	0	268	268
+tor	link568	0.1	all	11	1	0	0	0	0
+tor	link569	0.1	all	761	1	0	0	0	0
+tor	link570	0.1	all	1051	1	0	0	0	0
+tor	link571	0.1	all	31	0.935484	0	0	268	268
+tor	link572	0.1	all	11	1	0	0	0	0
+tor	link573	0.1	all	719450	0.994387	0	0	0	199638
+tor	link574	0.1	all	1137050	0.994469	0	0	0	202827
+tor	link575	0.1	all	11	0.909091	0	0	228	228
+tor	link576	0.1	all	503747	0.994219	0	0	0	235487
+tor	link577	0.1	all	41	0.97561	0	0	268	268
+tor	link578	0.1	all	261	0.996169	0	0	0	268
+tor	link579	0.1	all	11	1	0	0	0	0
+tor	link580	0.1	all	498466	0.994228	0	0	0	199638
+tor	link581	0.1	all	51	1	0	0	0	0
+tor	link582	0.1	all	51	0.980392	0	0	72	72
+tor	link583	0.1	all	61	0.983607	0	0	72	72
+tor	link584	0.1	all	81	0.987654	0	0	268	268
+tor	link585	0.1	all	41	0.97561	0	0	268	268
+tor	link586	0.1	all	11	1	0	0	0	0
+tor	link587	0.1	all	521	1	0	0	0	0
+tor	link588	0.1	all	81	0.987654	0	0	72	72
+tor	link589	0.1	all	61	1	0	0	0	0
+tor	link590	0.1	all	121	0.991736	0	0	0	268
+tor	link591	0.1	all	11	1	0	0	0	0
+tor	link592	0.1	all	71	1	0	0	0	0
+tor	link593	0.1	all	61	1	0	0	0	0
+tor	link594	0.1	all	61	1	0	0	0	0
+tor	link595	0.1	all	31	0.967742	0	0	268	268
+tor	link596	0.1	all	11	1	0	0	0	0
+tor	link597	0.1	all	41	0.97561	0	0	268	268
+tor	link598	0.1	all	11	1	0	0	0	0
+tor	link599	0.1	all	51	0.980392	0	0	268	268
+tor	link600	0.1	all	1051	1	0	0	0	0
+tor	link601	0.1	all	21	0.952381	0	0	268	268
+tor	link602	0.1	all	11	1	0	0	0	0
+tor	link603	0.1	all	51	1	0	0	0	0
+tor	link604	0.1	all	61	1	0	0	0	0
+tor	link605	0.1	all	51	1	0	0	0	0
+tor	link606	0.1	all	61	0.983607	0	0	268	268
+tor	link607	0.1	all	11	1	0	0	0	0
+tor	link608	0.1	all	41	0.97561	0	0	268	268
+tor	link609	0.1	all	11	1	0	0	0	0
+tor	link610	0.1	all	11	1	0	0	0	0
+tor	link611	0.1	all	11	0.909091	0	0	268	268
+tor	link612	0.1	all	1051	1	0	0	0	0
+tor	link613	0.1	all	71	0.985915	0	0	268	268
+tor	link614	0.1	all	11	1	0	0	0	0
+tor	link615	0.1	all	61	1	0	0	0	0
+tor	link616	0.1	all	51	1	0	0	0	0
+tor	link617	0.1	all	91	0.989011	0	0	72	72
+tor	link618	0.1	all	41	1	0	0	0	0
+tor	link619	0.1	all	11	1	0	0	0	0
+tor	link620	0.1	all	11	1	0	0	0	0
+tor	link621	0.1	all	248158	0.994113	0	0	0	199638
+tor	link622	0.1	all	1051	1	0	0	0	0
+tor	link623	0.1	all	61	0.983607	0	0	268	268
+tor	link624	0.1	all	11	1	0	0	0	0
+tor	link625	0.1	all	41	1	0	0	0	0
+tor	link626	0.1	all	61	0.983607	0	0	72	72
+tor	link627	0.1	all	61	1	0	0	0	0
+tor	link628	0.1	all	31	0.967742	0	0	268	268
+tor	link629	0.1	all	11	1	0	0	0	0
+tor	link630	0.1	all	21	0.952381	0	0	268	268
+tor	link631	0.1	all	61	0.983607	0	0	268	268
+tor	link632	0.1	all	11	1	0	0	0	0
+tor	link633	0.1	all	61	0.983607	0	0	268	268
+tor	link634	0.1	all	1051	1	0	0	0	0
+tor	link635	0.1	all	51	0.960784	0	0	69	69
+tor	link636	0.1	all	61	1	0	0	0	0
+tor	link637	0.1	all	51	1	0	0	0	0
+tor	link638	0.1	all	71	0.985915	0	0	268	268
+tor	link639	0.1	all	51	0.980392	0	0	268	268
+tor	link640	0.1	all	81	0.975309	0	0	268	268
+tor	link641	0.1	all	210872	0.994599	0	0	0	80171
+tor	link642	0.1	all	61	1	0	0	0	0
+tor	link643	0.1	all	51	0.980392	0	0	72	72
+tor	link644	0.1	all	461	1	0	0	0	0
+tor	link645	0.1	all	31	0.967742	0	0	268	268
+tor	link646	0.1	all	11	1	0	0	0	0
+tor	link647	0.1	all	11	1	0	0	0	0
+tor	link648	0.1	all	11	1	0	0	0	0
+tor	link649	0.1	all	1052	1	0	0	0	0
+tor	link650	0.1	all	61	0.983607	0	0	268	268
+tor	link651	0.1	all	11	1	0	0	0	0
+tor	link652	0.1	all	41	0.95122	0	0	268	268
+tor	link653	0.1	all	51	0.980392	0	0	72	72
+tor	link654	0.1	all	51	0.980392	0	0	72	72
+tor	link655	0.1	all	51	1	0	0	0	0
+tor	link656	0.1	all	1041	1	0	0	0	0
+tor	link657	0.1	all	61	0.983607	0	0	268	268
+tor	link658	0.1	all	11	1	0	0	0	0
+tor	link659	0.1	all	21	0.952381	0	0	268	268
+tor	link660	0.1	all	11	1	0	0	0	0
+tor	link661	0.1	all	737383	0.994704	0	0	0	95682
+tor	link662	0.1	all	51	0.980392	0	0	72	72
+tor	link663	0.1	all	51	1	0	0	0	0
+tor	link664	0.1	all	51	1	0	0	0	0
+tor	link665	0.1	all	41	0.97561	0	0	268	268
+tor	link666	0.1	all	11	1	0	0	0	0
+tor	link667	0.1	all	11	1	0	0	0	0
+tor	link668	0.1	all	11	0.909091	0	0	268	268
+tor	link669	0.1	all	1051	1	0	0	0	0
+tor	link670	0.1	all	71	0.985915	0	0	268	268
+tor	link671	0.1	all	11	1	0	0	0	0
+tor	link672	0.1	all	81	0.987654	0	0	268	268
+tor	link673	0.1	all	11	1	0	0	0	0
+tor	link674	0.1	all	61	0.983607	0	0	268	268
+tor	link675	0.1	all	11	1	0	0	0	0
+tor	link676	0.1	all	63993	0.994343	0	0	0	98671
+tor	link677	0.1	all	27747	0.994522	0	0	0	58808
+tor	link678	0.1	all	1094875	0.994876	0	0	0	95682
+tor	link679	0.1	all	69264	0.994427	0	0	0	80248
+tor	link680	0.1	all	51	0.980392	0	0	72	72
+tor	link681	0.1	all	41	1	0	0	0	0
+tor	link682	0.1	all	71	1	0	0	0	0
+tor	link683	0.1	all	51	0.980392	0	0	268	268
+tor	link684	0.1	all	11	1	0	0	0	0
+tor	link685	0.1	all	1051	1	0	0	0	0
+tor	link686	0.1	all	91	0.989011	0	0	268	268
+tor	link687	0.1	all	11	1	0	0	0	0
+tor	link688	0.1	all	1243617	0.994994	0	0	0	95682
+tor	link689	0.1	all	101	0.990099	0	0	0	268
+tor	link690	0.1	all	11	1	0	0	0	0
+tor	link691	0.1	all	61	0.983607	0	0	268	268
+tor	link692	0.1	all	1041	1	0	0	0	0
+tor	link693	0.1	all	91	0.978022	0	0	268	268
+tor	link694	0.1	all	61	0.983607	0	0	72	72
+tor	link695	0.1	all	51	1	0	0	0	0
+tor	link696	0.1	all	41	1	0	0	0	0
+tor	link697	0.1	all	486966	0.994835	0	0	0	109303
+tor	link698	0.1	all	1208371	0.994969	0	0	0	95682
+tor	link699	0.1	all	52821	0.993241	0	0	0	80607
+tor	link700	0.1	all	272	1	0	0	0	0
+tor	link701	0.1	all	1099947	0.994898	0	0	0	95682
+tor	link702	0.1	all	883874	0.994799	0	0	0	95682
+tor	link703	0.1	all	1208151	0.995047	0	0	0	95682
+tor	link704	0.1	all	1208051	0.995063	0	0	0	95682
+tor	link705	0.1	all	1207980	0.994948	0	0	0	95682
+tor	link706	0.1	all	486175	0.994699	0	0	0	95682
+tor	link707	0.1	all	1207940	0.994982	0	0	0	95682
+tor	link708	0.1	all	1116829	0.994878	0	0	0	95682
+tor	link709	0.1	all	141	1	0	0	0	0
+tor	link710	0.1	all	51	1	0	0	0	0
+tor	link711	0.1	all	240217	0.994468	0	0	0	95682
+tor	link712	0.1	all	51	1	0	0	0	0
+tor	link713	0.1	all	61	1	0	0	0	0
+tor	link714	0.1	all	61	1	0	0	0	0
+tor	link715	0.1	all	51	0.980392	0	0	268	268
+tor	link716	0.1	all	11	1	0	0	0	0
+tor	link717	0.1	all	51	1	0	0	0	0
+tor	link718	0.1	all	61	1	0	0	0	0
+tor	link719	0.1	all	51	0.980392	0	0	72	72
+tor	link720	0.1	all	5272	0.995068	0	0	0	72623
+tor	link721	0.1	all	43080	0.993338	0	0	0	76210
+tor	link722	0.1	all	51	0.980392	0	0	72	72
+tor	link723	0.1	all	51	0.980392	0	0	72	72
+tor	link724	0.1	all	31977	0.993558	0	0	0	318828
+tor	link725	0.1	all	61	1	0	0	0	0
+tor	link726	0.1	all	71	0.985915	0	0	268	268
+tor	link727	0.1	all	11	1	0	0	0	0
+tor	link728	0.1	all	41	0.97561	0	0	268	268
+tor	link729	0.1	all	41	1	0	0	0	0
+tor	link730	0.1	all	61	1	0	0	0	0
+tor	link731	0.1	all	51	0.980392	0	0	72	72
+tor	link732	0.1	all	51	1	0	0	0	0
+tor	link733	0.1	all	51	1	0	0	0	0
+tor	link734	0.1	all	51	0.980392	0	0	72	72
+tor	link735	0.1	all	71	0.985915	0	0	268	268
+tor	link736	0.1	all	11	1	0	0	0	0
+tor	link737	0.1	all	21	0.904762	0	0	268	268
+tor	link738	0.1	all	11	1	0	0	0	0
+tor	link739	0.1	all	31857	0.995103	0	0	0	46744
+tor	link740	0.1	all	1041	1	0	0	0	0
+tor	link741	0.1	all	329966	0.994827	0	0	0	86607
+tor	link742	0.1	all	51	0.960784	0	0	268	268
+tor	link743	0.1	all	11	1	0	0	0	0
+tor	link744	0.1	all	51	0.980392	0	0	72	72
+tor	link745	0.1	all	51	1	0	0	0	0
+tor	link746	0.1	all	51	0.980392	0	0	72	72
+tor	link747	0.1	all	51	0.980392	0	0	268	268
+tor	link748	0.1	all	11	1	0	0	0	0
+tor	link749	0.1	all	68205	0.995264	0	0	0	42539
+tor	link750	0.1	all	51	1	0	0	0	0
+tor	link751	0.1	all	61	1	0	0	0	0
+tor	link752	0.1	all	52	1	0	0	0	0
+tor	link753	0.1	all	41	0.97561	0	0	268	268
+tor	link754	0.1	all	1041	1	0	0	0	0
+tor	link755	0.1	all	51	0.980392	0	0	268	268
+tor	link756	0.1	all	11	1	0	0	0	0
+tor	link757	0.1	all	51	0.960784	0	0	268	268
+tor	link758	0.1	all	41	0.97561	0	0	72	72
+tor	link759	0.1	all	61	1	0	0	0	0
+tor	link760	0.1	all	91	1	0	0	0	0
+tor	link761	0.1	all	41	0.97561	0	0	268	268
+tor	link762	0.1	all	21	0.952381	0	0	268	268
+tor	link763	0.1	all	11	1	0	0	0	0
+tor	link764	0.1	all	61	0.983607	0	0	72	72
+tor	link765	0.1	all	51	1	0	0	0	0
+tor	link766	0.1	all	101	1	0	0	0	0
+tor	link767	0.1	all	71	0.971831	0	0	268	268
+tor	link768	0.1	all	11	1	0	0	0	0
+tor	link769	0.1	all	131	1	0	0	0	0
+tor	link770	0.1	all	1051	1	0	0	0	0
+tor	link771	0.1	all	31	0.967742	0	0	268	268
+tor	link772	0.1	all	11	1	0	0	0	0
+tor	link773	0.1	all	1811	0.998343	0	0	0	39912
+tor	link774	0.1	all	16664	0.995979	0	0	0	33912
+tor	link775	0.1	all	41	1	0	0	0	0
+tor	link776	0.1	all	51	1	0	0	0	0
+tor	link777	0.1	all	61	1	0	0	0	0
+tor	link778	0.1	all	10643	0.995678	0	0	0	93864
+tor	link779	0.1	all	31	0.967742	0	0	268	268
+tor	link780	0.1	all	11	1	0	0	0	0
+tor	link781	0.1	all	51	1	0	0	0	0
+tor	link782	0.1	all	61	1	0	0	0	0
+tor	link783	0.1	all	61	0.983607	0	0	72	72
+tor	link784	0.1	all	11	1	0	0	0	0
+tor	link785	0.1	all	21	0.952381	0	0	268	268
+tor	link786	0.1	all	51	0.960784	0	0	268	268
+tor	link787	0.1	all	11	1	0	0	0	0
+tor	link788	0.1	all	300440	0.994921	0	0	0	129024
+tor	link789	0.1	all	61	0.983607	0	0	268	268
+tor	link790	0.1	all	11	1	0	0	0	0
+tor	link791	0.1	all	451	1	0	0	0	0
+tor	link792	0.1	all	51	1	0	0	0	0
+tor	link793	0.1	all	41	1	0	0	0	0
+tor	link794	0.1	all	51	0.980392	0	0	268	268
+tor	link795	0.1	all	11	1	0	0	0	0
+tor	link796	0.1	all	11	1	0	0	0	0
+tor	link797	0.1	all	101	1	0	0	0	0
+tor	link798	0.1	all	11	1	0	0	0	0
+tor	link799	0.1	all	21	0.904762	0	0	268	268
+tor	link800	0.1	all	51	1	0	0	0	0
+tor	link801	0.1	all	61	1	0	0	0	0
+tor	link802	0.1	all	151	0.986755	0	0	3	69
+tor	link803	0.1	all	11	1	0	0	0	0
+tor	link804	0.1	all	11	1	0	0	0	0
+tor	link805	0.1	all	21	0.857143	0	44	268	268
+tor	link806	0.1	all	111	1	0	0	0	0
+tor	link807	0.1	all	71	1	0	0	0	0
+tor	link808	0.1	all	71	1	0	0	0	0
+tor	link809	0.1	all	61	0.967213	0	0	268	268
+tor	link810	0.1	all	11	1	0	0	0	0
+tor	link811	0.1	all	11	0.909091	0	0	268	268
+tor	link812	0.1	all	11	1	0	0	0	0
+tor	link813	0.1	all	71	0.957746	0	0	268	268
+tor	link814	0.1	all	11	1	0	0	0	0
+tor	link815	0.1	all	11	0.909091	0	0	268	268
+tor	link816	0.1	all	11	1	0	0	0	0
+tor	link817	0.1	all	3932	0.996185	0	0	0	13670
+tor	link818	0.1	all	241918	0.994825	0	0	0	86607
+tor	link819	0.1	all	174665	0.994613	0	0	0	67903
+tor	link820	0.1	all	71	0.985915	0	0	268	268
+tor	link821	0.1	all	11	1	0	0	0	0
+tor	link822	0.1	all	11	0.909091	0	0	268	268
+tor	link823	0.1	all	11	1	0	0	0	0
+tor	link824	0.1	all	91	1	0	0	0	0
+tor	link825	0.1	all	81	1	0	0	0	0
+tor	link826	0.1	all	101	1	0	0	0	0
+tor	link827	0.1	all	81	0.987654	0	0	268	268
+tor	link828	0.1	all	21	0.904762	0	0	268	268
+tor	link829	0.1	all	71	1	0	0	0	0
+tor	link830	0.1	all	91	1	0	0	0	0
+tor	link831	0.1	all	61	1	0	0	0	0
+tor	link832	0.1	all	61	0.983607	0	0	268	268
+tor	link833	0.1	all	11	1	0	0	0	0
+tor	link834	0.1	all	11	1	0	0	0	0
+tor	link835	0.1	all	11	0.909091	0	0	268	268
+tor	link836	0.1	all	11	1	0	0	0	0
+tor	link837	0.1	all	11	1	0	0	0	0
+tor	link838	0.1	all	21	0.952381	0	0	268	268
+tor	link839	0.1	all	111	1	0	0	0	0
+tor	link840	0.1	all	131	0.992366	0	0	0	72
+tor	link841	0.1	all	91	1	0	0	0	0
+tor	link842	0.1	all	51	0.980392	0	0	268	268
+tor	link843	0.1	all	11	1	0	0	0	0
+tor	link844	0.1	all	11	0.909091	0	0	268	268
+tor	link845	0.1	all	11	1	0	0	0	0
+tor	link846	0.1	all	11	0.909091	0	0	268	268
+tor	link847	0.1	all	11	1	0	0	0	0
+tor	link848	0.1	all	11	1	0	0	0	0
+tor	link849	0.1	all	11	1	0	0	0	0
+tor	link850	0.1	all	81	0.987654	0	0	268	268
+tor	link851	0.1	all	11	1	0	0	0	0
+tor	link852	0.1	all	51	0.960784	0	0	268	268
+tor	link853	0.1	all	111	0.990991	0	0	0	268
+tor	link854	0.1	all	21	0.904762	0	0	268	268
+tor	link855	0.1	all	21	0.904762	0	0	268	268
+tor	link856	0.1	all	801	1	0	0	0	0
+tor	link857	0.1	all	11	0.909091	0	0	268	268
+tor	link858	0.1	all	11	1	0	0	0	0
+tor	link859	0.1	all	211	1	0	0	0	0
+tor	link860	0.1	all	161	1	0	0	0	0
+tor	link861	0.1	all	91	0.989011	0	0	268	268
+tor	link862	0.1	all	11	1	0	0	0	0
+tor	link863	0.1	all	21	0.904762	0	0	268	268
+tor	link864	0.1	all	11	1	0	0	0	0
+tor	link865	0.1	all	121	0.991736	0	0	0	72
+tor	link866	0.1	all	122	1	0	0	0	0
+tor	link867	0.1	all	81	1	0	0	0	0
+tor	link868	0.1	all	91	0.989011	0	0	268	268
+tor	link869	0.1	all	21	0.857143	0	44	268	268
+tor	link870	0.1	all	71	0.985915	0	0	268	268
+tor	link871	0.1	all	11	1	0	0	0	0
+tor	link872	0.1	all	21	0.857143	0	44	268	268
+tor	link873	0.1	all	141	1	0	0	0	0
+tor	link874	0.1	all	101	0.990099	0	0	0	72
+tor	link875	0.1	all	111	1	0	0	0	0
+tor	link876	0.1	all	111	0.990991	0	0	0	268
+tor	link877	0.1	all	11	1	0	0	0	0
+tor	link878	0.1	all	11	0.909091	0	0	268	268
+tor	link879	0.1	all	111	0.990991	0	0	0	268
+tor	link880	0.1	all	11	1	0	0	0	0
+tor	link881	0.1	all	461	1	0	0	0	0
+tor	link882	0.1	all	71	1	0	0	0	0
+tor	link883	0.1	all	471	1	0	0	0	0
+tor	link884	0.1	all	71	0.985915	0	0	268	268
+tor	link885	0.1	all	11	1	0	0	0	0
+tor	link886	0.1	all	51	1	0	0	0	0
+tor	link887	0.1	all	51	1	0	0	0	0
+tor	link888	0.1	all	51	1	0	0	0	0
+tor	link889	0.1	all	602	0.998339	0	0	0	113
+tor	link890	0.1	all	601	0.996672	0	0	0	110
+tor	link891	0.1	all	81	0.975309	0	0	268	268
+tor	link892	0.1	all	21	0.952381	0	0	268	268
+tor	link893	0.1	all	11	1	0	0	0	0
+tor	link894	0.1	all	11	1	0	0	0	0
+tor	link895	0.1	all	11	1	0	0	0	0
+tor	link896	0.1	all	11	1	0	0	0	0
+tor	link897	0.1	all	21	0.952381	0	0	268	268
+tor	link898	0.1	all	825526	0.995294	0	0	0	58808
+tor	link899	0.1	all	151	1	0	0	0	0
+tor	link900	0.1	all	81	0.987654	0	0	72	72
+tor	link901	0.1	all	111	1	0	0	0	0
+tor	link902	0.1	all	111	0.981982	0	0	69	268
+tor	link903	0.1	all	11	1	0	0	0	0
+tor	link904	0.1	all	11	1	0	0	0	0
+tor	link905	0.1	all	11	1	0	0	0	0
+tor	link906	0.1	all	809763	0.995222	0	0	0	60365
+tor	link907	0.1	all	809513	0.995312	0	0	0	60365
+tor	link908	0.1	all	101	0.990099	0	0	0	72
+tor	link909	0.1	all	91	1	0	0	0	0
+tor	link910	0.1	all	81	1	0	0	0	0
+tor	link911	0.1	all	321	0.993769	0	0	0	268
+tor	link912	0.1	all	11	1	0	0	0	0
+tor	link913	0.1	all	11	0.909091	0	0	268	268
+tor	link914	0.1	all	601	0.996672	0	0	0	110
+tor	link915	0.1	all	371	1	0	0	0	0
+tor	link916	0.1	all	601	1	0	0	0	0
+tor	link917	0.1	all	371	1	0	0	0	0
+tor	link918	0.1	all	111	0.990991	0	0	0	268
+tor	link919	0.1	all	11	1	0	0	0	0
+tor	link920	0.1	all	11	1	0	0	0	0
+tor	link921	0.1	all	11	0.909091	0	0	268	268
+tor	link922	0.1	all	788579	0.995243	0	0	0	58808
+tor	link923	0.1	all	3872	0.994835	0	0	0	13690
+tor	link924	0.1	all	111	0.990991	0	0	0	268
+tor	link925	0.1	all	11	1	0	0	0	0
+tor	link926	0.1	all	21	0.952381	0	0	268	268
+tor	link927	0.1	all	11	1	0	0	0	0
+tor	link928	0.1	all	136837	0.99525	0	0	0	58808
+tor	link929	0.1	all	59973	0.995515	0	0	0	28040
+tor	link930	0.1	all	101	0.990099	0	0	0	72
+tor	link931	0.1	all	111	0.990991	0	0	0	72
+tor	link932	0.1	all	81	1	0	0	0	0
+tor	link933	0.1	all	91	1	0	0	0	0
+tor	link934	0.1	all	141	1	0	0	0	0
+tor	link935	0.1	all	71	1	0	0	0	0
+tor	link936	0.1	all	41	0.97561	0	0	268	268
+tor	link937	0.1	all	11	1	0	0	0	0
+tor	link938	0.1	all	11	0.909091	0	0	268	268
+tor	link939	0.1	all	11	1	0	0	0	0
+tor	link940	0.1	all	21	0.952381	0	0	268	268
+tor	link941	0.1	all	11	1	0	0	0	0
+tor	link942	0.1	all	21	0.952381	0	0	268	268
+tor	link943	0.1	all	91	1	0	0	0	0
+tor	link944	0.1	all	91	1	0	0	0	0
+tor	link945	0.1	all	151	1	0	0	0	0
+tor	link946	0.1	all	41	0.97561	0	0	268	268
+tor	link947	0.1	all	11	1	0	0	0	0
+tor	link948	0.1	all	521	1	0	0	0	0
+tor	link949	0.1	all	61	0.983607	0	0	72	72
+tor	link950	0.1	all	51	1	0	0	0	0
+tor	link951	0.1	all	71	1	0	0	0	0
+tor	link952	0.1	all	41	0.95122	0	0	268	268
+tor	link953	0.1	all	101	1	0	0	0	0
+tor	link954	0.1	all	11	1	0	0	0	0
+tor	link955	0.1	all	61	0.983607	0	0	72	72
+tor	link956	0.1	all	11	0.909091	0	0	268	268
+tor	link957	0.1	all	51	0.980392	0	0	268	268
+tor	link958	0.1	all	397519	0.995173	0	0	0	58808
+tor	link959	0.1	all	11	1	0	0	0	0
+tor	link960	0.1	all	21	0.952381	0	0	268	268
+tor	link961	0.1	all	51	1	0	0	0	0
+tor	link962	0.1	all	61	1	0	0	0	0
+tor	link963	0.1	all	61	1	0	0	0	0
+tor	link964	0.1	all	61	0.967213	0	0	268	268
+tor	link965	0.1	all	51	0.980392	0	0	110	110
+tor	link966	0.1	all	11	1	0	0	0	0
+tor	link967	0.1	all	11	1	0	0	0	0
+tor	link968	0.1	all	21	0.952381	0	0	268	268
+tor	link969	0.1	all	61	0.983607	0	0	72	72
+tor	link970	0.1	all	61	1	0	0	0	0
+tor	link971	0.1	all	51	0.980392	0	0	72	72
+tor	link972	0.1	all	91	0.989011	0	0	268	268
+tor	link973	0.1	all	11	1	0	0	0	0
+tor	link974	0.1	all	41	1	0	0	0	0
+tor	link975	0.1	all	71	1	0	0	0	0
+tor	link976	0.1	all	51	1	0	0	0	0
+tor	link977	0.1	all	51	0.980392	0	0	268	268
+tor	link978	0.1	all	11	1	0	0	0	0
+tor	link979	0.1	all	669836	0.995306	0	0	0	52232
+tor	link980	0.1	all	559811	0.995348	0	0	0	52232
+tor	link981	0.1	all	31	0.967742	0	0	268	268
+tor	link982	0.1	all	11	1	0	0	0	0
+tor	link983	0.1	all	81	1	0	0	0	0
+tor	link984	0.1	all	481	1	0	0	0	0
+tor	link985	0.1	all	81	1	0	0	0	0
+tor	link986	0.1	all	21	0.904762	0	0	268	268
+tor	link987	0.1	all	11	1	0	0	0	0
+tor	link988	0.1	all	11	0.909091	0	0	268	268
+tor	link989	0.1	all	41	1	0	0	0	0
+tor	link990	0.1	all	41	1	0	0	0	0
+tor	link991	0.1	all	41	1	0	0	0	0
+tor	link992	0.1	all	51	0.960784	0	0	268	268
+tor	link993	0.1	all	11	1	0	0	0	0
+tor	link994	0.1	all	11	1	0	0	0	0
+tor	link995	0.1	all	11	0.909091	0	0	268	268
+tor	link996	0.1	all	41	1	0	0	0	0
+tor	link997	0.1	all	11	1	0	0	0	0
+tor	link998	0.1	all	11	1	0	0	0	0
+tor	link999	0.1	all	21	0.952381	0	0	268	268
+tor	link1000	0.1	all	21	0.952381	0	0	268	268
+tor	link1001	0.1	all	21	0.904762	0	0	268	268
+tor	link1002	0.1	all	602	1	0	0	0	0
+tor	link1003	0.1	all	41	0.97561	0	0	268	268
+tor	link1004	0.1	all	11	1	0	0	0	0
+tor	link1005	0.1	all	11	1	0	0	0	0
+tor	link1006	0.1	all	161	1	0	0	0	0
+tor	link1007	0.1	all	161	1	0	0	0	0
+tor	link1008	0.1	all	71	1	0	0	0	0
+tor	link1009	0.1	all	21	0.904762	0	0	268	268
+tor	link1010	0.1	all	11	1	0	0	0	0
+tor	link1011	0.1	all	21	0.904762	0	0	268	268
+tor	link1012	0.1	all	81	1	0	0	0	0
+tor	link1013	0.1	all	71	1	0	0	0	0
+tor	link1014	0.1	all	1051	1	0	0	0	0
+tor	link1015	0.1	all	81	0.987654	0	0	268	268
+tor	link1016	0.1	all	11	1	0	0	0	0
+tor	link1017	0.1	all	11	1	0	0	0	0
+tor	link1018	0.1	all	11	1	0	0	0	0
+tor	link1019	0.1	all	11	0.909091	0	0	268	268
+tor	link1020	0.1	all	21	0.904762	0	0	268	268
+tor	link1021	0.1	all	81	1	0	0	0	0
+tor	link1022	0.1	all	71	1	0	0	0	0
+tor	link1023	0.1	all	101	1	0	0	0	0
+tor	link1024	0.1	all	61	0.983607	0	0	268	268
+tor	link1025	0.1	all	21	0.952381	0	0	268	268
+tor	link1026	0.1	all	11	1	0	0	0	0
+tor	link1027	0.1	all	21	0.857143	0	44	268	268
+tor	link1028	0.1	all	11	1	0	0	0	0
+tor	link1029	0.1	all	141	0.992908	0	0	0	268
+tor	link1030	0.1	all	11	1	0	0	0	0
+tor	link1031	0.1	all	11	0.909091	0	0	268	268
+tor	link1032	0.1	all	11	1	0	0	0	0
+tor	link1033	0.1	all	21	0.904762	0	0	268	268
+tor	link1034	0.1	all	21	0.952381	0	0	268	268
+tor	link1035	0.1	all	11	1	0	0	0	0
+tor	link1036	0.1	all	24056	0.995469	0	0	0	28040
+tor	link1037	0.1	all	81	1	0	0	0	0
+tor	link1038	0.1	all	81	1	0	0	0	0
+tor	link1039	0.1	all	71	0.985915	0	0	268	268
+tor	link1040	0.1	all	1051	1	0	0	0	0
+tor	link1041	0.1	all	11	0.818182	0	110	268	268
+tor	link1042	0.1	all	578299	0.99516	0	0	0	34061
+tor	link1043	0.1	all	67715	0.995392	0	0	0	13690
+tor	link1044	0.1	all	11	0.909091	0	0	228	228
+tor	link1045	0.1	all	575128	0.995347	0	0	0	33912
+tor	link1046	0.1	all	11	0.909091	0	0	228	228
+tor	link1047	0.1	all	131	0.992366	0	0	0	268
+tor	link1048	0.1	all	11	1	0	0	0	0
+tor	link1049	0.1	all	11	1	0	0	0	0
+tor	link1050	0.1	all	21	0.952381	0	0	268	268
+tor	link1051	0.1	all	81	1	0	0	0	0
+tor	link1052	0.1	all	81	1	0	0	0	0
+tor	link1053	0.1	all	81	1	0	0	0	0
+tor	link1054	0.1	all	91	0.989011	0	0	268	268
+tor	link1055	0.1	all	11	0.909091	0	0	268	268
+tor	link1056	0.1	all	11	1	0	0	0	0
+tor	link1057	0.1	all	559275	0.995328	0	0	0	34061
+tor	link1058	0.1	all	11	0.909091	0	0	268	268
+tor	link1059	0.1	all	11	1	0	0	0	0
+tor	link1060	0.1	all	21	0.904762	0	0	268	268
+tor	link1061	0.1	all	11	1	0	0	0	0
+tor	link1062	0.1	all	61	0.983607	0	0	72	72
+tor	link1063	0.1	all	61	1	0	0	0	0
+tor	link1064	0.1	all	101	1	0	0	0	0
+tor	link1065	0.1	all	71	0.985915	0	0	268	268
+tor	link1066	0.1	all	11	1	0	0	0	0
+tor	link1067	0.1	all	11	1	0	0	0	0
+tor	link1068	0.1	all	11	0.818182	0	113	268	268
+tor	link1069	0.1	all	91	1	0	0	0	0
+tor	link1070	0.1	all	51	1	0	0	0	0
+tor	link1071	0.1	all	71	1	0	0	0	0
+tor	link1072	0.1	all	21	0.857143	0	3	268	268
+tor	link1073	0.1	all	11	0.909091	0	0	268	268
+tor	link1074	0.1	all	11	1	0	0	0	0
+tor	link1075	0.1	all	11	0.909091	0	0	268	268
+tor	link1076	0.1	all	11	1	0	0	0	0
+tor	link1077	0.1	all	111	0.990991	0	0	0	268
+tor	link1078	0.1	all	11	1	0	0	0	0
+tor	link1079	0.1	all	21	0.857143	0	44	268	268
+tor	link1080	0.1	all	11	1	0	0	0	0
+tor	link1081	0.1	all	21	0.952381	0	0	268	268
+tor	link1082	0.1	all	61	0.983607	0	0	268	268
+tor	link1083	0.1	all	11	1	0	0	0	0
+tor	link1084	0.1	all	11	1	0	0	0	0
+tor	link1085	0.1	all	21	0.952381	0	0	268	268
+tor	link1086	0.1	all	91	1	0	0	0	0
+tor	link1087	0.1	all	510505	0.995348	0	0	0	34061
+tor	link1088	0.1	all	91	1	0	0	0	0
+tor	link1089	0.1	all	101	1	0	0	0	0
+tor	link1090	0.1	all	81	0.987654	0	0	268	268
+tor	link1091	0.1	all	21	0.952381	0	0	268	268
+tor	link1092	0.1	all	21	0.952381	0	0	268	268
+tor	link1093	0.1	all	11	1	0	0	0	0
+tor	link1094	0.1	all	11	0.909091	0	0	268	268
+tor	link1095	0.1	all	1061	1	0	0	0	0
+tor	link1096	0.1	all	81	0.975309	0	0	268	268
+tor	link1097	0.1	all	11	1	0	0	0	0
+tor	link1098	0.1	all	71	0.985915	0	0	268	268
+tor	link1099	0.1	all	11	1	0	0	0	0
+tor	link1100	0.1	all	81	0.987654	0	0	72	72
+tor	link1101	0.1	all	71	1	0	0	0	0
+tor	link1102	0.1	all	81	1	0	0	0	0
+tor	link1103	0.1	all	51	0.941176	0	0	268	268
+tor	link1104	0.1	all	91	1	0	0	0	0
+tor	link1105	0.1	all	71	1	0	0	0	0
+tor	link1106	0.1	all	61	1	0	0	0	0
+tor	link1107	0.1	all	71	0.985915	0	0	268	268
+tor	link1108	0.1	all	11	1	0	0	0	0
+tor	link1109	0.1	all	51	1	0	0	0	0
+tor	link1110	0.1	all	51	1	0	0	0	0
+tor	link1111	0.1	all	61	1	0	0	0	0
+tor	link1112	0.1	all	51	0.980392	0	0	268	268
+tor	link1113	0.1	all	11	1	0	0	0	0
+tor	link1114	0.1	all	381	1	0	0	0	0
+tor	link1115	0.1	all	601	1	0	0	0	0
+tor	link1116	0.1	all	381	1	0	0	0	0
+tor	link1117	0.1	all	601	1	0	0	0	0
+tor	link1118	0.1	all	381	1	0	0	0	0
+tor	link1119	0.1	all	601	1	0	0	0	0
+tor	link1120	0.1	all	71	0.971831	0	0	268	268
+tor	link1121	0.1	all	11	1	0	0	0	0
+tor	link1122	0.1	all	11	0.909091	0	0	268	268
+tor	link1123	0.1	all	81	1	0	0	0	0
+tor	link1124	0.1	all	71	1	0	0	0	0
+tor	link1125	0.1	all	91	1	0	0	0	0
+tor	link1126	0.1	all	171	0.988304	0	0	110	268
+tor	link1127	0.1	all	11	1	0	0	0	0
+tor	link1128	0.1	all	21	0.904762	0	0	268	268
+tor	link1129	0.1	all	81	1	0	0	0	0
+tor	link1130	0.1	all	111	0.990991	0	0	0	72
+tor	link1131	0.1	all	71	1	0	0	0	0
+tor	link1132	0.1	all	71	0.985915	0	0	268	268
+tor	link1133	0.1	all	21	0.952381	0	0	268	268
+tor	link1134	0.1	all	11	1	0	0	0	0
+tor	link1135	0.1	all	61	1	0	0	0	0
+tor	link1136	0.1	all	191	1	0	0	0	0
+tor	link1137	0.1	all	71	1	0	0	0	0
+tor	link1138	0.1	all	61	0.983607	0	0	268	268
+tor	link1139	0.1	all	11	1	0	0	0	0
+tor	link1140	0.1	all	11	1	0	0	0	0
+tor	link1141	0.1	all	21	0.952381	0	0	268	268
+tor	link1142	0.1	all	11	1	0	0	0	0
+tor	link1143	0.1	all	11	0.909091	0	0	268	268
+tor	link1144	0.1	all	11	1	0	0	0	0
+tor	link1145	0.1	all	11	0.909091	0	0	268	268
+tor	link1146	0.1	all	81	1	0	0	0	0
+tor	link1147	0.1	all	81	1	0	0	0	0
+tor	link1148	0.1	all	91	1	0	0	0	0
+tor	link1149	0.1	all	61	0.983607	0	0	268	268
+tor	link1150	0.1	all	11	1	0	0	0	0
+tor	link1151	0.1	all	11	1	0	0	0	0
+tor	link1152	0.1	all	11	1	0	0	0	0
+tor	link1153	0.1	all	21	0.904762	0	0	268	268
+tor	link1154	0.1	all	81	0.987654	0	0	268	268
+tor	link1155	0.1	all	151	1	0	0	0	0
+tor	link1156	0.1	all	161	1	0	0	0	0
+tor	link1157	0.1	all	81	0.987654	0	0	72	72
+tor	link1158	0.1	all	11	1	0	0	0	0
+tor	link1159	0.1	all	11	0.909091	0	0	268	268
+tor	link1160	0.1	all	11	0.909091	0	0	268	268
+tor	link1161	0.1	all	91	0.989011	0	0	268	268
+tor	link1162	0.1	all	21	0.952381	0	0	268	268
+tor	link1163	0.1	all	131	0.992366	0	0	0	268
+tor	link1164	0.1	all	11	1	0	0	0	0
+tor	link1165	0.1	all	11	1	0	0	0	0
+tor	link1166	0.1	all	11	0.909091	0	0	268	268
+tor	link1167	0.1	all	11	1	0	0	0	0
+tor	link1168	0.1	all	21	0.952381	0	0	268	268
+tor	link1169	0.1	all	21	0.904762	0	0	268	268
+tor	link1170	0.1	all	131	1	0	0	0	0
+tor	link1171	0.1	all	111	1	0	0	0	0
+tor	link1172	0.1	all	121	0.991736	0	0	0	72
+tor	link1173	0.1	all	71	0.985915	0	0	268	268
+tor	link1174	0.1	all	51	1	0	0	0	0
+tor	link1175	0.1	all	41	1	0	0	0	0
+tor	link1176	0.1	all	51	1	0	0	0	0
+tor	link1177	0.1	all	61	0.983607	0	0	268	268
+tor	link1178	0.1	all	11	1	0	0	0	0
+tor	link1179	0.1	all	61	0.983607	0	0	72	72
+tor	link1180	0.1	all	51	1	0	0	0	0
+tor	link1181	0.1	all	51	1	0	0	0	0
+tor	link1182	0.1	all	71	0.985915	0	0	268	268
+tor	link1183	0.1	all	175916	0.995378	0	0	0	28040
+tor	link1184	0.1	all	324348	0.995184	0	0	0	34061
+tor	link1185	0.1	all	324038	0.995176	0	0	0	33912
+tor	link1186	0.1	all	91	1	0	0	0	0
+tor	link1187	0.1	all	41	1	0	0	0	0
+tor	link1188	0.1	all	51	1	0	0	0	0
+tor	link1189	0.1	all	21	0.952381	0	0	268	268
+tor	link1190	0.1	all	11	1	0	0	0	0
+tor	link1191	0.1	all	11	0.818182	0	110	268	268
+tor	link1192	0.1	all	41	1	0	0	0	0
+tor	link1193	0.1	all	41	1	0	0	0	0
+tor	link1194	0.1	all	51	1	0	0	0	0
+tor	link1195	0.1	all	91	0.989011	0	0	268	268
+tor	link1196	0.1	all	51	0.980392	0	0	268	268
+tor	link1197	0.1	all	11	1	0	0	0	0
+tor	link1198	0.1	all	51	1	0	0	0	0
+tor	link1199	0.1	all	111	1	0	0	0	0
+tor	link1200	0.1	all	51	1	0	0	0	0
+tor	link1201	0.1	all	31	0.935484	0	0	268	268
+tor	link1202	0.1	all	11	1	0	0	0	0
+tor	link1204	0.1	all	61	1	0	0	0	0
+tor	link1205	0.1	all	31	1	0	0	0	0
+tor	link1206	0.1	all	41	1	0	0	0	0
+tor	link1207	0.1	all	71	0.971831	0	0	268	268
+tor	link1208	0.1	all	11	1	0	0	0	0
+tor	link1209	0.1	all	61	0.983607	0	0	268	268
+tor	link1210	0.1	all	61	0.983607	0	0	72	72
+tor	link1211	0.1	all	51	0.980392	0	0	72	72
+tor	link1212	0.1	all	61	1	0	0	0	0
+tor	link1213	0.1	all	61	0.967213	0	0	268	268
+tor	link1214	0.1	all	11	1	0	0	0	0
+tor	link1215	0.1	all	61	1	0	0	0	0
+tor	link1216	0.1	all	61	0.983607	0	0	72	72
+tor	link1217	0.1	all	51	0.980392	0	0	72	72
+tor	link1218	0.1	all	61	0.983607	0	0	268	268
+tor	link1219	0.1	all	11	1	0	0	0	0
+tor	link1220	0.1	all	51	1	0	0	0	0
+tor	link1221	0.1	all	51	1	0	0	0	0
+tor	link1222	0.1	all	51	0.980392	0	0	72	72
+tor	link1223	0.1	all	31	0.935484	0	0	268	268
+tor	link1224	0.1	all	11	1	0	0	0	0
+tor	link1225	0.1	all	171	1	0	0	0	0
+tor	link1226	0.1	all	61	1	0	0	0	0
+tor	link1227	0.1	all	51	1	0	0	0	0
+tor	link1228	0.1	all	51	0.960784	0	0	268	268
+tor	link1229	0.1	all	11	1	0	0	0	0
+tor	link1230	0.1	all	51	0.980392	0	0	72	72
+tor	link1231	0.1	all	51	1	0	0	0	0
+tor	link1232	0.1	all	41	1	0	0	0	0
+tor	link1233	0.1	all	101	0.990099	0	0	0	268
+tor	link1234	0.1	all	81	1	0	0	0	0
+tor	link1235	0.1	all	51	1	0	0	0	0
+tor	link1236	0.1	all	51	1	0	0	0	0
+tor	link1237	0.1	all	11	0.818182	0	113	268	268
+tor	link1238	0.1	all	175899	0.995225	0	0	0	33912
+tor	link1239	0.1	all	31	0.935484	0	0	268	268
+tor	link1240	0.1	all	41	1	0	0	0	0
+tor	link1241	0.1	all	51	0.980392	0	0	72	72
+tor	link1242	0.1	all	61	1	0	0	0	0
+tor	link1243	0.1	all	51	0.960784	0	0	268	268
+tor	link1244	0.1	all	11	1	0	0	0	0
+tor	link1245	0.1	all	21	0.952381	0	0	268	268
+tor	link1246	0.1	all	11	1	0	0	0	0
+tor	link1247	0.1	all	71	1	0	0	0	0
+tor	link1248	0.1	all	51	1	0	0	0	0
+tor	link1249	0.1	all	61	1	0	0	0	0
+tor	link1250	0.1	all	81	1	0	0	0	0
+tor	link1251	0.1	all	11	1	0	0	0	0
+tor	link1252	0.1	all	11	0.909091	0	0	268	268
+tor	link1253	0.1	all	51	0.980392	0	0	72	72
+tor	link1254	0.1	all	41	1	0	0	0	0
+tor	link1255	0.1	all	61	0.983607	0	0	72	72
+tor	link1256	0.1	all	51	0.960784	0	0	268	268
+tor	link1257	0.1	all	51	1	0	0	0	0
+tor	link1258	0.1	all	462	1	0	0	0	0
+tor	link1259	0.1	all	51	1	0	0	0	0
+tor	link1260	0.1	all	51	0.980392	0	0	268	268
+tor	link1261	0.1	all	61	0.983607	0	0	268	268
+tor	link1262	0.1	all	11	1	0	0	0	0
+tor	link1263	0.1	all	10994	0.995179	0	0	0	13670
+tor	link1264	0.1	all	108295	0.995069	0	0	0	33912
+tor	link1265	0.1	all	11	1	0	0	0	0
+tor	link1266	0.1	all	11	0.909091	0	0	268	268
+tor	link1267	0.1	all	461	0.997831	0	0	0	72
+tor	link1268	0.1	all	52	0.980769	0	0	72	72
+tor	link1269	0.1	all	41	1	0	0	0	0
+tor	link1270	0.1	all	98293	0.995056	0	0	0	33912
+tor	link1271	0.1	all	41	0.97561	0	0	72	72
+tor	link1272	0.1	all	51	1	0	0	0	0
+tor	link1273	0.1	all	151	1	0	0	0	0
+tor	link1274	0.1	all	90582	0.995043	0	0	0	33912
+tor	link1275	0.1	all	51	0.980392	0	0	268	268
+tor	link1276	0.1	all	41	1	0	0	0	0
+tor	link1277	0.1	all	41	1	0	0	0	0
+tor	link1278	0.1	all	41	1	0	0	0	0
+tor	link1279	0.1	all	41	1	0	0	0	0
+tor	link1280	0.1	all	41	1	0	0	0	0
+tor	link1281	0.1	all	51	1	0	0	0	0
+tor	link1282	0.1	all	21	1	0	0	0	0
+tor	link1283	0.1	all	11	1	0	0	0	0
+tor	link1284	0.1	all	41	1	0	0	0	0
+tor	link1285	0.1	all	211	1	0	0	0	0
+tor	link1286	0.1	all	51	1	0	0	0	0
+tor	link1287	0.1	all	501	0.998004	0	0	0	268
+tor	link1288	0.1	all	71	1	0	0	0	0
+tor	link1289	0.1	all	51	1	0	0	0	0
+tor	link1290	0.1	all	71	1	0	0	0	0
+tor	link1291	0.1	all	51	0.960784	0	0	268	268
+tor	link1292	0.1	all	11	1	0	0	0	0
+tor	link1293	0.1	all	51	1	0	0	0	0
+tor	link1294	0.1	all	81	1	0	0	0	0
+tor	link1295	0.1	all	471	1	0	0	0	0
+tor	link1296	0.1	all	101	0.990099	0	0	0	268
+tor	link1297	0.1	all	11	1	0	0	0	0
+tor	link1298	0.1	all	51	1	0	0	0	0
+tor	link1299	0.1	all	41	1	0	0	0	0
+tor	link1300	0.1	all	482	1	0	0	0	0
+tor	link1301	0.1	all	51	1	0	0	0	0
+tor	link1302	0.1	all	71	0.985915	0	0	72	72
+tor	link1303	0.1	all	81	0.987654	0	0	72	72
+tor	link1304	0.1	all	21	0.952381	0	0	268	268
+tor	link1305	0.1	all	11	1	0	0	0	0
+tor	link1306	0.1	all	81	0.962963	0	0	268	268
+tor	link1307	0.1	all	41162	0.995311	0	0	0	28040
+tor	link1308	0.1	all	51	1	0	0	0	0
+tor	link1309	0.1	all	51	0.980392	0	0	72	72
+tor	link1310	0.1	all	211	0.995261	0	0	0	72
+tor	link1311	0.1	all	61	0.983607	0	0	268	268
+tor	link1312	0.1	all	11	1	0	0	0	0
+tor	link1313	0.1	all	21	0.952381	0	0	268	268
+tor	link1314	0.1	all	11	1	0	0	0	0
+tor	link1315	0.1	all	51	1	0	0	0	0
+tor	link1316	0.1	all	61	0.983607	0	0	72	72
+tor	link1317	0.1	all	51	1	0	0	0	0
+tor	link1318	0.1	all	31	0.967742	0	0	268	268
+tor	link1319	0.1	all	11	1	0	0	0	0
+tor	link1320	0.1	all	81	0.987654	0	0	268	268
+tor	link1321	0.1	all	81	0.987654	0	0	72	72
+tor	link1322	0.1	all	71	1	0	0	0	0
+tor	link1323	0.1	all	41	1	0	0	0	0
+tor	link1324	0.1	all	8156	0.995341	0	0	0	20440
+tor	link1325	0.1	all	51	1	0	0	0	0
+tor	link1326	0.1	all	51	1	0	0	0	0
+tor	link1327	0.1	all	51	1	0	0	0	0
+tor	link1328	0.1	all	51	0.960784	0	0	268	268
+tor	sum	1	all	273130	0.390979	187	14044	169621	4.57409e+06
+tor	sum	1	resync	13931	0.548633	0	1571	39252	802004
+tor	sum	1	idle	64800	0.425324	187	1384	41384	626642
+tor	sum	1	low	64800	0.399059	187	1571	61507	391873
+tor	sum	1	typical	64800	0.384707	187	14044	123030	579262
+tor	sum	1	high	64799	0.320931	187	81898	306722	4.57409e+06
+tor	sum	1	median_busy	133200	0.345803	187	46931	236616	4.57409e+06
+tor	sum	1	median_quiet	129600	0.425556	187	1384	41384	359582
+tor	link5	1	all	5	0.8	0	268	268	268
+tor	link6	1	all	0					
+tor	link7	1	all	9	1	0	0	0	0
+tor	link8	1	all	5	1	0	0	0	0
+tor	link9	1	all	6	1	0	0	0	0
+tor	link10	1	all	5	1	0	0	0	0
+tor	link11	1	all	2	1	0	0	0	0
+tor	link12	1	all	7	1	0	0	0	0
+tor	link13	1	all	4	1	0	0	0	0
+tor	link14	1	all	5	1	0	0	0	0
+tor	link15	1	all	3	1	0	0	0	0
+tor	link16	1	all	44	1	0	0	0	0
+tor	link17	1	all	82	1	0	0	0	0
+tor	link18	1	all	5	1	0	0	0	0
+tor	link19	1	all	7	1	0	0	0	0
+tor	link20	1	all	9	1	0	0	0	0
+tor	link21	1	all	3	1	0	0	0	0
+tor	link22	1	all	3	1	0	0	0	0
+tor	link23	1	all	5	1	0	0	0	0
+tor	link24	1	all	21	1	0	0	0	0
+tor	link25	1	all	2	0.5	0	268	268	268
+tor	link26	1	all	0					
+tor	link31	1	all	4243	0.953099	0	0	1560	2944
+tor	link32	1	all	1	1	0	0	0	0
+tor	link33	1	all	5	0.8	0	268	268	268
+tor	link34	1	all	9	0.888889	0	268	268	268
+tor	link35	1	all	3	0.666667	0	268	268	268
+tor	link36	1	all	4	0.75	0	268	268	268
+tor	link37	1	all	10321	0.953977	0	0	1561	260962
+tor	link38	1	all	3	1	0	0	0	0
+tor	link39	1	all	4	0.75	0	268	268	268
+tor	link40	1	all	10318	0.954836	0	0	1560	78415
+tor	link41	1	all	10317	0.95425	0	0	1472	78415
+tor	link42	1	all	6426	0.954871	0	0	1560	2945
+tor	link43	1	all	10314	0.953655	0	0	1560	78415
+tor	link44	1	all	10313	0.955202	0	0	1384	78415
+tor	link45	1	all	10312	0.954034	0	0	1560	78415
+tor	link46	1	all	3	0.666667	0	268	268	268
+tor	link47	1	all	2	1	0	0	0	0
+tor	link48	1	all	3	0.666667	0	268	268	268
+tor	link49	1	all	2296	0.95122	0	0	1560	2383
+tor	link50	1	all	4140	0.952415	0	0	1560	2945
+tor	link51	1	all	10297	0.952802	0	0	1560	117756
+tor	link52	1	all	0					
+tor	link53	1	all	0					
+tor	link54	1	all	0					
+tor	link55	1	all	1	0	1425	1425	1425	1425
+tor	link56	1	all	0					
+tor	link57	1	all	0					
+tor	link58	1	all	0					
+tor	link59	1	all	10247	0.955206	0	0	1384	94254
+tor	link60	1	all	0					
+tor	link61	1	all	0					
+tor	link62	1	all	1	0	1425	1425	1425	1425
+tor	link63	1	all	10245	0.954612	0	0	1384	78415
+tor	link64	1	all	0					
+tor	link65	1	all	0					
+tor	link66	1	all	10242	0.955087	0	0	1384	156781
+tor	link67	1	all	7612	0.955728	0	0	1384	3573
+tor	link68	1	all	0					
+tor	link69	1	all	6285	0.954813	0	0	1384	1747
+tor	link70	1	all	1	0	1425	1425	1425	1425
+tor	link71	1	all	3	0.666667	0	268	268	268
+tor	link72	1	all	0					
+tor	link73	1	all	6430	0.953655	0	0	1560	2228
+tor	link74	1	all	3	0.666667	0	268	268	268
+tor	link75	1	all	3077	0.954176	0	0	1561	2945
+tor	link76	1	all	9171	0.955076	0	0	1384	294359
+tor	link77	1	all	2	1	0	0	0	0
+tor	link78	1	all	1707	0.949619	0	0	1561	2252
+tor	link79	1	all	4136	0.954787	0	0	1384	3132
+tor	link80	1	all	1879	0.953167	0	0	1561	2189
+tor	link81	1	all	8000	0.9565	0	0	1384	141181
+tor	link82	1	all	4232	0.955104	0	0	1384	2189
+tor	link83	1	all	1838	0.954842	0	0	1561	2189
+tor	link84	1	all	7998	0.955864	0	0	1384	129024
+tor	link85	1	all	1826	0.954545	0	0	1384	2189
+tor	link86	1	all	1	0	268	268	268	268
+tor	link87	1	all	0					
+tor	link88	1	all	1	0	1425	1425	1425	1425
+tor	link89	1	all	767	0.959583	0	0	1384	1561
+tor	link90	1	all	6352	0.956234	0	0	1384	118433
+tor	link91	1	all	6296	0.95648	0	0	1384	235147
+tor	link92	1	all	6	1	0	0	0	0
+tor	link93	1	all	6150	0.956098	0	0	1384	197632
+tor	link94	1	all	6149	0.956741	0	0	1384	337096
+tor	link95	1	all	6144	0.955404	0	0	1384	62815
+tor	link96	1	all	0					
+tor	link97	1	all	6108	0.955141	0	0	1384	117598
+tor	link98	1	all	157	0.961783	0	0	1384	1561
+tor	link99	1	all	104	1	0	0	0	0
+tor	link100	1	all	2091	0.956002	0	0	1384	1561
+tor	link101	1	all	5982	0.957038	0	0	1384	91347
+tor	link102	1	all	6	1	0	0	0	0
+tor	link103	1	all	0					
+tor	link104	1	all	1	1	0	0	0	0
+tor	link105	1	all	261	0.954023	0	0	1561	1561
+tor	link106	1	all	105	1	0	0	0	0
+tor	link107	1	all	1	0	268	268	268	268
+tor	link108	1	all	0					
+tor	link112	1	all	103	1	0	0	0	0
+tor	link113	1	all	4	0.75	0	268	268	268
+tor	link114	1	all	0					
+tor	link115	1	all	0					
+tor	link116	1	all	106	0.95283	0	0	1561	2189
+tor	link117	1	all	9	0.888889	0	268	268	268
+tor	link118	1	all	1	0	1425	1425	1425	1425
+tor	link119	1	all	3919	0.957642	0	0	1384	117598
+tor	link120	1	all	1	1	0	0	0	0
+tor	link121	1	all	1798	0.96218	0	0	1384	1561
+tor	link122	1	all	65	1	0	0	0	0
+tor	link123	1	all	3767	0.956464	0	0	1384	129024
+tor	link124	1	all	0					
+tor	link125	1	all	104	1	0	0	0	0
+tor	link126	1	all	3696	0.956169	0	0	1561	117598
+tor	link127	1	all	3650	0.956164	0	0	1384	141181
+tor	link128	1	all	3593	0.954356	0	0	1561	117598
+tor	link129	1	all	8	0.875	0	268	268	268
+tor	link130	1	all	1	1	0	0	0	0
+tor	link131	1	all	7	0.857143	0	268	268	268
+tor	link132	1	all	2088	0.946839	0	0	1593	78415
+tor	link133	1	all	7	0.857143	0	268	268	268
+tor	link134	1	all	261109	1	0	0	0	0
+tor	link136	1	all	261109	1	0	0	0	0
+tor	link137	1	all	261109	1	0	0	0	0
+tor	link138	1	all	261109	1	0	0	0	0
+tor	link139	1	all	261109	1	0	0	0	0
+tor	link140	1	all	261109	1	0	0	0	0
+tor	link141	1	all	261109	1	0	0	0	0
+tor	link142	1	all	261109	1	0	0	0	0
+tor	link143	1	all	261109	1	0	0	0	0
+tor	link144	1	all	261109	1	0	0	0	0
+tor	link145	1	all	261109	1	0	0	0	0
+tor	link146	1	all	261109	1	0	0	0	0
+tor	link147	1	all	261109	1	0	0	0	0
+tor	link148	1	all	261109	1	0	0	0	0
+tor	link149	1	all	261109	1	0	0	0	0
+tor	link150	1	all	261109	1	0	0	0	0
+tor	link151	1	all	261109	1	0	0	0	0
+tor	link154	1	all	261109	1	0	0	0	0
+tor	link155	1	all	261109	1	0	0	0	0
+tor	link157	1	all	261109	1	0	0	0	0
+tor	link158	1	all	261109	1	0	0	0	0
+tor	link159	1	all	261109	1	0	0	0	0
+tor	link160	1	all	261109	1	0	0	0	0
+tor	link161	1	all	261109	1	0	0	0	0
+tor	link162	1	all	261109	1	0	0	0	0
+tor	link163	1	all	261109	1	0	0	0	0
+tor	link166	1	all	2	1	0	0	0	0
+tor	link167	1	all	0					
+tor	link169	1	all	507	0.946746	0	0	1561	2189
+tor	link170	1	all	6	0.666667	0	268	268	268
+tor	link171	1	all	11	0.909091	0	0	268	268
+tor	link172	1	all	5	0.8	0	268	268	268
+tor	link173	1	all	6	0.833333	0	268	268	268
+tor	link174	1	all	5	0.8	0	268	268	268
+tor	link175	1	all	4	0.75	0	268	268	268
+tor	link176	1	all	106	0.990566	0	0	0	268
+tor	link177	1	all	4	0.75	0	268	268	268
+tor	link178	1	all	106	1	0	0	0	0
+tor	link179	1	all	5	0.8	0	268	268	268
+tor	link180	1	all	4	1	0	0	0	0
+tor	link181	1	all	40	0.975	0	0	268	268
+tor	link182	1	all	4	0.75	0	268	268	268
+tor	link183	1	all	485	0.952577	0	0	1384	1561
+tor	link184	1	all	483	0.952381	0	0	1561	1600
+tor	link185	1	all	482	0.954357	0	0	1561	1571
+tor	link186	1	all	481	0.952183	0	0	1561	2189
+tor	link187	1	all	479	0.951983	0	0	1561	1561
+tor	link188	1	all	479	0.951983	0	0	1561	2189
+tor	link189	1	all	477	0.955975	0	0	1384	1561
+tor	link190	1	all	476	0.953782	0	0	1561	1561
+tor	link191	1	all	475	0.951579	0	0	1561	1600
+tor	link192	1	all	473	0.951374	0	0	1561	2189
+tor	link193	1	all	104	1	0	0	0	0
+tor	link194	1	all	0					
+tor	link195	1	all	0					
+tor	link196	1	all	0					
+tor	link197	1	all	0					
+tor	link198	1	all	0					
+tor	link199	1	all	1	0	1425	1425	1425	1425
+tor	link200	1	all	0					
+tor	link201	1	all	7	1	0	0	0	0
+tor	link202	1	all	389	0.958869	0	0	1561	2189
+tor	link203	1	all	0					
+tor	link206	1	all	1	1	0	0	0	0
+tor	link207	1	all	1	1	0	0	0	0
+tor	link208	1	all	0					
+tor	link209	1	all	0					
+tor	link210	1	all	0					
+tor	link211	1	all	106	1	0	0	0	0
+tor	link212	1	all	39	0.974359	0	0	268	268
+tor	link213	1	all	114	0.947368	0	0	1384	1561
+tor	link214	1	all	113	0.955752	0	0	1425	1561
+tor	link215	1	all	1	1	0	0	0	0
+tor	link216	1	all	109	0.954128	0	0	1425	1561
+tor	link217	1	all	76	0.947368	0	0	1561	1561
+tor	link218	1	all	10	0.9	0	0	268	268
+tor	link219	1	all	0					
+tor	link220	1	all	46002	0.942285	0	0	13670	251660
+tor	link221	1	all	46004	0.943309	0	0	13670	251660
+tor	link223	1	all	202209	0.943415	0	0	13670	333086
+tor	link225	1	all	324	0.953704	0	0	1561	23632
+tor	link226	1	all	138936	0.937065	0	0	20440	610679
+tor	link227	1	all	28773	0.934591	0	0	20440	251660
+tor	link228	1	all	80867	0.935623	0	0	20440	282102
+tor	link229	1	all	138913	0.937846	0	0	20440	333086
+tor	link230	1	all	138901	0.937841	0	0	20440	335785
+tor	link231	1	all	46004	0.937875	0	0	13670	251660
+tor	link232	1	all	4859	0.953283	0	0	1561	23632
+tor	link233	1	all	259739	0.944371	0	0	13670	325297
+tor	link234	1	all	117857	0.93571	0	0	20440	340861
+tor	link235	1	all	132601	0.935755	0	0	20440	340861
+tor	link236	1	all	138907	0.936461	0	0	20440	311676
+tor	link237	1	all	46004	0.939157	0	0	13670	256226
+tor	link239	1	all	76	1	0	0	0	0
+tor	link240	1	all	0					
+tor	link241	1	all	0					
+tor	link242	1	all	0					
+tor	link243	1	all	16	0.9375	0	0	268	268
+tor	link244	1	all	0					
+tor	link247	1	all	6	1	0	0	0	0
+tor	link248	1	all	1	1	0	0	0	0
+tor	link249	1	all	1	1	0	0	0	0
+tor	link250	1	all	9	0.888889	0	268	268	268
+tor	link251	1	all	1	1	0	0	0	0
+tor	link252	1	all	169865	0.941565	0	0	13670	311676
+tor	link259	1	all	5	1	0	0	0	0
+tor	link260	1	all	0					
+tor	link261	1	all	0					
+tor	link262	1	all	4	0.75	0	268	268	268
+tor	link263	1	all	0					
+tor	link264	1	all	0					
+tor	link265	1	all	0					
+tor	link266	1	all	41269	0.939955	0	0	13670	251660
+tor	link267	1	all	118	1	0	0	0	0
+tor	link268	1	all	134052	0.940195	0	0	20440	311676
+tor	link269	1	all	48314	0.938527	0	0	20440	391845
+tor	link270	1	all	127730	0.939356	0	0	20440	333086
+tor	link271	1	all	75011	0.938036	0	0	20440	282102
+tor	link272	1	all	523	0.963671	0	0	1561	13670
+tor	link273	1	all	8	1	0	0	0	0
+tor	link274	1	all	0					
+tor	link275	1	all	0					
+tor	link276	1	all	133943	0.937003	0	0	20440	325484
+tor	link277	1	all	254751	0.944927	0	0	13670	391845
+tor	link278	1	all	11	0.909091	0	0	268	268
+tor	link279	1	all	74280	0.938813	0	0	20440	599748
+tor	link280	1	all	40940	0.940034	0	0	13670	216705
+tor	link281	1	all	2	0.5	0	268	268	268
+tor	link282	1	all	7	1	0	0	0	0
+tor	link283	1	all	0					
+tor	link284	1	all	77490	0.937966	0	0	20440	325297
+tor	link285	1	all	0					
+tor	link286	1	all	133714	0.940163	0	0	20440	391845
+tor	link287	1	all	3	1	0	0	0	0
+tor	link288	1	all	0					
+tor	link289	1	all	0					
+tor	link290	1	all	5	1	0	0	0	0
+tor	link291	1	all	0					
+tor	link292	1	all	0					
+tor	link293	1	all	0					
+tor	link294	1	all	7	1	0	0	0	0
+tor	link295	1	all	1	0	72	72	72	72
+tor	link296	1	all	1	1	0	0	0	0
+tor	link297	1	all	4	0.75	0	268	268	268
+tor	link298	1	all	1	1	0	0	0	0
+tor	link299	1	all	6	1	0	0	0	0
+tor	link300	1	all	0					
+tor	link301	1	all	6	0.833333	0	268	268	268
+tor	link302	1	all	0					
+tor	link303	1	all	4	1	0	0	0	0
+tor	link304	1	all	5	1	0	0	0	0
+tor	link305	1	all	4	1	0	0	0	0
+tor	link306	1	all	3	0.666667	0	268	268	268
+tor	link307	1	all	0					
+tor	link308	1	all	0					
+tor	link309	1	all	114204	0.937016	0	0	20440	325297
+tor	link310	1	all	3	1	0	0	0	0
+tor	link311	1	all	3	0.666667	0	268	268	268
+tor	link312	1	all	0					
+tor	link313	1	all	14	1	0	0	0	0
+tor	link314	1	all	1	1	0	0	0	0
+tor	link315	1	all	2	1	0	0	0	0
+tor	link316	1	all	1	0	268	268	268	268
+tor	link317	1	all	0					
+tor	link318	1	all	2	0.5	0	268	268	268
+tor	link319	1	all	1	1	0	0	0	0
+tor	link320	1	all	6	0.833333	0	268	268	268
+tor	link321	1	all	0					
+tor	link322	1	all	4	1	0	0	0	0
+tor	link323	1	all	4	1	0	0	0	0
+tor	link324	1	all	5	1	0	0	0	0
+tor	link325	1	all	3	0.666667	0	268	268	268
+tor	link326	1	all	9	0.888889	0	268	268	268
+tor	link327	1	all	0					
+tor	link328	1	all	1	0	268	268	268	268
+tor	link329	1	all	0					
+tor	link330	1	all	5	1	0	0	0	0
+tor	link331	1	all	4	1	0	0	0	0
+tor	link332	1	all	4	1	0	0	0	0
+tor	link333	1	all	3	1	0	0	0	0
+tor	link334	1	all	11	0.909091	0	0	268	268
+tor	link335	1	all	0					
+tor	link336	1	all	1	0	268	268	268	268
+tor	link337	1	all	0					
+tor	link338	1	all	0					
+tor	link339	1	all	1	1	0	0	0	0
+tor	link340	1	all	9	1	0	0	0	0
+tor	link341	1	all	6	1	0	0	0	0
+tor	link342	1	all	1	0	268	268	268	268
+tor	link343	1	all	0					
+tor	link344	1	all	7	1	0	0	0	0
+tor	link345	1	all	8	0.875	0	268	268	268
+tor	link346	1	all	0					
+tor	link347	1	all	0					
+tor	link348	1	all	10	1	0	0	0	0
+tor	link349	1	all	7	1	0	0	0	0
+tor	link350	1	all	13	1	0	0	0	0
+tor	link351	1	all	7	0.857143	0	268	268	268
+tor	link352	1	all	0					
+tor	link353	1	all	1	0	268	268	268	268
+tor	link354	1	all	0					
+tor	link355	1	all	0					
+tor	link356	1	all	0					
+tor	link357	1	all	0					
+tor	link358	1	all	7	0.857143	0	268	268	268
+tor	link359	1	all	6	1	0	0	0	0
+tor	link360	1	all	11	1	0	0	0	0
+tor	link361	1	all	10	1	0	0	0	0
+tor	link362	1	all	6	0.833333	0	268	268	268
+tor	link363	1	all	0					
+tor	link364	1	all	8	1	0	0	0	0
+tor	link365	1	all	5	1	0	0	0	0
+tor	link366	1	all	4	1	0	0	0	0
+tor	link367	1	all	3	0.666667	0	268	268	268
+tor	link368	1	all	0					
+tor	link369	1	all	1	1	0	0	0	0
+tor	link370	1	all	1	1	0	0	0	0
+tor	link371	1	all	0					
+tor	link372	1	all	0					
+tor	link373	1	all	0					
+tor	link374	1	all	0					
+tor	link375	1	all	110158	0.936718	0	0	20440	313280
+tor	link376	1	all	5	1	0	0	0	0
+tor	link377	1	all	7	1	0	0	0	0
+tor	link378	1	all	4	1	0	0	0	0
+tor	link379	1	all	5	0.8	0	268	268	268
+tor	link380	1	all	0					
+tor	link381	1	all	4	1	0	0	0	0
+tor	link382	1	all	8	1	0	0	0	0
+tor	link383	1	all	5	1	0	0	0	0
+tor	link384	1	all	5	0.8	0	268	268	268
+tor	link385	1	all	0					
+tor	link386	1	all	0					
+tor	link387	1	all	0					
+tor	link388	1	all	5	0.8	0	268	268	268
+tor	link389	1	all	0					
+tor	link390	1	all	0					
+tor	link391	1	all	11	0.909091	0	0	268	268
+tor	link392	1	all	0					
+tor	link393	1	all	6	1	0	0	0	0
+tor	link394	1	all	6	1	0	0	0	0
+tor	link395	1	all	6	1	0	0	0	0
+tor	link396	1	all	6	0.833333	0	268	268	268
+tor	link397	1	all	1	1	0	0	0	0
+tor	link398	1	all	2	0.5	0	268	268	268
+tor	link399	1	all	7	1	0	0	0	0
+tor	link400	1	all	6	1	0	0	0	0
+tor	link401	1	all	7	1	0	0	0	0
+tor	link402	1	all	5	0.8	0	268	268	268
+tor	link403	1	all	0					
+tor	link404	1	all	4	1	0	0	0	0
+tor	link405	1	all	7	1	0	0	0	0
+tor	link406	1	all	6	0.833333	0	72	72	72
+tor	link407	1	all	5	0.8	0	72	72	72
+tor	link408	1	all	3	0.666667	0	268	268	268
+tor	link409	1	all	1	1	0	0	0	0
+tor	link410	1	all	4	1	0	0	0	0
+tor	link411	1	all	4	1	0	0	0	0
+tor	link412	1	all	1	1	0	0	0	0
+tor	link413	1	all	5	1	0	0	0	0
+tor	link414	1	all	4	0.75	0	268	268	268
+tor	link415	1	all	6	1	0	0	0	0
+tor	link416	1	all	6	1	0	0	0	0
+tor	link417	1	all	8	1	0	0	0	0
+tor	link418	1	all	4	0.75	0	268	268	268
+tor	link419	1	all	1	1	0	0	0	0
+tor	link420	1	all	1	1	0	0	0	0
+tor	link421	1	all	1	0	268	268	268	268
+tor	link422	1	all	4	1	0	0	0	0
+tor	link423	1	all	5	1	0	0	0	0
+tor	link424	1	all	6	1	0	0	0	0
+tor	link425	1	all	1	1	0	0	0	0
+tor	link426	1	all	92910	0.936422	0	0	20440	347164
+tor	link427	1	all	155342	0.943621	0	0	13670	311676
+tor	link428	1	all	33320	0.931182	0	0	28040	282289
+tor	link429	1	all	6	0.833333	0	268	268	268
+tor	link430	1	all	0					
+tor	link431	1	all	1	1	0	0	0	0
+tor	link432	1	all	4	0.75	0	268	268	268
+tor	link433	1	all	0					
+tor	link434	1	all	5	1	0	0	0	0
+tor	link435	1	all	3	1	0	0	0	0
+tor	link436	1	all	5	1	0	0	0	0
+tor	link437	1	all	2	0.5	0	268	268	268
+tor	link438	1	all	5	1	0	0	0	0
+tor	link439	1	all	9	1	0	0	0	0
+tor	link440	1	all	6	1	0	0	0	0
+tor	link441	1	all	6	0.833333	0	268	268	268
+tor	link442	1	all	10	0.9	0	0	268	268
+tor	link443	1	all	0					
+tor	link444	1	all	5	1	0	0	0	0
+tor	link445	1	all	6	1	0	0	0	0
+tor	link446	1	all	5	1	0	0	0	0
+tor	link447	1	all	7	0.857143	0	268	268	268
+tor	link448	1	all	0					
+tor	link449	1	all	1	1	0	0	0	0
+tor	link450	1	all	0					
+tor	link451	1	all	1	0	268	268	268	268
+tor	link452	1	all	0					
+tor	link453	1	all	7	1	0	0	0	0
+tor	link454	1	all	4	1	0	0	0	0
+tor	link455	1	all	9	1	0	0	0	0
+tor	link456	1	all	0					
+tor	link457	1	all	0					
+tor	link458	1	all	1	0	268	268	268	268
+tor	link459	1	all	0					
+tor	link460	1	all	246	0.914634	0	0	46744	77543
+tor	link461	1	all	37	1	0	0	0	0
+tor	link462	1	all	7	0.857143	0	268	268	268
+tor	link463	1	all	1	1	0	0	0	0
+tor	link464	1	all	1	1	0	0	0	0
+tor	link465	1	all	824	0.915049	0	0	61303	298657
+tor	link466	1	all	7	0.857143	0	268	268	268
+tor	link467	1	all	2	0.5	0	337	337	337
+tor	link468	1	all	37	1	0	0	0	0
+tor	link469	1	all	491	0.887984	0	1384	53533	143141
+tor	link470	1	all	11	0.909091	0	0	268	268
+tor	link471	1	all	0					
+tor	link472	1	all	0					
+tor	link473	1	all	0					
+tor	link474	1	all	10	1	0	0	0	0
+tor	link475	1	all	11	1	0	0	0	0
+tor	link476	1	all	16	1	0	0	0	0
+tor	link477	1	all	14	1	0	0	0	0
+tor	link478	1	all	3	0.666667	0	268	268	268
+tor	link479	1	all	0					
+tor	link480	1	all	9	1	0	0	0	0
+tor	link481	1	all	11	1	0	0	0	0
+tor	link482	1	all	0					
+tor	link483	1	all	1	0	268	268	268	268
+tor	link484	1	all	13	0.923077	0	0	268	268
+tor	link485	1	all	0					
+tor	link486	1	all	1	0	268	268	268	268
+tor	link487	1	all	0					
+tor	link488	1	all	7	1	0	0	0	0
+tor	link489	1	all	5	1	0	0	0	0
+tor	link490	1	all	4	1	0	0	0	0
+tor	link491	1	all	6	0.833333	0	268	268	268
+tor	link492	1	all	0					
+tor	link493	1	all	0					
+tor	link494	1	all	0					
+tor	link495	1	all	50	1	0	0	0	0
+tor	link496	1	all	7	1	0	0	0	0
+tor	link497	1	all	50	1	0	0	0	0
+tor	link498	1	all	13	0.923077	0	0	268	268
+tor	link499	1	all	0					
+tor	link500	1	all	0					
+tor	link501	1	all	2	0.5	0	268	268	268
+tor	link502	1	all	0					
+tor	link503	1	all	0					
+tor	link504	1	all	8	0.875	0	268	268	268
+tor	link505	1	all	1	1	0	0	0	0
+tor	link506	1	all	104	1	0	0	0	0
+tor	link507	1	all	7	0.857143	0	268	268	268
+tor	link508	1	all	0					
+tor	link509	1	all	9	1	0	0	0	0
+tor	link510	1	all	8	1	0	0	0	0
+tor	link511	1	all	4	1	0	0	0	0
+tor	link512	1	all	5	0.8	0	268	268	268
+tor	link513	1	all	0					
+tor	link514	1	all	7	1	0	0	0	0
+tor	link515	1	all	0					
+tor	link516	1	all	1	0	268	268	268	268
+tor	link517	1	all	0					
+tor	link518	1	all	6	1	0	0	0	0
+tor	link519	1	all	6	0.833333	0	72	72	72
+tor	link520	1	all	6	0.833333	0	72	72	72
+tor	link521	1	all	6	0.833333	0	268	268	268
+tor	link522	1	all	1	1	0	0	0	0
+tor	link523	1	all	7	0.857143	0	268	268	268
+tor	link524	1	all	0					
+tor	link525	1	all	3	1	0	0	0	0
+tor	link526	1	all	4	1	0	0	0	0
+tor	link527	1	all	5	1	0	0	0	0
+tor	link528	1	all	1	1	0	0	0	0
+tor	link529	1	all	0					
+tor	link530	1	all	3	0.666667	0	268	268	268
+tor	link531	1	all	0					
+tor	link532	1	all	104	1	0	0	0	0
+tor	link533	1	all	4	0.75	0	268	268	268
+tor	link534	1	all	0					
+tor	link535	1	all	4	0.75	0	268	268	268
+tor	link536	1	all	9	1	0	0	0	0
+tor	link537	1	all	4	1	0	0	0	0
+tor	link538	1	all	4	1	0	0	0	0
+tor	link539	1	all	7	0.857143	0	268	268	268
+tor	link540	1	all	0					
+tor	link541	1	all	3	1	0	0	0	0
+tor	link542	1	all	104	1	0	0	0	0
+tor	link543	1	all	7	1	0	0	0	0
+tor	link544	1	all	8874	0.909849	0	0	47654	388662
+tor	link545	1	all	0					
+tor	link546	1	all	52935	0.940928	0	0	20440	361420
+tor	link547	1	all	8	1	0	0	0	0
+tor	link548	1	all	7	0.857143	0	72	72	72
+tor	link549	1	all	16	1	0	0	0	0
+tor	link550	1	all	7	0.714286	0	268	268	268
+tor	link551	1	all	1	1	0	0	0	0
+tor	link552	1	all	58047	0.939911	0	0	20440	311676
+tor	link553	1	all	3	0.666667	0	268	268	268
+tor	link554	1	all	0					
+tor	link555	1	all	108209	0.946474	0	0	13670	235743
+tor	link556	1	all	22769	0.941543	0	0	13670	282438
+tor	link557	1	all	104	1	0	0	0	0
+tor	link558	1	all	3	1	0	0	0	0
+tor	link559	1	all	17	0.941176	0	0	268	268
+tor	link560	1	all	2	1	0	0	0	0
+tor	link561	1	all	0					
+tor	link562	1	all	0					
+tor	link563	1	all	0					
+tor	link564	1	all	5	1	0	0	0	0
+tor	link565	1	all	5	1	0	0	0	0
+tor	link566	1	all	4	1	0	0	0	0
+tor	link567	1	all	2	0.5	0	268	268	268
+tor	link568	1	all	0					
+tor	link569	1	all	75	1	0	0	0	0
+tor	link570	1	all	104	1	0	0	0	0
+tor	link571	1	all	2	0.5	0	268	268	268
+tor	link572	1	all	0					
+tor	link573	1	all	71944	0.945763	0	0	13670	199638
+tor	link574	1	all	113704	0.946651	0	0	13670	202827
+tor	link575	1	all	0					
+tor	link576	1	all	50374	0.944197	0	0	13670	235487
+tor	link577	1	all	3	0.666667	0	268	268	268
+tor	link578	1	all	25	0.96	0	0	268	268
+tor	link579	1	all	0					
+tor	link580	1	all	49846	0.943506	0	0	13670	199638
+tor	link581	1	all	4	1	0	0	0	0
+tor	link582	1	all	4	1	0	0	0	0
+tor	link583	1	all	5	1	0	0	0	0
+tor	link584	1	all	7	0.857143	0	268	268	268
+tor	link585	1	all	3	0.666667	0	268	268	268
+tor	link586	1	all	0					
+tor	link587	1	all	51	1	0	0	0	0
+tor	link588	1	all	7	1	0	0	0	0
+tor	link589	1	all	5	1	0	0	0	0
+tor	link590	1	all	11	0.909091	0	0	268	268
+tor	link591	1	all	0					
+tor	link592	1	all	6	1	0	0	0	0
+tor	link593	1	all	5	1	0	0	0	0
+tor	link594	1	all	5	1	0	0	0	0
+tor	link595	1	all	2	0.5	0	268	268	268
+tor	link596	1	all	0					
+tor	link597	1	all	4	0.75	0	268	268	268
+tor	link598	1	all	1	1	0	0	0	0
+tor	link599	1	all	4	0.75	0	268	268	268
+tor	link600	1	all	104	1	0	0	0	0
+tor	link601	1	all	1	0	268	268	268	268
+tor	link602	1	all	0					
+tor	link603	1	all	4	1	0	0	0	0
+tor	link604	1	all	5	1	0	0	0	0
+tor	link605	1	all	4	1	0	0	0	0
+tor	link606	1	all	5	0.8	0	268	268	268
+tor	link607	1	all	0					
+tor	link608	1	all	4	0.75	0	268	268	268
+tor	link609	1	all	1	1	0	0	0	0
+tor	link610	1	all	1	1	0	0	0	0
+tor	link611	1	all	1	0	268	268	268	268
+tor	link612	1	all	104	1	0	0	0	0
+tor	link613	1	all	6	0.833333	0	268	268	268
+tor	link614	1	all	0					
+tor	link615	1	all	5	1	0	0	0	0
+tor	link616	1	all	4	1	0	0	0	0
+tor	link617	1	all	8	1	0	0	0	0
+tor	link618	1	all	3	1	0	0	0	0
+tor	link619	1	all	0					
+tor	link620	1	all	0					
+tor	link621	1	all	24815	0.942696	0	0	13670	199638
+tor	link622	1	all	104	1	0	0	0	0
+tor	link623	1	all	5	0.8	0	268	268	268
+tor	link624	1	all	0					
+tor	link625	1	all	3	1	0	0	0	0
+tor	link626	1	all	5	1	0	0	0	0
+tor	link627	1	all	5	1	0	0	0	0
+tor	link628	1	all	2	0.5	0	268	268	268
+tor	link629	1	all	0					
+tor	link630	1	all	1	0	268	268	268	268
+tor	link631	1	all	5	0.8	0	268	268	268
+tor	link632	1	all	0					
+tor	link633	1	all	5	0.8	0	268	268	268
+tor	link634	1	all	104	1	0	0	0	0
+tor	link635	1	all	4	1	0	0	0	0
+tor	link636	1	all	5	1	0	0	0	0
+tor	link637	1	all	4	1	0	0	0	0
+tor	link638	1	all	6	0.833333	0	268	268	268
+tor	link639	1	all	4	0.75	0	268	268	268
+tor	link640	1	all	8	0.75	0	268	268	268
+tor	link641	1	all	21087	0.947219	0	0	1785	80171
+tor	link642	1	all	6	1	0	0	0	0
+tor	link643	1	all	5	0.8	0	72	72	72
+tor	link644	1	all	46	1	0	0	0	0
+tor	link645	1	all	2	0.5	0	268	268	268
+tor	link646	1	all	0					
+tor	link647	1	all	0					
+tor	link648	1	all	0					
+tor	link649	1	all	104	1	0	0	0	0
+tor	link650	1	all	5	0.8	0	268	268	268
+tor	link651	1	all	0					
+tor	link652	1	all	4	0.5	0	268	268	268
+tor	link653	1	all	5	0.8	0	72	72	72
+tor	link654	1	all	5	0.8	0	72	72	72
+tor	link655	1	all	5	1	0	0	0	0
+tor	link656	1	all	103	1	0	0	0	0
+tor	link657	1	all	5	0.8	0	268	268	268
+tor	link658	1	all	0					
+tor	link659	1	all	1	0	268	268	268	268
+tor	link660	1	all	0					
+tor	link661	1	all	73737	0.94856	0	0	1657	95682
+tor	link662	1	all	5	1	0	0	0	0
+tor	link663	1	all	5	1	0	0	0	0
+tor	link664	1	all	5	1	0	0	0	0
+tor	link665	1	all	4	0.75	0	268	268	268
+tor	link666	1	all	1	1	0	0	0	0
+tor	link667	1	all	1	1	0	0	0	0
+tor	link668	1	all	1	0	268	268	268	268
+tor	link669	1	all	104	1	0	0	0	0
+tor	link670	1	all	6	0.833333	0	268	268	268
+tor	link671	1	all	0					
+tor	link672	1	all	7	0.857143	0	268	268	268
+tor	link673	1	all	0					
+tor	link674	1	all	5	0.8	0	268	268	268
+tor	link675	1	all	0					
+tor	link676	1	all	6399	0.945304	0	0	13857	98671
+tor	link677	1	all	2774	0.947368	0	0	13670	58808
+tor	link678	1	all	109487	0.950204	0	0	1593	95682
+tor	link679	1	all	6926	0.94499	0	0	20440	80248
+tor	link680	1	all	5	0.8	0	72	72	72
+tor	link681	1	all	4	1	0	0	0	0
+tor	link682	1	all	7	1	0	0	0	0
+tor	link683	1	all	5	0.8	0	268	268	268
+tor	link684	1	all	1	1	0	0	0	0
+tor	link685	1	all	104	1	0	0	0	0
+tor	link686	1	all	8	0.875	0	268	268	268
+tor	link687	1	all	0					
+tor	link688	1	all	124361	0.951287	0	0	1593	95682
+tor	link689	1	all	9	0.888889	0	268	268	268
+tor	link690	1	all	0					
+tor	link691	1	all	5	0.8	0	268	268	268
+tor	link692	1	all	104	1	0	0	0	0
+tor	link693	1	all	9	0.888889	0	268	268	268
+tor	link694	1	all	6	0.833333	0	72	72	72
+tor	link695	1	all	5	1	0	0	0	0
+tor	link696	1	all	4	1	0	0	0	0
+tor	link697	1	all	48696	0.949544	0	0	1625	109303
+tor	link698	1	all	120837	0.95119	0	0	1561	95682
+tor	link699	1	all	5282	0.934305	0	0	20440	80607
+tor	link700	1	all	27	1	0	0	0	0
+tor	link701	1	all	109994	0.950679	0	0	1593	95682
+tor	link702	1	all	88387	0.94945	0	0	1593	95682
+tor	link703	1	all	120815	0.951471	0	0	1593	95682
+tor	link704	1	all	120805	0.9515	0	0	1593	95682
+tor	link705	1	all	120797	0.951605	0	0	1593	95682
+tor	link706	1	all	48616	0.948679	0	0	1625	95682
+tor	link707	1	all	120793	0.951322	0	0	1593	95682
+tor	link708	1	all	111682	0.950493	0	0	1593	95682
+tor	link709	1	all	13	1	0	0	0	0
+tor	link710	1	all	4	1	0	0	0	0
+tor	link711	1	all	24020	0.946378	0	0	1930	95682
+tor	link712	1	all	4	1	0	0	0	0
+tor	link713	1	all	5	1	0	0	0	0
+tor	link714	1	all	5	1	0	0	0	0
+tor	link715	1	all	4	0.75	0	268	268	268
+tor	link716	1	all	0					
+tor	link717	1	all	4	1	0	0	0	0
+tor	link718	1	all	5	1	0	0	0	0
+tor	link719	1	all	4	1	0	0	0	0
+tor	link720	1	all	526	0.95057	0	0	28040	72623
+tor	link721	1	all	4307	0.935686	0	0	20440	76210
+tor	link722	1	all	4	1	0	0	0	0
+tor	link723	1	all	4	1	0	0	0	0
+tor	link724	1	all	3197	0.937754	0	0	28040	366290
+tor	link725	1	all	5	1	0	0	0	0
+tor	link726	1	all	6	0.833333	0	268	268	268
+tor	link727	1	all	0					
+tor	link728	1	all	3	0.666667	0	268	268	268
+tor	link729	1	all	3	1	0	0	0	0
+tor	link730	1	all	5	1	0	0	0	0
+tor	link731	1	all	4	1	0	0	0	0
+tor	link732	1	all	4	1	0	0	0	0
+tor	link733	1	all	4	1	0	0	0	0
+tor	link734	1	all	4	1	0	0	0	0
+tor	link735	1	all	6	1	0	0	0	0
+tor	link736	1	all	0					
+tor	link737	1	all	2	0.5	0	268	268	268
+tor	link738	1	all	1	1	0	0	0	0
+tor	link739	1	all	3185	0.95259	0	0	1657	46744
+tor	link740	1	all	104	1	0	0	0	0
+tor	link741	1	all	32996	0.950024	0	0	1625	86607
+tor	link742	1	all	4	0.75	0	268	268	268
+tor	link743	1	all	0					
+tor	link744	1	all	4	1	0	0	0	0
+tor	link745	1	all	4	1	0	0	0	0
+tor	link746	1	all	4	1	0	0	0	0
+tor	link747	1	all	4	0.75	0	268	268	268
+tor	link748	1	all	0					
+tor	link749	1	all	6820	0.953226	0	0	1561	42539
+tor	link750	1	all	4	1	0	0	0	0
+tor	link751	1	all	5	1	0	0	0	0
+tor	link752	1	all	4	1	0	0	0	0
+tor	link753	1	all	3	0.666667	0	268	268	268
+tor	link754	1	all	103	1	0	0	0	0
+tor	link755	1	all	5	0.8	0	268	268	268
+tor	link756	1	all	1	1	0	0	0	0
+tor	link757	1	all	4	0.75	0	268	268	268
+tor	link758	1	all	3	1	0	0	0	0
+tor	link759	1	all	5	1	0	0	0	0
+tor	link760	1	all	8	1	0	0	0	0
+tor	link761	1	all	3	0.666667	0	268	268	268
+tor	link762	1	all	1	0	268	268	268	268
+tor	link763	1	all	0					
+tor	link764	1	all	5	1	0	0	0	0
+tor	link765	1	all	4	1	0	0	0	0
+tor	link766	1	all	9	1	0	0	0	0
+tor	link767	1	all	6	0.833333	0	268	268	268
+tor	link768	1	all	0					
+tor	link769	1	all	12	1	0	0	0	0
+tor	link770	1	all	104	1	0	0	0	0
+tor	link771	1	all	2	0.5	0	268	268	268
+tor	link772	1	all	0					
+tor	link773	1	all	181	0.983425	0	0	228	39912
+tor	link774	1	all	1665	0.96036	0	0	1561	33912
+tor	link775	1	all	3	1	0	0	0	0
+tor	link776	1	all	4	1	0	0	0	0
+tor	link777	1	all	5	1	0	0	0	0
+tor	link778	1	all	1063	0.957667	0	0	1625	94588
+tor	link779	1	all	2	1	0	0	0	0
+tor	link780	1	all	0					
+tor	link781	1	all	4	1	0	0	0	0
+tor	link782	1	all	5	1	0	0	0	0
+tor	link783	1	all	5	1	0	0	0	0
+tor	link784	1	all	0					
+tor	link785	1	all	1	0	268	268	268	268
+tor	link786	1	all	4	0.75	0	268	268	268
+tor	link787	1	all	0					
+tor	link788	1	all	30043	0.950038	0	0	1593	129404
+tor	link789	1	all	5	1	0	0	0	0
+tor	link790	1	all	0					
+tor	link791	1	all	44	1	0	0	0	0
+tor	link792	1	all	4	1	0	0	0	0
+tor	link793	1	all	4	1	0	0	0	0
+tor	link794	1	all	5	0.8	0	268	268	268
+tor	link795	1	all	1	1	0	0	0	0
+tor	link796	1	all	0					
+tor	link797	1	all	9	1	0	0	0	0
+tor	link798	1	all	0					
+tor	link799	1	all	1	0	268	268	268	268
+tor	link800	1	all	4	1	0	0	0	0
+tor	link801	1	all	5	1	0	0	0	0
+tor	link802	1	all	14	1	0	0	0	0
+tor	link803	1	all	0					
+tor	link804	1	all	0					
+tor	link805	1	all	1	0	268	268	268	268
+tor	link806	1	all	10	1	0	0	0	0
+tor	link807	1	all	6	1	0	0	0	0
+tor	link808	1	all	6	1	0	0	0	0
+tor	link809	1	all	5	0.8	0	268	268	268
+tor	link810	1	all	0					
+tor	link811	1	all	0					
+tor	link812	1	all	0					
+tor	link813	1	all	6	0.833333	0	268	268	268
+tor	link814	1	all	0					
+tor	link815	1	all	0					
+tor	link816	1	all	0					
+tor	link817	1	all	392	0.961735	0	0	187	13670
+tor	link818	1	all	24191	0.950147	0	0	1593	86607
+tor	link819	1	all	17466	0.94767	0	0	1657	67903
+tor	link820	1	all	7	0.857143	0	268	268	268
+tor	link821	1	all	1	1	0	0	0	0
+tor	link822	1	all	1	0	268	268	268	268
+tor	link823	1	all	1	1	0	0	0	0
+tor	link824	1	all	9	1	0	0	0	0
+tor	link825	1	all	8	1	0	0	0	0
+tor	link826	1	all	10	1	0	0	0	0
+tor	link827	1	all	7	0.857143	0	268	268	268
+tor	link828	1	all	1	1	0	0	0	0
+tor	link829	1	all	6	1	0	0	0	0
+tor	link830	1	all	8	1	0	0	0	0
+tor	link831	1	all	5	1	0	0	0	0
+tor	link832	1	all	5	0.8	0	268	268	268
+tor	link833	1	all	0					
+tor	link834	1	all	0					
+tor	link835	1	all	0					
+tor	link836	1	all	0					
+tor	link837	1	all	0					
+tor	link838	1	all	1	1	0	0	0	0
+tor	link839	1	all	10	1	0	0	0	0
+tor	link840	1	all	12	1	0	0	0	0
+tor	link841	1	all	8	1	0	0	0	0
+tor	link842	1	all	4	0.75	0	268	268	268
+tor	link843	1	all	0					
+tor	link844	1	all	0					
+tor	link845	1	all	0					
+tor	link846	1	all	0					
+tor	link847	1	all	0					
+tor	link848	1	all	0					
+tor	link849	1	all	0					
+tor	link850	1	all	7	1	0	0	0	0
+tor	link851	1	all	0					
+tor	link852	1	all	4	0.75	0	268	268	268
+tor	link853	1	all	11	0.909091	0	0	268	268
+tor	link854	1	all	2	0.5	0	381	381	381
+tor	link855	1	all	2	0.5	0	268	268	268
+tor	link856	1	all	80	1	0	0	0	0
+tor	link857	1	all	1	0	268	268	268	268
+tor	link858	1	all	1	1	0	0	0	0
+tor	link859	1	all	21	1	0	0	0	0
+tor	link860	1	all	16	1	0	0	0	0
+tor	link861	1	all	9	0.888889	0	268	268	268
+tor	link862	1	all	1	1	0	0	0	0
+tor	link863	1	all	2	0	113	268	268	268
+tor	link864	1	all	1	1	0	0	0	0
+tor	link865	1	all	12	0.916667	0	0	72	72
+tor	link866	1	all	12	1	0	0	0	0
+tor	link867	1	all	7	1	0	0	0	0
+tor	link868	1	all	8	0.875	0	268	268	268
+tor	link869	1	all	1	1	0	0	0	0
+tor	link870	1	all	6	0.833333	0	268	268	268
+tor	link871	1	all	0					
+tor	link872	1	all	1	0	268	268	268	268
+tor	link873	1	all	13	1	0	0	0	0
+tor	link874	1	all	9	1	0	0	0	0
+tor	link875	1	all	10	1	0	0	0	0
+tor	link876	1	all	10	0.9	0	0	268	268
+tor	link877	1	all	0					
+tor	link878	1	all	0					
+tor	link879	1	all	11	0.909091	0	0	268	268
+tor	link880	1	all	1	1	0	0	0	0
+tor	link881	1	all	45	1	0	0	0	0
+tor	link882	1	all	6	1	0	0	0	0
+tor	link883	1	all	46	1	0	0	0	0
+tor	link884	1	all	6	0.833333	0	268	268	268
+tor	link885	1	all	0					
+tor	link886	1	all	4	1	0	0	0	0
+tor	link887	1	all	4	1	0	0	0	0
+tor	link888	1	all	4	1	0	0	0	0
+tor	link889	1	all	59	1	0	0	0	0
+tor	link890	1	all	59	1	0	0	0	0
+tor	link891	1	all	7	0.857143	0	268	268	268
+tor	link892	1	all	1	0	268	268	268	268
+tor	link893	1	all	0					
+tor	link894	1	all	0					
+tor	link895	1	all	0					
+tor	link896	1	all	0					
+tor	link897	1	all	1	1	0	0	0	0
+tor	link898	1	all	82552	0.95409	0	0	1561	58995
+tor	link899	1	all	14	1	0	0	0	0
+tor	link900	1	all	7	1	0	0	0	0
+tor	link901	1	all	10	1	0	0	0	0
+tor	link902	1	all	10	0.9	0	0	268	268
+tor	link903	1	all	0					
+tor	link904	1	all	0					
+tor	link905	1	all	0					
+tor	link906	1	all	80976	0.954085	0	0	1561	60365
+tor	link907	1	all	80951	0.954108	0	0	1561	60365
+tor	link908	1	all	10	1	0	0	0	0
+tor	link909	1	all	9	1	0	0	0	0
+tor	link910	1	all	8	1	0	0	0	0
+tor	link911	1	all	32	0.96875	0	0	268	268
+tor	link912	1	all	1	1	0	0	0	0
+tor	link913	1	all	1	0	268	268	268	268
+tor	link914	1	all	60	0.983333	0	0	113	113
+tor	link915	1	all	37	1	0	0	0	0
+tor	link916	1	all	60	1	0	0	0	0
+tor	link917	1	all	37	1	0	0	0	0
+tor	link918	1	all	10	0.9	0	0	268	268
+tor	link919	1	all	0					
+tor	link920	1	all	0					
+tor	link921	1	all	0					
+tor	link922	1	all	78857	0.953764	0	0	1561	58808
+tor	link923	1	all	386	0.950777	0	0	1593	13690
+tor	link924	1	all	10	0.9	0	0	268	268
+tor	link925	1	all	0					
+tor	link926	1	all	1	0	268	268	268	268
+tor	link927	1	all	0					
+tor	link928	1	all	13683	0.954688	0	0	1561	58808
+tor	link929	1	all	5996	0.955804	0	0	724	28040
+tor	link930	1	all	9	1	0	0	0	0
+tor	link931	1	all	10	1	0	0	0	0
+tor	link932	1	all	7	1	0	0	0	0
+tor	link933	1	all	8	1	0	0	0	0
+tor	link934	1	all	13	1	0	0	0	0
+tor	link935	1	all	6	1	0	0	0	0
+tor	link936	1	all	3	0.666667	0	268	268	268
+tor	link937	1	all	0					
+tor	link938	1	all	0					
+tor	link939	1	all	0					
+tor	link940	1	all	1	1	0	0	0	0
+tor	link941	1	all	0					
+tor	link942	1	all	1	1	0	0	0	0
+tor	link943	1	all	8	1	0	0	0	0
+tor	link944	1	all	8	1	0	0	0	0
+tor	link945	1	all	14	1	0	0	0	0
+tor	link946	1	all	3	1	0	0	0	0
+tor	link947	1	all	0					
+tor	link948	1	all	51	1	0	0	0	0
+tor	link949	1	all	5	1	0	0	0	0
+tor	link950	1	all	4	1	0	0	0	0
+tor	link951	1	all	6	1	0	0	0	0
+tor	link952	1	all	3	0.666667	0	268	268	268
+tor	link953	1	all	9	1	0	0	0	0
+tor	link954	1	all	0					
+tor	link955	1	all	5	1	0	0	0	0
+tor	link956	1	all	0					
+tor	link957	1	all	4	0.75	0	268	268	268
+tor	link958	1	all	39751	0.95346	0	0	1561	58808
+tor	link959	1	all	0					
+tor	link960	1	all	1	0	268	268	268	268
+tor	link961	1	all	4	1	0	0	0	0
+tor	link962	1	all	5	1	0	0	0	0
+tor	link963	1	all	5	1	0	0	0	0
+tor	link964	1	all	5	0.8	0	268	268	268
+tor	link965	1	all	4	1	0	0	0	0
+tor	link966	1	all	0					
+tor	link967	1	all	0					
+tor	link968	1	all	1	0	268	268	268	268
+tor	link969	1	all	5	1	0	0	0	0
+tor	link970	1	all	5	1	0	0	0	0
+tor	link971	1	all	4	1	0	0	0	0
+tor	link972	1	all	8	0.875	0	268	268	268
+tor	link973	1	all	0					
+tor	link974	1	all	3	1	0	0	0	0
+tor	link975	1	all	6	1	0	0	0	0
+tor	link976	1	all	4	1	0	0	0	0
+tor	link977	1	all	4	0.75	0	268	268	268
+tor	link978	1	all	0					
+tor	link979	1	all	66983	0.953944	0	0	1561	52232
+tor	link980	1	all	55980	0.954305	0	0	1561	52232
+tor	link981	1	all	2	0.5	0	268	268	268
+tor	link982	1	all	0					
+tor	link983	1	all	7	1	0	0	0	0
+tor	link984	1	all	47	1	0	0	0	0
+tor	link985	1	all	7	1	0	0	0	0
+tor	link986	1	all	1	0	268	268	268	268
+tor	link987	1	all	0					
+tor	link988	1	all	0					
+tor	link989	1	all	4	1	0	0	0	0
+tor	link990	1	all	4	1	0	0	0	0
+tor	link991	1	all	4	1	0	0	0	0
+tor	link992	1	all	5	0.8	0	268	268	268
+tor	link993	1	all	1	1	0	0	0	0
+tor	link994	1	all	1	1	0	0	0	0
+tor	link995	1	all	1	0	268	268	268	268
+tor	link996	1	all	3	1	0	0	0	0
+tor	link997	1	all	0					
+tor	link998	1	all	0					
+tor	link999	1	all	1	1	0	0	0	0
+tor	link1000	1	all	1	1	0	0	0	0
+tor	link1001	1	all	1	1	0	0	0	0
+tor	link1002	1	all	59	1	0	0	0	0
+tor	link1003	1	all	3	0.666667	0	268	268	268
+tor	link1004	1	all	0					
+tor	link1005	1	all	0					
+tor	link1006	1	all	15	1	0	0	0	0
+tor	link1007	1	all	15	1	0	0	0	0
+tor	link1008	1	all	6	1	0	0	0	0
+tor	link1009	1	all	1	0	268	268	268	268
+tor	link1010	1	all	0					
+tor	link1011	1	all	1	0	268	268	268	268
+tor	link1012	1	all	7	1	0	0	0	0
+tor	link1013	1	all	6	1	0	0	0	0
+tor	link1014	1	all	104	1	0	0	0	0
+tor	link1015	1	all	7	1	0	0	0	0
+tor	link1016	1	all	0					
+tor	link1017	1	all	0					
+tor	link1018	1	all	0					
+tor	link1019	1	all	0					
+tor	link1020	1	all	1	0	268	268	268	268
+tor	link1021	1	all	8	1	0	0	0	0
+tor	link1022	1	all	7	1	0	0	0	0
+tor	link1023	1	all	10	1	0	0	0	0
+tor	link1024	1	all	6	0.833333	0	268	268	268
+tor	link1025	1	all	2	0.5	0	268	268	268
+tor	link1026	1	all	1	1	0	0	0	0
+tor	link1027	1	all	2	0.5	0	381	381	381
+tor	link1028	1	all	1	1	0	0	0	0
+tor	link1029	1	all	14	0.928571	0	0	268	268
+tor	link1030	1	all	1	1	0	0	0	0
+tor	link1031	1	all	1	0	268	268	268	268
+tor	link1032	1	all	1	1	0	0	0	0
+tor	link1033	1	all	1	1	0	0	0	0
+tor	link1034	1	all	1	0	268	268	268	268
+tor	link1035	1	all	0					
+tor	link1036	1	all	2404	0.955075	0	0	1561	28040
+tor	link1037	1	all	7	1	0	0	0	0
+tor	link1038	1	all	7	1	0	0	0	0
+tor	link1039	1	all	6	0.833333	0	268	268	268
+tor	link1040	1	all	104	1	0	0	0	0
+tor	link1041	1	all	0					
+tor	link1042	1	all	57829	0.952878	0	0	1561	34099
+tor	link1043	1	all	6770	0.954948	0	0	911	13877
+tor	link1044	1	all	0					
+tor	link1045	1	all	57512	0.95434	0	0	1561	33912
+tor	link1046	1	all	0					
+tor	link1047	1	all	12	0.916667	0	0	268	268
+tor	link1048	1	all	0					
+tor	link1049	1	all	0					
+tor	link1050	1	all	1	1	0	0	0	0
+tor	link1051	1	all	7	1	0	0	0	0
+tor	link1052	1	all	7	1	0	0	0	0
+tor	link1053	1	all	7	1	0	0	0	0
+tor	link1054	1	all	8	0.875	0	268	268	268
+tor	link1055	1	all	0					
+tor	link1056	1	all	0					
+tor	link1057	1	all	55927	0.954119	0	0	1561	34099
+tor	link1058	1	all	0					
+tor	link1059	1	all	0					
+tor	link1060	1	all	1	0	268	268	268	268
+tor	link1061	1	all	0					
+tor	link1062	1	all	6	1	0	0	0	0
+tor	link1063	1	all	6	1	0	0	0	0
+tor	link1064	1	all	10	1	0	0	0	0
+tor	link1065	1	all	7	0.857143	0	268	268	268
+tor	link1066	1	all	1	1	0	0	0	0
+tor	link1067	1	all	1	1	0	0	0	0
+tor	link1068	1	all	1	0	268	268	268	268
+tor	link1069	1	all	9	1	0	0	0	0
+tor	link1070	1	all	5	1	0	0	0	0
+tor	link1071	1	all	7	1	0	0	0	0
+tor	link1072	1	all	2	0.5	0	381	381	381
+tor	link1073	1	all	1	0	268	268	268	268
+tor	link1074	1	all	1	1	0	0	0	0
+tor	link1075	1	all	1	0	268	268	268	268
+tor	link1076	1	all	1	1	0	0	0	0
+tor	link1077	1	all	10	0.9	0	0	268	268
+tor	link1078	1	all	0					
+tor	link1079	1	all	1	0	268	268	268	268
+tor	link1080	1	all	0					
+tor	link1081	1	all	1	1	0	0	0	0
+tor	link1082	1	all	5	0.8	0	268	268	268
+tor	link1083	1	all	0					
+tor	link1084	1	all	0					
+tor	link1085	1	all	1	1	0	0	0	0
+tor	link1086	1	all	8	1	0	0	0	0
+tor	link1087	1	all	51050	0.954437	0	0	1561	34061
+tor	link1088	1	all	8	1	0	0	0	0
+tor	link1089	1	all	9	1	0	0	0	0
+tor	link1090	1	all	7	0.857143	0	268	268	268
+tor	link1091	1	all	1	0	268	268	268	268
+tor	link1092	1	all	1	0	268	268	268	268
+tor	link1093	1	all	0					
+tor	link1094	1	all	0					
+tor	link1095	1	all	105	1	0	0	0	0
+tor	link1096	1	all	7	0.857143	0	268	268	268
+tor	link1097	1	all	0					
+tor	link1098	1	all	7	0.857143	0	268	268	268
+tor	link1099	1	all	1	1	0	0	0	0
+tor	link1100	1	all	8	0.875	0	72	72	72
+tor	link1101	1	all	7	1	0	0	0	0
+tor	link1102	1	all	8	1	0	0	0	0
+tor	link1103	1	all	4	0.75	0	268	268	268
+tor	link1104	1	all	8	1	0	0	0	0
+tor	link1105	1	all	6	1	0	0	0	0
+tor	link1106	1	all	5	1	0	0	0	0
+tor	link1107	1	all	6	0.833333	0	268	268	268
+tor	link1108	1	all	0					
+tor	link1109	1	all	4	1	0	0	0	0
+tor	link1110	1	all	4	1	0	0	0	0
+tor	link1111	1	all	5	1	0	0	0	0
+tor	link1112	1	all	4	0.75	0	268	268	268
+tor	link1113	1	all	0					
+tor	link1114	1	all	37	1	0	0	0	0
+tor	link1115	1	all	59	1	0	0	0	0
+tor	link1116	1	all	37	1	0	0	0	0
+tor	link1117	1	all	59	1	0	0	0	0
+tor	link1118	1	all	37	1	0	0	0	0
+tor	link1119	1	all	59	1	0	0	0	0
+tor	link1120	1	all	6	0.833333	0	268	268	268
+tor	link1121	1	all	0					
+tor	link1122	1	all	0					
+tor	link1123	1	all	8	1	0	0	0	0
+tor	link1124	1	all	7	1	0	0	0	0
+tor	link1125	1	all	9	1	0	0	0	0
+tor	link1126	1	all	17	0.882353	0	110	268	268
+tor	link1127	1	all	1	1	0	0	0	0
+tor	link1128	1	all	2	0.5	0	337	337	337
+tor	link1129	1	all	7	1	0	0	0	0
+tor	link1130	1	all	10	1	0	0	0	0
+tor	link1131	1	all	6	1	0	0	0	0
+tor	link1132	1	all	6	0.833333	0	268	268	268
+tor	link1133	1	all	1	0	268	268	268	268
+tor	link1134	1	all	0					
+tor	link1135	1	all	5	1	0	0	0	0
+tor	link1136	1	all	18	1	0	0	0	0
+tor	link1137	1	all	6	1	0	0	0	0
+tor	link1138	1	all	5	0.8	0	268	268	268
+tor	link1139	1	all	0					
+tor	link1140	1	all	0					
+tor	link1141	1	all	1	0	268	268	268	268
+tor	link1142	1	all	0					
+tor	link1143	1	all	0					
+tor	link1144	1	all	0					
+tor	link1145	1	all	0					
+tor	link1146	1	all	8	1	0	0	0	0
+tor	link1147	1	all	8	1	0	0	0	0
+tor	link1148	1	all	9	1	0	0	0	0
+tor	link1149	1	all	6	0.833333	0	268	268	268
+tor	link1150	1	all	1	1	0	0	0	0
+tor	link1151	1	all	1	1	0	0	0	0
+tor	link1152	1	all	1	1	0	0	0	0
+tor	link1153	1	all	1	1	0	0	0	0
+tor	link1154	1	all	7	0.857143	0	268	268	268
+tor	link1155	1	all	14	1	0	0	0	0
+tor	link1156	1	all	15	1	0	0	0	0
+tor	link1157	1	all	7	1	0	0	0	0
+tor	link1158	1	all	0					
+tor	link1159	1	all	0					
+tor	link1160	1	all	0					
+tor	link1161	1	all	8	0.875	0	268	268	268
+tor	link1162	1	all	1	1	0	0	0	0
+tor	link1163	1	all	12	0.916667	0	0	268	268
+tor	link1164	1	all	0					
+tor	link1165	1	all	0					
+tor	link1166	1	all	0					
+tor	link1167	1	all	0					
+tor	link1168	1	all	1	0	268	268	268	268
+tor	link1169	1	all	1	0	268	268	268	268
+tor	link1170	1	all	12	1	0	0	0	0
+tor	link1171	1	all	10	1	0	0	0	0
+tor	link1172	1	all	11	1	0	0	0	0
+tor	link1173	1	all	6	0.833333	0	268	268	268
+tor	link1174	1	all	5	1	0	0	0	0
+tor	link1175	1	all	4	1	0	0	0	0
+tor	link1176	1	all	5	1	0	0	0	0
+tor	link1177	1	all	6	0.833333	0	268	268	268
+tor	link1178	1	all	1	1	0	0	0	0
+tor	link1179	1	all	5	1	0	0	0	0
+tor	link1180	1	all	4	1	0	0	0	0
+tor	link1181	1	all	4	1	0	0	0	0
+tor	link1182	1	all	6	0.833333	0	268	268	268
+tor	link1183	1	all	17590	0.955429	0	0	1561	28040
+tor	link1184	1	all	32434	0.953752	0	0	1561	34061
+tor	link1185	1	all	32403	0.953955	0	0	1561	33912
+tor	link1186	1	all	8	1	0	0	0	0
+tor	link1187	1	all	3	1	0	0	0	0
+tor	link1188	1	all	4	1	0	0	0	0
+tor	link1189	1	all	1	0	268	268	268	268
+tor	link1190	1	all	0					
+tor	link1191	1	all	0					
+tor	link1192	1	all	3	1	0	0	0	0
+tor	link1193	1	all	3	1	0	0	0	0
+tor	link1194	1	all	4	1	0	0	0	0
+tor	link1195	1	all	9	0.888889	0	268	268	268
+tor	link1196	1	all	5	0.8	0	268	268	268
+tor	link1197	1	all	1	1	0	0	0	0
+tor	link1198	1	all	5	1	0	0	0	0
+tor	link1199	1	all	11	1	0	0	0	0
+tor	link1200	1	all	5	1	0	0	0	0
+tor	link1201	1	all	2	0.5	0	268	268	268
+tor	link1202	1	all	0					
+tor	link1204	1	all	5	1	0	0	0	0
+tor	link1205	1	all	2	1	0	0	0	0
+tor	link1206	1	all	3	1	0	0	0	0
+tor	link1207	1	all	6	0.833333	0	268	268	268
+tor	link1208	1	all	0					
+tor	link1209	1	all	5	0.8	0	268	268	268
+tor	link1210	1	all	6	1	0	0	0	0
+tor	link1211	1	all	5	1	0	0	0	0
+tor	link1212	1	all	6	1	0	0	0	0
+tor	link1213	1	all	6	0.666667	0	268	268	268
+tor	link1214	1	all	1	1	0	0	0	0
+tor	link1215	1	all	6	1	0	0	0	0
+tor	link1216	1	all	6	0.833333	0	72	72	72
+tor	link1217	1	all	5	0.8	0	72	72	72
+tor	link1218	1	all	5	0.8	0	268	268	268
+tor	link1219	1	all	0					
+tor	link1220	1	all	4	1	0	0	0	0
+tor	link1221	1	all	4	1	0	0	0	0
+tor	link1222	1	all	4	1	0	0	0	0
+tor	link1223	1	all	2	0.5	0	268	268	268
+tor	link1224	1	all	0					
+tor	link1225	1	all	16	1	0	0	0	0
+tor	link1226	1	all	5	1	0	0	0	0
+tor	link1227	1	all	4	1	0	0	0	0
+tor	link1228	1	all	4	1	0	0	0	0
+tor	link1229	1	all	0					
+tor	link1230	1	all	5	1	0	0	0	0
+tor	link1231	1	all	5	1	0	0	0	0
+tor	link1232	1	all	4	1	0	0	0	0
+tor	link1233	1	all	10	0.9	0	0	268	268
+tor	link1234	1	all	7	1	0	0	0	0
+tor	link1235	1	all	4	1	0	0	0	0
+tor	link1236	1	all	4	1	0	0	0	0
+tor	link1237	1	all	0					
+tor	link1238	1	all	17589	0.954346	0	0	1561	33912
+tor	link1239	1	all	2	0.5	0	268	268	268
+tor	link1240	1	all	3	1	0	0	0	0
+tor	link1241	1	all	4	1	0	0	0	0
+tor	link1242	1	all	5	1	0	0	0	0
+tor	link1243	1	all	4	0.75	0	268	268	268
+tor	link1244	1	all	0					
+tor	link1245	1	all	1	0	268	268	268	268
+tor	link1246	1	all	0					
+tor	link1247	1	all	7	1	0	0	0	0
+tor	link1248	1	all	5	1	0	0	0	0
+tor	link1249	1	all	6	1	0	0	0	0
+tor	link1250	1	all	8	1	0	0	0	0
+tor	link1251	1	all	1	1	0	0	0	0
+tor	link1252	1	all	1	0	268	268	268	268
+tor	link1253	1	all	4	1	0	0	0	0
+tor	link1254	1	all	3	1	0	0	0	0
+tor	link1255	1	all	5	1	0	0	0	0
+tor	link1256	1	all	4	0.75	0	268	268	268
+tor	link1257	1	all	4	1	0	0	0	0
+tor	link1258	1	all	45	1	0	0	0	0
+tor	link1259	1	all	4	1	0	0	0	0
+tor	link1260	1	all	4	0.75	0	268	268	268
+tor	link1261	1	all	5	0.8	0	268	268	268
+tor	link1262	1	all	0					
+tor	link1263	1	all	1098	0.956284	0	0	1561	13670
+tor	link1264	1	all	10829	0.952535	0	0	1561	33912
+tor	link1265	1	all	0					
+tor	link1266	1	all	0					
+tor	link1267	1	all	45	1	0	0	0	0
+tor	link1268	1	all	4	1	0	0	0	0
+tor	link1269	1	all	3	1	0	0	0	0
+tor	link1270	1	all	9829	0.953301	0	0	1561	33912
+tor	link1271	1	all	4	1	0	0	0	0
+tor	link1272	1	all	5	1	0	0	0	0
+tor	link1273	1	all	15	1	0	0	0	0
+tor	link1274	1	all	9058	0.952087	0	0	1561	33912
+tor	link1275	1	all	5	0.8	0	268	268	268
+tor	link1276	1	all	4	1	0	0	0	0
+tor	link1277	1	all	4	1	0	0	0	0
+tor	link1278	1	all	4	1	0	0	0	0
+tor	link1279	1	all	4	1	0	0	0	0
+tor	link1280	1	all	4	1	0	0	0	0
+tor	link1281	1	all	5	1	0	0	0	0
+tor	link1282	1	all	2	1	0	0	0	0
+tor	link1283	1	all	1	1	0	0	0	0
+tor	link1284	1	all	3	1	0	0	0	0
+tor	link1285	1	all	20	1	0	0	0	0
+tor	link1286	1	all	4	1	0	0	0	0
+tor	link1287	1	all	49	0.979592	0	0	268	268
+tor	link1288	1	all	6	1	0	0	0	0
+tor	link1289	1	all	4	1	0	0	0	0
+tor	link1290	1	all	6	1	0	0	0	0
+tor	link1291	1	all	4	0.75	0	268	268	268
+tor	link1292	1	all	0					
+tor	link1293	1	all	4	1	0	0	0	0
+tor	link1294	1	all	7	1	0	0	0	0
+tor	link1295	1	all	46	1	0	0	0	0
+tor	link1296	1	all	9	0.888889	0	268	268	268
+tor	link1297	1	all	0					
+tor	link1298	1	all	4	1	0	0	0	0
+tor	link1299	1	all	3	1	0	0	0	0
+tor	link1300	1	all	47	1	0	0	0	0
+tor	link1301	1	all	4	1	0	0	0	0
+tor	link1302	1	all	6	1	0	0	0	0
+tor	link1303	1	all	7	1	0	0	0	0
+tor	link1304	1	all	1	1	0	0	0	0
+tor	link1305	1	all	0					
+tor	link1306	1	all	7	0.857143	0	268	268	268
+tor	link1307	1	all	4116	0.953839	0	0	1561	28040
+tor	link1308	1	all	5	1	0	0	0	0
+tor	link1309	1	all	5	0.8	0	72	72	72
+tor	link1310	1	all	21	0.952381	0	0	72	72
+tor	link1311	1	all	6	0.833333	0	268	268	268
+tor	link1312	1	all	1	1	0	0	0	0
+tor	link1313	1	all	1	0	268	268	268	268
+tor	link1314	1	all	0					
+tor	link1315	1	all	4	1	0	0	0	0
+tor	link1316	1	all	5	1	0	0	0	0
+tor	link1317	1	all	4	1	0	0	0	0
+tor	link1318	1	all	2	0.5	0	268	268	268
+tor	link1319	1	all	0					
+tor	link1320	1	all	7	0.857143	0	268	268	268
+tor	link1321	1	all	7	1	0	0	0	0
+tor	link1322	1	all	6	1	0	0	0	0
+tor	link1323	1	all	3	1	0	0	0	0
+tor	link1324	1	all	815	0.954601	0	0	756	20440
+tor	link1325	1	all	4	1	0	0	0	0
+tor	link1326	1	all	4	1	0	0	0	0
+tor	link1327	1	all	4	1	0	0	0	0
+tor	link1328	1	all	4	0.75	0	268	268	268
+tor	sum	10	all	27313	0.00955589	3329	263096	1.22392e+06	6.77624e+06
+tor	sum	10	resync	1394	0.182927	5536	14214	174979	3.31796e+06
+tor	sum	10	idle	6480	0.000617284	2057	41241	288940	1.30949e+06
+tor	sum	10	low	6480	0	2431	51166	432045	1.15007e+06
+tor	sum	10	typical	6480	0	3516	247556	815368	1.98667e+06
+tor	sum	10	high	6479	0.00030869	29023	793313	1.86874e+06	6.77624e+06
+tor	sum	10	median_busy	13320	0.00675676	9052	522157	1.53069e+06	6.77624e+06
+tor	sum	10	median_quiet	12960	0.000308642	1870	41046	289501	1.11885e+06
+tor	link5	10	all	0					
+tor	link6	10	all	0					
+tor	link7	10	all	0					
+tor	link8	10	all	0					
+tor	link9	10	all	0					
+tor	link10	10	all	0					
+tor	link11	10	all	0					
+tor	link12	10	all	0					
+tor	link13	10	all	0					
+tor	link14	10	all	0					
+tor	link15	10	all	0					
+tor	link16	10	all	3	1	0	0	0	0
+tor	link17	10	all	7	1	0	0	0	0
+tor	link18	10	all	0					
+tor	link19	10	all	0					
+tor	link20	10	all	0					
+tor	link21	10	all	0					
+tor	link22	10	all	0					
+tor	link23	10	all	0					
+tor	link24	10	all	1	1	0	0	0	0
+tor	link25	10	all	0					
+tor	link26	10	all	0					
+tor	link31	10	all	423	0.617021	0	1561	2945	3728
+tor	link32	10	all	0					
+tor	link33	10	all	0					
+tor	link34	10	all	0					
+tor	link35	10	all	0					
+tor	link36	10	all	0					
+tor	link37	10	all	1031	0.621726	0	1561	39232	339466
+tor	link38	10	all	0					
+tor	link39	10	all	0					
+tor	link40	10	all	1031	0.630456	0	1561	3220	157066
+tor	link41	10	all	1031	0.617847	0	1561	3540	180698
+tor	link42	10	all	641	0.625585	0	1561	2945	3661
+tor	link43	10	all	1030	0.608738	0	1561	3380	141230
+tor	link44	10	all	1030	0.63301	0	1561	3760	156879
+tor	link45	10	all	1030	0.620388	0	1561	3573	156928
+tor	link46	10	all	0					
+tor	link47	10	all	0					
+tor	link48	10	all	0					
+tor	link49	10	all	229	0.585153	0	1561	2944	2984
+tor	link50	10	all	413	0.600484	0	1561	2945	3573
+tor	link51	10	all	1029	0.620019	0	1561	13286	236698
+tor	link52	10	all	0					
+tor	link53	10	all	0					
+tor	link54	10	all	0					
+tor	link55	10	all	0					
+tor	link56	10	all	0					
+tor	link57	10	all	0					
+tor	link58	10	all	0					
+tor	link59	10	all	1024	0.62793	0	1561	3193	117834
+tor	link60	10	all	0					
+tor	link61	10	all	0					
+tor	link62	10	all	0					
+tor	link63	10	all	1023	0.625611	0	1561	3728	156928
+tor	link64	10	all	0					
+tor	link65	10	all	0					
+tor	link66	10	all	1023	0.626588	0	1561	3661	158165
+tor	link67	10	all	760	0.626316	0	1561	2944	3573
+tor	link68	10	all	0					
+tor	link69	10	all	628	0.628981	0	1561	2984	3573
+tor	link70	10	all	0					
+tor	link71	10	all	0					
+tor	link72	10	all	0					
+tor	link73	10	all	642	0.638629	0	1561	2945	3661
+tor	link74	10	all	0					
+tor	link75	10	all	307	0.638436	0	1571	2945	3573
+tor	link76	10	all	916	0.624454	0	1561	3132	424767
+tor	link77	10	all	0					
+tor	link78	10	all	170	0.611765	0	1561	3033	3573
+tor	link79	10	all	413	0.619855	0	1561	2945	3661
+tor	link80	10	all	187	0.582888	0	1561	3033	3573
+tor	link81	10	all	799	0.633292	0	1561	3257	141181
+tor	link82	10	all	423	0.638298	0	1561	2945	3848
+tor	link83	10	all	183	0.63388	0	1561	3132	3573
+tor	link84	10	all	799	0.63204	0	1561	3661	235245
+tor	link85	10	all	182	0.620879	0	1561	2945	2945
+tor	link86	10	all	0					
+tor	link87	10	all	0					
+tor	link88	10	all	0					
+tor	link89	10	all	76	0.671053	0	1384	2945	2945
+tor	link90	10	all	634	0.62776	0	1561	39232	158263
+tor	link91	10	all	628	0.638535	0	1561	3661	337145
+tor	link92	10	all	0					
+tor	link93	10	all	614	0.630293	0	1561	13473	243526
+tor	link94	10	all	614	0.62215	0	1384	3573	337096
+tor	link95	10	all	613	0.623165	0	1561	13286	158312
+tor	link96	10	all	0					
+tor	link97	10	all	610	0.62459	0	1561	13286	156830
+tor	link98	10	all	14	0.642857	0	1384	2189	2189
+tor	link99	10	all	10	1	0	0	0	0
+tor	link100	10	all	208	0.634615	0	1561	2945	3573
+tor	link101	10	all	597	0.631491	0	1561	39232	102047
+tor	link102	10	all	0					
+tor	link103	10	all	0					
+tor	link104	10	all	0					
+tor	link105	10	all	25	0.64	0	1649	2945	2945
+tor	link106	10	all	10	1	0	0	0	0
+tor	link107	10	all	0					
+tor	link108	10	all	0					
+tor	link112	10	all	10	1	0	0	0	0
+tor	link113	10	all	0					
+tor	link114	10	all	0					
+tor	link115	10	all	0					
+tor	link116	10	all	9	0.555556	0	2189	2189	2189
+tor	link117	10	all	0					
+tor	link118	10	all	0					
+tor	link119	10	all	391	0.639386	0	1384	62815	156830
+tor	link120	10	all	0					
+tor	link121	10	all	179	0.675978	0	1384	2945	2945
+tor	link122	10	all	6	1	0	0	0	0
+tor	link123	10	all	376	0.62234	0	1561	62815	235383
+tor	link124	10	all	0					
+tor	link125	10	all	10	1	0	0	0	0
+tor	link126	10	all	368	0.611413	0	1561	39419	158214
+tor	link127	10	all	364	0.648352	0	1561	78464	141181
+tor	link128	10	all	358	0.628492	0	1561	39419	181846
+tor	link129	10	all	0					
+tor	link130	10	all	0					
+tor	link131	10	all	0					
+tor	link132	10	all	208	0.605769	0	1624	94539	156879
+tor	link133	10	all	0					
+tor	link134	10	all	26110	1	0	0	0	0
+tor	link136	10	all	26110	1	0	0	0	0
+tor	link137	10	all	26110	1	0	0	0	0
+tor	link138	10	all	26110	1	0	0	0	0
+tor	link139	10	all	26110	1	0	0	0	0
+tor	link140	10	all	26110	1	0	0	0	0
+tor	link141	10	all	26110	1	0	0	0	0
+tor	link142	10	all	26110	1	0	0	0	0
+tor	link143	10	all	26110	1	0	0	0	0
+tor	link144	10	all	26110	1	0	0	0	0
+tor	link145	10	all	26110	1	0	0	0	0
+tor	link146	10	all	26110	1	0	0	0	0
+tor	link147	10	all	26110	1	0	0	0	0
+tor	link148	10	all	26110	1	0	0	0	0
+tor	link149	10	all	26110	1	0	0	0	0
+tor	link150	10	all	26110	1	0	0	0	0
+tor	link151	10	all	26110	1	0	0	0	0
+tor	link154	10	all	26110	1	0	0	0	0
+tor	link155	10	all	26110	1	0	0	0	0
+tor	link157	10	all	26110	1	0	0	0	0
+tor	link158	10	all	26110	1	0	0	0	0
+tor	link159	10	all	26110	1	0	0	0	0
+tor	link160	10	all	26110	1	0	0	0	0
+tor	link161	10	all	26110	1	0	0	0	0
+tor	link162	10	all	26110	1	0	0	0	0
+tor	link163	10	all	26110	1	0	0	0	0
+tor	link166	10	all	0					
+tor	link167	10	all	0					
+tor	link169	10	all	49	0.632653	0	1571	2945	2945
+tor	link170	10	all	0					
+tor	link171	10	all	0					
+tor	link172	10	all	0					
+tor	link173	10	all	0					
+tor	link174	10	all	0					
+tor	link175	10	all	0					
+tor	link176	10	all	9	1	0	0	0	0
+tor	link177	10	all	0					
+tor	link178	10	all	10	1	0	0	0	0
+tor	link179	10	all	0					
+tor	link180	10	all	0					
+tor	link181	10	all	3	0.666667	0	268	268	268
+tor	link182	10	all	0					
+tor	link183	10	all	47	0.638298	0	1384	3132	3132
+tor	link184	10	all	47	0.659574	0	1571	3132	3132
+tor	link185	10	all	47	0.638298	0	1571	1748	1748
+tor	link186	10	all	47	0.638298	0	1561	2945	2945
+tor	link187	10	all	47	0.638298	0	1561	2945	2945
+tor	link188	10	all	47	0.617021	0	1561	2277	2277
+tor	link189	10	all	46	0.695652	0	1561	2277	2277
+tor	link190	10	all	46	0.673913	0	1571	2945	2945
+tor	link191	10	all	46	0.630435	0	1561	2277	2277
+tor	link192	10	all	46	0.630435	0	1571	2189	2189
+tor	link193	10	all	10	1	0	0	0	0
+tor	link194	10	all	0					
+tor	link195	10	all	0					
+tor	link196	10	all	0					
+tor	link197	10	all	0					
+tor	link198	10	all	0					
+tor	link199	10	all	0					
+tor	link200	10	all	0					
+tor	link201	10	all	0					
+tor	link202	10	all	38	0.710526	0	1561	3132	3132
+tor	link203	10	all	0					
+tor	link206	10	all	0					
+tor	link207	10	all	0					
+tor	link208	10	all	0					
+tor	link209	10	all	0					
+tor	link210	10	all	0					
+tor	link211	10	all	10	1	0	0	0	0
+tor	link212	10	all	3	0.666667	0	268	268	268
+tor	link213	10	all	11	0.727273	0	1384	3220	3220
+tor	link214	10	all	11	0.727273	0	1384	1649	1649
+tor	link215	10	all	0					
+tor	link216	10	all	10	0.7	0	1384	1649	1649
+tor	link217	10	all	7	0.714286	0	1649	1649	1649
+tor	link218	10	all	0					
+tor	link219	10	all	0					
+tor	link220	10	all	4599	0.553599	0	13670	67991	285721
+tor	link221	10	all	4599	0.555338	0	13670	62101	298620
+tor	link223	10	all	20220	0.558408	0	13670	67390	336599
+tor	link225	10	all	31	0.612903	0	1593	23632	23632
+tor	link226	10	all	13892	0.526346	0	20440	76551	612779
+tor	link227	10	all	2876	0.522601	0	20440	75061	283566
+tor	link228	10	all	8085	0.520346	0	20627	75159	340910
+tor	link229	10	all	13890	0.526638	0	20440	75061	335215
+tor	link230	10	all	13889	0.530708	0	20440	75110	340910
+tor	link231	10	all	4599	0.538595	0	15054	62432	283615
+tor	link232	10	all	485	0.612371	0	1571	13857	23819
+tor	link233	10	all	25973	0.562199	0	13670	60553	335264
+tor	link234	10	all	11784	0.516548	0	20627	80656	340861
+tor	link235	10	all	13259	0.5201	0	20440	76168	340861
+tor	link236	10	all	13889	0.526172	0	20440	76600	340910
+tor	link237	10	all	4599	0.544031	0	15054	62245	271467
+tor	link239	10	all	6	1	0	0	0	0
+tor	link240	10	all	0					
+tor	link241	10	all	0					
+tor	link242	10	all	0					
+tor	link243	10	all	1	1	0	0	0	0
+tor	link244	10	all	0					
+tor	link247	10	all	0					
+tor	link248	10	all	0					
+tor	link249	10	all	0					
+tor	link250	10	all	0					
+tor	link251	10	all	0					
+tor	link252	10	all	16985	0.544893	0	13857	73629	311676
+tor	link259	10	all	0					
+tor	link260	10	all	0					
+tor	link261	10	all	0					
+tor	link262	10	all	0					
+tor	link263	10	all	0					
+tor	link264	10	all	0					
+tor	link265	10	all	0					
+tor	link266	10	all	4126	0.539263	0	15054	62553	298522
+tor	link267	10	all	11	1	0	0	0	0
+tor	link268	10	all	13404	0.536183	0	20260	80365	319637
+tor	link269	10	all	4831	0.52722	0	20440	83012	392537
+tor	link270	10	all	12773	0.535661	0	20440	81792	391894
+tor	link271	10	all	7500	0.5292	0	20440	81915	288201
+tor	link272	10	all	51	0.686275	0	1571	13670	13670
+tor	link273	10	all	0					
+tor	link274	10	all	0					
+tor	link275	10	all	0					
+tor	link276	10	all	13393	0.523184	0	20440	75902	340910
+tor	link277	10	all	25475	0.570481	0	13670	62867	392032
+tor	link278	10	all	0					
+tor	link279	10	all	7427	0.523361	0	20440	86799	603425
+tor	link280	10	all	4093	0.546787	0	15054	68154	216705
+tor	link281	10	all	0					
+tor	link282	10	all	0					
+tor	link283	10	all	0					
+tor	link284	10	all	7748	0.52078	0	20627	86282	369325
+tor	link285	10	all	0					
+tor	link286	10	all	13370	0.530591	0	20145	80223	392032
+tor	link287	10	all	0					
+tor	link288	10	all	0					
+tor	link289	10	all	0					
+tor	link290	10	all	0					
+tor	link291	10	all	0					
+tor	link292	10	all	0					
+tor	link293	10	all	0					
+tor	link294	10	all	0					
+tor	link295	10	all	0					
+tor	link296	10	all	0					
+tor	link297	10	all	0					
+tor	link298	10	all	0					
+tor	link299	10	all	0					
+tor	link300	10	all	0					
+tor	link301	10	all	0					
+tor	link302	10	all	0					
+tor	link303	10	all	0					
+tor	link304	10	all	0					
+tor	link305	10	all	0					
+tor	link306	10	all	0					
+tor	link307	10	all	0					
+tor	link308	10	all	0					
+tor	link309	10	all	11419	0.526053	0	20627	88178	340998
+tor	link310	10	all	0					
+tor	link311	10	all	0					
+tor	link312	10	all	0					
+tor	link313	10	all	0					
+tor	link314	10	all	0					
+tor	link315	10	all	0					
+tor	link316	10	all	0					
+tor	link317	10	all	0					
+tor	link318	10	all	0					
+tor	link319	10	all	0					
+tor	link320	10	all	0					
+tor	link321	10	all	0					
+tor	link322	10	all	0					
+tor	link323	10	all	0					
+tor	link324	10	all	0					
+tor	link325	10	all	0					
+tor	link326	10	all	0					
+tor	link327	10	all	0					
+tor	link328	10	all	0					
+tor	link329	10	all	0					
+tor	link330	10	all	0					
+tor	link331	10	all	0					
+tor	link332	10	all	0					
+tor	link333	10	all	0					
+tor	link334	10	all	0					
+tor	link335	10	all	0					
+tor	link336	10	all	0					
+tor	link337	10	all	0					
+tor	link338	10	all	0					
+tor	link339	10	all	0					
+tor	link340	10	all	0					
+tor	link341	10	all	0					
+tor	link342	10	all	0					
+tor	link343	10	all	0					
+tor	link344	10	all	0					
+tor	link345	10	all	0					
+tor	link346	10	all	0					
+tor	link347	10	all	0					
+tor	link348	10	all	1	1	0	0	0	0
+tor	link349	10	all	0					
+tor	link350	10	all	0					
+tor	link351	10	all	0					
+tor	link352	10	all	0					
+tor	link353	10	all	0					
+tor	link354	10	all	0					
+tor	link355	10	all	0					
+tor	link356	10	all	0					
+tor	link357	10	all	0					
+tor	link358	10	all	0					
+tor	link359	10	all	0					
+tor	link360	10	all	1	1	0	0	0	0
+tor	link361	10	all	0					
+tor	link362	10	all	0					
+tor	link363	10	all	0					
+tor	link364	10	all	0					
+tor	link365	10	all	0					
+tor	link366	10	all	0					
+tor	link367	10	all	0					
+tor	link368	10	all	0					
+tor	link369	10	all	0					
+tor	link370	10	all	0					
+tor	link371	10	all	0					
+tor	link372	10	all	0					
+tor	link373	10	all	0					
+tor	link374	10	all	0					
+tor	link375	10	all	11015	0.528461	0	20440	77027	326950
+tor	link376	10	all	0					
+tor	link377	10	all	0					
+tor	link378	10	all	0					
+tor	link379	10	all	0					
+tor	link380	10	all	0					
+tor	link381	10	all	0					
+tor	link382	10	all	0					
+tor	link383	10	all	0					
+tor	link384	10	all	0					
+tor	link385	10	all	0					
+tor	link386	10	all	0					
+tor	link387	10	all	0					
+tor	link388	10	all	0					
+tor	link389	10	all	0					
+tor	link390	10	all	0					
+tor	link391	10	all	0					
+tor	link392	10	all	0					
+tor	link393	10	all	0					
+tor	link394	10	all	0					
+tor	link395	10	all	0					
+tor	link396	10	all	0					
+tor	link397	10	all	0					
+tor	link398	10	all	0					
+tor	link399	10	all	0					
+tor	link400	10	all	0					
+tor	link401	10	all	0					
+tor	link402	10	all	0					
+tor	link403	10	all	0					
+tor	link404	10	all	0					
+tor	link405	10	all	0					
+tor	link406	10	all	0					
+tor	link407	10	all	0					
+tor	link408	10	all	0					
+tor	link409	10	all	0					
+tor	link410	10	all	0					
+tor	link411	10	all	0					
+tor	link412	10	all	0					
+tor	link413	10	all	0					
+tor	link414	10	all	0					
+tor	link415	10	all	0					
+tor	link416	10	all	0					
+tor	link417	10	all	0					
+tor	link418	10	all	0					
+tor	link419	10	all	0					
+tor	link420	10	all	0					
+tor	link421	10	all	0					
+tor	link422	10	all	0					
+tor	link423	10	all	0					
+tor	link424	10	all	0					
+tor	link425	10	all	0					
+tor	link426	10	all	9290	0.517438	0	20627	80805	347164
+tor	link427	10	all	15534	0.556972	0	13670	69843	311676
+tor	link428	10	all	3331	0.493846	187	28040	86356	341097
+tor	link429	10	all	0					
+tor	link430	10	all	0					
+tor	link431	10	all	0					
+tor	link432	10	all	0					
+tor	link433	10	all	0					
+tor	link434	10	all	0					
+tor	link435	10	all	0					
+tor	link436	10	all	0					
+tor	link437	10	all	0					
+tor	link438	10	all	0					
+tor	link439	10	all	0					
+tor	link440	10	all	0					
+tor	link441	10	all	0					
+tor	link442	10	all	0					
+tor	link443	10	all	0					
+tor	link444	10	all	0					
+tor	link445	10	all	0					
+tor	link446	10	all	0					
+tor	link447	10	all	0					
+tor	link448	10	all	0					
+tor	link449	10	all	0					
+tor	link450	10	all	0					
+tor	link451	10	all	0					
+tor	link452	10	all	0					
+tor	link453	10	all	0					
+tor	link454	10	all	0					
+tor	link455	10	all	0					
+tor	link456	10	all	0					
+tor	link457	10	all	0					
+tor	link458	10	all	0					
+tor	link459	10	all	0					
+tor	link460	10	all	24	0.375	20440	60365	77543	77543
+tor	link461	10	all	2	1	0	0	0	0
+tor	link462	10	all	0					
+tor	link463	10	all	0					
+tor	link464	10	all	0					
+tor	link465	10	all	81	0.382716	2137	56120	298657	298657
+tor	link466	10	all	0					
+tor	link467	10	all	0					
+tor	link468	10	all	3	1	0	0	0	0
+tor	link469	10	all	48	0.1875	17607	73986	156811	156811
+tor	link470	10	all	0					
+tor	link471	10	all	0					
+tor	link472	10	all	0					
+tor	link473	10	all	0					
+tor	link474	10	all	0					
+tor	link475	10	all	0					
+tor	link476	10	all	1	1	0	0	0	0
+tor	link477	10	all	1	1	0	0	0	0
+tor	link478	10	all	0					
+tor	link479	10	all	0					
+tor	link480	10	all	0					
+tor	link481	10	all	0					
+tor	link482	10	all	0					
+tor	link483	10	all	0					
+tor	link484	10	all	0					
+tor	link485	10	all	0					
+tor	link486	10	all	0					
+tor	link487	10	all	0					
+tor	link488	10	all	0					
+tor	link489	10	all	0					
+tor	link490	10	all	0					
+tor	link491	10	all	0					
+tor	link492	10	all	0					
+tor	link493	10	all	0					
+tor	link494	10	all	0					
+tor	link495	10	all	4	1	0	0	0	0
+tor	link496	10	all	0					
+tor	link497	10	all	4	1	0	0	0	0
+tor	link498	10	all	1	0	268	268	268	268
+tor	link499	10	all	0					
+tor	link500	10	all	0					
+tor	link501	10	all	0					
+tor	link502	10	all	0					
+tor	link503	10	all	0					
+tor	link504	10	all	0					
+tor	link505	10	all	0					
+tor	link506	10	all	10	1	0	0	0	0
+tor	link507	10	all	0					
+tor	link508	10	all	0					
+tor	link509	10	all	0					
+tor	link510	10	all	0					
+tor	link511	10	all	0					
+tor	link512	10	all	0					
+tor	link513	10	all	0					
+tor	link514	10	all	0					
+tor	link515	10	all	0					
+tor	link516	10	all	0					
+tor	link517	10	all	0					
+tor	link518	10	all	0					
+tor	link519	10	all	0					
+tor	link520	10	all	0					
+tor	link521	10	all	0					
+tor	link522	10	all	0					
+tor	link523	10	all	0					
+tor	link524	10	all	0					
+tor	link525	10	all	0					
+tor	link526	10	all	0					
+tor	link527	10	all	0					
+tor	link528	10	all	0					
+tor	link529	10	all	0					
+tor	link530	10	all	0					
+tor	link531	10	all	0					
+tor	link532	10	all	9	1	0	0	0	0
+tor	link533	10	all	0					
+tor	link534	10	all	0					
+tor	link535	10	all	0					
+tor	link536	10	all	0					
+tor	link537	10	all	0					
+tor	link538	10	all	0					
+tor	link539	10	all	0					
+tor	link540	10	all	0					
+tor	link541	10	all	0					
+tor	link542	10	all	9	1	0	0	0	0
+tor	link543	10	all	0					
+tor	link544	10	all	887	0.393461	1384	52232	131162	388849
+tor	link545	10	all	0					
+tor	link546	10	all	5293	0.538636	0	16272	89788	362112
+tor	link547	10	all	0					
+tor	link548	10	all	0					
+tor	link549	10	all	1	1	0	0	0	0
+tor	link550	10	all	0					
+tor	link551	10	all	0					
+tor	link552	10	all	5804	0.542729	0	15423	72616	311676
+tor	link553	10	all	0					
+tor	link554	10	all	0					
+tor	link555	10	all	10820	0.571719	0	13670	56267	282487
+tor	link556	10	all	2276	0.547452	0	13857	75722	282625
+tor	link557	10	all	10	1	0	0	0	0
+tor	link558	10	all	0					
+tor	link559	10	all	1	1	0	0	0	0
+tor	link560	10	all	0					
+tor	link561	10	all	0					
+tor	link562	10	all	0					
+tor	link563	10	all	0					
+tor	link564	10	all	0					
+tor	link565	10	all	0					
+tor	link566	10	all	0					
+tor	link567	10	all	0					
+tor	link568	10	all	0					
+tor	link569	10	all	6	1	0	0	0	0
+tor	link570	10	all	9	1	0	0	0	0
+tor	link571	10	all	0					
+tor	link572	10	all	0					
+tor	link573	10	all	7193	0.567774	0	13670	58808	199638
+tor	link574	10	all	11369	0.574633	0	2592	52232	203014
+tor	link575	10	all	0					
+tor	link576	10	all	5036	0.56672	0	13670	60414	235487
+tor	link577	10	all	0					
+tor	link578	10	all	2	1	0	0	0	0
+tor	link579	10	all	0					
+tor	link580	10	all	4983	0.564319	0	13670	60365	199825
+tor	link581	10	all	0					
+tor	link582	10	all	0					
+tor	link583	10	all	0					
+tor	link584	10	all	0					
+tor	link585	10	all	0					
+tor	link586	10	all	0					
+tor	link587	10	all	5	1	0	0	0	0
+tor	link588	10	all	0					
+tor	link589	10	all	0					
+tor	link590	10	all	0					
+tor	link591	10	all	0					
+tor	link592	10	all	0					
+tor	link593	10	all	0					
+tor	link594	10	all	0					
+tor	link595	10	all	0					
+tor	link596	10	all	0					
+tor	link597	10	all	0					
+tor	link598	10	all	0					
+tor	link599	10	all	0					
+tor	link600	10	all	9	1	0	0	0	0
+tor	link601	10	all	0					
+tor	link602	10	all	0					
+tor	link603	10	all	0					
+tor	link604	10	all	0					
+tor	link605	10	all	0					
+tor	link606	10	all	0					
+tor	link607	10	all	0					
+tor	link608	10	all	0					
+tor	link609	10	all	0					
+tor	link610	10	all	0					
+tor	link611	10	all	0					
+tor	link612	10	all	9	1	0	0	0	0
+tor	link613	10	all	0					
+tor	link614	10	all	0					
+tor	link615	10	all	0					
+tor	link616	10	all	0					
+tor	link617	10	all	0					
+tor	link618	10	all	0					
+tor	link619	10	all	0					
+tor	link620	10	all	0					
+tor	link621	10	all	2481	0.549375	0	13857	76364	199638
+tor	link622	10	all	9	1	0	0	0	0
+tor	link623	10	all	0					
+tor	link624	10	all	0					
+tor	link625	10	all	0					
+tor	link626	10	all	0					
+tor	link627	10	all	0					
+tor	link628	10	all	0					
+tor	link629	10	all	0					
+tor	link630	10	all	0					
+tor	link631	10	all	0					
+tor	link632	10	all	0					
+tor	link633	10	all	0					
+tor	link634	10	all	10	1	0	0	0	0
+tor	link635	10	all	0					
+tor	link636	10	all	0					
+tor	link637	10	all	0					
+tor	link638	10	all	0					
+tor	link639	10	all	0					
+tor	link640	10	all	0					
+tor	link641	10	all	2108	0.578273	0	2381	46744	80358
+tor	link642	10	all	0					
+tor	link643	10	all	0					
+tor	link644	10	all	3	1	0	0	0	0
+tor	link645	10	all	0					
+tor	link646	10	all	0					
+tor	link647	10	all	0					
+tor	link648	10	all	0					
+tor	link649	10	all	10	1	0	0	0	0
+tor	link650	10	all	0					
+tor	link651	10	all	0					
+tor	link652	10	all	0					
+tor	link653	10	all	0					
+tor	link654	10	all	0					
+tor	link655	10	all	0					
+tor	link656	10	all	9	1	0	0	0	0
+tor	link657	10	all	0					
+tor	link658	10	all	0					
+tor	link659	10	all	0					
+tor	link660	10	all	0					
+tor	link661	10	all	7372	0.584509	0	1868	40536	95869
+tor	link662	10	all	0					
+tor	link663	10	all	0					
+tor	link664	10	all	0					
+tor	link665	10	all	0					
+tor	link666	10	all	0					
+tor	link667	10	all	0					
+tor	link668	10	all	0					
+tor	link669	10	all	10	1	0	0	0	0
+tor	link670	10	all	0					
+tor	link671	10	all	0					
+tor	link672	10	all	0					
+tor	link673	10	all	0					
+tor	link674	10	all	0					
+tor	link675	10	all	0					
+tor	link676	10	all	639	0.574335	0	15482	60490	147570
+tor	link677	10	all	276	0.583333	0	13670	48406	58808
+tor	link678	10	all	10948	0.598191	0	1681	33912	95682
+tor	link679	10	all	692	0.549133	0	20440	58808	80358
+tor	link680	10	all	0					
+tor	link681	10	all	0					
+tor	link682	10	all	0					
+tor	link683	10	all	0					
+tor	link684	10	all	0					
+tor	link685	10	all	9	1	0	0	0	0
+tor	link686	10	all	0					
+tor	link687	10	all	0					
+tor	link688	10	all	12436	0.602525	0	1625	33912	95682
+tor	link689	10	all	0					
+tor	link690	10	all	0					
+tor	link691	10	all	0					
+tor	link692	10	all	9	1	0	0	0	0
+tor	link693	10	all	0					
+tor	link694	10	all	0					
+tor	link695	10	all	0					
+tor	link696	10	all	0					
+tor	link697	10	all	4868	0.594495	0	1748	39912	109303
+tor	link698	10	all	12083	0.604568	0	1593	28040	95869
+tor	link699	10	all	528	0.475379	187	20627	59182	80607
+tor	link700	10	all	2	1	0	0	0	0
+tor	link701	10	all	10998	0.6002	0	1649	28227	95682
+tor	link702	10	all	8838	0.593913	0	1721	33912	98649
+tor	link703	10	all	12081	0.606324	0	1593	28128	95869
+tor	link704	10	all	12080	0.603228	0	1593	28227	96056
+tor	link705	10	all	12079	0.60361	0	1625	28040	95682
+tor	link706	10	all	4860	0.585391	0	1812	39912	109352
+tor	link707	10	all	12079	0.607749	0	1625	28040	95869
+tor	link708	10	all	11167	0.601952	0	1625	28227	97595
+tor	link709	10	all	0					
+tor	link710	10	all	0					
+tor	link711	10	all	2402	0.571191	0	2381	46744	95682
+tor	link712	10	all	0					
+tor	link713	10	all	0					
+tor	link714	10	all	0					
+tor	link715	10	all	0					
+tor	link716	10	all	0					
+tor	link717	10	all	0					
+tor	link718	10	all	0					
+tor	link719	10	all	0					
+tor	link720	10	all	51	0.607843	0	28040	93250	93250
+tor	link721	10	all	430	0.490698	187	18876	64302	89880
+tor	link722	10	all	0					
+tor	link723	10	all	0					
+tor	link724	10	all	319	0.498433	187	27360	80656	502826
+tor	link725	10	all	0					
+tor	link726	10	all	0					
+tor	link727	10	all	0					
+tor	link728	10	all	0					
+tor	link729	10	all	0					
+tor	link730	10	all	0					
+tor	link731	10	all	0					
+tor	link732	10	all	0					
+tor	link733	10	all	0					
+tor	link734	10	all	0					
+tor	link735	10	all	0					
+tor	link736	10	all	0					
+tor	link737	10	all	0					
+tor	link738	10	all	0					
+tor	link739	10	all	318	0.610063	0	1748	24375	46744
+tor	link740	10	all	9	1	0	0	0	0
+tor	link741	10	all	3298	0.593693	0	1745	33912	86607
+tor	link742	10	all	0					
+tor	link743	10	all	0					
+tor	link744	10	all	0					
+tor	link745	10	all	0					
+tor	link746	10	all	0					
+tor	link747	10	all	0					
+tor	link748	10	all	0					
+tor	link749	10	all	681	0.606461	0	1561	15263	44621
+tor	link750	10	all	0					
+tor	link751	10	all	0					
+tor	link752	10	all	0					
+tor	link753	10	all	0					
+tor	link754	10	all	9	1	0	0	0	0
+tor	link755	10	all	0					
+tor	link756	10	all	0					
+tor	link757	10	all	0					
+tor	link758	10	all	0					
+tor	link759	10	all	0					
+tor	link760	10	all	0					
+tor	link761	10	all	0					
+tor	link762	10	all	0					
+tor	link763	10	all	0					
+tor	link764	10	all	0					
+tor	link765	10	all	0					
+tor	link766	10	all	0					
+tor	link767	10	all	0					
+tor	link768	10	all	0					
+tor	link769	10	all	0					
+tor	link770	10	all	10	1	0	0	0	0
+tor	link771	10	all	0					
+tor	link772	10	all	0					
+tor	link773	10	all	18	0.833333	0	228	39912	39912
+tor	link774	10	all	166	0.650602	0	1561	28040	33912
+tor	link775	10	all	0					
+tor	link776	10	all	0					
+tor	link777	10	all	0					
+tor	link778	10	all	105	0.647619	0	1625	42084	94588
+tor	link779	10	all	0					
+tor	link780	10	all	0					
+tor	link781	10	all	0					
+tor	link782	10	all	0					
+tor	link783	10	all	0					
+tor	link784	10	all	0					
+tor	link785	10	all	0					
+tor	link786	10	all	0					
+tor	link787	10	all	0					
+tor	link788	10	all	3004	0.586551	0	1657	33912	258428
+tor	link789	10	all	0					
+tor	link790	10	all	0					
+tor	link791	10	all	4	1	0	0	0	0
+tor	link792	10	all	0					
+tor	link793	10	all	0					
+tor	link794	10	all	0					
+tor	link795	10	all	0					
+tor	link796	10	all	0					
+tor	link797	10	all	0					
+tor	link798	10	all	0					
+tor	link799	10	all	0					
+tor	link800	10	all	0					
+tor	link801	10	all	0					
+tor	link802	10	all	1	1	0	0	0	0
+tor	link803	10	all	0					
+tor	link804	10	all	0					
+tor	link805	10	all	0					
+tor	link806	10	all	0					
+tor	link807	10	all	0					
+tor	link808	10	all	0					
+tor	link809	10	all	0					
+tor	link810	10	all	0					
+tor	link811	10	all	0					
+tor	link812	10	all	0					
+tor	link813	10	all	0					
+tor	link814	10	all	0					
+tor	link815	10	all	0					
+tor	link816	10	all	0					
+tor	link817	10	all	38	0.657895	0	187	13670	13670
+tor	link818	10	all	2418	0.59512	0	1681	34061	86607
+tor	link819	10	all	1746	0.569874	0	1780	41869	69592
+tor	link820	10	all	0					
+tor	link821	10	all	0					
+tor	link822	10	all	0					
+tor	link823	10	all	0					
+tor	link824	10	all	0					
+tor	link825	10	all	0					
+tor	link826	10	all	0					
+tor	link827	10	all	0					
+tor	link828	10	all	0					
+tor	link829	10	all	0					
+tor	link830	10	all	0					
+tor	link831	10	all	0					
+tor	link832	10	all	0					
+tor	link833	10	all	0					
+tor	link834	10	all	0					
+tor	link835	10	all	0					
+tor	link836	10	all	0					
+tor	link837	10	all	0					
+tor	link838	10	all	0					
+tor	link839	10	all	0					
+tor	link840	10	all	0					
+tor	link841	10	all	0					
+tor	link842	10	all	0					
+tor	link843	10	all	0					
+tor	link844	10	all	0					
+tor	link845	10	all	0					
+tor	link846	10	all	0					
+tor	link847	10	all	0					
+tor	link848	10	all	0					
+tor	link849	10	all	0					
+tor	link850	10	all	0					
+tor	link851	10	all	0					
+tor	link852	10	all	0					
+tor	link853	10	all	0					
+tor	link854	10	all	0					
+tor	link855	10	all	0					
+tor	link856	10	all	7	1	0	0	0	0
+tor	link857	10	all	0					
+tor	link858	10	all	0					
+tor	link859	10	all	1	1	0	0	0	0
+tor	link860	10	all	1	1	0	0	0	0
+tor	link861	10	all	0					
+tor	link862	10	all	0					
+tor	link863	10	all	0					
+tor	link864	10	all	0					
+tor	link865	10	all	0					
+tor	link866	10	all	0					
+tor	link867	10	all	0					
+tor	link868	10	all	0					
+tor	link869	10	all	0					
+tor	link870	10	all	0					
+tor	link871	10	all	0					
+tor	link872	10	all	0					
+tor	link873	10	all	1	1	0	0	0	0
+tor	link874	10	all	0					
+tor	link875	10	all	0					
+tor	link876	10	all	0					
+tor	link877	10	all	0					
+tor	link878	10	all	0					
+tor	link879	10	all	0					
+tor	link880	10	all	0					
+tor	link881	10	all	3	1	0	0	0	0
+tor	link882	10	all	0					
+tor	link883	10	all	4	1	0	0	0	0
+tor	link884	10	all	0					
+tor	link885	10	all	0					
+tor	link886	10	all	0					
+tor	link887	10	all	0					
+tor	link888	10	all	0					
+tor	link889	10	all	5	1	0	0	0	0
+tor	link890	10	all	5	1	0	0	0	0
+tor	link891	10	all	0					
+tor	link892	10	all	0					
+tor	link893	10	all	0					
+tor	link894	10	all	0					
+tor	link895	10	all	0					
+tor	link896	10	all	0					
+tor	link897	10	all	0					
+tor	link898	10	all	8255	0.617081	0	1561	14044	60601
+tor	link899	10	all	1	1	0	0	0	0
+tor	link900	10	all	0					
+tor	link901	10	all	1	1	0	0	0	0
+tor	link902	10	all	0					
+tor	link903	10	all	0					
+tor	link904	10	all	0					
+tor	link905	10	all	0					
+tor	link906	10	all	8097	0.618624	0	1561	13857	60365
+tor	link907	10	all	8095	0.618283	0	1561	13857	60365
+tor	link908	10	all	0					
+tor	link909	10	all	0					
+tor	link910	10	all	0					
+tor	link911	10	all	2	1	0	0	0	0
+tor	link912	10	all	0					
+tor	link913	10	all	0					
+tor	link914	10	all	5	1	0	0	0	0
+tor	link915	10	all	3	1	0	0	0	0
+tor	link916	10	all	5	1	0	0	0	0
+tor	link917	10	all	3	1	0	0	0	0
+tor	link918	10	all	0					
+tor	link919	10	all	0					
+tor	link920	10	all	0					
+tor	link921	10	all	0					
+tor	link922	10	all	7885	0.616867	0	1561	15231	60414
+tor	link923	10	all	37	0.594595	0	1593	15470	15470
+tor	link924	10	all	0					
+tor	link925	10	all	0					
+tor	link926	10	all	0					
+tor	link927	10	all	0					
+tor	link928	10	all	1368	0.61038	0	1561	15558	58808
+tor	link929	10	all	599	0.629382	0	724	14044	29138
+tor	link930	10	all	0					
+tor	link931	10	all	1	1	0	0	0	0
+tor	link932	10	all	0					
+tor	link933	10	all	0					
+tor	link934	10	all	1	1	0	0	0	0
+tor	link935	10	all	0					
+tor	link936	10	all	0					
+tor	link937	10	all	0					
+tor	link938	10	all	0					
+tor	link939	10	all	0					
+tor	link940	10	all	0					
+tor	link941	10	all	0					
+tor	link942	10	all	0					
+tor	link943	10	all	0					
+tor	link944	10	all	0					
+tor	link945	10	all	0					
+tor	link946	10	all	0					
+tor	link947	10	all	0					
+tor	link948	10	all	4	1	0	0	0	0
+tor	link949	10	all	0					
+tor	link950	10	all	0					
+tor	link951	10	all	0					
+tor	link952	10	all	0					
+tor	link953	10	all	0					
+tor	link954	10	all	0					
+tor	link955	10	all	0					
+tor	link956	10	all	0					
+tor	link957	10	all	0					
+tor	link958	10	all	3974	0.612984	0	1561	15295	60414
+tor	link959	10	all	0					
+tor	link960	10	all	0					
+tor	link961	10	all	0					
+tor	link962	10	all	0					
+tor	link963	10	all	0					
+tor	link964	10	all	0					
+tor	link965	10	all	0					
+tor	link966	10	all	0					
+tor	link967	10	all	0					
+tor	link968	10	all	0					
+tor	link969	10	all	0					
+tor	link970	10	all	0					
+tor	link971	10	all	0					
+tor	link972	10	all	0					
+tor	link973	10	all	0					
+tor	link974	10	all	0					
+tor	link975	10	all	0					
+tor	link976	10	all	0					
+tor	link977	10	all	0					
+tor	link978	10	all	0					
+tor	link979	10	all	6698	0.618692	0	1561	13857	60601
+tor	link980	10	all	5597	0.619618	0	1561	13857	52232
+tor	link981	10	all	0					
+tor	link982	10	all	0					
+tor	link983	10	all	0					
+tor	link984	10	all	4	1	0	0	0	0
+tor	link985	10	all	0					
+tor	link986	10	all	0					
+tor	link987	10	all	0					
+tor	link988	10	all	0					
+tor	link989	10	all	0					
+tor	link990	10	all	0					
+tor	link991	10	all	0					
+tor	link992	10	all	0					
+tor	link993	10	all	0					
+tor	link994	10	all	0					
+tor	link995	10	all	0					
+tor	link996	10	all	0					
+tor	link997	10	all	0					
+tor	link998	10	all	0					
+tor	link999	10	all	0					
+tor	link1000	10	all	0					
+tor	link1001	10	all	0					
+tor	link1002	10	all	5	1	0	0	0	0
+tor	link1003	10	all	0					
+tor	link1004	10	all	0					
+tor	link1005	10	all	0					
+tor	link1006	10	all	0					
+tor	link1007	10	all	1	1	0	0	0	0
+tor	link1008	10	all	0					
+tor	link1009	10	all	0					
+tor	link1010	10	all	0					
+tor	link1011	10	all	0					
+tor	link1012	10	all	0					
+tor	link1013	10	all	0					
+tor	link1014	10	all	9	1	0	0	0	0
+tor	link1015	10	all	0					
+tor	link1016	10	all	0					
+tor	link1017	10	all	0					
+tor	link1018	10	all	0					
+tor	link1019	10	all	0					
+tor	link1020	10	all	0					
+tor	link1021	10	all	0					
+tor	link1022	10	all	0					
+tor	link1023	10	all	0					
+tor	link1024	10	all	0					
+tor	link1025	10	all	0					
+tor	link1026	10	all	0					
+tor	link1027	10	all	0					
+tor	link1028	10	all	0					
+tor	link1029	10	all	0					
+tor	link1030	10	all	0					
+tor	link1031	10	all	0					
+tor	link1032	10	all	0					
+tor	link1033	10	all	0					
+tor	link1034	10	all	0					
+tor	link1035	10	all	0					
+tor	link1036	10	all	239	0.640167	0	1561	13857	28227
+tor	link1037	10	all	0					
+tor	link1038	10	all	0					
+tor	link1039	10	all	0					
+tor	link1040	10	all	10	1	0	0	0	0
+tor	link1041	10	all	0					
+tor	link1042	10	all	5782	0.622276	0	1561	13857	35505
+tor	link1043	10	all	676	0.621302	0	374	13670	16242
+tor	link1044	10	all	0					
+tor	link1045	10	all	5751	0.615893	0	1561	13857	34099
+tor	link1046	10	all	0					
+tor	link1047	10	all	1	0	268	268	268	268
+tor	link1048	10	all	0					
+tor	link1049	10	all	0					
+tor	link1050	10	all	0					
+tor	link1051	10	all	0					
+tor	link1052	10	all	0					
+tor	link1053	10	all	0					
+tor	link1054	10	all	0					
+tor	link1055	10	all	0					
+tor	link1056	10	all	0					
+tor	link1057	10	all	5592	0.619993	0	1561	13857	34110
+tor	link1058	10	all	0					
+tor	link1059	10	all	0					
+tor	link1060	10	all	0					
+tor	link1061	10	all	0					
+tor	link1062	10	all	0					
+tor	link1063	10	all	0					
+tor	link1064	10	all	0					
+tor	link1065	10	all	0					
+tor	link1066	10	all	0					
+tor	link1067	10	all	0					
+tor	link1068	10	all	0					
+tor	link1069	10	all	0					
+tor	link1070	10	all	0					
+tor	link1071	10	all	0					
+tor	link1072	10	all	0					
+tor	link1073	10	all	0					
+tor	link1074	10	all	0					
+tor	link1075	10	all	0					
+tor	link1076	10	all	0					
+tor	link1077	10	all	0					
+tor	link1078	10	all	0					
+tor	link1079	10	all	0					
+tor	link1080	10	all	0					
+tor	link1081	10	all	0					
+tor	link1082	10	all	0					
+tor	link1083	10	all	0					
+tor	link1084	10	all	0					
+tor	link1085	10	all	0					
+tor	link1086	10	all	0					
+tor	link1087	10	all	5105	0.621156	0	1561	13857	34061
+tor	link1088	10	all	0					
+tor	link1089	10	all	0					
+tor	link1090	10	all	0					
+tor	link1091	10	all	0					
+tor	link1092	10	all	0					
+tor	link1093	10	all	0					
+tor	link1094	10	all	0					
+tor	link1095	10	all	10	1	0	0	0	0
+tor	link1096	10	all	0					
+tor	link1097	10	all	0					
+tor	link1098	10	all	0					
+tor	link1099	10	all	0					
+tor	link1100	10	all	0					
+tor	link1101	10	all	0					
+tor	link1102	10	all	0					
+tor	link1103	10	all	0					
+tor	link1104	10	all	0					
+tor	link1105	10	all	0					
+tor	link1106	10	all	0					
+tor	link1107	10	all	0					
+tor	link1108	10	all	0					
+tor	link1109	10	all	0					
+tor	link1110	10	all	0					
+tor	link1111	10	all	0					
+tor	link1112	10	all	0					
+tor	link1113	10	all	0					
+tor	link1114	10	all	3	1	0	0	0	0
+tor	link1115	10	all	5	1	0	0	0	0
+tor	link1116	10	all	3	1	0	0	0	0
+tor	link1117	10	all	5	1	0	0	0	0
+tor	link1118	10	all	3	1	0	0	0	0
+tor	link1119	10	all	5	1	0	0	0	0
+tor	link1120	10	all	0					
+tor	link1121	10	all	0					
+tor	link1122	10	all	0					
+tor	link1123	10	all	0					
+tor	link1124	10	all	0					
+tor	link1125	10	all	0					
+tor	link1126	10	all	1	0	110	110	110	110
+tor	link1127	10	all	0					
+tor	link1128	10	all	0					
+tor	link1129	10	all	0					
+tor	link1130	10	all	0					
+tor	link1131	10	all	0					
+tor	link1132	10	all	0					
+tor	link1133	10	all	0					
+tor	link1134	10	all	0					
+tor	link1135	10	all	0					
+tor	link1136	10	all	0					
+tor	link1137	10	all	0					
+tor	link1138	10	all	0					
+tor	link1139	10	all	0					
+tor	link1140	10	all	0					
+tor	link1141	10	all	0					
+tor	link1142	10	all	0					
+tor	link1143	10	all	0					
+tor	link1144	10	all	0					
+tor	link1145	10	all	0					
+tor	link1146	10	all	0					
+tor	link1147	10	all	0					
+tor	link1148	10	all	0					
+tor	link1149	10	all	0					
+tor	link1150	10	all	0					
+tor	link1151	10	all	0					
+tor	link1152	10	all	0					
+tor	link1153	10	all	0					
+tor	link1154	10	all	0					
+tor	link1155	10	all	0					
+tor	link1156	10	all	1	1	0	0	0	0
+tor	link1157	10	all	0					
+tor	link1158	10	all	0					
+tor	link1159	10	all	0					
+tor	link1160	10	all	0					
+tor	link1161	10	all	0					
+tor	link1162	10	all	0					
+tor	link1163	10	all	0					
+tor	link1164	10	all	0					
+tor	link1165	10	all	0					
+tor	link1166	10	all	0					
+tor	link1167	10	all	0					
+tor	link1168	10	all	0					
+tor	link1169	10	all	0					
+tor	link1170	10	all	1	1	0	0	0	0
+tor	link1171	10	all	0					
+tor	link1172	10	all	0					
+tor	link1173	10	all	0					
+tor	link1174	10	all	0					
+tor	link1175	10	all	0					
+tor	link1176	10	all	0					
+tor	link1177	10	all	0					
+tor	link1178	10	all	0					
+tor	link1179	10	all	0					
+tor	link1180	10	all	0					
+tor	link1181	10	all	0					
+tor	link1182	10	all	0					
+tor	link1183	10	all	1758	0.635381	0	1130	13857	28414
+tor	link1184	10	all	3243	0.618871	0	943	13857	34150
+tor	link1185	10	all	3240	0.624383	0	431	13857	34099
+tor	link1186	10	all	0					
+tor	link1187	10	all	0					
+tor	link1188	10	all	0					
+tor	link1189	10	all	0					
+tor	link1190	10	all	0					
+tor	link1191	10	all	0					
+tor	link1192	10	all	0					
+tor	link1193	10	all	0					
+tor	link1194	10	all	0					
+tor	link1195	10	all	0					
+tor	link1196	10	all	0					
+tor	link1197	10	all	0					
+tor	link1198	10	all	0					
+tor	link1199	10	all	0					
+tor	link1200	10	all	0					
+tor	link1201	10	all	0					
+tor	link1202	10	all	0					
+tor	link1204	10	all	0					
+tor	link1205	10	all	0					
+tor	link1206	10	all	0					
+tor	link1207	10	all	0					
+tor	link1208	10	all	0					
+tor	link1209	10	all	0					
+tor	link1210	10	all	0					
+tor	link1211	10	all	0					
+tor	link1212	10	all	0					
+tor	link1213	10	all	0					
+tor	link1214	10	all	0					
+tor	link1215	10	all	0					
+tor	link1216	10	all	0					
+tor	link1217	10	all	0					
+tor	link1218	10	all	0					
+tor	link1219	10	all	0					
+tor	link1220	10	all	0					
+tor	link1221	10	all	0					
+tor	link1222	10	all	0					
+tor	link1223	10	all	0					
+tor	link1224	10	all	0					
+tor	link1225	10	all	0					
+tor	link1226	10	all	0					
+tor	link1227	10	all	0					
+tor	link1228	10	all	0					
+tor	link1229	10	all	0					
+tor	link1230	10	all	0					
+tor	link1231	10	all	0					
+tor	link1232	10	all	0					
+tor	link1233	10	all	0					
+tor	link1234	10	all	0					
+tor	link1235	10	all	0					
+tor	link1236	10	all	0					
+tor	link1237	10	all	0					
+tor	link1238	10	all	1758	0.62628	0	374	14044	34099
+tor	link1239	10	all	0					
+tor	link1240	10	all	0					
+tor	link1241	10	all	0					
+tor	link1242	10	all	0					
+tor	link1243	10	all	0					
+tor	link1244	10	all	0					
+tor	link1245	10	all	0					
+tor	link1246	10	all	0					
+tor	link1247	10	all	0					
+tor	link1248	10	all	0					
+tor	link1249	10	all	0					
+tor	link1250	10	all	0					
+tor	link1251	10	all	0					
+tor	link1252	10	all	0					
+tor	link1253	10	all	0					
+tor	link1254	10	all	0					
+tor	link1255	10	all	0					
+tor	link1256	10	all	0					
+tor	link1257	10	all	0					
+tor	link1258	10	all	4	1	0	0	0	0
+tor	link1259	10	all	0					
+tor	link1260	10	all	0					
+tor	link1261	10	all	0					
+tor	link1262	10	all	0					
+tor	link1263	10	all	108	0.666667	0	1561	13670	16075
+tor	link1264	10	all	1082	0.608133	0	1561	20440	33912
+tor	link1265	10	all	0					
+tor	link1266	10	all	0					
+tor	link1267	10	all	3	1	0	0	0	0
+tor	link1268	10	all	0					
+tor	link1269	10	all	0					
+tor	link1270	10	all	982	0.618126	0	1561	20440	33912
+tor	link1271	10	all	0					
+tor	link1272	10	all	0					
+tor	link1273	10	all	1	1	0	0	0	0
+tor	link1274	10	all	905	0.60442	0	1561	20440	34099
+tor	link1275	10	all	0					
+tor	link1276	10	all	0					
+tor	link1277	10	all	0					
+tor	link1278	10	all	0					
+tor	link1279	10	all	0					
+tor	link1280	10	all	0					
+tor	link1281	10	all	0					
+tor	link1282	10	all	0					
+tor	link1283	10	all	0					
+tor	link1284	10	all	0					
+tor	link1285	10	all	2	1	0	0	0	0
+tor	link1286	10	all	0					
+tor	link1287	10	all	4	1	0	0	0	0
+tor	link1288	10	all	0					
+tor	link1289	10	all	0					
+tor	link1290	10	all	0					
+tor	link1291	10	all	0					
+tor	link1292	10	all	0					
+tor	link1293	10	all	0					
+tor	link1294	10	all	0					
+tor	link1295	10	all	4	1	0	0	0	0
+tor	link1296	10	all	0					
+tor	link1297	10	all	0					
+tor	link1298	10	all	0					
+tor	link1299	10	all	0					
+tor	link1300	10	all	4	1	0	0	0	0
+tor	link1301	10	all	0					
+tor	link1302	10	all	0					
+tor	link1303	10	all	0					
+tor	link1304	10	all	0					
+tor	link1305	10	all	0					
+tor	link1306	10	all	0					
+tor	link1307	10	all	411	0.613139	0	1561	15351	28040
+tor	link1308	10	all	0					
+tor	link1309	10	all	0					
+tor	link1310	10	all	1	1	0	0	0	0
+tor	link1311	10	all	0					
+tor	link1312	10	all	0					
+tor	link1313	10	all	0					
+tor	link1314	10	all	0					
+tor	link1315	10	all	0					
+tor	link1316	10	all	0					
+tor	link1317	10	all	0					
+tor	link1318	10	all	0					
+tor	link1319	10	all	0					
+tor	link1320	10	all	0					
+tor	link1321	10	all	0					
+tor	link1322	10	all	0					
+tor	link1323	10	all	0					
+tor	link1324	10	all	81	0.617284	0	374	20440	20440
+tor	link1325	10	all	0					
+tor	link1326	10	all	0					
+tor	link1327	10	all	0					
+tor	link1328	10	all	0					

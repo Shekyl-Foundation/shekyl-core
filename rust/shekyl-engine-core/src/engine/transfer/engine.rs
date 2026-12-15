@@ -16,7 +16,7 @@ use shekyl_curve_tree::{
 use shekyl_engine_state::{LedgerBlock, SpendHorizon};
 use shekyl_units::AtomicUnits;
 
-use super::super::curve_tree_actor::CurveTreeHandle;
+use super::super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::super::diagnostics::{
     emit_pending_tx_diagnostic, BuildErrorKind, BuildRequestSummary, DiagnosticSink, DiscardReason,
     PendingTxDiagnostic,
@@ -28,7 +28,9 @@ use super::super::error::{
 use super::super::fee_estimator::{FeeEstimationContext, FeeEstimator};
 use super::super::fee_snapshot::FeeSnapshotSource;
 use super::super::network::Network;
-use super::super::output_selector::{OutputSelector, SelectedOutputs};
+use super::super::output_selector::{
+    transfer_input_limit, OutputSelector, SelectedInputs, SelectedOutputs,
+};
 use super::super::pending::{
     InFlightSubmit, PendingTx, ReservationId, ReservationTTLConfig, SubmitReceipt, TxHash,
     TxRecipient, TxRecipientSummary, TxRequest,
@@ -42,13 +44,15 @@ use super::super::transaction_submitter::{SubmitSuccess, SubmitterError, Transac
 use super::super::tx_counts::{InputCount, OutputCount};
 use super::super::tx_fee_model::build_fee_directive;
 
+use super::super::fee_convergence::{converge_transfer, Converged, DustRules, TransferFault};
 use super::super::fee_variant::selection_target;
-use super::candidates::CandidatePartition;
+use super::candidates::{CandidatePartition, SelectionFunds};
 use super::dispatch::DispatchFacts;
+use super::reservation_cleanup::UnverdictedDispatchGuard;
 use super::support::{
     assemble_input, build_error_kind, fail_build_after_attempted, map_fee_estimator_error,
     map_handle_err_to_reanchor, map_signer_error, release_output_locks_for,
-    selector_subset_violation, with_pending_tx_state_mut, TreeSpendGate,
+    selector_subset_violation, sign_fault_of, with_pending_tx_state_mut, TreeSpendGate,
 };
 use super::types::{
     ConsumerHeldEntry, ContentFingerprint, OutputId, PendingTxState, ReanchorError,
@@ -197,62 +201,6 @@ pub(super) struct BuiltPendingMeta {
     pub(super) reservation_id: ReservationId,
 }
 
-/// Releases [`BuiltPendingMeta::reservation_id`] output locks unless disarmed.
-pub(super) struct BuildReservationCleanup<'a, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    engine: &'a LocalPendingTx<S, O, F, FS, TS, L>,
-    reservation_id: ReservationId,
-    committed: bool,
-}
-
-impl<'a, S, O, F, FS, TS, L> BuildReservationCleanup<'a, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    pub(super) fn new(
-        engine: &'a LocalPendingTx<S, O, F, FS, TS, L>,
-        reservation_id: ReservationId,
-    ) -> Self {
-        Self {
-            engine,
-            reservation_id,
-            committed: false,
-        }
-    }
-
-    pub(super) fn disarm(&mut self) {
-        self.committed = true;
-    }
-}
-
-impl<S, O, F, FS, TS, L> Drop for BuildReservationCleanup<'_, S, O, F, FS, TS, L>
-where
-    S: Signer,
-    O: OutputSelector,
-    F: FeeEstimator,
-    FS: FeeSnapshotSource,
-    TS: TransactionSubmitter,
-    L: LedgerEngine + Stage1LedgerSpendableAccess,
-{
-    fn drop(&mut self) {
-        if !self.committed {
-            self.engine.release_build_reservation(self.reservation_id);
-        }
-    }
-}
-
 /// The output of the synchronous selection phase (CT-5c): the per-input
 /// `AssembleInput`s and the fee directive, captured under the state lock so the
 /// `AssembleTx` round-trip + fold can run lock-free. The selected output indices
@@ -267,6 +215,10 @@ pub(super) struct BuildSelected {
     /// The fee directive sized against the real tree depth.
     pub(super) fee_directive: super::super::traits::key::FeeDirective,
     pub(super) meta: BuiltPendingMeta,
+    /// The selection's figures, for the refusal if the tree then cannot
+    /// serve the spend ([`SelectionFunds::not_ready`],
+    /// [`SelectionFunds::none_ready`]).
+    pub(super) funds: SelectionFunds,
 }
 
 #[allow(private_bounds)]
@@ -334,10 +286,10 @@ where
         &self,
         request: &TxRequest,
         fee_snapshot: super::super::fee_policy::ValidatedFeeEstimates,
-        tree_gate: TreeSpendGate,
+        tree_gate: &TreeSpendGate,
         horizon: SpendHorizon,
         reference: Option<ReferenceBlock>,
-        tree_depth: u8,
+        layers: Option<shekyl_tx_weight::SpendLayers>,
     ) -> Result<BuildSelected, SendError> {
         if let Err(err) = request.check_recipients(self.network) {
             emit_pending_tx_diagnostic(
@@ -382,7 +334,7 @@ where
         // output is classified at that horizon (A17): the balance and the
         // build decide spendability by one predicate at one tip. Without a
         // tree there is no FCMP reference, so C2 does not apply.
-        let c2_active = matches!(tree_gate, TreeSpendGate::Enforced { .. });
+        let c2_active = matches!(tree_gate, TreeSpendGate::Enforced(_));
         let reference_height = if c2_active { horizon.reference() } else { None };
         debug_assert!(
             reference
@@ -436,12 +388,22 @@ where
         // candidate set is a selector-contract violation.
         let resolve_insufficiency =
             |needed_raw: u64| -> SendError { partition.refusal(needed_raw, horizon) };
+        let group_payees = request.group_payee_sizes();
+        let max_inputs = transfer_input_limit(request.recipients.len(), layers, &group_payees);
         let map_select_err =
             |err: OutputSelectorError, needed_raw: u64| -> (SendError, BuildErrorKind) {
                 match err {
                     OutputSelectorError::ReturnedIndicesNotSubset { .. } => (
                         selector_subset_violation(),
                         BuildErrorKind::SelectorContractViolation,
+                    ),
+                    // Shortest cover past one transaction: the signer's fault, unreserved.
+                    OutputSelectorError::TooManyInputs { count } => (
+                        SendError::Sign(shekyl_tx_builder::SignFault::TooManyInputs {
+                            count,
+                            limit: max_inputs,
+                        }),
+                        BuildErrorKind::TransactionTooLarge,
                     ),
                     OutputSelectorError::InsufficientFunds { .. }
                     | OutputSelectorError::NoEligibleOutputs => {
@@ -470,6 +432,11 @@ where
         let payment_count = request.recipients.len();
         let rate = fee_snapshot.rate(request.priority);
 
+        // A spend depth prices the fee. No spend depth is the formula's
+        // one-layer length: that build does not assemble.
+        let fee_layers = layers
+            .map(shekyl_tx_weight::SpendLayers::as_proof)
+            .unwrap_or(shekyl_tx_weight::ProofLayers::ONE);
         let estimate = |input_count: usize, output_count: usize| {
             self.fee_estimator
                 .estimate_fee(
@@ -480,68 +447,73 @@ where
                         input_count: InputCount::clamped(input_count),
                         output_count: OutputCount::clamped(output_count),
                         fee_snapshot,
-                        tree_depth,
+                        layers: fee_layers,
+                        group_payees: &group_payees,
                     },
                 )
                 .map_err(|err| map_fee_estimator_error(&err.into()))
         };
 
-        let fee_pass_a = estimate(1, payment_count.saturating_add(1))
-            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-
-        let needed = selection_target(total_amount, fee_pass_a)
-            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-
-        let mut selected: SelectedOutputs = self
-            .output_selector
-            .select_outputs(candidates, needed)
-            .map_err(|err| {
-                let (mapped, kind) = map_select_err(err.into(), needed.to_raw());
+        // The change floor, above the selector: a change under one input's
+        // marginal fee at the rung this send pays takes one more input when
+        // that input lifts the change to the floor. The fault is this path's
+        // error and diagnostic.
+        let rules = DustRules::for_transfer(
+            &rate,
+            OutputCount::clamped(payment_count.saturating_add(1)),
+            fee_layers,
+            &group_payees,
+        )
+        .ok_or_else(|| {
+            fail_build_after_attempted(
+                self.sink.as_ref(),
+                SendError::BuildInvariant {
+                    reason: "the fee does not fit in u64",
+                },
+            )
+        })?;
+        let Converged {
+            selection: selected,
+            fee,
+            ..
+        } = converge_transfer(
+            candidates,
+            total_amount,
+            max_inputs,
+            rules,
+            |input_count| estimate(input_count, payment_count.saturating_add(1)),
+            &self.output_selector,
+        )
+        .map_err(|fault| match fault {
+            TransferFault::Fee(err) | TransferFault::Target(err) => {
+                fail_build_after_attempted(self.sink.as_ref(), err)
+            }
+            TransferFault::Selector { error, target } => {
+                let (mapped, kind) = map_select_err(error, target.to_raw());
                 emit_pending_tx_diagnostic(
                     self.sink.as_ref(),
                     PendingTxDiagnostic::BuildFailed { kind },
                 );
                 mapped
-            })?;
-
-        let fee_pass_b = estimate(selected.indices.len(), payment_count.saturating_add(1))
-            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-        if fee_pass_b > fee_pass_a {
-            let needed_b = selection_target(total_amount, fee_pass_b)
-                .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-            selected = self
-                .output_selector
-                .select_outputs(candidates, needed_b)
-                .map_err(|err| {
-                    let (mapped, kind) = map_select_err(err.into(), needed_b.to_raw());
-                    emit_pending_tx_diagnostic(
-                        self.sink.as_ref(),
-                        PendingTxDiagnostic::BuildFailed { kind },
-                    );
-                    mapped
-                })?;
-        }
-        let fee = estimate(selected.indices.len(), payment_count.saturating_add(1))
-            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-
-        let required = selection_target(total_amount, fee)
-            .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-        if selected.total_covered < required {
-            let err = resolve_insufficiency(required.to_raw());
-            emit_pending_tx_diagnostic(
-                self.sink.as_ref(),
-                PendingTxDiagnostic::BuildFailed {
-                    kind: build_error_kind(&err),
-                },
-            );
-            return Err(err);
-        }
+            }
+            TransferFault::Short(required) => {
+                let err = resolve_insufficiency(required.to_raw());
+                emit_pending_tx_diagnostic(
+                    self.sink.as_ref(),
+                    PendingTxDiagnostic::BuildFailed {
+                        kind: build_error_kind(&err),
+                    },
+                );
+                err
+            }
+        })?;
 
         let fee_directive = build_fee_directive(
             &rate,
             InputCount::clamped(selected.indices.len()),
             OutputCount::clamped(payment_count),
-            tree_depth,
+            fee_layers,
+            &group_payees,
         )
         .ok_or(SendError::BuildInvariant {
             reason: "the fee does not fit in u64",
@@ -564,8 +536,8 @@ where
         // CT-5c: the reference-height block hash is no longer threaded as a raw
         // `[u8; 32]` here — it rides the `ReferenceBlock` into the real
         // `assemble_tx` (T1), and the resulting `AssembledPath.tree` carries it
-        // into the signing context. `tree_depth` is the real depth read at the
-        // reference height (T2), already used to size the fee above.
+        // into the signing context. `fee_layers` is the depth the fee was sized
+        // at: the reference tree's spend depth, or one layer when there is none.
         //
         // Build one `AssembleInput` per selected input: `gindex`
         // (= `global_output_index`) is the resolution key, and
@@ -575,17 +547,26 @@ where
         // the fold re-reads the transfers by index after the assemble await and
         // guards against an index shift by checking each transfer's `gindex`
         // against the matching `AssembleInput`.
-        let assemble_inputs = self.ledger.with_ledger_block(|ledger| {
+        let (assemble_inputs, selected_amounts) = self.ledger.with_ledger_block(|ledger| {
             let transfers = ledger.transfers();
             let mut assemble_inputs = Vec::with_capacity(selected.indices.len());
+            let mut amounts = Vec::with_capacity(selected.indices.len());
             for &index in &selected.indices {
                 let td = transfers.get(index).ok_or(SendError::BuildInvariant {
                     reason: "selected transfer index out of range",
                 })?;
-                assemble_inputs.push(assemble_input(td));
+                let input = assemble_input(td);
+                amounts.push((input.gindex, td.amount().to_raw()));
+                assemble_inputs.push(input);
             }
-            Ok::<_, SendError>(assemble_inputs)
+            Ok::<_, SendError>((assemble_inputs, amounts))
         })?;
+        let funds = SelectionFunds {
+            needed: selection_target(total_amount, fee)?.to_raw(),
+            spendable_now: partition.spendable_now,
+            pending_rebuild: partition.pending_rebuild,
+            selected: selected_amounts,
+        };
 
         let reservation_id = ReservationId::new(state.next_id);
         state.next_id = state
@@ -608,6 +589,7 @@ where
                 tip_hash,
                 reservation_id,
             },
+            funds,
         })
     }
 
@@ -650,7 +632,7 @@ where
     /// (indistinguishable from any post-return spend).
     fn revalidate_selected_inputs(
         ledger: &LedgerBlock,
-        indices: &[usize],
+        indices: &SelectedInputs,
         assemble_inputs: &[AssembleInput],
     ) -> Result<(), SendError> {
         // Parallel arrays in transaction-input order, built in lockstep by
@@ -940,7 +922,13 @@ where
             // a fee the current inputs cannot cover escalates to reselection.
             let ledger_snapshot = self.ledger.with_ledger_block(LedgerSnapshot::from_ledger);
             let payment_count = request.recipients.len();
+            let group_payees = request.group_payee_sizes();
             let rate = fee_snapshot.rate(request.priority);
+            let fee_layers = shekyl_tx_weight::ProofLayers::new(depth).ok_or(
+                ReanchorError::Failed(SendError::BuildInvariant {
+                    reason: "the reference tree depth is outside the layers a proof can use",
+                }),
+            )?;
             let fee = self
                 .fee_estimator
                 .estimate_fee(
@@ -951,7 +939,8 @@ where
                         input_count: InputCount::clamped(selected_indices.len()),
                         output_count: OutputCount::clamped(payment_count.saturating_add(1)),
                         fee_snapshot,
-                        tree_depth: depth,
+                        layers: fee_layers,
+                        group_payees: &group_payees,
                     },
                 )
                 .map_err(|err| ReanchorError::Failed(map_fee_estimator_error(&err.into())))?;
@@ -1000,7 +989,8 @@ where
                 &rate,
                 InputCount::clamped(selected_indices.len()),
                 OutputCount::clamped(payment_count),
-                depth,
+                fee_layers,
+                &group_payees,
             )
             .ok_or(ReanchorError::Failed(SendError::BuildInvariant {
                 reason: "the fee does not fit in u64",
@@ -1042,7 +1032,12 @@ where
                 .await
                 .map_err(|err| {
                     let signer_err: SignerError = err.into();
-                    ReanchorError::Failed(map_signer_error(&signer_err))
+                    super::super::signing_assembly::map_path_fault(
+                        ReanchorError::Failed(map_signer_error(&signer_err)),
+                        sign_fault_of(&signer_err),
+                        &paths,
+                        |fault| map_handle_err_to_reanchor(&CurveTreeHandleError::Client(fault)),
+                    )
                 })?;
             // WI-RPC-3 retention: a reprove re-mints the per-tx secret
             // (fresh scalar → fresh output derivations → fresh bytes),
@@ -1145,6 +1140,7 @@ where
         &self,
         id: ReservationId,
         seen_gen: u64,
+        bound: Option<TxHash>,
         commit: &C,
     ) -> Result<SubmitReceipt, SubmitError> {
         // --- pre-flight: membership under the state lock, staleness outside it
@@ -1260,6 +1256,27 @@ where
                 });
             }
 
+            // A bound submit sends only the id its caller recorded. A
+            // re-anchor (this submit's, or an earlier one) gave the bytes
+            // another id: withhold them, as the content gate does, so the
+            // caller can move its record before anything leaves. The entry
+            // stays `consumer_held` with the re-anchored bytes.
+            if let Some(bound) = bound {
+                let txid = canonical_tx_id(
+                    &state
+                        .consumer_held
+                        .get(&id)
+                        .expect("consumer_held membership established above")
+                        .tx_bytes,
+                );
+                if txid != bound {
+                    return Err(SubmitError::BoundIdChanged {
+                        reservation_id: id,
+                        txid,
+                    });
+                }
+            }
+
             // Consent satisfied. Move the entry out of `consumer_held` and flip it
             // to `in_flight` atomically under the lock (F-H): from here a
             // concurrent submit is `SubmitAlreadyPending` and a discard is
@@ -1287,16 +1304,8 @@ where
                 tx_bytes: held.tx_bytes.clone(),
                 selected,
                 retained: shekyl_engine_state::TxSecretKey::new(held.tx_key.store()),
-                recipients: held
-                    .request
-                    .recipients
-                    .iter()
-                    .map(|r| shekyl_engine_state::SendRecipient {
-                        destination: r.destination.recorded(),
-                        amount: r.amount_atomic_units.to_raw(),
-                        rid: r.rid,
-                    })
-                    .collect(),
+                recipients: held.request.journal_recipients(),
+                reference_height: held.reference.height,
             };
             state.in_flight.insert(
                 id,
@@ -1309,7 +1318,14 @@ where
         };
 
         // --- save before send: only a saved dispatch can be handed over ---
+        let dispatch_txid = dispatch.txid;
         let durable = self.save_dispatch(id, dispatch, commit)?;
+        // From here the bytes may be out. If this submit ends before a
+        // verdict is named (its future dropped at the round trip, or the
+        // state lock poisoned), the guard locks the inputs at the dispatch
+        // height and hands the reservation to the journal, exactly as a lost
+        // answer does: the watchdog then settles the send.
+        let mut unverdicted = UnverdictedDispatchGuard::new(self, id, dispatch_txid);
 
         // The daemon round-trip does not hold the pending-tx lock. A
         // test-injected reply takes the same path as the transport, and
@@ -1349,10 +1365,21 @@ where
                 }
             }
         };
+        // A verdict is named; the commit below applies it. Nothing between
+        // here and there awaits.
+        unverdicted.disarm();
 
         let applied = if let Some(edit) = edit {
-            self.ledger
-                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit))
+            let send_end = self.ledger.send_end_rule();
+            let applied = self
+                .ledger
+                .with_wallet_ledger_mut(|wallet| commit_verdict(wallet, commit, edit, send_end));
+            // The journal holds the inputs now (the edit stays in memory
+            // even when its save failed), so the reservation lets them go.
+            if edit.places_lock() {
+                self.hand_over_to_journal(id);
+            }
+            applied
         } else {
             super::super::dispatch_durability::AppliedVerdict {
                 saved: true,
@@ -1444,37 +1471,6 @@ where
             state.loop_breaker.acknowledge();
         }
     }
-
-    pub(super) fn signal_mempool_evicted_sync(
-        &self,
-        rid: ReservationId,
-    ) -> Result<(), PendingTxError> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| PendingTxError::ReservationNotFound {
-                reservation_id: rid,
-            })?;
-
-        if !state.in_flight.contains_key(&rid) {
-            return Err(PendingTxError::ReservationNotFound {
-                reservation_id: rid,
-            });
-        }
-
-        state.in_flight.remove(&rid);
-        release_output_locks_for(&mut state, rid);
-
-        emit_pending_tx_diagnostic(
-            self.sink.as_ref(),
-            PendingTxDiagnostic::Discarded {
-                reservation_id: rid,
-                reason: DiscardReason::MempoolEvicted,
-            },
-        );
-
-        Ok(())
-    }
     /// Construct a new [`LocalPendingTx`].
     ///
     /// **Pre-condition (Stage 1).** The constructor reads
@@ -1513,6 +1509,7 @@ where
             loop_breaker: SubmitLoopBreaker::default(),
             dispatched_this_session: HashSet::new(),
             raised_alarms: HashMap::new(),
+            resubmits_stopped: HashSet::new(),
             rescan_queue: Vec::new(),
         });
         Self {

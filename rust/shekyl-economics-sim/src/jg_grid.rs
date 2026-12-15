@@ -27,7 +27,9 @@ use std::fmt;
 mod report;
 
 use serde::Serialize;
-use shekyl_tx_weight::{predict_weight, InputCount, OutputCount};
+use shekyl_tx_weight::{
+    predict_weight, InputCount, OutputCount, DESIGN_LOAD_SPEND_INPUTS, DESIGN_LOAD_SPEND_OUTPUTS,
+};
 use shekyl_wire::transaction::COINBASE_RESERVE;
 
 use crate::baseline::Override;
@@ -55,7 +57,7 @@ use crate::window_stuffer::{
 const SPENDS: [u64; 12] = [14, 20, 25, 30, 35, 45, 60, 75, 90, 105, 120, 150];
 
 /// The inherited zone (`config/consensus_constants.json`).
-const INHERITED_ZONE: u64 = 300_000;
+pub(crate) const INHERITED_ZONE: u64 = 300_000;
 
 /// Every miner, as a share of the blocks.
 const EVERY_MINER: u64 = 100;
@@ -64,13 +66,12 @@ const EVERY_MINER: u64 = 100;
 /// `C` on the sum (§5.33's arm 5, `rails-only` since §5.34).
 const RAILS_AT_ONE: u64 = 1_000_000;
 
-/// The design load, in 2-in/2-out spends a block
-/// (`DAEMON_REDB_STORE.md` §1.3a.6, ruling 1).
-const DESIGN_LOAD_SPENDS: u64 = 30;
+/// The design load, in 2-in/2-out spends a block, from its one home.
+pub(crate) use shekyl_tx_weight::DESIGN_LOAD_SPENDS;
 
 /// The design load as ordinary transactions a block: its spends' weight
-/// over the ordinary 1-in/2-out's, rounded up, both at genesis depth and
-/// the genesis Standard fee (§5.33: a count, as the fold carries).
+/// over the ordinary 1-in/2-out's, rounded up, both at the shallowest
+/// spendable depth and the genesis Standard fee (§5.33: a count, as the fold carries).
 fn design_load_txs(base: &SimParams) -> u64 {
     let ordinary = genesis_standard_tx(base).weight;
     (DESIGN_LOAD_SPENDS * reference_spend_weight(base)).div_ceil(ordinary)
@@ -188,28 +189,42 @@ pub(crate) struct Zone {
     pub(crate) bytes: u64,
 }
 
-/// The 2-in/2-out spend's weight at genesis depth and the genesis Standard
-/// fee: the zone's reference transaction.
-pub(crate) fn reference_spend_weight(base: &SimParams) -> u64 {
+/// The 2-in/2-out spend's weight at the genesis Standard fee, its proof
+/// priced at the layers a spend from a tree of `tree_depth` carries
+/// (calibration's `spend_layers`).
+pub(crate) fn spend_weight_at_depth(base: &SimParams, tree_depth: u8) -> u64 {
     let fee = genesis_standard_tx(base).fee_atomic;
     predict_weight(
-        InputCount::clamped(2),
-        OutputCount::clamped(2),
-        tree_depth_for_leaves(0),
+        InputCount::clamped(DESIGN_LOAD_SPEND_INPUTS),
+        OutputCount::clamped(DESIGN_LOAD_SPEND_OUTPUTS),
+        crate::calibration::spend_layers(tree_depth).as_proof(),
         fee,
     ) as u64
+}
+
+/// The zone's reference transaction: the 2-in/2-out spend at the genesis
+/// tree's depth. It weighs at the shallowest spendable depth, as the
+/// ordinary transaction does: a genesis tree has one layer, and no spend
+/// has a one-layer proof.
+pub(crate) fn reference_spend_weight(base: &SimParams) -> u64 {
+    spend_weight_at_depth(base, tree_depth_for_leaves(0))
+}
+
+/// The zone of `spends` reference transactions plus the coinbase reserve.
+pub(crate) fn spend_zone_bytes(reference_weight: u64, spends: u64) -> u64 {
+    let reserve = u64::try_from(COINBASE_RESERVE).expect("the reserve fits");
+    spends * reference_weight + reserve
 }
 
 /// The zone axis, smallest first: the brief's spends at the reference
 /// weight plus the coinbase reserve, and the inherited and re-derived zones.
 pub(crate) fn zones(base: &SimParams, spends: &[u64]) -> Vec<Zone> {
     let reference = reference_spend_weight(base);
-    let reserve = u64::try_from(COINBASE_RESERVE).expect("the reserve fits");
     let mut zones: Vec<Zone> = spends
         .iter()
         .map(|&n| Zone {
             label: format!("N = {n}"),
-            bytes: n * reference + reserve,
+            bytes: spend_zone_bytes(reference, n),
         })
         .collect();
     zones.push(Zone {
@@ -275,10 +290,7 @@ fn family_name(traffic: &[Traffic]) -> &'static str {
 /// A cell's parameters: the zone, `w_ref`, the arm's rails and signal, and
 /// the traffic.
 fn cell(base: &SimParams, signal: Signal, traffic: Traffic, zone: u64, w_ref: u64) -> SimParams {
-    let mut texts = vec![
-        format!("economic.full_reward_zone={zone}"),
-        format!("relay.ref_tx_weight={w_ref}"),
-    ];
+    let mut texts = vec![format!("relay.ref_tx_weight={w_ref}")];
     if signal == Signal::RailsOnly {
         texts.push(format!("economic.release_min={RAILS_AT_ONE}"));
         texts.push(format!("economic.release_max={RAILS_AT_ONE}"));
@@ -288,8 +300,9 @@ fn cell(base: &SimParams, signal: Signal, traffic: Traffic, zone: u64, w_ref: u6
         .map(|t| Override::parse(t).expect("well-formed"))
         .collect();
     let mut params = base
+        .at_zone(zone)
         .with_more(overrides)
-        .expect("a grid cell passes the validators");
+        .expect("a grid cell's reference weight and rails pass the validators");
     params.volume_signal = signal.volume_signal();
     params.traffic = traffic;
     params
@@ -767,19 +780,32 @@ mod tests {
     use crate::committed_fixture::{self, regenerate, Output};
     use shekyl_economics::{calc_release_multiplier, TxVolume};
 
-    /// The zone's reference transaction is the 2-in/2-out spend at genesis
-    /// depth and the genesis Standard fee: 19 939 B, beside the ordinary
-    /// 1-in/2-out's 12 595 B (`w_ref′`). The design load, 30 of them, is 48
-    /// ordinary transactions.
+    /// The zone's reference transaction is the 2-in/2-out spend at the
+    /// shallowest spendable depth and the genesis Standard fee: 21 219 B,
+    /// beside the ordinary 1-in/2-out's 13 235 B (`w_ref′`), both at two
+    /// layers (ruled 2026-11-30). The design load, 30 of them, is 49 ordinary
+    /// transactions.
     #[test]
     fn the_reference_spend_is_the_2_in_2_out_at_genesis_depth() {
         let base = SimParams::default();
-        assert_eq!(reference_spend_weight(&base), 19_939);
+        assert_eq!(reference_spend_weight(&base), 21_219);
         assert_eq!(
             genesis_standard_tx(&base).weight,
             rederived_pair(&base).w_ref
         );
-        assert_eq!(design_load_txs(&base), 48);
+        assert_eq!(design_load_txs(&base), 49);
+    }
+
+    /// The same spend from a tree at the consensus maximum depth weighs
+    /// 24 035 B: the far end of the range `ECONOMY_UMBRELLA_PLAN.md` §4.3
+    /// states beside the 21 219 B reference.
+    #[test]
+    fn the_reference_spend_at_the_maximum_depth() {
+        let base = SimParams::default();
+        assert_eq!(
+            spend_weight_at_depth(&base, shekyl_tx_weight::MAX_TREE_DEPTH),
+            24_035
+        );
     }
 
     /// The axis holds the brief's points, smallest first: N spends plus the
@@ -798,6 +824,38 @@ mod tests {
             .find(|z| z.label == "N = 90")
             .expect("Rick's target");
         assert_eq!(target.bytes, 90 * reference_spend_weight(&base) + reserve);
+    }
+
+    /// A zone whose limit the shipped maximum cannot hold takes that limit
+    /// as its own maximum. A zone the shipped maximum holds keeps it. Both
+    /// are sets `validate` admits, so the full grid folds every point on
+    /// the axis.
+    #[test]
+    fn a_zone_past_the_shipped_maximum_raises_its_ceiling_to_its_limit() {
+        let base = SimParams::default();
+        let axis = zones(&base, &SPENDS);
+        let held = axis
+            .iter()
+            .find(|z| z.label == "N = 90")
+            .expect("the nightly zone");
+        let wide = axis
+            .iter()
+            .find(|z| z.label == "N = 150")
+            .expect("the widest zone");
+        let held_run = base.at_zone(held.bytes);
+        let wide_run = base.at_zone(wide.bytes);
+        let shipped = shekyl_economics::BLOCK_WEIGHT_MAX_BYTES;
+        assert_eq!(held_run.economic().block_weight_max_bytes, shipped);
+        let zone_limit = shekyl_economics::block_weight::BlockWeightGovernor::limit_at_zone(
+            wide.bytes,
+            base.economic().block_weight_limit_multiple,
+        );
+        assert!(zone_limit > u128::from(shipped));
+        assert_eq!(
+            u128::from(wide_run.economic().block_weight_max_bytes),
+            zone_limit
+        );
+        assert!(wide_run.economic().validate().is_ok());
     }
 
     /// The rails-only arm's rails hold `M_r` at 1.0 whatever the window

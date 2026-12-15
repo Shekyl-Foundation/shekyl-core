@@ -29,7 +29,6 @@ use shekyl_daemon_config::Platform;
 use shekyl_network::Network;
 use shekyl_rpc_rendezvous::Instance;
 use shekyl_rpc_transport::local::LocalTarget;
-use shekyl_rpc_types::endpoint::JSON_RPC_ROUTE;
 
 /// The child's working directory. Set only when this binary is a child.
 const CHILD_DIR: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DIR";
@@ -37,8 +36,8 @@ const CHILD_DIR: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DIR";
 /// second daemon can share the socket directory and not the data.
 const CHILD_DATA: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DATA";
 
-/// How long the owner's socket may take to answer.
-const READY: Duration = Duration::from_secs(120);
+/// How long the owner's socket may take to answer: the daemon's start.
+const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 /// How long a stop may take.
 const STOP_ARRIVES: Duration = Duration::from_secs(60);
 /// Spacing of the polls.
@@ -62,8 +61,6 @@ fn run_child_if_requested() {
         "off",
         "--tor",
         "off",
-        "--rpc-admin-listen",
-        "none",
         "--data-dir",
         data_dir.to_str().expect("a UTF-8 path"),
         "--log-file",
@@ -117,8 +114,8 @@ struct Node {
 /// makes it. Named `s`: under macOS's per-user temporary directory a
 /// longer name leaves the socket's path over the 104-byte limit. On Windows
 /// the daemon makes the directory itself, labelled.
-fn workdir() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("a directory");
+fn workdir() -> shekyl_os_account::test_fixture::FixtureDir {
+    let dir = shekyl_os_account::test_fixture::tempdir().expect("a directory");
     owner_only(dir.path());
     #[cfg(unix)]
     {
@@ -266,9 +263,7 @@ fn post(rendezvous: &Path, method: &str) -> Option<String> {
         None,
     );
     let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}"}}"#);
-    let reply = target
-        .post(JSON_RPC_ROUTE, body.as_bytes(), Duration::from_secs(10))
-        .ok()?;
+    let reply = target.post(body.as_bytes(), Duration::from_secs(10)).ok()?;
     String::from_utf8(reply.to_vec()).ok()
 }
 

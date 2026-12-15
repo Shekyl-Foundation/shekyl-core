@@ -10,16 +10,31 @@ docs/formal/checkct/
 ├── setup.sh            builds the pinned tool container, clones the pinned trees,
 │                       lays out the workspaces under .build/ (git-ignored)
 ├── run.sh <workspace>  verifies one workspace; log + compact record in results/<date>/
-├── drivers/cb055.rs    crypto-bigint 0.5.5 as dalek-ff-group uses it: U256 add/sub mod,
-│                       Residue new/retrieve/add/sub/neg/mul/square/invert/pow, U512 rem, ct_lt
-├── drivers/dfg050.rs   dalek_ff_group::FieldElement 0.5.0 (= helioselene::Field25519):
-│                       from/to_repr, add, sub, neg, mul, square, invert, sqrt, sqrt_ratio_i,
-│                       is_odd, pow with a secret exponent, wide_reduce
-├── drivers/helio.rs    the vendored HelioseleneField: the same operations
+├── drivers/fe25519.rs  shekyl-ed25519's FieldElement on fiat-crypto (= shekyl_helioselene::Field25519):
+│                       from/to_repr, from_u256, add, sub, neg, mul, square, invert, sqrt,
+│                       sqrt_ratio_i, is_odd, pow with a secret exponent, wide_reduce
+├── drivers/helio.rs    shekyl_helioselene::HelioseleneField (package alias `helioselene`): the same operations
 ├── drivers/ctl.rs      controls: crypto-bigint 0.7.x sub_mod, a branch on a secret bit,
 │                       a table lookup indexed by a secret
+├── drivers/fpprobe.rs  CA-3's probe: SSE2 mulsd, divsd, sqrtsd and cvtsd2si on secret
+│                       operands, beside a positive control (x86_64 only)
+├── drivers/fips204ct.rs  CA-3's guard: fips204's infinity_norm, decompose and make_hint on
+│                       unrestricted secret i32s, at the tag (control) and on the fork
 └── results/<date>/     one .txt per run: pins, run window, verdict table, leak lines
 ```
+
+**Retired drivers (2026-12-04).** crypto-bigint 0.5 left the tree with CA-1's
+removal: `Field25519` runs on fiat-crypto, and `HelioseleneField`'s
+integers are its own. Two drivers measured code that no longer ships:
+`cb055` (crypto-bigint 0.5.5 as dalek-ff-group used it) and `dfg050`
+(`Field25519` on crypto-bigint). They are retired, together with their
+workspaces, `subject` and `subject-noslp`. `fe25519` replaces `dfg050`, with
+`fe25519_` entrypoints for its `dfg_` ones, plus `from_u256`. It builds for
+x86_64 alone, as helio does: `Field25519` reads its secrets through
+`shekyl-ct-barrier`, which refuses to build for the 32-bit stand-ins. The retired
+drivers' records stay in `results/`, and their sources are in the git
+history of the commit each record pins. A retired driver's ID is not
+reused.
 
 ## What the tool sees, and does not
 
@@ -32,15 +47,15 @@ whose operands depend on a secret is one too. It explores the real machine
 code, so the verdict includes what LLVM did.
 
 **Targets.** Every shipped target is 64-bit: x86_64 (Linux, Windows,
-FreeBSD, macOS) and aarch64 (Linux, macOS; the rule-76 floor device is an
+FreeBSD, macOS) and aarch64 (Linux, macOS; the rule-176 floor device is an
 aarch64 Pi 4); riscv64 was in `contrib/gitian/gitian-linux.yml` `HOSTS`
 until 2026-10-24 (#1184); `.github/workflows/depends.yml` records 32-bit as
 retired in alpha.5. BINSEC decodes x86_64, 32-bit RISC-V and Thumb, so:
 
 | Shipped target | Static (BINSEC) | What stands in | Dynamic |
 | --- | --- | --- | --- |
-| x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`, mechanism open) |
-| aarch64 | no decoder | `thumbv7em` (conditional execution, like `csel`): ISA proxy only, not the Cortex-A LLVM backend | *dynamic* row on the Pi floor device 2026-10-24 (`results/2026-10-24/dynamic-aarch64-floor-device.txt`): every field row flat at 20k and 200k, controls detected; bounds, does not clear, while the method check is open |
+| x86_64 | **verdict**, both toolchains | — | *dynamic* on two hosts: `CA-2` (operand-dependent timing in `HelioseleneField`; mechanism named and fixed, `CRYPTO_AUDIT.md` §2.2) |
+| aarch64 | no decoder | `thumbv7em` (conditional execution, like `csel`): ISA proxy only, not the Cortex-A LLVM backend | *dynamic* row on the Pi floor device, 2026-10-24 at 1.94.0 (`results/2026-10-24/dynamic-aarch64-floor-device.txt`: every field row flat at 20k and 200k) and 2026-12-05 at 1.97.1 (`results/2026-12-05/dynamic-aarch64-floor-device.txt`: every row flat at 20k); controls detected each time. Evidence, not a verdict (see below) |
 | riscv64 (switched off 2026-10-24, #1184) | no decoder | `riscv32imac`: same ISA family, no conditional move; the `pow` select became a branch there under **both** toolchains, so riscv64 was the shipped target most likely to inherit it | no board; **not assessed**; no longer shipped until a user asks and it can be measured |
 
 The 32-bit targets are instruments, not products: `riscv32imac` and
@@ -58,25 +73,52 @@ static relocation model, and that the controls use upstream's
 rustflags it was made with.
 
 **Toolchain gate.** `results/measured.toml` names the shipped channel the
-latest run covers, and `dynamic/rust-toolchain.toml` pins the same channel;
-`scripts/ci/check_checkct_toolchain.py` (docs-gates, which runs on every PR
-to `dev`) fails when `rust/rust-toolchain.toml` names another, so a
-toolchain bump re-measures in the same PR.
+latest run covers; `scripts/ci/check_checkct_toolchain.py` (docs-gates, which
+runs on every PR to `dev`) fails when `rust/rust-toolchain.toml` names
+another, so a toolchain bump re-measures in the same PR. `ctprobe/` and
+`dynamic/` pin the shipped channel, and `scripts/ci/check_toolchain_pins.py`
+fails when any workspace's pin differs from it.
 
 It also does not see micro-architectural effects beyond control flow,
 addresses and division, or anything the driver does not call. Each verdict
 is for the toolchain that compiled the driver: the template pins
-`nightly-2026-10-06`, and the wallet ships from `1.94.0` (LLVM 21.1.8), so
-the runs are repeated on `nightly-2025-12-04`, the last nightly on that
-LLVM line.
+`nightly-2026-10-06`, and the wallet ships from `1.97.1` (LLVM 22.1.6), so
+the runs are repeated on `nightly-2026-06-13`, a nightly on that LLVM line
+(its `rustc -vV`, printed by `setup.sh`, says 22.1.6). Until 2026-12-05 the
+wallet shipped from `1.94.0` (LLVM 21.1.8), measured on `nightly-2025-12-04`.
+
+A third gap, met on 2026-11-21 for `CA-3`: this BINSEC cannot model the
+SSE2 double-precision instructions. `mulsd`, `divsd`, `sqrtsd` and
+`cvtsd2si` each end the path with verdict `unknown`, while the probe's
+positive control comes back `insecure` (`drivers/fpprobe.rs`,
+`results/2026-11-21/`). So no driver can give a static verdict on FN-DSA
+signing, which is built from those instructions. CA-3 measures it
+dynamically (`CRYPTO_AUDIT.md` §3.1).
 
 Two tool gaps met on 2026-10-24: BINSEC does not model `movmskps`, which
 LLVM emits when it SLP-vectorises the four-limb `is_zero` compare in
 `FieldElement::invert` (the path is cut, verdict `unknown`; the surrounding
-code is a `cmp`/`sbb` mask, branchless by inspection), so `subject-noslp`
-repeats x86_64 with `-C no-vectorize-slp`; and the template's `thumbv6m`
+code is a `cmp`/`sbb` mask, branchless by inspection), so a `-noslp`
+workspace (`subject-noslp` then, `fe25519-noslp` now) repeats x86_64 with
+`-C no-vectorize-slp`; and the template's `thumbv6m`
 cannot build our stack (`spin` needs compare-and-swap), so the low-end
 targets are `riscv32imac` and `thumbv7em`.
+
+**Scope: a verdict covers the driver's compilation, not the shipped one
+(lesson, 2026-11-28).** Each `#[checkct]` entrypoint is compiled as a
+function of its own. In the shipped binaries the same source is mostly
+inlined into its callers: loops over vectors of field elements, the
+prover's arithmetic. There it is compiled again, in the caller's context,
+and the optimiser is free to produce different machine code for it. A
+`secure` here is therefore a statement about the driver's machine code
+only, and does not carry to the release binary, even with an identical
+profile and toolchain. `CA-2` is the case: BINSEC ruled `HelioseleneField`
+branch-free while LLVM's CMOV converter turned its carry masks into jumps
+wherever it was inlined into a loop (`CRYPTO_AUDIT.md` §2.2). The check
+that covers the shipped code reads the release binary itself, or a
+line-table twin of it, and attributes what it finds to source through the
+inline frames: `scripts/ci/ct_branch_gate.py`. A BINSEC verdict on a
+primitive is read as evidence about that primitive compiled alone.
 
 **Operand domain (review, 2026-10-24).** The first records sampled operands
 by clearing the top two bits of a 32-byte encoding, which never reaches
@@ -153,21 +195,60 @@ riscv64, whose base ISA has no conditional move either. Nothing in our stack han
 `pow` a secret exponent: `dalek-ff-group`'s `invert`/`sqrt`/`sqrt_ratio_i`
 go through its own `FieldElement::pow` (the 16-entry table walk, measured
 secure with a secret exponent on all three targets); the remaining
-`Residue::pow` / `DynResidue::pow` uses in `dalek-ff-group`, `ec-divisors`
+`Residue::pow` / `DynResidue::pow` uses in `dalek-ff-group`, `shekyl-ec-divisors`
 and `minimal-ed448` are const-evaluated with public exponents, and
 `elliptic-curve 0.13.8` does not use `Residue` at all. This is why the
 advisory's 0.5.x range is not wrong: 0.5.5 does have a secret-dependent
 branch, in an operation we do not reach with a secret.
+
+## Results 2026-12-05: the rustc 1.97.1 re-measure
+
+The pin to rustc 1.97.1 (#1628) re-ran the ten records the 1.94.0
+measurement holds, on `nightly-2026-06-13` (LLVM 22.1.6), with the same
+options; `results/2026-12-05/`, table at the end. Against the
+`nightly-2025-12-04` records:
+
+- **Unchanged:** the calibration (`ctlpre` leaks on `riscv32imac` 7/8 and
+  `thumbv6m` 8/8, the same four `unknown` on x86_64 and `thumbv7em`), both
+  crypto-bigint 0.7 controls (0.7.5's `sub_mod` leaks on `thumbv6m`, 0.7.6's
+  does not; the synthetic positives caught on every target), CA-3's fips204
+  pair (the tag leaks in all five helpers, the fork is secure in all five),
+  every `cb055` and `dfg050` verdict on `riscv32imac` and `thumbv7em`, and
+  `dfg_invert`'s `movmskps` gap on plain x86_64.
+- **`cb055_residue_pow_secret_exp` on x86_64: secure** in `subject` and
+  both `subject-noslp` records, where LLVM 21 branched. This is the
+  template nightly's result, now the shipped line's; `riscv32imac` still
+  branches. Nothing in the stack reaches it with a secret exponent (see
+  "The one leak").
+- **`HelioseleneField`: x86_64 only, secure for all twelve operations**,
+  with and without the division checks. `pow_secret_exp` and `sqrt`, not
+  assessed under LLVM 21, now finish. Since 2026-11-29 helioselene reads
+  its secrets through `shekyl-ct-barrier`, which has an audited barrier for
+  x86_64 and aarch64 only and refuses to build anywhere else, so the
+  32-bit stand-ins no longer compile the shipped code and `setup.sh` builds
+  helio for x86_64 alone; aarch64 is the dynamic row's.
+- **aarch64, dynamic, on the floor device:** the `dynamic/` crate at
+  1.97.1, cross-built at `c4f05e4be0`, run on the Pi 4 with the daemon
+  stopped (`results/2026-12-05/dynamic-aarch64-floor-device.txt`). All 96
+  null, field, property, CA-2 and `ct_ne` rows flat at 20 000 samples per
+  class (largest |t| 3.43, cropped 3.80); both positive controls far over
+  the threshold. Unchanged from 1.94.0.
+
+crates.io has since yanked crypto-bigint 0.7.5 (the advisory's vulnerable
+range) and 0.7.6 (an unrelated breaking change, fixed in 0.7.9; the
+constant-time fixes are unchanged from 0.7.6). The controls still measure
+those two releases: `setup.sh` locks a yanked exact pin when the plain lock
+refuses it.
 
 ## Running it
 
 ```bash
 docs/formal/checkct/setup.sh                 # docker; ~5 min the first time
 docs/formal/checkct/run.sh ctlpre            # must end INSECURE (calibration)
-docs/formal/checkct/run.sh subject --timeout 900
-docs/formal/checkct/run.sh subject-noslp --checks control-flow,memory-access,dividend,divisor
+docs/formal/checkct/run.sh fe25519 --timeout 900
+docs/formal/checkct/run.sh fe25519-noslp --checks control-flow,memory-access,dividend,divisor
 docs/formal/checkct/run.sh helio --timeout 3600
-CHECKCT_NIGHTLY=nightly-2025-12-04 docs/formal/checkct/setup.sh && docs/formal/checkct/run.sh subject-noslp
+CHECKCT_NIGHTLY=nightly-2026-06-13 docs/formal/checkct/setup.sh && docs/formal/checkct/run.sh fe25519-noslp
 ```
 
 The dynamic crate samples the same way (64 bytes through `wide_reduce`;
@@ -220,8 +301,8 @@ How the crate is built, so its rows can be read:
   on two paths, each across every contrast: behind non-inlined wrappers
   (`op_helio_mul`, `op_fe25519_square`, ...: the symbols to disassemble),
   and `(direct)`, the field's operator called in the loop and inlined
-  where its crate allows (`HelioseleneField`'s are, dalek-ff-group's are
-  out-of-line calls either way).
+  where its crate allows (`HelioseleneField`'s are `#[inline(always)]`;
+  `Field25519`'s operators are not marked, so the compiler decides).
 - **Operand domains are types**, as in the static drivers: field operands
   from the field's wide reduction of 64 bytes (the whole field), the
   `from_repr` rows from unrestricted bytes (invalid encodings included),
@@ -269,7 +350,7 @@ difference that grows with the sample (square −7 → −35 → −106 for 20k 
 whose equal-familiarity `[fixed-pair]` companion itself crossed at 200k:
 two different fixed operand sets time differently. That is operand
 dependence, outside BINSEC's model, and it is
-[`CA-2`](../../design/CRYPTO_AUDIT.md) §2 (mechanism narrowed to the core:
+[`CA-2`](../../design/CRYPTO_AUDIT.md) §2 (named in §2.2: LLVM's x86 CMOV converter turns the field's carry masks into branches inside loops. Narrowed on 2026-10-25 to the core:
 equal clock, fewer cycles; not the P-state controller, SLP vectorisation
 or anything DOITM governs; for square and mul it needs the operation
 inlined into the loop, and behind a call boundary they are flat at 1M
@@ -280,9 +361,10 @@ device shows nothing on any row.
 The `[fixed-pair]` companion stays: the crossing is what made this a
 finding rather than a label. Two harness lessons are settled and built in
 (generate every input before the timing loop; never repeat a value inside a
-timed batch; a borderline `t` is settled by growing the sample). Until
-CA-2's mechanism is named, no dynamic row is a verdict about the code's
-security and the `dynamic/` crate is not offered upstream.
+timed batch; a borderline `t` is settled by growing the sample). CA-2's
+mechanism is named (`CRYPTO_AUDIT.md` §2.2). A dynamic row is evidence,
+not a verdict about the code's security: the verdict on shipped code is
+the branch gate. The `dynamic/` crate is not offered upstream.
 
 ## Record table 2026-10-24
 
@@ -353,3 +435,92 @@ regenerate it after any run.
 | --- | --- | --- | --- | --- | --- | --- |
 | `dynamic-x86_64-fleet-measurement-host-code-path.txt` | dynamic | see file | — | — | — | not a checkct record |
 | `dynamic-x86_64-workstation-code-path.txt` | dynamic | see file | — | — | — | not a checkct record |
+
+## CA-3: fips204's coefficient helpers (record table 2026-11-23)
+
+The guard recorded in [`ca3_pq_branch_sweep_20261123.md`](../../benchmarks/ca3_pq_branch_sweep_20261123.md). With `overflow-checks = true`, as the
+wallet ships, fips204 0.5.0 branches on secret coefficients in `infinity_norm`,
+`decompose` and `make_hint`. The release 0.5.1, which `rust/Cargo.toml` pins
+from crates.io, removes those branches (GHSA-76g4-mq38-7mcv); until then a
+Shekyl fork of 0.5.0 did, and the 2026-11-23 to 2026-12-05 rows read it.
+
+- **What runs.** `drivers/fips204ct.rs`. The helpers are `pub(crate)`, so `setup.sh`
+  compiles that revision's `helpers.rs`, `high_low.rs` and `types.rs` unchanged,
+  as their own crate, and reads `Q`, `D` and `ZETA` from its `lib.rs`. The
+  subject revision is the release tag of `rust/Cargo.toml`'s exact pin;
+  `setup.sh` refuses unless the crypto-closure record holds that version from
+  crates.io with no source, and unless the tag names the commit it records
+  (`FIPS204_RELEASE`).
+- **The control.** The same driver on the unpatched tag `v0.5.0` (`fips204-tag`)
+  must be insecure, and is, on all five entrypoints. If it ever passes, the guard
+  has stopped seeing the branch.
+- **The subject.** `fips204-fix`, at the release `rust/Cargo.toml` pins, must be
+  secure. Every input is an unrestricted secret `i32`, so the result does not
+  assume the valid range.
+- **What it does not cover.** It runs on x86_64 with checkct's toolchain
+  (`nightly-2025-12-04`, the closest to the shipped LLVM) and its freestanding
+  target, not the shipped binary. The shipped binaries are checked by
+  `scripts/ci/ct_branch_gate.py` (its `fips204-helpers` subject, enforcing, and
+  `fips204`, report-only until `CA-5`'s review), per pull request on Linux x86_64
+  and on every release target in the full-matrix tier.
+
+```bash
+CHECKCT_NIGHTLY=nightly-2025-12-04 CHECKCT_ONLY="fips204-tag fips204-fix" docs/formal/checkct/setup.sh
+docs/formal/checkct/run.sh fips204-tag --timeout 600   # must exit non-zero
+docs/formal/checkct/run.sh fips204-fix --timeout 500   # must exit 0
+```
+
+Rendered by `python3 docs/formal/checkct/summarize.py docs/formal/checkct/results/2026-11-23`.
+
+| record | workspace | toolchain | options | target | secure / insecure / unknown | not secure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fips204-fix.nightly-2025-12-04.txt` | fips204-fix | nightly-2025-12-04 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+
+The 2026-11-23 rows above compile a rewritten slice of the helpers. The
+2026-11-24 rows compile each revision's own `helpers.rs`, `high_low.rs` and
+`types.rs`.
+
+| record | workspace | toolchain | options | target | secure / insecure / unknown | not secure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `2026-11-24/fips204-fix.nightly-2025-12-04.txt` | fips204-fix | nightly-2025-12-04 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-11-24/fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+
+The 2026-12-14 rows read the release core pins: `fips204-fix` at tag v0.5.1
+(`b7d8647245`), the control at tag v0.5.0, run at #1838 on both nightlies the
+other rows use. Rendered by `python3 docs/formal/checkct/summarize.py docs/formal/checkct/results/2026-12-14`.
+
+| record | workspace | toolchain | options | target | secure / insecure / unknown | not secure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `2026-12-14/fips204-fix.nightly-2025-12-04.txt` | fips204-fix | nightly-2025-12-04 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-12-14/fips204-fix.nightly-2026-06-13.txt` | fips204-fix | nightly-2026-06-13 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `2026-12-14/fips204-tag.nightly-2025-12-04.txt` | fips204-tag | nightly-2025-12-04 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+| `2026-12-14/fips204-tag.nightly-2026-06-13.txt` | fips204-tag | nightly-2026-06-13 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+
+## Record table 2026-12-05
+
+Rendered by `python3 docs/formal/checkct/summarize.py docs/formal/checkct/results/2026-12-05`;
+regenerate it after any run.
+
+| record | workspace | toolchain | options | target | secure / insecure / unknown | not secure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ctl75.nightly-2026-06-13.txt` | ctl75 | nightly-2026-06-13 | `--timeout 900` | riscv32imac-unknown-none-elf | 1 / 2 / 0 | insecure: ctl_positive_leaky_branch, ctl_positive_leaky_lookup |
+| `ctl75.nightly-2026-06-13.txt` | ctl75 | nightly-2026-06-13 | `--timeout 900` | thumbv6m-none-eabi | 0 / 3 / 0 | insecure: ctl_positive_leaky_branch, ctl_positive_leaky_lookup, ctl_sub_mod_u256 |
+| `ctl75.nightly-2026-06-13.txt` | ctl75 | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 1 / 2 / 0 | insecure: ctl_positive_leaky_branch, ctl_positive_leaky_lookup |
+| `ctl76.nightly-2026-06-13.txt` | ctl76 | nightly-2026-06-13 | `--timeout 900` | riscv32imac-unknown-none-elf | 1 / 2 / 0 | insecure: ctl_positive_leaky_branch, ctl_positive_leaky_lookup |
+| `ctl76.nightly-2026-06-13.txt` | ctl76 | nightly-2026-06-13 | `--timeout 900` | thumbv6m-none-eabi | 1 / 2 / 0 | insecure: ctl_positive_leaky_branch, ctl_positive_leaky_lookup |
+| `ctl76.nightly-2026-06-13.txt` | ctl76 | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 1 / 2 / 0 | insecure: ctl_positive_leaky_branch, ctl_positive_leaky_lookup |
+| `ctlpre.nightly-2026-06-13.txt` | ctlpre | nightly-2026-06-13 | `--timeout 900` | riscv32imac-unknown-none-elf | 1 / 7 / 0 | insecure: div_exact_u64, div_rem_u64, leading_zeros_u512, montgomery_form_p384, pow_amm_u128, rem_wide_u64, trailing_zeros_u512 |
+| `ctlpre.nightly-2026-06-13.txt` | ctlpre | nightly-2026-06-13 | `--timeout 900` | thumbv6m-none-eabi | 0 / 8 / 0 | insecure: div_exact_u64, div_rem_u64, leading_zeros_u512, montgomery_form_p384, pow_amm_u128, rem_wide_u64, sub_mod_u256, trailing_zeros_u512 |
+| `ctlpre.nightly-2026-06-13.txt` | ctlpre | nightly-2026-06-13 | `--timeout 900` | thumbv7em-none-eabihf | 4 / 0 / 4 | unknown: div_rem_u64, montgomery_form_p384, pow_amm_u128, rem_wide_u64 |
+| `ctlpre.nightly-2026-06-13.txt` | ctlpre | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 4 / 0 / 4 | unknown: div_rem_u64, montgomery_form_p384, pow_amm_u128, rem_wide_u64 |
+| `fips204-fix.nightly-2026-06-13.txt` | fips204-fix | nightly-2026-06-13 | `--timeout 500` | x86_64-unknown-linux-gnu | 5 / 0 / 0 | — |
+| `fips204-tag.nightly-2026-06-13.txt` | fips204-tag | nightly-2026-06-13 | `--timeout 600` | x86_64-unknown-linux-gnu | 0 / 5 / 0 | insecure: fips204_decompose_44, fips204_decompose_65, fips204_infinity_norm, fips204_make_hint_44, fips204_make_hint_65 |
+| `helio.nightly-2026-06-13.division.txt` | helio | nightly-2026-06-13 | `--checks control-flow,memory-access,dividend,divisor --timeout 900` | x86_64-unknown-linux-gnu | 12 / 0 / 0 | — |
+| `helio.nightly-2026-06-13.txt` | helio | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 12 / 0 / 0 | — |
+| `subject-noslp.nightly-2026-06-13.division.txt` | subject-noslp | nightly-2026-06-13 | `--checks control-flow,memory-access,dividend,divisor --timeout 900` | x86_64-unknown-linux-gnu | 26 / 0 / 0 | — |
+| `subject-noslp.nightly-2026-06-13.txt` | subject-noslp | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 26 / 0 / 0 | — |
+| `subject.nightly-2026-06-13.txt` | subject | nightly-2026-06-13 | `--timeout 900` | riscv32imac-unknown-none-elf | 25 / 1 / 0 | insecure: cb055_residue_pow_secret_exp |
+| `subject.nightly-2026-06-13.txt` | subject | nightly-2026-06-13 | `--timeout 900` | thumbv7em-none-eabihf | 26 / 0 / 0 | — |
+| `subject.nightly-2026-06-13.txt` | subject | nightly-2026-06-13 | `--timeout 900` | x86_64-unknown-linux-gnu | 25 / 0 / 1 | unknown: dfg_invert |
+| `dynamic-aarch64-floor-device.txt` | dynamic | see file | — | — | — | not a checkct record |

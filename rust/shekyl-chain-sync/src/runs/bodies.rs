@@ -9,13 +9,16 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use shekyl_chain_rules::IncludingBlocks;
 use shekyl_chain_rules::RuleSet;
 use shekyl_levin::{BodiesFormFault, RequestBodies, ResponseBodies, MAX_OBJECT_REQUEST_COUNT};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use shekyl_wire::Block;
 
-use crate::model::{BoundArrival, CloseCause, Command, OfferedBody, Sync, BODY_REQUESTS_IN_FLIGHT};
-use crate::peer::{rate, BodySpan, Dispute};
+use crate::model::{
+    BoundArrival, CloseCause, Command, OfferedBody, SpanOn, Sync, BODY_REQUESTS_IN_FLIGHT,
+};
+use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
 
 impl<K, R> Sync<K, R>
 where
@@ -126,20 +129,59 @@ where
         // A chain with no local observation has nothing to extend. The
         // cursor is the branch base, which is `L + 1` when `H*` extends
         // the local tip and the fork's child when `H*` diverges below it.
-        if self.local.is_none() {
+        let Some(local_hash) = self.local.as_ref().map(|local| local.hash) else {
             return;
-        }
+        };
         let Some(star_height) = self.tree.connecting(self.star.hash) else {
             return;
         };
         let Some(mut height) = self.tree.branch_base(self.star.hash) else {
             return;
         };
+        let base = height;
+        let local_next = self
+            .local
+            .as_ref()
+            .and_then(|local| local.height)
+            .map_or(BlockHeight::ZERO, |tip| tip + BlockCount::ONE);
+        // A span stops where the sizes its cap is set from run out (§18.4).
+        // Extending the local tip, an epoch is held once its opening block
+        // has connected, so the span stops at the first opening above the
+        // tip. On a branch, an epoch the branch opens at `o` is estimated
+        // from the joins of the branch blocks below `o`, so it is held once
+        // the entry has taken them, `o` itself or not: the span stops at
+        // the first opening above the first block not taken.
+        let extends = base == local_next;
+        let (clip, held) = if extends {
+            (self.clip_extending(local_next), None)
+        } else {
+            let (next, held) = self.branch_taken(base, star_height);
+            (self.clip_branch(next), held)
+        };
+        // A branch whose span's cap did not read is not asked again until
+        // the state that cap is read from moves (§18.5): the same read
+        // would fail the same way. Any move clears the mark.
+        let state = (!extends).then_some(BranchState {
+            star: self.star.hash,
+            local: local_hash,
+            held,
+        });
+        if let Some(uncapped) = self.uncapped {
+            if Some(uncapped.state) == state {
+                return;
+            }
+            self.uncapped = None;
+        }
         let mut hashes = Vec::new();
+        let mut first = None;
+        let mut last = None;
         let span_cap = usize::try_from(MAX_OBJECT_REQUEST_COUNT).unwrap_or(0);
         let room = usize::try_from(seats).unwrap_or(span_cap);
         while height.to_raw() <= star_height.to_raw() && hashes.len() < span_cap.min(room) {
             if self.past_dispute(height) {
+                break;
+            }
+            if height > clip {
                 break;
             }
             let Some(hash) = self.tree.ancestor_at(self.star.hash, height) else {
@@ -151,13 +193,42 @@ where
             let reserved = self.body_accounted(hash) || self.awaiting.contains_key(&hash);
             if !reserved {
                 hashes.push(hash);
+                if first.is_none() {
+                    first = Some(height);
+                }
+                last = Some(height);
             }
             height = height + BlockCount::ONE;
         }
-        if hashes.is_empty() {
+        let (Some(first), Some(last)) = (first, last) else {
             return;
-        }
-        let end = *hashes.last().expect("non-empty");
+        };
+        // The walk emits heights upward, so the ends are ordered.
+        let blocks = IncludingBlocks::new(first, last).expect("a span walks heights upward");
+        let end = *hashes.last().expect("the span names a hash");
+        let (on, branch) = match state {
+            None => (SpanOn::LocalChain { blocks }, None),
+            Some(state) => {
+                // The tree's placement is the one fork, including a branch
+                // whose base is genesis: that fork is height 0, and the
+                // bodies are still asked for.
+                let placed = self
+                    .tree
+                    .placement(end)
+                    .expect("a hash the span walked is in the header tree");
+                (
+                    SpanOn::Branch {
+                        fork: placed.fork,
+                        held,
+                        blocks,
+                    },
+                    Some(SpanBranch {
+                        state,
+                        fork: placed.fork,
+                    }),
+                )
+            }
+        };
         let Some(session) = self.body_source(end) else {
             return;
         };
@@ -169,7 +240,7 @@ where
             .get(&session)
             .map(|s| s.transit)
             .unwrap_or_default();
-        let span = BodySpan::new(id, hashes, now, transit);
+        let span = BodySpan::new(id, hashes, now, transit, branch);
         let deadline = span.deadline;
         if let Some(peer) = self.peers.get_mut(&session) {
             peer.span = Some(span);
@@ -179,7 +250,72 @@ where
             id,
             deadline,
             request: RequestBodies { hashes: wire },
+            on,
         });
+    }
+
+    /// The run of `H*`'s branch blocks the entry has taken, from `base`
+    /// (the fork's child) upward (`SO-D12u` §18.4): the first height of
+    /// the branch it has not taken, and the hash of the highest it has,
+    /// `None` when it has taken none. A taken branch block is stored
+    /// beside the incumbent, or connected by a switch; the session reader
+    /// reads the run back from that hash to the fork.
+    fn branch_taken(
+        &self,
+        base: BlockHeight,
+        star_height: BlockHeight,
+    ) -> (BlockHeight, Option<BlockHash>) {
+        let mut next = base;
+        let mut held = None;
+        while next <= star_height {
+            let Some(hash) = self.tree.ancestor_at(self.star.hash, next) else {
+                break;
+            };
+            if !self.accepted.contains(&hash) {
+                break;
+            }
+            held = Some(hash);
+            next = next + BlockCount::ONE;
+        }
+        (next, held)
+    }
+
+    /// The first epoch opening at or above `height`.
+    fn opening_at_or_above(&self, height: BlockHeight) -> BlockHeight {
+        let schedule = (self.rules)(height).settlement_schedule();
+        let opens = height
+            .checked_sub_count(BlockCount::ONE)
+            .map_or(0, |below| {
+                schedule.open_height(schedule.epoch_at(below).to_raw().saturating_add(1))
+            });
+        BlockHeight::from_raw(opens)
+    }
+
+    /// The highest block a span extending the local chain asks for
+    /// (`SO-D12u` §18.4): the first opening at or above `local_next`, the
+    /// first block not yet connected. An epoch is held once its opening
+    /// block has connected, so the span stops on that opening. The opening
+    /// itself is asked for; its section names only blocks below it.
+    fn clip_extending(&self, local_next: BlockHeight) -> BlockHeight {
+        self.opening_at_or_above(local_next)
+    }
+
+    /// The highest block a branch span asks for (`SO-D12u` §18.4): the
+    /// first opening strictly above `first_untaken`.
+    ///
+    /// An epoch the branch opens at `o` is estimated from the branch blocks
+    /// below `o`, so it is held once those blocks are taken, whether or not
+    /// `o` itself is. When `first_untaken` is that opening, the blocks below
+    /// it are taken and the span runs on to the opening after. Otherwise
+    /// the next opening is still ahead of `first_untaken`, and stopping on
+    /// it asks only for epochs opened below the untaken block.
+    fn clip_branch(&self, first_untaken: BlockHeight) -> BlockHeight {
+        let opening = self.opening_at_or_above(first_untaken);
+        if opening == first_untaken {
+            self.opening_at_or_above(first_untaken.saturating_add(BlockCount::ONE))
+        } else {
+            opening
+        }
     }
 
     pub(in crate::runs) fn flush_offers(&mut self, out: &mut Vec<Command<K>>) {

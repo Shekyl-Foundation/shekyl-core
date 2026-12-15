@@ -37,6 +37,17 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 
+/// Whether an entry that applies to the object itself is one this walk
+/// does not evaluate. Inherit-only entries bind children, not the object.
+/// A plain allow or deny is evaluated. Anything else — a conditional
+/// allow, an object allow — can grant access the masks above never see.
+fn opaque_entry(ace_type: u32, flags: u32) -> bool {
+    if flags & INHERIT_ONLY_ACE != 0 {
+        return false;
+    }
+    !matches!(ace_type, ACCESS_ALLOWED_ACE_TYPE | ACCESS_DENIED_ACE_TYPE)
+}
+
 use crate::sid::{current_user_sid, sid_to_string, SidString};
 
 /// SYSTEM.
@@ -124,12 +135,24 @@ pub fn directory_write_grantees(path: &Path) -> Result<Vec<Grantee>, DaclError> 
     grantees(path, DIRECTORY_WRITE_MASK, true)
 }
 
-/// Who may read `path`: every allow entry carrying a read right.
+/// Who may read `path`: the owner, who can always rewrite the access list
+/// and so read, and every allow entry carrying a read right. The rule a
+/// file holding a secret is read by, which has no write check before it.
 ///
 /// # Errors
 /// [`DaclError`] when the descriptor cannot be read.
 pub fn read_grantees(path: &Path) -> Result<Vec<Grantee>, DaclError> {
-    grantees(path, READ_MASK, false)
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    Ok(read_grantees_in(&read_descriptor(&wide, SE_FILE_OBJECT)?))
+}
+
+/// [`read_grantees`] of a descriptor in hand: the owner first.
+fn read_grantees_in(view: &DescriptorView) -> Vec<Grantee> {
+    grantees_in(view, READ_MASK, true)
 }
 
 /// Whether a SID is one of the platform's own principals: SYSTEM,
@@ -142,6 +165,7 @@ pub fn is_platform_principal(sid: &SidString) -> bool {
 struct Descriptor(PSECURITY_DESCRIPTOR);
 
 impl Drop for Descriptor {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: `GetNamedSecurityInfoW` allocates the descriptor with
         // `LocalAlloc`; it is freed exactly once, here.
@@ -150,37 +174,72 @@ impl Drop for Descriptor {
 }
 
 fn grantees(path: &Path, mask: u32, include_owner: bool) -> Result<Vec<Grantee>, DaclError> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    Ok(grantees_in(
+        &read_descriptor(&wide, SE_FILE_OBJECT)?,
+        mask,
+        include_owner,
+    ))
+}
+
+/// Who may read and who may write, from an owner and a DACL already in
+/// hand. The same classification as [`read_grantees`] and [`write_grantees`],
+/// with no second query: a caller that already holds the descriptor judges
+/// that snapshot.
+///
+/// # Safety
+///
+/// `owner` is null or a valid SID, and `dacl` is null or a valid ACL, both
+/// alive for this call.
+///
+/// # Errors
+/// [`DaclError`] when the access list cannot be walked.
+#[allow(unsafe_code)]
+pub(crate) unsafe fn grantees_of(
+    owner: *mut c_void,
+    dacl: *mut ACL,
+) -> Result<(Vec<Grantee>, Vec<Grantee>), DaclError> {
+    // SAFETY: the caller upholds `view_of`'s contract for this call.
+    let view = unsafe { view_of(owner, dacl) }?;
+    Ok((
+        grantees_in(&view, READ_MASK, false),
+        grantees_in(&view, WRITE_MASK, true),
+    ))
+}
+
+/// The grantees in `view` holding a right in `mask`, the owner first when
+/// `include_owner`. This account and the platform's principals are
+/// [`Grantee::Permitted`].
+fn grantees_in(view: &DescriptorView, mask: u32, include_owner: bool) -> Vec<Grantee> {
     let me = current_user_sid().ok();
-    let classify = |s: SidString| -> Grantee {
-        let permitted = is_platform_principal(&s) || me.as_ref() == Some(&s);
+    let classify = |s: &SidString| -> Grantee {
+        let permitted = is_platform_principal(s) || me.as_ref() == Some(s);
         if permitted {
             Grantee::Permitted
         } else {
             Grantee::Other(s.as_str().to_owned())
         }
     };
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let view = read_descriptor(&wide, SE_FILE_OBJECT)?;
     let mut out = Vec::new();
     if include_owner {
-        out.extend(view.owner.map(classify));
+        out.extend(view.owner.as_ref().map(classify));
     }
-    match view.allowed {
+    match &view.allowed {
         None => out.push(Grantee::Other(
             "Everyone (no access-control list)".to_owned(),
         )),
         Some(allowed) => out.extend(
             allowed
-                .into_iter()
+                .iter()
                 .filter(|(_, ace_mask)| ace_mask & mask != 0)
                 .map(|(sid, _)| classify(sid)),
         ),
     }
-    Ok(out)
+    out
 }
 
 /// An object's owner and its allow and deny entries that apply to the
@@ -191,10 +250,15 @@ pub(crate) struct DescriptorView {
     pub(crate) owner: Option<SidString>,
     pub(crate) allowed: Option<Vec<(SidString, u32)>>,
     pub(crate) denied: Vec<(SidString, u32)>,
+    /// An entry that applies to the object and is not a plain allow or
+    /// deny: a conditional or object entry, whose grant this walk does
+    /// not evaluate. An install refuses the path rather than trusting it.
+    pub(crate) opaque: bool,
 }
 
 /// Read the owner and the DACL of the object `name` (NUL-terminated wide
 /// string) of type `object`.
+#[allow(unsafe_code)]
 pub(crate) fn read_descriptor(
     name: &[u16],
     object: windows_sys::Win32::Security::Authorization::SE_OBJECT_TYPE,
@@ -221,6 +285,18 @@ pub(crate) fn read_descriptor(
         return Err(DaclError(rc));
     }
     let _guard = Descriptor(psd);
+    // SAFETY: `owner` and `dacl` point into `psd`, which `_guard` keeps alive
+    // until this returns.
+    unsafe { view_of(owner, dacl) }
+}
+
+/// The owner and the entries of a DACL that apply to the object itself.
+///
+/// # Safety
+/// `owner` is null or a valid SID, and `dacl` is null or a valid ACL, both
+/// inside a descriptor that outlives this call.
+#[allow(unsafe_code)]
+unsafe fn view_of(owner: *mut c_void, dacl: *mut ACL) -> Result<DescriptorView, DaclError> {
     let owner = if owner.is_null() {
         None
     } else {
@@ -231,6 +307,7 @@ pub(crate) fn read_descriptor(
             owner,
             allowed: None,
             denied: Vec::new(),
+            opaque: false,
         });
     }
     let mut info = ACL_SIZE_INFORMATION {
@@ -253,6 +330,7 @@ pub(crate) fn read_descriptor(
     }
     let mut allowed = Vec::new();
     let mut denied = Vec::new();
+    let mut opaque = false;
     for index in 0..info.AceCount {
         let mut ace: *mut c_void = std::ptr::null_mut();
         // SAFETY: `index` is below the ACE count the ACL reported. `GetAce`
@@ -268,7 +346,13 @@ pub(crate) fn read_descriptor(
         }
         // SAFETY: every ACE begins with an `ACE_HEADER`.
         let header = unsafe { ace.cast::<ACE_HEADER>().read_unaligned() };
-        let into = match u32::from(header.AceType) {
+        let ace_type = u32::from(header.AceType);
+        let flags = u32::from(header.AceFlags);
+        if opaque_entry(ace_type, flags) {
+            opaque = true;
+            continue;
+        }
+        let into = match ace_type {
             ACCESS_ALLOWED_ACE_TYPE => &mut allowed,
             ACCESS_DENIED_ACE_TYPE => &mut denied,
             _ => continue,
@@ -276,13 +360,15 @@ pub(crate) fn read_descriptor(
         if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             continue;
         }
-        // SAFETY: the type says this ACE is an `ACCESS_ALLOWED_ACE` or an
+        // The type says this ACE is an `ACCESS_ALLOWED_ACE` or an
         // `ACCESS_DENIED_ACE`, which share one layout: a header, a mask, and
         // `SidStart`, the first dword of the SID that follows in the ACL.
         let entry = ace.cast::<ACCESS_ALLOWED_ACE>();
-        // Read through the raw pointer, as the header is: an ACE is
+        // SAFETY: `entry` points at an ACE of that layout inside the ACL, so
+        // its mask is in bounds. Read unaligned, as the header is: an ACE is
         // dword-aligned by contract, and the read does not depend on it.
         let ace_mask = unsafe { std::ptr::addr_of!((*entry).Mask).read_unaligned() };
+        // SAFETY: as above; this takes `SidStart`'s address and reads nothing.
         let sid = unsafe { (&raw const (*entry).SidStart).cast_mut().cast::<c_void>() };
         if let Ok(sid) = sid_to_string(sid) {
             into.push((sid, ace_mask));
@@ -292,5 +378,61 @@ pub(crate) fn read_descriptor(
         owner,
         allowed: Some(allowed),
         denied,
+        opaque,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_CALLBACK_ACE_TYPE;
+
+    /// A conditional or object entry that applies to the object is not a
+    /// grant this walk can see, so an install must refuse the path. An
+    /// inherit-only entry binds a child, not the object. Red edit: treat
+    /// a callback allow as a plain allow, and a path only a condition
+    /// makes writable passes the install.
+    #[test]
+    fn a_conditional_entry_on_the_object_is_not_evaluated() {
+        assert!(opaque_entry(ACCESS_ALLOWED_CALLBACK_ACE_TYPE, 0));
+        assert!(!opaque_entry(
+            ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+            INHERIT_ONLY_ACE
+        ));
+        assert!(!opaque_entry(ACCESS_ALLOWED_ACE_TYPE, 0));
+        assert!(!opaque_entry(ACCESS_DENIED_ACE_TYPE, 0));
+    }
+
+    /// **The owner of a secret file is one of its readers**: it can always
+    /// rewrite the access list. A file another account owns, whose list
+    /// grants only this account, names that owner; the same file owned by
+    /// this account or SYSTEM names no one. Red edit: build
+    /// [`read_grantees_in`] without the owner, and the foreign-owned file
+    /// is read.
+    #[test]
+    fn a_secret_files_owner_is_one_of_its_readers() {
+        let me = current_user_sid().expect("this account's SID");
+        let other = SidString::from_raw("S-1-5-21-1-2-3-4242".to_owned());
+        let owned_by = |owner: SidString| DescriptorView {
+            owner: Some(owner),
+            allowed: Some(vec![(me.clone(), FILE_READ_DATA)]),
+            denied: Vec::new(),
+            opaque: false,
+        };
+        let others = |view: &DescriptorView| -> Vec<String> {
+            read_grantees_in(view)
+                .into_iter()
+                .filter_map(|g| match g {
+                    Grantee::Permitted => None,
+                    Grantee::Other(sid) => Some(sid),
+                })
+                .collect()
+        };
+        assert_eq!(
+            others(&owned_by(other.clone())),
+            vec![other.as_str().to_owned()]
+        );
+        assert!(others(&owned_by(me.clone())).is_empty());
+        assert!(others(&owned_by(SidString::from_raw(SYSTEM.to_owned()))).is_empty());
+    }
 }

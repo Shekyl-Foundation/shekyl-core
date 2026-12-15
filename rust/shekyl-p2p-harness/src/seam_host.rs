@@ -5,8 +5,8 @@
 
 //! The seam's recording host.
 //!
-//! Until zone bind, the socket is [`shekyl_clearnet::listen`] with the
-//! option off: the public listener, not the connector's tests. The bytes
+//! Until zone bind, the socket is [`shekyl_clearnet::listen`]: the public
+//! listener, not the connector's tests, so the channel is Noise. The bytes
 //! on that session are what the seam delivers to the Levin handler. This
 //! host does not link epee and does not open a second admission table.
 
@@ -16,10 +16,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use shekyl_clearnet::{listen, ClearnetOption, Config, Listener, Session};
+use shekyl_clearnet::{listen, Config, Listener, Session};
 use shekyl_levin::{
-    response, BucketReader, HandshakeRequest, PortableMap, Received, COMMAND_HANDSHAKE,
-    DEFAULT_MAX_PACKET_SIZE,
+    response, BucketReader, HandshakeRequest, PortableMap, ReceiveCaps, Received, COMMAND_HANDSHAKE,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::{runtime, RuntimeBudget, ThreadName};
@@ -27,7 +26,8 @@ use shekyl_timing_engine::{EngineService, MonotonicClock, Tick};
 use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Sockets};
 
 use crate::script::{
-    script, AfterHandshake, Script, READ_PAUSE, SEND_OVER_SETTLE, SEND_QUEUE_BYTES,
+    host_caps, script, AfterHandshake, Script, READ_PAUSE, SEAM_NETWORK_ID, SEND_OVER_SETTLE,
+    SEND_QUEUE_BYTES,
 };
 use crate::transcript::{End, Event, Role, Transcript, TranscriptVersion};
 use crate::Error;
@@ -77,9 +77,8 @@ pub fn serve_seam_once(seed: u64) -> Result<SeamHost, Error> {
         Sockets::new(),
         &Config {
             listen: SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)),
-            option: ClearnetOption::Off,
             column: ConnectorId::Clearnet.column(),
-            network_id: [0x11; 16],
+            network_id: SEAM_NETWORK_ID,
             ceiling: InboundCeiling::Bounded(HOST_INBOUND_CEILING),
             handshake_within: Tick::new(HOST_HANDSHAKE_NS),
             shutdown_timeout: HOST_SHUTDOWN,
@@ -116,8 +115,17 @@ fn serve(
     let mut events = Vec::new();
     let mut end = End::Closed;
     let mut raised = false;
+    // A frame can be larger than the pre-session ceiling. The suffix waits
+    // here until the handshake parses and the ceiling lifts.
+    let mut pending = Vec::new();
     loop {
-        let framed = match read_one(&handle, &mut session, &mut reader, &mut delivered) {
+        let framed = match read_one(
+            &handle,
+            &mut session,
+            &mut reader,
+            &mut delivered,
+            &mut pending,
+        ) {
             Read::Message(framed) => framed,
             Read::Closed => break,
             Read::Failed(err) => return Err(err),
@@ -136,7 +144,7 @@ fn serve(
                 }
                 end = End::Established;
                 if !raised {
-                    reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+                    reader.complete_handshake(ReceiveCaps::new(host_caps()));
                     raised = true;
                 }
                 apply_after(&mut session, plan, &mut sent, &mut events)?;
@@ -233,6 +241,7 @@ fn read_one(
     session: &mut Session,
     reader: &mut BucketReader,
     raw: &mut Vec<u8>,
+    pending: &mut Vec<u8>,
 ) -> Read {
     let start = raw.len();
     loop {
@@ -246,17 +255,20 @@ fn read_one(
             Ok(None) => {}
             Err(err) => return Read::Failed(Error::from(err)),
         }
-        let waited: Result<Option<Vec<u8>>, tokio::time::error::Elapsed> =
-            handle.block_on(async { tokio::time::timeout(HOST_READ_WAIT, session.recv()).await });
-        match waited {
-            Err(_) => return Read::Failed(Error::new("seam host read timed out")),
-            Ok(None) => return Read::Closed,
-            Ok(Some(chunk)) => {
-                raw.extend_from_slice(&chunk);
-                if let Err(err) = reader.feed(&chunk) {
-                    return Read::Failed(Error::from(err));
+        if pending.is_empty() {
+            let waited: Result<Option<Vec<u8>>, tokio::time::error::Elapsed> = handle
+                .block_on(async { tokio::time::timeout(HOST_READ_WAIT, session.recv()).await });
+            match waited {
+                Err(_) => return Read::Failed(Error::new("seam host read timed out")),
+                Ok(None) => return Read::Closed,
+                Ok(Some(chunk)) => {
+                    raw.extend_from_slice(&chunk);
+                    pending.extend_from_slice(&chunk);
                 }
             }
+        }
+        if let Err(err) = reader.feed_pending(pending) {
+            return Read::Failed(Error::from(err));
         }
     }
 }

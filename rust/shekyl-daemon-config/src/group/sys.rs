@@ -114,17 +114,17 @@ pub(super) fn account(uid: u32) -> Result<Account, String> {
         }
         if found.is_null() {
             return BufferRead::Done(Err(format!(
-                "the daemon's account, uid {uid}, is not known to the system"
+                "this account, uid {uid}, is not known to the system"
             )));
         }
         // SAFETY: `pw_name` is null or a NUL-terminated string inside
         // `buffer`, which is live.
         let Some(name) = (unsafe { read_name(entry.pw_name) }) else {
-            return BufferRead::Done(Err(format!("the daemon's account, uid {uid}, has no name")));
+            return BufferRead::Done(Err(format!("this account, uid {uid}, has no name")));
         };
         if entry.pw_uid != uid {
             return BufferRead::Done(Err(format!(
-                "the daemon's account, uid {uid}, was reported as uid {}",
+                "this account, uid {uid}, was reported as uid {}",
                 entry.pw_uid
             )));
         }
@@ -136,7 +136,7 @@ pub(super) fn account(uid: u32) -> Result<Account, String> {
     }) {
         Ok(account) => account,
         Err(rc) => Err(format!(
-            "the daemon's account, uid {uid}, could not be read: {}",
+            "this account, uid {uid}, could not be read: {}",
             os_error(rc)
         )),
     }
@@ -272,9 +272,12 @@ mod tests {
 
     #[test]
     fn a_name_is_the_bytes_up_to_the_nul_and_empty_is_refused() {
+        // SAFETY: a C string literal is NUL-terminated and static.
         let read = unsafe { read_name(c"shekyl".as_ptr()) }.expect("a name");
         assert_eq!(read, AccountName::new(b"shekyl").unwrap());
+        // SAFETY: as above; the empty literal is its NUL alone.
         assert!(unsafe { read_name(c"".as_ptr()) }.is_none());
+        // SAFETY: `read_name` takes null as "no name" and reads nothing.
         assert!(unsafe { read_name(std::ptr::null()) }.is_none());
         assert!(AccountName::new(b"").is_none());
     }

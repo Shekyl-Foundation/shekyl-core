@@ -21,6 +21,7 @@
 use shekyl_address::Network;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::output::construct_output;
+use shekyl_crypto_pq::output_order::OutputPosition;
 use shekyl_network::GenesisTimestamp;
 use shekyl_wire::block::{Block, BlockHeader, HEADER_MINOR_VERSION};
 use shekyl_wire::transaction::{Ct, CtBase, Input, Output, Transaction, TxPrefix};
@@ -28,7 +29,7 @@ use shekyl_wire::tx_extra::{
     self, DrawCommitment, COINBASE_NONCE_BYTES, ML_KEM_768_CT_BYTES, PQC_LEAF_ENTRY_LEN,
 };
 
-use crate::recipients::{Recipient, GENESIS_TOTAL_ATOMIC};
+use crate::recipients::Recipient;
 use crate::txkey::genesis_tx_key;
 use crate::{invalid, GenesisToolError};
 use shekyl_types::{BlockHash, CurveTreeRoot, SectionRoot, TxHash};
@@ -78,7 +79,6 @@ pub fn build_genesis_tx(
     let mut commitments = Vec::with_capacity(recipients.len());
     let mut kem_blob = Vec::new();
     let mut leaf_blob = Vec::new();
-    let mut total: u64 = 0;
 
     for (i, r) in recipients.iter().enumerate() {
         // The address carries only the ML-KEM encap key; the X25519 half of
@@ -89,13 +89,15 @@ pub fn build_genesis_tx(
             .map_err(|e| invalid(format!("recipient {i} view key → X25519: {e:?}")))?;
 
         let index = u64::try_from(i).expect("recipient index fits u64");
+        // R-34: genesis places recipient `i` at output `i`. Its outputs are
+        // public and its bytes pinned (the golden KAT), so the position is
+        // fixed, not drawn from the key.
         let od = construct_output(
-            &tx_key,
+            OutputPosition::for_block_producer(&tx_key, index),
             &x25519_pk,
             &r.address.ml_kem_encap_key,
             &r.address.spend_key,
             r.amount,
-            index,
         )
         .map_err(|e| invalid(format!("construct_output for recipient {i}: {e:?}")))?;
 
@@ -120,17 +122,8 @@ pub fn build_genesis_tx(
         kem_blob.extend_from_slice(&od.kem_ciphertext_x25519);
         kem_blob.extend_from_slice(&od.kem_ciphertext_ml_kem);
         leaf_blob.extend_from_slice(&od.pqc_leaf.entry_bytes());
-
-        total = total
-            .checked_add(r.amount)
-            .ok_or_else(|| invalid("output amount sum overflows u64"))?;
     }
 
-    if total != GENESIS_TOTAL_ATOMIC {
-        return Err(invalid(format!(
-            "built output sum {total} != genesis total {GENESIS_TOTAL_ATOMIC}"
-        )));
-    }
     debug_assert_eq!(leaf_blob.len(), recipients.len() * PQC_LEAF_ENTRY_LEN);
 
     let extra = tx_extra::build_coinbase_extra(

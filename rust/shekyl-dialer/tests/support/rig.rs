@@ -27,6 +27,7 @@ use shekyl_dialer::{DialAim, Dialer};
 use shekyl_draw_rng::SplitMix64;
 use shekyl_levin::{
     GetTxpoolComplement, HandshakeRequest, NewTransactions, PeerlistEntry, PortableMap, Received,
+    ResponseTxpoolComplement,
 };
 use shekyl_p2p_session::harness::{self, Loopback, Wire};
 use shekyl_p2p_session::{
@@ -115,6 +116,7 @@ pub enum Told {
     Sync(SocketId, Command),
     Relay(SocketId, usize),
     Complement(SocketId, usize),
+    Refill(SocketId, usize),
     Probe(ProbeArrival),
 }
 
@@ -204,6 +206,10 @@ impl RelayOwner for Recorder {
         _taken: Taken,
     ) {
         self.note(Told::Complement(session.id(), request.hashes.len()));
+    }
+
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, _taken: Taken) {
+        self.note(Told::Refill(session.id(), reply.txs.len()));
     }
 }
 
@@ -432,7 +438,7 @@ pub struct Rig {
     pub layer: SessionLayer<ManualClock>,
     pub dialer: Arc<Dialer<ManualClock>>,
     pub recorder: Arc<Recorder>,
-    pub tip: watch::Sender<CoreSyncData>,
+    pub tip: watch::Sender<shekyl_p2p_session::AdvertisedTip>,
     pub timing: Handle<ManualClock>,
     wires: Mutex<mpsc::UnboundedReceiver<Wire>>,
     /// Dialed channels taken from `wires` by [`Self::opened`].
@@ -507,7 +513,10 @@ impl Rig {
             Box::new(SplitMix64::new(0x5eed)),
         ));
         let recorder = Arc::new(Recorder::default());
-        let (tip, tip_rx) = watch::channel(our_tip());
+        let (tip, tip_rx) = watch::channel(shekyl_p2p_session::AdvertisedTip {
+            sync: our_tip(),
+            caps: shekyl_levin::TipCaps::of_empty_sections(),
+        });
         let layer = SessionLayer::new(Parts {
             sockets: sockets.clone(),
             config: SessionConfig {

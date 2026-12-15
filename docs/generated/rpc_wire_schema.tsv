@@ -102,6 +102,7 @@ block_show	field	block	output_index	chain	integer
 block_show	field	block	section	chain	list of bytes
 block_show	field	block	section_body	chain	list of bytes
 block_show	field	block	draws	chain	count or null
+block_show	field	block	archival_cumulative	chain	size or null
 block_list	method		block_list	chain	list of object (block), or state missing|archived or null
 block_list	parameter	block	height	chain	list of height
 block_list	parameter	tx	prune	chain	switch, optional
@@ -138,6 +139,7 @@ block_list	field	block	output_index	chain	integer
 block_list	field	block	section	chain	list of bytes
 block_list	field	block	section_body	chain	list of bytes
 block_list	field	block	draws	chain	count or null
+block_list	field	block	archival_cumulative	chain	size or null
 block_list	field	tx	id	chain	hash
 block_list	field	tx	shard	chain	integer
 tx_show	method		tx_show	chain	object (tx), or state archived
@@ -208,7 +210,6 @@ archival_claim_show	field	archival claim	claimed	chain	list of integer
 archival_claim_show	field	archival claim	bond_total	chain	amount
 archival_claim_show	field	archival claim	failure_count	chain	count
 archival_claim_show	field	archival claim	served_epoch	chain	integer or null
-archival_claim_show	field	archival claim	slash_epoch	chain	integer or null
 archival_claim_show	field	archival claim	epoch	chain	list of object (epoch)
 archival_claim_show	field	epoch	id	chain	integer
 archival_claim_show	field	epoch	closing_height	chain	height
@@ -279,7 +280,7 @@ daemon_status	field	daemon	emission_multiplier	chain	micro
 daemon_status	field	daemon	burn	chain	micro
 daemon_status	field	daemon	burn_total	chain	amount
 daemon_status	field	daemon	stake_share	chain	micro
-daemon_status	field	daemon	txpool_count	pool	count or null
+daemon_status	field	daemon	txpool_count	pool	count
 daemon_status	field	daemon	started	status	time
 daemon_status	field	daemon	disk_free	status	size
 daemon_status	field	daemon	data_size	status	size
@@ -289,7 +290,6 @@ daemon_status	field	daemon	peer_outbound_count	status	count or null
 daemon_status	field	daemon	peer_inbound_count	status	count or null
 daemon_status	field	daemon	alt_count	status	count
 daemon_status	field	daemon	rpc_connections	status	count
-daemon_status	field	daemon	txpool_retired	status	switch
 daemon_status	field	daemon	posture	status	object (posture)
 daemon_status	field	posture	tor	status	one-of managed|operator|off
 daemon_status	field	posture	clearnet	status	one-of on|off
@@ -310,7 +310,8 @@ daemon_status	field	tor	fix	status	list of one-of restore-managed|operator|clear
 daemon_status	field	tor	onion	status	object (tor onion) or null
 daemon_status	field	tor onion	state	status	one-of publishing|reachable|unreachable
 daemon_status	field	tor onion	age	status	duration
-daemon_status	field	tor onion	cause	status	state probe-missed|uploads-refused|descriptor-missing|clock-behind or null
+daemon_status	field	tor onion	cause	status	state probe-missed|uploads-refused|descriptor-missing|clock-behind|published-elsewhere|guards-refused|guards-unfilled|network-down or null
+daemon_status	field	tor onion	directory	status	one-of held|unmatched or null
 daemon_status	field	tor	bootstrap	status	object (tor bootstrap) or null
 daemon_status	field	tor bootstrap	pace	status	one-of advancing|slow|stalled|held
 daemon_status	field	tor bootstrap	unchanged	status	duration
@@ -326,7 +327,7 @@ daemon_status	field	tor	inbound_count	peers	count
 daemon_status	field	tor	outbound_count	peers	count
 daemon_status	field	tor	peer_white_count	peers	count
 daemon_status	field	tor	peer_gray_count	peers	count
-daemon_status	field	daemon	txpool_private_count	host-only	count or null
+daemon_status	field	daemon	txpool_private_count	host-only	count
 sync_status	method		sync_status	peers	object (sync)
 sync_status	field	sync	height	peers	height
 sync_status	field	sync	target_height	peers	height
@@ -466,7 +467,6 @@ mine_status	field	mine	cause	mining-control	object (diagnostic) or null
 mine_status	field	diagnostic	code	mining-control	text
 mine_status	field	diagnostic	parameter	mining-control	map to text
 mine_status	field	diagnostic	message	mining-control	text
-mine_status	field	mine	txpool_retired	mining-control	switch
 ban_add	method		ban_add	bans	nothing
 ban_add	parameter	ban	host	bans	text
 ban_add	parameter	ban	duration	bans	duration, optional

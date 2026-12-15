@@ -29,8 +29,10 @@
 //! a span, but the effective median is clamped to `S · LTEM` (CEN-G6b,
 //! `BLOCK_WEIGHT_SURGE_FACTOR`), and the long-term median moves over a
 //! 100 000-block window. So the limit at every height a span reaches is at
-//! most `2 · S · LTEM` at the tip's successor, and that ceiling is the
-//! bound's limit: the limit in force at the connecting height, for every
+//! most [`shekyl_economics::block_weight_limit`] at `S · LTEM` (at the
+//! shipped multiple, `min(2 · S · LTEM, block_weight_max_bytes)`). That
+//! ceiling is the bound's limit: the limit in force at the connecting
+//! height, for every
 //! arrival whose height the door cannot know yet. This is CEN-A5's job
 //! re-homed as the router's admission, and CEN-A5 is bucket 3: the parse
 //! cost bound, not validity, which G6b judges.
@@ -86,8 +88,11 @@ impl ArrivalBound {
     }
 
     /// The bound for a long-term effective median of `ltem` (module docs):
-    /// the header bound plus twice the ceiling limit, the set's limit at the
-    /// surge ceiling `S · LTEM` (`2 · S · LTEM` at the shipped set).
+    /// the header bound plus twice the ceiling limit,
+    /// [`shekyl_economics::block_weight_limit`] at the surge ceiling
+    /// `S · LTEM` (`min(2 · S · LTEM, 4 000 000)` at the shipped multiple).
+    /// The maximum block weight makes it a fixed bound: no
+    /// median lifts it past twice the maximum plus the header.
     #[must_use]
     pub fn of_long_term(ltem: u64, params: &EconomicParams) -> Self {
         let ceiling_limit = shekyl_economics::block_weight_limit(
@@ -289,12 +294,38 @@ mod tests {
     #[test]
     fn the_bound_is_the_header_and_twice_the_ceiling_limit() {
         let ltem = 300_000;
-        let bound = ArrivalBound::of_long_term(ltem, &EconomicParams::default());
+        let params = EconomicParams::default();
+        let bound = ArrivalBound::of_long_term(ltem, &params);
         let header = u64::try_from(MAX_BLOCK_HEADER_SIZE).expect("fits");
         let s = shekyl_economics::block_weight::BLOCK_WEIGHT_SURGE_FACTOR;
-        assert_eq!(bound.0, header + 2 * (2 * s * ltem));
+        let limit = shekyl_economics::block_weight_limit(ltem * s, &params);
+        assert_eq!(
+            limit,
+            2 * s * ltem,
+            "the shipped multiple, under the maximum"
+        );
+        assert_eq!(bound.0, header + 2 * limit);
         assert!(bound.admits(bound.0));
         assert!(!bound.admits(bound.0 + 1), "one byte over is refused");
+    }
+
+    /// The maximum block weight fixes the bound: past the median where the
+    /// surge ceiling's limit meets it, every long-term median gives the
+    /// header plus twice the maximum, up to `u64::MAX`.
+    #[test]
+    fn the_bound_stops_at_twice_the_maximum_block_weight() {
+        let p = EconomicParams::default();
+        let header = u64::try_from(MAX_BLOCK_HEADER_SIZE).expect("fits");
+        let fixed = header + 2 * p.block_weight_max_bytes;
+        let s = shekyl_economics::block_weight::BLOCK_WEIGHT_SURGE_FACTOR;
+        // At the shipped multiple, `2 · S · LTEM` meets the maximum at
+        // `LTEM = max / (2 · S)`.
+        let meets = p.block_weight_max_bytes / (2 * s);
+        assert_eq!(ArrivalBound::of_long_term(meets, &p).0, fixed);
+        assert!(ArrivalBound::of_long_term(meets - 1, &p).0 < fixed);
+        for ltem in [meets + 1, 10 * meets, u64::MAX / 4, u64::MAX] {
+            assert_eq!(ArrivalBound::of_long_term(ltem, &p).0, fixed, "LTEM {ltem}");
+        }
     }
 
     #[test]

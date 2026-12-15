@@ -103,9 +103,13 @@ use std::time::{Duration, Instant};
 use shekyl_address::{AddressError, Network, PaymentAddress};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_encoding::EncodingError;
+use shekyl_engine_state::{JournalPayee, JournalRecipient, PaymentRequestId, SendDestination};
 #[cfg(test)]
 use shekyl_engine_state::{LedgerBlock, SendJournalBlock, WalletSafetyConstants};
-use shekyl_engine_state::{PaymentRequestId, SendDestination};
+use shekyl_tx_builder::outputs::RecipientKeys;
+use shekyl_tx_weight::GroupSize;
+
+pub use super::group_destination::GroupDestination;
 use shekyl_units::AtomicUnits;
 
 use crate::engine::{
@@ -196,12 +200,36 @@ impl ReservationId {
     }
 }
 
+/// The reservations a close waits on, split by what the caller can do
+/// about each.
+///
+/// A built reservation the caller has not submitted is the caller's to
+/// submit or discard, so it is named. A submit still running ends by
+/// itself: its verdict, or a verdict lost, hands the send to the send
+/// journal, whose lock outlives the session. So the caller waits for it.
+/// A send that reached the daemon is never counted here once its submit
+/// returns.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutstandingReservations {
+    /// Built and not submitted, in ascending id order.
+    pub unsubmitted: Vec<ReservationId>,
+    /// Submits still running.
+    pub submitting: usize,
+}
+
+impl OutstandingReservations {
+    /// Every reservation the close waits on.
+    pub fn count(&self) -> usize {
+        self.unsubmitted.len() + self.submitting
+    }
+}
+
 /// The canonical transaction id — carried in every arm of
 /// [`SubmitOutcome`], the result of [`Engine::submit_pending_tx`].
 ///
 /// The canonical [`TxHash`] from `shekyl-types`, re-exported here so the
 /// pending-tx surface keeps its `pending::TxHash` path while there is a
-/// single definition workspace-wide (`18-type-placement.mdc`: re-export,
+/// single definition workspace-wide (`118-type-placement.mdc`: re-export,
 /// never redefine). Built from raw bytes via [`TxHash::from_bytes`].
 ///
 /// Submit returns the daemon's reported tx hash. One live path cannot:
@@ -332,20 +360,28 @@ pub enum TxDestination {
     /// selection, and the sign pass decodes it again for the keys it
     /// builds the output to.
     Address(String),
-    /// This wallet's own active staking persona (`stake_in`): the payment
-    /// keys the stake engine hands over. A persona has no address, so
+    /// This wallet's own staking persona (a stake's funding): the payment
+    /// keys the stake engine hands over for the slot being staked. A persona has no address, so
     /// nothing here is encoded or parsed.
     OwnPersona(PersonaDestination),
+    /// A multisig group, its address read from the group's address file
+    /// (rule 65; R-37). [`TxRequest::check_recipients`] refuses a group on
+    /// another network, and a group whose points or KEM cannot be paid,
+    /// before any selection.
+    Group(GroupDestination),
 }
 
 impl TxDestination {
     /// What the reservation summary and the send journal record for this
-    /// destination: the address, or for a persona only the kind.
+    /// destination: the address, for a persona only the kind, and for a
+    /// group its address's fingerprint (the journal stores the address
+    /// once beside it, R-37).
     #[must_use]
     pub fn recorded(&self) -> SendDestination {
         match self {
             Self::Address(address) => SendDestination::Address(address.clone()),
             Self::OwnPersona(_) => SendDestination::OwnPersonaFunding,
+            Self::Group(group) => SendDestination::Group(group.fingerprint()),
         }
     }
 }
@@ -378,10 +414,42 @@ pub struct TxRequest {
 }
 
 impl TxRequest {
+    /// The recipients as dispatch hands them to the journal, in request
+    /// order. A group keeps its address; the journal stores it and writes
+    /// the fingerprint.
+    #[must_use]
+    pub fn journal_recipients(&self) -> Vec<JournalRecipient> {
+        self.recipients
+            .iter()
+            .map(|recipient| JournalRecipient {
+                payee: match &recipient.destination {
+                    TxDestination::Address(address) => JournalPayee::Address(address.clone()),
+                    TxDestination::OwnPersona(_) => JournalPayee::OwnPersonaFunding,
+                    TxDestination::Group(group) => JournalPayee::Group(group.address().clone()),
+                },
+                amount: recipient.amount_atomic_units.to_raw(),
+                rid: recipient.rid,
+            })
+            .collect()
+    }
+
+    /// The size of each group the request pays, in recipient order: the
+    /// fee is priced with them (R-37).
+    #[must_use]
+    pub fn group_payee_sizes(&self) -> Vec<GroupSize> {
+        self.recipients
+            .iter()
+            .filter_map(|recipient| match &recipient.destination {
+                TxDestination::Group(group) => Some(group.size()),
+                TxDestination::Address(_) | TxDestination::OwnPersona(_) => None,
+            })
+            .collect()
+    }
+
     /// The refusals that need no ledger, no daemon and no permit, run
     /// first on every build path. `network` is the wallet's own, not a
     /// daemon query. An empty recipient list, more recipients than a
-    /// transaction carries beside its change, an address that cannot be
+    /// transaction carries beside its change, a payee that cannot be
     /// paid on that network, and a `rid` the label cannot echo are each
     /// refused here, at the request, not discovered after selection and
     /// proving as a signer failure: a bad address behind an empty wallet
@@ -404,13 +472,20 @@ impl TxRequest {
             ));
         }
         for recipient in &self.recipients {
-            if let TxDestination::Address(address) = &recipient.destination {
-                if let Err(err) = PaymentAddress::decode(address, network) {
-                    return Err(SendError::InvalidRecipient {
-                        reason: recipient_reason(&err),
-                    });
-                }
-            }
+            destination_payable(&recipient.destination, network)?;
+        }
+        // A group output's label is always the sentinel
+        // (`construct_multisig_output`), so a payment request it answers
+        // could not be echoed; refused rather than dropped, as the check
+        // below refuses a `rid` that does not fit.
+        if self
+            .recipients
+            .iter()
+            .any(|r| r.rid.is_some() && matches!(r.destination, TxDestination::Group(_)))
+        {
+            return Err(SendError::InvalidRecipient {
+                reason: "a payment to a group cannot answer a payment request",
+            });
         }
         if self.recipients.iter().any(|r| {
             r.rid
@@ -421,6 +496,46 @@ impl TxRequest {
             });
         }
         Ok(())
+    }
+}
+
+/// The sentence for a payee whose keys no output can be built to: a solo
+/// address and a group share it. The address decodes, and the group stores
+/// its points, whatever those keys are; the refusal is the one output
+/// construction makes.
+const UNPAYABLE_RECIPIENT: &str = "recipient address carries keys no payment can be made to";
+
+/// Whether `destination` can be paid on `network`. An address that does not
+/// decode keeps [`recipient_reason`]. A persona's keys are derived points,
+/// so there is no user-supplied encoding to refuse.
+fn destination_payable(destination: &TxDestination, network: Network) -> Result<(), SendError> {
+    match destination {
+        TxDestination::Address(address) => {
+            let decoded = PaymentAddress::decode(address, network).map_err(|err| {
+                SendError::InvalidRecipient {
+                    reason: recipient_reason(&err),
+                }
+            })?;
+            RecipientKeys::of_address(decoded.as_address())
+                .and_then(|keys| keys.check())
+                .map_err(|_| SendError::InvalidRecipient {
+                    reason: UNPAYABLE_RECIPIENT,
+                })?;
+            Ok(())
+        }
+        TxDestination::Group(group) => {
+            if group.address().network() != network {
+                return Err(SendError::InvalidRecipient {
+                    reason: "recipient group address is for another network",
+                });
+            }
+            shekyl_crypto_pq::multisig_output::check_group_keys(group.address()).map_err(|_| {
+                SendError::InvalidRecipient {
+                    reason: UNPAYABLE_RECIPIENT,
+                }
+            })
+        }
+        TxDestination::OwnPersona(_) => Ok(()),
     }
 }
 
@@ -466,7 +581,7 @@ impl TxRecipient {
 #[derive(Clone, Debug)]
 pub struct TxRecipientSummary {
     /// Destination, as [`TxDestination::recorded`] gives it: the address
-    /// verbatim, or for a `stake_in` only that it funds this wallet's own
+    /// verbatim, or for a stake's funding only that it funds this wallet's own
     /// persona.
     pub destination: SendDestination,
     /// Amount the caller asked to send to this destination, in atomic
@@ -615,8 +730,7 @@ pub struct PendingTx {
     /// [`SnapshotId`] derived at build time from the wallet's
     /// ledger snapshot — mirrors the value stored on the
     /// engine-internal `Reservation` side. Caller-visible so
-    /// diagnostics surfaces (and Stage 4's `MempoolMonitorActor`)
-    /// can correlate handle equality across the wallet/consumer
+    /// diagnostics surfaces can correlate handle equality across the wallet/consumer
     /// boundary without reaching into engine-private state. Per
     /// `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §4 Phase 0b binding
     /// form.
@@ -777,6 +891,10 @@ pub(crate) struct InFlightSubmit {
     /// dispatch timestamp). V3.x's `ReservationTTLActor`
     /// age-from-submission policy reads this field for
     /// `in_flight` aging without trait revision.
+    //
+    // Nothing reads it yet. It is awake time, and the transaction it stamps
+    // is anchored on the chain, which goes on while the machine sleeps: the
+    // reader that ages it takes the sleep-counting clock, not `elapsed()`.
     pub submitted_at: Instant,
 }
 

@@ -55,7 +55,6 @@ struct OneReply(Value);
 impl Rpc for OneReply {
     fn post(
         &self,
-        _route: &str,
         _body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
         let bytes = json!({ "jsonrpc": "2.0", "id": 0, "result": self.0 })

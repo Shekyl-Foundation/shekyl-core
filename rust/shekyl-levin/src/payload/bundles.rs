@@ -25,7 +25,6 @@ use shekyl_portable_storage::{Section, Value};
 use super::error::Error;
 use super::get::{self, HASH_SIZE};
 use super::PortableMap;
-use crate::header::DEFAULT_MAX_PACKET_SIZE;
 use crate::ingress::hash_list_cap;
 
 /// `NOTIFY_NEW_BUNDLE`: a bundle relayed between queues.
@@ -42,22 +41,9 @@ pub const MAX_BUNDLE_BODY_REQUEST_COUNT: u64 = super::block::MAX_BUNDLE_REFERENC
 /// Encoded cap of [`RequestBundleBodies`].
 pub const CAP_REQUEST_BUNDLE_BODIES: u64 = hash_list_cap(MAX_BUNDLE_BODY_REQUEST_COUNT);
 
-/// Encoded cap of [`NewBundle`]: the packet.
-///
-/// A bundle's body is `3,193 + 1,397 ×` its set bits, and its draw count is
-/// capped at `⌊9·D / SEB⌋ + 1` (§7.4), where `D` is the drawable pairs:
-/// chain state, with no bound this crate can name at compile time. The
-/// spec's largest tabled case, `D = 3,100,000`, is 3.9 MB. So the ingress
-/// bound is the packet, as it is for the first block of a body response,
-/// and the receiver's exact-length check refuses any body its own
-/// reference does not fix.
-pub const CAP_NEW_BUNDLE: u64 = DEFAULT_MAX_PACKET_SIZE;
-
-/// Encoded cap of [`ResponseBundleBodies`]: the packet. The first held
-/// body is sent whatever its size, as [`CAP_NEW_BUNDLE`] bounds it; later
-/// ones are added under [`crate::BODIES_RESPONSE_BYTES`], the budget a
-/// block body response uses.
-pub const CAP_RESPONSE_BUNDLE_BODIES: u64 = DEFAULT_MAX_PACKET_SIZE;
+// 2015 and 2017 carry a bundle body, whose bytes grow with the drawable
+// pairs `D`. Their caps are not constants: 2015 follows this node's tip and
+// 2017 is fixed by the request it answers (`super::section_caps`).
 
 const _: () = assert!(CAP_REQUEST_BUNDLE_BODIES == 24_256);
 

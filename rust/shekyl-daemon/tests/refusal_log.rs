@@ -61,9 +61,9 @@ fn run_child_if_requested() {
 }
 
 /// The test's directory, laid out as an installer lays out a service's.
-fn workdir() -> tempfile::TempDir {
+fn workdir() -> shekyl_os_account::test_fixture::FixtureDir {
     use std::os::unix::fs::DirBuilderExt;
-    let dir = tempfile::tempdir().expect("a directory");
+    let dir = shekyl_os_account::test_fixture::tempdir().expect("a directory");
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(dir.path().join("shekyl"))
@@ -73,6 +73,43 @@ fn workdir() -> tempfile::TempDir {
         .create(dir.path().join("run"))
         .expect("the rendezvous directory");
     dir
+}
+
+/// A regular file's text, or nothing: opening a FIFO to read it would
+/// block until a writer comes.
+fn regular_file_text(path: &Path) -> String {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => std::fs::read_to_string(path).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// Wait for `child` to exit within `window`; past it, kill it and fail
+/// with `hung`, its standard error and its log file when that is a
+/// regular file (both in `dir`).
+fn exit_within(
+    mut child: std::process::Child,
+    window: std::time::Duration,
+    hung: &str,
+    dir: &Path,
+) -> std::process::ExitStatus {
+    let deadline = std::time::Instant::now() + window;
+    loop {
+        if let Some(status) = child.try_wait().expect("the child's state") {
+            return status;
+        }
+        if std::time::Instant::now() >= deadline {
+            drop(child.kill());
+            drop(child.wait());
+            panic!(
+                "{hung} after {} s\nstderr:\n{}\nlog:\n{}",
+                window.as_secs(),
+                std::fs::read_to_string(dir.join("stderr")).unwrap_or_default(),
+                regular_file_text(&dir.join("shekyld.log")),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// Run the daemon child to its exit with `args`; its exit code, its
@@ -87,7 +124,15 @@ fn run(test: &str, dir: &Path, args: &[&str]) -> (i32, String, Option<String>) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr));
-    let status = shekyl_spawn::spawn_lock::with(|| command.status()).expect("the daemon child");
+    let child = shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child");
+    // A start these tests expect refused but that comes up runs until it is
+    // killed: the window turns that into a red, not a silent hang.
+    let status = exit_within(
+        child,
+        shekyl_os_account::test_fixture::DAEMON_START,
+        "the start was not refused: it is still running",
+        dir,
+    );
     (
         status.code().expect("an exit code"),
         std::fs::read_to_string(dir.join("stderr")).unwrap_or_default(),
@@ -103,6 +148,7 @@ fn run(test: &str, dir: &Path, args: &[&str]) -> (i32, String, Option<String>) {
 /// another account can read, fails its RPC after the logger runs. Red edit:
 /// write a start's refusal to standard error alone, as `exit::refuse` did.
 #[test]
+#[allow(unsafe_code)]
 fn a_refused_service_start_leaves_its_refusal_in_the_log() {
     const NAME: &str = "a_refused_service_start_leaves_its_refusal_in_the_log";
     run_child_if_requested();
@@ -144,6 +190,87 @@ fn a_refused_service_start_leaves_its_refusal_in_the_log() {
     );
 }
 
+/// A start a store refuses on its file writes none of the daemon's state:
+/// the data directory holds the refused chain file, unchanged, the marker
+/// an earlier start wrote and the lock this start took, with no RPC file
+/// beside them. The refusal is in the log. The marker is there because the
+/// walk refuses a store with no marker before the lock, and this test is
+/// the store's own refusal, after it. Red edit: drop `Node::preflight` from
+/// the start, and the channel's files appear.
+#[test]
+fn a_start_a_store_refuses_leaves_only_its_lock_and_its_log() {
+    const NAME: &str = "a_start_a_store_refuses_leaves_only_its_lock_and_its_log";
+    const CHAIN_FILE: &str = "chain.db";
+    const FOREIGN: &[u8] = b"these bytes were never a redb database, and are not an empty file";
+    run_child_if_requested();
+    use shekyl_daemon_config::{lock, marker};
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = workdir();
+    let data = dir.path().join("data");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&data)
+        .expect("the data directory");
+    {
+        let held = lock::Lock::take(&data).expect("the lock");
+        marker::check_or_write(&held, Network::Regtest, Network::Regtest.network_id())
+            .expect("the marker");
+    }
+    std::fs::write(data.join(CHAIN_FILE), FOREIGN).expect("the foreign chain file");
+    let socket_dir = dir.path().join("socket");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&socket_dir)
+        .expect("the socket directory");
+
+    let (code, stderr, log) = run(
+        NAME,
+        dir.path(),
+        &[
+            "--data-dir",
+            data.to_str().expect("a UTF-8 path"),
+            "--rpc-socket-dir",
+            socket_dir.to_str().expect("a UTF-8 path"),
+        ],
+    );
+    assert_ne!(code, 0, "the start was refused\nstderr:\n{stderr}");
+    let expected = "the node did not start";
+    assert!(stderr.contains(expected), "stderr:\n{stderr}");
+    let log = log.unwrap_or_else(|| panic!("no log file\nstderr:\n{stderr}"));
+    assert!(log.contains(expected), "log:\n{log}");
+
+    let mut entries: Vec<String> = std::fs::read_dir(&data)
+        .expect("the data directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8")
+        })
+        .collect();
+    entries.sort();
+    let mut allowed = vec![
+        lock::LOCK_FILE.to_owned(),
+        marker::MARKER_FILE.to_owned(),
+        CHAIN_FILE.to_owned(),
+    ];
+    allowed.sort();
+    assert_eq!(entries, allowed, "stderr:\n{stderr}");
+    assert_eq!(
+        std::fs::read(data.join(CHAIN_FILE)).expect("the chain file"),
+        FOREIGN,
+        "the refused file was written"
+    );
+    assert_eq!(
+        std::fs::read_dir(&socket_dir)
+            .expect("the socket directory")
+            .count(),
+        0,
+        "a refused start bound its socket"
+    );
+}
+
 /// `--config-verify` writes nothing, a refused one included: no log file
 /// appears. The same refusal without it is in the log. Red edit: name the
 /// log file in a verify run too, and the check creates it.
@@ -178,6 +305,7 @@ fn a_refused_verify_writes_no_log_and_a_refused_start_does() {
 /// Red edit: open the log with a plain blocking append, and the child
 /// hangs on the FIFO until this test's deadline kills it (Copilot, #1439).
 #[test]
+#[allow(unsafe_code)]
 fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
     const NAME: &str = "a_refused_start_with_a_fifo_for_its_log_exits_at_once";
     /// Far beyond a refusal's few milliseconds, far below a hang's forever.
@@ -187,11 +315,8 @@ fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
     let fifo = dir.path().join("shekyld.log");
     let fifo_c = std::ffi::CString::new(fifo.to_str().expect("a UTF-8 path")).expect("no NUL");
     // SAFETY: `fifo_c` is a NUL-terminated path; mkfifo reads it only.
-    assert_eq!(
-        unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) },
-        0,
-        "the FIFO"
-    );
+    let made = unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "the FIFO");
     // A data directory that is a file: the walk refuses it before the lock.
     let data = dir.path().join("not-a-directory");
     std::fs::write(&data, b"").expect("the file in the data directory's place");
@@ -209,19 +334,13 @@ fn a_refused_start_with_a_fifo_for_its_log_exits_at_once() {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr));
-    let mut child = shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child");
-    let deadline = std::time::Instant::now() + EXITS_WITHIN;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("the child's state") {
-            break status;
-        }
-        if std::time::Instant::now() >= deadline {
-            drop(child.kill());
-            drop(child.wait());
-            panic!("the refused start hung on its FIFO log file");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    let child = shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child");
+    let status = exit_within(
+        child,
+        EXITS_WITHIN,
+        "the refused start hung on its FIFO log file",
+        dir.path(),
+    );
     let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
     assert_ne!(
         status.code(),

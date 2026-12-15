@@ -180,6 +180,46 @@ impl Drawn<'_> {
         Spender::spend_owned_drawn(Some(self.seeds), sourced, connecting, fee, recipient)
     }
 
+    /// [`Spender::spend_owned_paying`] from this spend's seeds.
+    #[must_use]
+    pub fn spend_owned_paying(
+        self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> Transaction {
+        Spender::spend_owned_paying_drawn(
+            Some(self.seeds),
+            sourced,
+            connecting,
+            fee,
+            recipient,
+            outputs,
+        )
+    }
+
+    /// [`Spender::spend_owned_with_change`] from this spend's seeds.
+    #[must_use]
+    pub fn spend_owned_with_change(
+        self,
+        sourced: Vec<Sourced>,
+        connecting: BlockHeight,
+        fee: u64,
+        recipient: &Recipient,
+        outputs: usize,
+    ) -> (Transaction, [u8; 32]) {
+        Spender::spend_owned_with_change_drawn(
+            Some(self.seeds),
+            sourced,
+            connecting,
+            fee,
+            recipient,
+            outputs,
+        )
+    }
+
     /// [`Spender::spend_coinbases`] from this spend's seeds. One transaction,
     /// one draw: the inputs share the statement, so they share these seeds.
     #[must_use]

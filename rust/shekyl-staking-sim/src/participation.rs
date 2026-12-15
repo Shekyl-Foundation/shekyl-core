@@ -271,7 +271,7 @@ mod tests {
     use crate::scenarios::baseline;
 
     fn shard(age: f64) -> Shard {
-        Shard { age }
+        Shard::new(age)
     }
 
     /// A slash exit burns exactly the posted bond and deactivates; a

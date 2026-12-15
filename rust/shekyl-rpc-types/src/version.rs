@@ -97,7 +97,83 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// `grant`, and under the five methods 4.6 added. Grant keywords are a
 /// closed set, so a 4.7 daemon refuses a ceiling or a configuration that
 /// names `enrol`, and a 4.6 reader refuses a reply that lists `enroll`.
-pub const CORE_RPC_VERSION_MINOR: u32 = 7;
+///
+/// 4.8: a block carries `archival_cumulative`, the chain's cumulative
+/// archival length through it (`WALLET_SIDE_STORE.md` `WSS-Q16`, IG-Q112;
+/// Rick, 2026-11-18): the offset a wallet needs to place a shard's
+/// transactions, read on the block read every wallet already makes, so no
+/// shard-specific query names the shards it means to bond. `null` for an
+/// alternative block. A 4.7 reader refuses a 4.8 block after the version
+/// read reports the daemon newer.
+///
+/// 4.9: the onion's cause `published-elsewhere` (`TOR_SUPERVISOR.md` §4.5;
+/// Rick, 2026-11-21): a directory holds this onion's descriptor at a counter
+/// above any this node published, so another Tor holding its key publishes
+/// it. A 4.8 reader decodes it as an onion cause it does not know.
+///
+/// 4.10: the onion's causes `guards-refused` and `guards-unfilled`
+/// (`TOR_SUPERVISOR.md` §4.4, `TSR-W1`; IG-Q114): an onion that keeps its
+/// second-layer guards is not published until they are pinned, and the
+/// status says why when a pin did not take. A 4.9 reader decodes either as
+/// an onion cause it does not know.
+///
+/// 4.11: `txpool_retired` goes from `daemon_status` and `mine_status`, and
+/// `txpool_count` and `txpool_private_count` are counts, never `null`: the
+/// pool has no file (Rick, 2026-11-28), so nothing retires it. A 4.10
+/// reader that requires `txpool_retired` refuses a 4.11 reply after the
+/// version read reports the daemon newer.
+///
+/// 4.12: the plaintext view listener holds the `view` preset alone
+/// (RT-O33, RT-W12 step 3): `tx_submit`, `block_submit`, `block_template`
+/// and `pow` (`submit`, `mining-work`) are refused on it with
+/// `grant.outside`. A wallet submits over the channel or the owner's socket.
+/// A 4.11 client that submitted on the view port is refused there; the
+/// version read is unchanged.
+///
+/// 4.13: the plaintext view listener keeps the browser boundary
+/// (`crate::endpoint::browser_boundary`; Rick, 2026-12-06). A POST whose
+/// `Content-Type` is not `application/json` is HTTP 415, and a request
+/// addressed by a name other than an IP literal or `localhost` is HTTP 421,
+/// each with a JSON-RPC error body whose diagnostic is
+/// `rpc.request.media-type` or `rpc.request.host`. A 4.12 client that posted
+/// another media type, or addressed the listener by a hostname, is refused
+/// there; the version read is unchanged.
+///
+/// 4.14: `tor.onion.age` in `daemon_status` counts the machine's sleep
+/// while the onion is `reachable` (`TOR_SUPERVISOR_LIFT_ROUND.md` §11
+/// item 3; Rick, 2026-12-05 and 2026-12-10). The figure is the age of the
+/// probe that proved the onion, and that evidence aged through every sleep
+/// since. No field, key or type changes: a 4.13 reader decodes a 4.14
+/// reply, and reads as awake time a figure that can now be longer than the
+/// node was awake. The ages of the other onion states, `tor.age` and
+/// `tor_quiet`'s age stay awake time.
+///
+/// 4.15: the onion's cause `network-down` (`TOR_SUPERVISOR.md` §4.5; Rick,
+/// 2026-12-11): while the managed Tor says it cannot reach its network, or
+/// that no directory answers, the onion is `unreachable` for this cause
+/// where it stayed `reachable` on the last probe's evidence. When Tor says
+/// it reaches its network again the onion is `publishing` until the check
+/// scheduled then comes back. A 4.14 reader decodes it as an onion cause it
+/// does not know.
+///
+/// 4.16: `tor.onion` in `daemon_status` gains `directory`
+/// (`TOR_PERSONA_HOST_ROUND.md` §1.1, `TSR-Q24`; Rick, 2026-12-10). It is
+/// `null` unless the onion is `reachable`, and then one of `held` (more
+/// than half of the directories the check counted hold this node's
+/// descriptor) or `unmatched` (the check counted no directory, so the
+/// probe alone decided). A `reachable` that rests on the probe alone is
+/// thereby told apart from one the directories agreed with. A 4.15 reader
+/// ignores the key; a 4.16 reader of a 4.15 reply reads `null`.
+///
+/// 4.17: `archival_claim_show` loses `slash_epoch`, the slash scheduler's
+/// watermark (Rick, 2026-12-13). Its one reader was the wallet's check that
+/// the watermark had reached a Release's anchor, which the L16 pin makes
+/// always true at any block the cooldown admits
+/// (`shekyl-archival-retention`'s `release_cooldown` module docs); the
+/// check is deleted at the chain rule and in the wallet with it. A 4.16
+/// reader of a 4.17 reply finds the key missing; this tree's wallet reads
+/// a 4.17 reply.
+pub const CORE_RPC_VERSION_MINOR: u32 = 17;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -111,15 +187,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 7)` is `(4 << 16) | 7` = 262151. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 17)` is `(4 << 16) | 17` = 262161. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_151);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 7);
+        assert_eq!(CORE_RPC_VERSION, 262_161);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 17);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 7);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.7");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 17);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.17");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

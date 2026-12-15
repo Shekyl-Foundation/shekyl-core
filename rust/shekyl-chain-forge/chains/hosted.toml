@@ -18,6 +18,9 @@
 # pinned by version and by each archive's SHA-256 from the release's
 # checksums file (rule 17). A changed checksum is red, never re-pinned in
 # passing.
+# Windows' archive is a zip holding `oras.exe`, every other a tar.gz holding
+# `oras`; FreeBSD and Windows were added for the redb crates' tests there
+# (2026-11-21), from the same oras_1.3.6_checksums.txt.
 #
 # Why 1.3.6 (ruled 2026-11-18): the newest release with weeks behind it
 # when CF-4a pinned it (published 2026-10-24); 1.4.0 had been out a day.
@@ -35,35 +38,105 @@ version = "1.3.6"
 [oras.sha256]
 darwin_amd64 = "844e26430aa0afe2c40fdbddafc3b39ef968a6d41955b7380684bd02907fa397"
 darwin_arm64 = "e2b25a53234e2471c5fc81936f957fa612065ab559c21834c02d8bfbc2f62b30"
+freebsd_amd64 = "f32cba18c77cb90122f5a920bea3e94f37ad738c8167e6ea1c5243463d3cce68"
 linux_amd64 = "66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0"
 linux_arm64 = "b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1"
+windows_amd64 = "ec3d19f386d5d2f0892288772d7b242475a05332aafa64b6773378ca771d76d3"
 
-# shard-fill (CF-4a, CF-R28): published twice from the same commit by
-# shekyl-test-chains' publish workflow, run 44452616267 and, after the
-# package was deleted, run 44533937333. Both gave
-# sha256:1cd48e4d42bb99fffcf7cfba79385c19a9157025bc04c2f60ff7c0687f0c1296.
+# shard-fill (CF-4a, CF-R28; corpus layout 5 from CF-3; trace version 2
+# from CF-4b; forged fees from CF-R29): published by shekyl-test-chains'
+# publish workflow, run 45071747638, at shekyl-core 30042dfc9a (pull
+# request #1524), the layers named by that commit's `forge --layers`. Every
+# forged transaction pays the standard rung served for its block and
+# passed the daemon's pool; blocks 0 to 927 are the ones pinned at CF-4b's
+# 6bef7f0fbd (run 44932808209, digest sha256:8e9fb90d…e175), and the first
+# moved block is 928, the first spend.
 [[chain]]
 name = "shard-fill"
 plan = "rust/shekyl-chain-forge/plans/shard-fill.toml"
-commit = "8ecd6093859c424ef7d1858dc894eed345009260"
-created = "2026-11-19T02:03:42Z"
+commit = "30042dfc9a37926f721a38c7a96805aa3372a1b5"
+created = "2026-11-22T18:57:07Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/shard-fill"
-digest = "sha256:1cd48e4d42bb99fffcf7cfba79385c19a9157025bc04c2f60ff7c0687f0c1296"
+digest = "sha256:6f756839f47b11e0e5fa2c0eab717c94c6f8a7a2fce0faec87a804fd63255629"
 
 [[chain.layer]]
 file = "corpus.e2"
-media_type = "application/vnd.shekyl.corpus.v4"
-size = 12829331
-sha256 = "d0976b45ea47a4821127e5798f9a282224e25f2cc9d4fea54c7dfe0739e5245e"
+media_type = "application/vnd.shekyl.corpus.v5"
+size = 12830995
+sha256 = "567446079b5b7fc911a058ee1850456b68802694a25befc6e50bf635994138f8"
 
 [[chain.layer]]
 file = "trace.e2"
-media_type = "application/vnd.shekyl.trace.v1"
-size = 95587
-sha256 = "5879def7701debf86ee6f3f4917397c2c4802f6a942a5d3deb5bde5ee40eaee2"
+media_type = "application/vnd.shekyl.trace.v2"
+size = 95718
+sha256 = "9036692e3dac3d62e1f8f9d8ca2d909129067831b112947928529557b52e3ed9"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 1163
-sha256 = "82aee296e6f7f83801d7892d173e3664d6c8115119143f89a8e3700ece6fbf80"
+sha256 = "a11f91d4025de8cd638d9d1ed3610b436a4dcf19143989ebca9a28083fbaac39"
+
+# chain-l (CF-4b; Chain L, the lifecycle chain, CHAIN_FORGE.md §4): published
+# by shekyl-test-chains' publish workflow, run 46121635148, at shekyl-core
+# a0a14fe33c (pull request #1566), then the package deleted and published
+# again from the same commit, run 46184393336, to the same digest
+# sha256:e495eb26…3755 and byte-identical layers (CF-R28). 5,210 corpus
+# records, tip 5,178, 836 transactions; every forged transaction pays the
+# standard rung served for its block and passed the daemon's pool (CF-R29).
+[[chain]]
+name = "chain-l"
+plan = "rust/shekyl-chain-forge/plans/chain-l.toml"
+commit = "a0a14fe33c870be431c85d708e758dc038cad99f"
+created = "2026-11-28T03:48:09Z"
+reference = "ghcr.io/shekyl-foundation/test-chains/chain-l"
+digest = "sha256:e495eb26f10886bc47648f4e96f3efe1804daef049639786acbd70d0c09d3755"
+
+[[chain.layer]]
+file = "corpus.e2"
+media_type = "application/vnd.shekyl.corpus.v5"
+size = 20072525
+sha256 = "9838bf0d6e041b6ccd097419cc0f4e6eaf0ef3ab41fcdcbe9bbe280533563d4e"
+
+[[chain.layer]]
+file = "trace.e2"
+media_type = "application/vnd.shekyl.trace.v2"
+size = 535786
+sha256 = "eb2b0094f0a78879304e9a04a2069b41a964fb6f110630f974f92bb6d3d2058d"
+
+[[chain.layer]]
+file = "manifest.json"
+media_type = "application/vnd.shekyl.manifest.v6+json"
+size = 4959
+sha256 = "224d2db4546dbf396796245a5276e1c112f056e138ba7a5220b56ade582b605c"
+
+# chain-m (CF-7; Chain M, the max-bundle chain): published by
+# shekyl-test-chains' publish workflow, run 48408475653, at shekyl-core
+# bb8967f8ff (pull request #1645). 1,129 ledger lines, tip 1,124, 15,280
+# transactions, four controls on branches of their own. Corpus 514,671,626
+# bytes, trace 2,152,229 bytes.
+[[chain]]
+name = "chain-m"
+plan = "rust/shekyl-chain-forge/plans/chain-m.toml"
+commit = "bb8967f8ff6f780586ce22c296b384a3d52d5700"
+created = "2026-12-09T21:15:25Z"
+reference = "ghcr.io/shekyl-foundation/test-chains/chain-m"
+digest = "sha256:39b1a27510c7e38f40d525ecfce2cb6d40f7676735e74c00bd68c87bd29ec846"
+
+[[chain.layer]]
+file = "corpus.e2"
+media_type = "application/vnd.shekyl.corpus.v5"
+size = 514671626
+sha256 = "8e59f327136e1f77bab4c8a6db779e942a7ba86385f073bec7051f33fcd897de"
+
+[[chain.layer]]
+file = "trace.e2"
+media_type = "application/vnd.shekyl.trace.v2"
+size = 2152229
+sha256 = "a19eca6315d368ee50d169143a3e4e0dc35918f1fc1a60635b2771aeea00f83c"
+
+[[chain.layer]]
+file = "manifest.json"
+media_type = "application/vnd.shekyl.manifest.v6+json"
+size = 8732
+sha256 = "7999c83286951d44a6708f75fc42b4df30d94167ae1333c714c305e380773d16"

@@ -40,7 +40,7 @@ fn home_root() -> PathBuf {
 fn platform() -> Platform {
     Platform {
         home: Some(PathBuf::from(abs("/srv/op"))),
-        service_parent: None,
+        service_parent: Some(PathBuf::from(abs("/var/lib"))),
         session_dir: None,
         service_rendezvous: None,
     }
@@ -66,17 +66,23 @@ fn codes(r: Result<DaemonConfig, Vec<Diagnostic>>) -> Vec<(Code, String)> {
 fn the_defaults_build_a_managed_tor_clearnet_node_on_mainnet() {
     let c = build_from(&[], "").unwrap();
     assert_eq!(c.network, Network::Mainnet);
-    assert_eq!(c.data_dir, home_root());
+    assert_eq!(c.data_dir, home_root().join("mainnet"));
     assert_eq!(
         c.logging.file,
-        home_root().join("logs").join("shekyld-mainnet.log")
+        home_root().join("mainnet").join("shekyld-mainnet.log")
     );
     assert_eq!(c.logging.directive().as_str(), "warn");
-    assert_eq!(c.tor, Tor::Managed { binary: None });
+    assert_eq!(
+        c.tor,
+        Tor::Managed {
+            binary: None,
+            onion_key: None
+        }
+    );
     assert!(
         matches!(&c.clearnet, Clearnet::On { listen, socks: None, advertise } if listen.len() == 1 && listen[0].port() == 11021 && advertise.is_empty())
     );
-    assert_eq!(c.rpc.admin_listen, vec!["127.0.0.1:11029".parse().unwrap()]);
+    assert!(c.rpc.channel_listen.is_empty());
     assert!(c.rpc.view_listen.is_empty());
     assert_eq!(c.rpc.connections_max.get(), 25);
     assert_eq!(c.p2p.upload_max, None);
@@ -94,7 +100,6 @@ fn explicit_paths_are_taken_as_given_and_defaults_follow_the_network() {
     assert_eq!(c.data_dir, PathBuf::from(abs("/srv/chain")));
     assert_eq!(c.logging.file, PathBuf::from(abs("/var/log/s.log")));
     assert!(matches!(&c.clearnet, Clearnet::On { listen, .. } if listen[0].port() == 12021));
-    assert_eq!(c.rpc.admin_listen[0].port(), 12029);
 }
 
 #[test]
@@ -239,6 +244,40 @@ fn a_connector_that_is_off_cannot_carry_its_endpoints_or_its_peers() {
     assert_eq!(d, vec![(Code::ValueConflict, "tor-file".into())]);
     let c = build_from(&["--clearnet", "off", "--tor", "off"], "").unwrap();
     assert!(c.offline());
+}
+
+/// **`tor-onion-key-file` is the managed Tor's, and only its.** Under
+/// `tor = managed` (the default) the path reaches `Tor::Managed`; under
+/// `tor = off` and `tor = operator` it is a conflict, as `tor-file` is. Red
+/// edit: drop either `CHILDREN` row, or the read in `managed_binary`.
+#[test]
+fn the_onion_key_file_is_the_managed_tors_alone() {
+    let key = abs("/var/lib/shekyl/onion/hs_ed25519_secret_key");
+    let c = build_from(&["--tor-onion-key-file", &key], "").unwrap();
+    assert_eq!(
+        c.tor,
+        Tor::Managed {
+            binary: None,
+            onion_key: Some(PathBuf::from(&key)),
+        }
+    );
+    let d = codes(build_from(
+        &["--tor-onion-key-file", &key, "--tor", "off"],
+        "",
+    ));
+    assert_eq!(d, vec![(Code::ValueConflict, "tor-onion-key-file".into())]);
+    let d = codes(build_from(
+        &[
+            "--tor-onion-key-file",
+            &key,
+            "--tor",
+            "operator",
+            "--tor-socks",
+            "127.0.0.1:9050",
+        ],
+        "",
+    ));
+    assert_eq!(d, vec![(Code::ValueConflict, "tor-onion-key-file".into())]);
 }
 
 #[test]
@@ -435,8 +474,8 @@ fn a_cxx_log_category_is_refused_as_a_key() {
 }
 
 /// A view listener given an address alone binds at the network's view port,
-/// the RPC port plus one (Rick, 2026-11-17); a port given is kept; the file
-/// takes the same spelling; and the admin listener still needs its port.
+/// the channel port plus one (Rick, 2026-11-17); a port given is kept; the file
+/// takes the same spelling.
 #[test]
 fn a_view_listener_without_a_port_takes_the_network_view_port() {
     let c = build_from(&["--rpc-view-listen", "127.0.0.1"], "").unwrap();
@@ -447,13 +486,35 @@ fn a_view_listener_without_a_port_takes_the_network_view_port() {
     assert_eq!(c.rpc.view_listen, vec!["127.0.0.1:2000".parse().unwrap()]);
     let c = build_from(&[], "rpc-view-listen = [\"127.0.0.1\"]\n").unwrap();
     assert_eq!(c.rpc.view_listen, vec!["127.0.0.1:11030".parse().unwrap()]);
-    assert!(build_from(&["--rpc-admin-listen", "127.0.0.1"], "").is_err());
 }
 
+/// The plaintext full-access listener is deleted (RT-W12 D7): the name is
+/// refused, on the command line and in the file, and the refusal names
+/// where its callers went. An operator's unit file gives it with its
+/// address, and that is one refusal: the address is the retired row's,
+/// not a stray word. Red edit: restore the row as public, and both starts
+/// build; or record the row as taking nothing, and the command line gains
+/// a `config.cli.syntax` for the address.
 #[test]
-fn an_ipv6_admin_listener_is_accepted() {
-    let c = build_from(&["--rpc-admin-listen", "[::1]:11029"], "").unwrap();
-    assert_eq!(c.rpc.admin_listen, vec!["[::1]:11029".parse().unwrap()]);
+fn the_admin_listener_is_refused_and_names_its_successors() {
+    for result in [
+        build_from(&["--rpc-admin-listen", "127.0.0.1:11029"], ""),
+        build_from(&[], "rpc-admin-listen = [\"127.0.0.1:11029\"]\n"),
+    ] {
+        let refusals = result.expect_err("the admin listener is refused");
+        assert_eq!(
+            refusals
+                .iter()
+                .map(|d| (d.code, d.option.clone().unwrap_or_default()))
+                .collect::<Vec<_>>(),
+            vec![(Code::NameRejected, "rpc-admin-listen".into())]
+        );
+        let text = refusals[0].to_string();
+        assert!(
+            text.contains("rpc-listen") && text.contains("rpc-view-listen"),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -723,25 +784,15 @@ fn derived_defaults_are_in_the_map_and_clearnet_off_names_no_listen() {
         None,
     )
     .unwrap();
-    for name in [
-        "data-dir",
-        "log-file",
-        "clearnet-listen",
-        "rpc-admin-listen",
-    ] {
+    for name in ["data-dir", "log-file", "clearnet-listen"] {
         assert_eq!(resolved.source(name), Some(&Source::Default), "{name}");
     }
     assert!(resolved.get("tor-file").is_none());
+    // A node run as its owner has the owner's socket, not a channel.
+    assert!(resolved.get("rpc-listen").is_none());
     assert_eq!(
         resolved.get("data-dir").map(Value::render).as_deref(),
         Some(config.data_dir.display().to_string()).as_deref()
-    );
-    assert_eq!(
-        resolved
-            .get("rpc-admin-listen")
-            .map(Value::render)
-            .as_deref(),
-        Some("127.0.0.1:11029")
     );
 
     let mut off = resolve(
@@ -760,10 +811,6 @@ fn derived_defaults_are_in_the_map_and_clearnet_off_names_no_listen() {
     build(&mut off, Network::Mainnet, RunMode::User, &platform(), None).unwrap();
     assert!(off.get("clearnet-listen").is_none());
     assert_eq!(off.source("data-dir"), Some(&Source::Default));
-    assert_eq!(
-        off.get("rpc-admin-listen").map(Value::render).as_deref(),
-        Some("127.0.0.1:11029")
-    );
 }
 
 /// A `shekyld.toml` saved by a Windows editor ends its lines with CRLF.
@@ -825,6 +872,31 @@ fn a_named_instance_needs_its_own_data_directory() {
     );
 }
 
+/// A service's data directory is its fixed root's, one per network, so
+/// `data-dir` is refused with `service`, from either surface; so is a named
+/// instance, a second node that needs a data directory of its own (Rick,
+/// 2026-12-11). Red edit: drop the run-mode rule after `taken_path` in
+/// `build`, and the given directory builds.
+#[cfg(not(windows))]
+#[test]
+fn a_service_takes_no_data_directory_and_no_instance() {
+    let conflict = |option: &str| vec![(Code::ValueConflict, option.to_owned())];
+    assert_eq!(
+        codes(build_from(&["--service", "--data-dir", "/srv/chain"], "")),
+        conflict("data-dir")
+    );
+    assert_eq!(
+        codes(build_from(&["--service"], "data-dir = \"/srv/chain\"\n")),
+        conflict("data-dir")
+    );
+    assert_eq!(
+        codes(build_from(&["--service", "--instance", "bench"], "")),
+        conflict("instance")
+    );
+    let c = build_from(&["--service", "--network", "testnet"], "").unwrap();
+    assert_eq!(c.data_dir, PathBuf::from("/var/lib/shekyl/testnet"));
+}
+
 /// The instance name's rule is the channel crate's, and `default` names
 /// the default instance (`RPC_CHANNEL.md` §7.1).
 #[test]
@@ -844,12 +916,7 @@ fn an_instance_name_outside_the_rule_is_refused_at_parse() {
 #[cfg(not(windows))]
 #[test]
 fn a_service_is_given_no_socket_directory() {
-    let paths = [
-        "--data-dir",
-        "/var/lib/shekyl",
-        "--log-file",
-        "/var/log/shekyl/shekyld.log",
-    ];
+    let paths = ["--log-file", "/var/log/shekyl/shekyld.log"];
     let mut with_dir = vec!["--service", "--rpc-socket-dir", "/run/shekyl"];
     with_dir.extend(paths);
     assert_eq!(
@@ -865,12 +932,43 @@ fn a_service_is_given_no_socket_directory() {
     assert_eq!(c.rpc.socket_dir, Some(PathBuf::from("/run/shekyl")));
 }
 
-/// The channel's listeners are any address, a wildcard included (RT-14),
-/// and `none` by default (no channel port is ruled).
+/// The channel's listeners are any address, a wildcard included (RT-14).
+/// A node run as its owner has none by default: its owner uses the socket.
 #[test]
 fn the_channel_listens_where_it_is_told_and_nowhere_by_default() {
     assert!(build_from(&[], "").unwrap().rpc.channel_listen.is_empty());
     let c = build_from(&["--rpc-listen", "0.0.0.0:28100"], "").unwrap();
+    assert_eq!(
+        c.rpc.channel_listen,
+        vec!["0.0.0.0:28100".parse::<std::net::SocketAddr>().unwrap()]
+    );
+}
+
+/// A service listens on the channel at loopback and the network's channel
+/// port by default, and its record names it (RT-W12 D7); `none` turns it
+/// off and an explicit address replaces it. Red edit: write the default
+/// whatever the run mode, and the run-as-me default above is not empty.
+#[cfg(not(windows))]
+#[test]
+fn a_service_listens_on_the_loopback_channel_by_default() {
+    let service = [
+        "--service",
+        "--network",
+        "testnet",
+        "--log-file",
+        "/var/log/shekyl/shekyld.log",
+    ];
+    let c = build_from(&service, "").unwrap();
+    assert_eq!(
+        c.rpc.channel_listen,
+        vec![std::net::SocketAddr::from((
+            std::net::Ipv4Addr::LOCALHOST,
+            Network::Testnet.ports().channel
+        ))]
+    );
+    let c = build_from(&service, "rpc-listen = \"none\"\n").unwrap();
+    assert!(c.rpc.channel_listen.is_empty());
+    let c = build_from(&service, "rpc-listen = [\"0.0.0.0:28100\"]\n").unwrap();
     assert_eq!(
         c.rpc.channel_listen,
         vec!["0.0.0.0:28100".parse::<std::net::SocketAddr>().unwrap()]
@@ -891,8 +989,6 @@ fn the_console_key_reset_is_a_services() {
         &[
             "--service",
             "--rpc-console-key-reset",
-            "--data-dir",
-            "/var/lib/shekyl",
             "--log-file",
             "/var/log/shekyl/shekyld.log",
         ],
@@ -946,8 +1042,6 @@ fn the_owning_connection_is_the_command_lines_and_not_a_services() {
                 "--service",
                 "--owning-connection",
                 "5",
-                "--data-dir",
-                "/var/lib/shekyl",
                 "--log-file",
                 "/var/log/shekyl/shekyld.log",
             ],
@@ -960,17 +1054,42 @@ fn the_owning_connection_is_the_command_lines_and_not_a_services() {
     assert_eq!(build_from(&[], "").unwrap().session.owning_connection, None);
 }
 
-/// On Windows `service` also answers the service manager, whose dispatcher
-/// is RT-W14's, so the switch is refused there as the reserved row was.
-#[cfg(windows)]
+/// A wallet binary writes no log file unless `log-file` names one (Rick,
+/// 2026-11-23), at the same filter either way, and a named file takes the
+/// `log-size-max` budget. Red edit: fall back to a default path when
+/// `log-file` is unset, and the first assertion fails.
 #[test]
-fn a_windows_start_refuses_service_until_rt_w14() {
-    let d = codes(build_from(
-        &["--service", "--data-dir", &abs("/srv/chain")],
-        &format!("log-file = '{}'\n", abs("/var/log/s.log")),
-    ));
-    assert!(
-        d.contains(&(Code::ServicePlatform, "service".into())),
-        "{d:?}"
-    );
+fn a_log_file_is_written_only_when_named() {
+    use crate::resolve::resolve;
+    let resolved = |list: &[&str]| {
+        let cli = shekyl_options::read_cli(&TABLE, list.iter().map(std::ffi::OsString::from))
+            .expect("the arguments");
+        resolve(&TABLE, Network::Mainnet, cli, Vec::new()).expect("resolved")
+    };
+    let unnamed = crate::logging_to_named_file(&resolved(&[
+        "--log-level",
+        "info",
+        "--log-category",
+        "rpc=debug",
+    ]))
+    .expect("the rows");
+    assert!(unnamed.file_sink.is_none(), "no file unless one is named");
+    assert!(unnamed.directive.as_str().starts_with("info,"));
+    assert!(unnamed
+        .directive
+        .as_str()
+        .contains("shekyl_rpc_transport=debug"));
+
+    let log_file = abs("/var/log/shekyl/wallet.log");
+    let named = crate::logging_to_named_file(&resolved(&[
+        "--log-file",
+        &log_file,
+        "--log-size-max",
+        "8MiB",
+    ]))
+    .expect("the rows");
+    let sink = named.file_sink.expect("the named file");
+    assert_eq!(sink.filename_prefix, "wallet.log");
+    assert_eq!(sink.retained_bytes, Some(8 << 20));
+    assert_eq!(named.directive.as_str(), "warn");
 }

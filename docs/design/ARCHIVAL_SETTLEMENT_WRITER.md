@@ -34,9 +34,9 @@ open now rather than wait:
 Pre-genesis, so the table is not a migration — but the *semantics* it records
 are what the outer window slashes on, and those are frozen.
 
-**Process:** [`26-sub-pr-design-discipline`](../../.cursor/rules/26-sub-pr-design-discipline.mdc).
+**Process:** [`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc).
 Disposition IDs **`SO-D1` … `SO-Dn`**, registered at birth per
-[`94-tracking-index`](../../.cursor/rules/94-tracking-index.mdc). Prefix `SO-`
+[`194-tracking-index`](../../.cursor/rules/194-tracking-index.mdc). Prefix `SO-`
 checked unique against CB/CR/CT/CW/DS/GF/LV/MR/MS/MSW/OA/PF/PR/RP/RF/SA/SH/SP/
 TJ/VG/WI/WP/WS. **`SO` rather than `SW`** — `SW`/`WS` are transpositions of each
 other and `WS-1` is a live constraint id; a prefix a reader can mis-key is a
@@ -333,18 +333,11 @@ pop round-trip.
 
 ## 6. `SO-D7` — CORRECTED 2026-08-24: the constraint was already ruled and const-asserted; only the *writer's home* was open
 
-**The opening draft presented this as a finding. It was a rediscovery, and the
-tree states it verbatim.** `constants.rs:190-199`:
-
-```rust
-// The slash fold for epoch E must not run before the response window of E's
-// last-issued challenge closes, or in-flight responses read as misses. The fold
-// runs strictly above the deadline (`failure_window.rs`), so `>=` is exact.
-const _: () = assert!(
-    CHALLENGE_RESOLUTION_BLOCKS >= CHALLENGE_RESPONSE_BLOCKS,
-    ...
-);
-```
+**The opening draft presented this as a finding. It was a rediscovery.**
+*Records-was, the tree at that round:* `constants.rs` then said the fold ran
+strictly above the deadline, so `grace >= response window` was exact.
+**Live:** epoch `E` folds in the block at `slash_deadline_height(E)`
+(`SettlementSchedule::slash_due_at`). The margin is the same one.
 
 *(Since 2026-09-30 the grace is `k · SEB` and W₂ is `SEB / 20` on
 `SettlementSchedule`, both from one epoch. **UPDATE 2026-10-01:** a window
@@ -379,9 +372,10 @@ writer lives**, and that was the genuinely open half.
 The opening draft answered it with a new event at `h_close + W₂`. Grounding
 says that is unnecessary and more expensive than the alternative:
 
-- The **slash fold already is** a scheduled per-epoch event
-  (`process_archival_slash_for_epoch`, `db_lmdb.cpp:5996`), gated on
-  `block_height > h_slash_deadline(E)` where
+- The **slash fold** is the scheduled per-epoch pass, in the block at
+  `h_slash_deadline(E)` (`SettlementSchedule::slash_due_at`). *Records-was,
+  the C++ hook:* `process_archival_slash_for_epoch` (`db_lmdb.cpp:5996`)
+  gated on `block_height > h_slash_deadline(E)` (records-was) where
   `h_slash_deadline(E) = h_close(E) + CHALLENGE_RESOLUTION_BLOCKS`.
 - It runs **20× past** `h_close + W₂`, so evidence is final by the
   const-asserted margin — the `SO-D7` requirement is met without asserting it
@@ -624,7 +618,7 @@ of them are how this round started.
    and no other doc in the tree carries it. Dropped rather than repaired: the
    substance is restated at the one site that keeps it, and a section number
    that has already drifted once is not worth pinning a second time. **The
-   replacement is a `RF-D8` grep, not another section number** — a rule-94
+   replacement is a `RF-D8` grep, not another section number** — a rule-194
    disposition ID is stable because the rule forbids renaming it, whereas a
    section number is stable only until someone inserts a section, which is
    exactly how §5.6 became unreachable. (The first cut of this fix *did*
@@ -709,7 +703,7 @@ added (Q15).
 | `SO-D5` | Prune const-assert kept, failure direction inverted in its rationale | **RULED** |
 | `SO-D6` | Reorg: recompute, **no alt twin** — derived rows delete and recompute; reverts via the existing slash revert | **CLOSED 2026-08-24** |
 | `SO-D7` | ~~Writer runs at `h_close + W₂`~~ → **writer runs inside the slash scheduler's per-epoch pass**; the `≥ W₂` constraint was already const-asserted | **CORRECTED 2026-08-24** |
-| `SO-D8` | Cross-epoch admission (response naming `E` landing in `E+1`). **Direction ratified 2026-09-13 — shape R-B:** the record names and validates its issuing block `h`, `E = epoch(h)`, deadline `h_incl ≤ h + CHALLENGE_RESPONSE_BLOCKS`; `PC-D2` reversed; dedup widens to `(P,s,E,h)`; the emission gather joins the writer in the slash pass (this doc's `SO-D7` applied to its second consumer). `SO-D8a`/`b`/`c` RULED 2026-09-16 (transcriptions of R-B / PC-D4 / SO-D7); `SO-D8d` RULED 2026-09-16 (three local layers, halt not clamp, on-chain digest REJECTED; proposal §6); `SO-D8e` RULED 2026-09-16 (proposal §7.2); Q9 carrier semantics RULED (B) same day; Q9's set-commitment bytes (PROPOSED) remain to be ruled in [`ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md`](ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md) §9. *SUPERSEDED: "and the witness-key / batching questions remain to be ruled" — Q8 and Q9 RULED 2026-09-16.* **Reconciled 2026-09-14 against `PL-D3` (PR #745):** the witness key must not be a spendable output's own key, because `PL-D3` holds only while the per-output key is published once, at spend (proposal §2.2); `SO-D8` builds on `dev` after #745 and touches none of its surfaces. The §12 hold on the writer call site stands until then. **UPDATE 2026-09-16 (Q15 RULED):** wait until SO can be written directly in Rust; no C++ mirroring. **S-CHAIN-W increment 3 landed 2026-09-15** (PR #757); DRS is one increment from a validator. Deadline and SO-D9 are surface-free E6 rows; witness verification is bound to the block/tx surface; membership and dedup wait on S-ARCH with the writer — not the whole port. Wait's load-bearing reason is re-derivation plus a second bite at a genesis-frozen wire (`h`, 117 → ~125, rule 42), not only the shim prohibition. Beacon-era §5.1 interim-writer stays closed. *SUPERSEDED: Q12 sequenced behind F5.* Q3 RULED 2026-09-16 (`DrawableSet::at_epoch_open`; drop stays in `D`; filter at settlement). **UPDATE 2026-09-16 (Q8 RULED):** dedicated non-output hybrid key from coinbase output 0's `combined_ss`; 32-B commitment under `0x0C` (not `0x0B` — no version prefix, `k × 49` B). Combined_ss does not cross the FFI. **UPDATE 2026-09-16 (Q8 pins):** `0x0C` mandatory-present (commitment 2); `combined_ss` uniqueness is a derivation requirement with a fixture; Q10 RULED: memory-only ZeroizeOnDrop; persist-encrypted REJECTED. Q12 RULED independently (proposal §7.9); Q13 writes the CEN row and does not re-open optionality. **UPDATE 2026-09-16 (Q9 RULED):** *records-was, amended below:* Merkle-root batching; fail-whole refused (authorship ≠ incidence); serve-credit is fee-less by construction; 300,000 is `get_min_block_weight` (a floor); prunable bytes count toward weight. Against `TX_WEIGHT_LIMIT` the 97-record set splits 39 / 39 / 19 (≈365 KB/block; 39:1). Unpaid inclusion and any prunable-weight discount belong to a fee-and-weight round. **UPDATE 2026-09-16 (Q10 RULED):** accept-loss; memory-only ZeroizeOnDrop ring; persist-encrypted REJECTED. File promptly; evict on inclusion; log dropped in-flight on restart. Named fallback: re-derivable `tx_key`, not persist. **UPDATE 2026-09-16 (Q13 RULED):** 0x0C content is one CEN row, five fixtures, genesis-unconditional; dedicated parser must not copy 0x0B empty-set; length is WITNESS_COMMITMENT_BYTES. **UPDATE 2026-09-16 (Q12 RULED):** 0x0C is a bare 32-B cSHAKE256 of witness_pk under shekyl/archival-witness-key-v1, independent of F5; hiding is theater (reveal publishes pk); reopen if h is removed in order to conceal the issuing block. **UPDATE 2026-09-16 (SO-D8a/b/c RULED):** transcriptions — fire gate dies, `h_close` replaced by per-challenge W₂ (`CHALLENGE_RESPONSE_BLOCKS` FOLLOWUPS discharged); dedup `(P,s,E,h)` exact-get because `h` is in the past and in the DB (what PC-D4 could not do); emission gather to slash pass (SO-D7's second consumer). **UPDATE 2026-09-16 (`SO-D8d` RULED, amended same day vs `dev@5fde3b1ce`):** three local layers — assignment equality (streamed); **persisted** local 32-B `D` digest written in the connect batch at `h_open(E)`, compared against a re-walk at every slash pass; `passes ≤ issued` backstop (strictly dominated). The harmful direction (`NonObservation → Missed`; the free exit) is layer 2's alone. Desync is a **store-invariant Fault** with a new `SI-` row (Slice C) — `poison().arm(row)` → `ConnectState::Halted`; never `CenRow`/`InvalidBlock`; the block at the slash height is unwritten *because the writer halted*, not because it is invalid. Q7 collapsed: cache drops at `h_close + W₂`; the writer is a pure function of chain data (`SO-D1` §4.2, `SO-D6`). §7.4 pin 4 reconciled by call site. On-chain `D`-digest REJECTED on four grounds (ground 3 withdrawn); issued-from-records REJECTED. Q4 is a coverage precondition (λ divergence passes layer 2). **UPDATE 2026-09-16 (Q15 residue):** #761/#762/#764 landed; falsifier unchanged and unfired (LMDB serves production; `held_by_cxx` rows). **UPDATE 2026-09-16 (review):** Q9's byte construction (proposal §7.6.1, PROPOSED) and carrier semantics (§7.6.2, OPEN — the inherited contract refuses a whole carrier on one bad vin; per-vin admission vs fail-whole + resubmission, recommendation (B)) are ruled before Slice C; Q3's drop-safety argument corrected (a dropped pair writes no row — zero bad observations, not one); fee-and-weight round now a FOLLOWUPS row. **UPDATE 2026-09-16 (`SO-D8e` RULED):** forward urn + `W₂` ring of self-contained pairs (~1.9 MB); no checkpoints — rewind replays from the hash-independent wave boundary; one `DrawableSet` live; lifetime `[h_open, h_close + W₂]`, settlement never reads it; one persisted carve-out (32-B `D` digest at `h_open`, undo-logged); ~16 MB at maturity; stateless draws-with-replacement FORECLOSED; owed `SI-10` (SI-5 exists, reuse refused) and 720-not-`D_max`. **UPDATE 2026-09-16 (Q9 amended):** Merkle-root batching SUPERSEDED same day — its isolation-at-admission premise was false under the carrier contract; ruled form is one signature per carrier over a set commitment (`cSHAKE256_32` of the length-framed records, bytes PROPOSED), **carrier fail-whole + resubmission within `W₂`** ((B) RULED; (A) per-vin admission REJECTED — free-weight channel); no inclusion paths (−22 KB/block); split 42 / 42 / 13, ≈ 347 KB/block, 42:1. **UPDATE 2026-09-17 (Q4 RESOLVED, `fix/so-q4-pin-lambda`):** `ChallengeUrn::new` reads `CHALLENGES_PER_PAIR_PER_EPOCH`; `assign_epoch` feeds that constructor; explicit λ is `#[cfg(test)]`; FOLLOWUPS `lambda_target` row removed. Open: Q9 set-commitment vectors. Q12–Q13 RULED; Q14 resolved by Q15 plus the tautology-repair prohibition. **UPDATE 2026-10-04:** Slice C AUTHORIZED, owned by this round with the writer's call site; the §12 hold lifted (proposal §8.0; `SERVE_CREDIT_VERIFIER.md` `SCV-Q3`). | **DIRECTION RATIFIED 2026-09-13 — a–e RULED 2026-09-16; placement RULED 2026-09-16 (Q15)**, consensus-visible |
+| `SO-D8` | Cross-epoch admission (response naming `E` landing in `E+1`). **Direction ratified 2026-09-13 — shape R-B:** the record names and validates its issuing block `h`, `E = epoch(h)`, deadline `h_incl ≤ h + CHALLENGE_RESPONSE_BLOCKS`; `PC-D2` reversed; dedup widens to `(P,s,E,h)`; the emission gather joins the writer in the slash pass (this doc's `SO-D7` applied to its second consumer). `SO-D8a`/`b`/`c` RULED 2026-09-16 (transcriptions of R-B / PC-D4 / SO-D7); `SO-D8d` RULED 2026-09-16 (three local layers, halt not clamp, on-chain digest REJECTED; proposal §6); `SO-D8e` RULED 2026-09-16 (proposal §7.2); Q9 carrier semantics RULED (B) same day; Q9's set-commitment bytes (PROPOSED) remain to be ruled in [`ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md`](ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md) §9. *SUPERSEDED: "and the witness-key / batching questions remain to be ruled" — Q8 and Q9 RULED 2026-09-16.* **Reconciled 2026-09-14 against `PL-D3` (PR #745):** the witness key must not be a spendable output's own key, because `PL-D3` holds only while the per-output key is published once, at spend (proposal §2.2); `SO-D8` builds on `dev` after #745 and touches none of its surfaces. The §12 hold on the writer call site stands until then. **UPDATE 2026-09-16 (Q15 RULED):** wait until SO can be written directly in Rust; no C++ mirroring. **S-CHAIN-W increment 3 landed 2026-09-15** (PR #757); DRS is one increment from a validator. Deadline and SO-D9 are surface-free E6 rows; witness verification is bound to the block/tx surface; membership and dedup wait on S-ARCH with the writer — not the whole port. Wait's load-bearing reason is re-derivation plus a second bite at a genesis-frozen wire (`h`, 117 → ~125, rule 142), not only the shim prohibition. Beacon-era §5.1 interim-writer stays closed. *SUPERSEDED: Q12 sequenced behind F5.* Q3 RULED 2026-09-16 (`DrawableSet::at_epoch_open`; drop stays in `D`; filter at settlement). **UPDATE 2026-09-16 (Q8 RULED):** dedicated non-output hybrid key from coinbase output 0's `combined_ss`; 32-B commitment under `0x0C` (not `0x0B` — no version prefix, `k × 49` B). Combined_ss does not cross the FFI. **UPDATE 2026-09-16 (Q8 pins):** `0x0C` mandatory-present (commitment 2); `combined_ss` uniqueness is a derivation requirement with a fixture; Q10 RULED: memory-only ZeroizeOnDrop; persist-encrypted REJECTED. Q12 RULED independently (proposal §7.9); Q13 writes the CEN row and does not re-open optionality. **UPDATE 2026-09-16 (Q9 RULED):** *records-was, amended below:* Merkle-root batching; fail-whole refused (authorship ≠ incidence); serve-credit is fee-less by construction; 300,000 is `get_min_block_weight` (a floor); prunable bytes count toward weight. Against `TX_WEIGHT_LIMIT` the 97-record set splits 39 / 39 / 19 (≈365 KB/block; 39:1). Unpaid inclusion and any prunable-weight discount belong to a fee-and-weight round. **UPDATE 2026-09-16 (Q10 RULED):** accept-loss; memory-only ZeroizeOnDrop ring; persist-encrypted REJECTED. File promptly; evict on inclusion; log dropped in-flight on restart. Named fallback: re-derivable `tx_key`, not persist. **UPDATE 2026-09-16 (Q13 RULED):** 0x0C content is one CEN row, five fixtures, genesis-unconditional; dedicated parser must not copy 0x0B empty-set; length is WITNESS_COMMITMENT_BYTES. **UPDATE 2026-09-16 (Q12 RULED):** 0x0C is a bare 32-B cSHAKE256 of witness_pk under shekyl/archival-witness-key-v1, independent of F5; hiding is theater (reveal publishes pk); reopen if h is removed in order to conceal the issuing block. **UPDATE 2026-09-16 (SO-D8a/b/c RULED):** transcriptions — fire gate dies, `h_close` replaced by per-challenge W₂ (`CHALLENGE_RESPONSE_BLOCKS` FOLLOWUPS discharged); dedup `(P,s,E,h)` exact-get because `h` is in the past and in the DB (what PC-D4 could not do); emission gather to slash pass (SO-D7's second consumer). **UPDATE 2026-09-16 (`SO-D8d` RULED, amended same day vs `dev@5fde3b1ce`):** three local layers — assignment equality (streamed); **persisted** local 32-B `D` digest written in the connect batch at `h_open(E)`, compared against a re-walk at every slash pass; `passes ≤ issued` backstop (strictly dominated). The harmful direction (`NonObservation → Missed`; the free exit) is layer 2's alone. Desync is a **store-invariant Fault** with a new `SI-` row (Slice C) — `poison().arm(row)` → `ConnectState::Halted`; never `CenRow`/`InvalidBlock`; the block at the slash height is unwritten *because the writer halted*, not because it is invalid. Q7 collapsed: cache drops at `h_close + W₂`; the writer is a pure function of chain data (`SO-D1` §4.2, `SO-D6`). §7.4 pin 4 reconciled by call site. On-chain `D`-digest REJECTED on four grounds (ground 3 withdrawn); issued-from-records REJECTED. Q4 is a coverage precondition (λ divergence passes layer 2). **UPDATE 2026-09-16 (Q15 residue):** #761/#762/#764 landed; falsifier unchanged and unfired (LMDB serves production; `held_by_cxx` rows). **UPDATE 2026-09-16 (review):** Q9's byte construction (proposal §7.6.1, PROPOSED) and carrier semantics (§7.6.2, OPEN — the inherited contract refuses a whole carrier on one bad vin; per-vin admission vs fail-whole + resubmission, recommendation (B)) are ruled before Slice C; Q3's drop-safety argument corrected (a dropped pair writes no row — zero bad observations, not one); fee-and-weight round now a FOLLOWUPS row. **UPDATE 2026-09-16 (`SO-D8e` RULED):** forward urn + `W₂` ring of self-contained pairs (~1.9 MB); no checkpoints — rewind replays from the hash-independent wave boundary; one `DrawableSet` live; lifetime `[h_open, h_close + W₂]`, settlement never reads it; one persisted carve-out (32-B `D` digest at `h_open`, undo-logged); ~16 MB at maturity; stateless draws-with-replacement FORECLOSED; owed `SI-10` (SI-5 exists, reuse refused) and 720-not-`D_max`. **UPDATE 2026-09-16 (Q9 amended):** Merkle-root batching SUPERSEDED same day — its isolation-at-admission premise was false under the carrier contract; ruled form is one signature per carrier over a set commitment (`cSHAKE256_32` of the length-framed records, bytes PROPOSED), **carrier fail-whole + resubmission within `W₂`** ((B) RULED; (A) per-vin admission REJECTED — free-weight channel); no inclusion paths (−22 KB/block); split 42 / 42 / 13, ≈ 347 KB/block, 42:1. **UPDATE 2026-09-17 (Q4 RESOLVED, `fix/so-q4-pin-lambda`):** `ChallengeUrn::new` reads `CHALLENGES_PER_PAIR_PER_EPOCH`; `assign_epoch` feeds that constructor; explicit λ is `#[cfg(test)]`; FOLLOWUPS `lambda_target` row removed. Open: Q9 set-commitment vectors. Q12–Q13 RULED; Q14 resolved by Q15 plus the tautology-repair prohibition. **UPDATE 2026-10-04:** Slice C AUTHORIZED, owned by this round with the writer's call site; the §12 hold lifted (proposal §8.0; `SERVE_CREDIT_VERIFIER.md` `SCV-Q3`). | **DIRECTION RATIFIED 2026-09-13 — a–e RULED 2026-09-16; placement RULED 2026-09-16 (Q15)**, consensus-visible |
 | `SO-D9` | `ERR_EPOCH_MISMATCH` (`serve_credit.rs:168`) was a tautology — `ctx.settlement_epoch` (`blockchain.cpp:5304`) was the record's own epoch (`:5124`). Ruled **(i)**: populate it at that single site from `shekyl_archival_settlement_epoch_at_height(·)` of the block whose epoch the record claims — `current_height` on the **pre-cutover R-A path** (the connecting block), the **validated issuing block `h`** under **R-B** (proposal §1 "what is ruled is the site", §2.1 item 3) — making "the record's epoch is the block's epoch" an explicit enforced rule rather than a bound on *when* implicit in `h_close`. The *site* is independent of `SO-D8`'s shape; the *operand* is not, and the two pre-FFI C++ bounds (`h_close`, `challenge_seal_on_chain`) mean (i) on the R-A operand flips exactly one block per epoch (proposal §1 "Ordering", Q14). **Implementation not yet built** and **not to be built on the C++ path** (Q15, 2026-09-16): the row lands in `shekyl-chain-rules` with the R-B cutover, operand `h`. **Prohibition:** do not repair the tautology in `blockchain.cpp` — that would be a consensus tightening on the live LMDB daemon for a path being replaced. FOLLOWUPS row. Proposal: [`ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md`](ARCHIVAL_SETTLEMENT_SO_D8_PROPOSAL.md) §1 / Q15 | **RULED 2026-09-13 — (i)**; site **re-homed 2026-09-16 (Q15)** |
 | `SO-D10` | Wiring the writer ahead of the secret draw: it reads the issued-draw index, empty until the draw lands; the walk-back skips an unobserved epoch inside a standing run; the pass fact lives on the draw's index entry; accrual follows as its own change and gates the draw (§14) | **RULED 2026-10-08** |
 | `SO-D11` | Accrual reads the settlement row (`SO-D10d`), so the emission gather moves to the slash pass (`SO-D8c`): what is credited, CEN-J15's price row, when an epoch is claimable, `SI-21`, and the cutover gate. §15 | **RULED 2026-10-09** |
@@ -839,7 +833,7 @@ live validator; the C++ daemon stays consensus, on the beacon, until
        Rust store prunes no archival table by epoch yet; when it does it
        prunes to this constant, and the walk already stops there.
      - **Now, not with the prune.** Adding the bound when the prune lands
-       would change a consensus rule at that point (rule 07).
+       would change a consensus rule at that point (rule 107).
      - **It binds only in a degraded state.** The window needs `n = 13`
        observations and the horizon leaves 26 epochs to find them in, so a
        walk is cut short only when fewer than half a pair's epochs are
@@ -1097,8 +1091,9 @@ change.
   nothing compared the Rust `RMarket` and `SigmaWork` rows with the
   daemon's before this step and nothing does after it. The two now
   differ by ruling, in timing and in content. Which families stay
-  compared is decided when that chain is re-captured from Rust, which is
-  `DEL-008`'s re-baseline.
+  compared is decided on Chain L, the corpus chain that crosses an epoch
+  (`CHAIN_FORGE.md` §12.2); the emission walk's Rust capture is a run
+  record, not a corpus.
 
 Tests: the end-to-end claim (`scenario_emission_tests`, live lane) issues
 three passed draws, asserts the pass's gather against the arithmetic,
@@ -1275,7 +1270,7 @@ This lane's increments, each its own change:
 4. **The cutover**, after the Slice C verifier lands. Split, as ruled
    2026-10-21 (Q1): 4a is staged and has no consensus effect; 4c is the
    producer, between 4a and 4b, **built 2026-10-25** (§16.11); 4b is the
-   rule-07 switch after the DRS-X flip, **built** (PR #1327). 4c's gate
+   rule-107 switch after the DRS-X flip, **built** (PR #1327). 4c's gate
    test is a bundle the producer made, admitted by 4a's verifier on a
    driven chain (round 0, F2).
    - implement the view trait on this lane's store. The view is the
@@ -1308,7 +1303,7 @@ This lane's increments, each its own change:
      passing over one that would exceed it, and passing over one that would
      crowd out the epoch earning a larger `D`. What it returns is a section
      `check_section` admits. The block template calls it;
-   - the switch, one rule-07 cutover: `validate` calls the verifier. The
+   - the switch, one rule-107 cutover: `validate` calls the verifier. The
      `passed` bit is set by an admitted record and by nothing else. The
      economy, complete-tree and slash chains run on admitted bundles, on a
      schedule long enough that the count rule, crediting at most one draw
@@ -1337,9 +1332,9 @@ files to.
 | --- | --- | --- |
 | `SO-D12a` | Is the cut of §16.3 the right one, and is the producer side a separate lane? | **Yes to both.** Increment 1 is the only one that fixes bytes, and it depends on nothing unbuilt |
 | `SO-D12b` | How the drawable set is made stable through the epoch, given a Release leaves no pre-image (§16.2 finding 1) | **Journal the pre-image.** A Rust table of released holdings keyed by the releasing height, written with the Release and undone with it, retained until the settlement of the last epoch the bond was drawable in is final. The enumerator then walks it and the slash log back to `h_open(E)`, as the proposal's §7.4 rules. Rename `at_epoch_open` to say it reads tip until that lands, or keep it unexported. The alternative, storing the set itself at `h_open(E)`, was refused in the proposal's §7.4 ("no snapshot table"); I do not recommend reopening it, though it is the simpler read |
-| `SO-D12c` | Admission before the receipt key exists (§16.2 finding 2) | **Stage increment 3** (rule 23): the checks land as tested functions, their census rows stay `pending`, and nothing on the connect path calls them until increment 4 adds the receipt check and wires all seven at once. No network-type branch: a rule that admits a carrier on one network and not another is what rule 71 refuses. The alternative is to wire increment 3 and let check 6 refuse every record, since no bond record has a receipt key; it is honest and it makes every test of checks 1 to 5 end in a refusal, so I do not recommend it. If staging is not wanted, increment 3 waits for the FN-DSA increments |
+| `SO-D12c` | Admission before the receipt key exists (§16.2 finding 2) | **Stage increment 3** (rule 23): the checks land as tested functions, their census rows stay `pending`, and nothing on the connect path calls them until increment 4 adds the receipt check and wires all seven at once. No network-type branch: a rule that admits a carrier on one network and not another is what rule 171 refuses. The alternative is to wire increment 3 and let check 6 refuse every record, since no bond record has a receipt key; it is honest and it makes every test of checks 1 to 5 end in a refusal, so I do not recommend it. If staging is not wanted, increment 3 waits for the FN-DSA increments |
 | `SO-D12d` | Who builds FN-DSA increments 2 to 4 | **A ruling, not a recommendation.** The scheme landed in #1016. This lane can take the three increments after increment 2 above, or they stay with the lane that built the scheme |
-| `SO-D12e` | The deletions of the specification's §11.1 | **Rust side in the increment that replaces each; C++ side at `DEL-008`**, as `SO-D10e` ruled. Increment 1: the leaf-path preimage, replaced by the record. Increment 2: the public urn, once the enumerator no longer shares its pair type's home; the urn's assert against the settlement count (§14.4 step 2) goes with it, and the selection vectors pin the draw after it. Increment 4: the attestation path's pass records, the anchor window, the fire height, the Rust CEN-B4 rule, and the witness root in the header under that increment's rule-42 bump. `DEL-008`: the C++ CEN-B4 verify and the beacon gate |
+| `SO-D12e` | The deletions of the specification's §11.1 | **Rust side in the increment that replaces each; C++ side at `DEL-008`**, as `SO-D10e` ruled. Increment 1: the leaf-path preimage, replaced by the record. Increment 2: the public urn, once the enumerator no longer shares its pair type's home; the urn's assert against the settlement count (§14.4 step 2) goes with it, and the selection vectors pin the draw after it. Increment 4: the attestation path's pass records, the anchor window, the fire height, the Rust CEN-B4 rule, and the witness root in the header under that increment's rule-142 bump. `DEL-008`: the C++ CEN-B4 verify and the beacon gate |
 | `SO-D12f` | Where the visible shortfall comes from. The specification's §10 stores it per block; it is also derivable from the index (`h_reveal < h`) | **Store it**, as the specification says. Deriving it is a walk of the epoch's index per block |
 | `SO-D12g` | The census: the rows for the seven checks of §9.1, and the retired-by-ruling status for CEN-J8, J9 and J10 | **Mint the rows with increment 1's design text, add the `RowStatus` arm with increment 3**, when the first successor row is implemented |
 | `SO-D12h` | The complete-tree exposure of §15.9: a complete tree that is slashed or released reads as compact afterwards, and market membership reads that flag | **Freeze the fact at the pass** (§17). The reference point is the pass, not `h_open(E)`, and a claim reaches back over the whole claim window, past the slash log's retirement |
@@ -1373,6 +1368,7 @@ rule for the prunable part of a carrier (the fee-and-weight round's).
 | `SO-D12q` | **One epoch snapshot for both streams** (Rick, 2026-11-01; item 3's S1, option 1): the value filed at `h_open(E)` holds `D` with its receipt keys and the support roster (the archive width and the members in persona order with theirs), under one digest both derivations produce (`SO-D12m`, now `-v2`). A member is a complete tree of pin 1 at `h_open(E)`. Each block's support row holds its seats; admission reads a past roster from that row with keys from the snapshot, and never rebuilds (`ARCHIVAL_SUPPORT_DRAW.md` §13.1) |
 | `SO-D12r` | **The support carry stays inside its epoch** (Rick, 2026-11-01; S2, option 1): an unfiled seat re-seats at the next usable block of the same epoch where the tree has no scheduled seat; what is still carried at the end of the usable span lapses as a non-observation; the cross-epoch sentence of `ARCHIVAL_SUPPORT_DRAW.md` §2 is struck. The carry is staged and joins the connect path at the switch, with admission (§13.2) |
 | `SO-D12s` | **A complete tree's J16 anchor is its last passed support draw** (Rick, 2026-11-01; S3, option 1), read from `archival_support_issued`'s pass bit; J16's two checks are unchanged. Lands at the switch with §16.3's J16 change, since the issued journal is written only by admission (§13.3) |
+| `SO-D12u` | **A section's bytes are bounded by the drawable sizes the receiver holds, never by a ceiling on `D`** (Rick, 2026-12-12): chain sync never asks for a block whose section can name an epoch the node holds no size for, and one function in the retention crate gives the bound, with a references-only term and a references-plus-bodies term. Design in §18 |
 | `SO-D12t` | **No shards, no support stream** (Rick, 2026-11-02, ratifying #1255's width-zero call): no support draw is made while the archive has no closed shard. By type, not by checks: the snapshot holds `Option<SupportRoster>` whose width is a `NonZeroU64`, present only when the archive at `h_open(E)` has a shard; the seats, the view's width answer and `select_support_shard` take that width. `emit`'s `NonZeroU64::new(final_count)` is the one place it is decided (`ARCHIVAL_SUPPORT_DRAW.md` §13.4) |
 | `SO-D12o` | **The draw rows retire in increment 3** (Q-D, option 1, Rick, 2026-10-21). At the boundary of `B` the store deletes `archival_block_draws` strictly below `(B − 1)·SEB + 1 − W₂`, or below `(B − 1)·SEB` when the schedule has no window. `BlockDrawsFloor` computes that height beside the Release journal's floor; the store compares and does not source it, and a read below it is SI-34. `CHALLENGE_RESPONSE_BLOCKS` is at least 1 and below `SETTLEMENT_EPOCH_BLOCKS` wherever a window exists, so the floor sits below the undo floor. Admission, increment 4, reads `h_incl − W₂ ≤ h < h_incl` and is not clipped at `h_open` |
 
@@ -1453,7 +1449,7 @@ therefore regenerates all three `GENESIS_TX` constants, and with them
 every genesis hash, the network-id vectors derived from the hash, the six
 captured chains the Rust rules replay, and the coinbase vectors in
 `shekyl-wire` and `shekyl-rpc-types`. It is the regenesis the next tag
-was going to be, landed as one rule-07 change.
+was going to be, landed as one rule-107 change.
 
 **Decisions.**
 
@@ -1487,7 +1483,7 @@ was going to be, landed as one rule-07 change.
    commitment (`commit_and_discard`,
    `rust/shekyl-ffi/src/archival_ffi/draw.rs`). No commitment and no
    secret is a C++ value: there is no C++ type for it, no parameter, and
-   no template call (rule 36, rule 20).
+   no template call (rule 36, `RULE_20_RUST_VS_CPP`).
    - Each pricing pass of a template builds a coinbase, so each pass
      draws: usually two key generations per template, at most eleven. The
      field is a fixed 32 bytes, so the passes agree on weight. The last
@@ -1545,7 +1541,7 @@ for the C++ scaffolds that lay a coinbase by hand.
 | --- | --- |
 | 3, genesis commits to 32 zero bytes | **Agreed, on two conditions.** **No code treats an all-zero commitment as absent or unset.** Zero is a valid value nobody can open; a reader that uses it as a sentinel makes genesis a special case. A test holds that the genesis block's `0x0C` parses and is carried like any other. **Height 0 issues nothing, pinned by a test:** `D` is empty at genesis, so `count(0) = 0`, and no reveal can name `h = 0`. A nothing-up-my-sleeve hash was considered and buys nothing: neither value can be opened, and zeros are obvious to a reader of the genesis block |
 | 7, seed and `h` in `0x0D` (superseded 2026-10-11, below) | **Agreed.** The transaction extra is the carrier-level slot and is in the kept prefix, which is what settlement needs. Three conditions. **Exactly once** in a `serve_credit_only` transaction and refused everywhere else, as part of that transaction's exact ordered tag grammar. **Canonical varint for `h`:** a non-minimal encoding is refused, so one carrier has one byte form. **The set commitment covers the field's content**, seed and `h` both, so the witness signature binds it; that input is in the commitment's vectors |
-| 8, the record is replaced in increment 1 (superseded: not changed by this increment, below) | **Agreed: increment 1, not 4. It is the more correct state.** The old record is the one the Rust validator admits today without checking anything, the hole the round started from; once replaced, the Rust validator admits no serve credit until increment 4 wires admission whole, which is fail-closed by construction. Nothing on the testnet gets worse: no production code signs the old record, so the C++ gate already accepts nothing real and its beacon-era fold behaves the same with or without credits. The C++ tests that drive the old record are deleted with the reason recorded (rule 15). **One condition: the C++ refusal is loud.** A typed refusal that names the retired serve-credit record and `DEL-008`, not a codec parse error that happens to fail. One line at the existing refusal site and nothing more (rule 20) |
+| 8, the record is replaced in increment 1 (superseded: not changed by this increment, below) | **Agreed: increment 1, not 4. It is the more correct state.** The old record is the one the Rust validator admits today without checking anything, the hole the round started from; once replaced, the Rust validator admits no serve credit until increment 4 wires admission whole, which is fail-closed by construction. Nothing on the testnet gets worse: no production code signs the old record, so the C++ gate already accepts nothing real and its beacon-era fold behaves the same with or without credits. The C++ tests that drive the old record are deleted with the reason recorded (rule 15). **One condition: the C++ refusal is loud.** A typed refusal that names the retired serve-credit record and `DEL-008`, not a codec parse error that happens to fail. One line at the existing refusal site and nothing more (`RULE_20_RUST_VS_CPP`) |
 
 **Decision 4, ruled (b): the commitment is drawn inside Rust's
 coinbase-extra writer, with no new C++.** No header, no parameter on
@@ -1603,7 +1599,7 @@ type**, after that type is delivered.
 The `0x0C` field, the genesis and the six recaptured chains stand.
 
 **Added to the increment: a gate on the hand-maintained C header**
-(rule 40). `scripts/ci/check_ffi_signatures.sh` asserts the coinbase
+(`RULE_40_FFI_DISCIPLINE`). `scripts/ci/check_ffi_signatures.sh` asserts the coinbase
 writers' and the relay surface's signatures from both sides: each
 declared `shekyl_*` is a Rust export with the signature the header
 states. The coinbase writer's C ABI is unchanged, since Rust's writer
@@ -2039,3 +2035,542 @@ bundle bytes.
   (`EpochClaimStanding`), and the verifier refuses an expired epoch as
   `EpochClaimExpired` at that floor before E7, so a submission is never
   refused as a missing budget row and never becomes a `ShimFault`.
+
+## 18. `SO-D12u` — a section's byte bound — RULED 2026-12-12, BUILT
+
+**Ruling (Rick, 2026-12-12).** Build the epoch-boundary clip and the
+two-part section limit under `SO-D12`. No ceiling on `D`. Before building,
+state the branch rule (§18.4), the framing rule (§18.5) and the function
+(§18.3).
+
+**Ruling on the branch rule (Rick, 2026-12-12).** Build it, with two changes:
+clamp each fork block's claimed additions at 303 transactions × 4,096
+shards, so the estimate never depends on whether an arrival check caught an
+overweight block; and state the cost of an inflated bound as what it is,
+not as majority work (§18.4). The alternative, a limit from block weight
+alone, is about 8 GB a block, which is no limit for a Pi.
+
+**Ruling (Rick, 2026-12-13).** The counts are typed and refused, never
+clamped or saturated. A pair count and a support-member count are built
+only below the most bonds can lock, so the byte bound is infallible
+(§18.3). A fork block that claims more than a valid block carries is
+refused at the claim (§18.4); this replaces the clamp above. Each refusal
+equals a consensus refusal and names its row, and a refused claim marks its
+block invalid through the path a refused promotion takes (§18.4).
+
+### 18.1 The gap
+
+A block's bundle section is outside block weight (`SCS-P21`). At connect it
+is bounded: `check_section` charges it against `section_budget(D)`, and a
+`D` the node does not hold is refused there, because every reference sits
+inside `W₂` below the including block. At arrival it is not: the stateless
+check (`SCS-P23`) is form and window only, so a section is held to
+`MAX_SECTION_REFERENCES` references and no bytes. With the 100 MB packet
+limit deleted (2026-12-06), the bodies reply (2014), the bundle notice (2015)
+and the compact block (2008) have no byte bound on their section term. The
+block-weight ceiling ruling of 2026-12-07 bounds their weight term only.
+
+### 18.2 What bounds a section, at source
+
+A section's references name blocks `h` with `h < h_incl ≤ h + W₂`, so a
+section spans at most two epochs (`W₂ < SEB`). Over those epochs let `D` be
+the largest drawable-pair count and `M` the largest support-roster size.
+
+- **Economy draws.** Each reference is charged `max(count, 1)` and the sum is
+  at most the budget `B = c·(⌊9·D/SEB⌋ + 1)` (`section_budget`, `c = 2`).
+  So the references number at most `R = min(MAX_SECTION_REFERENCES, B)`, and
+  the economy counts sum to at most `B`.
+- **Support draws are outside the budget.** `BundleKept::charge` counts the
+  economy stream only. A block seats at most one support draw per complete
+  tree (`seats_with_carry`), so each reference's support count is at most
+  `M`. Across a section the bound is tighter: a tree is scheduled
+  `SUPPORT_DRAWS_PER_EPOCH` (10) draws an epoch, and each carried seat uses
+  one unit owed by an earlier seat left unfiled, which is counted only when
+  that seat's window closes, `W₂ + 1` blocks later. Seats therefore form
+  chains with at most one seat per chain in any `W₂ + 1` blocks, and at most
+  10 chains a tree an epoch. A section's window holds at most
+  `2·10·M = 20·M` support draws, over its two epochs.
+- **Bytes.** A reference is `80 + ⌈economy/8⌉ + ⌈support/8⌉` bytes
+  (`BundleRef::encode`). A body is the witness (3,193) plus one record
+  (1,397) per set bit of either bitmap (`BundleRef::body_len`).
+
+So, with `S = min(R·M, 20·M)` support draws:
+
+```text
+references ≤ 80·R + ⌊(B + 7·R)/8⌋ + ⌊(S + 7·R)/8⌋
+bodies     ≤ 3,193·R + 1,397·(B + S)
+```
+
+**The bound is a function of `D` and `M`, not of `D` alone.** The ruling
+said "one function of `D`". Support records are outside the draw budget, so
+a `D`-only bound would refuse a valid section once complete trees exist, and
+a node that refuses one cannot sync. Both sizes come from the same drawable
+epoch (`DrawableEpoch::len` and its roster's members).
+
+At `D = 324,000` and `M = 100`: `B = 584`, `R = 500`, `S = 2,000`;
+references ≤ 41,197 B and bodies ≤ 5,206,348 B.
+
+### 18.3 The function
+
+In `shekyl-archival-retention`, beside `section_budget`:
+
+```rust
+pub trait ParamSet { const SET: ValidArchivalParams; }   // production: Shipped
+pub struct DrawablePairs<P: ParamSet = Shipped>(u64, PhantomData<P>);  // ::new(count)
+pub struct SupportMembers<P: ParamSet = Shipped>(u64, PhantomData<P>); //   -> Result<Self, PastBondable>
+pub struct DrawableSizes<P: ParamSet = Shipped> {
+    pub pairs: DrawablePairs<P>,
+    pub support_members: SupportMembers<P>,
+}
+pub struct SectionBytes { /* references(), bodies(), elements() */ }
+pub fn section_byte_bound<P: ParamSet>(sizes: DrawableSizes<P>, seb: SettlementEpochBlocks)
+    -> SectionBytes;
+pub fn bundle_byte_bound<P: ParamSet>(sizes: DrawableSizes<P>, seb: SettlementEpochBlocks)
+    -> SectionBytes;
+```
+
+- `pairs` and `support_members` are each the larger of the two epochs a
+  section can name. `elements` is the most references, and the most
+  bodies, the section can carry (`R`), so a caller adds its framing per
+  element.
+- **The counts are bounded where they enter.** A pair is a bonded shard and
+  a complete tree is a bond, and a bond locks at least the bond floor, so
+  neither count exceeds the bondable maximum `u64::MAX ÷ bond_floor_atomic`
+  (about 2.46·10¹⁰ at the shipped floor). The two constructors refuse a
+  count above it (`PastBondable`). The count enters at three places, each
+  with its own cause: an epoch's `DrawableEpoch::len` and its roster's
+  members, read from the records, are a store fault
+  (`DrawableEpochFault::PastBondable`); a branch's `P(f) + J` is the
+  branch's (`BranchSizesFault::PastBondable`, §18.4).
+- **`ValidArchivalParams` carries the proof.** `ArchivalParams::validate`
+  refuses a set whose bound at its bondable maximum passes `u64`
+  (`SectionBoundPastU64`), computed at one block an epoch, the worst
+  case for any schedule. `ValidArchivalParams::new` is the one way to
+  the validated type, and a const assertion holds the shipped set. At the
+  shipped floor the bound at the maximum is about 7·10¹⁴ bytes.
+- **The sizes carry their set** (Rick, 2026-12-13). The set is a type,
+  `ParamSet`, whose `SET` is a `ValidArchivalParams`; production reads
+  `Shipped`. The counts are held to that set's maximum and carry it, and
+  the bounds read it from the sizes, so no function takes counts and a set
+  apart: counts held to a lower floor's maximum cannot meet a bound taken
+  under another set's multiples, and two sizes under different sets cannot
+  be covered together. Each is a type error (the `compile_fail` example on
+  `DrawableSizes`, beside a twin that compiles). The marker is zero-sized,
+  so the memo carries nothing for it.
+- The references-only term is `references`, for 2008. The whole term is
+  `references + bodies`, for 2014. `bundle_byte_bound` is one bundle, for
+  2015: one reference, economy count at most the count cap, support at most
+  `M`.
+- Arithmetic is in `u128`, and the narrowing to `u64` cannot fail: the
+  counts and the bound share their set by type, and `validate` proved the
+  bound at that set's maximum.
+  `section_budget` saturates and is not copied.
+- Tests: a section `check_section` admits at its budget encodes within
+  `section_byte_bound`; the widest bundle `verify_bundle` admits (every
+  draw passed, every seat drawn) encodes at exactly `bundle_byte_bound`.
+  `check_section` does not judge support counts, so the retention crate's
+  own tests cover the support term over every admissible shape.
+
+Placement follows the cover lane's option (b): `shekyl-levin` does not
+depend on the retention crate. `SectionBytes` lives in `shekyl-types`, below
+both, and the retention crate re-exports it; the framing crate's caps take
+it. The layer that holds the sizes, the chain-sync owner, calls this
+function and hands the result to the session's reader.
+
+**Every cap is infallible** (Rick, 2026-12-13). A `SectionBytes` holds its
+references and bodies together to `SECTION_BYTES_MAX`, a third of `u64`,
+and its elements to `MAX_SECTION_REFERENCES`; `validate` refuses a set whose
+bound at the bondable maximum passes it (`SectionBoundTooLarge`). Each cap
+(2008, 2014, 2015) adds a section's references and its bodies at most once
+each, so `k`, the most sections a cap adds together, is 1. The proof bounds
+each part by the whole maximum, so it counts each part once, two thirds of
+`u64` at most. The framing crate const-asserts each cap at both parts at
+`SECTION_BYTES_MAX` and every element: its fixed parts (the block and its
+transactions under the weight maximum, `BODIES_RESPONSE_BYTES`, and the
+framing) fit in the third left. Every formula grows with each part, so no
+section gives more. The 2017 cap is over a 2016's references, a list typed
+to at most `MAX_SECTION_REFERENCES` (`AskedBundles`), each body at most
+`BundleRef::MAX_BODY_LEN`; the runtime const-asserts the largest such
+answer inside `u64`. `CapTooLarge`, its fault arm, `TipCaps::at`'s `Result`
+and `SectionBound` are gone.
+
+### 18.4 The clip, and a branch that crosses an epoch boundary
+
+**The clip.** Chain sync asks for a block's body only when the node holds
+sizes for every epoch that block's section can name. An epoch `E′` opens at
+`o = h_open(E′)`. Block `o`'s section names only blocks below `o`, so `o`
+itself is always requestable; a block above `o` needs `E′`'s sizes.
+
+Built for the local chain: a span that extends the local tip stops at the
+first epoch opening above it (`plan_bodies`, `section_clip`). Once `o`
+connects, `E′` is held and the next span runs on. The request states where
+the span lies (`SpanOn`): on the local chain, or on a branch below the tip.
+Either way the blocks asked for are one `IncludingBlocks`, lowest through
+highest, which is what `span_section_sizes` takes. A branch's fork is the
+header tree's placement of the span, and that placement is height 0 when
+the branch's base is genesis; those bodies are still asked for.
+
+On a branch the clip is the same rule over what the node holds of the
+branch. An epoch the branch opens at `o` above the fork is estimated from
+the branch blocks below `o` (below), so it is held once the entry has taken
+them, whether or not it has taken `o`. A branch span therefore stops at the
+first opening above the first branch block the entry has not taken
+(`branch_taken`). `SpanOn::Branch` names the highest block of that taken
+run, `held`, from which the session reader reads the branch back to the
+fork.
+
+**Where `E′`'s sizes come from before `o` connects.** `D(E′)` is the pairs
+held after `o` connects, counting only bonds that joined before `E′` (pin 1,
+`drawable.rs`). Three facts make an upper bound computable from what the
+node holds:
+
+1. a bond's join epoch is the epoch of the block that connects it
+   (`Transition.epoch`, `epoch_at_height(connecting)`);
+2. after a join nothing adds a pair to a bond: a slash removes shards, a
+   Release empties the record, a Reinstate changes no holdings, and
+   `HoldingsUpdate` is refused (`drawable.rs`);
+3. the slash log and the Release journal are kept at least `D_max` deep
+   (`reorg.rs`, SCW-7).
+
+So for a chain that leaves the node's recorded chain at fork point `f`, with
+`f < o`:
+
+```text
+D(E′) ≤ P(f) + J(f+1 .. o−1)
+M(E′) ≤ T(f) + K(f+1 .. o−1)
+```
+
+where `P(f)` and `T(f)` are the pairs and complete trees held at `f`: those
+held at the tip, plus those the journals show removed above `f`. They take
+no join-epoch filter and no closed-and-final filter: each filter only lowers
+the true figure. `J` and `K` are the shard counts, and the complete-tree
+joins, of the JoinMarket posts in that chain's bodies from `f + 1` to
+`o − 1`. Block `o`'s own joins belong to `E′ + 1`. The overcount is the main
+chain's own joins above `f`.
+
+**A claim no valid block makes is refused.** `ClaimedJoins::of_block`
+returns a `Result` and checks the facts a valid block holds to, in this
+order, naming the first one broken (`ClaimRefused`):
+
+| Fact | Consensus refusal (`ClaimRefused::verdict`) | Reachable when the claim is read |
+|---|---|---|
+| at most `MAX_BLOCK_TXS` (303) transactions | CEN-F14 at the block: 304 of CEN-H3's lightest transactions weigh past the shipped maximum, the most any network's limit reaches | yes: judged at promotion, against the view |
+| at most one bond post a transaction | CEN-H6 at the transaction | only for a body that did not pass `form`, which judges it before the alt row |
+| a compact post names at least one shard | CEN-J14 at the post's input (`ShardSetCompactEmpty`) | yes: judged at promotion, against state |
+| a compact post names at most `MAX_HOLDINGS_SHARDS` (4,096) shards | CEN-J14 at the post's input: the post does not convert to the vin J14 verifies | no, for a decoded transaction: the wire's `Holdings::read` refuses it |
+
+Once they hold, a block's claim is at most 1,241,088 shards and 303
+complete trees (`ClaimedJoins::CEILING`), and the claim is the exact sum
+of its posts: no saturation and no clamp. The posts are read before the
+branch is verified, and the check keeps the estimate from depending on
+whether an arrival check ran. A block's body is bound to its header
+(CEN-G2 first in `form`; `bind_body` at sync; the store's re-check on
+`alt_block_bodies`), so a refused claim proves that block invalid.
+
+**A refused claim invalidates its block** (Rick, 2026-12-13). Each fact is
+a consensus refusal, never a stricter one, so the refusal is the block's
+verdict, and the block is refused through the path a refused promotion
+takes (`Outcome::PromotionRefused`, `refuse_stored`): it and its
+descendants are marked invalid in the header tree, the served set is
+pruned, `H*` is selected again and drops to the best valid chain, and the
+session that supplied the block is closed with `CloseCause::BlockRefused`
+when it is still open. That close is a local close: no ban and no score is
+recorded, and the peer may reconnect. An honest peer can hold such a block
+as an alt row and serve it in good faith, since CEN-F14 and CEN-J14 are
+judged at promotion; it is closed as an honest supplier of a refused
+promotion's block is. The session the request was planned for was never
+asked and is not blamed. The block's alt row is left in place, as the
+store's single writer is the entry: a switch that reached it would refuse
+it (CEN-K5) and drop its suffix, and `retire_alt_blocks` drops it below the
+reorg cap. Without this an attacker who mined one such block on a branch
+heavier than ours would hold `H*` on a span that never caps, and body sync
+would stop for good.
+
+- **The main chain needs no estimate.** A span stops at `o`, and the tip
+  caps name only epochs the tip has opened (§18.5). The bound above is
+  needed only for a branch.
+- **A branch below the tip.** `plan_bodies` starts at the fork's child, and
+  the branch's blocks are stored as alt rows with their bundle bodies as
+  they arrive (`hold_alt_bodies`; a block-body reply carries both). The
+  switch promotes a branch at the first block whose cumulative difficulty is
+  strictly greater than the recorded tip's (K6, `fork_choice`), within the
+  reorg cap. The bodies up to `o` need only epochs opened at or below `f`,
+  which the node holds, so they arrive. Once `f + 1 .. o − 1` are taken, the
+  bound for `E′` is computed from their alt rows, and the walk continues
+  past `o`. Nothing waits on promotion, so the branch is neither stranded
+  nor unbounded. The reorg cap is below an epoch (SPR-9), so a branch within
+  it crosses at most one opening above `f` before promotion; the estimate
+  takes any opening above `f` all the same.
+- **What an inflated bound costs.** `J` and `K` read posts that are not yet
+  verified, so a branch can inflate its own bound with joins that fail at
+  promotion. That costs work, not a majority. The model asks for a branch's
+  bodies only once its proved headers outweigh the recorded chain from `f`
+  (the recorded blocks above `f`, and one more), within the reorg cap
+  (`tree.rs`, `select`). Every block whose claims count is a block of proved
+  work, and each inflates `D` by at most 1,241,088 pairs and `M` by at most
+  303 trees (`ClaimedJoins::CEILING`). The inflated bound applies only to
+  that branch's spans.
+
+**Why not a bound from weight alone.** A block holds at most
+`MAX_BLOCK_TXS` (303) transactions, one bond post each, of at most
+`MAX_HOLDINGS_SHARDS` (4,096) shards: 1,241,088 pairs a block. Over the
+720-block reorg cap that is 893,583,360 pairs. The section budget at that
+`D` is 1,608,452 draws, about 2.25 GB of records a block, and the support
+term for 218,160 more trees is about 6.1 GB: about 8.3 GB a block. It is a
+bound, but no floor device holds it.
+
+**Two new reads, no new rule.** `P(f)` walks the journals back to `f`,
+where today's walk-back stops at an epoch's open. `J` and `K` scan alt-row
+transactions for JoinMarket posts. No table or consensus rule is added.
+
+**Built.** `branch_span_section_sizes(view, fork, branch, blocks, rule_set,
+memo)` in `shekyl-chain-rules` (`archival/branch.rs`) takes the claims of
+the branch blocks from `f + 1`, `branch[i]` for `f + 1 + i`. An epoch that
+opened at or below `f` is read as `span_section_sizes` reads it; one that
+opens above `f` is `P(f) + J` and `T(f) + K`. Both reads use the snapshot's
+next block as their horizon, not the span's last block: a span that ends at
+a later opening still rebuilds an epoch the tip retains. The journals'
+floors are the ones that next block would read. Claims that stop below an
+opening the span names are `BranchSizesFault::Unheld`, never sizes that
+leave a block's joins out. `ClaimedJoins` is one block, refused at
+`of_block` past what one block carries; the sum across blocks is
+`ClaimedTotal`, typed as the two counts and refused past the bondable
+maximum, never held to one block. The store and the rules share no code, so the caller composes
+the claims: `AltChain::build` from `held`, each entry's `alt_block_bodies`,
+and `ClaimedJoins::of_block` over its transactions. `MAX_BLOCK_TXS` moved to
+`shekyl-wire` beside `MIN_TX_WEIGHT`, and `shekyl-levin` re-exports it. The
+epoch range `[first − W₂, last)` is `section_epochs`, the one range both
+size reads fold.
+
+### 18.5 The framing layer
+
+Four commands carry a section term, and each cap moves with chain state:
+2008 and 2015 follow the tip; 2014 and 2017 follow the request in flight.
+The caps reach the session reader in two ways:
+
+- **The tip caps (2008, 2015) ride the advertised tip.** The watch that
+  carries the sync data a session advertises, at the handshake and at each
+  timed sync, carries the tip caps beside it. Both are built from one read
+  snapshot: the tip, and `tip_section_sizes` at that tip. `complete_handshake`
+  takes the caps, so every session is established with real caps and none
+  has an unset one. A reader takes its caps from the same watch value it
+  advertises from. The caps covering a height are therefore in force before
+  that height is advertised, which the sender's gate below keys on, and no
+  ordering has to be kept.
+
+  **A session's caps never drop below those at a tip it advertised while
+  its peer may still be sending against that tip** (ruled 2026-12-13). A
+  reorg onto a shorter chain that has not reached an opening the old chain
+  had lowers this node's caps at once, while the peer's gate still holds
+  the higher tip the session advertised and sends that chain's blocks. So
+  the session reads at the larger of the caps at this node's tip and those
+  at every advertised tip not yet released, each command's cap the
+  largest. Every advertisement (the handshake, the answer to the peer's
+  1002, the session's own 1002) is released by the response to the first
+  1002 the session sends after it. Messages on a session arrive in order,
+  so the peer answers that 1002 only after reading the advertisement, and a
+  block it sent against the older tip has arrived by then. Answering the
+  peer's 1002 releases nothing at once: a block the peer sent before
+  reading the answer may still be on the wire. A 1002 already outstanding
+  when a tip is advertised does not release it either, since the peer may
+  answer that 1002 before reading the newer tip. The cost is a floor that
+  can stay up one timed-sync interval longer than the peer needs it. One
+  own 1002 is outstanding at most, so the held tips fold into three caps
+  and nothing a peer sends grows the state. A session established after
+  the reorg advertised only the new tip and never holds the old caps. Only this
+  node's own facts set the floor: its tips, and what it advertised. Nothing
+  a peer or a side branch says raises it. Caps over the main chain and the
+  held branches within the reorg cap were rejected: a branch's sizes are
+  estimated from bond posts not yet verified, and one orphaned side block
+  full of posts would raise every session's caps. Caps that only rise over
+  a session's life were rejected too: they never release.
+
+  *Accepted, not covered:* a fork race across an opening where both chains
+  are past it but hold different `D`. The caps follow this node's branch.
+  A block on the other branch exceeds them only with a near-ceiling weight
+  and a section past the worst case at this node's `D`. Such a session
+  closes without penalty and reconnects; the node still learns the branch
+  through headers, and asks for its bodies under the branch rule (§18.4).
+  Covering it would need branch-derived caps for every session, which is
+  the inflation rejected above.
+- **The solicited caps (2014, 2017) travel with the request.** The cap is in
+  force before the request leaves and is cleared when its answer is
+  delivered. A separate setter would race the answer. With no request in
+  flight, the handshake cap applies, so an unsolicited 2014 or 2017 closes
+  at its header instead of being buffered and refused afterwards.
+
+`SECTION_ENVELOPE` is deleted, with its assertion. The largest admitted
+payload and the receive buffer are per-reader figures. Decode takes the cap
+in force through the reader. Encode checks only the fixed caps. A section
+command's size is bounded by what it carries (a connected block, an
+admitted bundle, held bodies) and by the sender's gate, and the cap that
+judges it is the receiver's, set from the receiver's own tip, not the
+sender's.
+
+- **Which sizes set the 2008 and 2015 caps.** At tip `t`, the next block
+  names only connected blocks. Peers still relay blocks this node already
+  holds: the tip it connected from another peer, and competing blocks in a
+  fork race. Those can be up to the reorg cap `L` below the tip, and a block
+  lower than that cannot become this node's chain. The cap is the bound at
+  the largest sizes over the epochs the including blocks from `t + 1 − L`
+  through `t + 1` can name, both ends included (`tip_section_sizes`, an
+  `IncludingBlocks`). The block above the tip is one of them: when `t` is
+  an epoch opening, that block is the first whose section names the new
+  epoch, and the tip's own window does not. Every one of those epochs is opened
+  at `t`, so no estimate is needed. `D` and the roster can fall at a
+  rollover. The reach-back keeps the old epoch's sizes for `L` blocks
+  after, so the network does not close on its own relays at each boundary.
+  It is a pure function of the tip, recomputed when the tip moves. 2008
+  takes the references-only term plus the weight ceiling; 2015 takes
+  `bundle_byte_bound`.
+- **The sender gates 2008 and 2015 by the peer's tip window.** The
+  window is the one `tip_section_sizes` reads. A node sends a relay when
+  `tip_covers_section` says that window holds every epoch the section names
+  (`relay.rs`, `Relayed::reaches`, over the model's claimed count). A block's
+  section names the epochs of the blocks below it; a bundle names its
+  block's epoch. A session with no claim yet is sent neither. The claim is
+  the count the peer last advertised, at the handshake or a timed sync, so
+  it lags the peer's tip. A peer behind inside the window still holds those
+  epochs, so blocks mined in a row reach it. A gate on the peer holding the
+  parent would withhold every block but the first of such a run, and a peer
+  kept that far behind cannot admit a transaction that spends from those
+  blocks. A peer whose tip has moved past the window has dropped an epoch
+  the section still names. Sizes can fall at that rollover, and the relay
+  would exceed the cap the peer sets, so it is withheld. Sharing the epoch
+  number is not enough: two tips in one epoch can sit on opposite sides of
+  the window. Without any gate, `fan_out` sends every new block to every
+  session, and a node an epoch behind would close every session at each
+  block. A peer that overstates its height loses only its own relays. Two
+  forks at the same heights can still hold different drawable sizes, and
+  the gate cannot see that: it is the fork race accepted above, not
+  covered. The receiver cannot gate for itself, because it reads the height
+  only after it admits the payload.
+- **Over the cap: close, never skip.** Skipping needs a drain state in the
+  reader. It would also spend the bandwidth the cap exists to bound, on a
+  declared length the peer chose. With the sender's gate, an unsolicited
+  message over the cap is invalid, or from a sender that ignored the gate.
+  The session is closed with a cause that carries no penalty, and the peer
+  may reconnect.
+- **2014, the body span.** One span is in flight per session, and the next
+  is planned only once the last is answered or past its deadline; a new
+  `H*` leaves a span in flight in place, so its answer is judged against
+  the span it answers and read at that span's cap. The reader holds one
+  slot for it. Only a notification is an answer and spends a cap; an
+  answer command framed as an invoke or a response is refused by the
+  session and spends none. Its cap comes
+  from the sizes of the epochs its blocks can name, which the clip
+  guarantees the node holds. `body_budget_bytes` charges each block's
+  references and bodies against `BODIES_RESPONSE_BYTES`: the first block
+  goes out whatever its size, and later ones only while the sum fits. An
+  answer's charged bytes are therefore at most the larger of
+  `BODIES_RESPONSE_BYTES` and one largest block body, which is the weight
+  term plus `references + bodies` at those sizes; per-block framing comes on
+  top. Every legal answer fits, so an answer over the cap closes the session
+  as a form fault.
+- **2017, the bundle bodies.** A request names references the requester
+  holds, and each reference fixes its body's length (`BundleRef::body_len`).
+  The cap is the sum of `body_len` over the requested references plus
+  per-body framing. It needs no sizes. A request names the missing bodies
+  of one block's section, so at most `MAX_SECTION_REFERENCES` references,
+  and the list is typed to that (`AskedBundles`); the block codec held the
+  section to it, and no peer's 2016 codec takes more.
+- **Mid-reassembly.** `limit_for` reads the cap once, at each header. A
+  message admitted under one cap completes under it, and a change applies
+  from the next header. The reader's buffer ceiling follows: it is the
+  larger of the caps in force and the admitted cap of the message being
+  reassembled, plus one transaction notice. A ceiling taken from a lowered
+  cap alone would refuse the rest of a message admitted under the higher
+  one.
+- **`K` stays a constant.** WSZ-6 counts the peer-started commands whose
+  cap exceeds one cell. A command whose cap is set at run time counts in `K`
+  whatever its value today, so `K` stays 5 and does not move with chain
+  state. The cover lane writes the WSZ-6 text with the caps.
+
+**Where the sizes are read.** The store persists only each epoch's drawable
+digest. The set itself, and so `D` and the roster, is rebuilt by the rules
+from the chain and checked against that digest, as the block template does
+(`remember_window_epochs`). So the reads are chain-rules functions over a
+view, with a memo the caller keeps:
+
+- `tip_section_sizes(view, tip, rule_set, memo)`, read by the node's
+  advertised-tip publisher from the same snapshot it reads the tip from;
+- `span_section_sizes(view, blocks, rule_set, memo)`, read for a
+  local-chain span. `blocks` is an `IncludingBlocks`; an inverted pair is
+  not one;
+- `branch_span_section_sizes(view, fork, branch, blocks, rule_set, memo)`,
+  read for a branch span (§18.4).
+
+A hit costs a header read. A cold memo after a restart rebuilds once. A
+miss is an error and never zero sizes, because a cap from zero sizes would
+close every honest peer. Only an empty chain, with no tip, has zero sizes.
+A branch span whose claims do not read (an alt row missing under `held`,
+or claims that stop below an opening) has no cap, and is not sent.
+
+**A request that is not sent arms no deadline** (ruled 2026-12-13). A
+deadline bounds the wait for a peer's answer, and none is coming. A missing
+cap is never the peer's fault: it is this node's store, or a branch whose
+claims or sizes do not read or are refused, and the next peer would meet
+the same span.
+The owner tells the model at once that the request was not sent, with the
+cause:
+
+- **The store did not read** (it did not open, the local chain's sizes
+  did not read, a branch span's recorded epochs or the state after the
+  fork did not read, or those records give a count past the bondable
+  maximum). Body planning stops, as when the entry reports the store
+  unreadable. That is not a stall.
+- **A block on the branch claims what no valid block carries** (§18.4).
+  The block is invalid: the model refuses it as it refuses a promotion's
+  block, the span leaves its session, which is not blamed, and `H*` drops
+  to the best valid chain. That is not a stall.
+- **The branch does not support a cap** (the alt chain is not linked
+  under `held`, the claims stop below an opening, the fork is not a
+  recorded block or its journals are retired, or `P(f) + J` passes the
+  bondable maximum, §18.4). A recorded read that failed is the store's,
+  above. The span leaves its session, which is not blamed and stays a body
+  source. The span is marked
+  at the branch's state, `H*`, the local tip and the highest branch block
+  taken, and is not planned again until an event moves one of them: a block
+  taken or connected on the branch, the branch dropped, a reorg, `H*`
+  moving. It is never retried on a timer. With nothing else moving, nothing
+  is in flight, so sync is stalled, and the stall names this cause beside
+  the other, no session covering `H*`: the branch, by its fork, and the
+  fault.
+
+### 18.6 The floor (rule 176)
+
+This section adds no mechanism. The share is `WSZ-4`'s as amended
+(`WIRE_SIZE_SYSTEM.md`, 2026-11-28 and 2026-12-06): a protocol figure, the
+same on every node, of the largest message a peer may start plus room for
+its one-cell messages. A peer past its share is closed, and the node-wide
+bound is local: the share times this node's own session ceiling. No pool is
+shared across sessions. The clock on an unfinished message is `WSZ-5`'s, and
+a reply that misses its deadline closes (`WIRE_SIZE_SYSTEM.md` §6, items 6
+and 7).
+
+What `SO-D12u` changes is that the share becomes a function of `D` and `M`,
+since 2008 and 2015 are peer-started and their caps follow the tip window's
+sizes. The share is still the same on every node at the same tip, because
+the sizes are chain state.
+
+- **The peer-started caps.** 2008 is the 4 MB weight ceiling plus the
+  references-only term. That term grows by about 0.000 225 bytes a pair and
+  2.5 bytes a complete tree, and is 41,197 bytes at the §18.2 example.
+  2015 is one bundle: 3,273 bytes and two bitmaps, plus 1,397 bytes per
+  record. That is about 1.26 bytes a pair and 1,397 bytes a tree. 2015
+  passes the 4 MB of 2008 at about 3.2·10⁶ pairs, or about 2,860 trees.
+  Below that, the share is set by 2008 and hardly moves with the sizes.
+- **The replies are outside the share.** 2014 and 2017 are bounded by this
+  node's own request table (§18.5), and `K` does not count them. The
+  largest legal 2014 grows by about 2.5 bytes a pair and 27,940 bytes a tree
+  (§18.2). At `D = 3.1·10⁶` and `M = 100` the section term is about 12.2 MB,
+  so the span answer is about 16.2 MB, above `BODIES_RESPONSE_BYTES`.
+
+The floor fails at the `D` and `M` where the session ceiling times the
+decode multiple (`WIRE_SIZE_SYSTEM.md` §6, item 4) times the share plus one
+session's replies in flight passes the memory the floor device gives the
+network layer. The session ceiling, the multiple and that memory are set
+elsewhere: the measured figures of the `WSZ` round and rule 176. This note
+gives the growth rates, not the point. Past it, the node says it cannot hold
+its session ceiling at the chain's sizes (rule 82), rather than closing peers
+as faulty.

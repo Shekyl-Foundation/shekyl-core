@@ -93,8 +93,7 @@ pub(crate) const TXS_PER_REQUEST: usize = 100;
 /// default: one `block_show` by height under `prune`, which carries the
 /// block's bytes, its non-miner transactions as skeletons with their txid
 /// operands, and the global index of its first output (RW-Q5). Also the
-/// body behind the `DaemonClient` inherent method and the remote-posture
-/// `PBlockSource`, which carry a bare `Rpc` rather than a `DaemonEngine`.
+/// body behind the `DaemonClient` inherent method.
 pub(crate) async fn default_fetch_scannable_block<R: Rpc>(
     rpc: &R,
     number: usize,
@@ -110,11 +109,19 @@ pub(crate) async fn default_fetch_scannable_block<R: Rpc>(
         .await?;
     let block = parse_block_blob(&reply.body.0, number)?;
     let transactions = bind_block_txs(&block.transaction_hashes, &reply.tx)?;
+    // A main-chain block always has a total (RPC 4.8); a `null` here is a
+    // daemon that does not answer the read it advertises.
+    let Some(Size(archival_cumulative)) = reply.archival_cumulative.0 else {
+        return Err(RpcError::InvalidNode(format!(
+            "daemon returned no archival_cumulative for main-chain block {number}"
+        )));
+    };
 
     Ok(ScannableBlock {
         block,
         transactions,
         first_output_index: Some(reply.output_index.0),
+        archival_cumulative: ArchivalLength::from_raw(archival_cumulative),
     })
 }
 

@@ -43,8 +43,6 @@
 //! their root; the posting keeps the references and their bodies, and the
 //! door re-attaches them to the block mined on it, whoever mined it.
 
-use std::sync::{Mutex, PoisonError};
-
 use shekyl_archival_retention::{section_root, BundleBody, BundleRef};
 use shekyl_block_template::{
     build, EmissionOperands, Fill, MinerKeys, Template, TemplateContext, TemplateError,
@@ -54,7 +52,8 @@ use shekyl_chain_rules::{fill_section, remember_window_epochs, DrawableMemo, Fau
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView, StoreBundleView, StoreError};
 use shekyl_crypto_pq::TxKey;
 use shekyl_economics::EconomicParams;
-use shekyl_mempool::{select_shown, Evicted, Pool};
+use shekyl_mempool::owner::{EvictAnswer, NodeDoor, ShownAnswer};
+use shekyl_mempool::{select_shown, Evicted};
 use shekyl_miner::{Job, ListedBody};
 use shekyl_types::{BlockHash, SectionRoot, Timestamp, TxHash};
 use shekyl_wire::transaction::COINBASE_RESERVE;
@@ -116,8 +115,6 @@ pub(crate) enum NoTemplate {
     /// The bundle section could not be read: the queue, the window's
     /// drawable sets, or the bundle view.
     Section(Fault<StoreError>),
-    /// The pool file faulted while evicting what the parent refused.
-    PoolFile(StoreError),
     /// The OS random source failed, for the coinbase secret or the witness
     /// ring's draw.
     Random(String),
@@ -158,22 +155,22 @@ pub(crate) struct Producer<'a> {
     pub(crate) between_locks: Option<&'a BetweenLocks<'a>>,
 }
 
-/// What a test does to the pool between the producer's two locks.
+/// What a test does to the pool between the producer's two questions.
 #[cfg(test)]
-pub(crate) type BetweenLocks<'a> = dyn Fn(&Mutex<Pool>) + Sync + 'a;
+pub(crate) type BetweenLocks<'a> = dyn Fn(&NodeDoor) + Sync + 'a;
 
 /// The same hook, held by the service across wakes. `Send` so a build can
 /// take it onto a blocking thread; the producer borrows it as
 /// [`BetweenLocks`].
 #[cfg(test)]
-pub(crate) type HeldBetweenLocks = dyn Fn(&Mutex<Pool>) + Send + Sync;
+pub(crate) type HeldBetweenLocks = dyn Fn(&NodeDoor) + Send + Sync;
 
 /// Build the template for the block after `snap`'s tip (module docs).
 ///
-/// `holds` says whether the seed caches hold a seed. `pool` is the pool.
-/// The snapshot is taken under its lock, the selection runs after the
-/// lock is dropped, and the eviction takes the lock again. `None` lists
-/// no bodies. `snap` is begun before either lock.
+/// `holds` says whether the seed caches hold a seed. `pool` is the pool
+/// owner's door: its shown bodies are asked for, the selection runs here,
+/// and the eviction is a second question. `None` lists no bodies. `snap`
+/// is begun before either question.
 ///
 /// # Errors
 ///
@@ -181,7 +178,7 @@ pub(crate) type HeldBetweenLocks = dyn Fn(&Mutex<Pool>) + Send + Sync;
 pub(crate) fn produce(
     snap: &ReadSnapshot<'_>,
     producer: &Producer<'_>,
-    pool: Option<&Mutex<Pool>>,
+    pool: Option<&NodeDoor>,
     holds: impl FnOnce(&BlockHash) -> bool,
 ) -> Result<Produced, NoTemplate> {
     let facts = chain_facts_on(snap).map_err(NoTemplate::Facts)?;
@@ -305,20 +302,21 @@ struct Listing {
 /// The bodies the fill admits, in `select`'s order, and what CEN-M10
 /// evicted after the selection.
 ///
-/// The chain snapshot is already open. The pool lock is taken to copy the
-/// shown entries and to confirm they were judged at this parent, then
-/// dropped for `tx_against`, then taken again for the eviction. A tip move
-/// between the two locks evicts nothing. A listed body the pool stopped
-/// showing between them — a make-room eviction, a same-tip reconcile, a
-/// flush — posts nothing and evicts nothing ([`NoTemplate::BodyGone`]): a
-/// job must not name a body an outside miner's `block_submit` cannot find,
-/// and the follower builds again without it.
+/// The chain snapshot is already open. The pool's owner is asked for the
+/// shown entries, if it judged them at this parent; the selection runs here
+/// with `tx_against`; then the owner is asked to evict what the selection
+/// refused. A tip move between the two questions evicts nothing. A listed
+/// body the pool stopped showing between them — a make-room eviction, a
+/// same-tip reconcile, a flush — posts nothing and evicts nothing
+/// ([`NoTemplate::BodyGone`]): a job must not name a body an outside
+/// miner's `block_submit` cannot find, and the follower builds again
+/// without it. An owner that has stopped lists nothing.
 fn list(
     snap: &ReadSnapshot<'_>,
     producer: &Producer<'_>,
     facts: &ChainFacts,
     rule_set: &RuleSet,
-    pool: &Mutex<Pool>,
+    pool: &NodeDoor,
 ) -> Result<Listing, NoTemplate> {
     let reserve = u64::try_from(COINBASE_RESERVE)
         .map_err(|_| NoTemplate::Build(TemplateError::WeightOverflow))?;
@@ -332,12 +330,13 @@ fn list(
     .map_err(|error| NoTemplate::Build(TemplateError::Emission(error)))?;
     let bound = fill.bodies_weight_bound();
     let view = SnapshotView::new(snap);
-    let shown = {
-        let pool = pool.lock().unwrap_or_else(PoisonError::into_inner);
-        if !judged_at_parent(&pool, facts.previous) {
-            return Err(NoTemplate::PoolOnAnotherTip);
-        }
-        pool.shown_bodies()
+    let shown = match pool
+        .take_shown(facts.previous)
+        .and_then(|wait| wait.recv().ok())
+    {
+        None => return Ok(Listing::default()),
+        Some(ShownAnswer::OnAnotherTip) => return Err(NoTemplate::PoolOnAnotherTip),
+        Some(ShownAnswer::Bodies(shown)) => shown,
     };
     // The id an emission's auths sign (CEN-J25, NI-F11): the chain's own,
     // from the trust its rules pin.
@@ -351,25 +350,15 @@ fn list(
         between(pool);
     }
     let refused: Vec<TxHash> = selected.refused.iter().map(|(txid, _)| *txid).collect();
-    let evicted = {
-        let mut pool = pool.lock().unwrap_or_else(PoisonError::into_inner);
-        if !judged_at_parent(&pool, facts.previous) {
-            return Err(NoTemplate::PoolOnAnotherTip);
-        }
-        let gone = {
-            let view = pool.relay_view();
-            selected.transactions.iter().any(|body| {
-                !view
-                    .record(&body.id)
-                    .is_some_and(|record| shekyl_mempool::shown(&record))
-            })
-        };
-        if gone {
-            return Err(NoTemplate::BodyGone);
-        }
-        let listed: Vec<TxHash> = selected.transactions.iter().map(|body| body.id).collect();
-        pool.evict(&refused, &listed)
-            .map_err(NoTemplate::PoolFile)?
+    let listed: Vec<TxHash> = selected.transactions.iter().map(|body| body.id).collect();
+    let evicted = match pool
+        .evict_selected(facts.previous, refused, listed)
+        .and_then(|wait| wait.recv().ok())
+    {
+        None => return Ok(Listing::default()),
+        Some(EvictAnswer::OnAnotherTip) => return Err(NoTemplate::PoolOnAnotherTip),
+        Some(EvictAnswer::BodyGone) => return Err(NoTemplate::BodyGone),
+        Some(EvictAnswer::Evicted(evicted)) => evicted,
     };
     let summaries = selected
         .transactions
@@ -390,11 +379,6 @@ fn list(
         summaries,
         evicted,
     })
-}
-
-/// Whether the pool's last judgement is this template's parent.
-fn judged_at_parent(pool: &Pool, parent: BlockHash) -> bool {
-    pool.judged_at().is_some_and(|tip| tip.hash == parent)
 }
 
 /// One template's secrets: the coinbase's transaction key and its draw

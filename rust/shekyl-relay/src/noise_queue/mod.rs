@@ -89,10 +89,9 @@ pub struct CarrierToken(pub u64);
 /// up, and it is why discard reports too.
 ///
 /// The consumer must treat [`Self::Discarded`] as **not relayed** rather than
-/// as silence: the pool's `relayed` bit drives an origin's backoff, and an
-/// origin given the long wait for a message that was discarded waits out
-/// [`crate::origin_retry_secs`] for a transaction that was never sent and
-/// will not be.
+/// as silence: a transaction recorded as stemmed waits out its embargo, and
+/// an origin recorded for a message that was discarded would wait out an
+/// embargo for a transaction that was never sent and will not be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CarrierOutcome {
     /// Every window was accepted by the transport for `peer` — see the type
@@ -192,7 +191,7 @@ impl ChannelQueue {
 /// This is deliberate rather than incidental. A `Drop` that had to *restore*
 /// state would need a handle back into the queue, which would make this a
 /// borrow — and a borrow cannot span the send, because the transport
-/// (`shekyl-tor-control-wallet`) is async even though the relay logic is not. Non-destructive
+/// (the link layer) is async even though the relay logic is not. Non-destructive
 /// take is what lets the token cross an await and still be correct when it is
 /// dropped.
 ///

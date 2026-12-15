@@ -74,14 +74,14 @@ use shekyl_chain_ingest::service::{
     Alarm, ArrivalTag, BoundArrival as EntryArrival, Door, Frontier, Reply, SessionId,
 };
 use shekyl_chain_ingest::{ChainRules, TipChanged};
-use shekyl_chain_rules::Tip;
+use shekyl_chain_rules::{DrawableMemo, Tip};
 use shekyl_chain_store::codec::FollowingDegraded;
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
-    CoreSyncData, GetTxpoolComplement, NewCompactBlock, PortableMap, RequestBodies,
-    RequestBundleBodies, RequestCompactMissingTx, RequestHeaders, HASH_SIZE,
+    CoreSyncData, NewCompactBlock, PortableMap, RequestBodies, RequestBundleBodies,
+    RequestCompactMissingTx, RequestHeaders,
 };
 use shekyl_p2p_session::{
     ClaimCarrier, CloseCause, CloseKind, Encoded, Established, Message, SocketId, SyncInbound,
@@ -96,6 +96,7 @@ use tokio::sync::{mpsc, watch};
 use tracing::Instrument;
 
 use crate::bundles::{relay_message, relayed, serve_bundle_bodies};
+use crate::caps::{read_bodies_cap, stall_cause, CapDisposition, CapNotRead};
 use crate::executor::{Executor, ProveFault};
 use crate::outcome;
 use crate::port::Inbound;
@@ -106,8 +107,8 @@ use crate::serve::{
 use crate::session::Session;
 use crate::transit::{micros, Transit};
 use shekyl_chain_sync::{
-    BoundArrival, ClaimError, Command, Declaration, Event, Job, Outcome, PeerClaim, Proved,
-    Requesting, Sync as Model, SyncState, SyncView,
+    BoundArrival, CapUnread, ClaimError, Command, Declaration, Event, Job, Outcome, PeerClaim,
+    Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
 };
 
 /// The owner row's name in the thread ledger.
@@ -139,8 +140,6 @@ pub struct OwnerParts<C: Clock + Clone, R> {
     pub declaration: Declaration,
     /// The daemon's draw source.
     pub rng: R,
-    /// The pool's transaction hashes, for the complement request.
-    pub pool_hashes: Arc<dyn Fn() -> Vec<[u8; HASH_SIZE]> + Send + Sync>,
     /// The session layer's calls, as [`crate::port::port`] hands them over.
     /// The port precedes every session, so no session's messages are lost
     /// before this task runs. The sender gone is the port dropped: the
@@ -464,12 +463,91 @@ fn encode(message: &Message) -> Result<Encoded, String> {
     message.encode().map_err(|err| err.to_string())
 }
 
+/// A body request the owner did not send, told to the model after the
+/// batch that planned it. The fault stays with the notice until the model
+/// has applied it, so a stall published from that application names this
+/// read and not a later one in the same batch.
+struct UnsentNotice {
+    session: Session,
+    request: u64,
+    on: SpanOn,
+    disposition: CapDisposition,
+    fault: CapNotRead,
+}
+
+impl UnsentNotice {
+    fn event(&self) -> Event<Session> {
+        match self.disposition {
+            CapDisposition::Store => Event::Unsent {
+                session: self.session,
+                request: self.request,
+                cause: CapUnread::Store,
+            },
+            CapDisposition::Branch => Event::Unsent {
+                session: self.session,
+                request: self.request,
+                cause: CapUnread::Branch,
+            },
+            CapDisposition::Refused { block, verdict } => Event::ClaimRefused {
+                session: self.session,
+                request: self.request,
+                block,
+                verdict,
+            },
+        }
+    }
+}
+
+/// The fault of the branch the model has marked uncapped. Kept only while
+/// [`Model::uncapped`](shekyl_chain_sync::Sync::uncapped) names `fork`: the
+/// stall line reads one value, and a mark that moved or cleared drops it.
+struct NamedStall {
+    fork: BlockHeight,
+    fault: CapNotRead,
+}
+
+/// The answer to the body request `request`, served as `served`. One this
+/// node cannot serve is still answered, every hash missed: the asker holds
+/// the answer's cap until an answer comes (`shekyl_levin::ReceiveCaps`).
+fn answer_bodies(
+    request: &RequestBodies,
+    served: Result<shekyl_levin::ResponseBodies, String>,
+) -> Result<Encoded, String> {
+    served
+        .and_then(|response| encode(&Message::ResponseBodies(response)))
+        .or_else(|err| {
+            tracing::error!(%err, "a body request is answered with every hash missed");
+            encode(&Message::ResponseBodies(shekyl_levin::ResponseBodies {
+                bodies: Vec::new(),
+                deferred: Vec::new(),
+                missed_ids: request.hashes.clone(),
+            }))
+        })
+}
+
+/// The answer to a bundle body request, served as `served`. One this node
+/// cannot serve is still answered, with nothing (`SCS-P27`), as
+/// [`answer_bodies`].
+fn answer_bundle_bodies(
+    served: Result<shekyl_levin::ResponseBundleBodies, String>,
+) -> Result<Encoded, String> {
+    served
+        .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
+        .or_else(|err| {
+            tracing::error!(%err, "a bundle body request is answered with nothing");
+            encode(&Message::ResponseBundleBodies(
+                shekyl_levin::ResponseBundleBodies { bodies: Vec::new() },
+            ))
+        })
+}
+
 /// What serving one request came to.
 enum Served {
     /// The answer, framed.
     Send(Encoded),
-    /// Nothing is sent: the store could not answer, or the block left the
-    /// main chain after it was announced.
+    /// Nothing is sent: a header or missing-transaction request the store
+    /// could not answer, or a block that left the main chain after it was
+    /// announced. A body or bundle body request is always answered.
     Nothing,
     /// The request was the peer's fault: the session closes.
     Close(MissingTxsRefused),
@@ -484,7 +562,6 @@ struct Owner<C: Clock + Clone, R> {
     executor: Arc<Executor>,
     timer: Arc<OwnerHandle<C>>,
     rng: R,
-    pool_hashes: Arc<dyn Fn() -> Vec<[u8; HASH_SIZE]> + Send + Sync>,
     inputs: mpsc::UnboundedSender<Input>,
     /// Engine ticks to the wakes due then.
     deadlines: BTreeMap<Tick, Vec<Wake>>,
@@ -516,6 +593,16 @@ struct Owner<C: Clock + Clone, R> {
     /// session answers in the order it was asked, so a 2017 answers the
     /// first.
     bundle_asks: HashMap<Session, VecDeque<BundleAsk>>,
+    /// The rules in force at each height: a body request's answer cap is
+    /// read under the rules of the span it asks for.
+    rules: ChainRules,
+    /// The drawable sets the answer caps of body requests were read from,
+    /// one memo for the owner's life (`SO-D12u`).
+    memo: DrawableMemo,
+    /// The fault of the branch [`Model::uncapped`](shekyl_chain_sync::Sync::uncapped)
+    /// names, written in the same transition that marks it and dropped when
+    /// that mark moves or clears.
+    named_stall: Option<NamedStall>,
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -574,7 +661,6 @@ async fn run<C, R>(
         requesting,
         declaration,
         rng,
-        pool_hashes,
         mut inbound,
         state: state_tx,
         frontier,
@@ -603,7 +689,6 @@ async fn run<C, R>(
         executor,
         timer,
         rng,
-        pool_hashes,
         inputs,
         deadlines: BTreeMap::new(),
         armed: None,
@@ -617,6 +702,9 @@ async fn run<C, R>(
         state_tx,
         published,
         bundle_asks: HashMap::new(),
+        rules,
+        memo: DrawableMemo::new(),
+        named_stall: None,
     };
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
@@ -872,8 +960,10 @@ where
         self.commands(out);
     }
 
-    /// Hand one event to the model and run what it asks for.
-    fn event(&mut self, event: Event<Session>) {
+    /// Hand one event to the model. The commands it asks for are not run:
+    /// a caller that has to record something the event changed does so
+    /// before [`Self::commands`], which is where the view is published.
+    fn apply(&mut self, event: Event<Session>) -> Vec<Command<Session>> {
         let mut out = Vec::new();
         if let Ok(wall) = self.executor.wall() {
             self.sync.set_wall(wall);
@@ -889,7 +979,50 @@ where
         if let Err(err) = result {
             tracing::error!(%err, "the store could not be read: the event is dropped");
         }
+        out
+    }
+
+    /// Hand one event to the model and run what it asks for.
+    fn event(&mut self, event: Event<Session>) {
+        let out = self.apply(event);
         self.commands(out);
+    }
+
+    /// Tell the model a body request was not sent, then run what that
+    /// tells it to do. A branch whose cap did not read is marked by the
+    /// model inside `apply`; the fault is bound to that fork before
+    /// `commands` publishes the stall, so the line names this read.
+    fn tell_unsent(&mut self, notice: UnsentNotice) {
+        let out = self.apply(notice.event());
+        if let CapDisposition::Branch = notice.disposition {
+            self.note_branch_stall(notice.on, notice.fault);
+        }
+        self.commands(out);
+    }
+
+    /// Keep `fault` for the stall line when the model marked `on`'s fork.
+    /// A notice the model did not apply (its request was no longer the
+    /// span in flight) leaves the mark, and the fault, as they were.
+    fn note_branch_stall(&mut self, on: SpanOn, fault: CapNotRead) {
+        let SpanOn::Branch { fork, .. } = on else {
+            return;
+        };
+        if self.sync.uncapped() == Some(fork) {
+            self.named_stall = Some(NamedStall { fork, fault });
+        }
+    }
+
+    /// The fault of the fork the model currently marks, or none. A mark
+    /// that moved or cleared drops a fault that named another fork.
+    fn live_stall_fault(&mut self, fork: Option<BlockHeight>) -> Option<&CapNotRead> {
+        let live = self
+            .named_stall
+            .as_ref()
+            .is_some_and(|named| Some(named.fork) == fork);
+        if !live {
+            self.named_stall = None;
+        }
+        self.named_stall.as_ref().map(|named| &named.fault)
     }
 
     /// A peer's sync payload, from either direction of the handshake or
@@ -1185,17 +1318,34 @@ where
             self.close(session);
             return false;
         }
+        // The references are a subset of one block's section, which the
+        // block codec held to one section's references; a list past that
+        // is no section, and no peer's 2016 codec takes it.
+        let asked = match crate::caps::AskedBundles::new(references) {
+            Ok(asked) => asked,
+            Err(fault) => {
+                tracing::warn!(%session, %block, %fault, "a bundle body request is not sent");
+                return false;
+            }
+        };
         let request = RequestBundleBodies {
-            hashes: references
+            hashes: asked
+                .references()
                 .iter()
                 .map(|reference| *reference.prunable_hash())
                 .collect(),
         };
-        self.send(session, &Message::RequestBundleBodies(request));
+        let cap = crate::caps::bundle_bodies_answer_cap(&asked);
+        if !self.request(session, &Message::RequestBundleBodies(request), cap) {
+            return false;
+        }
         self.bundle_asks
             .entry(session)
             .or_default()
-            .push_back(BundleAsk { block, references });
+            .push_back(BundleAsk {
+                block,
+                references: asked.into_references(),
+            });
         true
     }
 
@@ -1239,7 +1389,17 @@ where
     /// Relay a bundle this node filed (2015) to every established session.
     fn relay_filed(&mut self, filed: &FiledBundle) {
         match encode(&relay_message(&filed.reference, &filed.body)) {
-            Ok(encoded) => relay::fan_out(self.sessions.iter(), None, &encoded),
+            Ok(encoded) => {
+                let h = filed.reference.h();
+                relay::fan_out(
+                    self.sessions.iter(),
+                    None,
+                    &encoded,
+                    relay::Relayed::Bundle(h),
+                    &self.sync.rules_at(h),
+                    |session| self.sync.claimed_count(session),
+                );
+            }
             Err(err) => tracing::error!(%err, "a filed bundle did not encode"),
         }
     }
@@ -1261,14 +1421,15 @@ where
                     .map_err(|err| err.to_string())
                     .and_then(|response| encode(&Message::ResponseHeaders(response)))
                     .map(Served::Send),
-                ServeRequest::Bodies(request) => serve_bodies(&store, &request)
-                    .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseBodies(response)))
-                    .map(Served::Send),
-                ServeRequest::BundleBodies(request) => serve_bundle_bodies(&store, &request)
-                    .map_err(|err| err.to_string())
-                    .and_then(|response| encode(&Message::ResponseBundleBodies(response)))
-                    .map(Served::Send),
+                ServeRequest::Bodies(request) => answer_bodies(
+                    &request,
+                    serve_bodies(&store, &request).map_err(|err| err.to_string()),
+                )
+                .map(Served::Send),
+                ServeRequest::BundleBodies(request) => answer_bundle_bodies(
+                    serve_bundle_bodies(&store, &request).map_err(|err| err.to_string()),
+                )
+                .map(Served::Send),
                 ServeRequest::MissingTxs(request) => serve_missing_txs(&store, &request)
                     .map_err(|err| err.to_string())
                     .and_then(|served| match served {
@@ -1334,7 +1495,14 @@ where
                 // session, as the supplier had it (`SCS-P25`).
                 Ok(BundleOffered::Queued { .. }) => {
                     if let Some(encoded) = relay {
-                        relay::fan_out(self.sessions.iter(), Some(session), &encoded);
+                        relay::fan_out(
+                            self.sessions.iter(),
+                            Some(session),
+                            &encoded,
+                            relay::Relayed::Bundle(h),
+                            &self.sync.rules_at(h),
+                            |session| self.sync.claimed_count(session),
+                        );
                     }
                 }
                 // Already held, already revealed, or refused against this
@@ -1405,8 +1573,8 @@ where
     /// session but `from`, its supplier. A block no session supplied, such as one
     /// this node mined, goes to every established session.
     fn relay(&mut self, hash: BlockHash, from: Option<Session>) {
-        let compact = match relay::announcement(&self.store, &hash) {
-            Ok(Some(compact)) => compact,
+        let (height, compact) = match relay::announcement(&self.store, &hash) {
+            Ok(Some(announced)) => announced,
             Ok(None) => {
                 tracing::debug!(?hash, "a relayed block is no longer on the main chain");
                 return;
@@ -1424,7 +1592,14 @@ where
                 return;
             }
         };
-        relay::fan_out(self.sessions.iter(), from, &encoded);
+        relay::fan_out(
+            self.sessions.iter(),
+            from,
+            &encoded,
+            relay::Relayed::Block(height),
+            &self.sync.rules_at(height),
+            |session| self.sync.claimed_count(session),
+        );
     }
 
     fn tip(&mut self, changed: &TipChanged) {
@@ -1562,6 +1737,16 @@ where
         }
     }
 
+    /// Send a request whose answer the request caps (2013, 2016), its
+    /// answer's cap registered with the session's reader first. `false`
+    /// when the session is gone or the send was refused; a refused send is
+    /// the transport's close, as in [`Self::send`].
+    fn request(&mut self, session: Session, message: &Message, answer_cap: u64) -> bool {
+        self.sessions
+            .get(&session)
+            .is_some_and(|handle| handle.request(message, answer_cap).is_ok())
+    }
+
     /// Publish the model's view. The stall is logged once when it sets,
     /// at `warn`, and once when it clears (CS-5 F5, rule 82). Nothing here
     /// acts on it: new sessions clear it on their next event (CS-Q7).
@@ -1585,10 +1770,13 @@ where
         }
         let was = self.published.view_tx.borrow().stalled;
         if view.stalled && !was {
+            let fork = self.sync.uncapped();
+            let cause = stall_cause(fork, self.live_stall_fault(fork));
             tracing::warn!(
                 target_height = ?view.target.tip(),
                 sessions = view.sessions.len(),
-                "sync is stalled: no session's chain serves what the node still needs"
+                %cause,
+                "sync is stalled"
             );
         } else if was && !view.stalled {
             tracing::info!(sessions = view.sessions.len(), "sync is no longer stalled");
@@ -1607,6 +1795,9 @@ where
         // model after this batch, so its handling never runs while this
         // batch is being drained.
         let mut held_bodies = Vec::new();
+        // Body requests not sent: told to the model after this batch, as
+        // the held bundle bodies are, and before them.
+        let mut unsent = Vec::new();
         for command in out {
             match command {
                 Command::Publish { state } => {
@@ -1643,11 +1834,45 @@ where
                     id,
                     request,
                     deadline,
+                    on,
                 } => {
                     let hashes = request.hashes.len();
-                    self.send(session, &Message::RequestBodies(request));
-                    self.transit.note_bodies(session, Instant::now(), hashes);
-                    self.arm(deadline, session, id);
+                    match read_bodies_cap(&self.store, &self.rules, &mut self.memo, on) {
+                        Ok(cap) => {
+                            if self.request(session, &Message::RequestBodies(request), cap) {
+                                self.transit.note_bodies(session, Instant::now(), hashes);
+                            }
+                            // A request its session refused to queue is the
+                            // transport's close; its deadline is armed all
+                            // the same. A cap that did not read arms none:
+                            // no answer is coming.
+                            self.arm(deadline, session, id);
+                        }
+                        Err(fault) => {
+                            let disposition = fault.disposition();
+                            match disposition {
+                                CapDisposition::Refused { .. } => tracing::warn!(
+                                    %session,
+                                    ?on,
+                                    %fault,
+                                    "a body request is not sent: its branch holds an invalid block, which is refused"
+                                ),
+                                CapDisposition::Store | CapDisposition::Branch => tracing::warn!(
+                                    %session,
+                                    ?on,
+                                    %fault,
+                                    "a body request's answer cap did not read: not sent"
+                                ),
+                            }
+                            unsent.push(UnsentNotice {
+                                session,
+                                request: id,
+                                on,
+                                disposition,
+                                fault,
+                            });
+                        }
+                    }
                 }
                 Command::Prove {
                     job,
@@ -1690,12 +1915,6 @@ where
                     });
                 }
                 Command::ArmAlarmRetry { deadline } => self.arm_wake(deadline, Wake::AlarmRetry),
-                Command::RequestComplement { session } => {
-                    let request = GetTxpoolComplement {
-                        hashes: (self.pool_hashes)(),
-                    };
-                    self.send(session, &Message::GetTxpoolComplement(request));
-                }
                 Command::Relay { hash, from } => self.relay(hash, from),
                 Command::RequestBundleBodies {
                     session,
@@ -1722,6 +1941,9 @@ where
                     self.send(session, &Message::RequestCompactMissingTx(request));
                 }
             }
+        }
+        for notice in unsent {
+            self.tell_unsent(notice);
         }
         for held in held_bodies {
             self.event(held);

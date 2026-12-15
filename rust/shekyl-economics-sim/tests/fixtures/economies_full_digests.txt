@@ -1,0 +1,2 @@
+d97403ef9b0cb429b247e3b1b925243cd22d823e941428a7ae6d4d9c0adb81b2  economies_narration.txt
+e2d9e7d35d412c41230537b478f4d33f4aa2318550f5ff09322d0a8bcd0cc986  economies_summary.json

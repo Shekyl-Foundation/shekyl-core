@@ -14,7 +14,7 @@
 
 ## 0. Why this document exists
 
-Per `05-system-thinking` (specification first) and `26-sub-pr-design-discipline`
+Per `05-system-thinking` (specification first) and `126-sub-pr-design-discipline`
 (design round before multi-part consensus/crypto code), this doc is the
 spec-and-decomposition step before any F4 code. The change touches the
 genesis-critical PoW verifier's test substrate; the audit's whole thesis is
@@ -147,12 +147,37 @@ than manufacturing false independence:
   (subnormals, the exponent/mantissa mask, sign handling) that **can** be
   hand-derived from IEEE-754 semantics independently — a handful of targeted
   `vm.rs` tests with hand-computed expected bits.
+- **The floating-point environment: IEEE results on every architecture, no
+  flush-to-zero (RULED 2026-11-28, Rick).** Every RandomX floating-point
+  instruction rounds by the mode CFROUND last set and is otherwise IEEE 754
+  binary64: no flush-to-zero, no denormals-are-zero, on x86_64 and aarch64
+  alike, whatever the calling thread's control word holds. The C reference
+  differs here: on x86 it runs with flush-to-zero and denormals-are-zero on
+  (`rx_mxcsr_default = 0x9FC0`), and its portable path on aarch64 does not.
+  The two agree only while no subnormal occurs. `specs.md:618` says none
+  does ("no operation results in `NaN` or a denormal number"). That is
+  proven for the F group: its operands are integers converted exactly or
+  values of at least 1, and FSCAL of a value with a zero mantissa cannot
+  produce a subnormal. For the E group it holds with probability, not by
+  construction. A subnormal needs a program with 256 or more FDIV_M on one
+  E register, because each instruction runs at most three times per
+  iteration and the E load is at least 2^-255. The chance of such a program
+  is about **2^-1698.6** per program, far past any grinding. The proof is in
+  [`RANDOMX_ROUNDING_DECISION.md`](RANDOMX_ROUNDING_DECISION.md) §5. The test
+  that holds it is `vm::subnormal_tests` in `shekyl-pow-randomx`, a census
+  over whole hashes that asserts:
+  - no subnormal operand or result, and no NaN;
+  - every operation × mode cell populated;
+  - at most three runs of any instruction in one iteration;
+  - fewer than 256 FDIV_M on any E register.
+
+  The quick tier runs per PR; the long tier runs nightly.
 - The v2 AES FE-mix itself **stays fork-anchored** (T7 already covers it
   byte-for-byte). F4 does not fake an independent anchor here; it records the
   boundary: *this delta's oracle is specs.md §3.4 + the pinned fork, and that
   is the strongest available until an independent v2 implementation exists.*
 
-## 3. Decomposition by validation surface (`19-validation-surface-discipline`)
+## 3. Decomposition by validation surface (`119-validation-surface-discipline`)
 
 These tiers do not share a validation surface, so they should not be one
 undifferentiated commit. Recommended split:
@@ -169,7 +194,7 @@ undifferentiated commit. Recommended split:
 - **F4c — FP corner-case derivations (Tier 4).** Small; can ride F4a or F4b,
   or defer. Records the fork-anchored-delta boundary explicitly.
 
-Rule 19 says bundle by surface: F4a is one surface (*do our primitives +
+Rule 119 says bundle by surface: F4a is one surface (*do our primitives +
 constants match published standards*), F4b another (*does the RandomX-specific
 machinery match an independent implementation, where v2 didn't change it*).
 

@@ -13,7 +13,8 @@
 //!
 //! - [`Leg`]: where the daemon is. An IP may be direct or through a SOCKS
 //!   proxy. An onion carries its proxy. A service's console leg is a
-//!   socket or a Windows pipe. Dialed into a [`LegStream`].
+//!   socket or a Windows pipe. Dialed into a [`LegStream`]. A grammar peer
+//!   becomes that leg through [`PeerRoute`].
 //! - [`handshake_over`]: the client's side of the handshake over any
 //!   stream, ending in the record stream and the ceiling message 4 carried.
 //!   [`ChannelTarget::open`] dials and runs it under §4.3's policy: the
@@ -30,8 +31,8 @@
 //!   beyond the cap waits for a session, bounded by the handshake deadline.
 //!   A revocation stops the pool, which does not dial again.
 //!
-//! [`ChannelDaemon`] is the synchronous shell over one [`Session`], the
-//! shape [`crate::SyncDaemon`] has for plaintext HTTP. The key and bundle
+//! [`ChannelDaemon`] is the synchronous shell over one [`Session`]. The key
+//! and bundle
 //! helpers read and write the files a client holds.
 //!
 //! Every failure is a [`ChannelFault`], worded for the person who reads it
@@ -43,16 +44,28 @@ mod handshake;
 mod key;
 mod leg;
 mod pool;
+mod reach;
 mod session;
 mod sync;
 
 pub use fault::ChannelFault;
 pub use handshake::{handshake_over, Attempt, ChannelTarget, Opened};
 pub use key::{
-    bundle_from_bytes, bundle_from_text, bundle_text, create_client_key, fingerprint_hex,
-    read_client_key,
+    bundle_bytes, bundle_from_bytes, bundle_from_text, bundle_text, create_client_key,
+    fingerprint_hex, load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault,
+    KeyOrigin, BUNDLE_FILE_MAX, BUNDLE_LEN, BUNDLE_TEXT_LEN,
 };
-pub use leg::{Leg, LegStream};
+pub use leg::{
+    probed, EndWrites, Leg, LegStream, DEAD_PATH, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL,
+    KEEPALIVE_PROBES,
+};
 pub use pool::{Lent, Pool, EXTRA_SESSION_IDLE};
+pub use reach::{socks5h_url, PeerRoute, PeerRouteError};
 pub use session::{is_submission, Session};
 pub use sync::ChannelDaemon;
+
+mod wallet;
+pub use wallet::{
+    account_target, default_key_file, held_target, key_file_in, Held, RemoteNode, WalletChannel,
+    KEY_FILE_STEM,
+};

@@ -14,9 +14,9 @@
 //! and the digest is a wire-contract fact that sits beside
 //! `CORE_RPC_VERSION`. The consensus-constant and economics generators
 //! elsewhere in the workspace read the same JSON for their own values and do
-//! not compute this (`VC-D4`); neither does
-//! `cmake/generate_consensus_constants.py`, because nothing in C++ consumes
-//! it (`VC-D9`).
+//! not compute this (`VC-D4`), and nothing outside the Rust clients and
+//! the daemon consumes it
+//! (`VC-D9`).
 //!
 //! The canonicalisation rules live in `build_support/consensus_canonical.rs`,
 //! which this build script and the crate's tests both include — one
@@ -164,7 +164,7 @@ use std::path::PathBuf;
 /// and it is still sourced here — through `settlement_epoch_blocks`, which
 /// stays; the multiple is a ratified structural constant with no value of
 /// its own to source, so no key replaces the removed one. No generator read
-/// the key (no `build.rs`, no CMake); the Rust constant was hand-pinned. **No
+/// the key (no `build.rs`); the Rust constant was hand-pinned. **No
 /// production behaviour changes** — `1 · 10 000 = 10 000`; the digest moves
 /// because the binding shrank.
 ///
@@ -222,7 +222,26 @@ use std::path::PathBuf;
 /// conservative d24 `surge_max` bracket 3.67, re-derived at `BA-T10`). The
 /// chain question, answered: a node holding `S = 3` refuses a block over
 /// `2 · 3 · LTEM` that a node holding `S = 4` accepts, so this is a split.
-const PINNED_DIGEST: &str = "92f90c92135177a89c9791059dece31e0357840a09896a655639e878ed3e13de";
+///
+/// **Re-pinned 2026-11-28: a VALUE changed and the chain changed with it.**
+/// `block_weight_short_term_surge_factor` 3 → 2 (C2-R2 Q3 re-signed per
+/// Rick's ruling 2026-11-28, an Assumption: the integer below the
+/// conservative `surge_max` at the deepest legal tree, depth 14, 2.02, from
+/// the 2026-11-28 floor sweep of CEN-I4's shapes). The chain question,
+/// answered: a node holding `S = 2` refuses a block over `2 · 2 · LTEM` that
+/// a node holding `S = 3` accepts, so this is a split.
+///
+/// **Re-pinned 2026-12-08: a key was ADDED, and the chain changes with it
+/// once the limit reaches it.** `block_weight_max_bytes = 4000000` in
+/// `config/consensus_constants.json` (ruled 2026-12-07, provisional; an
+/// `EconomicParams` field, so the params digest moved to format `0x07` in
+/// the same change). The block-weight limit is now
+/// `min(multiple · effective median, block_weight_max_bytes)`. The chain
+/// question, answered: a node holding the maximum refuses a block over
+/// 4 000 000 bytes that a node without it accepts once `2 · M` passes that,
+/// so this is a split, and it lands with a testnet cut. At genesis it binds
+/// nothing (the largest block is `2 · 2 · 300 000` = 1 200 000).
+const PINNED_DIGEST: &str = "e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a";
 
 fn main() {
     let manifest_dir =

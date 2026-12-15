@@ -19,6 +19,7 @@
 #![warn(missing_docs)]
 
 pub mod auth;
+pub mod config;
 /// The contract's error vocabulary and the engine-error mapping onto it,
 /// owned by `shekyl-wallet-contract` so embedders answer with the same codes.
 pub use shekyl_wallet_contract::error;
@@ -27,6 +28,8 @@ pub mod handlers;
 pub mod lifecycle;
 pub mod message_signing;
 pub mod notes;
+pub mod open_at_start;
+pub mod operator_alarm;
 pub mod params;
 pub mod project;
 pub mod proofs;
@@ -37,21 +40,23 @@ pub mod server;
 pub mod shard_view;
 pub mod staking;
 pub mod staking_actions;
-mod stop_signals;
 pub mod sync;
+pub mod table;
 pub mod tenant;
 pub mod types;
 
 pub use auth::AuthConfig;
 pub use error::{WalletRpcError, WalletRpcErrorCode, FOUNDATION_POSTURE_WARNING};
 pub use server::{
-    build_router, run_server, spawn_in_process, spawn_in_process_with, AppState, InProcessHandle,
-    InProcessListen, ListenAddr, ServerConfig,
+    arm_server, build_router, check_server_config, spawn_in_process, spawn_in_process_with,
+    AppState, InProcessHandle, InProcessListen, ListenAddr, ServerConfig,
 };
+#[cfg(unix)]
+pub use server::{DIR_PREFIX, LOCK_FILE, SOCKET_FILE};
 // Re-exported so in-process hosts (shekyl-cli) can name the network a
 // spawned server binds to without a direct shekyl-engine-core dependency.
 pub use shekyl_engine_core::Network;
-// Part of the `stake_in` contract surface: the funded transfer carries
+// Part of the `stake` contract surface: the funding transfer carries
 // `amount + cover` with the cover strictly under
 // `archival_params().bond_floor_atomic`. Clients that disclose the debit
 // before confirmation (the CLI does; wrappers should) render the bound from
@@ -62,7 +67,7 @@ pub use types::{GetVersionResult, JsonRpcRequest, JsonRpcResponse, WalletHandle,
 
 /// The release version `shekyl-wallet-rpc` and `shekyl-cli` print, the
 /// daemon's string (`3.1.0-alpha.11-release`): `shekyl_version::VERSION_FULL`,
-/// read from the one home of the build identity, `cmake/Version.cmake`
+/// read from the one home of the build identity, `rust/xtask`
 /// (DC-Q20). A bare `cargo build` cannot name its release and says so with
 /// `-unknown` rather than passing the crate's `3.1.0` off as one.
 pub const VERSION: &str = shekyl_version::VERSION_FULL;

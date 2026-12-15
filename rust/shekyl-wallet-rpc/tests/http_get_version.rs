@@ -17,7 +17,7 @@ use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
 use shekyl_wallet_rpc::auth::AuthConfig;
 use shekyl_wallet_rpc::server::{build_router, AppState, ListenAddr, ServerConfig};
-use shekyl_wallet_rpc::tenant::{DaemonTarget, TenantState};
+use shekyl_wallet_rpc::tenant::TenantState;
 use shekyl_wallet_rpc::{API_VERSION, VERSION};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -37,10 +37,8 @@ fn test_state(auth: AuthConfig) -> Arc<AppState> {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             std::env::temp_dir(),
             Network::Stagenet,
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".into(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(auth),
         kdf: test_kdf(),
@@ -54,10 +52,8 @@ fn lifecycle_state(dir: &TempDir) -> Arc<AppState> {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".into(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: test_kdf(),
@@ -324,7 +320,8 @@ async fn spawn_in_process_serves_get_version_over_private_uds() {
     let handle = shekyl_wallet_rpc::spawn_in_process(
         std::env::temp_dir(),
         Network::Stagenet,
-        shekyl_wallet_rpc::tenant::DaemonTarget::address("http://127.0.0.1:1"),
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+        shekyl_wallet_rpc::server::TorFile::discover(),
     )
     .await
     .expect("spawn");
@@ -386,14 +383,17 @@ async fn spawn_in_process_serves_get_version_over_private_uds() {
 /// The Windows twin of the test above: the secure default is an owner-only
 /// named pipe, dialled through the peer check. The dial is the shipping one
 /// (`open_verified`), so a pipe whose descriptor the check would refuse fails
-/// this test at connect rather than being read around.
+/// this test at connect rather than being read around. Probe P-10's wallet
+/// RPC half (`WINDOWS_WALLET_PROBE_SHEET.md`); `check_probe_registry.py` reads
+/// the name.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_in_process_serves_get_version_over_the_verified_pipe() {
+async fn p10_spawn_in_process_serves_get_version_over_the_verified_pipe() {
     let handle = shekyl_wallet_rpc::spawn_in_process(
         std::env::temp_dir(),
         Network::Stagenet,
-        shekyl_wallet_rpc::tenant::DaemonTarget::address("http://127.0.0.1:1"),
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+        shekyl_wallet_rpc::server::TorFile::discover(),
     )
     .await
     .expect("spawn");
@@ -482,6 +482,7 @@ async fn queries_balance_address_transfers_after_create() {
     for leg in [
         "balance",
         "spendable",
+        "syncing",
         "incoming",
         "outgoing",
         "unspendable",
@@ -794,10 +795,8 @@ async fn create_wallet_into_a_missing_directory_says_so() {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             missing,
             Network::Stagenet,
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".into(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: test_kdf(),
@@ -871,61 +870,40 @@ async fn create_wallet_file_exists() {
     assert_eq!(second["error"]["code"], -29002);
 }
 
-/// Startup refuses a malformed daemon endpoint (here: a port-less --proxy)
-/// with an error naming the flag — deferred to first use it would surface on
-/// `open_wallet` as a misdiagnosed "daemon unreachable" (rule 82).
+/// Startup refuses an unreadable node bundle with an error naming the
+/// file — deferred to first use it would surface on `open_wallet` as a
+/// misdiagnosed "daemon unreachable" (rule 82). The endpoint's and the
+/// proxy's shapes are the grammar's (an address, never a URL), checked when
+/// the configuration loads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_refuses_a_malformed_proxy_at_startup() {
+async fn spawn_refuses_an_unreadable_bundle_at_startup() {
     let dir = TempDir::new().expect("tempdir");
     let err = shekyl_wallet_rpc::spawn_in_process_with(ServerConfig {
         listen: ListenAddr::Tcp(SocketAddr::from(([127, 0, 0, 1], 0))),
         wallet_dir: dir.path().to_path_buf(),
         network: Network::Stagenet,
-        daemon: shekyl_wallet_rpc::tenant::DaemonTarget::Address {
-            url: "http://127.0.0.1:1".into(),
-            proxy: Some("socks5://127.0.0.1".into()),
+        daemon: shekyl_wallet_rpc::tenant::DaemonTarget::Channel {
+            network: Network::Stagenet,
+            node: shekyl_rpc_transport::channel::RemoteNode {
+                leg: shekyl_rpc_transport::channel::Leg::ip(
+                    SocketAddr::from(([127, 0, 0, 1], 1)),
+                    None,
+                ),
+                bundle_file: dir.path().join("absent.bundle"),
+            },
+            key_file: None,
         },
         auth: AuthConfig::Disabled,
         kdf: test_kdf(),
+        tor_file: shekyl_wallet_rpc::server::TorFile::discover(),
     })
     .await
     .err()
-    .expect("a port-less proxy must refuse at startup");
+    .expect("an unreadable bundle must refuse at startup");
     let rendered = format!("{err}");
     assert!(
-        rendered.contains("--proxy"),
-        "the startup error names the flag to fix: {rendered}"
-    );
-}
-
-/// The daemon-address half of the same gate: a URL shape the transport
-/// cannot dial refuses at startup with the flag named and the shape cause
-/// carried.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spawn_refuses_a_malformed_daemon_address_at_startup() {
-    let dir = TempDir::new().expect("tempdir");
-    let err = shekyl_wallet_rpc::spawn_in_process_with(ServerConfig {
-        listen: ListenAddr::Tcp(SocketAddr::from(([127, 0, 0, 1], 0))),
-        wallet_dir: dir.path().to_path_buf(),
-        network: Network::Stagenet,
-        daemon: shekyl_wallet_rpc::tenant::DaemonTarget::Address {
-            url: "ftp://127.0.0.1:28581".into(),
-            proxy: None,
-        },
-        auth: AuthConfig::Disabled,
-        kdf: test_kdf(),
-    })
-    .await
-    .err()
-    .expect("a non-http(s) daemon URL must refuse at startup");
-    let rendered = format!("{err}");
-    assert!(
-        rendered.contains("--daemon-address"),
-        "the startup error names the flag to fix: {rendered}"
-    );
-    assert!(
-        rendered.contains("daemon URL"),
-        "the startup error carries the shape cause: {rendered}"
+        rendered.contains("daemon-bundle-file"),
+        "the startup error names the file to fix: {rendered}"
     );
 }
 
@@ -936,12 +914,10 @@ async fn spawn_in_process_with_lifecycle() {
         listen: ListenAddr::Tcp(SocketAddr::from(([127, 0, 0, 1], 0))),
         wallet_dir: dir.path().to_path_buf(),
         network: Network::Stagenet,
-        daemon: shekyl_wallet_rpc::tenant::DaemonTarget::Address {
-            url: "http://127.0.0.1:1".into(),
-            proxy: None,
-        },
+        daemon: shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
         auth: AuthConfig::Disabled,
         kdf: test_kdf(),
+        tor_file: shekyl_wallet_rpc::server::TorFile::discover(),
     })
     .await
     .expect("spawn");
@@ -982,7 +958,8 @@ async fn spawn_in_process_with_lifecycle() {
 }
 
 /// Regression: a `close_wallet` that races an in-flight Engine clone (e.g. a
-/// running `refresh`) must fail loud WITHOUT evicting the still-live wallet.
+/// running `refresh`) refuses with `-29020 WALLET_IN_USE` WITHOUT evicting
+/// the still-live wallet.
 /// Before the fix, `close_wallet` cleared the tenant slot before the
 /// `Arc::try_unwrap` liveness check, so a failed close permanently orphaned
 /// the wallet (subsequent queries returned `-29001 WalletNotOpen`).
@@ -1013,13 +990,14 @@ async fn close_wallet_racing_inflight_clone_does_not_evict() {
         ts.tenant.engine().expect("wallet open")
     };
 
-    // close_wallet cannot reclaim sole ownership → fail loud (-32603).
+    // close_wallet cannot reclaim sole ownership: a request is in progress
+    // (-29020 WALLET_IN_USE), not a server failure.
     let closed = rpc(
         state.clone(),
         json!({ "jsonrpc": "2.0", "id": 2, "method": "close_wallet", "params": {} }),
     )
     .await;
-    assert_eq!(closed["error"]["code"], -32603, "{closed}");
+    assert_eq!(closed["error"]["code"], -29020, "{closed}");
 
     // ...but the wallet must remain open and operable (not evicted).
     let bal = rpc(
@@ -1232,6 +1210,24 @@ async fn rebindable_host_is_refused_where_auth_is_disabled() {
             "{ok:?} with auth disabled"
         );
     }
+    // The refusal's body is the shared one, with its own code.
+    let refused = build_router(test_state(AuthConfig::Disabled))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/json_rpc")
+                .header("content-type", "application/json")
+                .header("host", "evil.example:29500")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let refused = refused.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused).expect("a JSON body"),
+        shekyl_rpc_types::endpoint::BrowserRefusal::Host.body()
+    );
     let basic = AuthConfig::Basic(
         shekyl_wallet_rpc::auth::BasicCredential::new("alice", "secret").expect("valid credential"),
     );
@@ -1346,6 +1342,10 @@ async fn an_unrouted_path_is_answered_behind_the_gates() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body, shekyl_rpc_types::endpoint::unrouted_path("/"));
 
-    let (status, _) = send(AuthConfig::Disabled, "POST", "/", "text/plain", None).await;
+    let (status, body) = send(AuthConfig::Disabled, "POST", "/", "text/plain", None).await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(
+        body,
+        shekyl_rpc_types::endpoint::BrowserRefusal::MediaType.body()
+    );
 }

@@ -13,10 +13,11 @@
 //! caller-visible `PendingTx` handle; `submit` dispatches the
 //! reservation's tx bytes to the daemon and resolves the in-flight
 //! state per the (γ) lean state shape; `discard` releases a
-//! consumer-held reservation; `signal_mempool_evicted` admits a
-//! consumer-observed mempool eviction per the F2 ownership-boundary
-//! adjudication (segment-2i G1); `outstanding` reports the count of
-//! reservations awaiting resolution.
+//! consumer-held reservation; `outstanding_reservations` reports the
+//! reservations awaiting resolution. No consumer signal ends a submitted
+//! send: one pool's eviction says nothing of another pool or a miner
+//! holding the bytes, so a dispatched send ends only at its end date
+//! (`V3_WALLET_DECISION_LOG.md`, "Mempool eviction ends no send").
 //!
 //! # Round 3 disposition: `&self` over `&mut self`
 //!
@@ -36,7 +37,7 @@
 //!
 //! The Stage 1 implementor handles a poisoned `Mutex<PendingTxState>`
 //! two different ways by method, and the split is intentional. The
-//! mutators (`build` / `submit` / `discard` / `signal_mempool_evicted`)
+//! mutators (`build` / `submit` / `discard`)
 //! map a poisoned lock to a domain error
 //! (`SendError::BuildInvariant`, `SubmitError::ReservationNotFound`,
 //! `PendingTxError::ReservationNotFound`) so the failure surfaces on
@@ -51,7 +52,7 @@
 //! # Concrete-typed returns (segment-2h `Self::Error` retirement)
 //!
 //! The trait does NOT declare an associated `Error` type. The
-//! `build` / `submit` / `discard` / `signal_mempool_evicted` methods
+//! `build` / `submit` / `discard` methods
 //! return concrete types directly:
 //!
 //! - `build → Result<PendingTx, SendError>` — build-time validation
@@ -69,11 +70,8 @@
 //! - `discard → Result<(), PendingTxError>` — F2 ownership-boundary
 //!   discrimination (`DiscardBlockedPendingDaemonAck` vs.
 //!   `ReservationNotFound`).
-//! - `signal_mempool_evicted → Result<(), PendingTxError>` — Phase
-//!   0m surface; emits `Discarded { reason: MempoolEvicted }` on
-//!   success.
 //!
-//! The split exists because the four vocabularies cover distinct
+//! The split exists because the three vocabularies cover distinct
 //! domains; collapsing them into a single associated type would
 //! force consumers to discriminate by variant rather than by error
 //! type (Round 2 Q9.8 closure).
@@ -103,7 +101,9 @@ use std::future::Future;
 use crate::engine::diagnostics::DiscardReason;
 use crate::engine::dispatch_durability::LedgerCommit;
 use crate::engine::error::{PendingTxError, SendError, SubmitError};
-use crate::engine::pending::{PendingTx, ReservationId, SubmitReceipt, TxRequest};
+use crate::engine::pending::{
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
+};
 
 /// Engine-side surface for the [`PendingTx`] lifecycle (§2.4).
 ///
@@ -211,11 +211,14 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// resolution, the rid either (a) drops from `in_flight` on
     /// `TerminalErrorKind` outcomes (and the engine emits
     /// `Discarded { rid, DaemonRejectedTerminal { kind } }`), or
-    /// (b) stays in `in_flight` on `AmbiguousErrorKind` outcomes
-    /// (R9 daemon-side-authority per Finding 2; the engine emits
-    /// `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
-    /// drops from `in_flight` on accept (and the engine emits
-    /// `SubmitSucceeded { rid, tx_hash }`).
+    /// (b) drops from `in_flight` on `AmbiguousErrorKind` outcomes
+    /// once the send journal's row holds the inputs at its dispatch
+    /// height (R9 daemon-side-authority per Finding 2: the submit
+    /// watchdog re-offers the same bytes until a verdict; the engine
+    /// emits `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
+    /// drops from `in_flight` on accept, once the journal's row holds
+    /// them (and the engine emits `SubmitSucceeded { rid, tx_hash }`).
+    /// A submit dropped before its verdict hands over the same way.
     ///
     /// **Staleness + re-anchor (CT-5d, `docs/design/CT5D_REANCHOR.md`).** The
     /// *reference block* the proof is anchored to is the staleness authority
@@ -293,6 +296,28 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
         commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send;
 
+    /// [`Self::submit`], broadcasting only bytes whose id is `bound`.
+    ///
+    /// For a caller that recorded the transaction's id before submitting:
+    /// a stake's plan names its funding by id, and must name the id that
+    /// reaches the network. A re-anchor re-proves the bytes under a new id.
+    /// When the bytes' id is not `bound` at the broadcast gate, nothing is
+    /// sent and the submit returns [`SubmitError::BoundIdChanged`] with the
+    /// new id, the reservation `consumer_held` with the re-anchored bytes.
+    /// The caller moves its record to that id durably, then submits again
+    /// bound to it. Everything else is [`Self::submit`]'s.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::submit`]'s, and [`SubmitError::BoundIdChanged`].
+    fn submit_bound<C: LedgerCommit>(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+        commit: &C,
+    ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send;
+
     /// Discard the named reservation with an explicit reason.
     ///
     /// **F2 ownership-boundary discipline (segment-2h pin).**
@@ -341,73 +366,11 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// discipline is violated.
     fn discard(&self, id: ReservationId, reason: DiscardReason) -> Result<(), PendingTxError>;
 
-    /// Signal that a previously-submitted reservation's tx has
-    /// been observed evicted from the daemon's mempool (Phase 0m
-    /// per segment-2i G1 disposition).
-    ///
-    /// **F2 ownership-boundary adjudication (segment-2i G1 pin).**
-    /// Mempool eviction is an *observation* the consumer made
-    /// that the actor couldn't make itself (the actor has no
-    /// direct visibility into the daemon's mempool state); the
-    /// observation is *of a state already terminal at the network
-    /// level* (the tx is gone from the mempool; the daemon will
-    /// never `Accept` it). The signal admits one specific
-    /// observation under F2; it does NOT admit consumer-side
-    /// terminal *decisions* (a hypothetical
-    /// `signal_user_force_cancel` shape that F2 forbids). The
-    /// narrow-vs-wide method-shape question is adjudicated
-    /// per-method: each new "consumer signals terminal"
-    /// candidate gets its own narrow method and its own F2
-    /// adjudication entry. A wider
-    /// `signal_external_terminal(rid, reason)` shape would
-    /// silently admit decision-class signals; the narrow shape
-    /// preserves the per-method F2 adjudication grep-ability
-    /// that the wider shape forecloses.
-    ///
-    /// On success: the rid drops from `in_flight`, `output_locks`
-    /// are released for the rid, and the engine emits
-    /// `PendingTxDiagnostic::Discarded { rid, reason:
-    /// DiscardReason::MempoolEvicted }` (all within a single
-    /// P7-atomic handler step).
-    ///
-    /// # Errors
-    ///
-    /// - [`PendingTxError::ReservationNotFound`] if `rid` is not in
-    ///   `in_flight` — including rids in `consumer_held` (eviction
-    ///   is meaningful only for in-flight reservations; consumer-
-    ///   held reservations were never submitted to the daemon).
-    ///
-    /// # Cancellation
-    ///
-    /// **Not a concept** per §4: a synchronous `fn` (not `async`);
-    /// listed as `n/a` in the async-story table.
-    ///
-    /// # Idempotency
-    ///
-    /// **No** per §4: a second call for the same rid returns
-    /// [`PendingTxError::ReservationNotFound`] (the rid left
-    /// `in_flight` on the first call). The end state is unchanged
-    /// across the repeat.
-    ///
-    /// # Panics
-    ///
-    /// **Does not panic.** The Stage 1 implementor maps a poisoned
-    /// `Mutex<PendingTxState>` to
-    /// [`PendingTxError::ReservationNotFound`] and otherwise returns a
-    /// domain error for a missing rid; there is no `panic!` or
-    /// poisoning-`expect` on this path (eviction targets `in_flight`
-    /// only, so it has no at-most-one collection-move branch to
-    /// assert).
-    // STAGED: consumer of record is the Stage-4 `MempoolMonitorActor`
-    // (STAGE_1_PR_5_PENDING_TX_ENGINE.md §5.6.10 G1; FOLLOWUPS
-    // "`MempoolMonitorActor` consumer actor", pre-genesis). Not the cadence
-    // driver's job — ENGINE_CADENCE_DRIVER.md §6.
-    #[allow(dead_code)]
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError>;
-
-    /// Total in-process reservations awaiting resolution. Sum of
-    /// `consumer_held.len() + in_flight.len()` per the (γ) lean
-    /// state shape.
+    /// The in-process reservations awaiting resolution, split as
+    /// [`OutstandingReservations`]: `consumer_held`'s ids (built, not
+    /// submitted) and `in_flight`'s count (submits still running), per
+    /// the (γ) lean state shape. Both halves are read under one lock, so
+    /// a reservation moving between them is counted once.
     ///
     /// # Cancellation
     ///
@@ -415,8 +378,8 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     ///
     /// # Idempotency
     ///
-    /// **Yes**: a snapshot read of the current `consumer_held +
-    /// in_flight` cardinality. Repeated calls observe whatever
+    /// **Yes**: a snapshot read of the current `consumer_held` and
+    /// `in_flight` collections. Repeated calls observe whatever
     /// value the last mutating call left in place.
     ///
     /// # Panics
@@ -425,11 +388,25 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// (`.expect("pending-tx state lock poisoned")`). This is the
     /// **one** method that genuinely panics on poisoning — the
     /// mutators ([`build`](Self::build), [`submit`](Self::submit),
-    /// [`discard`](Self::discard),
-    /// [`signal_mempool_evicted`](Self::signal_mempool_evicted)) map
+    /// [`discard`](Self::discard)) map
     /// poisoning to a domain error instead. The asymmetry is
     /// deliberate; see the module-level rustdoc.
-    fn outstanding(&self) -> usize;
+    fn outstanding_reservations(&self) -> OutstandingReservations;
+
+    /// How many reservations [`outstanding_reservations`] reports.
+    ///
+    /// [`outstanding_reservations`]: Self::outstanding_reservations
+    fn outstanding(&self) -> usize {
+        self.outstanding_reservations().count()
+    }
+
+    /// This engine as the submit lifecycle's host for its held sends, when
+    /// it is one. A stake's funding send is offered to the daemon again at
+    /// the next open through it (`SINGLE_STAKE_ENTRY.md` SV-Q2, W2). An
+    /// engine that keeps no send journal has none.
+    fn watchdog_host(&self) -> Option<&dyn crate::engine::submit_lifecycle::WatchdogHost> {
+        None
+    }
 
     /// Test-only: mint a dummy consumer-held reservation so tests can
     /// exercise reservation-gated refusals (the `-29202` reservations

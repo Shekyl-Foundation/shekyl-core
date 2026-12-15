@@ -29,7 +29,7 @@ use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_crypto_pq::multisig::{HYBRID_SCHEME_ID_MULTISIG, MULTISIG_KEY_BLOB_MIN};
 use shekyl_crypto_pq::signature::HYBRID_SCHEME_ID_ED25519_ML_DSA_65;
 use shekyl_wire::transaction::{
-    MAX_FCMP_INPUTS, PQC_HYBRID_SINGLE_KEY_LEN, PQC_MAX_PUBLIC_KEY_BLOB,
+    MAX_FCMP_INPUTS, MIN_NON_COINBASE_OUTPUTS, PQC_HYBRID_SINGLE_KEY_LEN, PQC_MAX_PUBLIC_KEY_BLOB,
 };
 use shekyl_wire::{Ct, Input, PqcAuth};
 
@@ -52,9 +52,10 @@ use shekyl_wire::{Ct, Input, PqcAuth};
 // census names the split: I9 "regular spend; archival shapes use their
 // spend-subset counts, CEN-H21/H22".
 
-/// CEN-I1: a non-coinbase transaction has at least two outputs
-/// (`blockchain.cpp`: *"has fewer than two outputs"*). Spend, bond post and
-/// emission alike. Ratified `≥ 2`
+/// CEN-I1: a non-coinbase transaction has at least
+/// [`MIN_NON_COINBASE_OUTPUTS`] outputs, two (`blockchain.cpp`: *"has fewer
+/// than two outputs"*). Spend, bond post and emission alike; the constant's
+/// own comment says which forms it covers and why. Ratified `≥ 2`
 /// (`GENESIS_TX_WIRE_FORMAT.md` :167 — *"earlier 'exactly one' was
 /// over-strict"*). Non-coinbase: the coinbase's count is CEN-F4's.
 pub(crate) struct I1;
@@ -67,7 +68,7 @@ impl TxRule for I1 {
     const SCOPE: TxScope = TxScope::NonCoinbase;
 
     fn check(cx: &TxContext<'_>) -> Verdict<()> {
-        if cx.tx.prefix.outputs.len() < 2 {
+        if cx.tx.prefix.outputs.len() < MIN_NON_COINBASE_OUTPUTS {
             return Err(InvalidBlock::new(Self::ROW, cx.locus()));
         }
         Ok(())
@@ -79,27 +80,22 @@ impl TxRule for I1 {
 ///
 /// **Unconditional.** The C++ sits this check, with H15's, inside
 /// `if (m_nettype != FAKECHAIN)` — the one 4.I cell §3.4's sweep found
-/// varying by nettype. Rule 71: nettype selects data, never control flow
+/// varying by nettype. Rule 171: nettype selects data, never control flow
 /// on the consensus surface; the exemption served the proof-less C++ test
 /// builder TXE-Q1 deletes, and a Rust rule that read the nettype here
 /// would be the first in this crate to do so. The divergence is on the
 /// CSR-3a register as DIVERGENT with identity-on-Fakechain as the failure.
 ///
-/// **The number is inherited, not derived.** The cap is a hand-maintained
-/// wire constant (`MAX_FCMP_INPUTS`, mirroring `cryptonote_config.h`'s
-/// `FCMP_MAX_INPUTS_PER_TX`), not `config/`, and its only recorded
-/// rationale is RingCT-era ("bounds proof generation time and tx size").
-/// Measured (`shekyl-wire/tests/input_cap_cost.rs`;
-/// `CHAIN_RULES_SLICE_6.md` §5.4) against CEN-H3's `TX_WEIGHT_LIMIT`,
-/// the ceiling an accepted spend actually meets: 6.4 KB per
-/// input on the wire; 11.9 ms (i9-11950H) and 64.9 ms (Pi 4) of verifier
-/// time per input, linear on both. That weight limit admits 22 inputs of
-/// this shape, so the cap of 8 binds by about 2.75×. The 1 MiB parser
-/// bound is a wider ceiling and is not this measurement. The cap moves no
-/// per-block bound — H3 does — and what it bounds is per-transaction
-/// verifier work. Carried as inherited-and-unjustified with the derivation
-/// owed (FOLLOWUPS); this rule enforces the value while the value is
-/// decided, and does not argue for it.
+/// **The number is derived.** [`MAX_FCMP_INPUTS`] is
+/// `shekyl-wire`'s `derive_input_cap` (crate-private): the most inputs
+/// `TX_WEIGHT_LIMIT` admits at
+/// the lightest legal shape, over every legal tree depth (`ICD-R1`). It
+/// counts the whole `vin`. A count past it is this row. The check sits
+/// before CEN-H3 (`ICD-R11`): the cap is the weight limit's own maximum at
+/// that lightest shape, and this row is the name for a count past it.
+/// *Records-was:* an inherited cap of 8, RingCT's "bounds proof generation
+/// time and tx size", which bound the weight limit's 22 by about 2.75×
+/// (`CHAIN_RULES_SLICE_6.md` §5.4).
 pub(crate) struct I4;
 
 impl Rule for I4 {

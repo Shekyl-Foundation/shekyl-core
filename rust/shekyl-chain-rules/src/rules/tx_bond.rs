@@ -15,17 +15,17 @@
 //! `add_block`).
 
 use shekyl_archival_retention::{
-    check_admission, cold_authority_pin, verify_join_market_bond_post, verify_reinstate_bond_post,
-    verify_release_bond_post, whole_record_last_served, AdmissionShard, ArchivalBondPostVin,
-    BondKind, BondPostKind as RetentionKind, HoldingsDescriptor, HoldingsKind, ParentStateHoldings,
-    ShardClose, ShardSet,
+    check_admission, cold_authority_pin, release_pre_cooldown_guards, verify_join_market_bond_post,
+    verify_reinstate_bond_post, verify_release_bond_post, whole_record_last_served, AdmissionShard,
+    ArchivalBondPostVin, BondKind, BondPostKind as RetentionKind, HoldingsDescriptor, HoldingsKind,
+    ParentStateHoldings, ShardClose, ShardSet,
 };
 use shekyl_types::archival::{BondRecord, Holdings};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_wire::transaction::{BondPost, Holdings as WireHoldings, PqcAuth};
 use shekyl_wire::{Ct, Input};
 
-use crate::archival::{closed_and_final, shard_close_height, BondArm, L7};
+use crate::archival::{final_close_height, BondArm, L7};
 use crate::census::CenRow;
 use crate::coverage::RuleCoverage;
 use crate::fault::ViewRead;
@@ -111,7 +111,10 @@ impl Rule for J14 {
 /// join's own block cannot close a shard it holds (`parent_height =
 /// chain_height − 1`, "tip would self-score"):
 ///
-/// 1. [`closed_and_final`]`(view, shard, parent, rule_set.reorg_cap())` —
+/// 1. [`final_close_height`]`(view, shard, parent, rule_set.reorg_cap())`,
+///    the [`closed_and_final`](crate::archival::closed_and_final) decision
+///    with the height that closed the
+///    shard —
 ///    a ghost shard past the frontier, the open frontier shard and a shard
 ///    closed fewer than `reorg_cap` blocks below the parent are each
 ///    refused here, not at the fold. The cap is the rule set's reorg-cap
@@ -163,9 +166,9 @@ impl Rule for J14 {
 /// archival read the harness plants, for this reason). On a driven chain
 /// the operands are reached, not planted: the forged shard-fill chain
 /// (`shekyl-chain-forge`'s `plans/shard-fill.toml`, the ingest crate's
-/// `forged_fill`) closes shards with real spends, and the join scenario,
-/// the slash chain and the LMDB slash-fixture replica join it at
-/// `first_admissible_compact_join` — refused on this row one block
+/// `forged_fill`) closes shards with real spends, and the join scenario
+/// and the slash chain join it at `first_admissible_compact_join` —
+/// refused on this row one block
 /// earlier, admitted there. Those run in the ingest crate's ignored set
 /// (minutes of real proofs; `nightly.yml`'s `chain-ingest-ignored` job);
 /// the default lane's driven joins are onto the
@@ -184,16 +187,21 @@ impl Rule for J15 {
 /// `NotFullRelease`) — a Release is the whole exit, never a partial one;
 /// the **cooldown** has elapsed since the persona last served
 /// (`CooldownNotElapsed`, [`whole_record_last_served`] over the per-shard
-/// maxima and `RELEASE_COOLDOWN_EPOCHS`), so a slash for the last epochs
-/// served can still land on the collateral; and every epoch served has
-/// been **settled** for slashes (`SlashSettlementPending`, the view's
-/// slash watermark against the last served). The record's interval log is
-/// not full (`IntervalLogFull`).
+/// maxima and `RELEASE_COOLDOWN_EPOCHS`). The record's interval log is not
+/// full (`IntervalLogFull`).
+///
+/// The cooldown is the settlement guarantee as well. The slash fold for
+/// epoch `E` runs in the block at `last_block(E + k)`; the parent of the
+/// first block the cooldown admits is `last_block(L + c − 1)` for anchor
+/// `L` and cooldown `c`, and the L16 pin (`c > k`, refused by
+/// `ArchivalParams::validate` and asserted in the retention crate) puts
+/// that parent at or past the fold of `L`. So every epoch served has been
+/// settled for slashes on the collateral before a Release connects, and
+/// J16 reads no slash watermark (`release_cooldown` module docs).
 ///
 /// Beyond J13's record, the view reads the record's last passed draws
 /// ([`release_last_served`]: the economy's issued-draw index for a compact
-/// record, the support index for a complete tree) and the slash watermark
-/// ([`ChainView::last_settled_slash_epoch`]). The **current epoch** is the
+/// record, the support index for a complete tree). The **current epoch** is the
 /// rule set's schedule at the connecting height — the C++'s
 /// `settlement_epoch_at_height(chain_height)` — the first transaction rule
 /// (4.I/4.J) to read a parameter off the rule set; `tx_against` itself only
@@ -345,10 +353,11 @@ fn judge_join_market<'id, V: ChainView<'id>>(
 /// [`check_admission`]. A complete tree gathers nothing and is admitted; a
 /// compact set connecting at genesis has no parent to read and no shard
 /// can be closed, so it is not admissible. Per shard, in list order:
-/// [`closed_and_final`] under the rule set's reorg cap, then the price at
-/// the slash watermark as of the parent — `None`, watermark or row, is not
-/// admissible (slice 8 Q4) — then the age of the close the predicate just
-/// read, under the rule set's schedule.
+/// [`final_close_height`] under the rule set's reorg cap (closed and final,
+/// with the height that closed it: one placement), then the price at the
+/// slash watermark as of the parent — `None`, watermark or row, is not
+/// admissible (slice 8 Q4) — then the age of that close, under the rule
+/// set's schedule.
 ///
 /// # Errors
 ///
@@ -382,9 +391,9 @@ fn holding_admissible<'id, V: ChainView<'id>>(
     let mut gathered = Vec::with_capacity(holdings.shard_ids.len());
     for &raw in holdings.shard_ids.as_slice() {
         let shard = ShardId::from_raw(raw);
-        if !closed_and_final(view, shard, parent, rule_set.reorg_cap())? {
+        let Some(closed_at) = final_close_height(view, shard, parent, rule_set.reorg_cap())? else {
             return Ok(false);
-        }
+        };
         let Some(r_market) = view
             .r_market(
                 shard,
@@ -395,9 +404,8 @@ fn holding_admissible<'id, V: ChainView<'id>>(
         else {
             return Ok(false);
         };
-        // The close the predicate found: closed through the parent, so the
-        // search places it (a fold that cannot is the predicate's Corrupt).
-        let close = ShardClose::ClosedAt(shard_close_height(view, shard, parent)?);
+        // The close the predicate placed, aged as of the parent.
+        let close = ShardClose::ClosedAt(closed_at);
         gathered.push(AdmissionShard {
             r_market: r_market.to_raw(),
             age_milli: close.age_milli(parent, schedule.blocks().get()),
@@ -490,6 +498,21 @@ fn release_terms_hold<'id, V: ChainView<'id>>(
     let (bonded_total, bad_interval_count, last_served) = match record {
         None => (None, 0, None),
         Some(record) => {
+            // Every guard decidable without the last-served scan runs
+            // first (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1, the work order):
+            // a broadcast Release replayed against an exited record, or
+            // one whose balance moved, carries genuine signatures and the
+            // record's key, and must buy no scan. J16 refuses whichever
+            // guard fails, so the verdict is the verify's.
+            if release_pre_cooldown_guards(
+                vin,
+                record.bonded_total.to_raw(),
+                record.bad_intervals.len(),
+            )
+            .is_err()
+            {
+                return Ok(false);
+            }
             let maxima = release_last_served(view, rule_set, &persona, record)?;
             (
                 Some(record.bonded_total.to_raw()),
@@ -498,9 +521,6 @@ fn release_terms_hold<'id, V: ChainView<'id>>(
             )
         }
     };
-    let last_settled_slash_epoch = view
-        .last_settled_slash_epoch()?
-        .map(SettlementEpoch::to_raw);
     let connecting = Tip::connecting_height(view.tip()?.as_ref());
     let current_epoch = rule_set
         .settlement_schedule()
@@ -510,7 +530,6 @@ fn release_terms_hold<'id, V: ChainView<'id>>(
         bonded_total,
         bad_interval_count,
         last_served,
-        last_settled_slash_epoch,
         current_epoch,
     )
     .is_ok())

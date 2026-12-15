@@ -510,10 +510,12 @@ impl SlashChain {
 
     /// J16's accept over a served anchor. The anchor is the last epoch in
     /// which a draw on the kept shard passed: the persona serves through
-    /// `after_close` and withholds after it. The two serving operands lift
-    /// at one height: the slash fold settles `after_close` in the block at
-    /// its deadline, and the next block is the first of the cooldown's
-    /// boundary epoch. The pair is one block apart.
+    /// `after_close` and withholds after it. The slash fold settles
+    /// `after_close` in the block at its deadline, and the next block is the
+    /// first of the cooldown's boundary epoch: the L16 pin at the shipped
+    /// constants. A Release in the deadline block is refused on the
+    /// cooldown; the next block's, judged against the folded parent, is
+    /// admitted.
     async fn assert_j16_accepts_over_the_served_anchor(
         &mut self,
         join: &Joined,
@@ -663,6 +665,7 @@ pub(crate) async fn run_slash_chain(mode: ConnectMode) -> SlashRun {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn the_slash_chain_judges_each_row_on_one_record() {
+    let _lane = crate::test_support::lane_time!();
     run_slash_chain(ConnectMode::Straight).await;
 }
 
@@ -677,6 +680,7 @@ async fn the_slash_chain_judges_each_row_on_one_record() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "fills two shards with real proofs; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_slash_waits_out_an_epoch_with_no_observation() {
+    let _lane = crate::test_support::lane_time!();
     let mut chain = SlashChain::open("slice-8-late-slash").await;
     let join = chain.join_two_shards().await;
     let rested = join.join_epoch + 3;

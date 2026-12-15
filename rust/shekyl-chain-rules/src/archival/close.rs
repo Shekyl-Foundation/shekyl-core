@@ -299,13 +299,34 @@ pub fn closed_and_final<'id, V: ChainView<'id>>(
     at: BlockHeight,
     reorg_cap: BlockCount,
 ) -> Result<bool, ViewRead<V::Fault>> {
+    Ok(final_close_height(view, shard, at, reorg_cap)?.is_some())
+}
+
+/// The height that closed `shard`, when the shard is **closed and final**
+/// as of `at` ([`closed_and_final`]'s decision, which reads this); `None`
+/// when it is open, or closed less than `reorg_cap` below `at`.
+///
+/// One placement answers both questions a caller asks of a held shard:
+/// whether it is closed and final, and when it closed. CEN-J15 ages the
+/// close it returns rather than placing it a second time.
+///
+/// # Errors
+///
+/// As [`closed_and_final`].
+pub fn final_close_height<'id, V: ChainView<'id>>(
+    view: &V,
+    shard: ShardId,
+    at: BlockHeight,
+    reorg_cap: BlockCount,
+) -> Result<Option<BlockHeight>, ViewRead<V::Fault>> {
     if shard.to_raw() >= closed_shards_through(view, at)?.get() {
-        return Ok(false);
+        return Ok(None);
     }
     let closed_at = shard_close_height(view, shard, at)?;
     Ok(closed_at
         .checked_add(reorg_cap)
-        .is_some_and(|final_from| final_from <= at))
+        .is_some_and(|final_from| final_from <= at)
+        .then_some(closed_at))
 }
 
 /// The as-of-`E` snapshot: the operands [`epoch_close_compute`] folds
@@ -315,9 +336,8 @@ pub fn closed_and_final<'id, V: ChainView<'id>>(
 /// One assembly for two readers. The slash pass (`Transition::gather`)
 /// freezes what it computes over this; the claim verify (CEN-J23's per-epoch
 /// gather, CEN-J25's `EmissionEpochSource`) recomputes `Σwork(E)` over the
-/// same shape and compares it to the frozen row. The C++ reaches the same
-/// end by having the close and the verify call one LMDB gather (WS-1 §5.5);
-/// here the one function is this type's constructor, so the two readers
+/// same shape and compares it to the frozen row. Both build it through this
+/// type's one constructor (WS-1 §5.5's one gather), so the two readers
 /// cannot fold different index orders or different `Open`/`ClosedAt`
 /// operands and only find out at the compare.
 pub(crate) struct EpochSnapshot<'r> {
@@ -331,8 +351,8 @@ pub(crate) struct EpochSnapshot<'r> {
     pub(crate) pairs: Vec<CreditPair>,
     /// The claimant's index into `bonds`, when the gather was asked for
     /// one and that persona has a credit at `E` — the verify's
-    /// `EmissionEpochSource::claimant_bond_idx` (the C++ gather sets it
-    /// where `p_canonical_id` matches, `db_lmdb.cpp:7648`). `None` for the
+    /// `EmissionEpochSource::claimant_bond_idx` (the gather sets it where
+    /// the record's persona is the claimant). `None` for the
     /// close, which names no claimant, and for a claimant with no credit
     /// at `E`: it is not in the snapshot, and the verify says so.
     pub(crate) claimant_bond_idx: Option<usize>,

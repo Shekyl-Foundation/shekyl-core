@@ -21,9 +21,12 @@
 //!
 //! The bytes a stream adapter over the channel would carry: every HTTP/1.1
 //! message whole, start line, headers, body and any chunked framing, in
-//! each direction. They are taken from a TCP proxy between the wallet's
-//! daemon client and the daemon, at the plaintext RPC layer, not from a
-//! packet capture and not from inside the server. The proxy forwards bytes
+//! each direction. They are taken from a proxy on the owner's leg between
+//! the wallet's daemon client and the daemon's owner socket, at the HTTP
+//! layer, not from a packet capture and not from inside the server. Since
+//! RT-W12 step 3 the wallet's client is the owner leg's (one call per
+//! connection), not the deleted plaintext client the 2026-11-15 run used,
+//! so the header bytes of a later run differ from that record's. The proxy forwards bytes
 //! unchanged and keeps a copy; the copy is split into messages only after
 //! the traffic has stopped, so a parsing defect cannot disturb what it
 //! measures, and every byte must belong to exactly one message.
@@ -51,7 +54,9 @@ use std::time::Duration;
 use trace::{pair_messages, CountingProxy, Message};
 
 use shekyl_scanner::WalletLedgerExt;
-use shekyl_tx_weight::{predict_size_and_weight, InputCount, OutputCount, MAX_TREE_DEPTH};
+use shekyl_tx_weight::{
+    predict_size_and_weight, InputCount, OutputCount, ProofLayers, MAX_TREE_DEPTH,
+};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -267,16 +272,31 @@ async fn run_cell(cell: &Cell) {
     let out = output_dir(cell);
     let funder_seed = [cell.funder_seed; shekyl_crypto_pq::account::SEED_BYTES];
     let wallet_seed = [cell.wallet_seed; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = RegtestDaemon::start_for_seed(&funder_seed).await;
-    let upstream = daemon.rpc_port();
+    let daemon = RegtestDaemon::start_for_http_measurement(Some(&funder_seed)).await;
+    // Every call, submissions and mining work included, crosses the
+    // proxy to the owner's socket: the HTTP the wallet sends is what is
+    // counted, whichever door carries it.
+    let upstream = daemon
+        .owner
+        .path()
+        .expect("a test node's owner socket")
+        .to_owned();
 
-    let funder_proxy = CountingProxy::start(upstream);
-    let wallet_proxy = CountingProxy::start(upstream);
-    let restore_proxy = CountingProxy::start(upstream);
+    let funder_proxy = CountingProxy::start(&upstream, shekyl_network::Network::Regtest);
+    let wallet_proxy = CountingProxy::start(&upstream, shekyl_network::Network::Regtest);
+    let restore_proxy = CountingProxy::start(&upstream, shekyl_network::Network::Regtest);
 
-    let (funder, _funder_dir) = create_wallet(funder_proxy.port, &funder_seed, b"rt-p5-f").await;
+    let (funder, _funder_dir) = create_wallet(
+        shekyl_rpc_transport::local::LocalRpc::new(funder_proxy.owner.clone()).into(),
+        &funder_seed,
+        b"rt-p5-f",
+    );
     let funder = Arc::new(RwLock::new(funder));
-    let (wallet, _wallet_dir) = create_wallet(wallet_proxy.port, &wallet_seed, b"rt-p5-w").await;
+    let (wallet, _wallet_dir) = create_wallet(
+        shekyl_rpc_transport::local::LocalRpc::new(wallet_proxy.owner.clone()).into(),
+        &wallet_seed,
+        b"rt-p5-w",
+    );
     let wallet = Arc::new(RwLock::new(wallet));
     let funder_address = address_of(&funder).await;
     let wallet_address = address_of(&wallet).await;
@@ -394,8 +414,11 @@ async fn run_cell(cell: &Cell) {
 
     // 4. A wallet restored from the same seed syncs the whole chain from
     //    genesis.
-    let (restored, _restored_dir) =
-        create_wallet(restore_proxy.port, &wallet_seed, b"rt-p5-r").await;
+    let (restored, _restored_dir) = create_wallet(
+        shekyl_rpc_transport::local::LocalRpc::new(restore_proxy.owner.clone()).into(),
+        &wallet_seed,
+        b"rt-p5-r",
+    );
     let restored = Arc::new(RwLock::new(restored));
     refresh(&restored).await;
 
@@ -531,7 +554,9 @@ fn write_outputs(
         let n_out = OutputCount::clamped(b.outputs);
         assert_eq!((n_in.get(), n_out.get()), (b.inputs, b.outputs));
         let built_depth = (1..=MAX_TREE_DEPTH)
-            .find(|&d| predict_size_and_weight(n_in, n_out, d, b.fee).0 == b.tx_len)
+            .find(|&d| {
+                predict_size_and_weight(n_in, n_out, ProofLayers::known(d), b.fee).0 == b.tx_len
+            })
             .unwrap_or_else(|| {
                 panic!(
                     "no tree depth predicts a {}-in {}-out transaction of {} bytes",
@@ -550,7 +575,7 @@ fn write_outputs(
                 b.fee,
                 built_depth,
                 d,
-                predict_size_and_weight(n_in, n_out, d, b.fee).0
+                predict_size_and_weight(n_in, n_out, ProofLayers::known(d), b.fee).0
             ));
         }
     }

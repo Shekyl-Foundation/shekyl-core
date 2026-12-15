@@ -42,7 +42,7 @@
 # Consumers depend on the version constant to recognize incompatible
 # bundles — letting a schema drift land without a version bump is a
 # silent data corruption risk (see `docs/MID_REWIRE_HARDENING.md` §3.4
-# and `.cursor/rules/42-serialization-policy.mdc`). For the chain store
+# and `.cursor/rules/142-serialization-policy.mdc`). For the chain store
 # the codec is also the digest's fold input, so a silent codec move is a
 # consensus-oracle move; and a table added, removed or re-keyed is a
 # layout change an old binary trips over at `open_table`, which is why
@@ -63,11 +63,11 @@ on:
       # they encode *through* -- `to_raw` / `as_bytes` on the `shekyl-types`
       # and `shekyl-units` vocabulary, `RuleSetId` in `shekyl-chain-rules`,
       # `CumulativeDifficulty` in `shekyl-difficulty`, the block parse in
-      # `shekyl-wire`, and their own dependencies down to the vendored
-      # `shekyl-oxide` crates. That closure is twelve first-party crates
-      # plus vendored ones today and moves whenever a manifest does. Every
-      # first-party and vendored crate is a path dependency under `rust/`
-      # (rule 25), so `rust/**` is the closure by construction -- there is no
+      # `shekyl-wire`, and their own dependencies down to the FCMP++
+      # crypto crates. That closure is a set of first-party crates that
+      # moves whenever a manifest does. Every first-party crate is a path
+      # dependency under `rust/`
+      # (rule 125), so `rust/**` is the closure by construction -- there is no
       # list here to drift. `workflow_gates_this_crate` derives the closure
       # from the manifests and asserts this trigger covers each member, so
       # narrowing this pattern goes red. An external encoder changing (a
@@ -75,6 +75,7 @@ on:
       # change, which is under the same pattern.
       - "rust/**"
       - ".github/workflows/schema-snapshot.yml"
+      - "scripts/ci/snapshot_header_only.py"
   # The push run on `dev` saves the build cache the pull requests restore
   # (the cache step below), and tests the snapshots on what the merges made.
   push:
@@ -214,6 +215,9 @@ jobs:
             "pscan_state|rust/shekyl-engine-state/src/pscan_state.rs|PSCAN_STATE_VERSION"
             "pending_post_block|rust/shekyl-engine-state/src/pending_post_block/mod.rs|PENDING_POST_VERSION"
             "send_journal_block|rust/shekyl-engine-state/src/send_journal_block.rs|SEND_JOURNAL_BLOCK_VERSION"
+            "group_wallet_ledger|rust/shekyl-engine-state/src/group_ledger.rs|GROUP_WALLET_LEDGER_FORMAT_VERSION"
+            "group_ledger_block|rust/shekyl-engine-state/src/group_ledger.rs|GROUP_LEDGER_BLOCK_VERSION"
+            "multisig_state|rust/shekyl-engine-state/src/multisig_state.rs|MULTISIG_STATE_VERSION"
           )
 
           # The PR's full diff, source-relative. `git diff --name-only
@@ -223,6 +227,31 @@ jobs:
           echo "Files changed in this PR:"
           echo "${CHANGED}" | sed 's/^/  /'
           echo
+
+          # A snapshot's generated header, its leading run of `#` lines, is
+          # not its format: a change confined to it (a reworded header, a
+          # renumbered rule citation) moves no byte of any encoding and owes
+          # no version bump (ruled 2026-11-27). The script prints each
+          # changed snapshot whose body is the same at the merge base and
+          # the head, and those leave the list below; an added or deleted
+          # snapshot always stays. A `#` line after a snapshot's first body
+          # line is body, so changing it still owes the bump, and the script
+          # refuses any snapshot at the head that has one. Its selftest runs
+          # first, so the filter is tested before it is trusted.
+          python3 scripts/ci/snapshot_header_only.py --selftest
+          MERGE_BASE=$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")
+          # An assignment, not a pipe: the script's exit is the verdict
+          # (rule 46), and `set -e` stops the step on a refusal.
+          mapfile -t CHANGED_LIST <<< "${CHANGED}"
+          HEADER_ONLY=$(python3 scripts/ci/snapshot_header_only.py \
+            --base "${MERGE_BASE}" --head "${HEAD_SHA}" "${CHANGED_LIST[@]}")
+          if [ -n "${HEADER_ONLY}" ]; then
+            echo "Snapshots whose only change is their # header (no format change, no bump owed):"
+            echo "${HEADER_ONLY}" | sed 's/^/  /'
+            echo
+            # grep exits 1 when every changed file was header-only; 2 is an error.
+            CHANGED=$(grep -Fxv -f <(echo "${HEADER_ONLY}") <<< "${CHANGED}" || [ $? -eq 1 ])
+          fi
 
           FAIL=0
           for entry in "${PAIRS[@]}"; do
@@ -328,61 +357,6 @@ jobs:
             echo "::endgroup::"
           fi
 
-          # The pool file (DRS_E1_SPOOL.md SPL-Q8). The crate's second file
-          # has its own layout number, because a mismatch recreates it (it
-          # is discardable) where the chain file refuses and is rebuilt: a
-          # pool-only change bumps POOL_SCHEMA_VERSION and leaves the chain
-          # file, and every node's synced chain, alone. Its snapshots live
-          # in a sibling of the chain store's `schemas/`, so the block above
-          # never sees them. Same rule: if any snapshot under the pool
-          # directory changed, the VALUE must be greater at head than base.
-          PS_SNAP_DIR="rust/shekyl-chain-store/pool_schemas/"
-          PS_SRC="rust/shekyl-chain-store/src/pool/schema_version.rs"
-          PS_CONST="POOL_SCHEMA_VERSION"
-          # Prints the decimal value declared at revision $1, or nothing.
-          # The value is the verdict; the pipe only shapes it (rule 46).
-          ps_version_at() {
-            git show "$1:${PS_SRC}" \
-              | sed -nE "s/^pub const ${PS_CONST}: PoolSchemaVersion = PoolSchemaVersion::new\(([0-9_]+)\).*/\1/p" \
-              | tr -d '_'
-          }
-          PS_TOUCHED=$(echo "${CHANGED}" | grep -F "${PS_SNAP_DIR}" | grep -E '\.snap$' || true)
-          if [ -n "${PS_TOUCHED}" ]; then
-            echo "::group::pool file: snapshot(s) changed, checking ${PS_CONST} bump"
-            echo "${PS_TOUCHED}" | sed 's/^/  snapshot:  /'
-            echo "  source:    ${PS_SRC}"
-            echo "  constant:  ${PS_CONST}"
-            HEAD_V=""
-            if git cat-file -e "${HEAD_SHA}:${PS_SRC}" 2>/dev/null; then
-              HEAD_V=$(ps_version_at "${HEAD_SHA}")
-            fi
-            if [ -z "${HEAD_V}" ]; then
-              echo "::error file=${PS_SRC}::${PS_CONST} not parsable at the PR head"
-              echo "  FATAL: expected exactly one line of the form"
-              echo "    pub const ${PS_CONST}: PoolSchemaVersion = PoolSchemaVersion::new(<decimal>);"
-              echo "  at column 0 of ${PS_SRC}. The gate cannot compare what it cannot read."
-              FAIL=1
-            elif ! git cat-file -e "${BASE_SHA}:${PS_SRC}" 2>/dev/null; then
-              echo "  OK: ${PS_SRC} is born in this PR (${PS_CONST} = ${HEAD_V}); nothing older to bump from."
-            else
-              BASE_V=$(ps_version_at "${BASE_SHA}")
-              if [ -z "${BASE_V}" ]; then
-                echo "::error file=${PS_SRC}::${PS_CONST} not parsable at the PR base"
-                echo "  FATAL: ${PS_SRC} exists at ${BASE_SHA} but declares no readable ${PS_CONST}."
-                FAIL=1
-              elif [ "${HEAD_V}" -le "${BASE_V}" ]; then
-                echo "::error file=${PS_SRC}::${PS_CONST} not bumped alongside a pool snapshot (base ${BASE_V}, head ${HEAD_V})"
-                echo "  FATAL: a snapshot under ${PS_SNAP_DIR} changed — the pool file's bytes"
-                echo "  or its table catalogue moved — but ${PS_CONST} is ${HEAD_V} at head and"
-                echo "  ${BASE_V} at base. Bump in the same PR."
-                FAIL=1
-              else
-                echo "  OK: ${PS_CONST} ${BASE_V} → ${HEAD_V}."
-              fi
-            fi
-            echo "::endgroup::"
-          fi
-
           # Peer lists' address file (P2P-3 slice 1 increment 3). One
           # format, one constant: if the snapshot under the crate's
           # schemas/ directory changed, the VALUE of ADDRESS_FILE_VERSION
@@ -441,7 +415,7 @@ jobs:
           One or more persisted-block schema changes landed without a
           matching version-constant bump. See
           `docs/MID_REWIRE_HARDENING.md` §3.4 for the required pairing,
-          and `.cursor/rules/42-serialization-policy.mdc` for the policy
+          and `.cursor/rules/142-serialization-policy.mdc` for the policy
           rationale. To fix:
 
             1. Decide whether the schema change is intentional.
@@ -453,9 +427,6 @@ jobs:
                `rust/shekyl-chain-store/src/codec/schema_version.rs` and:
                  UPDATE_SNAPSHOTS=1 cargo test -p shekyl-chain-store \
                    codec::snapshot_tests
-               For the pool file, bump `POOL_SCHEMA_VERSION` in
-               `rust/shekyl-chain-store/src/pool/schema_version.rs` (the
-               same regeneration command).
                For the peer lists' address file, bump `ADDRESS_FILE_VERSION`
                in `rust/shekyl-peerlist/src/address_file.rs` and:
                  UPDATE_SNAPSHOTS=1 cargo test -p shekyl-peerlist \

@@ -33,17 +33,27 @@ shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 shekyl-rpc-stream = { path = "../shekyl-rpc-stream" }
 shekyl-os-account = { path = "../shekyl-os-account" }
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "signal", "macros", "time", "sync", "io-util"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "macros", "time", "sync", "io-util"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tracing = "0.1"
 
 [dev-dependencies]
+# The audit that holds `log-category`'s keys to what `shekyl-rpc-tunnel` logs under.
+shekyl-logging = { path = "../shekyl-logging", features = ["audit"] }
+# A test's data directory, where the daemon's real check passes it.
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 # The end-to-end test's node lives in a directory of its own (`LocalTarget::test_override`).
 # TEST_ONLY: a dev edge alone may enable it.
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 tempfile = "3"
+# RT-P10's driver (examples/rt_p10_tunnel_load.rs) builds its calls from
+# the production request types, as the wallet's client does, and derives
+# the throwaway address its one armed start mines to.
+serde_json = { workspace = true }
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
+shekyl-address = { path = "../shekyl-address" }
 # The end-to-end test (tests/end_to_end.rs): a real daemon in a child of
 # the test binary, as shekyl-daemon's own tests run one; the owner's calls
 # that enroll the administrator; the CLI's enrollment words, as a library;
@@ -53,6 +63,11 @@ shekyl-cli = { path = "../shekyl-cli" }
 shekyl-spawn = { path = "../shekyl-spawn" }
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
+
+# RT-P10's driver: its forwarder's bookkeeping has unit tests.
+[[example]]
+name = "rt_p10_tunnel_load"
+test = true
 
 [lints]
 workspace = true

@@ -7,21 +7,6 @@ These items document intentional decisions rather than pending work. They
 stay here as a reference; closing them is equivalent to deleting this
 reference.
 
-- **`dalek-ff-group` version isolation enforced via CI gate.**
-  The Rust workspace carries two versions: 0.5.x (used directly by
-  Shekyl crates) and 0.4.x (pulled transitively by vendored
-  serai/`ciphersuite` internals). A CI grep gate in
-  `.github/workflows/build.yml` checks all Shekyl crates
-  (`shekyl-ffi`, `shekyl-fcmp`, `shekyl-crypto-pq`, `shekyl-proofs`,
-  `shekyl-tx-builder`, `shekyl-scanner`,
-  `shekyl-daemon-rpc`) and asserts that none of their normal dependency
-  trees pull in 0.4. Direct `dalek_ff_group` usage in source is printed
-  for visibility but does not fail (legitimate 0.5 usage is expected).
-  The 0.4 version must stay hidden behind `Ciphersuite` trait
-  abstractions (`<Ed25519 as Ciphersuite>::G`, etc.). Never reach into
-  `ciphersuite`'s internals. If upstream `ciphersuite` upgrades to
-  `dalek-ff-group` 0.5, remove the gate.
-
 - **`sha2` 0.10.x has no `zeroize` feature; HKDF-SHA256 chaining-state
   residency is documented-acceptance per the reversion-clause
   discipline.** Phase 0 Mission Audit Lens D, finding D-6 (per

@@ -255,11 +255,15 @@ pub use shekyl_units::AtomicUnitsString;
 /// a placeholder.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GetBalanceResult {
-    /// The balance: `spendable + incoming`. The only field that is
-    /// a sum of others (A17).
+    /// The balance: `spendable + syncing + incoming`. The only field that
+    /// is a sum of others (A17).
     pub balance: AtomicUnitsString,
     /// What a send could use now.
     pub spendable: AtomicUnitsString,
+    /// Spendable by the rule and not yet: the wallet is still syncing the
+    /// output's membership data, and a send leaves it out (`CA-7`). In the
+    /// balance. Always present; `"0"` is a true zero.
+    pub syncing: AtomicUnitsString,
     /// Received and not yet spendable, plus in-flight sends' change.
     pub incoming: AtomicUnitsString,
     /// Blocks until the soonest on-chain incoming output is spendable.
@@ -669,6 +673,415 @@ pub struct TxAlarmView {
     pub sent_height: i64,
 }
 
+/// What the reconcile found wrong with a shard the bond owes (`shard_alarm`,
+/// `WSS-Q17`). Keywords per IG-Q86.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShardAlarmCauseView {
+    /// The body store does not hold it.
+    Missing,
+    /// The body store holds it, and its body does not verify.
+    Corrupt,
+}
+
+/// What the refill an alarm started did (`shard_alarm`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ShardRefillView {
+    /// Not finished yet.
+    Pending,
+    /// Refilled from the node, or found held by a later pass; held and
+    /// verified.
+    Refilled,
+    /// The node has discarded the shard's bodies, which come back only
+    /// through the node's recovery fetch; that does not exist yet, so the
+    /// shard cannot be refilled until it does.
+    Discarded,
+    /// Failed for another reason; the next pass retries.
+    Failed,
+}
+
+/// One shard the bond owes that needs the operator (`shard_alarm`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShardAlarmView {
+    /// The shard's id.
+    pub shard: u64,
+    /// What was wrong.
+    pub alarm: ShardAlarmCauseView,
+    /// What the refill did about it.
+    pub refill: ShardRefillView,
+}
+
+/// The last check of the body store that completed this session
+/// (`shard_alarm`): every shard the bond owed, read and verified.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShardCheckView {
+    /// The chain height the check ran at.
+    pub height: u64,
+    /// How many shards the bond owed, every one of them read.
+    pub shards: u64,
+}
+
+/// `shard_alarm` result (`WSS-Q17`): the last completed check and the
+/// session's alarms. An empty `alarms` says nothing on its own; `last_check`
+/// says whether a check has completed and when.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShardAlarmResult {
+    /// Absent until a check completes this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<ShardCheckView>,
+    /// The alarms, ascending by shard.
+    pub alarms: Vec<ShardAlarmView>,
+}
+
+/// A condition the wallet watches on the operator's behalf (`operator_alarm`,
+/// OA-1). One row per condition, every condition, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AlarmConditionView {
+    /// The persona's Tor is up and staying up.
+    TransportLiveness,
+    /// Challengers can reach the persona's onion.
+    OnionReachability,
+    /// The persona's guard set is intact and will survive a restart.
+    VanguardIntegrity,
+    /// The shards the bond owes are pinned and being refreshed.
+    ServeSetIntegrity,
+    /// The volume under the wallet's store has room to grow.
+    ServeDiskHeadroom,
+    /// The requests the persona's host answers are being answered.
+    ServeHealth,
+    /// The wallet's view of the chain is advancing.
+    ChainProgress,
+    /// Settled epochs are being claimed.
+    EpochClaim,
+    /// No claimable value has been let expire.
+    ClaimForfeiture,
+    /// Reserved staking funds were spent only by their own records.
+    PendingFundsIntegrity,
+    /// The wallet's record names at most one persona to serve.
+    ServePersona,
+    /// The serving host's start is going ahead, not held for the daemon.
+    ServeStart,
+    /// This computer has stayed awake while its persona served.
+    ServeAwake,
+}
+
+/// Why a condition is not being checked right now (`operator_alarm`).
+/// Rendered as "not checked", never as healthy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisarmedReasonView {
+    /// The persona's Tor is starting, bootstrapping, retrying or degraded,
+    /// so what only a ready Tor can report is unknown.
+    TransportUnready,
+    /// The persona's Tor supervisor has stopped.
+    TransportStopped,
+    /// The wallet is still catching up to the chain.
+    CatchingUp,
+    /// The free-space probe could not read the volume.
+    DiskUnreadable,
+    /// No serving host is running.
+    HostDown,
+    /// The driver leg that checks it panicked and is parked until a reopen.
+    DriverLegParked,
+    /// No check is reporting on it: not started, stopped with the driver, or
+    /// not in this build.
+    Unreported,
+    /// The check stopped without saying so; a reopen restarts it.
+    CheckStopped,
+    /// The staking address's first check has not come back yet. Not a
+    /// finding either way.
+    FirstCheckPending,
+}
+
+/// Whether a condition is being checked (`operator_alarm`): one key, its
+/// value `null` or the reason it is not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ArmingView {
+    /// Checked: no fault on the row means checked and clean.
+    Armed(()),
+    /// Not checked, and why.
+    Disarmed(DisarmedReasonView),
+}
+
+/// Why the persona's Tor is degraded (`operator_alarm`, `transport-degraded`):
+/// one key, its value `null`. Where the fault is one `daemon_status` names
+/// (§23), the key is that one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TransportCauseView {
+    /// Tor cannot reach its network.
+    OutboundBlocked(()),
+    /// Tor cannot reach a directory.
+    DirectoryUnreachable(()),
+    /// This computer's clock disagrees with the Tor network's.
+    ClockSkew(()),
+    /// Tor has run out of file descriptors.
+    DescriptorLimit(()),
+    /// The Tor process ended.
+    Exited(()),
+    /// Tor did not answer on its control connection.
+    Unanswered(()),
+    /// Tor passed the pin and did not come up.
+    LaunchFailed(()),
+    /// The pin refused the Tor binary it found.
+    InstallDefect(()),
+    /// No Tor binary was found.
+    Missing(()),
+    /// This platform has no managed Tor.
+    Unavailable(()),
+    /// Tor's own directory cannot be used.
+    Unusable(()),
+    /// Tor would not publish the persona's onion again.
+    OnionRefused(()),
+    /// The link did not come back after the clock jumped.
+    Stranded(()),
+    /// The persona's Tor manager ended by itself: a fault in the wallet,
+    /// not in Tor.
+    Internal(()),
+    /// Another program holds the directory the persona's Tor keeps its
+    /// state in: this wallet is serving somewhere else on this computer.
+    HeldElsewhere(()),
+    /// Another account on this computer can write that directory, so the
+    /// wallet will not use it.
+    Exposed(()),
+    /// A serving host stopped and nothing proves its Tor has gone, so the
+    /// wallet starts no other until the program is restarted.
+    Unproven(()),
+}
+
+/// What is wrong (`operator_alarm`): one key, the alarm, its value the
+/// payload object or `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AlarmView {
+    /// The persona's Tor is not working: it keeps failing and retries at
+    /// its slowest pace, or it ended and this program will not start it
+    /// again. `cause` names which, when it is known.
+    TransportDegraded {
+        /// The latest failure, or `null` when it predates this session's
+        /// reading.
+        cause: Nullable<TransportCauseView>,
+    },
+    /// The saved guard set was unusable, so a fresh one was drawn.
+    VanguardStateRedrawn(()),
+    /// The guard set could not be saved, so the next start would draw anew.
+    VanguardStateUnpersisted(()),
+    /// Part of Tor's view of the network did not decode, so guard repair
+    /// was held back this pass.
+    VanguardViewIncomplete {
+        /// Entries that decoded.
+        decoded: u64,
+        /// Entries announced.
+        announced: u64,
+    },
+    /// The serve set has not been refreshed within its bound.
+    ServeSetStale {
+        /// Blocks the wallet ingested since the last refresh.
+        block_count: u64,
+    },
+    /// Refreshes of the serve set keep failing.
+    ServeSetRefreshFailing {
+        /// Consecutive failed attempts.
+        count: u64,
+    },
+    /// Pins for bonded shards are gone from the store; the next refresh
+    /// restores them.
+    ServeSetPinsDropped {
+        /// Members with no pin.
+        dropped_count: u64,
+        /// Members the serve set holds.
+        member_count: u64,
+    },
+    /// The store's declaration that it never prunes is gone.
+    ServeSetPostureLost {
+        /// The prefix length the declaration covered.
+        frozen_count: u64,
+    },
+    /// The wallet's tip moved below the height the pins were made at.
+    ServeSetRolledBack {
+        /// The height the pins were made at.
+        minted_height: u64,
+        /// The wallet's height now.
+        height: u64,
+    },
+    /// Bonded shard bytes are already pruned; a chain replay must rebuild
+    /// them.
+    ServeSetBytesPruned {
+        /// Members whose bytes are gone.
+        member_count: u64,
+    },
+    /// The volume under the wallet's store is running out of room.
+    ServeDiskLow {
+        /// Bytes free.
+        free: u64,
+        /// The fewest bytes free before this is raised.
+        free_min: u64,
+    },
+    /// The wallet's view of the chain stopped advancing.
+    ChainProgressStalled {
+        /// The last height seen.
+        height: u64,
+        /// How long since it was seen, in seconds.
+        age: u64,
+    },
+    /// Settled epochs remain unclaimed past when they should have been.
+    EpochUnclaimed {
+        /// The oldest outstanding epoch.
+        epoch: u64,
+        /// How many are outstanding.
+        epoch_count: u64,
+    },
+    /// Claimable value was let expire this session.
+    ClaimForfeited {
+        /// The newest forfeited epoch.
+        epoch: u64,
+        /// The value forfeited this session, in atomic units.
+        amount: u64,
+    },
+    /// Reserved staking funds were spent by another transaction.
+    ReservationSpentElsewhere {
+        /// Records that carry the outcome.
+        record_count: u64,
+        /// Stakes held with every reserved input spent.
+        held_count: u64,
+    },
+    /// The persona's key refused to countersign passes for shards it holds.
+    ServeSigningRefused {
+        /// Refusals before any byte went out.
+        pre_flight: u64,
+        /// Refusals after the shard was sent.
+        late: u64,
+    },
+    /// Requests the host could not answer, for want of its store or a usable
+    /// daemon tip.
+    ServeLookupFailing {
+        /// Failures in the last window.
+        count: u64,
+    },
+    /// The host's listener failed to accept connections.
+    ServeListenerFailing {
+        /// Accept errors in the last window.
+        count: u64,
+    },
+    /// The host turned connections away because it was serving as many as
+    /// it allows.
+    ServeCapacityFull {
+        /// Connections turned away in the last window.
+        count: u64,
+    },
+    /// The checks of the stake cannot reach this wallet's staking address,
+    /// or (cause `unchecked`) the wallet has stopped being able to tell.
+    OnionUnreachable {
+        /// Why, in the words `daemon_status` uses for a node's onion, with
+        /// `unchecked` beside them.
+        cause: shekyl_tor_status::OnionCause,
+        /// How long it has stood, in seconds.
+        age: u64,
+    },
+    /// The record names more than one persona to serve, so none serves.
+    ServePersonaAmbiguous {
+        /// How many personas it names.
+        persona_count: u64,
+    },
+    /// The serving host's start is held until the wallet's node is
+    /// following the chain, so the staking address is down.
+    ServeHeld {
+        /// What the node last said, or that it could not be read.
+        cause: ServeHoldCauseView,
+    },
+    /// This computer slept while its persona was bonded and serving.
+    /// Stands until `epoch` has settled.
+    ServeSlept {
+        /// The settlement epoch the computer woke in, or `null` until the
+        /// wallet has read its node again.
+        epoch: Nullable<u64>,
+    },
+}
+
+/// Why the serving host's start is held (`operator_alarm`, `serve-held`):
+/// one key, its value `null`. `offline` and `degraded` are `daemon_status`'s
+/// words, `behind` is `sync_status`'s and `peerless` is `tx_alarm`'s, each
+/// for the same fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServeHoldCauseView {
+    /// The node runs with its network off.
+    Offline(()),
+    /// The node knows it is not on the heaviest chain it has seen.
+    Degraded(()),
+    /// The node has not caught up with the chain.
+    Behind(()),
+    /// The node has no peer.
+    Peerless(()),
+    /// The wallet could not read its node.
+    Unread(()),
+}
+
+/// A fault and the incident it belongs to (`operator_alarm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlarmIncidentView {
+    /// The incident: a counter this open session mints, from 1. It names
+    /// one continuous fault, and is what `operator_alarm_acknowledge`
+    /// takes back. Not persisted; a reopen starts again.
+    pub incident: u64,
+    /// What is wrong.
+    pub alarm: AlarmView,
+}
+
+/// One condition's row (`operator_alarm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlarmRowView {
+    /// Which condition.
+    pub condition: AlarmConditionView,
+    /// Whether it is being checked.
+    pub arming: ArmingView,
+    /// What is wrong with it now, or `null` when nothing is. With `arming`
+    /// disarmed, `null` means unknown, not healthy.
+    pub fault: Nullable<AlarmIncidentView>,
+}
+
+/// A fault whose condition has cleared but whose damage stands, waiting for
+/// the operator's acknowledgment (`operator_alarm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlarmOutstandingView {
+    /// The incident to acknowledge.
+    pub incident: u64,
+    /// Which condition it was on.
+    pub condition: AlarmConditionView,
+    /// What was wrong.
+    pub alarm: AlarmView,
+}
+
+/// `operator_alarm` result (OA-1): every condition the wallet watches for
+/// the operator, and the faults awaiting acknowledgment. It carries no onion
+/// address, no service id and no clock reading but durations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorAlarmResult {
+    /// One row per condition, all of them, in a fixed order.
+    pub conditions: Vec<AlarmRowView>,
+    /// Oldest incident first.
+    pub unacknowledged: Vec<AlarmOutstandingView>,
+}
+
+/// `operator_alarm_acknowledge` params.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperatorAlarmAcknowledgeParams {
+    /// The incident the operator was shown.
+    pub incident: u64,
+}
+
+/// `operator_alarm_acknowledge` result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorAlarmAcknowledgeResult {
+    /// Whether an outstanding fault carried that incident and was cleared.
+    /// `false` changes nothing, so repeating an acknowledgment is harmless.
+    pub acknowledged: bool,
+}
+
 /// `discard_pending_tx` result (empty object).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct DiscardPendingTxResult {}
@@ -1037,10 +1450,27 @@ pub struct DrainResult {
     pub confirmed_height: Option<i64>,
 }
 
-/// `unstake` result (PR-C): the sealed-then-dispatched exit's receipt.
-/// Same dispatch-verdict shape as [`DrainResult`] (both pipelines seal
-/// before dispatch); a type alias so the two cannot drift.
-pub type UnstakeResult = DrainResult;
+/// `unstake` result: the persona was stopped, or a stake that was still a
+/// plan was withdrawn (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
+/// 2026-11-26). Neither sends a transaction: a stopped persona's exit is sent
+/// by the wallet on its own once consensus admits it
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q5). Internally tagged on `verdict`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "verdict", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum UnstakeResult {
+    /// The persona was stopped: its stop is saved and it is not served
+    /// again. Its exit follows once its cooldown ends and its slashes are
+    /// settled; collect the released collateral with `collect_unstaked`.
+    Stopped {
+        /// Whether its onion was seen taken down before the reply. `false`
+        /// means the host did not report down in time; it is not served at
+        /// the next open either way.
+        onion_down: bool,
+    },
+    /// The stake was still a plan and was withdrawn. Nothing was sent; its
+    /// funds return to this wallet.
+    Withdrawn,
+}
 
 /// `collect_unstaked` result (PR-C). Internally tagged to match
 /// [`shekyl_engine_core::CollectOutcome`]: a `SWEPT` arm *requires*

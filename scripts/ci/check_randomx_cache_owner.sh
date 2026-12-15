@@ -105,7 +105,7 @@ scan() {
   local pattern="$1"
   local rc=0
   local hits
-  hits="$(rg -n --no-heading -g '*.rs' -g '!rust/target/**' -g '!rust/shekyl-oxide/**' \
+  hits="$(rg -n --no-heading -g '*.rs' -g '!rust/target/**' \
     -e "$pattern" rust)" || rc=$?
   if (( rc > 1 )); then
     fail "rg exited ${rc} scanning rust/ for ${pattern}"

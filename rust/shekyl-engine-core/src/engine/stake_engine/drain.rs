@@ -43,7 +43,7 @@ impl Message<AssembleDrain> for StakeEngine {
             msg.funding,
             msg.tree_ctx,
             msg.payment_amount,
-            msg.fee,
+            msg.priced,
             &self.network,
         )
         .await

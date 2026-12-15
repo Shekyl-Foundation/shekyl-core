@@ -20,10 +20,10 @@
 //! [`36-secret-locality`]: ../../../../../.cursor/rules/36-secret-locality.mdc
 
 use shekyl_curve_tree::{
-    AssembledPath, AssembledPaths, ChunkLeaf, TreeContext as CurveTreeContext,
+    AssembledPath, AssembledPaths, ClientError, TreeContext as CurveTreeContext, WidePath,
 };
 use shekyl_engine_state::TransferDetails;
-use shekyl_tx_builder::{LeafEntry, TreeContext};
+use shekyl_tx_builder::{InternalSignFault, SignFault, TreeContext};
 
 use super::error::SendError;
 use super::network::Network;
@@ -32,6 +32,64 @@ use super::traits::key::{
     FcmpPlusPlusContext, FeeDirective, OutputDestination, TxInputSigningContext, TxOutputContext,
     TxToSign,
 };
+
+/// Faults after which the wallet folds the batch to name the layer.
+///
+/// Membership self-verify is the spend's own check. [`InternalSignFault::FcmpProveError`]
+/// is a prove that failed before that check, which is where a path whose
+/// child is absent from its branch now surfaces. The fold's time follows
+/// the spent output's position, so it runs only for these faults, once,
+/// and no caller retries around it (`CA-7`).
+fn fold_names_the_layer(sign_fault: Option<SignFault>) -> bool {
+    matches!(
+        sign_fault,
+        Some(SignFault::Internal(
+            InternalSignFault::MembershipSelfCheck | InternalSignFault::FcmpProveError
+        ))
+    )
+}
+
+/// Fold `paths` when `sign_fault` is one [`fold_names_the_layer`] admits.
+///
+/// `Some` is the first path that does not fold
+/// ([`ClientError::PathRootMismatch`]). `None` means the refusal is not one
+/// of those faults, or every path folds and the signer's own fault stands.
+pub(crate) fn path_fault_after_sign(
+    sign_fault: Option<SignFault>,
+    paths: &AssembledPaths,
+) -> Option<ClientError> {
+    if fold_names_the_layer(sign_fault) {
+        paths.diagnose().err()
+    } else {
+        None
+    }
+}
+
+/// Replace `err` with `on_path_fault` when [`path_fault_after_sign`] names a
+/// layer. Every spending flow calls this one function.
+pub(crate) fn map_path_fault<E>(
+    err: E,
+    sign_fault: Option<SignFault>,
+    paths: &AssembledPaths,
+    on_path_fault: impl FnOnce(ClientError) -> E,
+) -> E {
+    match path_fault_after_sign(sign_fault, paths) {
+        Some(fault) => on_path_fault(fault),
+        None => err,
+    }
+}
+
+/// The emission backing check refuses cause-blind (CB-5). Fold the batch so
+/// an operator log can name a path that does not reach its root. The error
+/// the caller returns stays the cause-blind refusal.
+pub(crate) fn log_backing_path_fault(paths: &AssembledPaths) {
+    if let Err(fault) = paths.diagnose() {
+        tracing::error!(
+            ?fault,
+            "emission self-check refused; a membership path does not fold onto its root"
+        );
+    }
+}
 
 /// Assemble a [`TxToSign`] from the selected transfers and the batch of
 /// their membership paths.
@@ -139,11 +197,6 @@ fn input_context_from_transfer(
     // commitment from its secrets and checks it against that entry before
     // proving (`PL-D3`; a mismatch is the typed received-but-unspendable
     // refusal), so nothing about the own leaf is read here.
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk()
-        .iter()
-        .map(leaf_entry_from_chunk)
-        .collect();
 
     Ok(TxInputSigningContext {
         handle,
@@ -154,31 +207,68 @@ fn input_context_from_transfer(
         source_ciphertext,
         output_key,
         commitment,
-        leaf_chunk,
-        c1_layers: path.c1_layers().to_vec(),
-        c2_layers: path.c2_layers().to_vec(),
+        path: membership_path_from(path),
     })
 }
 
-/// Field copy across the curve-tree → tx-builder boundary (mirror types, no
-/// transform). Shared with the emission-claim orchestrator
-/// ([`super::claim_orchestrator`]), whose fee/backing paths cross the same
-/// boundary.
-pub(crate) fn leaf_entry_from_chunk(cl: &ChunkLeaf) -> LeafEntry {
-    LeafEntry {
-        output_key: cl.output_key.to_bytes(),
-        key_image_gen: cl.key_image_gen,
-        commitment: cl.commitment.to_bytes(),
-        cm_x: cl.cm_x,
-    }
+/// One path's public material across the curve-tree → tx-builder boundary:
+/// the leaf chunk and both branch sets, each already at the circuit's width
+/// (`CA-7`), so the copy is the whole transform. Every spending flow copies
+/// its paths through this one function and keeps the
+/// batch it read them from for [`map_path_fault`], so no flow copies a
+/// batch for the failure-only fold.
+pub(crate) fn membership_path_from(path: &AssembledPath) -> WidePath {
+    path.wide().clone()
 }
 
 /// Field copy for the tree context half of the same boundary (see
-/// [`leaf_entry_from_chunk`]).
+/// [`membership_path_from`]).
 pub(crate) fn tree_context_from(tree: &CurveTreeContext) -> TreeContext {
     TreeContext {
         reference_block: tree.reference_block,
         tree_root: tree.tree_root,
         tree_depth: tree.tree_depth,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{path_fault_after_sign, SignFault};
+    use shekyl_curve_tree::{
+        AssembleInput, AssembledPaths, BlockHash, BlockHeight, CommitmentBytes, CurveTreeRoot,
+        Gindex, OneTimePubkey, ReferenceBlock, WidePath, PADDING_LEAF,
+    };
+    use shekyl_tx_builder::InternalSignFault;
+
+    fn batch_that_does_not_fold() -> AssembledPaths {
+        let input = AssembleInput {
+            gindex: Gindex::from_raw(1),
+            output_key: OneTimePubkey::from_bytes([0u8; 32]),
+            commitment: CommitmentBytes::from_bytes([0u8; 32]),
+        };
+        AssembledPaths::from_parts_unchecked(
+            ReferenceBlock {
+                height: BlockHeight::from_raw(1),
+                curve_tree_root: CurveTreeRoot::from_bytes([0u8; 32]),
+                block_hash: BlockHash::NULL,
+            },
+            3,
+            vec![(
+                input,
+                WidePath::from_narrow(&[PADDING_LEAF], &[], &[]).expect("one leaf fits a chunk"),
+            )],
+        )
+    }
+
+    #[test]
+    fn a_failed_prove_and_a_failed_self_verify_fold_the_batch() {
+        let batch = batch_that_does_not_fold();
+        let prove = Some(SignFault::Internal(InternalSignFault::FcmpProveError));
+        let check = Some(SignFault::Internal(InternalSignFault::MembershipSelfCheck));
+        let balance = Some(SignFault::Internal(InternalSignFault::BalanceSelfCheck));
+        assert!(path_fault_after_sign(prove, &batch).is_some());
+        assert!(path_fault_after_sign(check, &batch).is_some());
+        assert!(path_fault_after_sign(balance, &batch).is_none());
+        assert!(path_fault_after_sign(None, &batch).is_none());
     }
 }

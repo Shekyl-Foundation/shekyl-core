@@ -8,7 +8,7 @@
 //! Every Shekyl network, mainnet, testnet, stagenet and regtest, is a row
 //! in one table and goes through one code path. A network differs from the
 //! others only as data in its row; nothing branches on which network it is
-//! (rule 71), and nothing treats one network as another.
+//! (rule 171), and nothing treats one network as another.
 //!
 //! A network has two forms (NI-R10):
 //!
@@ -139,13 +139,6 @@ impl Network {
         self.row().seeds
     }
 
-    /// The subdirectory of the daemon's root its default data directory
-    /// is; `None` for the root itself.
-    #[must_use]
-    pub const fn subdirectory(self) -> Option<&'static str> {
-        self.row().subdirectory
-    }
-
     /// Whether this network's row permits `lever` (NI-R6).
     #[must_use]
     pub const fn permits(self, lever: Lever) -> bool {
@@ -226,8 +219,6 @@ pub struct Row {
     pub prefixes: Prefixes,
     /// The daemon's default ports.
     pub ports: Ports,
-    /// The default data directory's subdirectory of the daemon's root.
-    pub subdirectory: Option<&'static str>,
     /// The levers this network permits: empty on every row but regtest's.
     pub permits: &'static [Lever],
     /// The staging flags this network accepts: test networks only.
@@ -279,12 +270,13 @@ impl Prefixes {
 pub struct Ports {
     /// Peer-to-peer.
     pub p2p: u16,
-    /// RPC: the plaintext admin listener's port.
-    pub rpc: u16,
-    /// The plaintext view listener's port, the RPC port plus one (Rick,
+    /// The RPC channel's port (Rick, 2026-11-21: the network's RPC port is
+    /// the channel's): where a service's loopback channel listener binds by
+    /// default, and the port a client's `daemon-endpoint` names.
+    pub channel: u16,
+    /// The plaintext view listener's port, the channel port plus one (Rick,
     /// 2026-11-17): where `rpc-view-listen` binds when given an address with
-    /// no port, and the `daemon-address` a wallet beside a service is told to
-    /// set.
+    /// no port, for readers that are not wallets.
     pub view: u16,
 }
 
@@ -343,21 +335,18 @@ impl Lever {
 /// amended 2026-11-04). Mainnet never stages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Staging {
-    /// `dev-clearnet-encrypt`.
-    ClearnetEncrypt,
     /// `dev-relay-cover`.
     RelayCover,
 }
 
 impl Staging {
     /// Every staging flag.
-    pub const ALL: [Self; 2] = [Self::ClearnetEncrypt, Self::RelayCover];
+    pub const ALL: [Self; 1] = [Self::RelayCover];
 
     /// Who owns the flag's exit.
     #[must_use]
     pub const fn owner(self) -> &'static str {
         match self {
-            Self::ClearnetEncrypt => "the Noise flip",
             Self::RelayCover => "the cover-traffic lane (TRC-1)",
         }
     }
@@ -366,7 +355,6 @@ impl Staging {
     #[must_use]
     pub const fn exit(self) -> &'static str {
         match self {
-            Self::ClearnetEncrypt => "deleted at the Noise flip",
             Self::RelayCover => "promoted or deleted by TRC-1's outcome",
         }
     }
@@ -374,17 +362,13 @@ impl Staging {
     /// The release by which the flag has left by its exit, as a tag
     /// (`vMAJOR.MINOR.PATCH[-pre]`, `docs/VERSIONING.md`). A cut at or past
     /// it while the flag exists is refused at release time; moving it is a
-    /// ruling, recorded beside the value. Both flags' deadline is the
-    /// genesis release: mainnet launches with each behaviour in final form
-    /// (`RELEASE_CHECKLIST.md`; design review brief, 2026-11-04).
+    /// ruling, recorded beside the value. The deadline is the genesis
+    /// release: mainnet launches with each behaviour in final form
+    /// (`RELEASE_CHECKLIST.md`; design review brief, 2026-11-04). One arm
+    /// per flag: the release gate reads them.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per flag: each deadline is re-ruled on its own, and the release gate reads one arm per flag"
-    )]
     pub const fn deadline(self) -> &'static str {
         match self {
-            Self::ClearnetEncrypt => "v3.1.0",
             Self::RelayCover => "v3.1.0",
         }
     }
@@ -460,7 +444,7 @@ const TESTNET_SEEDS: [Seed; 6] = [
     },
 ];
 
-const STAGED: &[Staging] = &[Staging::ClearnetEncrypt, Staging::RelayCover];
+const STAGED: &[Staging] = &[Staging::RelayCover];
 
 const ROWS: [Row; 4] = [
     Row {
@@ -479,10 +463,9 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 11021,
-            rpc: 11029,
+            channel: 11029,
             view: 11030,
         },
-        subdirectory: None,
         permits: &[],
         staging: &[],
         seeds: &MAINNET_SEEDS,
@@ -504,10 +487,9 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 12021,
-            rpc: 12029,
+            channel: 12029,
             view: 12030,
         },
-        subdirectory: Some("testnet"),
         permits: &[],
         staging: STAGED,
         seeds: &TESTNET_SEEDS,
@@ -529,10 +511,9 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 13021,
-            rpc: 13029,
+            channel: 13029,
             view: 13030,
         },
-        subdirectory: Some("stagenet"),
         permits: &[],
         staging: STAGED,
         seeds: &[],
@@ -554,10 +535,9 @@ const ROWS: [Row; 4] = [
         },
         ports: Ports {
             p2p: 14021,
-            rpc: 14029,
+            channel: 14029,
             view: 14030,
         },
-        subdirectory: Some("regtest"),
         permits: &Lever::ALL,
         staging: STAGED,
         seeds: &[],

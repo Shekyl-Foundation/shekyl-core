@@ -4,7 +4,7 @@
 `bb021f254`; implementation opened the same day.** Identifier family
 **`ESR-`** (work items), registered in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 with this file
-(rule 94 §1). This document owns the re-base of `shekyl-economics-sim`.
+(rule 194 §1). This document owns the re-base of `shekyl-economics-sim`.
 Checking `shekyl-staking-sim` against the staking code built so far is a
 separate PR against the same census (§6), and the design round the measurements feed is not opened
 here (§7).
@@ -20,7 +20,7 @@ fee-share verdict in
 
 ## Reading-pass finding 1: the production default carries 22 of 50 (re-measured 2026-10-17; the 2026-10-03 run is §5.7)
 
-*Relabelled 2026-10-05 (Rick's ruling, [`ECONOMY_UMBRELLA_PLAN.md`](ECONOMY_UMBRELLA_PLAN.md) §3.2).* "The production block-template fill rule" below is the reward-aware fill, which is the design's. The daemon runs Monero's pre-v5 rule until the fill moves to Rust, so this finding is the design's behaviour once the fill lands, not what the daemon does today. The fill prices the block with the coinbase reserve (#1152, §5.23), as the node's template does since #1165.
+*Relabelled 2026-10-05 (Rick's ruling, [`ECONOMY_UMBRELLA_PLAN.md`](ECONOMY_UMBRELLA_PLAN.md) §3.2).* "The production block-template fill rule" below is the reward-aware fill, which is the design's. The node's template admits through the same fill (`shekyl-chain-ingest`'s template calls `shekyl_block_template::Fill::admit`), so this finding is what the daemon does. The fill prices the block with the coinbase reserve (#1152, §5.23), as the node's template does since #1165.
 
 **What the run says.** On the baseline schedule, 50 ordinary transactions a
 block, at the production Standard rung and under the production
@@ -84,7 +84,7 @@ question, and nothing in this sim can respond to it.
   fee re-base is the first thing that priced them. Re-deriving them is a
   ruling for their owners (`docs/FOLLOWUPS.md`), not this lane's. Until it
   lands, the sim keeps the inherited values. ESR-10's declared arm with the
-  pair re-derived (`w_ref′` 12 595 B, `zone′` 1 259 500 B) carries the
+  pair re-derived (`w_ref′` 13 235 B, `zone′` 1 323 500 B) carries the
   baseline's 50 from genesis, with nothing dropped (§5.29.1).
 - A share of Priority transactions does not change it (ESR-10's rung mix,
   §5.29.1). At 15/80/5 the 2.5 Priority a block fit inside the penalty-free
@@ -205,7 +205,7 @@ baseline the second ruling asks for:
 | Emission-split epoch `0` where production uses `1` | every arm but the fee-ladder instrument | `σ` one decay step early at exact year-boundary heights | yes |
 | Instantaneous transaction volume, not the 720-block window | every fold | Burn and release answer a step schedule in one block | reported |
 | Gross circulating supply into the burn | gate-7 path of `engine.rs`; `record.rs` (and its committed fixture) | Gate-7 JSON and the fixture. **Not** the A1 tables: `stage2.rs` nets the burn | yes |
-| Gate-7 locked supply closes one shard per `blocks_per_shard`, defaulted to a settlement epoch | `engine.rs` | The "117 coins locked" figure in `ECONOMY_EXPLAINED.md` | yes |
+| Gate-7 locked supply closes one shard per `blocks_per_shard`, defaulted to a settlement epoch. **Fixed 2026-12-03:** the lock reads the byte fold (`STAKER_ARCHIVAL_SIM.md`, *Gate 7 on the byte fold*) | `engine.rs` | The "117 coins locked" figure in `ECONOMY_EXPLAINED.md` | yes |
 | Stake schedule feeds report columns nothing reads | `engine.rs`, `scenarios.rs`, `record.rs` | Dead surface | reported |
 
 "Checked by the lane" means the row was re-read at source after the pass
@@ -507,7 +507,7 @@ it is fixed.
 | A scenario that starts mid-chain starts with an empty volume window and empty median windows | A fold's heights are its own; `genesis_height_offset` scenarios carry no history before their first block, so their medians start at the zone as a genesis chain's do | Stated in `volume_window.rs` and `median_window.rs` | Behaviour (the scenario's world: history the sim does not have) |
 | Budget disposition (b) is unpenalised | (b) is the unmodulated subsidy, a counterfactual of the release multiplier. The penalty in (a) is bounded by the fees of the transactions that crossed the median, since the fill rule admits no other | Stated in `budget.rs` | Arm (a counterfactual) |
 | A transaction keeps the rung it was built on | No wallet escalates its rung under congestion; the user chooses | Stated at `RungMix`. Demand is inelastic as well (below) | Behaviour (users) |
-| A claim is one ordinary transaction at the admission rate | The claim's own envelope (51 200 weight priced) and the wallet's value gate, `Σreward ≥ max(live fee, hold)` with the hold `RelayPolicy::emission_claim_fee_floor` (1 398 068 000 atomic, the genesis Economy fee at that weight), are not modelled | Stated here | **Defect.** The claim's priced weight and its value gate are production (`shekyl-engine-core`'s `CLAIM_PRICED_WEIGHT`, crate-private, and the cadence gate), which the sim cannot reach. Blocker: the weight moves to a crate the sim can call, which is the wallet lane's. It re-bases with the A3 base path (FOLLOWUPS, EUP-4 prep) |
+| A claim is one ordinary transaction at the admission rate | The claim's own weight and the wallet's value gate, the claim's reward ≥ its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4, 2026-11-28), are not modelled | Stated here | **Defect.** The claim's weight and its value gate are production (`shekyl-engine-core`'s claim orchestrator, which prices the claim on its built weight, and the cadence gate), which the sim cannot reach. Blocker: the weight moves to a crate the sim can call, which is the wallet lane's. It re-bases with the A3 base path (FOLLOWUPS, EUP-4 prep) |
 | Fee floor enforced in consensus | Not the current system: the floor is relay policy (C2-R2 Q9, reopened 2026-10-02) | Second arm of ESR-7 | Arm (ESR-7's second) |
 | Traffic schedules, opportunity-cost band, SKL price band, storage and Kryder terms, replica target `R = 6` | No production owner exists | Exogenous; each declared at its definition | Behaviour (the world) |
 | The fee-floor instrument's floor at `SCALE` resolution | FL-E1–E3 measure the floor's per-block slew, which is finer than one atomic unit per byte; the owner rounds to whole units | `fee_floor.rs`; pinned to `relay_fee_floor` and the ladder's `4F` by `the_floor_is_the_owners_at_scale_resolution` | Arm (an instrument, pinned to the owner) |
@@ -515,7 +515,7 @@ it is fixed.
 | The secret draw on production's count and selection: producer dropout, filing lag, inclusion latency, loss to a reorg, and each block's seed and hash (ESR-13) | The count, the horizon and the selection are production's and are called. What decides whether a block's bundle is admitted is the behaviour of producers and of the chain, which has no owner to call; the seed and the block hash are the generator's bytes because no block is built. `M` is challenger policy, not consensus | `secret_draw_production.rs`; §5.17 fixes the model before the run | Behaviour (producers and the chain) |
 | The f64 closed forms of the m-of-n rule (`mn_feasibility.rs`, `cartel.rs`, R22) | Production's rule is a predicate over one window, not a probability. The closed forms are the analysis of that predicate and are cross-checked against the predicate-backed kernel by test | Stated at each form | Arm (analysis, cross-checked against the predicate) |
 | Maturity operands (`EVIDENCE_PAIRS`, 4 096 and 324 000 pairs; `projected_pairs`, 40 000; D13) | Assumptions about a network that does not exist yet, not values of the chain | Named as assumptions where they are defined, `secret_draw.rs` and `mn_feasibility.rs` | Behaviour (the network) |
-| Gate-7's locked supply counts one shard per `blocks_per_shard` blocks (`engine.rs`, D1) | The partition is by archival bytes (`shard_of`), and the engine fold carries no byte fold to read it from. The default cadence is one shard per `SETTLEMENT_EPOCH_BLOCKS`; the sim's own stage-2 baseline closes 229,864 shards in ten years, one per eleven blocks, so the default understates the locked supply by a factor near 900. **Not a neutral choice:** a gate-7 figure is a floor on the lock, not an estimate of it | Stated at `ArchivalLockModel::blocks_per_shard`. Moving gate-7 onto the byte fold moves its committed figures and is its own step, with its predictions written first | **Defect.** Production partitions by bytes. Scheduled: gate-7 on the byte fold (FOLLOWUPS, EUP-4 prep) |
+| Gate-7's locked supply counts one shard per `blocks_per_shard` blocks (`engine.rs`, D1) | The partition is by archival bytes (`shard_of`), and the engine fold carries no byte fold to read it from. The default cadence is one shard per `SETTLEMENT_EPOCH_BLOCKS`; the sim's own stage-2 baseline closes 229,864 shards in ten years, one per eleven blocks, so the default understates the locked supply by a factor near 900. **Not a neutral choice:** a gate-7 figure is a floor on the lock, not an estimate of it | Stated at `ArchivalLockModel::blocks_per_shard`. Moving gate-7 onto the byte fold moves its committed figures and is its own step, with its predictions written first | **Fixed 2026-12-03.** The lock reads the closed shards of the engine fold's archival bytes; the year-10 lean lock is 1 034 388 coins, 877 × the old figure (`STAKER_ARCHIVAL_SIM.md`, *Gate 7 on the byte fold*) |
 | The A3 and A4 base paths score through the plateau curve (`population.rs`, `stranding.rs`, D3) | Credited work is linear in production; the curve is kept there for counterfactuals only. The two base paths predate that and still read `curve_milli` | `distribution.rs` and OQ-4 name themselves counterfactual; `redistribution.rs` is linear. Re-basing A3 and A4 moves both narration fixtures and is its own step, with its predictions written first | **Defect.** Production's credited work is linear. Scheduled: the A3/A4 re-base (FOLLOWUPS, EUP-4 prep) |
 | Demand does not respond to the fee or to congestion | A schedule is a number of transactions per block, the same whatever they cost or however long they wait: no elasticity (but EI-6's elastic cell, above), no rung escalation, no resubmission after expiry. What the chain fails to carry expires; it is not deterred | Stated at the head of this document beside the result it governs | Behaviour (users) |
 | The engine, budget and recorder folds pass zero closed shards to `price_emission`; only the stage-2 fold passes the byte-fold count | Those folds carry no byte fold to read a count from. Inert while the escalation ships flat (the asymptote at the floor), and `the_shipped_split_is_flat_at_every_count` fails the moment it is not | Stated at `ChainCursor`'s `closed_shards` field; `engine.rs`, `budget.rs`, `record.rs` | **Defect,** inert while the escalation ships flat and held by `the_shipped_split_is_flat_at_every_count`. Moves with gate-7's byte fold |
@@ -2340,7 +2340,7 @@ on `shekyl-curve-tree`:
 | Parameter | At the pin | Readers | Placement |
 | --- | --- | --- | --- |
 | reorg depth `D_MAX` | `ARCHIVAL_REORG_DEPTH_BLOCKS` (720), generated by two build scripts (archival-retention and curve-tree) | chain-rules `D_MAX`, chain-store, chain-ingest (`2·D_MAX < SEEDHASH_EPOCH_BLOCKS`), curve-tree's freeze margin, archival-retention, engine-core; 7 `const` contexts | Kept, structural: the store's reorg window and the curve-tree freeze margin are sized by it at compile time. One source in `shekyl-types`, the lowest crate both readers depend on (ruling 3); curve-tree's generator goes. |
-| shard length | `SHARD_LENGTH`, generated in `shekyl-types` from `archival_shard_length_bytes` | types, chain-rules, chain-ingest, p-fetch, p-loopback, rpc-types | Kept, structural: the unit the closed-shard count, the shard ids and the partition are cut in (rule 18, state-shaped). Reopens if EUP-5 I's bond-floor derivation sweeps shard size: the floor is quoted per shard, so the two move together. |
+| shard length | `SHARD_LENGTH`, generated in `shekyl-types` from `archival_shard_length_bytes` | types, chain-rules, chain-ingest, p-fetch, p-loopback, rpc-types | Kept, structural: the unit the closed-shard count, the shard ids and the partition are cut in (rule 118, state-shaped). Reopens if EUP-5 I's bond-floor derivation sweeps shard size: the floor is quoted per shard, so the two move together. |
 | holdings cap | `MAX_HOLDINGS_SHARDS`, generated in `shekyl-types` (4 096) | nine production crates, wire and store-codec among them | Kept, structural: a record's shard-set bound on the wire. |
 | segment leaf count | `SEGMENT_LEAF_COUNT` (25 992) | archival-retention, curve-tree, fcmp | Kept, derived: `38 × 18 × 38`, the curve-tree widths. |
 | pass anchor lag `L` | `ARCHIVAL_PASS_ANCHOR_LAG_BLOCKS` (4) | archival-retention `pass_anchor` | Kept, structural. The placement first made it a field; the code says otherwise. It is tied at compile time to the reorg depth, which is kept: `W₂ + L ≤ D` on every rule set's schedule, so a field would move a compile-time check to run time. |
@@ -2366,31 +2366,13 @@ lattice-size ruling's question (`FOLLOWUPS.md`, with the EUP-5 row).
 | Standard over Economy | `STANDARD_RUNG_OVER_ECONOMY` (4) | `checked_corrected_fee_ladder`; the sim | Field, same line. |
 | Priority's factor | the `2` in `2RC/M` | `checked_corrected_fee_ladder` | Field, same line. |
 | lookback `G`, slack, fee decimals | `RELAY_FLOOR_LOOKBACK`, `RELAY_ADMISSION_SLACK_BP`, `FEE_DECIMAL_PLACES`, assembled into `RelayPolicy::SHIPPED` by hand | chain-rules, daemon-rpc, FFI, the wallet | Fields; generated (G3). `quantized_fee` stays as the shipped spelling, defined as `RelayPolicy::SHIPPED.quantize`. |
-| claim hold | `EMISSION_CLAIM_FEE_FLOOR`, the literal 3 600 000 000 | engine-core's claim leg | Field, derived (below). |
+| claim hold | `EMISSION_CLAIM_FEE_FLOOR`, the literal 3 600 000 000 | engine-core's claim leg | **Deleted 2026-11-28** (below). |
 
-*The claim hold.* Economy is the relay floor by construction
-(`ladder.rs`), so the brief's "Economy rung" and ruling 9's "relay floor"
-are one number. The hold is the chain's real genesis floor: at height 0
-the volume window is empty (`TxVolume::ZERO`), `M_r` is at its low rail,
-`C` = 0.8, and the floor is 27 306 atomic per weight unit. The weight is
-the one the claim leg prices, `EMISSION_NON_CLAIMS_RESERVE_BYTES` (49 152)
-plus `CLAIM_VIN_ALLOWANCE_BYTES` (2 048), 51 200. The hold is that fee on
-the shipped lattice, about 1.40 SKL. The literal 3.6 SKL matched no
-operands (it implies a weight of about 105 000 at the baseline floor of
-34 133). Both byte constants live in `shekyl-engine-core`, above
-`shekyl-economics`, so the hold is a generated value with its derivation
-in the JSON comment, and the recomputing test lives in engine-core and
-reads the same weight the leg prices. "Covers the fee" means a claim at
-the gate nets zero or more.
-
-Ruling 9's other half is built here too. The value gate compared
-`Σreward` against the hold alone. It becomes `Σreward ≥ max(live fee,
-hold)`, where the live fee is the one the leg already prices the claim at.
-Both operands are chain state and a uniform constant, so every wallet
-reaches the same decision. The weight is an allowance, not the claim's
-predicted weight; the predictor is an unbuilt mechanism and is a
-`FOLLOWUPS` row. When it lands, the hold's test reads its weight and the
-hold follows with no second edit.
+*The claim hold* is deleted (Rick, 2026-11-28; `ENGINE_CADENCE_DRIVER.md`
+§4). A claim is made when its reward covers its own fee at the current
+rate, the `P`-lane floor rate on the claim's own weight; the fixed hold,
+1.398 SKL at the genesis Economy rung, never bound early and would force
+late-chain forfeits while the real fee was a small fraction of it.
 
 *The cover rung.* `shekyl-standoff`'s default build depends on nothing:
 it is the float-free path a wallet ships, and `shekyl-archival-retention`
@@ -2465,7 +2447,7 @@ the placement ruling and before any completion code.
   narration, and is pinned by its own test.
 - **E16-7.** One test per promoted field mutates it on a test set and
   observes its reading function change, so a missed reader fails loudly.
-- **E16-8.** The derived claim hold equals the shipped lattice's fee for
+- **E16-8 (RETIRED 2026-11-28: the hold is deleted, `ENGINE_CADENCE_DRIVER.md` §4).** The derived claim hold equals the shipped lattice's fee for
   51 200 weight at the genesis floor of 27 306: 1 398 068 000 atomic,
   against the literal 3 600 000 000 (61.2 % lower). A test recomputes it
   from `relay_floor_from` at the genesis operands and the leg's weight.
@@ -2479,7 +2461,7 @@ the placement ruling and before any completion code.
 - **E16-11.** The penalty at the limit multiple equals today's body on
   every existing vector and on a randomised `(R, M, w)` set at the
   shipped multiple.
-- **E16-12.** A claim whose `Σreward` clears the hold but not the live
+- **E16-12 (RETIRED 2026-11-28: the hold is deleted; the gate is the claim's own fee).** A claim whose `Σreward` clears the hold but not the live
   fee defers; one that clears both is assembled.
 - **E16-13.** The shipped `ArchivalParams` passes `try_new`. A set with
   `m = 0`, with `n < m`, with an anchor lag below 2, or with an epoch no
@@ -2530,7 +2512,7 @@ and `project_at_tip` read that set's schedule: the paid reward, the
 fee correction's `σ` and the tip's reported share. The shipped
 callers pass `economic_params()`, whose schedule is
 `emission_share_at`. `RelayPolicy` is the admission
-lattice, the slack, the lookback and the claim hold, outside the
+lattice, the slack and the lookback, outside the
 digest. The shipped wrappers read `relay_policy()`. A fold passes its
 own policy to `admits`, `quantize` and `admitted_floor`. The median
 and volume folds take the window length as a const generic
@@ -2684,10 +2666,11 @@ so these are thresholds a chain would have to grow past, refused the way
 the shipped arithmetic refuses them; no arithmetic is widened and the
 maximum `k` stands.
 
-*The relay label.* `relay_policy_digest`: Blake2b-256 over a 57-byte
-preimage (format byte `0x01`, the seven fields as little-endian `u64`),
-`5f19950d8d031d0efa1f8e09f06d92c3b9a357175a9685ab7bd7fd49b45cc6b2` at the
-shipped policy. A report label only; no block, peer or wallet compares
+*The relay label.* `relay_policy_digest`: Blake2b-256 over a 49-byte
+preimage (format byte `0x02`, the six fields as little-endian `u64`),
+`ac865b99bf2914f7087fe8d9b96b7ffc2d53a42e32e1d645e7b75de6bc3eac85` at the
+shipped policy (format `0x02` since the claim hold's deletion,
+2026-11-28). A report label only; no block, peer or wallet compares
 it.
 
 *Where an override reaches.* `--set set.field=value` is read by
@@ -2914,7 +2897,7 @@ time and stays exactly the single-offer walk. Nothing below is a result.
 
 **Two facts at the pin that the brief stated otherwise.**
 
-- The fill's block limit is a literal two medians:
+- The fill's block limit is a literal two medians (records-was at `b8b11453e`; §5.40 moves the fill onto `block_weight_limit`):
   `median_weight.saturating_mul(2)` in
   `rust/shekyl-block-template/src/fill.rs`, on the raw median. ESR-16's
   completion (#1218) moved the penalty to `k × max(median, zone)`
@@ -3833,7 +3816,13 @@ Written against `dev` at `c1a1e223e`, before any code. Corrected on
 2026-11-15, before any run, when the build's first unit test weighed the
 reference spend: 19 939 B at genesis depth, not #1365's 21 184 B (a
 deeper tree). The zone bytes, fees, fill costs and design-load figures
-below are recomputed on it. Rick's rulings of
+below are recomputed on it. That 19 939 B is the spend weighed at one
+layer, a weight no spend can have: a one-layer tree has nothing to
+spend. Rick's ruling of 2026-11-30 weighs the reference spend at the
+shallowest spendable depth, 21 219 B, and §5.39.2 records what that
+moved: `w_ref′` is 13 235 B, `zone′` 1 323 500 B and N = 90
+1 911 096 B. The consensus maximum is now depth 14 (`ICD-R9`), where
+the spend weighs 24 035 B, not depth 24 at 26 083 B. Rick's rulings of
 2026-11-15: J reopens to cover the volume signal's form; the sim tests
 three of its arms; block capacity must increase, to a number not yet
 derived, and that is factored in from the start
@@ -3893,10 +3882,12 @@ other's result: on today's signal the inherited arm is pinned at the
   floor of one. The stuffer already lists that shape; the only weight
   left to it is the fee's varint, and the unenforced stuffer pays no fee.
   The rows at the lightest shape are the rows at the ordinary one.
-- **The design load is a count.** 30 spends at genesis depth are
-  598 170 B, ⌈30 × 19 939 / 12 595⌉ = 48 ordinary transactions. "The year
-  blocks carry the design load" is the first year whose blocks carry 48 of
-  the baseline's 50.
+- **The design load is a count.** 30 spends at the shallowest spendable
+  depth are 636 570 B, which do not fit a genesis block (14 penalty-free,
+  28 at the hard limit; `ECONOMY_UMBRELLA_PLAN.md` §4.3), and
+  ⌈30 × 21 219 / 13 235⌉ = 49 ordinary transactions. "The year blocks
+  carry the design load" is the first year whose blocks carry 49 of the
+  baseline's 50.
 - **Not re-derived, and stated.** `TX_WEIGHT_LIMIT` is built from the
   shipped zone, but the sim does not read it, and it caps one
   transaction's weight, not a count. `COINBASE_RESERVE` does not depend
@@ -4666,6 +4657,1338 @@ This fits a pool that carries one block's overflow into the next, so that
 blocks run above their median and the long-term median climbs. It was not
 traced further.
 
+### 5.36 Blocks grow under standard traffic: the growth traced, predicted before it is built (2026-11-19)
+
+§5.35.1 found, unpredicted, that where blocks may grow, standard traffic grows
+them and the fee falls. On the inherited baseline at year 20 the long-term
+median is 953 K against `steady`'s 733 K, and the fee per block is 5.86 SKL
+against 8.85. It is the second sighting: §5.34.1's JG-10 was the first.
+Neither was traced. Rick ruled on 2026-11-19 that this PR traces it before
+EUP-4 prep, which must predict miner income and fees and cannot without the
+mechanism. The trace answers four questions:
+1. Is the growth paid for (fees covering the penalty on the bursty blocks), or
+   free?
+2. Does it stop, and where?
+3. Is it how production's template would behave, or an artefact of the sim's
+   pool and miner model?
+4. Whom does it reach: the three economies, and the zone decision?
+
+The family is `GRW-1`…`GRW-6`. Nothing below is a result. A prediction is
+**blind** when it is derived from the rules below without a reading of this
+effect, and **informed** when §5.35.1 or §5.34.1 already showed its figure.
+
+**What production does, read from the code (not a prediction).**
+- **The fill.** `shekyl_block_template::Fill::admit` lists a body when the
+  block stays under its limit (twice the effective median) and the body's fee
+  is at least the penalty it adds. The node's template calls it
+  (`shekyl-chain-ingest`, `template.rs`), and so does the sim's pool
+  (`block_space.rs`).
+- **The medians.** The effective median is the median of the last 100 blocks'
+  weights, clamped to [LTEM, 3·LTEM]. The long-term effective median (LTEM) is
+  the median of the last 100 000 blocks' long-term weights, each clamped to
+  [LTEM/1.7, 1.7·LTEM], and floored at the zone. The sim keeps them with
+  production's selection rules, held equal to `medians_over` by test.
+- **The pool's policy** is `shekyl-mempool`'s, called.
+- **What only the sim supplies:**
+  - the arrivals, which do not answer the fee;
+  - one weight per cohort;
+  - every miner running the template;
+  - no cost for propagating a larger block.
+
+**The mechanism, derived (blind).**
+- **The fill stops near the median.** At y20 a Standard body pays about
+  0.18 SKL against a reward near 380 SKL, at a median near 50 bodies of
+  14.7 KB. Its fee covers the marginal penalty for less than one body past the
+  effective median. So a block with bodies waiting lists about as many as the
+  median allows, and at most a body more.
+- **Each body past the median pays its own penalty.** That holds by
+  construction: the fill lists it only if its fee covers what it costs.
+- **The short-term median ratchets.** It moves up once more than half of the
+  last 100 blocks list past it. That needs more than half the blocks to end
+  with bodies still waiting.
+- **`steady` cannot ratchet.** It offers exactly the demand every block, so
+  the pool empties and no block passes 50.
+- **Standard traffic ratchets.** Its count is geometric (median 35, mean 50),
+  so a backlog forms. Once the growth gate admits a body past the median
+  (y19 on the inherited baseline), the median climbs a body at a time.
+- **It stops at a fixed share.** It stops where half the blocks end at their
+  stop and half empty the pool. A design-mode queue fixes that point. Its
+  arrivals are the geometric count at mean 50, and a block lists at most `c`.
+  Half the blocks list `c` at about `c` = 70: 49.5 % at 70, 51.1 % at 69.
+- **The rest point is the traffic's, not the zone's.** A zone whose
+  penalty-free room is below it grows to it, once the fee admits a body past
+  the median. A zone at or above it never grows.
+- **The long-term median follows.** It follows within one long window, about
+  100 000 blocks (0.38 years), because every block's long-term weight is
+  within 1.7× of it.
+
+**What is built.** It is read-only: no fold changes, and every narration
+and steady pin passes unregenerated.
+- **The fill's record.** `Fill::admit_up_to` returns what one offer listed:
+  how many bodies end within the penalty-free weight, and why the next body
+  was refused, by the same checks as `admit`. `block_space` keeps that
+  record. The reason on a block is the marginal refusal, the last cohort
+  the template did not finish; on one weight that is the only refusal. It
+  is one of:
+  - the pool emptied;
+  - the marginal body's fee fell under the penalty it adds;
+  - the marginal body would pass the block's limit.
+
+  The bodies past the penalty-free weight are that offer's own complement.
+  The penalty is `Fill::reward_at` of an empty block less the reward the
+  block paid, and each such body's surplus is its fee less the penalty it
+  added.
+- **The trace.** `--growth-trace` folds the baseline scenario to y40, at
+  seed 1, on standard traffic and on `steady`, in the inherited zone and the
+  re-derived zone. It refuses every other mode, control flag and instrument
+  before those folds. It prints by quarter from y18 to y23, then by year:
+  - the LTEM and the effective median;
+  - the share of blocks with the effective median at its upper clamp;
+  - the share of blocks past the effective median;
+  - the share of each stop reason;
+  - the bodies past the penalty-free weight per block;
+  - the penalty, those bodies' fees and their surplus, per year;
+  - the pool's waiting, expired and refused counts;
+  - the carried count's median;
+  - the reward minted per year and the penalty's share of it;
+  - every listed fee per block;
+  - the Standard body's mean weight and fee.
+- **Its pin.** Its fixture is pinned on demand and listed in the sim's
+  ignored-set census.
+
+**GRW-1. Why the fill stops (blind).**
+- **Inherited zone, standard traffic, at rest (y25–y40):** 45–55 % of
+  blocks stop at the penalty, the rest at an empty pool, none at the limit.
+- **On `steady` after the crossing:** every block stops at an empty pool.
+- **Before the crossing (y1–y18), on both:** nearly every block stops at
+  the penalty (22 listed, the pool holding the rest).
+
+**GRW-2. Where it stops (blind for the rule; informed for the inherited
+figure).**
+- **The rest point.** The carried count's median rests where half the
+  blocks stop at the penalty: 65–70 ordinary bodies. The pure queue says
+  70; the pool's expiries and refusals carry fewer than 50 a block, which
+  lowers it. §5.35.1's 953 K at y20 is 65 bodies of 14.7 KB.
+- **It holds as the body grows.** At rest the count holds from y21 to y40,
+  while the median's bytes grow with the body's weight at depth.
+- **The clamp.** The effective median is never at its 3·LTEM clamp, and
+  sits within 3 % of the LTEM.
+
+**GRW-3. Paid or free (blind).**
+- **Per body, paid by construction.** Every body past the penalty-free
+  weight pays at least the penalty it adds.
+- **In total, nearly free.** At rest fewer than one body a block is listed
+  past it. The year's penalty is under 1 % of the year's fees, and under
+  0.05 % of the year's emission.
+- **The room is bought once.** During the climb (y19–y21), the penalty
+  paid buys room that every later block uses free.
+
+**GRW-4. When (blind).**
+- **The start.** The effective median leaves the zone's floor in y19, the
+  year the growth gate admits.
+- **The rest.** It reaches the rest count within a year. The LTEM reaches it
+  within one long window after that, by y21.
+
+**GRW-5. Whom it reaches (blind).**
+- **Zones whose room is under the rest count grow.** The inherited zone
+  (22 bodies) grows from y19.
+- **The re-derived zone does not grow.** It has room for 85–92 bodies in
+  year 1 (§5.35.1's grid). There the queue puts about 30 % of blocks at
+  their stop, and the grid reads 28 % leaving a backlog (informed). That is
+  under half, so the effective median stays on the LTEM, and the LTEM on
+  the zone's floor, through y40.
+- **The economies.** The three economies share the fill and the medians.
+  Only the fee's level differs between them (its `C` reads volume on
+  production, the baseline when decoupled), which moves the stop by a
+  fraction of a body. So the rest count is the same in each to within one
+  body. This PR runs production only: EUP-4 prep reads the others.
+- **The zone decision.** Below the rest count, the penalty-free weight sets
+  where blocks sit only until the gate admits. After that the traffic's
+  burstiness sets it.
+
+**GRW-6. Read-only (blind; it holds or the instrument is wrong).** Every
+narration pin and every steady pin passes unregenerated at this PR's head.
+
+#### 5.36.1 What the trace read (2026-11-19)
+
+Measures, not verdicts. Every figure is seed 1's, from
+`growth_trace_narration.txt`. A quarter's per-year figures are that
+quarter's rate over a year.
+
+**The runs.** A fleet host ran these steps at `nice 10` on eight threads,
+beside its testnet node.
+- **At `a78cd1e627`:**
+  1. the sim's unit tests (255 passed);
+  2. the ignored-set census;
+  3. the nightly narration lane, unregenerated: 10 of 10 passed in
+     11 790 s;
+  4. the trace's regeneration and its pin.
+- **At `8e9534d64f`:** the same unit tests, census, regeneration and pin.
+  This commit adds five columns: the reward minted, the penalty's share of
+  it, every listed fee per block, and the Standard body's weight and fee.
+  The first reading could
+  grade GRW-3's emission clause, GRW-2's body, and §5.35.1's fee only from
+  figures borrowed from other narrations. The committed fixture is this
+  second reading, written under
+  `SHEKYL_PINNED_REGEN_DECISION="2026-11-19 the growth under standard
+  traffic, traced: the fill records why it stopped and what it listed past
+  the penalty-free weight, and --growth-trace reads it with the reward
+  minted, the block's fee and the Standard body (four 40-year folds);
+  predicted in ECONOMICS_SIM_PRODUCTION_REBASE.md §5.36 (GRW-1 to GRW-6)
+  and read in §5.36.1"`. Every column of the first reading is byte for
+  byte the same in it.
+
+| Prediction | Outcome |
+| --- | --- |
+| **GRW-1.** Inherited, standard, at rest (y25–y40): 45–55 % of blocks stop at the penalty, the rest drained, none at the limit. `steady` after the crossing: every block drained. Before the crossing, on both: nearly every block at the penalty, 22 listed | **Held, but for one quarter on `steady`.** At rest 48.8–49.2 % stop at the penalty, the rest drain, none hit the limit. Before the crossing, 100 % stop at the penalty on both traffics, 22 carried. On `steady` every block drains from y19 q3, except y23 q2: there 0.4 % stop at the penalty. That quarter the Standard body steps from 14.64 to 15.28 KB, and 50 bodies of the new weight do not fit the 733 K LTEM until it follows to 765 K |
+| **GRW-2.** The carried count's median rests at 65–70, lowered from the queue's 70 by the pool's expiries and refusals; it holds from y21 to y40 while the median's bytes grow with the body; the effective median never at its 3·LTEM clamp, and within 3 % of the LTEM | **The rest point held; its stated reason, the clamp and the start of the hold missed.** The count rests at 68–69 from y21 q4 to y40, except 67 in y23 q2–q3 while the body steps. y21's first three quarters read 66–67. That is the queue's own point (49.5 % at 70, 51.1 % at 69). The pool drops nothing at rest (0.00 a block), so expiries and refusals do not lower it. §5.35.1's 65 was read mid-climb, at y20. The bytes step once, 997 K to 1 041–1 056 K, with the body's step in y23. At rest the effective median is within 2 % of the LTEM and never at the clamp. **It is at the clamp during the crossing:** in y19 q2, 14.8 % of blocks are judged at 3·LTEM, and 0.4 % in y19 q3. The rest weight is above 3 × 324 K, so the clamp binds until the LTEM, the median of 100 000 blocks, moves. It moves from 324 K to 616 K by the quarter's end |
+| **GRW-3.** Every body past the penalty-free weight pays its penalty. In total nearly free: at rest under one body a block past it, the year's penalty under 1 % of the year's fees and under 0.05 % of its emission. The room is bought once, during the climb (y19–y21) | **Paid per body and nearly free at rest held; "bought once" missed.** The surplus is positive in every period of every run. At rest: 0.49–0.50 bodies a block past the free weight, the penalty 0.67–0.79 % of every listed fee and 0.0101–0.0102 % of the reward minted. The crossing year costs more: y19's penalty is 84 329 SKL, 0.085 % of its emission, and 2.36 % of fees in y19 q2. The penalty never stops. y19–y21 costs 109 009 SKL, and y22–y40 another 102 962. At rest each block that stops at the penalty lists exactly one body past the free weight (1.00–1.02), and the penalty it adds is 68–80 % of its fee. The room under the risen median is used free. The burst above it pays on half the blocks, every year |
+| **GRW-4.** The effective median leaves the floor in y19; the rest count within a year; the LTEM at it by y21 | **The start and the LTEM held; the year to rest missed.** It leaves in y19 q2. The carried count goes 22 → 54 in that one quarter, then 58 (y19 q4), 65 (y20 q4) and 68 (y21 q4): about two and a half years, closing more slowly as the share of blocks stopping at the penalty nears half (63.2 % in y20 q1, 50.4 % in y21 q4). The LTEM reaches 997 K, 68 bodies of 14.64 KB, at y21 q4 |
+| **GRW-5.** The inherited zone grows from y19. The re-derived zone does not: about 30 % of blocks at their stop, under half, so the LTEM stays on the floor to y40. The economies' rest count within a body of each other. For the zone decision, the traffic's burstiness sets where blocks sit after the gate | **The zones held; the economies were not run.** The inherited zone grows from y19 q2. The re-derived zone's LTEM is 1 260 K in every period to y40, with 29.1–31.8 % of blocks at the penalty, and its carried count 49–51. This PR runs production only, so the economies are not graded here: EUP-4 prep reads them. The zone decision's clause held, and the fee rides on it (below) |
+| **GRW-6.** Every narration and steady pin passes unregenerated at this PR's head | **Held at `a78cd1e627`, and carried to the head by what changed since.** The nightly lane passed 10 of 10 unregenerated: stage 2 standard, flat control and steady; ESR-10, EUP-4 and the grid's nightly scopes; ESR-10's and EUP-4's steady scopes; the baseline's reader test; the ESR-11 timing set. After it, only `growth_trace.rs` changed among the sim's sources, and no other fold reads that file. The merge of `dev` (`d4187e6e9f`) touched one crate in the sim's dependency tree, `shekyl-chain-store`, with two lint allowances and no code. It moved no external crate's version. The per-PR narration pins and the trace's pin passed in a fresh clone at `e76cdaab48`. The three steady pins, the reader test and the timing set last ran at `a78cd1e627` |
+
+**The four questions.**
+1. **Paid or free.** Each body past the penalty-free weight pays its own
+   penalty. That holds by construction, and the surplus is positive in
+   every period. In total the growth is nearly free:
+   - at rest the penalty is 0.010 % of the reward minted and under 1 % of
+     the fees;
+   - the crossing year costs 0.085 %.
+
+   It is not a one-time purchase. Half the blocks keep listing one body
+   past the free weight, every year. That body raises the block's gross
+   coinbase by 20–32 % of its fee, and the rest of its fee covers the
+   reward withheld, which stays unminted. `Fill::admit` compares gross
+   figures: a body is listed when it does not lower the penalised reward
+   plus every fee. The fee's three-way split (burn, stakers, miner) and
+   the reward's miner and staker legs come after, so what the miner
+   itself nets from that body is not traced here. EUP-4 prep measures it
+   as a miner's-net arm beside the production rule, and the fee design
+   rules which comparison the default template makes (`FOLLOWUPS.md`).
+2. **Whether it stops, and where.** It stops at a carried median of 68–69
+   ordinary bodies (1 041–1 056 K), where half the blocks stop at the
+   penalty. That is 3.2 times the inherited zone's room, and under the
+   re-derived zone's 1 260 K. The mean block still lists 50 bodies, the
+   demand. The growth moves the median, not the throughput.
+3. **Production, or the sim's model.**
+   - **The mechanism is production's.** The stop is `Fill::admit`, the
+     node template's own call. The ratchet is the medians, kept with
+     production's selection rules. The fee's fall is the relay floor's
+     `F = R·C·w_ref/M²`, with M the LTEM (`shekyl-economics`,
+     `fee/floor.rs`).
+   - **The rest point is the traffic's.** It is where half the blocks find
+     a backlog. The sim's geometric count sets 68, and real traffic's
+     burstiness would set its own.
+   - **The crossing's burst is the sim's.** For 18 years the pool holds
+     about 4 084 bodies and drops 28 of 50 a block, because the sim's
+     arrivals never answer the fee. In y19 q2 that backlog drains:
+     - fees per block jump from 14.9 to 42.2 SKL;
+     - the count jumps from 22 to 54 in a quarter;
+     - one block in seven is judged at the surge clamp.
+
+     The clamp also needs the ratchet. `steady` drains the same backlog
+     into 50 a block, 733 K, under 3 × 324 K, and never reaches it.
+     Users who leave or bid up would leave a smaller backlog.
+   - **Two other sim inputs matter at rest:**
+     - **No propagation cost.** A miner who weighed orphan risk against
+       what one body past the free weight nets could decline it, and the
+       median would ratchet less. EUP-4 prep's inclusion column measures that
+       range.
+     - **Every miner runs the template.** A miner listing less slows the
+       ratchet.
+4. **Whom it reaches.**
+   - **The inherited zone** grows. Its fee per byte falls with the
+     square of the LTEM's rise.
+   - **The re-derived zone** does not grow, and its fee is `steady`'s to
+     within 1 %. It pays a standing penalty about three times the
+     inherited rest's: 0.032–0.034 % of the reward every year from y18,
+     and 0.018 % over y1–y17. About 31 % of its
+     blocks stop at the penalty, each listing about three bodies past the
+     free weight. The penalty they add is 39–49 % of their fees.
+   - **The economies** were not run. Every fee that reads the LTEM
+     inherits the M² term, which bears on B's and C's fee predictions.
+   - **The zone decision.** In a zone under the rest point, once the gate
+     admits, the traffic sets the block's size, and through M² the fee. A
+     zone above it keeps both and pays the standing penalty.
+
+**Not predicted.**
+- **The fee falls with the square of the growth, and this is
+  §5.35.1's.** The Standard body's fee at y20 q4 is 0.1053 SKL against
+  `steady`'s 0.1742, a ratio of 0.60. (733/953)² is 0.59. At y30 the
+  ratio is 0.536, against (765/1 041)² = 0.540, and the same holds at
+  y40. The mean block lists 50 bodies on both traffics, so the fee per
+  block falls the same way: 5.25 against 8.71 SKL at y20 q4, and 2.81
+  against 5.25 at y30. §5.35.1's year-20 means, 5.86 against 8.85, are
+  this. The `C` factor reads the same demand on both traffics. For a
+  fixed demand, the growth alone cuts the miner's fee income and the fee
+  pool by 40–46 % from the crossing on.
+- **The crossing is a burst, not a climb a body at a time.** Covered under
+  question 3. On `steady` the same backlog drains in y19 q2 (fees per
+  block 39.7 SKL), into 50 a block.
+- **The re-derived zone's standing penalty.** It pays one every year from
+  y1: 534 675 SKL over y1–y18. Under half its blocks stop, so the median
+  never moves, and the room is never bought.
+- **The body's step.** The Standard body is 14.64 KB to y23 q1, then
+  15.28 KB, in both inherited runs. It is 15.28 KB from y18 in the
+  re-derived zone. The bytes step there, and the count does not.
+
+### 5.37 EUP-4 prep 3, three economies graded whole, predicted before they are built (2026-11-20)
+
+Written against `dev` at `d86ef32fbd`, before any code. The brief is EUP-4
+prep 3, Rick's of 2026-11-17, revised 2026-11-19. It sets up the
+whole-system comparison that J, G, F and I are ruled on together, after
+EUP-4's table ([`ECONOMY_UMBRELLA_PLAN.md`](ECONOMY_UMBRELLA_PLAN.md) §3).
+Rick held the decoupling ruling of 2026-11-16 until this comparison has
+run. Its direction is to pull numbers, not rebuild: every arm below
+reuses a fold, a signal or a stuffer that #1375, #1387, #1416, #1424 or
+#1450 built, and the new code is the arms' operands, the readers and the
+table. Nothing below is a result. The family is `WE-1`…`WE-12`.
+
+A prediction that restates a recorded run says so and names it. Every
+other one is blind: the arithmetic of the mechanism it names, written
+without running anything. Each fee and miner-income prediction names its
+cell's regime, as #1450 measured it (§5.36.1): **growing**, where the
+template admits a body past the median and standard traffic ratchets the
+long-term median up, so the fee per byte falls with the square of its
+rise (0.60× `steady`'s at y20, 0.54× at y30 on the inherited zone); or
+**flat**, where the long-term median stays on the zone's floor.
+
+#### What is built
+
+**The economies.** Production stays the default arm of every fold, and
+every committed narration must pass unregenerated. Each other economy is
+a named arm, set on the run's parameters and read nowhere else.
+
+- **A-honest:** production; no miner lists its own bodies.
+- **A-stuffed:** production, with every miner filling the room left under
+  the penalty-free weight with its own lightest valid bodies (the Economy
+  rung's 1-in/2-out shape, at the relay floor) at every block of the fold.
+  It is the window stuffer's every-miner share (§5.33) run for the whole
+  fold instead of a campaign of windows: the fold's own-body hook
+  (`stage2::FoldProbe::own_bodies`) answers at every block. Own bodies
+  enter the count, the fees, the medians and the burn as they do today.
+- **B, decoupled:** #1416's `VolumeSignal::Fixed`. Release, burn and `C`
+  read the baseline (50) instead of the window's count.
+- **C, paid-demand:** B's fixed release, plus demand reaching stakers only
+  through what was paid. Reported separately and together.
+  - **C1, the penalty to stakers.** At each block the penalty is the
+    reward the block's weight withheld: the pre-penalty emission less the
+    paid reward, both production's. A share `d` of it is paid to the
+    staker pool at that block, and the rest stays unminted as production
+    leaves it. `already_generated` advances by the paid reward plus the
+    stakers' part, so the paid part is pulled forward from the curve and
+    total supply is unchanged. `d` depends on the block's excess
+    `x = (W − M)/M`, `W` its weight and `M` its effective median,
+    `0 ≤ x ≤ 1`:
+    - **deferred** (production, the control): `d = 0`;
+    - **all**: `d = 1`;
+    - **graduated up**: `d = x`, nothing at the median and all of it at
+      twice the median;
+    - **graduated down**: `d = 1 − x`, all of it just past the median,
+      tapering to nothing at twice the median;
+    - **flat 50 %**: `d = 1/2`.
+
+    The pool's part is paid by credited work: in the purse below it is
+    one more source beside the emission share and the fee pool, and an
+    adversary's share of it is its share of credited work, taken as its
+    share of stake.
+  - **C2, the burn keyed to fees paid.** The burn's operand is the
+    trailing window's fees paid per block, in units of each block's own
+    Standard fee for the reference transaction, instead of its count. The
+    window is the count's (the 720 blocks before the block, so a block's
+    own fees never set its own burn). **The baseline is 50 units:** the
+    count's baseline of 50 transactions, each paying the default rung.
+    Units of the block's own Standard fee keep the operand dimensionless
+    as the reward decays; a fixed SKL baseline would make the burn fall
+    with the reward whatever demand did. Standard traffic's rung mix pays
+    other rungs too, so honest demand at the baseline need not read
+    exactly 50; the run prints what it reads. `C` reads the same burn.
+  - **C3, the escalation on.** The D2 escalation (`escalation.rs`) at the
+    band's middle asymptote, 75 % of the burn to the pool at saturation,
+    at each of the three knees in `KNEE_BAND` (500 000, 2 250 000 and
+    10 000 000 closed shards). The steepest member (90 % at 500 000) stays
+    excluded until BA-T10 sets S (Rick, 2026-11-13).
+  - **C together:** C1 at each destination, with C2 and C3 at the middle
+    knee.
+
+  That is fifteen economies: A-honest, A-stuffed, B, C1 at four
+  destinations, C2, C3 at three knees, and C together at four.
+
+**The template rule.** Production's `Fill::admit` compares the gross
+coinbase: the penalised reward plus every fee, before the staker split
+and the burn. Its header leaves the net case to the fee design.
+
+- **Gross** (production, the default): unchanged. On C1 the stakers' part
+  of the penalty is paid outside the coinbase, so the gross coinbase is
+  the same on every destination and the rule is production's on each.
+- **Miner's net** (a named arm, on every economy): a body is listed only
+  while the miner's share of its fee covers the miner's share of the
+  reward it costs, `(S − b)·fee ≥ (S − σ)·δ`: σ the staker emission share
+  and `b` the burn, the shares production's split takes at that height,
+  with the cell's own burn (the count's, `Fixed`'s or C2's). The rule
+  compares the shares, not the split's floored legs, which differ from
+  them by at most one atomic unit a leg. Because `δ` is an integer, the
+  test is exactly `δ ≤ ⌊fee·(S − b)/(S − σ)⌋`, so the arm offers each
+  body to production's own fill at that fee
+  (`economy::TemplateRule::offered_fee`): `admit_up_to`'s closed form and
+  its bisection (§3.2 b of the umbrella plan, §5.28) run unchanged, the
+  factor is the same for every body of a block so the fee order and the
+  stop rule hold, and the block still records and pays the bodies' own
+  fees. A unit test holds it to a single-offer walk of the rule on drawn
+  cases. On C1 the stakers' part of the penalty is never the miner's, so
+  the net rule is the same on every destination too: what changes on C1
+  is what a miner that also stakes recovers, which is the adversary's
+  measure, not the template's.
+
+**Why the two rules differ, in one line.** The relay floor is
+`F = R·C·w_ref/M²` with `C = (1−σ)·M_r/(1−b)` and `R` the release-neutral
+base reward (`shekyl-economics` `fee/correction.rs`, `fee/floor.rs`); the
+penalty a body adds is proportional to the paid reward, `M_r·R`. So the
+gross test of fee against penalty carries the factor `(1−σ)/(1−b)`, and
+the miner's-net test multiplies it by `(1−b)/(1−σ)`: σ, `b` and `M_r` all
+cancel, and what is left is the block's geometry. Under the gross rule a
+body past the median becomes admissible as the burn rises past the
+staker share; under the miner's net it never changes with them.
+
+**Scenarios.** Baseline, boom and bust, sustained growth, and a new one,
+**slow adoption**: demand at a tenth of the baseline (5 transactions a
+block) for the first five years, then the baseline's path (50 a block).
+It is the table's own and is not added to `all_scenarios`, so no committed
+narration moves.
+
+**Axes.**
+- **Zones:** inherited (300 KB), re-derived, N = 90 and N = 150 (the
+  grid's 2-in/2-out spends at the reference weight plus the coinbase
+  reserve, §5.33), each at both `w_ref` levels (3 000 and the re-derived
+  12 595).
+- **Seeds:** the declared set, 1, 2 and 3 (`rng::HONEST_SEEDS`); each
+  figure prints as its median and [range].
+- **Horizon:** the ratified structural horizon, 135 years (§4.1 of the
+  umbrella plan). **Sustained growth stops at its supply break**, the
+  year its cumulative fee burn passes everything emitted and the fold's
+  supply invariant refuses it (§5.28.1: y114 on production on `steady`).
+  The break's year depends on each economy's burn. The table's probe asks
+  the fold to stop there instead of refusing (`FoldProbe::stops_at_supply_break`,
+  false on every other probe), at the last whole year before it; the
+  table prints that year and reads nothing past it. What the schedule
+  does past the break is Rick's (umbrella plan §3).
+
+**The columns** (measures, never verdicts). One row per economy, template
+rule and scenario; every reader takes what it prints from the fold and
+changes nothing.
+
+1. **Security.** Miner income per block by year (EI-1's reader:
+   production's `PaidEmission::owed`) and its fee part.
+2. **The release multiplier and the burn**, each as its mean over every
+   block of the year, in the narration and the JSON summary. STD-5 could
+   not be graded because no report carried them.
+3. **The tail.**
+   - Per-block fee revenue, gross (the block's fees) and the miner's net
+     (`BurnSplit::miner_fee_income`), at the median, the 95th and the
+     99th percentile of the year's blocks, with its variance.
+   - The tail per block, gross (`tail_subsidy_per_block`) and the
+     miner's share after the stakers' cut at that height.
+   - The measure: the miner's-net tail over the miner's-net fee revenue
+     at each of the three percentiles, by year. The years whose
+     effective emission is the tail are marked.
+   - For y60, y100 and y135: the deciles of per-block miner's-net fee
+     revenue, with the 95th and 99th.
+   - Every economy, both template rules, the structural arms to the
+     horizon.
+4. **Inclusion.** For a floor-fee Standard transaction: its fee to the
+   miner against the reward at risk from carrying its bytes. The orphan
+   model is one stated parameter, the extra propagation delay per byte,
+   `τ`, over the block interval `T` (120 s): carrying `w` bytes adds
+   `τ·w/T` to the chance the block is orphaned. A transaction pays its way
+   while `fee_to_miner ≥ coinbase_to_miner · τ · w / T`, so it holds for
+   every `τ` up to `τ* = fee_to_miner · T / (coinbase_to_miner · w)`. The
+   column prints `τ*` in milliseconds per kilobyte, by year, under both
+   template rules (gross: the fee and the coinbase; miner's net: each
+   after the burn and the staker split), against the declared sweep of
+   0.01 to 10 ms/KB (from a transaction its peers already hold, near
+   zero, up to a cold relay over a 1 Mbit/s Tor circuit). No verdict.
+5. **Bloat.** Bytes and outputs a day, by year; cumulative archival bytes
+   by year; the year each cell first writes 1 GB a day, at the design load
+   (30 spends a block, `DESIGN_LOAD_SPENDS`) and at the cell's own load.
+6. **Distribution.** On slow adoption, the share of the asymptote emitted
+   before the carried count's trailing mean first reaches the baseline.
+7. **Archival.** Stakers' income per block by source, the emission share,
+   the fee pool and (C1) the penalty, against the bytes held, by age band
+   (bytes written in the last 10 years, 10–40 years before, and older),
+   with production's bond. **The purse is the economics sim's yearly
+   staker budget**, the emission leg plus the pool's share of the burn
+   (`stage2.rs`, `A1YearAgg`), the one EUP-3's coupling half will run the
+   staking sim on (§6). C1's penalty enters it as a third source, at the
+   block it is paid.
+8. **Beside them:** the emitted fraction by year against the restated
+   predictability row (inside the rails' envelope, total supply
+   unchanged), and the Standard fee by year.
+
+**The C arms' adversaries.**
+- **The miner-staker's ratchet.** A miner holding stake share `f` (0, 5,
+  20 and 33 %) and the hashrate to do it raises the long-term median by
+  25 %: it mines blocks at 1.25 times the median for one more than half
+  the long-term window, listing its own bodies to fill them. Its cost is
+  the penalty it pays less the part that returns to it as a staker
+  (`f·d` of it on C1), plus the burn on its own bodies' fees. Priced at
+  the fold's state at y5, y20 and y40, on each C1 destination and on
+  production.
+- **The staker-inducer.** A staker with share `s` (0.5, 5 and 20 %) pays a
+  miner's whole penalty, as a fee, to list a block at 1.25 times the
+  median. Its net is the fee paid less what returns to it: `s·d` of the
+  penalty and `s` of the pool's share of the fee's burn.
+- **The shard-advance stuffer.** It pays floor fees to write a year's
+  worth of archival bytes early, advancing the closed-shard count by a
+  year. Its cost is those fees (less what it recovers if it mines); its
+  gain is the escalation's extra pool share over the year, on C3.
+
+**Cost.** Fifteen economies, two template rules, four scenarios, eight
+zone points and three seeds: 2 880 folds to 135 years, growth to its
+break. A 135-year production fold took 62–130 s on `steady` (§5.28.1).
+Standard traffic and the readers cost more, so take 100 s: about 80
+CPU-hours, near ten hours on a fleet host's eight threads. The draw's cost does not grow with demand (#1424's transformed
+rejection). One timed fold per new arm on a claimed fleet host replaces
+this estimate before the table runs, and the table runs on demand
+(`--economies`). **The nightly slice** (`--economies-slice`): the
+baseline at `w_ref` 3 000 and seed 1, every economy under both rules at
+N = 90, and A-honest and B under both rules in the inherited zone (the
+template predictions and their corollary): 34 folds, about an hour of
+CPU.
+
+#### The predictions
+
+Per economy, on the baseline at N = 90 and `w_ref` 3 000 (gross rule,
+seed 1's median across the seeds), unless named. **That cell is flat:**
+honest demand's 50 spends sit under the zone's 90, so the long-term
+median stays on the zone and no economy grows it. Its fees are a fraction
+of a percent of the reward (JG-3: 0.0462 SKL the year-1 Standard fee), so
+miner income is the miner's leg of the reward to within that.
+
+**WE-1. Miner income, as a ratio to A-honest (blind).** The paid reward is
+`M_r` times the curve on what remains, and the remainder decays at a rate
+proportional to `M_r` (§5.32, EI-2). A-honest's `M_r` rests at 1.0 at
+N = 90 (§5.35.1: the honest SMA straddles 1.000).
+- **A-stuffed:** every miner reaches the cap within half a window (JG-1,
+  361 blocks), so `M_r` is 1.3 from about block 361. Year 1:
+  1.3 × 2^(−0.3·0.5/11.06) ≈ **1.29**. Year 10:
+  1.3 × 2^(−0.3·9.5/11.06) ≈ **1.09**. Year 30: 1.3 × 2^(−0.3·29.5/11.06)
+  ≈ **0.75**: it pulls emission forward and pays for it later.
+- **B, C1 (every destination), C2, C3, C together:** within 1 % of
+  A-honest at y1, y10 and y30. `M_r` is 1.0 on both, the penalty at N = 90
+  is a few blocks' overflow (§5.35.1: 8.4 % of blocks), C2's burn tracks
+  B's (WE-3), and C3 moves only the burn's split, not the miner's part.
+
+**WE-2. The year half the supply is out (blind).** A-honest, B and every
+C: y11.06 (± 0.1; the honest `M_r`'s noise). A-stuffed: 11.06/1.3 ≈ y8.51,
+the rails' fast edge (the restated row's envelope, about y8.5 to y13.8).
+
+**WE-3. The yearly means of `M_r` and the burn in y1, y10 and y30
+(blind).** The burn is `0.5·√(V/50)` times the supply ratio, capped at
+90 % (`burn.rs`). At `M_r` = 1 the year's mean emitted fraction is
+3.1 %, 44.9 % and 84.2 % in y1, y10 and y30.
+- **B, C1, C3:** `M_r` exactly 1.000. Burn 1.5 %, 22.4 %, 42.1 %.
+- **A-honest:** `M_r` 1.00 [0.97, 1.02] each year. Burn within 2 % of B's.
+- **C2:** `M_r` exactly 1.000. Burn within 10 % of B's: the honest rung
+  mix's mean against the Standard fee sets how far from 50 units honest
+  demand reads.
+- **A-stuffed:** `M_r` 1.30 (y1's mean 1.298 for the first 361 blocks).
+  If every block carries the zone's room in its own 1-in/2-out bodies,
+  about 125 to 130 a block (the cap §5.35.1 STD-8 reads at N = 90), the
+  burn's volume factor is √2.5 ≈ 1.58, and the emitted fraction runs at
+  1.3 times the rate: about 3.2 %, 43 % and 72 %. §5.33.1 read 11.1–17.3 %
+  with every miner stuffing at N = 90 from y5 on `steady`, under the 23 %
+  this derivation gives there, so the stuffed count may be lower than the
+  cap. The prediction is the derivation's, with that recorded beside it.
+
+**WE-4. Stakers' income against bytes held in y10, as a ratio to A-honest
+(blind).** The fee pool is under 1 % of stakers' income at N = 90: the
+emission share at y10 is 0.15 × 0.9^9.5 ≈ 5.5 % of a reward near 550 SKL,
+about 30 SKL a block, against a pool of a quarter of a 22 % burn of about
+1.8 SKL of fees, about 0.1 SKL.
+- **B, C1, C2:** 1.00 (± 1 %).
+- **C3:** 1.00 to 1.01. The closed-shard count at y10 is about 520 000
+  (the baseline carrying its 50: `escalation.rs` records 523 841 from the
+  sweep of 2026-10-01), so the pool's share is
+  75 % at the 500 000 knee, about 37 % at 2 250 000 and 28 % at
+  10 000 000, and the pool is under 1 % of the income.
+- **A-stuffed:** about **0.6**. Income is 1.09 times (WE-1's reward ratio);
+  bytes are the zone's from block 361, about 90 spends' weight against
+  honest demand's 50.
+
+**WE-5. The C arms' adversaries (blind).**
+- **The ratchet's cost, as a ratio to production's,** is `1 − f·d(0.25)`
+  to within 1 %. The penalty at 1.25 times the median is a sixteenth of
+  the reward a block, and the burn on own floor-fee bodies is under 1 % of
+  it. At `f` = 33 %: **all 0.67, graduated up 0.92, graduated down 0.75,
+  flat 50 % 0.84**; at 20 %: 0.80, 0.95, 0.85, 0.90; at 5 %: 0.95, 0.99,
+  0.96, 0.98; at 0: 1.00 on every destination. The miner's discount is
+  largest on the destinations that pay most just past the median, where
+  the brake must bite.
+- **The staker-inducer loses at every share tested:** its net is
+  `−P·(1 − s·d)` less the burn's share, negative for every `s` under
+  `1/d`. Its loss is smallest on "all" at 20 %: 80 % of the penalty.
+- **The shard-advance stuffer loses by orders of magnitude.** A year of
+  archival bytes at N = 90 is about 260 GB (honest demand writes about
+  0.72 GB a day; §5.33's "an honestly full 90-spend zone writes about
+  1.3 GB a day"). At y1's Economy floor of about 0.012 SKL for a
+  14.6 KB body, that is about 2 × 10⁵ SKL. Its gain on C3 is the pool's
+  extra share for a year, under 1 % of stakers' income.
+
+**WE-6. Slow adoption: the supply emitted in years 1–5, and the
+distribution column (blind).** Demand at 5 a block holds the honest
+count's `M_r` at its 0.8 floor.
+- **A-honest:** 1 − 2^(−0.8·5/11.06) ≈ **22.2 %** of the asymptote.
+- **B and every C:** `M_r` 1.0, ≈ **26.9 %**: 21 % more before adoption.
+- **A-stuffed:** stuffing has free room from block 1, so `M_r` 1.3,
+  ≈ **33.5 %**: 51 % more.
+
+The distribution column reads these plus the 360 or so blocks the
+trailing mean takes to reach the baseline after y5.
+
+**WE-7. The template rule on the inherited baseline (blind).** #1450
+measured the gross rule's growth: the growth gate admits a body past the
+median in y19, when `(1−σ)/(1−b)` has risen to about 1.22 (σ ≈ 2.1 %,
+`b` ≈ 20 % at y19, carrying 22 a block). That is this geometry's
+threshold, since the test carries nothing else that moves (above).
+Under the miner's net the factor is exactly 1 at every height, under the
+threshold, so:
+- **The miner's-net inherited baseline never grows.** The long-term median
+  stays on the zone's floor (about 324 K) for the horizon, the blocks
+  carry 22 of 50, and `M_r` stays at 0.8. **The resting median is about
+  0.32 of the gross rule's 68–69 bodies** (22 against 68.5).
+- **The fee per byte at y30 is about 7.6 times the gross rule's** [5, 10]:
+  the median's square (1 041 K against 324 K, ×10.3), `C` (0.8/0.744
+  against 1.0/0.6, ×0.65: less demand in the window and a smaller burn),
+  and a larger base reward (more of the curve remains at `M_r` 0.8,
+  ×1.14). Regime: growing (gross) against flat (net).
+- **The penalty paid** under the net rule is nil after the zone's free
+  room: no body past it is admitted.
+- **Miner income** under the net rule tracks `M_r` 0.8 for the whole
+  horizon: about 0.8 of the gross rule's from y20, passing it near y37 as
+  more of the curve remains (the same shape as WE-1's, inverted).
+- **Corollary on B (not asked; recorded so it can be graded).** B's burn
+  reads the baseline, so `(1−σ)/(1−b)` reaches 1.22 near y10. B's
+  inherited zone grows from about y10 under the gross rule and never under
+  the net one.
+
+**WE-8. Inclusion (blind).** At N = 90, y1: a Standard transaction pays
+0.0462 SKL against a block reward near 992 SKL, for about 15 KB, so
+`τ*` ≈ 0.0462/992 × 120 s / 14.6 KB ≈ 0.38 ms/KB gross. Under the gross rule
+`τ*` grows with `C`: 1.4 times by y10 and 2.0 times by y30. Under the
+miner's net it is the same at every year: `C`'s `(1−σ)/(1−b)` cancels
+against the miner's legs, leaving about 0.44 ms/KB. Both sit at the low
+end of the declared sweep. A transaction its peers already hold relays at
+near zero cost per byte, so inclusion holds there. A cold relay over a
+slow Tor circuit, at the sweep's high end, does not pay its way on any
+economy.
+
+**WE-9. Bloat (blind).** At N = 90 honest demand writes about 0.72 GB a
+day and the design load about 0.43 GB, so neither crosses 1 GB a day on
+the baseline in any economy but A-stuffed, which writes the zone's
+1.3 GB a day from block 361: year 1. Sustained growth crosses 1 GB a day
+in the year its demand passes about 70 spends a block (1.2^y × 50, about
+y2) wherever the zone lets it.
+
+**WE-10. The tail (blind).** In the tail era the base reward is the tail
+itself, so the relay floor, and with it every rung's fee, is proportional
+to the tail. The ratio of the tail to a block's fees is then a constant
+of the block's geometry, `M² / (n·r̄·C·w_ref·w̄)`, whatever the tail's
+size. At N = 90 on the baseline, with `C` near 2 (the burn near 50 %), it
+is in the hundreds at the median block. The miner's-net ratio is about
+twice that, since the miner keeps half the fees and nearly all the tail.
+- **At the 95th percentile, the miner's-net ratio is above 30** on the
+  baseline in every economy and both rules. The provisional `k` = 1 does
+  not bind there.
+- **The grown inherited median lowers it** (its square, about a third)
+  but leaves it above 10.
+- **Sustained growth stops before the tail era** and prints no tail
+  ratio.
+
+**WE-11. The arms move nothing they do not name (blind).** Every committed
+narration passes unregenerated, and production's arm of the table equals
+the existing folds' figures where both read them (EI-1's and EI-2's rows
+on the baseline).
+
+**WE-12. The full table's runtime.** It is the estimate above, replaced by
+a measured fold per new arm before the table runs: about 80 CPU-hours,
+the nightly slice about an hour of CPU.
+
+#### 5.37.1 What ran before the table, and what it changed (2026-11-21)
+
+The predictions above are graded against the full table once it has
+run; this part records what the runs before it found and changed. All of
+them ran on a 16-vCPU build host.
+
+**The first full table did not finish.** It aborted after 8.4 hours:
+growth cells' medians passed about 10¹³ bytes, where
+`apply_weight_penalty`'s product leaves the reward's u128 domain, and the
+fill refused a body as `Unpriced`. The table's probe now stops a fold at
+two edges, not one: the supply break, and the first year the fill could
+not price one byte past the penalty-free weight
+(`FoldProbe::stops_at_edges`, `FoldEdge`; pinned by
+`the_reward_domain_edge_is_where_the_fill_first_refuses_unpriced`). The
+narration prints which edge, the year and the median. The horizon
+paragraph above named only the break.
+
+**Then twelve growth cells never ended.** The 720-fold pre-flight (every
+cell but the baseline's, at seed 1) ran out its three hours with 489
+folds ended. The twelve stalled folds were sustained growth under the
+miner's net at `w_ref` 3 000; each stalled after its heartbeat for a
+year between 95 and 120. A probe on one
+of them found the cost: the pool's admission asked `make_room` once per
+arriving transaction whenever the cheapest victim's weight differed from
+the arrival's. In year 98 that was 117 million calls, growing about
+fourteen-fold a year, and the trim listed every waiting transaction.
+
+**The admission and the trim now work group by group.** After `j`
+identical arrivals the pool's own walk has evicted the shortest
+cheapest-first run of strictly cheaper entries whose weight covers
+`total + j·weight − limit`. Each arrival extends the run before it by
+the fewest entries that cover its own excess, and nothing it admits is a
+victim. So the admitted count is a division, and the evictions are that
+run, group by group. The trim is `trim_to`'s walk group by group.
+Production stays the reference:
+- `admission_makes_room_as_the_pool_does` compares the evictions, the
+  refusals, the admitted count and what is left of each
+  `(fee, weight, hour)` class against `make_room` over every entry, one
+  arrival at a time. It runs five fixed cases and 400 random pools
+  (`random_admissions_make_room_as_the_pool_does`).
+- `the_trim_passes_over_the_listing_as_the_pool_does` compares the
+  evictions cohort by cohort against `trim_to` over every entry. It runs
+  one fixed case and 400 random pools and listings
+  (`random_trims_pass_over_the_listing_as_the_pool_does`).
+
+The random cases caught one defect in the first version. A batch whose
+every arrival was refused still evicted, to cover a pool already over a
+limit that fell (31 evicted against the walk's none). The walk refuses
+and leaves the pool as it was. It was fixed in its own commit, and a
+fixed case pins it.
+
+**One committed narration moved, and Rick ruled it regenerated
+(2026-11-21).** Inside one group (the same fee, weight and hour) the
+sim splits an eviction across cohorts that arrived at different heights.
+That split is the sim's own choice. Production's eviction order is the
+cheapest per weight, then the received hour, then the transaction hash
+(`AdmissionRank::eviction`, `rust/shekyl-mempool/src/policy.rs`), so
+within a group the hash decides, which is in effect a uniform draw. The
+old general path split each arrival's evictions on their own, one or a
+few at a time; for a single eviction that is the group's largest cohort.
+Its same-weight batch path already split pro rata. Every eviction is now
+split pro rata to the cohorts' counts, which is the draw's expectation.
+The `--esr10` nightly narration moved in one block, the stuffing attack
+at the inherited zone, ×1.25 all-Standard:
+
+| Figure | Before | After |
+|---|---|---|
+| Emission at the flat-25 onset (y27), SKL a year | 469 397.9 | 469 397.8 |
+| Closed shards y10 / y60 | 536 213 / 3 296 317 | 536 214 / 3 296 319 |
+| y1 Standard fees per block, SKL | 10.282 | 10.281 |
+
+The full `--esr10` narration moved in the same block. The nightly
+narration on `steady` traffic moved in the same place: the stuffing
+attack at the inherited zone, year 1. Its emission at the flat-25 onset
+went from 471 973.5 to 471 973.4 SKL a year, and its y1 Standard fees per
+block from 14.839 to 14.838 SKL. No other line in the three moved. The
+stage-2, flat-control, EUP-4 and J×G pins passed unregenerated. The three
+`--esr10` fixtures are regenerated under this entry.
+
+**What sustained growth is in this table (Rick, 2026-11-21).** At
+20 % a year, demand at year 60 is already about 2.8 million transactions
+a block, so no plateau there is more physical than the compounding.
+Growth is a stress of the mechanism. Each fold runs until the reward's
+arithmetic or the supply runs out, and the table labels the scenario so
+and prints where each fold stops. The tail is read from the baseline,
+boom-and-bust and slow-adoption cells, not from growth. This settles
+what the schedule does past its break: it runs until it stops, and the
+table reports where. A high-growth case that rises to a physical ceiling
+and then flattens would be a new scenario, left until this table has
+been read.
+
+**The pre-flight again, after the fix.** All 720 folds ended, in 3.17
+hours. Mean seconds a fold: boom and bust 242, growth 266, slow adoption
+253. The longest was 478 s. Growth's 240 folds stopped as follows:
+- 165 at the reward's edge, years 107 to 127, at medians of 312 to
+  753 TB;
+- 27 at the supply break, years 108 to 111;
+- 48 reached year 135, all under the miner's net at `w_ref` 3 000, where
+  the median does not follow demand.
+
+Another lane's long test shared the host for the run's last 1.5 hours,
+and the per-fold lines carried no clock then, so the two periods cannot
+be told apart. The heartbeat and end lines now carry the UTC time.
+
+**The runtime, stated before the table runs.** 2 880 folds at about
+254 s each is about 203 CPU-hours: about 12.7 hours on the 16-vCPU host,
+measured partly under that co-load. WE-12's 80 CPU-hours is a miss by
+2.5 times. The full table's regeneration also writes its JSON summary
+(every year of every cell), so one run gives both.
+
+**The table (2026-11-21).** The nightly slice and the full table ran as
+one regeneration at `f8e6f1ec4b`: 51 022 s in all, about 13.9 hours for
+the full table. For about eight of those hours another lane's test kept
+the host's load near 28 on 16 vCPUs. From 14:00Z to 19:00Z the table ran
+alone, at 16. Two more lanes joined for its last 45 minutes. The full
+narration is 8.4 MB, five times the 1.6 MB the code's comment
+estimated. That estimate was written before any full run and never
+checked against one. A row prints about 16 lines averaging 545 bytes,
+because each figure carries its median and its range across the seeds,
+and the archival, median-and-fee, tail and bloat lines each print every
+sample year: those four are 53 % of the bytes, the archival line alone
+1.7 KB a row. The JSON summary holds every year of every cell: 379 MB.
+Figures below are the median
+across seeds 1–3, on the baseline at N = 90, `w_ref` 3 000 and the gross
+rule, unless named.
+
+| Prediction | Outcome |
+|---|---|
+| **WE-1.** A-stuffed's miner income 1.29, 1.09 and 0.75 of A-honest's at y1, y10 and y30; every other economy within 1 % | **Held.** A-stuffed 1.288, 1.087 and 0.750. B and every C 0.999, 0.998 and 1.003 |
+| **WE-2.** Half the supply out at y11.06 (A-stuffed y8.51) | **Held.** 11.06 on every economy but A-stuffed, which reads 8.51 |
+| **WE-3.** `M_r` and burn at y1, y10, y30: B, C1, C3 1.000 with burns 1.5, 22.4 and 42.1 %; A-honest `M_r` in [0.97, 1.02]; C2's burn within 10 % of B's; A-stuffed 1.30, with burns of about 3.2, 43 and 72 % | **Held.** B, C1 and C3 read 1.000 with burns of 1.5, 22.4 and 42.1 %. A-honest's `M_r` lies between 0.997 and 1.001. C2's burn is within 0.3 % of B's. A-stuffed reads 1.300, with burns of 3.1, 41.2 and 69.5 %, each within 4 % of the derivation |
+| **WE-4.** Stakers' income per GB held at y10: B, C1, C2 1.00 ± 1 %; C3 1.00–1.01; A-stuffed about 0.6 | **Held but for A-stuffed.** B, C1 and C2 0.998. C3 1.005, 1.001 and 0.999 at the three knees, with the pool at 0.31, 0.20 and 0.13 SKL a block against an emission share of 31.2. **A-stuffed missed: 0.445.** Its bytes are the zone's 1.05 GB a day against honest demand's 0.42, 2.5 times, not the 1.8 the derivation took. Its income is 1.09 times |
+| **WE-5.** The ratchet's cost is `1 − f·d(0.25)`; the inducer loses at every share, least on "all" at 20 % (80 % of the penalty); the shard-advance stuffer loses by orders of magnitude | **Held, the stuffer's margin smaller.** At `f` = 33 % the ratchet's cost reads 0.670, 0.918, 0.753 and 0.835 (all, up, down, flat), and to the third decimal at every `f` and at y5, y20 and y40. The inducer loses everywhere, least on "all" at 20 %: −0.794 of the penalty at y5. C together reads −0.732 at y40. The stuffer pays about 1.2 × 10⁵ SKL at y5 for a gain of at most 1 837, at the 500 000 knee. It loses by about 64 times, under two orders of magnitude |
+| **WE-6.** Slow adoption emits 22.2 % (A-honest), 26.9 % (B and every C) and 33.5 % (A-stuffed) by y5 | **Held.** 22.19, 26.92 and 33.48 %. The trailing mean reaches the baseline at y5.004 |
+| **WE-7.** In the inherited zone the miner's net never grows the median: about 0.32 of the gross rule's resting median, fee per byte at y30 about 7.6 times [5, 10], no penalty past the free room, and income about 0.8 of gross from y20, passing it near y37. B under the gross rule grows from about y10 | **Held.** The miner's-net median rests at 338 K against the gross rule's 1 041 K, 0.32 of it, and carries 22 to 23 of 50. Fee per byte at y30 is 7.1 times. The penalty is nil from y10. Income is 0.83 of gross at y20, 0.95 at y30 and 1.38 at y60, so it crosses between y30 and y60 (the sample years do not resolve y37). B under the gross rule reads 550 K at y10 and 1 041 K at y20. **The rules differ only there:** at `w_ref` 12 595 the inherited zone grows under both rules (1 010 K against 1 025 K at y30). In the re-derived, N = 90 and N = 150 zones the two rules read the same median, carried count and income |
+| **WE-8.** τ\* about 0.38 ms/KB gross at y1, 1.4 times by y10 and 2.0 times by y30; about 0.44 under the miner's net at every year | **Held.** 0.388, 0.542 and 0.760 ms/KB gross (1.40 and 1.96 times); 0.445 under the miner's net |
+| **WE-9.** Honest demand writes 0.72 GB a day and the design load 0.43; A-stuffed writes 1.3 GB a day from y1; growth passes 1 GB a day about y2 | **Missed on bytes.** Honest demand writes 0.42 GB a day, not 0.72; the design load is 0.431, as predicted. A-stuffed writes 1.05 GB a day and crosses 1 GB a day in y1. Growth crosses at y6 at N = 90 and N = 150, y7 in the re-derived zone and y19 in the inherited zone. That is later than y2, because a block of 50 writes 0.42 GB a day and 1 GB needs about 119 spends |
+| **WE-10.** In the tail era the miner's-net tail over the 95th-percentile block's fees is above 30 on the baseline at N = 90 in every economy and rule; the grown inherited median lowers it but leaves it above 10; growth stops before the tail era | **Held on the baseline; growth moot.** The lowest at N = 90 is 115.1 (A-stuffed). In the inherited zone it is 28.5 at `w_ref` 3 000 and 17.9 at 12 595. **Not predicted, and where `k` = 1 binds:** on boom and bust in the inherited zone the ratio falls to 3.3 at `w_ref` 3 000 and 0.8 at 12 595. 48 growth folds reach y135 and some reach the tail era, but under Rick's ruling above the tail is not read from growth |
+| **WE-11.** Every committed narration passes unregenerated, and production's arm equals the existing folds' figures where both read them | **Missed on the first part.** The `--esr10` narrations moved by their last digit with the eviction split (above). The second part held: the inherited baseline reads EI-1's 711.09 at y1 and EI-2's y13.83 exactly. EI-1's re-derived figures at seed 1 (871.95, 545.89, 203.34) lie inside the table's seed ranges |
+| **WE-12.** About 80 CPU-hours | **Missed, by about 2.8 times.** About 13.9 hours on 16 vCPUs, about 220 CPU-hours, partly under co-load. The pre-flight's measure was 203 |
+
+**What is committed, and what is recorded (Rick, 2026-11-22).**
+
+- **The derived table is committed:** `tests/fixtures/economies_table.csv`,
+  960 rows, one per economy, template rule, scenario, zone and `w_ref`,
+  each figure the median across the seeds. EUP-4 reads it.
+  - Its `role` column marks each growth row `stress` and every other row
+    `read`. The tail columns are read from the `read` rows: baseline, boom
+    and bust, and slow adoption.
+  - Its `stops` column names, per seed, where the fold ended: the horizon
+    (year 135), the supply's break, or the reward's domain edge with the
+    median there. 192 growth rows stop between y107 and y127. The other 48
+    reach the horizon.
+  - Its `reward_net_over_fees_p95` columns, at y60, y100 and y135, are
+    ratios with no unit. Each is the miner's-net emission per block (the
+    paid reward's miner leg, a yearly mean, in SKL) over the
+    95th-percentile block's miner's-net fees, also in SKL a block.
+  - Its `tail_era_year` column is the first year more than half a fold's
+    blocks pay the tail. From that year on the emission is the tail, so
+    the reward column is the tail test, read against `k` = 1. Before it,
+    the column is the emission a miner is paid in that year. Of the 720
+    read rows, the tail era begins after y100 in 672, between y96 and
+    y100 in 43, and not by y135 in 5 (all under the miner's-net rule), so
+    the y60 and y100 columns are not the tail test.
+  - Its `adoption_year` column is the year the honest carried count's
+    trailing mean first reaches the baseline: the year blocks first carry
+    the baseline, not the year demand reaches it. Where blocks have room
+    the two coincide (slow adoption's demand reaches the baseline at y5,
+    and its blocks carry it at y5.004). In the inherited zone at `w_ref`
+    3 000 they do not: under the gross rule A-honest's blocks first carry
+    it at y18.3 on the baseline and y18.8 on slow adoption, B's at y9.6 on
+    both. `adoption_fraction` is the supply emitted by then.
+  - **Rick's review of 2026-11-22 set these three columns.** The table and
+    the nightly slice's table were regenerated under it from the same runs:
+    the recorded JSON summary for the full table, one fold for the slice.
+    The narrations did not change under it.
+- **The narration's distribution line reads the same way (Rick,
+  2026-11-22).** It said the supply was "emitted before demand reaches
+  the baseline", the misreading the review corrected in the table. It now
+  reads "emitted before blocks first carry the baseline". Only the words
+  move; every figure stays. The nightly slice's narration was regenerated
+  in one fold. The full narration was re-rendered from the recorded JSON
+  summary, with nothing folded again, and its SHA-256 rewritten
+  (`regen_economies_full_narration_digest`). The summary and its SHA-256
+  are unchanged, and the run-8 narration is kept beside the new one.
+- **The full narration and the JSON summary are not committed and not
+  hosted.** The repo records the SHA-256 of each in
+  `tests/fixtures/economies_full_digests.txt`, in `sha256sum`'s format.
+  The run that produced them is the regeneration at `f8e6f1ec4b` above;
+  the narration's digest is now that run's summary re-rendered under the
+  wording ruling just above. They are reproducible outputs. The on-demand
+  `economies_narration_renders_from_the_recorded_summary` renders the
+  narration from the recorded summary and checks its digest, and
+  `economies_table_matches_the_recorded_summary` checks that the committed
+  table is `table()` of that summary. `regen_economies_full_fixtures` is
+  the fresh fold that replaces the record. The two files are kept
+  privately, not in this repository.
+- **The JSON summary reads back as the run's own numbers, bit for bit.**
+  Rendered from the recorded summary, the narration first differed from
+  the run's in 36 of its 15 431 lines. Each difference was in the last
+  digits of a fee variance near 2 × 10¹⁰ on a growth row. The narration
+  prints those variances to six decimals, past an f64's precision, and
+  serde_json's default parse can land one ULP off. The summary's f64s
+  decode from the decimal text they were written as (`exact_f64`), which
+  reads those bits back. That decode stays in this crate.
+  `float_roundtrip` would do it inside serde_json and change f64 parsing
+  for every crate in a workspace build that includes the sim. The narration
+  rendered from the summary is then the run's, digest for digest. The
+  on-demand `economies_narration_renders_from_the_recorded_summary` pins
+  that, in seconds. A unit test pins one of those variances reading back
+  exactly.
+- **The nightly derives a table from its own slice and pins it**
+  (`tests/fixtures/economies_nightly_table.csv`). The derive function runs
+  on real output every night, with nothing fetched. The slice's narration
+  and table come from one fold.
+- **Hosting is a later PR, after the results are read.** It shards the
+  table (`--shard i/n` and a merge) and publishes it through the protected
+  workflow, which never publishes bytes it did not produce (CF-R11).
+
+**Two readings for EUP-4's review.**
+
+- **The income gap between B and A-honest changes sign, and only in the
+  inherited zone at `w_ref` 3 000.** The gap is the release multiplier
+  moving a fixed supply in time, not income gained or lost.
+  - Under the gross rule, A-honest's multiplier rests at its 0.8 floor
+    until its blocks first carry the baseline, at y18.3. Demand is at the
+    baseline from y1; the zone's blocks cannot carry it until the median
+    grows. B's multiplier is
+    1.0 from the start, so B emits more early: 533 SKL a block of emission
+    against A-honest's 481 at y10.
+  - The supply A-honest held back is still unmined. Once its multiplier
+    returns to 1.0 at y20, A-honest emits from a larger remainder: 373
+    against 296 at y20, and 201 against 160 at y30.
+  - The gap changes sign in year 17. The sum of per-block income over
+    y1–y60 is 15 463 SKL for A-honest and 15 380 for B, within 0.6 %.
+  - Under the miner's-net rule, the blocks carry less than the baseline to
+    y60, so A-honest's multiplier stays at its floor. The sign changes in year 19,
+    and A-honest still holds supply back at y60 (15 267 against 15 581).
+  - Fees are 2 % to 5 % of income in these years and fall once the blocks
+    carry the baseline: B's by y13 and A-honest's by y20.
+  - Everywhere else, A-honest's multiplier is about 1.0 from year 1 and
+    the two economies agree within 1 SKL a block.
+- **A-stuffed's tail ratio levels off.** These figures are the narration's
+  tail line: the tail over the fees, whichever year it is. The tail itself
+  is the same in both economies, 0.60 SKL a block. What differs is
+  the denominator.
+  - The stuffer's own bodies pay the relay floor's fee, and the block's
+    fees include them (`block_space.rs`, `fees_atomic`).
+  - Once honest fees fall below that floor, the 95th-percentile block's
+    miner's-net fees stop falling: 0.0054 SKL at y100 and y135, the same in
+    the inherited and re-derived zones at `w_ref` 3 000. The ratio
+    therefore sits near 111.
+  - A-honest's denominator keeps falling (0.030 to 0.0066 SKL), so its
+    ratio keeps rising (19.7 to 91.4 in the inherited zone).
+  - Those floor fees are a wash for the stuffer, which pays them to itself
+    less the burn. A-stuffed's ratio therefore understates how far the tail
+    exceeds the fees other users pay it.
+
+#### 5.37.2 The stuffers' shapes start at two outputs, and C2's window past `u64` (2026-11-22 and 23)
+
+**The finding** (the CEN-I4 lane, `ICD-F17`, verified on this branch).
+Consensus refuses a non-coinbase transaction with fewer than two outputs
+(CEN-I1). The sim's shape list, `calibration::all_shapes`, ran its outputs
+from one, and the one-shot stuffer's argmax was a one-output transaction.
+Every figure the shape searches produce was priced on a transaction no node
+admits. The builder refused only zero outputs, so nothing on the way said so.
+
+**Rick's rulings (2026-11-22 and 23).** The production half landed first, as
+#1534: the minimum is one named constant,
+`shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS`, read by CEN-I1, the
+wire's two pre-checks and the builder, which now refuses fewer. `all_shapes`
+starts its outputs at that constant. The full table is not re-run in this
+PR. The nightly slice, regenerated, is the proof of what moved.
+
+**What reads the shape list, measured.** The searches are `stuffer_shape`,
+the cost per shard, the sustained cycle, `max_archival_bytes_per_block` and
+the miner's stuffing body in `miner_stuffer.rs`. Their reports are stage2's
+W9 table, ESR-7's miner envelope, A6's slew and flood cost, the ROI tables
+built on them, and EUP-4's stuffing floors (`window_stuffer`).
+
+**The whole-economy table does not read it.** A-stuffed lists ordinary
+Economy-rung transactions (`OwnBodies`, 1-in/2-out), and the narration's
+adversaries price that same transaction. So the correction moves neither.
+Regenerated at the change, these are byte-identical:
+- the economies nightly narration and table, stuffed rows included;
+- all three ESR-10 narrations, the growth trace and the baseline.
+
+The J x G nightly pin passes unregenerated. Only the four stage2 narrations
+and EUP-4's three moved, and EUP-4's only on its stuffing-floor lines.
+
+**Predictions** (written before any code moves).
+- **Rick's.** The stuffed half-supply year stays y8.51: the release clamp
+  sets it, not the attacker's cost. The attack cost per shard and the
+  break-even burn (JG-11) rise a few percent.
+- **The one-shot shape** becomes the most-input two-output transaction,
+  8-in/2-out at every depth. The second output adds about 1 270 bytes of
+  weight (the output, its KEM ciphertext, its leaf entry and its CT base),
+  none of it archival, plus one round of the range proof (two points, 64
+  bytes, padded from one output to two), which is archival. On a
+  transaction of 50 to 80 KB, the cost per shard rises 1.5 % to 3 %, most
+  at the shallowest trees.
+- **The sustained cycle rises more,** about 5 % to 15 %. Each consuming
+  transaction now nets one output fewer (six, not seven), so the cycle
+  needs more producing transactions per shard.
+- **The physical ceiling falls about 2 %.** At the surge ceiling the best
+  packing moves off 6-in/1-out.
+- **A-stuffed's bytes a day fall about 2 %,** for the same reason. Its tail
+  ratio stays near 111: the floor-fee bodies fill the same free weight at
+  the same floor rate, so the 95th-percentile block's fees hold.
+- **The C arms' adversary columns rise with the cost per shard,** a few
+  percent. No C economy changes its ranking.
+- **Unchanged:** every honest row of the table, A-honest, B and the C
+  arms' honest columns; the honest pins; the 50 % years outside the
+  stuffed scenarios.
+
+**The grades.**
+
+| Prediction | Result |
+| --- | --- |
+| Rick: the stuffed 50 % year stays y8.51 | **Held.** The slice's A-stuffed row reads 8.51, byte-identical |
+| Rick: attack cost up a few percent | **Held.** One-shot cost per shard +2.0 % to +2.5 % at every depth and rate |
+| Rick: break-even burn up a few percent | **Missed.** J x G's stuffer does not read the shape list; its pin is unchanged |
+| One-shot shape 8-in/2-out at every depth, +1.5 % to 3 % | **Held** at every depth. The W9 table's first row, the first shard, reads +4.0 % (64.13 to 66.68 SKL); its other rows +2.2 % |
+| Sustained cycle +5 % to 15 % | **Missed.** +1.1 % to +2.7 % |
+| Physical ceiling about -2 % | **Held at the maximum,** 872 370 to 854 910 B. By depth it moves 0 % to -6.0 % |
+| A-stuffed's bytes a day about -2 % | **Missed.** Unchanged: A-stuffed does not read the shape list |
+| A-stuffed's tail ratio near 111 | **Held.** Unchanged |
+| The C arms' adversary columns up a few percent | **Missed.** Unchanged: they price the ordinary transaction |
+| Every honest row unchanged | **Held,** and the stuffed rows with them |
+
+**The ceiling's winning shape changes with depth.** It is a whole-transaction
+packing, so no one shape holds. Before, it ran across 4 to 8 inputs with one
+output (8-in/2-out at depth 4). With two outputs, at depths 1 to 13:
+
+| Depth | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Inputs/outputs | 8/2 | 7/2 | 7/2 | 8/2 | 6/2 | 7/2 | 7/2 | 8/2 | 7/3 | 6/2 | 7/2 | 7/2 | 8/2 |
+
+The winner beats its runner-up by 0.06 % to 2.7 %.
+`calibration::tests::stuffer_calibration_by_depth` prints this table, on
+demand, and is what the CEN-I4 cutover re-runs for its cap.
+
+**Why the miner's own stuffing rose 8 % to 10 % when the attacker's cost rose
+2 %.** A miner's cost is a small net, the honest fees it drops less the
+penalty it escapes by shrinking the block, so the second output's 1 334
+bytes, which only trim that escaped penalty at y20 and y45 (0.0690 to 0.0618
+SKL a block at y20) and force a different whole-transaction packing at y5,
+move the net by 8 % to 10 %, where they add about 2 % to the attacker's
+8-input transaction, whose whole fee is its cost.
+
+**A6's flood cost now reads across the chain sizes.** It priced the one size
+whose slew was largest. The slews are near-tied, so the shape change moved
+that size and the figure fell from ~322 000 to ~4 400 SKL an epoch with no
+change in the flood. It now prints the lowest and highest: 2 773 SKL at
+n = 10 000 000 to 367 722 at n = 0. The worst slew is 0.7326 points an epoch
+(0.7558 before).
+
+**C2's window past `u64`** (#1476's review, verified on the recorded run).
+The fold kept a lifetime `u64` prefix that saturated, and C2 feeds it scaled
+fee units. On `sustained_growth` the lifetime sum passes `u64` in year 69,
+both ends of the window pin at `u64::MAX`, and the window reads zero: the
+burn goes 0.90, 0.72, 0 and the miner's income 77, 229, 929 SKL a block. It
+hits 180 folds: 60 rows, C2 and the four C-together economies, on every zone
+and both template rules that reach it.
+- **The fix.** The prefix is `u128`. The window itself can also pass `u64`
+  late in those folds, and reads `u64::MAX` there. That is exact: the burn
+  reads it through `ratio_scaled_squared`, already saturated at that sum.
+- **The record.** The committed digests and `economies_table.csv` are #1543's full run (§5.39.1), the first since the fix, so every C2 and C-together growth fold carries the `u128` prefix. The two pins that read the recorded summary pass against it.
+- **What those folds read.** Under the gross rule, the burn holds at 0.90 through year 78 in all 120 of them. From year 53 the fees it burns exceed the paid emission each block, and the burn reads net supply. It falls below a tenth of its peak at year 79 or 80 in C2 and at year 86 in the C-together economies. Under the miner's-net rule, 60 of the 120 fall the same way and stop at the reward's edge; the other 60 run to the horizon.
+
+**What EUP-4 may read.** Every row of the full table. The stuffed rows and the C arms' adversaries read at face value. The C2 and C-together growth rows are the stress test of the fee-keyed burn under sustained growth, as above.
+
+**How to read the stuffed rows' bloat.** A-stuffed lists, at every block, as
+many ordinary Economy-rung transactions as fit in the penalty-free room the
+pool leaves (`BlockSpace::fill_ruled`).
+- **For a stuffer holding the release clamp, it is an upper bound.** The
+  clamp reads the transaction count, so that stuffer wants the same smallest
+  bodies, and needs only enough of them to hold the clamp.
+- **For a stuffer maximising archival bytes, it is not.** An ordinary body is
+  about 0.81 archival bytes per byte of weight (the baseline's y1), and the
+  searched shapes reach 0.94 at the ceiling (depth 5, 845 500 of 900 000), so
+  the same room can write about 15 % more archive.
+
+**The slice and the full table.** They disagree on all 34 cells they share,
+before this change and after it, because the slice is seed 1 and the full
+table is the median of three. The shape change adds no disagreement. No test
+compares them: each table's pin reads its own file.
+
+### 5.38 The stakers' emission share held at 15 %, a first look, predicted before it ran (2026-11-26)
+
+**Rick's ruling of 2026-11-22.** In #1476's table the stakers' pay per gigabyte held falls from 5,246 SKL a GB-year at year 10 to 63 at year 30 (A-honest, gross, N = 90, `w_ref` 3,000). Over the same years, the bytes they hold only grow. Rick's reading is that the stakers' share of emission and the burn both run the wrong way over time. This first look measures the share.
+
+**The arms.**
+- **Production:** the share starts at 15 % and is multiplied by 0.9 a year (`staker_emission_share` 150 000, `staker_emission_decay` 900 000).
+- **The held arm:** `economic.staker_emission_decay=1000000`, nothing else. The schedule accepts a decay equal to `SCALE`.
+
+**What is built.**
+- **`--economies-slice` takes that override and no other** (`baseline::ECONOMIES_SLICE_READS`). Every slice cell sets its own zone and `w_ref`, and the C3 arms set the escalation, so only fields no cell sets can be listed.
+- **The cell is printed beside the slice at production's values.** A cell that moves nothing is refused, as for the instruments. `--economies` still refuses every override, because its committed table is the production arm.
+- **Beside the narration, the run prints the lifecycle view and the slice's derived table with the cell beside production** (`whole_economy_lifecycle.rs`). The view has four series: A-honest and B under the gross rule, at N = 90 and in the inherited zone, on the baseline at seed 1.
+- **Every figure the view adds comes from the summary's existing yearly means.** No record field is added, and no recorded digest moves:
+  - `emission`, the paid (penalised) reward: the miner's leg (income less its fee) plus the stakers' emission;
+  - the two legs' shares of it, measured from the fold;
+  - `destroyed`, the fees less the miner's part and the pool's part: the burn split's third leg, exact by `compute_burn_split`;
+  - `net_issuance_pct`, from the previous year's emitted coins and the coins destroyed before it. Year 1 has no start in the record and prints `-`.
+- **The view's 135 years go to a CSV that an on-demand test helper writes from the two slice summaries** (`lifecycle_csv_from_two_summaries`). The helper refuses a production summary whose table is not the committed slice's.
+- **The run regenerates no fixture and no pin.** The production slice it folds is byte-identical to the committed narration.
+
+**The predictions, family `SS-1`…`SS-10`.** Each was written and dated before any held-arm fold.
+- **`SS-1`…`SS-7`** are the brief's P1–P7, written by the design review against #1476's full table (the median across seeds).
+- **`SS-8`…`SS-10`** are the sim agent's.
+- **The sim agent's figures for `SS-1`…`SS-7`** were written against the slice's own seed-1 rows, which the run compares.
+
+All are A-honest, gross, N = 90 unless named.
+
+| # | Measure | Design review | Sim agent |
+| --- | --- | --- | --- |
+| SS-1 | Half-supply year, GB a day, archive at y135, burn | unchanged | unchanged; GB a day and the archive within 0.1 %; burn within 0.002 |
+| SS-2 | Stakers' emission y10 / y30 / y60, SKL a block | about 85 / 24 / 3.7 | 84.7 / 24.2 / 3.70 |
+| SS-3 | Miner income y10 / y30 / y60 / y135 | about 481 / 137 / 20.9 / 0.51 | 481.3 / 137.6 / 21.0 / 0.51 |
+| SS-4 | Standard fee | about −1 % in y1, −10 % at y10, −14 % from y30 on | −0.9 % in y1, −10.0 % at y10, −14.4 % at y30, −15.0 % from y60 on, ±1.7 % from the lattice at y135 |
+| SS-5 | Tail ratio at y100 and y135 | within 5 % | within 2 %, plus the lattice |
+| SS-6 | Stakers' pay per GB-year y10 / y30 (/ y60) | about 15,000 / 1,400 | 14,200 / 1,310 / 99 |
+| SS-7 | B and every C arm | the same movement as A-honest, within 1 % | the same money ratios within 1 %; a C1 destination that pays stakers the penalty moves the stakers' totals less; A-stuffed's bloat unchanged |
+| SS-8 | Inherited zone, gross: production's transition near y19 | (none) | comes later, by under three years; P1's "unchanged" fails there |
+| SS-9 | Inherited zone, miner's net | (none) | carried bodies, median and penalty unmoved; money moves by the ratios above |
+| SS-10 | The view's new measures | (none) | shares 0.15 / 0.85 flat; destroyed scales like the fees; net issuance equal to two figures, slightly higher held in the tail era |
+
+**The sim agent's mechanism.**
+- **The paid emission is blind to the split.** `already_generated` advances by both legs. Only a change in what the template lists, and so in the penalty, moves it.
+- **Every fee scales by r(y) = 0.85 / (1 − σ(y)),** because `C = (1 − σ)·M_r/(1 − b)`. r is 0.991 in year 1, 0.900 at year 10 and 0.856 at year 30.
+- **σ cancels in the miner's-net rule but not in the gross rule.** The miner's-net rule lists a body while `(S − b)·fee ≥ (S − σ)·δ`. The gross rule's `fee ≥ δ` keeps δ and lowers the fee.
+
+#### 5.38.1 What the first look measured (2026-11-26)
+
+**The run.** Code at `05425b6ed9`, clean tree, on the sim workstation (16 cores, shared). The production slice took 305 s. The held cell took 652 s, because it folds production beside it. The outputs are not committed and not hosted. They are reproducible:
+- `shekyl-economics-sim --economies-slice` gives production's summary on stdout;
+- `--economies-slice --set economic.staker_emission_decay=1000000` gives the cell's summary and the narration this section reads;
+- the helper above, given both summaries, gives the CSV.
+
+Their SHA-256:
+
+```text
+73c610e3fa5dbb00396baf3e9efabc6b981f5b0a5123fd9c3fae8f9fe5bc0f7a  production_summary.json
+930a6bcda6b16e1be17b63d1e36654b9e7c572f3d8207457abbdda612a034499  held_summary.json
+d115eb33884b48c4ba49307fa5ef50cb60159d0fe3afc188e3aea47c313f8340  held_narration.txt
+e9e4c199ed5070bde6653b40825f42615a850eb01722131cc16dbdf8382ca618  lifecycle.csv
+```
+
+**The subject reached the fold.** The measured stakers' share reads 0.1500 in every year of all four series in the held arm (least 0.149 999 4). The miner's share reads 0.8500.
+
+All figures below are A-honest, gross, N = 90 unless named; seed 1.
+
+| # | Production | Held, measured | Design review | Sim agent |
+| --- | --- | --- | --- | --- |
+| SS-1 | 11.06; 22,291.2 GB; the slice's burn | 11.06; 22,291.2 GB; the burn identical at every printed year | held | held |
+| SS-2 | 31.19 / 1.084 / 0.007 | 84.71 / 24.22 / 3.70 | held | held |
+| SS-3 | 534.97 / 160.82 / 24.73 / 0.60 | 481.31 / 137.62 / 21.03 / 0.51 | held | held |
+| SS-4 | | −0.9 % / −10.0 % / −14.5 % / −15.1 % / −8.4 % / 0.0 % at y1 / y10 / y30 / y60 / y100 / y135 | held to y60; **missed from y100** | held to y60; **missed from y100** |
+| SS-5 | p50: 159.1 / 486.5; p95: 182.4 / 162.9 | p50: 148.9 / 413.6 (−6.4 % / −15.0 %); p95: 157.5 / 138.5 (−13.7 % / −15.0 %) | **missed** | **missed** |
+| SS-6 | 5,232 / 62.94 / 0.63 | 14,176 / 1,310 / 99.1 | missed, low by 5–6 % | held |
+| SS-7 | | income, fee and stakers' emission within 1 % of A-honest's movement in every arm, to y60; stakers' pay per GB-year within 1 % at y10, **not at y30** | **missed at y30** | **missed at y30** |
+| SS-8 | A-honest's transition at y19; B's at y11 | A-honest's **not reached by y135**; B's at y16, same end state | (none) | **missed** |
+| SS-9 | | carried bodies, median, archive and burn unmoved; money moves by r | (none) | held |
+| SS-10 | | shares 0.15 / 0.85 flat; destroyed by r to y60 (0.8996 at y10); net issuance equal to four figures | (none) | held, but for the tail-era clause: equal at y135, because the fees stopped scaling (`SS-4`) |
+
+**The fee leaves `C` late in the chain (`SS-4`, `SS-5`).** From about year 100, the Economy rung's rate is a few atomic units per weight unit.
+- `relay_fee_floor` truncates `R·C·w_ref/M²` to an integer and floors it at 1.
+- At y135 the A-honest Standard fee is 4 atomic units per weight unit, an Economy rung of 1, in both arms. Holding σ lowers `C` and moves no fee, while the miner's tail falls by 0.85.
+- At y100 the rung is between 2 and 3. Some blocks step down and some do not, so the year's mean falls 8.4 %.
+- A-stuffed's y100 rung steps from 3 to 2, and its Standard fee falls a third (0.000 18 to 0.000 12 SKL). Its p95 tail ratio rises 28 %, where A-honest's falls 14 %.
+
+So the fees sit at the floor's integer grain, not where `C` puts them. In the tail era, the share reaches the miner's tail and not the fees. It holds regardless of σ, because production's own late fee is set by the integer grain. The floor of one atomic unit per weight unit is its own open item for EUP-5, separate from the lattice step ([`FEE_LADDER_DERIVATION.md`](FEE_LADDER_DERIVATION.md) §12, "The rate's minimum of one atomic unit per weight unit").
+
+**The other arms at y30 (`SS-7`).** Stakers' pay per GB-year rises 20.8-fold for A-honest, B, C1 and C2. It rises less where the pool's fee part is a larger share of the stakers' income, because that part shrinks by r instead of growing:
+- the C3 knees and the together arms, 18.3 to 20.0-fold;
+- A-stuffed, 17.1-fold.
+
+**The inherited zone, gross, held: no transition by y135 (`SS-8`).**
+- **In production,** A-honest's gross blocks go from carrying 22 bodies to 50 at y19. The median grows from 324 KB to about 1 MB, `M_r` steps from 0.8 to 1.0, and the burn follows.
+- **In the held arm, blocks carry 22 in every year to y135,** on a median of 324 to 338 KB. `M_r` stays at 0.8.
+- **Held emission over production's** is 0.81 at y20, which is `M_r`'s 0.8 against 1.0. The held arm pays the curve out more slowly. Its emission passes production's at about y40, and the miner's income at y48 (36.5 against 31.3 SKL a block at y60).
+- **The archive at y135** is 9,750 GB against 20,592, and the tail era is not reached (emitted 0.9988).
+- **The held gross row is close to production's miner's-net row:** within 1 % on the archive at y135 (9,749.7 against 9,837.6 GB), and within 2 % on the y135 tail ratio (27.6 against 28.2). In this zone, holding σ closes most of the gap between the two template rules that `WE-7` found.
+- **B's burn reads the fixed baseline and so sits higher early.** It still crosses, five years late. Its end state matches production's, and its archive at y135 is 2.3 % lower.
+- **A hypothesis this run cannot separate from other causes:** the crossing in production is made by the share's own decay. Under the gross rule the fee carries `1 − σ` and δ does not. `1 − σ` rises from 0.857 to 0.979 between y1 and y19, the same 14 % the held arm removes. A run that holds σ at its year-19 value would test it.
+
+**What this does not measure** (brief §5): a share that rises over time (production code, Rick first), a falling or redirected burn (EUP-4 arms if this supports them), and any other zone, `w_ref`, scenario or seed.
+
+### 5.39 The derived input cap and S = 2: what they move in the sim, predicted before the regeneration (2026-11-28)
+
+**The two changes, which land together in #1543.**
+- **S = 2.** Rick ruled on 2026-11-28 that `block_weight_short_term_surge_factor` goes from 3 to 2 (C2-R2 Q3, re-signed). It is an Assumption: the integer below the conservative `surge_max` at the deepest legal tree, 2.02 at depth 14, from the floor sweep of CEN-I4's shapes ([`CEN_I4_INPUT_CAP_DERIVATION.md`](CEN_I4_INPUT_CAP_DERIVATION.md)).
+- **The derived input cap.** The input limit was a flat 8. It is now the most inputs the weight limit admits at the lightest legal shape at each depth (`max_inputs_at`, `ICD-R1`): about 22 on shallow trees, falling to 18 at depth 14. The sim prices the stuffer's shapes through `all_shapes(spend_layers(depth))`, which reads that function, so the stuffer has wider shapes than before at every depth, and the stuffer-shape tripwire expects the per-depth maximum.
+
+One regeneration carries both, so the attribution below separates them.
+
+**The mechanism.**
+- **S.** The effective median is the short-term median clamped between the long-term median (LTEM) and S times it (CEN-G6b), and the block limit is twice the effective median. S caps how far a burst can lift the room above the LTEM.
+  - §5.31 recorded the last move, from 4 to 3. Where demand never pressed past S·LTEM, nothing moved. A6's figures scaled by S exactly: each was ×0.750.
+  - At S = 2 the ceiling is two times the LTEM, so a smaller burst reaches it than at three.
+- **The cap.** Inputs carry the archival bytes, so the densest shape per fee is the most inputs at the fewest outputs, and a higher limit makes it wider: more archival bytes per fee and per weight. Honest bodies are 1-in/2-out, far below either limit, so in the sim the cap acts only on the stuffer.
+
+**Predictions** (the sim agent's, registered before the regeneration). Figures are from the committed fixtures at `dev`.
+
+| # | Measure | At S = 3 and the old shapes | Predicted |
+| --- | --- | --- | --- |
+| S39-1 | A6's ceiling line, on `--stage2` production and the flat control | "300000 B/block floor x3 surge = 900000 B, reached after ~102 blocks" | "x2 surge = 600000 B", reached in about 51 blocks (#1543 reads saturation at S = 2 as one 51-block crossing). The verdict line reads "at S = 2". This is the subject assertion: S = 2 reached the fold. |
+| S39-2 | A6's slew, both arms | worst penalty-free 0.7326 points an epoch; 1.4705 at the legal 2× limit; reorg down-swing 0.0525; Δn 2,818 an epoch | ×2/3 within 1 %: 0.488 to 0.492; 0.980 to 0.987; 0.0350; about 1,880. The verdict stays under the 1.0 gate. The ramp is half as long, so each figure sits a few tenths of a percent above 2/3. |
+| S39-3 | Cells where demand never presses past 2·LTEM | | Unmoved: honest traffic at N = 90, and the inherited-zone baseline up to its first burst. ESR-10's re-derived arm did not move at 4 → 3, and I predict it does not move now. Low confidence: 2·LTEM is a lower bar than 3·LTEM. |
+| S39-4 | Cells where a burst presses past it (`--stage2` sustained growth, boom-bust, chain bootstrap, high history; `--esr10` inherited arm) | §5.31's figures, moved again since | §5.31's direction again: the burst year carries less, more is dropped (expired and refused), fewer fees are burned, fewer shards close, and the stuffer's ROI (OQ-4) and `Δpool` fall. More lines move than §5.31's 54 on `--stage2`'s production arm, because smaller bursts reach the ceiling. |
+| S39-5 | `--economies`, inherited zone: A-honest gross's transition (y19) and B's (y11). Over each, the LTEM climbs from 324 KB to 953 KB and carried bodies go from 22 to 50. | the slice's transition years; archive at y135 20,592 GB (A-honest gross) | At S = 2 the effective median can lead the LTEM by at most two times instead of three. Where the transition's demand presses past 2·LTEM, the climb is slower: the transition takes longer, and the archive at y135 is equal or lower. Low confidence on the size, and on whether the demand presses past 2·LTEM at all. |
+| S39-6 | A-stuffed (it fills to the clamp) | the slice's archive and GB a day | Lower. While it is at the ceiling its blocks are 2/3 of the S = 3 size, so the archive at y135 falls, but by less than a third, because not every block is at the ceiling. |
+| S39-7 | The cap alone | | Moves only rows the stuffer prices, at depths where its cheapest shape was above the legal maximum. Honest-only cells do not move from the cap. Low confidence on which depths. |
+| S39-8 | `--growth-trace`: the share of blocks judged at the surge ceiling | the committed trace | Higher in every period where the effective median is above the LTEM. |
+
+**A6's band member is not decided here.** Rick ruled on 2026-11-13 that the GF-7 band's steepest member stays excluded until BA-T10 sets S. #1543's floor sweep closes BA-T10's surge cell, while its AES and zone rows are still owed. The line states the slew at S = 2 and the gate's result; band membership is a ruling and is not printed.
+
+**Attribution.** The three PR-tier narration pins are run at `bf1d0bfdea`'s parent (the cap at S = 3) and at `bf1d0bfdea` (the cap at S = 2). A pin that fails at the parent moved from the cap; a line that moves only between the two moved from S. The full `--economies` table is folded once, at the head, so its moves are attributed through the slice's lines.
+
+**Regenerated** under `SHEKYL_PINNED_REGEN_DECISION="2026-11-28 §5.39: S = 2 and the derived input cap (#1543)"`, through:
+- `record::tests::regen_baseline_fixture`;
+- `stage2::tests::regen_stage2_narration_fixtures`;
+- `esr10::tests::regen_esr10_narration_fixtures`;
+- `eup4::tests::regen_eup4_narration_fixtures`;
+- `jg_grid::tests::regen_jg_grid_narration_fixtures`;
+- `growth_trace::tests::regen_growth_trace_narration_fixture`;
+- `whole_economy::tests::regen_economies_nightly_fixtures`;
+- `whole_economy::tests::regen_economies_full_fixtures`. The full table's narration and JSON summary are not committed. Their SHA-256s are in `economies_full_digests.txt`, and the files are hosted with the run's data (§5.39.1).
+
+#### 5.39.1 What moved
+
+**Run.** On a build VM, 2026-11-29: steps (a) and (b) at `8e61770cce`, and the stage2 and eup4 regen helpers at `520fdbafda` (the cap, S still 3), with nothing committed. Then step (c), `regen_economies_full_fixtures` at `8e61770cce`, in 43,682 s. Every step exited 0. 17 committed files moved, 1,646 lines each way: the two full-run digests and 318 of `economies_table.csv`'s 960 rows among them. Data, with the full run's narration and JSON summary: shekyl-dev `data/cen-i4-sim-regen-2026-11-29`.
+
+**Attribution.** A line that moves at `520fdbafda` moved from the cap; a line that moves only at the head moved from S. Over the seven files run at both heads:
+
+| File | Lines moved at the head | From the cap | From S only | Cap lines S moved again |
+| --- | --- | --- | --- | --- |
+| `stage2_narration.txt` | 103 | 40 | 63 | 21 |
+| `stage2_narration_steady.txt` | 106 | 41 | 65 | 22 |
+| `stage2_narration_flat_control.txt` | 49 | 42 | 7 | 13 |
+| `stage2_narration_flat_control_steady.txt` | 50 | 43 | 7 | 13 |
+| `eup4_narration.txt` | 93 | 4 | 89 | 1 |
+| `eup4_narration_nightly.txt` | 47 | 2 | 45 | 0 |
+| `eup4_narration_steady_nightly.txt` | 45 | 4 | 41 | 1 |
+
+No line the cap moved went back at the head. esr10, jg_grid, growth_trace and the economies slice were run at the head only. The esr10 nightly pin passed at `520fdbafda`, so its moves are S's. The full and steady esr10 narrations were not run there.
+
+**The full table's attribution.** `dev`'s committed table is the run of 2026-11-22, folded before the two-output shapes, the destination's penalty mint and C2's `u128` window. Eight of its rows were folded again, three seeds each, at `dev`, at `520fdbafda` and at the head, by a scratch test that filters `cells(Scope::Full)` and prints `table()`. The rows: boom-bust in the inherited zone (A-honest and C1 all at `w_ref` 12,595, B at 3,000), in the re-derived zone (A-honest) and at N = 90 (A-stuffed, miner's net); slow adoption in the inherited zone (A-stuffed at 12,595); the baseline in the inherited zone (A-honest and C1 all at 3,000).
+- At `dev` each reproduced `dev`'s committed row byte for byte, and at the head each reproduced #1543's. Neither record carries a change the sim made in between.
+- At `520fdbafda` none moved, so each of their moves is S's.
+- The other 310 moved rows were not folded at the cap. They are read as S's: the cap reaches only the stuffer's searched shapes, and A-stuffed lists ordinary bodies (§5.37.2).
+
+**The cap.** It raised the stuffer's input limit from a flat 8 to the per-depth maximum, so its densest shape went from 8-in/2-out to 22-in/2-out at depth 1 and 21-in/2-out at depths 5 and 6. Every line it moved is a stuffer's figure:
+- A4's one-shot stuffer cost per shard fell 0.4–3.6 % across the sampled chain sizes (66.68 → 65.78 SKL at n = 1; 0.4973 → 0.4793 at n = 10⁷). A shard now takes 21–23 transactions instead of 52–57. The sustained cost did not move.
+- A6's slew rose 2.7–3.2 %: worst penalty-free 0.7326 → 0.7521 points an epoch, 1.4705 → 1.5181 at the legal 2× limit, Δn 2,818 → 2,893. `max_archival_bytes_per_block` packs more archival bytes into the same weight.
+- A4's ROI (OQ-4) rose 0.9–2.5 % in every scenario it prices. Its stuffing fees fell 2.5 % (baseline 5,805,126 → 5,661,620 SKL), and Δpool did not move.
+- EUP-4's member cost per archival byte over the floor ("enforced … floors/B") fell by up to 3.5 % (0.372 → 0.359 at y45, re-derived).
+
+**S = 2.** A6's ceiling now reads "300000 B/block floor x2 surge = 600000 B, reached after ~51 blocks", and the verdict "0.5012 points an epoch at S = 2, under the 1.0 gate". Against the cap's figures, every A6 slew figure scaled by 0.661–0.667, within 0.9 % of 2/3. Beyond A6, S moved only cells whose demand presses past 2·LTEM: `--stage2` sustained growth, boom-bust, chain bootstrap, late-chain tail and high history; the inherited zone's transition near y19; and ESR-10's burst scenarios.
+- **Sustained growth** carries 14.6 % less by year 20 (5,661.83 → 4,836.46 GB; 1,887,275 → 1,612,152 shards). At y20, carried transactions per block fall 1,211.7 → 1,006.7 of 1,597.8 demanded, and drops rise 386.3 → 591.2 a block (expired 265.4 → 332.0, evicted 3.6 → 20.8, refused 117.3 → 238.4). A4's ROI there falls 2.21 → 1.41 (from the cap's figure), and Δpool falls 100,945 → 55,252 SKL a year. A1's burden clearance falls 4.7 % on flat-25 (4.91 → 4.68 at 10 %) and 21 % on the best band candidate (10.24 → 8.09): the budget, which carries the fee burn, falls faster than the shard count.
+- **High history** falls by the same mechanism, less steeply: 3,867.33 → 3,827.18 GB at 60 years, and A4's ROI 0.909 → 0.526.
+- **The inherited zone's transition** (A-honest and B under gross; their N = 90 rows do not move):
+  - A-honest's adoption moves from y18.29 to y18.48, B's from y9.61 to y9.79.
+  - The archive at y135 falls by 2.1 GB (20,592.4 → 20,590.3) and 2.5 GB.
+  - Miner income from y20 rises 0.07 % (376.54 → 376.79 SKL a block), because less penalty is withheld in the transition.
+  - In the growth trace, the share of blocks judged at the ceiling in y19 q2 goes from 14.8 % to 74.7 % on standard traffic and from 0.0 % to 74.7 % on steady. The pool's waiting count rises 669 → 3,144, and drops rise 4.17 → 6.87 a block. The LTEM at the quarter's end is 550 KB rather than 324: under S = 2 the backlog is carried by more blocks above the old median, so the median moves sooner, while the count carried reaches the baseline later.
+- **The full table** (the median of three seeds; the slice is seed 1). 318 of its 960 rows moved, 117 of them in `stops` alone, the sustained-growth folds' stop years and sizes.
+  - **The transition.** Every row whose transition the table reads carries the baseline 0.18–0.19 years later, and its archive at y135 is equal or lower, by at most 0.02 % outside A-stuffed and boom-bust. Those rows are the inherited zone's at `w_ref` 3,000 in every scenario and at 12,595 in slow adoption. The exception is boom-bust's A-honest under gross: 1.36 years later (18.83 → 20.19), its first 1 GB day at y31 rather than y21.
+  - **Boom-bust's bursts.** In the inherited zone the gross rows' archive at y135 falls 8.8 % for A-honest and 11.6–11.8 % for B and every C arm at 3,000. At 12,595 every row but A-stuffed's falls 11.8–14.2 %, with blocks carrying the baseline from the start (adoption 0.003). Under the miner's-net rule at 3,000 no row moves. In the re-derived zone 45 rows move, the archive by under 0.2 %, and at N = 90 four.
+  - **A-stuffed** is equal or lower in every row: by 0.00–0.44 % in the inherited zone (most in slow adoption at 12,595), and in boom-bust at N = 90 by 0.10 % under gross and 1.47 % under the miner's net.
+- **Unmoved:** every N = 90 row of the economies slice (A-honest, A-stuffed, B and every C arm); the inherited baseline through y15; jg_grid's zones from N = 30 up and every w_ref 12,595 cell; and the growth trace's re-derived zone. In the full table: the baseline and slow adoption outside the inherited zone, and the baseline's inherited rows at 12,595.
+
+**A4's W9 gate** still reads FAIL at hHold = 4. Sustained growth's worst ROI is 1.41, down from 2.19 on `dev`. The cap alone raised it to 2.21.
+
+| # | Predicted | Measured | Grade |
+| --- | --- | --- | --- |
+| S39-1 | "x2 surge = 600000 B" in about 51 blocks; the verdict reads "at S = 2" | Both, on `--stage2` and the flat control | Held. The subject assertion: S = 2 reached the fold. |
+| S39-2 | ×2/3 within 1 % of `dev`: 0.488–0.492; 0.980–0.987; 0.0350; Δn about 1,880; each a few tenths above 2/3; under the gate | 0.5012; 1.0038 (n = 0) / 1.0028; 0.0358; Δn 1,928. Against the cap's run, 0.661–0.667 of it. Under the gate. | Missed on the figures, held on the ratio and the verdict. The cap raised the base 2.7 % first, which the prediction did not carry. The ratios sit 0.0–0.9 % below 2/3, not above it. |
+| S39-3 | Unmoved: honest N = 90, the inherited baseline before its first burst, ESR-10's re-derived arm (low confidence) | N = 90 and the baseline before y19 unmoved. ESR-10's re-derived arm unmoved in the nightly and steady narrations. In the full narration, 72 of its lines move, in boom-bust and late-chain tail (the burst year's fee −2.9 %). Full table: the baseline and slow adoption unmoved outside the inherited zone; boom-bust moves 4 of its 60 N = 90 rows. | Held, except where a burst presses past 2·LTEM: the re-derived arm in ESR-10's full narration, and boom-bust's four N = 90 rows in the full table. |
+| S39-4 | §5.31's direction; more lines than §5.31's 54 on `--stage2` production | Every direction held: less carried, more dropped, a smaller burn-funded budget, fewer shards, ROI and Δpool down. S moved 84 lines of `stage2_narration.txt` (63 alone, 21 after the cap). | Held. |
+| S39-5 | Inherited transition slower where demand presses past 2·LTEM; archive at y135 equal or lower (low confidence) | Slice (seed 1): adoption 0.18–0.19 years later; archive 2.1–2.5 GB lower. The LTEM climbs sooner, not slower. Full table (median of three): every transition 0.18–0.19 years later, boom-bust's A-honest under gross 1.36; the archive at y135 equal or lower in every row, by at most 0.02 % outside A-stuffed and boom-bust. | Held on the slice's measures and the table's. The mechanism missed: the median climbs sooner, and only the count carried lags. Boom-bust's 8.8–14.2 % archive losses are its bursts, S39-4's class. |
+| S39-6 | A-stuffed's archive lower, by less than a third | Slice (N = 90, baseline): unmoved. Full table: equal or lower in every row; 0.00–0.44 % in the inherited zone; in boom-bust at N = 90, 0.10 % (gross) and 1.47 % (miner's net). | Held on the direction, missed on the size: at most 1.5 %, not near a third. The premise missed: A-stuffed lists into the penalty-free room (§5.37.2), so its blocks are not the ones at the ceiling, and it moves only where honest demand presses past 2·LTEM, never in the baseline at N = 90. |
+| S39-7 | The cap moves only stuffer-priced rows, at depths where its cheapest shape was above the legal maximum (low confidence) | Only stuffer-priced rows moved, at every depth, because the limit rose from 8 | Held on the rows; the premise missed. The cap widens the stuffer's shapes at every depth. Its old limit was a flat 8, below the derived maximum everywhere. |
+| S39-8 | The share at the ceiling higher wherever the effective median is above the LTEM | y19 q2: 14.8 → 74.7 % (standard), 0.0 → 74.7 % (steady). y19 q3, standard: 0.4 → 0.0 %, because the LTEM was already at 734 KB rather than 616. | Held in the transition quarter; missed in the next, where the faster-climbing LTEM leaves less room above it. |
+
+#### 5.39.2 The review round: depth-1 pricing and the zone's reference spend (2026-11-30)
+
+**What changed after §5.39.1's regeneration.** Three commits on #1543:
+- `596b9dbd40` (Rick's review): a one-layer tree has nothing to spend, so `calibration::Shape` and `miner_stuffer` price a spend there at the shallowest spendable depth (`SpendLayers::SHALLOWEST`, two layers).
+- `c4ce6a150a`: an ordinary transaction's weight and archival bytes are priced at the depth its fee is (`burden.rs`). `esr10::rederived_pair` reads that weight, so `w_ref′` is 13 235 B and `zone′` 1 323 500 B.
+- `c463abb419` (Rick's ruling of 2026-11-30): the zone's reference spend weighs at the shallowest spendable depth, 21 219 B. The N-spend zones grow 6.4 % (N = 90 is 1 911 096 B), and the design load is 49 ordinary transactions.
+
+**The regeneration after `596b9dbd40` alone was not kept.** At depth 1 it priced the ordinary transaction's fee at two layers and wrote its weight and archival bytes at one. Its fixtures moved chain-wide: sustained growth's archive at y20 rose 58 %, every relay floor fell 8.4 %, and the growth crossing moved to y18. A probe at that head (shekyl-dev `data/s391-depth1-mismatch-probe-2026-11-30`) priced the weight at the fee's depth, and the inherited baseline rows came back to §5.39.1's to the fourth decimal. `c4ce6a150a` is that fix.
+
+**Run.** On build VMs at `c463abb419`: steps (a) and (b) on 2026-11-30, 14:02Z to 16:14Z; the full jg_grid narration and step (c), the latter to 2026-12-01 07:40Z. Every step exited 0. Against §5.39.1's fixtures (`b0058f1fa8`, and `1c3c424313` for the full table), 15 PR-tier fixtures moved, the recorded baseline and jg_grid's nightly slice among them, and 956 of the full table's 960 rows. Data: shekyl-dev `data/cen-i4-sim-regen-2026-11-30/c463abb419`.
+
+**Predictions** were registered before each regeneration: R1–R6 for `596b9dbd40` (shekyl-dev `83f782d`) and Z1–Z8 for `c463abb419` (`26420f0`). The R set is graded on the kept regeneration, with the weight at the fee's depth.
+
+| # | Predicted | Measured | Grade |
+| --- | --- | --- | --- |
+| R1 | Only figures priced at a tree of 684 leaves or fewer move; the economies table and the growth trace do not | Before the fix: chain-wide, as above. After it, the inherited rows at `w_ref` 3 000 move only in `stakers_per_gb_year_y10`'s fourth decimal, and the growth trace's inherited sections only in early-chain fee sums. Two exceptions: every cell on `w_ref′`, which moves with the ordinary weight, and boom-bust under the miner's net in the inherited zone, whose year-one Standard fee rises 16.5 % and whose blocks no longer carry the baseline (they did from year 0.006) | Missed as first built. With the fix, held but for `w_ref′` and one row |
+| R2 | A4's n = 1 row prices as depth 2: one-shot −1.3 %, sustained −0.8 %, still 22-in/2-out | One-shot −1.29 % (65.7750 → 64.9268 SKL), sustained −0.93 % (71.7923 → 71.1229), 22-in/2-out; 23 → 22 transactions a shard and the fee per transaction +3.2 %; the other rows unmoved | Held |
+| R3 | A6's n = 0 row +1.1 %: Δn about 1 931, about 0.502 %, about 1.015 % at the legal limit; the worst slew may move to n = 0; the verdict under 1.0 | Δn 1 909 → 1 931; 0.4963 → 0.5020 %; 1.0038 → 1.0041 % at the legal limit; reorg 0.0356 → 0.0361 %. The worst penalty-free slew is n = 0's, 0.5020 points an epoch, under the gate | Held, but for the legal-limit figure (+0.03 %) |
+| R4 | A4's ROI moves 1.3 % or less; W9 still FAIL | No ROI line moved; W9 still FAIL at hHold = 4 | Held |
+| R5 | In esr10, eup4 and jg_grid, only the stuffer's lines at the chain's start move; no honest-only line | Honest lines on `w_ref′` move in all three | Missed: `w_ref′` is the ordinary weight at the shallowest spendable depth, which the fix moves |
+| R6 | §5.39.1's grades keep; only S39-2's A6 figures and the cap's A4 figures change | §5.39.1's grades stand on its run; R2 and R3 give the current A4 n = 1 and A6 figures | Held |
+| Z1 | The inherited zone at `w_ref` 3 000 unmoved but for the fourth decimal | The slice: held exactly. The full table: held but for boom-bust under the miner's net (R1) | Held but for one row |
+| Z2 | Year-one Standard fee where the zone is the median: N zones −11.7 % at 3 000 and −7.2 % at `w_ref′`; inherited at `w_ref′` +5.1 %; `zone′` −9.4 % at 3 000 and −4.8 % at `w_ref′` | N zones at 3 000 −11.3 to −11.8 %; at `w_ref′` −7.1 to −7.2 %; inherited at `w_ref′` +3.6 to +5.1 %; `zone′` −8.2 to −9.5 % and −4.7 to −4.8 %. Boom-bust at `w_ref′` mostly rises instead, 4.0 to 4.8 % (at N = 150, −6.4 to +4.5 %): its year-one median is not the zone, so the fee moves with `w_ref′` alone | Held but for boom-bust at `w_ref′` |
+| Z3 | Honest rows at N = 90 and N = 150 within 0.1 %; their zones never bind | The baseline and slow adoption: held. Boom-bust at N = 90 and sustained growth at N = 90 and N = 150, at `w_ref` 3 000: the archive rises up to 6.85 %, because their bursts press past the old zone | Held but for bursts |
+| Z4 | A-stuffed at N = 90 and N = 150: archive and GB a day about +6.4 % (N = 90 gross: about 55 880 GB) | The baseline and slow adoption +6.0 % at N = 90 (52 515.5 → 55 666.5 GB) and +6.6 % at N = 150. Boom-bust under gross −0.3 to +0.2 %: its bursts, not the stuffer, set the room there | Held in direction, a little under; not in boom-bust under gross |
+| Z5 | jg_grid's zones +6.4 % and a design load of 49; the design-load years one spend later at the edge | Zones +6.4 %, design load 49, the inherited cells unmoved. The design-load year moves a year earlier in 5 of 112 cells (N = 20: y17 → y16; N = 30: y13 → y12, rails-only y12 → y11): the larger zone gives more room | Held, but the design-load years moved the other way |
+| Z6 | stage2 and the growth gate unmoved but for R2 and R3's items; the crossing at y19, ρ 0.879 | Everything else moves by 0.004 % or less, through the shallowest archival length (9 939 → 10 579 B a transaction). The crossing and block growth at y19, ρ 0.879 | Held |
+| Z7 | ESR-10's re-derived arm about −4.8 % in fees where the median is `zone′`; its inherited arm unmoved | Year-one Standard fee 0.3951 → 0.3760 SKL (−4.8 %); it still carries the baseline's 50 from y1 with nothing dropped | Held |
+| Z8 | §5.39.1's grades hold; its `w_ref` 12 595 figures re-read at 13 235 | They hold on §5.39.1's run; this section's figures supersede its `w_ref′` and N-zone ones | Held |
+
+**What moved on `w_ref′`** (R5). These are every row on `w_ref′` but A-stuffed's: A-honest, B and the C arms.
+- **The year-one Standard fee,** as Z2 grades it:
+  - inherited zone: +3.6 to +5.1 %;
+  - `zone′`: −4.8 %;
+  - N = 90: −7.2 %;
+  - N = 150: −7.2 %;
+  - boom-bust differs, because its year-one median is not the zone: +4.0 to +4.7 % in every zone but N = 150, where it falls 6.4 %.
+- **What the fee sets moves with it:** τ, gross and net, at y1 and y30, by up to 7.3 %; the stakers' pool at y10 by up to 7.4 %; the fee share at y10 by up to 8.8 %. The p95 reward over fees moves by up to +8.5 % at y60, +19 % at y100 (boom-bust at N = 90) and −9.1 % at y135. Stakers' pay per GB-year at y30 moves by up to +4.0 %.
+- **The long-term median at y30** grows with the zone where the zone binds: up to +5.1 % in `zone′` and +6.4 % at N = 90 and N = 150.
+- **Income and volume barely move:**
+  - miner income is within 0.4 % through y30, and within 1.5 % at y135;
+  - GB a day is within 0.08 %, the archive at y135 within 0.34 %, and the burn within 0.45 %;
+  - the tail era moves by at most a year;
+  - in seven sustained-growth rows, one seed's supply break moves by a year.
+- **Adoption:** in the inherited zone, the rows that adopt at once move from 0.003 to 0.004 of a year, and slow adoption adopts about 0.15 of a year earlier (5.191 → 5.041 for A-honest, 5.188 → 5.004 for B).
+
+**Not predicted: three rows cross a ratchet threshold.** In the re-derived zone at `w_ref` 3 000, under the miner's net, three rows change regime:
+- **Boom-bust, A-stuffed:** the archive at y135 falls 31.6 % (57 334.7 → 39 234.7 GB). The old run ratcheted at y95, the year the tail first pays (41 % of its blocks; the tail era starts at y96). Its blocks carried 83 bodies through y94 and about 236 after, the long-term median rose from 1.27 MB to about 3.6 MB, and the burn sat at 0.90 to the horizon. The new run carries 87 a block to the horizon.
+- **Sustained growth, A-honest:** it stopped at the supply's break in y110. It now reaches the horizon (39 071.1 GB).
+- **Sustained growth, A-stuffed:** it stopped at the reward's edge in y127. It now reaches the horizon (39 384.9 GB).
+
+The zone's size alone causes all three. A probe at #1614's head folded seed 1 of each row with the zone forced to other sizes (shekyl-dev `data/s392-regime-threshold-probe-2026-12-03`):
+- At 1 259 500 B, the old `zone′`, every row gives the old figures exactly: 57 334.7 GB, the break in y110, the edge in y127. With the zone held, nothing else in the review round moves these rows.
+- Boom-bust ratchets at a zone of 1 280 000 B and not at 1 290 000 B. Both growth rows ratchet at 1 259 500 B and not at 1 280 000 B.
+- `c4ce6a150a` moved `zone′` from 1 259 500 to 1 323 500 B, past all three thresholds. It weighs the ordinary transaction at the depth its fee prices, and `zone′` is 100 times that weight.
+
+**What sets the threshold** (a per-block trace of boom-bust at 1 280 000 B and 1 290 000 B, in the same data). The fill lists a pool body past the penalty-free room when the fee it pays the miner covers the penalty it adds. The penalty is proportional to the reward, so it falls as the reward decays to the tail; the fee is the Standard fee, a whole number of atomic units a byte on its 15 281 B weight.
+- **At 1 280 000 B,** the Standard fee is 245 000 atomic units, 16 a byte. At the miner's net with the burn at 0.6459, it pays the miner about 86 750. The penalty of one body past the free room falls to 86 748 at block 24 786 873, in y95, just before the reward reaches the tail.
+  - From that block, the fill lists one body past free, and the median grows.
+  - The stuffer fills the larger free room. Within about 0.16 of a year the effective median is 2.57 MB and the burn is 0.90; within about 0.35 it is 3.87 MB.
+- **At 1 290 000 B,** the rate stepped to 12 a byte by y92 (184 000), and the fee pays the miner about 64 450. The penalty at the tail, where the reward stops falling, is about 83 000: the traced 86 748 scaled to the tail's reward and the larger median. No body is listed past free, and nothing ratchets.
+
+The threshold is the zone at which the net fee drops below the penalty at the tail's reward. Two things were not traced:
+- why the rate holds at 16 a byte at 1 280 000 B, when at 1 290 000 B and above it steps to 12 in y91 or y92;
+- the growth rows' onsets. A-stuffed under growth ratchets in y120 with the rate already at 12, its burn set by its own demand.
+
+Each of these three rows lies within about 5 % of a regime edge in zone size.
+
+
+### 5.40 The maximum block weight: what it moves in the sim, predicted before the regeneration (2026-12-08)
+
+**The change.** Rick ruled on 2026-12-07 that blocks have a consensus maximum weight, `block_weight_max_bytes` = 4 000 000 B, provisional. The CEN-I4 lane built it on 2026-12-08 (`feat/block-weight-max-bytes`). The block-weight limit is `min(multiple × effective median, block_weight_max_bytes)` (`shekyl_economics::block_weight_limit`). The fill's limit is that function (`Fill::block_limit`). A weight the penalty prices is a `BlockWithinLimit`: the constructor is the refusal, and an offer past the limit is not clamped down to it. The sim's producer and stuffer follow the set's multiple and stop at the maximum. At the shipped multiple of 2 this is the stop a private `2 × median` had, up to the maximum. The penalty curve below the maximum, both medians, the 1.7 clamp, S and the fee ladder are unchanged. The maximum is an `EconomicParams` field, so a cell can override it (`economic.block_weight_max_bytes`).
+
+**The mechanism.** At the shipped multiple the limit is twice the effective median, which is at most S × LTEM. The maximum binds only where the effective median passes 2 000 000 B. Then a block stops at 4 000 000 B, and is paid the curve's value there, which is above zero. The long-term median is fed by blocks no heavier than the maximum, so it stops growing near it, and the fee ladder carries what the room does not.
+
+**Predictions** (registered before the regeneration). Figures are from the committed fixtures at `dev` `718cc4b1f9`.
+
+| # | Measure | At `dev` | Predicted |
+| --- | --- | --- | --- |
+| B40-1 | `--stage2` sustained growth at y20: carried/demanded per block, the LTEM at year end | 1 006.7/1 597.8, 22 569 K | Carried at most about 4 000 000 B ÷ the ordinary weight, 300 to 380 a block; the LTEM at most 4 000 K. This is the subject assertion: the maximum reached the fold. |
+| B40-2 | Every cell whose effective median stays at or under 2 000 000 B | | Unmoved. That is the baseline, the inherited zone's transition (its LTEM reaches about 1 MB), A6's ceiling line (600 000 B at S = 2) and slew, and the recorded baseline fixture, whose records do not move; only its `params_digest` moves (format `0x07`). |
+| B40-3 | Sustained growth and high history on both `--stage2` arms: archive, shards, drops, A1's burden clearance, A4's ROI and Δpool | §5.39.1's figures | §5.31's direction, much larger: from the year the effective median passes 2 MB, less is carried, more is dropped (expired, evicted and refused), the archive and the shard count fall, fewer fees are burned, and the ROI and Δpool fall. The archive at y20 falls by more than half. |
+| B40-4 | A4's per-shard stuffer cost (one-shot and sustained) | | Unmoved: it prices a shape, not a block. Low confidence. |
+| B40-5 | N = 90 cells in the slices (`--esr10`, `--eup4`, `--jg-grid`, `--economies`): the zone is 1 911 096 B, so the limit at the zone is 3 822 192 B | | Unmoved where demand holds the effective median at the zone. Where a burst lifts it past 2 000 000 B (boom-bust, sustained growth), the burst year carries less and drops more. Low confidence on which cells. |
+| B40-6 | `--growth-trace` | the committed trace | The inherited zone's periods are unmoved while the LTEM is under about 1 MB. Later periods, wherever the effective median passes 2 MB, carry at most the maximum. |
+
+**Decided 2026-12-08: a zone the shipped maximum cannot hold raises that cell's maximum to the limit at the zone.** `SimParams::at_zone` is the one constructor. `BlockWeightGovernor::limit_at_zone` is the product `zone × multiple / SCALE`, the same one `validate` compares with the maximum. Where that product is at most 4 000 000 the cell keeps the shipped maximum, so the ceiling still binds above the zone. Where it is larger (N = 105, 120 and 150, 2 227 995 to 3 182 850 B), the cell's maximum is the product: the smallest maximum the governor accepts, and the ceiling binds at the zone. The axis keeps the point, on a set the ruling can represent. The per-PR slices (the inherited zone and N = 90) keep 4 000 000 and were not moved by this. The full grids were not regenerated in this change.
+
+**Regenerated 2026-12-08** under `SHEKYL_PINNED_REGEN_DECISION="2026-12-08 §5.40: the maximum block weight (block_weight_max_bytes)"`: `stage2::tests::regen_stage2_narration_fixtures`, `esr10::tests::regen_esr10_narration_fixtures` and `eup4::tests::regen_eup4_narration_fixtures`, the slices the narration pin runs. Sustained growth at y20 carries 264.3 of 1 597.8 and ends at a long-term median of 3 990 K: under B40-1's 4 000 K ceiling, and below its 300 to 380 carried band. The jg-grid nightly slice did not move. The full grids named above, the baseline record, the growth trace and the economies nightly slice stay unregenerated.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
@@ -4711,7 +6034,7 @@ Two consequences are recorded here so they are not discovered later.
   — keep their values and lose their derivation until the runs are
   repeated.
 
-It is a separate PR because it is a separate validation surface (rule 19).
+It is a separate PR because it is a separate validation surface (rule 119).
 The coupling half is carried by the `FOLLOWUPS.md` row *EUP-3's coupling
 half: run the staking sim on the economy's purse*, and the retirement list's
 last two rows by *Delete the staking sim's last two retired mechanisms when
@@ -4822,6 +6145,245 @@ cooldown (2 epochs) keep their values. Each was derived on runs taken on
 the registered plateau arm against the abstract purse, so each derivation
 is marked to be repeated at the coupling half, on the production arm and
 the economy's purse.
+
+### 6.3 EUP-3 coupling, Round 0 — RULED (Rick, 2026-12-07)
+
+The abstract purse pays 100/240 ≈ 0.42 SKL per shard per reward epoch. At the
+inherited zone the brief estimates 56, 1.25 and 0.016 SKL at years 1, 10 and
+30 respectively (A-honest, gross, as built). These are arithmetic estimates
+from the economy table. At year 10 the N = 90 estimate (0.60) is 1.44 times
+the abstract baseline, while the inherited estimate is three times baseline.
+Read the year-10 prediction separately for each zone.
+
+| Choice | Rick’s ruling, 2026-12-07 | Reason |
+| --- | --- | --- |
+| C-1 · Archive scale | **(a) Sample 240 closed shards.** Give the sample 240 times the economy's SKL per closed shard per epoch. Sample by calendar band in proportion to closed shards and retain each shard's byte depth for coverage. Rick clarified on 2026-12-08 that reward weight uses production settlement-epoch age. | A full-archive population would also need a defensible scaling rule for actors and their capital. Sampling preserves the purse per shard and makes the capital assumption explicit. |
+| C-2 · Time | **(a) Independent snapshots** at years 1, 2, 5, 10, 20, 30, 60, 100 and 135. Hold each year's conditions fixed while the population settles. Report seed spread and flag cells that fail to settle. | Nine snapshots locate coverage transitions. An epoch-by-epoch trajectory would then answer a specific question about the timing of a transition. |
+| C-3 · Purse source | **(b) Commit a small table and its digest.** The economics sim writes it. The staking sim reads it. Use two implementation PRs. | The writer can be checked against its fold independently. The reader can test population behavior and reproduce the pin vectors without running the economy. |
+| C-4 · Cost and capital | **Sweep both.** At each endowment, expressed in multiples of the 0.75 SKL bond, report the highest tested operating cost at which deep coverage holds and the next tested cost. Give both in SKL/shard/epoch and as fractions of that year's purse per shard. | Price and endowment are unmeasured. Report a one-sided bound when the grid finds just one side and show any disconnected covered intervals. |
+
+**Writer (A-3, ruled).** Fold gross A-honest, B and A-stuffed, inherited zone and N = 90,
+`w_ref` 3,000, as-built and held-15% **emission** share. Nine years give
+108 keyed rows at the baseline traffic and economy seed, including all 36
+A-stuffed rows in the same digest. The first reader run covers A-honest and B.
+The table also supplies the stuffed chain’s closure rate and pay per shard. Convert `YearFig`'s
+per-block staker emission, fee-pool and penalty means to SKL per 10,000-block
+epoch. Their sum is the purse. Export the same fold's year-end circulating
+supply (generated less destroyed), archival bytes and bytes by age. Difference
+`burden::closed_shards` at cumulative byte boundaries to count closures in
+each band (last 10 years, preceding 30, older) and since the preceding
+**year**, including years omitted from the table. This assigns a boundary
+shard once and yields the year's mean closures per epoch.
+
+**Reader.** Print the digest, row key, three inflows, total purse, closed
+shards and scaled purse for each run. Compute R18's `emis_frac` as emission
+divided by total. Scale closures per epoch by 240/archive shards for sample
+turnover, carrying fractional arrivals across epochs. Rick's 2026-12-08
+clarification keeps relative depth within the byte partition for deep coverage.
+For rewards, use production `shard_age_milli` at the first settlement close
+at or after the frozen year-end block. It normalizes whole epochs since
+the shard closed by chain depth in settlement epochs. The proposed 4/4
+holding term uses the same age at acquisition. An empty calendar band
+has no holders-per-shard reading. Multiply per-byte storage and egress
+rates by `shekyl_types::SHARD_LENGTH` (3,000,000 bytes), charging L19i's
+three reads per challenged pair per epoch. Report the tested deep-coverage
+criterion (`cDeepU < 0.05`) beside the cost bracket.
+
+**Starting states (A-1, ruled).** Run every cell with paired seeds from both
+an empty pool and a full pool of bonded incumbents. Use the starting fractions
+0 and 1. Report each start’s settled measures, seed spread and settling status
+in the same cell. Mark a gap between settled states there as a candidate for
+an epoch-by-epoch trajectory. A clean release refunds the incumbent’s bond.
+
+**Scale and ceiling (A-2, ruled).** One sampled shard represents
+`archive_closed_shards / 240` real shards. For each actor endowment of `k`
+bond floors, show its represented capital in SKL,
+`k × 0.75 × archive_closed_shards / 240`, and divide that amount by the
+snapshot’s circulating SKL for its supply share. Flag any cell that reaches
+80 holders on a shard as **at the actor ceiling**. An equilibrium estimate
+there would require a larger actor pool.
+
+**Population measures.** Production is the default. Bond every held shard at
+0.75 SKL. Report holders per shard by band, a seat's annualized gross and
+net earnings per SKL of posted bond, and the archive-wide lock as a share of circulating supply
+(sum of real band counts × mean bonded holders × floor, divided by supply).
+At six holders everywhere this reproduces gate 7's lock on matching inputs. Sweep
+personas per operator and operators per provider. Measure deep under-target
+coverage, peak oldest-band undercoverage, re-replication time and recoverable
+slashes under a temporary provider outage, permanent operator exit, bad
+operator upgrade and rare small-operator hardware loss. For each snapshot
+report the §6.2 criteria and observed margins at the shipped floor, age
+weight, bond duration, failure window and release cooldown. Each L11–L19
+section will cite its replacement run and its predecessor's commit.
+
+**Cost grid (A-4, fixed 2026-12-07 before any coupled run).** Test total
+operating cost per held shard per epoch at 0, 1/256, 1/128, 1/64, 1/32,
+1/16, 1/8, 1/4, 1/2, 1 and 2 times the row’s SKL purse per closed shard.
+The grid spans free operation, the vicinity of six holders sharing a shard’s
+pay, and a cost above the entire shard’s pay. Include storage and challenge
+egress in that total once. Keep capital carry separate.
+
+**Before the fold, 2026-12-07.** The brief predicts exact five-seed pins,
+near-baseline year-10 coverage, slack year-1 capital, thin year-30 coverage,
+partial recovery at a held share, the oldest depth band losing coverage first,
+and a greater than 1,000-fold fall in yearly bond return (EC-1 through EC-7).
+Run both §6.1 pin tests at the reader head on the abstract purse. Two further
+predictions for matched A-honest, as-built cells: (1) at year 10 the inherited
+zone sustains a higher absolute break-even cost than N = 90 at the same
+nonbinding endowment, and (2) at year 1 in the inherited zone, the lowest
+endowment that can fund one shard will leave fewer bonded holders per shard
+than an endowment of ten floors, even at zero operating cost. Record both
+with the seed spread. For A-1, at matched cost, capital and seed, I predict
+a persistent fill/trim gap in at least one interior cost cell at years 10 and
+20 on A-honest as built. I expect the full start to sustain deep coverage
+where the empty start misses it. I predict no such split at years 1, 2, 5,
+30, 60, 100 or 135 on that arm. Compare the two settled `cDeepU` values
+against 0.05 and report differences in participation and replication even
+where coverage is on the same side. The distance from a candidate zone to a ratchet edge
+(§5.39.2) remains a proposed EUP-4 measure.
+
+**Shard wording found at `4d0ad3378c`.** In
+[`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md), gate 7's early inputs
+equate block and shard growth, the emission-size estimate uses
+`height / 10_000`, and the L12 narrative and summary describe frontier growth
+in blocks. Gate 7's 2026-12-03 result already identifies the old block rule.
+The L19 summary and L19–L19j record use 200 storage IDs or transactions,
+including L19h's 3.92 MB cost input. The L19 opening dates that retired axis
+to `40f98fc44`. These passages identify predecessor assumptions for the
+L11–L19 report.
+
+### 6.4 EUP-3 purse table, 2026-12-07
+
+The [purse table](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.json)
+contains the 108 snapshots ruled in §6.3. The producer folded all twelve
+baseline series through year 135 on economy seed 1. The archive, shard bands
+and annual closures are integer counts. Each income field is the year's mean
+SKL per reward epoch. The circulating balance is in atomic units, net of the
+actual destruction through the last block of the year.
+
+**2026-12-08 C-1 production reward age.** The year-end archive freezes at block index Y.
+The production settlement schedule gives H, the first close at or after Y.
+The writer exports H and cumulative closed shards through the earlier of Y
+and H − k × epoch blocks, for every whole age k starting at zero. A closing block exactly on a boundary
+counts toward that age. These counts identify the consensus age for any
+sampled ordinal even when bytes per block change during the scenario.
+
+From the Rust workspace, the command below regenerates the table and its
+[SHA-256](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.sha256).
+The committed digest begins `f4d77928ba59`. The fast `whole_economy::purse` tests check the complete
+matrix, digest, byte partition and whole-epoch closure counts.
+
+The year-one A-honest test independently accumulates each priced block's
+staker emission, fee-pool payment, penalty mint and actual destruction.
+It checks all three epoch means and the year-end circulating balance
+against the inherited-zone as-built row. The held-share experiment sets
+both its initial 15% share and its decay multiplier of one explicitly.
+
+```sh
+SHEKYL_PINNED_REGEN_DECISION='2026-12-08 C-1 production reward age' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
+```
+
+### 6.5 EUP-3 staking population on the economy’s purse
+
+#### Review predictions recorded 2026-12-08 before the corrected coupled run
+
+Appendix B R6 identifies the 4/4 retention term as a proposed constraint.
+The chain enforces a release cooldown. It does not enforce that term. The
+December 7 sweep applied both. The corrected primary arm uses the cooldown
+alone. Matched 4/4 and 4/0 arms measure the duration proposals. Appendix B
+D2's in-place portfolio updates remain a behavioral approximation.
+
+On A-honest as built at 32 floors and cost 1/16, I expect the inherited
+year-10 window to retain deep coverage and both zones at year 30 to miss
+it. I expect removing the term to change at least one year-10 oldest-churn
+reading. The writer's three income legs, supply and byte counts should
+reproduce. The abstract controls should retain both five-seed vectors.
+The original §6.3 predictions and cost grid also apply to the rerun.
+
+#### Production-age predictions recorded 2026-12-08 before the rerun
+
+Rick clarified C-1 after the first review run. The sample remains uniform in
+byte depth. Each agent quote and payment now uses the normalized elapsed
+settlement epochs since its sampled shard closed. I expect this correction
+to change at least one inherited year-10 oldest-churn reading and the
+year-30 held-share population at N = 90. At 32 floors and cost 1/16, I
+expect both as-built zones to remain covered at year 10 and to lose deep
+coverage at year 30. I expect all original purse and circulation fields and
+both five-seed abstract controls to reproduce.
+
+#### Settlement-close predictions recorded 2026-12-08 before the rerun
+
+The close that first pays on a frozen year-end archive can fall in the next
+calendar year. Production evaluates reward age at this settlement close.
+The proposed 4/4 term freezes that same normalized age at acquisition. I
+expect at least one inherited year-10 4/4 oldest-churn reading to change
+from the previous run. I expect both zones to retain year-10 reference
+coverage and lose it by year 30. The economic inputs, flat four-epoch
+duration rule and five-seed controls should retain their prior definitions.
+
+#### Integration prediction recorded 2026-12-08 before the block-limit rerun
+
+The writer landed on `dev` with §5.40's 4,000,000-byte block maximum.
+Following B40-2, I expect the baseline A-honest purse to reproduce in
+both zones. I expect the 216-line reader output to reproduce if the
+full writer table has the same digest. Regenerate all twelve series,
+including A-stuffed, to see whether any sampled economy hit the limit.
+
+#### Results of 2026-12-08
+
+The reader at `4f0dbac745` consumed the §6.4 purse. The settlement-close correction updates the within-year height used at `312f4d994f`. The December 8 clarification replaced the earlier byte-depth reward comparison at `8850f9526b`. The December 7 grades at `8dbbd191b0` used the proposed retention term in every run. The following grades use the corrected primary arm.
+
+The writer's [108-row table](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.json) covers three economies under gross template selection. A-honest uses the production release signal and baseline demand. A-stuffed adds ordinary miner transactions up to the remaining free room. B tests a fixed release signal. The as-built schedule decays the stakers' share. The comparison holds it at 15%. The default population sweep covers A-honest and B.
+
+Each of the 216 [JSON lines](../benchmarks/eup3_coupled_20261208.jsonl.gz) identifies one economy, zone, share schedule, year and endowment. The line records the writer digest, all three inflows, real and sampled purses, emission fraction, closed shards and the scale of one sampled shard. Each cost includes one storage charge and three whole-shard reads per held pair per epoch. Paid egress accounts for 80/81 of that operating cost. Capital carry of 0.015 per epoch and a reservation yield of 0.02 per epoch are separate model inputs.
+
+At every snapshot, three seeds pair an empty pool with a fully participating pool holding feasible portfolios. Each actor gets 1, 10 or 32 floors. The represented holding is floors × 0.75 SKL × real shards / 240. For inherited A-honest as built at year 1, those endowments represent 69.84, 698.41 and 2,234.90 SKL per actor, or 0.0000333%, 0.000333% and 0.001065% of circulating supply. The archive lock uses each real calendar band's shard count and measured mean holders. Empty bands and returns on zero posted bond have null readings.
+
+The 96-epoch run compares consecutive 24-epoch windows. Holders, income and deep coverage are sampled at payment. Population size is counted after voluntary exits. Mean deep undercoverage may drift by at most 0.02 and mean bonded population after exits by at most two actors. A shard at the 80-holder ceiling censors the measurement window. The cost bracket lists every settled covered grid point, including disconnected intervals. Its highest point meets `c_deep_u < 0.05`. The next tested point reports its own status. An unsettled or ceiling reading supplies no upper bound on sustainable cost.
+
+**Age and duration.** Section 6.3 samples 240 slots uniformly in closed-shard ordinal, with a random offset, and assigns calendar bands by the writer's actual closed-shard counts. The slots advance by the snapshot's closure rate, including fractional arrivals. Relative byte depth drives the deep-coverage target. For each sampled ordinal the writer's closure counts give the whole settlement epochs since it closed. The archive freezes at the snapshot’s final block. The writer records the first actual settlement close at or after that block. The reader calls production `shard_age_milli` at that close for each portfolio quote and payment. The 4/4 experimental term freezes the same normalized age when the holding is acquired. As the sample turns over, the drawing position moves through the same frozen year-end archive. No interpolation between calendar bands enters the reward. At inherited A-honest year 30, the last ten years account for 51.7% of closed shards and about 33.3% of elapsed chain time. These different distributions give byte depth and elapsed age different reward weights.
+
+The primary arm applies the two-epoch whole-record release cooldown. Production has no caller enforcing an age-dependent minimum holding term (Appendix B R6). At 32 floors and 1/16 cost, the reader also measures the proposed 4/4 age-scaled duration, a four-epoch flat duration, zero age weight, immediate release and a two-epoch fetch. The year-10 abstract comparison changes only the purse. Portfolio updates retain Appendix B D2's in-place approximation. The read-credited oversight policy and transport uptime are scenario models.
+
+The four failure events start after the final population exits. One or four personas share an operator's physical copy, with one or four operators per provider. The provider outage lasts three days, a bad upgrade lasts twelve epochs, and a small single-persona operator has a 1% annual chance of two epochs of hardware loss. Recoverable events hold portfolios fixed and settle three draws per pair per epoch. Eleven missed observations within thirteen can trigger a slash. Incident selection is paired across starting states. A permanent exit removes the operator and continues entry, portfolio response and release with the same sample turnover. Recovery requires simultaneous restoration of the prior independent copies up to target for each affected shard. A null recovery time with a positive shortfall marks censoring at 48 epochs or retirement of an affected shard.
+
+**Grading the predictions.** The reference is A-honest as built at 32 bond floors per actor and operating cost 1/16 of that snapshot's purse per shard per epoch. Each range spans three seeds and both starting states unless indicated otherwise.
+
+| Prediction from §6.3 | Result |
+| --- | --- |
+| EC-1 · Abstract controls | Both registered and production five-seed controls reproduced bit for bit. |
+| EC-2 · Year 10 resembles the abstract baseline | At N = 90 both purses had zero deep undercoverage on all six settled reads. Inherited also had zero on the real purse. On the abstract purse undercoverage ranged from 0.501 to 0.563, with three of six reads settled. The resemblance held only at N = 90. |
+| EC-3 · Year-1 capital is slack | Missed. With zero operating cost in inherited, one, ten and 32 floors supported 0.333, 3.333 and 5.183–5.683 holders per shard. |
+| EC-4 · Year 30 loses deep coverage as built | Held. Every deep shard was below target across all 360 positive-cost reads in both zones. Of those reads, 331 settled. The largest mean in a populated calendar band was 1.427 holders per shard. |
+| EC-5 · A held share improves year 30 with a residual deficit | Inherited reached zero deep undercoverage at both years and all six year-30 reads settled. At N = 90 the six reads were covered at year 10 and 0.436–0.532 undercovered at year 30. None of the latter settled, so a persistent deficit remains unresolved. |
+| EC-6 · Oldest depth loses coverage first | Missed. At the first settled cost with a quintile at least 5% under target, a younger quintile crossed while the oldest stayed covered in 168 sweeps. The oldest tied in the remaining 1,128. |
+| EC-7 · Annual return drops more than 1,000-fold from year 1 to 30 | Matched gross declines were 567–622× in inherited and 814–1,008× at N = 90. Two of twelve exceeded 1,000×. Inherited net return fell 1,601–1,841×. At N = 90 annual net return changed sign. It was 109.2–125.6 in year 1 and between −0.231 and −0.183 SKL per SKL of posted bond in year 30. |
+| Year-10 operating-cost bracket | All six reads in each zone sustained 1/8 of the purse. The absolute covered cost was 0.1563 SKL/shard/epoch in inherited and 0.07463 at N = 90. At the next cost of 1/4 (0.31261 and 0.14926 SKL respectively), five reads in each zone settled undercovered and one was unsettled. |
+| Year-1 one-floor versus ten-floor prediction | In the inherited zero-cost run both starts and all three seeds gave 0.333 versus 3.333 holders per shard. |
+| A-1 · Full start crosses the bar where empty start misses | Held at year 20 on one seed. In inherited, at 32 floors and cost 1/256, seed 0x22222222 settled with 5.52% deep undercoverage from empty and 2.15% from full, on opposite sides of the 5% bar. No other tested year had a settled crossing. At years 10 and 20, 141 and 143 of 162 interior-cost pairs settled from both starts. Participation, coverage or replication differed in 16 and 84 of those pairs. |
+
+**Review predictions.** At the reference cost, both zones moved from zero deep undercoverage at year 10 to complete deep undercoverage at year 30. Replacing byte depth with consensus age changed all six paired inherited year-10 oldest-churn readings and all six N = 90 year-30 held-share bonded-population readings relative to `8850f9526b`. Inherited year-10 oldest churn was 0.0098–0.0209 with the shipped cooldown, 0.0105–0.0192 with proposed 4/4 duration, and 0.0099–0.0173 with the four-epoch flat duration. All 108 original purse rows retained every original economic field and both abstract control vectors matched.
+
+**Population and incidents.** 644 of 14,256 primary reads missed the settling criterion and none hit the 80-holder ceiling. At the inherited year-10 reference point the population deployed 48.6–53.3% of actor capital and locked 0.0529–0.0580% of circulating supply. Its oldest committed floor margin was one to two replicas. Flat age weight gave 0.019–0.333 deep undercoverage. With a two-epoch fetch, effective uptime was 0.789 and the share of deep shards below the retrieval SLA was 0.00000–0.00625.
+
+At the same reference point, a provider outage put up to 62.5% of deep shards and 60.4% of the oldest quintile below their independent-copy targets. Bad upgrades produced 10–76 slashable pairs. Provider outages and small-operator hardware losses produced zero. Of 24 permanent exits, 12 recovered within one epoch and 12 were censored. Across all snapshots, 944 exit cases needed replacement copies and 490 restored them in the observation window.
+
+At the same reference capital and cost, B as built went from zero deep undercoverage at year 10 to complete deep undercoverage at year 30 in both zones. Inherited A-honest as-built R18 emission fractions were 0.999532 at year 1 and zero at year 135. The sample purses were 12,238.08 and 0.00039433 SKL per epoch. The R18 transfer run applies its hypothetical release throttle to those inputs.
+
+The close-height and lock-age correction changed all six inherited year-10 4/4 churn readings relative to `312f4d994f`. The flat four-epoch term still applies four epochs at every age.
+
+**Block-limit integration.** After #1724 merged into `dev` at `32603ffcaa`, all twelve 135-year economy runs reproduced the 108-row writer table byte for byte with the 4,000,000-byte limit from #1781. This includes all 36 A-stuffed snapshots. The reader reproduced the 216 published JSON lines byte for byte on that base. Both five-seed abstract-purse controls passed.
+
+**Reproduction and experiments.** From the Rust workspace, the no-argument reader and `--coupled` run the fixed production matrix. Selecting a row runs the same sampler, settlement and paired seeds. Supply a custom floor count and optionally a single cost fraction. Omitting the cost fraction keeps all eleven costs. The full 216-line JSONL SHA-256 is `ccfb70c74495168d49372b7be55b48e3ece4e16027723269911b7692d5461440`.
+
+```sh
+cargo build --locked --release -p shekyl-staking-sim
+target/release/shekyl-staking-sim --coupled > eup3-coupled.jsonl
+sha256sum eup3-coupled.jsonl
+target/release/shekyl-staking-sim --coupled A-honest inherited as-built 10 32
+target/release/shekyl-staking-sim --coupled B 'N = 90' held-15pct 30 12 0.0625
+bash ../scripts/ci/ignored_set_staking_sim.sh
+```
 
 ## 7. What this round does not decide
 
@@ -5130,7 +6692,7 @@ The first three rows are structural: every registered run inherits them from `ba
 | R15 | defaults `miss_threshold: 2`, `sliding_window_epochs: 5` at `sim/failure_confirmation.rs:1087`; sweep `:1127` | m-of-n default 2 of 5 | `FAILURE_WINDOW_M = 11`, `FAILURE_WINDOW_N = 13` (`prod/failure_window.rs:450`). Imported in the sim's tests (`:1193`). The policy function is equivalence-tested against production | V | Incorporate. The default is `archival_params()`'s `(m, n)`, 11 of 13. 2 of 5 and the other windows are a declared sweep around it. |
 | R16 | `sim/fingerprint.rs:145` `serve_credit_bit` | `deep && held && inflight == 0` | `settle_epoch` is deleted (`SO-D10e`, 2026-10-08). The fold is `settle_pair` (`prod/settlement_select.rs:150`), which counts `IssuedDraw.passed` against `SERVE_THRESHOLD_PASSES = 2` | V | Incorporate. The serve bit is `settle_pair`'s Served under the population arm's all-pass abstraction (N1), declared at the site. |
 | R17 | `sim/timing_cluster.rs:33` `JOIN_LAG_BLOCKS = SEB`; `:171` `verify_f4_slow_emitter(25, 1)` | join lag of one settlement epoch; the slow-emitter check uses 25 by hand | `good_through` in `prod/consensus_state.rs` credits from `join_epoch + 1`. `MAX_CLAIM_AGE_W = 26`, generated, re-exported through `prod/bond_floor`. The 25 is `W − 1`, not an import | V | Incorporate. Done. `JOIN_LAG_BLOCKS` went with the retired retention horizon on `dev`. |
-| R18 | `sim/budget_throttle.rs:107` `POINTS_SPEC` | `emis_frac` 1.0 and 0.012 | Hand-copied from economics-sim output. Computable from `rust/shekyl-economics/src/emission_share.rs` and `burn.rs`. Not this check's seam | V (the literals) / I (which run they were copied from) | Exogenous until the coupling half. Declared at `POINTS_SPEC` as copied economics-sim output. The coupling half recomputes it. |
+| R18 | `sim/budget_throttle.rs:107` `POINTS_SPEC` | `emis_frac` 1.0 and 0.012 | Hand-copied from economics-sim output. Computable from `rust/shekyl-economics/src/emission_share.rs` and `burn.rs`. Not this check's seam | V (the literals) / I (which run they were copied from) | Exogenous until the coupling half. Declared at `POINTS_SPEC` as copied economics-sim output. The coupling half recomputes it. In §6.5 the two R18 points read emission divided by the three-source purse from §6.4. |
 | R19 | `sim/failure_confirmation.rs:24`; `sim/clustering.rs:122`; `sim/cover.rs` endowments; `sim/budget_throttle.rs:115` | copies of `baseline()` and of registered-run outputs | Owner is `sim/scenarios.rs:2051` `baseline` and the doc tables. `sim/clustering.rs:114` says "single-sourced" and then retypes | V | Incorporate. `sim/clustering.rs`'s retyped deep threshold, bond rate and storage cost read `baseline()`. The other copies hold registered-run outputs and are declared at their sites. `sim/clustering.rs` keeps the registered bond shape, deep shards only at a flat carry, declared at its site: it is the TM1 privacy harness, and A7 and A6 are not its axis. |
 | R20 | the four bodies in N5 | SplitMix64, four times | Intra-crate. See N5 for the economics-sim precedent | V | Incorporate. Same as N5. |
 
@@ -5151,21 +6713,21 @@ No production owner. Line numbers are at this pin; the claims are the 2026-10-02
 
 | # | Sim site | Name / default | Declared? | Tag | Disposition |
 | --- | --- | --- | --- | --- | --- |
-| A1 | `sim/scenarios.rs:2067`; `sim/reward.rs:47` | `budget = 100` model units per epoch, constant | Declared as a fixed pool. Not emission plus fees | V | Exogenous. The abstract purse. The coupling half replaces it. The pin arm keeps it. |
+| A1 | `sim/scenarios.rs:2067`; `sim/reward.rs:47` | `budget = 100` model units per epoch, constant | Declared as a fixed pool. Not emission plus fees | V | Exogenous. The abstract purse. The coupling half replaces it. The pin arm keeps it. The default reader uses the snapshot purse. Both five-seed controls keep 100 (§6.5). |
 | A2 | `sim/scenarios.rs:1161`, `:2121`; L13 base `:2853` | fee-era purse: decay toward `budget_floor`, `budget_decay 0.02` | Declared as a stress model | V | Exogenous. Declared fee-era stress. The coupling half replaces the purse. |
 | A3 | `sim/scenarios.rs:1164` | adaptive servo `budget_eff = base·(1+gain·signal)`, `share_gain 8.0` | No production owner. `staker_pool_share_at` keys on closed-shard count and is flat | V | Exogenous. No production owner. The L13 servo stays the model's. |
 | A4 | `sim/scenarios.rs:1634` | trust EMA `0.75/0.25` | Comment only | V | Exogenous. Declared in a comment. No production owner. |
-| A5 | `sim/scenarios.rs:2074`; `sim/agent.rs:202` | `storage_unit_cost = 0.03` per shard per epoch | Pinned in code. `DOC` L19h: never calibrated | V | Exogenous. Declared uncalibrated storage cost. |
-| A6 | `sim/scenarios.rs:2077`; `sim/agent.rs:202`; `sim/participation.rs:88` | `bond_carry = 0.03`, flat per deep shard, does not scale with `bond_rate` | Pinned in code. No calibration run named | V | Incorporate (ruled 2026-11-08). The carry is two terms (`CarryShape::Split`): capital carry on the posted bond at `BASELINE_CAPITAL_CARRY_RATE` (0.015 per unit per epoch, the registered 0.03 at 2.0), a model correction; and an operating cost per held shard, `BASELINE_OPERATING_COST`, 0 until the coupling half calibrates it. Where a scenario pays its flow cost in fiat, the capital carry stays in tokens and only storage, the operating cost and pseudonym upkeep are converted at the token price (P11, `participation::FlowCost`). The flat 0.03 per bonded shard is the registered arm's carry (`CarryShape::FlatPerBond`), converted with the fiat expenses as its figures were taken, and goes with that arm. |
+| A5 | `sim/scenarios.rs:2074`; `sim/agent.rs:202` | `storage_unit_cost = 0.03` per shard per epoch | Pinned in code. `DOC` L19h: never calibrated | V | Exogenous. Declared uncalibrated storage cost. The coupled sweep derives its per-shard storage cost from the per-byte price and production shard length (§6.5). |
+| A6 | `sim/scenarios.rs:2077`; `sim/agent.rs:202`; `sim/participation.rs:88` | `bond_carry = 0.03`, flat per deep shard, does not scale with `bond_rate` | Pinned in code. No calibration run named | V | Incorporate (ruled 2026-11-08). The carry is two terms (`CarryShape::Split`): capital carry on the posted bond at `BASELINE_CAPITAL_CARRY_RATE` (0.015 per unit per epoch, the registered 0.03 at 2.0), a model correction; and an operating cost per held shard, `BASELINE_OPERATING_COST`, 0 until the coupling half calibrates it. Where a scenario pays its flow cost in fiat, the capital carry stays in tokens and only storage, the operating cost and pseudonym upkeep are converted at the token price (P11, `participation::FlowCost`). The flat 0.03 per bonded shard is the registered arm's carry (`CarryShape::FlatPerBond`), converted with the fiat expenses as its figures were taken, and goes with that arm. The coupled sweep includes three reads in the operating-cost grid and reports capital carry separately (§6.5). |
 | A7 | `sim/scenarios.rs:2078`; `sim/model.rs:90`; `sim/agent.rs:123`, `:249` | `deep_threshold = 0.5`; only deep shards bond | Undeclared against production. `bond_floor_of` is flat per held shard, no age input (`prod/bond_floor.rs:28`) | V | Incorporate (ruled 2026-11-08). Every held shard bonds by default (`BondScope::EveryHeld`), as `bond_floor_of` does. Deep only (`BondScope::DeepOnly`) is a named arm (`a7_*_deep_*`) and the registered arm's scope. `deep_threshold` still classes deep history for coverage. |
 | A8 | `sim/scenarios.rs:2189`; `sim/model.rs` `r_target` | `r_target` 3 hot / 6 deep, linear in age | Stipulated. No production replica target | V | Exogenous. Stipulated replica target. No production owner. |
 | A9 | `sim/scenarios.rs:2110` (0); L11 `:2689` (0.02) | reservation yield ρ | Declared exogenous, post-testnet | V | Exogenous. Reservation yield. Declared post-testnet. |
 | A10 | `sim/scenarios.rs:2670` | `entry_per_epoch = 6`, `participation_patience = 3` | Declared in the L11 comments | V | Exogenous. Declared entry rate and patience. |
-| A11 | `sim/scenarios.rs:2055` | world: 240 shards, 80 actors at baseline; L11 pool 240; endowments 22/20 and 10/100; whale 150/600 | Calibrated to the coverage margin, in the comment above `baseline` | V | Exogenous. World size, declared as calibrated to the coverage margin. |
+| A11 | `sim/scenarios.rs:2055` | world: 240 shards, 80 actors at baseline; L11 pool 240; endowments 22/20 and 10/100; whale 150/600 | Calibrated to the coverage margin, in the comment above `baseline` | V | Exogenous. World size, declared as calibrated to the coverage margin. The coupled reader samples 240 real shard positions and represents each endowment in SKL and as a share of circulating supply (§6.5). |
 | A12 | `sim/scenarios.rs:2127` | `price_coupling`, `token_price`, `price_decay`, shock knobs | Declared exogenous | V | Exogenous. Declared price coupling. |
 | A13 | `sim/scenarios.rs:2093` | `fetch_latency_per_unit`, `acq_rate`, `reseed_rate` | Declared as a post-testnet measurement | V | Exogenous. Declared post-testnet fetch and bandwidth. |
 | A14 | `sim/scenarios.rs:2151`, `:2174`; `sim/transport.rs:28` | uptime 0.9, SLA 0.999, survival 0.999, `transport_u_k 0.07` | Declared | V | Exogenous. Declared uptime, SLA, and transport depression. |
-| A15 | `sim/scenarios.rs:2087` (0); 0.05 in dynamic bases; 0.02 in `sim/f34_heavy_era.rs:43` | `epoch_aging` | Sets the window length. No production mapping | V | Exogenous. Window length. No production mapping. |
+| A15 | `sim/scenarios.rs:2087` (0); 0.05 in dynamic bases; 0.02 in `sim/f34_heavy_era.rs:43` | `epoch_aging` | Sets the window length. No production mapping | V | Exogenous. Window length. No production mapping. The coupled rate is that year’s closures per reward epoch divided by its closed archive (§6.5). |
 | A16 | `sim/scenarios.rs:1923`; `sim/metrics.rs:16`; `sim/budget_throttle.rs:75` | verdict bars and band grids | Stated | V | Exogenous. Verdict bars. Stated. |
 | A17 | `sim/model.rs:655` | `bond_age` tilt; default scale 0 | Declared L4 counter-evidence | V | Exogenous. Declared L4 counter-evidence. Default scale 0. |
 | A18 | `sim/model.rs:370`, `:405`. No `capital` write on slash (the exit path does not subtract) | slashing leaves capital unchanged | Comments say exit forfeits collateral. Production slash is `prod/failure_window.rs` and `good_through` in `prod/consensus_state.rs`. The comment and the code disagree | V | Incorporate production's slash. A slash burns the bond (`failure_window.rs` module docs; `Reinstate` posts new collateral). The sim's slash sites are the three L17 shock exits: each now burns the actor's bonded deep capital. A voluntary exit is a `Release` in production, which refunds, so the comment is corrected and the code there was already right. The age-1 recycle has no production event. |

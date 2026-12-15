@@ -16,6 +16,7 @@ use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 /// Writes `bytes` to standard error through its handle. Best effort: a
 /// failure is ignored, because the caller is about to abort and has no one
 /// to report it to.
+#[allow(unsafe_code)]
 pub fn write_stderr_raw(bytes: &[u8]) {
     // SAFETY: `GetStdHandle` reads no memory of ours; `WriteFile` reads
     // `bytes` for its length and writes the count into a local.

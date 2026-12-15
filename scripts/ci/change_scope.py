@@ -6,11 +6,12 @@
 """Decide whether a change is documentation only, for the CI scope jobs.
 
 A docs-only change runs the documentation gates and skips the builds, the
-test suites and the CodeQL Rust analysis. Every other change runs them all.
-The workflows that consume this (build.yml, rust-audit-test.yml,
-codeql.yml) skip by a job-level `if:`, never a workflow `paths` filter, so
-a required check still reports (as "skipped") and branch protection does
-not wait on a context nobody reports.
+test suites and the CodeQL Rust analysis. Every other change runs them,
+each as far as its own scope below says. The workflows that consume this
+(build.yml, rust-audit-test.yml, codeql.yml) skip by a job-level `if:`,
+never a workflow `paths` filter, so a required check still reports (as
+"skipped") and branch protection does not wait on a context nobody
+reports.
 
 A changed file is documentation when it is prose, that is `.md` or `.mdc`
 anywhere or any other file under `docs/` outside a consumer tree (below),
@@ -22,7 +23,7 @@ AND nothing the skipped jobs compile or run reads it. "Reads it" is computed fro
   one does the gate fails instead of narrowing silently) in the consumer files
   (below) that contains a `docs/` path names that path, or the directory under it, as an input:
   `include_str!("../../../docs/test_vectors/X.json")`, a runtime
-  `join("../../docs/test_vectors")`, a CMake define pointing at a vector;
+  `join("../../docs/test_vectors")`;
 - a prose file outside `docs/` is an input when a consumer literal resolves
   to it, relative to the consumer's own directory or to its crate's root
   (`CARGO_MANIFEST_DIR`): a crate's `#![doc = include_str!("../README.md")]`
@@ -34,7 +35,7 @@ AND nothing the skipped jobs compile or run reads it. "Reads it" is computed fro
   records beside the crate.
 
 Consumers are the files the skipped jobs build or run: everything under
-`rust/`, `src/`, `tests/`, `cmake/` and `contrib/`, every `CMakeLists.txt`,
+`rust/`, `src/`, `tests/` and `contrib/`,
 each `scripts/` file the consuming workflows invoke by path, and every
 non-prose file of a consumer tree under `docs/`, a directory a consuming
 workflow builds in (a step's `working-directory:` there); both read from
@@ -66,8 +67,13 @@ dependency, not by topic:
   crate whose test reads a workflow file or a script (the same literal scan,
   over `.github/` and `scripts/` paths too), or that compiles another
   crate's file through `#[path = "…"]`, which cargo has no edge for, is in
-  scope when that file changes. `none` is a job that runs for its own gate
-  steps (a changed script it executes) with no test to run. `all` is for an
+  scope when that file changes. A fuzz crate's file (`rust/<crate>/fuzz/`)
+  is no package's: the fuzz workflows build the harness, and its manifest
+  and lockfile run this job for the crypto closure step, which reads every
+  fuzz lock, with no test (ruled 2026-11-22; a lockfile regeneration ran the
+  fuzzed crate's whole reverse closure and every OS build). `none` is a job
+  that runs for its own gate steps (a changed script it executes) with no
+  test to run. `all` is for an
   input every crate shares: the workspace manifest and lock, the toolchain,
   the cargo and nextest configuration, `config/` (read by build scripts), the
   job's own workflow file, this classifier and its ownership table, any path
@@ -87,6 +93,16 @@ dependency, not by topic:
   shared input (the lockfile, the toolchain, the Rust job's workflow) does
   not run them; the nightly lane does.
 
+- `build_jobs`: `run` or `skip`, for build.yml's OS builds (`BUILD_JOBS`,
+  the jobs its `work` output gates). They compile every crate through
+  `cargo xtask`, so the Rust job's own placement decides it with their jobs and
+  workflow in place of the Rust job's: they run when a change reaches a
+  package, is an input every crate shares or one nothing claims, is
+  build.yml, or is a script or action one of them runs. A change owned by
+  other jobs only (another workflow, a merge-ready or documentation script)
+  skips them: about 100 runner-minutes on every push of such a pull
+  request (ruled 2026-11-22). A missing value runs them.
+
 - `bench_rows`: `all`, `none`, or the benchmark rows a pull request's
   capture runs (`benchmarks.yml`), each `<crate>::<gungraun-target>`. A row
   is a `[[gated_row]]` of the measurement ledger with a path set, the code
@@ -101,6 +117,12 @@ dependency, not by topic:
   and not the block path's; the push to `dev` captures every row whatever
   this says.
 
+A pull request is scoped from its merge commit's first parent, the `dev`
+the commit under test was built on (`--pr-base`). The event's
+`pull_request.base.sha` can be an older or a newer `dev`, and its diff then
+counts what `dev` gained in between as the pull request's own: docs-only
+#1528 read 64 files and ran every suite.
+
 The ownership table is the truth for `scripts/ci/**` and `.github/**`
 outside the workflow files, which own the jobs they define; the selftest
 holds the table to the tree (every tracked path claimed, no missing path or
@@ -110,11 +132,16 @@ two directories a row whose path ends in `/` claims a whole directory
 jobs' and no crate's, unless a crate reads it.
 
 Usage:
-  change_scope.py --base <sha> --head <sha>   # writes docs_only=…, rust_job=…,
-                                              # rust_tests=…, rust_doc_pkgs=…,
+  change_scope.py --base <sha> --head <sha>   # writes docs_only=…, build_jobs=…,
+                                              # rust_job=…, rust_tests=…,
+                                              # rust_doc_pkgs=…,
                                               # bench_rows=…
                                               # to $GITHUB_OUTPUT
   change_scope.py --files a b c               # classify the given paths
+  change_scope.py --pr-base MERGE PR_HEAD     # prints the `dev` a pull request's
+                                              # merge commit was built on, its
+                                              # first parent; nothing, exit 0,
+                                              # for any other commit shape
   change_scope.py --selftest                  # pinned cases against this tree
 """
 
@@ -133,6 +160,19 @@ SELF = "scripts/ci/change_scope.py"
 JOB_OWNERS = "scripts/ci/job_owners.tsv"
 RUST_WORKFLOW = ".github/workflows/rust-audit-test.yml"
 RUST_JOB = "rust-audit-test:rust-audit-and-test"
+# The OS builds (build.yml): the jobs its `changes` job's `work` output
+# gates. The selftest holds this set to the jobs whose `if:` reads it.
+BUILD_WORKFLOW = ".github/workflows/build.yml"
+BUILD_JOBS = frozenset({"build:build-macos", "build:build-ubuntu", "build:build-windows-msvc"})
+BUILD_GATE = "if: needs.changes.outputs.work != 'false'"
+# A fuzz crate (`rust/<crate>/fuzz/`) is no workspace member and no crate's
+# test: the fuzz workflows build and run it. Its manifest and lockfile are
+# also read by the CI scripts that glob every fuzz crate's (the crypto
+# closure record, the fuzz inventory), whose jobs own them too.
+FUZZ_CRATE = re.compile(r"^rust/[^/]+/fuzz/")
+FUZZ_MANIFEST = re.compile(r"^rust/[^/]+/fuzz/Cargo\.(?:toml|lock)$")
+FUZZ_WORKFLOWS = (".github/workflows/fuzz-harness.yml", ".github/workflows/fuzz-nightly.yml")
+FUZZ_MANIFEST_GLOB = re.compile(r"rust/\*/fuzz/Cargo\.(?:toml|lock)")
 # The economics sim and the job that runs its narration pins.
 SIM = "shekyl-economics-sim"
 SIM_NARRATIONS_JOB = "rust-audit-test:economics-sim-narrations"
@@ -167,7 +207,7 @@ ALL_PREFIXES = ("rust/.cargo/", "rust/.config/", "config/")
 # list follows.
 NEXTEST_EXCLUDED = ("shekyl-randomx-differential",)
 JOB_HEADER = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-CONSUMER_DIRS = ("rust/", "src/", "tests/", "cmake/", "contrib/")
+CONSUMER_DIRS = ("rust/", "src/", "tests/", "contrib/")
 # A step that builds in a directory under docs/ makes it a consumer tree.
 DOCS_WORKING_DIRECTORY = re.compile(r"working-directory:\s*(docs/[A-Za-z0-9_./-]+)")
 CONSUMING_WORKFLOWS = (
@@ -225,7 +265,7 @@ def consumer_files():
             continue
         if p == SELF:
             continue
-        if p.startswith(CONSUMER_DIRS + trees) or p == "CMakeLists.txt" or p.endswith("/CMakeLists.txt") or p in scripts:
+        if p.startswith(CONSUMER_DIRS + trees) or p in scripts:
             out.append(p)
     if not out:
         raise RuntimeError("no consumer files found; refusing to classify")
@@ -243,7 +283,7 @@ RUST_COMMENT = re.compile(r"^\s*//(?![/!])")
 C_LIKE = re.compile(r"^\s*(?://|/\*|\*)")
 HASH = re.compile(r"^\s*#")
 C_LIKE_SUFFIXES = (".c", ".cc", ".cpp", ".h", ".hpp", ".inl", ".ipp")
-HASH_SUFFIXES = (".cmake", ".txt", ".sh", ".py", ".ps1", ".yml", ".yaml", ".toml", ".mk")
+HASH_SUFFIXES = (".txt", ".sh", ".py", ".ps1", ".yml", ".yaml", ".toml", ".mk")
 
 
 def code_text(path):
@@ -251,7 +291,7 @@ def code_text(path):
         comment = RUST_COMMENT
     elif path.endswith(C_LIKE_SUFFIXES):
         comment = C_LIKE
-    elif path.endswith(HASH_SUFFIXES) or os.path.basename(path) in ("Makefile", "CMakeLists.txt"):
+    elif path.endswith(HASH_SUFFIXES) or os.path.basename(path) == "Makefile":
         comment = HASH
     else:
         return read_text(path)
@@ -364,6 +404,25 @@ def classify(files, inputs, trees):
     return True, [f"{len(files)} file(s), all prose and read by no consumer"]
 
 
+def pr_merge_parent(commit_text, pr_head):
+    """The `dev` a pull request's merge commit was built on: the first parent
+    of a two-parent commit whose second parent is the pull request's head,
+    read from `git cat-file -p` (a shallow checkout has the header too).
+    Anything else answers "", which every caller treats as no base."""
+    header = commit_text.split("\n\n", 1)[0]
+    parents = [line.split()[1] for line in header.splitlines() if line.startswith("parent ")]
+    return parents[0] if len(parents) == 2 and pr_head and parents[1] == pr_head else ""
+
+
+def pr_base(merge, pr_head):
+    """`pr_merge_parent` of the commit `merge`; "" when it cannot be read."""
+    try:
+        return pr_merge_parent(git("cat-file", "-p", merge), pr_head)
+    except Exception as e:
+        print(f"scope: cannot read {merge!r} ({e})", file=sys.stderr)
+        return ""
+
+
 def changed_files(base, head):
     if not base or not head:
         raise RuntimeError("no base or head")
@@ -374,9 +433,11 @@ def changed_files(base, head):
     return files
 
 
-def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_rows="all", sim_narrations="run"):
+def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_rows="all", sim_narrations="run",
+         build_jobs="run"):
     lines = [
         f"docs_only={'true' if docs_only else 'false'}",
+        f"build_jobs={build_jobs}",
         f"rust_job={rust_job}",
         f"rust_tests={rust_tests}",
         f"rust_doc_pkgs={rust_doc_pkgs}",
@@ -393,6 +454,11 @@ def emit(docs_only, rust_job="run", rust_tests="all", rust_doc_pkgs="", bench_ro
 
 # ---- The Rust job's scope ----------------------------------------------------
 
+# `cargo metadata` on this workspace returns well over a hundred members.
+# Fewer than this is a partial read (the wrong directory, a filtered
+# manifest), and a scope computed from it would skip suites.
+MIN_WORKSPACE_MEMBERS = 50
+
 
 class Workspace:
     """The workspace members, their directories and the edges between them.
@@ -404,7 +470,20 @@ class Workspace:
     `rdeps()` walks, since features add no edge between members that is not
     declared. `+stable` keeps rustup from installing the pinned toolchain on
     a runner that lacks it; the metadata does not depend on the version.
+
+    A path crate outside the workspace is not in that
+    metadata. Each such manifest is read once, into `path_crates`, and
+    `linked_closure` walks that table. A dependency that says
+    `workspace = true` and names no path is refused: this walker does not
+    resolve workspace inheritance, and dropping the edge would hide a link.
     """
+
+    # Cached `crate_dir` result for a path no crate holds.
+    _NO_CRATE = object()
+    # Kinds whose path edges are compiled into the crate. Dev-dependencies
+    # are not: they change what a test can observe, not what the crate runs.
+    _LINK_KINDS = ("dependencies", "build-dependencies")
+    _DEV_KIND = "dev-dependencies"
 
     def __init__(self, metadata):
         members = set(metadata["workspace_members"])
@@ -412,9 +491,12 @@ class Workspace:
         self.has_lib = {}
         self.deps = {}        # package name -> the member names it declares
         self.links = {}       # the same, without the dev-dependency edges
+        self.outside = {}     # package name -> the directories of path crates outside the
+                              # workspace it links, not dev edges
         by_id = {p["id"]: p for p in metadata["packages"] if p["id"] in members}
         manifests = {p["manifest_path"]: p["name"] for p in by_id.values()}
         root = metadata["workspace_root"]
+        self.repo_root = os.path.dirname(root)
         for p in by_id.values():
             rel = os.path.relpath(os.path.dirname(p["manifest_path"]), os.path.dirname(root))
             self.dir_of[p["name"]] = rel.replace(os.sep, "/") + "/"
@@ -422,12 +504,14 @@ class Workspace:
                 k in ("lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro")
                 for t in p["targets"] for k in t["kind"]
             )
-            names, linked = set(), set()
+            names, linked, outside = set(), set(), set()
             for d in p["dependencies"]:
                 path = d.get("path")
                 name = None
                 if path:
                     name = manifests.get(os.path.join(path, "Cargo.toml"))
+                    if name is None and d.get("kind") != "dev":
+                        outside.add(self._rel_dir(path))
                 elif d["name"] in manifests.values():
                     name = d["name"]
                 if name:
@@ -436,8 +520,11 @@ class Workspace:
                         linked.add(name)
             self.deps[p["name"]] = names
             self.links[p["name"]] = linked
-        if len(self.dir_of) < 50:
-            raise RuntimeError(f"only {len(self.dir_of)} workspace members read; refusing to scope")
+            self.outside[p["name"]] = outside
+        # directory -> (package name, directories its compiled code links)
+        self.path_crates = {}
+        self._crate_of = {}
+        self._ingest_path_crates(d for dirs in self.outside.values() for d in dirs)
 
     @classmethod
     def read(cls, rust_dir="rust"):
@@ -449,9 +536,15 @@ class Workspace:
                     [*cargo, "metadata", "--no-deps", "--offline", "--format-version", "1"],
                     cwd=rust_dir, check=True, capture_output=True, text=True,
                 ).stdout
-                return cls(json.loads(out))
+                graph = cls(json.loads(out))
             except (OSError, subprocess.CalledProcessError, ValueError) as e:
                 last = e
+                continue
+            if len(graph.dir_of) < MIN_WORKSPACE_MEMBERS:
+                raise RuntimeError(
+                    f"only {len(graph.dir_of)} workspace members read; refusing to scope"
+                )
+            return graph
         raise RuntimeError(f"cargo metadata failed: {last}")
 
     def package_of(self, path):
@@ -483,6 +576,331 @@ class Workspace:
         row counts code its crate links, and a dev-dependency edge joins
         nearly every member to nearly every other."""
         return self.rdeps(names, self.links)
+
+    def _rel_dir(self, path):
+        """A crate directory, absolute or relative to the repository root, as
+        `dir_of` spells one: repository-relative with a trailing slash."""
+        rel = os.path.relpath(os.path.join(self.repo_root, path), self.repo_root)
+        return rel.replace(os.sep, "/").rstrip("/") + "/"
+
+    def crate_dir(self, path):
+        """The directory of the crate that holds `path` (a file or a
+        directory, repository-relative): the deepest known member or path
+        crate whose directory is a prefix of it. A parent directory that
+        merely spans several crates is not itself a crate. When no known
+        directory matches, the same answer is read from the manifest above
+        the path. None when no crate holds it. The answer is cached,
+        including None."""
+        cached = self._crate_of.get(path, self._NO_CRATE)
+        if cached is not self._NO_CRATE:
+            return cached
+        found = self._known_crate_dir(path)
+        if found is None:
+            found = self._crate_dir_from_disk(path)
+        self._crate_of[path] = found
+        return found
+
+    def _known_crate_dir(self, path):
+        """The longest known crate directory that holds `path`, else None."""
+        norm = path.replace(os.sep, "/")
+        as_dir = norm if norm.endswith("/") else norm + "/"
+        best = None
+        for d in (*self.dir_of.values(), *self.path_crates):
+            if (norm.startswith(d) or as_dir == d) and (best is None or len(d) > len(best)):
+                best = d
+        return best
+
+    def _crate_dir_from_disk(self, path):
+        """The deepest directory at or above `path` whose manifest has a
+        `[package]`. None when the walk leaves the repository."""
+        import tomllib
+        d = os.path.join(self.repo_root, path)
+        if not os.path.isdir(d):
+            d = os.path.dirname(d)
+        while True:
+            rel = os.path.relpath(d, self.repo_root)
+            if rel.startswith(".."):
+                return None
+            manifest = os.path.join(d, "Cargo.toml")
+            if os.path.isfile(manifest):
+                try:
+                    with open(manifest, "rb") as fh:
+                        data = tomllib.load(fh)
+                except (OSError, tomllib.TOMLDecodeError) as e:
+                    raise RuntimeError(f"{manifest}: {e}") from e
+                if isinstance(data, dict) and "package" in data:
+                    return self._rel_dir(rel)
+            if rel == ".":
+                return None
+            d = os.path.dirname(d)
+
+    def _ingest_path_crates(self, seeds):
+        """Read each path crate in `seeds`, and every path crate it links,
+        into `path_crates`. A directory that is a workspace member is left
+        to `dir_of`. A directory already read is not read again."""
+        member_dirs = set(self.dir_of.values())
+        todo = list(seeds)
+        while todo:
+            d = todo.pop()
+            if d in self.path_crates or d in member_dirs:
+                continue
+            name, links = self._read_path_crate(d)
+            self.path_crates[d] = (name, links)
+            todo.extend(links)
+
+    def _read_path_crate(self, crate_dir):
+        """(name, the directories it links) for one path crate, from its
+        manifest. Normal and build edges, target-specific tables included,
+        optional edges included. Dev-dependencies are not linked code.
+        `workspace = true` without a `path`, on an edge this walker would
+        otherwise keep, is an error: the edge must not vanish."""
+        import tomllib
+        manifest_path = os.path.join(self.repo_root, crate_dir, "Cargo.toml")
+        try:
+            with open(manifest_path, "rb") as fh:
+                manifest = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            raise RuntimeError(f"{manifest_path}: {e}") from e
+        package = manifest.get("package") if isinstance(manifest, dict) else None
+        name = package.get("name") if isinstance(package, dict) else None
+        if not isinstance(name, str) or not name:
+            raise RuntimeError(f"{manifest_path}: no package name")
+        tables = [manifest]
+        target = manifest.get("target", {})
+        if not isinstance(target, dict):
+            raise RuntimeError(f"{manifest_path}: [target] is not a table")
+        for key, table in target.items():
+            if not isinstance(table, dict):
+                raise RuntimeError(f"{manifest_path}: [target.{key}] is not a table")
+            tables.append(table)
+        links = set()
+        for table in tables:
+            for kind in (*self._LINK_KINDS, self._DEV_KIND):
+                specs = table.get(kind)
+                if specs is None:
+                    continue
+                if not isinstance(specs, dict):
+                    raise RuntimeError(f"{manifest_path}: [{kind}] is not a table")
+                for spec in specs.values():
+                    if not isinstance(spec, dict):
+                        continue
+                    if "path" in spec:
+                        if kind != self._DEV_KIND:
+                            links.add(self._rel_dir(os.path.join(crate_dir, spec["path"])))
+                        continue
+                    if kind != self._DEV_KIND and spec.get("workspace") is True:
+                        raise RuntimeError(
+                            f"{manifest_path}: a {kind} entry sets workspace = true and names no path"
+                        )
+        return name, frozenset(links)
+
+    def linked_closure(self, crate_dirs):
+        """{directory: package name} for the crates at `crate_dirs` and every
+        crate their compiled code links, transitively over normal and build
+        edges (optional ones included: a feature can turn them on): members
+        over `links`, and path crates outside the workspace from
+        `path_crates`. A path crate no member links is read
+        once on the way past it. Registry crates are not walked."""
+        member_at = {d: n for n, d in self.dir_of.items()}
+        out, todo = {}, list(crate_dirs)
+        while todo:
+            d = todo.pop()
+            if d in out:
+                continue
+            name = member_at.get(d)
+            if name is not None:
+                out[d] = name
+                todo.extend(self.dir_of[m] for m in self.links[name])
+                todo.extend(self.outside[name])
+            else:
+                if d not in self.path_crates:
+                    self._ingest_path_crates([d])
+                name, links = self.path_crates[d]
+                out[d] = name
+                todo.extend(links)
+        return out
+
+
+# What `shekyl-curve-generators` links into the measured field: the field,
+# its barrier and the FCMP++ stack. `shekyl-fcmp-membership` names
+# `shekyl-helioselene` only as a dev-dependency, so its own closure must not
+# hear it.
+_CURVE_GENERATORS = "shekyl-curve-generators"
+_FCMPS = "shekyl-fcmp-membership"
+_HELIOS = "shekyl-helioselene"
+_CURVE_CLOSURE = (
+    "shekyl-helioselene",
+    "shekyl-ct-barrier",
+    "shekyl-ec-divisors",
+    "shekyl-gbp",
+    "shekyl-fcmp-membership",
+    "shekyl-ec-gadgets",
+    "shekyl-gbp-circuit",
+)
+
+
+def path_crate_selftest(workspace):
+    """The path-crate graph is one table: live closures, and a fixture that
+    counts every compiled edge and refuses an edge the walker cannot see."""
+    bad = _path_crate_live(workspace) + _path_crate_fixture()
+    if not bad:
+        print("[ok] path crates: one manifest read, dev edges dropped, workspace = true refused")
+    return bad
+
+
+def _path_crate_live(workspace):
+    """The live closures. The crypto left the vendored set (2026-12-04), so no
+    path crate outside the workspace remains to walk live; the fixture below
+    holds the walker over one."""
+    bad = 0
+    try:
+        fcmps = workspace.dir_of[_FCMPS]
+        seed = workspace.dir_of[_CURVE_GENERATORS]
+    except KeyError as missing:
+        print(f"WRONG: {missing} is not a workspace member")
+        return bad + 1
+    if _HELIOS in workspace.linked_closure([fcmps]).values():
+        print(f"WRONG: {_FCMPS} closure includes {_HELIOS}, which is a dev-dependency")
+        bad += 1
+    missing = [n for n in _CURVE_CLOSURE if n not in workspace.linked_closure([seed]).values()]
+    if missing:
+        print(f"WRONG: {_CURVE_GENERATORS} closure is missing {missing}")
+        bad += 1
+    return bad
+
+
+def _manifest(name, body=""):
+    return f'[package]\nname = "{name}"\nversion = "0.1.0"\n{body}'
+
+
+def _path_crate_fixture():
+    """A one-member workspace whose path crates are the only manifests read."""
+    import tempfile
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        def write(rel, body):
+            path = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(body)
+
+        write("vendor/field/Cargo.toml", _manifest("field", """
+[dependencies]
+child = { path = "child" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+platform = { path = "../platform" }
+
+[dev-dependencies]
+hidden = { path = "../hidden" }
+"""))
+        write("vendor/field/child/Cargo.toml", _manifest("child"))
+        write("vendor/platform/Cargo.toml", _manifest("platform"))
+        write("vendor/hidden/Cargo.toml", _manifest("hidden"))
+        write("vendor/extra/Cargo.toml", _manifest("extra"))
+        write("vendor/buildhelper/Cargo.toml", _manifest("buildhelper"))
+        write("vendor/decoy/Cargo.toml", _manifest("decoy", """
+[dependencies]
+secret = { path = "secret" }
+"""))
+        write("vendor/decoy/secret/Cargo.toml", _manifest("secret"))
+        write("vendor/lone/Cargo.toml", _manifest("lone"))
+        write("vendor/inherited/Cargo.toml", _manifest("inherited", """
+[dependencies]
+missing = { workspace = true }
+"""))
+        root = os.path.join(tmp, "rust")
+        app = os.path.join(root, "app")
+        app_id = "path+file://" + app + "#app@0.1.0"
+
+        def dep(name, rel, kind, optional=False):
+            return {
+                "name": name,
+                "kind": kind,
+                "path": os.path.join(tmp, rel),
+                "optional": optional,
+            }
+
+        def metadata(deps):
+            return {
+                "workspace_root": root,
+                "workspace_members": [app_id],
+                "packages": [{
+                    "id": app_id,
+                    "name": "app",
+                    "manifest_path": os.path.join(app, "Cargo.toml"),
+                    "targets": [{"name": "app", "kind": ["lib"]}],
+                    "dependencies": deps,
+                }],
+            }
+
+        compiled = [
+            dep("field", "vendor/field", "normal"),
+            dep("extra", "vendor/extra", "normal", optional=True),
+            dep("buildhelper", "vendor/buildhelper", "build"),
+            dep("decoy", "vendor/decoy", "dev"),
+        ]
+        try:
+            graph = Workspace(metadata(compiled))
+        except RuntimeError as e:
+            print(f"WRONG: fixture graph refused: {e}")
+            return 1
+        heard = set(graph.linked_closure([graph.dir_of["app"]]).values())
+        want = {"app", "field", "child", "platform", "extra", "buildhelper"}
+        if heard != want:
+            print(f"WRONG: fixture closure is {sorted(heard)}, want {sorted(want)}")
+            bad += 1
+        dirs = {
+            "vendor/field/src/lib.rs": "vendor/field/",
+            "vendor/field/child/src/lib.rs": "vendor/field/child/",
+            "rust/app/src/lib.rs": "rust/app/",
+        }
+        for path, want_dir in dirs.items():
+            if graph.crate_dir(path) != want_dir:
+                print(f"WRONG: crate_dir({path}) is {graph.crate_dir(path)}, want {want_dir}")
+                bad += 1
+        if graph.crate_dir("vendor/") is not None or "vendor/" not in graph._crate_of:
+            print("WRONG: a directory that only spans crates was called a crate")
+            bad += 1
+        lone = graph.crate_dir("vendor/lone/src/lib.rs")
+        if "vendor/lone/" in graph.path_crates or lone != "vendor/lone/":
+            print(f"WRONG: an unlinked path crate was not found on disk ({lone})")
+            bad += 1
+        else:
+            try:
+                again = set(graph.linked_closure(["vendor/lone/"]).values())
+            except RuntimeError as e:
+                print(f"WRONG: an unlinked path crate was not read: {e}")
+                bad += 1
+            else:
+                if again != {"lone"} or "vendor/lone/" not in graph.path_crates:
+                    print(f"WRONG: on-demand closure is {sorted(again)}")
+                    bad += 1
+                else:
+                    # The manifest is gone. A second walk must use the table.
+                    os.remove(os.path.join(tmp, "vendor", "lone", "Cargo.toml"))
+                    os.rmdir(os.path.join(tmp, "vendor", "lone"))
+                    if set(graph.linked_closure(["vendor/lone/"]).values()) != {"lone"}:
+                        print("WRONG: the path-crate table was not reused")
+                        bad += 1
+        try:
+            graph.linked_closure(["vendor/missing/"])
+            print("WRONG: a path crate with no manifest was walked")
+            bad += 1
+        except RuntimeError as e:
+            if "missing" not in str(e).replace(os.sep, "/"):
+                print(f"WRONG: missing manifest raised {e}")
+                bad += 1
+        try:
+            Workspace(metadata(compiled + [dep("inherited", "vendor/inherited", "normal")]))
+            print("WRONG: workspace = true without a path was accepted")
+            bad += 1
+        except RuntimeError as e:
+            text = str(e).replace(os.sep, "/")
+            if "workspace = true" not in text or "vendor/inherited/Cargo.toml" not in text:
+                print(f"WRONG: workspace = true raised {e}")
+                bad += 1
+    return bad
 
 
 def read_owners(path=JOB_OWNERS):
@@ -551,9 +969,35 @@ def workflow_owners(path, workflows):
     return owners
 
 
-def rust_scope(files, inputs, trees, workspace, owners, workflows):
+def fuzz_manifest_readers():
+    """The CI scripts whose code (comments aside) globs every fuzz crate's
+    manifest or lockfile, read from the tree."""
+    return sorted(
+        s for s in git("ls-files", "scripts/ci/").splitlines()
+        if s.endswith((".py", ".sh")) and FUZZ_MANIFEST_GLOB.search(code_text(s))
+    )
+
+
+def fuzz_owners(path, owners, workflows, readers=None):
+    """The jobs a fuzz crate's file is for: the fuzz workflows' jobs, and for
+    its manifest or lockfile the jobs of each script that globs them."""
+    jobs = set()
+    for wf in FUZZ_WORKFLOWS:
+        jobs |= workflow_owners(wf, workflows)
+    if FUZZ_MANIFEST.match(path):
+        for s in fuzz_manifest_readers() if readers is None else readers:
+            jobs |= owners.get(s, set())
+    return jobs
+
+
+def rust_scope(files, inputs, trees, workspace, owners, workflows, jobs=frozenset({RUST_JOB}),
+               own=RUST_WORKFLOW, name="the Rust job"):
     """(rust_job, rust_tests, reasons): `rust_tests` is 'all', 'none' or a
     set of package names. Any file nothing claims decides for 'all'.
+
+    `jobs` are the `workflow:job` ids the answer is for and `own` their
+    workflow file; the defaults are the Rust job's. With BUILD_JOBS and
+    BUILD_WORKFLOW the first element is `build_jobs` (`build_scope`).
 
     Every changed file is placed twice: by what it is (a member's file, a
     workflow file, a path the ownership table claims) and by who reads it
@@ -576,7 +1020,7 @@ def rust_scope(files, inputs, trees, workspace, owners, workflows):
             reasons.append(f"{f}: read by {r} ({p})")
             return True
         if r in owners:
-            if RUST_JOB in owners[r]:
+            if jobs & owners[r]:
                 job_run = True
             reasons.append(f"{f}: read by {r}, owned by {', '.join(sorted(owners[r])) or 'no job'}")
             return True
@@ -587,30 +1031,37 @@ def rust_scope(files, inputs, trees, workspace, owners, workflows):
             return everything(f"{f}: an input every crate shares")
         claimed = False
         if is_workflow(f):
-            if f == RUST_WORKFLOW:
-                return everything(f"{f}: the Rust job's own workflow")
+            if f == own:
+                return everything(f"{f}: the workflow that defines {name}")
             if f not in workflows:
                 return everything(f"{f}: a workflow file not in the tree")
             claimed = True
-            if RUST_JOB in workflow_owners(f, workflows):
+            if jobs & workflow_owners(f, workflows):
                 job_run = True
-                reasons.append(f"{f}: a workflow the Rust job calls")
+                reasons.append(f"{f}: a workflow {name} calls")
             else:
-                reasons.append(f"{f}: owns its own jobs, not the Rust job")
+                reasons.append(f"{f}: owns its own jobs, not {name}")
         elif f.startswith(OWNED_DIRS):
             if f not in owners:
                 return everything(f"{f}: no row in {JOB_OWNERS}")
             claimed = True
-            if RUST_JOB in owners[f]:
+            if jobs & owners[f]:
                 job_run = True
-                reasons.append(f"{f}: a file the Rust job runs")
+                reasons.append(f"{f}: a file {name} runs")
             else:
                 reasons.append(f"{f}: owned by {', '.join(sorted(owners[f])) or 'no job'}")
+        elif FUZZ_CRATE.match(f):
+            claimed = True
+            if jobs & fuzz_owners(f, owners, workflows):
+                job_run = True
+                reasons.append(f"{f}: a fuzz crate's file {name} reads")
+            else:
+                reasons.append(f"{f}: a fuzz crate's file: the fuzz jobs build it, no crate tests it")
         elif (d := dir_claim(f, owners)) is not None:
             claimed = True
-            if RUST_JOB in owners[d]:
+            if jobs & owners[d]:
                 job_run = True
-                reasons.append(f"{f}: under {d}, a directory the Rust job runs")
+                reasons.append(f"{f}: under {d}, a directory {name} runs")
             else:
                 reasons.append(f"{f}: under {d}, owned by {', '.join(sorted(owners[d])) or 'no job'}")
         readers = sorted(inputs.readers(f))
@@ -641,6 +1092,19 @@ def rust_scope(files, inputs, trees, workspace, owners, workflows):
     if job_run:
         return "run", "none", reasons
     return "skip", "none", reasons
+
+
+def build_scope(files, inputs, trees, workspace, owners, workflows):
+    """(build_jobs, reason): `run` when the OS builds read a changed file,
+    else `skip`. They compile every workspace crate through `cargo xtask` and run
+    their own scripts and actions, so a change runs them when it reaches a
+    package, is an input every crate shares or one nothing claims, is
+    build.yml itself, or is a file one of BUILD_JOBS runs. A change owned
+    only by other jobs (another workflow, its scripts, its actions) skips
+    them."""
+    job, _, reasons = rust_scope(files, inputs, trees, workspace, owners, workflows,
+                                 jobs=BUILD_JOBS, own=BUILD_WORKFLOW, name="an OS build job")
+    return job, reasons[-1] if reasons else "no reason recorded"
 
 
 def doc_pkgs(workspace, tests):
@@ -740,9 +1204,9 @@ SELFTEST = [
     ("rust/shekyl-bulletproofs/README.md", False),        # #![doc = include_str!("../README.md")]
     ("rust/shekyl-scanner/README.md", True),              # a README no code reads
     ("tests/README.md", True),
-    ("README.md", True),                                  # quoted only in a cmake comment
+    ("README.md", True),                                  # no consumer reads it
     ("rust/shekyl-tor/src/lib.rs", False),                # any .rs, doc comment or not
-    ("CMakeLists.txt", False),
+    ("rust/xtask/matrix.toml", False),
     ("src/cryptonote_basic/account.cpp", False),
     (".github/workflows/build.yml", False),
     ("scripts/ci/change_scope.py", False),
@@ -777,8 +1241,8 @@ def selftest():
     if spaced:
         print(f"WRONG: prose paths contain whitespace, so a read of one would be missed: {spaced[:5]}")
         bad += 1
-    # A sentence that mentions a document reads nothing (external/CMakeLists.txt
-    # and the staking sim name docs/FOLLOWUPS.md in messages).
+    # A sentence that mentions a document reads nothing (the staking
+    # sim names docs/FOLLOWUPS.md in messages).
     if inputs.reads("docs/FOLLOWUPS.md"):
         print("WRONG: a prose mention of docs/FOLLOWUPS.md counted as a read")
         bad += 1
@@ -810,15 +1274,145 @@ def selftest():
         print("WRONG: a docs file plus a .rs file was called docs-only")
         bad += 1
     bad += rust_selftest(inputs, trees)
+    bad += build_selftest(inputs, trees)
+    bad += fuzz_selftest()
+    bad += pr_base_selftest()
     print(f"selftest: {'FAILED' if bad else 'ok'} ({bad} wrong)")
     return 1 if bad else 0
+
+
+# (path, expected build_jobs) for a change of that file alone
+BUILD_SELFTEST = [
+    ("rust/shekyl-units/src/lib.rs", "run"),                    # a package: the builds compile it
+    ("rust/shekyl-fcmp/fuzz/fuzz_targets/x.rs", "skip"),        # a fuzz harness: the fuzz jobs build it
+    ("rust/shekyl-levin/fuzz/Cargo.lock", "skip"),              # read by the fuzz and Rust jobs' scripts, not the builds
+    ("docs/test_vectors/PQC_HYBRID_V2_KAT.json", "run"),        # read by crates' tests
+    ("rust/Cargo.lock", "run"),
+    ("config/anything.h", "run"),
+    ("contrib/brew/Brewfile", "run"),                           # claimed by nothing
+    ("rust/xtask/matrix.toml", "run"),
+    ("external/randomx-v2/src/x.c", "run"),
+    (SELF, "run"),
+    (JOB_OWNERS, "run"),
+    (BUILD_WORKFLOW, "run"),                                    # their own workflow
+    ("scripts/ci/check_binary_hardening.sh", "run"),            # a step of theirs runs it
+    ("scripts/ci/run_live_daemon_gates.sh", "run"),             # the Ubuntu build's live-daemon gates
+    (".github/actions/install-rust/action.yml", "run"),         # an action they use
+    (".github/actions/install-rust/action.yml", "run"),
+    (".github/workflows/merge-ready.yml", "skip"),              # owns its own jobs
+    (".github/workflows/docs-gates.yml", "skip"),
+    (RUST_WORKFLOW, "skip"),                                    # the Rust job's, not theirs
+    ("scripts/ci/merge_ready.py", "skip"),                      # owned by other jobs
+    ("scripts/ci/check_doc_links.py", "skip"),
+    ("scripts/ci/push_scope_base.sh", "skip"),                  # the scope job's, which always runs
+    ("scripts/ci/workflow_pass.py", "skip"),                    # the pass job's, which always runs
+    ("contrib/depends/Makefile", "skip"),                       # depends.yml's tree
+    (".github/CODEOWNERS", "skip"),
+]
+
+
+def build_selftest(inputs, trees):
+    bad = 0
+    workspace = Workspace.read()
+    owners = read_owners()
+    workflows = sorted(w for w in git("ls-files", WORKFLOW_DIR).splitlines() if w.endswith((".yml", ".yaml")))
+    for path, want in BUILD_SELFTEST:
+        got, why = build_scope([path], inputs, trees, workspace, owners, workflows)
+        bad += got != want
+        print(f"[{'ok' if got == want else 'WRONG'}] {path}: build_jobs={got} — {why}")
+    # One file the builds read decides for the whole change.
+    got, _ = build_scope(["scripts/ci/merge_ready.py", "rust/shekyl-units/src/lib.rs"],
+                         inputs, trees, workspace, owners, workflows)
+    if got != "run":
+        print(f"WRONG: another job's script + a crate gave build_jobs={got}")
+        bad += 1
+    # BUILD_JOBS is exactly the jobs build.yml gates on `work`, and the
+    # `work` step reads this output (rule 47: the subject exists).
+    text = read_text(BUILD_WORKFLOW)
+    gated, job = set(), None
+    for line in text.splitlines():
+        m = JOB_HEADER.match(line)
+        if m:
+            job = m.group(1)
+        elif job and line.strip() == BUILD_GATE:
+            gated.add(f"{workflow_name(BUILD_WORKFLOW)}:{job}")
+    if gated != BUILD_JOBS:
+        print(f"WRONG: {BUILD_WORKFLOW} gates {sorted(gated)} on `work`; BUILD_JOBS is {sorted(BUILD_JOBS)}")
+        bad += 1
+    for needle in ("BUILD_JOBS: ${{ steps.scope.outputs.build_jobs }}", '[ "$BUILD_JOBS" = "skip" ]'):
+        if needle not in text:
+            print(f"WRONG: {BUILD_WORKFLOW}'s `work` step lacks {needle!r}")
+            bad += 1
+    return bad
+
+
+# The workflows whose scope reads a pull request's base: from `--pr-base`,
+# never the event's `pull_request.base.sha`.
+PR_BASE_WORKFLOWS = tuple(f".github/workflows/{w}.yml" for w in (
+    "benchmarks", "build", "codeql", "depends", "doc-claims", "fuzz-harness", "rust-audit-test"))
+
+
+def pr_base_selftest():
+    bad = 0
+    dev, head, other = "d" * 40, "e" * 40, "f" * 40
+    commit = lambda *parents: "tree 1\n" + "".join(f"parent {p}\n" for p in parents) + "author a\n\nparent " + other
+    for label, text, pr_head, want in [
+        ("a pull request's merge commit", commit(dev, head), head, dev),
+        # Negative controls: each is no base, which runs everything.
+        ("another pull request's merge", commit(dev, other), head, ""),
+        ("parents the wrong way round", commit(head, dev), head, ""),
+        ("a commit with one parent", commit(dev), head, ""),
+        ("a root commit", commit(), head, ""),
+        ("an octopus merge", commit(dev, head, other), head, ""),
+        ("no pull request head", commit(dev, head), "", ""),
+    ]:
+        got = pr_merge_parent(text, pr_head)
+        if got != want:
+            print(f"WRONG: pr_merge_parent, {label}: {got!r}, want {want!r}")
+            bad += 1
+    for path in PR_BASE_WORKFLOWS:
+        text = read_text(path)
+        if "change_scope.py --pr-base" not in text or "pull_request.base.sha" in text:
+            print(f"WRONG: {path} does not take a pull request's base from --pr-base alone")
+            bad += 1
+    # The audit reads the step output. A local run exits at the fetch guard,
+    # so the base has to be published before that exit.
+    claims = read_text(".github/workflows/doc-claims.yml")
+    published = claims.find('echo "base=$base" >> "$GITHUB_OUTPUT"')
+    guard = claims.find('if [ "${GITHUB_ACTIONS:-}" != "true" ]; then')
+    fetch = claims.find("git fetch --no-tags --depth=1 origin")
+    if not (0 <= published < guard < fetch):
+        print("WRONG: doc-claims.yml publishes the base after its fetch guard or its fetch")
+        bad += 1
+    return bad
+
+
+def fuzz_selftest():
+    """The subjects the fuzz placement reads exist (rule 47): the fuzz
+    workflows, a fuzz crate, and the crypto closure script among the
+    readers of every fuzz manifest, which is why a fuzz lockfile runs the
+    Rust job."""
+    bad = 0
+    tracked = set(git("ls-files").splitlines())
+    for wf in FUZZ_WORKFLOWS:
+        if wf not in tracked:
+            print(f"WRONG: FUZZ_WORKFLOWS names {wf}, which is not tracked")
+            bad += 1
+    if not any(FUZZ_MANIFEST.match(f) for f in tracked):
+        print("WRONG: no rust/<crate>/fuzz/Cargo.toml or Cargo.lock is tracked")
+        bad += 1
+    if "scripts/ci/check_crypto_closure.py" not in fuzz_manifest_readers():
+        print(f"WRONG: the crypto closure script is not among the fuzz manifest readers {fuzz_manifest_readers()}")
+        bad += 1
+    return bad
 
 
 # (path, expected rust_job, expected rust_tests) for a change of that file alone
 RUST_SELFTEST = [
     ("rust/shekyl-units/src/lib.rs", "run", {"shekyl-units"}),
-    ("rust/shekyl-wire/fuzz/Cargo.toml", "run", {"shekyl-wire"}),          # an excluded crate maps to the member above it
-    ("rust/shekyl-fcmp/fuzz/fuzz_targets/x.rs", "run", {"shekyl-fcmp"}),   # maps to the fuzzed crate; fuzz-harness.yml builds the harness
+    ("rust/shekyl-wire/fuzz/Cargo.toml", "run", "none"),                   # a fuzz crate: no crate's test; the crypto closure step reads it
+    ("rust/shekyl-levin/fuzz/Cargo.lock", "run", "none"),                  # likewise its lockfile
+    ("rust/shekyl-fcmp/fuzz/fuzz_targets/x.rs", "skip", "none"),           # a harness: fuzz-harness.yml builds it, no crate tests it
     ("rust/shekyl-mempool/Cargo.toml", "run", {"shekyl-mempool"}),         # a dependency edit: rdeps covers the consumers
     ("rust/Cargo.toml", "run", "all"),
     ("rust/Cargo.lock", "run", "all"),
@@ -826,7 +1420,7 @@ RUST_SELFTEST = [
     ("rust/.config/nextest.toml", "run", "all"),
     ("rust/.cargo/config.toml", "run", "all"),
     ("config/anything.h", "run", "all"),                                   # read by build scripts
-    ("CMakeLists.txt", "run", "all"),                                      # claimed by nothing
+    ("contrib/brew/Brewfile", "run", "all"),                               # claimed by nothing
     ("external/randomx-v2/src/x.c", "run", "all"),
     (SELF, "run", "all"),
     (JOB_OWNERS, "run", "all"),
@@ -1039,6 +1633,7 @@ def rust_selftest(inputs, trees):
         if job not in jobs:
             print(f"WRONG: {job} is not a job the workflows define")
             bad += 1
+    bad += path_crate_selftest(workspace)
     return bad + bench_selftest(inputs, trees, workspace, owners, workflows)
 
 
@@ -1109,10 +1704,17 @@ def main():
     ap.add_argument("--base")
     ap.add_argument("--head")
     ap.add_argument("--files", nargs="+")
+    ap.add_argument("--pr-base", nargs=2, metavar=("MERGE", "PR_HEAD"))
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
+    if args.pr_base:
+        base = pr_base(*args.pr_base)
+        if not base:
+            print(f"scope: {args.pr_base[0]} is not this pull request's merge commit", file=sys.stderr)
+        print(base)
+        return 0
     try:
         files = args.files or changed_files(args.base, args.head)
         trees = docs_consumer_trees(consuming_workflow_text())
@@ -1123,6 +1725,7 @@ def main():
             docs = ""
             bench = "none"
             narrations = "skip"
+            build = "skip"
         else:
             workspace = Workspace.read()
             owners = read_owners()
@@ -1131,14 +1734,15 @@ def main():
             docs = doc_pkgs(workspace, tests)
             bench = bench_rows(files, tests, workspace, read_gated_rows())
             narrations, why = sim_narrations_scope(files)
-            more = more + [f"sim narrations {narrations}: {why}"]
+            build, build_why = build_scope(files, inputs, trees, workspace, owners, workflows)
+            more = more + [f"sim narrations {narrations}: {why}", f"OS builds {build}: {build_why}"]
     except Exception as e:  # fail closed on anything
         print(f"scope: cannot decide ({e}); running everything (fail-closed)")
         emit(False)
         return 0
     for r in reasons + more:
         print(f"scope: {r}")
-    emit(docs_only, job, rust_tests_value(tests), docs, bench, narrations)
+    emit(docs_only, job, rust_tests_value(tests), docs, bench, narrations, build)
     return 0
 
 

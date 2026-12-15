@@ -194,7 +194,7 @@ fn check_path(client: &CurveTreeClient, target: &AssembleInput, reference: &Refe
 
     // C3 invariant.
     assert_eq!(
-        path.c1_layers().len() + path.c2_layers().len() + 1,
+        path.wide().c1.len() + path.wide().c2.len() + 1,
         usize::from(tree.tree_depth),
         "C3: c1 + c2 + 1 (leaf) == tree_depth",
     );
@@ -217,9 +217,12 @@ fn check_path(client: &CurveTreeClient, target: &AssembleInput, reference: &Refe
 
     // The resolved output is actually present in the returned leaf chunk.
     assert!(
-        path.leaf_chunk()
-            .iter()
-            .any(|cl| cl.output_key == target.output_key && cl.commitment == target.commitment),
+        bool::from(path.wide().leaf.holds(|slot| {
+            subtle::Choice::from(u8::from(
+                slot.output_key == *target.output_key.as_bytes()
+                    && slot.commitment == *target.commitment.as_bytes(),
+            ))
+        })),
         "the target output must be in its own leaf chunk",
     );
 }

@@ -24,6 +24,12 @@ shekyl-thread-ledger = { path = "../shekyl-thread-ledger" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_WindowsProgramming"] }
 
+# The clock that counts a sleep (`MonotonicClock::asleep`): `CLOCK_BOOTTIME`
+# on Linux, `CLOCK_MONOTONIC` on macOS, read through rustix's safe call.
+# Already in the lockfile, at the version the workspace's other crates use.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["time"] }
+
 [dev-dependencies]
 # Already pinned in the workspace lockfile. The model test is the
 # scheduler's evidence; the bench is the input to D5's engine-thread budget.

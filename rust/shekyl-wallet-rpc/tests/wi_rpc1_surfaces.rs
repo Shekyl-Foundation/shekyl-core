@@ -22,7 +22,7 @@ use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
 use shekyl_wallet_rpc::auth::AuthConfig;
 use shekyl_wallet_rpc::server::{build_router, AppState};
-use shekyl_wallet_rpc::tenant::{DaemonTarget, TenantState};
+use shekyl_wallet_rpc::tenant::TenantState;
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
@@ -40,10 +40,8 @@ fn state(dir: &TempDir) -> Arc<AppState> {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".into(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: test_kdf(),

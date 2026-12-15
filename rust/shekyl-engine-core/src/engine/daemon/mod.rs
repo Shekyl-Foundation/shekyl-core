@@ -126,15 +126,22 @@ pub struct DaemonClient {
     /// handshake has run. `None` means the caller took responsibility for
     /// identity itself — see [`DaemonClient::new`].
     expectation: Option<DaemonExpectation>,
-    /// Handshake verdict: `Ok` / confirmed mismatch are stored; transport
-    /// failures are not (`get_or_try_init`).
-    checked: std::sync::Arc<tokio::sync::OnceCell<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
+    /// Handshake verdict, shared by every clone and every re-bounded reader
+    /// ([`DaemonEngine::bounded`]): `Ok` / confirmed mismatch are stored, the
+    /// first stored is every clone's; transport failures are not stored.
+    ///
+    /// A `std` cell, not tokio's: storing a verdict is a plain write, and
+    /// `get_or_init` returns the stored verdict whichever clone won, so two
+    /// clones storing at once cannot leave a store that both failed and
+    /// found nothing (tokio's `set` refuses while another `set` holds the
+    /// cell, before anything is stored).
+    checked: std::sync::Arc<std::sync::OnceLock<Result<(), shekyl_rpc_types::IdentityMismatch>>>,
 }
 
 impl DaemonClient {
-    /// Wrap a transport: an [`HttpRpc`](shekyl_rpc_transport::HttpRpc) for a named address, or a
-    /// [`LocalRpc`](shekyl_rpc_transport::local::LocalRpc) for "this
-    /// computer".
+    /// Wrap a transport: the owner's leg
+    /// ([`LocalRpc`](shekyl_rpc_transport::local::LocalRpc)) for "this
+    /// computer", or an enrolled channel.
     ///
     /// **Performs no identity check.** For harnesses whose fake daemons serve
     /// no `version`, and for callers that have verified by other means.
@@ -143,7 +150,7 @@ impl DaemonClient {
         Self {
             inner: inner.into(),
             expectation: None,
-            checked: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            checked: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 
@@ -156,34 +163,51 @@ impl DaemonClient {
         Self {
             inner: inner.into(),
             expectation: Some(expectation),
-            checked: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            checked: std::sync::Arc::new(std::sync::OnceLock::new()),
         }
     }
 
-    /// Run the identity handshake once, then reuse a confirmed verdict (`VC-4`).
+    /// Run the identity handshake until a verdict is stored, then reuse it
+    /// (`VC-4`).
     ///
     /// Transport / method errors are **not** stored: a daemon that is down or
     /// not ready on the first request must not permanently disable the client.
     /// A parsed mismatch (including a strict shape failure, `VC-D16`) is.
+    ///
+    /// No clone waits on another's handshake. Until a verdict is stored, a
+    /// clone runs the handshake itself, on its own transport and under its
+    /// own bound, so a reader re-bounded for a short read
+    /// ([`DaemonEngine::bounded`]) is never held for the length of the
+    /// wallet's call bound (RT-W12). Clones whose first calls overlap may
+    /// each ask once; the first verdict stored is every clone's, a clone
+    /// whose own ask failed on the transport included.
     async fn ensure_identity(&self) -> Result<(), RpcError> {
         let Some(expected) = self.expectation.as_ref() else {
             return Ok(());
         };
-        match self
-            .checked
-            .get_or_try_init(|| async {
-                match self.run_identity_handshake(expected).await {
-                    Ok(()) => Ok(Ok(())),
-                    Err(HandshakeFail::Mismatch(m)) => Ok(Err(m)),
-                    Err(HandshakeFail::Transport(e)) => Err(e),
-                }
-            })
-            .await
-        {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(mismatch)) => Err(RpcError::IdentityMismatch(*mismatch)),
-            Err(e) => Err(e),
+        // One conversion: a stored verdict is this call's answer.
+        let reply = |verdict: Result<(), shekyl_rpc_types::IdentityMismatch>| {
+            verdict.map_err(RpcError::IdentityMismatch)
+        };
+        if let Some(stored) = self.checked.get().copied() {
+            return reply(stored);
         }
+        let verdict = match self.run_identity_handshake(expected).await {
+            Ok(()) => Ok(()),
+            Err(HandshakeFail::Mismatch(mismatch)) => Err(mismatch),
+            // This ask failed on the transport. A clone may have stored a
+            // verdict while it ran; that verdict is this call's. Nothing
+            // stored means the failure is this call's own.
+            Err(HandshakeFail::Transport(error)) => {
+                return match self.checked.get().copied() {
+                    Some(stored) => reply(stored),
+                    None => Err(error),
+                };
+            }
+        };
+        // The first verdict stored is every clone's: this call's own when
+        // it stored first, a clone's when that clone did.
+        reply(*self.checked.get_or_init(|| verdict))
     }
 
     async fn run_identity_handshake(
@@ -245,10 +269,7 @@ async fn fetch_version(inner: &DaemonTransport) -> Result<Value, HandshakeFail> 
         "params": {},
     }))
     .map_err(|e| HandshakeFail::Transport(RpcError::InternalError(e.to_string())))?;
-    let raw = inner
-        .post(shekyl_rpc_client::json_rpc_route(), body)
-        .await
-        .map_err(HandshakeFail::Transport)?;
+    let raw = inner.post(body).await.map_err(HandshakeFail::Transport)?;
     let envelope: Value = serde_json::from_slice(&raw).map_err(unreadable_reply)?;
     if let Some(error) = envelope.get("error") {
         // A daemon of another RPC major has no method by this name: the
@@ -284,20 +305,26 @@ impl Rpc for DaemonClient {
     /// Every request this wallet makes funnels here, which is why the
     /// identity handshake is gated at this one point: no wallet operation can
     /// reach the daemon before the tuple has been checked (`VC-4`).
-    fn post(
-        &self,
-        route: &str,
-        body: Vec<u8>,
-    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+    fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         async move {
             self.ensure_identity().await?;
-            self.inner.post(route, body).await
+            self.inner.post(body).await
         }
     }
 }
 
+impl crate::engine::prpc::WalletChainReader for DaemonClient {}
+
 impl DaemonEngine for DaemonClient {
     type Error = RpcError;
+
+    fn bounded(&self, within: std::time::Duration) -> Self {
+        Self {
+            inner: self.inner.bounded(within),
+            expectation: self.expectation.clone(),
+            checked: std::sync::Arc::clone(&self.checked),
+        }
+    }
 
     fn verify_identity(&self) -> impl Send + Future<Output = Result<(), RpcError>> {
         self.ensure_identity()
@@ -398,7 +425,8 @@ mod tests {
     //! transport (`json_rpc_call` → `post`) is covered by the Phase 6
     //! live-`shekyld` harness, not here.
     use super::*;
-    use shekyl_rpc_transport::HttpRpc;
+    use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     // ── VC-4: the identity handshake ────────────────────────────────────
     //
@@ -409,32 +437,27 @@ mod tests {
     //
     // Each case disagrees on exactly ONE axis and agrees on the others, so a
     // passing test names which comparison fired rather than "something
-    // refused". The transport is a real loopback socket, so the refusal is
-    // reached through `post` — the funnel every wallet request uses — rather
-    // than by calling the checker directly.
-
-    use std::io::{Read as _, Write as _};
+    // refused". The transport is a real owner's leg (a socket, or on
+    // Windows a pipe), so the refusal is reached through `post` — the funnel
+    // every wallet request uses — rather than by calling the checker
+    // directly.
 
     /// A daemon that answers `version` with `reply`, whatever it is asked.
-    fn fake_daemon(reply: String) -> String {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        std::thread::spawn(move || {
-            while let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let Ok(n) = s.read(&mut buf) else { return };
-                if n == 0 {
-                    return;
-                }
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(reply.as_bytes()));
-            }
-        });
-        address
+    fn fake_daemon(reply: String) -> FakeOwner {
+        FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+            fake_owner::ok_json(reply.as_bytes())
+        })
+    }
+
+    /// A daemon that answers its `n`th connection with `replies[n]`, an
+    /// empty reply closing that connection unanswered, and the last reply
+    /// to every connection after.
+    fn scripted_daemon(replies: Vec<Vec<u8>>) -> FakeOwner {
+        let next = AtomicUsize::new(0);
+        FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+            let n = next.fetch_add(1, Ordering::SeqCst);
+            replies[n.min(replies.len() - 1)].clone()
+        })
     }
 
     /// A `version` reply agreeing with this build except where `edit`
@@ -457,11 +480,12 @@ mod tests {
         json!({"jsonrpc": "2.0", "id": "0", "result": reply}).to_string()
     }
 
-    async fn client_for(reply: String, expectation: DaemonExpectation) -> DaemonClient {
-        let rpc = HttpRpc::new(format!("http://{}", fake_daemon(reply)))
-            .await
-            .expect("loopback endpoint");
-        DaemonClient::verifying(rpc, expectation)
+    /// A verifying client of a daemon answering `reply`; the node is held
+    /// beside it, and dropping the node stops it.
+    fn client_for(reply: String, expectation: DaemonExpectation) -> (FakeOwner, DaemonClient) {
+        let node = fake_daemon(reply);
+        let client = DaemonClient::verifying(node.transport(), expectation);
+        (node, client)
     }
 
     fn mainnet_expectation() -> DaemonExpectation {
@@ -474,8 +498,8 @@ mod tests {
     /// checker called directly — otherwise a wallet operation could reach the
     /// daemon around it.
     async fn first_request_error(reply: String, expectation: DaemonExpectation) -> RpcError {
-        let client = client_for(reply, expectation).await;
-        match client.post("/get_height", Vec::new()).await {
+        let (_node, client) = client_for(reply, expectation);
+        match client.post(Vec::new()).await {
             Ok(_) => panic!("the request must be refused before it reaches the daemon"),
             Err(e) => e,
         }
@@ -490,11 +514,263 @@ mod tests {
         }
     }
 
+    /// A persona read's client (RT-W12) is the wallet's client under the
+    /// read's own bound, sharing the wallet's identity verdict: a daemon the
+    /// wallet has verified is not asked again. Red edit: give `bounded` a
+    /// fresh verdict cell, and the read asks `version` a second time.
+    #[tokio::test]
+    async fn a_bounded_client_keeps_its_bound_and_the_wallets_verdict() {
+        let reply = version_reply(|_| {});
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let asked = std::sync::Arc::clone(&asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let client = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        client.ensure_identity().await.expect("the wallet verifies");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "the subject: one version read"
+        );
+
+        let reader = client.bounded(std::time::Duration::from_secs(60));
+        let DaemonTransport::ThisComputer(local) = &reader.inner else {
+            panic!("the owner socket's client re-bounds the owner socket");
+        };
+        assert_eq!(local.bound(), std::time::Duration::from_secs(60));
+        reader
+            .ensure_identity()
+            .await
+            .expect("the wallet's verdict");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "the read shares the wallet's verdict and asks nothing"
+        );
+    }
+
+    /// A persona read's client does not wait on the wallet's handshake
+    /// (RT-W12): the wallet's first `version` call is held at the node, and
+    /// a reader re-bounded to 2 s, asked meanwhile, verifies on its own call
+    /// well inside its bound. Its verdict is then the wallet's too. Red
+    /// edit: have `ensure_identity` wait on the shared cell
+    /// (`get_or_try_init`), and the reader is held for the wallet's call.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bounded_reader_does_not_wait_on_the_wallets_handshake() {
+        const HELD: std::time::Duration = std::time::Duration::from_secs(4);
+        let reply = version_reply(|_| {});
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let asked = std::sync::Arc::clone(&asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                    std::thread::sleep(HELD);
+                }
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        let held = {
+            let wallet = wallet.clone();
+            tokio::spawn(async move { wallet.ensure_identity().await })
+        };
+        while asked.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let reader = wallet.bounded(std::time::Duration::from_secs(2));
+        let started = std::time::Instant::now();
+        reader
+            .ensure_identity()
+            .await
+            .expect("the reader verifies on its own call");
+        assert!(
+            started.elapsed() < HELD / 2,
+            "the reader waited {:?} on the wallet's held handshake",
+            started.elapsed()
+        );
+        assert!(!held.is_finished(), "the wallet's handshake is still held");
+        held.await
+            .expect("the wallet's handshake task")
+            .expect("the wallet verifies");
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "each asked once");
+        reader.ensure_identity().await.expect("the stored verdict");
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "a stored verdict asks nothing"
+        );
+    }
+
+    /// Clones whose handshakes finish together all store at once, and each
+    /// is told the one stored verdict; none panics. The daemon holds every
+    /// `version` reply until all the clones have asked, then answers them
+    /// together, and the race is run [`RACE_ROUNDS`] times. The runtime has
+    /// one worker per clone, so the clones' stores run in parallel rather
+    /// than taking turns on fewer threads. This is the whole path under
+    /// load. Whether two stores overlap here is left to scheduling, so the
+    /// overlap itself is pinned by
+    /// `a_clone_storing_while_another_store_holds_the_cell_is_told_that_store`,
+    /// which carries the red edit.
+    // One worker per clone: `worker_threads` takes a literal, so it is
+    // `CLONES` written out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
+    async fn clones_storing_their_verdicts_at_once_all_get_the_stored_one() {
+        const CLONES: usize = 16;
+        const RACE_ROUNDS: usize = 100;
+        // One daemon for every round; the barrier is reused, each round's
+        // CLONES asks passing it once.
+        let reply = version_reply(|_| {});
+        let all_asked = std::sync::Arc::new(std::sync::Barrier::new(CLONES));
+        let node = {
+            let all_asked = std::sync::Arc::clone(&all_asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                all_asked.wait();
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        for round in 0..RACE_ROUNDS {
+            let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+            let asks: Vec<_> = (0..CLONES)
+                .map(|_| {
+                    let clone = wallet.clone();
+                    tokio::spawn(async move { clone.ensure_identity().await })
+                })
+                .collect();
+            for ask in asks {
+                let told = ask
+                    .await
+                    .unwrap_or_else(|e| panic!("round {round}: a clone's task failed: {e}"));
+                assert!(
+                    told.is_ok(),
+                    "round {round}: an agreeing daemon, told {told:?}"
+                );
+            }
+            assert_eq!(
+                wallet.checked.get().copied(),
+                Some(Ok(())),
+                "round {round}: the verdict is stored"
+            );
+        }
+    }
+
+    /// A clone that finishes its handshake while another clone's store holds
+    /// the cell is told the verdict that store makes, not its own, and does
+    /// not panic. The holder takes the cell's initialisation and keeps it.
+    /// The clone's daemon is on another wire version, so its own verdict is
+    /// a mismatch. The clone must not finish while the holder holds the
+    /// cell; then the holder stores `Ok`, and the clone is told `Ok`. Red
+    /// edit: the old store (tokio's `OnceCell::set`, the refused store read
+    /// back with `expect`), with the holder taking the cell through tokio's
+    /// `get_or_init`. The clone's `set` is refused while the holder holds
+    /// the cell, nothing is stored yet, and the `expect` panics the clone's
+    /// task, every run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_clone_storing_while_another_store_holds_the_cell_is_told_that_store() {
+        // How long the clone is given to finish while the cell is held. It
+        // has its daemon's answer before this starts, so a store that does
+        // not wait for the holder finishes well inside it.
+        const HELD: std::time::Duration = std::time::Duration::from_secs(2);
+        let reply = version_reply(|r| r.version.0 -= 1);
+        let answered = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let answered = std::sync::Arc::clone(&answered);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                answered.fetch_add(1, Ordering::SeqCst);
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        let (holding, held) = std::sync::mpsc::channel::<()>();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = {
+            let cell = std::sync::Arc::clone(&wallet.checked);
+            std::thread::spawn(move || {
+                *cell.get_or_init(|| {
+                    holding.send(()).expect("the test waits for the hold");
+                    released.recv().expect("the test releases the hold");
+                    Ok(())
+                })
+            })
+        };
+        held.recv().expect("the holder holds the cell");
+        let mut asked = {
+            let clone = wallet.clone();
+            tokio::spawn(async move { clone.ensure_identity().await })
+        };
+        while answered.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        if let Ok(done) = tokio::time::timeout(HELD, &mut asked).await {
+            panic!("the clone finished while another store held the cell: {done:?}");
+        }
+        release.send(()).expect("the holder waits for the release");
+        assert_eq!(
+            holder.join().expect("the holder"),
+            Ok(()),
+            "the holder stored its verdict"
+        );
+        let told = asked.await.expect("the clone's task");
+        assert!(
+            told.is_ok(),
+            "the clone is told the stored verdict, not its own mismatch: {told:?}"
+        );
+    }
+
+    /// A clone whose own handshake fails on the transport takes a verdict
+    /// another clone stored meanwhile: the wallet's `version` call is held
+    /// and then closed unanswered, while a reader's call finds a daemon of
+    /// another wire version. The wallet's call is told the mismatch, not a
+    /// connection error. Red edit: return the transport error without
+    /// reading the cell.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_ask_takes_the_verdict_a_clone_stored() {
+        const HELD: std::time::Duration = std::time::Duration::from_secs(2);
+        let reply = version_reply(|r| r.version.0 -= 1);
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let node = {
+            let asked = std::sync::Arc::clone(&asked);
+            FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+                if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                    std::thread::sleep(HELD);
+                    return Vec::new();
+                }
+                fake_owner::ok_json(reply.as_bytes())
+            })
+        };
+        let wallet = DaemonClient::verifying(node.transport(), mainnet_expectation());
+        let held = {
+            let wallet = wallet.clone();
+            tokio::spawn(async move { wallet.ensure_identity().await })
+        };
+        while asked.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let reader = wallet.bounded(std::time::Duration::from_secs(2));
+        assert!(
+            matches!(
+                reader.ensure_identity().await,
+                Err(RpcError::IdentityMismatch(_))
+            ),
+            "the reader's own ask finds the mismatch"
+        );
+        let told = held.await.expect("the wallet's handshake task");
+        assert!(
+            matches!(told, Err(RpcError::IdentityMismatch(_))),
+            "the wallet's failed ask is told the stored mismatch, not {told:?}"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "each asked once");
+    }
+
     #[tokio::test]
     async fn an_agreeing_daemon_is_not_refused() {
         // The check must be able to PASS, or every test below proves only
         // that something is broken.
-        let client = client_for(version_reply(|_| {}), mainnet_expectation()).await;
+        let (_node, client) = client_for(version_reply(|_| {}), mainnet_expectation());
         assert!(
             client.ensure_identity().await.is_ok(),
             "a daemon agreeing on every axis must pass"
@@ -603,13 +879,12 @@ mod tests {
             refused_on(&err),
             shekyl_rpc_types::IdentityMismatch::Network { .. }
         ));
-        let client = client_for(
+        let (_node, client) = client_for(
             regtest(),
             DaemonExpectation {
                 network: shekyl_address::Network::Regtest,
             },
-        )
-        .await;
+        );
         assert!(
             client.ensure_identity().await.is_ok(),
             "a regtest wallet runs against a regtest daemon"
@@ -670,45 +945,29 @@ mod tests {
         );
     }
 
-    /// **The handshake is posted on the daemon's one path.** The transport
-    /// appends the route to its base URL, so the request line must read
-    /// `POST /json_rpc` — a route carrying its own slash would put
-    /// `//json_rpc` on the wire, which the daemon's router does not match.
+    /// **The handshake is posted on the daemon's one path.** The request
+    /// line must read `POST /json_rpc`, which the daemon's router matches.
     ///
-    /// The edit that turns this red is posting `JSON_RPC_PATH` as the route.
+    /// The edit that turns this red is the owner's leg posting another path.
     #[tokio::test]
     async fn the_version_read_is_posted_on_the_daemons_one_path() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
         let reply = version_reply(|_| {});
         let (seen_tx, seen_rx) = std::sync::mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            if let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let Ok(n) = s.read(&mut buf) else { return };
-                let request = String::from_utf8_lossy(&buf[..n]).into_owned();
-                drop(seen_tx.send(request.lines().next().unwrap_or_default().to_owned()));
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(reply.as_bytes()));
-            }
+        let seen_tx = std::sync::Mutex::new(seen_tx);
+        let node = FakeOwner::serve(shekyl_network::Network::Regtest, move |request| {
+            drop(
+                seen_tx
+                    .lock()
+                    .expect("the test's sender")
+                    .send(request.path.clone()),
+            );
+            fake_owner::ok_json(reply.as_bytes())
         });
-        let rpc = HttpRpc::new(format!("http://{address}"))
-            .await
-            .expect("loopback endpoint");
+        let rpc = node.transport();
         let client = DaemonClient::verifying(rpc, mainnet_expectation());
         assert!(client.ensure_identity().await.is_ok());
-        let line = seen_rx.recv().expect("the daemon saw a request");
-        assert_eq!(
-            line,
-            format!(
-                "POST {} HTTP/1.1",
-                shekyl_rpc_types::endpoint::JSON_RPC_PATH
-            )
-        );
+        let path = seen_rx.recv().expect("the daemon saw a request");
+        assert_eq!(path, shekyl_rpc_types::endpoint::JSON_RPC_PATH);
     }
 
     #[tokio::test]
@@ -738,7 +997,8 @@ mod tests {
         // second handshake would succeed — what this asserts is that the
         // second call does not repeat it, by observing that a refusal stays
         // refused rather than being re-derived.
-        let client = client_for(version_reply(|r| r.version.0 -= 1), mainnet_expectation()).await;
+        let (_node, client) =
+            client_for(version_reply(|r| r.version.0 -= 1), mainnet_expectation());
         let first = client.ensure_identity().await;
         let second = client.ensure_identity().await;
         assert!(
@@ -751,39 +1011,19 @@ mod tests {
     async fn an_unverified_client_makes_no_handshake_at_all() {
         // `DaemonClient::new` is the harness constructor: it must not reach
         // for `version`, or every existing fixture would need one.
-        let rpc = HttpRpc::new(format!("http://{}", fake_daemon(String::new())))
-            .await
-            .expect("loopback endpoint");
-        let client = DaemonClient::new(rpc);
+        let node = fake_daemon(String::new());
+        let client = DaemonClient::new(node.transport());
         assert!(client.ensure_identity().await.is_ok());
     }
 
     #[tokio::test]
     async fn a_transport_failure_is_not_cached_as_a_mismatch() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let reply = version_reply(|_| {});
-        std::thread::spawn(move || {
-            if let Ok((s, _)) = listener.accept() {
-                drop(s);
-            }
-            while let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let Ok(n) = s.read(&mut buf) else { return };
-                if n == 0 {
-                    return;
-                }
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    reply.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(reply.as_bytes()));
-            }
-        });
-        let rpc = HttpRpc::new(format!("http://{address}"))
-            .await
-            .expect("loopback endpoint");
+        // The first connection is closed unanswered; every later one agrees.
+        let node = scripted_daemon(vec![
+            Vec::new(),
+            fake_owner::ok_json(version_reply(|_| {}).as_bytes()),
+        ]);
+        let rpc = node.transport();
         let client = DaemonClient::verifying(rpc, mainnet_expectation());
         let first = client.ensure_identity().await;
         assert!(
@@ -799,29 +1039,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_jsonrpc_error_is_not_cached_as_a_mismatch() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
         let error_body =
             json!({"jsonrpc":"2.0","id":0,"error":{"code":-1,"message":"not ready"}}).to_string();
-        let ok_body = version_reply(|_| {});
-        std::thread::spawn(move || {
-            for payload in [error_body, ok_body] {
-                let Ok((mut s, _)) = listener.accept() else {
-                    return;
-                };
-                let mut buf = [0u8; 8192];
-                drop(s.read(&mut buf));
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    payload.len()
-                );
-                drop(s.write_all(head.as_bytes()));
-                drop(s.write_all(payload.as_bytes()));
-            }
-        });
-        let rpc = HttpRpc::new(format!("http://{address}"))
-            .await
-            .expect("loopback endpoint");
+        let node = scripted_daemon(vec![
+            fake_owner::ok_json(error_body.as_bytes()),
+            fake_owner::ok_json(version_reply(|_| {}).as_bytes()),
+        ]);
+        let rpc = node.transport();
         let client = DaemonClient::verifying(rpc, mainnet_expectation());
         let first = client.ensure_identity().await;
         assert!(

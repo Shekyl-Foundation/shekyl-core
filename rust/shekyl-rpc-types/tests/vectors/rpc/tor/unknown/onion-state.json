@@ -17,7 +17,8 @@
     "onion": {
       "state": "rotating",
       "age": 3,
-      "cause": null
+      "cause": null,
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

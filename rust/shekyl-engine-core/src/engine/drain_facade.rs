@@ -24,7 +24,7 @@
 //! - **No `fee` parameter (P-lane fee-uniformity CONTRACT PIN).** The fee is
 //!   the canonical `P`-lane floor, quoted internally from the **same**
 //!   function the bond post uses
-//!   ([`p_lane_floor_fee`]) — a
+//!   ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)) — a
 //!   user fee control would be a wallet fingerprint in a cleartext field.
 //! - **No `destination` parameter.** The dispatch seam pins the principal
 //!   output to the wallet's own principal address (T-DS-3); the façade adds nothing a
@@ -45,16 +45,16 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::bond_orchestrator::p_lane_floor_fee;
 use super::drain_dispatch::DrainRequestError;
 use super::drain_orchestrator::DrainIntent;
 use super::drain_orchestrator::{DrainError, DrainOrchestrationError};
-use super::fee_policy::FeeEstimatorError;
+use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
+use super::spend_readiness::unserved;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
@@ -177,6 +177,23 @@ pub enum DrainToPrincipalError {
         /// The violated bound (atomic units per weight).
         bound: u64,
     },
+    /// The wallet's signer refused the drain: `-29119`, or the code of the
+    /// fault the user can act on. Nothing was sent.
+    #[error("the signer refused the drain: {0}")]
+    Signer(shekyl_tx_builder::SignFault),
+    /// The node named its own remedy. The fault is the sentence.
+    #[error("{0}")]
+    Daemon(shekyl_rpc_client::DaemonFault),
+    /// A persona output the drain would spend is not ready yet: the curve
+    /// tree has not resolved it, because the tree has not reached its drain.
+    /// The wallet's outputs are registered when it loads and at each refresh,
+    /// and a spend never registers one (`CA-7`), so the drain waits while the
+    /// tree catches up. Transient; retry after the wallet syncs (`-29111`,
+    /// the send path's "not spendable yet, still syncing").
+    /// Never folded into [`Self::Unanchorable`] (the reference, not an
+    /// input) or [`Self::State`] (not a fault).
+    #[error("a persona output is not ready to spend yet; the wallet is still syncing")]
+    Syncing,
     /// A non-transient engine fault: a sealed-state read, a corrupted
     /// resident key, the curve-tree actor, or the assembly itself. Fail
     /// closed; not retryable by waiting.
@@ -204,6 +221,9 @@ pub enum DrainToPrincipalError {
 
 impl From<DrainRequestError> for DrainToPrincipalError {
     fn from(e: DrainRequestError) -> Self {
+        if let Some(fault) = e.sign_fault() {
+            return Self::Signer(fault);
+        }
         match e {
             DrainRequestError::NotStaker => Self::NotStaker,
             DrainRequestError::Stake(e) => Self::State {
@@ -220,6 +240,10 @@ impl From<DrainRequestError> for DrainToPrincipalError {
             // prior disposition (the failure was `State` before) — retyping
             // `drain_to_principal`'s daemon-outage remedy is its own concern,
             // not the exit lane's.
+            DrainRequestError::Target(fault) => Self::Daemon(fault),
+            // A plain miss keeps the prior disposition (it was `State`
+            // before the tip read grew its own arm). A channel fault does
+            // not: its sentence is the remedy.
             DrainRequestError::DaemonUnreachable { context, detail } => {
                 Self::State { context, detail }
             }
@@ -238,6 +262,9 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 DrainOrchestrationError::Plan(e) => Self::Refused {
                     detail: e.to_string(),
                 },
+                // What the tree cannot serve yet, an input or the reference,
+                // is still syncing: the send's remedy (`CA-7`).
+                DrainOrchestrationError::Tree(e) if unserved(&e).is_some() => Self::Syncing,
                 DrainOrchestrationError::Tree(e) => Self::State {
                     context: "curve tree",
                     detail: format!("{e:?}"),
@@ -246,6 +273,14 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                     context: "drain assembly",
                     detail: e.to_string(),
                 },
+                DrainOrchestrationError::Fee(
+                    super::fee_policy::FeeEstimatorError::DaemonFeeUnreasonable(v),
+                ) => Self::FeeUnreasonable {
+                    reason: v.reason(),
+                    rate: v.rate(),
+                    bound: v.bound(),
+                },
+                DrainOrchestrationError::Fee(e) => Self::FeeEstimate(e),
                 // Unreachable through this façade (it only ever sends a
                 // `Payment` intent — the structural test pins that); mapped
                 // for totality, as a defect rather than a user remedy.
@@ -352,15 +387,15 @@ where
             return Err(DrainToPrincipalError::InFlight);
         }
 
-        // Canonical P-lane floor fee — the same function the bond post
-        // quotes, preserving the -29109 vs -29102 remedy split.
-        let fee = p_lane_floor_fee(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| DrainToPrincipalError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
-        )
-        .map_err(|e| match e {
+        // The daemon's fee snapshot, validated here so a refused answer and a
+        // failed query keep their remedies (-29109 vs -29102). The drain is
+        // priced from it on its own weight once its selection is known
+        // (`PLaneShape` over `PLaneLeg::Drain` in the pipeline).
+        let fee_estimates = daemon
+            .get_fee_estimates()
+            .await
+            .map_err(|e| DrainToPrincipalError::FeeEstimate(map_daemon_engine_fee_error(e)))?;
+        let fee_estimates = ValidatedFeeEstimates::try_new(fee_estimates).map_err(|e| match e {
             FeeEstimatorError::DaemonFeeUnreasonable(v) => DrainToPrincipalError::FeeUnreasonable {
                 reason: v.reason(),
                 rate: v.rate(),
@@ -377,7 +412,7 @@ where
             self_arc,
             identity.p_slot,
             DrainIntent::Payment(payment),
-            fee,
+            fee_estimates,
             &witness,
         )
         .await?;
@@ -402,7 +437,9 @@ mod tests {
     use super::super::drain_dispatch::DrainRequestError;
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError};
     use super::DrainToPrincipalError;
+    use crate::engine::curve_tree_actor::CurveTreeHandleError;
     use crate::engine::Engine;
+    use shekyl_curve_tree::ClientError;
 
     /// The façade's structural pins, `drain_dispatch`-tripwire style (comment
     /// lines stripped so module docs cannot satisfy a negative guard):
@@ -451,8 +488,17 @@ mod tests {
             "the SP-R0 production witness mint"
         );
         assert!(
-            code.contains("p_lane_floor_fee("),
-            "the fee must be the shared canonical P-lane floor quote"
+            code.contains("ValidatedFeeEstimates::try_new(fee_estimates)")
+                && !code.contains("fee_from_weight")
+                && !code.contains("p_lane_floor_fee("),
+            "the façade validates the fee snapshot and prices nothing itself: the drain \
+             pays the shared P-lane floor fee on its own weight (`PLaneLeg::Drain` in \
+             the pipeline), never a fee of the façade's own"
+        );
+        let orchestrator = include_str!("drain_orchestrator.rs");
+        assert!(
+            orchestrator.contains("PLaneShape::new(PLaneLeg::Drain,"),
+            "the drain pipeline prices the drain through the shared P-lane fee"
         );
         assert!(
             code.contains("Engine::submit_drain("),
@@ -461,7 +507,7 @@ mod tests {
         assert!(
             code.contains("DrainIntent::Payment(")
                 && !code.contains("TerminalSweep")
-                && !code.contains("TerminalExitObserved"),
+                && !code.contains("NoExitOwed"),
             "this façade sends the user-target Payment intent ONLY — the \
              terminal sweep and its witness mint belong to collect_unstaked \
              (unstake_facade), whose exited-persona resolution this \
@@ -498,6 +544,40 @@ mod tests {
             DrainToPrincipalError::Unanchorable { .. }
         ));
 
+        // What the tree cannot serve yet is still syncing, not a state
+        // fault (`CA-7`): an input it has not registered, one registered
+        // whose position has not resolved, and a reference its ring no
+        // longer holds. Any other tree refusal stays a fault.
+        let gindex = shekyl_curve_tree::Gindex::from_raw(7);
+        let output_key = shekyl_curve_tree::OneTimePubkey::from_bytes([1; 32]);
+        for declined in [
+            ClientError::OutputNotRegistered { gindex, output_key },
+            ClientError::OutputNotDrained { gindex, output_key },
+            ClientError::ReferenceBelowSnapshotRing {
+                height: shekyl_curve_tree::BlockHeight::from_raw(9),
+                oldest: shekyl_curve_tree::BlockHeight::from_raw(10),
+            },
+        ] {
+            let syncing: DrainToPrincipalError = DrainRequestError::Drain(
+                DrainOrchestrationError::Tree(CurveTreeHandleError::Client(declined)),
+            )
+            .into();
+            assert!(matches!(syncing, DrainToPrincipalError::Syncing));
+        }
+        let poisoned: DrainToPrincipalError = DrainRequestError::Drain(
+            DrainOrchestrationError::Tree(CurveTreeHandleError::Client(ClientError::Poisoned)),
+        )
+        .into();
+        assert!(matches!(poisoned, DrainToPrincipalError::State { .. }));
+        // A hole in the ring is not a reference the ledger will move past.
+        let hole: DrainToPrincipalError = DrainRequestError::Drain(DrainOrchestrationError::Tree(
+            CurveTreeHandleError::Client(ClientError::SnapshotRingHole {
+                height: shekyl_curve_tree::BlockHeight::from_raw(9),
+            }),
+        ))
+        .into();
+        assert!(matches!(hole, DrainToPrincipalError::State { .. }));
+
         let zero: DrainToPrincipalError =
             DrainRequestError::Drain(DrainOrchestrationError::Plan(DrainError::EmptyRequest))
                 .into();
@@ -512,7 +592,7 @@ mod tests {
         );
     }
 
-    use crate::engine::test_support::{activate_persona, non_staker_engine, staker_engine};
+    use crate::engine::test_support::{non_staker_engine, serve_persona, staker_engine};
 
     /// This suite's deterministic-seed multiplier (`test_support::fixed_seed`).
     const SEED_MULT: u8 = 7;
@@ -585,7 +665,7 @@ mod tests {
         use shekyl_types::PSlot;
 
         let (_tmp, engine) = staker_engine(3, SEED_MULT).await;
-        activate_persona(&engine, 3).await;
+        serve_persona(&engine, 3).await;
         let engine = Arc::new(RwLock::new(engine));
 
         // Seal a live drain for the active persona, exactly as the dispatch

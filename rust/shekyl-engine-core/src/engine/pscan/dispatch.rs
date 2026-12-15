@@ -27,24 +27,69 @@
 //! envelope committed by one atomic file write; the reservation is derived,
 //! never stored, so no torn seal-vs-reservation state is representable.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_archival_retention::ARCHIVAL_REORG_DEPTH_BLOCKS;
-use shekyl_engine_state::pending_post_block::{end_date, EndedRelease, RecordKind, TerminalCause};
+use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind, TerminalCause};
 
+pub(crate) use super::dispatch_config::DispatchConfig;
 pub(crate) use super::end_date::{terminal_cause, REFERENCE_MAX_AGE};
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
 use shekyl_standoff::draw::bounded_uniform;
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, PCanonicalId};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio_util::sync::CancellationToken;
 
+use crate::engine::bond_plan::FundingPlace;
 use crate::engine::pending_post_gate::{Coverage, PendingPostGate};
 use crate::engine::stake_timing::OsRngGapAdapter;
 
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::{BroadcastTimelineObserver, TimelineEvent};
+
+/// The WI-4 §19.8.1 sealing run's seeding seam: the harness adds its
+/// synthetic posts inside the tick's select seal, at the tip that tick
+/// reads, so no block can land between a seed and the tick that sends it
+/// (Rick, 2026-12-08). A synthetic post cannot be re-signed, so one seeded
+/// against a count the tick no longer reads would never be selected.
+/// `test` and `gf7-hooks` only, like the rest of the sealing seam: a
+/// production build carries no seeder and no call to one.
+#[cfg(all(test, feature = "gf7-hooks"))]
+pub(crate) trait SealingSeeder: Send {
+    /// Seal the harness's next posts into `block` at `tip`, through the
+    /// block's own admission. Returns whether the block changed.
+    fn seed(
+        &mut self,
+        block: &mut shekyl_engine_state::pending_post_block::PendingPostBlock,
+        tip: ChainCount,
+    ) -> bool;
+
+    /// Whether a post at `slot` is this measurement's subject.
+    ///
+    /// The measurement sends those posts with no serving host. Every other
+    /// slot is the wallet's, and the onion gate stands
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4).
+    fn sends_without_host(&self, slot: PSlot) -> bool;
+}
+
+/// Whether the post at `slot` may leave this tick.
+///
+/// Production asks the signer, which reads the serving lane: the onion is
+/// up, or the post waits (`SINGLE_STAKE_ENTRY.md` SV-Q4). The sealing
+/// measurement names the slots it sends with no host; that predicate is
+/// the seeder's, and it is absent from a production build.
+fn post_may_leave<G: BondPlanSigner>(signer: &G, slot: PSlot) -> bool {
+    signer.onion_confirmed(slot)
+}
+
+#[cfg(all(test, feature = "gf7-hooks"))]
+fn post_may_leave_measured<G: BondPlanSigner>(
+    signer: &G,
+    seeder: Option<&dyn SealingSeeder>,
+    slot: PSlot,
+) -> bool {
+    post_may_leave(signer, slot) || seeder.is_some_and(|s| s.sends_without_host(slot))
+}
 
 use crate::engine::bond_assembly::PBoundBytes;
 use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitSuccess, SubmitterError};
@@ -52,17 +97,22 @@ use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitSuccess, 
 // The sealed-block store and its locked write path live in
 // `pscan/pending_store.rs`; the driver is one of its writers.
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
+// Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
+use super::dispatch_select::select_dispatch_candidate;
+// The plan half of the tick (BD-Q3): the signing seam, what to sign, the
+// endings decided from the scan's evidence.
+use super::plan_tick::{
+    funding_fates_resending, plan_pass, report_plan_endings, sign_due, PlanPass,
+};
+pub(crate) use super::plan_tick::{BondPlanSigner, TickOutcome};
 
 // ---------------------------------------------------------------------------
 // The broadcast seam
 // ---------------------------------------------------------------------------
 
 /// The driver's submit seam: `P`-bound bytes in, verdict out. The production
-/// impl routes through `BroadcastSubmitter::submit_bound` (the single choke
-/// path; posture → submitter binding per `for_posture`); tests script
-/// verdicts. Per-dispatch construction is the impl's concern — under the ②
-/// posture each persona gets its own circuit-bound submitter (D1
-/// independent-submitter invariant), which is invisible at this seam.
+/// implementation hands durable bytes to the wallet's node through
+/// `BroadcastSubmitter::submit_bound`. Tests supply the verdict.
 pub(crate) trait BondBroadcast: Send + Sync + 'static {
     /// Submit the bound bytes; the pairing check and transport live behind
     /// the seam.
@@ -70,71 +120,6 @@ pub(crate) trait BondBroadcast: Send + Sync + 'static {
         &self,
         handoff: crate::engine::transaction_submitter::BoundForSend,
     ) -> impl std::future::Future<Output = Result<SubmitSuccess, BroadcastSubmitError>> + Send;
-}
-
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
-
-/// The reservation-stall alarm horizon, in blocks past the tip a record was
-/// first dispatched at (`Dispatched::at`). A dispatched claim, drain or exit
-/// whose reservation has not settled after this many blocks raises the
-/// operator alarm once per session.
-///
-/// It no longer governs bond posts (WR-Q3): a post's end date,
-/// `reference_height + FCMP_REFERENCE_BLOCK_MAX_AGE`, always comes first,
-/// and the driver stops sending at it. The rationale below was written for
-/// the post and still sizes this horizon against the confirmation floor.
-///
-/// **Default rationale (rule 75), resolving `ARCHIVAL_BOND_WI3_DISPATCH.md`
-/// §6(b).** §6(b) proposed reusing the submit-watchdog's escape horizon;
-/// verification at source rejects that: the watchdog's block ceiling
-/// (`WatchdogConfig::production`, the dispatched proof's life minus one block)
-/// measures a probe of bytes still in the pool, but the pscan cannot confirm
-/// a reservation until it is **reorg-deep** — at least
-/// [`ARCHIVAL_REORG_DEPTH_BLOCKS`] (720) blocks behind tip — so a normally-mined
-/// record would trip the watchdog's horizon before confirmation is
-/// *possible*, a guaranteed false alarm. The bound here is derived instead,
-/// with `P`'s own constants:
-///
-/// - *Lower bound:* strictly above `ARCHIVAL_REORG_DEPTH_BLOCKS` (720, the
-///   confirmation floor) plus ordinary mine latency and a sweep cadence of
-///   slack — anything lower alarms on the normal path.
-/// - *What lies past it:* a dispatched transaction mines within
-///   `PROOF_VALIDITY_HORIZON` (94) blocks of its build or never — after
-///   that its reference has left the window and the pool removes it
-///   (CEN-M10). So a reservation still unsettled at 720 + 94 = 814 blocks
-///   cannot settle; an alarm past that is late, never false.
-///
-/// The default is the confirmation floor plus a 25 % margin: 900 blocks
-/// (~30 h at 120 s), above both.
-pub(crate) const DISPATCH_ALARM_HORIZON_BLOCKS: u64 =
-    ARCHIVAL_REORG_DEPTH_BLOCKS + ARCHIVAL_REORG_DEPTH_BLOCKS / 4;
-
-/// Tuning knobs for the dispatch driver.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DispatchConfig {
-    /// Blocks past `Dispatched::at` after which an unsettled claim, drain or
-    /// exit raises the reservation-stall alarm. Production is
-    /// [`DISPATCH_ALARM_HORIZON_BLOCKS`]; see its rationale.
-    pub alarm_horizon_blocks: BlockCount,
-    /// Upper bound (exclusive) of the send-time dispersal draw (§3.2
-    /// part 3): each dispatch sleeps `U[0, bound)` before the submit call,
-    /// decorrelating the send from the sweep's tick phase. Production is
-    /// the sweep cadence; `Duration::ZERO` disables the sleep (tests).
-    pub dispersal_bound: Duration,
-}
-
-impl DispatchConfig {
-    /// The production config: the derived alarm horizon + a dispersal draw
-    /// spanning the sweep cadence (the tick interval is exactly the phase
-    /// window the draw must cover).
-    pub(crate) fn production(tick_interval: Duration) -> Self {
-        Self {
-            alarm_horizon_blocks: BlockCount::from_raw(DISPATCH_ALARM_HORIZON_BLOCKS),
-            dispersal_bound: tick_interval,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -152,58 +137,6 @@ pub(crate) enum DispatchError {
     /// `source()` chain.
     #[error("sealing the pending-post block failed: {0}")]
     Store(#[source] Box<dyn std::error::Error + Send + Sync>),
-}
-
-// ---------------------------------------------------------------------------
-// Selection (pure — gates 1 and 2)
-// ---------------------------------------------------------------------------
-
-/// The pure due-count arithmetic (§3.1): `due = anchor_t0 +
-/// bond_post_offset_blocks` on the dispatch count clock. Saturating: a
-/// plan whose offset overflows the count space can only push due *later*
-/// (monotone noise), never wrap to "due immediately". The offset's type
-/// is pinned on [`PendingBondPost::bond_post_offset_blocks`].
-fn due_count(post: &PendingBondPost) -> ChainCount {
-    post.anchor_t0.saturating_add(post.bond_post_offset_blocks)
-}
-
-/// Select the single post to dispatch this tick, or `None` (§3.2 part 2).
-///
-/// Candidates are live posts whose due count has arrived at `tip`, that saw
-/// no terminal verdict, and whose transaction can still land:
-///
-/// - [`PendingPostState::Pending`] — the first dispatch;
-/// - [`PendingPostState::Dispatched`] — the byte-identical resubmit probe,
-///   unless the persona is **held** (a success-equivalent verdict was
-///   observed this session; the record is awaiting pscan confirmation and
-///   resending adds nothing — F31 early-returns, F40 re-claims).
-///
-/// Excluded, durably: a post with a **terminal verdict recorded** (BD-Q3
-/// Rule 2), held to its end date and never resent; and a post **past its end
-/// date** (WR-Q3), first send included. `tip.next_height()` is the earliest
-/// height a send can land at, and past [`end_date`] every daemon refuses the
-/// reference: the send would waste traffic and show one origin re-offering
-/// dead bytes. The scan's own frontier, not the tip, decides the release.
-///
-/// Ordering: lowest due count; ties broken by lowest `anchor_t0`, then
-/// persona id — pinned so a catch-up backlog replays deterministically. The
-/// posts left behind wait for subsequent ticks (one-per-tick: co-launching a
-/// backlog links the wallet's personas by simultaneity).
-fn select_dispatch_candidate<'a>(
-    posts: &'a [PendingBondPost],
-    tip: ChainCount,
-    held: &BTreeSet<PCanonicalId>,
-) -> Option<&'a PendingBondPost> {
-    posts
-        .iter()
-        .filter(|p| due_count(p) <= tip)
-        .filter(|p| p.terminal.is_none())
-        .filter(|p| tip.next_height() <= end_date(p.reference_height, REFERENCE_MAX_AGE))
-        .filter(|p| match p.state {
-            PendingPostState::Pending => true,
-            PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
-        })
-        .min_by_key(|p| (due_count(p), p.anchor_t0, p.persona))
 }
 
 // ---------------------------------------------------------------------------
@@ -243,6 +176,11 @@ pub(crate) struct TickEvidence<'a> {
     /// record's end date: every block that could include the record is then
     /// scanned, so a record that landed has already been retired above.
     pub(crate) scanned_through: Option<BlockHeight>,
+    /// Where each output of `live_funding` sits: a plan's due (BD-Q2) and an
+    /// ended plan's drained check read it.
+    pub(crate) funding: &'a BTreeMap<GlobalOutputIndex, FundingPlace>,
+    /// Personas the sealed scan has durably retired.
+    pub(crate) retired: &'a BTreeSet<PCanonicalId>,
 }
 
 /// The sweep-facing seam for the end-of-sweep dispatch tick: the driving
@@ -257,7 +195,7 @@ pub(crate) trait DispatchTick: Send + 'static {
         tip: ChainCount,
         evidence: TickEvidence<'_>,
         cancel: &CancellationToken,
-    ) -> impl std::future::Future<Output = Result<(), DispatchError>> + Send;
+    ) -> impl std::future::Future<Output = Result<TickOutcome, DispatchError>> + Send;
 }
 
 /// The no-dispatch no-op — for pscan loop tests that exercise the scan and
@@ -268,8 +206,8 @@ impl DispatchTick for () {
         _tip: ChainCount,
         _evidence: TickEvidence<'_>,
         _cancel: &CancellationToken,
-    ) -> Result<(), DispatchError> {
-        Ok(())
+    ) -> Result<TickOutcome, DispatchError> {
+        Ok(TickOutcome::default())
     }
 }
 
@@ -284,8 +222,14 @@ struct TickPlan {
     reservation_alarms: Vec<(ReservationKind, PCanonicalId, ChainCount)>,
     /// Records released at their end date this tick, with their outcomes.
     ended: EndedRelease,
-    /// The post sealed as `Dispatched` this tick (a clone of the sealed
-    /// record) and its post-transition attempt count.
+    /// What the plan half decided ([`PlanPass`]).
+    plans: PlanPass,
+}
+
+/// What the second locked pass decided: the post marked `Dispatched` this
+/// tick (a clone of the sealed record) and its attempt count, and whether
+/// the seal it was marked in is covered.
+struct MarkPlan {
     dispatched: Option<(PendingBondPost, u32)>,
 }
 
@@ -328,9 +272,12 @@ impl ReservationKind {
 /// The block-timed dispatch driver. Owned by the pscan task; [`Self::on_tick`]
 /// runs at the end of every sweep tick against the tip the sweep already
 /// fetched (§3.1 — no new network read, no separate timer task).
-pub(crate) struct DispatchDriver<S, T> {
+pub(crate) struct DispatchDriver<S, T, G> {
     store: PendingPostStore<S>,
     broadcast: T,
+    /// The engine-side signing seam: signs a due stake, drains an ended
+    /// persona, retires its slot.
+    signer: G,
     config: DispatchConfig,
     /// Personas whose last submit this session returned a success-equivalent
     /// verdict (`Accepted` / `AlreadyInPool` / `AlreadyInChain`): the bytes
@@ -345,33 +292,51 @@ pub(crate) struct DispatchDriver<S, T> {
     /// Bond posts have no such alarm: their end date ends them first
     /// (WR-Q3), and the `expired` outcome is their operator signal.
     alarmed_reservations: BTreeSet<(ReservationKind, PCanonicalId)>,
+    /// Funding sends offered to the daemon again this session (SV-Q2's W2
+    /// resubmit): once each, so a refused send is not re-offered every tick.
+    resent_this_session: BTreeSet<TxHash>,
     /// GF-7 timeline seam (hooks-spec §3/§4 discipline): production injects
     /// [`NoOpObserver`](shekyl_standoff::gf7::NoOpObserver); only the sim
     /// wires a recording observer.
     #[cfg(feature = "gf7-hooks")]
     observer: Box<dyn BroadcastTimelineObserver>,
+    /// The sealing run's seeder ([`SealingSeeder`]); `None` everywhere else.
+    #[cfg(all(test, feature = "gf7-hooks"))]
+    seeder: Option<Box<dyn SealingSeeder>>,
 }
 
-impl<S: PendingSealStore, T: BondBroadcast> DispatchDriver<S, T> {
-    /// Build the driver over the sealed-block store and the broadcast seam.
+impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchDriver<S, T, G> {
+    /// Build the driver over the sealed-block store, the broadcast seam and
+    /// the signing seam.
     /// `gate` is the engine-held, per-wallet pending-post gate (see
     /// [`PendingPostStore`]): the driver's store and the WI-2 assemble path
     /// share its one lock so their two write cadences cannot race.
     pub(crate) fn new(
         seal: S,
         broadcast: T,
+        signer: G,
         config: DispatchConfig,
         gate: Arc<PendingPostGate>,
     ) -> Self {
         Self {
             store: PendingPostStore::new(seal, gate),
             broadcast,
+            signer,
             config,
             held_this_session: BTreeSet::new(),
             alarmed_reservations: BTreeSet::new(),
+            resent_this_session: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]
             observer: Box::new(shekyl_standoff::gf7::NoOpObserver),
+            #[cfg(all(test, feature = "gf7-hooks"))]
+            seeder: None,
         }
+    }
+
+    /// Install the sealing run's seeder (WI-4 §19.8.1 seam only).
+    #[cfg(all(test, feature = "gf7-hooks"))]
+    pub(crate) fn set_seeder(&mut self, seeder: Box<dyn SealingSeeder>) {
+        self.seeder = Some(seeder);
     }
 
     /// Replace the GF-7 observer (sim wiring only; hooks-spec §4).
@@ -401,7 +366,9 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchDriver<S, T> {
     }
 }
 
-impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T> {
+impl<S: PendingSealStore, T: BondBroadcast, G: BondPlanSigner> DispatchTick
+    for DispatchDriver<S, T, G>
+{
     /// Run one dispatch tick (§3.2–§3.6), at the end of a pscan sweep.
     ///
     /// `tip` is the sweep's own `tip_height()` read. Clock trust (R2-1):
@@ -435,17 +402,21 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
         tip: ChainCount,
         evidence: TickEvidence<'_>,
         cancel: &CancellationToken,
-    ) -> Result<(), DispatchError> {
+    ) -> Result<TickOutcome, DispatchError> {
         // -- Phase 1: one locked read-modify-seal pass ----------------------
         // Retire + alarm-scan + select + mark, sealed as ONE write (the
         // retire's byte-prune + reservation release and the dispatch
         // transition land in the same atomic seal — R2-2/R2-4 single-blob
         // discipline). Session sets are read inside, mutated after (the
         // closure is sync; the sets are this driver's own fields).
-        let held = &self.held_this_session;
+        let fates =
+            funding_fates_resending(&self.store, &self.signer, &mut self.resent_this_session)
+                .await?;
+
         let reservation_alarmed = &self.alarmed_reservations;
         let horizon = self.config.alarm_horizon_blocks;
-        let (plan, covered) = self
+        let at = tip.tip().unwrap_or(BlockHeight::from_raw(0));
+        let (plan, _covered) = self
             .store
             .mutate_covering(|block, coverage| {
                 let mut changed = false;
@@ -514,25 +485,17 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
                     })
                     .collect();
 
-                // Select + mark (§3.2 part 2 / §3.3 step 2): at most one,
-                // deterministic order, sealed as `Dispatched` BEFORE any
-                // send. Only from a seal a save confirmed in this process
-                // covers (Rick, 2026-11-19): an uncovered seal's records
-                // are neither marked nor sent, so a volume that cannot
-                // confirm a save does not spend one per tick on them.
-                let candidate = (coverage == Coverage::Covered)
-                    .then(|| select_dispatch_candidate(block.posts(), tip, held))
-                    .flatten()
-                    .map(|p| p.persona);
-                let dispatched = candidate.map(|persona| {
-                    // `mark_dispatched` returns the transitioned post from the
-                    // same lookup it mutates — no second scan to re-find it.
-                    let (attempts, post) = block
-                        .mark_dispatched(&persona, tip)
-                        .expect("selected candidate is a live post by construction");
-                    changed = true;
-                    (post.clone(), attempts)
-                });
+                // The plan half (BD-Q3); signing only from a covered seal.
+                let (plans_changed, plans) = plan_pass(
+                    block,
+                    &evidence,
+                    &fates,
+                    coverage == Coverage::Covered,
+                    self.config.reorg_depth,
+                    tip,
+                    at,
+                );
+                changed |= plans_changed;
 
                 (
                     changed,
@@ -541,7 +504,7 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
                         settled,
                         reservation_alarms,
                         ended,
-                        dispatched,
+                        plans,
                     },
                 )
             })
@@ -637,9 +600,70 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
             }
         }
 
-        // -- Phase 3: the single dispatch (dispersal → emit → send) ---------
-        let Some((post, attempts)) = plan.dispatched else {
-            return Ok(());
+        report_plan_endings(&self.signer, &plan.plans).await;
+        let tick_outcome = TickOutcome {
+            retire: plan.plans.drained.clone(),
+        };
+
+        // -- Phase 3: sign a due stake (outside the pending lock) -------------
+        if let Some(target) = plan.plans.sign {
+            sign_due(&self.store, &self.signer, target, tip, at, cancel).await?;
+        }
+
+        // -- Phase 4: select + mark (§3.2 part 2 / §3.3 step 2) ---------------
+        // At most one, deterministic order, sealed as `Dispatched` BEFORE any
+        // send, and only from a covered seal (Rick, 2026-11-19): an uncovered
+        // seal's records are neither marked nor sent. A post signed in phase 3
+        // is selected here, so it goes out in the tick it was signed in.
+        let held = &self.held_this_session;
+        let signer = &self.signer;
+        #[cfg(all(test, feature = "gf7-hooks"))]
+        let seeder = &mut self.seeder;
+        let (mark, covered) = self
+            .store
+            .mutate_covering(|block, coverage| {
+                // The sealing run seeds here, at this tick's tip, from a
+                // covered seal, so what it seeds is selectable below.
+                #[cfg(all(test, feature = "gf7-hooks"))]
+                let seeded = coverage == Coverage::Covered
+                    && seeder.as_mut().is_some_and(|s| s.seed(block, tip));
+                #[cfg(not(all(test, feature = "gf7-hooks")))]
+                let seeded = false;
+                let candidate = (coverage == Coverage::Covered)
+                    .then(|| {
+                        select_dispatch_candidate(block.posts(), tip, held, |slot| {
+                            // Production: the onion is up. The measurement's
+                            // own slots are the seeder's answer, not a hole
+                            // in this gate.
+                            #[cfg(all(test, feature = "gf7-hooks"))]
+                            {
+                                post_may_leave_measured(signer, seeder.as_deref(), slot)
+                            }
+                            #[cfg(not(all(test, feature = "gf7-hooks")))]
+                            post_may_leave(signer, slot)
+                        })
+                    })
+                    .flatten()
+                    .map(|p| p.persona);
+                let dispatched = candidate.map(|persona| {
+                    // `mark_dispatched` returns the transitioned post from the
+                    // same lookup it mutates — no second scan to re-find it.
+                    let (attempts, post) = block
+                        .mark_dispatched(&persona, tip)
+                        .expect("selected candidate is a live post by construction");
+                    (post.clone(), attempts)
+                });
+                (dispatched.is_some() || seeded, MarkPlan { dispatched })
+            })
+            .await
+            .map_err(|e| DispatchError::Store(Box::new(e)))?;
+
+        // -- Phase 5: the single send; an owed drain only on a tick with no post
+        let Some((post, attempts)) = mark.dispatched else {
+            if let Some((p_slot, persona)) = plan.plans.drain_owed {
+                self.signer.drain_ended(p_slot, persona).await;
+            }
+            return Ok(tick_outcome);
         };
         // The mark's own save uncovered the seal: it was not confirmed, so
         // the record a power loss could take is not sent. It stays
@@ -651,7 +675,7 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
                 "bond-post dispatch: the pending records' save is not confirmed; nothing \
                  was sent, and the post goes out once a save of them confirms"
             );
-            return Ok(());
+            return Ok(tick_outcome);
         };
 
         // Send-time dispersal (§3.2 part 3): an independently drawn uniform
@@ -664,9 +688,28 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
             let delay_ms = bounded_uniform(&mut OsRngGapAdapter, bound_ms - 1);
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => return Ok(()),
+                () = cancel.cancelled() => return Ok(tick_outcome),
                 () = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
             }
+        }
+
+        // The post gate again, at the send (SV-Q4). The selection's
+        // confirmation was spent under the pending lock, and the dispersal
+        // sleep has passed since: a confirmation says nothing about a later
+        // moment. A post whose onion is not confirmed now stays `Dispatched`
+        // (maybe sent, which is safe) and goes out from a later tick that
+        // finds it confirmed.
+        #[cfg(all(test, feature = "gf7-hooks"))]
+        let may_leave = post_may_leave_measured(&self.signer, self.seeder.as_deref(), post.p_slot);
+        #[cfg(not(all(test, feature = "gf7-hooks")))]
+        let may_leave = post_may_leave(&self.signer, post.p_slot);
+        if !may_leave {
+            tracing::debug!(
+                attempts,
+                "bond-post dispatch: the persona's onion was not confirmed at the send; \
+                 the post waits for a tick that finds it confirmed"
+            );
+            return Ok(tick_outcome);
         }
 
         // GF-7 emission (§3.7): at the submit call site, after the dispersal
@@ -689,7 +732,7 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
             ))
             .await;
 
-        // -- Phase 4: outcome handling (§3.4) --------------------------------
+        // -- Phase 6: outcome handling (§3.4) --------------------------------
         match outcome {
             // Accepted / F31 in-pool: network-exposed, not settled. Hold
             // further resubmits; the pscan's own observation retires it.
@@ -708,11 +751,6 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
                      own reorg-deep confirmation (the claim never releases the reservation)"
                 );
             }
-            // Terminal verify rejection: fail loud, stop resending. Remove
-            // the record — the byte-prune and the reservation release are
-            // the same seal (R2-4) — and surface the alarm. No automatic
-            // re-assembly (§3.6: a rejection-driven re-assemble loop is a
-            // probe amplifier for a malicious daemon).
             // Terminal verify rejection (BD-Q3 Rule 2): stop sending, keep
             // the record AND its reservation, and record the cause in one
             // seal. From the first submit the daemon holds valid bytes: a
@@ -788,7 +826,7 @@ impl<S: PendingSealStore, T: BondBroadcast> DispatchTick for DispatchDriver<S, T
                 );
             }
         }
-        Ok(())
+        Ok(tick_outcome)
     }
 }
 

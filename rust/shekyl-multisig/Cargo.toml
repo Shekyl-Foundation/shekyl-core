@@ -35,6 +35,9 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 # enforces the "no transport" ban.
 shekyl-address = { path = "../shekyl-address" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
+# The group ledger's coins (`GroupCoin`): the derivation reads a member's
+# coins from it (R-30). A persisted-state crate; no transport.
+shekyl-engine-state = { path = "../shekyl-engine-state" }
 # Every input's pseudo-out blind, the last balancing the outputs' masks
 # (`PseudoOutBlinds::from_intent`).
 shekyl-ct-balance = { path = "../shekyl-ct-balance" }
@@ -57,6 +60,9 @@ shekyl-wire = { path = "../shekyl-wire" }
 shekyl-tx-builder = { path = "../shekyl-tx-builder" }
 shekyl-bulletproofs = { path = "../shekyl-bulletproofs" }
 shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
+# Constant-time leaf-chunk membership in the spend derivation (`CA-7`).
+# Already in the graph through `shekyl-fcmp` and `shekyl-tx-builder`.
+subtle = { version = "2.4", default-features = false }
 shekyl-curve-io = { path = "../shekyl-curve-io" }
 rand = "0.8"
 serde = { workspace = true }
@@ -71,9 +77,12 @@ zeroize = { workspace = true }
 serde_json = "1"
 
 [dev-dependencies]
+# R-34: tests read one output position at a time (`TxKey::output_positions`),
+# which exists only under TEST_ONLY `test-utils`.
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["test-utils"] }
 # `tests/`: the spend end to end, from a dealt group's member files and slice
 # 1's outputs, through the ceremony into a transaction.
-ciphersuite = "0.4"
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }
 shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 # The ceremony gate checks the scheme-2 weight prediction against the real

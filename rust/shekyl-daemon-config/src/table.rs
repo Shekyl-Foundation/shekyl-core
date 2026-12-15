@@ -10,10 +10,11 @@
 //! never added here (rule 83). The REJECTED and RESERVED rows are contract
 //! entries (IG-10): never accepted, never in help, and never deleted as dead.
 
+use shekyl_logging::subsystem::{names, Subsystem, NAMES};
 use shekyl_network::{Lever, Staging};
 use shekyl_options::{
-    Default, DevGate, Dimension, EndpointRule, Grant, KeyRule, Kind, NameRule, PeerRule, Row,
-    Surface, Table, Visibility,
+    Default, DevGate, Dimension, EndpointRule, Grant, Kind, MapKeys, NameRule, PeerRule, Row,
+    Surface, Table, Takes, Visibility,
 };
 
 /// The five log levels, as `log-level` and `log-category` spell them.
@@ -45,10 +46,53 @@ pub fn runtime_owner(name: &str) -> Option<RuntimeOwner> {
     }
 }
 
+/// A switch that ends the process before it is the running node. On
+/// Windows these run at the administrator's console even when `service`
+/// is also given: the service manager's dispatcher is for a start that
+/// stays up (RT-W14 D1). The grammar does not know which switches exit,
+/// so the set lives beside the table, as [`RuntimeOwner`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConsoleSession {
+    /// `help`.
+    Help,
+    /// `version`.
+    Version,
+    /// `config-verify`.
+    ConfigVerify,
+    /// `rpc-console-key-reset`.
+    ConsoleKeyReset,
+}
+
+impl ConsoleSession {
+    /// Every session, in table order.
+    pub const ALL: [Self; 4] = [
+        Self::Help,
+        Self::Version,
+        Self::ConfigVerify,
+        Self::ConsoleKeyReset,
+    ];
+
+    /// The row's name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Help => "help",
+            Self::Version => "version",
+            Self::ConfigVerify => "config-verify",
+            Self::ConsoleKeyReset => "rpc-console-key-reset",
+        }
+    }
+
+    /// The session `name` is, if it is one.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|session| session.name() == name)
+    }
+}
+
 /// The kind of `log-level`, which every binary's logging rows share.
 pub const LEVEL: Kind = Kind::OneOf(LEVELS);
 const ENDPOINT: Kind = Kind::Endpoint(EndpointRule::Any);
-const LOOPBACK: Kind = Kind::Endpoint(EndpointRule::Loopback);
 /// A loopback listener whose address may come without a port: the view
 /// listener takes the network's view port then (Rick, 2026-11-17).
 const LOOPBACK_LISTEN: Kind = Kind::Listen(EndpointRule::Loopback);
@@ -82,15 +126,44 @@ pub const BYTES: Kind = Kind::Quantity {
     keywords: &[],
 };
 
-/// The kind of `log-category`, which every binary's logging rows share: a
-/// level for each log subsystem.
-pub const LOG_CATEGORY: Kind = Kind::Map {
-    keys: KeyRule {
-        describe: "a log subsystem: daemon, p2p, sync, chain, store, txpool, relay, rpc, tor, miner, notify or archival",
-        check: shekyl_logging::subsystem::is_subsystem,
-    },
-    value: &LEVEL,
-};
+/// The kind of a binary's `log-category` row: a level for each log
+/// subsystem the binary logs under. `taken` is that binary's own keys, built
+/// with [`names`] from its table's list of [`Subsystem`]s. Every subsystem is
+/// known, so one the binary writes nothing under is refused naming the
+/// binary (`config.value.key-not-taken`), and a word that is no subsystem is
+/// refused as a stray word (`config.value.word`); each refusal lists the
+/// binary's keys.
+#[must_use]
+pub const fn log_category(binary: &'static str, taken: &'static [&'static str]) -> Kind {
+    Kind::Map {
+        keys: MapKeys {
+            binary,
+            taken,
+            known: &NAMES,
+        },
+        value: &LEVEL,
+    }
+}
+
+/// The subsystems `shekyld` logs under: those of its own code and of every
+/// workspace crate it depends on. `store` and `archival` are not among them
+/// (their crates log nothing), and `wallet` is the wallet binaries'. The
+/// audit of the workspace's source holds this list to the code
+/// (`the_log_category_keys_are_what_shekyld_logs_under`).
+pub(crate) const LOG_SUBSYSTEMS: [Subsystem; 10] = [
+    Subsystem::Daemon,
+    Subsystem::P2p,
+    Subsystem::Sync,
+    Subsystem::Chain,
+    Subsystem::Txpool,
+    Subsystem::Relay,
+    Subsystem::Rpc,
+    Subsystem::Tor,
+    Subsystem::Miner,
+    Subsystem::Notify,
+];
+const LOG_KEYS: [&str; LOG_SUBSYSTEMS.len()] = names(LOG_SUBSYSTEMS);
+const LOG_CATEGORY: Kind = log_category("shekyld", &LOG_KEYS);
 const COUNT: Kind = Kind::Integer {
     min: 1,
     keywords: &[],
@@ -150,7 +223,7 @@ const fn dev(
     }
 }
 
-const fn rejected(name: &'static str, reason: &'static str) -> Row {
+const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row {
     Row {
         name,
         kind: Kind::Switch,
@@ -158,12 +231,12 @@ const fn rejected(name: &'static str, reason: &'static str) -> Row {
         surface: Surface::Both,
         runtime: false,
         grant: Grant::Config,
-        visibility: Visibility::Rejected { reason },
+        visibility: Visibility::Rejected { reason, takes },
         help: "",
     }
 }
 
-const SYNC_PROTOCOL_BUDGETS: &str = "chain sync's protocol constants replace it: the per-response, objects and global byte budgets and the deadlines, provisioned at the floor device (rule 76); a metered link is `p2p-download-max`, and a byte quota reopens under IG-Q40 (P2P_3_CHAIN_SYNC_BRIEF.md CS-Q12)";
+const SYNC_PROTOCOL_BUDGETS: &str = "chain sync's protocol constants replace it: the per-response, objects and global byte budgets and the deadlines, provisioned at the floor device (rule 176); a metered link is `p2p-download-max`, and a byte quota reopens under IG-Q40 (P2P_3_CHAIN_SYNC_BRIEF.md CS-Q12)";
 const SYNC_HASHER_BUDGET: &str = "the shared hasher budget sets it, derived from the floor device's scratchpads (P2P_3_CHAIN_SYNC_BRIEF.md CS-Q12, DRS_X_STORE_FLIP.md DX-Q2 item 6)";
 const NO_DAEMONIZE: &str = "shekyld never daemonizes or registers itself; installing is the installer's and shekyl-cli's, and on Windows shekyld answers the service manager through `service` (RPC_CHANNEL.md RT-16)";
 const NO_TLS: &str = "the RPC channel replaces TLS and HTTP authentication (RPC_CHANNEL.md RT-11)";
@@ -189,19 +262,19 @@ const ROWS: &[Row] = &[
         runtime: false,
         grant: Grant::Config,
         // IG-Q105: one row on every platform. On Windows the switch also
-        // answers the service manager, and that dispatcher is RT-W14's, so
-        // a Windows start refuses it until then (`sections::build`).
+        // answers the service manager: a start enters its dispatcher
+        // (RT-W14 D1, `shekyl-daemon`'s `service`).
         visibility: Visibility::Public,
-        help: "Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows it arrives with the service-manager dispatcher (RT-W14).",
+        help: "Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows only the service manager starts it: the installed service's command line carries it.",
     },
     // IG-Q106: the end of a connected pair the starting process handed this
     // one. The number names a descriptor of this process start only, so the
     // command line is its one surface; 0 to 2 are the standard streams.
     public("owning-connection", Kind::Integer { min: 3, keywords: &[] }, Default::Unset, Surface::Cli, "The descriptor (a socket handle on Windows) of one end of a connected stream socket pair the starting process created for this daemon. The daemon writes a ready line on it once its owner's socket is served, and stops when the other end closes. For a wallet that starts its own daemon; not with service."),
-    public("instance", INSTANCE, Default::Unset, Surface::Both, "This node's name, for a second node of the same network on this machine: 1 to 16 lower-case letters, digits or hyphens. Unset is the default instance. A named instance needs its own data-dir."),
+    public("instance", INSTANCE, Default::Unset, Surface::Both, "This node's name, for a second node of the same network on this machine: 1 to 16 lower-case letters, digits or hyphens. Unset is the default instance. A named instance needs its own data-dir. Not with service: a service is the machine's one node of its network."),
     public("config-file", CONFIG_FILE, Default::Derived("/etc/shekyl/shekyld-<network>.toml on Linux, FreeBSD and macOS; the daemon's root and shekyld-<network>.toml on Windows"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused; `none` reads no file, for a program that starts its own daemon on the command line alone."),
-    public("data-dir", Kind::PATH, Default::Derived("the daemon's root and the network's subdirectory"), Surface::Both, "The data directory. An explicit path is used as given."),
-    public("log-file", Kind::PATH, Default::Derived("the daemon's root, logs/shekyld-<network>.log"), Surface::Both, "The log file."),
+    public("data-dir", Kind::PATH, Default::Derived("the daemon's root, <network>"), Surface::Both, "The data directory. An explicit path is used as given. Not with service: a service's data directory is always its root's <network>."),
+    public("log-file", Kind::PATH, Default::Derived("the daemon's root, <network>/shekyld-<network>.log"), Surface::Both, "The log file."),
     runtime("log-level", LEVEL, "warn", "The log level: error, warn, info, debug or trace."),
     runtime(
         "log-category",
@@ -218,6 +291,7 @@ const ROWS: &[Row] = &[
     public("tor-socks-password", Kind::Secret, Default::Unset, Surface::File, "The SOCKS password for tor-socks."),
     public("tor-onion", Kind::PeerEndpoint(PeerRule::OnionOnly), Default::Unset, Surface::Both, "This node's onion service and virtual port, on the operator's Tor."),
     public("tor-onion-listen", ENDPOINT, Default::Unset, Surface::Both, "The local endpoint the operator's Tor forwards tor-onion to; required with it."),
+    public("tor-onion-key-file", Kind::PATH, Default::Unset, Surface::Both, "This node's persistent onion: Tor's own hs_ed25519_secret_key; tor = managed only. Unset, the managed Tor's onion is new at every boot."),
     public("tor-file", Kind::PATH, Default::Derived("tor/tor beside the executable, else the version-exact bundle directory under /opt/shekyl/ on Unix"), Surface::Both, "The managed Tor binary; tor = managed only. It is verified against the pin wherever it is."),
     public("clearnet-socks", ENDPOINT, Default::Unset, Surface::Both, "A SOCKS proxy for clearnet dials."),
     public("clearnet-socks-username", Kind::Secret, Default::Unset, Surface::File, "The SOCKS username for clearnet-socks."),
@@ -258,70 +332,71 @@ const ROWS: &[Row] = &[
     },
     runtime("p2p-upload-max", RATE, "unlimited", "The upload rate limit, or `unlimited`."),
     runtime("p2p-download-max", RATE, "unlimited", "The download rate limit, or `unlimited`."),
-    rejected("upnp", "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
-    rejected("igd", "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
-    rejected("add-priority-node", "it bypasses the identity protections; removed by P2P PR-3"),
-    rejected("out-peers", "the outbound degree is a protocol constant"),
-    rejected("in-peers", "no operator inbound cap: the descriptor safety bound is the only inbound bound, and the rate rows bound what an operator pays (INPUT_GRAMMAR.md IG-Q40)"),
-    rejected("tos-flag", "a traffic-class marking is a label any on-path observer can classify Shekyl traffic by"),
-    dev("dev-clearnet-encrypt", Kind::Switch, Default::Unset, DevGate::Staging(Staging::ClearnetEncrypt), "Encrypt the clearnet transport; deleted at the Noise flip."),
+    rejected("upnp", Takes::Nothing, "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
+    rejected("igd", Takes::Value, "no UPnP: an attack surface the managed onion makes unnecessary for inbound (DAEMON_CONFIG_CUTOVER.md §8)"),
+    rejected("add-priority-node", Takes::Value, "it bypasses the identity protections; removed by P2P PR-3"),
+    rejected("out-peers", Takes::Value, "the outbound degree is a protocol constant"),
+    rejected("in-peers", Takes::Value, "no operator inbound cap: the descriptor safety bound is the only inbound bound, and the rate rows bound what an operator pays (INPUT_GRAMMAR.md IG-Q40)"),
+    rejected("tos-flag", Takes::Value, "a traffic-class marking is a label any on-path observer can classify Shekyl traffic by"),
     dev("dev-sync", Kind::OneOf(&["on", "off"]), Default::Value("on"), DevGate::Lever(Lever::Sync), "Chain synchronisation with peers."),
     dev("dev-relay-cover", Kind::Switch, Default::Unset, DevGate::Staging(Staging::RelayCover), "The relay's development cover carrier."),
     dev("dev-rpc", Kind::Switch, Default::Unset, DevGate::Lever(Lever::DevRpc), "Serve the armed test levers to the host's administrator."),
     // Core, pool, notify, mine
     dev("dev-difficulty", COUNT, Default::Unset, DevGate::Lever(Lever::Difficulty), "A fixed difficulty."),
-    rejected("span-limit", SYNC_PROTOCOL_BUDGETS),
-    rejected("block-sync-size", SYNC_PROTOCOL_BUDGETS),
-    rejected("block-download-max-size", SYNC_PROTOCOL_BUDGETS),
-    rejected("prep-blocks-threads", SYNC_HASHER_BUDGET),
-    rejected("txpool-weight-max", POOL_CAP_FROM_CHAIN),
+    rejected("span-limit", Takes::Value, SYNC_PROTOCOL_BUDGETS),
+    rejected("block-sync-size", Takes::Value, SYNC_PROTOCOL_BUDGETS),
+    rejected("block-download-max-size", Takes::Value, SYNC_PROTOCOL_BUDGETS),
+    rejected("prep-blocks-threads", Takes::Value, SYNC_HASHER_BUDGET),
+    rejected("txpool-weight-max", Takes::Value, POOL_CAP_FROM_CHAIN),
     public("notify-block", Kind::Command { placeholders: &["height", "hash"] }, Default::Unset, Surface::File, "A command to run on a new block, with {height} and {hash}."),
     public("notify-reorg", Kind::Command { placeholders: &["split-height", "height", "added", "removed"] }, Default::Unset, Surface::File, "A command to run on a reorganization, with {split-height}, {height}, {added} and {removed}."),
     public("notify-block-rate", Kind::Command { placeholders: &["window", "observed", "expected"] }, Default::Unset, Surface::File, "A command to run on a block-rate warning, with {window}, {observed} and {expected}."),
     public("mine", Kind::OneOf(&["on", "off"]), Default::Value("off"), Surface::Both, "Start the miner at start, to mine-address."),
     public("mine-address", Kind::Address, Default::Unset, Surface::Both, "The address the miner pays."),
     public("mine-threads", Kind::Integer { min: 1, keywords: &["auto"] }, Default::Value("auto"), Surface::Both, "The mining thread count, or `auto`."),
-    rejected("bg-mining-enable", NO_BG_MINING),
-    rejected("bg-mining-ignore-battery", NO_BG_MINING),
-    rejected("bg-mining-min-idle-interval", NO_BG_MINING),
-    rejected("bg-mining-idle-threshold", NO_BG_MINING),
-    rejected("bg-mining-miner-target", NO_BG_MINING),
+    rejected("bg-mining-enable", Takes::Nothing, NO_BG_MINING),
+    rejected("bg-mining-ignore-battery", Takes::Nothing, NO_BG_MINING),
+    rejected("bg-mining-min-idle-interval", Takes::Value, NO_BG_MINING),
+    rejected("bg-mining-idle-threshold", Takes::Value, NO_BG_MINING),
+    rejected("bg-mining-miner-target", Takes::Value, NO_BG_MINING),
     // RPC
     // The channel listener (RT-W10 step 4): any address, a wildcard
-    // included (RT-14); no channel port is ruled, so unset is no listener.
-    public("rpc-listen", Kind::List(&ENDPOINT), Default::Value("none"), Surface::Both, "The authenticated channel's listeners: enrolled clients reach the node here over the Noise channel, from this host or another. Any address, a wildcard included; `none` is no channel listener."),
+    // included (RT-14). A service listens on loopback at the network's
+    // channel port by default and its record names it; a run-as-me node's
+    // owner uses the socket, so it has none (RPC_CHANNEL.md RT-W12 D7).
+    public("rpc-listen", Kind::List(&ENDPOINT), Default::Derived("for a service, 127.0.0.1 and the network's channel port; for a node run as its owner, none"), Surface::Both, "The authenticated channel's listeners: enrolled clients reach the node here over the Noise channel, from this host or another. Any address, a wildcard included; `none` is no channel listener."),
     public("rpc-socket-dir", Kind::PATH, Default::Unset, Surface::Both, "The directory for the owner's socket, where the account has no session directory (a test host). It must be local, owned by this account, with mode 0700. Unset uses the session directory."),
-    public("rpc-admin-listen", Kind::List(&LOOPBACK), Default::Derived("127.0.0.1 and the network's rpc port"), Surface::Both, "The plaintext full-access listeners, loopback only; `none` is no admin listener."),
+    rejected("rpc-admin-listen", Takes::Value, "the plaintext full-access listener is deleted: an enrolled client reaches the node on rpc-listen (the channel), the owner on its socket, and a reader on rpc-view-listen (RT-W12)"),
     public("rpc-view-listen", Kind::List(&LOOPBACK_LISTEN), Default::Value("none"), Surface::Both, "The plaintext view listeners, loopback only; an address with no port takes the network's view port."),
     public("rpc-cors-origin", Kind::List(&ORIGIN), Default::Value("none"), Surface::Both, "Web origins allowed to call the RPC; `none` denies all. `*` is refused."),
     public("rpc-connections-max", COUNT, Default::Value("25"), Surface::Both, "The RPC connection cap."),
-    rejected("rpc-login", NO_TLS),
-    rejected("rpc-ssl", NO_TLS),
-    rejected("rpc-ssl-private-key", NO_TLS),
-    rejected("rpc-ssl-certificate", NO_TLS),
-    rejected("rpc-ssl-ca-certificates", NO_TLS),
-    rejected("rpc-ssl-allowed-fingerprints", NO_TLS),
-    rejected("rpc-ssl-allow-chained", NO_TLS),
-    rejected("rpc-ssl-allow-any-cert", NO_TLS),
-    rejected("bootstrap-daemon-address", NO_BOOTSTRAP),
-    rejected("bootstrap-daemon-login", NO_BOOTSTRAP),
-    rejected("bootstrap-daemon-proxy", NO_BOOTSTRAP),
-    rejected("public-node", "no public-node advertisement"),
-    rejected("prune-blockchain", NO_LOCAL_PRUNING),
-    rejected("sync-pruned-blocks", NO_PRUNED_SYNC_FLAG),
-    rejected("max-connections-per-ip", "no per-host inbound cap: a host is not an operator, and the measured inbound adversary opens one edge per victim (SHEKYL_P2P_PROTOCOL.md PWD-I7)"),
+    rejected("rpc-login", Takes::Value, NO_TLS),
+    rejected("rpc-ssl", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-private-key", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-certificate", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-ca-certificates", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-allowed-fingerprints", Takes::Value, NO_TLS),
+    rejected("rpc-ssl-allow-chained", Takes::Nothing, NO_TLS),
+    rejected("rpc-ssl-allow-any-cert", Takes::Nothing, NO_TLS),
+    rejected("bootstrap-daemon-address", Takes::Value, NO_BOOTSTRAP),
+    rejected("bootstrap-daemon-login", Takes::Value, NO_BOOTSTRAP),
+    rejected("bootstrap-daemon-proxy", Takes::Value, NO_BOOTSTRAP),
+    rejected("public-node", Takes::Nothing, "no public-node advertisement"),
+    rejected("prune-blockchain", Takes::Nothing, NO_LOCAL_PRUNING),
+    rejected("sync-pruned-blocks", Takes::Nothing, NO_PRUNED_SYNC_FLAG),
+    rejected("max-connections-per-ip", Takes::Value, "no per-host inbound cap: a host is not an operator, and the measured inbound adversary opens one edge per victim (SHEKYL_P2P_PROTOCOL.md PWD-I7)"),
     // Development levers that were environment variables (IG-8)
     dev("dev-pow-seed-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochBlocks), "The RandomX seed epoch length, in blocks."),
     dev("dev-pow-seed-epoch-lag", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochLag), "The RandomX seed epoch lag, in blocks."),
     dev("dev-settlement-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::SettlementEpochBlocks), "The settlement epoch length, in blocks."),
     dev("dev-archival-reorg-depth", COUNT, Default::Unset, DevGate::Lever(Lever::ArchivalReorgDepth), "The archival reorg depth, in blocks."),
-    rejected("detach", NO_DAEMONIZE),
-    rejected("pidfile", NO_DAEMONIZE),
-    rejected("install-service", NO_DAEMONIZE),
-    rejected("uninstall-service", NO_DAEMONIZE),
-    rejected("start-service", NO_DAEMONIZE),
-    rejected("stop-service", NO_DAEMONIZE),
-    rejected("run-as-service", NO_DAEMONIZE),
+    rejected("detach", Takes::Nothing, NO_DAEMONIZE),
+    rejected("pidfile", Takes::Value, NO_DAEMONIZE),
+    rejected("install-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("uninstall-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("start-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("stop-service", Takes::Nothing, NO_DAEMONIZE),
+    rejected("run-as-service", Takes::Nothing, NO_DAEMONIZE),
 ];
 
 /// The daemon's table.
@@ -431,19 +506,19 @@ mod tests {
         assert_eq!(TABLE.defects(), Vec::<String>::new());
     }
 
-    /// `INPUT_GRAMMAR.md` §5 counts 55 live names, the four environment
+    /// `INPUT_GRAMMAR.md` §5 counts 54 live names, the four environment
     /// levers among them. A row added or removed without the grammar fails
     /// here first.
     #[test]
     fn the_live_count_is_the_grammars() {
         let live = TABLE.rows.iter().filter(|r| r.is_live()).count();
-        assert_eq!(live, 55);
+        assert_eq!(live, 54);
         let levers = TABLE
             .rows
             .iter()
             .filter(|r| matches!(r.visibility, Visibility::Dev { .. }))
             .count();
-        assert_eq!(levers, 9);
+        assert_eq!(levers, 8);
     }
 
     #[test]
@@ -473,6 +548,36 @@ mod tests {
             .iter()
             .filter(|r| r.runtime)
             .all(|r| !matches!(r.kind, Kind::Secret)));
+    }
+
+    /// A live row whose help says it exits is a [`ConsoleSession`], and
+    /// every session names that row back. A fifth exiting switch fails
+    /// here until it joins the set; a session whose row does not say it
+    /// exits fails here too.
+    #[test]
+    fn a_row_that_exits_is_a_console_session() {
+        for session in ConsoleSession::ALL {
+            assert_eq!(ConsoleSession::from_name(session.name()), Some(session));
+            let row = TABLE
+                .row(session.name())
+                .unwrap_or_else(|| panic!("{} has no row", session.name()));
+            assert!(row.is_live(), "{}", session.name());
+            assert!(matches!(row.kind, Kind::Switch), "{}", session.name());
+            assert_eq!(row.surface, Surface::Cli, "{}", session.name());
+            assert!(
+                row.help.contains("exit"),
+                "{} does not say it exits",
+                session.name()
+            );
+        }
+        for row in TABLE.rows.iter().filter(|row| row.is_live()) {
+            assert_eq!(
+                ConsoleSession::from_name(row.name).is_some(),
+                row.help.contains("exit"),
+                "{}",
+                row.name
+            );
+        }
     }
 
     /// A runtime row has one owner, and a name this function owns is a
@@ -508,6 +613,53 @@ mod tests {
         assert_eq!(v.render(), "p2p=debug");
         assert!(row.kind.parse_cli(&["net=debug".into()]).is_err());
         assert!(row.kind.parse_cli(&["p2p=loud".into()]).is_err());
+    }
+
+    /// `shekyld`'s keys are the subsystems its code and its dependencies
+    /// log under, no more and no fewer. Red edit: add `Subsystem::Wallet`
+    /// to the list, or drop `Subsystem::Miner`.
+    #[test]
+    fn the_log_category_keys_are_what_shekyld_logs_under() {
+        assert_eq!(TABLE.binary, "shekyld");
+        shekyl_logging::audit::assert_keys_are_what_it_logs(TABLE.binary, &LOG_SUBSYSTEMS);
+    }
+
+    /// Each key `shekyld` takes is admitted. A subsystem it writes nothing
+    /// under is refused naming `shekyld`; a word that is no subsystem is a
+    /// stray word. Both refusals list exactly `shekyld`'s keys.
+    #[test]
+    fn a_log_category_takes_its_subsystems_and_refuses_the_rest_by_kind() {
+        let row = TABLE.row("log-category").unwrap();
+        for name in LOG_KEYS {
+            assert!(
+                row.kind.parse_cli(&[format!("{name}=debug")]).is_ok(),
+                "{name}"
+            );
+        }
+        let listed = LOG_KEYS
+            .iter()
+            .map(|k| format!("`{k}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for (key, code) in [
+            ("wallet", shekyl_options::Code::ValueKeyNotTaken),
+            ("store", shekyl_options::Code::ValueWord),
+            ("net", shekyl_options::Code::ValueWord),
+        ] {
+            let refusal = row
+                .kind
+                .parse_cli(&[format!("{key}=debug")])
+                .unwrap_err()
+                .at("log-category", shekyl_options::Source::Cli);
+            assert_eq!(refusal.code, code, "{key}");
+            assert_eq!(refusal.get("words"), Some(listed.as_str()), "{key}");
+        }
+        let wallet = row
+            .kind
+            .parse_cli(&["wallet=debug".into()])
+            .unwrap_err()
+            .at("log-category", shekyl_options::Source::Cli);
+        assert_eq!(wallet.get("binary"), Some("shekyld"));
     }
 
     #[test]

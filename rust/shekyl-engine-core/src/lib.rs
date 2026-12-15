@@ -18,25 +18,26 @@ pub use consensus_constants::ARCHIVAL_BOND_FLOOR_ATOMIC;
 pub use engine::balance_view::{BalanceSnapshot, BalanceView, BalanceViewError, StakedTotals};
 pub use engine::local_ledger_ops::{AbandonTxError, AbandonTxOutcome, SetTxNoteError};
 pub use engine::payment_requests::{NewPaymentRequest, PaymentRequestFilter};
-/// The MS-5 multisig signer marker — only present under `--features multisig`.
-#[cfg(feature = "multisig")]
-pub use engine::MultisigSignerV2;
 pub use engine::{
-    AcknowledgeOutcomeError, Capability, CapabilityInput, ChangePasswordError, CollectOutcome,
-    CollectUnstakedError, Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation,
+    AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
+    CompleteTreeFillError, Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation,
     DaemonOp, DiagnosticSink, DrainBalanceReadError, DrainOutcome, DrainToPrincipalError, Engine,
-    EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, FirstStakeError,
-    FirstStakeOutcome, InFlightRecord, InFlightState, InputCount, IoError, KeyError, LocalRefresh,
-    MalformedKind, Network, NoopDiagnosticSink, OpenError, OpenedEngine, OutputCount, PScanHandle,
-    PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
+    EngineCreateParams, EngineSignerKind, FeePriority, FeeTierQuote, FillFailure, GroupDestination,
+    InFlightRecord, InFlightState, InputCount, IoError, KeyError, LocalRefresh, MalformedKind,
+    Network, NoopDiagnosticSink, OpenError, OpenedEngine, OutputCount, OutstandingReservations,
+    PScanHandle, PScanStartError, PendingTx, PendingTxError, PersistenceError, ProtocolErrorKind,
     RefreshDiagnostic, RefreshError, RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress,
     RefreshReorgEvent, RefreshSummary, ReportedOutcome, ReservationId, ScannableBlock, SendError,
-    SignerFault, SoloSigner, StakeInError, StakePosture, StakedBalance, StakedOutput,
+    ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill, SignerFault,
+    SoloSigner, StakeError, StakeOutcome, StakePosture, StakedBalance, StakedOutput,
     StakingLedgerSnapshot, StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome,
     SubmitReceipt, SuppressedClass, TracingDiagnosticSink, TxDestination, TxHash, TxRecipient,
     TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial,
     DAEMON_METHODS,
 };
+/// The MS-5 multisig signer marker — only present under `--features multisig`.
+#[cfg(feature = "multisig")]
+pub use engine::{GroupWallet, GroupWalletCreate, GroupWalletError, MultisigSignerV2};
 pub use outbound_label::{label_plaintext_for_recipient, RidNotEncodable};
 // The signing pass's fault, bounded, that [`SendError::Sign`] carries, and
 // the transaction limits it names.
@@ -45,8 +46,8 @@ pub use shekyl_tx_builder::{InternalSignFault, SignFault, MAX_INPUTS, MAX_OUTPUT
 // name it without depending on `shekyl-curve-tree`.
 pub use shekyl_curve_tree::StoreOpenFault;
 // The archival parameter set. Its `bond_floor_atomic` is the exclusive
-// upper bound of `stake_in`'s system-drawn cover (`Engine::stake_in` sends
-// `amount + cover`, `cover ~ U[1, bound)`). Re-exported so the RPC/CLI
+// upper bound of a stake's system-drawn cover (`stake` funds the
+// persona with `amount + cover`, `cover ~ U[1, bound)`). Re-exported so the RPC/CLI
 // disclosure copy renders the bound from the enforcing value — a hardcoded
 // "0.75 SKL" twin would silently lie the day the rung moves. The exact per-draw figure is deliberately never
 // disclosed pre-send (a discard-and-rebuild loop could steer the submitted
@@ -66,7 +67,8 @@ pub use engine::cadence::CadenceHandle;
 /// on close. Re-exported here rather than through `engine`'s own list because
 /// that module sits at its decomposition ceiling.
 pub use engine::stake_engine::serving::{
-    ServingHandle, ServingPosture, ServingStartError, ServingStatus, TorConfigError,
+    ServingHandle, ServingPosture, ServingStartError, ServingStatus, TorConfigError, TorFile,
+    TorFileRefused,
 };
 pub use engine::stake_facade::StakeFacade;
 pub use scan::{DetectedTransfer, KeyImageObserved, ReorgRewind, ScanResult};
@@ -81,11 +83,16 @@ pub use shekyl_address::{format_payment_uri, parse_payment_uri, PaymentUri, Paym
 ///
 /// ```
 /// use shekyl_engine_core::tor_posture::spawn_tor_posture_translator;
-/// use shekyl_engine_core::{AlarmCondition, OperatorAlarms};
+/// use shekyl_engine_core::{AlarmCondition, Arming, DisarmedReason, OperatorAlarms};
 ///
 /// let alarms = OperatorAlarms::new();
-/// assert!(alarms.board().condition(AlarmCondition::TransportLiveness).is_none());
-/// let _reachable_from_this_root = spawn_tor_posture_translator;
+/// assert_eq!(
+///     alarms.board().condition(AlarmCondition::TransportLiveness).arming(),
+///     Arming::Disarmed(DisarmedReason::Unreported),
+/// );
+/// // The stop signal is generic; any future with the right bounds names it.
+/// let _reachable_from_this_root: fn(_, _, std::future::Pending<()>) -> _ =
+///     spawn_tor_posture_translator;
 /// ```
 pub use shekyl_operator_alarm::tor_posture;
 /// The OA-1 operator alarm channel: the surface a human reads when a guarantee
@@ -99,11 +106,14 @@ pub use shekyl_operator_alarm::tor_posture;
 /// silently-lossy and restart-amnesiac by design, all of which are wrong for a
 /// condition whose evidence disappears before its consequence does.
 ///
-/// The tor supervisor reports through it today; the serving conditions join in
-/// SH-2b-2. The producer module is re-exported [just below](tor_posture).
+/// A wallet has one board for its open span, [`Engine::operator_alarms`]: the
+/// cadence driver and the serving lifecycle (the persona's tor among it) all
+/// report onto it. The tor producer module is re-exported
+/// [just below](tor_posture).
 pub use shekyl_operator_alarm::{
     AlarmBoard, AlarmCondition, AlarmLifetime, Arming, ConditionState, DegradedCause,
-    DisarmedReason, IncidentId, OperatorAlarm, OperatorAlarms, RaisedAlarm,
+    DisarmedReason, HoldCause, IncidentId, InstanceFault, OperatorAlarm, OperatorAlarms,
+    RaisedAlarm, TransportFault,
 };
 
 /// **Not part of the public API.** Re-exports otherwise-`pub(crate)`
@@ -306,6 +316,11 @@ pub mod __test_helpers {
     /// batch and the error are `pub(crate)`; the verdict is flattened to a
     /// `String` so neither leaks.
     ///
+    /// The archival fold the check starts from is the genesis fold (no
+    /// archival good, no shard closed), so the range must start before the
+    /// chain's first archival good. Each block's reported running total in
+    /// the range is then checked against its bound lengths (`WSS-Q16`).
+    ///
     /// Test-only (feature-gated); never compiled into a default production
     /// build.
     pub fn verify_exhaustive_for_test(
@@ -313,9 +328,14 @@ pub mod __test_helpers {
         anchor: shekyl_types::BlockHash,
         blocks: &[crate::engine::ScannableBlock],
     ) -> Result<(), String> {
-        crate::engine::pscan::exhaustiveness::verify_exhaustive(first_height, anchor, blocks)
-            .map(|_batch| ())
-            .map_err(|e| e.to_string())
+        crate::engine::pscan::exhaustiveness::verify_exhaustive(
+            first_height,
+            anchor,
+            &shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
+            blocks,
+        )
+        .map(|_batch| ())
+        .map_err(|e| e.to_string())
     }
 
     /// The proof paths' transaction fetch (`engine/proofs_chain_facts.rs`):

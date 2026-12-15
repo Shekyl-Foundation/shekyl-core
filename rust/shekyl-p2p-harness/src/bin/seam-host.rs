@@ -8,6 +8,8 @@
 //! Bind on loopback, print `host:port` on stdout, serve one connection,
 //! and write the host transcript.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::io::{self, Write};
 use std::path::Path;

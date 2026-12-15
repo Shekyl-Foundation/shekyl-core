@@ -9,6 +9,8 @@
 //! binary. Owns the seed list. A mismatch keeps transcripts under
 //! `p2p-harness-fail/`.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;

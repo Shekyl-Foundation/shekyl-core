@@ -294,7 +294,7 @@ pub(super) async fn step(
             .personas
             .get(&slot)
             .ok_or_else(|| ForgeFault::Plan(format!("persona {slot} has not joined")))?;
-        (joined.shard.shard, joined.join_epoch)
+        (joined.only_shard()?.shard, joined.join_epoch)
     };
     let served = SettlementEpoch::from_raw(join_epoch.to_raw() + 1);
     let settled_at = BlockHeight::from_raw(forge.schedule.slash_deadline_height(served.to_raw()));
@@ -307,10 +307,10 @@ pub(super) async fn step(
     let ring = Producing::ring(&draws, network);
     forge.scenario().draw_from(Arc::clone(&ring));
     let tip = Arc::new(shekyl_p_host::DaemonTipCache::new(TIP_MAX_AGE));
-    tip.stamp_synced(forge.chain.last().expect("genesis at least").height);
+    tip.stamp_synced(forge.tip_height());
     let body = shekyl_chain_ingest::scenario_shard::shard_body(
         forge.scenario.as_ref().expect("home"),
-        &forge.chain,
+        forge.whole_chain(),
         shard,
     );
     // The persona's own receipt secret, owned by the serving key. The
@@ -338,7 +338,7 @@ pub(super) async fn step(
     )
     .await;
     let mut admitted = 0usize;
-    while forge.chain.last().expect("genesis at least").height < settled_at {
+    while forge.tip_height() < settled_at {
         let queued = !forge
             .scenario()
             .store()

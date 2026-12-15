@@ -25,6 +25,8 @@
 //! caller's bug, with one line on stderr saying which; `1` when the render
 //! itself failed. A caller that sees `2` must not retry with the same input.
 
+#![deny(unsafe_code)]
+
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 

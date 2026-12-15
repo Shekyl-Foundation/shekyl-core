@@ -39,14 +39,28 @@ const TEST_SEED: [u8; 32] = [7u8; 32];
 /// recovery — the recipient only sees the resulting ciphertext.
 const TEST_TX_KEY_SECRET: [u8; 32] = [11u8; 32];
 
-/// Test-only: derive `D + m_i*G` spend public key bytes for a claim index.
-fn derived_spend_pk_for_test(
-    view_scalar: &Zeroizing<Scalar>,
-    spend_public: &EdwardsPoint,
-    idx_le: [u8; 4],
-) -> [u8; 32] {
-    let m = output_spend_offset_scalar(view_scalar, &idx_le);
-    (spend_public + (&m * ED25519_BASEPOINT_TABLE))
+/// First claim index past the primary. V3.0 claims only index 0
+/// (`PRIMARY_CLAIM_INDEX_LE` in `shekyl_crypto_pq::output_claim`).
+const NON_PRIMARY_CLAIM_INDEX: u32 = 1;
+
+/// Spend-public bytes for an output paid to `D + m_i·G`.
+///
+/// `m_i` is `output_spend_offset_scalar`. The point is computed from this
+/// wallet's keys for the one test that pays to a non-primary index.
+/// `LocalKeys` does not store it.
+fn spend_pk_at_claim_index(keys: &LocalKeys, index: u32) -> [u8; 32] {
+    use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
+
+    let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(
+        *keys.keys.view_sk.as_canonical_bytes(),
+    ));
+    let spend_public = CompressedEdwardsY(*keys.keys.spend_pk.as_canonical_bytes())
+        .decompress()
+        .expect("spend_pk from account_from_seed decompresses");
+    let offset = output_spend_offset_scalar(&view_scalar, &index.to_le_bytes());
+    (spend_public + (&offset * ED25519_BASEPOINT_TABLE))
         .compress()
         .to_bytes()
 }
@@ -67,12 +81,14 @@ fn build_paid_to_self(
     use shekyl_crypto_pq::kem::HybridCiphertext;
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         amount,
-        output_index,
     )
     .expect("construct_output succeeds for self-paid synthetic output");
 
@@ -116,6 +132,12 @@ fn build_paid_to_self(
 /// FCMP++ verifier no longer takes the leaf value as a public input — the
 /// circuit opens the leaf commitment to the revealed key's point — so a
 /// synthetic 4th scalar would not verify; the tests build the honest one.
+/// The depth-1 path over one leaf chunk: the chunk alone, no branches.
+fn one_chunk_path(leaf_chunk: &[shekyl_curve_tree::LeafSlot]) -> shekyl_curve_tree::WidePath {
+    shekyl_curve_tree::WidePath::from_narrow(leaf_chunk, &[], &[])
+        .expect("the chunk fits its width")
+}
+
 fn leaf_scalar_of(constructed: &shekyl_crypto_pq::output::OutputData) -> [u8; 32] {
     shekyl_fcmp::PqcLeafScalar::from_commitment_point(&constructed.pqc_leaf.point)
         .expect("constructed leaf commitment decompresses")
@@ -138,12 +160,14 @@ fn make_recipient_output_info(
     use shekyl_tx_builder::types::OutputInfo;
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         amount,
-        output_index,
     )
     .expect("construct_output succeeds for synthetic recipient");
     OutputInfo {
@@ -264,19 +288,17 @@ async fn try_claim_output_for_derived_spend_point_returns_not_mine() {
     // FA-2: outputs paid to `D + m_i*G` for `i ≠ 0` (not bare `D`)
     // surface as `NotMine` — V3.0 claims only the primary address.
     let keys = LocalKeys::from_test_seed(TEST_SEED);
-    let derived_spend_pk = derived_spend_pk_for_test(
-        &keys.derived.view_scalar,
-        &keys.derived.spend_public,
-        7u32.to_le_bytes(),
-    );
+    let derived_spend_pk = spend_pk_at_claim_index(&keys, NON_PRIMARY_CLAIM_INDEX);
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(1)
+            .at(0)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         &derived_spend_pk,
         999,
-        0,
     )
     .expect("construct_output succeeds against derived spend pk");
 
@@ -319,12 +341,14 @@ fn derive_primary_source_secrets_bundle_returns_deterministic_bundle() {
     let keys = LocalKeys::from_test_seed(TEST_SEED);
     let output_index = 3u64;
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(output_index).unwrap() + 1)
+            .at(output_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         12345,
-        output_index,
     )
     .unwrap();
     let ciphertext = HybridCiphertext {
@@ -358,12 +382,14 @@ fn derive_primary_source_secrets_bundle_rejects_low_order_x25519_component() {
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(1)
+            .at(0)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         keys.keys.spend_pk.as_canonical_bytes(),
         1,
-        0,
     )
     .unwrap();
     let tampered = HybridCiphertext {
@@ -460,12 +486,11 @@ fn derive_primary_source_secrets_bundle_byte_identical_against_legacy_chain() {
     // bundle arithmetic — `construct_output` is unaware of it.
     for (output_index, tx_hash) in inputs.iter().copied() {
         let constructed = construct_output(
-            &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+            shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET).position_at_any_index(output_index),
             &keys.keys.x25519_pk,
             &keys.keys.ml_kem_ek,
             keys.keys.spend_pk.as_canonical_bytes(),
             12_345u64.wrapping_add(output_index),
-            output_index,
         )
         .expect("construct_output succeeds for self-paid synthetic output");
 
@@ -739,9 +764,10 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
     use shekyl_bulletproofs::{verify_batch, BatchEntry, Bulletproof};
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_curve_io::CompressedPoint;
+    use shekyl_curve_tree::LeafSlot;
     use shekyl_fcmp::proof::{verify, KeyImage, ShekylFcmpProof};
     use shekyl_fcmp::PqcKeyScalar;
-    use shekyl_tx_builder::{sign_transaction, LeafEntry, SpendInput, TreeContext};
+    use shekyl_tx_builder::{sign_transaction, SpendInput, TreeContext};
 
     let keys = LocalKeys::from_test_seed(TEST_SEED);
 
@@ -762,7 +788,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
 
         // ── Build inputs ───────────────────────────────────
         let mut input_amounts: Vec<u64> = Vec::with_capacity(n_in);
-        let mut leaf_chunk: Vec<LeafEntry> = Vec::with_capacity(n_in);
+        let mut leaf_chunk: Vec<LeafSlot> = Vec::with_capacity(n_in);
         let mut pqc_keys: Vec<PqcKeyScalar> = Vec::new();
         let mut engine_bundles: Vec<_> = Vec::with_capacity(n_in);
         let mut legacy_bundles: Vec<_> = Vec::with_capacity(n_in);
@@ -773,12 +799,14 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
             input_amounts.push(amount);
 
             let constructed = construct_output(
-                &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+                shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+                    .output_positions(usize::try_from(output_index).unwrap() + 1)
+                    .at(output_index)
+                    .unwrap(),
                 &keys.keys.x25519_pk,
                 &keys.keys.ml_kem_ek,
                 &recipient_spend_pk,
                 amount,
-                output_index,
             )
             .expect("construct_output succeeds for synthetic recipient");
 
@@ -857,7 +885,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                 shekyl_crypto_pq::derivation::derive_pqc_public_key(&combined64, output_index)
                     .expect("derive hybrid pk");
             pqc_keys.push(PqcKeyScalar::from_pqc_public_key(&hybrid_pk));
-            leaf_chunk.push(LeafEntry {
+            leaf_chunk.push(LeafSlot {
                 output_key: constructed.output_key,
                 key_image_gen: shekyl_curve_generators::biased_hash_to_point(
                     constructed.output_key,
@@ -878,6 +906,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
         }
 
         let tree_root = crate::engine::synthetic_tree::selene_single_chunk_tree_root(&leaf_chunk);
+        let path = one_chunk_path(&leaf_chunk);
         let tree = TreeContext {
             reference_block,
             tree_root,
@@ -900,9 +929,7 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                 commitment_mask,
                 combined_ss,
                 output_index: i as u64,
-                leaf_chunk: leaf_chunk.clone(),
-                c1_layers: vec![],
-                c2_layers: vec![],
+                path: path.clone(),
             }
         };
 
@@ -990,35 +1017,8 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                 "SpendInput.output_index mismatch ({context}, input={i})"
             );
             assert_eq!(
-                e.leaf_chunk.len(),
-                l.leaf_chunk.len(),
-                "SpendInput.leaf_chunk length mismatch ({context}, input={i})"
-            );
-            for (j, (ec, lc)) in e.leaf_chunk.iter().zip(l.leaf_chunk.iter()).enumerate() {
-                assert_eq!(
-                    ec.output_key, lc.output_key,
-                    "leaf_chunk[{j}].output_key mismatch ({context}, input={i})"
-                );
-                assert_eq!(
-                    ec.key_image_gen, lc.key_image_gen,
-                    "leaf_chunk[{j}].key_image_gen mismatch ({context}, input={i})"
-                );
-                assert_eq!(
-                    ec.commitment, lc.commitment,
-                    "leaf_chunk[{j}].commitment mismatch ({context}, input={i})"
-                );
-                assert_eq!(
-                    ec.cm_x, lc.cm_x,
-                    "leaf_chunk[{j}].cm_x mismatch ({context}, input={i})"
-                );
-            }
-            assert_eq!(
-                e.c1_layers, l.c1_layers,
-                "SpendInput.c1_layers mismatch ({context}, input={i})"
-            );
-            assert_eq!(
-                e.c2_layers, l.c2_layers,
-                "SpendInput.c2_layers mismatch ({context}, input={i})"
+                e.path, l.path,
+                "SpendInput.path mismatch ({context}, input={i})"
             );
         }
 
@@ -1045,12 +1045,18 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                      `sum(input_amounts) >= fee`"
             )
         });
+        // Two outputs, the fewest a transaction carries (CEN-I1), paying
+        // `output_total` between them.
         let recipient_output_index: u64 = (n_in as u64) + 100;
-        let outputs = vec![make_recipient_output_info(
-            &keys,
-            output_total,
-            recipient_output_index,
-        )];
+        assert!(
+            output_total >= 2,
+            "fixture invariant violated: output_total ({output_total}) must pay two nonzero outputs ({context})"
+        );
+        let first = output_total / 2;
+        let outputs = vec![
+            make_recipient_output_info(&keys, first, recipient_output_index),
+            make_recipient_output_info(&keys, output_total - first, recipient_output_index + 1),
+        ];
 
         // ── Sign engine path (sole sign call; legacy parallel
         //    sign call removed per the Trim-1 disposition) ───
@@ -1195,11 +1201,10 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
     // (the bond vin carries no on-chain signature; surface-A signing over the
     // tx payload is exercised in the pqc_auths tests, not here — SA-2b)
     use shekyl_curve_io::CompressedPoint;
+    use shekyl_curve_tree::LeafSlot;
     use shekyl_fcmp::proof::{verify, KeyImage, ShekylFcmpProof};
     use shekyl_fcmp::PqcKeyScalar;
-    use shekyl_tx_builder::{
-        sign_transaction_with_terms, LeafEntry, SpendInput, TreeContext, TxBuilderError,
-    };
+    use shekyl_tx_builder::{sign_transaction_with_terms, SpendInput, TreeContext, TxBuilderError};
     use shekyl_units::{AtomicUnits, NonZeroAtomicUnits};
 
     // Wallet keys fund the transaction; the bond persona `P` is a separate
@@ -1238,12 +1243,14 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
     let input_amount: u64 = floor + fee + 1_000_000;
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(usize::try_from(input_index).unwrap() + 1)
+            .at(input_index)
+            .unwrap(),
         &keys.keys.x25519_pk,
         &keys.keys.ml_kem_ek,
         &recipient_spend_pk,
         input_amount,
-        input_index,
     )
     .expect("construct_output succeeds for synthetic funding output");
     let ciphertext = HybridCiphertext {
@@ -1255,7 +1262,7 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         .expect("engine derive_primary_source_secrets_bundle must succeed");
 
     let h_pqc = leaf_scalar_of(&constructed);
-    let leaf_chunk = vec![LeafEntry {
+    let leaf_chunk = vec![LeafSlot {
         output_key: constructed.output_key,
         key_image_gen: shekyl_curve_generators::biased_hash_to_point(constructed.output_key)
             .compress()
@@ -1279,22 +1286,27 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         commitment_mask: *bundle.commitment_mask,
         combined_ss: bundle.combined_ss.to_vec(),
         output_index: input_index,
-        leaf_chunk: leaf_chunk.clone(),
-        c1_layers: vec![],
-        c2_layers: vec![],
+        path: one_chunk_path(&leaf_chunk),
     }];
 
-    // ── One change output: change = funding - fee - bond_credit ──────
-    // The change output's index is offset so it never collides with the
-    // input index (a matching (combined_ss, output_index) collapses the
-    // FCMP++ rerandomization scalar to zero — see the M3c fixture note).
+    // ── Two change outputs: change = funding - fee - bond_credit ─────
+    // Split as production's bond post splits it (`[change_lo, change_hi]`;
+    // CEN-I1 admits no fewer). The indices are offset so neither collides
+    // with the input index (a matching (combined_ss, output_index) collapses
+    // the FCMP++ rerandomization scalar to zero — see the M3c fixture note).
     let change: u64 = input_amount - fee - floor;
+    assert!(
+        change >= 3,
+        "fixture invariant violated: change ({change}) must pay two nonzero outputs, the second \
+         still nonzero one unit short (the self-check below)"
+    );
+    let change_lo = change / 2;
+    let change_hi = change - change_lo;
     let change_output_index: u64 = input_index + 100;
-    let outputs = vec![make_recipient_output_info(
-        &keys,
-        change,
-        change_output_index,
-    )];
+    let outputs = vec![
+        make_recipient_output_info(&keys, change_lo, change_output_index),
+        make_recipient_output_info(&keys, change_hi, change_output_index + 1),
+    ];
 
     // Amount-level credit funding rule (§7.3): funding == change+fee+credit.
     verify_credit_funding(
@@ -1320,17 +1332,16 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
     .expect("sign_transaction_with_terms must succeed for the bond post");
 
     // ── Negative: the construct-side balance self-verify (Path-1) ────
-    // Re-sign the same real-tree inputs with the change output one atomic
+    // Re-sign the same real-tree inputs with the change one atomic
     // unit short. `validate_inputs` only checks funds *sufficiency*
     // (available >= required), so an over-funded construct passes it and
     // reaches the post-prove self-verify — which runs the exact daemon
     // balance equation over the built commitments and rejects it locally
     // (fail-fast) rather than leaving a malformed tx for a daemon rejection.
-    let short_change = vec![make_recipient_output_info(
-        &keys,
-        change - 1,
-        change_output_index,
-    )];
+    let short_change = vec![
+        make_recipient_output_info(&keys, change_lo, change_output_index),
+        make_recipient_output_info(&keys, change_hi - 1, change_output_index + 1),
+    ];
     let self_check_err = sign_transaction_with_terms(
         &shekyl_network::HARNESS_NETWORK_ID,
         signable_tx_hash,
@@ -1494,12 +1505,14 @@ fn derive_primary_source_secrets_bundle_diverges_across_distinct_seeds() {
     let keys_b = LocalKeys::from_test_seed([0xAAu8; 32]);
 
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET),
+        shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
+            .output_positions(6)
+            .at(5)
+            .unwrap(),
         &keys_a.keys.x25519_pk,
         &keys_a.keys.ml_kem_ek,
         keys_a.keys.spend_pk.as_canonical_bytes(),
         777,
-        5,
     )
     .unwrap();
     let ciphertext_for_a = HybridCiphertext {

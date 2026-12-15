@@ -3,7 +3,7 @@
 **Status:** **OPEN — opened 2026-10-04.** Identifier family **`EUP-`**
 (the program's steps, §5), registered in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 with this file
-(rule 94 §1). This document owns the order in which the economy is realigned,
+(rule 194 §1). This document owns the order in which the economy is realigned,
 measured and decided. It does not own any single mechanism; each row of §2
 names its owner.
 
@@ -32,7 +32,7 @@ Ordered, because each step's numbers are inputs to the next.
 | --- | --- | --- | --- |
 | **EUP-1** | The emission speed factor per block, as designed (A below), fixed in the code on `dev`. This document and the `DESIGN_CONCEPTS.md` drift corrections (B, C, E) land beside it. | #951 (`fix/esf-per-block`); #948 | landed |
 | **EUP-2** | The economics sim realigned to the code: #936 landed on `dev` first, and the ESF fix (#951) merged over it, carrying the per-block factor into the sim and regenerating its fixtures on the design curve; ESR-8 (restated constants → imports); ESR-10 (fee multiplier and rung mix, each run on `w_ref` and the zone as they are **and** re-derived from the post-quantum ordinary weight). | [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md) | **closed** — ESR-1…ESR-7 landed (#935, #936); ESR-8 (#1052), ESR-13 (#1050) and ESR-14 (#1060) landed; ESR-11's loop deleted (§5.22); ESR-10 landed 2026-11-08 (§5.29.1) |
-| **EUP-3** | Staking coupled in: the purse the economics sim computes feeds the population model; L19i's challenge egress in the same model; the bond at the shipped floor. The staking sim is checked against what has been built, and leads what has not. | `shekyl-staking-sim`; [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md) §6 and Appendix B; the `FOLLOWUPS.md` rows for the coupling half and the retirement list | check half landed 2026-11-08: Appendix B disposed, the settled owners incorporated, the production reward arm the default with every held shard bonded, capital carried on the bond and the exit's release cooldown, the falsifier holding on the registered arm, and six retired mechanisms deleted (§6.2, ruled 2026-11-08). ESR-10 has landed, so the coupling half starts on Rick's authorization (§3); it carries the failure-domain arm |
+| **EUP-3** | Staking coupled in: the purse the economics sim computes feeds the population model; L19i's challenge egress in the same model; the bond at the shipped floor. The staking sim is checked against what has been built, and leads what has not. | `shekyl-staking-sim`; [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md) §6 and Appendix B; the `FOLLOWUPS.md` rows for the coupling half and the retirement list | check half landed 2026-11-08: Appendix B disposed, the settled owners incorporated, the production reward arm the default with every held shard bonded, capital carried on the bond and the exit's release cooldown, the falsifier holding on the registered arm, and six retired mechanisms deleted (§6.2, ruled 2026-11-08). ESR-10 has landed, and Rick ruled the coupling design on 2026-12-07. §6.4–§6.5 of the rebase record give the writer table, paired population runs and failure-domain results for review |
 | **EUP-4** | The full per-year set, run on the design curve, every scenario, both fee arms, the ESR-7 envelope. **This is the assessment baseline.** §4's criteria are graded against it, and they are written before it runs. It re-derives the readings of [`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`](ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md) §12.13–§12.14, which are dated flat-fee runs (`FOLLOWUPS.md`). | this document | waits on EUP-1…EUP-3 |
 | **EUP-5** | The decisions, with numbers: D (the floor in consensus, holistically), F (the escalation and its GF-7 asymptote), G (zone and `w_ref` derivations, FL-R13), H (challenge doctrine against the budget), I (bond sizing, first-time sim), and the stress test of the 720-block window's length. Also the component constants — burn base and cap, pool share, staker share and decay, release rails, `tx_volume_baseline` — inherited values whose April derivation is retired (finding E): the parameter sweep (ESR-16), run on the production fee after ESR-15 and ESR-10 and graded at EUP-4, re-derives them, and their values do not change until then; the ESF is the ruled design curve and is excluded (ruled 2026-10-24). **Carried in from ESR-17's run (Rick, 2026-11-06), all three on G and all settled before genesis; ESR-10 (rebase §5.29.1) is their first joint measurement:** (1) **the pool cap against the horizon:** on the inherited pair at ×1 the cap refuses 1.7–1.9 arrivals a block and expires 26.1–26.2, with about 4.3 k waiting; at 15/80/5 the stock stays under the cap and Economy's 7.5 a block expire; at high-history's demand the cap refuses 22.5–37.5 Economy a block; on the re-derived pair the baseline's pool is empty; (2) **the year-1 Standard fee against the ratified ceiling:** inherited ×1 is 1.1888 SKL, 2.40× (0.03–2.61× across scenarios); re-derived ×1 is 0.3944 SKL, 0.79× (0.11–0.79×); on the inherited pair ×1.352 (`m*`) and ×1.5 bring it to 0.83× and 0.88× (on standard traffic, rebase §5.35.1: 0.73× and 0.60×, with ×1 and the re-derived pair unchanged); (3) **the capacity:** the inherited pair carries 22 ordinary transactions a block to year 18 at ×1 and all 50 from year 2 at `m*`; on the re-derived pair no all-Standard cell has a constrained era (carried within one transaction a block of demand) until sustained growth meets the block weight limit (years 26–29): nothing is refused or evicted, and Standard expires at most 0.9 a block (the stuffing attack's year 1), while the mixes drop Economy where demand passes the room | each row's owner (§3) | waits on EUP-4 |
 
@@ -257,10 +257,14 @@ the three operands.
 3. **Tail.** "A criterion, not a number": at maturity the tail is at least
    `k` times the median per-block fee revenue on the baseline demand
    scenario, `k ≥ 1` ("Carlsten: the fixed reward must dominate fee
-   variance"). It is in §4, its wording ratified (Rick, 2026-11-13) and
-   `k` still open: Rick sets `k`. The ratio-of-asymptote figure is derived from EUP-4's tables and then
-   ratified as the inflation Rick is willing to carry. The structural arms
-   carry a per-block fee revenue and variance column to about year 135.
+   variance"). It is in §4, its wording ratified (Rick, 2026-11-13).
+   `k` is Rick's: provisional at 1 on the 95th-percentile block
+   (2026-11-19), it needs no ruling before EUP-4 runs (Rick, 2026-12-03),
+   and a later change is recorded with the numbers that prompted it (§4's
+   Tail row). The ratio-of-asymptote figure is derived from EUP-4's tables
+   and then ratified as the inflation Rick is willing to carry. The
+   structural arms carry a per-block fee revenue and variance column to
+   about year 135.
 4. **Fee basis: direction ruled, derivation open.** Fees are decoupled from
    the block reward. `F = R·C·w_ref/M²` keeps only the job it was derived
    for, the price of growing a block past the median, which is the penalty
@@ -285,12 +289,15 @@ principal (B); the knee stays held; nothing in EUP-5 moves before EUP-4's
 tables. Given 2026-11-13: §4's criteria and the horizon, ratified as
 written (the year-1 Standard-rung fee was ratified 2026-11-06, and the
 Tail's wording with its `k` left open), and the authorization to start
-EUP-3's coupling half. Still Rick's, before EUP-4 runs: the tail's `k` (§4),
-§4.2's boom/bust emission fraction, and what the growth schedule does past
-its supply break (§4.1). The GF-7 asymptote is EUP-5 F's, after BA-T10: the
-steepest member stays excluded until BA-T10 sets S (Rick, 2026-11-13). Also
-Rick's: whether a member is then admitted only if it passes the slew gate
-across BA-T10's whole plausible range of S (a review recommendation).
+EUP-3's coupling half. Ruled 2026-12-03 (Rick): §4.2's boom/bust emission
+fraction is withdrawn, and growth cells are a stress that runs until it
+stops (§4.1). The tail's `k` needs no ruling before EUP-4 runs: it stays
+at 1 on the 95th-percentile block, provisional since 2026-11-19 (§4's Tail
+row).
+The GF-7 asymptote is EUP-5 F's, after BA-T10: the steepest member stays
+excluded until BA-T10 sets S (Rick, 2026-11-13). Also Rick's: whether a
+member is then admitted only if it passes the slew gate across BA-T10's
+whole plausible range of S (a review recommendation).
 
 ---
 
@@ -304,8 +311,9 @@ all. A
 criterion with an April number takes it; a criterion April did not set is
 **PROPOSED** until Rick ratifies it, before EUP-4 runs — setting a
 threshold after seeing the numbers is the failure this section exists to
-prevent. Rick ratified the set as written on 2026-11-13; the Tail's `k` is
-still his to set.
+prevent. Rick ratified the set as written on 2026-11-13. The Tail's `k`
+stays his, provisional at 1 on the 95th-percentile block, and needs no
+ruling before EUP-4 runs (Rick, 2026-12-03).
 
 | Design goal (`DESIGN_CONCEPTS.md` §1) | Measured as | April's figure | Criterion |
 | --- | --- | --- | --- |
@@ -315,7 +323,7 @@ still his to set.
 | 6. Self-regulating balance | Staker yield; A1 clearance; onset year; coverage | Staker yield 4–6 % years 1–5, ~1.7 % at year 10 | **RATIFIED (Rick, 2026-11-13):** yields within a factor of two of April's in years 1–10; A1 flat-25 clearance ≥ 1 through year 20 at 10 % on the baseline |
 | Capacity (no April row) | Transactions carried per block against demand; years to carry the baseline's 50. Instrument: `--capacity` (EI-4) | — (April assumed blocks carry demand) | **RATIFIED (Rick, 2026-11-13):** the default rung carries the baseline's demand from genesis, or the deviation is a ruled choice |
 | Usability (no April row) | Standard-rung fee for an ordinary transaction, by year | — | **RATIFIED (Rick, 2026-11-06):** the year-1 Standard-rung fee for an ordinary 1-in/2-out transaction is at most **0.05 %** of the year-1 block reward: about 0.496 SKL (496 289 839 atomic) on the design curve, whose year-1 mean block reward is 992.58 SKL (`projected_already_generated` over the first 262 800 blocks, read at `b8b11453e`). The floor is the stuffing criterion, applied in year 1. Set before ESR-10 runs, which prints this fee for every cell |
-| Tail (no April row; ruled a criterion, §3.2) | Per-block fee revenue, median and variance, on the baseline, in the structural arms to about year 135 | — | **RATIFIED except `k` (Rick, 2026-11-13; Rick sets `k`):** at maturity the tail is at least `k` × the median per-block fee revenue, `k ≥ 1`. The tail's ratio of the asymptote per year is read off this table and then ratified |
+| Tail (no April row; ruled a criterion, §3.2) | Per-block fee revenue, median and variance, on the baseline, in the structural arms to about year 135 | — | **RATIFIED except `k` (Rick, 2026-11-13; Rick sets `k`):** at maturity the tail is at least `k` × the median per-block fee revenue, `k ≥ 1`. The tail's ratio of the asymptote per year is read off this table and then ratified. **Basis RULED (Rick, 2026-11-19): the miner's net on both sides** (the tail after the stakers' cut, the fees after the burn). **Starting point PROVISIONAL (Rick, 2026-11-19), set before any run: the 95th-percentile block, `k` = 1.** It is an exploration: a later change to the percentile or to `k` is recorded as an adjustment made after seeing the numbers, with the numbers that prompted it. EUP-4 prep 3 prints the measure gross and net, at the median, 95th and 99th percentile, with the deciles ([`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md) §5.37) |
 | Stuffing (§6) | The ESR-7 envelope minimum, in floors per byte, by era. Instrument: `--stuffing-envelope` (EI-5) | "Marginally profitable short-term" | **RATIFIED (Rick, 2026-11-13):** the cheapest archival byte is no cheaper than the relay floor in any era, after D is decided |
 
 Goals 1 (denomination) and 4 (`uint64_t` safety) are code properties, held by
@@ -342,10 +350,14 @@ longer bounds a growth arm's horizon: every scenario's fold cost at 135 years
 is [`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
 §5.28.1. The growth schedule stops in year 114 on production and year 80 on
 the flat control. That is the year its cumulative fee burn passes everything
-emitted, and the sim's supply invariant refuses the fold (§5.28.1). Whether the growth arm runs to
-the horizon is a question about that schedule, not about cost, and is still
-Rick's to rule. The structural arms carry a per-block fee
-revenue and variance column for the tail criterion (§3.2, 3).
+emitted, and the sim's supply invariant refuses the fold (§5.28.1).
+**Growth cells — RULED (Rick, 2026-12-03):** a growth cell is a stress that
+runs until it stops. A growth row ends at the supply's break above, at the
+reward's domain edge, or at the horizon (year 135); the economies table
+names which for each seed ([`ECONOMICS_SIM_PRODUCTION_REBASE.md`](ECONOMICS_SIM_PRODUCTION_REBASE.md)
+§5.37.1, its `stops` column). It is not graded against §4's criteria. The
+structural arms carry a per-block fee revenue and variance column for the
+tail criterion (§3.2, 3).
 
 Scenario 9 (high history, low activity) is the first of the structural arms.
 It was built to be the fee-era case, and its 60 years no longer reach that
@@ -402,11 +414,12 @@ ratified before the run, for the reason §4 gives.
    collapse, at several surge lengths. **Reads:** `M_r`'s excursion and
    the emission it pays against the neutral trajectory, `b`'s excursion,
    and how long the floor stays above its post-collapse steady state.
-   **Reopens 720 if:** a surge shorter than the window moves cumulative
-   emission by more than a **PROPOSED** fraction of the neutral
-   trajectory's, or after the collapse the standard rung prices the
+   **Reopens 720 if:** after the collapse the standard rung prices the
    baseline's demand out (the capacity criterion fails) for longer than
-   one window.
+   one window. The emission-fraction trigger is withdrawn (Rick,
+   2026-12-03). §4's restated Predictability row (criterion 3) covers what
+   it was for: emission stays inside the rails' envelope, and total supply
+   is unchanged.
 3. **A miner working the window's edge.** A miner stuffs its own blocks
    with transactions timed so they enter and leave the window at chosen
    heights, to raise `M_r` around blocks it produces. **Reads:** the
@@ -463,17 +476,18 @@ PR, after §5.34's and before EUP-4 runs, and it regenerates every
 narration under one decision, with predictions first.
 
 **Where it stands.** The zone is 300,000 B, inherited (§3, item G). A
-2-in/2-out spend weighs 19,939 B at genesis depth and the genesis
-Standard fee (more on a deeper tree: 21,219 B at depth 2, 26,083 B at the
-consensus maximum), so beside the 1,386 B coinbase reserve a genesis
-block holds 14 such spends penalty-free and 30 at the hard limit, where
-the penalty takes the whole reward. `TX_WEIGHT_LIMIT` is derived from the zone
+2-in/2-out spend weighs 21,219 B at the shallowest spendable depth and
+the genesis Standard fee (more on a deeper tree: 24,035 B at the
+consensus maximum, depth 14), so beside the 1,386 B coinbase reserve a
+genesis block holds 14 such spends penalty-free and 28 at the hard
+limit, where the penalty takes the whole reward. `TX_WEIGHT_LIMIT` is derived from the zone
 (`MIN_BLOCK_WEIGHT / 2 − COINBASE_RESERVE`, `shekyl-wire`). The coinbase
 reserve is not: it is the coinbase grammar's maximum. ESR-10's re-derived
-arm (`esr10::rederived_pair`) declares `w_ref′` = 12,595 B, the ordinary
-1-in/2-out at genesis depth, and `zone′ = 100 · w_ref′` = 1,259,500 B,
-63 2-in/2-out spends; the factor 100 is the inherited ratio. Ninety
-spends with the reserve are 1,795,896 B.
+arm (`esr10::rederived_pair`) declares `w_ref′` = 13,235 B, the ordinary
+1-in/2-out at the shallowest spendable depth, and
+`zone′ = 100 · w_ref′` = 1,323,500 B, 62 2-in/2-out spends; the factor
+100 is the inherited ratio. Ninety spends with the reserve are
+1,911,096 B.
 
 Everything below that Rick has not ruled is **PROPOSED**, for the reason
 §4 gives.
@@ -493,13 +507,13 @@ Everything below that Rick has not ruled is **PROPOSED**, for the reason
    `surge_max = (f·T − RandomX) / (zone fill)`, with `f·T` = 40 s and the
    zone fill the worst cold verify of a block twice the zone on the floor
    device (`shekyl-verify-cost`, `benches/block_connect_verify.rs`;
-   `BENCHMARK_ALIGNMENT.md`, the S row). At today's 600 kB fill it reads
-   6.42, 5.61 and 3.93 at tree depths 2, 7 and 24 (the consensus maximum),
-   and 5.75, 5.10 and 3.67 on the conservative bracket; S = 3 is the
-   integer below 3.67, an Assumption until BA-T10. The same composition
-   gives the largest zone each S admits: at depth 24, about 1.18 MB at
-   S = 1 (1.10 MB conservative), about 45 2-in/2-out spends at that depth
-   (59 at genesis depth), and about 0.39 MB at S = 3. The composition uses the worst-verifying shape per
+   `BENCHMARK_ALIGNMENT.md`, the S row). At today's 600 kB fill the floor
+   sweep of 2026-11-28 reads 5.80, 3.30 and 2.02 on the conservative
+   bracket at tree depths 2, 7 and 14 (the derived maximum); S = 2 is the
+   integer below 2.02, an Assumption (C2-R2 Q3, re-signed 2026-11-28). The
+   same composition gives the largest zone each S admits: at depth 14,
+   about 1.21 MB at S = 1 and about 0.61 MB at S = 2, on the conservative
+   bracket (`CEN_I4_INPUT_CAP_DERIVATION.md` §8.2, `ICD-F22`). The composition uses the worst-verifying shape per
    byte, not the 2-in/2-out spend. Verify cost is not in the fold, so the
    sweep reads it from the ledger and prints, per arm and depth tier, the
    largest S its zone admits.

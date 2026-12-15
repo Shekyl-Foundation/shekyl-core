@@ -81,9 +81,11 @@
 
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use shekyl_engine_state::{LedgerIndexes, WalletLedger};
+use std::collections::{BTreeMap, BTreeSet};
+
+use shekyl_engine_state::{FundingFate, LedgerIndexes, WalletLedger};
 use shekyl_scanner::{BalanceSummary, WalletLedgerExt};
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, TxHash};
 
 use super::{error::LedgerError, refresh::LedgerSnapshot, traits::LedgerEngine};
 
@@ -115,6 +117,13 @@ pub(crate) struct LedgerState {
     /// instead of leaving the wallet claiming staker-hood while every
     /// staking op fails. Empties naturally at reopen (fresh state).
     pub(crate) slots_adopted_this_session: std::collections::BTreeSet<u32>,
+    /// When a dispatched send ends in this session
+    /// ([`SendEndRule`](shekyl_engine_state::SendEndRule)): the consensus age
+    /// limit and the session's reorg depth, which a session override can
+    /// raise. Fixed at open, since the overrides are; read by the merge's
+    /// end step and by the watchdog's answer to a refusal, so both apply one
+    /// rule.
+    pub(crate) send_end: shekyl_engine_state::SendEndRule,
 }
 
 impl LedgerState {
@@ -124,6 +133,18 @@ impl LedgerState {
     /// [`Self::slots_adopted_this_session`].
     pub(crate) fn recovery_pending_reopen(&self) -> bool {
         !self.slots_adopted_this_session.is_empty()
+    }
+
+    /// The merge's ledger post-passes, under this session's send end rule
+    /// ([`WalletLedger::reconcile_after_scan_merge`]): retention, the
+    /// send-journal edges, then the end step. The one call the merge makes,
+    /// so the rule a merge applies is the one the session opened with.
+    pub(crate) fn reconcile_after_scan_merge(
+        &mut self,
+        reorg_fork_height: Option<shekyl_types::BlockHeight>,
+    ) {
+        self.ledger
+            .reconcile_after_scan_merge(reorg_fork_height, self.send_end);
     }
 }
 
@@ -161,17 +182,23 @@ pub struct LocalLedger {
 
 impl LocalLedger {
     /// Wrap the given [`WalletLedger`] / [`LedgerIndexes`] pair under
-    /// a fresh [`RwLock`].
+    /// a fresh [`RwLock`], with the session's send end rule
+    /// ([`LedgerState::send_end`]).
     ///
     /// Used by the engine constructors (`Engine::create`,
     /// `Engine::open_full`) when assembling the engine from
     /// freshly-loaded persisted state.
-    pub(crate) fn new(ledger: WalletLedger, indexes: LedgerIndexes) -> Self {
+    pub(crate) fn new(
+        ledger: WalletLedger,
+        indexes: LedgerIndexes,
+        send_end: shekyl_engine_state::SendEndRule,
+    ) -> Self {
         Self {
             state: RwLock::new(LedgerState {
                 ledger,
                 indexes,
                 slots_adopted_this_session: std::collections::BTreeSet::new(),
+                send_end,
             }),
         }
     }
@@ -293,7 +320,13 @@ impl LocalLedger {
              Pass Vec::new() for the V3.0 empty-ledger path; the V3.1 substrate replaces \
              this assertion with the real ingestion body without a signature change."
         );
-        Self::new(WalletLedger::empty(), LedgerIndexes::empty())
+        Self::new(
+            WalletLedger::empty(),
+            LedgerIndexes::empty(),
+            super::pscan::end_date::send_end_rule(
+                shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
+            ),
+        )
     }
 }
 
@@ -369,6 +402,47 @@ impl LedgerEngine for LocalLedger {
     fn staking_enabled(&self) -> bool {
         self.read().ledger.staking.staking_enabled
     }
+
+    fn bonded_slots(&self) -> Vec<u32> {
+        self.read().ledger.staking.bonded_slots.clone()
+    }
+
+    fn stopped_slots(&self) -> BTreeSet<u32> {
+        self.read().ledger.staking.stopped_slots.clone()
+    }
+
+    fn retire_bonded_slot(&self, slot: u32) {
+        let mut guard = self.write();
+        let staking = &mut guard.ledger.staking;
+        // Burn first: once the slot leaves `bonded_slots` the cursor can no
+        // longer see it (`reconcile_staking_at_open`'s order).
+        staking.p_slot = staking.monotone_current_slot(Some(slot));
+        staking.bonded_slots.retain(|s| *s != slot);
+        staking.bond_sightings.remove(&slot);
+        staking.stopped_slots.remove(&slot);
+        if staking.bonded_slots.is_empty() {
+            staking.staking_enabled = false;
+        }
+    }
+
+    fn funding_fates(
+        &self,
+        txs: &BTreeSet<TxHash>,
+        judge_missing: bool,
+    ) -> BTreeMap<TxHash, FundingFate> {
+        let guard = self.read();
+        let synced = guard.ledger.ledger.height();
+        let rows = &guard.ledger.send_journal.rows;
+        txs.iter()
+            .map(|tx| {
+                let row = rows.get(&tx.to_bytes());
+                (
+                    *tx,
+                    FundingFate::of(row, synced, guard.send_end, judge_missing),
+                )
+            })
+            .collect()
+    }
 }
 
 impl<L: LedgerEngine> LedgerEngine for std::sync::Arc<L> {
@@ -388,5 +462,25 @@ impl<L: LedgerEngine> LedgerEngine for std::sync::Arc<L> {
 
     fn staking_enabled(&self) -> bool {
         (**self).staking_enabled()
+    }
+
+    fn bonded_slots(&self) -> Vec<u32> {
+        (**self).bonded_slots()
+    }
+
+    fn stopped_slots(&self) -> BTreeSet<u32> {
+        (**self).stopped_slots()
+    }
+
+    fn retire_bonded_slot(&self, slot: u32) {
+        (**self).retire_bonded_slot(slot);
+    }
+
+    fn funding_fates(
+        &self,
+        txs: &BTreeSet<TxHash>,
+        judge_missing: bool,
+    ) -> BTreeMap<TxHash, FundingFate> {
+        (**self).funding_fates(txs, judge_missing)
     }
 }

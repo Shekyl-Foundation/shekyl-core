@@ -58,20 +58,24 @@
 //!
 //! Type-checked, clippy'd and documented for `x86_64-pc-windows-gnu` on the
 //! pinned toolchain (the §7 local gate), and the pre-registered probes run
-//! blocking on the Windows CI job. What the probes do **not** cover is the
-//! transport end to end — that is `shekyl-cli`'s `rpc_session_e2e`, which the
-//! Windows runner executes informationally until WP-W5 — so claims here about
-//! how a served pipe behaves under axum are claims about documented behaviour
-//! until that test has been observed.
+//! blocking on the Windows CI job. The transport end to end, a served pipe
+//! under axum dialled through the peer check, is `shekyl-cli`'s
+//! `rpc_session_e2e` and `shekyl-wallet-rpc`'s `http_get_version`, which the
+//! same job runs blocking (WP-W5).
 //!
 //! [`WINDOWS_WALLET_SUPPORT.md`]: https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/docs/design/WINDOWS_WALLET_SUPPORT.md
 
+#![deny(unsafe_code)]
 #![cfg_attr(not(windows), allow(unused))]
 
 #[cfg(windows)]
 mod disk;
 #[cfg(windows)]
+pub mod dispatcher;
+#[cfg(windows)]
 mod file;
+#[cfg(windows)]
+pub mod install;
 #[cfg(windows)]
 mod peer;
 #[cfg(windows)]
@@ -84,6 +88,8 @@ pub mod rendezvous;
 pub mod replace;
 #[cfg(windows)]
 mod sddl;
+#[cfg(windows)]
+pub mod service;
 #[cfg(windows)]
 mod sid;
 #[cfg(windows)]

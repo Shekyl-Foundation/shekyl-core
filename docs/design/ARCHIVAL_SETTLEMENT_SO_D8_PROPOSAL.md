@@ -80,7 +80,7 @@ privacy gain does not enter the arithmetic.
 > — the connect/pop write set — landed 2026-09-15 (PR #757 merged
 > 2026-09-16): `connect(ChainValid, ConnectFacts, RuleSetId)` / `pop()` on
 > the branded batch, SI-1/2/3/4/6/8/9 built, the writer halt
-> (`DAEMON_REDB_STORE.md:11`, S-CHAIN-W row **LANDED**). The daemon still
+> (`DAEMON_REDB_STORE.md` §3, S-CHAIN-W row **LANDED**). The daemon still
 > opens LMDB only; `shekyl-chain-rules` declares its rows with none built
 > (B3, H5, L1 `pending` at `census.rs:216/280/360`). DRS is **one increment
 > from a validator** (E6 rule bodies), not mid-increment.
@@ -104,7 +104,7 @@ privacy gain does not enter the arithmetic.
 > re-derives them as census rows. Re-derivation is where DRS §7.5's
 > partition gains a row nobody graded against the original. Worse: R-B
 > moves a genesis-frozen wire byte (`h` on the kept side, 117 → ~125,
-> rule 42 plus a version bump). Doing that once pre-cutover in C++ and
+> rule 142 plus a version bump). Doing that once pre-cutover in C++ and
 > once again as a chain-rules row is two bites at a frozen surface for
 > one change.
 >
@@ -141,9 +141,9 @@ branch `feat/so-a-settlement-surface` carrying the three Slice-A commits
 that tree on 2026-09-13; where a line number is quoted from an older document
 it is marked as such.
 
-**Process:** [`26-sub-pr-design-discipline`](../../.cursor/rules/26-sub-pr-design-discipline.mdc).
+**Process:** [`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc).
 No new identifier family is minted: sub-dispositions here are `SO-D8a`…`SO-D8e`,
-which parse under the registered `SO-` prefix (rule 94 §1) and are folded back
+which parse under the registered `SO-` prefix (rule 194 §1) and are folded back
 into `ARCHIVAL_SETTLEMENT_WRITER.md` §12/§13 when ruled. This file then
 archives per rule 95.
 
@@ -392,7 +392,7 @@ round already CLOSED by `PL-D3` (#745, 2026-09-14). Re-deriving it would
 rewrite the documents #745 already corrected (the RF-D8 (i) fifth-site
 shape). The brief never landed in the tree. The living surface is the
 `PL-` index row and `FCMP_SPEND_LINKABILITY.md`. Do not reopen `PL-D3`.
-Do not edit the `PL-` row from this lane (rule 94 §6).
+Do not edit the `PL-` row from this lane (rule 194 §6).
 
 Rick asked, before adopting a witness scheme that reveals a coinbase output's
 per-output hybrid key early: *what prevents `H(revealed hybrid_public_key)`
@@ -456,7 +456,7 @@ successor. The reconciliation this proposal owes under `PL` §12 ruling 11:
   that sentence is **removed by #745 itself**, which deletes the whole `PL-D1`
   row when `PL-D3` lands (its `FOLLOWUPS.md` diff is `−4/+1`; the row's own
   text says *"this item closes when it lands"*). This branch does **not** edit
-  that row: it is the `PL-` lane's (rule 94 §6), and a modify here against a
+  that row: it is the `PL-` lane's (rule 194 §6), and a modify here against a
   delete there is a conflict for whichever PR lands second. Until #745 merges
   the cross-reference is stale-but-harmless (it points at a line that no
   longer exists); after it, gone.
@@ -465,7 +465,7 @@ successor. The reconciliation this proposal owes under `PL` §12 ruling 11:
   becomes `CM.x`, `CM = k·G_k + r·G_r` (two NUMS generators), with `k = H_ℓ(hybrid_pk)` a cSHAKE256
   read under `shekyl/pqc-leaf-key-v1` reduced into the Ed25519 scalar field
   and `r` an HKDF blind from the same `combined_ss`. The circuit opens `CM`
-  to the verifier-derived `K = k·G_k` (`shekyl-oxide/crypto/fcmps`
+  to the verifier-derived `K = k·G_k` (`shekyl-fcmp-membership`
   `first_layer`); the `0x07` entry becomes 64 B, `CM ‖ record`, `record =
   cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h)` (`PL-D3a`, the
   post-quantum binding that survives into V4). New consensus content rule at
@@ -522,7 +522,7 @@ must pick one of:
 | `passes > issued` | unreachable once the membership gate lands | **asymmetric as originally stated** — fires only when `issued` is too low; `issued` too high settles Missed with no detector. Under `SO-D8b` the named inequality is unreachable by construction. Three **local** layers guard Q3 reconstruction instead; the harmful direction is layer 2's alone (persisted digest + re-walk); FATAL retained as a dominated backstop; desync is a store-invariant Fault; on-chain digest **REJECTED** (§6) |
 | Who fetches, and when | **every** miner attempting `h`, speculatively, inside the block interval — the herd (F4) | **the winner of `h`**, within `W₂` blocks |
 | Who is the witness, and how is that proven | implicit: the record rides the producer's block | the producer of `h`, **authenticated** by a hybrid signature under a key `h` committed (§2.2) |
-| Frozen surfaces touched | none on the wire | record format (RF round reopens, rule 21), rule-42 version bump, one new `tx_extra` tag (§2.2) |
+| Frozen surfaces touched | none on the wire | record format (RF round reopens, rule 21), rule-142 version bump, one new `tx_extra` tag (§2.2) |
 
 **Ratified: R-B.** Rick, 2026-09-13: *"This is the way it needs to work."*
 The grounds, in the order they were established: (1) F4 — R-A is the herd,
@@ -547,7 +547,7 @@ disagrees with the enumeration the correction is marked.
 
 1. **Record format — genesis-frozen, and the RF round reopens.** The
    layout is the specification's §7 and §8 (`SCS-P5`): `h` rides the
-   carrier, a record keeps its input tag and `j`. **Rule 42 fires**:
+   carrier, a record keeps its input tag and `j`. **Rule 142 fires**:
    persisted block bytes move, one version bump for record and carrier.
    **Rule 21 reopening criterion for the RF close (2026-08-21) is met**
    — the ruled mechanism changed; this is the substrate change the close
@@ -1005,7 +1005,7 @@ data. Wrong tool for `SO-D8d` (it does not close the local reconstruction
 hole without becoming a consensus surface). It addresses the
 reconstruction burden that §6.6's withdrawn ground (3) now states as a
 participation requirement on every node, and belongs on record against
-PDM — do not mint a `PDM-` id here (rule 94 §6).
+PDM — do not mint a `PDM-` id here (rule 194 §6).
 
 *SUPERSEDED: "`passes > issued` is the check"; "FATAL means reject the
 connecting block"; "the edit that makes it fire is only reverting the
@@ -1035,7 +1035,7 @@ five-ground rejection (ground 3 withdrawn).*
   trims the tree to `h`, its root equals the recorded root at `h`), which
   is why it has no `StoreInvariant` variant yet. Reuse refused: `SI-5`'s
   subject is the curve tree, not settlement. The row is minted in the
-  register by the Slice C PR that arms it (rule 94 §6 — the DRS lane owns
+  register by the Slice C PR that arms it (rule 194 §6 — the DRS lane owns
   the register); this record reserves nothing there.
 - **`D_max` ≠ `ARCHIVAL_REORG_DEPTH_BLOCKS`.** 720 is the archival reorg
   depth (`build.rs`, from the economics config); `D_max` is `PDM-Q11`'s
@@ -1348,7 +1348,7 @@ length or version prefix that makes extension clean. It does not.
   and `k ≤ 256` (the deleted FFI shim's check, `DEL-008`; `MAX_ATTESTATION_RECORDS` in `shekyl-archival-retention`).
   Appending 32 B of `H(witness_pk)` is `32 ≢ 0 (mod 49)` and is refused.
   Prefixing 32 B (or a version byte) is a format change to a
-  genesis-frozen field (rule 42).
+  genesis-frozen field (rule 142).
 - Empty set = **absent tag**, not an empty blob
   (`cryptonote_format_utils.cpp` at `ac3836de90` (lines 685–701): parse success with no tag is
   `true` and `blob.clear()`). A witness commitment is per issuing block
@@ -1657,7 +1657,7 @@ not wait on them; building does.
 2. **The R-B record layout, written once** (`SCV-3`): kept and pruned
    fields, including where `SF-D8`'s carried `nonce`, `anchor_height` and
    32-byte delivery digest ride.  This is the response-format round's reopen (§2.1 item 1), with its
-   rule-42 version bump. It includes **the anchor window's operand**:
+   rule-142 version bump. It includes **the anchor window's operand**:
    there is none. Admission checks only `anchor_height < h` (`SCS-P7`,
    `SCS-P32`, CEN-J36).
 3. **The height that replaces "the fire height"** (`SCV-12`). §8's
@@ -1706,7 +1706,7 @@ not wait on them; building does.
    As asked and as first answered the signature had three parameters. The
    finality leg subtracts the reorg cap, and the cap in force is rule-set
    data: a Fakechain set names its own, shorter than the genesis value
-   (`shekyl-chain-rules/src/reorg.rs`, module docs; rule 71). A
+   (`shekyl-chain-rules/src/reorg.rs`, module docs; rule 171). A
    `ChainView` carries no rule set, so a three-parameter body could only
    read the constant and would hold a shortened chain to 720 blocks. Both
    callers already hold the rule set `validate` was given. The height
@@ -1764,7 +1764,7 @@ implies holding at the epoch's open). The first is why the
 settlement writer and the admission rows land as one unit.
 
 
-**Home is Rust, and only Rust (Q15, 2026-09-16).** `20-rust-vs-cpp-policy`
+**Home is Rust, and only Rust (Q15, 2026-09-16).** `RULE_20_RUST_VS_CPP`
 and DRS-D12 agree: everything that computes lives in `shekyl-chain-rules`
 (admission / epoch-mismatch / membership / deadline / witness / tag
 content — new `CEN-` rows, ids at Slice C) and
@@ -1779,7 +1779,7 @@ gates until `shekyl-chain-rules` is the live validator.
 | **How `passes` is obtained** | The S-ARCH `archival_serve_credit_pass_count(P,s,E)` read — a per-pair-epoch count over the `PC-D4` widened key; **complete at `h_close(E) + W₂` and therefore at the slash pass** (`10,000 ≥ 500`). Same count, same table, Rust store. |
 | **Where the emission gather goes** | Same hook, same pass (§5): `gather_archival_emission_epoch_snapshot` is called from the Rust slash pass after the writer, not from epoch-close. The invariant-2 joint pin moves with it. |
 | **Settlement integrity (`SO-D8d` RULED; form ruled 2026-10-07)** | §6 and specification §9.5: three local layers at the Rust slash-pass writer, none on chain — the stored index against the digest folded at admission, the digest of `D` against a re-walk, `passes ≤ issued`. A desync is a store-invariant Fault with a new `SI-` row, never a verdict. |
-| **Reader precondition (`SO-D7`'s lag)** | Rows for `E` are absent until the slash pass at `h > h_slash_deadline(E)`; the window walk must **exclude** `E` until settled, not read absence as non-observation. Under R-B the *pass* table is also incomplete for `E` during `(h_close(E), h_close(E) + W₂]`, so the interim `> 0` presence read is wrong for one more reason during those 500 blocks. Stated as a reader constraint and tested (§10 item 5). |
+| **Reader precondition (`SO-D7`'s lag)** | Rows for `E` are absent until the slash pass in the block at `h_slash_deadline(E)` (`SettlementSchedule::slash_due_at`); the window walk must **exclude** `E` until settled, not read absence as non-observation. Under R-B the *pass* table is also incomplete for `E` during `(h_close(E), h_close(E) + W₂]`, so the interim `> 0` presence read is wrong for one more reason during those 500 blocks. Stated as a reader constraint and tested (§10 item 5). |
 | **Evidence plan (`ARCHIVAL_SETTLEMENT_WRITER.md` §10)** | Items 1, 2, 3, 6 unchanged. **Item 4 restated:** *a pass drawn at epoch-relative 9,999 and included at epoch-relative 400 of `E+1` is counted for `E`*. Its red edit — the **mutation that must turn the test red**, not the implementation — is to evaluate `SO-D9` at `h_incl` instead of `h`: that asserts the including block's epoch, `E+1`, and the vector must then be refused as typed `InvalidBlock { rule: CenRow, … }` (the `SO-D9` row; **not** the FFI `EPOCH_MISMATCH` code on the LMDB tautology path). Green requires `settlement_epoch_at_height(h)` (§2.1 item 3, §3). **Item 5** as above. **New 7:** membership — a record citing an `h` at which `(P,s)` was not drawn is refused; red edit: delete the gate. **New 8:** collusion — records for one pair from a miner that won two *unassigned* heights settle **NonObservation/Missed**, never Served. **New 9:** deadline — a record with `h_incl − h = W₂ + 1` is refused, `= W₂` admits. **New 10:** witness — a record whose witness pk does not hash to `h`'s coinbase commitment is refused; a valid record re-signed under another block's witness key is refused. **New 11:** reorg — pop `h_incl`, reconnect on an alt suffix that keeps `h`: the record is gone, `h`'s draws are intact, re-inclusion admits. *Not yet true (2026-10-11, specification `SCS-F12`): at the tree nothing carries a popped record back into a block. Under the bundle the subject is a popped bundle returning to the queue from the body store and being admitted again inside its window (specification §7.5, §10); the fixture is written against that.* **New 13 (§7.6.2 (B)):** carrier — a carrier whose set commitment covers one mutated member is refused whole, naming member `i`'s predicate; the honest members refiled in a later carrier within `W₂` admit. Red edits: measuring the refiled carrier's deadline from the first carrier's `h_incl` instead of `h`; admitting a carrier with zero verified members (the free-weight channel (A) was rejected for); a commitment form under which reordering or re-framing two different sets yields one byte string. **New 20 (§7.6.2):** an `n = 0` carrier is refused as a structural check, before any member predicate runs. **New 14 (§7.7):** restart — a node that produced `h`, stashed the seed, and is **orderly-shutdown** before inclusion, logs the remaining ring depth then drops, and does not answer those heights; an **unclean** restart logs that in-flight count is unknown (ring empty). Persist-across-restart (key file **or** a persisted cardinality) is the red edit. **New 15 (§7.8):** `0x0C` content — five fixtures of one row: (a) exactly one `WITNESS_COMMITMENT_BYTES` field on coinbase admits; (b) tag absent from coinbase refuses (red: `0x0B` empty-set convention); (c) two `0x0C` fields refuse (red: `find_tx_extra_field_by_type` first-wins); (d) length ±1 refuses (red: a minimum instead of exact); (e) `0x0C` on a non-coinbase tx refuses that tx (red: known-tag tolerance). **New 22 (§7.4 pin 2, the close's rows):** at every epoch close, each shard whose `RMarket` row is non-zero was closed and final at `h_open(E)`; a shard closed inside the last reorg cap before the close gets `RMarket(0)` and contributes nothing to `Σwork`. Red edit: a draw taken from a set bounded by closed alone. **New 21 (dedup is per draw):** valid records for two distinct draws of one pair both admit, in one carrier and in two; red edit: pair-epoch-wide dedup, which refuses the second and which no integrity layer sees (§6.5). **New 17, 18 (`SO-D8d`):** the two integrity fixtures of §6.7 — a perturbed index and a `D` re-walked from divergent journals, each halting the writer. **Vectors** for the draw, the cap and the set commitment, and the `0x0C` commitment fixture: [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](ARCHIVAL_SERVE_CREDIT_SPEC.md) §4.5, §7.3. Items 7, 8, 10 and 11 read "drawn at `h`" as the specification's derivation of draw `j` from `h`'s revealed seed. |
 | **`CEN-L8` promotion path** | Census already homes settlement in the slash pass (`CONSENSUS_RULE_CENSUS.md` CEN-L8, corrected 2026-09-12 against `SO-D7`); the production caller is ruled-blocked on `SO-D8`, not missing-from-the-row. Path: (1) this ruling lands → (2) emission gather joins the slash pass (`SO-D8c`; invariant-2 joint pin) — the close hook stays for budget freeze, not gather → (3) writer + gather call sites land with the gates on S-ARCH → (4) `DRS-P0f` re-reviews against the merged sha and records CHECKED-CONFORMANT. Not before step 3. **SUPERSEDED:** "re-word the census row off epoch-close" as a live task — `SO-D7` already did that. |
 
@@ -1941,7 +1941,7 @@ so where it applies.
    not only a correctness one** (§6.5): a λ that differs between
    admission and settlement leaves the pair set identical, so layer 2
    passes; only layer 1 fires, and only on replay. Closed ahead of
-   Slice C; landed in its own PR after #759 (rule 19: Rust gates, not
+   Slice C; landed in its own PR after #759 (rule 119: Rust gates, not
    docs gates).
 5. **ANSWERED, then RULED.** `ERR_CREDIT_DEADLINE`'s disposition changed with
    R-B — it is **re-bound** to the `W₂` window, not kept as `h_close` (§3).

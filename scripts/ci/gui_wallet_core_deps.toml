@@ -33,11 +33,12 @@ shekyl-scanner = {}
 shekyl-rpc-client = {}
 shekyl-rpc-types = {}
 shekyl-rpc-transport = {}
+shekyl-options = {}
+shekyl-rpc-grants = {}
 shekyl-spawn = {}
 shekyl-tor-status = {}
 shekyl-engine-core = {}
 shekyl-engine-file = {}
-shekyl-engine-prefs = {}
 shekyl-engine-state = {}
 shekyl-consensus = {}
 shekyl-difficulty = {}
@@ -47,6 +48,7 @@ shekyl-crypto-pq = {}
 shekyl-address = {}
 shekyl-units = {}
 shekyl-os-account = {}
+shekyl-process = {}
 shekyl-types = {}
 
 [features]

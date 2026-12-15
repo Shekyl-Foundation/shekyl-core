@@ -89,9 +89,10 @@ impl Reader {
         } else if found.is_null() {
             ReentrantReading::Absent { code: 0 }
         } else {
-            // SAFETY: return code 0 and a non-null result. `pw_name` is null
-            // or a NUL-terminated string inside `buffer`, which is live.
             ReentrantReading::Record(Entry {
+                // SAFETY: return code 0 and a non-null result. `pw_name` is
+                // null or a NUL-terminated string inside `buffer`, which is
+                // live.
                 name: unsafe { read_name(entry.pw_name) },
                 uid: entry.pw_uid,
                 gid: entry.pw_gid,

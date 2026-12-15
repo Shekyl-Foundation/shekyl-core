@@ -179,7 +179,7 @@ pub(crate) struct HeaderRequest<K> {
     /// When it was sent. The response's rate is measured from here.
     pub sent: Instant,
     /// When its response is late: the header budget at
-    /// [`crate::model::SYNC_RATE_FLOOR`] after the session's transit.
+    /// [`shekyl_levin::SYNC_RATE_FLOOR`] after the session's transit.
     pub deadline: Instant,
 }
 
@@ -208,19 +208,52 @@ pub(crate) struct BodySpan {
     /// When it was sent. The response's rate is measured from here.
     pub sent: Instant,
     /// When its response is late: the body budget at
-    /// [`crate::model::SYNC_RATE_FLOOR`] after the session's transit.
+    /// [`shekyl_levin::SYNC_RATE_FLOOR`] after the session's transit.
     pub deadline: Instant,
+    /// The branch the span lies on, at the state it was planned at;
+    /// `None` when it extends the local tip.
+    pub branch: Option<SpanBranch>,
 }
 
 impl BodySpan {
-    pub(crate) fn new(id: u64, hashes: Vec<BlockHash>, now: Instant, transit: Duration) -> Self {
+    pub(crate) fn new(
+        id: u64,
+        hashes: Vec<BlockHash>,
+        now: Instant,
+        transit: Duration,
+        branch: Option<SpanBranch>,
+    ) -> Self {
         Self {
             id,
             hashes,
             sent: now,
             deadline: body_deadline(now, transit),
+            branch,
         }
     }
+}
+
+/// The state of the branch a body span was planned on
+/// (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.4–§18.5): what its answer's cap is
+/// read from. A span whose cap did not read is not planned again while
+/// this is unchanged, since the same read would fail the same way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BranchState {
+    /// `H*`, the branch's head.
+    pub star: BlockHash,
+    /// The local tip: a connect or a reorg moves it.
+    pub local: BlockHash,
+    /// The highest branch block the entry has taken, from the fork's child
+    /// up without a gap: the claims are read back from it.
+    pub held: Option<BlockHash>,
+}
+
+/// A body span's branch: its state, and the fork the stall names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpanBranch {
+    pub state: BranchState,
+    /// The highest height the branch shares with the local chain.
+    pub fork: BlockHeight,
 }
 
 /// The rate a response of `bytes` arrived at, in bytes per second: from

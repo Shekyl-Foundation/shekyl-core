@@ -44,16 +44,13 @@ use shekyl_harness_spender::{Owner, Spender};
 use shekyl_types::{BlockCount, BlockHeight};
 use shekyl_wire::Transaction;
 
-use crate::archival_driver::FEE;
 use crate::connector::{ArchivalState, Rewound};
 use crate::emission_assembly::{assemble_emission_claim_drawing, ClaimTerms, EmissionSeeds};
-use crate::scenario::{FreeHash, Mined, NextBlock, Scenario, StepOutcome};
+use crate::priced::{assert_priced, fee_at, SIZING_FEE};
+use crate::scenario::{
+    FreeHash, ListingFault, Mined, NextBlock, PoolPassage, Scenario, StepOutcome,
+};
 use shekyl_chain_rules::SettlementSchedule;
-
-/// How many times a relay fee is repriced before its varint width has
-/// settled. The fee is an input of the weight it pays for, so the price
-/// is a fixed point of that width.
-pub const RELAY_FEE_REPRICE_STEPS: u32 = 8;
 
 /// The tables a pruning boundary's batch retires rows from.
 const RETIRED_AT_A_BOUNDARY: &[&str] = &[
@@ -169,15 +166,22 @@ pub struct EmissionClaimParts<'a> {
     pub seeds: Option<&'a EmissionSeeds>,
 }
 
-/// Assemble `parts` at the chain's relay floor, repricing until the fee's
-/// varint covers the weight it pays for.
+/// Assemble `parts` at the fee the daemon asks of it ([`crate::priced`]):
+/// the rung a wallet pays by default for the block it is listed in, over a sizing
+/// assembly from the OS's randomness and a fresh transaction key, then
+/// assembled once from `parts`' own seeds and key and held to that price.
+///
+/// # Panics
+///
+/// If the OS's randomness is unavailable for the sizing key, if the
+/// assembled claim does not parse, or if it weighs other than its sizing
+/// assembly at its fee ([`crate::priced::assert_priced`]).
 pub async fn priced_emission_claim(
     scenario: &mut Scenario<FreeHash>,
     parts: EmissionClaimParts<'_>,
 ) -> Transaction {
-    let floor = scenario.connecting_relay_floor().await;
-    let mut fee = FEE;
-    for _ in 0..RELAY_FEE_REPRICE_STEPS {
+    let rate = scenario.connecting_default_rate().await;
+    let assemble = |seeds: Option<&EmissionSeeds>, tx_key: &TxKey, fee: u64| {
         let backing = parts
             .spender
             .owned_input(parts.owner, parts.backing_key, parts.connecting);
@@ -185,9 +189,9 @@ pub async fn priced_emission_claim(
             .spender
             .owned_input(parts.owner, parts.fee_key, parts.connecting);
         let claim = assemble_emission_claim_drawing(
-            parts.seeds,
+            seeds,
             parts.keys,
-            &TxKey::seeded(parts.tx_key),
+            tx_key,
             vec![fee_input.input],
             backing.input,
             parts.terms.clone(),
@@ -195,15 +199,14 @@ pub async fn priced_emission_claim(
             &backing.network,
             &backing.tree,
         );
-        let tx = Transaction::from_bytes(&claim.bytes).expect("the claim parses");
-        let weight = u64::try_from(tx.weight()).expect("a weight fits");
-        let needed = shekyl_economics::quantized_fee(weight, floor).expect("priceable");
-        if needed <= fee {
-            return tx;
-        }
-        fee = needed;
-    }
-    panic!("the claim's floor price did not settle");
+        Transaction::from_bytes(&claim.bytes).expect("the claim parses")
+    };
+    let sizing_key = TxKey::random().expect("the OS's randomness");
+    let sized = assemble(None, &sizing_key, SIZING_FEE);
+    let fee = fee_at(&sized, rate);
+    let claim = assemble(parts.seeds, &TxKey::seeded(parts.tx_key), fee);
+    assert_priced(&claim, &sized, rate);
+    claim
 }
 
 /// A spender over `network`'s chain `chain` that owns `keys` before the
@@ -225,6 +228,26 @@ pub fn spender_owning_before(
         spender.push(block);
     }
     spender
+}
+
+/// The block of `chain` at `height`. A chain mined from genesis is indexed
+/// by height; one resumed from a snapshot starts at its first block mined
+/// since.
+///
+/// # Panics
+///
+/// If `chain` holds no block at `height`.
+#[must_use]
+pub fn block_at(chain: &[Mined], height: BlockHeight) -> &Mined {
+    let first = chain.first().expect("a chain with a block").height.to_raw();
+    let at = height
+        .to_raw()
+        .checked_sub(first)
+        .and_then(|offset| usize::try_from(offset).ok())
+        .and_then(|offset| chain.get(offset))
+        .unwrap_or_else(|| panic!("the chain holds no block at {height}"));
+    assert_eq!(at.height, height, "a chain's blocks are consecutive");
+    at
 }
 
 /// Feed `spender` every block of `chain` it has not seen.
@@ -433,12 +456,12 @@ impl Driven {
         }
     }
 
-    /// The height of the next block. Mined from genesis, the chain's length
-    /// is that height.
+    /// The height of the next block, one past the last held. A chain resumed
+    /// from a snapshot holds only the blocks mined since.
     pub fn height(&self) -> BlockHeight {
-        BlockHeight::from_raw(
-            u64::try_from(self.chain.len()).expect("a test chain's length is a height"),
-        )
+        self.chain
+            .last()
+            .map_or(BlockHeight::ZERO, |tip| tip.height + BlockCount::ONE)
     }
 
     /// The scenario and the chain back, for a caller that mines on past
@@ -581,6 +604,51 @@ impl Driven {
         }
         self.chain.push(again.clone());
         Ok((again, readmitted))
+    }
+
+    /// [`Self::connect_admitting`] for a listing the daemon's pool judged
+    /// first, as [`Scenario::mine_admitted`] judges one: the pool admits
+    /// every body or the block is never formed, and the block lists the
+    /// bodies the pool admitted, in that order (`CHAIN_FORGE.md` §11.4).
+    /// The block records [`PoolPassage::Admitted`].
+    ///
+    /// # Errors
+    ///
+    /// [`ListingFault::Pool`] for the first body the pool refuses, or
+    /// [`ListingFault::Step`] for a block that did not land.
+    ///
+    /// # Panics
+    ///
+    /// If the block lists other bodies than the pool admitted.
+    pub async fn connect_admitting_pooled(
+        &mut self,
+        listed: Vec<Transaction>,
+    ) -> Result<(Mined, Vec<shekyl_chain_rules::Admitted>), ListingFault> {
+        self.scenario
+            .admit(&listed)
+            .await
+            .map_err(ListingFault::Pool)?;
+        let offered: Vec<_> = listed.iter().map(|tx| tx.txid_parts().hash).collect();
+        let (mut block, admitted) = self
+            .connect_admitting(listed)
+            .await
+            .map_err(ListingFault::Step)?;
+        let connected: Vec<_> = block
+            .template
+            .transactions
+            .iter()
+            .map(|tx| tx.txid_parts().hash)
+            .collect();
+        assert_eq!(
+            connected, offered,
+            "the block lists the transactions the pool admitted"
+        );
+        block.pool_passage = PoolPassage::Admitted;
+        self.chain
+            .last_mut()
+            .expect("the block just connected")
+            .pool_passage = PoolPassage::Admitted;
+        Ok((block, admitted))
     }
 
     /// Empty blocks until `to` is the next height. Each goes through

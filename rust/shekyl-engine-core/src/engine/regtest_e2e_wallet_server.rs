@@ -6,7 +6,7 @@
 //! A real `shekyl-wallet-rpc` process for the regtest gates that drive the
 //! wallet through its contract: the A19 gates (`send_durable`) and the
 //! balance and signer gates (`balance`). Requires `SHEKYL_WALLET_RPC_BIN`
-//! (staged in `build/bin` by the CMake build) beside `SHEKYLD_BIN`.
+//! (staged in `build/bin` by `cargo xtask build`) beside `SHEKYLD_BIN`.
 
 #![cfg(test)]
 
@@ -18,15 +18,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{regtest_expectation, regtest_params, RegtestDaemon};
+use super::{regtest_expectation, regtest_params, ChannelClient, RegtestDaemon};
 
 /// A JSON-RPC refusal from the wallet server.
 #[derive(Debug)]
 pub(super) struct RpcRefusal {
     pub(super) code: i64,
-    // Read through `Debug` in every failure message.
-    #[allow(dead_code)]
-    message: String,
+    pub(super) message: String,
     pub(super) data: Option<Value>,
 }
 
@@ -37,14 +35,76 @@ pub(super) struct WalletServer {
     child: Option<Child>,
     port: u16,
     log: PathBuf,
+    /// Holds the server's empty configuration file, named so a file in the
+    /// account's real root never reaches the run.
+    _config_dir: shekyl_os_account::test_fixture::FixtureDir,
 }
 
 impl WalletServer {
-    pub(super) fn spawn(wallet_dir: &Path, daemon_port: u16, log_dir: &Path, tag: &str) -> Self {
+    pub(super) fn spawn(
+        wallet_dir: &Path,
+        daemon: &super::RegtestDaemon,
+        log_dir: &Path,
+        tag: &str,
+    ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let channel = daemon.enrolled_client(
+            config_dir.path(),
+            shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
+        );
+        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag, None)
+    }
+
+    /// [`Self::spawn`] with the pinned Tor named as an operator names it,
+    /// by the `tor-file` option: a server that can serve a persona's onion.
+    /// Its one caller is the serving walk, which is Unix only.
+    #[cfg(unix)]
+    pub(super) fn spawn_serving(
+        wallet_dir: &Path,
+        daemon: &super::RegtestDaemon,
+        tor_file: &Path,
+        log_dir: &Path,
+        tag: &str,
+    ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let channel = daemon.enrolled_client(
+            config_dir.path(),
+            shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
+        );
+        Self::spawn_with(
+            wallet_dir,
+            &channel,
+            config_dir,
+            log_dir,
+            tag,
+            Some(tor_file),
+        )
+    }
+
+    /// A server on `channel`, which a test points where it likes: another
+    /// node's bundle, or an endpoint in front of the node.
+    pub(super) fn spawn_on(
+        wallet_dir: &Path,
+        channel: &ChannelClient,
+        log_dir: &Path,
+        tag: &str,
+    ) -> Self {
+        let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None)
+    }
+
+    fn spawn_with(
+        wallet_dir: &Path,
+        channel: &ChannelClient,
+        config_dir: shekyl_os_account::test_fixture::FixtureDir,
+        log_dir: &Path,
+        tag: &str,
+        tor_file: Option<&Path>,
+    ) -> Self {
         let bin = std::env::var_os("SHEKYL_WALLET_RPC_BIN").unwrap_or_else(|| {
             panic!(
                 "SHEKYL_WALLET_RPC_BIN not set. Build the wallet server \
-                 (cmake --build build) and pass build/bin/shekyl-wallet-rpc"
+                 (cargo xtask build, in rust/) and pass build/bin/shekyl-wallet-rpc"
             )
         });
         let port = {
@@ -54,27 +114,33 @@ impl WalletServer {
         let log = log_dir.join(format!("wallet-rpc-{tag}.log"));
         let out = std::fs::File::create(log_dir.join(format!("wallet-rpc-{tag}.out")))
             .expect("stdout file");
+        let config = config_dir.path().join("wallet-rpc.toml");
+        shekyl_os_account::private_file::write_private(&config, b"").expect("the config file");
         let mut cmd = Command::new(bin);
-        cmd.arg("--wallet-dir")
+        channel.configure(&mut cmd);
+        cmd.arg("--config-file")
+            .arg(&config)
+            .arg("--wallet-dir")
             .arg(wallet_dir)
-            .arg("--rpc-bind")
+            .arg("--rpc-listen")
             .arg(format!("127.0.0.1:{port}"))
-            .arg("--disable-rpc-login")
             .arg("--network")
             .arg("regtest")
-            .arg("--daemon-address")
-            .arg(format!("http://127.0.0.1:{daemon_port}"))
             .arg("--log-file")
             .arg(&log)
-            .stdout(out.try_clone().expect("dup"))
-            .stderr(out);
+            .args(["--log-level", "info"]);
+        if let Some(tor_file) = tor_file {
+            cmd.arg("--tor-file").arg(tor_file);
+        }
+        cmd.stdout(out.try_clone().expect("dup")).stderr(out);
         let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).expect("spawn shekyl-wallet-rpc");
         let mut server = Self {
             child: Some(child),
             port,
             log,
+            _config_dir: config_dir,
         };
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         loop {
             if server.call("get_version", json!({})).is_ok() {
                 return server;
@@ -87,7 +153,8 @@ impl WalletServer {
             }
             assert!(
                 Instant::now() < deadline,
-                "shekyl-wallet-rpc did not answer within 60 s; log:\n{}",
+                "shekyl-wallet-rpc did not answer within {} s; log:\n{}",
+                shekyl_os_account::test_fixture::DAEMON_START.as_secs(),
                 server.log_text()
             );
             std::thread::sleep(Duration::from_millis(200));
@@ -211,9 +278,7 @@ pub(super) async fn create_wallet(
 ) {
     let creds = super::super::lifecycle::Credentials::password_only(PASSWORD.as_bytes());
     let base = dir.join(format!("{name}.wallet"));
-    let rpc = shekyl_rpc_transport::HttpRpc::new(format!("http://127.0.0.1:{}", daemon.rpc_port))
-        .await
-        .expect("daemon rpc");
+    let rpc = daemon.wallet_rpc();
     let created = super::super::Engine::<super::super::SoloSigner>::create(
         regtest_params(&base, &creds, seed),
         super::super::DaemonClient::verifying(rpc, regtest_expectation()),

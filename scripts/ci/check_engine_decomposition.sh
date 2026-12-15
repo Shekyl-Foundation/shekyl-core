@@ -266,7 +266,6 @@ TRANSFER_OWNED_FNS=(
   finalize_submit_ambiguous
   finalize_submit_already_in_chain
   commit_built_sync
-  signal_mempool_evicted_sync
 )
 while IFS= read -r path; do
   case "${path}" in

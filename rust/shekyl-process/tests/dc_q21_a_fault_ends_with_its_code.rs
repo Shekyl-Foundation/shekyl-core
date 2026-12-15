@@ -57,6 +57,10 @@ use windows_sys::Win32::Foundation::{
 
 const CHILD_MARKER: &str = "SHEKYL_HARDEN_CHILD";
 
+/// The program name the panic child passes to `start`; the hook's line
+/// begins with it.
+const PROGRAM: &str = "shekyl-harden-test";
+
 /// The control's test name: its child half faults with no hardening.
 const CONTROL: &str = "a_fault_without_hardening_writes_a_dump_to_the_scratch_policy";
 
@@ -69,6 +73,7 @@ fn child_mode() -> Option<String> {
 /// whose own mode carries `SEM_NOGPFAULTERRORBOX` (a CI agent, a shell
 /// that hardened itself) would otherwise keep WER out of every child and
 /// make the dump check pass for nothing (DC-F44).
+#[allow(unsafe_code)]
 fn clear_inherited_error_mode() {
     use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SetErrorMode};
     // SAFETY: both take and return a flags word and touch no memory of ours.
@@ -133,6 +138,7 @@ struct ScratchPolicy {
 }
 
 impl ScratchPolicy {
+    #[allow(unsafe_code)]
     fn set() -> Self {
         use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS};
         use windows_sys::Win32::System::Registry::{
@@ -243,6 +249,7 @@ impl ScratchPolicy {
 }
 
 impl Drop for ScratchPolicy {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         use windows_sys::Win32::System::Registry::{RegDeleteTreeW, HKEY_LOCAL_MACHINE};
         // SAFETY: the subkey is the NUL-terminated buffer `set` built.
@@ -304,6 +311,7 @@ fn assert_ended_with(policy: &ScratchPolicy, ended: &Ended, code: i32, what: &st
 /// parent half only asks for the policy, whose creation runs this child
 /// and requires the dump; every other test shares that proof.
 #[test]
+#[allow(unsafe_code)]
 fn a_fault_without_hardening_writes_a_dump_to_the_scratch_policy() {
     if child_mode().as_deref() == Some("control") {
         clear_inherited_error_mode();
@@ -321,6 +329,7 @@ fn a_fault_without_hardening_writes_a_dump_to_the_scratch_policy() {
 /// of `harden_process`'s Windows lines are gone and WER wrote the dump the
 /// control shows it can.
 #[test]
+#[allow(unsafe_code)]
 fn a_fault_after_hardening_ends_with_its_code_and_writes_no_dump() {
     const NAME: &str = "a_fault_after_hardening_ends_with_its_code_and_writes_no_dump";
     if child_mode().as_deref() == Some("fault") {
@@ -376,9 +385,10 @@ fn a_stack_overflow_after_hardening_prints_the_runtimes_message_and_ends_with_it
     );
 }
 
-/// (c) A panic under the daemon's hook, after hardening, writes the
-/// hook's line and ends the child with `STATUS_STACK_BUFFER_OVERRUN`, the
-/// code `abort` reports, through `TerminateProcess` rather than `abort`'s
+/// (c) A panic after [`shekyl_process::start`], which hardens and installs
+/// the hook every program runs under, writes the hook's line naming the
+/// program and ends the child with `STATUS_STACK_BUFFER_OVERRUN`, the code
+/// `abort` reports, through `TerminateProcess` rather than `abort`'s
 /// `__fastfail`; no dump.
 #[test]
 fn a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_dump() {
@@ -386,8 +396,7 @@ fn a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_du
         "a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_dump";
     if child_mode().as_deref() == Some("panic") {
         clear_inherited_error_mode();
-        harden_process().expect("hardening applies to an ordinary process");
-        shekyl_process::panic_hook::install();
+        shekyl_process::start(PROGRAM).expect("hardening applies to an ordinary process");
         panic!("the panic under test");
     }
     let policy = policy();
@@ -395,7 +404,8 @@ fn a_panic_under_the_hook_after_hardening_ends_with_aborts_code_and_writes_no_du
     let ended = run_child("panic", NAME, dir.path());
     let stderr = assert_ended_with(&policy, &ended, STATUS_STACK_BUFFER_OVERRUN, "panic");
     assert!(
-        stderr.contains("shekyld: panic in thread") && stderr.contains("the panic under test"),
+        stderr.contains(&format!("{PROGRAM}: panic in thread"))
+            && stderr.contains("the panic under test"),
         "the hook's line is absent from stderr:\n{stderr}"
     );
 }

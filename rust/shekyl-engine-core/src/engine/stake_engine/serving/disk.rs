@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 /// particular node's corpus grows and how long its operator needs to act;
 /// both are local facts the wallet cannot know. 8 GiB is chosen to be
 /// comfortably more than a segment's growth across many refresh cadences at
-/// the rule-76 device floor, while small enough that a Pi-class node with a
+/// the rule-176 device floor, while small enough that a Pi-class node with a
 /// modest disk is not warned from the day it starts.
 ///
 /// **Reopen criterion (rule 21):** operational measurement showing the
@@ -38,8 +38,11 @@ use tokio_util::sync::CancellationToken;
 /// it.
 pub(crate) const DISK_HEADROOM_WARN_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
-/// Probe the store volume until cancelled, then return so the serving
-/// task can disarm the row as not-serving.
+/// Probe the store volume until cancelled. Cancellation is the host
+/// stopping: the probe disarms its row as not-serving and defuses its
+/// guard before returning, so the row does not read check-stopped on a
+/// clean exit. The serving task awaits this handle before it disarms
+/// the rows it owns, and a reading cannot land after not-serving.
 ///
 /// The first reading is taken immediately — the same reason the serve-set
 /// reports before the first refresh tick. A hitchhike on that tick would
@@ -54,6 +57,7 @@ pub(crate) fn spawn_disk_probe(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let guard = alarms.check_guard(shekyl_operator_alarm::CheckOwner::Disk);
         report_disk(&alarms, observe_disk(&path, threshold_bytes));
         let mut ticker = tokio::time::interval(cadence);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -63,7 +67,11 @@ pub(crate) fn spawn_disk_probe(
         loop {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => break,
+                () = cancel.cancelled() => {
+                    report_disk(&alarms, DiskObservation::NotServing);
+                    guard.defuse();
+                    break;
+                }
                 _ = ticker.tick() => {
                     report_disk(&alarms, observe_disk(&path, threshold_bytes));
                 }
@@ -80,7 +88,7 @@ pub(crate) fn spawn_disk_probe(
 /// bytes are unallocated" — that counts space this process cannot have, and
 /// reporting it as headroom would promise room the wallet does not hold.
 #[cfg(unix)]
-fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
+pub(crate) fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
     let stat = rustix::fs::statvfs(path)?;
     // `f_bavail` — blocks available to an unprivileged writer, deliberately
     // not `f_bfree`, which includes the root-reserved blocks. rustix
@@ -107,7 +115,7 @@ fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
 /// Linux because its graph reaches `ring`, and `shekyl-win-sec` has no such
 /// dependency.
 #[cfg(windows)]
-fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
+pub(crate) fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
     shekyl_win_sec::free_bytes_available(path)
 }
 

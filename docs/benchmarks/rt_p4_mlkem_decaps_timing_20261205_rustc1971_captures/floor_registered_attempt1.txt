@@ -1,0 +1,942 @@
+head c4f05e4be09d72de0afa69d96f346c34dd36c609
+built cross-compiled for aarch64-unknown-linux-gnu on an x86_64 build host, release, --locked, no rustflags
+binary_sha256 acf4b188eb9a1fc640dbdc5281f4b3f41f8d6e54ba12d007965bd24fc052c771
+rustc rustc 1.97.1 (8bab26f4f 2026-07-14)
+llvm 22.1.6
+kernel 7.0.0-1024-raspi
+model Raspberry Pi 4 Model B Rev 1.4
+revision d03114
+os Ubuntu 26.04.1 LTS
+== conditions at start
+time 2026-12-05T04:04:10Z
+clock_synchronized yes
+load 0.15 0.23 0.39
+governor ondemand
+cur_freq 1800000
+temp_millic 46738
+vcgencmd_get_throttled: Can't open device file: /dev/vcio Try creating a device file with: sudo mknod /dev/vcio c 100 0 
+rpi_volt_in0_lcrit_alarm 0 (rpi_volt)
+total_trans 2615691
+time_in_state: 600000 43197862;700000 3136942;800000 589525;900000 301287;1000000 174636;1100000 156773;1200000 198401;1300000 171116;1400000 146178;1500000 255748;1600000 134957;1700000 103961;1800000 13420123
+shekyld@testnet inactive
+processes over 0.5% CPU (pid user %cpu etime command):
+ 191827 root     47.8       00:00 systemd-timedat
+== run
+RT-P4 ML-KEM-768 decapsulation timing (fips203), inputs prepared before the loop
+arch=aarch64 os=linux samples_per_comparison=1000000 calibration=10000 crops=100 inputs=registered
+pass: |t| < 4.5 on the message-only comparison (ruled 2026-10-25); null comparisons: |t| < 4.5; control: |t| > 10; the four other comparisons are information
+selfcheck=reference-kpke cases=256 mismatches=0
+  quantile=1 class0=268240 class1=268240 diff=0
+  quantile=5 class0=268370 class1=268370 diff=0
+  quantile=10 class0=268462 class1=268462 diff=0
+  quantile=25 class0=268629 class1=268629 diff=0
+  quantile=50 class0=268999 class1=268999 diff=0
+  quantile=75 class0=274684 class1=274702 diff=-18
+  quantile=90 class0=285388 class1=285388 diff=0
+  quantile=95 class0=286259 class1=286258 diff=1
+  quantile=99 class0=287314 class1=287295 diff=19
+  crop=raw n0=499801 n1=500199 mean0=271929.9 mean1=271932.5 diff=-2.7 t=-0.22
+  max_at_crop=32 cutoff=285351 n0=449051 n1=449586 diff=-10.9 t=-1.72
+  crop=0 cutoff=268314 n0=11780 n1=11734 diff=-1.2 t=-1.37
+  crop=1 cutoff=268388 n0=25763 n1=25438 diff=-0.0 t=-0.05
+  crop=2 cutoff=268443 n0=41510 n1=41219 diff=-0.4 t=-0.67
+  crop=3 cutoff=268481 n0=57354 n1=57164 diff=-0.6 t=-1.18
+  crop=4 cutoff=268518 n0=72544 n1=72509 diff=-0.8 t=-1.52
+  crop=5 cutoff=268573 n0=95427 n1=95312 diff=-0.5 t=-1.10
+  crop=6 cutoff=268629 n0=122687 n1=122739 diff=-0.6 t=-1.41
+  crop=7 cutoff=268685 n0=150808 n1=151135 diff=-0.8 t=-1.65
+  crop=8 cutoff=268758 n0=175334 n1=175283 diff=-0.2 t=-0.50
+  crop=9 cutoff=268832 n0=200267 n1=200333 diff=-0.3 t=-0.69
+  crop=10 cutoff=268906 n0=222800 n1=222683 diff=-0.1 t=-0.13
+  crop=11 cutoff=268981 n0=245000 n1=244912 diff=-0.1 t=-0.19
+  crop=12 cutoff=269074 n0=268126 n1=268310 diff=-0.5 t=-0.81
+  crop=13 cutoff=269203 n0=288509 n1=288848 diff=-0.7 t=-1.08
+  crop=14 cutoff=269351 n0=307453 n1=307764 diff=-0.5 t=-0.75
+  crop=15 cutoff=269517 n0=324099 n1=324241 diff=-0.1 t=-0.10
+  crop=16 cutoff=269702 n0=337320 n1=337369 diff=0.2 t=0.19
+  crop=17 cutoff=269925 n0=349694 n1=349593 diff=0.5 t=0.59
+  crop=18 cutoff=274184 n0=366617 n1=366450 diff=1.6 t=1.05
+  crop=19 cutoff=274611 n0=373304 n1=373134 diff=1.5 t=0.69
+  crop=20 cutoff=274851 n0=379494 n1=379411 diff=0.2 t=0.08
+  crop=21 cutoff=275092 n0=388002 n1=387699 diff=3.4 t=1.01
+  crop=22 cutoff=275240 n0=393317 n1=393198 diff=0.5 t=0.15
+  crop=23 cutoff=275369 n0=398965 n1=398812 diff=1.0 t=0.26
+  crop=24 cutoff=275481 n0=405073 n1=404931 diff=0.8 t=0.19
+  crop=25 cutoff=275574 n0=410395 n1=410261 diff=0.6 t=0.15
+  crop=26 cutoff=275666 n0=414657 n1=414526 diff=0.6 t=0.13
+  crop=27 cutoff=275777 n0=420258 n1=420104 diff=0.9 t=0.18
+  crop=28 cutoff=275888 n0=425472 n1=425529 diff=-2.1 t=-0.44
+  crop=29 cutoff=276055 n0=432139 n1=432224 diff=-2.5 t=-0.49
+  crop=30 cutoff=276611 n0=441127 n1=441429 diff=-5.4 t=-1.02
+  crop=31 cutoff=284925 n0=445705 n1=446166 diff=-8.6 t=-1.50
+  crop=32 cutoff=285351 n0=449051 n1=449586 diff=-10.9 t=-1.72
+  crop=33 cutoff=285536 n0=452090 n1=452573 diff=-9.0 t=-1.32
+  crop=34 cutoff=285647 n0=454610 n1=455152 diff=-10.8 t=-1.51
+  crop=35 cutoff=285739 n0=457165 n1=457647 diff=-8.6 t=-1.15
+  crop=36 cutoff=285832 n0=459952 n1=460513 diff=-11.1 t=-1.41
+  crop=37 cutoff=285888 n0=461715 n1=462265 diff=-10.6 t=-1.32
+  crop=38 cutoff=285962 n0=464111 n1=464646 diff=-10.0 t=-1.20
+  crop=39 cutoff=286018 n0=466184 n1=466797 diff=-12.4 t=-1.45
+  crop=40 cutoff=286073 n0=467902 n1=468478 diff=-11.1 t=-1.27
+  crop=41 cutoff=286129 n0=470046 n1=470564 diff=-9.1 t=-1.01
+  crop=42 cutoff=286203 n0=472513 n1=473120 diff=-11.8 t=-1.28
+  crop=43 cutoff=286240 n0=473725 n1=474301 diff=-10.7 t=-1.15
+  crop=44 cutoff=286295 n0=475509 n1=476028 diff=-8.8 t=-0.93
+  crop=45 cutoff=286333 n0=476991 n1=477487 diff=-8.0 t=-0.83
+  crop=46 cutoff=286370 n0=478106 n1=478642 diff=-9.2 t=-0.95
+  crop=47 cutoff=286425 n0=479511 n1=480112 diff=-11.2 t=-1.14
+  crop=48 cutoff=286444 n0=480312 n1=480904 diff=-10.8 t=-1.10
+  crop=49 cutoff=286481 n0=481368 n1=481959 diff=-10.7 t=-1.08
+  crop=50 cutoff=286518 n0=482379 n1=482975 diff=-10.8 t=-1.08
+  crop=51 cutoff=286555 n0=483340 n1=483952 diff=-11.3 t=-1.11
+  crop=52 cutoff=286592 n0=484273 n1=484908 diff=-11.9 t=-1.17
+  crop=53 cutoff=286665 n0=485935 n1=486536 diff=-10.8 t=-1.04
+  crop=54 cutoff=286685 n0=486608 n1=487214 diff=-10.9 t=-1.05
+  crop=55 cutoff=286740 n0=487564 n1=488179 diff=-11.1 t=-1.06
+  crop=56 cutoff=286795 n0=488590 n1=489266 diff=-12.9 t=-1.23
+  crop=57 cutoff=286851 n0=489593 n1=490208 diff=-11.0 t=-1.04
+  crop=58 cutoff=286907 n0=490602 n1=491216 diff=-10.9 t=-1.02
+  crop=59 cutoff=286962 n0=491250 n1=491852 diff=-10.5 t=-0.98
+  crop=60 cutoff=287036 n0=492254 n1=492847 diff=-10.1 t=-0.94
+  crop=61 cutoff=287092 n0=492902 n1=493535 diff=-11.3 t=-1.05
+  crop=62 cutoff=287203 n0=493917 n1=494503 diff=-9.8 t=-0.90
+  crop=63 cutoff=287295 n0=494588 n1=495146 diff=-8.9 t=-0.81
+  crop=64 cutoff=287462 n0=495589 n1=496088 diff=-7.0 t=-0.63
+  crop=65 cutoff=287554 n0=495963 n1=496434 diff=-6.1 t=-0.55
+  crop=66 cutoff=287666 n0=496320 n1=496777 diff=-5.6 t=-0.51
+  crop=67 cutoff=287814 n0=496605 n1=497068 diff=-5.8 t=-0.52
+  crop=68 cutoff=288184 n0=496984 n1=497453 diff=-6.0 t=-0.54
+  crop=69 cutoff=288425 n0=497133 n1=497597 diff=-5.8 t=-0.52
+  crop=70 cutoff=289017 n0=497379 n1=497849 diff=-6.0 t=-0.54
+  crop=71 cutoff=289573 n0=497615 n1=498110 diff=-6.9 t=-0.62
+  crop=72 cutoff=290740 n0=498209 n1=498696 diff=-6.5 t=-0.58
+  crop=73 cutoff=291258 n0=498420 n1=498896 diff=-6.1 t=-0.55
+  crop=74 cutoff=292147 n0=498678 n1=499100 diff=-4.0 t=-0.35
+  crop=75 cutoff=292962 n0=498808 n1=499229 diff=-3.9 t=-0.35
+  crop=76 cutoff=294185 n0=498932 n1=499347 diff=-3.7 t=-0.33
+  crop=77 cutoff=296147 n0=499048 n1=499477 diff=-4.3 t=-0.38
+  crop=78 cutoff=298518 n0=499174 n1=499593 diff=-3.7 t=-0.33
+  crop=79 cutoff=299277 n0=499211 n1=499626 diff=-3.5 t=-0.31
+  crop=80 cutoff=307388 n0=499416 n1=499813 diff=-2.5 t=-0.22
+  crop=81 cutoff=314869 n0=499481 n1=499886 diff=-3.0 t=-0.26
+  crop=82 cutoff=322147 n0=499550 n1=499950 diff=-2.5 t=-0.22
+  crop=83 cutoff=322351 n0=499568 n1=499967 diff=-2.4 t=-0.21
+  crop=84 cutoff=322647 n0=499587 n1=499988 diff=-2.6 t=-0.23
+  crop=85 cutoff=323036 n0=499597 n1=500001 diff=-2.9 t=-0.25
+  crop=86 cutoff=323148 n0=499599 n1=500010 diff=-3.6 t=-0.32
+  crop=87 cutoff=324147 n0=499624 n1=500026 diff=-2.7 t=-0.23
+  crop=88 cutoff=329351 n0=499647 n1=500052 diff=-3.0 t=-0.26
+  crop=89 cutoff=330518 n0=499655 n1=500067 diff=-3.8 t=-0.33
+  crop=90 cutoff=338703 n0=499673 n1=500086 diff=-3.9 t=-0.34
+  crop=91 cutoff=344313 n0=499679 n1=500087 diff=-3.2 t=-0.28
+  crop=92 cutoff=345036 n0=499679 n1=500087 diff=-3.2 t=-0.28
+  crop=93 cutoff=345277 n0=499682 n1=500089 diff=-3.1 t=-0.27
+  crop=94 cutoff=345407 n0=499685 n1=500090 diff=-2.8 t=-0.24
+  crop=95 cutoff=346277 n0=499700 n1=500096 diff=-1.5 t=-0.13
+  crop=96 cutoff=346277 n0=499700 n1=500096 diff=-1.5 t=-0.13
+  crop=97 cutoff=346333 n0=499700 n1=500096 diff=-1.5 t=-0.13
+  crop=98 cutoff=346406 n0=499700 n1=500096 diff=-1.5 t=-0.13
+  crop=99 cutoff=346536 n0=499701 n1=500097 diff=-1.5 t=-0.13
+pass-line=invalid-message-fixed-vs-invalid-message-random max_abs_t=1.72 median_ns=268832 n0=499801 n1=500199 verdict=no-evidence
+  quantile=1 class0=268221 class1=268221 diff=0
+  quantile=5 class0=268351 class1=268351 diff=0
+  quantile=10 class0=268425 class1=268425 diff=0
+  quantile=25 class0=268592 class1=268592 diff=0
+  quantile=50 class0=268981 class1=268981 diff=0
+  quantile=75 class0=274666 class1=274666 diff=0
+  quantile=90 class0=285406 class1=285388 diff=18
+  quantile=95 class0=286203 class1=286221 diff=-18
+  quantile=99 class0=287147 class1=287147 diff=0
+  crop=raw n0=501276 n1=498724 mean0=271962.8 mean1=271965.8 diff=-3.0 t=-0.23
+  max_at_crop=21 cutoff=275000 n0=386888 n1=385128 diff=-6.0 t=-1.84
+  crop=0 cutoff=268259 n0=9607 n1=9526 diff=0.2 t=0.19
+  crop=1 cutoff=268333 n0=22147 n1=22083 diff=-0.1 t=-0.23
+  crop=2 cutoff=268388 n0=34591 n1=34450 diff=-0.1 t=-0.17
+  crop=3 cutoff=268425 n0=46938 n1=46740 diff=-0.1 t=-0.23
+  crop=4 cutoff=268481 n0=71639 n1=71376 diff=-0.2 t=-0.44
+  crop=5 cutoff=268536 n0=93720 n1=93347 diff=-0.1 t=-0.28
+  crop=6 cutoff=268574 n0=116883 n1=116141 diff=0.2 t=0.45
+  crop=7 cutoff=268647 n0=142293 n1=141376 diff=0.2 t=0.43
+  crop=8 cutoff=268721 n0=169110 n1=168027 diff=0.2 t=0.40
+  crop=9 cutoff=268777 n0=187518 n1=186371 diff=0.1 t=0.20
+  crop=10 cutoff=268851 n0=210578 n1=209146 diff=0.3 t=0.60
+  crop=11 cutoff=268943 n0=238270 n1=236770 diff=0.1 t=0.23
+  crop=12 cutoff=269036 n0=262162 n1=260362 diff=0.3 t=0.57
+  crop=13 cutoff=269166 n0=286469 n1=284410 diff=0.4 t=0.69
+  crop=14 cutoff=269314 n0=306163 n1=304166 diff=0.0 t=0.04
+  crop=15 cutoff=269481 n0=324333 n1=322243 diff=0.0 t=0.00
+  crop=16 cutoff=269647 n0=336060 n1=334070 diff=-0.4 t=-0.52
+  crop=17 cutoff=269907 n0=351111 n1=349054 diff=-0.5 t=-0.49
+  crop=18 cutoff=274055 n0=366395 n1=364386 diff=-0.8 t=-0.59
+  crop=19 cutoff=274500 n0=372261 n1=370275 diff=-1.6 t=-0.78
+  crop=20 cutoff=274758 n0=378358 n1=376506 diff=-4.1 t=-1.54
+  crop=21 cutoff=275000 n0=386888 n1=385128 diff=-6.0 t=-1.84
+  crop=22 cutoff=275185 n0=393579 n1=391819 diff=-6.3 t=-1.74
+  crop=23 cutoff=275314 n0=398686 n1=396959 diff=-7.0 t=-1.82
+  crop=24 cutoff=275425 n0=404283 n1=402528 diff=-6.9 t=-1.67
+  crop=25 cutoff=275518 n0=409646 n1=407789 diff=-5.6 t=-1.30
+  crop=26 cutoff=275629 n0=415336 n1=413527 diff=-6.6 t=-1.46
+  crop=27 cutoff=275740 n0=421046 n1=419046 diff=-4.2 t=-0.88
+  crop=28 cutoff=275869 n0=427137 n1=425087 diff=-3.8 t=-0.78
+  crop=29 cutoff=276054 n0=433967 n1=431911 diff=-4.1 t=-0.80
+  crop=30 cutoff=276943 n0=442900 n1=440768 diff=-3.6 t=-0.66
+  crop=31 cutoff=284777 n0=445678 n1=443684 diff=-6.1 t=-1.08
+  crop=32 cutoff=285221 n0=448742 n1=446718 diff=-5.5 t=-0.90
+  crop=33 cutoff=285407 n0=451176 n1=449138 diff=-5.4 t=-0.83
+  crop=34 cutoff=285518 n0=453272 n1=451191 diff=-4.3 t=-0.62
+  crop=35 cutoff=285647 n0=456334 n1=454175 diff=-2.1 t=-0.29
+  crop=36 cutoff=285721 n0=458489 n1=456310 diff=-1.8 t=-0.23
+  crop=37 cutoff=285796 n0=461192 n1=458955 diff=-0.3 t=-0.03
+  crop=38 cutoff=285851 n0=462686 n1=460363 diff=2.3 t=0.29
+  crop=39 cutoff=285925 n0=465237 n1=462910 diff=2.0 t=0.24
+  crop=40 cutoff=285962 n0=466583 n1=464196 diff=3.8 t=0.44
+  crop=41 cutoff=286036 n0=469318 n1=466909 diff=4.0 t=0.45
+  crop=42 cutoff=286092 n0=471587 n1=469220 diff=2.2 t=0.25
+  crop=43 cutoff=286147 n0=473544 n1=471009 diff=7.3 t=0.79
+  crop=44 cutoff=286185 n0=475398 n1=472828 diff=8.1 t=0.86
+  crop=45 cutoff=286239 n0=476986 n1=474438 diff=7.1 t=0.74
+  crop=46 cutoff=286277 n0=478355 n1=475819 diff=6.5 t=0.67
+  crop=47 cutoff=286333 n0=480615 n1=478026 diff=7.7 t=0.79
+  crop=48 cutoff=286388 n0=482122 n1=479506 diff=8.3 t=0.83
+  crop=49 cutoff=286444 n0=484087 n1=481501 diff=7.0 t=0.69
+  crop=50 cutoff=286481 n0=485180 n1=482606 diff=6.4 t=0.63
+  crop=51 cutoff=286537 n0=487031 n1=484441 diff=6.6 t=0.64
+  crop=52 cutoff=286592 n0=488228 n1=485667 diff=5.5 t=0.52
+  crop=53 cutoff=286647 n0=489455 n1=486895 diff=5.2 t=0.50
+  crop=54 cutoff=286684 n0=490259 n1=487737 diff=3.9 t=0.37
+  crop=55 cutoff=286722 n0=491249 n1=488742 diff=3.3 t=0.31
+  crop=56 cutoff=286795 n0=492441 n1=489810 diff=6.9 t=0.65
+  crop=57 cutoff=286869 n0=493542 n1=490934 diff=6.0 t=0.56
+  crop=58 cutoff=286944 n0=494576 n1=491998 diff=4.9 t=0.45
+  crop=59 cutoff=286981 n0=494956 n1=492379 diff=4.8 t=0.44
+  crop=60 cutoff=287054 n0=495594 n1=493012 diff=4.8 t=0.44
+  crop=61 cutoff=287110 n0=495991 n1=493436 diff=3.9 t=0.36
+  crop=62 cutoff=287221 n0=496623 n1=494064 diff=3.9 t=0.36
+  crop=63 cutoff=287314 n0=496992 n1=494457 diff=3.1 t=0.28
+  crop=64 cutoff=287407 n0=497343 n1=494729 diff=5.6 t=0.50
+  crop=65 cutoff=287481 n0=497513 n1=494910 diff=5.2 t=0.47
+  crop=66 cutoff=287610 n0=497777 n1=495162 diff=5.5 t=0.50
+  crop=67 cutoff=287814 n0=498038 n1=495413 diff=5.8 t=0.52
+  crop=68 cutoff=288258 n0=498336 n1=495726 diff=5.2 t=0.47
+  crop=69 cutoff=288388 n0=498397 n1=495789 diff=5.2 t=0.47
+  crop=70 cutoff=289073 n0=498641 n1=496024 diff=5.4 t=0.49
+  crop=71 cutoff=289407 n0=498759 n1=496143 diff=5.4 t=0.48
+  crop=72 cutoff=290295 n0=499124 n1=496469 diff=6.7 t=0.60
+  crop=73 cutoff=290481 n0=499206 n1=496544 diff=7.0 t=0.62
+  crop=74 cutoff=291258 n0=499508 n1=496848 diff=6.8 t=0.61
+  crop=75 cutoff=292258 n0=499751 n1=497121 diff=5.6 t=0.50
+  crop=76 cutoff=292536 n0=499798 n1=497181 diff=5.0 t=0.45
+  crop=77 cutoff=293999 n0=499965 n1=497369 diff=4.1 t=0.36
+  crop=78 cutoff=294499 n0=500014 n1=497417 diff=4.1 t=0.37
+  crop=79 cutoff=295092 n0=500075 n1=497463 diff=4.8 t=0.43
+  crop=80 cutoff=297203 n0=500217 n1=497599 diff=5.0 t=0.45
+  crop=81 cutoff=297999 n0=500256 n1=497655 diff=4.2 t=0.37
+  crop=82 cutoff=305962 n0=500576 n1=497961 diff=4.8 t=0.42
+  crop=83 cutoff=309314 n0=500632 n1=498046 diff=2.7 t=0.24
+  crop=84 cutoff=311370 n0=500661 n1=498083 diff=2.1 t=0.18
+  crop=85 cutoff=312944 n0=500685 n1=498104 diff=2.3 t=0.20
+  crop=86 cutoff=313573 n0=500694 n1=498114 diff=2.2 t=0.19
+  crop=87 cutoff=321777 n0=500783 n1=498225 diff=0.1 t=0.01
+  crop=88 cutoff=321906 n0=500790 n1=498229 diff=0.4 t=0.04
+  crop=89 cutoff=321943 n0=500791 n1=498230 diff=0.4 t=0.04
+  crop=90 cutoff=321999 n0=500795 n1=498231 diff=0.7 t=0.06
+  crop=91 cutoff=322017 n0=500795 n1=498232 diff=0.6 t=0.05
+  crop=92 cutoff=322110 n0=500803 n1=498241 diff=0.5 t=0.04
+  crop=93 cutoff=322202 n0=500815 n1=498246 diff=1.2 t=0.10
+  crop=94 cutoff=322295 n0=500823 n1=498254 diff=1.2 t=0.10
+  crop=95 cutoff=322406 n0=500831 n1=498266 diff=0.8 t=0.07
+  crop=96 cutoff=322406 n0=500831 n1=498266 diff=0.8 t=0.07
+  crop=97 cutoff=322647 n0=500855 n1=498283 diff=1.5 t=0.13
+  crop=98 cutoff=322795 n0=500859 n1=498291 diff=1.1 t=0.09
+  crop=99 cutoff=323295 n0=500879 n1=498314 diff=0.8 t=0.07
+information=fixed-vs-valid max_abs_t=1.84 median_ns=268777 n0=501276 n1=498724 verdict=information
+  quantile=1 class0=268240 class1=268240 diff=0
+  quantile=5 class0=268370 class1=268370 diff=0
+  quantile=10 class0=268462 class1=268462 diff=0
+  quantile=25 class0=268629 class1=268629 diff=0
+  quantile=50 class0=268999 class1=268999 diff=0
+  quantile=75 class0=274684 class1=274648 diff=36
+  quantile=90 class0=285369 class1=285351 diff=18
+  quantile=95 class0=286240 class1=286240 diff=0
+  quantile=99 class0=287258 class1=287277 diff=-19
+  crop=raw n0=499396 n1=500604 mean0=271928.0 mean1=271925.9 diff=2.1 t=0.17
+  max_at_crop=2 cutoff=268462 n0=48207 n1=48492 diff=-1.0 t=-1.95
+  crop=0 cutoff=268351 n0=18031 n1=17897 diff=-0.6 t=-0.91
+  crop=1 cutoff=268407 n0=32911 n1=32978 diff=-1.0 t=-1.72
+  crop=2 cutoff=268462 n0=48207 n1=48492 diff=-1.0 t=-1.95
+  crop=3 cutoff=268500 n0=68579 n1=68960 diff=-0.7 t=-1.50
+  crop=4 cutoff=268554 n0=86492 n1=86922 diff=-0.5 t=-1.04
+  crop=5 cutoff=268592 n0=105454 n1=105522 diff=0.1 t=0.23
+  crop=6 cutoff=268647 n0=128906 n1=129166 diff=-0.1 t=-0.20
+  crop=7 cutoff=268721 n0=160843 n1=160957 diff=0.1 t=0.30
+  crop=8 cutoff=268795 n0=188438 n1=188786 diff=-0.1 t=-0.26
+  crop=9 cutoff=268869 n0=212843 n1=213419 diff=-0.3 t=-0.66
+  crop=10 cutoff=268925 n0=229276 n1=229837 diff=-0.2 t=-0.44
+  crop=11 cutoff=268999 n0=248976 n1=249986 diff=-0.7 t=-1.30
+  crop=12 cutoff=269110 n0=272757 n1=273953 diff=-0.8 t=-1.32
+  crop=13 cutoff=269240 n0=293568 n1=294643 diff=-0.4 t=-0.59
+  crop=14 cutoff=269388 n0=311048 n1=312170 diff=-0.3 t=-0.44
+  crop=15 cutoff=269536 n0=324779 n1=326044 diff=-0.5 t=-0.65
+  crop=16 cutoff=269740 n0=338642 n1=339995 diff=-0.5 t=-0.63
+  crop=17 cutoff=270036 n0=352652 n1=353951 diff=-0.2 t=-0.24
+  crop=18 cutoff=274018 n0=364580 n1=365991 diff=-0.4 t=-0.28
+  crop=19 cutoff=274647 n0=373495 n1=375015 diff=-1.5 t=-0.63
+  crop=20 cutoff=274925 n0=381676 n1=383272 diff=-2.0 t=-0.69
+  crop=21 cutoff=275147 n0=389444 n1=390999 diff=-0.9 t=-0.27
+  crop=22 cutoff=275333 n0=397566 n1=399102 diff=-0.1 t=-0.04
+  crop=23 cutoff=275444 n0=403397 n1=404713 diff=3.4 t=0.82
+  crop=24 cutoff=275555 n0=409304 n1=410763 diff=1.6 t=0.36
+  crop=25 cutoff=275666 n0=415234 n1=416810 diff=0.2 t=0.04
+  crop=26 cutoff=275758 n0=419946 n1=421400 diff=2.2 t=0.45
+  crop=27 cutoff=275869 n0=425392 n1=426824 diff=2.7 t=0.55
+  crop=28 cutoff=275981 n0=430452 n1=431749 diff=4.8 t=0.95
+  crop=29 cutoff=276148 n0=435614 n1=436928 diff=4.7 t=0.91
+  crop=30 cutoff=276851 n0=441999 n1=443304 diff=5.0 t=0.93
+  crop=31 cutoff=284888 n0=445188 n1=446484 diff=5.1 t=0.90
+  crop=32 cutoff=285277 n0=448168 n1=449462 diff=5.4 t=0.88
+  crop=33 cutoff=285462 n0=450972 n1=452256 diff=6.0 t=0.90
+  crop=34 cutoff=285555 n0=453050 n1=454373 diff=4.9 t=0.70
+  crop=35 cutoff=285684 n0=456465 n1=457732 diff=7.0 t=0.94
+  crop=36 cutoff=285758 n0=458823 n1=460001 diff=10.1 t=1.31
+  crop=37 cutoff=285832 n0=461297 n1=462358 diff=14.1 t=1.76
+  crop=38 cutoff=285925 n0=464259 n1=465268 diff=15.9 t=1.91
+  crop=39 cutoff=285981 n0=466229 n1=467251 diff=15.6 t=1.82
+  crop=40 cutoff=286073 n0=468979 n1=470020 diff=15.1 t=1.70
+  crop=41 cutoff=286129 n0=470947 n1=472006 diff=14.6 t=1.61
+  crop=42 cutoff=286185 n0=472935 n1=474032 diff=13.4 t=1.46
+  crop=43 cutoff=286240 n0=474365 n1=475487 diff=12.7 t=1.36
+  crop=44 cutoff=286314 n0=476588 n1=477688 diff=13.5 t=1.41
+  crop=45 cutoff=286370 n0=478423 n1=479534 diff=13.2 t=1.36
+  crop=46 cutoff=286425 n0=479734 n1=480832 diff=13.7 t=1.40
+  crop=47 cutoff=286518 n0=482352 n1=483488 diff=12.6 t=1.26
+  crop=48 cutoff=286573 n0=483525 n1=484685 diff=11.9 t=1.18
+  crop=49 cutoff=286629 n0=484949 n1=486098 diff=12.3 t=1.21
+  crop=50 cutoff=286665 n0=485690 n1=486856 diff=11.8 t=1.15
+  crop=51 cutoff=286703 n0=486590 n1=487743 diff=12.3 t=1.19
+  crop=52 cutoff=286758 n0=487647 n1=488836 diff=11.2 t=1.08
+  crop=53 cutoff=286814 n0=488702 n1=489844 diff=12.8 t=1.22
+  crop=54 cutoff=286869 n0=489667 n1=490771 diff=14.0 t=1.32
+  crop=55 cutoff=286907 n0=490393 n1=491488 diff=14.3 t=1.35
+  crop=56 cutoff=286962 n0=491120 n1=492142 diff=16.6 t=1.56
+  crop=57 cutoff=286999 n0=491635 n1=492632 diff=17.4 t=1.63
+  crop=58 cutoff=287018 n0=491930 n1=492939 diff=17.0 t=1.59
+  crop=59 cutoff=287054 n0=492335 n1=493348 diff=16.9 t=1.57
+  crop=60 cutoff=287073 n0=492548 n1=493578 diff=16.4 t=1.52
+  crop=61 cutoff=287129 n0=493236 n1=494279 diff=16.0 t=1.48
+  crop=62 cutoff=287166 n0=493610 n1=494643 diff=16.3 t=1.51
+  crop=63 cutoff=287202 n0=493914 n1=494930 diff=16.9 t=1.55
+  crop=64 cutoff=287240 n0=494250 n1=495263 diff=17.0 t=1.56
+  crop=65 cutoff=287277 n0=494513 n1=495545 diff=16.4 t=1.50
+  crop=66 cutoff=287296 n0=494718 n1=495729 diff=17.1 t=1.56
+  crop=67 cutoff=287314 n0=494787 n1=495784 diff=17.5 t=1.60
+  crop=68 cutoff=287351 n0=495017 n1=496005 diff=17.8 t=1.63
+  crop=69 cutoff=287425 n0=495434 n1=496413 diff=18.1 t=1.65
+  crop=70 cutoff=287462 n0=495622 n1=496605 diff=18.0 t=1.64
+  crop=71 cutoff=287499 n0=495794 n1=496778 diff=17.9 t=1.63
+  crop=72 cutoff=287555 n0=496039 n1=497013 diff=18.3 t=1.66
+  crop=73 cutoff=287629 n0=496263 n1=497245 diff=18.0 t=1.63
+  crop=74 cutoff=287721 n0=496482 n1=497458 diff=18.2 t=1.65
+  crop=75 cutoff=287925 n0=496779 n1=497779 diff=17.4 t=1.58
+  crop=76 cutoff=287999 n0=496866 n1=497864 diff=17.5 t=1.58
+  crop=77 cutoff=288036 n0=496898 n1=497894 diff=17.6 t=1.59
+  crop=78 cutoff=288240 n0=497051 n1=498063 diff=17.0 t=1.54
+  crop=79 cutoff=288462 n0=497162 n1=498185 diff=16.7 t=1.51
+  crop=80 cutoff=288610 n0=497214 n1=498250 diff=16.2 t=1.47
+  crop=81 cutoff=289036 n0=497371 n1=498413 diff=16.1 t=1.45
+  crop=82 cutoff=289722 n0=497610 n1=498663 diff=15.7 t=1.41
+  crop=83 cutoff=289962 n0=497700 n1=498755 diff=15.6 t=1.40
+  crop=84 cutoff=290333 n0=497842 n1=498923 diff=14.7 t=1.32
+  crop=85 cutoff=290555 n0=497921 n1=499020 diff=14.0 t=1.26
+  crop=86 cutoff=290592 n0=497932 n1=499030 diff=14.1 t=1.26
+  crop=87 cutoff=290962 n0=498055 n1=499183 diff=12.9 t=1.16
+  crop=88 cutoff=291165 n0=498126 n1=499250 diff=13.1 t=1.17
+  crop=89 cutoff=291574 n0=498244 n1=499376 diff=12.8 t=1.14
+  crop=90 cutoff=292314 n0=498395 n1=499545 diff=12.0 t=1.07
+  crop=91 cutoff=292721 n0=498449 n1=499607 diff=11.7 t=1.04
+  crop=92 cutoff=294425 n0=498614 n1=499783 diff=11.2 t=1.00
+  crop=93 cutoff=294480 n0=498617 n1=499790 diff=11.1 t=0.98
+  crop=94 cutoff=294592 n0=498622 n1=499803 diff=10.7 t=0.95
+  crop=95 cutoff=295444 n0=498671 n1=499860 diff=10.3 t=0.92
+  crop=96 cutoff=295444 n0=498671 n1=499860 diff=10.3 t=0.92
+  crop=97 cutoff=296814 n0=498740 n1=499941 diff=9.8 t=0.87
+  crop=98 cutoff=297684 n0=498773 n1=499977 diff=9.6 t=0.85
+  crop=99 cutoff=299369 n0=498831 n1=500029 diff=9.9 t=0.88
+information=fixed-vs-invalid max_abs_t=1.95 median_ns=268869 n0=499396 n1=500604 verdict=information
+  quantile=1 class0=268221 class1=268221 diff=0
+  quantile=5 class0=268351 class1=268351 diff=0
+  quantile=10 class0=268425 class1=268425 diff=0
+  quantile=25 class0=268592 class1=268592 diff=0
+  quantile=50 class0=268963 class1=268963 diff=0
+  quantile=75 class0=274648 class1=274648 diff=0
+  quantile=90 class0=285370 class1=285351 diff=19
+  quantile=95 class0=286221 class1=286221 diff=0
+  quantile=99 class0=287222 class1=287221 diff=1
+  crop=raw n0=500353 n1=499647 mean0=271902.3 mean1=271895.7 diff=6.6 t=0.54
+  max_at_crop=19 cutoff=274555 n0=372777 n1=372325 diff=-3.9 t=-1.81
+  crop=0 cutoff=268314 n0=16036 n1=15952 diff=0.2 t=0.32
+  crop=1 cutoff=268370 n0=30867 n1=30510 diff=0.6 t=1.02
+  crop=2 cutoff=268425 n0=46274 n1=45840 diff=0.2 t=0.41
+  crop=3 cutoff=268481 n0=71026 n1=71110 diff=-0.7 t=-1.49
+  crop=4 cutoff=268518 n0=87857 n1=87756 diff=-0.3 t=-0.72
+  crop=5 cutoff=268574 n0=118441 n1=118055 diff=0.0 t=0.01
+  crop=6 cutoff=268629 n0=139270 n1=138671 diff=0.2 t=0.38
+  crop=7 cutoff=268702 n0=168339 n1=167795 diff=-0.0 t=-0.07
+  crop=8 cutoff=268759 n0=190706 n1=190459 diff=-0.5 t=-1.00
+  crop=9 cutoff=268832 n0=209977 n1=209688 diff=-0.4 t=-0.82
+  crop=10 cutoff=268906 n0=230922 n1=230552 diff=-0.3 t=-0.56
+  crop=11 cutoff=268981 n0=252004 n1=251546 diff=-0.2 t=-0.36
+  crop=12 cutoff=269092 n0=275794 n1=275248 diff=-0.1 t=-0.25
+  crop=13 cutoff=269203 n0=293229 n1=292528 diff=0.1 t=0.10
+  crop=14 cutoff=269333 n0=310236 n1=309345 diff=0.3 t=0.45
+  crop=15 cutoff=269481 n0=324894 n1=323869 diff=0.5 t=0.66
+  crop=16 cutoff=269722 n0=341942 n1=341075 diff=-0.1 t=-0.09
+  crop=17 cutoff=270018 n0=355560 n1=354784 diff=-0.4 t=-0.44
+  crop=18 cutoff=273944 n0=365267 n1=364633 diff=-1.1 t=-0.85
+  crop=19 cutoff=274555 n0=372777 n1=372325 diff=-3.9 t=-1.81
+  crop=20 cutoff=274832 n0=380095 n1=379690 diff=-4.7 t=-1.68
+  crop=21 cutoff=275037 n0=387695 n1=387369 diff=-5.9 t=-1.78
+  crop=22 cutoff=275203 n0=393544 n1=393222 diff=-5.9 t=-1.63
+  crop=23 cutoff=275351 n0=400343 n1=399928 diff=-4.6 t=-1.15
+  crop=24 cutoff=275462 n0=406209 n1=405811 diff=-4.8 t=-1.15
+  crop=25 cutoff=275573 n0=412378 n1=411839 diff=-2.8 t=-0.64
+  crop=26 cutoff=275666 n0=417337 n1=416906 diff=-4.4 t=-0.96
+  crop=27 cutoff=275795 n0=423672 n1=423199 diff=-3.9 t=-0.80
+  crop=28 cutoff=275925 n0=429322 n1=428904 diff=-4.7 t=-0.94
+  crop=29 cutoff=276128 n0=435599 n1=435350 diff=-7.1 t=-1.37
+  crop=30 cutoff=276591 n0=441451 n1=441323 diff=-8.7 t=-1.63
+  crop=31 cutoff=284832 n0=445595 n1=445382 diff=-6.0 t=-1.06
+  crop=32 cutoff=285258 n0=448711 n1=448503 diff=-6.2 t=-0.99
+  crop=33 cutoff=285425 n0=450914 n1=450721 diff=-6.7 t=-1.02
+  crop=34 cutoff=285536 n0=453128 n1=452950 diff=-7.2 t=-1.04
+  crop=35 cutoff=285666 n0=456734 n1=456487 diff=-4.9 t=-0.66
+  crop=36 cutoff=285740 n0=458984 n1=458701 diff=-3.7 t=-0.48
+  crop=37 cutoff=285814 n0=461323 n1=461065 diff=-4.6 t=-0.57
+  crop=38 cutoff=285869 n0=463110 n1=462831 diff=-3.9 t=-0.47
+  crop=39 cutoff=285943 n0=465636 n1=465339 diff=-3.3 t=-0.39
+  crop=40 cutoff=285999 n0=467504 n1=467196 diff=-3.0 t=-0.35
+  crop=41 cutoff=286055 n0=469666 n1=469192 diff=2.3 t=0.26
+  crop=42 cutoff=286147 n0=472692 n1=472023 diff=8.5 t=0.92
+  crop=43 cutoff=286203 n0=474523 n1=473918 diff=6.3 t=0.68
+  crop=44 cutoff=286277 n0=476826 n1=476211 diff=6.5 t=0.68
+  crop=45 cutoff=286333 n0=478769 n1=478132 diff=7.1 t=0.73
+  crop=46 cutoff=286406 n0=480611 n1=479993 diff=6.4 t=0.65
+  crop=47 cutoff=286462 n0=482250 n1=481540 diff=9.2 t=0.92
+  crop=48 cutoff=286536 n0=484237 n1=483539 diff=8.7 t=0.86
+  crop=49 cutoff=286592 n0=485753 n1=485050 diff=8.8 t=0.85
+  crop=50 cutoff=286647 n0=486893 n1=486228 diff=7.5 t=0.73
+  crop=51 cutoff=286703 n0=488163 n1=487432 diff=9.5 t=0.91
+  crop=52 cutoff=286758 n0=489214 n1=488564 diff=6.9 t=0.66
+  crop=53 cutoff=286814 n0=490246 n1=489651 diff=5.1 t=0.48
+  crop=54 cutoff=286833 n0=490704 n1=490130 diff=4.4 t=0.42
+  crop=55 cutoff=286888 n0=491466 n1=490914 diff=3.7 t=0.35
+  crop=56 cutoff=286944 n0=492381 n1=491843 diff=3.2 t=0.30
+  crop=57 cutoff=286999 n0=493009 n1=492453 diff=3.8 t=0.35
+  crop=58 cutoff=287017 n0=493255 n1=492679 diff=4.4 t=0.41
+  crop=59 cutoff=287055 n0=493689 n1=493172 diff=2.5 t=0.23
+  crop=60 cutoff=287092 n0=494073 n1=493568 diff=2.1 t=0.20
+  crop=61 cutoff=287147 n0=494574 n1=494055 diff=2.6 t=0.24
+  crop=62 cutoff=287202 n0=495077 n1=494495 diff=4.5 t=0.41
+  crop=63 cutoff=287240 n0=495365 n1=494783 diff=4.5 t=0.41
+  crop=64 cutoff=287277 n0=495591 n1=495027 diff=3.9 t=0.36
+  crop=65 cutoff=287296 n0=495753 n1=495204 diff=3.4 t=0.31
+  crop=66 cutoff=287333 n0=496000 n1=495425 diff=4.3 t=0.39
+  crop=67 cutoff=287370 n0=496211 n1=495632 diff=4.4 t=0.40
+  crop=68 cutoff=287443 n0=496511 n1=495934 diff=4.3 t=0.39
+  crop=69 cutoff=287480 n0=496663 n1=496063 diff=5.0 t=0.46
+  crop=70 cutoff=287573 n0=496938 n1=496312 diff=5.8 t=0.53
+  crop=71 cutoff=287610 n0=497047 n1=496402 diff=6.4 t=0.58
+  crop=72 cutoff=287721 n0=497272 n1=496631 diff=6.3 t=0.57
+  crop=73 cutoff=287814 n0=497438 n1=496770 diff=7.2 t=0.65
+  crop=74 cutoff=287980 n0=497613 n1=496969 diff=6.4 t=0.57
+  crop=75 cutoff=288166 n0=497753 n1=497114 diff=6.2 t=0.56
+  crop=76 cutoff=288333 n0=497860 n1=497214 diff=6.4 t=0.58
+  crop=77 cutoff=288648 n0=497982 n1=497325 diff=6.8 t=0.61
+  crop=78 cutoff=289073 n0=498135 n1=497468 diff=7.1 t=0.64
+  crop=79 cutoff=289185 n0=498187 n1=497509 diff=7.5 t=0.67
+  crop=80 cutoff=290111 n0=498567 n1=497891 diff=7.4 t=0.66
+  crop=81 cutoff=290333 n0=498665 n1=497996 diff=7.1 t=0.64
+  crop=82 cutoff=290684 n0=498817 n1=498164 diff=6.5 t=0.58
+  crop=83 cutoff=291203 n0=499032 n1=498348 diff=7.7 t=0.69
+  crop=84 cutoff=291851 n0=499247 n1=498525 diff=9.2 t=0.82
+  crop=85 cutoff=291980 n0=499280 n1=498549 diff=9.5 t=0.85
+  crop=86 cutoff=292128 n0=499308 n1=498569 diff=9.9 t=0.88
+  crop=87 cutoff=292629 n0=499399 n1=498660 diff=9.8 t=0.87
+  crop=88 cutoff=292870 n0=499436 n1=498686 diff=10.3 t=0.92
+  crop=89 cutoff=292925 n0=499438 n1=498689 diff=10.3 t=0.91
+  crop=90 cutoff=293110 n0=499454 n1=498711 diff=10.0 t=0.89
+  crop=91 cutoff=293128 n0=499456 n1=498713 diff=10.0 t=0.89
+  crop=92 cutoff=294017 n0=499542 n1=498778 diff=10.9 t=0.97
+  crop=93 cutoff=294721 n0=499591 n1=498830 diff=10.8 t=0.95
+  crop=94 cutoff=297740 n0=499748 n1=498984 diff=10.9 t=0.96
+  crop=95 cutoff=298703 n0=499801 n1=499030 diff=11.2 t=0.99
+  crop=96 cutoff=298703 n0=499801 n1=499030 diff=11.2 t=0.99
+  crop=97 cutoff=300610 n0=499871 n1=499096 diff=11.5 t=1.01
+  crop=98 cutoff=301740 n0=499901 n1=499131 diff=11.2 t=0.98
+  crop=99 cutoff=302574 n0=499919 n1=499148 diff=11.2 t=0.99
+information=fixed-vs-bitflip max_abs_t=1.81 median_ns=268832 n0=500353 n1=499647 verdict=information
+  quantile=1 class0=268239 class1=268240 diff=-1
+  quantile=5 class0=268370 class1=268370 diff=0
+  quantile=10 class0=268462 class1=268462 diff=0
+  quantile=25 class0=268629 class1=268629 diff=0
+  quantile=50 class0=269018 class1=269018 diff=0
+  quantile=75 class0=274684 class1=274684 diff=0
+  quantile=90 class0=285407 class1=285425 diff=-18
+  quantile=95 class0=286295 class1=286295 diff=0
+  quantile=99 class0=287333 class1=287333 diff=0
+  crop=raw n0=500235 n1=499765 mean0=271970.7 mean1=271983.9 diff=-13.2 t=-1.03
+  max_at_crop=20 cutoff=274944 n0=382949 n1=382721 diff=-6.2 t=-2.07
+  crop=0 cutoff=268406 n0=31591 n1=31748 diff=-1.1 t=-1.78
+  crop=1 cutoff=268462 n0=49236 n1=48997 diff=0.1 t=0.28
+  crop=2 cutoff=268500 n0=69664 n1=69196 diff=0.2 t=0.44
+  crop=3 cutoff=268537 n0=85382 n1=84784 diff=0.2 t=0.42
+  crop=4 cutoff=268591 n0=103791 n1=103248 diff=-0.0 t=-0.03
+  crop=5 cutoff=268629 n0=121204 n1=120786 diff=-0.3 t=-0.60
+  crop=6 cutoff=268684 n0=142508 n1=142042 diff=-0.2 t=-0.49
+  crop=7 cutoff=268758 n0=169197 n1=168718 diff=-0.3 t=-0.56
+  crop=8 cutoff=268832 n0=193632 n1=193107 diff=-0.3 t=-0.53
+  crop=9 cutoff=268888 n0=211112 n1=210554 diff=-0.3 t=-0.50
+  crop=10 cutoff=268962 n0=233455 n1=232744 diff=-0.1 t=-0.21
+  crop=11 cutoff=269037 n0=256562 n1=255590 diff=0.2 t=0.29
+  crop=12 cutoff=269129 n0=273594 n1=272831 diff=-0.2 t=-0.38
+  crop=13 cutoff=269259 n0=294817 n1=294513 diff=-1.0 t=-1.53
+  crop=14 cutoff=269388 n0=309665 n1=309218 diff=-0.7 t=-0.98
+  crop=15 cutoff=269536 n0=324334 n1=323922 diff=-0.8 t=-1.00
+  crop=16 cutoff=269740 n0=338787 n1=338386 diff=-0.9 t=-1.04
+  crop=17 cutoff=269962 n0=350741 n1=350321 diff=-0.9 t=-0.91
+  crop=18 cutoff=274111 n0=366264 n1=365691 diff=-0.9 t=-0.60
+  crop=19 cutoff=274721 n0=375941 n1=375546 diff=-3.7 t=-1.50
+  crop=20 cutoff=274944 n0=382949 n1=382721 diff=-6.2 t=-2.07
+  crop=21 cutoff=275184 n0=391414 n1=391120 diff=-5.2 t=-1.47
+  crop=22 cutoff=275370 n0=399914 n1=399367 diff=-1.4 t=-0.37
+  crop=23 cutoff=275499 n0=406321 n1=405616 diff=0.8 t=0.18
+  crop=24 cutoff=275610 n0=412059 n1=411438 diff=-0.6 t=-0.14
+  crop=25 cutoff=275721 n0=417839 n1=417001 diff=2.4 t=0.52
+  crop=26 cutoff=275832 n0=423155 n1=422459 diff=0.2 t=0.04
+  crop=27 cutoff=275944 n0=428421 n1=427705 diff=0.4 t=0.07
+  crop=28 cutoff=276055 n0=432291 n1=431577 diff=0.2 t=0.05
+  crop=29 cutoff=276222 n0=436858 n1=435999 diff=2.2 t=0.42
+  crop=30 cutoff=276573 n0=441038 n1=440240 diff=1.2 t=0.23
+  crop=31 cutoff=284870 n0=445653 n1=444934 diff=-0.5 t=-0.10
+  crop=32 cutoff=285258 n0=448324 n1=447630 diff=-1.5 t=-0.25
+  crop=33 cutoff=285499 n0=451543 n1=450772 diff=0.9 t=0.13
+  crop=34 cutoff=285629 n0=454458 n1=453840 diff=-4.4 t=-0.62
+  crop=35 cutoff=285703 n0=456429 n1=455784 diff=-3.5 t=-0.48
+  crop=36 cutoff=285759 n0=458292 n1=457628 diff=-3.0 t=-0.39
+  crop=37 cutoff=285851 n0=460781 n1=460160 diff=-4.5 t=-0.57
+  crop=38 cutoff=285925 n0=463183 n1=462501 diff=-2.6 t=-0.32
+  crop=39 cutoff=285981 n0=465130 n1=464538 diff=-5.6 t=-0.67
+  crop=40 cutoff=286054 n0=467353 n1=466790 diff=-6.6 t=-0.77
+  crop=41 cutoff=286110 n0=469215 n1=468668 diff=-7.2 t=-0.81
+  crop=42 cutoff=286166 n0=471082 n1=470524 diff=-6.9 t=-0.76
+  crop=43 cutoff=286258 n0=473955 n1=473381 diff=-6.4 t=-0.69
+  crop=44 cutoff=286296 n0=475440 n1=474887 diff=-7.2 t=-0.76
+  crop=45 cutoff=286351 n0=476803 n1=476272 diff=-7.9 t=-0.82
+  crop=46 cutoff=286407 n0=478707 n1=478131 diff=-6.5 t=-0.67
+  crop=47 cutoff=286462 n0=480006 n1=479540 diff=-10.0 t=-1.02
+  crop=48 cutoff=286499 n0=481037 n1=480540 diff=-9.0 t=-0.91
+  crop=49 cutoff=286554 n0=482552 n1=481962 diff=-6.1 t=-0.61
+  crop=50 cutoff=286574 n0=483428 n1=482839 diff=-6.2 t=-0.61
+  crop=51 cutoff=286611 n0=484318 n1=483757 diff=-7.1 t=-0.70
+  crop=52 cutoff=286665 n0=485294 n1=484717 diff=-6.6 t=-0.64
+  crop=53 cutoff=286685 n0=485946 n1=485416 diff=-8.1 t=-0.79
+  crop=54 cutoff=286721 n0=486485 n1=485981 diff=-8.9 t=-0.86
+  crop=55 cutoff=286722 n0=486756 n1=486246 diff=-8.7 t=-0.84
+  crop=56 cutoff=286777 n0=487732 n1=487248 diff=-9.6 t=-0.92
+  crop=57 cutoff=286796 n0=488324 n1=487768 diff=-7.3 t=-0.70
+  crop=58 cutoff=286832 n0=488865 n1=488282 diff=-6.5 t=-0.62
+  crop=59 cutoff=286869 n0=489548 n1=488985 diff=-7.1 t=-0.67
+  crop=60 cutoff=286888 n0=489876 n1=489309 diff=-7.0 t=-0.66
+  crop=61 cutoff=286925 n0=490487 n1=489949 diff=-7.9 t=-0.75
+  crop=62 cutoff=286963 n0=491335 n1=490786 diff=-7.6 t=-0.71
+  crop=63 cutoff=286999 n0=491661 n1=491112 diff=-7.6 t=-0.71
+  crop=64 cutoff=287018 n0=492021 n1=491500 diff=-8.5 t=-0.79
+  crop=65 cutoff=287055 n0=492474 n1=492003 diff=-10.1 t=-0.93
+  crop=66 cutoff=287128 n0=493324 n1=492870 diff=-10.6 t=-0.98
+  crop=67 cutoff=287184 n0=493937 n1=493438 diff=-9.2 t=-0.85
+  crop=68 cutoff=287221 n0=494287 n1=493804 diff=-9.7 t=-0.89
+  crop=69 cutoff=287277 n0=494773 n1=494314 diff=-10.5 t=-0.96
+  crop=70 cutoff=287369 n0=495414 n1=494967 diff=-10.8 t=-0.99
+  crop=71 cutoff=287407 n0=495664 n1=495240 diff=-11.6 t=-1.05
+  crop=72 cutoff=287463 n0=495998 n1=495572 diff=-11.5 t=-1.04
+  crop=73 cutoff=287536 n0=496242 n1=495839 diff=-12.2 t=-1.11
+  crop=74 cutoff=287832 n0=496980 n1=496609 diff=-13.3 t=-1.20
+  crop=75 cutoff=287962 n0=497169 n1=496781 diff=-12.7 t=-1.15
+  crop=76 cutoff=288073 n0=497293 n1=496906 diff=-12.7 t=-1.15
+  crop=77 cutoff=288518 n0=497583 n1=497196 diff=-12.7 t=-1.15
+  crop=78 cutoff=288870 n0=497713 n1=497338 diff=-13.2 t=-1.18
+  crop=79 cutoff=289036 n0=497758 n1=497393 diff=-13.5 t=-1.21
+  crop=80 cutoff=289388 n0=497885 n1=497510 diff=-13.2 t=-1.18
+  crop=81 cutoff=289814 n0=498063 n1=497696 diff=-13.4 t=-1.20
+  crop=82 cutoff=290851 n0=498529 n1=498151 diff=-13.0 t=-1.16
+  crop=83 cutoff=290999 n0=498584 n1=498204 diff=-12.9 t=-1.15
+  crop=84 cutoff=291295 n0=498693 n1=498307 diff=-12.7 t=-1.13
+  crop=85 cutoff=291370 n0=498722 n1=498328 diff=-12.4 t=-1.10
+  crop=86 cutoff=291555 n0=498778 n1=498366 diff=-11.7 t=-1.04
+  crop=87 cutoff=291592 n0=498791 n1=498382 diff=-11.8 t=-1.05
+  crop=88 cutoff=292091 n0=498919 n1=498491 diff=-11.0 t=-0.98
+  crop=89 cutoff=292277 n0=498955 n1=498525 diff=-11.0 t=-0.97
+  crop=90 cutoff=292573 n0=499011 n1=498577 diff=-10.8 t=-0.96
+  crop=91 cutoff=292907 n0=499071 n1=498632 diff=-10.6 t=-0.94
+  crop=92 cutoff=293554 n0=499131 n1=498705 diff=-11.1 t=-0.99
+  crop=93 cutoff=293592 n0=499134 n1=498710 diff=-11.2 t=-1.00
+  crop=94 cutoff=293703 n0=499149 n1=498720 diff=-11.0 t=-0.98
+  crop=95 cutoff=293943 n0=499174 n1=498736 diff=-10.6 t=-0.94
+  crop=96 cutoff=293943 n0=499174 n1=498736 diff=-10.6 t=-0.94
+  crop=97 cutoff=294314 n0=499198 n1=498762 diff=-10.7 t=-0.95
+  crop=98 cutoff=294777 n0=499229 n1=498794 diff=-10.7 t=-0.95
+  crop=99 cutoff=294814 n0=499234 n1=498794 diff=-10.5 t=-0.93
+information=valid-vs-invalid max_abs_t=2.07 median_ns=268888 n0=500235 n1=499765 verdict=information
+  quantile=1 class0=268258 class1=268258 diff=0
+  quantile=5 class0=268370 class1=268370 diff=0
+  quantile=10 class0=268444 class1=268444 diff=0
+  quantile=25 class0=268592 class1=268592 diff=0
+  quantile=50 class0=268944 class1=268962 diff=-18
+  quantile=75 class0=274629 class1=274629 diff=0
+  quantile=90 class0=285388 class1=285407 diff=-19
+  quantile=95 class0=286221 class1=286222 diff=-1
+  quantile=99 class0=287203 class1=287221 diff=-18
+  crop=raw n0=500220 n1=499780 mean0=271932.5 mean1=271944.9 diff=-12.4 t=-0.95
+  max_at_crop=1 cutoff=268425 n0=37099 n1=37236 diff=-0.9 t=-1.76
+  crop=0 cutoff=268351 n0=16818 n1=16741 diff=-0.8 t=-1.19
+  crop=1 cutoff=268425 n0=37099 n1=37236 diff=-0.9 t=-1.76
+  crop=2 cutoff=268481 n0=62999 n1=63151 diff=-0.3 t=-0.70
+  crop=3 cutoff=268518 n0=80651 n1=80848 diff=-0.2 t=-0.58
+  crop=4 cutoff=268573 n0=106270 n1=106644 diff=-0.3 t=-0.75
+  crop=5 cutoff=268611 n0=132106 n1=132096 diff=0.2 t=0.49
+  crop=6 cutoff=268666 n0=153772 n1=153921 diff=0.0 t=0.08
+  crop=7 cutoff=268722 n0=180910 n1=180792 diff=0.3 t=0.72
+  crop=8 cutoff=268796 n0=206552 n1=206109 diff=0.5 t=1.23
+  crop=9 cutoff=268870 n0=228273 n1=227784 diff=0.5 t=1.01
+  crop=10 cutoff=268944 n0=247516 n1=246860 diff=0.6 t=1.16
+  crop=11 cutoff=269018 n0=264397 n1=263929 diff=0.2 t=0.42
+  crop=12 cutoff=269147 n0=287380 n1=286526 diff=0.7 t=1.20
+  crop=13 cutoff=269258 n0=302358 n1=301522 diff=0.5 t=0.85
+  crop=14 cutoff=269388 n0=316540 n1=315493 diff=0.8 t=1.23
+  crop=15 cutoff=269536 n0=329221 n1=328158 diff=0.8 t=1.02
+  crop=16 cutoff=269721 n0=340910 n1=339791 diff=0.8 t=0.93
+  crop=17 cutoff=269907 n0=350707 n1=349805 diff=0.0 t=0.05
+  crop=18 cutoff=274036 n0=365743 n1=365062 diff=-0.9 t=-0.71
+  crop=19 cutoff=274555 n0=373321 n1=372650 diff=-1.3 t=-0.57
+  crop=20 cutoff=274814 n0=380318 n1=379674 diff=-1.8 t=-0.65
+  crop=21 cutoff=275036 n0=388268 n1=387761 diff=-4.0 t=-1.20
+  crop=22 cutoff=275203 n0=394684 n1=394157 diff=-3.7 t=-1.02
+  crop=23 cutoff=275333 n0=400830 n1=400156 diff=-1.7 t=-0.42
+  crop=24 cutoff=275425 n0=405234 n1=404454 diff=-0.2 t=-0.05
+  crop=25 cutoff=275536 n0=411585 n1=410804 diff=-0.4 t=-0.08
+  crop=26 cutoff=275629 n0=416881 n1=416024 diff=0.6 t=0.12
+  crop=27 cutoff=275740 n0=422547 n1=421766 diff=-0.7 t=-0.14
+  crop=28 cutoff=275851 n0=427790 n1=427141 diff=-2.7 t=-0.54
+  crop=29 cutoff=276018 n0=434226 n1=433501 diff=-1.7 t=-0.33
+  crop=30 cutoff=276481 n0=441372 n1=440755 diff=-3.4 t=-0.63
+  crop=31 cutoff=284740 n0=445028 n1=444381 diff=-2.9 t=-0.53
+  crop=32 cutoff=285166 n0=447637 n1=447006 diff=-3.6 t=-0.60
+  crop=33 cutoff=285406 n0=450358 n1=449642 diff=-0.9 t=-0.13
+  crop=34 cutoff=285518 n0=452524 n1=451873 diff=-3.1 t=-0.46
+  crop=35 cutoff=285628 n0=455102 n1=454492 diff=-4.6 t=-0.64
+  crop=36 cutoff=285721 n0=457980 n1=457257 diff=-1.0 t=-0.13
+  crop=37 cutoff=285777 n0=459920 n1=459149 diff=0.5 t=0.07
+  crop=38 cutoff=285851 n0=462383 n1=461579 diff=1.5 t=0.18
+  crop=39 cutoff=285907 n0=464592 n1=463775 diff=1.8 t=0.21
+  crop=40 cutoff=285981 n0=467129 n1=466203 diff=5.1 t=0.60
+  crop=41 cutoff=286036 n0=468814 n1=467895 diff=4.8 t=0.54
+  crop=42 cutoff=286073 n0=470083 n1=469203 diff=3.4 t=0.39
+  crop=43 cutoff=286129 n0=472097 n1=471233 diff=2.8 t=0.31
+  crop=44 cutoff=286166 n0=473299 n1=472509 diff=0.3 t=0.04
+  crop=45 cutoff=286203 n0=474473 n1=473666 diff=0.8 t=0.09
+  crop=46 cutoff=286240 n0=475681 n1=474898 diff=-0.0 t=-0.00
+  crop=47 cutoff=286295 n0=477410 n1=476613 diff=0.3 t=0.04
+  crop=48 cutoff=286351 n0=479161 n1=478364 diff=0.2 t=0.02
+  crop=49 cutoff=286388 n0=480263 n1=479492 diff=-0.6 t=-0.06
+  crop=50 cutoff=286425 n0=481355 n1=480610 diff=-1.5 t=-0.15
+  crop=51 cutoff=286462 n0=482477 n1=481672 diff=0.3 t=0.03
+  crop=52 cutoff=286499 n0=483456 n1=482657 diff=0.1 t=0.01
+  crop=53 cutoff=286518 n0=484068 n1=483352 diff=-2.6 t=-0.25
+  crop=54 cutoff=286555 n0=485048 n1=484273 diff=-0.7 t=-0.07
+  crop=55 cutoff=286573 n0=485344 n1=484600 diff=-1.7 t=-0.17
+  crop=56 cutoff=286610 n0=486223 n1=485481 diff=-1.8 t=-0.18
+  crop=57 cutoff=286647 n0=487058 n1=486300 diff=-1.4 t=-0.13
+  crop=58 cutoff=286685 n0=488147 n1=487348 diff=-0.1 t=-0.01
+  crop=59 cutoff=286722 n0=488933 n1=488132 diff=-0.1 t=-0.01
+  crop=60 cutoff=286758 n0=489400 n1=488630 diff=-1.1 t=-0.11
+  crop=61 cutoff=286777 n0=489778 n1=489038 diff=-2.1 t=-0.20
+  crop=62 cutoff=286832 n0=490729 n1=490005 diff=-2.6 t=-0.24
+  crop=63 cutoff=286851 n0=491044 n1=490333 diff=-3.0 t=-0.28
+  crop=64 cutoff=286889 n0=491888 n1=491197 diff=-3.7 t=-0.34
+  crop=65 cutoff=286962 n0=492668 n1=491980 diff=-3.8 t=-0.35
+  crop=66 cutoff=287000 n0=493370 n1=492653 diff=-2.9 t=-0.27
+  crop=67 cutoff=287055 n0=493905 n1=493214 diff=-3.7 t=-0.35
+  crop=68 cutoff=287110 n0=494425 n1=493722 diff=-3.4 t=-0.31
+  crop=69 cutoff=287221 n0=495282 n1=494709 diff=-7.5 t=-0.69
+  crop=70 cutoff=287314 n0=495843 n1=495311 diff=-8.8 t=-0.80
+  crop=71 cutoff=287425 n0=496350 n1=495815 diff=-8.7 t=-0.79
+  crop=72 cutoff=287518 n0=496675 n1=496183 diff=-10.1 t=-0.91
+  crop=73 cutoff=287592 n0=496844 n1=496381 diff=-11.0 t=-1.00
+  crop=74 cutoff=287740 n0=497128 n1=496637 diff=-10.1 t=-0.91
+  crop=75 cutoff=287833 n0=497251 n1=496777 diff=-10.7 t=-0.96
+  crop=76 cutoff=288222 n0=497569 n1=497093 diff=-10.6 t=-0.95
+  crop=77 cutoff=288888 n0=497817 n1=497332 diff=-10.3 t=-0.93
+  crop=78 cutoff=289666 n0=498072 n1=497594 diff=-10.6 t=-0.95
+  crop=79 cutoff=289981 n0=498200 n1=497722 diff=-10.6 t=-0.95
+  crop=80 cutoff=290332 n0=498324 n1=497868 diff=-11.4 t=-1.02
+  crop=81 cutoff=290647 n0=498448 n1=498006 diff=-11.9 t=-1.07
+  crop=82 cutoff=290813 n0=498513 n1=498070 diff=-11.9 t=-1.06
+  crop=83 cutoff=291018 n0=498607 n1=498152 diff=-11.4 t=-1.02
+  crop=84 cutoff=291406 n0=498726 n1=498292 diff=-12.2 t=-1.09
+  crop=85 cutoff=292018 n0=498872 n1=498442 diff=-12.4 t=-1.10
+  crop=86 cutoff=292055 n0=498876 n1=498446 diff=-12.4 t=-1.10
+  crop=87 cutoff=292388 n0=498927 n1=498503 diff=-12.6 t=-1.13
+  crop=88 cutoff=294870 n0=499156 n1=498744 diff=-13.2 t=-1.17
+  crop=89 cutoff=294889 n0=499157 n1=498745 diff=-13.2 t=-1.17
+  crop=90 cutoff=295776 n0=499213 n1=498798 diff=-13.1 t=-1.16
+  crop=91 cutoff=295925 n0=499226 n1=498805 diff=-12.8 t=-1.13
+  crop=92 cutoff=296925 n0=499279 n1=498866 diff=-13.2 t=-1.17
+  crop=93 cutoff=299981 n0=499431 n1=498988 diff=-11.5 t=-1.02
+  crop=94 cutoff=300165 n0=499437 n1=498996 diff=-11.7 t=-1.03
+  crop=95 cutoff=300407 n0=499447 n1=499003 diff=-11.5 t=-1.01
+  crop=96 cutoff=300407 n0=499447 n1=499003 diff=-11.5 t=-1.01
+  crop=97 cutoff=300666 n0=499452 n1=499008 diff=-11.5 t=-1.01
+  crop=98 cutoff=301554 n0=499476 n1=499037 diff=-11.8 t=-1.04
+  crop=99 cutoff=303722 n0=499526 n1=499089 diff=-11.9 t=-1.05
+null=invalid-vs-invalid max_abs_t=1.76 median_ns=268870 n0=500220 n1=499780 verdict=no-evidence
+  quantile=1 class0=268240 class1=268240 diff=0
+  quantile=5 class0=268370 class1=268370 diff=0
+  quantile=10 class0=268462 class1=268462 diff=0
+  quantile=25 class0=268647 class1=268647 diff=0
+  quantile=50 class0=269036 class1=269036 diff=0
+  quantile=75 class0=274703 class1=274702 diff=1
+  quantile=90 class0=285425 class1=285425 diff=0
+  quantile=95 class0=286277 class1=286277 diff=0
+  quantile=99 class0=287277 class1=287276 diff=1
+  crop=raw n0=499773 n1=500227 mean0=271969.3 mean1=271968.0 diff=1.3 t=0.10
+  max_at_crop=9 cutoff=268870 n0=203464 n1=203582 diff=0.7 t=1.28
+  crop=0 cutoff=268351 n0=18936 n1=18980 diff=-0.4 t=-0.52
+  crop=1 cutoff=268425 n0=36487 n1=36691 diff=-0.5 t=-0.81
+  crop=2 cutoff=268480 n0=54334 n1=54765 diff=-0.5 t=-0.89
+  crop=3 cutoff=268518 n0=71525 n1=71827 diff=0.0 t=0.00
+  crop=4 cutoff=268555 n0=85983 n1=86546 diff=-0.3 t=-0.62
+  crop=5 cutoff=268610 n0=105921 n1=106269 diff=0.1 t=0.29
+  crop=6 cutoff=268666 n0=130434 n1=130813 diff=0.2 t=0.39
+  crop=7 cutoff=268722 n0=154412 n1=154612 diff=0.5 t=0.94
+  crop=8 cutoff=268796 n0=179320 n1=179934 diff=-0.0 t=-0.05
+  crop=9 cutoff=268870 n0=203464 n1=203582 diff=0.7 t=1.28
+  crop=10 cutoff=268962 n0=229132 n1=229474 diff=0.4 t=0.63
+  crop=11 cutoff=269036 n0=249419 n1=249889 diff=0.2 t=0.32
+  crop=12 cutoff=269129 n0=270357 n1=271030 diff=-0.1 t=-0.12
+  crop=13 cutoff=269258 n0=290622 n1=291383 diff=-0.1 t=-0.17
+  crop=14 cutoff=269388 n0=307625 n1=308264 diff=0.2 t=0.31
+  crop=15 cutoff=269536 n0=322690 n1=323200 diff=0.6 t=0.71
+  crop=16 cutoff=269721 n0=335821 n1=336578 diff=-0.0 t=-0.00
+  crop=17 cutoff=269925 n0=347212 n1=347917 diff=0.2 t=0.22
+  crop=18 cutoff=274239 n0=366725 n1=367308 diff=-0.9 t=-0.60
+  crop=19 cutoff=274647 n0=373095 n1=373714 diff=-1.3 t=-0.56
+  crop=20 cutoff=274925 n0=381139 n1=381747 diff=-0.9 t=-0.30
+  crop=21 cutoff=275129 n0=388398 n1=389022 diff=-0.9 t=-0.27
+  crop=22 cutoff=275277 n0=394012 n1=394716 diff=-2.0 t=-0.53
+  crop=23 cutoff=275388 n0=399001 n1=399617 diff=-0.5 t=-0.13
+  crop=24 cutoff=275481 n0=404198 n1=404752 diff=0.5 t=0.12
+  crop=25 cutoff=275555 n0=408113 n1=408571 diff=2.0 t=0.46
+  crop=26 cutoff=275666 n0=413823 n1=414318 diff=1.5 t=0.33
+  crop=27 cutoff=275795 n0=420247 n1=420590 diff=3.8 t=0.79
+  crop=28 cutoff=275925 n0=426447 n1=426825 diff=3.3 t=0.66
+  crop=29 cutoff=276148 n0=434556 n1=434834 diff=4.7 t=0.92
+  crop=30 cutoff=279518 n0=443466 n1=443651 diff=6.0 t=1.11
+  crop=31 cutoff=285073 n0=446056 n1=446236 diff=6.4 t=1.10
+  crop=32 cutoff=285425 n0=449791 n1=450024 diff=4.7 t=0.72
+  crop=33 cutoff=285573 n0=452614 n1=453007 diff=-0.6 t=-0.09
+  crop=34 cutoff=285684 n0=455427 n1=455814 diff=-0.3 t=-0.05
+  crop=35 cutoff=285758 n0=457601 n1=457915 diff=2.1 t=0.28
+  crop=36 cutoff=285832 n0=459886 n1=460128 diff=4.6 t=0.58
+  crop=37 cutoff=285906 n0=462229 n1=462469 diff=4.6 t=0.57
+  crop=38 cutoff=285943 n0=463446 n1=463669 diff=5.2 t=0.63
+  crop=39 cutoff=286018 n0=466257 n1=466393 diff=8.0 t=0.93
+  crop=40 cutoff=286091 n0=468437 n1=468604 diff=7.0 t=0.79
+  crop=41 cutoff=286147 n0=470318 n1=470523 diff=5.8 t=0.64
+  crop=42 cutoff=286184 n0=471517 n1=471747 diff=5.0 t=0.55
+  crop=43 cutoff=286221 n0=472699 n1=472936 diff=4.8 t=0.52
+  crop=44 cutoff=286258 n0=473843 n1=474109 diff=3.8 t=0.41
+  crop=45 cutoff=286296 n0=475423 n1=475640 diff=5.4 t=0.57
+  crop=46 cutoff=286333 n0=476572 n1=476759 diff=6.4 t=0.67
+  crop=47 cutoff=286370 n0=477651 n1=477863 diff=5.6 t=0.58
+  crop=48 cutoff=286425 n0=479016 n1=479165 diff=7.6 t=0.77
+  crop=49 cutoff=286461 n0=480027 n1=480181 diff=7.4 t=0.75
+  crop=50 cutoff=286480 n0=480562 n1=480730 diff=7.0 t=0.70
+  crop=51 cutoff=286517 n0=481606 n1=481812 diff=5.8 t=0.58
+  crop=52 cutoff=286555 n0=482799 n1=482999 diff=6.0 t=0.59
+  crop=53 cutoff=286592 n0=483763 n1=483970 diff=5.7 t=0.56
+  crop=54 cutoff=286629 n0=484655 n1=484898 diff=4.6 t=0.45
+  crop=55 cutoff=286666 n0=485520 n1=485757 diff=4.8 t=0.47
+  crop=56 cutoff=286703 n0=486323 n1=486620 diff=2.9 t=0.28
+  crop=57 cutoff=286740 n0=487069 n1=487415 diff=1.4 t=0.14
+  crop=58 cutoff=286777 n0=487826 n1=488194 diff=0.7 t=0.07
+  crop=59 cutoff=286814 n0=488536 n1=488963 diff=-1.1 t=-0.10
+  crop=60 cutoff=286869 n0=489511 n1=489912 diff=-0.2 t=-0.02
+  crop=61 cutoff=286925 n0=490464 n1=490909 diff=-1.6 t=-0.15
+  crop=62 cutoff=287073 n0=492639 n1=493078 diff=-1.3 t=-0.12
+  crop=63 cutoff=287110 n0=493107 n1=493536 diff=-1.0 t=-0.09
+  crop=64 cutoff=287222 n0=494368 n1=494858 diff=-2.9 t=-0.26
+  crop=65 cutoff=287295 n0=494820 n1=495344 diff=-3.9 t=-0.36
+  crop=66 cutoff=287499 n0=496062 n1=496530 diff=-2.1 t=-0.19
+  crop=67 cutoff=287758 n0=496865 n1=497296 diff=-0.9 t=-0.08
+  crop=68 cutoff=287981 n0=497183 n1=497629 diff=-1.4 t=-0.13
+  crop=69 cutoff=289017 n0=497662 n1=498110 diff=-1.4 t=-0.13
+  crop=70 cutoff=290332 n0=498125 n1=498581 diff=-1.7 t=-0.16
+  crop=71 cutoff=291147 n0=498431 n1=498875 diff=-1.3 t=-0.12
+  crop=72 cutoff=291518 n0=498548 n1=498982 diff=-0.9 t=-0.08
+  crop=73 cutoff=292350 n0=498721 n1=499190 diff=-2.3 t=-0.20
+  crop=74 cutoff=293592 n0=498861 n1=499326 diff=-2.1 t=-0.19
+  crop=75 cutoff=297314 n0=499066 n1=499546 diff=-2.8 t=-0.25
+  crop=76 cutoff=300703 n0=499198 n1=499675 diff=-2.6 t=-0.23
+  crop=77 cutoff=302425 n0=499253 n1=499723 diff=-2.2 t=-0.19
+  crop=78 cutoff=305517 n0=499311 n1=499788 diff=-2.6 t=-0.23
+  crop=79 cutoff=310906 n0=499389 n1=499870 diff=-2.9 t=-0.25
+  crop=80 cutoff=316536 n0=499436 n1=499909 diff=-2.3 t=-0.20
+  crop=81 cutoff=321943 n0=499486 n1=499949 diff=-1.3 t=-0.12
+  crop=82 cutoff=322147 n0=499494 n1=499957 diff=-1.3 t=-0.12
+  crop=83 cutoff=322165 n0=499496 n1=499958 diff=-1.2 t=-0.11
+  crop=84 cutoff=322258 n0=499497 n1=499959 diff=-1.2 t=-0.11
+  crop=85 cutoff=322277 n0=499497 n1=499959 diff=-1.2 t=-0.11
+  crop=86 cutoff=322313 n0=499499 n1=499960 diff=-1.1 t=-0.10
+  crop=87 cutoff=322388 n0=499503 n1=499968 diff=-1.5 t=-0.13
+  crop=88 cutoff=322425 n0=499504 n1=499972 diff=-1.8 t=-0.16
+  crop=89 cutoff=322462 n0=499506 n1=499975 diff=-1.9 t=-0.17
+  crop=90 cutoff=322536 n0=499509 n1=499979 diff=-2.0 t=-0.18
+  crop=91 cutoff=322573 n0=499511 n1=499981 diff=-2.0 t=-0.18
+  crop=92 cutoff=322795 n0=499525 n1=499988 diff=-1.3 t=-0.12
+  crop=93 cutoff=322925 n0=499534 n1=499995 diff=-1.1 t=-0.10
+  crop=94 cutoff=322943 n0=499535 n1=499995 diff=-1.0 t=-0.09
+  crop=95 cutoff=323110 n0=499539 n1=500004 diff=-1.5 t=-0.13
+  crop=96 cutoff=323110 n0=499539 n1=500004 diff=-1.5 t=-0.13
+  crop=97 cutoff=323202 n0=499543 n1=500004 diff=-1.1 t=-0.10
+  crop=98 cutoff=329629 n0=499586 n1=500050 diff=-1.4 t=-0.12
+  crop=99 cutoff=329961 n0=499590 n1=500051 diff=-1.0 t=-0.09
+null=valid-vs-valid max_abs_t=1.28 median_ns=268870 n0=499773 n1=500227 verdict=no-evidence
+  quantile=1 class0=268277 class1=269591 diff=-1314
+  quantile=5 class0=268407 class1=269721 diff=-1314
+  quantile=10 class0=268499 class1=269795 diff=-1296
+  quantile=25 class0=268665 class1=269962 diff=-1297
+  quantile=50 class0=269036 class1=270333 diff=-1297
+  quantile=75 class0=274739 class1=276018 diff=-1279
+  quantile=90 class0=285480 class1=286776 diff=-1296
+  quantile=95 class0=286351 class1=287648 diff=-1297
+  quantile=99 class0=287407 class1=288703 diff=-1296
+  crop=raw n0=500645 n1=499355 mean0=271993.0 mean1=273293.7 diff=-1300.7 t=-103.76
+  max_at_crop=10 cutoff=270055 n0=353437 n1=160607 diff=-976.3 t=-1323.82
+  crop=0 cutoff=268517 n0=57044 n1=0 diff=268404.7 t=0.00
+  crop=1 cutoff=268647 n0=115410 n1=0 diff=268490.6 t=0.00
+  crop=2 cutoff=268777 n0=169668 n1=0 diff=268557.9 t=0.00
+  crop=3 cutoff=268962 n0=227613 n1=0 diff=268634.5 t=0.00
+  crop=4 cutoff=269184 n0=280906 n1=0 diff=268714.1 t=0.00
+  crop=5 cutoff=269591 n0=328302 n1=4928 diff=-714.8 t=-750.66
+  crop=6 cutoff=269740 n0=338192 n1=29443 diff=-817.1 t=-1137.72
+  crop=7 cutoff=269833 n0=343841 n1=65043 diff=-877.5 t=-1255.31
+  crop=8 cutoff=269907 n0=347551 n1=97779 diff=-915.5 t=-1297.52
+  crop=9 cutoff=269980 n0=350495 n1=127918 diff=-945.3 t=-1316.57
+  crop=10 cutoff=270055 n0=353437 n1=160607 diff=-976.3 t=-1323.82
+  crop=11 cutoff=270129 n0=355633 n1=185987 diff=-1000.8 t=-1322.44
+  crop=12 cutoff=270221 n0=357804 n1=213476 diff=-1029.4 t=-1317.73
+  crop=13 cutoff=270314 n0=359596 n1=241027 diff=-1061.2 t=-1314.26
+  crop=14 cutoff=270425 n0=360981 n1=268283 diff=-1096.1 t=-1313.31
+  crop=15 cutoff=270592 n0=362176 n1=297028 diff=-1138.9 t=-1308.86
+  crop=16 cutoff=270851 n0=363005 n1=324696 diff=-1190.8 t=-1295.56
+  crop=17 cutoff=271166 n0=363443 n1=344815 diff=-1240.0 t=-1271.06
+  crop=18 cutoff=274332 n0=367652 n1=362999 diff=-1247.7 t=-897.72
+  crop=19 cutoff=274999 n0=383418 n1=363229 diff=-1014.7 t=-442.89
+  crop=20 cutoff=275388 n0=398630 n1=364718 diff=-806.7 t=-277.02
+  crop=21 cutoff=275573 n0=408664 n1=366336 diff=-681.6 t=-209.66
+  crop=22 cutoff=275759 n0=419712 n1=368870 diff=-558.8 t=-155.82
+  crop=23 cutoff=275999 n0=430659 n1=373837 diff=-477.3 t=-121.21
+  crop=24 cutoff=276239 n0=437536 n1=381042 diff=-488.3 t=-115.22
+  crop=25 cutoff=276499 n0=441151 n1=389952 diff=-570.6 t=-126.75
+  crop=26 cutoff=276703 n0=442344 n1=398898 diff=-687.0 t=-146.00
+  crop=27 cutoff=276869 n0=442899 n1=407837 diff=-810.6 t=-166.15
+  crop=28 cutoff=277017 n0=443174 n1=415884 diff=-923.4 t=-184.08
+  crop=29 cutoff=277203 n0=443404 n1=425555 diff=-1058.3 t=-204.94
+  crop=30 cutoff=277555 n0=443655 n1=436799 diff=-1213.9 t=-228.14
+  crop=31 cutoff=285166 n0=447307 n1=443811 diff=-1224.0 t=-214.65
+  crop=32 cutoff=285611 n0=453096 n1=443832 diff=-1030.0 t=-165.86
+  crop=33 cutoff=285777 n0=456994 n1=443842 diff=-899.7 t=-137.99
+  crop=34 cutoff=285944 n0=462269 n1=443898 diff=-726.5 t=-105.19
+  crop=35 cutoff=286092 n0=467026 n1=444141 diff=-578.4 t=-79.93
+  crop=36 cutoff=286221 n0=471032 n1=444584 diff=-462.9 t=-61.65
+  crop=37 cutoff=286351 n0=475153 n1=445293 diff=-353.8 t=-45.44
+  crop=38 cutoff=286462 n0=478304 n1=446054 diff=-278.6 t=-34.81
+  crop=39 cutoff=286610 n0=482168 n1=447360 diff=-199.8 t=-24.13
+  crop=40 cutoff=286721 n0=484840 n1=448618 diff=-157.8 t=-18.60
+  crop=41 cutoff=286832 n0=487245 n1=450268 diff=-137.7 t=-15.84
+  crop=42 cutoff=286962 n0=489734 n1=452935 diff=-149.3 t=-16.67
+  crop=43 cutoff=287073 n0=491599 n1=455936 diff=-191.4 t=-20.80
+  crop=44 cutoff=287147 n0=492662 n1=458103 diff=-230.3 t=-24.61
+  crop=45 cutoff=287240 n0=493944 n1=460974 diff=-285.2 t=-29.85
+  crop=46 cutoff=287296 n0=494672 n1=463081 diff=-331.9 t=-34.25
+  crop=47 cutoff=287350 n0=495075 n1=464536 diff=-367.0 t=-37.55
+  crop=48 cutoff=287406 n0=495531 n1=466328 diff=-411.2 t=-41.65
+  crop=49 cutoff=287443 n0=495821 n1=467525 diff=-441.1 t=-44.38
+  crop=50 cutoff=287481 n0=496121 n1=468977 diff=-478.8 t=-47.81
+  crop=51 cutoff=287536 n0=496397 n1=470525 diff=-520.3 t=-51.54
+  crop=52 cutoff=287591 n0=496674 n1=472222 diff=-566.3 t=-55.65
+  crop=53 cutoff=287610 n0=496750 n1=472768 diff=-581.5 t=-56.99
+  crop=54 cutoff=287647 n0=496892 n1=473880 diff=-612.7 t=-59.75
+  crop=55 cutoff=287685 n0=497081 n1=475358 diff=-654.1 t=-63.37
+  crop=56 cutoff=287721 n0=497132 n1=476023 diff=-673.8 t=-65.10
+  crop=57 cutoff=287777 n0=497291 n1=477608 diff=-719.3 t=-69.04
+  crop=58 cutoff=287814 n0=497380 n1=478622 diff=-748.8 t=-71.57
+  crop=59 cutoff=287851 n0=497480 n1=479568 diff=-775.7 t=-73.86
+  crop=60 cutoff=287869 n0=497511 n1=480032 diff=-789.4 t=-75.03
+  crop=61 cutoff=287925 n0=497596 n1=481422 diff=-830.8 t=-78.54
+  crop=62 cutoff=287962 n0=497642 n1=482350 diff=-858.7 t=-80.90
+  crop=63 cutoff=287999 n0=497685 n1=483200 diff=-884.2 t=-83.05
+  crop=64 cutoff=288036 n0=497731 n1=484043 diff=-909.4 t=-85.15
+  crop=65 cutoff=288073 n0=497798 n1=484837 diff=-932.2 t=-87.04
+  crop=66 cutoff=288092 n0=497837 n1=485383 diff=-948.2 t=-88.35
+  crop=67 cutoff=288110 n0=497853 n1=485628 diff=-955.4 t=-88.94
+  crop=68 cutoff=288147 n0=497898 n1=486373 diff=-977.4 t=-90.75
+  crop=69 cutoff=288184 n0=497940 n1=487110 diff=-999.3 t=-92.54
+  crop=70 cutoff=288240 n0=497979 n1=488310 diff=-1035.8 t=-95.53
+  crop=71 cutoff=288295 n0=498022 n1=489195 diff=-1062.2 t=-97.68
+  crop=72 cutoff=288333 n0=498047 n1=489989 diff=-1086.3 t=-99.63
+  crop=73 cutoff=288369 n0=498071 n1=490399 diff=-1098.4 t=-100.60
+  crop=74 cutoff=288387 n0=498083 n1=490673 diff=-1106.7 t=-101.26
+  crop=75 cutoff=288481 n0=498136 n1=492111 diff=-1150.1 t=-104.75
+  crop=76 cutoff=288591 n0=498191 n1=493335 diff=-1186.9 t=-107.66
+  crop=77 cutoff=288666 n0=498224 n1=494077 diff=-1209.2 t=-109.42
+  crop=78 cutoff=288851 n0=498291 n1=495242 diff=-1243.8 t=-112.12
+  crop=79 cutoff=288925 n0=498330 n1=495563 diff=-1252.7 t=-112.79
+  crop=80 cutoff=289629 n0=498585 n1=496757 diff=-1282.4 t=-114.91
+  crop=81 cutoff=289759 n0=498635 n1=496859 diff=-1284.0 t=-114.99
+  crop=82 cutoff=290462 n0=498937 n1=497138 diff=-1282.5 t=-114.59
+  crop=83 cutoff=290703 n0=499039 n1=497244 diff=-1282.4 t=-114.48
+  crop=84 cutoff=291555 n0=499355 n1=497593 diff=-1282.8 t=-114.17
+  crop=85 cutoff=291925 n0=499449 n1=497736 diff=-1284.4 t=-114.18
+  crop=86 cutoff=291980 n0=499466 n1=497759 diff=-1284.6 t=-114.18
+  crop=87 cutoff=293388 n0=499647 n1=498174 diff=-1293.3 t=-114.60
+  crop=88 cutoff=293518 n0=499661 n1=498209 diff=-1294.1 t=-114.64
+  crop=89 cutoff=293684 n0=499676 n1=498246 diff=-1295.0 t=-114.68
+  crop=90 cutoff=293702 n0=499677 n1=498252 diff=-1295.2 t=-114.69
+  crop=91 cutoff=293777 n0=499688 n1=498255 diff=-1294.9 t=-114.65
+  crop=92 cutoff=294518 n0=499746 n1=498349 diff=-1296.2 t=-114.66
+  crop=93 cutoff=294665 n0=499752 n1=498360 diff=-1296.4 t=-114.67
+  crop=94 cutoff=295499 n0=499801 n1=498436 diff=-1297.5 t=-114.66
+  crop=95 cutoff=295703 n0=499813 n1=498454 diff=-1297.7 t=-114.66
+  crop=96 cutoff=295703 n0=499813 n1=498454 diff=-1297.7 t=-114.66
+  crop=97 cutoff=296999 n0=499892 n1=498535 diff=-1297.6 t=-114.50
+  crop=98 cutoff=297203 n0=499906 n1=498543 diff=-1297.3 t=-114.45
+  crop=99 cutoff=297592 n0=499925 n1=498561 diff=-1297.2 t=-114.41
+control=planted-leak fraction=0.005 planted_ns=1344 max_abs_t=1323.82 verdict=detected
+check=message-classes entries=2020000 decrypt_mismatch=0 not_rejected=0 verdict=as-intended
+result=PASS pass_line_abs_t=1.72 worst_null_abs_t=1.76 control_abs_t=1323.82
+rc=0
+== conditions at end
+time 2026-12-05T05:11:48Z
+clock_synchronized yes
+load 1.01 1.00 1.00
+governor ondemand
+cur_freq 1600000
+temp_millic 55017
+vcgencmd_get_throttled: Can't open device file: /dev/vcio Try creating a device file with: sudo mknod /dev/vcio c 100 0 
+rpi_volt_in0_lcrit_alarm 0 (rpi_volt)
+total_trans 2616706
+time_in_state: 600000 43197862;700000 3136942;800000 589525;900000 301287;1000000 174636;1100000 156773;1200000 198515;1300000 171126;1400000 146196;1500000 255864;1600000 134960;1700000 103962;1800000 13825711
+shekyld@testnet inactive
+processes over 0.5% CPU (pid user %cpu etime command):
+ 192218 <login>    100       00:00 ps
+ 192203 root     43.4       00:00 systemd-timedat

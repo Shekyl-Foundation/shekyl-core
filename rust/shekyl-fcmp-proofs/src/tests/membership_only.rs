@@ -10,16 +10,16 @@
 
 use rand_core::{CryptoRng, OsRng, RngCore};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
-use ec_divisors::{DivisorCurve, ScalarDecomposition};
-use helioselene::{Helios, Selene};
-use multiexp::multiexp_vartime;
+use shekyl_ec_divisors::{DivisorCurve, ScalarDecomposition};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
+use shekyl_helioselene::{Helios, Selene};
+use shekyl_multiexp::multiexp_vartime;
 
-use shekyl_curve_generators::{FCMP_PLUS_PLUS_U, FCMP_PLUS_PLUS_V, T};
+use shekyl_curve_generators::ed25519;
 
 use crate::{
     fcmps::{Branches, CBlind, Fcmp, IBlind, IBlindBlind, OBlind, OutputBlinds, Path, TreeRoot},
@@ -60,7 +60,7 @@ struct Leaf {
 fn make_leaf() -> Leaf {
     let x = Scalar::random(&mut OsRng);
     let y = Scalar::random(&mut OsRng);
-    let O = (EdwardsPoint::generator() * x) + (EdwardsPoint(*T) * y);
+    let O = (EdwardsPoint::generator() * x) + (*ed25519::T * y);
     let I = EdwardsPoint::random(&mut OsRng);
     let C = EdwardsPoint::random(&mut OsRng);
     Leaf {
@@ -131,22 +131,26 @@ fn tree_and_fcmp(
         });
         blinds.push(OutputBlinds::new(
             OBlind::new(
-                EdwardsPoint(*T),
+                *ed25519::T,
                 ScalarDecomposition::new(rerandomized.o_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             IBlind::new(
-                EdwardsPoint(*FCMP_PLUS_PLUS_U),
-                EdwardsPoint(*FCMP_PLUS_PLUS_V),
+                *ed25519::FCMP_PLUS_PLUS_U,
+                *ed25519::FCMP_PLUS_PLUS_V,
                 ScalarDecomposition::new(rerandomized.i_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             IBlindBlind::new(
-                EdwardsPoint(*T),
+                *ed25519::T,
                 ScalarDecomposition::new(rerandomized.i_blind_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             CBlind::new(
                 EdwardsPoint::generator(),
                 ScalarDecomposition::new(rerandomized.c_blind()).unwrap(),
-            ),
+            )
+            .unwrap(),
             super::k_blind(&leaf.pqc),
         ));
     }
@@ -185,17 +189,17 @@ fn membership_only_proof(
 }
 
 struct Verifiers {
-    ed: multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
-    c1: generalized_bulletproofs::BatchVerifier<Selene>,
-    c2: generalized_bulletproofs::BatchVerifier<Helios>,
+    ed: shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+    c1: shekyl_gbp::BatchVerifier<Selene>,
+    c2: shekyl_gbp::BatchVerifier<Helios>,
 }
 
 impl Verifiers {
     fn new() -> Self {
         Verifiers {
-            ed: multiexp::BatchVerifier::new(8),
-            c1: generalized_bulletproofs::Generators::batch_verifier(),
-            c2: generalized_bulletproofs::Generators::batch_verifier(),
+            ed: shekyl_multiexp::BatchVerifier::new(8),
+            c1: shekyl_gbp::Generators::batch_verifier(),
+            c2: shekyl_gbp::Generators::batch_verifier(),
         }
     }
 
@@ -446,7 +450,7 @@ fn membership_only_zero_rng_synthesis() {
         0,
         &opening,
     );
-    let mut verifier = multiexp::BatchVerifier::new(1);
+    let mut verifier = shekyl_multiexp::BatchVerifier::new(1);
     msa.verify(
         &mut OsRng,
         &mut verifier,
@@ -675,7 +679,7 @@ fn membership_spend_auth_index_binding() {
         &opening,
     );
 
-    let mut verifier = multiexp::BatchVerifier::new(1);
+    let mut verifier = shekyl_multiexp::BatchVerifier::new(1);
     msa.verify(
         &mut OsRng,
         &mut verifier,

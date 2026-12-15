@@ -8,7 +8,7 @@ unforgeability** (construction bytes) may still defer relative to Phase 2b walle
 the **consensus interface** — what state emission reads, how it is keyed, how it
 prunes — is implemented.
 
-**Scope:** Consensus LMDB (or equivalent) tables, keying, invariants, and growth bounds
+**Scope:** Consensus store tables, keying, invariants, and growth bounds
 for everything the emission leg **consumes** (does not write except `ClaimedEpochSet`
 mutations and first-emission bond-record creation per emission leg §6).
 
@@ -201,9 +201,8 @@ post-slash reinstatement); good-standing is an **interval set**, not a monotone 
 > record **demotes** it — kind flips to `ShardSetCompact` and holdings are
 > cleared atomically — so what Re-bond reinstates is a **market**
 > participant, never the foundation posture. Returning to `CompleteTree`
-> requires a **fresh foundation bond under a new persona** (`RecordExists`
-> blocks the slashed slot; matches `FOUNDATION_GENESIS_IDENTITY_SET.md`
-> reserve-activation). Re-bond remains first-class here; only the
+> requires a **fresh `CompleteTree` bond under a new persona** (`RecordExists`
+> blocks the slashed slot). Re-bond remains first-class here; only the
 > "CompleteTree resumes as CompleteTree" reading was drift.
 
 Example:

@@ -16,9 +16,11 @@ tree — byte-identical to the deleted C++ `epee::levin`:
   feature over Tor;
 - an incremental stream reader (`BucketReader`), the shape of the deleted
   `async_protocol_handler::handle_recv` state machine: partial reads,
-  signature early-reject, packet-size limits (256 KiB pre-handshake / 100 MB
-  post), per-command payload caps and the PWD-B3a ingress discriminator
-  (`ingress_payload_cap`; a dispatch command must be a `Command`), noise
+  signature early-reject, the handshake's cap on every bucket before the
+  session and each command's cap in force after it (the four section
+  commands' set from chain state through `ReceiveCaps`), the PWD-B3a ingress
+  discriminator (`ingress_payload_cap`; a dispatch command must be a
+  `Command`), noise
   discard, fragment reassembly, and message classification. `feed` buffers
   bytes and `next_message` parses one bucket at a time, so at most one
   decoded payload is live at a time and an already-delivered message

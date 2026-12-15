@@ -19,6 +19,13 @@ pub enum KeyError {
     /// derivation salt — never a normal-operation outcome.
     #[error("rederived public material does not match keys-file declaration")]
     PublicBytesMismatch,
+    /// The spend public key derived from the seed is not a prime-order
+    /// Edwards point (`SpendPublicKey::prime_order_point`). The key is
+    /// `b·G` and the file does not store it, so this is a derivation bug,
+    /// not a damaged file. Create and open refuse it before the key engine
+    /// starts, which is what lets signing use the key's bytes as they are.
+    #[error("the derived spend public key is not a prime-order point")]
+    SpendKeyNotPrimeOrder,
 
     /// HKDF expand, scalar reduction, or ML-KEM seed expansion produced
     /// an invalid intermediate value. Almost certainly indicates a bug
@@ -82,10 +89,12 @@ pub(crate) enum KeyEngineError {
     /// low-order Montgomery rejection
     /// ([`shekyl_crypto_pq::CryptoError::LowOrderPoint`]),
     /// an invalid decap-key length
-    /// ([`shekyl_crypto_pq::CryptoError::InvalidKeyMaterial`]), or
+    /// ([`shekyl_crypto_pq::CryptoError::InvalidKeyMaterial`]), a stored
+    /// decap key that does not parse
+    /// ([`shekyl_crypto_pq::CryptoError::MalformedDecapsKey`]), or
     /// an ML-KEM-768 decap rejection
     /// ([`shekyl_crypto_pq::CryptoError::DecapsulationFailed`]).
-    /// All three indicate the same operational class (corrupted /
+    /// All four indicate the same operational class (corrupted /
     /// tampered persisted state) but the inner detail names which
     /// step rejected the input.
     #[error("source ciphertext re-decapsulation failed: {0}")]

@@ -50,34 +50,19 @@ use crate::run::StartFault;
 use sessions::Sessions;
 use store::{Enroller, Enrollment, Store, StoreError};
 
-/// The enrollment methods' diagnostic codes.
-pub mod codes {
-    /// `rpc_client_add` on a fingerprint already enrolled; `set` changes it.
-    pub const ENROLLED: &str = "rpc.client.enrolled";
-    /// `rpc_client_set` or `rpc_client_remove` on a fingerprint not
-    /// enrolled; `add` enrolls it.
-    pub const NOT_ENROLLED: &str = "rpc.client.not-enrolled";
-    /// A ceiling, given or held, beyond the caller's own grant (RT-O9.1).
-    pub const BEYOND_CALLER: &str = "rpc.client.beyond-caller";
-    /// The console key, which is not an enrollment (§5).
-    pub const CONSOLE: &str = "rpc.client.console";
-    /// Enrollment on a plaintext listener. It is served on the owner's
-    /// socket and over the channel (§5).
-    pub const PLAINTEXT: &str = "rpc.client.plaintext";
-    /// The enrolled set could not be read or written.
-    pub const STORE: &str = "rpc.client.store";
-    /// A `tx_submit` over the channel whose body was not padded to the
-    /// submission's fixed size (RT-O28).
-    pub const UNPADDED: &str = "submit.unpadded";
-}
+/// The enrollment methods' diagnostic codes: the wire contract's, so a
+/// client branches on the same constants the daemon sends.
+pub use shekyl_rpc_types::wire::rpc::codes;
 
 /// What the channel listens with and where its files are.
 #[derive(Clone, Debug)]
 pub struct ChannelSetup {
     /// The network's data directory, under the daemon's exclusive lock.
     pub data_dir: PathBuf,
-    /// The network id the handshake's prologue binds.
-    pub network_id: NetworkId,
+    /// The network: its id is what the handshake's prologue binds, and on
+    /// Windows its name names the registry subkey a service publishes in
+    /// (RT-W14 D3).
+    pub network: shekyl_network::Network,
     /// Whether this is the machine's service instance, which has a console
     /// key (§5).
     pub service: bool,
@@ -107,13 +92,13 @@ pub struct ChannelCall {
 }
 
 /// Who is enrolling. A channel caller is that caller. The owner's socket
-/// is the host. A plaintext listener is refused: it is reachable by any
-/// local account until RT-W12, and an enrollment made there would outlive
-/// it (§5, RT-O33).
+/// is the host. Any other leg is refused whatever its grant, so a listener
+/// added later that held `enroll` could not enroll (§5, RT-O33); the view
+/// listener, the one plaintext listener, does not hold it.
 ///
 /// # Errors
 ///
-/// [`codes::PLAINTEXT`] when the caller is a plaintext listener.
+/// [`codes::PLAINTEXT`] when the caller is on neither leg.
 pub fn enrollment_caller(call: Option<&ChannelCall>, owner: bool) -> Result<Enroller, RpcError> {
     if let Some(call) = call {
         return Ok(call.enroller());
@@ -171,6 +156,11 @@ pub struct Channel {
     pub(crate) budget: HandshakeBudget,
     /// Where a service publishes its rendezvous record, when it listens.
     pub(crate) service_rendezvous: Option<shekyl_rpc_rendezvous::ServiceRecordAt>,
+    /// Where a service binds its presence socket (RT-W14 §3.1); `None`
+    /// for a daemon run as its user. Not on Windows, whose service manager
+    /// is the presence.
+    #[cfg(unix)]
+    pub(crate) service_presence: Option<PathBuf>,
     /// A service's data directory, where its console leg is bound
     /// ([`console_leg`]); `None` for a daemon run as its user.
     pub(crate) console_dir: Option<PathBuf>,
@@ -242,11 +232,13 @@ impl Channel {
         }
         Ok(Arc::new(Self {
             key,
-            network_id: setup.network_id,
+            network_id: setup.network.network_id(),
             store,
             sessions: Arc::new(Sessions::default()),
             budget: HandshakeBudget::new(Instant::now()),
             service_rendezvous: service_record_at(setup),
+            #[cfg(unix)]
+            service_presence: service_presence_path(setup),
             console_dir: setup.service.then(|| setup.data_dir.clone()),
         }))
     }
@@ -314,7 +306,7 @@ impl Channel {
             if self.store.get(&fingerprint).map_err(store_fault)?.is_some() {
                 return Err(refused(
                     codes::ENROLLED,
-                    "this client is already enrolled; `rpc client set` changes its ceiling",
+                    "this client is already enrolled",
                     &fingerprint,
                 ));
             }
@@ -408,6 +400,18 @@ pub fn unpadded_submission() -> RpcError {
     )
 }
 
+/// The read-only check of the channel's enrollment store in `data_dir`
+/// ([`Store::check`]): a daemon runs it with its other stores' checks,
+/// before it writes anything, so a start one of them refuses leaves the
+/// directory as it found it.
+///
+/// # Errors
+///
+/// The refusal, in the operator's words ([`StartFault::Refused`]).
+pub fn check_store(data_dir: &Path) -> Result<(), StartFault> {
+    Store::check(data_dir).map_err(|e| StartFault::Refused(e.to_string()))
+}
+
 /// Replace a service's console key. The new private half, the fingerprint
 /// and the reset note are one change ([`console::install`]): a crash leaves
 /// a journal the next start finishes, or the previous key. The caller holds
@@ -425,15 +429,18 @@ pub fn reset_console_key(data_dir: &Path) -> Result<PathBuf, StartFault> {
 
 /// Where a service publishes its record: the file in the walk's checked
 /// rendezvous directory on Linux, FreeBSD and macOS; on Windows the value
-/// under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18). `None` for a
-/// daemon run as its user.
+/// under its network's subkey of `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick,
+/// 2026-11-18; RT-W14 D3). `None` for a daemon run as its user.
 fn service_record_at(setup: &ChannelSetup) -> Option<shekyl_rpc_rendezvous::ServiceRecordAt> {
     #[cfg(windows)]
     {
         setup.service.then(|| {
             shekyl_rpc_rendezvous::ServiceRecordAt::registry(
-                shekyl_win_sec::registry::RENDEZVOUS_KEY,
-                &setup.network_id,
+                &shekyl_rpc_rendezvous::network_key(
+                    shekyl_rpc_rendezvous::RENDEZVOUS_KEY,
+                    setup.network,
+                ),
+                &setup.network.network_id(),
                 &setup.instance,
             )
         })
@@ -441,9 +448,30 @@ fn service_record_at(setup: &ChannelSetup) -> Option<shekyl_rpc_rendezvous::Serv
     #[cfg(not(windows))]
     {
         setup.service_rendezvous.as_deref().map(|dir| {
-            shekyl_rpc_rendezvous::ServiceRecordAt::file(dir, &setup.network_id, &setup.instance)
+            shekyl_rpc_rendezvous::ServiceRecordAt::file(
+                dir,
+                &setup.network.network_id(),
+                &setup.instance,
+            )
         })
     }
+}
+
+/// Where a service binds its presence socket: beside its record in the
+/// walk's checked rendezvous directory. `None` for a daemon run as its
+/// user.
+#[cfg(unix)]
+fn service_presence_path(setup: &ChannelSetup) -> Option<PathBuf> {
+    if !setup.service {
+        return None;
+    }
+    setup.service_rendezvous.as_deref().map(|dir| {
+        shekyl_rpc_rendezvous::service_presence_path(
+            dir,
+            &setup.network.network_id(),
+            &setup.instance,
+        )
+    })
 }
 
 /// The public bundle as it travels: the X25519 key, then the ML-KEM-768
@@ -485,7 +513,7 @@ fn refused(code: &'static str, message: &str, fingerprint: &[u8; 32]) -> RpcErro
 fn not_enrolled(fingerprint: &[u8; 32]) -> RpcError {
     refused(
         codes::NOT_ENROLLED,
-        "this client is not enrolled; `rpc client add` enrolls it",
+        "this client is not enrolled",
         fingerprint,
     )
 }

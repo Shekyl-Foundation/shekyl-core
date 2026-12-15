@@ -28,6 +28,8 @@ shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 # The one Node (DRS-X N1): the store, ingest, the pool, chain sync and the
 # network built from the plan.
 shekyl-node = { path = "../shekyl-node" }
+# The managed Tor's probe delays, drawn from the CSPRNG (TOR_SUPERVISOR_LIFT_ROUND.md §5.3).
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 # The network's types and the Tor supervisor's verbs on it.
 shekyl-p2p = { path = "../shekyl-p2p" }
 # The platform probes, the process hardening and the panic hook.
@@ -41,14 +43,22 @@ shekyl-version = { path = "../shekyl-version" }
 shekyl-socks = { path = "../shekyl-socks" }
 # The one runtime constructor (D14); the signal owner runs on it.
 shekyl-runtime = { path = "../shekyl-runtime" }
-# The managed Tor's owner (§2.2 steps 6, 8, 9) and its binary discovery.
-shekyl-tor-control-daemon = { path = "../shekyl-tor-control-daemon" }
+# The managed Tor's owner (§2.2 steps 6, 8, 9) and its binary discovery:
+# the shared driver's crate (TSR-W2).
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor" }
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client" }
+# This node's persistent onion (`tor-onion-key-file`): Tor's own key file,
+# read through the one key-file reader (only this account and the
+# superuser may reach it) and parsed where onion secrets live (rule 36).
+shekyl-onion-key = { path = "../shekyl-onion-key" }
+shekyl-os-account = { path = "../shekyl-os-account" }
 # The process's one spawn lock and the notify runner's descriptor hygiene,
 # shared with the managed Tor's launcher.
 shekyl-spawn = { path = "../shekyl-spawn" }
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
-tokio = { version = "1", default-features = false, features = ["signal", "macros", "sync", "rt"] }
+# `time`: the side-by-side watch's sleep (RT-W14 D5), on the supervision
+# runtime, which enables its time driver.
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "rt", "time"] }
 tracing = "0.1"
 
 # `GetSystemWindowsDirectoryW` for the notify command's `SystemRoot`
@@ -58,9 +68,8 @@ tracing = "0.1"
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
-# A late start fault's status test builds the held-file fault the one
-# replace reports (`run_tests.rs`).
-shekyl-os-account = { path = "../shekyl-os-account" }
+# A test's data directory, where the daemon's real check passes it.
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 tempfile = "3"
 # The owning connection's tests (tests/owning_connection.rs) call the
 # daemon as a GUI does: "this computer"'s client on the owner's leg, the
@@ -71,6 +80,8 @@ shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-ove
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 shekyl-network = { path = "../shekyl-network" }
+# The Tor loop test's tip watch carries the reader's section caps.
+shekyl-levin = { path = "../shekyl-levin" }
 # The reservation test mines through a parsed address. The address crate
 # owns that grammar.
 shekyl-address = { path = "../shekyl-address" }
@@ -85,7 +96,13 @@ hyper = { version = "1", default-features = false, features = ["http1", "client"
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
 serde_json = { workspace = true }
+# The Tor supervisor's action trace pins each world's digest
+# (`tor/trace_tests.rs`). Already in the lock and a workspace dependency.
+sha2 = { workspace = true }
 shekyl-onion-v3 = { path = "../shekyl-onion-v3" }
+# tests/side_by_side.rs asks whether a service's chain store is closed when
+# its presence goes: a read-only open, which fails while the store is open.
+redb = { workspace = true }
 # The notify driver's tests build chain tips.
 shekyl-types = { path = "../shekyl-types" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
@@ -96,6 +113,12 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # The supervisor's loop test runs a stand-in Tor that never answers, launched
 # through the unpinned witness. Dev edge only (`check_test_only_features.py`).
 shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
+# The same stand-in reaches the instance as `PinSource::Unchecked`. Dev edge
+# only (`check_test_only_features.py`).
+shekyl-tor-supervisor = { path = "../shekyl-tor-supervisor", features = ["unpinned-tor-for-tests"] }
+# `tests/launch_refusal_log.rs`'s control: an actor whose start fails, which
+# kameo logs as a panic. The workspace's pin.
+kameo = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 # The notify tests plant a descriptor without close-on-exec. The loop
@@ -104,6 +127,10 @@ shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = 
 rustix = { version = "1", features = ["fs", "process"] }
 # The inherited-interrupt test sets `SIGINT` between fork and exec.
 libc = "0.2"
+# tests/side_by_side.rs fills a service's presence socket's queue: a
+# listener with a backlog of one, which std's `UnixListener` does not take.
+# The version `shekyl-rpc-rendezvous` connects to that socket with.
+socket2 = { version = "0.6", features = ["all"] }
 
 [lints]
 workspace = true

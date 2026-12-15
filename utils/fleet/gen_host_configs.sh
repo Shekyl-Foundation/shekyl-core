@@ -64,7 +64,10 @@ mkdir -p "$OUT"
 for offset in $(seq 0 $((COUNT - 1))); do
   i=$((START + offset))
   base=$((PORT_BASE + i * 10))
-  p2p=$((base + 0)); rpc=$((base + 1)); anon_in=$((base + 2)); socks=$((base + 3))
+  # Offset 1 was the plaintext admin listener's, deleted in RT-W12: a fleet
+  # node is reached on its owner's socket, /run/shekyl-fleet/<i> (the unit's
+  # --rpc-socket-dir). The other offsets keep their places.
+  p2p=$((base + 0)); anon_in=$((base + 2)); socks=$((base + 3))
 
   # The daemon's configuration file is TOML in the input grammar's names
   # (INPUT_GRAMMAR.md §5); the network is on the unit's command line, since
@@ -76,7 +79,6 @@ for offset in $(seq 0 $((COUNT - 1))); do
     echo "log-file = \"$LOG_ROOT/node-$i.log\""
     echo "log-level = \"info\""
     echo "clearnet-listen = [\"0.0.0.0:$p2p\"]"
-    echo "rpc-admin-listen = [\"127.0.0.1:$rpc\"]"
     if [ "$ROLE" = anon ]; then
       echo "tor = \"operator\""
       echo "tor-socks = \"127.0.0.1:$socks\""
@@ -102,7 +104,7 @@ for offset in $(seq 0 $((COUNT - 1))); do
     } > "$OUT/tor-$i.torrc"
   fi
 
-  echo "instance $i ($ROLE): p2p=$p2p rpc=$rpc anon-in=$anon_in socks=$socks"
+  echo "instance $i ($ROLE): p2p=$p2p anon-in=$anon_in socks=$socks owner-socket=/run/shekyl-fleet/$i"
 done
 
 echo

@@ -15,6 +15,8 @@
 //! Proof serialization is charged to neither, which is why the prover is called
 //! directly rather than through `sign_transaction`.
 
+#![deny(unsafe_code)]
+
 use std::process::ExitCode;
 
 use clap::Parser;

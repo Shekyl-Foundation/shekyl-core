@@ -67,12 +67,8 @@ async fn daemon_status_reads_the_chain_from_the_store_and_the_rest_from_the_node
             "the limit is twice the effective median (CEN-G6b)"
         );
         assert_eq!(
-            info.txpool_count
-                .shown()
-                .expect("the pool part is shown")
-                .0
-                .map(|count| count.0),
-            Some(3),
+            info.txpool_count.shown().expect("the pool part is shown").0,
+            3,
             "the pool's broadcast count is the node's"
         );
         assert_eq!(

@@ -13,16 +13,18 @@
 //!
 //! # State shape
 //!
-//! `LocalKeys` carries five pieces of state:
+//! `LocalKeys` holds two fields:
 //!
 //! - [`LocalKeys::keys`] (`AllKeysBlob`): the wallet's complete key material.
 //!   `AllKeysBlob` is `ZeroizeOnDrop`; secrets are wiped when `LocalKeys`
 //!   is dropped.
 //! - [`LocalKeys::account_public_address`]: cached at construction;
 //!   trait-method [`KeyEngine::account_public_address`] returns a borrow.
-//! - [`LocalKeys::derived`]: pre-decompressed cryptographic forms of the
-//!   spend public key and view scalar, computed once at construction
-//!   to avoid per-call decompression / mod-order-reduction costs.
+//!
+//! The claim path compares `spend_pk` bytes. Change is paid those bytes.
+//! The decompressed spend point is held on [`CheckedKeys`] and copied into
+//! `ViewMaterial` once, at assembly. Signing does not decompress it.
+//! Neither path stores a second view scalar on this type.
 //!
 //! # Primary-account claim contract (FA-2)
 //!
@@ -54,11 +56,8 @@
 //! [`docs/design/STAGE_1_PR_3_KEY_ENGINE.md`]: ../../../../../docs/design/STAGE_1_PR_3_KEY_ENGINE.md
 //! [`KeyEngine`]: super::traits::key::KeyEngine
 
-// Only the signing/index-sensitivity tests derive `D + m_i·G`; the production
-// claim path uses the base spend key (`x = ho + b`, no offset).
-#[cfg(test)]
-use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
-use curve25519_dalek::{edwards::CompressedEdwardsY, EdwardsPoint, Scalar};
+use curve25519_dalek::edwards::EdwardsPoint;
+use curve25519_dalek::Scalar;
 use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::derivation::derive_output_secrets;
 use shekyl_crypto_pq::handle::derive_output_handle;
@@ -67,43 +66,15 @@ use shekyl_crypto_pq::keys::SpendPublicKey;
 use shekyl_crypto_pq::output::{
     compute_output_key_image, recover_combined_ss, scan_output_recover,
 };
-#[cfg(test)]
-use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
 use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_units::AtomicUnits;
 use zeroize::Zeroizing;
 
-use super::error::KeyEngineError;
+use super::error::{KeyEngineError, KeyError};
 use super::traits::key::{
     AccountPublicAddress, KeyEngine, OutputClaim, OutputClaimResult, OutputDetectionInput,
     SourceSecretsBundle, TxSignatures, TxToSign,
 };
-
-/// Cryptographic forms of the wallet's account-level public material,
-/// pre-computed at construction so per-call paths do not pay the
-/// decompression / mod-order-reduction cost.
-struct DerivedScalars {
-    /// View scalar `a` (Ed25519) — derived from
-    /// `AllKeysBlob::view_sk.as_canonical_bytes()` via
-    /// `Scalar::from_bytes_mod_order` (the canonical bytes are already
-    /// reduced mod the Ed25519 group order). Wrapped in [`Zeroizing`]
-    /// so the in-memory copy is wiped when `LocalKeys` is dropped, in
-    /// addition to `AllKeysBlob`'s own wipe path.
-    ///
-    /// Used only by the signing/index-sensitivity tests (which derive
-    /// `D + m_i·G`); the production claim path uses `x = ho + b` (no offset).
-    /// Gated `#[cfg(test)]` so non-test builds neither store nor materialize
-    /// this view-secret-derived copy (`35-secure-memory.mdc`: no unnecessary
-    /// secret duplication).
-    #[cfg(test)]
-    view_scalar: Zeroizing<Scalar>,
-
-    /// Public spend point `B = b*G` — decompressed from
-    /// `AllKeysBlob::spend_pk`. Signing tests derive `D + m₀*G` from this
-    /// point; production claim path compares bare `spend_pk` directly.
-    #[cfg_attr(not(test), allow(dead_code))]
-    spend_public: EdwardsPoint,
-}
 
 /// The M3a in-process `KeyEngine` implementor.
 ///
@@ -130,54 +101,96 @@ struct DerivedScalars {
 /// `LocalLedger::populate_for_bench`
 /// exactly: bench-only `pub` widening under a feature flag the
 /// public API contract explicitly disclaims.
-#[allow(dead_code)] // M3a wires the implementor; orchestrator integration lands in M3c+.
 pub struct LocalKeys {
-    /// Wallet key material. `AllKeysBlob` is `ZeroizeOnDrop` so this
-    /// field is wiped on drop.
-    pub(crate) keys: AllKeysBlob,
+    /// Wallet key material, checked ([`CheckedKeys`]) and private, so
+    /// nothing replaces it with a key that was not. `AllKeysBlob` is
+    /// `ZeroizeOnDrop` so this field is wiped on drop.
+    keys: AllKeysBlob,
 
     /// Cached account-level public address material. Returned by
     /// reference from [`KeyEngine::account_public_address`].
     account_public_address: AccountPublicAddress,
+}
 
-    /// Pre-computed cryptographic forms of the wallet's account-level
-    /// keys. See [`DerivedScalars`].
-    derived: DerivedScalars,
+/// Key material whose spend public key is a prime-order point: the only
+/// key material [`LocalKeys`] and the key actor
+/// ([`KeyEngineHandle::spawn`](super::key_actor::KeyEngineHandle::spawn))
+/// take.
+///
+/// Signing pays a send's change to the spend key's bytes as they are
+/// (`sign_bridge::change_spend_pk`). That is sound only for a key that is a
+/// prime-order point, whose encoding is its own compression. The check is
+/// made here, once, by the only constructor, [`Self::check`], so no path
+/// into the key engine can skip it. The point is kept: assembly copies it
+/// into `ViewMaterial` and does not decompress the key again. Create and
+/// open make the check right after they derive the keys, and refuse with
+/// [`KeyError::SpendKeyNotPrimeOrder`]. The blob is `ZeroizeOnDrop`, so a
+/// refused one is wiped when it drops. The point is public and is not wiped.
+pub(crate) struct CheckedKeys {
+    keys: AllKeysBlob,
+    spend_point: EdwardsPoint,
+}
+
+impl CheckedKeys {
+    /// `keys`, if its spend public key is a prime-order point
+    /// (`SpendPublicKey::prime_order_point`).
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::SpendKeyNotPrimeOrder`] otherwise.
+    pub(crate) fn check(keys: AllKeysBlob) -> Result<Self, KeyError> {
+        let spend_point = Self::point_of(&keys)?;
+        Ok(Self { keys, spend_point })
+    }
+
+    /// The spend public key as the prime-order point [`Self::check`] stores.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::SpendKeyNotPrimeOrder`] when the bytes are not one.
+    pub(crate) fn point_of(keys: &AllKeysBlob) -> Result<EdwardsPoint, KeyError> {
+        keys.spend_pk
+            .prime_order_point()
+            .map_err(|_| KeyError::SpendKeyNotPrimeOrder)
+    }
+
+    /// The checked key material.
+    pub(crate) fn keys(&self) -> &AllKeysBlob {
+        &self.keys
+    }
+
+    /// The spend public key's prime-order point.
+    pub(crate) fn spend_point(&self) -> EdwardsPoint {
+        self.spend_point
+    }
 }
 
 impl LocalKeys {
-    /// Construct a [`LocalKeys`] from a fully-derived [`AllKeysBlob`].
+    /// The wallet's key material, read only.
+    pub(crate) fn keys(&self) -> &AllKeysBlob {
+        &self.keys
+    }
+
+    /// Wipe the key material in place (the key actor's `on_stop`).
+    pub(crate) fn wipe(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.keys);
+    }
+
+    /// Construct a [`LocalKeys`] from fully-derived, checked key material
+    /// ([`CheckedKeys`]).
     ///
-    /// Production constructor — called by `Engine::open_full` /
-    /// `Engine::create` (orchestrator-side wiring lands in M3c+) once
-    /// the keys blob has been re-derived from the master seed via
+    /// Production constructor — called by
+    /// [`KeyActor`](super::key_actor::KeyActor)'s `on_start` with a keys
+    /// blob re-derived from the master seed via
     /// [`shekyl_crypto_pq::account::rederive_account`].
     ///
-    /// Pre-computes the view scalar, the spend public point, and the
-    /// account-public-address aggregate.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `keys.spend_pk` does not decompress to a valid
-    /// Ed25519 point. This indicates wallet-state corruption: the
-    /// spend public key was produced by `rederive_account` from a
-    /// canonical scalar via `ED25519_BASEPOINT_TABLE * scalar`, which
-    /// always produces a decompressable point. Per the §5.1
-    /// `RuntimeFailure` discipline that `LocalLedger` adopts for lock
-    /// poisoning, the correct response to corrupt wallet state is
-    /// process termination, not silent continuation.
-    pub(crate) fn from_keys_blob(keys: AllKeysBlob) -> Self {
-        // Test-only: the view scalar feeds the index-sensitivity helpers; the
-        // production claim path never reads it (`x = ho + b`, no offset), so we
-        // do not materialize this view-secret copy in non-test builds.
-        #[cfg(test)]
-        let view_scalar = Zeroizing::new(Scalar::from_bytes_mod_order(
-            *keys.view_sk.as_canonical_bytes(),
-        ));
-        let spend_public = CompressedEdwardsY(*keys.spend_pk.as_canonical_bytes())
-            .decompress()
-            .expect("AllKeysBlob::spend_pk decompresses (rederive_account guarantees canonicity)");
-
+    /// Caches the account-public-address aggregate and returns. The spend
+    /// point was taken when the blob became [`CheckedKeys`] and copied into
+    /// `ViewMaterial` before this call, so construction does not decompress
+    /// it again and holds no second copy of the view secret. The claim path
+    /// and the signing path read the bytes.
+    pub(crate) fn from_keys_blob(keys: CheckedKeys) -> Self {
+        let CheckedKeys { keys, .. } = keys;
         let account_public_address = AccountPublicAddress {
             pqc_public_key: keys.pqc_public_key.to_vec(),
             classical_address_bytes: keys.classical_address_bytes.to_vec(),
@@ -186,11 +199,6 @@ impl LocalKeys {
         Self {
             keys,
             account_public_address,
-            derived: DerivedScalars {
-                #[cfg(test)]
-                view_scalar,
-                spend_public,
-            },
         }
     }
 
@@ -216,7 +224,7 @@ impl LocalKeys {
 
         let (_master_seed, blob) = account_from_seed(&seed, Network::Testnet)
             .expect("test derivation succeeds for a testnet seed");
-        Self::from_keys_blob(blob)
+        Self::from_keys_blob(CheckedKeys::check(blob).expect("a seed derives a valid spend key"))
     }
 
     /// Re-derive the per-input [`SourceSecretsBundle`] from the

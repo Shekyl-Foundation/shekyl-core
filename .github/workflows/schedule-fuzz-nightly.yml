@@ -1,0 +1,43 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The schedule of fuzz-nightly.yml: the nightly and weekly fuzz runs on dev.
+# check_fuzz_inventory.py holds these crons to its planner.
+#
+# A scheduled workflow runs from the default branch only, so a schedule in
+# fuzz-nightly.yml itself would run main's copy of it over dev's tree. This file
+# holds the crons and nothing else, and calls fuzz-nightly.yml on `dev`, at
+# `dev`'s own ref (`@dev`), so dev is tested under dev's own copy of the
+# body. Inside a call the `github` context is this run's (`github.sha` is
+# main's head, `github.event_name` is `schedule`); the body names every ref
+# it checks out, and its jobs are named `<this job> / <job>` in the run.
+# Each job is named for its branch, and grants every permission the body's
+# jobs ask for: a call is the ceiling of what the body can do.
+# scripts/ci/check_scheduled_callers.py holds this file to the body.
+
+name: schedule/fuzz
+
+on:
+  schedule:
+    # Daily, 15:17 UTC: the nightly run, every target.
+    - cron: "17 15 * * *"
+    # Weekly, Sunday 19:17 UTC: the long targets.
+    - cron: "17 19 * * 0"
+
+# Each call is granted what its body asks for, below; nothing here runs.
+permissions: {}
+
+jobs:
+  dev:
+    name: dev
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/fuzz-nightly.yml@dev
+    with:
+      branch: dev
+      cadence: ${{ github.event.schedule == '17 15 * * *' && 'nightly' || github.event.schedule == '17 19 * * 0' && 'weekly' || '' }}
+    secrets: inherit

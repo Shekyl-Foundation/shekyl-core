@@ -15,6 +15,8 @@
 //! - [`cshake256_32`] — **cSHAKE256 (SP 800-185), for everything new.** A new
 //!   artifact on no consensus path takes this, with a customization string, so
 //!   domain separation is structural rather than definitional.
+//!   [`Cshake256Stream`] is the same function fed in pieces, for a preimage
+//!   too large to hold.
 //!
 //! # Why Keccak-256 is not the default
 //!
@@ -108,25 +110,67 @@ pub fn cshake256_64(customization: &[u8], input: &[u8]) -> [u8; 64] {
     cshake256(customization, input)
 }
 
+/// [`cshake256_32`] fed in pieces: the digest of the concatenation of every
+/// [`update`](Self::update), without the caller holding it. For a preimage
+/// that grows with what it commits to (a store's every row), where holding
+/// it whole costs memory the device may not have.
+///
+/// Same primitive, same customization rule: an empty customization panics
+/// in [`new`](Self::new), for the reason documented on [`cshake256_32`].
+pub struct Cshake256Stream {
+    hasher: CShake256,
+}
+
+impl Cshake256Stream {
+    /// A stream under `customization`.
+    ///
+    /// # Panics
+    ///
+    /// If `customization` is empty.
+    #[must_use]
+    pub fn new(customization: &[u8]) -> Self {
+        // cSHAKE with an empty function-name AND empty customization is defined
+        // to be plain SHAKE256 (SP 800-185 §3.3; RustCrypto special-cases it back
+        // to SHAKE padding). That would silently strip the domain separation this
+        // primitive exists to provide, so an empty customization is a caller bug,
+        // not a valid "no domain" request — reject it loudly rather than degrade
+        // in release.
+        assert!(
+            !customization.is_empty(),
+            "cshake256 requires a non-empty customization string \
+             (empty customization degrades to plain SHAKE256, defeating domain separation)"
+        );
+        let core = CShake256Core::new(customization);
+        Self {
+            hasher: CoreWrapper::from_core(core),
+        }
+    }
+
+    /// Absorb the next piece of the preimage.
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.hasher.update(bytes);
+    }
+
+    /// The 32-byte digest of everything absorbed: [`cshake256_32`] of the
+    /// concatenation.
+    #[must_use]
+    pub fn finalize_32(self) -> Hash {
+        self.finalize()
+    }
+
+    fn finalize<const N: usize>(self) -> [u8; N] {
+        let mut reader = self.hasher.finalize_xof();
+        let mut out = [0u8; N];
+        reader.read(&mut out);
+        out
+    }
+}
+
 /// Shared cSHAKE256 core: one absorb path, `N` bytes of the XOF stream.
 fn cshake256<const N: usize>(customization: &[u8], input: &[u8]) -> [u8; N] {
-    // cSHAKE with an empty function-name AND empty customization is defined to be
-    // plain SHAKE256 (SP 800-185 §3.3; RustCrypto special-cases it back to SHAKE
-    // padding). That would silently strip the domain separation this primitive
-    // exists to provide, so an empty customization is a caller bug, not a valid
-    // "no domain" request — reject it loudly rather than degrade in release.
-    assert!(
-        !customization.is_empty(),
-        "cshake256 requires a non-empty customization string \
-         (empty customization degrades to plain SHAKE256, defeating domain separation)"
-    );
-    let core = CShake256Core::new(customization);
-    let mut hasher: CShake256 = CoreWrapper::from_core(core);
-    hasher.update(input);
-    let mut reader = hasher.finalize_xof();
-    let mut out = [0u8; N];
-    reader.read(&mut out);
-    out
+    let mut stream = Cshake256Stream::new(customization);
+    stream.update(input);
+    stream.finalize()
 }
 
 #[cfg(test)]
@@ -202,6 +246,36 @@ mod tests {
             cshake256_32(b"Email Signature", &[0x00, 0x01, 0x02, 0x03]),
             "the 32- and 64-byte widths must be prefixes of one XOF stream"
         );
+    }
+
+    /// The stream is the one-shot over the concatenation, however the
+    /// preimage is cut: empty pieces, single bytes, and pieces across the
+    /// sponge's 136-byte rate.
+    #[test]
+    fn cshake256_stream_is_the_one_shot_over_the_concatenation() {
+        let customization = b"shekyl/test-stream-v1";
+        let input: Vec<u8> = (0..1000u32)
+            .map(|i| u8::try_from(i % 251).expect("below 256"))
+            .collect();
+        let whole = cshake256_32(customization, &input);
+        for cut in [0usize, 1, 7, 135, 136, 137, 500, 999, 1000] {
+            let mut stream = Cshake256Stream::new(customization);
+            stream.update(&input[..cut]);
+            stream.update(&[]);
+            stream.update(&input[cut..]);
+            assert_eq!(stream.finalize_32(), whole, "cut at {cut}");
+        }
+        let mut bytewise = Cshake256Stream::new(customization);
+        for byte in &input {
+            bytewise.update(std::slice::from_ref(byte));
+        }
+        assert_eq!(bytewise.finalize_32(), whole, "a byte at a time");
+    }
+
+    #[test]
+    #[should_panic(expected = "non-empty customization")]
+    fn cshake256_stream_rejects_empty_customization() {
+        drop(Cshake256Stream::new(b""));
     }
 
     #[test]

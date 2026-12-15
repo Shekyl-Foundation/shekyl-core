@@ -11,7 +11,7 @@
 //! its reply **unbroadcast** (the CB-3 discipline: the builder never
 //! self-schedules). This module is the other half of that routing: one
 //! explicit exit intent in, one assembled `Release` dispatched through the
-//! audited posture→submitter choke point ([`BroadcastSubmitter::local`] →
+//! audited posture→submitter choke point ([`BroadcastSubmitter::for_wallet`] →
 //! [`submit_bound`]) out — **immediately**. The exit draws no decorrelation
 //! offset and takes no dispatch plan: the event it follows — a release
 //! cooldown expiring — is already public on-chain, so a delay would defer an
@@ -28,16 +28,19 @@
 //! stay inside the stake actor (rule 36); this seam touches public material
 //! only.
 //!
-//! ## The record facts ride the persona-isolated transport
+//! ## The record facts ride the wallet's daemon
 //!
 //! The exit's readiness operands (`bonded_total`, the interval log, the
 //! cooldown anchor, the slash watermark) are the daemon's bond-record row,
 //! fetched as ONE read view through [`fetch_claim_source_for`] — the binding
 //! form, which pairs the response with the `P` it was requested for so a
 //! caller cannot answer readiness from one persona's record and build
-//! another's post. The transport is [`PersonaIsolatedTransport`]-bound for
-//! the same §7.4 reason as the claim fetch: a `P`-keyed query on the
-//! principal's daemon session would draw the P↔principal edge off-chain.
+//! another's post. The transport is [`WalletChainReader`]-bound for the
+//! same §7.4 reason as the claim fetch: the wallet's daemon, re-bounded
+//! for the read, with the plaintext view reader kept out by the marker.
+//! A second connection is refuted (RT-W12): the node already sees the
+//! persona's reads and the principal's as one client key, so it separated
+//! sessions only, and it dialed a key the wallet's pool had stopped on.
 //!
 //! ## Persist-before-dispatch
 //!
@@ -75,15 +78,16 @@
 //!
 //! ## Reachability (the gate PR-C lifted)
 //!
-//! This seam stays `pub(crate)`; its production caller is
-//! [`StakeFacade::unstake`](super::unstake_facade) — the composed `unstake`
-//! verb (PR-C), which lifted the exit lane's reachability gate
-//! (`docs/api/wallet_rpc.yaml`: `unstake` shipped, no longer RESERVED) and
-//! retired the staging allow this seam carried. What protects the
-//! irreversible path now that it is reachable: the consensus-ordered
-//! readiness refusal below, the engine-side persona resolution (no wire
-//! slot), the CLI-side confirmation, and the funds-safe seal semantics —
-//! see the façade's module docs.
+//! This seam stays `pub(crate)`; its production caller is the cadence
+//! driver's release leg (`cadence/release.rs`), which posts the exit of a
+//! persona the user stopped with `unstake` once consensus admits it
+//! (`SINGLE_STAKE_ENTRY.md` SV-Q5). The user's `unstake` is the irreversible
+//! step: it saves the stop, and a stopped persona is never served again.
+//! What protects the path: the CLI-side confirmation on the stop, the
+//! consensus-ordered readiness refusal below, the engine-side persona
+//! resolution (no wire slot), and the funds-safe seal semantics. The caller
+//! is background work, so the seal yields to a user operation in flight
+//! ([`ReleaseRequestError::ForegroundHold`]).
 //!
 //! [`submit_bound`]: BroadcastSubmitter::submit_bound
 
@@ -102,26 +106,28 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::{
-    sweep_funding_outputs, BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned,
-    SweepOverflowPolicy,
+    select_exit_funding, BondAssemblyError, FundingCharge, FundingInputContext, PricedFunding,
+    SpentRecordsDurablyPruned,
 };
-use super::bond_orchestrator::{anchored_reference_block, p_lane_floor_fee};
+use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::CurveTreeHandleError;
 use super::daemon::synced_chain_facts::TimelineBreak;
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
-use super::fee_policy::FeeEstimatorError;
+use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
-use super::prpc::PersonaIsolatedTransport;
+use super::p_lane_fee::{PLaneLeg, PLaneShape};
+use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
-use super::signing_assembly::{leaf_entry_from_chunk, tree_context_from};
+use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
     AssembleRelease, AssembledReleasePost, PSlot, ReleaseRecordState, StakeEngineError,
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
+use super::tx_fee_model::InputCount;
 use super::Engine;
 
 /// What one dispatched terminal exit did: the assembled exit's public facts
@@ -180,7 +186,7 @@ pub(crate) enum ReleaseRequestError {
     /// The canonical P-lane floor fee could not be quoted — the daemon's
     /// answer was refused ([`FeeEstimatorError::DaemonFeeUnreasonable`]) or
     /// malformed. The exit pays the same single fee decision every P-lane
-    /// spend quotes ([`p_lane_floor_fee`]); there is no caller override to
+    /// spend quotes ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)); there is no caller override to
     /// fall back to.
     #[error("P-lane floor fee: {0}")]
     Fee(#[from] FeeEstimatorError),
@@ -210,7 +216,12 @@ pub(crate) enum ReleaseRequestError {
         /// The transport's own rendering of the failure.
         detail: String,
     },
-    /// The record-facts fetch failed on the persona-isolated transport. Its
+    /// The node named its own remedy: a channel fault, a peer check, or a
+    /// service at this computer. Not the retry-as-unreachable arm.
+    #[error("{0}")]
+    Target(shekyl_rpc_client::DaemonFault),
+    /// The record-facts fetch failed on the wallet's daemon, re-bounded
+    /// for the read. Its
     /// [`EmissionSourceError`] inner class decides the disposition at the
     /// façade: `Rpc`/`Status` are a reachable daemon outage (retryable),
     /// `Malformed` is an untrusted-response rejection (internal).
@@ -257,6 +268,14 @@ pub(crate) enum ReleaseRequestError {
          holds one, or a reservation was released mid-assembly; retry"
     )]
     InputRaced,
+    /// A user-initiated staking operation was in flight at the seal: the
+    /// background exit yields, and nothing was sealed or sent. Re-evaluated
+    /// on the next chain advance.
+    #[error(
+        "a user-initiated staking operation is in flight; the background \
+         exit yields and re-evaluates next tick"
+    )]
+    ForegroundHold,
     /// The assembled bytes' dispatch failed at (or behind) the submit choke
     /// point; the exit was assembled and sealed, and its network fate is the
     /// error's to name. **What happened to the sealed record depends on the
@@ -270,6 +289,21 @@ pub(crate) enum ReleaseRequestError {
     /// passes (WR-Q3).
     #[error("release broadcast: {0}")]
     Submit(#[from] BroadcastSubmitError),
+}
+
+/// Outcome of the locked seal attempt. Yielding to foreground is a
+/// distinct decision from any [`SealAdmission`] — not `Option::None`.
+enum ReleaseSealAttempt {
+    YieldToForeground,
+    Decided(SealAdmission),
+}
+
+/// A funding or assembly refusal reaches the caller through the stake
+/// engine's error, as every other refusal of the exit's construction does.
+impl From<BondAssemblyError> for ReleaseRequestError {
+    fn from(err: BondAssemblyError) -> Self {
+        Self::Stake(StakeEngineError::from(err))
+    }
 }
 
 impl ReleaseRequestError {
@@ -286,6 +320,16 @@ impl ReleaseRequestError {
         Self::DaemonUnreachable {
             context,
             detail: detail.to_string(),
+        }
+    }
+
+    /// A tip read. A fault that names its own remedy stays that fault.
+    /// Syncing and a plain miss stay the unreachable arm: the façade's
+    /// retry code is that arm's.
+    fn from_tip(error: crate::engine::pscan::block_source::BlockSourceError) -> Self {
+        match error.own_remedy() {
+            Some(fault) => Self::Target(fault),
+            None => Self::daemon_unreachable("dispatch tip", error),
         }
     }
 }
@@ -338,38 +382,38 @@ where
     /// persona being exited is routinely *not* the active one).
     ///
     /// **Takes no fee** — the exit pays the canonical weight-priced P-lane
-    /// floor ([`p_lane_floor_fee`], the same single fee decision the bond
+    /// floor ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee), the same single fee decision the bond
     /// post and drain quote; §3.5 rule 3: a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field).
     ///
-    /// **Sweeps the persona's eligible funding pool, bounded at the vin
-    /// headroom.** The exit is the terminal post, so it is the one
-    /// constructor permitted to spend below the exit-fee reserve — that
-    /// reserve exists to keep *this* transaction fundable — and the sweep
-    /// consolidates the pool into the exit's two payout outputs (to `P`'s
-    /// own base address), which is what the composed `unstake`'s
+    /// **Takes as much of the persona's eligible funding pool as it can
+    /// fund, bounded at the vin headroom.** The exit is the terminal post,
+    /// so it is the one constructor permitted to spend below the exit-fee
+    /// reserve — that reserve exists to keep *this* transaction fundable —
+    /// and it consolidates the pool into the exit's two payout outputs (to
+    /// `P`'s own base address), which is what the composed `unstake`'s
     /// decorrelated drain then sweeps to zero for the funded-gated
-    /// retirement. A pool fragmented past
-    /// [`MAX_RETENTION_FUNDING_INPUTS`](super::bond_assembly::MAX_RETENTION_FUNDING_INPUTS)
-    /// (the consensus vin cap minus the exit's own `Release` vin) caps to
-    /// the largest subset rather than refusing
-    /// ([`SweepOverflowPolicy::CapLargest`]) — leftovers stay spendable for
-    /// the drain's own capped passes. The sweep's shortfall bound is the
-    /// fee beyond the released collateral (zero in practice: the debit is
-    /// at least the bond floor); the actor's `verify_debit_funding` is the
-    /// authoritative sufficiency check.
+    /// retirement. The selection ([`select_exit_funding`]) is the longest
+    /// largest-first prefix, at most the exit's funding limit (its own
+    /// legal shape at the reference depth, the `Release` vin beside the
+    /// funding: `max_spends_beside`), that funds itself at its own price.
+    /// What it leaves stays spendable for the drain's own capped passes.
+    /// The sources' shortfall bound is the fee beyond the released
+    /// collateral (zero in practice: the debit is at least the bond floor),
+    /// but the selection does not rely on that; the actor's
+    /// `verify_debit_funding` is the authoritative sufficiency check.
     ///
-    /// `release_rpc` is the persona-isolated transport the record fetch rides
-    /// (§7.4 pin: the principal's daemon session cannot be passed here — it
-    /// does not implement the marker). `pruning_landed` is the shared SP-R0
+    /// `release_rpc` is the wallet's daemon, re-bounded for this read
+    /// (`EMISSION_CLAIM_BUILDER.md` §7.4). [`WalletChainReader`] keeps the
+    /// plaintext view reader out. The earlier pin — a second connection,
+    /// because the principal's session did not implement the marker — is
+    /// refuted: the node already sees both reads as one client key (RT-W12).
+    /// `pruning_landed` is the shared SP-R0
     /// witness every funding-output spender takes; tests pass
     /// `SpentRecordsDurablyPruned::for_test`.
     ///
     /// [`ClaimSourceFor`]: super::emission_source::ClaimSourceFor
-    // The `dead_code` staging allow retired with PR-C: the production caller
-    // the rule-21 note reserved landed as
-    // [`StakeFacade::unstake`](super::unstake_facade), which calls this seam.
-    pub(crate) async fn submit_release<T: PersonaIsolatedTransport>(
+    pub(crate) async fn submit_release<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         release_rpc: &T,
         p_slot: PSlot,
@@ -391,20 +435,16 @@ where
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
+        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate.clone());
 
-        // Canonical P-lane floor fee — the shared single fee decision (doc
-        // comment). BOTH halves stay typed through the `Fee` arm so the RPC
-        // layer keeps the -29109 (refused answer) vs -29102 (failed query)
-        // remedy split: the query-transport failure was previously wrapped
-        // as a `State` read error, which routed a reachable daemon-down
-        // condition to -32603.
-        let fee = p_lane_floor_fee(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| ReleaseRequestError::Fee(map_daemon_engine_fee_error(e)))?,
-        )?;
+        // The daemon's fee snapshot, validated here so the RPC layer keeps the
+        // -29109 (refused answer) vs -29102 (failed query) remedy split. The
+        // exit is priced from it on its own weight below.
+        let fee_estimates = daemon
+            .get_fee_estimates()
+            .await
+            .map_err(|e| ReleaseRequestError::Fee(map_daemon_engine_fee_error(e)))?;
+        let fee_estimates = ValidatedFeeEstimates::try_new(fee_estimates)?;
 
         // Two independent reads, joined: the persona canonical id (a pure
         // actor projection over the resident keys — never a caller-supplied
@@ -496,41 +536,88 @@ where
         // not restated, at both sites, so the two verdicts cannot drift).
         record.ensure_exit_ready().map_err(StakeEngineError::from)?;
 
-        // Anchor + sweep + membership paths (the WI-2 shape). The sweep
-        // body is the bond path's own (`sweep_funding_outputs`): everything
-        // eligible, oldest-first, reserved and immature records excluded —
-        // bounded at the vin headroom by the sweep's own overflow policy.
+        // Anchor + selection + membership paths (the WI-2 shape). The
+        // selection is the bond module's (`select_exit_funding`), over the
+        // bond path's own eligibility: reserved and immature records
+        // excluded, bounded at the vin headroom.
         // `required` is what the sources must cover beyond the released
         // collateral: the debit is a SOURCE on the exit (`sum(funding) +
-        // debit == outputs + fee`), and the payout splits across TWO
-        // outputs the tx builder refuses at zero, so the sources owe
-        // `fee + 2` (one atomic unit per mandatory vout), not `fee` alone —
-        // without the `+ 2`, a record within two units of the fee passes
+        // debit == outputs + fee`), and the payout splits across the
+        // consensus minimum of outputs, which the tx builder refuses at zero,
+        // so the sources owe the fee plus one atomic unit per mandatory vout —
+        // without that, a record within those units of the fee passes
         // every named check and then fails in the builder as a zero-amount
         // vout, an unnamed refusal on the one path rule 82 most cares about.
-        let reference = anchored_reference_block(&curve_tree, chain_tip, block_hash_at)
-            .await
-            .map_err(StakeEngineError::from)?;
+        let (reference, tree_depth) =
+            anchored_reference_block(&curve_tree, chain_tip, block_hash_at)
+                .await
+                .map_err(StakeEngineError::from)?;
         let reference_height = reference.height;
-        let required = AtomicUnits::from_raw(
-            fee.to_raw()
-                .saturating_add(2)
-                .saturating_sub(record.bonded_total_atomic()),
-        );
-        // CapLargest: the exit owes no consume-everything invariant, so a
-        // pool fragmented past the vin headroom caps to the largest subset
-        // (see `SweepOverflowPolicy`) instead of refusing — leftovers go to
-        // the retired persona's drain.
-        let selection = sweep_funding_outputs(
+
+        // The exit's fee is the `P`-lane floor fee on its own weight: the
+        // extra-input model over its `Release` vin. The fee grows with the
+        // count, so the selection prices each count it weighs and returns
+        // the records with the shape priced at their count. The actor
+        // refuses a built weight that is not that prediction.
+        let spend_layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
+            StakeEngineError::from(BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            ))
+        })?;
+        let layers = spend_layers.as_proof();
+        let exit_leg = PLaneLeg::exit(record.bonded_total_atomic());
+        // What the sources must cover beyond the released collateral at
+        // `fee`, one atomic unit for each payout output: see the paragraph
+        // above `anchored_reference_block`.
+        let required_at = |fee: AtomicUnits| {
+            AtomicUnits::from_raw(
+                fee.to_raw()
+                    .saturating_add(exit_leg.outputs().get() as u64)
+                    .saturating_sub(record.bonded_total_atomic()),
+            )
+        };
+        // The exit owes no consume-everything invariant, so a pool
+        // fragmented past the exit's funding limit — its own legal shape at
+        // this depth, the Release beside the funding — caps to a
+        // largest-first prefix instead of refusing; leftovers go to the
+        // retired persona's drain.
+        // The Release vin at its widest debit, so the amounts the exit
+        // computes cannot push the selection over CEN-H3; the heaviest legal
+        // Release (`ICD-R10`) is priced on the same vin.
+        let release_widest = shekyl_tx_weight::BesideSpend::new(
+            shekyl_wire::transaction::weight::release_input_len(u64::MAX),
+            shekyl_wire::transaction::weight::pqc_auth_weight(),
+        )
+        .expect("a Release input is a vin");
+        let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
+            shekyl_tx_weight::max_spends_beside(
+                shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+                spend_layers,
+                release_widest,
+            ),
+        )
+        .expect("a beside vin occupies one slot of the input cap");
+        let PricedFunding {
+            selection,
+            priced: exit,
+        } = select_exit_funding(
             pruning_landed,
             funding_records,
             p_slot,
             reserved,
-            required,
             reference_height,
-            SweepOverflowPolicy::CapLargest,
-        )
-        .map_err(StakeEngineError::from)?;
+            funding_limit,
+            |count| {
+                let priced = PLaneShape::new(exit_leg, InputCount::clamped(count), layers)
+                    .price(fee_estimates)
+                    .map_err(ReleaseRequestError::Fee)?;
+                Ok::<_, ReleaseRequestError>(FundingCharge {
+                    required: required_at(priced.fee()),
+                    priced,
+                })
+            },
+        )?;
 
         let assemble_inputs: Vec<AssembleInput> = selection
             .records
@@ -541,34 +628,37 @@ where
             .assemble_tx(reference, assemble_inputs)
             .await
             .map_err(|e| match e {
-                // The one retryable path-assembly refusal, kept typed across
+                // The two retryable path-assembly refusals, kept typed across
                 // the boundary (same as the bond path).
                 CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
                     BondAssemblyError::OutputNotYetDrained {
                         gindex: gindex.to_raw(),
                     }
                 }
+                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
+                    gindex, ..
+                }) => BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                },
                 other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
             })
             .map_err(StakeEngineError::from)?;
         // One path per input asked for, in that order, all to one tree: the
         // batch's own properties (R-26), so the records zip with its paths.
         let tree_ctx = tree_context_from(&paths.tree());
+        // The operands copy each path; the batch stays for
+        // [`super::signing_assembly::map_path_fault`] if the sign fails.
         let funding: Vec<FundingInputContext> = selection
             .records
             .into_iter()
-            .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
-            .map(|(record, path)| FundingInputContext {
-                record,
-                leaf_chunk: path.leaf_chunk.iter().map(leaf_entry_from_chunk).collect(),
-                c1_layers: path.c1_layers,
-                c2_layers: path.c2_layers,
-            })
+            .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
+            .map(|(record, path)| FundingInputContext { record, path })
             .collect();
 
         // Assemble inside the actor — the reply comes back unbroadcast; the
-        // handler re-proves the record↔handle persona binding and re-runs
-        // the readiness predicates before anything is built.
+        // handler re-proves the record↔handle persona binding, re-runs the
+        // readiness predicates, and refuses a weight that is not the
+        // prediction, before anything is returned.
         let handle = stake.mint_handle(p_slot).await?;
         let assembled = stake
             .assemble_release(AssembleRelease {
@@ -576,9 +666,18 @@ where
                 record,
                 funding,
                 tree_ctx,
-                fee: fee.to_raw(),
+                exit,
             })
-            .await?;
+            .await
+            .map_err(|e| {
+                let sign_fault = e.sign_fault();
+                super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
+                    StakeEngineError::from(BondAssemblyError::build(
+                        "membership self-check",
+                        format!("{:?}", CurveTreeHandleError::Client(fault)),
+                    ))
+                })
+            })?;
 
         // Persist-before-dispatch (module docs; pin P-2's sibling): seal the
         // exit record — bytes and funding reservation — and its Dispatched
@@ -594,7 +693,7 @@ where
         // daemon-claimed-tip clock as the bond/claim/drain dispatch.
         let dispatch_tip = daemon_claimed_tip(&daemon)
             .await
-            .map_err(|e| ReleaseRequestError::daemon_unreachable("dispatch tip", e))?;
+            .map_err(ReleaseRequestError::from_tip)?;
         let persona = *assembled.bound_tx.persona();
         let sealed = PendingRelease {
             persona,
@@ -604,14 +703,25 @@ where
             reference_height,
             terminal: None,
         };
-        let (admission, durability) = store
+        let (attempt, durability) = store
             .seal_reporting(
                 move |block| {
+                    // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3),
+                    // the authoritative half, as the claim seam has it: under
+                    // the pending write lock, so a user operation begun before
+                    // this instant makes the background exit yield, and one
+                    // begun after selects around its reservation.
+                    if pending_gate.foreground_in_flight() {
+                        return (false, ReleaseSealAttempt::YieldToForeground);
+                    }
                     // One locked decision, shared with the bond-post/claim/drain
                     // seams: persona dedup first (remedy: wait), then cross-kind
                     // gindex overlap (remedy: retry), then the generation guard.
                     let admission = block.seal_release(sealed, dispatch_tip, snapshot_generation);
-                    (admission == SealAdmission::Admit, admission)
+                    (
+                        admission == SealAdmission::Admit,
+                        ReleaseSealAttempt::Decided(admission),
+                    )
                 },
                 move |block| block.remove_release(&persona).is_some(),
             )
@@ -626,12 +736,17 @@ where
                     ReleaseRequestError::state("pending-release seal", e)
                 }
             })?;
-        match admission {
-            SealAdmission::Admit => {}
-            SealAdmission::PersonaLive => return Err(ReleaseRequestError::ReleasePending),
+        match attempt {
+            ReleaseSealAttempt::Decided(SealAdmission::Admit) => {}
+            ReleaseSealAttempt::YieldToForeground => {
+                return Err(ReleaseRequestError::ForegroundHold)
+            }
+            ReleaseSealAttempt::Decided(SealAdmission::PersonaLive) => {
+                return Err(ReleaseRequestError::ReleasePending)
+            }
             // Same remedy — retry against a fresh snapshot — so both map to
             // the one retryable refusal, whose message names every cause.
-            SealAdmission::InputRaced | SealAdmission::Stale => {
+            ReleaseSealAttempt::Decided(SealAdmission::InputRaced | SealAdmission::Stale) => {
                 return Err(ReleaseRequestError::InputRaced)
             }
         }
@@ -659,7 +774,7 @@ where
         //   lane from bricking: the lane reopens there, with the outcome.
         // - `RejectedRetryable` and `Ambiguous` keep the record live as
         //   before; the end date ends them too.
-        let submitter = BroadcastSubmitter::local(persona, Arc::new(daemon));
+        let submitter = BroadcastSubmitter::for_wallet(persona, Arc::new(daemon));
         match submitter
             .submit_bound(super::transaction_submitter::BoundForSend::Fresh(
                 assembled.bound_tx.clone(),
@@ -713,10 +828,12 @@ fn admit_exit_record(fetched: &ClaimSourceFor) -> Result<(), ReleaseRequestError
     match fetched.actionable() {
         Ok(_) => Ok(()),
         Err(TimelineBreak::DaemonSyncing) => Err(ReleaseRequestError::DaemonSyncing),
-        Err(why) => Err(ReleaseRequestError::daemon_unreachable(
-            "exit-path chain facts",
-            format!("{why:?}"),
-        )),
+        Err(why) => Err(match why.own_remedy() {
+            Some(fault) => ReleaseRequestError::Target(fault),
+            None => {
+                ReleaseRequestError::daemon_unreachable("exit-path chain facts", format!("{why:?}"))
+            }
+        }),
     }
 }
 
@@ -795,11 +912,11 @@ mod tests {
     ///    of whose they are;
     /// 2. the fee is ONLY the shared canonical P-lane floor quote
     ///    (`p_lane_floor_fee`) — the fee-uniformity contract pin;
-    /// 3. the funding sweep is ONLY the bond path's own body
-    ///    (`sweep_funding_outputs`) — one sweep implementation, no local
-    ///    re-derivation of eligibility;
+    /// 3. the funding selection is ONLY the bond module's own
+    ///    (`select_exit_funding`) — one eligibility definition, no local
+    ///    re-derivation;
     /// 4. dispatch rides ONLY the audited posture→submitter choke point
-    ///    (`BroadcastSubmitter::local` + `submit_bound`) — never a bare
+    ///    (`BroadcastSubmitter::for_wallet` + `submit_bound`) — never a bare
     ///    submitter and never a raw `DaemonClient` (T-DS-2);
     /// 5. persist-before-dispatch: the pending-release seal (`seal_release`)
     ///    textually precedes the network send.
@@ -830,19 +947,19 @@ mod tests {
             "the bare fetch loses the persona binding the exit path requires"
         );
 
-        let fee_quote = "p_lane_floor_fee(";
+        let fee_quote = "PLaneShape::new(";
         assert!(
-            code.contains(fee_quote),
-            "the fee must be the shared canonical P-lane floor quote"
+            code.contains(fee_quote) && !code.contains("p_lane_floor_fee("),
+            "the fee must be the exit's own shape, priced at the shared P-lane floor"
         );
 
-        let sweep = "sweep_funding_outputs(";
+        let selection = "select_exit_funding(";
         assert!(
-            code.contains(sweep),
-            "the funding sweep must be the bond path's own body"
+            code.contains(selection),
+            "the funding selection must be the bond module's own"
         );
 
-        let choke_construct = "BroadcastSubmitter::local(";
+        let choke_construct = "BroadcastSubmitter::for_wallet(";
         assert!(
             code.contains(choke_construct),
             "submitter construction must stay on the audited choke point"

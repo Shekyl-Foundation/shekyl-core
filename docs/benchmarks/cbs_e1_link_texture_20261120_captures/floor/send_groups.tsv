@@ -1,0 +1,13 @@
+connector	scope	group	sends
+clearnet	sum	matched	152
+clearnet	sum	not seen	704
+clearnet	sum	rejected	1
+clearnet	links	matched	152
+clearnet	links	not seen	704
+clearnet	links	rejected	1
+tor	sum	matched	855
+tor	sum	not seen	1
+tor	sum	rejected	1
+tor	links	matched	855
+tor	links	not seen	1
+tor	links	rejected	1

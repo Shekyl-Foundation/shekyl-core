@@ -11,14 +11,14 @@
 //! self-schedules). This module is the other half of that routing: one
 //! explicit claim intent in, one assembled claim dispatched through the
 //! audited posture→submitter choke point
-//! ([`BroadcastSubmitter::for_posture`] → [`submit_bound`]) out. Scheduling
+//! ([`BroadcastSubmitter::for_wallet`] → [`submit_bound`]) out. Scheduling
 //! policy — which epochs, when, batched how — lives in the cadence
 //! driver's epoch-claim leg (`ENGINE_CADENCE_DRIVER.md` §4: uniform
 //! schedule, value-conditional inclusion; the GF-4 grading-scheduler
 //! premise was refuted, not rescheduled). This method still fires once
 //! per caller intent, never on a loop of its own — the leg is the caller.
 //!
-//! Mirrors [`Engine::assemble_bond_post`](super::bond_orchestrator)'s shape:
+//! Mirrors [`Engine::seal_bond_plan`](super::bond_orchestrator)'s shape:
 //! a self-arc method that clones its actor handles under one brief read
 //! lock, loads the sealed P-scan state and the live reservation set through
 //! the same independent stores the bond path uses, and hands everything to
@@ -67,20 +67,21 @@ use shekyl_engine_state::pending_post_block::{
 use super::pscan::dispatch::terminal_cause;
 use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
 use shekyl_types::BlockHeight;
-use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::claim_orchestrator::{
     orchestrate_emission_claim, ClaimAssemblyContext, ClaimOrchestrationError,
 };
-use super::prpc::PersonaIsolatedTransport;
+use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{AssembledEmissionClaim, PSlot, StakeEngineError};
-use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
+use super::traits::{
+    DaemonEngine, EconomicsEngine, FeeEstimates, LedgerEngine, PendingTxEngine, RefreshEngine,
+};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
 use super::Engine;
 
@@ -120,6 +121,11 @@ pub(crate) enum EmissionClaimRequestError {
     /// encoding — a corrupted resident key; fail closed.
     #[error("persona identity encoding: {0}")]
     Identity(shekyl_crypto_pq::CryptoError),
+    /// The dispatch tip could not be read, and the fault names its remedy.
+    /// A plain miss stays [`Self::State`]'s caller; this arm is the channel,
+    /// the peer check, and a service at this computer.
+    #[error("{0}")]
+    Daemon(shekyl_rpc_client::DaemonFault),
     /// A sealed-state read failed (the P-scan seal or the pending-post
     /// seal) — fail-closed, never an invented-empty set over a bad seal.
     #[error("engine state read ({context}): {detail}")]
@@ -226,18 +232,19 @@ impl EmissionClaimRequestError {
         use super::stake_engine::StakeEngineError as SE;
         match self {
             Self::ClaimPending | Self::InputRaced | Self::ForegroundHold => ClaimTickOutcome::Yield,
-            Self::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))) => {
-                ClaimTickOutcome::Idle
-            }
-            Self::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
-                value_deferred, ..
-            }))) => ClaimTickOutcome::Deferred(value_deferred.clone()),
+            Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
+                C::NoClaimableEpochs => ClaimTickOutcome::Idle,
+                C::ValueDeferred { value_deferred, .. } => {
+                    ClaimTickOutcome::Deferred(value_deferred.clone())
+                }
+                _ => ClaimTickOutcome::Fault,
+            },
             _ => ClaimTickOutcome::Fault,
         }
     }
 }
 
-#[allow(private_bounds)] // same Engine-trait privacy posture as assemble_bond_post
+#[allow(private_bounds)] // same Engine-trait privacy posture as seal_bond_plan
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -251,11 +258,16 @@ where
     /// Assemble and dispatch one emission claim for the persona at `p_slot`
     /// — the CB-3 request path (module docs).
     ///
-    /// `claim_rpc` is the persona-isolated transport the claim-source fetch
-    /// rides (§7.4 pin: the principal's daemon session cannot be passed
-    /// here — it does not implement the marker). `fee` is the claim tx's
-    /// fee, funded from swept `ToKey` inputs (structurally mandatory: the
-    /// reward is fully consumed by the loud vout). Go-live remains
+    /// `claim_rpc` is the wallet's daemon, re-bounded for this read
+    /// (`EMISSION_CLAIM_BUILDER.md` §7.4). [`WalletChainReader`] keeps the
+    /// plaintext view reader out. The earlier pin — a second connection,
+    /// because the principal's session did not implement the marker — is
+    /// refuted: the node already sees both reads as one client key (RT-W12).
+    /// `estimates` is the live fee
+    /// snapshot the claim is priced from, on its own weight
+    /// ([`orchestrate_emission_claim`]); the fee is funded from swept `ToKey`
+    /// inputs (structurally mandatory: the reward is fully consumed by the
+    /// loud vout). Go-live remains
     /// compile-blocked on a production [`SpentRecordsDurablyPruned`] mint
     /// (SP-R0), exactly as the bond path; tests pass
     /// `SpentRecordsDurablyPruned::for_test`.
@@ -263,15 +275,15 @@ where
     /// The production caller is the cadence driver's epoch-claim leg
     /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 3) — the `claim` RPC method
     /// stays REJECTED per `WALLET_RPC_METHODS.md`.
-    pub(crate) async fn submit_emission_claim<T: PersonaIsolatedTransport>(
+    pub(crate) async fn submit_emission_claim<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         claim_rpc: &T,
         p_slot: PSlot,
-        fee: AtomicUnits,
+        estimates: FeeEstimates,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<EmissionClaimReceipt, EmissionClaimRequestError> {
         // Brief read: clone the actor handles + the ledger snapshot the
-        // pipeline needs (same discipline as assemble_bond_post).
+        // pipeline needs (same discipline as seal_bond_plan).
         let (daemon, stake, curve_tree, pending_gate, snapshot) = {
             let g = self_arc.read().await;
             let stake = g
@@ -352,12 +364,8 @@ where
                 bond_posts,
                 reserved,
                 p_canonical_id,
-                fee: fee.to_raw(),
-                // The production hold (`ENGINE_CADENCE_DRIVER.md` §4):
-                // every production claim rides this choke point, so the
-                // shipped policy's hold is named exactly once.
-                fee_floor: shekyl_economics::relay_policy().emission_claim_fee_floor,
             },
+            estimates,
             block_hash_at,
         )
         .await?;
@@ -371,9 +379,15 @@ where
         // SA-4). A crash after this seal resumes as "maybe sent", which is
         // safe because every resend is byte-identical. `at` reads the same
         // named daemon-claimed-tip clock as the bond dispatch (WI-3 R2-1).
-        let dispatch_tip = daemon_claimed_tip(&daemon)
-            .await
-            .map_err(|e| EmissionClaimRequestError::state("dispatch tip", e))?;
+        let dispatch_tip = match daemon_claimed_tip(&daemon).await {
+            Ok(tip) => tip,
+            Err(error) => {
+                return Err(match error.own_remedy() {
+                    Some(fault) => EmissionClaimRequestError::Daemon(fault),
+                    None => EmissionClaimRequestError::state("dispatch tip", error),
+                });
+            }
+        };
         let persona = *assembled.bound_tx.persona();
         let sealed = PendingEmissionClaim {
             persona,
@@ -453,7 +467,7 @@ where
         // with its reservation (BD-Q3 Rule 2): the daemon holds valid bytes,
         // so only the record's end date ends it, and the cause names the
         // outcome there.
-        let submitter = BroadcastSubmitter::local(persona, Arc::new(daemon));
+        let submitter = BroadcastSubmitter::for_wallet(persona, Arc::new(daemon));
         let sent = submitter
             .submit_bound(super::transaction_submitter::BoundForSend::Fresh(
                 assembled.bound_tx.clone(),
@@ -488,7 +502,7 @@ mod tests {
     ///    `assemble_emission_claim` ask that would skip the designation-
     ///    event seal's mint;
     /// 2. dispatch rides ONLY the audited posture→submitter choke point
-    ///    (the pre-bound `BroadcastSubmitter::local` construction +
+    ///    (the pre-bound `BroadcastSubmitter::for_wallet` construction +
     ///    `submit_bound`) — never a bare submitter;
     /// 3. persist-before-dispatch: the pending-claim seal (`seal_claim`)
     ///    textually precedes the network send — the invariant is exercised
@@ -521,7 +535,7 @@ mod tests {
             "the seam must not ask the actor directly (the pipeline owns the mint)"
         );
 
-        let choke_construct = concat!("BroadcastSubmitter::", "local(");
+        let choke_construct = concat!("BroadcastSubmitter::", "for_wallet(");
         assert!(
             seam.contains(choke_construct),
             "submitter construction must stay on the audited choke point"

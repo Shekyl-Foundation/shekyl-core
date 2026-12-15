@@ -13,7 +13,7 @@
 use super::super::super::posture::{Cause, Inbound, InboundCause};
 use super::super::{Action, Core, Input, RoundTally, Step};
 use super::probe::{arrival, count, probes, published, republishes, run_timed, secs, uploaded};
-use super::{managed, policy, replied};
+use super::{policy, replied};
 use super::{said, said_of};
 
 /// The consensus of 2026-11-01 00:00:00 UTC, the one Tor held through the
@@ -72,13 +72,13 @@ fn answer_samples(core: &mut Core, at: u64, actions: &mut Vec<Action>, wall: Opt
             },
             at,
         );
-        actions.extend(folded.actions);
+        actions.extend(folded.into_actions());
         if let Some((valid_after, wall)) = wall {
-            actions.extend(core.on(clock(valid_after, wall), at).actions);
+            actions.extend(core.on(clock(valid_after, wall), at).into_actions());
         }
         let next = replied(core, at);
-        sampled = next.actions.contains(&Action::Sample);
-        actions.extend(next.actions);
+        sampled = next.actions().contains(&Action::Sample);
+        actions.extend(next.into_actions());
     }
 }
 
@@ -86,12 +86,9 @@ fn answer_samples(core: &mut Core, at: u64, actions: &mut Vec<Action>, wall: Opt
 /// read): the actions of the `Replied` that sends what was queued behind
 /// it join the step's.
 fn sample_answered(core: &mut Core, step: Step, at: u64) -> Step {
-    let mut actions = step.actions;
+    let mut actions = step.into_actions();
     answer_samples(core, at, &mut actions, None);
-    Step {
-        actions,
-        deadline: core.deadline(),
-    }
+    Step::from_actions(actions, core.deadline())
 }
 
 /// The republish in flight is answered: its `DEL_ONION`, then the
@@ -99,7 +96,7 @@ fn sample_answered(core: &mut Core, step: Step, at: u64) -> Step {
 fn republish_answered(core: &mut Core, at: u64) {
     let deleted = replied(core, at);
     assert!(
-        deleted.actions.contains(&Action::AddOnion),
+        deleted.actions().contains(&Action::AddOnion),
         "the add follows the delete: {deleted:?}"
     );
     core.on(Input::OnionPublished, at);
@@ -116,14 +113,11 @@ fn serve(core: &mut Core, at: u64, wall_at: impl Fn(u64) -> Option<(u64, u64)>) 
     while let Some(due) = core.deadline().filter(|due| *due <= at) {
         assert_ne!(served, Some(due), "the deadline at {due} did not move");
         served = Some(due);
-        let mut step = core.on_deadline(due).actions;
+        let mut step = core.on_deadline(due).into_actions();
         answer_samples(core, due, &mut step, wall_at(due));
         actions.extend(step);
     }
-    Step {
-        actions,
-        deadline: core.deadline(),
-    }
+    Step::from_actions(actions, core.deadline())
 }
 
 /// A published core whose round began and ended at 0 and whose probe
@@ -159,7 +153,7 @@ fn reachable() -> Core {
 
 /// **Named while Running, and cleared** (Rick, 2026-11-01). A wall time a
 /// day behind `valid-after` names the clock in the ruling's words, with N
-/// the lower bound read; outbound and `OwnTx` are untouched. A later sample
+/// the lower bound read; outbound is untouched. A later sample
 /// further behind updates N. The first sample inside the tolerance clears
 /// it, and the facet is unknown again until a probe. Fails if
 /// `consensus_clock` does not set `clock_behind` (no sentence), or never
@@ -167,7 +161,6 @@ fn reachable() -> Core {
 #[test]
 fn the_clock_is_named_while_running_and_clears() {
     let mut core = published();
-    let before = core.status();
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), secs(5));
     let named = core.status();
     assert_eq!(
@@ -182,7 +175,6 @@ fn the_clock_is_named_while_running_and_clears() {
         }
     );
     assert_eq!(named.cause, Cause::None, "outbound is untouched");
-    assert_eq!(named.own_tx, before.own_tx, "OwnTx is untouched");
     assert!(
         said_of(&named).contains(
             "This computer's clock is at least 1 d 0 h behind the Tor network's. Others may not be able to reach this node. Check this computer's date and time."
@@ -211,7 +203,7 @@ fn the_clock_is_named_while_running_and_clears() {
 /// ignored. Fails if `consensus_clock` reads only Running.
 #[test]
 fn the_clock_is_named_while_bootstrapping() {
-    let (mut core, _) = Core::start(policy(), managed(true), 0);
+    let (mut core, _) = Core::start(policy(), 0);
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), 0);
     assert_eq!(core.status().clock_behind, None, "no Tor yet");
     core.on(Input::accepted(), 0);
@@ -421,7 +413,7 @@ fn the_clock_runs_sequence_gives_the_clock_line_and_no_republish() {
     while at < end {
         at += secs(1);
         let step = serve(&mut core, at, wall);
-        after.extend(step.actions);
+        after.extend(step.into_actions());
         if named_at.is_none() && core.status().clock_behind.is_some() {
             named_at = Some(at);
         }
@@ -433,10 +425,7 @@ fn the_clock_runs_sequence_gives_the_clock_line_and_no_republish() {
         "named within one liveness sample: {} s",
         (named_at - jumped) / secs(1)
     );
-    let after = Step {
-        actions: after,
-        deadline: None,
-    };
+    let after = Step::from_actions(after, None);
     assert_eq!(republishes(&after), 0, "no republish");
     assert_eq!(probes(&after), 0, "no probe");
     assert_eq!(overdues(&after), 0, "the overdue rule stands down");
@@ -459,14 +448,18 @@ fn a_new_tor_keeps_a_named_clock() {
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), secs(1));
     let ended = core.on(Input::ControlEnded, secs(2));
     // The ended Tor is reaped off the loop before the next launch.
-    assert!(ended.actions.contains(&Action::Reap), "{:?}", ended.actions);
+    assert!(
+        ended.actions().contains(&Action::Reap),
+        "{:?}",
+        ended.actions()
+    );
     replied(&mut core, secs(2));
     let due = core.deadline().expect("the respawn wait");
     let step = core.on_deadline(due);
     assert!(
-        step.actions.contains(&Action::CheckPin),
+        step.actions().contains(&Action::CheckPin),
         "{:?}",
-        step.actions
+        step.actions()
     );
     core.on(Input::accepted(), due);
     core.on(Input::Spawned, due);
@@ -485,7 +478,7 @@ fn a_new_tor_keeps_a_named_clock() {
     replied(&mut core, due);
     let running = core.on(Input::BootstrapComplete, due);
     assert!(
-        running.actions.contains(&Action::RepublishOnion),
+        running.actions().contains(&Action::RepublishOnion),
         "a new Tor still publishes"
     );
     assert!(
@@ -512,9 +505,9 @@ fn a_clock_jump_asks_no_probe_while_the_clock_is_named() {
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), secs(30));
     let jumped = core.on(Input::ClockJumped, secs(31));
     assert!(
-        !jumped.actions.contains(&Action::ProbeAfterJump),
+        !jumped.actions().contains(&Action::ProbeAfterJump),
         "{:?}",
-        jumped.actions
+        jumped.actions()
     );
 }
 
@@ -557,11 +550,11 @@ fn a_sample_names_the_clock_before_the_republish_it_queues() {
     let anchor = core
         .lifetime_from
         .expect("the upload numbered the descriptor");
-    let due = anchor + super::super::duration_ns(policy().descriptor_lifetime);
+    let due = anchor.at + super::super::duration_ns(policy().descriptor_lifetime);
     core.alive_at = Some(due);
     let step = core.on_deadline(due);
     assert!(
-        step.actions.contains(&Action::Sample),
+        step.actions().contains(&Action::Sample),
         "the liveness sample is sent: {step:?}"
     );
     assert_eq!(
@@ -573,7 +566,7 @@ fn a_sample_names_the_clock_before_the_republish_it_queues() {
     assert!(core.action_stands(&Action::RepublishOnion));
     assert_eq!(
         core.lifetime_from,
-        Some(due),
+        Some(core.mark(due)),
         "the hand-over starts its lifetime"
     );
     core.on(clock(VALID_AFTER, VALID_AFTER - DAY), due);
@@ -585,7 +578,7 @@ fn a_sample_names_the_clock_before_the_republish_it_queues() {
     let turn = core.on(Input::Replied { number }, due);
     assert!(
         !turn
-            .actions
+            .actions()
             .iter()
             .any(|action| matches!(action, Action::RepublishOnion | Action::AddOnion)),
         "the republish is withheld at its turn, not sent: {turn:?}"
@@ -633,6 +626,75 @@ fn a_republish_held_while_suppressed_stays_owed() {
     assert_eq!(republishes(&step), 1, "it runs once a republish can help");
 }
 
+/// **Tor's statement that its network is down holds an owed retry as a
+/// named clock does** (Rick, 2026-12-11). The hold's instant passes while
+/// the statement stands and nothing is sent; once Tor clears it, that same
+/// instant sends. Red edit: leave `tor_says_unreachable` out of
+/// `republish_held_off`, and the retry is sent into the outage.
+#[test]
+fn a_republish_owed_while_the_network_is_down_waits_for_the_clear() {
+    let mut core = reachable();
+    let at = secs(100);
+    assert_eq!(core.republish(at), [Action::RepublishOnion]);
+    core.on(Input::OnionPublished, at);
+    core.republish_failed(at);
+    assert_eq!(core.republish(at), [], "held, so owed");
+    let due = core.republish.due().expect("the owed republish");
+    core.on(Input::ExternalBlocked, at + 1);
+    assert_eq!(
+        core.republish_due(),
+        None,
+        "hidden while the network is down"
+    );
+    let served = core.on_deadline(due + secs(1));
+    let served = sample_answered(&mut core, served, due + secs(1));
+    assert_eq!(republishes(&served), 0, "nothing is sent into the outage");
+    assert_eq!(core.republish.due(), Some(due), "the retry is still owed");
+    core.on(Input::ExternalCleared, due + secs(2));
+    assert_eq!(core.republish_due(), Some(due));
+    let step = core.on_deadline(due + secs(2));
+    let step = sample_answered(&mut core, step, due + secs(2));
+    assert_eq!(republishes(&step), 1, "it runs once Tor's network is back");
+}
+
+/// **A republish already queued is withheld when Tor says its network is
+/// down before it goes**, as one is when the sample ahead of it names the
+/// clock, and its anchor is put back. Red edit: leave
+/// `tor_says_unreachable` out of `republish_held_off`, and `action_stands`
+/// passes the send, which publishes into the outage and moves the anchor.
+#[test]
+fn a_queued_republish_is_withheld_when_the_network_goes_down() {
+    let mut core = reachable();
+    let anchor = core
+        .lifetime_from
+        .expect("the upload numbered the descriptor");
+    let due = anchor.at + super::super::duration_ns(policy().descriptor_lifetime);
+    core.alive_at = Some(due);
+    let step = core.on_deadline(due);
+    assert_eq!(overdues(&step), 1, "the overdue check asked the republish");
+    assert_eq!(
+        republishes(&step),
+        0,
+        "the republish waits behind the sample"
+    );
+    core.on(Input::ExternalBlocked, due);
+    assert!(
+        !core.action_stands(&Action::RepublishOnion),
+        "Tor's statement withholds the send already handed over"
+    );
+    let number = core.in_flight().expect("the sample is in flight");
+    let turn = core.on(Input::Replied { number }, due);
+    assert!(
+        !turn
+            .actions()
+            .iter()
+            .any(|action| matches!(action, Action::RepublishOnion | Action::AddOnion)),
+        "the republish is withheld at its turn, not sent: {turn:?}"
+    );
+    assert_eq!(core.lifetime_from, Some(anchor), "the anchor is put back");
+    assert!(!core.service_republish);
+}
+
 /// **A republish's lifetime starts when it is handed over**, not at the
 /// previous upload's remainder, and a descriptor that was never uploaded
 /// still starts one. Fails if `republish` leaves `lifetime_from` where it
@@ -647,7 +709,7 @@ fn a_republish_counts_its_lifetime_from_the_send() {
     assert_eq!(core.overdue_due(), Some(at + lifetime));
 
     let mut core = reachable();
-    assert_eq!(core.lifetime_from, Some(0));
+    assert_eq!(core.lifetime_from, Some(core.mark(0)));
     let at = secs(100);
     assert_eq!(core.republish(at), [Action::RepublishOnion]);
     assert_eq!(
@@ -722,7 +784,7 @@ fn a_named_clock_drops_the_probe_in_hand() {
     );
     let named = core.on(clock(VALID_AFTER, VALID_AFTER - DAY), probe_at + 1);
     assert!(
-        named.actions.contains(&Action::CancelProbe),
+        named.actions().contains(&Action::CancelProbe),
         "the probe in hand is dropped: {named:?}"
     );
     assert!(!core.action_stands(&Action::Probe));
@@ -779,16 +841,16 @@ fn a_jump_probe_does_not_confirm_a_republish_waiting_on_its_round() {
     assert!(core.republish_is_judging());
     let jumped = core.on(Input::ClockJumped, at + 1);
     assert!(
-        jumped.actions.contains(&Action::Sample),
+        jumped.actions().contains(&Action::Sample),
         "the jump's sample is sent: {jumped:?}"
     );
     assert!(
-        !jumped.actions.contains(&Action::ProbeAfterJump),
+        !jumped.actions().contains(&Action::ProbeAfterJump),
         "the draw waits for the sample: {jumped:?}"
     );
     let drawn = replied(&mut core, at + 1);
     assert!(
-        drawn.actions.contains(&Action::ProbeAfterJump),
+        drawn.actions().contains(&Action::ProbeAfterJump),
         "the draw follows the sample: {drawn:?}"
     );
     core.on(Input::JumpProbeDrawn { draw: 0 }, at + 1);

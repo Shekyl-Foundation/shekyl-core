@@ -15,13 +15,15 @@ commitments*.
 
 This document states, in disclosure-oriented language, what the protocol
 **commits to** regarding long-term chain archival, what role the **Shekyl
-Foundation** (and genesis-enumerated foundation archiver identities) plays,
-and what is **not** promised. It exists because:
+Foundation** and its seed nodes play, and what is **not** promised. It exists because:
 
 1. **Durability security includes a disclosed foundation layer** — not hidden
    centralization discovered post-launch.
-2. **Immutable genesis enumeration** of privileged archiver identities is a
-   governance and regulatory fact, not an implementation detail.
+2. **Genesis funding of the seed nodes' archival bonds is an allocation**,
+   recorded only in `GENESIS_ALLOCATIONS.md`. This disclosure does not restate
+   the amount, the number of nodes, or the addresses. Genesis enumerates no
+   privileged archiver identity: the identity set once planned here was
+   REJECTED on 2026-12-09.
 3. **User-facing materials must not overclaim** trustlessness or instantaneous
    availability where the spec does not support them.
 
@@ -36,11 +38,11 @@ availability statements to users.
 | Topic | Disclosure |
 |---|---|
 | **User promise** | Permanent retention of **every complete transaction for all of chain history** (the archival good, `PDM-Q6`; the proof tree is on every node and is not at risk); best-effort retrieval latency (no real-time bound). See §3.0. |
-| **Foundation role** | Genesis-enumerated identities operate **complete** replicas of the archival good (every shard, `CompleteTree`) at public endpoints; auditable via challenges (per transaction, against the fingerprints every node keeps) and third-party fetch tests. |
+| **Foundation role** | The Foundation's seed nodes post ordinary `CompleteTree` bonds and operate **complete** replicas of the archival good (every shard, `CompleteTree`) at public endpoints; auditable via challenges (per transaction, against the fingerprints every node keeps) and third-party fetch tests. Genesis funding for those bonds is recorded only in `GENESIS_ALLOCATIONS.md`. |
 | **Economics** | Foundation archivers **do not participate in market archival reward** (no slice, not in scarcity denominator). Not a profit-extraction path via protocol rewards. |
-| **Bonds** | **Nominal uniform retention bond** per active genesis identity (`ARCHIVAL_BOND_FLOOR` × 1, standard slash path — not zero, not per-shard economic skin). |
-| **Permanence** | Foundation privilege **does not sunset** by protocol — permanent-but-benign (non-extractive, verifiable). Decentralization = market redundancy **above** floor. |
-| **Rotation** | Genesis **over-enumerates** identities; operational rotation activates cold reserve slots — no mutable master-authorization chain. |
+| **Bonds** | **Nominal uniform retention bond** per seed node's persona (`ARCHIVAL_BOND_FLOOR` × 1, standard slash path — not zero, not per-shard economic skin). |
+| **Permanence** | The Foundation holds **no protocol privilege**: any `CompleteTree` bond counts the same. Nothing sunsets because nothing is privileged. Decentralization = market redundancy **above** floor. |
+| **Rotation** | A seed node rotates by posting a new `CompleteTree` bond under a new persona and releasing the old one — the path any archiver uses; no reserve slots, no authorization chain. |
 | **Risk if market thins** | Decentralization failure (more foundation reliance), **not** silent data loss — if monitoring and floor operations are maintained. |
 | **What we do not claim** | CDN-style availability; unbounded trustlessness; "no entity can affect your history." |
 
@@ -84,10 +86,11 @@ best-effort and not guaranteed."*
 
 ### 3.3 Foundation complete-tree floor
 
-Genesis enumerates foundation archiver identities (see §5). Operated seeds maintain
-**complete** copies of the archival good (every shard) across **diverse providers/jurisdictions**
-(operational choice). The public durability anchor is this **managed multi-replica
-archive** (many-nines operational target), not anonymous-market statistics alone.
+Each Foundation seed node posts a `CompleteTree` bond, funded at genesis (§5),
+and maintains **complete** copies of the archival good (every shard) across
+**diverse providers/jurisdictions** (operational choice). The public durability
+anchor is this **managed multi-replica archive** (many-nines operational
+target), not anonymous-market statistics alone.
 
 ### 3.4 Market layer (additive)
 
@@ -124,54 +127,53 @@ staker archival reward pool; they are a separately operated durability floor."*
 
 ### 4.2 Bonds and slash
 
-Foundation identities have **no reward claim path**; reputational failure on a
+Foundation seed nodes have **no reward claim path**; reputational failure on a
 public challenge is the binding deterrent.
 
-Each **active** genesis identity posts **one nominal bond** at
+Each seed node's persona posts **one nominal bond** at
 **`ARCHIVAL_BOND_FLOOR`**. A failed challenge **slashes the whole bond**,
-**releases** the identity, and **removes it from `durability_count`** until
-re-bond — same code path as other `CompleteTree` holders; **no** skip-slash
-branch. Fractional per-shard slash on `CompleteTree` is rejected (no-op slash).
+demotes the record, and **removes it from `durability_count`** until the seed
+node bonds again under a new persona — the same code path as every
+`CompleteTree` holder; **no** skip-slash branch. Fractional per-shard slash on
+`CompleteTree` is rejected (no-op slash).
 
-Wire: `docs/design/FOUNDATION_GENESIS_IDENTITY_SET.md` §3–§4.
+Wire: `docs/design/ARCHIVAL_BOND_GATE4.md` §3.4.1, §4.2 and §8.1.
 
-### 4.3 No sunset of foundation privilege
+### 4.3 No protocol privilege, so nothing to sunset
 
-Protocol does not automatically de-privilege genesis foundation identities when
-market coverage grows. **Decentralization** is measured as market redundancy
-beyond the floor, not foundation withdrawal. A future fork could amend the
-enumeration; that is explicit governance, not silent decay.
+The protocol grants the Foundation nothing another `CompleteTree` bond does not
+get. **Decentralization** is measured as market redundancy beyond the floor,
+not foundation withdrawal.
 
 ---
 
-## 5. Genesis enumeration and key lifecycle
+## 5. Genesis funding and key lifecycle
 
-### 5.1 Immutable identity set
+### 5.1 Genesis enumerates no identity; funding is the allocation contract
 
-Foundation archiver identities are listed in **genesis** (or genesis-linked
-consensus constants). Properties:
+Genesis lists no archiver identity. Each seed node posts an ordinary
+`CompleteTree` bond from its first blocks: every daemon discards a shard's
+bodies two epochs after the shard closes, and a holder that bonds later cannot
+serve what it never held. What genesis pays for those bonds — how many nodes,
+how much, which addresses — lives only in `GENESIS_ALLOCATIONS.md` (and the
+transparency commitment in `GENESIS_TRANSPARENCY.md` §5). This disclosure does
+not restate it, because a figure copied here would be a second home. The
+protocol grants the Foundation nothing another `CompleteTree` bond does not get.
+**The genesis identity set planned earlier (a genesis list of Foundation persona
+keys that alone earned durability credit) was REJECTED on 2026-12-09**; the
+`CompleteTree` bond on chain is the listing.
 
-- **Transparent** — same trust class as hard-coded seed discovery keys.
-- **One protocol privilege** — genesis **`CompleteTree`** slots count in
-  **`durability_count`** for all shards when bonded-and-good-standing.
-- **Irreversible without fork** — even if vestigial later.
+**Counsel flag:** genesis allocates coins to the Foundation's seed nodes,
+earmarked for their archival bonds. That is a representation about the
+distribution. Review it against the "no foundation allocation" language
+earlier materials used.
 
-**Counsel flag:** Immutable on-chain declaration of operator-linked identities may
-trigger jurisdiction-specific questions (availability representations, operational
-control, securities marketing). Review user-facing copy against §3.
+### 5.2 Rotation
 
-### 5.2 Rotation — over-enumeration (pinned)
-
-Genesis lists **more identities than initially operated** (generous reserve;
-reserve slots use **hash commitments** in genesis, full pubkey at activation).
-Rotation = activate a cold reserve through normal staking/serving path.
-**No** cross-authorizing master keys.
-
-**Reversion:** per-root subkey lineage only if rotation frequency forces it;
-**never** cross-minting master.
-
-Compromised operational key: burns one slot; reserve activation; ghost identity
-remains observable and excluded from market math.
+A seed node rotates its persona the way any archiver does: a new
+`CompleteTree` bond under a new persona, then a release of the old one. A
+compromised persona fails its challenges, is slashed and demoted, and stays
+observable on chain. There are no reserve slots and no master keys.
 
 ---
 
@@ -185,7 +187,7 @@ The design avoids **silent** transition to foundation-as-sole-copy:
 
 Foundation operators should publish:
 
-- Which genesis identities are **active** vs **reserve**.
+- Each seed node's current persona (its `CompleteTree` bond on chain).
 - Endpoint locations for complete-tree fetch (public by design).
 - Challenge pass/fail history (on-chain + operational status page optional).
 
@@ -221,7 +223,7 @@ Do state:
 
 - Auditable foundation complete archive + market redundancy trajectory.
 - Permanent retention; best-effort latency.
-- Genesis-enumerated foundation role; challenge-tested.
+- The Foundation's seed nodes are funded in genesis and post ordinary `CompleteTree` bonds; challenge-tested.
 
 ---
 
@@ -240,7 +242,7 @@ Do state:
 
 - [ ] User-facing site/FAQ aligned with §3.0 data scope (complete transaction bodies, not tree-only).
 - [ ] User-facing site/FAQ aligned with §3.1–§3.2 (no latency guarantee; permanent retention).
-- [ ] Exchange/partner DD pack includes §2 summary and genesis enumeration fact.
+- [ ] Exchange/partner DD pack includes §2 summary and the seed nodes' genesis funding.
 - [ ] Securities / marketing review of "foundation-as-feature" framing.
 - [ ] Data-retention / availability representations in ToS match soft latency pin.
 - [ ] Incident communications plan if foundation challenge failures or market thinning.

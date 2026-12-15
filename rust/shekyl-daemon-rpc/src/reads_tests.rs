@@ -15,7 +15,7 @@ use crate::read_facts::{
     TransactionsAt,
 };
 use serde_json::json;
-use shekyl_types::{CurveTreeRoot, ShardId};
+use shekyl_types::{ArchivalLength, CurveTreeRoot, ShardId};
 use shekyl_wire::Transaction;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
@@ -658,8 +658,8 @@ fn a_body_with_no_good_answers_its_pruned_segment_in_both_forms() {
 
 /// **The slot states** (IG-Q73): a mined entry carries its height, depth
 /// and indices; a pooled one its one public bit; a miss is
-/// `{"missing": null}`; a pool that cannot be asked is `null`. The edit
-/// that turns this red is a miss or an unasked pool folded into the other.
+/// `{"missing": null}`. The edit that turns this red is a miss folded into
+/// a found entry.
 #[test]
 fn each_slot_answers_in_its_own_state() {
     let (body, pinned_len) = stored_spend();
@@ -672,7 +672,6 @@ fn each_slot_answers_in_its_own_state() {
             received_timestamp: Some(1_700_000_001),
         },
         TxSlot::Missed,
-        TxSlot::PoolUnavailable,
     ]);
     let out = list(&read, true, true);
     let mined = item(&out[0]);
@@ -689,11 +688,6 @@ fn each_slot_answers_in_its_own_state() {
     assert_eq!(
         out[2],
         shared::Slot::State(shared::SlotState::Missing(shared::Null))
-    );
-    assert_eq!(out[3], shared::Slot::Unasked);
-    assert_eq!(
-        serde_json::to_value(&out[3]).unwrap(),
-        serde_json::Value::Null
     );
     assert_eq!(
         serde_json::to_value(&out[2]).unwrap(),
@@ -724,10 +718,10 @@ fn the_pool_scope_follows_the_caller_and_the_cap_binds_the_unbounded_not() {
     assert_eq!(err.diagnostic.code, codes::BOUND_TX);
 }
 
-/// `tx_show` refuses a miss as `tx.missing` and an unasked pool as
-/// `txpool.retired` (NotReady), and answers an archived body as its state.
+/// `tx_show` refuses a miss as `tx.missing`, and answers an archived body
+/// as its state.
 #[test]
-fn tx_show_refuses_a_miss_and_an_unasked_pool_by_their_codes() {
+fn tx_show_refuses_a_miss_by_its_code() {
     let show = |slot: TxSlot, prune: bool| {
         tx_show(
             &listing(vec![slot]),
@@ -741,9 +735,6 @@ fn tx_show_refuses_a_miss_and_an_unasked_pool_by_their_codes() {
     let missing = refusal(show(TxSlot::Missed, true).unwrap_err());
     assert_eq!(missing.class, ErrorClass::RefusedByMethod);
     assert_eq!(missing.diagnostic.code, codes::TX_MISSING);
-    let retired = refusal(show(TxSlot::PoolUnavailable, true).unwrap_err());
-    assert_eq!(retired.class, ErrorClass::NotReady);
-    assert_eq!(retired.diagnostic.code, codes::TXPOOL_RETIRED);
     let (held, _) = stored_spend();
     assert!(matches!(
         show(chain_slot(archived(&held, 4)), false).expect("an answer"),
@@ -848,6 +839,7 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
                 bundle_references: vec![vec![0xaa, 0x01], vec![0xaa, 0x02]],
                 bundle_bodies: vec![vec![0xbb]],
                 draws: Some(2),
+                archival_cumulative: ArchivalLength::from_raw(40_000),
             },
             BlockRead {
                 block: vec![2],
@@ -858,6 +850,7 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
                 bundle_references: Vec::new(),
                 bundle_bodies: Vec::new(),
                 draws: None,
+                archival_cumulative: ArchivalLength::from_raw(52_100),
             },
         ],
         output_indices: Some(vec![7]),
@@ -888,12 +881,16 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
     // The block's draw count rides with it; a block whose row this node
     // does not hold says `null`, never zero.
     assert_eq!(first.draws.0, Some(Count(2)));
+    // The chain's cumulative archival length through the block rides with
+    // it, the offset a wallet places a shard's transactions from (WSS-Q16).
+    assert_eq!(first.archival_cumulative.0, Some(Size(40_000)));
     let shared::Slot::Item(second) = &out[1] else {
         panic!("height 2 is held")
     };
     assert_eq!(second.tx.len(), 1);
     assert!(second.section.is_empty() && second.section_body.is_empty());
     assert_eq!(second.draws.0, None);
+    assert_eq!(second.archival_cumulative.0, Some(Size(52_100)));
     assert_eq!(second.output_index, Integer(7));
     assert_eq!(
         out[2],

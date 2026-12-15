@@ -15,6 +15,8 @@
 //!
 //! Exit 0 on parity and pins; 1 otherwise, the message saying which.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::process::ExitCode;
 

@@ -14,13 +14,13 @@
 //! block** (the whole stateless stage), with the cache derivations counted
 //! and timed apart — a derive is the 256 MiB Argon2d fill and dominates the
 //! first block of every seed epoch, and a per-hash mean that folded it in
-//! would misstate both numbers. This sink does not count derives: the
-//! hasher does, and [`Metrics::snapshot`] is handed its count
-//! ([`Derives`]), so a derive has one source.
+//! would misstate both numbers. This sink does not count derives, nor the
+//! jobs waiting for a cache: the hasher does, and [`Metrics::snapshot`] is
+//! handed its reading ([`HasherReading`]), so each has one source.
 //!
 //! Recorded, not judged: whether Shekyl wants the dataset mode is decided
 //! on this artifact, by whoever owns that decision, against the
-//! provisioning floor (rule 76) — which is why the artifact carries the
+//! provisioning floor (rule 176) — which is why the artifact carries the
 //! host it was measured on rather than pretending to be the floor.
 //!
 //! Lock-free counters (`AtomicU64`, relaxed): N `form` workers hash
@@ -45,13 +45,15 @@ use serde::Serialize;
 /// connector's apply); `v4` added each response's bytes, the header
 /// responses, and the door's seat wait per body span; `v5` reads the
 /// derives from the hasher and replaces the wait for another thread's
-/// derive with each job's wait for its lease.
+/// derive with each job's wait for its lease; `v6` added the hasher's
+/// waiting jobs, as of the reading and at most; `v7` added the judged
+/// forms running, as of the snapshot and at most (`OW-F15`).
 ///
 /// Totals only, no derived rate: a per-response minimum rate would be
 /// dominated by tiny tip replies. The model's deadline is `transit +
 /// bytes / SYNC_RATE_FLOOR`, so the floor is throughput after the round
 /// trip, which only the owner's per-response debug lines can separate.
-pub const METRICS_SCHEMA: &str = "shekyl_e2_metrics_v5";
+pub const METRICS_SCHEMA: &str = "shekyl_e2_metrics_v7";
 
 /// How many workers shared the host while the numbers were taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,15 +64,21 @@ pub struct Concurrency {
     pub window: usize,
 }
 
-/// The hasher's derive count and time (`shekyl_hasher::Resident::builds`
-/// and `build_ns`): the artifact's one source for both. A sink over no
-/// hasher reports none.
+/// What the hasher published (`shekyl_hasher::Resident`): its derives and
+/// the jobs waiting for a cache, the artifact's one source for each. A sink
+/// over no hasher reports none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Derives {
-    /// Caches derived since the hasher started.
+pub struct HasherReading {
+    /// Caches derived since the hasher started (`Resident::builds`).
     pub builds: u64,
-    /// Nanoseconds those derives took, summed.
+    /// Nanoseconds those derives took, summed (`Resident::build_ns`).
     pub build_ns: u64,
+    /// Jobs asked for and not yet granted, as of the reading
+    /// (`Resident::waiting`).
+    pub waiting: usize,
+    /// The most jobs waiting at once since the hasher started
+    /// (`Resident::waiting_max`).
+    pub waiting_max: usize,
 }
 
 /// Running totals, updated from many threads without a lock.
@@ -87,6 +95,8 @@ pub struct Metrics {
     lease_wait_ns: AtomicU64,
     blocks_formed: AtomicU64,
     form_ns: AtomicU64,
+    judged_forming: AtomicU64,
+    judged_forming_max: AtomicU64,
     applies: AtomicU64,
     applied_blocks: AtomicU64,
     apply_ns: AtomicU64,
@@ -136,6 +146,8 @@ impl Metrics {
             lease_wait_ns: AtomicU64::new(0),
             blocks_formed: AtomicU64::new(0),
             form_ns: AtomicU64::new(0),
+            judged_forming: AtomicU64::new(0),
+            judged_forming_max: AtomicU64::new(0),
             applies: AtomicU64::new(0),
             applied_blocks: AtomicU64::new(0),
             apply_ns: AtomicU64::new(0),
@@ -179,6 +191,17 @@ impl Metrics {
     /// One block's stateless stage took `d` end to end.
     pub fn block_formed(&self, d: Duration) {
         observe(&self.blocks_formed, &self.form_ns, d);
+    }
+
+    /// One judged form (`form_judged`) starts; it is counted as running
+    /// until the returned guard drops. The most running at once is the
+    /// figure `OW-R7`'s floor measurement reads before and after judged
+    /// forms take a permit.
+    #[must_use = "the form counts as running until the guard drops"]
+    pub fn judged_form(&self) -> JudgedForming<'_> {
+        let now = self.judged_forming.fetch_add(1, Ordering::Relaxed) + 1;
+        self.judged_forming_max.fetch_max(now, Ordering::Relaxed);
+        JudgedForming { metrics: self }
     }
 
     /// The connector applied a run of `blocks` blocks (its connect and
@@ -234,19 +257,23 @@ impl Metrics {
         out
     }
 
-    /// The artifact, as of now, with the hasher's `derives`.
+    /// The artifact, as of now, with the hasher's `reading`.
     #[must_use]
-    pub fn snapshot(&self, derives: Derives) -> MetricsArtifact {
+    pub fn snapshot(&self, reading: HasherReading) -> MetricsArtifact {
         let hashes = self.hashes.load(Ordering::Relaxed);
         let hash_ns = self.hash_ns.load(Ordering::Relaxed);
-        let Derives {
+        let HasherReading {
             builds: derives,
             build_ns: derive_ns,
-        } = derives;
+            waiting: jobs_waiting,
+            waiting_max: jobs_waiting_max,
+        } = reading;
         let leases = self.leases.load(Ordering::Relaxed);
         let lease_wait_ns = self.lease_wait_ns.load(Ordering::Relaxed);
         let blocks = self.blocks_formed.load(Ordering::Relaxed);
         let form_ns = self.form_ns.load(Ordering::Relaxed);
+        let judged_forming = self.judged_forming.load(Ordering::Relaxed);
+        let judged_forming_max = self.judged_forming_max.load(Ordering::Relaxed);
         let applies = self.applies.load(Ordering::Relaxed);
         let applied_blocks = self.applied_blocks.load(Ordering::Relaxed);
         let apply_ns = self.apply_ns.load(Ordering::Relaxed);
@@ -262,7 +289,7 @@ impl Metrics {
         let seat_wait_ns = self.seat_wait_ns.load(Ordering::Relaxed);
         let entries = self.entries.load(Ordering::Relaxed);
         let entry_ns = self.entry_ns.load(Ordering::Relaxed);
-        let mean = |total: u64, n: u64| if n == 0 { None } else { Some(total / n) };
+        let mean = |total: u64, n: u64| total.checked_div(n);
         MetricsArtifact {
             schema_version: METRICS_SCHEMA,
             host: Host::this(),
@@ -276,12 +303,16 @@ impl Metrics {
             cache_derives: derives,
             derive_ns_total: derive_ns,
             derive_ns_mean: mean(derive_ns, derives),
+            jobs_waiting,
+            jobs_waiting_max,
             leases,
             lease_wait_ns_total: lease_wait_ns,
             lease_wait_ns_mean: mean(lease_wait_ns, leases),
             blocks_formed: blocks,
             form_ns_total: form_ns,
             form_ns_mean: mean(form_ns, blocks),
+            judged_forming,
+            judged_forming_max,
             applies,
             applied_blocks,
             apply_ns_total: apply_ns,
@@ -305,6 +336,19 @@ impl Metrics {
             entry_ns_total: entry_ns,
             entry_ns_mean: mean(entry_ns, entries),
         }
+    }
+}
+
+/// One judged form counted as running ([`Metrics::judged_form`]); the
+/// count falls when this drops, however the form ends.
+#[derive(Debug)]
+pub struct JudgedForming<'a> {
+    metrics: &'a Metrics,
+}
+
+impl Drop for JudgedForming<'_> {
+    fn drop(&mut self) {
+        self.metrics.judged_forming.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -358,6 +402,13 @@ pub struct MetricsArtifact {
     pub derive_ns_total: u64,
     /// Per derive.
     pub derive_ns_mean: Option<u64>,
+    /// Hashing jobs waiting for a cache when the artifact was taken: queued
+    /// for a place, or for their seed's build.
+    pub jobs_waiting: usize,
+    /// The most hashing jobs waiting at once since the hasher started: the
+    /// backlog's high-water mark, which an artifact taken at rest (the end
+    /// of a replay, a sync reaching the best chain) still carries.
+    pub jobs_waiting_max: usize,
     /// Hashing jobs granted a lease.
     pub leases: u64,
     /// Wall-clock those jobs waited for their lease, summed: the wait for
@@ -372,6 +423,11 @@ pub struct MetricsArtifact {
     pub form_ns_total: u64,
     /// Per block.
     pub form_ns_mean: Option<u64>,
+    /// Judged forms (`form_judged`) running when the artifact was taken.
+    pub judged_forming: u64,
+    /// The most judged forms running at once since the sink was made: the
+    /// figure that shows whether a span paces them (`OW-F15`).
+    pub judged_forming_max: u64,
     /// Runs the connector applied for the live service.
     pub applies: u64,
     /// Blocks in those runs.
@@ -429,7 +485,7 @@ pub struct MetricsArtifact {
 impl Default for MetricsArtifact {
     /// Nothing measured yet, on this host.
     fn default() -> Self {
-        Metrics::new().snapshot(Derives::default())
+        Metrics::new().snapshot(HasherReading::default())
     }
 }
 
@@ -460,16 +516,18 @@ mod tests {
     #[test]
     fn counts_means_and_extremes_and_the_empty_artifact_has_no_means() {
         let m = Metrics::new();
-        let empty = m.snapshot(Derives::default());
+        let empty = m.snapshot(HasherReading::default());
         assert_eq!(empty.hashes, 0);
         assert_eq!(empty.hash_ns_mean, None);
         assert_eq!(empty.hash_ns_min, None);
         m.hashed(Duration::from_nanos(100));
         m.hashed(Duration::from_nanos(300));
         m.block_formed(Duration::from_nanos(1_000));
-        let s = m.snapshot(Derives {
+        let s = m.snapshot(HasherReading {
             builds: 1,
             build_ns: 2_000_000,
+            waiting: 0,
+            waiting_max: 3,
         });
         assert_eq!(s.hashes, 2);
         assert_eq!(s.hash_ns_total, 400);
@@ -477,8 +535,10 @@ mod tests {
         assert_eq!((s.hash_ns_min, s.hash_ns_max), (Some(100), Some(300)));
         assert_eq!(s.cache_derives, 1);
         assert_eq!(s.derive_ns_mean, Some(2_000_000));
+        // The backlog is the hasher's, carried as read: none now, three at most.
+        assert_eq!((s.jobs_waiting, s.jobs_waiting_max), (0, 3));
         m.leased(Duration::from_millis(1));
-        let leased = m.snapshot(Derives::default());
+        let leased = m.snapshot(HasherReading::default());
         assert_eq!(
             (
                 leased.leases,
@@ -488,6 +548,18 @@ mod tests {
             (1, 1_000_000, Some(1_000_000))
         );
         assert_eq!((s.blocks_formed, s.form_ns_mean), (1, Some(1_000)));
+        // Judged forms: counted while their guard lives, the peak kept.
+        assert_eq!((empty.judged_forming, empty.judged_forming_max), (0, 0));
+        {
+            let _one = m.judged_form();
+            let _two = m.judged_form();
+            let running = m.snapshot(HasherReading::default());
+            assert_eq!((running.judged_forming, running.judged_forming_max), (2, 2));
+        }
+        let three = m.judged_form();
+        let after = m.snapshot(HasherReading::default());
+        assert_eq!((after.judged_forming, after.judged_forming_max), (1, 2));
+        drop(three);
         assert_eq!(s.schema_version, METRICS_SCHEMA);
         assert!(s.to_json().expect("json").contains(METRICS_SCHEMA));
         assert_eq!(s.concurrency, None, "no pipeline configured the sink");
@@ -501,7 +573,7 @@ mod tests {
         m.seated(None);
         m.seated(Some(Duration::from_nanos(50)));
         m.seated(Some(Duration::from_nanos(150)));
-        let s = m.snapshot(Derives::default());
+        let s = m.snapshot(HasherReading::default());
         assert_eq!(
             (s.transit_spans, s.transit_blocks, s.transit_bytes),
             (1, 3, 1_500)
@@ -538,7 +610,7 @@ mod tests {
             window: 1,
         });
         assert_eq!(
-            m.snapshot(Derives::default()).concurrency,
+            m.snapshot(HasherReading::default()).concurrency,
             Some(Concurrency {
                 hashers: 4,
                 window: 32
@@ -550,7 +622,7 @@ mod tests {
     fn timed_wrappers_return_the_value_and_count_once() {
         let m = Metrics::new();
         assert_eq!(m.timed_hash(|| 7), 7);
-        let s = m.snapshot(Derives::default());
+        let s = m.snapshot(HasherReading::default());
         assert_eq!((s.hashes, s.cache_derives), (1, 0));
     }
 }

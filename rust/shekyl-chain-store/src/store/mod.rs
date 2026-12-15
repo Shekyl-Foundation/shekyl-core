@@ -15,8 +15,7 @@
 //!
 //! # The write handle is a possession type, and that is the point
 //!
-//! `BlockchainLMDB` keeps its write transaction in a raw member pointer
-//! and dereferences `*m_write_txn` at **129** sites with no guard at the
+//! A write transaction held as a raw pointer must be checked at every
 //! dereference (DRS-W3). [`WriteBatch`] makes the precondition
 //! unrepresentable: it cannot be null, table access goes through it (never
 //! a raw `WriteTransaction`), and it exists only inside a
@@ -39,12 +38,8 @@
 //!
 //! A second live batch is a typed [`StoreCannot::WriteInProgress`], not
 //! redb's blocking `begin_write`. Same-thread re-entry would otherwise
-//! deadlock. The C++ is **not** the same shape, and saying so precisely is
-//! the point: `BlockchainLMDB::batch_start` **returns `false`** for a
-//! second batch (`m_batch_active` or `m_write_batch_txn` set,
-//! `db_lmdb.cpp:4103`/`:4105`) and two core callers *spin* on that; it
-//! **throws** only when a non-batch `m_write_txn` is live (`:4108`). This
-//! store refuses with a typed error and never spins — DRS-W17.
+//! deadlock. This store refuses with a typed error and never spins —
+//! DRS-W17.
 //!
 //! # Four verbs, and a violation poisons the batch (C2-R8 §7.3, Q2)
 //!
@@ -118,6 +113,7 @@ mod leaf_reads;
 mod open;
 mod output_reads;
 mod pop;
+mod progress;
 mod prune;
 mod read;
 mod shard_reads;
@@ -137,8 +133,8 @@ pub use bundle_view::{BundleRows, StoreBundleView};
 pub use connect::Connected;
 pub use error::{
     AccrualFault, AltCannot, BodyHolderFault, CellFault, DigestFault, DrawRowFault, DrawableFault,
-    EdgeFault, EngineError, ErrorClass, HeldRegion, LeafCountFault, LeafDensity, PoolCannot,
-    QueueCannot, SettlementFault, SlashFault, StoreCannot, StoreError, StoreInvariant, UndoFault,
+    EdgeFault, EngineError, ErrorClass, HeldRegion, LeafCountFault, LeafDensity, QueueCannot,
+    SettlementFault, SlashFault, StoreCannot, StoreError, StoreInvariant, UndoFault,
 };
 pub use halt::ConnectState;
 pub use keyed::{
@@ -147,6 +143,7 @@ pub use keyed::{
 };
 pub use output_reads::RecordedOutput;
 pub use pop::Popped;
+pub use progress::{OpenProgress, OpenStep};
 pub use prune::{EpochFloors, Horizons, Pruned};
 pub use read::{RangeItem, RawBlockBytes, ReadSnapshot, RecordedBlockBody, TipState, TxWalkItem};
 pub use shard_reads::{ClosedShardRows, ShardFold};
@@ -156,7 +153,7 @@ pub use undo::{RawRows, Restorable};
 pub use view::BatchView;
 pub use write::{invariant_of, WriteBatch};
 
-pub use crate::creation::CutShort;
+pub use crate::creation::{CutShort, StoreCheck};
 
 use std::path::Path;
 
@@ -185,7 +182,7 @@ pub const TWO_PHASE_COMMIT: bool = true;
 
 /// Cache the engine is opened with.
 ///
-/// The value is redb's own default (1 GiB; `redb-4.4.0/src/db.rs:2045`) made explicit so a
+/// The value is redb's own default (1 GiB; `redb-4.6.0/src/db.rs:2299`) made explicit so a
 /// future redb bump cannot change RSS by omission (A4's shape, on the
 /// axis A5 measures). Reopen the number against DRS-BENCH peak-RSS,
 /// never to "go faster".
@@ -334,6 +331,7 @@ impl ChainStore {
             apply_policy,
             horizons,
             GenesisAdmission::Unpinned,
+            &OpenProgress::none(),
         )
         .map(|(store, _cut)| store)
     }
@@ -372,7 +370,7 @@ impl ChainStore {
     ///   the life of a writable `Database` and a shared one for a read-only
     ///   handle: a byte-range lock on its lock range, and on Linux also the
     ///   whole-file `flock` older redb took
-    ///   (`redb-4.4.0/src/tree_store/page_store/file_backend/optimized.rs:90`,
+    ///   (`redb-4.6.0/src/tree_store/page_store/file_backend/optimized.rs:128`, `lock_legacy_file`,
     ///   read at the pinned source). A second writable open — this process
     ///   or another — is [`redb::DatabaseError::DatabaseAlreadyOpen`]; a
     ///   read-only handle excludes every writer for as long as it exists.
@@ -434,7 +432,7 @@ impl ChainStore {
     /// chains with synthetic block ids open there. A node passes its
     /// network's pin ([`GenesisPin::for_network`], regtest included). The
     /// store does not know which networks exist: the pin is the data, and
-    /// nettype does not select a branch here (rule 71).
+    /// nettype does not select a branch here (rule 171).
     ///
     /// An existing file is admitted on a read-only open, before any
     /// writable one, so another network's store is refused with nothing
@@ -456,11 +454,17 @@ impl ChainStore {
     /// The open also reports what it finished when the file was a creation
     /// a power loss cut short ([`CutShort`]). `None` is an ordinary create
     /// or reopen. The daemon logs the report; the unpinned doors drop it.
+    ///
+    /// While it opens an existing file, it reports its work to `progress`
+    /// ([`OpenProgress`]): a repair's marks, and each read and write of the
+    /// file. A node's open passes its start's; anything else passes
+    /// [`OpenProgress::none`].
     pub fn with_genesis(
         path: impl AsRef<Path>,
         apply_policy: ApplyPolicy,
         horizons: Horizons,
         genesis: &GenesisPin,
+        progress: &OpenProgress,
     ) -> Result<(Self, Option<CutShort>), StoreError> {
         // The filter admits an existing file on its read-only open, so a
         // store from another network is refused unwritten. This admission
@@ -471,9 +475,34 @@ impl ChainStore {
             apply_policy,
             horizons,
             GenesisAdmission::Pinned(genesis),
+            progress,
         )?;
         store.admit(genesis)?;
         Ok((store, cut))
+    }
+
+    /// The read-only check of the store at `path` under `genesis`: what
+    /// [`with_genesis`](Self::with_genesis) would decide on the file's
+    /// header, and whether it could claim the file, with nothing written
+    /// and no lock held past the return.
+    ///
+    /// A daemon checks every store this way before it opens any of them
+    /// writable, so a start one store refuses leaves the others as it found
+    /// them (a writable open rewrites redb's header even when it changes
+    /// nothing else). The open looks again under its lock: the file can
+    /// change between the check and the open.
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`with_genesis`](Self::with_genesis) makes on the file's
+    /// header: the engine's, a foreign file, another layout or schedule, and
+    /// [`StoreCannot::ForeignGenesis`].
+    pub fn check_with_genesis(
+        path: impl AsRef<Path>,
+        horizons: Horizons,
+        genesis: &GenesisPin,
+    ) -> Result<StoreCheck, StoreError> {
+        open::check_at(path.as_ref(), horizons, GenesisAdmission::Pinned(genesis))
     }
 
     /// Open an existing store read-only and admit `genesis`.
@@ -561,8 +590,8 @@ impl ChainStore {
     /// closure wrote lands. There is no separate abort verb; an abort that
     /// the engine fails to complete is not lost either — redb latches the
     /// storage failure and refuses the next `begin_write` with
-    /// `StorageError::PreviousIo` (`redb-4.4.0/src/tree_store/page_store/cached_file.rs:200`,
-    /// held by its own test at `db.rs:2392`, read at the pinned source), which the next `write`
+    /// `StorageError::PreviousIo` (`redb-4.6.0/src/tree_store/page_store/cached_file.rs:221`,
+    /// held by its own test `transient_io_error`, `db.rs:2652`, read at the pinned source), which the next `write`
     /// surfaces as [`EngineError::BeginWrite`].
     ///
     /// `E` is any error the caller's closure may return, provided the
@@ -685,6 +714,11 @@ mod header_tests;
 #[path = "release_admission_tests.rs"]
 mod release_admission_tests;
 
+/// What an open reports while it works (RT-W14's start checkpoints).
+#[cfg(test)]
+#[path = "progress_tests.rs"]
+mod progress_tests;
+
 #[cfg(test)]
 #[path = "undo_tests.rs"]
 mod undo_tests;
@@ -734,8 +768,8 @@ mod edge_tests;
 mod prune_tests;
 
 #[cfg(test)]
-#[path = "shard_fill.rs"]
-mod shard_fill;
+#[path = "forged_fill.rs"]
+mod forged_fill;
 
 /// Where the proofs are verified: `form`, never `validate` (2026-10-16).
 #[cfg(test)]
@@ -776,6 +810,10 @@ mod archival_write_tests;
 #[cfg(test)]
 #[path = "slash_scan_bench_tests.rs"]
 mod slash_scan_bench_tests;
+
+/// The stores' read-only checks: nothing written, the open's refusals.
+#[cfg(test)]
+mod check_tests;
 
 #[cfg(test)]
 #[path = "alt_tests.rs"]

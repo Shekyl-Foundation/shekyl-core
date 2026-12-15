@@ -9,7 +9,6 @@ CEN-A7's per-block transaction-count bound is `10^6` (`shekyl_wire::READ_LEN_CAP
 `PRINCIPAL_STAKE_LIFECYCLE.md` §4a PR-row table: the dated UPDATE / Corrected chains accrete instead of resolving; PR-P4's row is the extreme case.
 The leaf-era archival data-scope schema (sets A/B/C, "B + C") survives outside its owner after `PDM-Q6` re-keyed `V3_STAKER_ARCHIVAL.md` §*Archival data scope* and its two declared consumers (`PUBLIC_NARRATIVE_FAQ.md`, `FOUNDATION_ARCHIVAL_DISCLOSURE.md`; #797).
 `CEN-L8`'s settlement clause has no production caller; census home is already the slash pass.
-`release_readiness` query (frozen §2 surface) deferred — blocker: persona addressing.
 `LmdbHashKey::from_bytes` / `Key::compare` still `expect` on redb's fixed-width promise.
 Collected-total earmark warning (§12.3 carve UX, ruled 2026-09-04 with the carve countersign).
 §12.3 carve UNMEASURED bound — rule-21 measurement obligation with a named expected resolution.
@@ -32,20 +31,16 @@ Round-2 stressnet re-pin of the failure-window `m`/`n` — must be JOINT with re
 Forfeited-claim record does not survive a wallet restart.
 Q11 zero-fee-input emission claim has no settlement evidence
 Enumerate the greenfield pending set: items whose only callers are tests
-GF-7 `stake_in` change-co-presence residual — shipped with a warning, not closed.
 Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.
 Wallet thin-market entry disclosure — the §13.2 re-disposition's build item.
 Solo address registry: decide (a registration tx type is genesis-only)
 Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)
 Daemon Axum: onion-as-remote-RPC docs + operator story
-Rust wallet stack: no Windows support (blocks Windows wallet [`WINDOWS_WALLET_SUPPORT.md`](design/WINDOWS_WALLET_SUPPORT.md)
 Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`
 Phase 4b: build concurrency permit stays 1 — raising it is a rule-21 reopen gated on anonymized segment fetch.
-GF4b-2 genesis gate — bond-post funding-input-count leak; `stake_in` single-structured-output funding must land before genesis.
 Block-height representation unification at the WI-2 anchoring seam
 External cryptographic review of the `FcmpMembershipOnly` soundness [`completed/FCMP_MEMBERSHIP_ONLY.md`](./completed/FCMP_MEMBERSHIP_ONLY.md)
 Emission leg: verify reward→identity binding is structural, not [`design/ARCHIVAL_FIREWALL_GATE6.md`](./design/ARCHIVAL_FIREWALL_GATE6.md)
-FCMP++ circuit: confirm `incomplete_add_pub` need not constrain `c` [`completed/SHEKYL_OXIDE_UNVENDOR.md`](./completed/SHEKYL_OXIDE_UNVENDOR.md)
 Corpus-freeze guards: align `address_derivation_freeze` error message [`rust/shekyl-crypto-pq/src/archival_p_freeze.rs`](../rust/shekyl-crypto-pq/src/archival_p_freeze.rs)
 Block-height-only `unlock_time`: native `Timelock`, a pruned-safe context-free ingestion validator, and daemon-side enforcement (flagged 2026-06-23, `feat/scan-refresh-wire-migration`).
 Repo-wide `RingCT`/`rct`/`RCT` → `CT` semantic sweep — a Shekyl tx is simply a confidential transaction (flagged 2026-06-22).
@@ -53,7 +48,6 @@ Store-backed / pruned-tree path assembly (CT-3 pre-flight F5, [`docs/completed/C
 `get_curve_tree_leaves` daemon endpoint + KAT (CT-3 R1-Q1 deferral [`docs/completed/CT3_SYNC.md`](./completed/CT3_SYNC.md)
 Rollback-adjacent frozen-`R_k` recheck on plain resume (CT-3c C1 disposition, 2026-06-12).
 Full all-segment frozen-`R_k` recheck (CT-3c bounded-check deferral, 2026-06-12).
-F41 constant-work-on-Conceal: invariant NAMED + enforcement DECOMPOSED (2c design round 2026-07-04, `DAEMON_SUBMIT_VERDICT.md` §3.1) — four implementation obligations open, and a hard ordering constraint.
 CT-2 Tier B reconstruct-root KATs (staked / non-coinbase maturity [`docs/completed/CT2_ROUND1_CLOSEOUT.md`](./completed/CT2_ROUND1_CLOSEOUT.md)
 CT-5 real-tree FCMP++ verify — deeper-tree + pin validation (depth-2 case [`docs/completed/DEPTH3_CURVE_TREE_CUTOVER.md`](completed/DEPTH3_CURVE_TREE_CUTOVER.md)
 Output-class numbering-equivalence re-verification (CT-5c X3 standing [`docs/completed/CT5C_ASSEMBLER_CUTOVER.md`](./completed/CT5C_ASSEMBLER_CUTOVER.md)
@@ -101,13 +95,12 @@ RandomX v2 algorithm-review gate (genesis release checklist)
 RandomX v2 mining floor-vs-ceiling asymmetry — Phases 1–3 parked after Phase 0.
 Miner template conformance vector (bless the interface, not a miner).
 `rust/shekyl-consensus` fold
-Promote 2c-emergent sub-PR design disciplines to project-level [`.cursor/rules/26-sub-pr-design-discipline.mdc`](../.cursor/rules/26-sub-pr-design-discipline.mdc)
+Promote 2c-emergent sub-PR design disciplines to project-level [`.cursor/rules/126-sub-pr-design-discipline.mdc`](../.cursor/rules/126-sub-pr-design-discipline.mdc)
 CL-7 forward-compat audit of trait-owned value/error types [`engine/error/send.rs`](../rust/shekyl-engine-core/src/engine/error/send.rs)
 `shekyl-tx-builder::SpendInput` derives plain `#[derive(Debug)]` over [`rust/shekyl-tx-builder/src/types.rs`](../rust/shekyl-tx-builder/src/types.rs)
 Migrate residual consensus-parity Keccak (`keccak256`) call sites to cSHAKE256 / [`shekyl_crypto_hash::keccak256`](../rust/shekyl-crypto-hash/src/lib.rs)
 Multisig FROST spend path needs the single-sig spend-path consensus fixes.
-Market-bond wallet entry — `first_stake`'s genesis posture cannot earn an emission.
-Shard assignment for market staking — the `NoShardsAvailable` stub's discharge.
+Market-bond wallet entry — `stake`'s genesis posture cannot earn an emission.
 F5 pruning inherits two constraints from the CompleteTree round
 The wallet-RPC server parses every request into a `serde_json::Value`
 Q11 balance-exclusion KAT — blob-boundary invariant arm
@@ -140,7 +133,6 @@ Audit FCMP++ integration for paired computations.
 Expose FCMP++ verification cache stats via daemon RPC (stressnet F14).
 Rust replacements for chaingen-deleted validation invariants.
 Coordinated `TestLedgerBuilder` test-infrastructure substrate [`LocalLedger::from_test_blocks(blocks: Vec<Block>) -> Self`](../rust/shekyl-engine-core/src/engine/local_ledger.rs)
-Define formal escalation policy for `shekyl-oxide` divergence [`docs/CI_BASELINE.md`](./CI_BASELINE.md)
 `WALLET_REWRITE_PLAN.md` systemic broken relative-link sweep.
 Retire the iai-callgrind→gungraun bench-flake bisect harness (spawned by the gungraun 0.19 migration, 2026-06-16; cause closed 2026-08-14).
 rand 0.9 migration and curve25519-dalek 5 cascade.
@@ -158,7 +150,6 @@ Relay: the `F'` region and §15's launch condition are one condition, and neithe
 Fleet: arm readouts must record the per-sample series, not a pooled summary — an instrument fix, not a data gap.
 Relay: `full_travel_probability`'s cross-check holds `fluff_return_ms` fixed, and `F'` is the axis the region derivation moves.
 Relay: `F'` may be per-POSTURE even though §89.2 correctly refused per-ZONE.
-Relay: populate the 48-cell Pi verification surface, then consume it per shape.
 Carry an anonymity-zone peer's endpoint in the handshake, and delete the `unknown()` sentinel with it.
 Sweep the tree for comparison tests built only from separately-constructed operands, adding an alias limb where one is missing.
 Extend PWD-B1's bucket to *every* dispatch — invoke and notify — and derive its four parameters.
@@ -166,13 +157,11 @@ Derive PWD-B2's timed-sync `min`/`jitter` split.
 Re-derive initial-sync verification cost at the Pi-4 floor now that C2-R1a has deleted `PER_BLOCK_CHECKPOINT`.
 Measure address volatility for ephemeral-per-boot onion endpoints (PWD-E8), then rule the acceptable dead fraction.
 Run the `ρ`/`g_max` sub-round (Q-10) deferred by PWD-I4.
-Daemon PQC phase-1 payload assembly duplicates [`20-rust-vs-cpp-policy`](completed/RULE_20_RUST_VS_CPP.md)
+Daemon PQC phase-1 payload assembly duplicates [`RULE_20_RUST_VS_CPP`](completed/RULE_20_RUST_VS_CPP.md)
 FCMP++ sender-side output verification — inherited `wallet2::sanity_check` [`16-architectural-inheritance`](../.cursor/rules/16-architectural-inheritance.mdc)
-Hardening-pass commit 8 follow-up: WalletPrefs round-trip property test (`2k.a2` deferred test).
 `shekyld` `fee_policy_version` daemon-side exposure.
 `ActivityMetric` producer actor (wallet-side coherent bundle).
 Daemon atomic activity snapshot RPC (conditional on RPC upstream).
-RandomX v2 `ExternalProject_Add`: per-`CONFIG` install path and `IMPORTED_LOCATION_<CONFIG>` for multi-config generators.
 The GUI dials its daemon with nothing said — and a dial that says nothing is constructible.
 `atomic_write_file` power-loss crash-injection tests.
 Wallet file metadata obfuscation (PR 6 §5.12 F5–F6).
@@ -207,7 +196,6 @@ Stage 5 — `ArchivalEngine` native actor build (simulation- gated).
 [Shard-visual floor re-run trigger](V3_SHARD_VISUALIZATION.md) — STANDING, never "done".
 Transport selection for the staker-archival path (gate 6 / networking; forward consideration, NOT yet scheduled).
 Soundness pass step 0: pin retrieval SLA per class (gate 4–6; soundness pass — upstream of L15).
-Foundation genesis-enumeration — legal / regulatory disclosure (gate 4–6; pre-genesis).
 Archiver seeding-path transport relaxation (gate 6 / firewall; soundness pass step 2).
 L14 read-credit soundness: per-(holder, shard), never shard-global (gate 4 / consensus crypto; soundness pass step 3).
 L15 diversity under location-hiding (gate 4–6 / architecture; soundness pass step 1 — conditional on step 0).
@@ -223,7 +211,6 @@ Daemon shard-fetch client (`SF-` round): sub-PR 1 BUILT 2026-09-13 as one PR sta
 `ChainView` has no recorded-body accessor (`PDM-Q3`'s instrument)
 Hardware-offload wallet capability.
 PQC multisig hardware-wallet integration / BIP-39 derivation parity.
-`monero-oxide` un-pin / 40-commit upstream merge.
 Offline schema-aware prune/copy tooling (rule-21 reversion clause).
 Horizontal scaling via stateless actor pools / signed actor-patch over staker P2P.
 Transaction replacement / fee-bump (RBF/CPFP-equivalent).

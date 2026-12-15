@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use shekyl_wire::transaction::{COINBASE_RESERVE, MIN_BLOCK_WEIGHT};
-use shekyl_wire::{Ct, Transaction};
+use shekyl_wire::Transaction;
 
 const WARMUP: usize = 5;
 const SAMPLES: usize = 100;
@@ -41,10 +41,14 @@ struct Timespec {
     tv_nsec: i64,
 }
 
+// glibc's `clock_gettime`, declared with its C signature;
+// `Timespec` is `struct timespec`'s layout on 64-bit Linux.
+#[allow(unsafe_code)]
 unsafe extern "C" {
     fn clock_gettime(clock_id: i32, tp: *mut Timespec) -> i32;
 }
 
+#[allow(unsafe_code)]
 fn cpu_now() -> u64 {
     let mut ts = Timespec {
         tv_sec: 0,
@@ -77,10 +81,7 @@ fn hex_bytes(s: &str) -> Vec<u8> {
 }
 
 fn fee_of(tx: &Transaction) -> u64 {
-    match &tx.ct {
-        Ct::Fcmp { fee, .. } => *fee,
-        Ct::Null(_) => panic!("the parity spend is an FCMP++ transaction"),
-    }
+    tx.fee().expect("the parity spend is an FCMP++ transaction")
 }
 
 #[test]

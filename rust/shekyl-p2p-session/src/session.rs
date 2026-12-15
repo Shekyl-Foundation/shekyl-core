@@ -23,10 +23,10 @@ use std::sync::Arc;
 use shekyl_capped_stream::Session;
 use shekyl_levin::{
     BucketReader, Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PortableMap,
-    Received, TimedSyncRequest, TimedSyncResponse, DEFAULT_MAX_PACKET_SIZE,
+    ReceiveCaps, Received, ResponseTxpoolComplement, TimedSyncRequest, TimedSyncResponse, TipCaps,
 };
 use shekyl_timing_engine::{Clock, OwnerClass};
-use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
+use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::handle::{Established, SendRefused};
@@ -42,6 +42,8 @@ pub(crate) enum Role {
     Inbound,
     Outbound {
         request: Vec<u8>,
+        /// The caps at the tip `request` advertises.
+        advertised: TipCaps,
         nonce: InFlightNonce,
         aim: DialAim,
         reply: oneshot::Sender<Result<DialOutcome, DialEnd>>,
@@ -109,16 +111,116 @@ pub(crate) async fn run<C: Clock + Clone + Send + Sync + 'static>(
     );
 }
 
+/// The tips a session advertised that its peer's relay gate may still be
+/// sending against (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5).
+///
+/// Every advertisement (the handshake, the answer to the peer's 1002, this
+/// session's own 1002) is held until the response to the first 1002 this
+/// session sends after it. Messages on a session arrive in order, so the
+/// peer answers that 1002 only after reading the advertisement, and what
+/// it sent against an older tip has arrived by then. A 1002 already
+/// outstanding when a tip is advertised does not release it: the peer may
+/// answer it before reading the newer one. The floor is the largest
+/// advertisement not yet released. A floor can stay up one timed-sync
+/// interval longer than the peer needs it; it never drops while a message
+/// sent against it can still arrive.
+///
+/// One own 1002 is outstanding at most (`send_timed_sync` waits for the
+/// response), so the held tips fold into three caps and nothing a peer
+/// sends grows the state.
+#[derive(Debug, Default)]
+struct Advertised {
+    /// The advertisements sent before the outstanding 1002, or all of them
+    /// when none is outstanding, that no response has released.
+    held: Option<TipCaps>,
+    /// This session's own 1002 while it is outstanding.
+    outstanding: Option<OutstandingSync>,
+}
+
+/// This session's own 1002, outstanding.
+#[derive(Debug)]
+struct OutstandingSync {
+    /// The caps at the tip it advertised.
+    sent: TipCaps,
+    /// The advertisements sent after it; its response does not release
+    /// them.
+    after: Option<TipCaps>,
+}
+
+/// The larger of each command's cap in `held` and `caps`.
+fn cover(held: Option<TipCaps>, caps: TipCaps) -> TipCaps {
+    held.map_or(caps, |held| held.covering(caps))
+}
+
+impl Advertised {
+    /// The outbound handshake request advertised the tip at `caps`.
+    const fn opened(caps: TipCaps) -> Self {
+        Self {
+            held: Some(caps),
+            outstanding: None,
+        }
+    }
+
+    /// A handshake response, or the answer to the peer's 1002, advertised
+    /// the tip at `caps`.
+    fn advertise(&mut self, caps: TipCaps) {
+        match &mut self.outstanding {
+            Some(sync) => sync.after = Some(cover(sync.after, caps)),
+            None => self.held = Some(cover(self.held, caps)),
+        }
+    }
+
+    /// This session's own 1002 advertised the tip at `caps`.
+    fn timed_sync_sent(&mut self, caps: TipCaps) {
+        let replaced = self.outstanding.replace(OutstandingSync {
+            sent: caps,
+            after: None,
+        });
+        // Never reached while `send_timed_sync` waits for the response. A
+        // replaced 1002's tips were sent before this one, so they are held
+        // until this one's response.
+        if let Some(sync) = replaced {
+            self.held = Some(cover(self.held, cover(sync.after, sync.sent)));
+        }
+    }
+
+    /// The response to this session's own 1002 arrived: the tips sent
+    /// before it are released, and it and those sent after it stay.
+    fn timed_sync_answered(&mut self) {
+        if let Some(sync) = self.outstanding.take() {
+            self.held = Some(cover(sync.after, sync.sent));
+        }
+    }
+
+    /// The caps a session reads under at this node's tip caps `now`.
+    fn floor(&self, now: TipCaps) -> TipCaps {
+        let held = cover(self.held, now);
+        self.outstanding
+            .as_ref()
+            .map_or(held, |sync| cover(sync.after, sync.sent).covering(held))
+    }
+}
+
 struct Task<'a, C: Clock + Clone> {
     shared: &'a Arc<Shared<C>>,
     id: SocketId,
     session: Session,
     reader: BucketReader,
+    /// The caps the reader applies once the session is established,
+    /// shared with the session's handle.
+    caps: Option<ReceiveCaps>,
+    /// The tips this session advertised that the peer's relay gate may
+    /// still decide by (§18.5): the reader never takes less than their caps.
+    advertised: Advertised,
     deadlines: Deadlines<C>,
     permits: Arc<Semaphore>,
     gap: Option<oneshot::Sender<()>>,
     state: State,
     connector: ConnectorId,
+    /// Bytes the transport delivered and the reader has not taken. A frame
+    /// can be larger than the ceiling in force; the reader takes a prefix,
+    /// the message is parsed, and the rest waits here.
+    unread: Vec<u8>,
 }
 
 impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
@@ -133,17 +235,57 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         let Ok(owner) = shared.timing.register(OwnerClass::TimedSync) else {
             return Err(role);
         };
+        let advertised = match &role {
+            Role::Outbound { advertised, .. } => Advertised::opened(*advertised),
+            Role::Inbound => Advertised::default(),
+        };
         Ok(Self {
             shared,
             id,
             session,
             reader: BucketReader::new(),
+            caps: None,
+            advertised,
             deadlines: Deadlines::new(owner),
             permits: Arc::new(Semaphore::new(SESSION_QUEUE_DEPTH)),
             gap,
             state: State::Handshaking(role),
             connector,
+            unread: Vec::new(),
         })
+    }
+
+    /// The tip caps this session reads under (`ARCHIVAL_SETTLEMENT_WRITER.md`
+    /// §18.5): those at this node's tip now, and never less than those at
+    /// any tip it advertised that the peer may still be sending against
+    /// ([`Advertised`]).
+    ///
+    /// The caps at a tip cover every block within the reorg cap below its
+    /// successor, so a tip that moved forward still covers a block sent
+    /// against the one before it. A reorg onto a shorter chain does not:
+    /// the caps drop at once, while the peer's relay gate still holds the
+    /// higher tip this session advertised and sends that chain's blocks.
+    /// Only this node's own tips set the floor; nothing a peer or a side
+    /// branch says raises it.
+    fn tip_caps(&self) -> TipCaps {
+        self.advertised.floor(self.shared.tip.borrow().caps)
+    }
+
+    /// Set the reader's tip caps to [`Self::tip_caps`] before it parses a
+    /// header. Called before every parse, not only when bytes are fed: one
+    /// delivery can carry several messages, and the tip can move while an
+    /// owner holds the first, so the next header, already cached, must
+    /// still be read at the caps in force when it is parsed.
+    fn refresh_tip_caps(&self) {
+        if let Some(caps) = &self.caps {
+            caps.set_tip(self.tip_caps());
+        }
+    }
+
+    /// Hand the reader as much of [`Self::unread`] as the ceiling allows.
+    /// The bytes arrived after any claim a peer sent them against.
+    fn feed_unread(&mut self) -> Result<(), shekyl_levin::Error> {
+        self.reader.feed_pending(&mut self.unread)
     }
 
     /// Arm the opening deadline and send the opening request, then read
@@ -196,45 +338,50 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                 }
             };
             let received = loop {
+                self.refresh_tip_caps();
                 match self.reader.next_message() {
                     Ok(Some(received)) => break received,
                     Ok(None) => {}
                     Err(error) => {
                         tracing::debug!(id = ?self.id, ?error, "levin framing error");
-                        self.close(self.form_end());
+                        self.close(self.framing_end(&error));
                         return Stop::Told;
                     }
                 }
-                tokio::select! {
-                    biased;
-                    () = stop.notified() => return Stop::Told,
-                    wake = self.deadlines.owner().wait_wake_async() => {
-                        if wake.is_err() {
-                            return Stop::Told;
+                if self.unread.is_empty() {
+                    tokio::select! {
+                        biased;
+                        () = stop.notified() => return Stop::Told,
+                        wake = self.deadlines.owner().wait_wake_async() => {
+                            if wake.is_err() {
+                                return Stop::Told;
+                            }
+                            self.on_wake(false);
+                            if let State::Closing = self.state {
+                                return Stop::Told;
+                            }
+                            continue;
                         }
-                        self.on_wake(false);
-                        if let State::Closing = self.state {
-                            return Stop::Told;
+                        frame = self.session.recv() => {
+                            let Some(frame) = frame else {
+                                // The connector closed the inbound end and
+                                // stored what it saw, or nothing.
+                                let end = self
+                                    .session
+                                    .stored_end()
+                                    .unwrap_or_else(|| {
+                                        self.shared.stream_end(self.connector, StreamEnd::PeerClosed)
+                                    });
+                                return Stop::Observed(end);
+                            };
+                            self.unread = frame;
                         }
                     }
-                    frame = self.session.recv() => {
-                        let Some(frame) = frame else {
-                            // The connector closed the inbound end and
-                            // stored what it saw, or nothing.
-                            let end = self
-                                .session
-                                .stored_end()
-                                .unwrap_or_else(|| {
-                                    self.shared.stream_end(self.connector, StreamEnd::PeerClosed)
-                                });
-                            return Stop::Observed(end);
-                        };
-                        if let Err(error) = self.reader.feed(&frame) {
-                            tracing::debug!(id = ?self.id, ?error, "levin framing error");
-                            self.close(self.form_end());
-                            return Stop::Told;
-                        }
-                    }
+                }
+                if let Err(error) = self.feed_unread() {
+                    tracing::debug!(id = ?self.id, ?error, "levin framing error");
+                    self.close(self.framing_end(&error));
+                    return Stop::Told;
                 }
             };
             self.dispatch(received, permit);
@@ -254,6 +401,18 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             State::Handshaking(Role::Inbound) | State::Established(_) | State::Closing => {
                 handshake::form_failure()
             }
+        }
+    }
+
+    /// The end a Levin framing error carries. What it is evidence of is
+    /// [`Self::form_end`]'s for the session's state, whichever error it
+    /// was; the D12 cause beside it is the error's own where it has one
+    /// (`handshake::framing_kind`), and the form end's otherwise.
+    fn framing_end(&self, error: &shekyl_levin::Error) -> DialEnd {
+        let form = self.form_end();
+        match handshake::framing_kind(error) {
+            Some(kind) => DialEnd::new(form.failure(), CloseCause::new(kind)),
+            None => form,
         }
     }
 
@@ -336,7 +495,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             return;
         }
         let tip = self.shared.tip.borrow().clone();
-        let Some(bucket) = handshake::timed_sync_request_bucket(tip) else {
+        let Some(bucket) = handshake::timed_sync_request_bucket(tip.sync) else {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
@@ -344,6 +503,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
+        self.advertised.timed_sync_sent(tip.caps);
         let now = self.deadlines.now();
         let timeout = ticks(self.shared.config.intervals.invoke_timeout);
         self.deadlines.set_invoke(after(now, timeout));
@@ -403,6 +563,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     aim,
                     reply,
                     request: _,
+                    advertised: _,
                 },
                 Command::Handshake,
                 Shape::Response,
@@ -437,11 +598,15 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                 return;
             }
             NonceTake::Probe { minted_at } => {
-                let arrived_at = self.deadlines.now();
+                // The sleep total, then the tick. A sleep between the two
+                // reads is not in the total, so the age counted later
+                // includes it. The tick first would leave that sleep out.
+                let (arrived_at, asleep) = self.deadlines.owner().clock().asleep_then_now();
                 if let Some(probes) = &self.shared.owners.probes {
                     probes.probe_arrived(ProbeArrival {
                         minted_at,
                         arrived_at,
+                        asleep,
                     });
                 }
                 self.close(DialEnd::local_close_after_channel());
@@ -460,7 +625,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         // The response goes ahead of anything an owner may send.
         let tip = self.shared.tip.borrow().clone();
         let disclosure = self.shared.owners.peers.disclosure(self.connector);
-        let Some(bucket) = handshake::response_bucket(network_id, tip, disclosure) else {
+        let Some(bucket) = handshake::response_bucket(network_id, tip.sync, disclosure) else {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
@@ -468,6 +633,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
+        self.advertised.advertise(tip.caps);
         self.deadlines.clear_handshake();
         let Some(session) = self.establish() else {
             return;
@@ -539,8 +705,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// The handshake completed: lift the ingress cap, fire the gap, mark
     /// the row, tell the owners, draw the first timed sync.
     fn establish(&mut self) -> Option<Established> {
-        let session = self.shared.establish(self.id)?;
-        self.reader.complete_handshake(DEFAULT_MAX_PACKET_SIZE);
+        let caps = ReceiveCaps::new(self.tip_caps());
+        let session = self.shared.establish(self.id, caps.clone())?;
+        self.reader.complete_handshake(caps.clone());
+        self.caps = Some(caps);
         if let Some(gap) = self.gap.take() {
             // A connector that no longer waits is one that closed the
             // channel; the row's end says so.
@@ -593,6 +761,17 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     Err(_) => self.close(handshake::form_failure()),
                 }
             }
+            (Command::ResponseTxpoolComplement, Shape::Notification) => {
+                match ResponseTxpoolComplement::load(&payload) {
+                    Ok(reply) => {
+                        self.shared
+                            .owners
+                            .relay
+                            .txpool_refill(session, reply, Taken::new(permit))
+                    }
+                    Err(_) => self.close(handshake::form_failure()),
+                }
+            }
             (Command::NewCompactBlock, Shape::Notification) => {
                 self.to_sync(session, SyncInbound::NewCompactBlock(payload), permit)
             }
@@ -625,6 +804,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             (
                 Command::NewTransactions
                 | Command::GetTxpoolComplement
+                | Command::ResponseTxpoolComplement
                 | Command::NewCompactBlock
                 | Command::RequestCompactMissingTx
                 | Command::RequestHeaders
@@ -679,7 +859,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         };
         let tip = self.shared.tip.borrow().clone();
         let disclosure = self.shared.owners.peers.disclosure(self.connector);
-        let Some(bucket) = handshake::timed_sync_response_bucket(tip, disclosure) else {
+        let Some(bucket) = handshake::timed_sync_response_bucket(tip.sync, disclosure) else {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
@@ -687,6 +867,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.unsent(&refused);
             return;
         }
+        // The peer reads this tip from here, but what it sent before
+        // reading it may still be on the wire: the tip joins the floor.
+        self.advertised.advertise(tip.caps);
         self.shared.owners.sync.claim(
             session,
             request.payload_data,
@@ -713,6 +896,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             return;
         };
         self.deadlines.clear_invoke();
+        // The peer answered after reading everything sent before our 1002:
+        // the tips advertised before it are released.
+        self.advertised.timed_sync_answered();
         let TimedSyncResponse {
             payload_data,
             local_peerlist_new,

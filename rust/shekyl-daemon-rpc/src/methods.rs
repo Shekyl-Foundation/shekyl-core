@@ -44,8 +44,6 @@ pub mod codes {
     /// No transaction with that id on the chain or in the pool the caller
     /// may see.
     pub const TX_MISSING: &str = "tx.missing";
-    /// The pool's file faulted; there is no pool until a restart.
-    pub const TXPOOL_RETIRED: &str = "txpool.retired";
     /// No curve tree at that height.
     pub const CURVE_MISSING: &str = "curve.missing";
     /// A seed this node does not hold, or one above the tip.
@@ -262,7 +260,7 @@ pub const RESTRICTED_BLOCK_HEADER_RANGE: u64 = 1000;
 /// How many transactions a bounded connection may name in one call.
 pub const RESTRICTED_TRANSACTIONS_COUNT: usize = 100;
 /// How many key images a bounded connection may name in one call.
-pub const RESTRICTED_SPENT_KEY_IMAGES_COUNT: usize = 5000;
+pub use shekyl_rpc_types::wire::chain::MAX_SPENT_KEY_IMAGES as RESTRICTED_SPENT_KEY_IMAGES_COUNT;
 
 /// The refusal a read about peers earns from a daemon started offline: it
 /// has nothing to describe by configuration (IG-Q85). `offline` on
@@ -656,6 +654,7 @@ pub(crate) mod tests {
                     bundle_references: Vec::new(),
                     bundle_bodies: Vec::new(),
                     draws: Some(2),
+                    archival_cumulative: Some(shekyl_types::ArchivalLength::from_raw(40_000)),
                 }),
                 chain_height,
             })

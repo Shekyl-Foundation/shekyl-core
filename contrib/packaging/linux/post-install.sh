@@ -3,13 +3,18 @@
 # --after-install / --after-upgrade), once pre-install.sh has refused any
 # shekyl account that is a login.
 #
-# It applies what the package declares: the account (shekyl.sysusers) and
-# /etc/shekyl (shekyl.tmpfiles); places each network's settings file when
+# It applies what the package declares: the daemon's and the tunnel's
+# accounts (shekyl.sysusers) and /etc/shekyl and /etc/shekyl-tunnel
+# (shekyl.tmpfiles); places each network's settings file when
 # none is there; then reloads systemd so the units it ships (shekyld@.service,
-# shekyl.slice and the tunnel's) are known. It neither enables, starts nor
-# restarts the daemon: the operator runs `systemctl enable --now
+# shekyl.slice and the tunnel's) are known. The wallet server's user unit,
+# shekyl-wallet-rpc@.service in /usr/lib/systemd/user, needs no reload here:
+# an account's own manager reads it when that account enables it. It neither
+# enables, starts nor restarts the daemon: the operator runs `systemctl enable --now
 # shekyld@<network>` and, after an upgrade, `systemctl restart
-# shekyld@<network>`.
+# shekyld@<network>`. It enrolls no one: a package script has no
+# installing user to read a key from (RT-W14 D4), so it prints the one
+# command an administrator runs once the node answers.
 set -e
 
 systemd-sysusers shekyl.conf
@@ -32,3 +37,11 @@ done
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
 fi
+
+echo "shekyl: start a network's node with: sudo systemctl enable --now shekyld@<network>"
+echo "shekyl: as the wallet's account, print its fingerprint with:" \
+    "shekyl-cli [--network <network>] rpc key show" \
+    "(shekyl-cli [--network <network>] rpc key create makes the key if there is none)"
+echo "shekyl: once the node runs, enroll it with:" \
+    "sudo shekyl-cli [--network <network>] rpc client add <fingerprint> wallet"
+echo "shekyl: leave --network out on mainnet, the default; name any other network"

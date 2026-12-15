@@ -6,12 +6,11 @@
 //! The wallet's **operator alarm channel** (OA-1) — the surface a human reads
 //! when a guarantee the wallet cannot restore by itself has been lost.
 //!
-//! Producers already publish alarm-shaped state and nothing consumes it.
-//! `ARCHIVAL_BOND_2D2_SP_T0_TOR.md` §3c calls
-//! [`TorPosture::Degraded`](shekyl_tor_control_wallet::service::TorPosture::Degraded) "the
-//! operator-alarm hook (rule 82)" and specifies how an alarm layer must render
-//! it — and no alarm layer exists. This module is that layer, and
-//! [`tor_posture`] is its first producer.
+//! Producers publish alarm-shaped state: the persona's transport posture
+//! ([`TorPosture::Degraded`](shekyl_p_host::TorPosture::Degraded)) is the
+//! operator-alarm hook (rule 82) for its Tor. This module is the layer that
+//! renders such state for an operator, and [`tor_posture`] is its first
+//! producer.
 //!
 //! # Why this is not a `DiagnosticSink`
 //!
@@ -27,7 +26,7 @@
 //!
 //! # A snapshot, not a stream — because absence of events is silence
 //!
-//! The channel's primary surface is a [`watch`] of [`AlarmBoard`], not an event
+//! The channel's primary surface is a [`tokio::sync::watch`] of [`AlarmBoard`], not an event
 //! stream, and that is forced by one requirement: a check that is **not
 //! currently running** must read as *disarmed*, never as healthy. A stream
 //! cannot express that — a disarmed check emits nothing, and so does a healthy
@@ -35,12 +34,29 @@
 //! the only shape in which "we are not watching this right now" is a value the
 //! operator can be shown rather than an absence they must infer.
 //!
+//! For the same reason the board holds a row for **every** condition from the
+//! moment it exists, disarmed as [`DisarmedReason::Unreported`] until that
+//! condition's producer first reports (rule 43). A reader never meets a missing
+//! row, so it can never render one as "all clear".
+//!
+//! # A check that stops must say so, even when it cannot
+//!
+//! A producer that stops cleanly says why, then [`CheckGuard::defuse`]s its
+//! guard (or settles it, which writes the reason and defuses).
+//! One that panics or is aborted cannot, and its rows would stay armed and
+//! quiet, which reads as healthy for as long as the board lives. The guard
+//! closes that: when it drops still armed, every row it watches that is still
+//! armed is disarmed as [`DisarmedReason::CheckStopped`]. Which rows those
+//! are is [`AlarmCondition::watch`]: one condition names one watch, a guard
+//! is one [`CheckOwner`], and a second guard cannot be named for the same
+//! row.
+//!
 //! # Latching is what makes a *coalescing* channel safe
 //!
-//! A [`watch`] keeps only the latest value, so a raise and a clear inside one
+//! A [`tokio::sync::watch`] keeps only the latest value, so a raise and a clear inside one
 //! tick collapse to nothing. For an [`AlarmLifetime::Episode`] that is correct
-//! and deliberate — coalescing a flap *is* the §3c "render
-//! `Degraded ∪ Ready{recovering}` as one continuous incident" rule. For a
+//! and deliberate — coalescing a flap *is* the "a degraded transport and
+//! the restarts inside it are one continuous incident" rule. For a
 //! condition whose observable clears while the damage stands, losing the edge
 //! would lose the only report of it. [`AlarmLifetime::LatchedRederived`] closes
 //! that: when the producer reports the condition gone, the alarm moves to
@@ -67,29 +83,25 @@
 //! re-raise every tick, it is simpler" edit reintroduces the leak this
 //! paragraph forbids.
 //!
-//! # What the tor control [`EventSink`](shekyl_tor_control_wallet::service::EventSink) is not
+//! # What Tor's control events are not
 //!
-//! It is **not** this channel's input. The daemon's supervisor subscribes and
-//! takes those events into its own inbox. The wallet does not: its production
-//! value for `WalletTorControlConfig::events` is
-//! [`EventSink::unsubscribed`](shekyl_tor_control_wallet::service::EventSink::unsubscribed),
-//! and SP-T0 §3b's retraction of the wallet subscription stands. (`ControlReply`
-//! is also a raw, deliberately forensic surface — "parse it, never log it" —
-//! not an alarm vocabulary.) The alarm input is the posture watch, which is
-//! where the supervisor's liveness policy actually publishes.
+//! They are **not** this channel's input. The persona's Tor instance takes
+//! them into its own inbox and decides from them; raw control replies are a
+//! forensic surface ("parse it, never log it"), not an alarm vocabulary.
+//! The alarm input is the posture watch, which is where the instance's
+//! verdict on its own transport is published.
 
 #![forbid(unsafe_code)]
 
 pub mod cadence;
 pub mod disk;
+pub mod onion;
 pub mod serve_health;
 pub mod serve_set;
+pub mod serving_awake;
+pub mod serving_persona;
+pub mod serving_start;
 pub mod tor_posture;
-
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use tokio::sync::watch;
 
 /// A condition the wallet watches on the operator's behalf.
 ///
@@ -98,11 +110,30 @@ use tokio::sync::watch;
 /// than [`OperatorAlarm`]: several alarms can describe the same condition
 /// (the vanguard set has three distinct integrity faults), and an operator
 /// looking at "is my guard topology intact" wants one row, not three.
-#[non_exhaustive]
+///
+/// Exhaustive on purpose, as are [`Arming`], [`DisarmedReason`],
+/// [`OperatorAlarm`] and [`DegradedCause`]: the wallet RPC's projection
+/// matches every variant, so a new one does not compile until it has its wire
+/// keyword. The crate is not published, so there is no embedder outside this
+/// workspace for whom an added variant would be a silent break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AlarmCondition {
-    /// Whether the wallet's tor transport is up and staying up (§3c).
+    /// Whether the persona's tor transport is up and staying up (§3c).
+    ///
+    /// The persona's, because it is the only Tor a wallet runs: the principal
+    /// has none, and its own traffic goes through its daemon (Rick,
+    /// 2026-11-28).
     TransportLiveness,
+    /// Whether challengers can reach this persona's onion.
+    ///
+    /// Its own condition rather than a [`Self::TransportLiveness`] reading:
+    /// a Tor that is up and staying up can still hold an onion nobody can
+    /// reach — its descriptor gone from the directories, its uploads
+    /// refused, another process publishing the same key — and a persona
+    /// nobody can reach loses its passes and then its bond. Written by
+    /// [`onion`], from the verdict the persona's Tor instance gives its
+    /// host.
+    OnionReachability,
     /// Whether the persona's vanguard set — the guard topology behind every
     /// circuit it builds — is intact and will survive a restart.
     VanguardIntegrity,
@@ -173,6 +204,284 @@ pub enum AlarmCondition {
     /// key. Its own condition: every other staking row is about timeliness
     /// or a counterparty, and this one is about the key.
     PendingFundsIntegrity,
+    /// Whether the wallet knows which one persona serves
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4): the bonded persona with no matched
+    /// Release and no persisted stop.
+    ///
+    /// When the record names two, the wallet serves neither, because two
+    /// onions from one wallet link its personas, and says so here rather
+    /// than leaving a staked wallet silently idle.
+    ServingPersona,
+    /// Whether the serving host's start is going ahead.
+    ///
+    /// A host starts only once the wallet's daemon gives a tip to gate on
+    /// (`SINGLE_STAKE_ENTRY.md` §4.4): a persona that published its onion
+    /// with no tip would answer every check of its stake with a refusal.
+    /// While the start is held nothing serves, and every serving row reads
+    /// not-serving, which does not say why. This row does. Its own
+    /// condition because it is live exactly while the host is down, where
+    /// [`Self::ServeHealth`] is watched only while one is up.
+    ServingStart,
+    /// Whether this machine has stayed awake while its persona served.
+    ///
+    /// A sleeping machine answers no check of the stake, and the checks it
+    /// missed are not seen by anything else on this board: the host was not
+    /// running to count them. Its own condition because the alarm stands
+    /// until the epoch it happened in settles, through every healthy
+    /// reading of the rows beside it, and through the host stopping.
+    ServingAwake,
+}
+
+/// Who watches a row.
+///
+/// One condition has one watch ([`AlarmCondition::watch`]). The cadence
+/// driver's rows share a loop guard and differ by which leg parks them.
+/// Every other watch is its own guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowWatch {
+    /// The cadence driver. `park` is the leg that writes
+    /// [`DisarmedReason::DriverLegParked`] when it panics.
+    /// [`CadencePark::Loop`] is the driver's own chain-progress tick: no
+    /// leg parks it, and the loop guard is what disarms it.
+    Cadence(CadencePark),
+    /// The serving task: its serve-set row, whether its start is held, and
+    /// whether the machine slept under it.
+    ServeSet,
+    /// The disk probe.
+    Disk,
+    /// The health probe.
+    Health,
+    /// The persona's tor translator. Transport liveness and the guard set.
+    Tor,
+    /// The wallet's open, which reads the sealed record once. No task runs
+    /// it, so no [`CheckGuard`] covers it, and a host going down does not
+    /// change which persona the record names.
+    Open,
+    /// The onion producer: whether the checks of the stake can reach it.
+    Onion,
+}
+
+/// Which cadence leg parks a cadence row when that leg panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CadencePark {
+    /// The loop's chain-progress tick. The loop guard covers it. No leg does.
+    Loop,
+    /// The epoch-claim leg: the backlog and the forfeit floor.
+    Claim,
+    /// The pending-outcome leg.
+    Outcomes,
+}
+
+/// The task that holds one [`CheckGuard`].
+///
+/// Coarser than [`RowWatch`]: every cadence park is the one loop guard,
+/// and each other watch is its own guard. A guard is named by this, never
+/// by a caller-built list of rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckOwner {
+    /// The cadence driver's loop.
+    Cadence,
+    /// The serving task.
+    ServeSet,
+    /// The disk probe.
+    Disk,
+    /// The health probe.
+    Health,
+    /// The persona's tor translator.
+    Tor,
+    /// The onion producer.
+    Onion,
+}
+
+impl AlarmCondition {
+    /// Every condition, in the board's order: the order a reader shows them
+    /// in, and the order [`AlarmBoard::conditions`] yields them.
+    ///
+    /// The length is the variant count (`variants_cover_the_board`). A new
+    /// condition does not compile until [`Self::watch`] names its owner, and
+    /// `every_condition_is_listed_once` does not compile until it has a place
+    /// here.
+    pub const ALL: &[Self] = &[
+        Self::TransportLiveness,
+        Self::OnionReachability,
+        Self::VanguardIntegrity,
+        Self::ServeSetIntegrity,
+        Self::ServingDiskHeadroom,
+        Self::ServeHealth,
+        Self::ChainProgress,
+        Self::EpochClaim,
+        Self::ClaimForfeiture,
+        Self::PendingFundsIntegrity,
+        Self::ServingPersona,
+        Self::ServingStart,
+        Self::ServingAwake,
+    ];
+
+    /// How many conditions there are: the length of [`Self::ALL`], and the
+    /// length of the board's row array.
+    pub const COUNT: usize = Self::ALL.len();
+
+    /// This condition's row: its place in [`Self::ALL`].
+    ///
+    /// The place is the match, pinned to [`Self::ALL`] by
+    /// `every_condition_is_listed_once`. It is not the variant's
+    /// discriminant, so reordering the enum declaration does not move a row.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::TransportLiveness => 0,
+            Self::OnionReachability => 1,
+            Self::VanguardIntegrity => 2,
+            Self::ServeSetIntegrity => 3,
+            Self::ServingDiskHeadroom => 4,
+            Self::ServeHealth => 5,
+            Self::ChainProgress => 6,
+            Self::EpochClaim => 7,
+            Self::ClaimForfeiture => 8,
+            Self::PendingFundsIntegrity => 9,
+            Self::ServingPersona => 10,
+            Self::ServingStart => 11,
+            Self::ServingAwake => 12,
+        }
+    }
+
+    /// The check that watches this row, or `None` when no producer exists.
+    /// Every row has one today. A new condition does not compile until it
+    /// names its watch here.
+    #[must_use]
+    pub const fn watch(self) -> Option<RowWatch> {
+        match self {
+            Self::ChainProgress => Some(RowWatch::Cadence(CadencePark::Loop)),
+            Self::EpochClaim | Self::ClaimForfeiture => Some(RowWatch::Cadence(CadencePark::Claim)),
+            Self::PendingFundsIntegrity => Some(RowWatch::Cadence(CadencePark::Outcomes)),
+            // The serving task holds the start and hears the wake.
+            Self::ServeSetIntegrity | Self::ServingStart | Self::ServingAwake => {
+                Some(RowWatch::ServeSet)
+            }
+            Self::ServingDiskHeadroom => Some(RowWatch::Disk),
+            Self::ServeHealth => Some(RowWatch::Health),
+            Self::TransportLiveness | Self::VanguardIntegrity => Some(RowWatch::Tor),
+            Self::ServingPersona => Some(RowWatch::Open),
+            Self::OnionReachability => Some(RowWatch::Onion),
+        }
+    }
+
+    /// The guard that covers this row, or `None` when [`Self::watch`] is
+    /// `None` or [`RowWatch::Open`], which no task runs.
+    #[must_use]
+    pub const fn check_owner(self) -> Option<CheckOwner> {
+        match self.watch() {
+            Some(RowWatch::Cadence(_)) => Some(CheckOwner::Cadence),
+            Some(RowWatch::ServeSet) => Some(CheckOwner::ServeSet),
+            Some(RowWatch::Disk) => Some(CheckOwner::Disk),
+            Some(RowWatch::Health) => Some(CheckOwner::Health),
+            Some(RowWatch::Tor) => Some(CheckOwner::Tor),
+            Some(RowWatch::Onion) => Some(CheckOwner::Onion),
+            Some(RowWatch::Open) | None => None,
+        }
+    }
+
+    /// The serving task writes not-serving on this row before the host is up
+    /// and after it is gone.
+    ///
+    /// A new [`RowWatch`] does not compile until it says whether that sweep
+    /// covers it. Cadence rows are the driver's. A row with no watch stays
+    /// [`DisarmedReason::Unreported`].
+    #[must_use]
+    pub const fn covered_when_host_down(self) -> bool {
+        match self.watch() {
+            Some(
+                RowWatch::ServeSet
+                | RowWatch::Disk
+                | RowWatch::Health
+                | RowWatch::Tor
+                | RowWatch::Onion,
+            ) => true,
+            Some(RowWatch::Cadence(_) | RowWatch::Open) | None => false,
+        }
+    }
+}
+
+/// The rows one guard or one cadence leg covers.
+///
+/// Built from [`AlarmCondition::watch`]. Callers do not assemble the list.
+#[derive(Clone, Copy, Debug)]
+pub struct WatchedRows {
+    rows: [Option<AlarmCondition>; AlarmCondition::COUNT],
+    len: usize,
+}
+
+impl WatchedRows {
+    /// No rows.
+    pub const NONE: Self = Self {
+        rows: [None; AlarmCondition::COUNT],
+        len: 0,
+    };
+
+    /// The cadence rows `park` names.
+    #[must_use]
+    pub fn parked_by(park: CadencePark) -> Self {
+        Self::collect(
+            AlarmCondition::ALL
+                .iter()
+                .copied()
+                .filter(move |condition| condition.watch() == Some(RowWatch::Cadence(park))),
+        )
+    }
+
+    /// The rows `owner`'s guard disarms.
+    #[must_use]
+    pub fn owned_by(owner: CheckOwner) -> Self {
+        Self::collect(
+            AlarmCondition::ALL
+                .iter()
+                .copied()
+                .filter(move |condition| condition.check_owner() == Some(owner)),
+        )
+    }
+
+    fn collect(iter: impl Iterator<Item = AlarmCondition>) -> Self {
+        let mut out = Self::NONE;
+        for condition in iter {
+            out.rows[out.len] = Some(condition);
+            out.len += 1;
+        }
+        out
+    }
+}
+
+impl IntoIterator for WatchedRows {
+    type Item = AlarmCondition;
+    type IntoIter = WatchedRowsIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        WatchedRowsIter {
+            rows: self.rows,
+            at: 0,
+            len: self.len,
+        }
+    }
+}
+
+/// Yields the filled prefix of a [`WatchedRows`].
+#[derive(Clone, Debug)]
+pub struct WatchedRowsIter {
+    rows: [Option<AlarmCondition>; AlarmCondition::COUNT],
+    at: usize,
+    len: usize,
+}
+
+impl Iterator for WatchedRowsIter {
+    type Item = AlarmCondition;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.at >= self.len {
+            return None;
+        }
+        let row = self.rows[self.at].take();
+        self.at += 1;
+        row
+    }
 }
 
 /// Whether a condition's tripwire can currently fire.
@@ -180,11 +489,6 @@ pub enum AlarmCondition {
 /// The reason this is on the board at all: a check that cannot fire and a check
 /// that fired clean are both *quiet*, and rendering them the same way is how a
 /// stopped watchdog reads as good news.
-///
-/// `#[non_exhaustive]` to match [`DisarmedReason`]: the set of ways a check can
-/// be off grows as producers arrive, and an embedder living outside this
-/// workspace would otherwise take a compile break it gets no warning about here.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arming {
     /// The check is running; a raised alarm for this condition means the
@@ -199,19 +503,17 @@ pub enum Arming {
 ///
 /// Bounded tags, no free text: this reaches a user-facing surface (rule 82) and
 /// the set of ways a check can be off is a design fact, not a message.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisarmedReason {
-    /// There is no live tor incarnation to report on. Vanguard state is
-    /// observable only on
-    /// [`TorPosture::Ready`](shekyl_tor_control_wallet::service::TorPosture::Ready) — the
-    /// `warning` field exists on that variant and nowhere else — so while tor
-    /// is starting, bootstrapping, retrying or degraded, the wallet genuinely
-    /// does not know whether the guard topology is intact.
+    /// No route is up to report on. Vanguard state is observable only on
+    /// [`TorPosture::Ready`](shekyl_p_host::TorPosture::Ready) — the
+    /// `warning` field exists on that variant and nowhere else — so while Tor
+    /// is starting or degraded, the wallet genuinely does not know whether
+    /// the guard topology is intact.
     TransportNotReady,
-    /// The tor supervisor is gone: its posture channel closed, which §3c
-    /// defines as the clean-shutdown signal. Nothing is being watched, and
-    /// nothing will be until a supervisor is spawned again.
+    /// The persona's Tor instance is gone: it was stopped, or its posture
+    /// channel closed. Nothing is being watched, and nothing will be until
+    /// a host is started again.
     TransportStopped,
     /// The wallet is still catching up to the chain, so the serve-set staleness
     /// tripwire is not armed.
@@ -235,7 +537,7 @@ pub enum DisarmedReason {
     DiskUnreadable,
     /// No serving host is running — the launch standoff has not elapsed,
     /// start failed, or the host has been torn down. Distinct from
-    /// [`Self::TransportStopped`]: that one is the tor supervisor's
+    /// [`Self::TransportStopped`]: that one is the Tor instance's
     /// channel closing; this one is the serving lifecycle itself.
     NotServing,
     /// The cadence-driver leg observing this condition panicked and was
@@ -244,6 +546,28 @@ pub enum DisarmedReason {
     /// read as a healthy one). The remedy is a wallet reopen after the
     /// panic's cause is understood.
     DriverLegParked,
+    /// No check is reporting on this condition: its producer has not started,
+    /// stopped cleanly with the wallet's driver, or there is none in this
+    /// build. Every row starts here.
+    ///
+    /// The value that replaces a missing row (rule 43). A non-staker's
+    /// serving rows stay here for the whole session, and so does
+    /// every serving row until a host starts.
+    Unreported,
+    /// The check watching this condition ended without disarming it — a
+    /// panic, or a task aborted mid-flight — so the row was disarmed for it by
+    /// its [`CheckGuard`]. Distinct from [`Self::DriverLegParked`], which the
+    /// driver reports itself for a leg it caught; this one is the backstop for
+    /// a check nothing caught. The remedy is a wallet reopen.
+    CheckStopped,
+    /// The onion's first check has not come back: it is not offered yet, it
+    /// is published and no probe has returned, or a probe returned and no
+    /// directory could be counted beside it. Not a finding either way, and
+    /// never the clean state. It lasts at most the bound a healthy instance
+    /// checks within; past it the row raises
+    /// [`OnionFault::Unchecked`](shekyl_tor_status::OnionFault::Unchecked)
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8).
+    FirstCheckPending,
 }
 
 /// How a raised alarm's **observable** behaves once the condition is raised.
@@ -256,8 +580,8 @@ pub enum DisarmedReason {
 ///
 /// `#[non_exhaustive]` **deliberately**, and this is the one place it is a
 /// prediction rather than a hedge: the reopening criterion on
-/// [`AlarmLifetime::LatchedRederived`] names a third class that is expected to
-/// arrive with the serving conditions. An embedder that matches exhaustively
+/// [`AlarmLifetime::LatchedRederived`] names a further class, durable
+/// acknowledgment, that is expected to arrive with the serving conditions. An embedder that matches exhaustively
 /// today would break in its own repository, where nothing in this workspace's
 /// gates would warn it.
 #[non_exhaustive]
@@ -268,6 +592,13 @@ pub enum AlarmLifetime {
     /// incident in place, so one fault is one incident however many times it is
     /// observed.
     Episode,
+    /// An [`Self::Episode`] about what its check sees **now**, so it also
+    /// leaves the board when its row is disarmed, whatever disarms it: the
+    /// producer, the host's not-serving report, or a check that stopped.
+    /// Once the check cannot look, the finding is about a moment that has
+    /// passed, and a live alarm whose age no longer moves would read as a
+    /// standing fault. The disarm reason is then what the row says.
+    WhileWatched,
     /// The observable can clear while the consequence stands, so the alarm is
     /// **held** after the producer reports the condition gone, until an
     /// operator acknowledges it — **and** the producer re-detects the condition
@@ -296,18 +627,17 @@ pub enum AlarmLifetime {
 /// because *which* fault it is decides what the operator does about it
 /// (rule 82) — reinstalling a rejected tor bundle and waiting out a bootstrap
 /// timeout are not the same instruction.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatorAlarm {
-    /// §3c: the restart limit tripped (or a trust failure occurred) and the
-    /// supervisor is retrying at the backoff cap. **Not terminal** — there is
-    /// no give-up state — so this is "a human should look", not "the transport
-    /// is finished".
+    /// The persona's Tor instance holds Tor, or runs it with a fault named.
+    /// **Not terminal** while the instance runs — it keeps working on the
+    /// fault — so this is "a human should look", not "the transport is
+    /// finished". The terminal causes are [`DegradedCause::Ended`] and
+    /// [`DegradedCause::Unproven`].
     TransportDegraded {
-        /// The most recent failure, or `None` when the episode was already open
-        /// before this translator attached to the posture channel and the
-        /// failure that opened it was published before anyone was listening.
-        /// Reporting the incident without a cause beats reporting nothing.
+        /// What the instance names, or `None` for a cause this build does
+        /// not know. Reporting the incident without a cause beats reporting
+        /// nothing.
         cause: Option<DegradedCause>,
     },
     /// Persisted vanguard state was unusable, so the set was **drawn fresh**.
@@ -511,6 +841,85 @@ pub enum OperatorAlarm {
         /// Accept-loop errors this tick.
         accept_errors: u64,
     },
+    /// The serving endpoint turned connections away at its in-flight cap
+    /// this tick. A check of the stake that arrives then is turned away
+    /// with the rest, and the onion row shows it only as a missed probe
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 9), so the cap has its own
+    /// cause here. Ranked last: each of the other three names a fault with
+    /// a remedy, and a persona at its cap is still serving.
+    ServeCapacityFull {
+        /// Connections turned away this tick.
+        refused: u64,
+    },
+    /// The checks of the stake cannot reach this persona's onion, or the
+    /// instance has stopped checking whether they can
+    /// ([`OnionFault::Unchecked`](shekyl_tor_status::OnionFault::Unchecked),
+    /// which is not a finding that they cannot). Carries no address and no
+    /// time but the age.
+    OnionUnreachable {
+        /// Why, in the vocabulary the node's status uses.
+        cause: shekyl_tor_status::OnionFault,
+        /// How long this has stood, in seconds, when the producer last
+        /// read it.
+        age: u64,
+    },
+    /// The wallet's record names more than one persona to serve: each is
+    /// bonded, none has a matched Release, and none has a persisted stop
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). The wallet serves none of them. No
+    /// correct history reaches it: a second persona's post waits for the
+    /// first's onion to drop (SV-Q7), which follows the first's persisted
+    /// stop, so the record is defective and the operator reports it.
+    ServingPersonaAmbiguous {
+        /// How many personas the record names.
+        candidates: u64,
+    },
+    /// The serving host's start is held: the wallet's daemon gives no tip
+    /// to gate on, so the persona's onion stays down
+    /// (`SINGLE_STAKE_ENTRY.md` §4.4). Nothing is damaged by the hold; what
+    /// it costs is the checks of the stake that find no onion, which is
+    /// what an onion with no tip behind it would cost as well. Ends at the
+    /// first reading of a daemon that is following the chain.
+    ServingHeld {
+        /// What the daemon last said, or that it could not be read.
+        cause: HoldCause,
+    },
+    /// This machine slept while its persona was bonded and serving. Checks
+    /// of the stake during the sleep, and just after it, found nothing to
+    /// answer them, and missed checks can cost an epoch's reward.
+    ///
+    /// It stands until the epoch the machine woke in has settled: that
+    /// settlement is the one the missed checks are judged in, and after it
+    /// there is nothing left to tell. **Episode, and not
+    /// [`AlarmLifetime::LatchedRederived`]:** nothing re-detects a past
+    /// sleep at the next start, so a latch here would be the only record,
+    /// which that class forbids. A wallet restarted before the settlement
+    /// loses the alarm with the process.
+    SleptWhileServing {
+        /// The settlement epoch the machine woke in, by the first reading of
+        /// the daemon after the wake. `None` until that reading: the wallet
+        /// does not yet know where the chain is.
+        epoch: Option<u64>,
+    },
+}
+
+/// Why a serving host's start is held ([`OperatorAlarm::ServingHeld`]).
+///
+/// The daemon's own statements, one tag each, and the case in which it made
+/// none. Not collapsed: the operator's next step differs for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldCause {
+    /// The daemon runs with its network off.
+    Offline,
+    /// The daemon knows it is not on the heaviest chain it has seen, and
+    /// says its own remedy in its log.
+    Degraded,
+    /// The daemon has not caught up with the chain since it started.
+    Syncing,
+    /// The daemon has no peer to learn the chain from.
+    NoPeers,
+    /// The wallet could not read its daemon: it is not running, not
+    /// reachable, or its reply was not one this wallet reads.
+    Unread,
 }
 
 impl OperatorAlarm {
@@ -574,7 +983,23 @@ impl OperatorAlarm {
             // them from the counters alone.
             | Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
-            | Self::ServeListenerFailing { .. } => AlarmLifetime::Episode,
+            | Self::ServeListenerFailing { .. }
+            | Self::ServeCapacityFull { .. }
+            // Nothing was damaged: the wallet served neither persona. Each
+            // open re-derives it from the sealed record, and the reading
+            // after a stop is persisted clears it.
+            | Self::ServingPersonaAmbiguous { .. }
+            // Ends at the first reading of a daemon that follows the chain.
+            | Self::ServingHeld { .. }
+            // Ends when the epoch the machine woke in settles. Nothing
+            // re-detects a past sleep at a start, so it cannot latch (see
+            // the variant).
+            | Self::SleptWhileServing { .. } => AlarmLifetime::Episode,
+            // Ends when a probe comes back through the onion with the
+            // directories holding its descriptor, or on a disarm reason
+            // (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 6): no route, the
+            // first check pending, the host down, the check stopped.
+            Self::OnionUnreachable { .. } => AlarmLifetime::WhileWatched,
         }
     }
 
@@ -599,404 +1024,42 @@ impl OperatorAlarm {
             Self::ReservationSpentElsewhere { .. } => AlarmCondition::PendingFundsIntegrity,
             Self::ServeSigningRefused { .. }
             | Self::ServeLookupsFailing { .. }
-            | Self::ServeListenerFailing { .. } => AlarmCondition::ServeHealth,
+            | Self::ServeListenerFailing { .. }
+            | Self::ServeCapacityFull { .. } => AlarmCondition::ServeHealth,
+            Self::OnionUnreachable { .. } => AlarmCondition::OnionReachability,
+            Self::ServingPersonaAmbiguous { .. } => AlarmCondition::ServingPersona,
+            Self::ServingHeld { .. } => AlarmCondition::ServingStart,
+            Self::SleptWhileServing { .. } => AlarmCondition::ServingAwake,
         }
     }
 }
 
-/// Why the tor supervisor entered its degraded episode.
-///
-/// One tag per [`ServiceFailure`](shekyl_tor_control_wallet::service::ServiceFailure) variant,
-/// deliberately not collapsed — see [`OperatorAlarm`].
-#[non_exhaustive]
+/// Why the persona's transport is degraded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DegradedCause {
-    /// The SP-T0c binary gate refused the tor binary, or discovery found none.
-    /// Retries continue at the slow trust cadence and will keep failing until
-    /// the operator reinstalls the pinned bundle — the one cause where waiting
-    /// is definitely not the fix.
-    BinaryRejected,
-    /// The control channel failed.
-    ControlChannelFailed,
-    /// Tor bootstrapped but reported no TCP SOCKS listener — a usable-looking
-    /// tor with nothing to dial.
-    NoSocksListener,
-    /// Tor did not reach bootstrap 100% within the deadline.
-    BootstrapTimeout,
-    /// The incarnation (actor or child process) died.
-    Exited,
-    /// A supervisor-internal fault — not a tor failure.
-    Internal,
-    /// The persona's onion service could not be published, so the full serving
-    /// posture was never reached on that incarnation.
-    OnionPublishFailed,
-    /// Pinning or rotating the vanguard set failed, which is refused rather
-    /// than published as a weaker serving posture.
-    VanguardsFailed,
+    /// The fault the Tor instance names: the kinds of the node's own Tor
+    /// status, one tag each and deliberately not collapsed — see
+    /// [`OperatorAlarm`].
+    Named(shekyl_p_host::TransportFault),
+    /// The instance ended by itself, or did not start, for this reason.
+    /// Not a fault of Tor's, and waiting does not mend it: nothing in this
+    /// process starts the instance again.
+    Ended(shekyl_p_host::InstanceFault),
+    /// A serving host stopped and nothing proves its Tor has gone, so no
+    /// host starts in this process again
+    /// (`TOR_PERSONA_HOST_ROUND.md` §1.2). The remedy is to restart the
+    /// program: its Tor ends with the process.
+    Unproven,
 }
 
-/// Identifies one continuous incident.
-///
-/// Needed because the board coalesces: a subscriber that samples
-/// `Degraded → Ready{recovering} → Degraded` cannot otherwise tell one
-/// continuing incident from a re-raise, and §3c requires exactly that
-/// distinction ("render as **one continuous incident** (no flapping)"). It is
-/// also what makes [`OperatorAlarms::acknowledge`] safe against a race: an
-/// acknowledgment names the incident the operator actually looked at, so it
-/// cannot silently dismiss a newer one that opened in between.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct IncidentId(u64);
+mod board;
 
-impl IncidentId {
-    /// The raw counter value, for rendering and correlation only.
-    #[must_use]
-    pub fn get(self) -> u64 {
-        self.0
-    }
-}
-
-/// An alarm on the [`AlarmBoard`] — either currently live on its condition's
-/// row, or sitting in the acknowledgment queue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RaisedAlarm {
-    alarm: OperatorAlarm,
-    incident: IncidentId,
-}
-
-impl RaisedAlarm {
-    /// What is wrong.
-    #[must_use]
-    pub fn alarm(self) -> OperatorAlarm {
-        self.alarm
-    }
-
-    /// Which continuous incident this is. Stable across an episode's
-    /// interruptions; a new incident means a genuinely new fault.
-    #[must_use]
-    pub fn incident(self) -> IncidentId {
-        self.incident
-    }
-
-    /// The condition this alarm reports on.
-    #[must_use]
-    pub fn condition(self) -> AlarmCondition {
-        self.alarm.condition()
-    }
-
-    /// This alarm's lifetime class.
-    #[must_use]
-    pub fn lifetime(self) -> AlarmLifetime {
-        self.alarm.lifetime()
-    }
-}
-
-/// One condition's row on the board: whether it is being watched, and what is
-/// wrong with it **right now**.
-///
-/// At most one live alarm, because that is what the producers can report — the
-/// tor supervisor's `warning` is one `Option<ServiceWarning>` and its
-/// `Degraded` is one state, so "two things wrong with this condition
-/// simultaneously" is not an observation any producer can make. Faults that
-/// happened and are awaiting acknowledgment are **not** here; see
-/// [`AlarmBoard::unacknowledged`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConditionState {
-    arming: Arming,
-    live: Option<RaisedAlarm>,
-}
-
-impl ConditionState {
-    /// Whether this condition's tripwire can currently fire.
-    #[must_use]
-    pub fn arming(self) -> Arming {
-        self.arming
-    }
-
-    /// The alarm live on this condition right now, if any.
-    #[must_use]
-    pub fn live(self) -> Option<RaisedAlarm> {
-        self.live
-    }
-}
-
-/// The operator-visible snapshot: every watched condition with its arming and
-/// its live alarm, plus the queue of resolved faults awaiting acknowledgment.
-///
-/// An empty board means **nothing is being watched yet**, not that everything
-/// is fine: rows appear when a producer starts reporting. A consumer that
-/// renders "all clear" for a board with no rows has made the mistake this
-/// module exists to prevent.
-///
-/// # Why the acknowledgment queue is not a per-condition field
-///
-/// A live alarm is a *status* — it belongs to a condition, and there is one of
-/// it. A resolved latch is a *fact awaiting acknowledgment*, and several can be
-/// outstanding at once: the vanguard set has three distinct integrity faults on
-/// one [`AlarmCondition`], of which one latches, so a per-condition slot would
-/// have to choose between the re-draw the operator has not seen yet and the
-/// unrelated fault that happened afterwards. Keeping them in separate shapes is
-/// what makes that choice not exist.
-///
-/// It also makes two properties structural rather than checked. A latch
-/// survives its condition being disarmed, because it does not live on the
-/// condition's row. And [`OperatorAlarms::acknowledge`] cannot be used to
-/// silence a fault that is still happening, because a live alarm is not in the
-/// queue to be acknowledged.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct AlarmBoard {
-    conditions: BTreeMap<AlarmCondition, ConditionState>,
-    unacknowledged: Vec<RaisedAlarm>,
-}
-
-impl AlarmBoard {
-    /// One condition's row, or `None` if no producer has reported it yet.
-    #[must_use]
-    pub fn condition(&self, condition: AlarmCondition) -> Option<ConditionState> {
-        self.conditions.get(&condition).copied()
-    }
-
-    /// Every reported condition, in a stable order.
-    pub fn conditions(&self) -> impl Iterator<Item = (AlarmCondition, ConditionState)> + '_ {
-        self.conditions.iter().map(|(c, s)| (*c, *s))
-    }
-
-    /// Every currently-live alarm, in a stable order.
-    pub fn live(&self) -> impl Iterator<Item = (AlarmCondition, RaisedAlarm)> + '_ {
-        self.conditions
-            .iter()
-            .filter_map(|(c, s)| s.live.map(|r| (*c, r)))
-    }
-
-    /// Faults whose condition has cleared but which have not been acknowledged.
-    ///
-    /// Only [`AlarmLifetime::LatchedRederived`] alarms reach here — an
-    /// [`AlarmLifetime::Episode`] leaves the board when its condition clears.
-    /// Ordered oldest incident first: this is a queue a human works through, and
-    /// the fault they have been unaware of longest is the one to show first.
-    #[must_use]
-    pub fn unacknowledged(&self) -> &[RaisedAlarm] {
-        &self.unacknowledged
-    }
-
-    /// Nothing live and nothing outstanding. **Not** the same as an empty board
-    /// — see the type docs.
-    #[must_use]
-    pub fn is_quiet(&self) -> bool {
-        self.unacknowledged.is_empty() && self.conditions.values().all(|s| s.live.is_none())
-    }
-
-    /// The row this condition should have, created armed-and-quiet if absent.
-    fn entry(&mut self, condition: AlarmCondition) -> &mut ConditionState {
-        self.conditions.entry(condition).or_insert(ConditionState {
-            arming: Arming::Armed,
-            live: None,
-        })
-    }
-}
-
-/// The alarm channel: producers write, the embedder subscribes.
-///
-/// Held behind an [`Arc`](std::sync::Arc) by whoever spawns producers. Writes
-/// are `pub(crate)` — the vocabulary is public so an embedder can render and
-/// match on it, but raising an alarm is a statement about a condition the
-/// wallet observed, and the observation sites are in this crate.
-#[derive(Debug)]
-pub struct OperatorAlarms {
-    board: watch::Sender<AlarmBoard>,
-    next_incident: AtomicU64,
-}
-
-impl Default for OperatorAlarms {
-    fn default() -> Self {
-        Self {
-            board: watch::Sender::new(AlarmBoard::default()),
-            next_incident: AtomicU64::new(1),
-        }
-    }
-}
-
-impl OperatorAlarms {
-    /// A channel with an empty board.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Subscribe to the board.
-    ///
-    /// The receiver's initial value is the current board, so a late subscriber
-    /// sees open incidents immediately rather than waiting for the next change
-    /// — the property that makes a snapshot channel safe to attach to at any
-    /// time.
-    #[must_use]
-    pub fn subscribe(&self) -> watch::Receiver<AlarmBoard> {
-        self.board.subscribe()
-    }
-
-    /// The board as it stands.
-    #[must_use]
-    pub fn board(&self) -> AlarmBoard {
-        self.board.borrow().clone()
-    }
-
-    /// Acknowledge a resolved fault, removing it from the acknowledgment queue.
-    ///
-    /// Returns `false`, changing nothing, when no outstanding fault carries that
-    /// [`IncidentId`]. Naming the incident is what makes an acknowledgment apply
-    /// to the fault the operator actually read: one that arrived while they were
-    /// reading cannot be dismissed unseen.
-    ///
-    /// **This is not a mute button, and that is structural rather than
-    /// enforced.** A fault that is still happening is live on its condition's
-    /// row and is not in this queue at all, so there is nothing here to
-    /// acknowledge it with. Silencing a live fault is a UI concern; an embedder
-    /// that wants it must implement muting, not tell the board an operator
-    /// handled something they did not.
-    ///
-    /// [`AlarmLifetime::Episode`] alarms are never acknowledgeable for the same
-    /// structural reason: they leave the board when their condition clears, so
-    /// they never enter the queue.
-    pub fn acknowledge(&self, incident: IncidentId) -> bool {
-        let mut applied = false;
-        self.board.send_if_modified(|board| {
-            let Some(at) = board
-                .unacknowledged
-                .iter()
-                .position(|r| r.incident == incident)
-            else {
-                return false;
-            };
-            board.unacknowledged.remove(at);
-            applied = true;
-            true
-        });
-        applied
-    }
-
-    /// Whether this condition currently has a live alarm.
-    ///
-    /// For producers that must distinguish "continue the open incident" from
-    /// "open one" without disturbing the incident's payload — see
-    /// [`tor_posture`], where a translator attaching mid-episode has no failure
-    /// to report but must not leave the board reading healthy.
-    pub(crate) fn is_live(&self, condition: AlarmCondition) -> bool {
-        self.board
-            .borrow()
-            .condition(condition)
-            .is_some_and(|s| s.live.is_some())
-    }
-
-    /// Mark a condition's tripwire as able to fire.
-    pub(crate) fn arm(&self, condition: AlarmCondition) {
-        self.set_arming(condition, Arming::Armed);
-    }
-
-    /// Mark a condition's tripwire as unable to fire, and say why.
-    ///
-    /// Does **not** touch the acknowledgment queue, and cannot: a latched fault
-    /// does not live on the condition's row, so losing the ability to re-observe
-    /// a condition can no longer discard the record of what it already did.
-    pub(crate) fn disarm(&self, condition: AlarmCondition, reason: DisarmedReason) {
-        self.set_arming(condition, Arming::Disarmed(reason));
-    }
-
-    /// Report a condition as live.
-    ///
-    /// Opens an incident if none is live for this condition. If one is live for
-    /// the **same** alarm, the payload is updated in place and the incident id
-    /// is kept — that is the "one fault, one incident" rule, and it is why a
-    /// producer may call this every tick without leaking a cadence. A
-    /// *different* alarm on the same condition replaces what is live, because a
-    /// producer reporting B is reporting that A is no longer what is wrong.
-    ///
-    /// Replacing what is **live** never discards an outstanding fault: those are
-    /// in the acknowledgment queue, which this does not touch except to *reclaim*
-    /// a recurrence. A latched fault that is re-reported is the same unfixed
-    /// problem observed again — `LatchedRederived` means exactly that the
-    /// producer re-detects it on every start — so it returns to live carrying
-    /// its original [`IncidentId`] rather than queueing a duplicate beside
-    /// itself.
-    pub(crate) fn raise(&self, alarm: OperatorAlarm) {
-        let condition = alarm.condition();
-        self.board.send_if_modified(|board| {
-            // A recurrence of something still awaiting acknowledgment: take it
-            // back out of the queue and keep its incident.
-            let reclaimed = board
-                .unacknowledged
-                .iter()
-                .position(|r| r.alarm == alarm)
-                .map(|at| board.unacknowledged.remove(at).incident);
-
-            let state = board.entry(condition);
-            match state.live {
-                Some(live) if same_fault(live.alarm, alarm) => {
-                    if live.alarm == alarm && reclaimed.is_none() {
-                        return false;
-                    }
-                    state.live = Some(RaisedAlarm {
-                        alarm,
-                        incident: live.incident,
-                    });
-                    true
-                }
-                _ => {
-                    let incident = reclaimed.unwrap_or_else(|| {
-                        IncidentId(self.next_incident.fetch_add(1, Ordering::Relaxed))
-                    });
-                    state.live = Some(RaisedAlarm { alarm, incident });
-                    true
-                }
-            }
-        });
-    }
-
-    /// Report a condition as no longer live.
-    ///
-    /// An [`AlarmLifetime::Episode`] alarm leaves the board. A
-    /// [`AlarmLifetime::LatchedRederived`] one moves to the acknowledgment
-    /// queue: the producer saying "it is fine now" is exactly the moment the
-    /// evidence disappears, so it is the last moment at which dropping the
-    /// report would be safe.
-    pub(crate) fn clear(&self, condition: AlarmCondition) {
-        self.board.send_if_modified(|board| {
-            let Some(state) = board.conditions.get_mut(&condition) else {
-                return false;
-            };
-            let Some(live) = state.live.take() else {
-                return false;
-            };
-            match live.lifetime() {
-                AlarmLifetime::Episode => true,
-                AlarmLifetime::LatchedRederived => {
-                    // Queue order is incident order, and incidents are minted
-                    // monotonically, so pushing keeps oldest-first.
-                    board.unacknowledged.push(live);
-                    true
-                }
-            }
-        });
-    }
-
-    fn set_arming(&self, condition: AlarmCondition, arming: Arming) {
-        self.board.send_if_modified(|board| {
-            let state = board.entry(condition);
-            if state.arming == arming {
-                return false;
-            }
-            state.arming = arming;
-            true
-        });
-    }
-}
-
-/// Whether two alarms are the *same fault* — same variant, payload aside.
-///
-/// The payload is deliberately excluded: `TransportDegraded`'s cause is updated
-/// on every failed retry, and a fresher cause for a fault that never stopped is
-/// not a new fault.
-fn same_fault(a: OperatorAlarm, b: OperatorAlarm) -> bool {
-    std::mem::discriminant(&a) == std::mem::discriminant(&b)
-}
+pub use board::{AlarmBoard, CheckGuard, ConditionState, IncidentId, OperatorAlarms, RaisedAlarm};
+/// Why a persona's Tor instance ended or did not start
+/// ([`DegradedCause::Ended`]).
+pub use shekyl_p_host::InstanceFault;
+/// The fault a degraded transport names ([`DegradedCause::Named`]).
+pub use shekyl_p_host::TransportFault;
 
 // Test suite extracted so NEW_FILE_CAP / the 1k review bar measure the
 // vocabulary and board, not their tests. Same pattern as the engine

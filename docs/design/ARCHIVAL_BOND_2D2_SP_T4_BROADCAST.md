@@ -224,8 +224,9 @@ re-submit." The submitter therefore maps **any** transport error to
   while the caller gets no value — unlike the principal (hyper) path, which stops
   driving on drop. So the 2c consumer **must not** wrap `submit` in a cancelling
   combinator, or must treat a cancelled submit as ambiguous (same as a returned
-  `DaemonAmbiguous`); the reservation's synchronous `in_flight` flip before the
-  `await` already yields that retained-ambiguous posture.
+  `DaemonAmbiguous`); the dispatch save before the `await`, and the drop guard
+  that hands a dropped submit's send to the send journal at its dispatch
+  height, already yield that posture.
 
 ---
 

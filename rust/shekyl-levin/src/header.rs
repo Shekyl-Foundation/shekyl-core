@@ -20,13 +20,6 @@ pub const HEADER_SIZE: usize = 29;
 /// The only protocol version Shekyl speaks (`LEVIN_PROTOCOL_VER_1`).
 pub const PROTOCOL_VERSION_1: u32 = 1;
 
-/// Packet-size limit before the p2p handshake completes (256 KiB).
-pub const INITIAL_MAX_PACKET_SIZE: u64 = 256 * 1024;
-
-/// Packet-size limit after the handshake (100 MB, base 10 — the C++
-/// `LEVIN_DEFAULT_MAX_PACKET_SIZE`).
-pub const DEFAULT_MAX_PACKET_SIZE: u64 = 100_000_000;
-
 /// The header's 32-bit flag word. Unknown bits are preserved verbatim so a
 /// decode/encode round-trip is byte-identical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

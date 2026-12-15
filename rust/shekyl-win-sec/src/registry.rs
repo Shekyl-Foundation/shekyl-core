@@ -3,9 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A service's rendezvous record on Windows: a value under
-//! `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18), always in the
-//! 64-bit view (`KEY_WOW64_64KEY`).
+//! A service's rendezvous record on Windows: a value under its network's
+//! subkey of `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18; one
+//! subkey per network, RT-W14 D3), always in the 64-bit view
+//! (`KEY_WOW64_64KEY`). The key's path is `shekyl-rpc-rendezvous`'s.
 //!
 //! A world-readable file can be held open by any local account without
 //! delete sharing, and then nothing can replace or remove it: a local
@@ -37,10 +38,6 @@ use windows_sys::Win32::System::Registry::{
 
 use crate::dacl::{is_platform_principal, read_descriptor, ADMINISTRATORS, SYSTEM};
 use crate::sid::current_user_sid;
-
-/// The key under `HKEY_LOCAL_MACHINE` that holds a service's rendezvous
-/// records, one value per network and instance.
-pub const RENDEZVOUS_KEY: &str = r"SOFTWARE\Shekyl\Rendezvous";
 
 /// Everyone.
 const EVERYONE: &str = "S-1-1-0";
@@ -109,8 +106,8 @@ pub struct RendezvousKey {
 }
 
 impl RendezvousKey {
-    /// The key `subkey` under `HKEY_LOCAL_MACHINE`: [`RENDEZVOUS_KEY`], or a
-    /// test's own.
+    /// The key `subkey` under `HKEY_LOCAL_MACHINE`: a network's subkey of
+    /// `shekyl-rpc-rendezvous`'s `RENDEZVOUS_KEY`, or a test's own.
     #[must_use]
     pub fn new(subkey: &str) -> Self {
         Self {
@@ -189,6 +186,7 @@ impl RendezvousKey {
     /// # Errors
     ///
     /// The key could not be opened for writing, or the value not set.
+    #[allow(unsafe_code)]
     pub fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let key = self.open(KEY_SET_VALUE)?;
         let name = wide(name);
@@ -206,6 +204,7 @@ impl RendezvousKey {
     /// # Errors
     ///
     /// The key could not be opened or the value read.
+    #[allow(unsafe_code)]
     pub fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let key = match self.open(KEY_QUERY_VALUE) {
             Ok(key) => key,
@@ -262,6 +261,7 @@ impl RendezvousKey {
     /// # Errors
     ///
     /// The key could not be opened or the value not removed.
+    #[allow(unsafe_code)]
     pub fn remove(&self, name: &str) -> io::Result<()> {
         let key = match self.open(KEY_SET_VALUE) {
             Ok(key) => key,
@@ -277,6 +277,7 @@ impl RendezvousKey {
         status(rc)
     }
 
+    #[allow(unsafe_code)]
     fn open(&self, access: u32) -> io::Result<Key> {
         let subkey = wide(&self.subkey);
         let mut key: HKEY = std::ptr::null_mut();
@@ -300,6 +301,7 @@ impl RendezvousKey {
 struct Key(HKEY);
 
 impl Drop for Key {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: an open handle `RegOpenKeyExW` returned, closed once.
         unsafe { RegCloseKey(self.0) };
@@ -337,6 +339,7 @@ impl ScratchKey {
     /// The descriptor does not parse, or the key cannot be created (an
     /// unelevated session).
     #[must_use]
+    #[allow(unsafe_code)]
     pub fn new(test: &str, sddl: &str) -> Self {
         use windows_sys::Win32::System::Registry::{
             RegCreateKeyExW, KEY_READ, REG_OPTION_NON_VOLATILE,
@@ -401,6 +404,7 @@ impl ScratchKey {
 
 #[cfg(any(test, feature = "test-utils"))]
 impl Drop for ScratchKey {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         use windows_sys::Win32::System::Registry::RegDeleteKeyExW;
         let subkey = wide(&self.0.subkey);

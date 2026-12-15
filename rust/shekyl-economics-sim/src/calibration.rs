@@ -14,11 +14,13 @@
 //! ([`crate::fee_model::FeeModel::admission_rate`]: the production relay floor
 //! on the lattice, or the control arm's unrounded figure), so the lever is the ratio
 //! `archival_len / weight` over the shapes the builder accepts
-//! (`1..=MAX_INPUTS` × `1..=MAX_OUTPUTS`). That ratio is **maximised by
+//! (`1..=MAX_INPUTS` × `MIN_NON_COINBASE_OUTPUTS..=MAX_OUTPUTS`, CEN-I1's
+//! floor on the outputs). That ratio is **maximised by
 //! inputs, not outputs**: each input carries a hybrid PQC authorisation
 //! (prunable) and a share of the FCMP proof (prunable), while each output's
 //! bytes are mostly the unprunable prefix the fee pays for and the shard does
-//! not count. So the shape is **`MAX_INPUTS`-in / 1-out** — the reverse of the
+//! not count. So the shape is **`MAX_INPUTS`-in /
+//! `MIN_NON_COINBASE_OUTPUTS`-out** — the reverse of the
 //! J-segment era's 1-in / 16-out *leaf* stuffer, which inflated a count of
 //! outputs that the operand no longer measures. It is **not** a
 //! black-marble/decoy construct: FCMP++ has no rings; nothing here poisons a
@@ -28,7 +30,7 @@
 //! computed over every shape at the chain's depth, so if a wire change moved
 //! the balance the model would follow it. The one-shot (binding, attacker-
 //! favouring) cost uses that shape alone; a *sustained* campaign cannot — it
-//! consumes `MAX_INPUTS − 1` outputs per transaction, and outputs are
+//! consumes `MAX_INPUTS − MIN_NON_COINBASE_OUTPUTS` outputs per transaction, and outputs are
 //! conserved — so [`sustained_stuffer_cost_per_shard_atomic`] prices the
 //! cheapest producer/consumer **cycle** whose net output balance is zero, and
 //! the reports carry both.
@@ -45,8 +47,8 @@
 use serde::{Serialize, Serializer};
 use shekyl_curve_tree::segment::outputs_per_node;
 use shekyl_tx_weight::{
-    converge_weight_fee, converge_weight_fee_by, predict_archival_len, predict_weight, InputCount,
-    OutputCount, MAX_OUTPUTS, MAX_TREE_DEPTH,
+    converge_weight_fee, converge_weight_fee_by, legal_shapes_at, predict_archival_len,
+    predict_weight, InputCount, OutputCount, SpendLayers, MAX_TREE_DEPTH,
 };
 use shekyl_types::SHARD_LENGTH;
 
@@ -214,7 +216,13 @@ impl Shape {
     #[must_use]
     pub fn tx_weight(self, tree_depth: u8, rate: PerByteRate) -> Option<u64> {
         let fee = self.tx_fee_atomic(tree_depth, rate)?;
-        u64::try_from(predict_weight(self.n_in, self.n_out, tree_depth, fee)).ok()
+        u64::try_from(predict_weight(
+            self.n_in,
+            self.n_out,
+            spend_layers(tree_depth).as_proof(),
+            fee,
+        ))
+        .ok()
     }
 
     /// The fee one transaction of this shape pays at `tree_depth`.
@@ -228,14 +236,19 @@ impl Shape {
     pub fn tx_fee_atomic(self, tree_depth: u8, rate: PerByteRate) -> Option<u64> {
         let rate_per_weight = rate.atomic();
         match rate.pricer() {
-            FeePricer::Lattice(relay) => {
-                converge_weight_fee_by(self.n_in, self.n_out, tree_depth, 0, |weight| {
-                    relay.quantize(weight, rate_per_weight)
-                })
-            }
-            FeePricer::Unrounded => {
-                converge_weight_fee(rate_per_weight, self.n_in, self.n_out, tree_depth)
-            }
+            FeePricer::Lattice(relay) => converge_weight_fee_by(
+                self.n_in,
+                self.n_out,
+                spend_layers(tree_depth).as_proof(),
+                0,
+                |weight| relay.quantize(weight, rate_per_weight),
+            ),
+            FeePricer::Unrounded => converge_weight_fee(
+                rate_per_weight,
+                self.n_in,
+                self.n_out,
+                spend_layers(tree_depth).as_proof(),
+            ),
         }
     }
 
@@ -243,7 +256,7 @@ impl Shape {
     /// `tree_depth` — what the operand counts.
     #[must_use]
     pub fn archival_bytes(self, tree_depth: u8) -> u64 {
-        predict_archival_len(self.n_in, self.n_out, tree_depth) as u64
+        predict_archival_len(self.n_in, self.n_out, spend_layers(tree_depth).as_proof()) as u64
     }
 
     /// Outputs created minus outputs consumed: positive for a producer,
@@ -253,24 +266,27 @@ impl Shape {
         self.n_out.get() as i64 - self.n_in.get() as i64
     }
 
-    /// `"8-in/1-out"`, for the reports.
+    /// `"8-in/2-out"`, for the reports.
     #[must_use]
     pub fn label(self) -> String {
         format!("{}-in/{}-out", self.n_in.get(), self.n_out.get())
     }
 }
 
-/// Every shape the builder accepts, `1..=MAX_INPUTS` × `1..=MAX_OUTPUTS`. The
-/// input cap is read off the bounded type (it is crate-internal to the
-/// predictor by design); clamping `usize::MAX` lands on it.
-pub(crate) fn all_shapes() -> impl Iterator<Item = Shape> {
-    let max_in = InputCount::clamped(usize::MAX).get();
-    (1..=max_in).flat_map(move |i| {
-        (1..=MAX_OUTPUTS).map(move |o| Shape {
-            n_in: InputCount::clamped(i),
-            n_out: OutputCount::clamped(o),
-        })
-    })
+/// The depth a spend in this sim proves under.
+///
+/// The chain's layer count can be one, and a one-layer tree has nothing to
+/// spend. The spend, its shape, and its weight all use the shallowest mineable
+/// tree. A depth past the protocol maximum is a bug in the depth map.
+pub(crate) fn spend_layers(tree_depth: u8) -> SpendLayers {
+    SpendLayers::at_least_shallowest(tree_depth)
+        .expect("the sim's depth stays within the protocol maximum")
+}
+
+/// Every shape consensus can mine at `layers`, read from the wire's
+/// legal-shape function (`ICD-R1`).
+pub(crate) fn all_shapes(layers: SpendLayers) -> impl Iterator<Item = Shape> {
+    legal_shapes_at(layers).map(|(n_in, n_out)| Shape { n_in, n_out })
 }
 
 /// Fee per archival byte of `shape` at `tree_depth`, as a rational
@@ -293,7 +309,7 @@ fn cheaper(a: (u128, u128), b: (u128, u128)) -> bool {
 /// `None` when no shape's fee fits in `u64`.
 #[must_use]
 pub fn stuffer_shape(tree_depth: u8, rate: PerByteRate) -> Option<Shape> {
-    all_shapes()
+    all_shapes(spend_layers(tree_depth))
         .filter_map(|s| fee_per_archival(s, tree_depth, rate).map(|ratio| (s, ratio)))
         .fold(
             None,
@@ -311,18 +327,18 @@ pub fn stuffer_shape(tree_depth: u8, rate: PerByteRate) -> Option<Shape> {
 /// This is **not** [`stuffer_shape`]'s packing: the fee-per-byte argmin is the
 /// cheapest shape, but only whole transactions fit a finite block, so a
 /// shape with a slightly worse ratio and a smaller remainder can land more
-/// bytes (at the surge ceiling, 6-in/1-out beats 8-in/1-out by ≈ 3 %). The
+/// bytes, and which shape wins changes with depth (§5.37.2's table). The
 /// physical ceiling on the fold's slew is this search, not the cost search.
 #[must_use]
 pub fn max_archival_bytes_per_block(block_weight: u64, tree_depth: u8, rate: PerByteRate) -> u64 {
-    all_shapes()
+    all_shapes(spend_layers(tree_depth))
         .filter_map(|s| {
             let weight = s.tx_weight(tree_depth, rate)?;
-            Some(if weight == 0 {
-                0
-            } else {
-                (block_weight / weight).saturating_mul(s.archival_bytes(tree_depth))
-            })
+            Some(
+                block_weight
+                    .checked_div(weight)
+                    .map_or(0, |fit| fit.saturating_mul(s.archival_bytes(tree_depth))),
+            )
         })
         .max()
         .unwrap_or(0)
@@ -450,7 +466,7 @@ pub fn sustained_stuffer_cost_per_shard_atomic(
     rate: PerByteRate,
 ) -> Option<u128> {
     let depth = tree_depth_for_leaves(chain_leaves);
-    let shapes: Vec<(Shape, (u128, u128))> = all_shapes()
+    let shapes: Vec<(Shape, (u128, u128))> = all_shapes(spend_layers(depth))
         .filter_map(|s| fee_per_archival(s, depth, rate).map(|ratio| (s, ratio)))
         .collect();
     let mut best: Option<(u128, u128)> = None;
@@ -487,6 +503,8 @@ mod tests {
     use super::*;
     use crate::engine::SimParams;
     use crate::fee_model::SECTION_12_13_ADMISSION_RATE as CONTROL;
+    use shekyl_tx_weight::MAX_OUTPUTS;
+    use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
 
     /// The relay floor at the penalty-free zone with `C = 1`, at the tail
     /// subsidy and at genesis, with the control arm's 300 between them. The
@@ -541,8 +559,8 @@ mod tests {
     fn stuffer_shape_is_max_inputs_min_outputs() {
         // Inputs carry the archival bytes (PQC auth + FCMP share, both
         // prunable); outputs carry unprunable prefix the fee pays for and the
-        // operand does not count. So the argmax is MAX_INPUTS-in / 1-out at
-        // every depth — and the J-segment era's 1-in/16-out leaf stuffer is
+        // operand does not count. So the argmax is the most inputs a minimum-output
+        // spend can carry at that depth — and the J-segment era's 1-in/16-out leaf stuffer is
         // now among the DEAREST shapes per archival byte.
         //
         // TRIPWIRE, not a regression check: `stuffer_shape` SEARCHES, so a
@@ -555,13 +573,20 @@ mod tests {
         // The shape is a ratio of bytes, so it must not depend on the rate:
         // checked at the tail-era floor, the control arm's figure and the
         // genesis floor, which span the range the chain serves.
-        let max_in = InputCount::clamped(usize::MAX).get();
         for rate in rates() {
             for depth in 2..=MAX_TREE_DEPTH {
+                // The most inputs consensus mines at the minimum output count
+                // at this depth: the cap until the proof grows past the weight
+                // limit (21 at depth 5, 18 at depth 14).
+                let max_in = all_shapes(spend_layers(depth))
+                    .filter(|shape| shape.n_out.get() == MIN_NON_COINBASE_OUTPUTS)
+                    .map(|shape| shape.n_in.get())
+                    .max()
+                    .expect("a minimum-output spend is legal at every depth");
                 let s = priced(stuffer_shape(depth, rate));
                 assert_eq!(
                     (s.n_in.get(), s.n_out.get()),
-                    (max_in, 1),
+                    (max_in, MIN_NON_COINBASE_OUTPUTS),
                     "depth {depth} at {rate:?}: the archival/weight balance moved — the \
                      searched shape is now {}-in/{}-out; update the model's prose and \
                      §12.13, this is not a regression",
@@ -694,6 +719,71 @@ mod tests {
             "the search never beat the cost shape — if the wire format moved so the \
              two coincide at every depth, this expectation is stale, not the model"
         );
+    }
+
+    /// On demand (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.37.2): the
+    /// stuffers' shapes at every depth the tree reaches, at each of the three
+    /// rates [`rates`] names. Per depth: the one-shot shape (least fee per
+    /// archival byte), its runner-up and how much dearer it is; the shape
+    /// landing the most archival bytes in a block at the surge ceiling, its
+    /// runner-up and how many fewer bytes it lands; and the one-shot and
+    /// sustained costs per shard at the depth's first leaf. Prints the table
+    /// a change to the shape space is read against; asserts only that every
+    /// depth prices.
+    #[test]
+    #[ignore = "on demand: prints the stuffer calibration by depth (§5.37.2)"]
+    fn stuffer_calibration_by_depth() {
+        let block_weight = crate::swing::block_weight_penalty_free(&SimParams::default());
+        let ppm = |num: u128, den: u128| num.saturating_mul(1_000_000) / den.max(1);
+        for rate in rates() {
+            println!(
+                "rate {} atomic/B, ceiling {block_weight} B/block, outputs from {}",
+                rate.atomic(),
+                all_shapes(SpendLayers::SHALLOWEST)
+                    .map(|s| s.n_out.get())
+                    .min()
+                    .expect("a shape"),
+            );
+            println!(
+                "depth  one-shot  runner-up  dearer(ppm)  ceiling  bytes/block  runner-up  fewer(ppm)  cost/shard  sustained"
+            );
+            for depth in 1..=MAX_TREE_DEPTH {
+                let leaves = match depth {
+                    1 => 1,
+                    d => match layer_capacity(d - 1) {
+                        Some(cap) => cap + 1,
+                        None => continue,
+                    },
+                };
+                let mut by_fee: Vec<(Shape, (u128, u128))> = all_shapes(spend_layers(depth))
+                    .filter_map(|s| fee_per_archival(s, depth, rate).map(|r| (s, r)))
+                    .collect();
+                by_fee.sort_by(|a, b| (a.1 .0 * b.1 .1).cmp(&(b.1 .0 * a.1 .1)));
+                let (best, (bf, bb)) = by_fee[0];
+                let (second, (sf, sb)) = by_fee[1];
+                let dearer = ppm(sf * bb, bf * sb).saturating_sub(1_000_000);
+                let mut by_block: Vec<(Shape, u64)> = all_shapes(spend_layers(depth))
+                    .filter_map(|s| {
+                        let w = s.tx_weight(depth, rate)?;
+                        (w > 0).then(|| (s, (block_weight / w) * s.archival_bytes(depth)))
+                    })
+                    .collect();
+                by_block.sort_by_key(|entry| core::cmp::Reverse(entry.1));
+                let (top, top_bytes) = by_block[0];
+                let (next, next_bytes) = by_block[1];
+                let fewer = 1_000_000u128
+                    .saturating_sub(ppm(u128::from(next_bytes), u128::from(top_bytes)));
+                let one_shot = priced(stuffer_cost_per_shard_atomic(leaves, rate));
+                let sustained = priced(sustained_stuffer_cost_per_shard_atomic(leaves, rate));
+                println!(
+                    "{depth:>5}  {:>8}  {:>9}  {dearer:>11}  {:>7}  {top_bytes:>11}  {:>9}  {fewer:>10}  {one_shot:>10}  {sustained:>9}",
+                    best.label(),
+                    second.label(),
+                    top.label(),
+                    next.label(),
+                );
+            }
+        }
     }
 
     #[test]

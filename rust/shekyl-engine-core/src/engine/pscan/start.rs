@@ -88,7 +88,7 @@ use crate::engine::transaction_submitter::{
 };
 use crate::engine::Engine;
 
-/// Default wall-clock interval between P-scan sweeps (rule 75: rationale + bounds).
+/// Default wall-clock interval between P-scan sweeps (rule 175: rationale + bounds).
 ///
 /// **Rationale.** The P-scan is a catch-up loop over *final* blocks — its sweep
 /// ceiling trails the tip by [`ARCHIVAL_REORG_DEPTH_BLOCKS`] (720 blocks ≈ 24 h at
@@ -207,7 +207,8 @@ impl Drop for PScanHandle {
 }
 
 /// GF-7 sealing-run injection (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.1):
-/// the recording observer that stamps receipt instants, plus — for the
+/// the recording observer that stamps receipt instants, the seeder that adds
+/// the run's synthetic posts at the tip each tick reads, plus — for the
 /// §19.8.3 **positive control only** — a [`DispatchConfig`] override
 /// (`dispersal_bound = 0`). Every graded row runs with
 /// `dispatch_config: None`, i.e. the untouched production config.
@@ -224,6 +225,9 @@ pub(crate) struct SealingRunOverrides {
     /// `None` on every graded row — the §19.1 "non-production config does
     /// not satisfy" clause binds the graded rows.
     pub(crate) dispatch_config: Option<DispatchConfig>,
+    /// The harness's seeder, called inside each tick's select seal
+    /// ([`super::dispatch::SealingSeeder`]).
+    pub(crate) seeder: Box<dyn super::dispatch::SealingSeeder>,
 }
 
 /// The production [`PScanStore`]: reaches the **live** `WalletFile` — held by value
@@ -534,19 +538,7 @@ where
     WalletFilePendingSealStore { engine }.load().await
 }
 
-/// The production [`BondBroadcast`]: routes every dispatch through the
-/// [`BroadcastSubmitter::local`] pre-bound ① construction (which is itself
-/// the `for_posture` posture→submitter choke point) and its
-/// [`submit_bound`](BroadcastSubmitter::submit_bound) pairing check.
-///
-/// **Posture is hardwired ① `Local`** — the privacy default (the loopback
-/// broadcast originates on the operator's own box; exactly what
-/// [`select_broadcast`](crate::engine::posture::select_broadcast) resolves for
-/// no-choice + reachable-local). The operator's *explicit* posture choice (an
-/// ② `OwnRemote` over `P`'s own circuit, with its per-persona circuit-bound
-/// submitter) plugs in here when the 2c config-source slice lands; the seam —
-/// per-dispatch construction from `(posture, persona)` — is already the ②
-/// shape, so that slice swaps the hardwired value, not this type.
+/// Dispatch a persisted bond transaction through this wallet's operator-owned daemon.
 struct LocalBondBroadcast<D> {
     daemon: Arc<D>,
 }
@@ -559,7 +551,7 @@ impl<D: DaemonEngine> BondBroadcast for LocalBondBroadcast<D> {
         let daemon = self.daemon.clone();
         async move {
             let persona = *handoff.persona();
-            BroadcastSubmitter::local(persona, daemon)
+            BroadcastSubmitter::for_wallet(persona, daemon)
                 .submit_bound(handoff)
                 .await
         }
@@ -730,7 +722,7 @@ where
         // Brief read borrow: clone the spawn inputs + claim the single-flight slot.
         // Stake is checked first so a non-staker never claims-then-releases; the
         // slot guard is RAII, so any error below releases it on the early return.
-        let (daemon, stake, pending_gate, slot_guard, pscan_path) = {
+        let (daemon, stake, pending_gate, slot_guard, pscan_path, serving_lane) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -761,6 +753,7 @@ where
                 g.pending_gate.clone(),
                 slot_guard,
                 pscan_path,
+                g.open_slots.serving.clone(),
             )
         };
 
@@ -827,26 +820,40 @@ where
             ),
         }
 
-        let dispatch_config = DispatchConfig::production(cadence);
+        // The driver's anchor depth is the scan's own horizon (BD-Q2: a
+        // funding output is sweepable once the sealed scan covers its block),
+        // so the two read one number.
+        let dispatch_config = DispatchConfig {
+            reorg_depth: config.reorg_depth,
+            ..DispatchConfig::production(cadence)
+        };
         // Sealing-run injection (§19.8.1): split the overrides into the config
         // (positive control only) and the recording observer. `None` — every
         // production start and every graded sealing row — leaves both exactly
         // as constructed above.
         #[cfg(all(test, feature = "gf7-hooks"))]
-        let (dispatch_config, sealing_observer) = match sealing {
+        let (dispatch_config, sealing_seams) = match sealing {
             Some(o) => (
                 o.dispatch_config.unwrap_or(dispatch_config),
-                Some(o.observer),
+                Some((o.observer, o.seeder)),
             ),
             None => (dispatch_config, None),
         };
 
-        let dispatch = DispatchDriver::new(pending_seal, broadcast, dispatch_config, pending_gate);
+        let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone(), serving_lane);
+        let dispatch = DispatchDriver::new(
+            pending_seal,
+            broadcast,
+            signer,
+            dispatch_config,
+            pending_gate,
+        );
         #[cfg(all(test, feature = "gf7-hooks"))]
-        let dispatch = match sealing_observer {
-            Some(observer) => {
+        let dispatch = match sealing_seams {
+            Some((observer, seeder)) => {
                 let mut d = dispatch;
                 d.set_observer(observer);
+                d.set_seeder(seeder);
                 d
             }
             None => dispatch,

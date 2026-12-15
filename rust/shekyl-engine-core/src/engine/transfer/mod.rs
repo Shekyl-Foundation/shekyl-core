@@ -42,6 +42,7 @@
 mod candidates;
 mod dispatch;
 mod engine;
+mod reservation_cleanup;
 mod submit_finalize;
 mod support;
 mod trait_impl;

@@ -38,11 +38,12 @@ use shekyl_relay_privacy::verify_cost::{
 ///
 /// # The finding this carries
 ///
-/// Every shipped hop's next step is a +1 s quantization step: the clearnet
-/// modal hop (195 ms) 6 ms away, the shipped anonymity modal hop (1770 ms)
-/// 6 ms, its 8-input hop 1 ms. A hop within milliseconds of a resonance step
-/// (many `h` crossing a tick together, +11 s or more) is the case this
-/// records; no shipped hop's next step is one. Whether a step instance is
+/// Both shipped modal hops' next step is a +1 s quantization step: 3 ms away
+/// for the clearnet modal hop (192 ms) and 9 ms for the anonymity modal hop
+/// (1767 ms). The anonymity 8-input hop (2051 ms) is 5 ms from a +1 s step.
+/// A hop within
+/// milliseconds of a resonance step (many `h` crossing a tick together, +11 s
+/// or more) is the case this records; no shipped hop's next step is one. Whether a step instance is
 /// exercised is the checklist at §89.8.4, not restated here.
 ///
 /// And the shapes sit at different distances, so **hop sensitivity is
@@ -102,14 +103,14 @@ fn the_distance_from_each_shipped_hop_to_the_next_embargo_step_is_recorded() {
     // ordinary quantization of a solver that answers in whole seconds, while a
     // +12 s step is the resonance — many `h` crossing a tick boundary together.
     let want = [
-        ("clearnet modal", 6_u32, 1_i64),
+        ("clearnet modal", 3_u32, 1_i64),
         // THE SHIPPED INTERIM, and the reason this test exists. Liveness is
         // the checklist at §89.8.4, not restated here.
-        ("SHIPPED anon modal", 6, 1),
-        ("SHIPPED anon 8-input", 1, 1),
+        ("SHIPPED anon modal", 9, 1),
+        ("SHIPPED anon 8-input", 5, 1),
         // A candidate, not shipped: its next step is the resonance, +12 s.
-        ("candidate anon modal", 15, 12),
-        ("candidate anon 8-input", 5, 1),
+        ("candidate anon modal", 18, 12),
+        ("candidate anon 8-input", 9, 1),
     ];
     for ((label, _, step), (want_label, want_d, want_delta)) in seen.iter().zip(want) {
         assert_eq!(*label, want_label, "row order");

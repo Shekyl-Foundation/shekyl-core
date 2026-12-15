@@ -1,0 +1,50 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The schedule of randomx-v2-adversarial-ratio.yml: the weekly T6
+# adversarial-ratio gate on main and dev.
+#
+# A scheduled workflow runs from the default branch only, so a schedule in
+# randomx-v2-adversarial-ratio.yml itself would run main's copy of it over both
+# branches. This file holds the crons and nothing else, and calls
+# randomx-v2-adversarial-ratio.yml once per branch, each at that branch's
+# own ref (`@main`, `@dev`), so each branch's legs run under that branch's
+# own copy of the body, in one run. Inside a call the `github` context is
+# this run's (`github.sha` is main's head, `github.event_name` is
+# `schedule`); the body names every ref it checks out, and its jobs are
+# named `<this job> / <job>` in the run. Each job is named for its branch,
+# and grants every permission the body's jobs ask for: a call is the ceiling
+# of what the body can do. scripts/ci/check_scheduled_callers.py holds this
+# file to the body.
+
+name: schedule/randomx-v2-adversarial-ratio
+
+on:
+  schedule:
+    # Weekly, Tuesday 06:47 UTC.
+    - cron: "47 6 * * 2"
+
+# Each call is granted what its body asks for, below; nothing here runs.
+permissions: {}
+
+jobs:
+  main:
+    name: main
+    permissions:
+      contents: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/randomx-v2-adversarial-ratio.yml@main
+    with:
+      branch: main
+      cadence: weekly
+    secrets: inherit
+  dev:
+    name: dev
+    permissions:
+      contents: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/randomx-v2-adversarial-ratio.yml@dev
+    with:
+      branch: dev
+      cadence: weekly
+    secrets: inherit

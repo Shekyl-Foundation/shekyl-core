@@ -71,7 +71,11 @@ use shekyl_archival_retention::{
     EpochCloseInputs, EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim,
     RELEASE_COOLDOWN_EPOCHS,
 };
-use shekyl_chain_rules::{CenRow, Locus, RecordWriteKind, TxSlot};
+use shekyl_chain_rules::{
+    judge_lone_against, judge_lone_stateless, AdmissionPolicy, CenRow, ClaimProofs, EmissionProofs,
+    HeaderView, Locus, RecordWriteKind, Tip, TxSlot,
+};
+use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_crypto_pq::TxKey;
 use shekyl_fcmp::proof::{self, ShekylFcmpProof};
 use shekyl_fcmp::PqcKeyScalar;
@@ -81,7 +85,8 @@ use shekyl_wire::Transaction;
 
 use crate::admitted_draws::{assert_issued_pair, mine_serving, DriverWitness};
 use crate::archival_driver::{refused_at, ENDPOINT, FEE};
-use crate::chain_drive::{catch_up, spender_owning_before, Driven};
+use crate::chain_drive::{block_at, catch_up, spender_owning_before, Driven};
+use crate::chain_l;
 use crate::emission_assembly::{
     assemble_emission_claim, assemble_emission_claim_breaking_fee_proof, ClaimTerms,
 };
@@ -91,22 +96,18 @@ use crate::scenario_shard::{
     first_admissible_compact_join, inside_one_epoch_of, mine_to, settled_epoch,
     settled_epoch_blocks, settled_schedule,
 };
+use crate::schedule::ChainRules;
 use crate::support_trees::{drive_support_trees, price_trees_claim};
-use shekyl_harness_spender::{Owner, Recipient, Spender};
-use shekyl_network::Network;
-use std::sync::Arc;
+use shekyl_harness_spender::{Linked, Owner, Recipient, Spender};
+use shekyl_network::{Network, NetworkId};
 
-use shekyl_chain_rules::AdmissionPolicy;
-use shekyl_chain_store::store::SnapshotView;
-use shekyl_daemon_rpc::submit::{
-    parse_submission, ChainSource, DaemonTxVerifier, EpochClaimStanding, RustPoolShim,
-    SubmitCaller, SubmitEngine, SubmitStateShim, TxVerifier,
-};
-use shekyl_mempool::Pool;
+use shekyl_daemon_rpc::submit::SubmitCaller;
+use shekyl_mempool::owner::Answer;
+use shekyl_mempool::{Admission, AtTip, Judged, Pool, ReadScope};
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
-use shekyl_types::UnixSeconds;
 
-use crate::pool_submit_tests::body;
+use crate::pool_owner_support::{offer, OnCopy, Under};
+use crate::pool_submit_tests::{engine, submit};
 
 /// The claim's transaction key. The engine draws one from the OS; the
 /// driver takes it as an argument, and this scenario needs only that it
@@ -121,19 +122,35 @@ const TWIN_TX_KEY: [u8; 32] = [0x5d; 32];
 /// below the window.
 const OLDER_TX_KEY: [u8; 32] = [0x5e; 32];
 
+/// A fourth: a second claim on the served epoch, whose J25 proofs are not
+/// the first claim's (`RV-Q4`).
+const OTHER_TX_KEY: [u8; 32] = [0x5f; 32];
+
+/// The receive time of the pool [`the_claims_proofs_are_verified_once`]
+/// drives.
+const WALL: shekyl_types::UnixSeconds = shekyl_types::UnixSeconds::from_raw(1);
+
 #[tokio::test]
 #[ignore = "minutes of proofs; run by nightly.yml's chain-ingest-ignored job"]
 async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
-    // The shard is closed by the forged shard-fill chain (`forged_fill`):
-    // its spends were proved once, and every rule judges them as they
-    // connect.
-    let (mut scenario, mut mined, rules, filled) =
-        forged_fill::connect("scenario-emission-claim", settled_epoch(), 1).await;
+    let _lane = crate::test_support::lane_time!();
+    // The shard is closed on Chain L: this test starts from the store a
+    // production replay left at `shard-0-closed` (`chain_l`, `CF-4b`'s
+    // pilot), held to the digest the chain's pinned trace carries there.
+    let chain_l::Resumed {
+        mut scenario,
+        prefix,
+        rules,
+        closed,
+    } = chain_l::resume_at("scenario-emission-claim", "shard-0-closed").await;
     let network = scenario.network_id();
-    let [closed] = filled.closed.as_slice() else {
+    let [closed] = closed.as_slice() else {
         panic!("one shard closed");
     };
     assert_eq!(closed.shard.to_raw(), 0);
+    // The first block above the snapshot: the driver's own record starts
+    // here, and the spender reads the prefix from the corpus.
+    let mut mined = scenario.mine(1).await;
 
     // The join and the twin's funding after it sit in one epoch, neither a
     // close.
@@ -143,7 +160,14 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         1,
     );
     mine_to(&mut scenario, &mut mined, join_height).await;
-    let mut spender = Spender::on(scenario.network_id(), &mined);
+    let linked: Vec<_> = prefix
+        .iter()
+        .map(|at| Linked::new(&at.block, &at.listed))
+        .collect();
+    let mut spender = Spender::on(scenario.network_id(), &linked);
+    for block in &mined {
+        spender.push(block);
+    }
     let mut seen = mined.len();
 
     // The funding spend: the first post coinbase to the persona in two
@@ -226,7 +250,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     );
     mine_to(&mut scenario, &mut mined, at_pass).await;
     catch_up(&mut spender, &mined, &mut seen);
-    let closing = &mined[usize::try_from(count_at_close - 1).expect("small")].archival;
+    let closing = &block_at(&mined, BlockHeight::from_raw(count_at_close - 1)).archival;
     let close = *closing
         .close()
         .expect("the block that completes the epoch carries its close");
@@ -338,7 +362,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
 
     // The pass block: it settled the pair Served and gathered the epoch,
     // and the rows are the arithmetic above.
-    let pass = &mined[usize::try_from(at_pass.to_raw()).expect("small")].archival;
+    let pass = &block_at(&mined, at_pass).archival;
     let settled: Vec<_> = pass
         .settlements()
         .iter()
@@ -625,6 +649,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
 #[tokio::test]
 #[ignore = "minutes of proofs; run by nightly.yml's chain-ingest-ignored job"]
 async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slashed() {
+    let _lane = crate::test_support::lane_time!();
     // The settled schedule: admitted draws give a pair its counted draws
     // only on it (`settled_epoch_blocks`).
     // The shard is closed by the forged shard-fill chain (`forged_fill`):
@@ -656,12 +681,13 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
     );
     let expired = SettlementEpoch::from_raw(served.to_raw() - 1);
     let two_below = SettlementEpoch::from_raw(served.to_raw() - 2);
-    let (expired_tx, older_tx, served_tx) = {
+    let (expired_tx, older_tx, served_tx, other_tx) = {
         let scenario = &mut drive.scenario;
         let expired_tx = price_trees_claim(scenario, &facts, &spender, expired, TWIN_TX_KEY).await;
         let older_tx = price_trees_claim(scenario, &facts, &spender, two_below, OLDER_TX_KEY).await;
         let served_tx = price_trees_claim(scenario, &facts, &spender, served, CLAIM_TX_KEY).await;
-        (expired_tx, older_tx, served_tx)
+        let other_tx = price_trees_claim(scenario, &facts, &spender, served, OTHER_TX_KEY).await;
+        (expired_tx, older_tx, served_tx, other_tx)
     };
 
     // One epoch older is expired: refused at CEN-J25's window, before any
@@ -676,80 +702,42 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         },
     );
 
-    // The submit path over the Rust pool (CEN-M9's shim) at the same
-    // height. An expired epoch's facts are their own state and are never
-    // read (`EmissionEpochStanding::Expired`), and the verifier refuses the
-    // submission as expired: never E7's missing budget row, and never a
-    // `ShimFault` from a read below the claimable floor. Two epochs below
-    // the oldest claimable one, the rows are already retired. The claim on
-    // the oldest claimable epoch is admitted.
+    // The submit path over the pool's owner (CEN-M9) at the same height.
+    // An expired epoch is refused at CEN-J25's window, before any row is
+    // read: never CEN-J23's missing row, and never a chain fault from a
+    // read below the claimable floor. Two epochs below the oldest claimable
+    // one, the rows are already retired. The claim on the oldest claimable
+    // epoch is admitted.
     let submitted = [expired_tx, older_tx, served_tx.clone()];
-    let path = crate::test_support::tmp("scenario-emission-support-trees-submit-pool");
-    let (reasons, verdicts) = drive
-        .scenario
-        .with_store(|store, rules| {
-            let chain = crate::pool_submit_tests::Store { store, rules };
-            let pool = chain
-                .read(|snapshot, rule_set| {
-                    Pool::open(
-                        &path,
-                        UnixSeconds::from_raw(1),
-                        &SnapshotView::new(snapshot),
-                        rule_set,
-                        &network,
-                        &AdmissionPolicy::GENESIS,
-                    )
-                    .expect("open")
-                    .0
-                })
-                .expect("a snapshot");
-            let shim = Arc::new(RustPoolShim::new(
-                chain,
-                std::sync::Arc::new(std::sync::Mutex::new(pool)),
-                AdmissionPolicy::GENESIS,
-                || UnixSeconds::from_raw(1),
-                network,
-            ));
-            let reasons: Vec<String> = submitted[..2]
-                .iter()
-                .map(|tx| {
-                    let parsed = parse_submission(&body(tx)).expect("the claim parses");
-                    let facts = shim
-                        .snapshot_facts(
-                            &parsed.txid,
-                            &parsed.key_images,
-                            &parsed.reference_block,
-                            parsed.bond_probe(),
-                            parsed.emission_probe().as_ref().map(|(id, e)| (id, *e)),
-                        )
-                        .expect("an expired claim's facts are no shim fault");
-                    let snapshots = &facts.emission.as_ref().expect("the E6/E7 bundle").snapshots;
-                    assert!(
-                        snapshots.iter().all(|s| matches!(
-                            s.standing,
-                            EpochClaimStanding::Expired { window_floor } if window_floor == served.to_raw()
-                        )),
-                        "the expired epoch is its own state, and unread"
-                    );
-                    DaemonTxVerifier
-                        .verify(&parsed, &facts, &network)
-                        .expect_err("an expired claim is refused")
-                        .reason()
-                        .to_owned()
-                })
-                .collect();
-            let engine = SubmitEngine::new(Arc::clone(&shim), DaemonTxVerifier);
-            let verdicts: Vec<_> = submitted
-                .iter()
-                .map(|tx| engine.submit(&body(tx), SubmitCaller::Owner))
-                .collect();
-            (reasons, verdicts)
-        })
-        .await;
-    for reason in &reasons {
+    let pool = OnCopy::under(
+        &mut drive.scenario,
+        "scenario-emission-support-trees-submit",
+        Under {
+            rules,
+            network,
+            ..Under::harness()
+        },
+    )
+    .await;
+    let operator = pool.owner.operator();
+    let rows: Vec<Answer> = submitted[..2]
+        .iter()
+        .map(|tx| offer(&operator, tx.clone()))
+        .collect();
+    let engine = engine(network);
+    let verdicts: Vec<_> = submitted
+        .iter()
+        .map(|tx| submit(&engine, &operator, tx, SubmitCaller::Owner))
+        .collect();
+    drop(pool);
+    for answer in &rows {
         assert!(
-            reason.contains("below claim window floor"),
-            "refused as expired, not as a missing row: {reason}"
+            matches!(
+                answer,
+                Answer::Settled(Admission::Refused(Judged::Chain(refused)))
+                    if refused.rule == CenRow::J25
+            ),
+            "refused as expired at the window, not as a missing row: {answer:?}"
         );
     }
     let mut verdicts = verdicts.into_iter().map(|v| v.expect("no engine fault"));
@@ -766,6 +754,13 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         Some(Verdict::Accepted),
         "the oldest claimable epoch is admitted"
     );
+    the_claims_proofs_are_verified_once(
+        &drive.scenario.store(),
+        &rules,
+        network,
+        &served_tx,
+        &other_tx,
+    );
 
     let block = drive
         .connect(vec![served_tx])
@@ -778,4 +773,88 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         assert!(block.judged_by.contains(&row), "{row} judged the claim");
     }
     drive.close().await;
+}
+
+/// `RV-Q4` over a real claim at `store`'s tip: its backing proof and auths
+/// are verified at its first judgement, and the fact J25 mints for them is
+/// the answer at the next while its key holds; a fact for another claim
+/// (`other`, the same terms under another transaction key) is not this
+/// claim's, and that one is verified; nor is the claim's own fact on
+/// another network, where J25 refuses it. Red edit: drop `network` from
+/// the key, and step 2 admits the claim on the other network on the kept
+/// fact; no later row of step 2 refuses it. A pool admits the claim once and
+/// reconciles it twice on what it kept, its chain reads read each time.
+fn the_claims_proofs_are_verified_once(
+    store: &ChainStore,
+    rules: &ChainRules,
+    network: NetworkId,
+    claim: &Transaction,
+    other: &Transaction,
+) {
+    let snapshot = store.begin_read().expect("a snapshot");
+    let view = SnapshotView::new(&snapshot);
+    let connecting = Tip::connecting_height(view.tip().expect("the tip").as_ref());
+    let rule_set = rules.in_force(connecting);
+    let at = AtTip::read(&view, rule_set).expect("the tip's facts");
+    let judged = |tx: &Transaction, kept: Option<&EmissionProofs>| {
+        let pass = judge_lone_stateless(tx, &rule_set, &network, at.claims(), None)
+            .expect("step 1 admits the claim");
+        judge_lone_against(tx, &view, &rule_set, &network, pass.proven(), kept)
+            .expect("no fault")
+            .expect("the claim is admitted")
+            .claim_proofs()
+            .expect("an emission claim")
+    };
+    let ClaimProofs::Verified(proofs) = judged(claim, None) else {
+        panic!("nothing kept: verified");
+    };
+    assert_eq!(judged(claim, Some(&proofs)), ClaimProofs::Kept(proofs));
+    let ClaimProofs::Verified(others) = judged(other, Some(&proofs)) else {
+        panic!("another claim's fact does not stand for this one");
+    };
+    assert_ne!(others, proofs);
+
+    // The network is in the fact's key: judged on another network, the
+    // claim is not this fact's, so J25 verifies its proofs there, and
+    // they were framed under this network. Step 2 is handed the pass
+    // step 1 proved on this network, so J25 is the row that refuses.
+    let elsewhere = Network::Testnet.network_id();
+    assert_ne!(elsewhere, network, "the scenario is not on testnet");
+    let pass = judge_lone_stateless(claim, &rule_set, &network, at.claims(), None)
+        .expect("step 1 admits the claim");
+    let refused = judge_lone_against(
+        claim,
+        &view,
+        &rule_set,
+        &elsewhere,
+        pass.proven(),
+        Some(&proofs),
+    )
+    .expect("no fault")
+    .expect_err("this network's proofs do not stand on another");
+    assert_eq!(refused.rule, CenRow::J25, "{refused:?}");
+
+    let mut pool = Pool::empty(&view, network).expect("the limits read");
+    let admitted = pool
+        .admit(
+            claim.clone(),
+            ReadScope::Held,
+            WALL,
+            &view,
+            &at,
+            &AdmissionPolicy::GENESIS,
+        )
+        .expect("no fault");
+    assert!(
+        matches!(admitted, Admission::Admitted { .. }),
+        "{admitted:?}"
+    );
+    let id = claim.txid_parts().hash;
+    for _ in 0..2 {
+        let reconciled = pool
+            .reconcile(&view, &at, &AdmissionPolicy::GENESIS)
+            .expect("it reconciles");
+        assert_eq!(reconciled.admitted, vec![id], "{reconciled:?}");
+        assert_eq!(reconciled.claims_kept, 1, "on the proofs it kept");
+    }
 }

@@ -75,8 +75,8 @@ cd "$REPO_ROOT"
 echo "== fmt =="
 (cd rust && cargo fmt --all -- --check)
 
-echo "== clippy (CI-exact: +1.94.0, workspace, all targets, --locked) =="
-(cd rust && cargo +1.94.0 clippy --locked --workspace --all-targets -- -D warnings)
+echo "== clippy (CI-exact: +1.97.1, workspace, all targets, --locked) =="
+(cd rust && cargo +1.97.1 clippy --locked --workspace --all-targets -- -D warnings)
 
 if [[ ${#TEST_ARGS[@]} -gt 0 ]]; then
 	echo "== test ${TEST_ARGS[*]} (--locked) =="

@@ -396,7 +396,6 @@ mod tests {
             ("peer_inbound_count", Value::Null),
             ("alt_count", json!(0)),
             ("rpc_connections", json!(1)),
-            ("txpool_retired", json!(false)),
             ("posture", json!({"tor": "managed", "clearnet": "off"})),
             ("origination", json!("connecting")),
             ("sync_connector", json!(["clearnet"])),
@@ -407,7 +406,7 @@ mod tests {
                     "state": "impaired", "cause": {"clock-skew": {"measured": -3600}},
                     "age": 40, "respawn_count": 1, "progress": 45, "flagged": false,
                     "fix": [],
-                    "onion": {"state": "unreachable", "age": 9, "cause": {"clock-behind": 3600}},
+                    "onion": {"state": "unreachable", "age": 9, "cause": {"clock-behind": 3600}, "directory": null},
                     "bootstrap": {"pace": "slow", "unchanged": 90, "download": 2048, "window": 60},
                     "carriage": "gone"
                 }),
@@ -426,7 +425,7 @@ mod tests {
             json!({"i2p": {}})
         )])));
         assert!(!agree::<DaemonStatus>(&status(&[
-            ("txpool_private_count", json!(null)),
+            ("txpool_private_count", json!(1)),
             ("extra", json!(1))
         ])));
     }

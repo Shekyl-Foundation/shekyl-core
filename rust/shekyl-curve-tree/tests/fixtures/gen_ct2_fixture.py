@@ -18,7 +18,7 @@ base64), decoded here by the grammar `shekyl-wire` documents
 (`rust/shekyl-wire/src/block.rs`, `transaction.rs`): the header, the
 coinbase's prefix, and its `Ct(Null)` base with the real `outPk`. The
 decode is held to the daemon's own reply: it must consume the body
-exactly, its root must be the header's `curve_tree_root`, and its count
+exactly, its root must be the header's `curve_root`, and its count
 of other transactions the header's `tx_count`.
 
 Usage:
@@ -39,7 +39,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -47,6 +46,7 @@ _SCRIPTS = Path(__file__).resolve().parents[4] / "scripts"
 sys.path.insert(0, str(_SCRIPTS))
 import armed_lever  # noqa: E402
 import owner_socket  # noqa: E402
+import posted_template  # noqa: E402
 
 _RECIPIENTS = (
     Path(__file__).resolve().parents[3]
@@ -77,14 +77,29 @@ SHALLOW_POP = 5  # < COINBASE_LOCK+1: pops only pending coinbases (§6 no-mutati
 SHALLOW_REGEN = 7
 
 
+def account_home():
+    """The account's home from the operating system where it has one: in a CI
+    container `$HOME` is a directory another account owns."""
+    if os.name == "posix":
+        import pwd
+
+        return pwd.getpwuid(os.geteuid()).pw_dir
+    return os.path.expanduser("~")
+
+
 class Daemon:
     """A throwaway regtest daemon with a temp data-dir."""
 
-    def __init__(self, binary: str, port: int):
+    def __init__(self, binary: str):
         self.binary = binary
-        self.port = port
-        self.url = f"http://127.0.0.1:{port}/json_rpc"
-        self.workdir = tempfile.mkdtemp(prefix="ct2_fixture_")
+        # The owner's socket: it serves the armed levers, which no plaintext
+        # listener does (RT-W12).
+        self.socket_dir = owner_socket.directory("ct2")
+        # Under the account's home: the daemon refuses a data directory under
+        # a directory another account can write, /tmp included.
+        root = os.path.join(account_home(), ".shekyl-test")
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        self.workdir = tempfile.mkdtemp(prefix=f"{os.getpid()}-ct2_fixture_", dir=root)
         self.proc: subprocess.Popen | None = None
         self.log = None
 
@@ -95,6 +110,10 @@ class Daemon:
                 self.binary,
                 "--network",
                 "regtest",
+                # The default file is the machine's (`/etc/shekyl`), where a
+                # host's own regtest node keeps its settings.
+                "--config-file",
+                "none",
                 "--clearnet",
                 "off",
                 "--tor",
@@ -109,11 +128,10 @@ class Daemon:
                 self.workdir,
                 "--log-file",
                 os.path.join(self.workdir, "shekyld.log"),
-                "--rpc-admin-listen",
-                f"127.0.0.1:{self.port}",
                 "--log-level",
                 "warn",
-                *owner_socket.argv("ct2"),
+                "--rpc-socket-dir",
+                self.socket_dir,
             ],
             stdout=self.log,
             stderr=subprocess.STDOUT,
@@ -130,6 +148,9 @@ class Daemon:
                         f"the daemon did not announce {armed_lever.ANNOUNCEMENT!r} "
                         f"at start; see {self.log.name}"
                     )
+                # Answering is not ready to mine: a generate before the
+                # first posted template is refused `no_view`.
+                posted_template.await_posted_on_socket(self.socket_dir)
                 return
             time.sleep(0.5)
         raise RuntimeError("daemon RPC did not become ready")
@@ -150,15 +171,7 @@ class Daemon:
 
     def json_rpc(self, method: str, params: dict | None = None):
         """One JSON-RPC 2.0 call; a refusal raises with its class and code."""
-        body = {"jsonrpc": "2.0", "id": 0, "method": method}
-        if params is not None:
-            body["params"] = params
-        req = urllib.request.Request(
-            self.url,
-            data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        resp = json.load(urllib.request.urlopen(req, timeout=900))
+        resp = owner_socket.json_rpc(self.socket_dir, method, params, timeout=900)
         if "error" in resp and resp["error"]:
             raise RuntimeError(f"{method} failed: {resp['error']}")
         return resp["result"]
@@ -325,7 +338,7 @@ def decode_coinbase(body: bytes) -> dict:
 
 def record_block(daemon: Daemon, height: int) -> dict:
     blk = daemon.json_rpc("block_show", {"height": height})
-    root = blk["header"]["curve_tree_root"]
+    root = blk["header"]["curve_root"]
     decoded = decode_coinbase(base64.b64decode(blk["body"], validate=True))
     # The decode is held to the daemon's own header: the same root, and the
     # same count of other transactions.
@@ -372,11 +385,10 @@ def record_chain(daemon: Daemon, name: str) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--daemon", required=True, help="path to shekyld binary")
-    ap.add_argument("--port", type=int, default=28099)
     ap.add_argument("--out", required=True, help="fixture JSON output path")
     args = ap.parse_args()
 
-    daemon = Daemon(os.path.abspath(args.daemon), args.port)
+    daemon = Daemon(os.path.abspath(args.daemon))
     chains = []
     try:
         print(f"starting regtest daemon (workdir={daemon.workdir})")

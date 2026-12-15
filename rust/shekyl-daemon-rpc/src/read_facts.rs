@@ -19,8 +19,8 @@ use shekyl_archival_retention::ShardCoverageIn;
 use shekyl_chain_rules::EmissionEpochFacts;
 use shekyl_types::archival::HoldingsKind;
 use shekyl_types::{
-    BlockHash, BlockHeight, ChainCount, CurveTreeRoot, KeyImage, PCanonicalId, PowHash,
-    SettlementEpoch, ShardId, TxHash,
+    ArchivalLength, BlockHash, BlockHeight, ChainCount, CurveTreeRoot, KeyImage, PCanonicalId,
+    PowHash, SettlementEpoch, ShardId, TxHash,
 };
 use shekyl_units::AtomicUnits;
 
@@ -139,9 +139,6 @@ pub struct ClaimantBond {
     /// cooldown's window (`release_last_served`); `None` for a record with
     /// no pass inside it.
     pub last_served: Option<u64>,
-    /// The slash scheduler's watermark; `None` before any slash epoch
-    /// settled.
-    pub last_settled_slash: Option<SettlementEpoch>,
 }
 
 /// What a persona's claim is built from: the chain count, the settled
@@ -207,6 +204,10 @@ pub struct BlockRead {
     /// `count(h)`, while this node holds the row (as
     /// [`crate::chain_facts::BlockFacts::draws`]).
     pub draws: Option<u32>,
+    /// The chain's cumulative archival length through this block
+    /// (as [`crate::chain_facts::BlockFacts::archival_cumulative`]); a
+    /// main-chain block always has one.
+    pub archival_cumulative: ArchivalLength,
 }
 
 /// What [`ChainReadFacts::blocks_by_height`] read: the blocks up to the

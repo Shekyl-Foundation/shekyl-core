@@ -17,6 +17,12 @@
 # current, stale, or unmeasured. One commit to a shared path is acknowledged
 # once.
 #
+# A path set whose closure reaches a cost-bearing crate, and whose spec does
+# not cover that crate's source, cites one `crypto_exempt_class` and says
+# why its own measurement does not run it. The class is a ceiling. The
+# check computes the reach. Coverage is the tracked files `git ls-files`
+# returns for the path set's pathspecs, the same ones staleness uses.
+#
 # `cleared` is read only by current constants. A stale constant does not
 # consult it. The only edit that retires staleness is a capture whose
 # revision contains the constant's `stale_since`, under the same name. The
@@ -30,6 +36,16 @@
 # was not in the parent tree: a measurement that landed, not an estimate
 # that hardened. An estimate may be withdrawn to unmeasured; it may not
 # vanish.
+#
+# Every constant says whether it is `compiler_built`: whether rustc built
+# the code its number measures. A row whose value does not come from this
+# tree's compiled code (the device's own library, network latency, a
+# scheduler weight) says false and gives its `compiler_independent_reason`
+# (ruled 2026-12-05, #1628). A `[[toolchain]]` entry whose commit moves the
+# pinned channel moves every compiler-built figure: a compiler-built
+# constant captured before that commit may not stay current, and the
+# commit is a valid `stale_since` for it even though it touches none of its
+# paths. A row that says false is refused as stale at such a commit.
 #
 # Every constant that is not current carries a `disposition`: what will
 # make it current, or why nothing will (ruled 2026-11-13, Brief D's sweep).
@@ -107,12 +123,50 @@ HASH_COMMENT_SUFFIXES = {".py", ".sh", ".toml", ".yml", ".yaml"}
 HEADER_KEYS = {
     "tracked_set", "toolchain_file", "path_set", "constant", "toolchain",
     "retired_estimate", "gated_row", "floor_run_sheet", "forge_plan",
+    "crypto_exempt_class",
 }
 GATED_ROW_KEYS = {"bench", "measured_by", "path_set"}
 # The capture script whose `BENCHES` array is the per-PR gate's row list.
 CAPTURE_SCRIPT = "scripts/bench/capture_rust_baseline.sh"
-PATH_SET_KEYS = {"id", "spec", "cleared", "stale_through"}
-CONSTANT_KEYS = {"name", "defined_in", "needle", "measured_by", "status", "path_set"}
+PATH_SET_KEYS = {"id", "spec", "cleared", "stale_through", "crypto_exempt"}
+CRYPTO_EXEMPT_KEYS = {"class", "reason"}
+EXEMPT_CLASS_KEYS = {"why", "crates"}
+
+# The cost-bearing crypto and arithmetic crates (Rick, 2026-11-30): the field,
+# its barrier, the FCMP++ stack and the first-party proof crates; since
+# 2026-12-04 also serai's multi-scalar multiplication and Ed25519 group (its
+# field is `Field25519`), first-party from that day, and since 2026-12-05 the
+# ciphersuite that decodes a proof's points and scalars and the transcript
+# that hashes its challenges, first-party since #1631.
+# Proving and verifying run on them. A path set whose dependency closure
+# reaches one covers that crate's source in `spec`, or cites an exempt
+# class whose ceiling includes it and says why this measurement does not
+# run it. Package names, as their manifests spell them.
+COST_CRATES = (
+    "shekyl-helioselene",
+    "shekyl-ct-barrier",
+    "shekyl-ec-divisors",
+    "shekyl-gbp",
+    "shekyl-fcmp-membership",
+    "shekyl-ec-gadgets",
+    "shekyl-gbp-circuit",
+    "shekyl-fcmp",
+    "shekyl-fcmp-proofs",
+    "shekyl-bulletproofs",
+    "shekyl-ct-balance",
+    "shekyl-multiexp",
+    "shekyl-ed25519",
+    "shekyl-ciphersuite",
+    "shekyl-transcript",
+)
+CONSTANT_KEYS = {
+    "name", "defined_in", "needle", "measured_by", "status", "path_set", "compiler_built",
+}
+# Said only when `compiler_built` is false: why the value does not move with rustc.
+COMPILER_REASON_KEY = "compiler_independent_reason"
+# Where a toolchain file names its channel: rustup's `[toolchain] channel`,
+# or a bare top-level `channel`.
+CHANNEL_KEY = "channel"
 MEASURED_KEYS = {"capture", "capture_rev", "rev_source"}
 STALE_KEYS = {"stale_since", "carrier"}
 UNMEASURED_KEYS = {"carrier"}
@@ -247,6 +301,28 @@ class Ack:
 
 
 @dataclass(frozen=True)
+class ExemptClass:
+    """Cost crates a citation may leave uncovered.
+
+    The check computes which of them a path set's closure reaches and its
+    spec does not cover. A crate named here that this path does not reach
+    is not a stale excuse: the class is a ceiling, not a claim about one path.
+    """
+
+    id: str
+    why: str
+    crates: frozenset[str]
+
+
+@dataclass(frozen=True)
+class CryptoExempt:
+    """One path set's citation of an exempt class, and why this path cites it."""
+
+    class_id: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class PathSet:
     """Pathspecs that share one cost, and the commits they have heard.
 
@@ -259,6 +335,9 @@ class PathSet:
     spec: tuple[str, ...]
     cleared: tuple[Ack, ...] | None
     stale_through: tuple[Ack, ...] | None
+    # A citation of one exempt class, or none. The class is the ceiling;
+    # the reason is what this path set's measurement does instead.
+    crypto_exempt: CryptoExempt | None = None
 
 
 @dataclass(frozen=True)
@@ -310,6 +389,9 @@ class Constant:
     # The value of the key the disposition names (`ci_row`, `forge_event`,
     # `replaced_by`); None for a floor row.
     disposed_to: str | None = None
+    # Whether rustc built the code the number measures. A parse failure
+    # leaves the default; the finding is already recorded.
+    compiler_built: bool = True
 
 
 @dataclass(frozen=True)
@@ -601,9 +683,88 @@ def parse_path_set(table: object, index: int) -> tuple[PathSet | None, list[str]
             label=f"path set {raw_id} stale_through",
         )
         fails.extend(stale_fails)
+    exempt = _parse_crypto_exempt(table.get("crypto_exempt"), raw_id, "crypto_exempt" in table, fails)
     if not spec_t:
         return None, fails
-    return PathSet(raw_id, spec_t, cleared, stale_through), fails
+    return PathSet(raw_id, spec_t, cleared, stale_through, exempt), fails
+
+
+def _parse_crypto_exempt(
+    raw: object, path_id: str, present: bool, fails: list[str]
+) -> CryptoExempt | None:
+    """One `{ class, reason }` citation, or none when the key is absent."""
+    if not present:
+        return None
+    where = f"path set {path_id} crypto_exempt"
+    if not isinstance(raw, dict):
+        fails.append(f"{where} must be a table of class and reason")
+        return None
+    for key in sorted(set(raw) - CRYPTO_EXEMPT_KEYS):
+        fails.append(f"{where} has unknown key {key!r}")
+    class_id = raw.get("class", "")
+    reason = _sentence(raw.get("reason"))
+    if not isinstance(class_id, str) or not PATH_SET_ID_RE.fullmatch(class_id):
+        fails.append(f"{where} class {class_id!r} is not a kebab-case name")
+        return None
+    if reason is None:
+        fails.append(
+            f"{where} needs a reason a reviewer can judge "
+            f"(at least {MIN_SENTENCE_CHARS} characters)"
+        )
+        # The class was named. A short reason is not also an uncited class.
+        return CryptoExempt(class_id, "")
+    return CryptoExempt(class_id, reason)
+
+
+def parse_exempt_classes(raw: object) -> tuple[dict[str, ExemptClass], list[str]]:
+    """`[crypto_exempt_class.<id>]` tables. An absent key is no classes."""
+    if raw is None:
+        return {}, []
+    if not isinstance(raw, dict):
+        return {}, ["crypto_exempt_class must be a table of classes"]
+    classes: dict[str, ExemptClass] = {}
+    fails: list[str] = []
+    for class_id, table in raw.items():
+        if not PATH_SET_ID_RE.fullmatch(class_id):
+            fails.append(f"crypto_exempt_class id {class_id!r} is not a kebab-case name")
+            continue
+        if not isinstance(table, dict):
+            fails.append(f"exempt class {class_id} must be a table")
+            continue
+        for key in sorted(set(table) - EXEMPT_CLASS_KEYS):
+            fails.append(f"exempt class {class_id}: unknown key {key!r}")
+        why = _sentence(table.get("why"))
+        if why is None:
+            fails.append(
+                f"exempt class {class_id} needs a why a reviewer can judge "
+                f"(at least {MIN_SENTENCE_CHARS} characters)"
+            )
+        crates = table.get("crates")
+        if (
+            not isinstance(crates, list)
+            or not crates
+            or not all(isinstance(crate, str) and crate for crate in crates)
+        ):
+            fails.append(
+                f"exempt class {class_id} needs crates, a non-empty list of package names"
+            )
+            continue
+        seen: set[str] = set()
+        kept: list[str] = []
+        for crate in crates:
+            if crate not in COST_CRATES:
+                fails.append(
+                    f"exempt class {class_id}: {crate} is not a cost-bearing crate (COST_CRATES)"
+                )
+            elif crate in seen:
+                fails.append(f"exempt class {class_id}: {crate} is named twice")
+            else:
+                seen.add(crate)
+                kept.append(crate)
+        if why is None or not kept:
+            continue
+        classes[class_id] = ExemptClass(class_id, why, frozenset(kept))
+    return classes, fails
 
 
 def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str]]:
@@ -623,7 +784,7 @@ def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str
             + ", ".join(item.value for item in Status)
         )
         return None, fails
-    allowed = set(CONSTANT_KEYS)
+    allowed = set(CONSTANT_KEYS) | {COMPILER_REASON_KEY}
     if status is not Status.CURRENT:
         allowed |= DISPOSITION_KEYS
     if status is Status.UNMEASURED:
@@ -642,6 +803,24 @@ def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str
     for key in sorted(CONSTANT_KEYS - set(table)):
         fails.append(f"{name}: missing {key!r}")
     defined_in = _require_str(table, "defined_in", fails, name)
+    compiler_built = True
+    if "compiler_built" in table:
+        raw_built = table["compiler_built"]
+        if not isinstance(raw_built, bool):
+            fails.append(f"{name}: compiler_built must be true or false, not {raw_built!r}")
+        else:
+            compiler_built = raw_built
+            reason = table.get(COMPILER_REASON_KEY)
+            if raw_built and reason is not None:
+                fails.append(
+                    f"{name}: {COMPILER_REASON_KEY} belongs only to a row whose "
+                    "compiler_built is false"
+                )
+            elif not raw_built and _sentence(reason if reason is not None else "") is None:
+                fails.append(
+                    f"{name}: compiler_built is false, so the row says why in "
+                    f"{COMPILER_REASON_KEY}"
+                )
     needle = table.get("needle", "")
     if not isinstance(needle, str) or not needle:
         fails.append(f"{name}: missing 'needle'")
@@ -743,6 +922,7 @@ def parse_constant(table: object, index: int) -> tuple[Constant | None, list[str
         name, defined_in, needle, measured_t, status, path_set,
         capture, capture_rev, rev_source, stale_since, carrier,
         estimate, basis, basis_captures, disposition, disposed_to,
+        compiler_built,
     ), fails
 
 
@@ -791,14 +971,9 @@ def link(
             fails.append(f"path set {path_set.id}: no constant or gated row references it")
             continue
         current = any(item.status is Status.CURRENT for item in group)
-        stale = any(item.status is Status.STALE for item in group)
         if path_set.cleared is not None and not current:
             fails.append(
                 f"path set {path_set.id}: cleared is read only by a current constant"
-            )
-        if stale and not path_set.stale_through:
-            fails.append(
-                f"path set {path_set.id}: a stale constant needs stale_through"
             )
     for constant in constants:
         if constant.path_set and constant.path_set not in path_sets:
@@ -810,11 +985,13 @@ def link(
 
 def interpret(
     data: dict, t_rows: set[str]
-) -> tuple[dict[str, PathSet], list[Constant], tuple[GatedRow, ...], list[str]]:
+) -> tuple[dict[str, PathSet], list[Constant], tuple[GatedRow, ...], dict[str, ExemptClass], list[str]]:
     """TOML tables to a typed ledger. Findings here are shape, not history."""
     fails: list[str] = []
     for key in sorted(set(data) - HEADER_KEYS):
         fails.append(f"unknown ledger key {key!r}")
+    classes, class_fails = parse_exempt_classes(data.get("crypto_exempt_class"))
+    fails.extend(class_fails)
     path_sets: dict[str, PathSet] = {}
     raw_sets = data.get("path_set", [])
     if not isinstance(raw_sets, list):
@@ -874,7 +1051,21 @@ def interpret(
                 )
         gated.append(row)
     fails.extend(link(path_sets, constants, tuple(gated)))
-    return path_sets, constants, tuple(gated), fails
+    cited = {
+        path_set.crypto_exempt.class_id
+        for path_set in path_sets.values()
+        if path_set.crypto_exempt is not None
+    }
+    for path_set in path_sets.values():
+        exempt = path_set.crypto_exempt
+        if exempt is not None and exempt.class_id not in classes:
+            fails.append(
+                f"path set {path_set.id}: crypto_exempt cites unknown exempt class "
+                f"{exempt.class_id!r}"
+            )
+    for class_id in sorted(set(classes) - cited):
+        fails.append(f"exempt class {class_id} is cited by no path set. Drop it")
+    return path_sets, constants, tuple(gated), classes, fails
 
 
 def capture_rows(root: Path) -> set[str]:
@@ -1047,6 +1238,159 @@ def audit_spec(root: Path, path_set: PathSet) -> list[str]:
     return fails
 
 
+def load_crate_graph(root: Path):
+    """The crate graph `scripts/ci/change_scope.py` reads (`Workspace`): the
+    workspace members from `cargo metadata --no-deps --offline`, and the path
+    crates outside the workspace from their manifests. GateError when it
+    cannot be read, or when a crate of COST_CRATES is in no member's closure
+    (rule 47: a check over a list nothing reaches checks nothing)."""
+    from change_scope import Workspace
+
+    try:
+        graph = Workspace.read(str(root / "rust"))
+    except (RuntimeError, OSError) as exc:
+        raise GateError(f"the crate graph could not be read: {exc}") from exc
+    assert_cost_crates(graph)
+    return graph
+
+
+def assert_cost_crates(graph) -> None:
+    every = graph.linked_closure(set(graph.dir_of.values()))
+    missing = sorted(set(COST_CRATES) - set(every.values()))
+    if missing:
+        raise GateError(
+            f"COST_CRATES names {', '.join(missing)}, which no workspace member "
+            "links: a crate renamed or removed. Update the list; a name nothing "
+            "reaches checks nothing (rule 47)"
+        )
+
+
+def tracked_files(root: Path, *spec: str) -> set[str]:
+    """The tracked files `git ls-files -- *spec` names.
+
+    The same pathspecs `newer_commits` hands to `git log`. An exclude or a
+    literal pathspec narrows this set; a string prefix of the pathspec text
+    would not.
+    """
+    result = git(root, "ls-files", "--", *spec)
+    if result.code != 0:
+        raise GateError(f"git ls-files failed: {result.err}")
+    return set(result.out.splitlines()) if result.out else set()
+
+
+def crate_sources(
+    root: Path, graph, crate_dir: str, cache: dict[str, set[str]]
+) -> set[str]:
+    """Tracked source of one crate.
+
+    Files under `<crate>/src` when any exist. Otherwise the tracked files
+    under the crate directory whose own crate is this one, so a nested
+    package is not swallowed by its parent. An empty set is not coverage,
+    and it is cached so a crate with no source is asked once.
+    """
+    cached = cache.get(crate_dir)
+    if cached is not None:
+        return cached
+    under_src = tracked_files(root, crate_dir + "src")
+    if under_src:
+        sources = under_src
+    else:
+        sources = {
+            path
+            for path in tracked_files(root, crate_dir)
+            if graph.crate_dir(path) == crate_dir
+        }
+    cache[crate_dir] = sources
+    return sources
+
+
+def _source_gap(name: str, directory: str, sources: set[str], selected: set[str]) -> str:
+    """Where a cost crate's source escapes the path set: one missing file,
+    or the crate having none."""
+    if not sources:
+        return f"{name} ({directory}) has no tracked source"
+    missing = sorted(sources - selected)
+    return f"{name} ({missing[0]})"
+
+
+def audit_crypto_closure(
+    root: Path,
+    path_sets: dict[str, PathSet],
+    classes: dict[str, ExemptClass],
+    graph,
+) -> list[str]:
+    """Each path set's dependency closure against COST_CRATES.
+
+    A walk that cannot read a manifest is exit 2, the same as an unreadable
+    workspace: the question was not asked.
+    """
+    try:
+        return _audit_crypto_closure(root, path_sets, classes, graph)
+    except (RuntimeError, OSError) as exc:
+        raise GateError(f"the crate graph could not be read: {exc}") from exc
+
+
+def _audit_crypto_closure(
+    root: Path,
+    path_sets: dict[str, PathSet],
+    classes: dict[str, ExemptClass],
+    graph,
+) -> list[str]:
+    """Seeds are the crates of the files the path set's pathspecs name.
+
+    A cost crate is covered when every tracked file of its source tree is
+    among those files. What is reached and not covered must sit in the
+    exempt class the path set cites. A citation that leaves nothing
+    uncovered excuses nothing. A crate the class names and this path does
+    not reach is the ceiling, not a stale excuse.
+    """
+    fails: list[str] = []
+    sources_of: dict[str, set[str]] = {}
+    for path_set in path_sets.values():
+        exempt = path_set.crypto_exempt
+        if exempt is not None and exempt.class_id not in classes:
+            continue
+        selected = tracked_files(root, *path_set.spec)
+        seeds: set[str] = set()
+        for path in selected:
+            directory = graph.crate_dir(path)
+            if directory is not None:
+                seeds.add(directory)
+        closure = graph.linked_closure(seeds)
+        reached = {
+            name: directory
+            for directory, name in closure.items()
+            if name in COST_CRATES
+        }
+        uncovered: dict[str, str] = {}
+        for name, directory in sorted(reached.items()):
+            sources = crate_sources(root, graph, directory, sources_of)
+            if sources and sources <= selected:
+                continue
+            uncovered[name] = _source_gap(name, directory, sources, selected)
+        if exempt is None:
+            fails.extend(
+                f"path set {path_set.id}: its dependency closure reaches the "
+                f"cost-bearing crate {where}, and its spec does not cover it. "
+                "Add the source to spec, or cite an exempt class that includes it"
+                for where in uncovered.values()
+            )
+            continue
+        if not uncovered:
+            fails.append(
+                f"path set {path_set.id}: crypto_exempt excuses nothing; drop crypto_exempt"
+            )
+            continue
+        ceiling = classes[exempt.class_id].crates
+        fails.extend(
+            f"path set {path_set.id}: its dependency closure reaches {where}, "
+            f"which exempt class {exempt.class_id} does not include"
+            for name, where in uncovered.items()
+            if name not in ceiling
+        )
+    return fails
+
+
 def review_base(root: Path, constant: Constant, notes: list[str]) -> tuple[str | None, str | None]:
     """`(base, finding)`. A capture from outside HEAD is compared at the merge-base."""
     assert constant.capture_rev is not None
@@ -1146,12 +1490,16 @@ def audit_constant(
     cleared: tuple[str, ...],
     stale_through: tuple[str, ...],
     notes: list[str],
+    history: "ChannelHistory | None" = None,
 ) -> tuple[list[str], str | None]:
     """Findings for one constant, and its capture base when the constant is current.
 
     The base is the toolchain question's input. `cleared` and `stale_through`
     are already resolved on the path set; a stale constant does not read `cleared`.
+    `history` answers which acknowledged channel moves a capture lacks; it
+    reads the toolchain history only when a row asks.
     """
+    history = history or ChannelHistory.empty()
     fails = _needle(root, constant)
     if constant.status is Status.ESTIMATED:
         for capture in constant.basis_captures:
@@ -1181,6 +1529,15 @@ def audit_constant(
                 f"its paths are newer than its review point: {name_commits(root, newer)}. "
                 "Land a newer capture, add a cleared note on its path set, or mark it stale"
             )
+        if constant.compiler_built:
+            for oid in history.after(base):
+                fails.append(
+                    f"{constant.name}: is compiler-built and says current, but its "
+                    f"capture at {base[:OID_SHOWN]} does not contain "
+                    f"{describe(root, oid)}, which moved the channel "
+                    f"{history.moves[oid].shown()}. Mark it stale at {oid[:OID_SHOWN]}, or "
+                    "land a capture built by the new compiler"
+                )
         return fails, base
     if not constant.stale_since:
         return fails, None
@@ -1191,19 +1548,37 @@ def audit_constant(
         fails.append(f"{constant.name}: stale_since is not a commit in this repository")
         return fails, None
     newer = newer_commits(root, [base], path_set.spec)
-    if not newer:
-        fails.append(
-            f"{constant.name}: says stale, but nothing touching its paths is newer "
-            "than its capture; mark it current"
-        )
-        return fails, None
-    if since not in newer:
-        fails.append(
-            f"{constant.name}: stale_since {since[:OID_SHOWN]} is not among the "
-            f"{len(newer)} commit(s) touching its paths after its capture"
-        )
-        return fails, None
-    if not path_set.stale_through:
+    # A compiler-independent row is staled by its paths alone; a channel move
+    # is a cause only for a compiler-built row.
+    by_path = since in newer
+    after = history.after(base) if constant.compiler_built and not by_path else []
+    by_move = since in after
+    if not by_path and not by_move:
+        # Only a move the capture lacks can be the row's stale cause; an
+        # older toolchain commit is judged like any other commit.
+        if not constant.compiler_built and since in history.after(base):
+            fails.append(
+                f"{constant.name}: stale_since {since[:OID_SHOWN]} is a toolchain change "
+                "that touches none of its paths, and the row says compiler_built = "
+                "false: a channel move does not stale it"
+            )
+        elif not newer and not after:
+            fails.append(
+                f"{constant.name}: says stale, but nothing touching its paths is newer "
+                "than its capture, and no channel move after it; mark it current"
+            )
+        else:
+            said = (
+                f"{constant.name}: stale_since {since[:OID_SHOWN]} is not among the "
+                f"{len(newer)} commit(s) touching its paths after its capture"
+            )
+            if after:
+                said += (
+                    ", nor the channel move(s) its capture does not contain ("
+                    + "; ".join(describe(root, oid) for oid in after)
+                    + "); set stale_since to the commit that staled it"
+                )
+            fails.append(said)
         return fails, None
     unheard = newer_commits(root, [base, *stale_through], path_set.spec)
     if unheard:
@@ -1213,6 +1588,137 @@ def audit_constant(
             "stale_through entry on its path set saying what the change does to the cost"
         )
     return fails, None
+
+
+@dataclass(frozen=True)
+class ChannelMove:
+    """The pinned channel before and after one acknowledged commit."""
+
+    before: str | None
+    after: str | None
+
+    def shown(self) -> str:
+        return f"{self.before or 'unpinned'} -> {self.after or 'unpinned'}"
+
+
+class ChannelHistory:
+    """The acknowledged channel moves, read from git only when a row asks.
+
+    `after(base)` is the set of moves a capture at `base` was not built
+    under: a move in HEAD's history and not in the capture's (the capture
+    predates it, or the two landed through parallel branches). It is
+    remembered per base, since many rows share a capture commit.
+    """
+
+    def __init__(self, root: Path, data: dict) -> None:
+        self._root = root
+        self._data = data
+        self._moves: dict[str, ChannelMove] | None = None
+        self._after: dict[str, list[str]] = {}
+
+    @classmethod
+    def empty(cls) -> "ChannelHistory":
+        history = cls(Path("."), {})
+        history._moves = {}
+        return history
+
+    @property
+    def moves(self) -> dict[str, ChannelMove]:
+        if self._moves is None:
+            self._moves = channel_moves(self._root, self._data)
+        return self._moves
+
+    def after(self, base: str) -> list[str]:
+        if base not in self._after:
+            self._after[base] = [
+                oid for oid in self.moves
+                if not is_ancestor(self._root, oid, base)
+                and is_ancestor(self._root, oid, "HEAD")
+            ]
+        return self._after[base]
+
+
+def channel_at(root: Path, rev: str, toolchain_file: str) -> str | None:
+    """The channel the toolchain file pins at `rev`; None when the file is absent.
+
+    A file that is present and names no channel, or does not parse, means
+    the question could not be asked (exit 2).
+    """
+    exists = git(root, "cat-file", "-e", f"{rev}^{{commit}}")
+    if exists.code != 0:
+        raise GateError(f"cannot read commit {rev[:OID_SHOWN]}: {exists.err}")
+    listed = git(root, "ls-tree", rev, "--", toolchain_file)
+    if listed.code != 0:
+        raise GateError(
+            f"cannot list {toolchain_file} at {rev[:OID_SHOWN]}: {listed.err}"
+        )
+    if not listed.out.strip():
+        return None
+    kind = listed.out.split()[1]
+    if kind != "blob":
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} is a {kind}, not a file, so "
+            "the channel it pins cannot be read"
+        )
+    shown = git(root, "show", f"{rev}:{toolchain_file}")
+    if shown.code != 0:
+        raise GateError(
+            f"cannot read {toolchain_file} at {rev[:OID_SHOWN]}: {shown.err}"
+        )
+    try:
+        parsed = tomllib.loads(shown.out)
+    except tomllib.TOMLDecodeError as exc:
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} does not parse: {exc}"
+        ) from exc
+    table = parsed.get("toolchain")
+    channel = table.get(CHANNEL_KEY) if isinstance(table, dict) else parsed.get(CHANNEL_KEY)
+    if not isinstance(channel, str) or not channel.strip():
+        raise GateError(
+            f"{toolchain_file} at {rev[:OID_SHOWN]} names no channel, so whether "
+            "the compiler moved cannot be asked (rule 47)"
+        )
+    return channel.strip()
+
+
+def channel_moves(root: Path, data: dict) -> dict[str, ChannelMove]:
+    """The `[[toolchain]]` commits that move the pinned channel, from git.
+
+    The note is not read: the channel at the commit is compared with the
+    channel at its first parent. A file created by the commit moves it from
+    unpinned, and a file deleted by it moves it to unpinned. A root commit
+    has no channel before it; a commit whose parent history is missing is
+    exit 2. Entries `check_toolchain` refuses are skipped here.
+    """
+    toolchain_file = data.get("toolchain_file", "")
+    raw = data.get("toolchain", [])
+    if not isinstance(toolchain_file, str) or not toolchain_file or not isinstance(raw, list):
+        return {}
+    moves: dict[str, ChannelMove] = {}
+    for table in raw:
+        if not isinstance(table, dict) or not isinstance(table.get("commit"), str):
+            continue
+        oid = resolve(root, table["commit"])
+        if oid is None:
+            continue
+        touched = git(root, "log", "-1", "--format=%H", oid, "--", toolchain_file)
+        if touched.code != 0 or touched.out != oid:
+            continue
+        after = channel_at(root, oid, toolchain_file)
+        if oid in shallow_boundary(root):
+            # Its parent is cut away, so the channel before it is unknown,
+            # not unpinned.
+            raise GateError(SHALLOW_MSG)
+        parents = git(root, "rev-list", "--parents", "-n", "1", oid).out.split()[1:]
+        if parents and git(root, "cat-file", "-e", f"{parents[0]}^{{commit}}").code != 0:
+            raise GateError(
+                f"the first parent of toolchain commit {oid[:OID_SHOWN]} is not in "
+                "this repository, so whether it moved the channel cannot be asked"
+            )
+        before = channel_at(root, parents[0], toolchain_file) if parents else None
+        if before != after:
+            moves[oid] = ChannelMove(before, after)
+    return moves
 
 
 def check_toolchain(
@@ -1531,9 +2037,10 @@ def run(root: Path) -> int:
     try:
         require_stripper()
         data, t_rows = load(root)
-        path_sets, constants, gated, fails = interpret(data, t_rows)
+        path_sets, constants, gated, classes, fails = interpret(data, t_rows)
         fails.extend(audit_gated(root, gated))
         fails.extend(audit_dispositions(root, data, constants, gated))
+        fails.extend(audit_crypto_closure(root, path_sets, classes, load_crate_graph(root)))
         notes: list[str] = []
         bases: dict[str, str] = {}
         spec_ok: dict[str, bool] = {}
@@ -1555,13 +2062,14 @@ def run(root: Path) -> int:
                 )
                 fails.extend(problems)
                 stale_of[path_set.id] = oids
+        history = ChannelHistory(root, data)
         for constant in constants:
             path_set = path_sets.get(constant.path_set)
             found, base = audit_constant(
                 root, constant, path_set, spec_ok.get(constant.path_set, False),
                 cleared_of.get(constant.path_set, ()),
                 stale_of.get(constant.path_set, ()),
-                notes,
+                notes, history,
             )
             fails.extend(found)
             if base is not None:

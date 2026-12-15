@@ -14,7 +14,7 @@ use crate::catalog::{self, split_flags, usage, CommandId, Split, Walk};
 use crate::resolve::{
     diag, parse_flag_str, parse_invoice_expiry, raw_remainder, reject_removed_command,
     reject_removed_flags, unix_now, BlockRef, Enroll, FeePriority, FlagValue, RequestFilter,
-    ResolvedCommand, View,
+    ResolvedCommand, Service, View,
 };
 use shekyl_rpc_types::wire::rpc::CeilingWord;
 
@@ -155,14 +155,14 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         RpcBundleShow => bare(id, args, ResolvedCommand::Enroll(Enroll::BundleShow)),
         RpcKeyCreate => bare(id, args, ResolvedCommand::Enroll(Enroll::KeyCreate)),
         RpcKeyShow => bare(id, args, ResolvedCommand::Enroll(Enroll::KeyShow)),
+        ServiceDaemonInstall => parse_service_install(args),
+        ServiceDaemonRemove => parse_service_remove(args),
         DaemonStop => bare(id, args, ResolvedCommand::Daemon(View::DaemonStop)),
         TxRelay => one_word(id, args, parse_tx_relay),
         Version => bare(id, args, ResolvedCommand::Version),
         Wallet => bare(id, args, ResolvedCommand::Wallet),
         Stake => bare(id, args, ResolvedCommand::Stake),
-        WalletCreate => one_word(id, args, |name| ResolvedCommand::Create {
-            filename: name.to_string(),
-        }),
+        WalletCreate => parse_create(args),
         WalletOpen => one_word(id, args, |name| ResolvedCommand::Open {
             filename: name.to_string(),
         }),
@@ -193,10 +193,7 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         StakeBalance => bare(id, args, ResolvedCommand::StakedBalance),
         StakeOutputs => bare(id, args, ResolvedCommand::StakedOutputs),
         StakeAvailable => bare(id, args, ResolvedCommand::DrainBalance),
-        StakeAdd => parse_amount_yes(id, args, |amount, yes| ResolvedCommand::StakeIn {
-            amount,
-            yes,
-        }),
+        StakeAdd => parse_stake_add(id, args),
         StakeReturn => parse_amount_yes(id, args, |amount, yes| ResolvedCommand::Drain {
             amount,
             yes,
@@ -209,6 +206,15 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         ShardListMine => bare(id, args, ResolvedCommand::ShardListMine),
         ShardShow => one_id(id, args, |shard_id| ResolvedCommand::ShardShow { shard_id }),
         ShardFetch => parse_shard_fetch(args),
+        ShardAlarm => bare(id, args, ResolvedCommand::ShardAlarm),
+        OperatorAlarm => bare(id, args, ResolvedCommand::OperatorAlarm),
+        OperatorAlarmAcknowledge => match args {
+            [raw] => match raw.parse::<u64>() {
+                Ok(incident) => ResolvedCommand::OperatorAlarmAcknowledge { incident },
+                Err(_) => diag(format!("{}: {raw:?} is not an incident number", usage(id))),
+            },
+            _ => diag(usage(id)),
+        },
         MineStart => parse_mine_start(args),
         MineStop => bare(id, args, ResolvedCommand::MineStop),
         MineStatus => bare(id, args, ResolvedCommand::MineStatus),
@@ -220,9 +226,11 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         Verify => parse_verify(tail, args),
         // Subjects. `walk` asks for a verb before this match; the arm keeps
         // the match exhaustive if that ever changes.
-        Tx | Request | Uri | Shard | ShardList | Mine | Prove | Check | Block | BlockHeader
-        | Peer | P2p | Sync | Daemon | Txpool | ChainCoinbase | Ban | Option | Rpc | RpcClient
-        | RpcBundle | RpcKey => diag(catalog::need_verb(id)),
+        Tx | Request | Uri | Shard | ShardList | Operator | Mine | Prove | Check | Block
+        | BlockHeader | Peer | P2p | Sync | Daemon | Txpool | ChainCoinbase | Ban | Option
+        | Rpc | RpcClient | RpcBundle | RpcKey | Service | ServiceDaemon => {
+            diag(catalog::need_verb(id))
+        }
     }
 }
 
@@ -319,6 +327,35 @@ fn parse_tx_relay(word: &str) -> ResolvedCommand {
     }
 }
 
+fn parse_service_install(args: &[&str]) -> ResolvedCommand {
+    let split = match flags(CommandId::ServiceDaemonInstall, args) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    if !split.positional.is_empty() {
+        return diag(usage(CommandId::ServiceDaemonInstall));
+    }
+    let fingerprint = match split.value("--rpc-client-fingerprint").map(parse_hash) {
+        None => None,
+        Some(Ok(fingerprint)) => Some(fingerprint),
+        Some(Err(message)) => return diag(message),
+    };
+    ResolvedCommand::Service(Service::DaemonInstall { fingerprint })
+}
+
+fn parse_service_remove(args: &[&str]) -> ResolvedCommand {
+    let split = match flags(CommandId::ServiceDaemonRemove, args) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    if !split.positional.is_empty() {
+        return diag(usage(CommandId::ServiceDaemonRemove));
+    }
+    ResolvedCommand::Service(Service::DaemonRemove {
+        data: split.has("--data"),
+    })
+}
+
 fn parse_txpool_list(args: &[&str]) -> ResolvedCommand {
     let split = match flags(CommandId::TxpoolList, args) {
         Ok(split) => split,
@@ -357,7 +394,7 @@ fn host_token(word: &str) -> bool {
 
 /// `rpc client add|set <fingerprint> --ceiling <word>...` (IG-Q87): the
 /// fingerprint a hash, the ceiling one or more grant or preset keywords,
-/// the flag repeated (IG-6).
+/// the flag repeated (IG-6). Add also takes a single positional ceiling (RT-W12).
 fn parse_client_ceiling(
     id: CommandId,
     args: &[&str],
@@ -367,17 +404,18 @@ fn parse_client_ceiling(
         Ok(split) => split,
         Err(command) => return command,
     };
-    let [fingerprint] = split.positional.as_slice() else {
-        return diag(usage(id));
+    let flagged = split.values("--ceiling");
+    let (fingerprint, words) = match split.positional.as_slice() {
+        [fingerprint] if !flagged.is_empty() => (fingerprint, flagged.as_slice()),
+        [fingerprint, word] if id == CommandId::RpcClientAdd && flagged.is_empty() => {
+            (fingerprint, std::slice::from_ref(word))
+        }
+        _ => return diag(usage(id)),
     };
     let fingerprint = match parse_hash(fingerprint) {
         Ok(fingerprint) => fingerprint,
         Err(message) => return diag(message),
     };
-    let words = split.values("--ceiling");
-    if words.is_empty() {
-        return diag(usage(id));
-    }
     let mut ceiling = Vec::with_capacity(words.len());
     for word in words {
         match CeilingWord::from_name(word) {
@@ -512,14 +550,66 @@ fn parse_help(args: &[&str]) -> ResolvedCommand {
     }
 }
 
+/// `--mnemonic-file`: an absolute path (IG-6), like every path option.
+fn mnemonic_file_of(split: &Split<'_>) -> Result<Option<std::path::PathBuf>, ResolvedCommand> {
+    let Some(raw) = split.value("--mnemonic-file") else {
+        return Ok(None);
+    };
+    match shekyl_options::Kind::PATH.parse_text(raw) {
+        Ok(shekyl_options::Value::Path(path)) => Ok(Some(path)),
+        _ => Err(diag(format!(
+            "--mnemonic-file expects an absolute path, got {raw:?}"
+        ))),
+    }
+}
+
+fn parse_create(args: &[&str]) -> ResolvedCommand {
+    let split = match flags(CommandId::WalletCreate, args) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    let [name] = split.positional.as_slice() else {
+        return diag(usage(CommandId::WalletCreate));
+    };
+    match mnemonic_file_of(&split) {
+        Ok(mnemonic_file) => ResolvedCommand::Create {
+            filename: (*name).to_string(),
+            mnemonic_file,
+        },
+        Err(command) => command,
+    }
+}
+
+/// `wallet restore <name>`. The words come from `--mnemonic-file` or the
+/// hidden prompt, never this line (IG-Q24), so a line with more positionals
+/// is refused with the usage, which does not repeat them.
 fn parse_restore(args: &[&str]) -> ResolvedCommand {
-    if args.len() >= 2 {
-        ResolvedCommand::Restore {
-            filename: args[0].to_string(),
-            seed_words: args[1..].iter().map(|word| (*word).to_string()).collect(),
-        }
-    } else {
-        diag(usage(CommandId::WalletRestore))
+    let split = match flags(CommandId::WalletRestore, args) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    let [name] = split.positional.as_slice() else {
+        return diag(usage(CommandId::WalletRestore));
+    };
+    let mnemonic_file = match mnemonic_file_of(&split) {
+        Ok(path) => path,
+        Err(command) => return command,
+    };
+    let restore_height = match split.value("--wallet-restore-height") {
+        None => None,
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(height) => Some(height),
+            Err(_) => {
+                return diag(format!(
+                    "--wallet-restore-height expects a block number, got {raw:?}"
+                ));
+            }
+        },
+    };
+    ResolvedCommand::Restore {
+        filename: (*name).to_string(),
+        mnemonic_file,
+        restore_height,
     }
 }
 
@@ -806,6 +896,62 @@ fn parse_amount_yes(
     }
 }
 
+/// `stake add <amount> [--archival-complete-tree] [--yes]
+/// [--archival-acknowledge <phrase>]`.
+///
+/// The phrase has spaces and a line is split on them, so
+/// `--archival-acknowledge` takes the rest of the line, words joined by one
+/// space. A quoted argv word is the same phrase.
+fn parse_stake_add(id: CommandId, args: &[&str]) -> ResolvedCommand {
+    let flag = catalog::ARCHIVAL_ACKNOWLEDGE;
+    let at = args
+        .iter()
+        .position(|token| *token == flag || token.starts_with(&format!("{flag}=")));
+    let (head, acknowledge) = match at {
+        None => (args, None),
+        Some(at) => {
+            let mut words: Vec<&str> = Vec::new();
+            if let Some(inline) = args[at].strip_prefix(&format!("{flag}=")) {
+                words.push(inline);
+            }
+            words.extend_from_slice(&args[at + 1..]);
+            let phrase = words.join(" ");
+            if phrase.trim().is_empty() {
+                return diag(format!("{flag} expects the phrase. {}", usage(id)));
+            }
+            (&args[..at], Some(phrase))
+        }
+    };
+    let split = match flags(id, head) {
+        Ok(split) => split,
+        Err(command) => return command,
+    };
+    let complete_tree = split.has(catalog::ARCHIVAL_COMPLETE_TREE);
+    if acknowledge.is_some() && !complete_tree {
+        return diag(format!(
+            "{flag} accepts the terms of {}, which this line does not give.",
+            catalog::ARCHIVAL_COMPLETE_TREE
+        ));
+    }
+    let amount = match split.positional.as_slice() {
+        [one] => match crate::commands::parse_amount(one) {
+            Some(amount) => amount,
+            None => return diag(format!("{}: invalid amount {one:?}", usage(id))),
+        },
+        _ => return diag(usage(id)),
+    };
+    let posture = if complete_tree {
+        crate::commands::StakePosture::CompleteTree { acknowledge }
+    } else {
+        crate::commands::StakePosture::Market
+    };
+    ResolvedCommand::StakeAdd {
+        amount,
+        posture,
+        yes: split.has("--yes"),
+    }
+}
+
 fn parse_yes_only(
     id: CommandId,
     args: &[&str],
@@ -845,7 +991,7 @@ fn parse_stake_join(args: &[&str]) -> ResolvedCommand {
     ResolvedCommand::StakeJoin { shard_ids: ids }
 }
 
-/// The word a person types for each kind of ending, as `stake status`
+/// The word a person types for each kind of ending, as bare `stake`
 /// renders it, onto the wire kind. The user never sees `drain` or `exit`.
 fn parse_stake_acknowledge(word: &str) -> ResolvedCommand {
     let kind = match word {
@@ -979,6 +1125,79 @@ fn parse_verify(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_wallet_enrollment_command_sets_only_the_named_ceiling() {
+        let fingerprint = "ab".repeat(32);
+        let command = format!("rpc client add {fingerprint} wallet");
+        match parse(&command) {
+            ResolvedCommand::Enroll(Enroll::ClientAdd {
+                fingerprint: got,
+                ceiling,
+            }) => {
+                assert_eq!(got, fingerprint);
+                assert_eq!(ceiling, vec![CeilingWord::Wallet]);
+            }
+            other => panic!("expected wallet enrollment, got {other:?}"),
+        }
+        for invalid in [
+            format!("{command} --ceiling admin"),
+            format!("{command} admin"),
+            format!("rpc client add {fingerprint} unknown"),
+            format!("rpc client set {fingerprint} wallet"),
+        ] {
+            assert!(
+                !matches!(parse(&invalid), ResolvedCommand::Enroll(_)),
+                "{invalid}"
+            );
+        }
+    }
+
+    /// The service words (IG-Q123): install takes an optional fingerprint,
+    /// a hash, checked here so a bad one refuses before anything is made;
+    /// remove takes the `--data` switch; neither takes a positional. Red
+    /// edit: keep the fingerprint's text unchecked, and `not-a-hash` parses.
+    #[test]
+    fn the_service_words_take_a_hash_and_a_switch() {
+        let fingerprint = "ab".repeat(32);
+        let service = |line: &str| match parse(line) {
+            ResolvedCommand::Service(word) => word,
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(
+            service(&format!(
+                "service daemon install --rpc-client-fingerprint {fingerprint}"
+            )),
+            Service::DaemonInstall {
+                fingerprint: Some(fingerprint.clone()),
+            }
+        );
+        assert_eq!(
+            service("service daemon install"),
+            Service::DaemonInstall { fingerprint: None }
+        );
+        assert_eq!(
+            service("service daemon remove --data"),
+            Service::DaemonRemove { data: true }
+        );
+        assert_eq!(
+            service("service daemon remove"),
+            Service::DaemonRemove { data: false }
+        );
+        for invalid in [
+            "service daemon install --rpc-client-fingerprint not-a-hash",
+            "service daemon install testnet",
+            "service daemon remove --data now",
+            "service daemon install --data",
+            "service daemon",
+            "service",
+        ] {
+            assert!(
+                !matches!(parse(invalid), ResolvedCommand::Service(_)),
+                "{invalid}"
+            );
+        }
+    }
+
     /// The enrollment words (IG-Q87): a ceiling is the flag repeated
     /// (IG-6), each a grant or a preset, and at least one; the fingerprint
     /// a hash. Red edit: let `record` refuse a repeated `List` flag, and the
@@ -1002,6 +1221,34 @@ mod tests {
             parse(&format!("rpc client set {fingerprint} --ceiling admin")),
             ResolvedCommand::Enroll(Enroll::ClientSet { .. })
         ));
+        // The command a wallet prints for a missing grant parses back to the
+        // ceiling it was spelled from: one spelling, read by this grammar.
+        let raw = [0xab_u8; 32];
+        for ceiling in [
+            shekyl_rpc_grants::Preset::Wallet
+                .grants()
+                .union(shekyl_rpc_grants::GrantSet::of(&[
+                    shekyl_rpc_grants::Grant::MiningControl,
+                ])),
+            shekyl_rpc_grants::GrantSet::ALL,
+        ] {
+            let fingerprint = hex::encode(raw);
+            let printed = shekyl_rpc_types::operator::Command::ClientSet {
+                fingerprint: &fingerprint,
+                ceiling: shekyl_rpc_types::operator::Ceiling::Grants(ceiling),
+            }
+            .words();
+            match parse(&printed) {
+                ResolvedCommand::Enroll(Enroll::ClientSet {
+                    fingerprint: got,
+                    ceiling: parsed,
+                }) => {
+                    assert_eq!(got, hex::encode(raw));
+                    assert_eq!(CeilingWord::expand(&parsed), ceiling, "{printed}");
+                }
+                other => panic!("expected rpc client set from {printed}, got {other:?}"),
+            }
+        }
         assert!(matches!(
             parse(&format!("rpc client remove {fingerprint}")),
             ResolvedCommand::Enroll(Enroll::ClientRemove { .. })
@@ -1030,9 +1277,39 @@ mod tests {
         }
     }
 
+    /// `operator alarm` runs bare; `acknowledge` takes one incident number
+    /// and refuses anything else.
+    #[test]
+    fn operator_alarm_and_its_acknowledgment_parse() {
+        assert!(matches!(
+            parse("operator alarm"),
+            ResolvedCommand::OperatorAlarm
+        ));
+        assert!(matches!(
+            parse("operator alarm acknowledge 7"),
+            ResolvedCommand::OperatorAlarmAcknowledge { incident: 7 }
+        ));
+        for refused in [
+            "operator alarm acknowledge",
+            "operator alarm acknowledge seven",
+            "operator alarm acknowledge 7 8",
+            "operator alarm now",
+        ] {
+            assert!(
+                !matches!(
+                    parse(refused),
+                    ResolvedCommand::OperatorAlarm
+                        | ResolvedCommand::OperatorAlarmAcknowledge { .. }
+                ),
+                "{refused}"
+            );
+        }
+    }
+
     #[test]
     fn tx_alarm_and_tx_resend_parse() {
         assert!(matches!(parse("tx alarm"), ResolvedCommand::TxAlarm));
+        assert!(matches!(parse("shard alarm"), ResolvedCommand::ShardAlarm));
         match parse("tx resend abcdef") {
             ResolvedCommand::TxResend { txid } => assert_eq!(txid, "abcdef"),
             other => panic!("expected tx resend, got {other:?}"),
@@ -1149,7 +1426,7 @@ mod tests {
         ));
     }
 
-    /// The person types the words `stake status` shows; the wire kind is
+    /// The person types the words bare `stake` shows; the wire kind is
     /// the server's. A slot or an unknown word is refused at parse.
     #[test]
     fn stake_acknowledge_maps_the_typed_word_to_the_wire_kind() {
@@ -1213,10 +1490,84 @@ mod tests {
         }
         match parse("stake foundation") {
             ResolvedCommand::Diagnostic { message } => {
-                assert!(message.contains("startup flag"), "{message}");
+                assert!(
+                    message.contains("stake add <amount> --archival-complete-tree"),
+                    "{message}"
+                );
                 assert!(message.contains("no reward"), "{message}");
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// `stake add` is the one way to stake, the Foundation posture is a
+    /// flag on it, and the phrase is the rest of the line. Red edits: drop
+    /// the cut at `--archival-acknowledge`, and the phrase's words are
+    /// read as positionals; drop the posture check, and a phrase with no
+    /// `--archival-complete-tree` stakes on the market.
+    #[test]
+    fn stake_add_carries_the_posture_and_the_phrase() {
+        use crate::commands::StakePosture;
+        assert_eq!(
+            format!("{:?}", parse("stake add 5")),
+            format!(
+                "{:?}",
+                ResolvedCommand::StakeAdd {
+                    amount: 5_000_000_000,
+                    posture: StakePosture::Market,
+                    yes: false,
+                }
+            )
+        );
+        let phrase = Some("serve without reward".to_owned());
+        for line in [
+            "stake add 5 --archival-complete-tree --yes --archival-acknowledge serve without reward",
+            "stake add 5 --yes --archival-complete-tree --archival-acknowledge=serve without reward",
+        ] {
+            match parse(line) {
+                ResolvedCommand::StakeAdd {
+                    amount: 5_000_000_000,
+                    posture: StakePosture::CompleteTree { acknowledge },
+                    yes: true,
+                } => assert_eq!(acknowledge, phrase, "{line}"),
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        let argv: Vec<String> = [
+            "stake",
+            "add",
+            "5",
+            "--archival-complete-tree",
+            "--archival-acknowledge",
+            "serve without reward",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        match parse_argv(&argv) {
+            ResolvedCommand::StakeAdd {
+                posture: StakePosture::CompleteTree { acknowledge },
+                yes: false,
+                ..
+            } => assert_eq!(acknowledge, phrase),
+            other => panic!("{other:?}"),
+        }
+        match parse("stake add 5 --archival-complete-tree") {
+            ResolvedCommand::StakeAdd {
+                posture: StakePosture::CompleteTree { acknowledge: None },
+                ..
+            } => {}
+            other => panic!("{other:?}"),
+        }
+        for line in [
+            "stake add 5 --archival-acknowledge serve without reward",
+            "stake add 5 --archival-complete-tree --archival-acknowledge",
+            "stake add --archival-complete-tree",
+            "stake add 5 6",
+        ] {
+            assert!(
+                matches!(parse(line), ResolvedCommand::Diagnostic { .. }),
+                "{line}"
+            );
         }
     }
 
@@ -1346,6 +1697,52 @@ mod tests {
                 other => panic!("{line}: {other:?}"),
             }
         }
+    }
+
+    /// The coin-selection settings a Monero user would `set` are REJECTED
+    /// (2026-11-21): each, in Monero's spelling and the deleted prefs
+    /// file's, is refused with its reason and the decision, never sent to
+    /// the server. Any other `set` stays an unknown command.
+    ///
+    /// The names are the ruled list, written here rather than read from
+    /// `resolve::COIN_SELECTION_SETTINGS`, so a name dropped from the code
+    /// still fails; the set equality below catches one added there and not
+    /// pinned here.
+    #[test]
+    fn the_coin_selection_settings_are_refused_with_their_reason() {
+        const RULED: [&str; 10] = [
+            "min-outputs-count",
+            "min-outputs-value",
+            "ignore-outputs-above",
+            "ignore-outputs-below",
+            "merge-destinations",
+            "min_output_count",
+            "min_output_value",
+            "ignore_outputs_above",
+            "ignore_outputs_below",
+            "merge_destinations",
+        ];
+        let ruled: std::collections::BTreeSet<&str> = RULED.into_iter().collect();
+        let refused: std::collections::BTreeSet<&str> = crate::resolve::COIN_SELECTION_SETTINGS
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(refused, ruled, "the code refuses exactly the ruled names");
+        for name in RULED {
+            let line = format!("set {name} 1");
+            match parse(&line) {
+                ResolvedCommand::Diagnostic { message } => {
+                    assert!(message.contains(name), "{line}: {message}");
+                    assert!(message.contains("becomes a pattern"), "{line}: {message}");
+                    assert!(message.contains("2026-11-21"), "{line}: {message}");
+                }
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        assert!(
+            matches!(parse("set ask-password 0"), ResolvedCommand::Unknown { .. }),
+            "another set is no REJECTED name"
+        );
     }
 
     #[test]

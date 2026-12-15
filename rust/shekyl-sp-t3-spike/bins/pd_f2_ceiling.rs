@@ -17,6 +17,8 @@
 //! and its retries with the retry budget that follows. All of it is
 //! [`shekyl_sp_t3_spike::ceiling`]; this file only reads and prints.
 
+#![deny(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 

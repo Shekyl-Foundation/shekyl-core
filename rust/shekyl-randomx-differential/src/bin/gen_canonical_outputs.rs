@@ -106,6 +106,8 @@
 //! before the next seedhash. NULL-pointer checks on
 //! `randomx_alloc_cache` / `randomx_create_vm` per §5.1.8.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::ffi::c_void;
 use std::process::ExitCode;
@@ -212,6 +214,7 @@ fn print_help() {
     );
 }
 
+#[allow(unsafe_code)]
 fn generate(corpus: &[RandomCorpusPair]) -> Result<(), String> {
     println!("// Copyright (c) 2025-2026, The Shekyl Foundation");
     println!("//");
@@ -353,6 +356,7 @@ fn emit_hash_row(bytes: &[u8; 32]) {
 /// per-array meta-SHA (matching
 /// [`adversarial_canonical_outputs::FAMILY_1_RECIPE_SHA256`]) is
 /// emitted after the array body.
+#[allow(unsafe_code)]
 fn generate_family_1() -> Result<(), String> {
     let corpus = get_corpus();
     eprintln!(

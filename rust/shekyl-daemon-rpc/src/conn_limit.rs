@@ -391,6 +391,12 @@ impl AdmitAs for TcpListener {
     }
 }
 
+impl AdmitAs for crate::bind::ChannelListener {
+    fn admit_as(addr: &SocketAddr) -> IpAddr {
+        addr.ip()
+    }
+}
+
 #[cfg(unix)]
 impl AdmitAs for tokio::net::UnixListener {
     /// The owner's caller is on this computer.

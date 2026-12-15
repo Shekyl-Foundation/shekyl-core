@@ -4,10 +4,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     # Which legs a pull request runs is scripts/ci/depends_legs.py's (the
-    # `legs` job below): all six when the depends tree, the Makefile, this
-    # workflow or that script changes; the MinGW leg alone when a change can
-    # alter how an executable links (a CMakeLists.txt, cmake/, or a Rust
-    # crate that defines a C export; Rick, 2026-10-19); none otherwise. These paths only wake the selector:
+    # `legs` job below): all six when the depends tree, this workflow or that
+    # script changes; the MinGW leg alone when a change can alter how an
+    # executable links (the release build, rust/xtask/ and its matrix,
+    # rust/.cargo/config.toml, or a Rust crate that defines a C export;
+    # Rick, 2026-10-19); none otherwise. These paths only wake the selector:
     # `rust/**` is wide because which crates define an export is read from
     # the tree, not listed here. Unrelated PRs used to pay ~124 billed
     # minutes for six cross-compiles. ARM v8 qemu KATs live in
@@ -15,15 +16,18 @@ on:
     # cross-arch-deterministic crates).
     paths:
       - 'contrib/depends/**'
-      - 'Makefile'
       - '.github/workflows/depends.yml'
       - 'scripts/ci/depends_legs.py'
-      - '**/CMakeLists.txt'
-      - 'cmake/**'
+      - 'scripts/ci/check_import_library_names.py'
       - 'rust/**'
   schedule:
-    - cron: "0 4 * * *"   # daily 04:00 UTC — the rest of the matrix
+    - cron: "7 4 * * *"   # daily 04:07 UTC — the rest of the matrix
   workflow_dispatch:
+    inputs:
+      ct_gate:
+        description: 'Also run the shipped-binary branch gate on every leg (the release gate, a toolchain bump; CRYPTO_AUDIT.md §2.2)'
+        type: boolean
+        default: false
 
 # Superseded-run cancellation (house pattern: build.yml).
 # Without a concurrency group, every push to an open PR stacks a full new
@@ -66,15 +70,19 @@ jobs:
         shell: bash
         run: |
           set -u
+          base=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base=$(python3 scripts/ci/change_scope.py --pr-base "${{ github.sha }}" "${{ github.event.pull_request.head.sha }}")
+          fi
           python3 scripts/ci/depends_legs.py --event "${{ github.event_name }}" \
-            --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.sha }}" \
+            --base "$base" --head "${{ github.sha }}" \
             || python3 -c 'import json; print("legs=" + json.dumps(json.load(open("contrib/depends/ci-toolchains.json")), separators=(",", ":")))' >> "$GITHUB_OUTPUT"
 
   build-cross:
     needs: legs
     if: needs.legs.outputs.legs != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 70  # slowest leg 30.7 min over 2 runs (Cross-Mac x86_64)
+    timeout-minutes: 240  # slowest leg 30.7 min over 2 runs (Cross-Mac x86_64); the weekly ct-gate run adds a twin build and the gate (estimated ~45 min more on the slowest leg); a ct_gate dispatch adds the divisor path under Memcheck on x86_64 Linux (about an hour on a build host, up to 90 min on a runner)
     # A nightly red reaches a human: the on-failure step opens or comments
     # on a tracking issue (the slow-gate nightly's route).
     permissions:
@@ -103,7 +111,7 @@ jobs:
     - name: set apt conf
       run: ${{env.APT_SET_CONF}}
     - name: install dependencies
-      run: apt update; apt -y install build-essential libtool cmake autotools-dev automake pkg-config python3 gperf bsdmainutils curl git ca-certificates unzip ccache ${{ matrix.toolchain.packages }}
+      run: apt update; apt -y install build-essential libtool autotools-dev automake pkg-config python3 gperf bsdmainutils curl git ca-certificates unzip ccache ${{ matrix.toolchain.packages }}
     - name: configure git
       run: git config --global --add safe.directory '*'
     - uses: actions/checkout@v5
@@ -142,7 +150,7 @@ jobs:
     - name: install Rust
       # Composite action (.github/actions/install-rust) with no extra
       # components — identical to the inline form this replaces (pinned
-      # 1.94.0, --profile minimal, GITHUB_PATH append, hardened
+      # 1.97.1, --profile minimal, GITHUB_PATH append, hardened
       # download-then-run): one definition to bump on a toolchain
       # change. Installed up front so the daemon build's parallel
       # cargos use the pin instead of racing to auto-install it.
@@ -158,27 +166,107 @@ jobs:
     - name: build
       run: |
         ${{env.CCACHE_SETTINGS}}
-        make depends target=${{ matrix.toolchain.host }} -j4
+        make -C contrib/depends HOST=${{ matrix.toolchain.host }} -j4
+        cd rust && cargo xtask dist --host ${{ matrix.toolchain.host }} --out ../build/${{ matrix.toolchain.host }}/release/bin
     # The hardening gate on what this leg staged, in the leg's own object
     # format (DAEMON_CONFIG_CUTOVER.md DC-Q21): ELF for the Linux and FreeBSD
     # hosts (the host readelf parses any ELF), PE through the mingw
     # toolchain's objdump, Mach-O through the depends-built cctools otool,
-    # named by the prefix `contrib/depends/<host>/native/bin/<host>-`. The
-    # Rust wallet binaries are not built for Windows (cmake/BuildRust.cmake),
-    # so that leg checks the daemon alone.
+    # named by the prefix `contrib/depends/<host>/native/bin/<host>-`. Every
+    # leg stages the same four binaries (rust/xtask/matrix.toml).
     - name: binary hardening on the staged binaries
       shell: bash
       run: |
         host=${{ matrix.toolchain.host }}
         bindir=build/$host/release/bin
-        case "$host" in
-          *-w64-mingw32) bins="$bindir/shekyld.exe $bindir/shekyl-rpc-tunnel.exe" ;;
-          *) bins="$bindir/shekyld $bindir/shekyl-cli $bindir/shekyl-wallet-rpc $bindir/shekyl-rpc-tunnel" ;;
-        esac
+        ext=""
+        case "$host" in *-w64-mingw32) ext=".exe" ;; esac
+        bins=""
+        for bin in shekyld shekyl-cli shekyl-wallet-rpc shekyl-rpc-tunnel; do bins="$bins $bindir/$bin$ext"; done
         # shellcheck disable=SC2086
         scripts/ci/check_binary_hardening.sh --tool-prefix "contrib/depends/$host/native/bin/$host-" $bins
+    # The Windows binaries' import-library symbols name no build folder: rustc's
+    # random temporary folder, which dlltool spelt into them, made two builds of
+    # one commit differ. The release recipe runs dlltool through
+    # rust/xtask/tools/dlltool-stable-names (its header says how); this reads the result off
+    # the staged files and fails when the wrapper did not run. The objdump is
+    # binutils-mingw-w64's, which the leg's g++-mingw-w64 package brings in.
+    - name: import-library names on the staged Windows binaries
+      if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' }}
+      shell: bash
+      run: |
+        bindir=build/x86_64-w64-mingw32/release/bin
+        python3 scripts/ci/check_import_library_names.py \
+          --tool-prefix x86_64-w64-mingw32- \
+          --target-dir rust/target "$bindir/shekyld.exe" "$bindir/shekyl-cli.exe" \
+          "$bindir/shekyl-wallet-rpc.exe" "$bindir/shekyl-rpc-tunnel.exe"
+    # The shipped-binary branch gate on this leg's binaries (CA-2, CRYPTO_AUDIT.md §2.2), the
+    # cross-target tier of the ct-gate workflow's per-PR Linux x86_64 check. It runs on the
+    # Monday run of the daily schedule (weekly, without a second matrix run) and on a dispatch
+    # with `ct_gate` (the release gate; a toolchain bump). The twin is this leg's release recipe
+    # with line tables (scripts/ci/ct_twin_build.sh, from `cargo xtask plan`); each binary the leg
+    # ships is gated in its own object format. Windows MSVC is not a depends leg, and core ships no
+    # MSVC binary; the GUI wallet's release job gates the one that ships (x86_64-msvc).
+    - name: "ct-gate: weekly, or on request"
+      id: ctgate
+      shell: bash
+      run: |
+        on=false
+        if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.ct_gate }}" = "true" ]; then on=true; fi
+        if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%u)" = "1" ]; then on=true; fi
+        echo "on=$on" >> "$GITHUB_OUTPUT"
+        echo "ct-gate on this run: $on"
+    - name: "ct-gate: the Mach-O tools (llvm-objdump, llvm-addr2line, llvm-nm, dsymutil)"
+      if: ${{ steps.ctgate.outputs.on == 'true' && contains(matrix.toolchain.host, 'apple-darwin') }}
+      shell: bash
+      run: |
+        apt -y install llvm-14
+        mkdir -p /usr/local/ct-bin
+        for t in llvm-objdump llvm-addr2line llvm-nm dsymutil; do ln -sf "$(command -v $t-14)" /usr/local/ct-bin/$t; done
+        echo /usr/local/ct-bin >> "$GITHUB_PATH"
+    - name: "ct-gate: build the twin and gate each shipped binary"
+      if: ${{ steps.ctgate.outputs.on == 'true' }}
+      shell: bash
+      run: |
+        set -u
+        host=${{ matrix.toolchain.host }}
+        twin="$PWD/build/ct-twin/$host"
+        scripts/ci/ct_twin_build.sh "$host" "$twin"
+        triple=$(cd rust && cargo xtask triple --host "$host")
+        rel="$twin/$triple/release"
+        case "$host" in
+          aarch64-linux-gnu) arch=aarch64; ext="" ;;
+          x86_64-w64-mingw32) arch=x86_64-pe; ext=".exe" ;;
+          x86_64-apple-darwin11) arch=x86_64-macho; ext="" ;;
+          aarch64-apple-darwin11) arch=aarch64-macho; ext="" ;;
+          *) arch=x86_64; ext="" ;;
+        esac
+        full="shekyld shekyl-cli shekyl-wallet-rpc"
+        allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv --allow scripts/ci/ct-branch-gate/allowlist-field25519.tsv --allow scripts/ci/ct-branch-gate/allowlist-ca7.tsv"
+        status=0
+        for bin in $full shekyl-rpc-tunnel; do
+          b="$rel/$bin$ext"
+          case "$arch" in *-macho) dsymutil "$b" -o "$b.dSYM" ;; esac
+          # No --subject: the script's release set, one owner. A subject is gated in every
+          # binary that contains its region (the MinGW tunnel keeps more than ML-KEM's), and
+          # required in the binaries it names.
+          # shellcheck disable=SC2086
+          python3 scripts/ci/ct_branch_gate.py "$b" "$arch" $allow || status=1
+        done
+        exit $status
+    # The divisor path under Memcheck (about an hour): the release gate and toolchain bumps only,
+    # on the x86_64 Linux leg. The per-PR ct-gate job runs the field's batch loops, and holds the
+    # probe's lock to the crypto closure on every change to the lock, the closure record or the
+    # closure script (ct_gate_scope.py); `--locked` builds exactly that lock here.
+    - name: "ct-gate: the Memcheck probe over the divisor path (release, toolchain bump)"
+      if: ${{ github.event_name == 'workflow_dispatch' && inputs.ct_gate && matrix.toolchain.host == 'x86_64-linux-gnu' }}
+      shell: bash
+      run: |
+        apt -y install valgrind
+        (cd docs/formal/checkct/ctprobe && cargo build --locked --release)
+        python3 docs/formal/checkct/ctprobe/memcheck.py docs/formal/checkct/ctprobe/target/release/ct-probe --ops square,mul,invert,sqrt,sub,divisor-selene,divisor-helios
     - uses: actions/upload-artifact@v6
-      if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' || matrix.toolchain.host == 'x86_64-apple-darwin11' || matrix.toolchain.host == 'aarch64-apple-darwin11' || matrix.toolchain.host == 'x86_64-unknown-linux-gnu' || matrix.toolchain.host == 'aarch64-linux-gnu' }}
+      if: ${{ matrix.toolchain.host == 'x86_64-w64-mingw32' || matrix.toolchain.host == 'x86_64-apple-darwin11' || matrix.toolchain.host == 'aarch64-apple-darwin11' || matrix.toolchain.host == 'x86_64-linux-gnu' || matrix.toolchain.host == 'aarch64-linux-gnu' }}
       with:
         name: ${{ matrix.toolchain.name }}
         path: |

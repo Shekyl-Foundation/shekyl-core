@@ -38,13 +38,12 @@ use shekyl_crypto_pq::derivation::{derive_output_secrets, derive_pqc_public_key}
 use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
 use shekyl_curve_generators::{biased_hash_to_point, H, T};
 use shekyl_fcmp::leaf::{PqcKeyScalar, PqcLeafScalar};
-use shekyl_fcmp::proof::{
-    prove_with_rng, verify, BranchLayer, KeyImage, ProveInput, ShekylFcmpProof,
-};
+use shekyl_fcmp::proof::{prove_with_rng, verify, KeyImage, ProveInput, ShekylFcmpProof};
 use shekyl_fcmp::tree::{
     hash_grow_helios, hash_grow_selene, helios_hash_init, key_image_generator,
     leaf_from_chunk_entry, selene_hash_init, selene_point_to_helios_scalar,
 };
+use shekyl_fcmp::wide_path::{LeafSlot, WidePath};
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 
 /// The combined secret the outputs' secrets are derived from. Fixed, so
@@ -134,10 +133,20 @@ fn prove_once() -> Proved {
         spend_key_y: y.to_bytes(),
         commitment_mask: z.to_bytes(),
         pseudo_out_blind: PSEUDO_OUT_BLIND,
-        leaf_chunk_outputs: chunk.iter().map(|(points, _)| *points).collect(),
-        leaf_chunk_cm_x: chunk.iter().map(|(_, cm_x)| *cm_x).collect(),
-        c1_branch_layers: vec![],
-        c2_branch_layers: vec![BranchLayer { siblings: vec![child] }],
+        path: WidePath::from_narrow(
+            &chunk
+                .iter()
+                .map(|&((output_key, key_image_gen, commitment), cm_x)| LeafSlot {
+                    output_key,
+                    key_image_gen,
+                    commitment,
+                    cm_x,
+                })
+                .collect::<Vec<_>>(),
+            &[],
+            &[vec![child]],
+        )
+        .expect("the chunk and its one sibling fit their widths"),
     };
     let mut rng = ChaCha20Rng::from_seed(PROOF_SEED);
     let result = prove_with_rng(

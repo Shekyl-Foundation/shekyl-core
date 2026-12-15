@@ -16,7 +16,7 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use shekyl_logging::{Config, LineColour, __test_only_init_with_stderr};
+use shekyl_logging::{__test_only_init_with_stderr, Config, LineColour};
 use tracing::Level;
 
 /// Writes the sink refuses before it accepts. Enough that a summary

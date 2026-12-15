@@ -55,7 +55,8 @@ Rust baselines continue to roll forward as below.
 On the same class of reference machine, additionally requires
 `valgrind` (headers as well as the binary — `ledger_iai` enables
 gungraun `client_requests`) and `gungraun-runner` on `PATH`
-(`cargo install gungraun-runner --version '=0.19.3' --locked`):
+(`python3 scripts/bench/install_gungraun_runner.py` installs the
+version `rust/Cargo.lock` locks; gungraun runs only with its own version):
 
 ```bash
 ./scripts/bench/capture_rust_baseline.sh
@@ -272,7 +273,7 @@ conditions measures the difference and not the engine.
 Neither binary takes a sync-mode option: each opens its one store at a constant
 and logs what it opened with, and `measure` reads that line from the generating
 seed before any block is generated and from the subject before its sync is
-timed. The C++ daemon's line is
+timed. The C++ daemon's line, which the recorded `lmdb` baselines carry, is
 `Database sync: flags=0x1 (safe), sync_mode=3, threshold=1 blocks` (the `safe`
 open at `db_nosync`, no `MDB_NOSYNC` / `MDB_MAPASYNC`); the Rust store's is
 `Store durability: immediate (an fsync per commit, DRS-D9; redb Durability::Immediate)`.
@@ -331,7 +332,7 @@ statement disagrees with git in either direction:
 | Status | Means | Fails when |
 | --- | --- | --- |
 | `current` | Every commit touching the path set is in the history of the review point: the capture, or a `cleared` note on that path set | A commit to the path set is in neither; the failure names it |
-| `stale` | Something is newer; the constant names the commit and the carrier of the re-measurement, and its path set lists in `stale_through` every later commit to those paths it has heard | Nothing is newer; or the named commit did not touch the paths; or a commit to the paths is in none of the `stale_through` histories |
+| `stale` | Something is newer; the constant names the commit and the carrier of the re-measurement, and its path set lists in `stale_through` every later commit to those paths it has heard | Nothing is newer; or the named commit neither touched the paths nor, for a compiler-built row, moved the pinned channel after the capture; or a commit to the paths is in none of the `stale_through` histories |
 | `unmeasured` | No capture is in the tree; the constant names what will measure it | It claims a capture, or names no carrier |
 | `estimated` | A prediction for a path not yet built or not yet measured: a band with its unit (`estimate = { low, high, unit }`), the arithmetic (`basis`), and the capture files the arithmetic reads (`basis_captures`, each one exact tracked file) | The band is not two ordered numbers and a unit; a basis capture is not one tracked file; it claims a capture of its own; or it becomes current, stale or retired on a capture the parent tree already held |
 
@@ -345,7 +346,14 @@ will make it current or why nothing will:
 | `forge` | Its instrument needs chain state only the chain forge builds (a closed shard, a settled epoch, a claim, a slash, a discard, the design-load chain) | `forge_event`, an event in [`CHAIN_FORGE.md`](../design/CHAIN_FORGE.md)'s catalogue; the carrier says "chain forge" |
 | `retire` | It will not be measured | `replaced_by`, what took its place |
 
-A count from the CI runner is not a device time (rule 76), so a row whose
+Every constant also says `compiler_built`: whether rustc built the code
+its number measures. A row whose value does not move with the compiler
+(the device's own library, round trips over Tor, a scheduler weight) says
+`compiler_built = false` and gives its `compiler_independent_reason`; the
+check refuses the reason on a row that says true, and a missing reason on
+one that says false.
+
+A count from the CI runner is not a device time (rule 176), so a row whose
 figure is a floor time is a `floor` row, whatever bench measures it on CI.
 A constant turning stale or unmeasured takes a disposition in the same
 edit.
@@ -392,6 +400,13 @@ whole ledger. It is owed while any constant is current across the change.
 The comparison base is the capture's review point. A compiler bump after
 the capture is owed on its own; clearing the path set's code commits
 leaves the toolchain question open.
+If your commit moves the channel (the gate reads it from git, at your
+commit and its first parent; creating the file moves it from unpinned),
+every compiler-built constant captured before it is stale at your commit
+(Rick, 2026-12-05): set `status = "stale"`, `stale_since` to your commit,
+its carrier and disposition, in the same PR. A compiler-built row left
+current fails, and so does a `compiler_built = false` row marked stale at
+a channel move. A comment-only change to the file moves nothing.
 A toolchain entry's `commit` is the commit that touched the pin. A
 path-set entry's `through` is a commit whose history the path set has
 heard.
@@ -429,6 +444,50 @@ What it does not see: a path set lists source paths, so a dependency
 upgrade in `Cargo.lock`, or a change in a crate the path set does not
 list, moves no constant. The paths are a reviewed judgement about where
 the cost lives.
+
+**The cost-bearing crates are the one place the paths are checked against
+the dependency graph.** Proving and verifying run on the field
+(`shekyl-helioselene`), its barrier (`shekyl-ct-barrier`), the FCMP++
+crates (`shekyl-ec-divisors`, `shekyl-gbp`, `shekyl-fcmp-membership` and its
+`shekyl-ec-gadgets` and `shekyl-gbp-circuit`), the other proof crates
+(`shekyl-fcmp`, `shekyl-fcmp-proofs`, `shekyl-bulletproofs`,
+`shekyl-ct-balance`), and the curve crates the FCMP++ stack runs on: the
+multi-scalar multiplication (`shekyl-multiexp`), the Ed25519 group
+(`shekyl-ed25519`), the ciphersuite that decodes a proof's points and
+scalars (`shekyl-ciphersuite`) and the transcript that hashes its
+challenges (`shekyl-transcript`): `COST_CRATES` in the check. A path set's closure is
+the crates whose tracked source `git ls-files` returns for its pathspecs,
+and every crate their compiled code links (normal and build edges, optional
+ones included, never dev edges; workspace members and the vendored path
+crates alike, read the way `scripts/ci/change_scope.py` reads the
+workspace). An exclude or a literal pathspec counts, because staleness uses
+those same pathspecs. A cost crate is covered when every tracked file of
+its source tree is in that set. Source is the tracked files under the
+crate's `src/` when it has any, and otherwise the tracked files under the
+crate that belong to it, so a nested package is not swallowed. An empty
+source is not coverage.
+
+A reached cost crate that is not covered must sit in the ceiling the path
+set cites. The ceiling is one `[crypto_exempt_class.<id>]`: `why`, and the
+`crates` a citation may leave uncovered. The path set names that class and
+the reason its own measurement does not run those crates:
+
+```toml
+[crypto_exempt_class.shared-types]
+why = "Reached through shekyl-curve-generators or shekyl-wire (the curve tree links shekyl-fcmp). The measured path does not run these crates."
+crates = ["shekyl-helioselene", "shekyl-ct-barrier"]
+
+[[path_set]]
+crypto_exempt = { class = "shared-types", reason = "Tor dial spans: the measured path proves and verifies nothing." }
+```
+
+The check computes the reach. A reached uncovered crate outside the ceiling
+fails. A crate the ceiling names and this path does not reach is not a
+stale excuse. A citation that leaves nothing uncovered excuses nothing and
+fails, and so does a class no path set cites. The rule exists because a
+crate that moves (the first-party round moves the vendored ones) would
+otherwise leave every path set that budgets it silently deaf (Rick,
+2026-11-30).
 
 Every commit id in the ledger (`through`, `capture_rev`, `stale_since`, a
 toolchain entry's `commit`) is the full 40-hex id, as `git rev-parse

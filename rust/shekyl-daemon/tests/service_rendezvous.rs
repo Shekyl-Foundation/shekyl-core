@@ -30,10 +30,10 @@ use shekyl_rpc_transport::channel::{ChannelDaemon, ChannelTarget, Leg};
 
 const CHILD_DIR: &str = "SHEKYL_TEST_SERVICE_CHILD_DIR";
 const CHILD_LISTEN: &str = "SHEKYL_TEST_SERVICE_CHILD_LISTEN";
-const CHILD_ADMIN: &str = "SHEKYL_TEST_SERVICE_CHILD_ADMIN";
 const CHILD_VIEW: &str = "SHEKYL_TEST_SERVICE_CHILD_VIEW";
 
-const READY: Duration = Duration::from_secs(120);
+/// How long the record may take to appear: the daemon's start.
+const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 const STOP_ARRIVES: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 
@@ -43,7 +43,6 @@ fn run_child_if_requested() {
     };
     let dir = PathBuf::from(dir);
     let listen = std::env::var(CHILD_LISTEN).expect("the channel listener");
-    let admin = std::env::var(CHILD_ADMIN).expect("the admin listener");
     let view = std::env::var(CHILD_VIEW).expect("the view listener");
     let log = dir.join("shekyld.log");
     let args: Vec<std::ffi::OsString> = [
@@ -55,8 +54,6 @@ fn run_child_if_requested() {
         "off",
         "--tor",
         "off",
-        "--rpc-admin-listen",
-        &admin,
         "--rpc-listen",
         &listen,
         "--rpc-view-listen",
@@ -82,9 +79,9 @@ fn run_child_if_requested() {
 
 /// The test's directory, laid out as an installer lays out a service's:
 /// the data home 0700, the rendezvous directory 0755.
-fn workdir() -> tempfile::TempDir {
+fn workdir() -> shekyl_os_account::test_fixture::FixtureDir {
     use std::os::unix::fs::DirBuilderExt;
-    let dir = tempfile::tempdir().expect("a directory");
+    let dir = shekyl_os_account::test_fixture::tempdir().expect("a directory");
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(dir.path().join("shekyl"))
@@ -102,14 +99,13 @@ struct Service {
 }
 
 impl Service {
-    fn spawn(test: &str, dir: &Path, listen: &str, admin: &str, view: &str) -> Self {
+    fn spawn(test: &str, dir: &Path, listen: &str, view: &str) -> Self {
         let stderr = File::create(dir.join("stderr")).expect("the stderr file");
         let mut command = Command::new(std::env::current_exe().expect("this test binary"));
         command
             .args(["--exact", test, "--nocapture"])
             .env(CHILD_DIR, dir)
             .env(CHILD_LISTEN, listen)
-            .env(CHILD_ADMIN, admin)
             .env(CHILD_VIEW, view)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -149,6 +145,7 @@ impl Service {
     }
 
     /// Ask for a clean stop (`SIGTERM`) and wait for it.
+    #[allow(unsafe_code)]
     fn stop(&mut self) -> ExitStatus {
         let pid = libc::pid_t::try_from(self.child.id()).expect("a pid");
         // SAFETY: signals this test's own child.
@@ -199,6 +196,7 @@ fn free_port() -> u16 {
         .port()
 }
 
+#[allow(unsafe_code)]
 fn running_as_root() -> bool {
     // SAFETY: no preconditions.
     unsafe { libc::geteuid() == 0 }
@@ -240,13 +238,18 @@ fn call_over_the_channel(
     let console =
         StaticKeypair::from_key_file(&std::fs::read(console_file).expect("the console key"))
             .expect("a key");
-    let target = ChannelTarget::new(Network::Regtest.network_id(), daemon.clone(), console, leg);
-    let channel = ChannelDaemon::connect(&target, GrantSet::ALL).expect("admitted");
+    let target = ChannelTarget::new(Network::Regtest, daemon.clone(), console, leg);
+    let channel = ChannelDaemon::connect(
+        &target,
+        GrantSet::ALL,
+        shekyl_rpc_transport::local::CALL_WITHIN,
+    )
+    .expect("admitted");
     let body = serde_json::to_vec(
         &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}),
     )
     .unwrap();
-    let reply = channel.post("json_rpc", body).expect("a reply");
+    let reply = channel.post(body).expect("a reply");
     serde_json::from_slice(&reply).expect("JSON")
 }
 
@@ -264,7 +267,7 @@ fn a_listening_service_publishes_its_rendezvous_and_a_client_reaches_it() {
     run_child_if_requested();
     let dir = workdir();
     let listen = format!("127.0.0.1:{}", free_port());
-    let mut service = Service::spawn(NAME, dir.path(), &listen, "none", "none");
+    let mut service = Service::spawn(NAME, dir.path(), &listen, "none");
     if running_as_root() {
         refused_as_root(&mut service);
         return;
@@ -334,9 +337,8 @@ fn a_listening_service_publishes_its_rendezvous_and_a_client_reaches_it() {
 }
 
 /// **A service off the channel still publishes its record, naming its view
-/// listener** (Rick, 2026-11-17), and it runs with the admin listener off
-/// (`rpc-admin-listen none`), the Foundation node's posture once step 5
-/// lands. A clean stop removes the record. Red edit: publish only when the
+/// listener** (Rick, 2026-11-17), with `rpc-listen none` turning off the
+/// service's default loopback channel. A clean stop removes the record. Red edit: publish only when the
 /// channel is on, and no record appears.
 #[test]
 fn a_service_off_the_channel_publishes_its_view_listener() {
@@ -344,7 +346,7 @@ fn a_service_off_the_channel_publishes_its_view_listener() {
     run_child_if_requested();
     let dir = workdir();
     let view = format!("127.0.0.1:{}", free_port());
-    let mut service = Service::spawn(NAME, dir.path(), "none", "none", &view);
+    let mut service = Service::spawn(NAME, dir.path(), "none", &view);
     if running_as_root() {
         refused_as_root(&mut service);
         return;

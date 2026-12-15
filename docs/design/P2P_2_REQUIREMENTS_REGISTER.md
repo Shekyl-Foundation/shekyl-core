@@ -42,7 +42,7 @@ rather than cost; **PW-19a** gains the reusable prior-knowledge check; and
 **PW-25's** pointers corrected (`ρ` is §13.5, not §12.10; §12.11's body is
 superseded in part). **Sequencing ruling — historical, and now spent:**
 this landed first as its own docs PR with `PW-` registered in the index at
-birth (rule 94 §1); P2P-1 (the wire census) was the next artifact and absorbed
+birth (rule 194 §1); P2P-1 (the wire census) was the next artifact and absorbed
 §7's open tasks as census work rather than a separate errand. **Both steps are
 complete** — the census merged as PR #588 and the P2P-2 dispatch brief as PR
 #591 — so the order below records how this document came to be, not what
@@ -65,7 +65,7 @@ the brief" describes work already done rather than work owed.
 
 **Identifier family:** `PW-` (P2P wire), checked unique against the index's
 existing families (CW/VG/SH/CT-ACT/PC/RF/SO/CR/CB/F-D/…) — no collision.
-Register at birth (rule 94 §1) when this lands as a tracked doc.
+Register at birth (rule 194 §1) when this lands as a tracked doc.
 
 **Scope boundary, ratified by prior work, verified this session:**
 `RPC_TRANSPORT_POSTURE.md` §2.1 (`:99-106`) — "P2P is not RPC... RPC is
@@ -187,7 +187,7 @@ text (PW-7c).
 | ID | Finding | Evidence | Status |
 | --- | --- | --- | --- |
 | PW-9 (L-1) | `LEVIN_SIGNATURE` is a fixed 8-byte constant at **offset 0** of every connection (`header.rs:136`, `:181`) — **one 8-byte comparison, needing no decryption and no connection state**, answers "a handshake for *what*". **Survives PW-3's retirement, independently and on its own merits: removing it is cheap and unambiguous.** **But it must not carry an anonymity claim.** It raises the cost of *bulk passive scanning* — sweeping traffic for a known prefix — and does **nothing** against *targeted active probing* (PW-3a), which is the attack that actually determines whether an IP runs Shekyl. State what it buys. | `rust/shekyl-levin/src/header.rs:14`, verified this session | **AMENDED 2026-09-02 — the row priced the wrong job, and T5's option space changes with it.** This row treats the prefix as a *scanning fingerprint* and asks whether removing it is worth the anonymity gain; PW-3a has since conceded that clearnet protocol identity is undefendable against active probing, so **removal buys less than this row assumed**. Meanwhile the prefix's *actual* consumer was never named here: epee compares the **first 8 bytes as they arrive**, before a full header is buffered (`levin_protocol_handler_async.h:589,609`; `levin_protocol_handler.h:107,127`) — a **cheap early-rejection defence against *non-adversarial* noise**, not an identity one — **and not a resource-exhaustion defence either**: the prefix derives from public `network_id`, so an adaptive flooder prepends the eight bytes and reaches the same buffering and KEM path. A deterministic publicly-derivable prefix cannot impose attacker work by construction; what it rejects cheaply is port scanners, cross-protocol probes and misdirected clients, and adaptive exhaustion is PWD-B1/PWD-B9's. **So T5 is not deleting a fingerprint; it is repricing the prefix onto the two jobs it actually does — cheap rejection of non-adversarial noise, and (PWD-T1) the *responder's* network separation, since `NN` gives the responder no key confirmation and the prologue therefore binds for the initiator only.** Neither is resource-exhaustion protection. Different decision, different options — see `SHEKYL_P2P_PROTOCOL.md` PWD-T5 |
-| PW-10 (L-2) | `DEFAULT_MAX_PACKET_SIZE = 100 MB`, inherited not derived. | `header.rs:27` | Open — derive from largest legitimate message |
+| PW-10 (L-2) | `DEFAULT_MAX_PACKET_SIZE = 100 MB`, inherited not derived. | `header.rs:27` | **Discharged 2026-12-07** — both packet limits deleted (PWD-T6): before the session every bucket is held to the handshake's cap, after it to its command's cap. The four commands carrying a bundle section (2008, 2014, 2015, 2017) take caps set from chain state (`SO-D12u`) |
 | PW-11 (L-3) | Unknown flag bits preserved verbatim — a covert channel between colluding peers across an honest relay, for a protocol with one implementation. | `header.rs:29-30` | Open — reject unknown bits pre-genesis |
 | PW-12 (L-4) | `return_code: i32` on every bucket — inherited RPC-over-Levin affordance leaking implementation state. | `header.rs` (field gone) | **Discharged 2026-09-10** — PWD-B5 deleted the field; header 33→29 |
 | PW-13 (L-5) | Compression before encryption is a CRIME/BREACH-class oracle; interacts directly with Dandelion++'s padding/size defenses. | `compress.rs:25,32` | Open — check compression is disabled wherever padding is load-bearing |

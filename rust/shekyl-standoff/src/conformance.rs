@@ -394,7 +394,7 @@ pub fn grade_sample(samples: &[u64], window: u64) -> CertifyReport {
 
 /// Canonical sample size `n` for the session self-cert draw — the **single
 /// source of truth** for both the reference conformance KAT
-/// (`tests/conformance_grading.rs`) and the wallet's `on_start` self-cert
+/// (`tests/conformance_grading.rs`) and the wallet's open-time self-cert
 /// (`shekyl-engine-core`, which re-exports this through
 /// `stake_timing::CERTIFY_SAMPLE_N`).
 ///

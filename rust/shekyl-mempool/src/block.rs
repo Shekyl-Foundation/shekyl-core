@@ -20,15 +20,16 @@
 //! bodies are consensus data, and the store holds them beside its row
 //! (`alt_block_bodies`, AL1–AL3, AL8); a demoted block's go back into the
 //! store with its row. So the door's answer here — a refusal on the floor,
-//! an eviction, a discarded pool file — costs a transaction its relay,
+//! an eviction, a restart's empty pool — costs a transaction its relay,
 //! never the chain its switch (the review of #1102, B1).
 
-use shekyl_chain_rules::{AdmissionPolicy, ChainView, InvalidBlock, RuleSet, StatelessPass};
+use shekyl_chain_rules::{AdmissionPolicy, ChainView, InvalidBlock, StatelessPass};
 use shekyl_chain_store::codec::AltBodies;
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_wire::Transaction;
 
-use crate::pool::{Admission, Arrival, Pool, PoolFault, Step1};
+use crate::door::AtTip;
+use crate::pool::{Admission, Arrival, Pool, PoolFault, ReadScope, Step1};
 
 /// What [`Pool::returned`] and [`Pool::supplement`] did: an answer per
 /// transaction offered, in order, and the first fault, if one stopped a
@@ -45,7 +46,7 @@ pub struct Offers<F> {
 impl Pool {
     /// The transactions a switch's popped blocks listed
     /// (`shekyl_chain_ingest::SwitchDone::returned`), offered to the door
-    /// in chain order against the chain the switch left: each is
+    /// in chain order against the chain the switch left, at `at`: each is
     /// admitted, refused (whatever step refused it: a returned transaction
     /// below the floor, or whose reference is not on this chain, is refused
     /// as a relayed one is), or already accounted for.
@@ -54,10 +55,10 @@ impl Pool {
         returned: Vec<Transaction>,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
-        self.offer(returned, Arrival::Carried, now, chain, rule_set, policy)
+        self.offer(returned, Arrival::Carried, now, chain, at, policy)
     }
 
     /// An alternative block's listed bodies, as the store holds them
@@ -72,7 +73,7 @@ impl Pool {
         listed: &AltBodies,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
         self.offer(
@@ -80,7 +81,7 @@ impl Pool {
             Arrival::Carried,
             now,
             chain,
-            rule_set,
+            at,
             policy,
         )
     }
@@ -93,7 +94,7 @@ impl Pool {
         arrival: Arrival,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
         let mut offered = Offers {
@@ -102,13 +103,16 @@ impl Pool {
         };
         for tx in transactions {
             let txid = tx.txid_parts().hash;
+            // A block's body answers no caller: it is judged against
+            // everything the pool holds.
             match self.admit_from(
                 tx,
                 Step1::Judge(None),
                 arrival,
+                ReadScope::Held,
                 now,
                 chain,
-                rule_set,
+                at,
                 policy,
             ) {
                 Ok(admission) => offered.admissions.push((txid, admission)),
@@ -121,12 +125,12 @@ impl Pool {
     /// [`Self::returned`] with step 1 already judged, outside the pool
     /// lock. The lock then covers the duplicate check, the file, and the
     /// view-bound half of the door — not the signatures and proofs.
-    pub fn offer_prepared<'id, V: ChainView<'id>>(
+    pub fn offer_prepared<'id, V: ChainView<'id>, T: Into<std::sync::Arc<Transaction>>>(
         &mut self,
-        offers: Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>,
+        offers: Vec<(T, Result<StatelessPass, InvalidBlock>)>,
         now: UnixSeconds,
         chain: &V,
-        rule_set: &RuleSet,
+        at: &AtTip,
         policy: &AdmissionPolicy,
     ) -> Offers<V::Fault> {
         let mut offered = Offers {
@@ -134,14 +138,16 @@ impl Pool {
             faults: Vec::new(),
         };
         for (tx, step1) in offers {
+            let tx: std::sync::Arc<Transaction> = tx.into();
             let txid = tx.txid_parts().hash;
             match self.admit_from(
                 tx,
                 Step1::Prepared(step1),
                 Arrival::Carried,
+                ReadScope::Held,
                 now,
                 chain,
-                rule_set,
+                at,
                 policy,
             ) {
                 Ok(admission) => offered.admissions.push((txid, admission)),

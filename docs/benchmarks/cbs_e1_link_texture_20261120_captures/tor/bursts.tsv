@@ -1,0 +1,3 @@
+connector	gap_threshold_s	bursts	p50_bytes	p90_bytes	p99_bytes	max_bytes	p50_gap_s	p90_gap_s	p99_gap_s
+tor	0.1	420002	187	20440	68073	728926	12.8826	40.9217	58.5092
+tor	1	387409	374	20440	72429	728926	14.4648	41.9673	58.9341

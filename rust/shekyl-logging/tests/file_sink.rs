@@ -33,6 +33,7 @@ struct UmaskGuard(libc::mode_t);
 
 #[cfg(unix)]
 impl UmaskGuard {
+    #[allow(unsafe_code)]
     fn new(mask: libc::mode_t) -> Self {
         // SAFETY: single integration-test process; no sibling threads
         // mutate the process umask. The guard's Drop impl restores the
@@ -46,6 +47,7 @@ impl UmaskGuard {
 
 #[cfg(unix)]
 impl Drop for UmaskGuard {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
         // SAFETY: see `UmaskGuard::new`.
         unsafe { libc::umask(self.0) };
@@ -67,11 +69,6 @@ fn emit_flush_and_mode_0600_roundtrip() {
     // `std::mem::forget` leak.
     let dir = tempfile::tempdir().expect("tmpdir").keep();
     let prefix = "rust-shekyl-logging-filesink.log";
-
-    // Make sure no ambient SHEKYL_LOG escalates the level past our
-    // emitted ERROR.
-    // SAFETY: integration tests run one file per process.
-    unsafe { std::env::remove_var(shekyl_logging::SHEKYL_LOG_ENV) };
 
     let cfg = Config::with_file_sink(Level::TRACE, FileSink::unrotated(&dir, prefix));
 
@@ -124,15 +121,6 @@ fn emit_flush_roundtrip_writes_event_to_disk_nonunix() {
     // subscriber's background writer can still flush into them.
     let dir = tempfile::tempdir().expect("tmpdir").keep();
     let prefix = "rust-shekyl-logging-filesink-nonunix.log";
-
-    // Match the Unix branch's env hermeticity: an ambient
-    // `SHEKYL_LOG` value on CI or a developer shell could either
-    // escalate/mute our emitted event or, if syntactically invalid,
-    // cause `init` to return `FilterParse` and fail this test for a
-    // reason that has nothing to do with the file sink.
-    // SAFETY: integration tests run one file per process, and this
-    // test does not spawn threads of its own before `init`.
-    unsafe { std::env::remove_var(shekyl_logging::SHEKYL_LOG_ENV) };
 
     let cfg = Config::with_file_sink(Level::TRACE, FileSink::unrotated(&dir, prefix));
     {

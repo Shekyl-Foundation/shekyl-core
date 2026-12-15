@@ -224,6 +224,7 @@ mod linux {
     }
 
     /// This thread's CPU time, in nanoseconds.
+    #[allow(unsafe_code)]
     fn cpu_ns() -> u64 {
         let mut ts = libc::timespec {
             tv_sec: 0,

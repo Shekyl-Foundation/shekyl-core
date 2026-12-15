@@ -8,13 +8,15 @@
 //! One engine-owned loop that schedules the wallet's non-interactive
 //! maintenance legs — the entry points that were built with no scheduler
 //! (submit lifecycle, serving liveness, per-epoch claim, terminal-reject
-//! prune/resubmit). The design doc §1 records why this overturns the
-//! prior "cadence is the embedding runtime's" policy: none of these legs
+//! prune/resubmit), and the stopped persona's exit. The design doc §1
+//! records why this overturns the prior "cadence is the embedding
+//! runtime's" policy: none of these legs
 //! is interactive, all of them fail silently when unstarted, and the
 //! embedder-called-tick shape already produced exactly that failure once.
 //!
-//! Legs live in sibling modules ([`submit`], [`serving`], [`claim`]); this
-//! file is the scheduler — trait, loop, watchdog, handle, registry.
+//! Legs live in sibling modules ([`submit`], [`serving`], [`claim`],
+//! [`release`]); this file is the scheduler — trait, loop, watchdog, handle,
+//! registry.
 //!
 //! # Tick architecture (§2)
 //!
@@ -41,8 +43,10 @@
 //! [`PScanHandle`]: super::pscan::start::PScanHandle
 //! [`AlarmCondition::ChainProgress`]: shekyl_operator_alarm::AlarmCondition::ChainProgress
 
+mod body_store;
 mod claim;
 mod outcomes;
+mod release;
 mod serving;
 mod submit;
 
@@ -53,7 +57,8 @@ use std::time::Duration;
 
 use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::cadence::{apply_chain_progress, ChainProgressObservation};
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CheckOwner, OperatorAlarms, WatchedRows};
+use shekyl_timing_engine::{Clock, MonotonicClock};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -65,16 +70,15 @@ use super::submit_lifecycle::WatchdogHost;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
 
+use self::body_store::BodyStoreLeg;
 use self::serving::ServingLivenessLeg;
 use self::submit::SubmitLifecycleLeg;
+use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
 pub(crate) use self::claim::EpochClaimLeg;
-#[cfg(test)]
-pub(crate) use self::claim::{
-    claim_complete, claim_fault, ClaimLegState, CLAIM_FAULT_ALARM_THRESHOLD,
-};
+pub(crate) use self::release::stopped_drain_owed;
 
-/// Wall-clock interval between tip polls (rule 75: rationale + bounds).
+/// Wall-clock interval between tip polls (rule 175: rationale + bounds).
 ///
 /// **Rationale.** The poll is one `daemon_status`-class read per tick; legs fire
 /// only on an observed height advance, so the poll rate bounds *detection
@@ -93,7 +97,7 @@ pub(crate) use self::claim::{
 pub(crate) const DEFAULT_CADENCE_POLL: Duration = Duration::from_secs(60);
 
 /// Watchdog horizon: no observed tip advance for this long raises
-/// [`AlarmCondition::ChainProgress`] (rule 75: rationale + bounds).
+/// [`AlarmCondition::ChainProgress`](shekyl_operator_alarm::AlarmCondition::ChainProgress) (rule 175: rationale + bounds).
 ///
 /// **Rationale.** 30 minutes = 15 blocks at the 120 s target. Block
 /// intervals are exponential, so multi-minute gaps are routine; 15 missed
@@ -130,7 +134,7 @@ pub(crate) enum TipPoll {
 /// predicate holds. `fire` returns a `'static` boxed future because the
 /// driver runs each fire inside [`tokio::spawn`] — the panic isolation
 /// boundary: a panicking leg parks (with
-/// [`DisarmedReason::DriverLegParked`] on its condition when it has one)
+/// [`DisarmedReason::DriverLegParked`] on every row it evaluates)
 /// and the other legs keep firing.
 ///
 /// [`DisarmedReason::DriverLegParked`]: shekyl_operator_alarm::DisarmedReason::DriverLegParked
@@ -138,9 +142,10 @@ pub(crate) trait CadenceLeg: Send + 'static {
     /// Stable name for logs and park records.
     fn name(&self) -> &'static str;
 
-    /// The alarm condition parked when this leg panics; `None` for legs
-    /// with no condition of their own yet.
-    fn park_condition(&self) -> Option<AlarmCondition>;
+    /// The rows parked when this leg panics. [`WatchedRows::NONE`] for a leg
+    /// that watches no operator-alarm condition. A production leg derives
+    /// the set from [`AlarmCondition::watch`](shekyl_operator_alarm::AlarmCondition::watch).
+    fn park_conditions(&self) -> WatchedRows;
 
     /// One fire at the given observed tip height.
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
@@ -188,8 +193,8 @@ impl CadenceLeg for TerminalRejectSlot {
         "terminal-reject"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        None
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::NONE
     }
 
     fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -208,23 +213,12 @@ pub struct CadenceHandle {
     // `Option` so [`shutdown`](Self::shutdown) can take the join handle out
     // for `.await` without moving a field out of a `Drop` type.
     join: Option<JoinHandle<()>>,
-    alarms: Arc<OperatorAlarms>,
     serving: ServingSlot,
+    /// The body-store leg's shard alarms (`WSS-Q17`), shared with the leg.
+    shard_alarms: ShardAlarms,
 }
 
 impl CadenceHandle {
-    /// The operator alarm board the driver reports through
-    /// (`ENGINE_CADENCE_DRIVER.md` §5): chain-progress watchdog, epoch-claim
-    /// backlog, forfeit records, and parked-leg disarms. Held here because
-    /// this is what the embedder holds — the [`ServingHandle::alarms`]
-    /// rationale.
-    ///
-    /// [`ServingHandle::alarms`]: super::stake_engine::serving::ServingHandle::alarms
-    #[must_use]
-    pub fn alarms(&self) -> Arc<OperatorAlarms> {
-        Arc::clone(&self.alarms)
-    }
-
     /// Park an embedder-started serving lifecycle with the driver
     /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 2). The embedder still makes the
     /// first start — wallet-rpc's open stays fail-closed — and then hands
@@ -269,6 +263,16 @@ impl CadenceHandle {
         self.serving_status().and_then(|status| status.posture)
     }
 
+    /// The `shard_alarm` read (`WSS-Q17`): the last check this session's
+    /// body-store passes completed, and the alarms they raised — what the
+    /// persona's bond owes that its body store did not hold or could not
+    /// verify, and what the refill did about it. Re-derived each open;
+    /// never persisted.
+    #[must_use]
+    pub fn shard_alarm_report(&self) -> ShardAlarmReport {
+        self.shard_alarms.report()
+    }
+
     /// Fire the cancel token. Idempotent. The task observes it at the next
     /// poll (or mid-`select!`) and exits after any in-flight leg completes.
     pub fn cancel(&self) {
@@ -297,6 +301,10 @@ impl Drop for CadenceHandle {
     }
 }
 
+/// The clock the chain's stall is aged on: awake time plus the machine's
+/// sleep.
+pub(crate) type StallClock = Arc<dyn Clock + Send + Sync>;
+
 /// One leg plus its park state. Parking is loop-local: a parked leg is
 /// never fired again this session (the panic left its state unknown;
 /// re-firing it would run a leg whose invariants no longer hold), and the
@@ -323,6 +331,37 @@ pub(crate) fn spawn_cadence_loop<Sched, TipFn, TipFut>(
     alarms: Arc<OperatorAlarms>,
     stall_horizon: Duration,
     serving: ServingSlot,
+    shard_alarms: ShardAlarms,
+) -> CadenceHandle
+where
+    Sched: ScanSchedule,
+    TipFn: FnMut() -> TipFut + Send + 'static,
+    TipFut: Future<Output = TipPoll> + Send + 'static,
+{
+    spawn_cadence_loop_on(
+        Arc::new(MonotonicClock::new()),
+        schedule,
+        poll_tip,
+        legs,
+        alarms,
+        stall_horizon,
+        serving,
+        shard_alarms,
+    )
+}
+
+/// [`spawn_cadence_loop`], measuring the chain's stall on `clock`: a test
+/// that moves time by hand, sleep included, passes its own.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_cadence_loop_on<Sched, TipFn, TipFut>(
+    clock: StallClock,
+    schedule: Sched,
+    poll_tip: TipFn,
+    legs: Vec<Box<dyn CadenceLeg>>,
+    alarms: Arc<OperatorAlarms>,
+    stall_horizon: Duration,
+    serving: ServingSlot,
+    shard_alarms: ShardAlarms,
 ) -> CadenceHandle
 where
     Sched: ScanSchedule,
@@ -331,18 +370,19 @@ where
 {
     let cancel_token = CancellationToken::new();
     let join = tokio::spawn(run_cadence_loop(
+        clock,
         schedule,
         poll_tip,
         legs,
-        Arc::clone(&alarms),
+        alarms,
         stall_horizon,
         cancel_token.clone(),
     ));
     CadenceHandle {
         cancel_token,
         join: Some(join),
-        alarms,
         serving,
+        shard_alarms,
     }
 }
 
@@ -350,22 +390,24 @@ where
 /// assemble — leg 1 releases reservations before leg 3 snapshots the
 /// funding set; leg 4's prune is retire-class and precedes leg 3 too).
 ///
-/// Complete as of commit 6: leg 1 (submit lifecycle), leg 2 (serving
-/// liveness), the leg-4 slot (terminal-reject, body staged), leg 3
-/// (per-epoch claim) — registered last so every retire-class leg has
-/// already run when it snapshots the funding set. The pending-outcomes leg
-/// (WR-Q3) only reads, so its place is free; it sits before leg 3 with the
-/// other non-assembling legs.
+/// Leg 1 (submit lifecycle), leg 2 (serving liveness), the leg-4 slot
+/// (terminal-reject), then the pending-outcomes read, then leg 3 (per-epoch
+/// claim), then the stopped persona's Release. Claim precedes that Release
+/// so a reopen on which both are due reserves the claim's inputs first
+/// (SV-Q5). The submit-lifecycle leg still retires old reservations before
+/// either assembles.
 ///
 /// `WalletFile`-specialized because legs 2 and 3's construction sites
-/// (`start_serving_if_staker`, `submit_emission_claim`) are;
-/// `daemon_address` is legs 2 and 3's, the shared `serving` slot is
-/// leg 2's, and `alarms` is leg 3's (the driver-shared board).
+/// (`start_serving_if_staker`, `submit_emission_claim`) are; the shared
+/// `serving` slot is leg 2's, and `alarms` is leg 3's (the driver-shared
+/// board). Every leg reads the chain through the engine's own daemon
+/// (RT-W12).
 pub(crate) fn production_legs<S, D, L, E, R, P>(
     engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    daemon: &shekyl_rpc_transport::DaemonTarget,
+    tor_file: &crate::TorFile,
     serving: &ServingSlot,
     alarms: &Arc<OperatorAlarms>,
+    shard_alarms: &ShardAlarms,
 ) -> Vec<Box<dyn CadenceLeg>>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -382,8 +424,10 @@ where
         }),
         Box::new(ServingLivenessLeg {
             engine: Weak::clone(&engine),
-            daemon: daemon.clone(),
+            tor_file: tor_file.clone(),
             slot: Arc::clone(serving),
+            turn: Arc::default(),
+            watcher: Arc::default(),
         }),
         Box::new(TerminalRejectSlot),
         Box::new(outcomes::PendingOutcomeLeg {
@@ -391,13 +435,45 @@ where
             alarms: Arc::clone(alarms),
             logged: Arc::default(),
         }),
+        // Claim before the stopped persona's Release. A wallet that was
+        // closed through the cooldown reopens with both due; the claim
+        // must reserve its inputs before the Release does
+        // (`SINGLE_STAKE_ENTRY.md` SV-Q5).
         Box::new(EpochClaimLeg {
-            engine,
-            daemon: daemon.clone(),
+            engine: Weak::clone(&engine),
             alarms: Arc::clone(alarms),
             state: Arc::default(),
         }),
+        Box::new(release::StoppedReleaseLeg {
+            engine: Weak::clone(&engine),
+            state: Arc::default(),
+        }),
+        // Last: its passes run on its own runner task, so its place in the
+        // order costs the legs before it nothing.
+        Box::new(BodyStoreLeg::new(engine, shard_alarms.clone())),
     ]
+}
+
+/// The stopped persona's exit leg alone, as [`production_legs`] builds it,
+/// for a walk that drives the exit without the claim leg, which would race
+/// the walk's own collect.
+#[cfg(test)]
+pub(crate) fn release_leg<S, D, L, E, R, P>(
+    engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
+) -> Box<dyn CadenceLeg>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    L: LedgerEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
+{
+    Box::new(release::StoppedReleaseLeg {
+        engine,
+        state: Arc::default(),
+    })
 }
 
 /// Convenience for production spawns: the default fixed-rate poll.
@@ -433,10 +509,9 @@ where
     /// `Arc::try_unwrap` so the exit is deterministic rather than
     /// next-poll.
     ///
-    /// `daemon_address` is the serving-liveness leg's (§3 leg 2): serving
-    /// derives its shard set over the caller's daemon endpoint, and the
-    /// address lives with the embedder rather than on the `Engine` — the
-    /// same shape `start_serving_if_staker` itself documents.
+    /// `tor_file`, the host's `tor-file` option, is the serving-liveness
+    /// leg's (§3 leg 2). Every leg reads the chain through the engine's own
+    /// daemon (RT-W12).
     ///
     /// # Panics
     ///
@@ -445,16 +520,14 @@ where
     /// spawns the key-engine actor — but it is asserted here **by name** so
     /// a non-runtime embedder fails with the named requirement instead of a
     /// bare `tokio::spawn` panic (§1 "Runtime context").
-    pub fn into_shared(
-        self,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
-    ) -> (Arc<RwLock<Self>>, CadenceHandle) {
+    pub fn into_shared(self, tor_file: &crate::TorFile) -> (Arc<RwLock<Self>>, CadenceHandle) {
         drop(tokio::runtime::Handle::try_current().expect(
             "Engine::into_shared spawns the cadence driver task and must be \
              called from within a tokio runtime (ENGINE_CADENCE_DRIVER.md §1)",
         ));
+        let alarms = self.operator_alarms();
         let shared = Arc::new(RwLock::new(self));
-        let handle = Self::start_cadence(&shared, daemon);
+        let handle = Self::spawn_cadence(&shared, alarms, tor_file);
         (shared, handle)
     }
 
@@ -466,16 +539,39 @@ where
     /// is already inside its arc). Infallible: the driver polls its way to
     /// health rather than failing to start.
     ///
+    /// The driver reports onto the engine's own board
+    /// ([`Engine::operator_alarms`]), read here under a brief read guard, so a
+    /// re-armed driver writes where the first one did and a fault still
+    /// awaiting acknowledgment survives the re-arm.
+    ///
     /// # Panics
     ///
     /// Same runtime requirement as [`into_shared`](Self::into_shared).
-    pub fn start_cadence(
+    pub async fn start_cadence(
         self_arc: &Arc<RwLock<Self>>,
-        daemon: &shekyl_rpc_transport::DaemonTarget,
+        tor_file: &crate::TorFile,
+    ) -> CadenceHandle {
+        let alarms = self_arc.read().await.operator_alarms();
+        Self::spawn_cadence(self_arc, alarms, tor_file)
+    }
+
+    /// The one spawn behind [`into_shared`](Self::into_shared) and
+    /// [`start_cadence`](Self::start_cadence). `alarms` is the engine's own
+    /// board, which each caller reads in the way its lock state allows.
+    fn spawn_cadence(
+        self_arc: &Arc<RwLock<Self>>,
+        alarms: Arc<OperatorAlarms>,
+        tor_file: &crate::TorFile,
     ) -> CadenceHandle {
         let serving = ServingSlot::default();
-        let alarms = Arc::new(OperatorAlarms::new());
-        let legs = production_legs(Arc::downgrade(self_arc), daemon, &serving, &alarms);
+        let shard_alarms = ShardAlarms::default();
+        let legs = production_legs(
+            Arc::downgrade(self_arc),
+            tor_file,
+            &serving,
+            &alarms,
+            &shard_alarms,
+        );
         let weak = Arc::downgrade(self_arc);
         let poll = move || {
             let weak = weak.clone();
@@ -502,6 +598,7 @@ where
             alarms,
             CHAIN_STALL_HORIZON,
             serving,
+            shard_alarms,
         )
     }
 }
@@ -510,6 +607,7 @@ where
 /// nothing else stops it — no leg error, panic, or daemon outage does
 /// (§3 leg isolation).
 async fn run_cadence_loop<Sched, TipFn, TipFut>(
+    clock: StallClock,
     mut schedule: Sched,
     mut poll_tip: TipFn,
     legs: Vec<Box<dyn CadenceLeg>>,
@@ -521,6 +619,9 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     TipFn: FnMut() -> TipFut + Send + 'static,
     TipFut: Future<Output = TipPoll> + Send + 'static,
 {
+    // A loop that panics cannot say its rows stopped being watched; the guard
+    // says it for it. A clean exit says it below, with the real reason.
+    let guard = alarms.check_guard(CheckOwner::Cadence);
     let mut slots: Vec<LegSlot> = legs
         .into_iter()
         .map(|leg| LegSlot { leg, parked: false })
@@ -531,7 +632,11 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     // as an advance (a wallet closed for months evaluates its backlog on
     // the first post-open tick that sees the chain, §4).
     let mut last_fired: Option<u64> = None;
-    let mut last_advance = tokio::time::Instant::now();
+    // The stall is how long the chain has not been seen to advance, and the
+    // chain advances while this machine sleeps. So the age counts the sleep:
+    // a wallet that wakes to the tip it slept on reads stalled at once, for
+    // as long as it was away, until its daemon catches up.
+    let mut last_advance = clock.asleep_then_now();
 
     loop {
         tokio::select! {
@@ -553,12 +658,15 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
         match advanced_to {
             Some(tip) => {
                 last_fired = Some(tip);
-                last_advance = tokio::time::Instant::now();
+                last_advance = clock.asleep_then_now();
                 apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
                 fire_legs(&mut slots, tip, &alarms).await;
             }
             None => {
-                let stalled_for = last_advance.elapsed();
+                let (at, asleep_then) = last_advance;
+                let (now, asleep) = clock.now_then_asleep();
+                let stalled_for =
+                    Duration::from_nanos(asleep.elapsed(at.get(), asleep_then, now.get()));
                 if stalled_for >= stall_horizon {
                     apply_chain_progress(
                         &alarms,
@@ -584,12 +692,15 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     for slot in slots {
         slot.leg.teardown().await;
     }
+    // Nothing watches the driver's conditions now. Said after the teardown so
+    // no leg reports over it.
+    shekyl_operator_alarm::cadence::report_driver_stopped(guard);
 }
 
 /// Fire every non-parked leg, in registration order, isolated: each fire
 /// runs inside its own [`tokio::spawn`] so a panic is contained to the
-/// leg — the leg parks (disarming its condition with
-/// `DriverLegParked` when it has one) and the rest of the tick proceeds.
+/// leg — the leg parks (disarming its rows with
+/// `DriverLegParked`) and the rest of the tick proceeds.
 async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
     for slot in slots.iter_mut().filter(|s| !s.parked) {
         let fut = slot.leg.fire(tip);
@@ -606,7 +717,7 @@ async fn fire_legs(slots: &mut [LegSlot], tip: u64, alarms: &OperatorAlarms) {
                      (other legs unaffected)"
                 );
                 slot.parked = true;
-                if let Some(condition) = slot.leg.park_condition() {
+                for condition in slot.leg.park_conditions() {
                     shekyl_operator_alarm::cadence::park_condition(alarms, condition);
                 }
             }

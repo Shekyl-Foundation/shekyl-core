@@ -268,19 +268,17 @@ pub enum ShardClose {
     ClosedAt(BlockHeight),
 }
 
-/// The C++ LMDB validator's `(has_segment, freeze_height)` pair, as the
-/// admission ABI, `shekyl_archival_epoch_close_shard`, and the
-/// `archival_claim_source` RPC's `shards[]` rows carry it.
+/// A shard close as the `(has_segment, freeze_height)` pair the daemon
+/// RPC's claim-source `shard` rows carry.
 ///
-/// **CEN-L10's divergence site** (`CONSENSUS_STORE_RECONCILIATION.md`
-/// §5.4.1; `ARCHIVAL_SHARD_COUNT_CUTOVER.md` §F): LMDB keeps no archival
-/// fold, so the C++ feeds the frozen J-segment's freeze height where the
-/// Rust store reads the archival fold's close height. The field names are
-/// the wire's. Rust reads the pair only through [`ShardClose::from_wire`]
-/// and writes it only through [`ShardClose::to_wire`]. `has_segment` false
-/// is [`ShardClose::Open`] whatever `freeze_height` says — the presence
-/// bit decides. Callers: the admission FFI, the epoch-close decoder, the
-/// submit shim, the engine's RPC decoder, and the KAT parser.
+/// **CEN-L10** (`CONSENSUS_STORE_RECONCILIATION.md` §5.4.1;
+/// `ARCHIVAL_SHARD_COUNT_CUTOVER.md` §F). The field names are the wire's:
+/// `freeze_height` carries the archival fold's close height. Rust reads
+/// the pair only through [`ShardClose::from_wire`] and writes it only
+/// through [`ShardClose::to_wire`]. `has_segment` false is
+/// [`ShardClose::Open`] whatever `freeze_height` says — the presence bit
+/// decides. Callers: the daemon RPC's claim-source rows, the engine's RPC
+/// decoder, and the KAT parser.
 ///
 /// The height column is a bare `u64` because this *is* the wire: the
 /// decode to [`BlockHeight`] happens once, in [`ShardClose::from_wire`]
@@ -349,7 +347,7 @@ impl ShardClose {
     }
 }
 
-/// One market candidate's bond fields at epoch close (LMDB-shape-free gather output).
+/// One market candidate's bond fields at epoch close (gather output).
 ///
 /// The gather contract: the caller supplies one entry per **distinct** `P_id`
 /// holding at least one serve-credit row for the settlement epoch. Bonded `P`s
@@ -1410,31 +1408,39 @@ mod tests {
         );
     }
 
-    /// The slash-settle operand for epoch `E` (the first block above its
-    /// slash deadline) is STRICTLY greater than `E`'s close-write height.
-    /// Equal is not enough: chain-rules' archival transition scans slashes
-    /// before it closes (`archival::transition`), so at an equal height the
-    /// slash scan would read settlement state the close has not written
-    /// yet.
+    /// The block that folds epoch `E` is strictly after the block that
+    /// closes it. Equal is not enough: chain-rules' archival transition
+    /// scans slashes before it closes, so on one block the slash scan
+    /// would read settlement state the close has not written yet.
     ///
-    /// The two heights are separate derivations
-    /// ([`SettlementSchedule::close_height`] and
-    /// [`SettlementSchedule::slash_deadline_height`]), so this test is their
-    /// coupling: it fires if either one's shape changes, even in a
-    /// direction that stays positive at small epochs. Both are affine in
-    /// `E` with slope `SEB`, so strictness at sampled epochs plus an equal
-    /// difference at every sample holds the property at every epoch.
+    /// The close block ([`SettlementSchedule::last_block`]) and the slash
+    /// block ([`SettlementSchedule::slash_deadline_height`]) are separate
+    /// derivations, and [`SettlementSchedule::close_height`] is the count
+    /// one past the close block. The test fires if any of the three changes
+    /// shape. Both blocks are affine in `E` with slope `SEB`, so strictness
+    /// at sampled epochs plus an equal difference at every sample holds the
+    /// property at every epoch. [`SettlementSchedule::slash_due_at`] is true
+    /// on the slash block and false on the block before it.
     #[test]
     fn slash_settle_strictly_follows_close_write_at_every_epoch() {
+        let schedule = SettlementSchedule::effective();
         let diff_at = |e: u64| {
-            let close_write = epoch_close_height(e).expect("no overflow at test epochs");
-            let slash_settle = SettlementSchedule::effective().slash_deadline_height(e) + 1;
-            assert!(
-                slash_settle > close_write,
-                "epoch {e}: slash settles at {slash_settle} but close writes at \
-                 {close_write} - the slash-then-close order would read unsettled state"
+            let close_count = epoch_close_height(e).expect("no overflow at test epochs");
+            let close_block = schedule.last_block(e);
+            let slash_block = schedule.slash_deadline_height(e);
+            assert_eq!(
+                close_count,
+                close_block + 1,
+                "epoch {e}: the close count is the height after the close block"
             );
-            slash_settle - close_write
+            assert!(
+                slash_block > close_block,
+                "epoch {e}: slash folds at {slash_block} but close writes at \
+                 {close_block} - the slash-then-close order would read unsettled state"
+            );
+            assert!(schedule.slash_due_at(BlockHeight::from_raw(slash_block), e));
+            assert!(!schedule.slash_due_at(BlockHeight::from_raw(slash_block - 1), e));
+            slash_block - close_block
         };
         let d0 = diff_at(0);
         for e in [1u64, 2, 25, 10_000] {

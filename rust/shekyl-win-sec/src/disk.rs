@@ -43,6 +43,7 @@ use std::path::Path;
 /// An error is returned rather than a guess: the caller's contract keeps
 /// "the disk has room" and "I cannot tell" apart, and a fabricated figure
 /// would collapse them.
+#[allow(unsafe_code)]
 pub fn free_bytes_available(path: &Path) -> std::io::Result<u64> {
     use std::os::windows::ffi::OsStrExt;
 

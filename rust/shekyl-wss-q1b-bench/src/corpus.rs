@@ -33,10 +33,10 @@ use shekyl_consensus::COINBASE_LOCK_WINDOW;
 use shekyl_curve_tree::reference::REFERENCE_BLOCK_MIN_AGE;
 use shekyl_curve_tree::segment::FINALITY_DEPTH_BLOCKS;
 use shekyl_economics::block_weight::BLOCK_WEIGHT_SURGE_FACTOR;
-use shekyl_economics::emission::block_weight_limit;
+use shekyl_economics::block_weight_limit;
 use shekyl_economics::EconomicParams;
 use shekyl_fcmp::tree::{chunk_width, SELENE_CHUNK_WIDTH};
-use shekyl_tx_weight::{predict_weight, InputCount, OutputCount, MAX_OUTPUTS};
+use shekyl_tx_weight::{predict_weight, InputCount, OutputCount, ProofLayers, MAX_OUTPUTS};
 use shekyl_wire::transaction::TX_WEIGHT_LIMIT;
 
 /// Finalization depth `W`, in blocks: the age at which the wallet's frontier is
@@ -87,19 +87,20 @@ pub const CANONICAL_OUTPUTS: usize = 2;
 /// 1. The long-term effective median is floored at
 ///    [`EconomicParams::full_reward_zone`].
 /// 2. The short-term governor may run it up to `S ×` that floor
-///    ([`BLOCK_WEIGHT_SURGE_FACTOR`], ratified `S = 3`);
+///    ([`BLOCK_WEIGHT_SURGE_FACTOR`], ratified `S = 2`);
 ///    `shekyl_economics::block_weight` records in its own words that for the
 ///    first ~100 000 blocks this clamp is *the only* protection against
 ///    early-chain weight growth.
-/// 3. A block's admissible weight is then
-///    [`block_weight_limit`]`(median, zone)` = `2 × max(median, zone)`.
+/// 3. A block's admissible weight is [`block_weight_limit`]. At the
+///    shipped multiple the early-chain surge is twice the zone, and that
+///    double sits under the maximum, so this function returns that double.
 ///
-/// `config/consensus_constants.json` carries step 2's `S` and, since E6
-/// slice 4, the zone (`block_weight_full_reward_zone_bytes`, read here through
-/// `EconomicParams::full_reward_zone`) — and nothing else of this chain: there
-/// is no maximum block weight in it, and `shekyl_wire::block::MAX_BLOCK_BLOB_SIZE`
-/// is a parse-DoS guard rather than a consensus bound. Deriving a ceiling
-/// from that file would have named a value that does not exist.
+/// Records-was: the opening brief read `config/consensus_constants.json`
+/// and found no block-weight ceiling, only `S` and, since E6 slice 4, the
+/// zone (`block_weight_full_reward_zone_bytes`, read here through
+/// `EconomicParams::full_reward_zone`). The file now also carries
+/// `block_weight_max_bytes`. `shekyl_wire::block::MAX_BLOCK_BLOB_SIZE` is
+/// a parse-DoS guard, not this ceiling.
 #[must_use]
 pub fn sustained_block_weight_ceiling() -> u64 {
     let params = EconomicParams::default();
@@ -129,7 +130,7 @@ pub fn densest_leaf_shape(tree_depth: u8) -> LeafShape {
         for n_in in 1..=CANONICAL_INPUTS.max(1) {
             let inputs = InputCount::clamped(n_in);
             let outputs = OutputCount::clamped(n_out);
-            let weight = predict_weight(inputs, outputs, tree_depth, 0);
+            let weight = predict_weight(inputs, outputs, ProofLayers::known(tree_depth), 0);
             if weight > TX_WEIGHT_LIMIT {
                 continue;
             }

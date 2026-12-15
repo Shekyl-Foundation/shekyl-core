@@ -30,7 +30,7 @@
 //! closure).
 //!
 //! An instruction count on the CI runner's x86, never a floor figure
-//! (rule 76).
+//! (rule 176).
 
 use std::hint::black_box;
 use std::num::NonZeroUsize;
@@ -39,12 +39,12 @@ use std::sync::{Arc, OnceLock};
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use shekyl_chain_ingest::bench_support::RULES;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
-use shekyl_daemon_rpc::info_facts::{PeerFacts, PoolCounts, PoolScope, PoolState, SessionCounts};
+use shekyl_daemon_rpc::info_facts::{PeerFacts, PoolCounts, PoolScope, SessionCounts};
 use shekyl_daemon_rpc::reads::block_list;
 use shekyl_daemon_rpc::store_facts::{NodeFacts, NodeIdentity, PoolBody, StoreFacts, SyncFacts};
 use shekyl_daemon_rpc::sync_facts::SyncViewFacts;
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::{Hasher, Owner};
+use shekyl_processor_budget::Budget;
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::wire::block::BlockListQuery;
 use shekyl_rpc_types::wire::shared::Slot;
@@ -66,17 +66,13 @@ impl NodeFacts for NoNode {
     fn sync_view(&self) -> Result<SyncViewFacts, FactsFault> {
         Err(FactsFault::NotReady)
     }
-    fn pool_counts(&self, _: PoolScope) -> Result<PoolState<PoolCounts>, FactsFault> {
+    fn pool_counts(&self, _: PoolScope) -> Result<PoolCounts, FactsFault> {
         Err(FactsFault::NotReady)
     }
     fn pool_spends(&self, _: &[KeyImage]) -> Result<Vec<bool>, FactsFault> {
         Err(FactsFault::NotReady)
     }
-    fn pool_bodies(
-        &self,
-        _: &[TxHash],
-        _: PoolScope,
-    ) -> Result<PoolState<Vec<Option<PoolBody>>>, FactsFault> {
+    fn pool_bodies(&self, _: &[TxHash], _: PoolScope) -> Result<Vec<Option<PoolBody>>, FactsFault> {
         Err(FactsFault::NotReady)
     }
     fn peers(&self) -> Result<PeerFacts, FactsFault> {

@@ -13,7 +13,8 @@
 //! admission function. A transaction is admitted by the validator's own
 //! judgement — `shekyl_chain_rules::judge_slot_stateless` at
 //! `TxSlot::Lone`, the function `form` runs per slot, then
-//! `shekyl_chain_rules::tx_against` over [`PoolView`], then
+//! `shekyl_chain_rules::judge_lone_against` (`tx_against` at `Lone`) over
+//! [`PoolView`], then
 //! `shekyl_chain_rules::policy_form` — and by nothing written here. No
 //! proof, signature or range proof is verified in this crate, and no
 //! consensus or policy predicate is restated in it. If a change here needs
@@ -24,8 +25,8 @@
 //! they spend ([`KeyImages`], CEN-M7's map), whether each is public yet
 //! (D++ acceptance criterion 2: the relay's fluff event sets the bit, and a
 //! block having carried the transaction does; [`shown`] is the one read),
-//! when one leaves (CEN-M10), which go into a template, and the pool file
-//! (S-POOL) with its reconcile at open.
+//! when one leaves (CEN-M10), and which go into a template. The pool is
+//! held in memory: it has no file, and a node starts with it empty.
 //!
 //! # Policy without the store
 //!
@@ -44,14 +45,19 @@
 #[cfg(feature = "pool")]
 mod block;
 #[cfg(feature = "pool")]
+mod committed;
+#[cfg(feature = "pool")]
 mod door;
 #[cfg(feature = "pool")]
 mod evict;
+#[cfg(feature = "pool")]
+pub mod owner;
 pub mod policy;
 #[cfg(feature = "pool")]
 mod pool;
 #[cfg(feature = "pool")]
 mod reconcile;
+mod record;
 #[cfg(feature = "pool")]
 mod relay;
 #[cfg(feature = "pool")]
@@ -66,14 +72,17 @@ mod view;
 #[cfg(feature = "pool")]
 pub use block::Offers;
 #[cfg(feature = "pool")]
-pub use door::{judge, stateless, DoorFault, Judged};
+pub use committed::{CommittedBlock, TipChange};
+#[cfg(feature = "pool")]
+pub use door::{judge, stateless, AtTip, DoorFault, Judged, Kept};
 #[cfg(feature = "pool")]
 pub use evict::Evicted;
 pub use policy::Limits;
 #[cfg(feature = "pool")]
-pub use pool::{Admission, Duplicate, Pool, PoolFault};
+pub use pool::{Admission, Duplicate, FreshWork, Pool, PoolFault, ReadScope};
 #[cfg(feature = "pool")]
-pub use reconcile::{Reconciled, Removed};
+pub use reconcile::{Recheck, Reconciled, Removed};
+pub use record::{PoolRecord, ReceivedHour};
 #[cfg(feature = "pool")]
 pub use relay::{shown, Entry, Listed, RelayView};
 #[cfg(feature = "pool")]

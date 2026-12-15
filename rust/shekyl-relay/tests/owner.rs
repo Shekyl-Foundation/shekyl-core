@@ -4,38 +4,29 @@
 // BSD-3-Clause
 
 //! The relay owner on live sessions (`P2P_3_REMNANT_CUTOVER_BRIEF.md`
-//! §2.1, §5): 2002 before sync is ignored, after sync admitted and
-//! relayed; a bad batch severs; 2010 is served from the pool; a local
-//! origin waits for sync; a slow pool holds the session's reads.
+//! §2.1, §5): a 2002 is offered through the session's own pool door and
+//! relayed; a bad batch severs; a 2010 is answered with one 2018 from the
+//! pool; a turn to synchronised asks one session for a refill, whose
+//! answer is offered shown and never relayed, and an answer nobody asked
+//! for closes its session; a local origin waits for sync; a slow pool holds
+//! the session's reads. What arrives while the node is behind is the
+//! pool's to hold (its relayed lane waits), not the relay's.
 
 mod support;
 
 use std::thread;
+use std::time::Duration;
 
+use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::CloseKind;
 use shekyl_relay::owner::Admit;
-use shekyl_relay::NodeSync;
-use support::{blob, id_of, new_transactions, txpool_complement, Asked, Build, Rig, SETTLE};
-
-#[test]
-fn a_batch_before_sync_is_ignored_and_the_session_stays() {
-    let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
-        ..Build::default()
-    });
-    let mut peer = rig.inbound(1);
-    peer.inject_blocking(new_transactions(vec![blob(1), blob(2)], true));
-    thread::sleep(SETTLE);
-    assert!(
-        rig.pool.admits().is_empty(),
-        "nothing was offered to the pool"
-    );
-    assert!(
-        rig.layer.board().get(peer.id).is_some(),
-        "an unsynchronised node keeps the session"
-    );
-    assert!(rig.quiet(&mut peer));
-}
+use shekyl_relay::{transit_ms, ConnectorId, NodeSync, TxId};
+use shekyl_relay_privacy::params::DandelionParams;
+use shekyl_relay_privacy::schedule::EmbargoTimer;
+use support::{
+    blob, id_of, new_transactions, refill_answer, txpool_complement, Asked, Build, Draws,
+    FixedDraw, Rig, SETTLE,
+};
 
 #[test]
 fn a_fluff_batch_is_admitted_shown_and_fluffed_to_the_other_peers() {
@@ -112,6 +103,9 @@ fn a_batch_that_repeats_a_blob_closes_the_session_before_the_pool_sees_it() {
     assert_eq!(closed, Some(CloseKind::SessionRefused));
 }
 
+/// A blob that is not a transaction closes the session once the batch's
+/// answers are in. The batch's other blobs were offered with it: the pool
+/// answers each on its own thread.
 #[test]
 fn a_malformed_blob_closes_the_session() {
     let rig = Rig::build(Build::default());
@@ -119,11 +113,13 @@ fn a_malformed_blob_closes_the_session() {
     let peer = rig.inbound(1);
     peer.inject_blocking(new_transactions(vec![blob(9), blob(1)], true));
     rig.wait_closed(peer.id);
-    assert_eq!(
-        rig.pool.admits(),
-        vec![blob(9)],
-        "admission stops at the malformed blob"
-    );
+    assert_eq!(rig.pool.admits(), vec![blob(9), blob(1)]);
+    let told = rig.others.told.lock().expect("told");
+    let closed = told.iter().find_map(|told| match told {
+        support::Told::Closed(id, end) if *id == peer.id => Some(end.cause().kind()),
+        _ => None,
+    });
+    assert_eq!(closed, Some(CloseKind::SessionRefused));
 }
 
 #[test]
@@ -143,15 +139,18 @@ fn a_state_refusal_keeps_the_session_and_records_the_arrival() {
     assert!(rig.quiet(&mut peer));
 }
 
+/// One request, one answer: a 2018 with what the pool shows that the
+/// asker lacks, and nothing more to come.
 #[test]
 fn a_complement_request_is_answered_from_the_pool() {
     let rig = Rig::build(Build::default());
     rig.pool.set_complement(vec![blob(7), blob(8)]);
     let mut peer = rig.inbound(1);
     peer.inject_blocking(txpool_complement(vec![[1; 32], [2; 32]]));
-    let batch = rig.read_batch(&mut peer);
-    assert_eq!(batch.txs, vec![blob(7), blob(8)]);
-    assert!(!batch.dandelionpp_fluff);
+    let answer = rig.read_answer(&mut peer);
+    assert_eq!(answer.txs, vec![blob(7), blob(8)]);
+    assert!(!answer.more);
+    assert!(rig.quiet(&mut peer), "one request gets exactly one answer");
     assert!(rig.pool.asked().iter().any(|asked| matches!(
         asked,
         Asked::Complement(known) if known.len() == 2
@@ -176,6 +175,9 @@ fn a_local_origin_waits_for_sync_then_leaves() {
     rig.node_sync
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
+    // The turn asks the one session for a refill; it has nothing.
+    let _request = rig.read_request(&mut successor);
+    successor.inject_blocking(refill_answer(Vec::new(), false));
     let batch = rig.read_batch_within(&mut successor, 1);
     assert_eq!(batch.txs, vec![blob(4)]);
     assert!(!batch.dandelionpp_fluff, "an origin stems");
@@ -219,11 +221,156 @@ fn a_held_origin_that_departs_is_not_sent_after_sync() {
     rig.node_sync
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
+    // The turn asks the one session for a refill; it has nothing.
+    let _request = rig.read_request(&mut successor);
+    successor.inject_blocking(refill_answer(Vec::new(), false));
     thread::sleep(SETTLE);
     assert!(
         rig.quiet(&mut successor),
         "a departed origin does not leave"
     );
+}
+
+/// **A node built with no connector shows its own transaction at once.** It
+/// has no network: there is no stem to send and no peer to hide it from, and
+/// its own blocks can carry the transaction only once it is shown. The
+/// clock does not move in this test, so no retry or embargo shows it.
+///
+/// What edit reds this: hold a local origin whose plan is still `NoRoute`
+/// after `dispatch`'s refresh, where it fluffs today (the transaction is
+/// held and never shown).
+#[test]
+fn a_node_with_no_connector_shows_its_own_transaction_at_once() {
+    let rig = Rig::build(Build {
+        offline: true,
+        ..Build::default()
+    });
+    let tx = id_of(&blob(4));
+    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    support::wait_until("its own transaction was shown", || {
+        rig.pool.shown().contains(&tx)
+    });
+    assert!(
+        rig.relay.snapshot().stem_in_flight == 0,
+        "nothing was stemmed: there is nowhere to send it"
+    );
+}
+
+/// The word the embargo tests fix every draw at: a quarter of the way up
+/// the range, so the deadline it draws is well inside the first epoch and
+/// far from zero. Its remainder by 100 is 54, above the epoch's fluff
+/// percentage, so the epoch this node draws is a stem epoch and a relayed
+/// stem is forwarded as one.
+const FIXED_WORD: u64 = (1 << 62) + 50;
+
+/// How long after a stem's write the clearnet embargo drawn from
+/// [`FIXED_WORD`] fires: the production timer's own draw, from time zero.
+fn fixed_embargo() -> Duration {
+    let transit = transit_ms(ConnectorId::Clearnet).expect("clearnet is a stem path");
+    let timer = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(transit));
+    Duration::from_millis(timer.deadline(0, &mut FixedDraw(FIXED_WORD)))
+}
+
+/// One transaction through the running owner, its clock moved by the test
+/// alone: stemmed once, held unseen until its embargo's deadline, re-stemmed
+/// to the alternate when the deadline passes. `own` submits it as this
+/// node's own; otherwise it arrives as a stem from an inbound peer.
+fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
+    let rig = Rig::build(Build {
+        draws: Draws::Fixed(FIXED_WORD),
+        ..Build::default()
+    });
+    let mut one = rig.outbound(1);
+    let mut two = rig.outbound(2);
+    let mut sender = rig.inbound(1);
+    let embargo = fixed_embargo();
+    assert!(
+        embargo > Duration::from_secs(1),
+        "the fixed draw is a real wait: {embargo:?}"
+    );
+    let tx = id_of(&blob(6));
+    if own {
+        assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it");
+    } else {
+        sender.inject_blocking(new_transactions(vec![blob(6)], false));
+        support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+    }
+
+    // The clock has not moved: stemmed once, to one successor.
+    support::wait_until("the stem was recorded", || {
+        rig.relay.snapshot().stem_in_flight == 1
+    });
+    let (first, second) = (rig.batches(&mut one), rig.batches(&mut two));
+    let (mut first_took, mut alternate) = match (first.len(), second.len()) {
+        (1, 0) => (first, two),
+        (0, 1) => (second, one),
+        other => panic!("one stem to one successor, read {other:?}"),
+    };
+    let stem = first_took.pop().expect("one batch");
+    assert!(!stem.dandelionpp_fluff, "the first send is a stem");
+    assert_eq!(stem.txs, vec![blob(6)]);
+
+    // Still frozen, then one millisecond short of the deadline: nothing more
+    // leaves, and the pool does not show it.
+    let unseen = |when: &str, alternate: &mut Wire, sender: &mut Wire| {
+        assert!(
+            rig.quiet(alternate),
+            "{when}: nothing reaches the alternate"
+        );
+        assert!(rig.quiet(sender), "{when}: nothing reaches the other peer");
+        assert!(
+            rig.pool.shown().is_empty(),
+            "{when}: the pool shows nothing"
+        );
+        assert_eq!(
+            rig.relay.snapshot().stem_in_flight,
+            1,
+            "{when}: still in flight"
+        );
+    };
+    unseen("with the clock frozen", &mut alternate, &mut sender);
+    let short = embargo
+        .checked_sub(Duration::from_millis(1))
+        .expect("the embargo is longer than a millisecond");
+    rig.advance(short);
+    unseen(
+        "a millisecond before the deadline",
+        &mut alternate,
+        &mut sender,
+    );
+
+    // At the deadline: one re-stem to the alternate, and still not shown.
+    rig.advance(Duration::from_millis(1));
+    let again = rig.read_batch(&mut alternate);
+    assert!(!again.dandelionpp_fluff, "the first fire re-stems");
+    assert_eq!(again.txs, vec![blob(6)]);
+    assert!(rig.quiet(&mut sender), "the first fire broadcasts nothing");
+    assert!(
+        rig.pool.shown().is_empty(),
+        "a re-stemmed transaction is still not shown"
+    );
+}
+
+/// **The running owner holds this node's own transaction for the embargo it
+/// drew.** The graph's tests prove the draw and the live walks prove the
+/// order (stem, then broadcast); this proves the owner arms the engine with
+/// that draw, on its own clock. The draw is fixed, so the deadline is known
+/// to the millisecond and the test never waits on chance.
+///
+/// What edit reds this: in the owner, pass a clock value other than the
+/// write's where a stem is recorded (`record_stem`, `commit_stem`). With `0`
+/// for `now` the deadline is one millisecond early, and this test and the
+/// relayed one both fail at "a millisecond before the deadline".
+#[test]
+fn an_own_transaction_is_held_to_its_embargo_deadline_then_re_stemmed() {
+    a_stem_is_held_to_its_deadline_then_re_stemmed(true);
+}
+
+/// The same steps for a stem this node relays: through the running owner an
+/// own transaction and a relayed one are held alike and re-stemmed alike.
+#[test]
+fn a_relayed_stem_is_held_to_its_embargo_deadline_then_re_stemmed() {
+    a_stem_is_held_to_its_deadline_then_re_stemmed(false);
 }
 
 #[test]
@@ -233,4 +380,349 @@ fn stopping_the_owner_refuses_a_local_origin() {
     support::wait_until("the owner stopped", || {
         !rig.relay.relay_local(id_of(&blob(1)), blob(1))
     });
+}
+
+/// The kind `id` was closed with, once it has closed.
+fn closed_with(rig: &Rig, id: shekyl_p2p_session::SocketId) -> Option<CloseKind> {
+    rig.wait_closed(id);
+    let told = rig.others.told.lock().expect("told");
+    told.iter().find_map(|told| match told {
+        support::Told::Closed(closed, end) if *closed == id => Some(end.cause().kind()),
+        _ => None,
+    })
+}
+
+/// A turn to synchronised asks one session for a refill; the answer's
+/// transactions are offered as a refill (admitted shown) and relayed to no
+/// one; the session stays, and nothing more is asked when the answer says
+/// nothing more remains.
+/// Red edit: offer the answer as a broadcast, or send no request at the
+/// turn.
+#[test]
+fn a_turn_to_synchronised_asks_for_a_refill_and_relays_none_of_it() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let mut first = rig.inbound(1);
+    let mut second = rig.inbound(2);
+    thread::sleep(SETTLE);
+    assert!(
+        rig.quiet(&mut first) && rig.quiet(&mut second),
+        "nothing asked while behind"
+    );
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    // One of the two is drawn.
+    let (mut asked, mut bystander) = if rig.read_within(&mut first, SETTLE).is_some() {
+        (first, second)
+    } else {
+        let _request = rig.read_request(&mut second);
+        (second, first)
+    };
+    asked.inject_blocking(refill_answer(vec![blob(5), blob(6)], false));
+    support::wait_until("both were offered as a refill", || {
+        rig.pool.refills() == vec![blob(5), blob(6)]
+    });
+    rig.advance(Duration::from_secs(600));
+    thread::sleep(SETTLE);
+    assert!(rig.quiet(&mut bystander), "a refill is relayed to no one");
+    assert!(
+        rig.layer.board().get(asked.id).is_some(),
+        "the session stays"
+    );
+    assert!(
+        rig.quiet(&mut asked),
+        "nothing more is asked: the answer said so"
+    );
+}
+
+/// A node synchronised from its start has no turn to wait for: the first
+/// session established is asked for a refill.
+/// Red edit: start a round only at a turn of the watch.
+#[test]
+fn a_node_synchronised_at_start_asks_its_first_session() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Synchronised,
+        answer_start_refill: false,
+        ..Build::default()
+    });
+    let mut first = rig.inbound(1);
+    let _request = rig.read_request(&mut first);
+}
+
+/// The request names what the pool shows, so the answer is only what this
+/// node lacks.
+#[test]
+fn a_refill_request_names_the_shown_pool() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool
+        .set_shown_ids(vec![TxId::from_bytes([3; 32]), TxId::from_bytes([4; 32])]);
+    let mut peer = rig.inbound(1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    let request = rig.read_request(&mut peer);
+    assert_eq!(request.hashes, vec![[3; 32], [4; 32]]);
+}
+
+/// An answer saying more remain is followed by the next request, on the
+/// same session, only once the pool has answered the batch.
+/// Red edit: send the next request when the answer arrives.
+#[test]
+fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let mut peer = rig.inbound(1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    let _first = rig.read_request(&mut peer);
+    rig.pool.close_gate();
+    peer.inject_blocking(refill_answer(vec![blob(5)], true));
+    support::wait_until("the batch reached the pool", || {
+        rig.pool.refills() == vec![blob(5)]
+    });
+    assert!(
+        rig.quiet(&mut peer),
+        "no request while the pool holds the batch"
+    );
+    rig.pool.open_gate();
+    let _second = rig.read_request(&mut peer);
+}
+
+/// An answer nobody asked for closes the session with its own cause, and
+/// nothing in it reaches the pool.
+/// Red edit: treat an unasked answer as a stem.
+#[test]
+fn an_unasked_refill_closes_the_session() {
+    let rig = Rig::build(Build::default());
+    let peer = rig.inbound(1);
+    peer.inject_blocking(refill_answer(vec![blob(5)], false));
+    assert_eq!(closed_with(&rig, peer.id), Some(CloseKind::RefillUnasked));
+    assert!(rig.pool.admits().is_empty());
+}
+
+/// A second answer to one request closes the session.
+#[test]
+fn a_second_answer_to_one_request_closes_the_session() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let mut peer = rig.inbound(1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    let _request = rig.read_request(&mut peer);
+    // The pool answers later, from its own thread, as the owner does: the
+    // first batch is still with it when the second answer is read.
+    rig.pool.defer_answers();
+    peer.inject_blocking(refill_answer(vec![blob(5)], true));
+    support::wait_until("the batch reached the pool", || {
+        rig.pool.refills() == vec![blob(5)]
+    });
+    peer.inject_blocking(refill_answer(vec![blob(6)], false));
+    assert_eq!(closed_with(&rig, peer.id), Some(CloseKind::RefillUnasked));
+    rig.pool.answer_deferred();
+    assert_eq!(
+        rig.pool.refills(),
+        vec![blob(5)],
+        "the second was not offered"
+    );
+}
+
+/// The pool answers nothing while the node is behind (its relayed lane
+/// waits). A batch that arrives then gives its session's permit back at
+/// once, so the session reads on: the block the node is waiting for may be
+/// its next frame. The live walk that lost three stems in one behind window
+/// is why the batches still reach the pool rather than being dropped.
+/// Red edit: hold the permit while behind.
+#[test]
+fn a_batch_while_behind_reaches_the_pool_and_the_session_reads_on() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], false));
+    peer.inject_blocking(new_transactions(vec![blob(2)], false));
+    peer.inject_blocking(new_transactions(vec![blob(3)], false));
+    support::wait_until("every batch reached the pool, none answered", || {
+        rig.pool.admits().len() == 3
+    });
+    assert!(
+        rig.layer.board().get(peer.id).is_some(),
+        "the session stays"
+    );
+    rig.pool.answer_deferred();
+}
+
+/// While synchronised, the session's permit is held until the pool has
+/// answered its batch: one batch per session with the pool.
+/// Red edit: drop the permit as soon as the batch is offered.
+#[test]
+fn a_synchronised_session_waits_for_its_batch_answers() {
+    let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], true));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the first batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    thread::sleep(SETTLE);
+    assert_eq!(
+        rig.pool.admits().len(),
+        1,
+        "the second waits on the first's permit"
+    );
+    rig.pool.answer_deferred();
+    support::wait_until("the second batch reached the pool", || {
+        rig.pool.admits().len() == 2
+    });
+}
+
+/// A node that falls behind while a batch waits on the pool gives that
+/// batch's permit back, and the session reads on.
+/// Red edit: release nothing on the turn to unsynchronised.
+#[test]
+fn falling_behind_gives_back_a_waiting_batchs_permit() {
+    let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], true));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the first batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    rig.node_sync
+        .send(NodeSync::Unsynchronised)
+        .expect("the owner listens");
+    support::wait_until("the second batch reached the pool", || {
+        rig.pool.admits().len() == 2
+    });
+    rig.pool.answer_deferred();
+}
+
+/// The next 2002 `wire` reads within `steps` minutes of the test's clock,
+/// passing over any other frame (the refill request a turn to
+/// synchronised may draw this session for).
+fn next_batch(rig: &Rig, wire: &mut Wire, steps: u32) -> shekyl_levin::NewTransactions {
+    let mut stepped = 0;
+    loop {
+        if let Some(received) = rig.read_within(wire, SETTLE) {
+            if matches!(
+                &received,
+                shekyl_levin::Received::Notification { command, .. }
+                    if *command == shekyl_levin::NOTIFY_NEW_TRANSACTIONS
+            ) {
+                return support::batch_of(received);
+            }
+            continue;
+        }
+        assert!(stepped < steps, "no batch within {steps} minutes");
+        rig.advance(Duration::from_secs(60));
+        stepped += 1;
+    }
+}
+
+/// A batch with no transactions reaches nothing and costs the session
+/// nothing: the pool is not asked, the session stays, and its next batch
+/// is read. The early return in `new_transactions` only saves the work: an
+/// empty batch's state drops at once and gives the permit back, so this
+/// pins the behaviour, not that line.
+#[test]
+fn an_empty_batch_reaches_nothing_and_the_session_reads_on() {
+    let rig = Rig::build(Build::default());
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(Vec::new(), false));
+    peer.inject_blocking(new_transactions(vec![blob(8)], false));
+    support::wait_until("the next batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    assert_eq!(
+        rig.pool.admits(),
+        vec![blob(8)],
+        "the empty one asked nothing"
+    );
+    assert!(
+        rig.layer.board().get(peer.id).is_some(),
+        "the session stays"
+    );
+}
+
+/// A stem received while the node is behind waits at the pool, and once
+/// the node is synchronised and the pool admits it, it goes on to an
+/// outbound successor as a stem, not shown: the relay's plan for a batch
+/// does not depend on when the pool answers it.
+#[test]
+fn a_stem_that_waited_while_behind_is_stemmed_on_once_synchronised() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool.defer_answers();
+    let mut successor = rig.outbound(1);
+    let sender = rig.inbound(1);
+    sender.inject_blocking(new_transactions(vec![blob(9)], false));
+    support::wait_until("the stem reached the pool", || rig.pool.admits().len() == 1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    rig.pool.answer_deferred();
+    let batch = next_batch(&rig, &mut successor, 1);
+    assert!(!batch.dandelionpp_fluff, "it leaves as a stem");
+    assert_eq!(batch.txs, vec![blob(9)]);
+    assert!(rig.pool.shown().is_empty(), "a stem is not shown");
+}
+
+/// A fluff received while the node is behind waits at the pool, and once
+/// the pool admits it after the turn it is shown and fluffed to the other
+/// peers, as one admitted at once would be.
+#[test]
+fn a_fluff_that_waited_while_behind_is_shown_and_fluffed_once_synchronised() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    rig.pool.defer_answers();
+    let sender = rig.inbound(1);
+    let mut other = rig.inbound(2);
+    sender.inject_blocking(new_transactions(vec![blob(10)], true));
+    support::wait_until("the fluff reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    rig.pool.answer_deferred();
+    support::wait_until("it was shown", || {
+        rig.pool.shown() == vec![id_of(&blob(10))]
+    });
+    let batch = next_batch(&rig, &mut other, 10);
+    assert!(batch.dandelionpp_fluff, "it leaves as a fluff");
+    assert_eq!(batch.txs, vec![blob(10)]);
+}
+
+/// A session that closes drops its pool door, and with it whatever it has
+/// waiting at the pool (A5, the relay's half; the owner's half is a closed
+/// source's waiting offers answered `Dropped`). Red edit: keep the door in
+/// `Port::on_closed`; it stays open.
+#[test]
+fn a_closed_session_drops_its_pool_door() {
+    let rig = Rig::build(Build::default());
+    let peer = rig.inbound(1);
+    let id = peer.id;
+    support::wait_until("the session's door was made", || rig.pool.doors_open() == 1);
+    drop(peer);
+    rig.wait_closed(id);
+    support::wait_until("the door was dropped", || rig.pool.doors_open() == 0);
 }

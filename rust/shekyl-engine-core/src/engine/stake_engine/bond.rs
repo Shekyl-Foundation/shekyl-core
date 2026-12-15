@@ -7,11 +7,12 @@
 
 use kameo::message::{Context, Message};
 
+use crate::engine::holdings_fill::FilledHoldings;
 use shekyl_archival_bond_builder::build_join_market_vin;
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
-use shekyl_archival_retention::HoldingsDescriptor;
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
 use shekyl_tx_builder::TreeContext;
+use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_types::SigningPayloadHash;
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
@@ -20,6 +21,7 @@ use super::actor::StakeEngine;
 use super::bond_post_assemble::{
     assemble_signed_bond_post, require_funding_inputs, BondPostAssembleArgs,
 };
+use super::helpers::split_across_minimum_outputs;
 use super::types::*;
 
 // ---------------------------------------------------------------------------
@@ -27,9 +29,10 @@ use super::types::*;
 // ---------------------------------------------------------------------------
 
 /// Assemble the **full, broadcast-ready** JoinMarket bond transaction inside
-/// the actor (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3) — the production superset
-/// of [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost) (which constructs the vin only and remains for the composition
-/// KAT).
+/// the actor (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3), at the plan's due block
+/// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The request's half is
+/// [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost),
+/// which draws the delay and builds nothing.
 ///
 /// Carries the same handle + ticket typed contracts as [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost), plus the
 /// **public** funding contexts the Engine-side orchestrator selected (§3.2)
@@ -37,11 +40,6 @@ use super::types::*;
 /// spend secrets are **not** in the message — they are re-derived from each
 /// record's `(ciphertext, index)` inside the handler
 /// ([`derive_p_source_secrets_bundle`](crate::engine::stake_engine::helpers::derive_p_source_secrets_bundle), rule 36).
-///
-/// The reply pairs the minted [`PBoundBytes`] with the bond-post placement
-/// offset from this request's entry-gap draw — the same seam discipline as
-/// [`BondPostPlacement`](crate::engine::stake_engine::persona::BondPostPlacement): the caller that receives the constructed vin receives
-/// where to place them.
 ///
 /// Lint-visible, deliberately: the wired Engine orchestrator consumes this, so
 /// no suppression applies. Go-live still needs SP-R0/2d-1 pruning **and** the
@@ -56,31 +54,29 @@ pub(crate) struct AssembleBond {
     /// before assembly (typed contract #1). Must match `handle.p_slot()`.
     pub ticket: crate::engine::stake_persist::PersistedBondTicket,
     /// Holdings to bond; `bond_floor(holdings)` is recomputed inside.
-    pub holdings: HoldingsDescriptor,
+    pub holdings: FilledHoldings,
     /// The selected funding inputs (§3.2) with their assembled membership
     /// paths — public identity + public tree data only.
     pub funding: Vec<FundingInputContext>,
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
-    /// The fee the Engine-side selection was run against.
-    pub fee: u64,
+    /// The post priced over `funding`: the fee the Engine-side selection was
+    /// run against, and the weight the built post must have.
+    pub post: crate::engine::p_lane_fee::PricedShape,
 }
 
 /// Reply of [`AssembleBond`]: the persona-bound wire bytes (minted at the
-/// single P-1 site, [`finalize_bond_tx`](crate::engine::bond_assembly::finalize_bond_tx)), the placement offset, and the
-/// funding gindexes for the caller's reservation record (§3.5). Secrets never
-/// cross the boundary.
+/// single P-1 site, [`finalize_bond_tx`](crate::engine::bond_assembly::finalize_bond_tx))
+/// and the funding gindexes for the caller's reservation record (§3.5).
+/// Secrets never cross the boundary. No placement: the plan holds the delay
+/// it drew at the request, and this reply is built at the due block.
 ///
 /// Lint-visible, deliberately: reply type of the wired orchestrator, so no
 /// suppression applies. Same dual go-live gate as [`AssembleBond`].
-// rule-21: (a) SP-R0 arm #1 pruning DONE 2026-07-18 (logic-discharged); retires with (b) the RPC stake entry (#332). The placement carrier is the bare `bond_post_offset_blocks` (the entry-seam plan/order-coin was retired in the GF-7 coin retirement).
 #[derive(Debug)]
 pub(crate) struct AssembledBondPost {
     /// The fully-signed, wire-encoded bond transaction, persona-bound.
     pub bound_tx: PBoundBytes,
-    /// Blocks from the private-intent anchor `t0` to the bond-post broadcast —
-    /// the drawn entry-gap spread (a [`BlockCount`], height-semantics C4).
-    pub bond_post_offset_blocks: BlockCount,
     /// The spent funding records' gindexes — the §3.5 reservation set.
     pub funding_gindexes: Vec<shekyl_types::GlobalOutputIndex>,
 }
@@ -93,11 +89,10 @@ impl Message<AssembleBond> for StakeEngine {
         msg: AssembleBond,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // ── Steps 1–5: the shared bond-handler prologue (identical typed
-        // contracts + guarded draw as `PlanBondPost`); see
-        // `validate_and_draw_bond_offset`. ──────────────────────────────────
-        let (handle_slot, bond_post_offset_blocks) =
-            self.validate_and_draw_bond_offset(&msg.handle, msg.ticket.p_slot())?;
+        // ── Steps 1–2: the shared typed contracts (handle + ticket). No
+        // draw: the plan drew its delay once, at the request, and assembly
+        // at the due block never re-draws (BD-Q2). ─────────────────────────
+        let handle_slot = self.validate_bond_handle(&msg.handle, msg.ticket.p_slot())?;
 
         // ── Step 6: borrow the held bundle (never crosses the boundary) ──
         let keys = self
@@ -115,8 +110,12 @@ impl Message<AssembleBond> for StakeEngine {
         // construction plus a runtime A-1 equality check; deleting the on-vin
         // signature deleted the circularity, and the duplicate with it.)
         let endpoint = keys.onion_keypair().public_key();
-        let built = build_join_market_vin(keys.bond_post_keys(), msg.holdings.clone(), endpoint)
-            .map_err(StakeEngineError::BondBuild)?;
+        let built = build_join_market_vin(
+            keys.bond_post_keys(),
+            msg.holdings.descriptor().clone(),
+            endpoint,
+        )
+        .map_err(StakeEngineError::BondBuild)?;
         let hybrid_pk_bytes = built.vin().hybrid_public_key.clone();
         let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
         let credit_term = built.credit_term();
@@ -130,10 +129,11 @@ impl Message<AssembleBond> for StakeEngine {
 
         // ── Step 8: funding arithmetic (§3.2 balance rule, checked) ──────
         // `funding == change + fee + credit` exactly; change splits across
-        // TWO outputs (daemon prunable-tx floor: `vout.size() < 2` rejects).
+        // the consensus minimum of outputs.
+        let fee = msg.post.fee().to_raw();
         let floor = built.vin().bond_credit;
         let required = floor
-            .checked_add(msg.fee)
+            .checked_add(fee)
             .ok_or(BondAssemblyError::AmountOverflow)?;
         let mut available: u64 = 0;
         for ctx in &msg.funding {
@@ -149,8 +149,11 @@ impl Message<AssembleBond> for StakeEngine {
             .into());
         }
         let change = available - required;
-        let change_lo = change / 2;
-        let change_hi = change - change_lo;
+        let amounts =
+            split_across_minimum_outputs(change).ok_or(BondAssemblyError::OutputsUnfillable {
+                amount: change,
+                minimum: MIN_NON_COINBASE_OUTPUTS,
+            })?;
 
         // Credit policy stays here: identity-key slot, credit term on the
         // output side. The prove/sign/encode tail is shared with Release so
@@ -163,8 +166,8 @@ impl Message<AssembleBond> for StakeEngine {
                 persona,
                 funding: msg.funding,
                 tree_ctx: msg.tree_ctx,
-                fee: msg.fee,
-                amounts: [change_lo, change_hi],
+                fee,
+                amounts,
                 extra_input_terms: vec![],
                 extra_output_terms: vec![credit_term],
                 vin: built.vin(),
@@ -185,9 +188,15 @@ impl Message<AssembleBond> for StakeEngine {
         )
         .await?;
 
+        // The post was priced on the JoinMarket input its holdings give before
+        // any key was at hand. The built post weighs what that fee paid for,
+        // or it is refused: the post is not rebuilt.
+        msg.post
+            .confirm(assembled.bound_tx.bytes())
+            .map_err(BondAssemblyError::from)?;
+
         Ok(AssembledBondPost {
             bound_tx: assembled.bound_tx,
-            bond_post_offset_blocks,
             funding_gindexes: assembled.funding_gindexes,
         })
     }

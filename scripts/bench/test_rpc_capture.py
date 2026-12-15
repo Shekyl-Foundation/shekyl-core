@@ -4,69 +4,141 @@
 # All rights reserved.
 # BSD-3-Clause
 
+import base64
 import json
 import os
 import pathlib
+import socketserver
 import sys
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture_kept_chain as K  # noqa: E402
 import rpc_capture as C  # noqa: E402
 
+# A body that is not JSON, as a daemon cut off mid-reply would send.
+MALFORMED = b'{"jsonrpc": "2.0", "res\xff'
+
 
 class _Handler(BaseHTTPRequestHandler):
+    """A daemon on its owner's socket. `server.answer` picks the reply:
+    `echo` returns the request as a result, `malformed` a body that is not
+    JSON, and `too_large` an HTTP 413 with a JSON diagnostic."""
+
     def do_POST(self):
         n = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(n).decode())
-        params = body.get("params")
-        height = params.get("height") if isinstance(params, dict) else None
-        reply = {"jsonrpc": "2.0", "id": body.get("id"), "result": {
-            "method": body.get("method"), "params": params, "height": height,
-            "sent": body}}
-        raw = json.dumps(reply).encode()
-        self.send_response(200)
+        status = 200
+        if self.server.answer == "malformed":
+            raw = MALFORMED
+        elif self.server.answer == "too_large":
+            status = 413
+            raw = json.dumps({"code": "rpc.body.too_large"}).encode()
+        else:
+            params = body.get("params")
+            height = params.get("height") if isinstance(params, dict) else None
+            raw = json.dumps({"jsonrpc": "2.0", "id": body.get("id"), "result": {
+                "method": body.get("method"), "params": params, "height": height,
+                "sent": body}}).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
+    def address_string(self):
+        # A Unix socket's peer has no host to name.
+        return "owner"
+
     def log_message(self, fmt, *args):
         return
 
 
+class _OwnerSocket:
+    """A stand-in daemon serving a socket named as the daemon names its
+    own, in a private directory: the `--rpc-socket-dir` a capture is given."""
+
+    def __init__(self, answer="echo"):
+        self.dir = tempfile.mkdtemp(prefix="rpc-capture-sock-", dir="/tmp")
+        self.server = socketserver.UnixStreamServer(
+            os.path.join(self.dir, "shekyl-regtest.sock"), _Handler)
+        self.server.answer = answer
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def __enter__(self):
+        return self.dir
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _record(out, name):
+    with open(os.path.join(out, name), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 class Capture(unittest.TestCase):
     def test_one_file_per_request_keeps_the_raw_reply(self):
-        server = HTTPServer(("127.0.0.1", 0), _Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            port = server.server_address[1]
+        with _OwnerSocket() as socket_dir:
             out = tempfile.mkdtemp(prefix="rpc-capture-")
             n = C.capture(
-                f"http://127.0.0.1:{port}",
+                socket_dir,
                 [{"method": "block_show", "params": {"height": 0}}],
                 out)
-            self.assertEqual(n, 1)
-            with open(os.path.join(out, "000-block_show.json"), encoding="utf-8") as fh:
-                got = json.load(fh)
-            self.assertEqual(got["method"], "block_show")
-            self.assertEqual(got["params"], {"height": 0})
-            self.assertEqual(got["response"]["result"]["height"], 0)
-            with open(os.path.join(out, "omitted.json"), encoding="utf-8") as fh:
-                omitted = json.load(fh)
-            methods = [row["method"] for row in omitted]
-            self.assertIn("dev_block_generate", methods)
-            self.assertIn("peer_connections", methods)
-            # No transaction id was given: both transaction reads are named.
-            self.assertIn("tx_show", methods)
-            self.assertIn("tx_list", methods)
-        finally:
-            server.shutdown()
-            server.server_close()
+        self.assertEqual(n, 1)
+        got = _record(out, "000-block_show.json")
+        self.assertEqual(got["method"], "block_show")
+        self.assertEqual(got["params"], {"height": 0})
+        self.assertEqual(got["status"], 200)
+        self.assertEqual(got["response"]["result"]["height"], 0)
+        omitted = _record(out, "omitted.json")
+        methods = [row["method"] for row in omitted]
+        self.assertIn("dev_block_generate", methods)
+        self.assertIn("peer_connections", methods)
+        # No transaction id was given: both transaction reads are named.
+        self.assertIn("tx_show", methods)
+        self.assertIn("tx_list", methods)
+
+    def test_a_reply_that_is_not_json_is_kept_as_its_bytes(self):
+        """A malformed body is evidence: the capture records it and goes on
+        to the next request."""
+        with _OwnerSocket("malformed") as socket_dir:
+            out = tempfile.mkdtemp(prefix="rpc-capture-")
+            n = C.capture(
+                socket_dir,
+                [{"method": "chain_height", "params": None},
+                 {"method": "fee", "params": None}],
+                out)
+        self.assertEqual(n, 2)
+        for name in ("000-chain_height.json", "001-fee.json"):
+            got = _record(out, name)
+            self.assertEqual(got["status"], 200)
+            self.assertIs(got["response"]["unparsed"], True)
+            self.assertEqual(base64.b64decode(got["response"]["raw_base64"]), MALFORMED)
+
+    def test_an_answer_other_than_200_is_kept_with_its_status(self):
+        with _OwnerSocket("too_large") as socket_dir:
+            out = tempfile.mkdtemp(prefix="rpc-capture-")
+            C.capture(socket_dir, [{"method": "block_show", "params": {"height": 0}}], out)
+        got = _record(out, "000-block_show.json")
+        self.assertEqual(got["status"], 413)
+        self.assertEqual(got["response"], {"code": "rpc.body.too_large"})
+
+    def test_a_request_no_daemon_answered_records_the_fault(self):
+        """No socket in the directory: the request has no answer, so the
+        record carries the fault and neither a status nor a response."""
+        socket_dir = tempfile.mkdtemp(prefix="rpc-capture-sock-", dir="/tmp")
+        out = tempfile.mkdtemp(prefix="rpc-capture-")
+        n = C.capture(socket_dir, [{"method": "fee", "params": None}], out, timeout=1)
+        self.assertEqual(n, 1)
+        got = _record(out, "000-fee.json")
+        self.assertIn("0 daemon sockets", got["capture_error"])
+        self.assertNotIn("status", got)
+        self.assertNotIn("response", got)
 
     def test_chain_requests_cover_genesis_tip_and_past_the_tip(self):
         # The tip height is an ordinal: the tip block is at 96.
@@ -110,27 +182,10 @@ class Capture(unittest.TestCase):
     def test_a_request_is_one_method_and_its_params(self):
         out = tempfile.mkdtemp(prefix="rpc-capture-")
         with self.assertRaises(ValueError):
-            C.capture("http://127.0.0.1:1",
+            C.capture(tempfile.mkdtemp(prefix="rpc-capture-sock-"),
                       [{"kind": "rest", "method": "/get_info", "params": {}}],
                       out, timeout=1)
         self.assertEqual(os.listdir(out), [])
-
-    def test_reserved_ports_are_distinct_loopback_ports(self):
-        ports, held = C.reserve_loopback_ports(3)
-        try:
-            self.assertEqual(len(ports), 3)
-            self.assertEqual(len(set(ports)), 3)
-            for sk, port in zip(held, ports):
-                self.assertEqual(sk.getsockname()[:2], ("127.0.0.1", port))
-        finally:
-            for sk in held:
-                sk.close()
-
-    def test_a_port_count_that_is_not_a_count_is_refused(self):
-        for n in (0, -1, True, None):
-            with self.subTest(n=n):
-                with self.assertRaises(ValueError):
-                    C.reserve_loopback_ports(n)
 
     def test_a_missing_replies_directory_is_this_runs(self):
         parent = tempfile.mkdtemp(prefix="rpc-capture-")
@@ -149,7 +204,7 @@ class Capture(unittest.TestCase):
             fh.write(stale_body)
         with self.assertRaises(ValueError) as caught:
             C.capture(
-                "http://127.0.0.1:1",
+                tempfile.mkdtemp(prefix="rpc-capture-sock-"),
                 [{"method": "block_show", "params": {"height": 0}}],
                 out,
                 timeout=1)
@@ -163,20 +218,13 @@ class Capture(unittest.TestCase):
     def test_json_rpc_sends_one_strict_envelope(self):
         """JSON-RPC 2.0 with a numeric id. A method with no parameters
         leaves `params` out; an empty object is still sent as one."""
-        server = HTTPServer(("127.0.0.1", 0), _Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            url = f"http://127.0.0.1:{server.server_address[1]}"
-            bare = C.json_rpc(url, "chain_height", timeout=5)
-            empty = C.json_rpc(url, "option_show", {}, timeout=5)
-            self.assertEqual(bare["id"], 0)
-            self.assertNotIn("params", bare["result"]["sent"])
-            self.assertEqual(bare["result"]["sent"]["jsonrpc"], "2.0")
-            self.assertEqual(empty["result"]["params"], {})
-        finally:
-            server.shutdown()
-            server.server_close()
+        with _OwnerSocket() as socket_dir:
+            bare = C.json_rpc(socket_dir, "chain_height", timeout=5)
+            empty = C.json_rpc(socket_dir, "option_show", {}, timeout=5)
+        self.assertEqual(bare["id"], 0)
+        self.assertNotIn("params", bare["result"]["sent"])
+        self.assertEqual(bare["result"]["sent"]["jsonrpc"], "2.0")
+        self.assertEqual(empty["result"]["params"], {})
 
 
 class KeptDatadir(unittest.TestCase):

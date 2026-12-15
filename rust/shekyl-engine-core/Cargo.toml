@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "BSD-3-Clause"
 description = "Shekyl engine core: orchestrator and transaction builders for stake, unstake, and claim operations"
 # Build script reads `config/consensus_constants.json` (the same JSON
-# the C++ generator at `cmake/generate_consensus_constants.py` reads)
+# every crate's generated constants come from)
 # and emits a Rust constants module. Closes the C++/Rust drift class
 # that produced Bug 3 of the 2026-05-05 FFI constant-drift audit;
 # see `docs/audit_trail/2026-05-ffi-constant-drift-audit.md`.
@@ -66,11 +66,10 @@ shekyl-address = { path = "../shekyl-address" }
 # `OutputSelector`/`FeeEstimator` targets, claim/multisig-intent amounts).
 shekyl-units = { path = "../shekyl-units" }
 # Canonical state-shaped newtypes; `TxHash` is re-exported from
-# `engine::pending` (no local redefinition — see `18-type-placement.mdc`).
+# `engine::pending` (no local redefinition — see `118-type-placement.mdc`).
 shekyl-types = { path = "../shekyl-types" }
 shekyl-engine-file = { path = "../shekyl-engine-file" }
 shekyl-engine-state = { path = "../shekyl-engine-state" }
-shekyl-engine-prefs = { path = "../shekyl-engine-prefs" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # WI-RPC-3 (Phase 2c proofs): DLEQ tx-proof / reserve-proof primitives the
 # proofs workflow orchestrates, and the Bech32m codec for proof strings
@@ -79,15 +78,13 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-proofs = { path = "../shekyl-proofs" }
 shekyl-encoding = { path = "../shekyl-encoding" }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
-# SP-T2: the per-P Tor transport primitive (PTorClient). engine-core wraps it in
-# `PRpc` (an `Rpc` impl); it does NOT depend on `ureq` — all agent construction
-# and use is confined to shekyl-p-transport (§2b invariant 1).
-shekyl-p-transport = { path = "../shekyl-p-transport" }
-# `WalletTorControl` (P's Tor instance) and `OnionIdentity` (expanded in the
-# wallet context, §7.2(iii) / SH-2b-1). The identity type is re-exported from
-# the wallet crate so this crate does not take the control-protocol client —
-# that crate is the launch path for Principal's Tor, which must not live here.
-shekyl-tor-control-wallet = { path = "../shekyl-tor-control-wallet" }
+# The timing engine the persona's Tor instance owns its waits on: the
+# serving task starts one for the host's life (`TOR_PERSONA_HOST_ROUND.md`
+# §3). The persona's Tor types (`OnionIdentity`, expanded in the wallet
+# context, §7.2(iii) / SH-2b-1; `PinSource`) come through `shekyl-p-host`,
+# so this crate does not take the control-protocol client — that crate is
+# the launch path for Principal's Tor, which must not live here.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
 shekyl-fcmp = { path = "../shekyl-fcmp", optional = true }
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 shekyl-rpc-client = { path = "../shekyl-rpc-client", features = ["std"] }
@@ -137,26 +134,25 @@ shekyl-thread-priority = { path = "../shekyl-thread-priority" }
 # names no engine type — the dependency runs engine-core -> operator-alarm and
 # never the reverse, which is what lets an embedder render an alarm without
 # linking the orchestrator. No new third-party edge: its only deps are
-# `shekyl-tor-control-wallet` (already here, for `WalletTorControl`) and `tokio` (already a
-# direct dep).
+# `shekyl-p-host` (already here) and `tokio` (already a direct dep).
 shekyl-operator-alarm = { path = "../shekyl-operator-alarm" }
 # Phase 2a-3 synthetic FCMP++ tree root (§3.0.5): Selene multiexp + Helios
 # placeholder siblings in `engine::synthetic_tree`, consumed by assembly and
 # `sign_bridge` on the production send path.
 shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs", default-features = false, features = ["std", "compile-time-generators"] }
-ec-divisors = { path = "../shekyl-oxide/crypto/divisors", features = ["ed25519"] }
-helioselene = { path = "../shekyl-oxide/crypto/helioselene" }
-multiexp = "0.4"
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
+shekyl-helioselene = { path = "../shekyl-helioselene" }
+shekyl-multiexp = { workspace = true, features = ["std"] }
 # `std` is required for `rand_core::Error: std::error::Error` (the `#[source]` of
 # `StakeEngineError::RngSourceFailed`); declared explicitly rather than relying on
 # transitive feature unification from sibling crypto deps.
 rand_core = { version = "0.6", features = ["std"] }
-dalek-ff-group = "0.5"
-ciphersuite = "0.4"
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 # The multisig spend ceremony (Option E′) lives in its own crate,
 # `shekyl-multisig` (MS-1(a)): the dependency list *there* is the structural "no
 # transport" ban. This optional edge is all engine-core needs to wire the
-# ceremony to the ledger. The former inline optional deps (modular-frost,
+# ceremony to the ledger. The former inline optional deps (shekyl-frost,
 # chacha20poly1305, hkdf, sha2, serde) moved with the module and are no longer
 # engine-core's — the runtime graph shrinks by five crates under `--features
 # multisig` (hkdf/sha2/serde remain as dev-deps for the `#[cfg(test)]` substrate).
@@ -222,11 +218,8 @@ tokio = { version = "1", features = ["time", "macros", "sync", "rt", "rt-multi-t
 tokio-util = { version = "0.7" }
 
 # Free-space probe for the serving task's disk-headroom alarm
-# (`statvfs`; COMPLETETREE_ACTIVATION.md Q-2). Mirrors the line
-# `shekyl-engine-prefs` already carries for its directory-fsync shim —
-# same crate, same version, same `fs` feature, already locked and in the
-# build graph, so this is a direct edge onto a vetted dependency rather
-# than a new one. `deny(unsafe_code)` on this crate is unaffected: the
+# (`statvfs`; COMPLETETREE_ACTIVATION.md Q-2): a direct edge onto a
+# vetted dependency, already locked and in the build graph. `deny(unsafe_code)` on this crate is unaffected: the
 # attribute governs this crate's own code, and the syscall wrapper's
 # `unsafe` stays inside rustix.
 rustix = { version = "1", features = ["fs"] }
@@ -263,6 +256,13 @@ kameo = { workspace = true }
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
+# The stop-signal gate (`regtest_e2e_send_durable.rs`) reads the ignores its
+# own launch handed down, which every wallet server it spawns inherits,
+# through the stop module the server itself reads them with.
+shekyl-process = { path = "../shekyl-process" }
+# Live regtest nodes publish their owner socket or pipe in a private fixture directory.
+shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 # `test-tamper` compiles `CurveTreeClient::test_tamper_poison`, which the
 # curve-tree actor's in-place recovery tests poison a client with;
 # `test-paths` compiles `AssembledPaths::from_parts_unchecked`, the
@@ -277,11 +277,19 @@ shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 # channel's record payload, `MAX_RECORD_PLAINTEXT` less `OCCUPANCY_LEN`,
 # read from the crate that owns them rather than restated.
 shekyl-noise = { path = "../shekyl-noise" }
+# The identity walk (`engine::regtest_e2e_channel_identity`) waits out the
+# handshake deadline, the bound on every channel open, read from the crate
+# that owns it. Already in the graph through `shekyl-rpc-transport`.
+shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
 # The regtest walks' simulated Levin peer (`regtest_e2e_peer.rs`): the
 # adversary lives in the test, speaking the daemon's own codec and its
 # network id derivation. Both are workspace crates already in the graph.
 shekyl-levin = { path = "../shekyl-levin" }
 shekyl-p2p-transport = { path = "../shekyl-p2p-transport" }
+# The regtest harness makes a spawned daemon's data directory the way the
+# daemon does (owner-only on Unix), which the daemon requires of an existing
+# one (`config.data-dir.exposed`).
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 # Self dev-dep (the scanner crate's own bench idiom): enables `test-helpers`
 # for this crate's integration tests, so `tests/sp_r0_arm1_fire.rs` compiles
 # the DQ-F fire harness into the lib-under-test on a plain `cargo test`
@@ -292,6 +300,9 @@ shekyl-scanner = { path = "../shekyl-scanner", features = ["test-utils"] }
 # (TEST_ONLY, check_test_only_features.py). Dev edge only: the
 # `test-helpers` lib surface binds through the scanner's `bound` instead.
 shekyl-wire = { path = "../shekyl-wire", features = ["test-fixtures"] }
+# `BodyStore::test_tamper_chunk` (TEST_ONLY): the body-fill walk damages a
+# stored chunk to serve a fault and see its reconcile.
+shekyl-p-store = { path = "../shekyl-p-store", features = ["test-tamper"] }
 # The serving-task lifecycle tests bind a host to `RefusingKey` (a key that
 # says no), which lives on `shekyl-p-host`'s dev-only `test-signer` edge with
 # `TestReceiptKeySigner`; `check_p_fetch_dep_cut.py` holds that edge off every
@@ -311,24 +322,38 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["test-utils", "se
 # `SF-D4` forbids the client on a wallet production graph, and
 # `check_p_fetch_dep_cut.py` does not follow this edge.
 shekyl-p-loopback = { path = "../shekyl-p-loopback" }
+# The body fill's live suite (`engine::regtest_e2e_body_fill`): a draw on a
+# filled shard answered through the production provider over the persona
+# body store (`StoreShardProvider`), as the serving host builds it. Dev-only;
+# the serving side is already on the wallet graph through `shekyl-p-host`.
+shekyl-p-serve = { path = "../shekyl-p-serve" }
 # Slice 7 commit 5's live-lane parity test (`engine::regtest_e2e`): the
 # Rust producer builds a block at exactly the consensus weight bound and
 # the C++ daemon judges it (CEN-F14), so the producer crate and the rules
 # crate's public definitions (`EMISSION_SPLIT_EPOCH`, the rule set's
 # unlock window) are read here, not restated. Test-only; both are already
-# normal dependencies of shekyl-chain-ingest (rule 17).
+# normal dependencies of shekyl-chain-ingest (rule 17). The live flood
+# (`regtest_e2e_flood.rs`, BA-T48) floods with the rules' own fixture
+# spend, form-valid and refused for its fee (`harness`, test-only).
 shekyl-block-template = { path = "../shekyl-block-template" }
-shekyl-chain-rules = { path = "../shekyl-chain-rules" }
-# The embargo walks wait the origin's real first fire
-# (`shekyl_relay::origin_retry_secs`). The harness does not spell the
-# seconds. Dev edge only: the wallet does not link the relay.
+shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
+# The live flood's peers each dial from their own loopback host, which a
+# socket bound before it connects gives and `std` cannot. Already in the
+# lock through shekyl-levin's dev edge (rule 17).
+socket2 = "0.6"
+# The embargo walks wait for a real embargo fire
+# (`shekyl_relay::embargo_fire_wait_secs`, `embargo_quiet_wait_secs`). The
+# harness does not spell the seconds. Dev edge only: the wallet does not link the relay.
 shekyl-relay = { path = "../shekyl-relay" }
-# The lib test image both serves `WalletTorControl` and spawns
+# The lib test image both serves a persona's Tor and spawns
 # (`engine::regtest_e2e`). Those spawns share an address space with a managed
 # tor, so they take the spawn lock (`TOR_SUPERVISOR.md` §4.7). This direct
 # dev edge is how the test names `spawn_lock`: the process's one lock, the
-# copy `shekyl-tor-control-client` (under `shekyl-tor-control-wallet`) takes.
+# copy `shekyl-tor-control-client` (under `shekyl-p-host`) takes.
 shekyl-spawn = { path = "../shekyl-spawn" }
+# The live persona run kills a real Tor from outside, named by its data
+# directory (`outside_kill`, compiled only under this test-only feature).
+shekyl-tor-control-client = { path = "../shekyl-tor-control-client", features = ["unpinned-tor-for-tests"] }
 # Serving-lifecycle tests mint an ephemeral onion (`task_lifecycle.rs`,
 # compiled only under `cfg(test)`). Production takes the keypair from the
 # persona bundle and does not name this crate.
@@ -338,10 +363,20 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # can hold it and this crate's handler to identical bytes for one shape. A
 # TEST_ONLY feature (check_test_only_features.py) — this dev edge is its
 # one enabler; never from [dependencies].
-shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness"] }
+# `forged-snapshot` (CHAIN_FORGE.md §8): a hosted chain's snapshot at a
+# named event; the body-fill walks open Chain L's as the daemon's chain
+# store before it starts (`regtest_e2e_chain_l.rs`). TEST_ONLY too.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", default-features = false, features = ["harness", "forged-snapshot"] }
+# The network marker a regtest data directory holding a written chain store
+# needs before the daemon opens it, in the daemon config's own rendering
+# (`regtest_e2e.rs`, `with_chain_store`).
+shekyl-daemon-config = { path = "../shekyl-daemon-config" }
 # The capture test writes its corpus through the format's one writer
 # (`regtest_e2e.rs`).
 shekyl-corpus = { path = "../shekyl-corpus" }
+# HARNESS_SEED: the wallet a forged chain's coinbases pay (CHAIN_FORGE.md §6),
+# restored by the walks that run on one.
+shekyl-harness-wallet = { path = "../shekyl-harness-wallet" }
 # PR 7 C4 `EconomicsEngine` differential
 # (`engine::economics_differential`): deserialize the sim-recorded
 # `RecordedChainFixture` (`docs/test_vectors/economics/*.json`, §5.4) and
@@ -432,12 +467,12 @@ proptest = "1"
 #     deps:** `shekyl-tx-builder`, `shekyl-fcmp`,
 #     `shekyl-bulletproofs`, `shekyl-fcmp-proofs`,
 #     `shekyl-curve-generators`, `shekyl-curve-io`, `shekyl-curve-primitives`,
-#     `ec-divisors`, `helioselene`. All are first-party Shekyl /
+#     `shekyl-ec-divisors`, `shekyl-helioselene`. All are first-party Shekyl /
 #     Shekyl-vendored crates.
-#   - **Crates.io versions reused from the workspace lockfile:**
-#     `multiexp = "0.4"`, `ciphersuite = "0.4"`,
-#     `dalek-ff-group = "0.5"`, `rand_core = "0.6"`. Each is
-#     already present at the same pin in `shekyl-fcmp`,
+#   - **First-party serai crates, and a crates.io version reused from the
+#     workspace lockfile:** `shekyl-multiexp` (workspace),
+#     `shekyl-ciphersuite`, `shekyl-ed25519`, `rand_core = "0.6"`. Each is
+#     already present in `shekyl-fcmp`,
 #     `shekyl-tx-builder`, and/or `shekyl-crypto-pq`;
 #     no new third-party supply-chain surface enters here.
 #
@@ -462,11 +497,11 @@ shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 # crates are non-optional production `[dependencies]` above (promoted when
 # the `SignBond` handler landed), so tests reach them through the single
 # production edge — no duplicate dev-dep entries here.
-multiexp = "0.4"
-ec-divisors = { path = "../shekyl-oxide/crypto/divisors", features = ["ed25519"] }
-ciphersuite = "0.4"
-helioselene = { path = "../shekyl-oxide/crypto/helioselene" }
-dalek-ff-group = "0.5"
+shekyl-multiexp = { workspace = true, features = ["std"] }
+shekyl-ec-divisors = { path = "../shekyl-ec-divisors", features = ["ed25519"] }
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
+shekyl-helioselene = { path = "../shekyl-helioselene" }
+shekyl-ed25519 = { path = "../shekyl-ed25519" }
 rand_core = "0.6"
 
 # `client_requests` builds `valgrind-requests`, whose build script refuses
@@ -480,6 +515,18 @@ rand_core = "0.6"
 # match; the benches compile everywhere and measure only on Linux.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gungraun = { version = "0.19", features = ["client_requests"] }
+
+# The regtest gates' `terminate` signals the daemon with `kill(2)` and waits
+# for its exit itself (`waitid` with `WNOWAIT`, leaving the status for
+# `Child::try_wait` to reap), so a stop's measured time is the stop's, not
+# a poll interval's. rustix is a normal dependency above; this edge adds
+# only the `process` feature, on unix test builds (resolver v2: production
+# keeps `fs` alone). Verified at source (1.1.6, rule 17):
+# `process::{kill_process, waitid, Pid::from_child, Signal::TERM, WaitId,
+# WaitIdOptions::{EXITED, NOWAIT}}`; `waitid` exists on Linux, macOS and
+# FreeBSD (excluded only on cygwin, horizon, OpenBSD, redox and WASI).
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [[bench]]
 name = "refresh_snapshot"
@@ -601,9 +648,9 @@ required-features = ["bench-internals"]
 default = []
 multisig = ["dep:shekyl-multisig"]
 # Internal feature (S6): enables the StakeEngine session RNG self-cert. Wires
-# `shekyl-standoff`'s `conformance` grader (`certify_draw`) into
-# `StakeEngine::on_start` over the production `OsRngGapAdapter`, fail-stopping the
-# spawn (and so wallet-open) on a non-conformant CSPRNG. **x86-only** — the grade
+# `shekyl-standoff`'s `conformance` grader (`certify_draw`) into the wallet open
+# over the production `OsRngGapAdapter`, refusing a staker's open on a
+# non-conformant CSPRNG before its stake engine exists. **x86-only** — the grade
 # is float (see `compile_error!` guard in `stake_engine.rs`). NOT in `default`:
 # the grader pulls `shekyl-stats` and float, so production builds stay float-free
 # and stats-free (`ARCHIVAL_BOND_S6_CERTIFY_DRAW_PLAN.md` §0). For CI's x86 lane

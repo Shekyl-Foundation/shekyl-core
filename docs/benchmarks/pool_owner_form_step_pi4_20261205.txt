@@ -1,0 +1,73 @@
+# BA-T48 form-step rounds, pi4 (the floor device), 2026-12-05, eight rounds
+# git revision c7d8418538e0c9e4e500a08a66a18e951c2aee4d: the shekyl-chain-ingest test binary (release, pipeline) cross-built aarch64-unknown-linux-gnu on a build VM (arm c). Arm b, the control, is the same binary at #1632's base, commit 0523fe906e7eaeffde7326150a83ec2473a8ccae. Checksums below
+# Every round passed: each ends in its libtest "test result: ok" line. The round lines' "0 ok" is the run script counting "ok" on the test line, where libtest prints it on a line of its own.
+binaries: e5a1d66935bbddbd27ade0fc8d284d723127a78532983c31979f5f201a24b82e  b-shekyl-chain-ingest ca0ecf2edb813d5fa7d5439412f2a7814e953d9bd9a6dddc2fb898b04b982bce  c-shekyl-chain-ingest 
+governor ondemand kernel 7.0.0-1024-raspi
+shekyld@testnet stopped rc=0 active=inactive
+settled; avail_mb=7104 load=0.16 0.56 1.36 temp=49173 freq_khz=1800000 1800000 1800000 1800000 ; procs over 5%: ps:100 
+form c round 1 rc=0 0 ok; avail_mb=7097 load=0.96 0.77 1.29 temp=53556 freq_khz=1800000 1800000 1800000 1800000 
+form b round 1 rc=0 0 ok; avail_mb=7103 load=1.00 0.88 1.23 temp=55017 freq_khz=1600000 1600000 1600000 1600000 
+form b round 2 rc=0 0 ok; avail_mb=7111 load=1.00 0.94 1.18 temp=55017 freq_khz=1800000 1800000 1800000 1800000 
+form c round 2 rc=0 0 ok; avail_mb=7105 load=1.00 0.97 1.14 temp=55504 freq_khz=1600000 1600000 1600000 1800000 
+form c round 3 rc=0 0 ok; avail_mb=7102 load=1.00 1.00 1.11 temp=54530 freq_khz=1800000 1800000 1800000 1800000 
+form b round 3 rc=0 0 ok; avail_mb=7102 load=1.00 1.00 1.08 temp=55991 freq_khz=1800000 1800000 1800000 1800000 
+form b round 4 rc=0 0 ok; avail_mb=7104 load=1.00 1.00 1.07 temp=55017 freq_khz=1800000 1800000 1800000 1800000 
+form c round 4 rc=0 0 ok; avail_mb=7107 load=1.00 1.00 1.05 temp=55504 freq_khz=1800000 1800000 1800000 1800000 
+shekyld@testnet started rc=0 active=active
+ALL DONE
+== c-1
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.450105ms max=23.672675ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.747622ms max=19.718726ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.73682ms max=3.747191ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.330633ms max=6.105071ms
+pool-owner-floor form one_proof=174.440865ms worst_form=22.450105ms form_checks_per_proof=7
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 184.27s
+== b-1
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.469384ms max=23.790916ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.762437ms max=17.798011ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.734949ms max=3.773357ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.329781ms max=4.356077ms
+pool-owner-floor form one_proof=182.597798ms worst_form=22.469384ms form_checks_per_proof=8
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 185.74s
+== b-2
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.477384ms max=24.495376ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.766085ms max=17.804604ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.735006ms max=3.74919ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.331095ms max=5.787295ms
+pool-owner-floor form one_proof=182.637724ms worst_form=22.477384ms form_checks_per_proof=8
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 184.11s
+== c-2
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.450309ms max=22.499421ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.751011ms max=17.811418ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.73332ms max=3.754023ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.330596ms max=4.341855ms
+pool-owner-floor form one_proof=174.338087ms worst_form=22.450309ms form_checks_per_proof=7
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 184.66s
+== c-3
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.463476ms max=23.476435ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.752771ms max=17.8019ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.732653ms max=3.768542ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.331225ms max=4.353892ms
+pool-owner-floor form one_proof=174.45942ms worst_form=22.463476ms form_checks_per_proof=7
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 181.84s
+== b-3
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.463181ms max=22.531904ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.751494ms max=17.795698ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.733932ms max=4.531503ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.328837ms max=4.35867ms
+pool-owner-floor form one_proof=182.534162ms worst_form=22.463181ms form_checks_per_proof=8
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 186.38s
+== b-4
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.468162ms max=22.523922ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.767438ms max=20.774188ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.733672ms max=3.747228ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.33367ms max=4.36467ms
+pool-owner-floor form one_proof=182.662569ms worst_form=22.468162ms form_checks_per_proof=8
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 182.95s
+== c-4
+pool-owner-floor form shape=output_cap_1x16 bytes=23260 median=22.457107ms max=22.493921ms
+pool-owner-floor form shape=input_cap_22x2 bytes=142564 median=17.751401ms max=17.797271ms
+pool-owner-floor form shape=bond_post_at_holdings_cap bytes=17405 median=3.734024ms max=3.764024ms
+pool-owner-floor form shape=design_load_spend bytes=21219 median=4.328837ms max=4.343578ms
+pool-owner-floor form one_proof=174.37995ms worst_form=22.457107ms form_checks_per_proof=7
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 184.12s

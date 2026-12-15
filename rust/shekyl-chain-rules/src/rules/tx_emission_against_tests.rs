@@ -77,6 +77,7 @@ fn off_the_emission_class_the_rows_are_recorded_vacuous() {
             &view,
             &RuleSet::GENESIS,
             None,
+            None,
             &mut coverage,
         ))
         .expect("a spend is not judged here");
@@ -159,6 +160,7 @@ fn refuses_at_j23(chain: &MockChain) {
                     &view,
                     &RuleSet::GENESIS,
                     reference,
+                    None,
                     &mut coverage,
                 )),
                 CenRow::J23,
@@ -187,6 +189,7 @@ fn j23_refuses_a_vin_it_cannot_read_when_asked_alone() {
                 &view,
                 &RuleSet::GENESIS,
                 Some(&REFERENCE),
+                None,
                 &mut coverage,
             )),
             CenRow::J23,
@@ -232,6 +235,7 @@ fn j25_refuses_a_claim_the_verify_rejects_and_one_with_no_reference() {
                     &view,
                     &rules,
                     reference,
+                    None,
                     &mut coverage,
                 )),
                 CenRow::J25,

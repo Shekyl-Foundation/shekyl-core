@@ -8,307 +8,61 @@
 //! Thin REPL frontend over the native `shekyl-wallet-rpc` JSON-RPC surface
 //! (Shape B, `docs/V3_WALLET_DECISION_LOG.md` 2026-04-25). By default the
 //! CLI self-hosts an in-process RPC server over a private UDS socket;
-//! `--rpc-url` connects to an external `shekyl-wallet-rpc` daemon instead.
-//! There is no wallet2 / FFI path.
+//! `wallet-rpc-endpoint` or `wallet-rpc-socket-file` connects to an external
+//! `shekyl-wallet-rpc` instead. Its options are `INPUT_GRAMMAR.md` §12.1
+//! ([`shekyl_cli::table`]); they end at the first command word. There is no
+//! wallet2 / FFI path.
 #![deny(unsafe_code)]
 
 use std::io::Write as _;
 
-use clap::{Parser, Subcommand};
+use shekyl_cli::config::{self, Action, Options};
 use shekyl_cli::outcome::{refusal, Presentation, Render, Transcript};
+use shekyl_cli::table::TABLE;
 use shekyl_cli::{commands, daemon, prompt_password, rpc_client};
+use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
 use shekyl_rpc_transport::network_posture::{self, ProxyResolution};
 use shekyl_rpc_transport::DaemonTarget;
 use shekyl_wallet_rpc::Network;
 
-#[derive(Parser)]
-#[command(
-    name = "shekyl-cli",
-    about = "Shekyl interactive CLI wallet",
-    version = shekyl_version::VERSION_FULL,
-    disable_help_subcommand = true
-)]
-pub struct Cli {
-    #[command(subcommand)]
-    command: Option<Commands>,
+const PROGRAM: &str = "shekyl-cli";
 
-    #[command(flatten)]
-    repl: ReplArgs,
-}
-
-#[derive(Subcommand)]
-enum Commands {
-    /// Offline check that the embedded ADDRESS_DERIVATION_V3 corpus matches
-    /// the compile-time manifest hash pin (release / genesis tooling).
-    DerivationFreezeSelfCheck,
-
-    /// Non-interactively create a wallet, writing its one-time seed backup to
-    /// a file (for scripting / automation). Connection flags (--network,
-    /// --testnet, --wallet-dir, --rpc-url, …) are global: they parse before
-    /// or after the subcommand name.
-    Create(commands::scripted::CreateArgs),
-
-    /// Non-interactively restore a wallet from a seed file (for scripting /
-    /// automation). Connection flags are global: before or after the
-    /// subcommand name.
-    Restore(commands::scripted::RestoreArgs),
-
-    /// One wallet command, in the same words as the prompt. Parsed by the
-    /// prompt grammar, not a second flag set.
-    #[command(external_subcommand)]
-    Words(Vec<String>),
-}
-
-/// Shared connection flags. Every arg is `global`, so they parse before or
-/// after a subcommand name (CU-1: `shekyl-cli create w --testnet` works).
-#[derive(Parser)]
-pub struct ReplArgs {
-    /// Daemon address (host:port or full URL). Default: this machine's
-    /// daemon at the RPC port for the selected network. With --rpc-url the
-    /// self-hosted wallet RPC is not started, but the REPL still queries the
-    /// daemon at this address directly.
-    #[arg(long, global = true)]
-    daemon_address: Option<String>,
-
-    /// Connect to an external shekyl-wallet-rpc daemon instead of
-    /// self-hosting one (http://host:port, or uds:///path/to.sock on Unix).
-    /// The URL names the server; calls go to its /json_rpc.
-    #[arg(long, global = true)]
-    rpc_url: Option<String>,
-
-    /// Network the self-hosted wallet server binds to: mainnet, testnet,
-    /// stagenet. With --rpc-url that server is not started, and the flag is
-    /// then read only to supply the default daemon port (so a run that names
-    /// its own --daemon-address never consults it).
-    #[arg(long, global = true, default_value = "mainnet")]
-    network: String,
-
-    /// Use the test network (same as --network testnet, and the same flag
-    /// shekyld takes). No flag means mainnet — the network is never
-    /// remembered between runs.
-    #[arg(long, global = true, conflicts_with_all = ["network", "stagenet"])]
-    testnet: bool,
-
-    /// Use the staging network (same as --network stagenet).
-    #[arg(long, global = true, conflicts_with = "network")]
-    stagenet: bool,
-
-    /// Directory for wallet files. Default: ~/.shekyl/wallets/<network>/
-    /// (created on demand), so wallets on different networks never share a
-    /// directory. Ignored with --rpc-url.
-    #[arg(long, global = true, alias = "engine-dir")]
-    wallet_dir: Option<String>,
-
-    /// Open this wallet immediately on startup.
-    #[arg(long, global = true, alias = "engine-file")]
-    wallet: Option<String>,
-
-    /// SOCKS proxy for the wallet's daemon connections — the self-hosted
-    /// block scan and the REPL's direct daemon queries (e.g.
-    /// socks5h://127.0.0.1:9050). Prefer `socks5h://`: the scan resolves the
-    /// daemon hostname at the proxy regardless, but the direct queries honor
-    /// the scheme, and `socks5://` resolves it locally (a DNS leak).
-    #[arg(long, global = true)]
-    proxy: Option<String>,
-
-    /// The node's public bundle, as `rpc bundle show` prints it on that
-    /// node. Set, the enrollment words reach the node at --daemon-address
-    /// over the channel, as this client's key (--rpc-key-file). The address
-    /// is required then: it is the channel listener, and the usual daemon
-    /// port is the plaintext listener. Unset, the enrollment words reach
-    /// this computer's node (`INPUT_GRAMMAR.md` IG-Q108).
-    #[arg(long, global = true, value_name = "PATH")]
-    daemon_bundle_file: Option<std::path::PathBuf>,
-
-    /// This client's channel key, readable by this account alone (made with
-    /// `rpc key create`). Default: the account root and
-    /// `rpc-shekyl-cli-<network>.key` (IG-Q108, IG-Q109).
-    #[arg(long, global = true, value_name = "PATH")]
-    rpc_key_file: Option<std::path::PathBuf>,
-
-    /// Show structured RPC error details (error.data) on failures.
-    #[arg(long, global = true, default_value_t = false)]
-    pub debug: bool,
-
-    /// Read the wallet password from this file when `--wallet` is set.
-    /// Required when stdin is not a terminal. The file is left as it is;
-    /// the password read from it is wiped from memory once the wallet opens.
-    #[arg(long, global = true, value_name = "PATH")]
-    password_file: Option<std::path::PathBuf>,
-
-    /// Post a Foundation CompleteTree bond before the prompt. Hidden: this
-    /// is an unbounded-disk, non-earning posture, not a normal command.
-    #[arg(long, global = true, hide = true)]
-    complete_tree_foundation: bool,
-
-    /// The exact phrase `serve without reward`, required with
-    /// `--complete-tree-foundation` when stdin is not a terminal.
-    #[arg(long, global = true, hide = true, value_name = "PHRASE")]
-    acknowledge: Option<String>,
-
-    /// Print one JSON object per command instead of human text.
-    /// Seeds and passwords are never included.
-    #[arg(long, global = true, default_value_t = false)]
-    json: bool,
-
-    /// Run the commands in this file as one wallet session. `#` starts a
-    /// comment. The first failure stops the file.
-    #[arg(long, global = true, value_name = "PATH")]
-    script: Option<std::path::PathBuf>,
-}
-
-impl ReplArgs {
-    /// The selected network's name: `--testnet` / `--stagenet` shorthand
-    /// first (clap rejects combining them with `--network`), else the
-    /// `--network` value as typed. Not yet validated — [`parse_network`]
-    /// does that where a `Network` is actually needed.
-    fn network_name(&self) -> &str {
-        if self.testnet {
-            "testnet"
-        } else if self.stagenet {
-            "stagenet"
-        } else {
-            &self.network
-        }
-    }
-
-    /// The daemon this invocation dials (`RPC_CHANNEL.md` RT-15; RT-W10
-    /// step 5): `--daemon-address` as given, through `--proxy`; or, with no
-    /// address, "this computer", the node this account runs on the selected
-    /// network, reached on its own leg and never through a proxy. With
-    /// `--rpc-url` the proxy is that server's, so it does not reach this
-    /// computer's node; in a self-hosted run it can only be the daemon's, and
-    /// is refused without an address. The network is parsed **here**, which
-    /// is why this is only called for a run that opens a daemon connection:
-    /// an unknown network must not fail a run that never needed one. Failing
-    /// here is before anything is dialed.
-    fn daemon_target(&self) -> Result<DaemonTarget, String> {
-        if let Some(address) = &self.daemon_address {
-            return Ok(DaemonTarget::Address {
-                url: daemon::daemon_url(address),
-                proxy: self.proxy.clone(),
-            });
-        }
-        if self.rpc_url.is_none() && self.proxy.is_some() {
-            return Err(
-                "--proxy needs --daemon-address: without one the daemon is this computer's \
-                 node, reached on its own socket, never through a proxy"
-                    .to_owned(),
-            );
-        }
-        Ok(DaemonTarget::ThisComputer {
-            network: parse_network(self.network_name())?,
-        })
-    }
-
-    /// The node on another host the enrollment words reach, when
-    /// `--daemon-bundle-file` is set (IG-Q108). These are flags the person
-    /// typed, so a bad combination fails here, before a session or a wallet
-    /// opens; the key's default path is left to the words that read it.
-    fn enroll_remote(&self) -> Result<Option<shekyl_cli::enroll::Remote>, String> {
-        let Some(bundle_file) = &self.daemon_bundle_file else {
-            return Ok(None);
-        };
-        let Some(address) = &self.daemon_address else {
-            return Err(shekyl_cli::enroll::CHANNEL_ADDRESS_REQUIRED.to_owned());
-        };
-        Ok(Some(shekyl_cli::enroll::Remote {
-            leg: shekyl_cli::enroll::channel_leg(address, self.proxy.as_deref())?,
-            bundle_file: bundle_file.clone(),
-        }))
-    }
-
-    /// The wallet-file directory: `--wallet-dir` as given, else the
-    /// per-network default `wallets/<network>/` in this account's
-    /// per-account root (CU-1; rule 83 IG-13: `~/.shekyl`, or
-    /// `%LOCALAPPDATA%\Shekyl` on Windows, read from the account interface,
-    /// never `HOME`) — so a testnet wallet file can never collide with a
-    /// mainnet one, the Electrum isolation shape. Only consulted for a
-    /// self-hosted session (`--rpc-url` stores wallets server-side).
-    fn resolved_wallet_dir(&self) -> Result<std::path::PathBuf, String> {
-        if let Some(dir) = &self.wallet_dir {
-            return Ok(std::path::PathBuf::from(dir));
-        }
-        let root = shekyl_os_account::per_account_root()
-            .ok_or("this account has no home folder; pass --wallet-dir explicitly")?;
-        Ok(shekyl_os_account::wallet_dir_in(&root).join(self.network_name()))
-    }
-}
-
-/// The daemon connection this invocation opens: where it dials, and how the
-/// transport that dials it resolves a hostname under `--proxy` — which is
-/// what decides whether the DNS-leak half of the disclosure is true of it.
-/// Named for the endpoint, not the daemon: the `daemon` module beside it
-/// holds the client that dials this.
-struct DaemonEndpoint {
-    target: DaemonTarget,
-    resolution: ProxyResolution,
-}
-
-/// Every endpoint this invocation opens, decided once from the flags.
+/// Every endpoint this invocation opens, decided once from the options.
 ///
-/// `--rpc-url` and `--daemon-address` are separately configurable and the
-/// mode decides which are dialed; three things need that answer (the
-/// session, the disclosure, and the REPL's daemon client), and deriving it
-/// three times is how a run came to resolve — and fail on — a daemon
-/// address it never used.
+/// The wallet server and the daemon are separately configurable, and the
+/// session, the disclosure and the daemon client all need to know which are
+/// dialed.
 enum Endpoints {
-    /// `--rpc-url`: an external wallet-RPC server does the wallet work. The
-    /// REPL additionally opens its own daemon client, so it carries a
-    /// daemon; a scripted run opens no daemon of its own and therefore
-    /// never consults `--network`.
-    External {
-        url: String,
-        daemon: Option<DaemonEndpoint>,
-    },
+    /// An external wallet-RPC server does the wallet work. The session
+    /// additionally opens its own daemon client.
+    External { url: String, daemon: DaemonTarget },
     /// The default: a wallet-RPC server hosted in this process, scanning
     /// over its own daemon connection.
     SelfHosted {
         network: Network,
-        daemon: DaemonEndpoint,
+        daemon: DaemonTarget,
     },
 }
 
 impl Endpoints {
-    /// Resolve the flags for a run. `opens_direct_daemon` is `true` for the
-    /// REPL, which builds a `DaemonClient` of its own in addition to the
-    /// session.
-    ///
-    /// The proxy resolution follows the transport that will dial: the
-    /// in-process server's bulk scan hands the hostname to the proxy
-    /// regardless of scheme (`AlwaysRemote`), while the REPL's ureq client
-    /// honors it (`socks5://` resolves locally — the leak). Where both open
-    /// they share an endpoint and a proxy, and the scheme-honoring one
-    /// decides.
-    fn resolve(cli: &ReplArgs, opens_direct_daemon: bool) -> Result<Self, String> {
-        let resolution = if opens_direct_daemon {
-            ProxyResolution::HonorsScheme
-        } else {
-            ProxyResolution::AlwaysRemote
-        };
-        let daemon = |cli: &ReplArgs| -> Result<DaemonEndpoint, String> {
-            Ok(DaemonEndpoint {
-                target: cli.daemon_target()?,
-                resolution,
-            })
-        };
-        match &cli.rpc_url {
-            Some(url) => Ok(Self::External {
+    fn of(options: &Options) -> Self {
+        let daemon = options.daemon.clone();
+        match &options.wallet_rpc {
+            Some(url) => Self::External {
                 url: url.clone(),
-                daemon: opens_direct_daemon.then(|| daemon(cli)).transpose()?,
-            }),
-            None => Ok(Self::SelfHosted {
-                network: parse_network(cli.network_name())?,
-                daemon: daemon(cli)?,
-            }),
+                daemon,
+            },
+            None => Self::SelfHosted {
+                network: options.network,
+                daemon,
+            },
         }
     }
 
-    /// The daemon this run dials, if it dials one.
-    fn daemon(&self) -> Option<&DaemonEndpoint> {
+    /// The daemon this run dials.
+    fn daemon(&self) -> &DaemonTarget {
         match self {
-            Self::External { daemon, .. } => daemon.as_ref(),
-            Self::SelfHosted { daemon, .. } => Some(daemon),
+            Self::External { daemon, .. } | Self::SelfHosted { daemon, .. } => daemon,
         }
     }
 }
@@ -345,89 +99,202 @@ fn stop_session(
     command: &str,
     error: shekyl_cli::outcome::CommandFailed,
 ) -> ! {
-    rpc.shutdown();
-    stop(presentation, command, error);
+    let close = rpc.shutdown();
+    // The failure is on standard error, which a closed standard output does
+    // not close. Then the closed-output line, if a write there has failed.
+    commands::publish_failure(presentation, command, error);
+    rpc_client::exit_if_output_closed(close);
+    std::process::exit(1);
 }
 
-/// The first statement is the process hardening (rule 35, DC-Q21), as in
-/// `shekyld`: no core and no same-account tracer, before an argument is
-/// read, a wallet opened, or a password asked for. A process that cannot
-/// apply it says so on standard error and exits 1 without starting.
+/// The first statement is [`shekyl_process::start`] (rule 35, DC-Q21), as
+/// in `shekyld`: no core, no same-account tracer, and the panic hook, before
+/// an argument is read, a wallet opened, or a password asked for. A process
+/// that cannot apply the hardening says so on standard error and exits 1
+/// without starting.
 fn main() {
-    if let Err(e) = shekyl_process::harden::harden_process() {
+    if let Err(e) = shekyl_process::start(PROGRAM) {
         // A closed standard error must not turn the refusal into a panic.
         drop(writeln!(
             std::io::stderr(),
-            "shekyl-cli: process hardening {e}; not starting"
+            "{PROGRAM}: process hardening {e}; not starting"
         ));
-        std::process::exit(1);
+        std::process::exit(EXIT_FAILED);
     }
-    let cli = Cli::parse();
-    let json = cli.repl.json;
-    let debug = cli.repl.debug;
-    // Create, restore, a one-shot, and a script file are not a conversation.
-    // Only a terminal with no command and no script file is.
-    let scripted = presentation_for(false, json, debug);
-    if cli.repl.script.is_some() && cli.command.is_some() {
-        stop(
-            &scripted,
-            "session",
-            refusal("Pass either --script or a subcommand, not both."),
-        );
-    }
-    let (presentation, outcome) = match &cli.command {
-        Some(Commands::DerivationFreezeSelfCheck) => {
-            run_derivation_freeze_self_check();
-            return;
-        }
-        Some(Commands::Create(args)) => (
-            scripted,
-            run_scripted(&cli.repl, |rpc| {
-                commands::scripted::present_create(&scripted, rpc, args)
-            }),
-        ),
-        Some(Commands::Restore(args)) => (
-            scripted,
-            run_scripted(&cli.repl, |rpc| {
-                commands::scripted::present_restore(&scripted, rpc, args)
-            }),
-        ),
-        Some(Commands::Words(words)) => (
-            scripted,
-            run_repl_command(
-                &scripted,
-                &cli.repl,
-                commands::CommandSource::One(words.clone()),
-            ),
-        ),
-        None => {
-            let source = match &cli.repl.script {
-                Some(path) => match std::fs::read_to_string(path) {
-                    Ok(text) => {
-                        commands::CommandSource::File(text.lines().map(str::to_owned).collect())
-                    }
-                    Err(error) => stop(
-                        &scripted,
-                        "script",
-                        refusal(format!("cannot read script {}: {error}", path.display())),
-                    ),
-                },
-                None if !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
-                    commands::CommandSource::Stdin
-                }
-                None => commands::CommandSource::Terminal,
-            };
-            let presentation = presentation_for(
-                matches!(source, commands::CommandSource::Terminal),
-                json,
-                debug,
-            );
-            let outcome = run_repl_command(&presentation, &cli.repl, source);
-            (presentation, outcome)
+    let platform = shekyl_process::platform::current();
+    let stdin_is_terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let action = match config::load(std::env::args_os().skip(1), &platform, stdin_is_terminal) {
+        Ok(action) => action,
+        Err(faults) => {
+            for fault in &faults {
+                shekyl_cli::err_line!("{PROGRAM}: {}", fault.render());
+            }
+            std::process::exit(EXIT_REFUSED);
         }
     };
-    if let Err(error) = outcome {
+    match action {
+        Action::Help => shekyl_cli::out_inline!(
+            "{}",
+            shekyl_options::help(
+                &TABLE,
+                PROGRAM,
+                shekyl_version::RELEASE_NAME,
+                shekyl_version::VERSION_FULL,
+                &shekyl_cli::table::help_note(),
+            )
+        ),
+        Action::Version => {
+            shekyl_cli::out_line!("{PROGRAM} {}", shekyl_version::VERSION_FULL);
+        }
+        Action::Verify(options) => verify(&options),
+        Action::Run {
+            options,
+            logging,
+            words,
+        } => session(&options, *logging, words),
+    }
+    // A session path shuts down before it returns and exits there when the
+    // output closed. This is the path that had no session, or a write that
+    // failed after the session was already gone. No wallet was open on it.
+    rpc_client::exit_if_output_closed(rpc_client::WalletClose::NotOpen);
+}
+
+/// `config-verify` (IG-Q63): the checks a start makes, connecting to nothing
+/// and creating nothing. The effective configuration is on standard output,
+/// the only place the CLI shows it, and the exposure warnings a start would
+/// give are on standard error.
+fn verify(options: &Options) {
+    if let DaemonTarget::Channel { network, node, .. } = &options.daemon {
+        if let Err(e) = node.bundle(*network) {
+            shekyl_cli::err_line!("{PROGRAM}: {e}");
+            std::process::exit(EXIT_REFUSED);
+        }
+    }
+    disclose_network_posture(options, &Endpoints::of(options));
+    shekyl_cli::out_line!("{PROGRAM}: configuration verified");
+    shekyl_cli::out_line!("{PROGRAM}: {}", options.effective);
+}
+
+/// One session: the command words, a script file, standard input, or the
+/// prompt. Only a terminal with no command and no script file is a
+/// conversation.
+fn session(options: &Options, logging: shekyl_logging::Config, words: Vec<String>) {
+    let scripted = presentation_for(false, options.json, options.debug);
+    if let Some(word) = service_word(&words) {
+        // An installer runs a service word elevated: it needs no wallet
+        // server, no account data root and no probe of a daemon, so it runs
+        // before any session (`shekyl_cli::service`).
+        let ended = shekyl_cli::service::run(options.network, &word);
+        let _shown = shekyl_cli::outcome::present(&scripted, word.label(), ended.result, |text| {
+            shekyl_cli::out_line!("{text}");
+        });
+        if ended.status != 0 {
+            std::process::exit(ended.status);
+        }
+        return;
+    }
+    if let Some(word) = enroll_word(&words) {
+        // An enrollment word picks its own leg and reads this client's key
+        // (`shekyl_cli::enroll`): it needs no wallet server and no probe of
+        // a daemon, so it runs before any session. An installer's elevated
+        // `rpc client add` leaves nothing in the account's home.
+        run_enroll(&scripted, options, logging, &word);
+        return;
+    }
+    let source = if words.is_empty() {
+        match &options.script_file {
+            Some(path) => match std::fs::read_to_string(path) {
+                Ok(text) => {
+                    commands::CommandSource::File(text.lines().map(str::to_owned).collect())
+                }
+                Err(error) => stop(
+                    &scripted,
+                    "script",
+                    refusal(format!("cannot read script {}: {error}", path.display())),
+                ),
+            },
+            None if !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
+                commands::CommandSource::Stdin
+            }
+            None => commands::CommandSource::Terminal,
+        }
+    } else {
+        commands::CommandSource::One(words)
+    };
+    let presentation = presentation_for(
+        matches!(source, commands::CommandSource::Terminal),
+        options.json,
+        options.debug,
+    );
+    if let Err(error) = run_session(&presentation, options, logging, source) {
         stop(&presentation, "session", refusal(error.to_string()));
+    }
+}
+
+/// The one-shot's words, when they are a service word.
+fn service_word(words: &[String]) -> Option<shekyl_cli::resolve::Service> {
+    if words.is_empty() {
+        return None;
+    }
+    match shekyl_cli::grammar::parse_argv(words) {
+        shekyl_cli::resolve::ResolvedCommand::Service(word) => Some(word),
+        _ => None,
+    }
+}
+
+/// The one-shot's words, when they are an enrollment word.
+fn enroll_word(words: &[String]) -> Option<shekyl_cli::resolve::Enroll> {
+    if words.is_empty() {
+        return None;
+    }
+    match shekyl_cli::grammar::parse_argv(words) {
+        shekyl_cli::resolve::ResolvedCommand::Enroll(word) => Some(word),
+        _ => None,
+    }
+}
+
+/// An enrollment one-shot: the word on its own leg, said as a session
+/// would say it, the daemon endpoint disclosed when the leg is another
+/// host's. A failed word exits [`EXIT_FAILED`].
+fn run_enroll(
+    presentation: &Presentation,
+    options: &Options,
+    logging: shekyl_logging::Config,
+    word: &shekyl_cli::resolve::Enroll,
+) {
+    let _guard = match shekyl_logging::init(logging) {
+        Ok(guard) => guard,
+        Err(error) => stop(presentation, word.label(), refusal(error.to_string())),
+    };
+    if let Some(remote) = &options.enroll_remote {
+        disclose_daemon(&remote.leg);
+    }
+    let enroll = enroll_options(options);
+    let ok = shekyl_cli::outcome::present(
+        presentation,
+        word.label(),
+        shekyl_cli::enroll::run(&enroll, word).map_err(refusal),
+        |text| shekyl_cli::out_line!("{text}"),
+    );
+    if !ok {
+        std::process::exit(EXIT_FAILED);
+    }
+}
+
+/// What the enrollment words take from the options.
+fn enroll_options(options: &Options) -> shekyl_cli::enroll::EnrollOptions {
+    shekyl_cli::enroll::EnrollOptions {
+        network: options.network,
+        remote: options.enroll_remote.clone(),
+        key_file: options.rpc_key_file.clone(),
+    }
+}
+
+/// The §1 operator statement for a daemon leg; "this computer" is no
+/// network path and says nothing.
+fn disclose_daemon(leg: &shekyl_rpc_transport::channel::Leg) {
+    for warning in leg.disclosures("daemon endpoint") {
+        shekyl_cli::err_line!("{warning}");
     }
 }
 
@@ -439,133 +306,99 @@ fn main() {
 /// for why the asymmetry is load-bearing.
 ///
 /// Both endpoints are checked because they are separately configurable and
-/// carry different exposure: `--rpc-url` reaches a wallet-RPC server (which
-/// sees balances, addresses, and commands), a daemon address reaches a node.
-/// With `--rpc-url` set the REPL has two distinct live endpoints and both are
-/// disclosed; a scripted run against an external server opens no daemon of
-/// its own ([`Endpoints`]) and says nothing about one.
+/// carry different exposure: a wallet-RPC endpoint reaches a server that sees
+/// balances, addresses, and commands, a daemon endpoint reaches a node.
 ///
-/// Called after the session is built and before the REPL's daemon client:
-/// what is said is what this run is *configured to dial*, said while the
-/// operator can still fix it (rule 82). The session comes first so that an
-/// address the session itself refused is never announced — the self-hosted
-/// server validates the daemon endpoint as it starts, the same order
-/// `shekyl-wallet-rpc` keeps in `run_server`. The REPL's `DaemonClient`
-/// comes after, deliberately: it can fail for reasons that are not the
-/// endpoint's (an unusable `--proxy`), and such a
-/// failure reports itself without retracting what the configured address
-/// would expose — a disclosure withheld until every dial succeeded would
-/// go missing exactly when a misconfigured run most needs it.
-fn disclose_network_posture(cli: &ReplArgs, endpoints: &Endpoints) {
+/// Called after the session is built and before the daemon client: what is
+/// said is what this run is *configured to dial*, said while the operator
+/// can still fix it (rule 82). The session comes first so that an address
+/// the session itself refused is never announced — the self-hosted server
+/// validates the daemon endpoint as it starts, the same order
+/// `shekyl-wallet-rpc` keeps in `arm_server`. The `DaemonClient` comes after,
+/// deliberately: it can fail for reasons that are not the endpoint's (an
+/// unusable proxy), and such a failure reports itself without retracting
+/// what the configured address would expose — a disclosure withheld until
+/// every dial succeeded would go missing exactly when a misconfigured run
+/// most needs it.
+fn disclose_network_posture(options: &Options, endpoints: &Endpoints) {
     // The module says what is true; this binary says it on stderr, where
-    // the operator who typed the flag is looking.
+    // the operator who typed the option is looking.
     fn say(warnings: impl IntoIterator<Item = String>) {
         for warning in warnings {
-            eprintln!("{warning}");
+            shekyl_cli::err_line!("{warning}");
         }
     }
 
-    let proxy = cli.proxy.as_deref();
     if let Endpoints::External { url, .. } = endpoints {
-        // Only disclose a --rpc-url that connect() will accept: an
-        // unsupported scheme is rejected before any endpoint is opened, so
-        // warning about it would contradict "endpoints actually used". The
-        // far end is a wallet server, not a daemon: the path disclosure alone.
+        // A socket is not a network path, and the far end of an address is
+        // a wallet server, not a daemon: the path disclosure alone.
         if rpc_client::is_supported_rpc_url(url) {
             say(network_posture::disclose(
                 "wallet-RPC endpoint",
                 url,
-                proxy,
+                options.socks.as_deref(),
                 ProxyResolution::HonorsScheme,
             ));
         }
     }
 
     // "This computer" is no network path: nothing to disclose.
-    if let Some(DaemonEndpoint {
-        target: DaemonTarget::Address { url, proxy },
-        resolution,
-    }) = endpoints.daemon()
-    {
-        say(network_posture::daemon_disclosures(
-            "daemon address",
-            url,
-            proxy.as_deref(),
-            *resolution,
-        ));
+    if let DaemonTarget::Channel { node, .. } = endpoints.daemon() {
+        disclose_daemon(&node.leg);
     }
 }
 
-/// Build the wallet-RPC session from the shared connection flags: an external
-/// daemon when `--rpc-url` is set, otherwise a self-hosted in-process server.
+/// Build the wallet-RPC session: an external server when one is named,
+/// otherwise a self-hosted in-process server.
 fn build_session(
-    cli: &ReplArgs,
+    options: &Options,
     endpoints: &Endpoints,
 ) -> Result<rpc_client::RpcSession, Box<dyn std::error::Error>> {
     match endpoints {
         Endpoints::External { url, .. } => Ok(rpc_client::RpcSession::connect(
             url,
-            cli.proxy.as_deref(),
-            cli.debug,
+            options.socks.as_deref(),
+            options.debug,
         )?),
         Endpoints::SelfHosted { network, daemon } => {
-            let wallet_dir = cli.resolved_wallet_dir()?;
-            // The per-account root is made first, as the daemon makes it,
-            // so whatever is made in it after has the root's protections.
-            // The per-network default is created on demand; an explicit
-            // --wallet-dir is also created rather than failing on a path the
-            // operator clearly intends to use.
-            if let Some(root) = shekyl_os_account::per_account_root() {
-                shekyl_os_account::ensure_per_account_root(&root)
-                    .map_err(|e| format!("cannot create {}: {e}", root.display()))?;
-            }
-            std::fs::create_dir_all(&wallet_dir)
-                .map_err(|e| format!("cannot create wallet dir {}: {e}", wallet_dir.display()))?;
-            Ok(rpc_client::RpcSession::host_in_process(
+            let Some(wallet_dir) = options.wallet_dir.clone() else {
+                return Err(
+                    "a self-hosted run has no wallet directory; the load resolves it".into(),
+                );
+            };
+            host_session(
                 wallet_dir,
                 *network,
-                daemon.target.clone(),
-                cli.debug,
-            )?)
+                daemon.clone(),
+                options.tor_file.clone(),
+                options.debug,
+                shekyl_os_account::per_account_root().as_deref(),
+            )
         }
     }
 }
 
-/// Run one non-interactive subcommand against a fresh session and translate a
-/// failure into a non-zero exit (so automation sees the error), tearing the
-/// session down either way.
-fn run_scripted<F>(conn: &ReplArgs, publish: F) -> Result<(), Box<dyn std::error::Error>>
-where
-    F: FnOnce(&rpc_client::RpcSession) -> bool,
-{
-    let _guard = shekyl_logging::init(shekyl_logging::Config::stderr_only(tracing::Level::WARN))?;
-    let endpoints = Endpoints::resolve(conn, false)?;
-    let rpc = build_session(conn, &endpoints)?;
-    disclose_network_posture(conn, &endpoints);
-    let ok = publish(&rpc);
-    rpc.shutdown();
-    if !ok {
-        // The command printer already wrote the envelope or the human line.
-        std::process::exit(1);
+/// A self-hosted session's start, everything `build_session` does past
+/// reading the flags: the per-account root `root` is made first, as the
+/// daemon makes it, so whatever is made in it after has the root's
+/// protections (`None`: the account has no home). The wallet directory, the
+/// per-network default or an explicit `wallet-dir`, is not made here: it
+/// is made only when a wallet is created or restored in it
+/// (`RpcSession::make_wallet_dir`), so a word that makes no wallet makes no
+/// folder.
+fn host_session(
+    wallet_dir: std::path::PathBuf,
+    network: Network,
+    daemon: DaemonTarget,
+    tor_file: shekyl_wallet_rpc::server::TorFile,
+    debug: bool,
+    root: Option<&std::path::Path>,
+) -> Result<rpc_client::RpcSession, Box<dyn std::error::Error>> {
+    if let Some(root) = root {
+        shekyl_os_account::ensure_per_account_root(root)
+            .map_err(|e| format!("cannot create {}: {e}", root.display()))?;
     }
-    Ok(())
-}
-
-fn run_derivation_freeze_self_check() {
-    match shekyl_crypto_pq::address_derivation_freeze::address_derivation_manifest_self_check() {
-        Ok(()) => println!("ADDRESS_DERIVATION_V3 corpus OK"),
-        Err(e) => {
-            eprintln!("derivation freeze self-check failed: {e}");
-            std::process::exit(1);
-        }
-    }
-}
-
-/// Parse the `--network` flag. Unknown values fail loud rather than
-/// defaulting to mainnet.
-fn parse_network(s: &str) -> Result<Network, String> {
-    s.parse::<Network>()
-        .map_err(|e| format!("invalid --network: {e}"))
+    rpc_client::RpcSession::host_in_process(wallet_dir, network, daemon, tor_file, debug)
 }
 
 /// The daemon-down hint (CU-1, CLI_USABILITY.md §CU-5 F1): when this run
@@ -573,392 +406,130 @@ fn parse_network(s: &str) -> Result<Network, String> {
 /// that would start one — `shekyld --network testnet` — instead of a bare
 /// "connection refused". A remote daemon gets no hint: "start it" copy for
 /// a machine the operator may not control would mislead.
-fn daemon_down_hint(cli: &ReplArgs, target: &DaemonTarget) -> Option<String> {
-    let network = parse_network(cli.network_name()).ok()?;
+fn daemon_down_hint(network: Network, target: &DaemonTarget) -> Option<String> {
     // Mainnet is the daemon's default network, so its invocation is flagless.
     let flag = match network {
         Network::Mainnet => String::new(),
         other => format!(" --network {other}"),
     };
     match target {
-        DaemonTarget::ThisComputer { .. } => Some(format!(
+        DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => Some(format!(
             "Start the {network} daemon with: shekyld{flag} (this shell reaches it on its own \
              socket)."
         )),
-        // Same classification as the startup disclosure: a substring match
-        // on "127.0.0.1" would accept 127.0.0.1.evil.com and miss
-        // 127.0.0.0/8. Loopback-only hint — "start shekyld" is true of this
-        // machine, not of a remote node the operator named.
-        DaemonTarget::Address { url, .. } if daemon::is_loopback_endpoint(url) => Some(format!(
-            "Start the {network} daemon with: shekyld{flag} (its RPC answers on port {port}).",
-            port = network.ports().rpc,
+        // The leg knows. An unproxied loopback IP is this computer; a
+        // proxied address, an onion, a socket, and a pipe are another
+        // machine, and "start shekyld" would name a machine the operator
+        // may not control.
+        DaemonTarget::Channel { node, .. } if node.leg.on_this_computer() => Some(format!(
+            "Start the {network} daemon with: shekyld{flag} (its channel answers on {leg}).",
+            leg = node.leg,
         )),
-        DaemonTarget::Address { .. } => None,
+        DaemonTarget::Channel { .. } => None,
     }
 }
 
-fn run_repl_command(
+fn run_session(
     presentation: &Presentation,
-    cli: &ReplArgs,
+    options: &Options,
+    logging: shekyl_logging::Config,
     source: commands::CommandSource,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let _guard = shekyl_logging::init(shekyl_logging::Config::stderr_only(tracing::Level::WARN))?;
+    let _guard = shekyl_logging::init(logging)?;
 
-    let enroll_remote = cli.enroll_remote()?;
-    let endpoints = Endpoints::resolve(cli, true)?;
-    let rpc = build_session(cli, &endpoints)?;
-    disclose_network_posture(cli, &endpoints);
+    let endpoints = Endpoints::of(options);
+    let rpc = build_session(options, &endpoints)?;
+    disclose_network_posture(options, &endpoints);
 
-    // No daemon endpoint, no daemon client — the REPL always resolves one,
-    // so this reads as the total form of "dial what was resolved" rather
-    // than as a case that happens here.
-    let network = parse_network(cli.network_name())?;
-    let daemon_client = endpoints.daemon().and_then(|daemon| {
-        match daemon::DaemonClient::new(
-            daemon.target.clone(),
-            daemon_down_hint(cli, &daemon.target),
-            network,
-        ) {
-            Ok(dc) => Some(dc),
-            Err(daemon::DaemonError::NotConfigured) => None,
-            Err(e) => {
-                eprintln!("Warning: daemon client init failed: {e}");
-                None
-            }
-        }
-    });
+    let network = options.network;
+    let target = endpoints.daemon();
+    let daemon_client =
+        daemon::DaemonClient::new(target.clone(), daemon_down_hint(network, target), network);
 
     // F1 at startup (CLI_USABILITY.md §CU-5): a dead local daemon is the
     // most common first-run state; disclose it now rather than at the first
-    // command that needs it. Loopback only — probing a remote daemon at
-    // startup would spend a Tor circuit on a courtesy check.
-    if let Some(ref dc) = daemon_client {
-        if dc.is_loopback() {
-            if let Err(e) = dc.daemon_status() {
-                if matches!(e, daemon::DaemonError::ConnectionRefused { .. }) {
-                    eprintln!("Note: {e}");
-                }
+    // command that needs it. This computer only — probing a remote daemon
+    // at startup would spend a Tor circuit on a courtesy check. The probe
+    // reads the account key and never makes one: with none, it says the
+    // node was not reached and why.
+    if daemon_client.on_this_computer() {
+        if let Err(e) = daemon_client.daemon_status() {
+            if matches!(
+                e,
+                daemon::DaemonError::ConnectionRefused { .. } | daemon::DaemonError::NoKey(_)
+            ) {
+                shekyl_cli::err_line!("Note: {e}");
             }
         }
     }
 
-    if cli.complete_tree_foundation && cli.wallet.is_none() {
-        stop_session(
-            rpc,
-            presentation,
-            "complete-tree-foundation",
-            refusal(
-                "--complete-tree-foundation needs --wallet <name>. \
-                 Unbounded disk, no reward. Nothing was written.",
-            ),
-        );
-    }
-
-    if let Some(ref filename) = cli.wallet {
-        if !presentation.interactive() && cli.password_file.is_none() {
-            stop_session(
-                rpc,
-                presentation,
-                "wallet open",
-                refusal(
-                    "A script must pass --password-file with --wallet. \
-                     Stdin is the script, not the password.",
-                ),
-            );
-        }
-        if cli.complete_tree_foundation {
-            if let Err(error) =
-                commands::accept_foundation_terms(presentation, cli.acknowledge.as_deref())
-            {
-                stop_session(rpc, presentation, "complete-tree-foundation", error);
-            }
-        }
-        let password = match &cli.password_file {
-            Some(path) => match commands::scripted::read_password_file(path) {
-                Ok(password) => password,
-                Err(error) => stop_session(rpc, presentation, "wallet open", error),
-            },
-            None => match prompt_password("Wallet password: ") {
-                Ok(password) => password,
-                Err(error) => stop_session(
-                    rpc,
-                    presentation,
-                    "wallet open",
-                    refusal(format!("Failed to read password: {error}")),
-                ),
-            },
-        };
-        if !commands::publish_wallet_open(presentation, &rpc, filename, &password) {
-            drop(password);
-            rpc.shutdown();
-            std::process::exit(1);
-        }
-        if cli.complete_tree_foundation {
-            let sealed = commands::publish_foundation_stake(presentation, &rpc, &password);
-            drop(password);
-            if !sealed {
-                rpc.shutdown();
-                std::process::exit(1);
-            }
-        }
-    }
-
-    let enroll = shekyl_cli::enroll::EnrollOptions {
-        network,
-        remote: enroll_remote,
-        key_file: cli.rpc_key_file.clone(),
+    let rpc = match &options.wallet {
+        Some(filename) => open_at_start(rpc, presentation, options, filename),
+        None => rpc,
     };
+
+    let enroll = enroll_options(options);
     commands::run(
         rpc,
-        daemon_client.as_ref(),
+        Some(&daemon_client),
         &enroll,
+        options.password.as_ref(),
         network,
         *presentation,
         source,
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// With no `--daemon-address` the daemon is "this computer" on the
-    /// selected network (RT-W10 step 5); a given address is taken as given,
-    /// as a URL; an unknown network fails before anything is dialed; and a
-    /// proxy with no address is refused in a self-hosted run, where it could
-    /// only be the daemon's, but not beside `--rpc-url`, whose server it
-    /// reaches. The edit that turns this red is defaulting to the plaintext
-    /// port again.
-    #[test]
-    fn the_default_daemon_is_this_computer_on_the_network() {
-        let args = |argv: &[&str]| ReplArgs::try_parse_from(argv).expect("parses");
-        let this_computer = |argv: &[&str]| match args(argv).daemon_target().unwrap() {
-            DaemonTarget::ThisComputer { network, .. } => network,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(this_computer(&["shekyl-cli"]), Network::Mainnet);
-        assert_eq!(
-            this_computer(&["shekyl-cli", "--network", "testnet"]),
-            Network::Testnet
-        );
-        assert_eq!(
-            this_computer(&[
-                "shekyl-cli",
-                "--rpc-url",
-                "http://127.0.0.1:29500",
-                "--proxy",
-                "socks5h://127.0.0.1:9050"
-            ]),
-            Network::Mainnet
-        );
-        assert!(matches!(
-            args(&[
-                "shekyl-cli",
-                "--network",
-                "testnet",
-                "--daemon-address",
-                "node.example.com:11029"
-            ])
-            .daemon_target()
-            .unwrap(),
-            DaemonTarget::Address { url, proxy: None } if url == "http://node.example.com:11029"
-        ));
-        assert!(args(&["shekyl-cli", "--network", "bogus"])
-            .daemon_target()
-            .is_err());
-        let proxied = args(&["shekyl-cli", "--proxy", "socks5h://127.0.0.1:9050"])
-            .daemon_target()
-            .expect_err("a self-hosted proxy needs an address");
-        assert!(proxied.contains("--daemon-address"), "{proxied}");
-    }
-
-    /// A scripted run against an external wallet-RPC server opens no daemon
-    /// of its own, so it never consults `--network` — the flag's own help
-    /// says the server it configures is not started. The edit that turns
-    /// this red is resolving the daemon unconditionally (which is what
-    /// `--network` parsing hangs off): `Endpoints::resolve` then fails on a
-    /// network this run had no use for.
-    #[test]
-    fn a_scripted_external_run_resolves_no_daemon_and_no_network() {
-        let args = |argv: &[&str]| ReplArgs::try_parse_from(argv).expect("parses");
-        let external = args(&[
-            "shekyl-cli",
-            "--rpc-url",
-            "http://127.0.0.1:29500",
-            "--network",
-            "bogus",
-        ]);
-
-        let scripted = Endpoints::resolve(&external, false)
-            .expect("no daemon is opened, so the network is never parsed");
-        assert!(scripted.daemon().is_none(), "no daemon endpoint is dialed");
-
-        // The REPL *does* open a daemon client, and with no --daemon-address
-        // it is this computer's node on the network — so there the bad value
-        // is fatal, at the point it is actually needed.
-        assert!(Endpoints::resolve(&external, true).is_err());
-
-        // ...and naming the daemon removes even that need.
-        let named = args(&[
-            "shekyl-cli",
-            "--rpc-url",
-            "http://127.0.0.1:29500",
-            "--network",
-            "bogus",
-            "--daemon-address",
-            "127.0.0.1:11029",
-        ]);
-        let repl = Endpoints::resolve(&named, true).expect("the daemon is named");
-        assert!(matches!(
-            &repl.daemon().expect("a daemon").target,
-            DaemonTarget::Address { url, .. } if url == "http://127.0.0.1:11029"
-        ));
-    }
-
-    /// The enrollment flags are checked before a session opens, and the
-    /// check reads only what was typed: no bundle file, no remote; a bundle
-    /// file without the channel's address is refused; with one, the remote
-    /// is the bundle and that address. The key's path is not resolved here
-    /// (`EnrollOptions::key_file` is the flag as given), so a session whose
-    /// account has no home is not refused for a key it never reads. The
-    /// edit that turns this red is dropping the address check: the bundle
-    /// alone would then reach the plaintext port's default.
-    #[test]
-    fn the_enrollment_flags_are_checked_as_typed() {
-        let args = |argv: &[&str]| ReplArgs::try_parse_from(argv).expect("parses");
-        assert!(args(&["shekyl-cli"])
-            .enroll_remote()
-            .expect("no bundle")
-            .is_none());
-        assert_eq!(
-            args(&["shekyl-cli", "--daemon-bundle-file", "node.bundle"])
-                .enroll_remote()
-                .expect_err("a bundle without the channel's address"),
-            shekyl_cli::enroll::CHANNEL_ADDRESS_REQUIRED
-        );
-        let remote = args(&[
-            "shekyl-cli",
-            "--daemon-bundle-file",
-            "node.bundle",
-            "--daemon-address",
-            "192.0.2.7:11031",
-        ])
-        .enroll_remote()
-        .expect("a bundle and the channel's address")
-        .expect("a remote");
-        assert_eq!(remote.bundle_file, std::path::PathBuf::from("node.bundle"));
-    }
-
-    /// `--testnet` / `--stagenet` are shorthand for `--network testnet` /
-    /// `--network stagenet`, the spelling `shekyld` takes. Combining spellings is a
-    /// parse error, not a precedence rule — a run that says two networks
-    /// must not silently pick one (CU-1).
-    #[test]
-    fn testnet_and_stagenet_flags_select_the_network() {
-        let args = |argv: &[&str]| ReplArgs::try_parse_from(argv).expect("parses");
-        let network = |argv: &[&str]| match args(argv).daemon_target().unwrap() {
-            DaemonTarget::ThisComputer { network, .. } => network,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(network(&["shekyl-cli", "--testnet"]), Network::Testnet);
-        assert_eq!(network(&["shekyl-cli", "--stagenet"]), Network::Stagenet);
-        assert!(
-            ReplArgs::try_parse_from(["shekyl-cli", "--testnet", "--network", "testnet"]).is_err()
-        );
-        assert!(
-            ReplArgs::try_parse_from(["shekyl-cli", "--stagenet", "--network", "stagenet"])
-                .is_err()
-        );
-        assert!(ReplArgs::try_parse_from(["shekyl-cli", "--testnet", "--stagenet"]).is_err());
-    }
-
-    /// Connection flags are global (CU-1): they parse after a subcommand
-    /// name, so `shekyl-cli create w --seed-out s --testnet` works instead
-    /// of demanding the flags come first.
-    #[test]
-    fn connection_flags_parse_after_a_subcommand() {
-        let cli = Cli::try_parse_from([
-            "shekyl-cli",
-            "create",
-            "w",
-            "--seed-out",
-            "/tmp/seed.txt",
-            "--testnet",
-        ])
-        .expect("global connection flags parse after the subcommand");
-        assert!(cli.repl.testnet);
-        assert!(matches!(cli.command, Some(Commands::Create(_))));
-    }
-
-    /// The default wallet dir is per-network (`wallets/<network>/`, CU-1)
-    /// in the per-account root (rule 83 IG-13), pinned as the rule states
-    /// it, so wallets on different networks never share a directory; an
-    /// explicit `--wallet-dir` is taken as given. Red edit: the old
-    /// `dirs::home_dir()` plus `.shekyl` fails on Windows, and under a moved
-    /// `HOME`.
-    #[test]
-    fn the_default_wallet_dir_is_per_network() {
-        let args = |argv: &[&str]| ReplArgs::try_parse_from(argv).expect("parses");
-        let home = shekyl_os_account::account_home().expect("the test account has a home");
-        let wallets = home
-            .join(if cfg!(windows) { "Shekyl" } else { ".shekyl" })
-            .join("wallets");
-        let dir = args(&["shekyl-cli", "--testnet"])
-            .resolved_wallet_dir()
-            .unwrap();
-        assert_eq!(dir, wallets.join("testnet"));
-        let mainnet = args(&["shekyl-cli"]).resolved_wallet_dir().unwrap();
-        assert_eq!(mainnet, wallets.join("mainnet"));
-        assert_eq!(
-            args(&["shekyl-cli", "--engine-dir", "/tmp/wallets"])
-                .resolved_wallet_dir()
-                .unwrap(),
-            std::path::PathBuf::from("/tmp/wallets")
+/// `wallet-file`: open the wallet before the first command. A failure ends
+/// the session here.
+fn open_at_start(
+    rpc: rpc_client::RpcSession,
+    presentation: &Presentation,
+    options: &Options,
+    filename: &str,
+) -> rpc_client::RpcSession {
+    if !presentation.interactive() && options.password.is_none() {
+        stop_session(
+            rpc,
+            presentation,
+            "wallet open",
+            refusal(
+                "A script must set wallet-password-file with wallet-file. \
+                 Stdin is the script, not the password.",
+            ),
         );
     }
-
-    /// The daemon-down hint (F1) fires for this machine only, this computer
-    /// or a loopback address, and names the network-matched `shekyld`
-    /// invocation, plus the port for an address; a remote daemon gets no
-    /// "start it" copy.
-    #[test]
-    fn the_daemon_down_hint_is_loopback_only_and_names_the_network() {
-        let args = |argv: &[&str]| ReplArgs::try_parse_from(argv).expect("parses");
-        let testnet = args(&["shekyl-cli", "--testnet"]);
-        let hint = daemon_down_hint(&testnet, &DaemonTarget::address("127.0.0.1:12029"))
-            .expect("loopback gets a hint");
-        assert!(hint.contains("shekyld --network testnet"), "got {hint}");
-        assert!(hint.contains("12029"), "got {hint}");
-        assert!(
-            daemon_down_hint(&testnet, &DaemonTarget::address("node.example.com:12029")).is_none()
-        );
-        assert!(
-            daemon_down_hint(
-                &testnet,
-                &DaemonTarget::address("http://127.0.0.1.evil.com:12029")
-            )
-            .is_none(),
-            "a spoofed 127.0.0.1 prefix is not loopback"
-        );
-        assert!(daemon_down_hint(&testnet, &DaemonTarget::address("[::1]:12029")).is_some());
-        assert!(
-            daemon_down_hint(&testnet, &DaemonTarget::address("127.0.0.2:12029")).is_some(),
-            "127.0.0.0/8 is loopback"
-        );
-
-        let here = daemon_down_hint(&testnet, &testnet.daemon_target().unwrap())
-            .expect("this computer gets a hint");
-        assert!(here.contains("shekyld --network testnet"), "got {here}");
-
-        let mainnet_hint = daemon_down_hint(
-            &args(&["shekyl-cli"]),
-            &DaemonTarget::address("127.0.0.1:11029"),
-        )
-        .expect("hint");
-        assert!(mainnet_hint.contains("shekyld"), "got {mainnet_hint}");
-        assert!(
-            !mainnet_hint.contains("--"),
-            "mainnet is flagless: {mainnet_hint}"
-        );
+    let password = match &options.password {
+        Some(source) => match source.read() {
+            Ok(password) => password,
+            Err(error) => stop_session(
+                rpc,
+                presentation,
+                "wallet open",
+                commands::scripted::secret_refused(&error),
+            ),
+        },
+        None => match prompt_password("Wallet password: ") {
+            Ok(password) => password,
+            Err(error) => stop_session(
+                rpc,
+                presentation,
+                "wallet open",
+                refusal(format!("Failed to read password: {error}")),
+            ),
+        },
+    };
+    let opened = commands::publish_wallet_open(presentation, &rpc, filename, &password);
+    drop(password);
+    if !opened {
+        rpc_client::exit_if_output_closed(rpc.shutdown());
+        std::process::exit(EXIT_FAILED);
     }
+    rpc
 }
+
+// The binary's tests sit beside this file (`main_tests.rs`) so the
+// session and the command loop stay the body of `main.rs`.
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;

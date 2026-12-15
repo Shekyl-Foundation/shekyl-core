@@ -1,0 +1,2 @@
+hours	load_p50	load_max	clearnet_p50	tor_out_p50	tor_in_p50	sockets_p50	daemon_peers_p50	unseen_min	unseen_p50	unseen_max	received	dropped
+72	0.8	2.78	0	12	15	27	27	-1	0	0	13180073	224

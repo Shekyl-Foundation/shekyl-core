@@ -127,9 +127,8 @@ jobs:
 
       - name: Run DRS-P0d digest-v0 coverage check
         # The logical-state digest v0 must name its three families
-        # (core chain, spent_keys, curve root) at the hasher, the FFI,
-        # and the audit read-set — and must record the archival-journal
-        # exclusion. The C++ walker left with the LMDB store.
+        # (core chain, spent_keys, curve root) at the hasher and the audit
+        # read-set — and must record the archival-journal exclusion.
         # Instance of 47-gate-subject-assertion.mdc.
         if: '!cancelled()'
         run: python3 scripts/ci/check_drs_p0d_digest_coverage.py
@@ -224,6 +223,18 @@ jobs:
       - name: Constant-time harness toolchain gate selftest
         if: '!cancelled()'
         run: python3 scripts/ci/check_checkct_toolchain.py --selftest
+
+      - name: Every workspace builds on the shipped toolchain
+        # A workspace beside rust/ (the constant-time harness's ctprobe/ and
+        # dynamic/, tests/field-equivalence/) has its own rust-toolchain.toml,
+        # and its verdicts are about the compiler it names; every tracked pin
+        # must name rust/'s channel. Under a second, as is its selftest.
+        if: '!cancelled()'
+        run: python3 scripts/ci/check_toolchain_pins.py
+
+      - name: Workspace toolchain pin gate selftest
+        if: '!cancelled()'
+        run: python3 scripts/ci/check_toolchain_pins.py --selftest
 
       - name: Change-scope classifier selftest
         # scripts/ci/change_scope.py decides which changes skip the builds,
@@ -373,6 +384,23 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/fsync_probe.py --selftest
 
+      - name: Run the PB-D1 floor runner selftest
+        # PB-D1's floor capture on Chain M (DAEMON_REDB_STORE.md §1.3a.7,
+        # shape 8): a run's section time is paired with the same run's
+        # block, a block is over the budget only when every run is, and a
+        # probe stall in a block's window is written beside it, never
+        # voiding it.
+        if: '!cancelled()'
+        run: python3 scripts/bench/pb_d1_floor.py --selftest
+
+      - name: Run the test-chain fetch selftest
+        # scripts/ci/fetch_test_chain.py, the hosted test chains' one way in
+        # (CHAIN_FORGE.md §10.4): each failure it must refuse (a missing
+        # pin, a layer's size or digest, an unnamed file, an oras whose
+        # checksum is not the pin's) is planted and refused.
+        if: '!cancelled()'
+        run: python3 scripts/ci/fetch_test_chain.py --selftest
+
       - name: Run the regtest session selftest
         # The durability harnesses compose one session: a published tip is
         # the chain length minus one, and a header range is read in chunks
@@ -412,9 +440,9 @@ jobs:
         run: python3 scripts/bench/drs_powerloss.py --selftest
 
       - name: Run RPC column capture selftest
-        # `rpc_capture.py` writes one file per chain read and reserves the
-        # loopback port the kept-chain capture binds. The capture's own
-        # console log is where a bind failure is written.
+        # `rpc_capture.py` writes one file per chain read, asked on the
+        # daemon's owner socket, and keeps every answer as evidence: its
+        # status, and its body or, when that is not JSON, its bytes.
         if: '!cancelled()'
         run: python3 scripts/bench/test_rpc_capture.py
 
@@ -464,7 +492,7 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/test_rt_p6_summary.py
 
-      - name: Run RT-P9 summary tests
+      - name: Run RT-P9 and RT-P10 summary tests
         # `scripts/bench/rt_p9_summary.py` checks the gates registered in
         # `docs/benchmarks/rt_p9_handshake_round_trips_20261020.md` (each
         # leg's completion, and the two sides' stamps describing one
@@ -472,11 +500,17 @@ jobs:
         # leg. The control is a complete fixture whose 99th percentiles and
         # deadlines the test computes itself; each gate is shown voiding a
         # run that breaks it.
+        # `scripts/bench/rt_p10_summary.py` does the same for
+        # `docs/benchmarks/rt_p10_tunnel_pool_load_20261211.md`: its gates
+        # void a step, and each of the five pass lines is shown failing on a
+        # run that breaks it. One step for both: about 2 s more, no new step.
         if: '!cancelled()'
-        run: python3 scripts/bench/test_rt_p9_summary.py
+        run: |
+          python3 scripts/bench/test_rt_p9_summary.py
+          python3 scripts/bench/test_rt_p10_summary.py
 
       - name: Run index prefix-uniqueness check
-        # Rule 94 §2 family prefixes must not collide.
+        # Rule 194 §2 family prefixes must not collide.
         # Instance of 47-gate-subject-assertion.mdc.
         if: '!cancelled()'
         run: python3 scripts/ci/check_index_prefix_uniqueness.py
@@ -737,7 +771,9 @@ jobs:
         # of 47-gate-subject-assertion.mdc: a missing descriptor or one with
         # no `cp ... bin` line fails.
         if: '!cancelled()'
-        run: python3 scripts/ci/check_release_archive_docs.py
+        run: |
+          python3 scripts/ci/check_release_archive_docs.py --selftest
+          python3 scripts/ci/check_release_archive_docs.py
 
       - name: Run claim-era basename check
         # docs/design/ must not grow CONFIDENTIAL_STAKING.md or a

@@ -18,11 +18,12 @@
 //!   the path and the process died before the engine's first flush.
 //! - **The engine flushed its header and not its magic.** redb writes the
 //!   magic only after the rest of the header is durable
-//!   (`redb-4.4.0` `page_manager.rs`, the `to_bytes(false)` flush, then
+//!   (`redb-4.6.0` `page_manager.rs`, the `to_bytes(false)` flush, then
 //!   `to_bytes(true)`). That image is one length, a clear magic slot, the
 //!   two-phase god byte, the engine's page size, and two slots that have
-//!   never committed ([`header_image`]). A sealed store stays that same
-//!   length until its first region fills, so length is not the test: a
+//!   never committed ([`header_image`]). A sealed store with a few rows is
+//!   still that length (redb grows the file only as commits need pages),
+//!   so length is not the test: a
 //!   zero-filled file, and a sealed file whose magic bytes were cleared,
 //!   both fail the header and stay where they are.
 //! - **The engine finished, the seal did not.** A valid database with no
@@ -39,7 +40,7 @@
 //! file can be renamed. The lock does not follow the directory entry: a
 //! second open could otherwise claim the path in the gap and seal a
 //! different file there. [`PathGuard`] is that exclusion, one sibling
-//! lock file shared by the chain and the pool, taken before `create_new`
+//! lock file beside the store file, taken before `create_new`
 //! or the read-only filter and dropped only once the engine holds the
 //! store file. A read-only open takes neither the guard nor the repair.
 //! The lock file is runtime exclusion, not a store schema, and it stays
@@ -51,6 +52,7 @@ use std::path::{Path, PathBuf};
 
 use redb::ReadTransaction;
 
+use crate::backend::{Gate, Gated};
 use crate::store::{EngineError, StoreError};
 
 /// The bytes redb's initialization flushes, at the default page and region
@@ -59,7 +61,7 @@ use crate::store::{EngineError, StoreError};
 /// and the magic flush are this long, and a young store stays this long
 /// after it has committed. Length is the image's size, not a signal that
 /// anything has been committed.
-pub(crate) const ENGINE_INIT_LEN: u64 = 1_056_768;
+pub(crate) const ENGINE_INIT_LEN: u64 = 73_728;
 
 /// How many aside names one move will try before it reports that none is
 /// free. The first is `<name>.unfinished-<unix seconds>`; the rest append
@@ -68,10 +70,10 @@ const ASIDE_NAME_TRIES: u32 = 1024;
 
 const _: () = assert!(header_image::DB_HEADER_LEN as u64 <= ENGINE_INIT_LEN);
 
-/// redb 4.4's database header, the fields this crate reads to recognize
+/// redb 4.6's database header, the fields this crate reads to recognize
 /// an initialization that died before the magic flush.
 ///
-/// Offsets are redb's, from `redb-4.4.0/src/tree_store/page_store/header.rs`
+/// Offsets are redb's, from `redb-4.6.0/src/tree_store/page_store/header.rs`
 /// (`MAGICNUMBER`, the god byte, `PAGE_SIZE`, the two commit slots) and
 /// `btree_base.rs` (`BtreeHeader::serialized_size`). A bump that moves the
 /// header fails `the_engine_writes_its_magic_last_within_the_bound`, which
@@ -204,9 +206,6 @@ mod header_image {
 
 /// What a writable open finished when the file was a creation a power loss
 /// cut short. `None` from the open is an ordinary create or reopen.
-///
-/// The pool maps the same two arms onto [`crate::pool::PoolOpen::Finished`]
-/// and [`crate::pool::PoolOpen::SetAside`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CutShort {
     /// The engine had committed an empty database and the seal had not.
@@ -236,11 +235,156 @@ pub(crate) fn open_is_foreign(err: &redb::DatabaseError) -> bool {
     }
 }
 
+/// What a store's read-only check found, before anything is written
+/// ([`ChainStore::check_with_genesis`](crate::store::ChainStore::check_with_genesis)).
+///
+/// Every refusal the file itself decides is the check's `Err`, the error
+/// the store's open would return. These are the files the open accepts,
+/// each with the write the open makes before it can serve: a check that
+/// passes every store of a node before any is opened writable is what lets
+/// a refused start leave every store as it found it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreCheck {
+    /// Nothing at the path. The open creates the store.
+    Absent,
+    /// The file was judged on a read-only open and admitted. The open
+    /// claims it (and, for the pool, recreates a file of another layout).
+    Admitted,
+    /// The engine must repair the file before anything can read it. Only a
+    /// writable open can, and it judges the file after the repair.
+    NeedsRepair,
+    /// An initialization the engine never finished. The open moves it
+    /// aside, never deleting it, and creates a fresh store.
+    Unfinished,
+}
+
+impl StoreCheck {
+    /// Whether the open will create a file in the store's directory: a new
+    /// store, or a fresh one beside an unfinished initialization it moves
+    /// aside. The directory is the caller's to judge.
+    #[must_use]
+    pub const fn creates(self) -> bool {
+        matches!(self, Self::Absent | Self::Unfinished)
+    }
+
+    /// This verdict, once the writable open could claim a file it will
+    /// write: the account may write it and no other handle holds it.
+    pub(crate) fn claimable_at(self, path: &Path) -> Result<Self, redb::DatabaseError> {
+        match self {
+            Self::Admitted | Self::NeedsRepair => {
+                probe_claim(path)?;
+                Ok(self)
+            }
+            Self::Absent | Self::Unfinished => Ok(self),
+        }
+    }
+}
+
+/// Ask the engine whether its writable open could claim `path`, with nothing
+/// written. The engine's lock layout is its own and changes between
+/// releases, so the engine takes the lock itself, through a [`ClaimProbe`]
+/// that refuses every write. Past the claim the open fails at its first
+/// write, or at a repair this aborts, and closing it releases the lock. Only
+/// [`redb::DatabaseError::DatabaseAlreadyOpen`] answers no: any other failure
+/// past the claim is the real open's to report.
+fn probe_claim(path: &Path) -> Result<(), redb::DatabaseError> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| redb::DatabaseError::Storage(e.into()))?;
+    let backend = redb::backends::FileBackend::new(file)?;
+    let mut builder = redb::Builder::new();
+    builder.set_repair_callback(redb::RepairSession::abort);
+    match builder.create_with_backend(Gated::new(backend, ClaimProbe)) {
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => {
+            Err(redb::DatabaseError::DatabaseAlreadyOpen)
+        }
+        Ok(_) | Err(_) => Ok(()),
+    }
+}
+
+/// The gate of a store file during [`probe_claim`]: reads and locks reach
+/// the file, and every write is refused.
+#[derive(Debug)]
+struct ClaimProbe;
+
+impl Gate for ClaimProbe {
+    fn read(&self) {}
+
+    fn write(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "a claim probe writes nothing",
+        ))
+    }
+}
+
+/// What a store file is to a read-only look, before anything is written.
+///
+/// The one look both stores take: their preflight ([`StoreCheck`]) and
+/// their writable open read the same answer, so a file a preflight passes
+/// is one the open would not refuse on its header. Taking it writes
+/// nothing: a read-only open neither creates an absent file nor touches
+/// the header of one it finds, and the unfinished-initialization test reads
+/// the header bytes alone. It takes no lock; the open looks again under
+/// its [`PathGuard`].
+///
+/// [`StoreCheck`]: crate::store::StoreCheck
+pub(crate) enum Look {
+    /// Nothing is at the path. The open creates the store.
+    Absent,
+    /// A database the store judges on this read-only handle.
+    Readable(redb::ReadOnlyDatabase),
+    /// The engine must repair the file before anything can read it
+    /// (`RepairAborted`). Only a writable open can, so only it judges.
+    NeedsRepair,
+    /// An initialization the engine never finished (empty, or the
+    /// pre-magic header), with the engine's refusal of it. The open moves
+    /// it aside and creates a fresh one.
+    Unfinished(redb::DatabaseError),
+    /// Bytes the engine will not open that are not an unfinished
+    /// initialization: the store refuses them, and the open would too.
+    Foreign(redb::DatabaseError),
+    /// The engine refused the open for another reason (permissions, a full
+    /// disk): the error itself.
+    Refused(redb::DatabaseError),
+}
+
+/// Take the read-only [`Look`] at `path` through `builder`.
+///
+/// # Errors
+///
+/// The header of a foreign-looking file could not be read.
+pub(crate) fn look(builder: &redb::Builder, path: &Path) -> io::Result<Look> {
+    // The directory entry, not what it points at: a dangling link occupies
+    // the path, so the writable open could not create the store there.
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(absent) if absent.kind() == io::ErrorKind::NotFound => return Ok(Look::Absent),
+        Err(unreadable) => return Err(unreadable),
+    }
+    Ok(match builder.open_read_only(path) {
+        Ok(read_only) => Look::Readable(read_only),
+        Err(redb::DatabaseError::RepairAborted) => Look::NeedsRepair,
+        Err(refused) if open_is_foreign(&refused) => {
+            let mut file = File::open(path)?;
+            let len = file.metadata()?.len();
+            if unfinished_init(&mut file, len)? {
+                Look::Unfinished(refused)
+            } else {
+                Look::Foreign(refused)
+            }
+        }
+        Err(refused) => Look::Refused(refused),
+    })
+}
+
 /// The sibling lock that excludes every other open of one store for the
 /// whole creation decision.
 ///
-/// The file is `<name>.creation-lock`, beside `<name>.unfinished-<seconds>`
-/// and the pool's `<name>.discard`. The guard carries the store path it
+/// The file is `<name>.creation-lock`, beside `<name>.unfinished-<seconds>`.
+/// The guard carries the store path it
 /// covers: [`set_aside_unfinished_init`] moves that path, so a caller
 /// cannot lock one file and classify another. One open holds one guard.
 /// A second `acquire` on the same thread deadlocks: the lock is the
@@ -299,7 +443,7 @@ pub(crate) fn creation_lock_path(store: &Path) -> PathBuf {
 
 /// An unfinished file moved aside, and the empty file now at the path,
 /// claimed with `create_new` and not yet locked. The caller hands `file`
-/// to `create_file`. A second lock on it would make that open fail: the
+/// to `create_with_backend`. A second lock on it would make that open fail: the
 /// engine locks the descriptor it is given, and [`PathGuard`] already
 /// covers the path until that lock is held.
 pub(crate) struct Replaced {
@@ -626,8 +770,8 @@ mod tests {
     }
 
     /// A young store whose magic slot was cleared is the case the length
-    /// bound was added to refuse, at the size every store has until its
-    /// first region fills. The transaction ids are what says a commit
+    /// bound was added to refuse, at the size a store with a few rows still
+    /// has. The transaction ids are what says a commit
     /// happened. Red edit: treat a clear magic slot at [`ENGINE_INIT_LEN`]
     /// as unfinished.
     #[test]

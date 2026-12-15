@@ -49,13 +49,16 @@ pub enum SendError {
         reason: &'static str,
     },
 
-    /// The transaction builder refused or failed the signing pass. The
-    /// fault keeps the builder's variant by identity, bounded
+    /// A [`SignFault`] the wallet already knows, or one the signing pass
+    /// returned. The fault keeps the builder's variant by identity, bounded
     /// ([`SignFault`]): four are the user's to act on (too many inputs or
     /// outputs, an input its tree path does not hold, an input that is
     /// received but unspendable), and every other names the internal
-    /// invariant that failed.
-    #[error("signing failed: {0}")]
+    /// invariant that failed. Selection raises the user-actionable faults
+    /// as soon as the shape is known — too many inputs, once the shortest
+    /// cover is counted — so the builder is not asked to sign a transaction
+    /// it would refuse. The message is the fault's own text.
+    #[error("{0}")]
     Sign(SignFault),
 
     /// Daemon-side failure during build (typically: `get_fee_estimates`
@@ -275,8 +278,8 @@ pub enum PendingTxError {
     /// is outstanding). Per the F2 ownership-boundary adjudication
     /// (`STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.5 F2) the consumer
     /// does not own discard authority on `in_flight` reservations —
-    /// the daemon does. The R8 TTL safety-net is the eventual
-    /// release path when the daemon never resolves.
+    /// the daemon does. The round-trip's end, a verdict or none, hands
+    /// the send to the send journal and ends the reservation.
     #[error("discard blocked: reservation {reservation_id:?} is in_flight pending daemon ack")]
     DiscardBlockedPendingDaemonAck {
         /// The reservation whose discard was refused.
@@ -292,7 +295,7 @@ pub enum PendingTxError {
         reservation_id: ReservationId,
     },
 
-    /// Submit / discard / `signal_mempool_evicted`: the rid is in
+    /// Submit / discard: the rid is in
     /// neither `consumer_held` nor `in_flight`. P3 disposition per
     /// `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.6 — discriminates
     /// "never existed or already resolved" from the unit
@@ -300,8 +303,7 @@ pub enum PendingTxError {
     /// `discard_pending_tx`'s idempotent-and-silent contract is
     /// preserved at the trait surface: the engine maps the
     /// `ReservationNotFound` outcome to `Ok(())` on the discard
-    /// path, surfacing it as an error only on `submit` and
-    /// `signal_mempool_evicted`.
+    /// path, surfacing it as an error only on `submit`.
     #[error("reservation {reservation_id:?} not found")]
     ReservationNotFound {
         /// The rid the caller passed to the operation.

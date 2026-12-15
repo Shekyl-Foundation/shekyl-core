@@ -30,9 +30,10 @@ that are *footguns the protocol will not stop you from pulling*, and why.
 3. [Footgun 1: the release-to-reallocate capital strand](#footgun-1-the-release-to-reallocate-capital-strand)
 4. [Footgun 2: the shared-anchor funding tell](#footgun-2-the-shared-anchor-funding-tell)
 5. [Operational security (opsec)](#operational-security-opsec)
-6. [Cold-start: the earliest operators carry the thinnest cover](#cold-start-the-earliest-operators-carry-the-thinnest-cover)
-7. [What the protocol enforces vs. what you enforce](#what-the-protocol-enforces-vs-what-you-enforce)
-8. [Further reading](#further-reading)
+6. [What "Reachable by challengers" tells you](#what-reachable-by-challengers-tells-you)
+7. [Cold-start: the earliest operators carry the thinnest cover](#cold-start-the-earliest-operators-carry-the-thinnest-cover)
+8. [What the protocol enforces vs. what you enforce](#what-the-protocol-enforces-vs-what-you-enforce)
+9. [Further reading](#further-reading)
 
 ---
 
@@ -232,6 +233,42 @@ keep them that way.
   A shared directory is a shared entry-guard set, which links every persona
   served through it — the wallet derives the path precisely so this is not
   something you can configure your way into.
+
+---
+
+## What "Reachable by challengers" tells you
+
+The staking wallet's status has a row named **Reachable by challengers**. It
+is the wallet's own check that the checks of your stake can get to it.
+
+The row is clear only when all of this is true:
+
+- the wallet's own test connection came back through your `P`'s staking
+  address over Tor;
+- the Tor directories the wallet asked listed that address;
+- that check is recent. The wallet repeats it whenever Tor publishes the
+  address again, and when nothing has reached the address for 15 minutes. A
+  check older than a little over three hours no longer counts.
+
+What it does not tell you:
+
+- **It is this wallet's own evidence.** A challenger on a poor connection can
+  still fail to reach you for some minutes after a good check.
+- **A lost connection takes up to about 23 minutes to show.** If this
+  computer loses its internet connection, the row changes when Tor reports
+  that it cannot reach its network, or when the wallet's own check fails,
+  whichever comes first. Tor decides when to report, and sometimes it never
+  does. So the wallet runs its check whenever nothing has reached your
+  staking address for 15 minutes: a challenger's request or the wallet's own
+  test connection each count. A check on a lost connection fails within about
+  eight minutes. Until then the row shows the last check's result.
+- **After the connection returns, the row waits for a new check.** The wallet
+  runs its check again, and the row clears only when that check comes back.
+
+So the row is not a monitor of your internet connection. A machine whose
+connection drops for a few minutes at a time, shorter than the wallet's own
+check, can miss checks of its stake with this row clear throughout. Run your `P` on a connection you trust, and watch
+that connection by your own means.
 
 ---
 

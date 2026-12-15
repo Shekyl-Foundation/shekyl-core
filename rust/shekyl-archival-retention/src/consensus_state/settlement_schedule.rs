@@ -24,14 +24,15 @@ use shekyl_types::{BlockHeight, SettlementEpoch};
 /// **One home for the geometry** (`05-system-thinking.mdc`: a formula two
 /// lanes need is a function, not a row): the serve-credit gate, the slash
 /// scan, the close, the prune horizon and the FFI's schedule entry points
-/// all read `H_open` / `H_close` / `H_slash_deadline` here, so no consumer
-/// can re-derive one with a boundary off by one.
+/// all read `H_open` / `H_close` / `H_slash_deadline` here, and the slash
+/// scan asks [`SettlementSchedule::slash_due_at`] rather than comparing a
+/// count with the deadline, so no consumer can re-derive a boundary off by one.
 ///
 /// **Two ways to obtain one, and which is whose.** The validator reads the
 /// schedule off the rule set in force
 /// (`shekyl_chain_rules::RuleSet::settlement_schedule`) — the genesis
 /// constant on every issued set, a regtest lever's value on a levered set
-/// — and so never reads a process's environment (rule 71; DRS-E4 `ARW-15`).
+/// — and so never reads a process's environment (rule 171; DRS-E4 `ARW-15`).
 /// The C++ daemon, the FFI shims and the wallet, which hold no rule set,
 /// read [`Self::effective`]: the process-latched schedule the daemon arms
 /// at startup on FAKECHAIN only (`constants::arm_settlement_epoch_override_for_regtest`).
@@ -108,9 +109,7 @@ impl SettlementSchedule {
     /// the parent block** (`H − 1`).
     ///
     /// While the parent sits in epoch `P`, every epoch **strictly below** `P`
-    /// has closed. Returns `0` before the first close (no rows exist yet;
-    /// LMDB NOTFOUND must still marshal as `0` — see admission's
-    /// applicant-counts-itself term).
+    /// has closed. Returns `0` before the first close (no rows exist yet).
     ///
     /// Single source for the admission gather's epoch key — C++ must not
     /// re-derive `epoch_at_height(parent) − 1` by hand.
@@ -169,14 +168,23 @@ impl SettlementSchedule {
         self.seb().saturating_mul(SLASH_GRACE_EPOCHS)
     }
 
-    /// The slash deadline for settlement epoch `epoch` —
-    /// `H_close(E) + grace`, i.e. `last_block(E + SLASH_GRACE_EPOCHS)`. A
-    /// block connecting strictly above it folds `E`'s unanswered challenges
-    /// into slashes.
+    /// The block that folds settlement epoch `epoch` —
+    /// `last_block(epoch + SLASH_GRACE_EPOCHS)`, the last block of that
+    /// epoch. [`Self::slash_due_at`] is that test.
     #[must_use]
     pub const fn slash_deadline_height(self, epoch: u64) -> u64 {
         self.last_block(epoch)
             .saturating_add(self.slash_grace_blocks())
+    }
+
+    /// Whether `connecting` folds settlement epoch `epoch`.
+    ///
+    /// True on the block at [`Self::slash_deadline_height`] and on every
+    /// later block. The scan's watermark folds each epoch on the first
+    /// such block.
+    #[must_use]
+    pub const fn slash_due_at(self, connecting: BlockHeight, epoch: u64) -> bool {
+        connecting.to_raw() >= self.slash_deadline_height(epoch)
     }
 
     /// W₂ under this schedule: blocks after a challenge's issuing block in

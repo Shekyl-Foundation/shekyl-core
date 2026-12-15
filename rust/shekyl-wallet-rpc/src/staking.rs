@@ -24,11 +24,13 @@
 use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::{
-    Engine, InFlightRecord, InFlightState, ReportedOutcome, ServingPosture, ServingStatus,
-    SoloSigner, StakedOutput, StakingReadView,
+    Engine, InFlightRecord, ReportedOutcome, ServingPosture, ServingStatus, SoloSigner,
+    StakedOutput, StakingReadView,
 };
-use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind};
 use shekyl_types::BlockHeight;
+use shekyl_wallet_contract::{
+    StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
+};
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, require_empty_object};
@@ -68,6 +70,25 @@ pub(crate) async fn get_staked_outputs(
     };
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_staked_outputs: {e}")))
+}
+
+/// `shard_alarm` (`WSS-Q17`): the last check of the persona's body store
+/// that completed this session, and the shards the bond owes that the store
+/// did not hold or could not verify, with what the refill did. A view, in
+/// the `tx_alarm` shape: re-derived each open by the cadence driver's
+/// body-store leg, never persisted.
+pub(crate) async fn shard_alarm(
+    tenants: &tokio::sync::Mutex<TenantState>,
+    params: &Value,
+) -> Result<Value, WalletRpcError> {
+    require_empty_object(params, "shard_alarm")?;
+    let report = {
+        let state = tenants.lock().await;
+        state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
+        state.tenant.shard_alarm_report()
+    };
+    serde_json::to_value(crate::project::shard_alarm_result(&report))
+        .map_err(|e| WalletRpcError::InternalError(format!("serialize shard_alarm: {e}")))
 }
 
 pub(crate) async fn staking_info(
@@ -218,58 +239,25 @@ fn height_wire(h: BlockHeight) -> i64 {
     i64::try_from(h.to_raw()).unwrap_or(i64::MAX)
 }
 
-/// The wire name of a record kind. The exit is `exit` on the wire, as the
-/// user calls it, not the `Release` the record is named for.
-pub(crate) fn kind_wire(kind: RecordKind) -> &'static str {
-    match kind {
-        RecordKind::Post => "stake",
-        RecordKind::Claim => "claim",
-        RecordKind::Drain => "drain",
-        RecordKind::Release => "exit",
-    }
-}
-
 fn in_flight_entry(r: &InFlightRecord) -> InFlightEntry {
-    let (state, funds_return_at) = match r.state {
-        InFlightState::Pending => ("pending", None),
-        InFlightState::Dispatched => ("dispatched", None),
-        InFlightState::Refused {
-            funds_return_at, ..
-        } => ("refused", Some(funds_return_at)),
-        InFlightState::Expired {
-            funds_return_at, ..
-        } => ("expired", Some(funds_return_at)),
-        InFlightState::Held => ("held", None),
-    };
     InFlightEntry {
-        kind: kind_wire(r.kind).to_owned(),
-        state: state.to_owned(),
+        kind: StakingRecordKind::from(r.kind).as_str().to_owned(),
+        state: StakingRecordState::from(r.state).as_str().to_owned(),
         dispatched_at_height: r.sends.map(|s| height_wire(s.first_at_height)).into(),
         attempts: r.sends.map_or(0, |s| s.attempts),
-        funds_return_at: funds_return_at.map(height_wire).into(),
+        funds_return_at: r.state.funds_return_at().map(height_wire).into(),
         reserved: r.reserved.map(AtomicUnitsString::from).into(),
         reason: r.state.reason().into(),
     }
 }
 
 fn outcome_entry(o: &ReportedOutcome) -> StakingOutcomeEntry {
-    let outcome = match o.outcome {
-        OutcomeKind::Rejected(_) => "rejected",
-        OutcomeKind::Expired => "expired",
-        OutcomeKind::EndedUnconfirmed(_) => "ended_unconfirmed",
-        OutcomeKind::SpentElsewhere => "spent_elsewhere",
-    };
     StakingOutcomeEntry {
-        kind: kind_wire(o.kind).to_owned(),
-        outcome: outcome.to_owned(),
+        kind: StakingRecordKind::from(o.kind).as_str().to_owned(),
+        outcome: StakingOutcome::from(o.outcome).as_str().to_owned(),
         reason: o.reason(),
         at_height: height_wire(o.at_height),
-        funds: if o.returned_funds() {
-            "returned"
-        } else {
-            "none_held"
-        }
-        .to_owned(),
+        funds: StakingOutcomeFunds::from(o).as_str().to_owned(),
     }
 }
 
@@ -294,6 +282,8 @@ fn staked_output_view(o: &StakedOutput) -> StakedOutputView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_engine_core::InFlightState;
+    use shekyl_engine_state::pending_post_block::RecordKind;
 
     #[test]
     fn posture_str_is_the_contract_spelling() {
@@ -347,6 +337,40 @@ mod tests {
         assert_eq!(held(Some(AtomicUnits::from_raw(350))), "350");
         assert_eq!(held(Some(AtomicUnits::ZERO)), "0");
         assert_eq!(held(None), Value::Null);
+    }
+
+    /// A refused or expired record names the block its funds return after,
+    /// under its contract keyword; a record still able to land names no
+    /// end date (`null`, never a height).
+    #[test]
+    fn an_in_flight_entry_names_its_state_and_end_date() {
+        use shekyl_engine_state::pending_post_block::TerminalCause;
+        let entry = |state| {
+            serde_json::to_value(in_flight_entry(&InFlightRecord {
+                kind: RecordKind::Post,
+                state,
+                sends: None,
+                reserved: None,
+            }))
+            .expect("an entry encodes")
+        };
+        let end = BlockHeight::from_raw(5_100);
+        let refused = entry(InFlightState::Refused {
+            cause: TerminalCause::FeeTooLow,
+            funds_return_at: end,
+        });
+        assert_eq!(refused["kind"], "stake");
+        assert_eq!(refused["state"], "refused");
+        assert_eq!(refused["funds_return_at"], 5_100);
+        let expired = entry(InFlightState::Expired {
+            funds_return_at: end,
+            cause: None,
+        });
+        assert_eq!(expired["state"], "expired");
+        assert_eq!(expired["funds_return_at"], 5_100);
+        let planned = entry(InFlightState::Planned { wait: None });
+        assert_eq!(planned["state"], "pending");
+        assert_eq!(planned["funds_return_at"], Value::Null);
     }
 
     #[test]

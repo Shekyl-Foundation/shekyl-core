@@ -38,8 +38,6 @@ pub mod codes {
     pub const ADDRESS_UNSET: &str = "mine.address.unset";
     /// Chain sync does not say the node is synced.
     pub const SYNCING: &str = "mine.syncing";
-    /// The pool file faulted.
-    pub const POOL_RETIRED: &str = crate::methods::codes::TXPOOL_RETIRED;
     /// The node is starting.
     pub const STARTING: &str = "mine.starting";
     /// The node is stopping.
@@ -216,7 +214,6 @@ pub fn mine_status(mining: &dyn MiningFacts) -> Result<node::MineStatus, RpcErro
         reward: state.posted.map(|posted| amount(posted.reward)).into(),
         difficulty: state.posted.map(|posted| HexU128(posted.difficulty)).into(),
         cause: state.absent.into(),
-        txpool_retired: state.pool_retired,
     })
 }
 
@@ -374,7 +371,7 @@ impl Drop for StartedMiner {
 /// ([`codes::BOUND_SHORT`]) and waits for nothing.
 ///
 /// It is refused at once while [`MiningFacts::refusal`] is `Some` (not
-/// synced, no address, the pool retired, a build that stayed withdrawn),
+/// synced, no address, a build that stayed withdrawn),
 /// and the wait ends when it becomes so: no miner can move the tip without
 /// a job. A posted job, and a withdrawal the next pass replaces, is waited
 /// out, before the wait as during it ([`MiningFacts::withdrawn`]).
@@ -1214,7 +1211,6 @@ mod tests {
                     .map(|speed| crate::mining_facts::MinerState { threads: 1, speed }),
                 address: None,
                 posted: None,
-                pool_retired: false,
                 absent: None,
             })
         }

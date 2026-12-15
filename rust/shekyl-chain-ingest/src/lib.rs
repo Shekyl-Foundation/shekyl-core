@@ -28,8 +28,10 @@
 //!
 //! - [`source`] — the [`Source`] trait and its event model: an **ordered
 //!   event stream**, not a height-ordered block stream. A reorg is a
-//!   [`IngestEvent::Rewind`] followed by [`IngestEvent::Extend`]s; a source
-//!   that cannot say *rewind* cannot express a fork (RD-Q13).
+//!   [`IngestEvent::Rewind`] followed by [`IngestEvent::Extend`]s, or, as
+//!   a network meets it, [`IngestEvent::Offer`]s of the competing branch
+//!   that the fork choice switches to; a source that can say neither
+//!   cannot express a fork (RD-Q13, `CHAIN_FORGE.md` §7.1).
 //! - [`corpus`] — the replay driver's first [`Source`]: [`CorpusSource`]
 //!   turns `shekyl-corpus` records into sequenced [`IngestEvent`]s. The
 //!   artifact's format, and the one writer and reader that verify each
@@ -122,6 +124,9 @@ mod body_pairing_tests;
 /// connector's tip and the fetch path (`SO-D12` increment 4c).
 #[cfg(feature = "producer")]
 pub mod bundle_producer;
+/// CF-7: the change split names the output holding the spend's value.
+#[cfg(all(test, feature = "pipeline"))]
+mod change_split_tests;
 // The block path driven on one thread, for the instruction-count benches
 // and the fixture tests that hold their corpora to the tree.
 // With the feature it also needs `harness` (the unpinned regtest rules),
@@ -147,6 +152,12 @@ mod cache_window;
 pub mod chain_drive;
 #[cfg(feature = "pipeline")]
 mod chain_facts;
+#[cfg(all(test, feature = "pipeline"))]
+mod chain_l;
+/// Chain L is regtest's alone: the identity test's locks over the hosted
+/// chain as its pin fetches it (`CHAIN_FORGE.md` §6, `CF-R33`).
+#[cfg(all(test, feature = "pipeline"))]
+mod chain_l_identity_tests;
 #[cfg(feature = "pipeline")]
 pub mod connector;
 pub mod corpus;
@@ -157,6 +168,12 @@ pub mod corpus;
 pub mod emission_assembly;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+/// A hosted forged chain's snapshot at a named event, for a reader outside
+/// this crate: on Chain L the emission-claim bench row and the wallet's
+/// body-fill walks, on Chain M the `PB-D1` row (`CHAIN_FORGE.md` §8).
+/// Behind the TEST_ONLY `forged-snapshot` feature.
+#[cfg(all(feature = "pipeline", any(test, feature = "forged-snapshot")))]
+pub mod forged_snapshot;
 // The tip follower: the seed window, then the pool, then the miner's job.
 #[cfg(feature = "pipeline")]
 pub mod follower;
@@ -191,6 +208,24 @@ pub mod plan_form;
 mod pool_block_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_door_tests;
+/// The reconcile by lookup over Chain L: two pools, one told of each
+/// block and one never told, reconciled at every tip the chain moves to.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_lookup_chain_l_tests;
+/// The reconcile by lookup over real spends: the connector tells the
+/// owner what it committed, and the lookup judges as the door does.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_lookup_tests;
+/// The pool owner's floor figures (A6, A7), run on the floor device.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_floor_tests;
+/// A pool's owner over a test's store, as the node starts one.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_support;
+/// The pool's owner over real spends: who pays for proofs, what a
+/// malformed verdict takes with it, and a held lane that still serves.
+#[cfg(all(test, feature = "pipeline"))]
+mod pool_owner_tests;
 #[cfg(all(test, feature = "pipeline"))]
 mod pool_restart_tests;
 #[cfg(all(test, feature = "pipeline"))]
@@ -199,7 +234,10 @@ mod pool_submit_tests;
 // trace a replay must reproduce (`DAEMON_REDB_STORE.md` §12.1).
 #[cfg(feature = "pipeline")]
 pub mod pow;
-/// The seat `Follow::producer` holds, in every `pipeline` build (rule 25).
+/// What a forged transaction pays (`CHAIN_FORGE.md` §11.4).
+#[cfg(all(feature = "pipeline", any(test, feature = "forge")))]
+pub mod priced;
+/// The seat `Follow::producer` holds, in every `pipeline` build (rule 125).
 #[cfg(feature = "pipeline")]
 pub mod producer_seat;
 #[cfg(feature = "pipeline")]
@@ -250,6 +288,8 @@ pub mod schedule;
 pub mod seed;
 #[cfg(feature = "pipeline")]
 pub mod sequencer;
+#[cfg(all(feature = "pipeline", any(test, feature = "forged-snapshot")))]
+pub(crate) mod snapshot;
 // The live arrival path: one door, the router, the connector.
 #[cfg(feature = "pipeline")]
 pub mod service;
@@ -288,20 +328,20 @@ mod vectors_tests;
 
 #[cfg(feature = "pipeline")]
 pub use connector::{
-    AltBlocksHeld, Applied, Apply, ChainFacts, ChainTip, Connector, ConnectorArgs, Digest, HashAt,
-    OfferAlt, Offered, PlanMismatchReason, PlannedBlock, PlannedDemotion, PlannedPromotion,
-    PopBeyondReorgCap, PopBlocks, RaiseAlarm, RefusePromotion, Reorganize, Rewind, Rewound, RunEnd,
-    RunFault, SwitchDone, SwitchPlan, Switched, TableRows, TemplateFacts, TipChanged,
-    WatchDeepReorg, WatchLatch, WatchTip,
+    AltBlocksHeld, Applied, Apply, ChainFacts, ChainTip, Connector, ConnectorArgs, ConnectorTask,
+    Digest, HashAt, Launched, OfferAlt, Offered, PlanMismatchReason, PlannedBlock, PlannedDemotion,
+    PlannedPromotion, PopBeyondReorgCap, PopBlocks, RaiseAlarm, RefusePromotion, Reorganize,
+    Rewind, Rewound, RunEnd, RunFault, SwitchDone, SwitchPlan, Switched, TableRows, TemplateFacts,
+    TipChanged, WatchDeepReorg, WatchLatch, WatchTip,
 };
 pub use corpus::CorpusSource;
 #[cfg(feature = "fetch")]
 pub use fetch::{fetch_corpus, FetchFault};
-pub use metrics::{Concurrency, Derives, Metrics, MetricsArtifact};
+pub use metrics::{Concurrency, HasherReading, JudgedForming, Metrics, MetricsArtifact};
 pub use mutation::{Environment, ExpectedPlace, Mutated, Mutation, MutationFault, Pow, Unmutable};
 #[cfg(feature = "pipeline")]
 pub use pipeline::{
-    run, Checkpoint, Disagreement, PipelineConfig, PipelineFault, RunReport, Switch,
+    run, Checkpoint, Disagreement, OfferStop, PipelineConfig, PipelineFault, Pop, RunReport, Switch,
 };
 #[cfg(feature = "pipeline")]
 pub use pow::ProductionPow;

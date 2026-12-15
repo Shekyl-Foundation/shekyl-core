@@ -32,7 +32,7 @@
 //! | SWSP payload framing (`SWSP` magic, kind, len) | [`payload`]              |
 //! | Atomic write with parent-dir fsync             | [`atomic`] (private)      |
 //! | Advisory lock (`flock` / `LockFileEx`)         | [`lock`] (private)        |
-//! | Companion-path rules (`.wallet` ↔ `.wallet.keys`) | [`paths`]              |
+//! | Companion-path rules (`.wallet` ↔ `.wallet.keys`), the default wallet directory | [`paths`] |
 //! | `WalletFile` lifecycle                   | [`handle`]                |
 //! | Error type & `From` impls                      | [`error`]                 |
 //!
@@ -61,7 +61,10 @@ pub mod secrets_transitional;
 pub use atomic::{Durability, Unconfirmed};
 pub use capability::Capability;
 pub use error::WalletFileError;
-pub use handle::{CreateParams, OpenOutcome, SealedKeysEnvelope, WalletFile};
+pub use handle::{
+    CreateParams, GroupCreateParams, GroupOpenOutcome, GroupWalletFile, OpenOutcome,
+    SealedKeysEnvelope, WalletFile,
+};
 pub use overrides::SafetyOverrides;
 pub use payload::{
     decode_payload, encode_payload, DecodedPayload, PayloadError, PayloadKind,

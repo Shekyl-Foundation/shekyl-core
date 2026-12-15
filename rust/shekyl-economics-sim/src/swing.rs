@@ -48,11 +48,11 @@ pub fn block_weight_penalty_free(run: &SimParams) -> u64 {
     shekyl_economics::effective_median(economic.full_reward_zone, u64::MAX, economic)
 }
 
-/// The legal per-block ceiling at that median
-/// ([`shekyl_economics::block_weight_limit`]). Using it costs the
-/// miner-reward penalty, so a flooder pays for the extra capacity twice (fees
-/// and penalty compensation) — but it is available, and it is **double** what
-/// a penalty-free model predicts.
+/// The legal per-block ceiling at the surge median
+/// ([`shekyl_economics::block_weight_limit`]). At the shipped set that is
+/// twice the penalty-free weight, and a flooder there forfeits the whole
+/// block reward. Where the maximum block weight binds first, the ceiling is
+/// the maximum and the forfeit is the curve's value there.
 #[must_use]
 pub fn block_weight_max(run: &SimParams) -> u64 {
     shekyl_economics::block_weight_limit(block_weight_penalty_free(run), run.economic())
@@ -99,19 +99,14 @@ pub fn delta_share(curve: &EscalationCurve, n: u64, delta: u64) -> u64 {
         .saturating_sub(curve.share(n))
 }
 
-/// **Miner-reward penalty compensation**, SKL per epoch, for a flooder using the
-/// legal `2×` limit — **measured from the production penalty formula**, not
-/// derived. `cryptonote_basic_impl.cpp::get_block_reward`:
-///
-/// ```text
-/// reward = base_reward · (2M − B) · B / M²      for M < B ≤ 2M
-/// ```
-///
-/// At `B = 2M` this is **exactly zero** — the miner forfeits the *entire* block
-/// reward — so a flooder at the ceiling must compensate it per block or no
-/// rational miner includes the flood. The forfeit is the caller's, measured on
-/// the owner ([`forfeit_at_the_ceiling`]); over an epoch it is
-/// `forfeit × EPOCH_BLOCKS`, which **dwarfs the stuffing fees**.
+/// **Miner-reward penalty compensation**, SKL per epoch, for a flooder at
+/// [`block_weight_max`]. The forfeit is measured by
+/// [`forfeit_at_the_ceiling`], the production penalty at that ceiling. At the
+/// shipped multiple, while the maximum sits above twice the surge median,
+/// the ceiling is `2M` and the forfeit is the whole block reward. Where the
+/// maximum binds first, the forfeit is the curve's value at the maximum,
+/// above zero. Over an epoch the compensation is
+/// `forfeit × EPOCH_BLOCKS`.
 #[must_use]
 pub fn penalty_compensation_skl_per_epoch(forfeit_per_block_atomic: u64, run: &SimParams) -> f64 {
     (u128::from(forfeit_per_block_atomic) * u128::from(run.archival().settlement_epoch_blocks))
@@ -135,13 +130,15 @@ pub fn forfeit_at_the_ceiling(
         params,
     )
     .expect("a mid-chain supply is priced");
+    let ceiling = shekyl_economics::BlockWithinLimit::new(
+        block_weight_penalty_free(run),
+        block_weight_max(run),
+        params,
+    )
+    .expect("the ceiling is the block-weight limit");
     let at_ceiling = emission
-        .penalised(
-            block_weight_penalty_free(run),
-            block_weight_max(run),
-            params,
-        )
-        .expect("the ceiling is within twice the median");
+        .penalised(ceiling)
+        .expect("a block within the limit is priced");
     emission.to_raw() - at_ceiling
 }
 
@@ -208,9 +205,14 @@ pub fn a6_report(
     )?;
     let mut worst_epoch_pts = 0.0_f64;
     let mut worst_reorg_pts = 0.0_f64;
-    let mut worst_dn = 0u64;
-    let mut worst_dn_at_n = 0u64;
     let mut worst_pen_pts = 0.0_f64;
+    // What a flood at the legal limit pays in fees for one epoch, at each
+    // sampled chain size: the shards it closes there, at that size's rate.
+    // The slews at the sizes are near-tied, so the cost is reported across
+    // them, lowest and highest, never at whichever size's slew is largest:
+    // that size's rate moved the single figure from ~322 000 to ~4 400 SKL
+    // when the stuffers' shapes moved a few percent (§5.37.2).
+    let mut flood_cost: Vec<(u64, u128)> = Vec::with_capacity(n_samples.len());
     for &n in n_samples {
         let rate = admission.at(n);
         let dn_epoch =
@@ -227,10 +229,15 @@ pub fn a6_report(
         let pts = ds_epoch as f64 / SHARE_SCALE as f64 * 100.0;
         worst_epoch_pts = worst_epoch_pts.max(pts);
         worst_reorg_pts = worst_reorg_pts.max(ds_reorg as f64 / SHARE_SCALE as f64 * 100.0);
-        if dn_pen > worst_dn {
-            worst_dn = dn_pen;
-            worst_dn_at_n = n;
-        }
+        flood_cost.push((
+            n,
+            required_price(stuffer_campaign(
+                honest_leaves_at_closed_shards(n),
+                dn_pen,
+                rate,
+            ))
+            .cost_atomic,
+        ));
         worst_pen_pts =
             worst_pen_pts.max(delta_share(&curve, n, dn_pen) as f64 / SHARE_SCALE as f64 * 100.0);
         writeln!(
@@ -256,6 +263,14 @@ pub fn a6_report(
         RD = REORG_DEPTH_BLOCKS,
         V = a6_slew_verdict(worst_epoch_pts, run.economic().block_weight_surge_factor),
     )?;
+    let lo = *flood_cost
+        .iter()
+        .min_by_key(|&&(_, cost)| cost)
+        .expect("A6 samples at least one chain size");
+    let hi = *flood_cost
+        .iter()
+        .max_by_key(|&&(_, cost)| cost)
+        .expect("A6 samples at least one chain size");
     writeln!(out,
         "  -> §6.0/§6.1 SEPARATED, because they are different claims:\n\
          (a) CLIFF (structural, §6.1's actual requirement) — NOT present. The share is\n\
@@ -269,7 +284,8 @@ pub fn a6_report(
              and it is bounded, monotone and one-directional — but it is NOT invisible,\n\
              which is the honest correction to a purely structural reading of §6.0.\n\
              It is also PRICED, and the legal-limit price is dominated by a term that is\n\
-             NOT the fees: ~{C:.0} SKL/epoch in stuffing fees at the A4 rate, PLUS\n\
+             NOT the fees: {CLO:.0} to {CHI:.0} SKL/epoch in stuffing fees at the A4 rate\n\
+             across the sampled chain sizes (lowest at n = {NLO}, highest at n = {NHI}), PLUS\n\
              ~{P:.0} SKL/epoch of miner-reward penalty compensation — at B = 2M the\n\
              production penalty formula (get_block_reward) pays the miner EXACTLY ZERO,\n\
              so the flooder must fund the whole block reward, every block, or no rational\n\
@@ -280,13 +296,10 @@ pub fn a6_report(
         RDP = worst_reorg_pts,
         W = worst_epoch_pts,
         WP = worst_pen_pts,
-        C = required_price(stuffer_campaign(
-            honest_leaves_at_closed_shards(worst_dn_at_n),
-            worst_dn,
-            admission.at(worst_dn_at_n),
-        ))
-        .cost_atomic as f64
-            / crate::burden::COIN as f64,
+        CLO = lo.1 as f64 / crate::burden::COIN as f64,
+        CHI = hi.1 as f64 / crate::burden::COIN as f64,
+        NLO = lo.0,
+        NHI = hi.0,
         P = penalty_compensation_skl_per_epoch(forfeit_per_block_atomic, run),
     )?;
 

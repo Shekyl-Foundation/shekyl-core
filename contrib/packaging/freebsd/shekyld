@@ -37,12 +37,21 @@
 # set, including a clean exit. The Linux unit is Restart=on-failure, so
 # the restart lives in `shekyld_supervise` instead: a failure is retried
 # after restart_seconds (the unit's RestartSec), and a clean exit ends the
-# supervisor. Clean is what Restart=on-failure counts as clean: exit 0, or
-# death by SIGHUP, SIGINT, SIGTERM or SIGPIPE. An RPC stop and a SIGTERM the
+# supervisor. Clean is what the unit counts as clean: exit 0, exit 130 (a
+# second stop: the operator forced it; SuccessExitStatus=130), or death by
+# SIGHUP, SIGINT, SIGTERM or SIGPIPE. The shell reports exit 130 and death
+# by SIGINT alike. An RPC stop and a SIGTERM the
 # daemon has taken leave 0; a SIGTERM that arrives while the node is still
 # opening, before the daemon owns its stop triggers, ends it by the signal.
 # A refused start exits non-zero, so it is retried, and the refusal is in
 # syslog.
+#
+# A failure is retried for as long as it lasts: the platform owns the
+# restart policy, and rc.d has no "give up after N", so the service never
+# reaches a failed state (Rick, 2026-12-11, STAKING_WALLET_RESTART.md
+# SWR-Q4). What shows a failing service is the line the supervisor writes
+# to syslog for each failed exit, with the exit code, after the daemon's
+# own refusal.
 #
 # The daemon creates none of the directories below; it checks them and
 # refuses to start naming the one that is wrong. This script creates them
@@ -50,7 +59,12 @@
 #
 #   /var/run/shekyl  the service's rendezvous directory: the account's,
 #                    readable by every user, writable by no one else
-#   /var/db/shekyl   the service's data home: the account's alone (0700)
+#   /var/db/shekyl   the service's data home: the account's alone (0700).
+#                    The daemon makes the network's data directory inside
+#                    it, also 0700, and refuses one other accounts can
+#                    enter: it holds the console's key and socket. A node
+#                    whose directory an earlier release made 0755 needs
+#                    `chmod 700 /var/db/shekyl/<network>` once.
 #   /var/log/shekyl  the daemon's log directory
 
 # The supervised command (`service` runs this file with `start`; daemon(8)
@@ -80,6 +94,7 @@ shekyld_supervise()
 		case "$status" in
 		0 | 129 | 130 | 141 | 143) exit 0 ;;
 		esac
+		echo "shekyld-supervise: shekyld exited with status $status; starting again in $restart_seconds seconds" >&2
 		sleep "$restart_seconds" &
 		child=$!
 		wait "$child"

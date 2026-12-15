@@ -15,12 +15,8 @@
 //! struct exists here (§7.3 decode-locus pin: the §2 step-7 self-check must
 //! consume the same decoded values the assembly consumed).
 //!
-//! Transport: [`fetch_emission_claim_source`] is generic over
-//! [`Rpc`], but persona-side callers ride the persona's transport
-//! (`PTorClient`/`PRpc`) — **never** the principal's daemon session (§7.4
-//! transport pin; the claim orchestrator's caller supplies the transport
-//! and enforces this). The request carries `p_id` **only**: no epoch selector,
-//! no range, no claimable-subset encoding (§7.2 transport cause-blindness).
+//! The wallet asks its operator-owned daemon for the persona's on-chain claim data.
+//! The request carries only `p_id`. It carries no epoch range or claimable subset.
 //!
 //! Untrusted-daemon posture (the daemon's reply is untrusted bytes): the reply
 //! decodes strictly against the method table's type — a member absent, of the
@@ -103,10 +99,9 @@ pub struct EpochSnapshot {
 /// The whole-record release-cooldown anchor, as the **daemon folded it**.
 ///
 /// Deliberately not an `Option<u64>` at rest, and the reason is a safety
-/// boundary rather than a style preference. Both consensus predicates that
-/// consume this operand treat an absent anchor as *permissive*:
-/// `release_cooldown_elapsed` returns `true` on `None`, and
-/// `slashes_settled_through` returns `true` on `None`. That is correct at the
+/// boundary rather than a style preference. The consensus predicate that
+/// consumes this operand treats an absent anchor as *permissive*:
+/// `release_cooldown_elapsed` returns `true` on `None`. That is correct at the
 /// daemon, where absence can only mean "no pass inside the cooldown's
 /// window": the record never passed a draw, or its last pass is old enough
 /// that its cooldown has elapsed and its epoch's slash deadline has run
@@ -116,7 +111,9 @@ pub struct EpochSnapshot {
 /// arrived", and that fact must be *fail-closed*: it would otherwise flow into
 /// the same permissive branch and report an irreversible exit as ready on a
 /// value the wallet never received. The wire therefore says the distinction
-/// (`served_epoch: null` is "never served", RK-D23) instead of leaving it
+/// (`served_epoch: null` is "no pass inside the cooldown's window", RK-D23:
+/// the record never passed a draw, or its last pass is older than the
+/// window) instead of leaving it
 /// inferred, the strict decode requires the member (an absent one is no
 /// reply, never a default), and this type has no variant for "unknown" — so
 /// the unsafe state cannot be constructed here at all, rather than being
@@ -126,22 +123,23 @@ pub struct EpochSnapshot {
 /// have collapsed the same two facts one layer lower.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeAnchor {
-    /// The daemon reported that no shard on this record has served.
-    NeverServed,
+    /// The daemon reported no pass inside the release cooldown's window: the
+    /// record never passed a draw, or its last pass is older than the window.
+    OutsideWindow,
     /// The daemon's folded whole-record anchor.
     ServedAt(u64),
 }
 
 impl ServeAnchor {
-    /// The consensus predicates' operand form.
+    /// The consensus predicate's operand form.
     ///
     /// The single place this becomes an `Option`, so every `None` reaching
-    /// `release_cooldown_elapsed` / `slashes_settled_through` provably came
-    /// from a daemon that said "never served" — not from a missing field.
+    /// `release_cooldown_elapsed` provably came from a daemon that said
+    /// "no pass inside the window" — not from a missing field.
     #[must_use]
     pub const fn as_verify_operand(self) -> Option<u64> {
         match self {
-            Self::NeverServed => None,
+            Self::OutsideWindow => None,
             Self::ServedAt(epoch) => Some(epoch),
         }
     }
@@ -152,48 +150,8 @@ impl ServeAnchor {
 impl fmt::Display for ServeAnchor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NeverServed => f.write_str("never"),
+            Self::OutsideWindow => f.write_str("outside the cooldown's window"),
             Self::ServedAt(epoch) => write!(f, "epoch {epoch}"),
-        }
-    }
-}
-
-/// The slash scheduler's monotone watermark, as the daemon reported it.
-///
-/// The storage sentinel (`u64::MAX` = nothing settled yet) is resolved
-/// daemon-side, so it never reaches this type.
-///
-/// Note the deliberate asymmetry with [`ServeAnchor`]: absence on *this*
-/// operand is already fail-closed at consensus — `slashes_settled_through`
-/// returns `false` when the watermark is absent but an anchor exists. The two
-/// therefore cannot share one "absent" encoding without being wrong for one of
-/// them, which is why they are separate types rather than two `Option<u64>`s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlashWatermark {
-    /// No settlement epoch has been slash-processed yet.
-    NothingSettled,
-    /// Every epoch up to and including this one has been processed.
-    SettledThrough(u64),
-}
-
-impl SlashWatermark {
-    /// The consensus predicate's operand form.
-    #[must_use]
-    pub const fn as_verify_operand(self) -> Option<u64> {
-        match self {
-            Self::NothingSettled => None,
-            Self::SettledThrough(epoch) => Some(epoch),
-        }
-    }
-}
-
-/// As [`ServeAnchor`]'s: the absent arm names itself rather than rendering as a
-/// missing or defaulted number.
-impl fmt::Display for SlashWatermark {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NothingSettled => f.write_str("nothing settled"),
-            Self::SettledThrough(epoch) => write!(f, "settled through epoch {epoch}"),
         }
     }
 }
@@ -229,8 +187,6 @@ pub struct BondContext {
     /// The release-cooldown anchor. See [`ServeAnchor`] for why this is not an
     /// `Option<u64>`.
     pub last_served: ServeAnchor,
-    /// The slash scheduler's watermark. See [`SlashWatermark`].
-    pub last_settled_slash: SlashWatermark,
 }
 
 impl BondContext {
@@ -449,20 +405,15 @@ impl EmissionClaimSource {
                     claimed_settlement_epochs,
                     bonded_total_atomic: amount(&reply.bond_total),
                     bad_interval_count: to_usize(reply.failure_count.0, "failure_count")?,
-                    // `null` is the daemon's word for "never served" — a fact
+                    // `null` is the daemon's word for "no pass inside the
+                    // cooldown's window" — a fact
                     // only the daemon holds. An absent member never reaches
                     // here: the decode refused it (see `ServeAnchor`).
                     last_served: reply
                         .served_epoch
                         .0
-                        .map_or(ServeAnchor::NeverServed, |epoch| {
+                        .map_or(ServeAnchor::OutsideWindow, |epoch| {
                             ServeAnchor::ServedAt(epoch.0)
-                        }),
-                    last_settled_slash: reply
-                        .slash_epoch
-                        .0
-                        .map_or(SlashWatermark::NothingSettled, |epoch| {
-                            SlashWatermark::SettledThrough(epoch.0)
                         }),
                 })
             }
@@ -497,7 +448,7 @@ impl EmissionClaimSource {
             )));
         }
         Ok(Self {
-            // The typed-domain edge (rule 18): the count becomes a
+            // The typed-domain edge (rule 118): the count becomes a
             // ChainCount here, so no consumer can launder it into a
             // BlockHeight without naming which chain fact it means.
             chain_height: ChainCount::from_raw(chain_height),
@@ -522,11 +473,7 @@ impl EmissionClaimSource {
 /// The request carries `p_id` **only** — the §7.2 watch item: no field of
 /// this request can encode an epoch selection or the claimable subset, so
 /// the daemon-visible query is identical for every claimant regardless of
-/// serve history. Persona-side callers pass the persona transport
-/// (`PRpc`), never the principal's daemon session (§7.4).
-///
-/// Production callers, both persona-side and both bound by the §7.4
-/// transport pin above:
+/// serve history. Both production callers read from the wallet's daemon.
 ///
 /// - [`orchestrate_emission_claim`](super::claim_orchestrator::orchestrate_emission_claim),
 ///   step 1 of the claim pipeline (the consumer the PR-1/PR-2 staging allows

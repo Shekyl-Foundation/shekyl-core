@@ -52,9 +52,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::Input;
 use shekyl_wire::Ct;
 
-use crate::engine::bond_assembly::{
-    sweep_funding_outputs, SpentRecordsDurablyPruned, SweepOverflowPolicy,
-};
+use crate::engine::bond_assembly::{sweep_funding_outputs, SpentRecordsDurablyPruned};
 use crate::engine::lifecycle::{Credentials, EngineCreateParams};
 use crate::engine::pscan::accrual::PScanAccrual;
 use crate::engine::pscan::exhaustiveness::verify_exhaustive;
@@ -110,16 +108,25 @@ fn funding_block(keys: &ArchivalPKeys) -> ScannableBlock {
     scannable_block_for_recipient(1, &kem, keys.spend_pk.as_canonical_bytes(), &fresh_tx_key())
 }
 
-/// Recompute a block's committed tx hashes and set its `previous` pointer —
-/// the chaining `verify_exhaustive` (the production exhaustiveness gate)
-/// checks for real.
-fn chain(mut block: ScannableBlock, previous: BlockHash) -> ScannableBlock {
-    block.block.header.previous = previous;
+/// Recompute a block's committed tx hashes, set its `previous` pointer to
+/// `parent`'s hash (the genesis anchor without one), and stamp the running
+/// archival total its parent's plus its own bound lengths — the chaining and
+/// the archival step `verify_exhaustive` (the production exhaustiveness gate)
+/// check for real.
+fn chain(mut block: ScannableBlock, parent: Option<&ScannableBlock>) -> ScannableBlock {
+    block.block.header.previous = parent.map_or(BlockHash::NULL, |p| p.block.hash());
     block.block.transaction_hashes = block
         .transactions
         .iter()
         .map(shekyl_wire::BoundTx::txid)
         .collect();
+    let before = parent.map_or(shekyl_types::ArchivalLength::ZERO, |p| {
+        p.archival_cumulative
+    });
+    block.archival_cumulative = block
+        .archival_increment()
+        .and_then(|step| before.checked_add(step))
+        .expect("a fixture's archival total fits u64");
     block
 }
 
@@ -191,6 +198,7 @@ async fn step(
     let verified = verify_exhaustive(
         BlockHeight::from_raw(start),
         BlockHash::from_bytes(accrual.frontier_hash()),
+        accrual.fold(),
         &blocks,
     )
     .map_err(|e| format!("exhaustiveness: {e}"))?;
@@ -212,11 +220,8 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
 
     // Shared chain: filler (h0), funding (h1) — chained for the real
     // exhaustiveness gate from the genesis anchor.
-    let b0 = chain(
-        build_typical_case_scannable_block(1, &fresh_tx_key()),
-        BlockHash::NULL,
-    );
-    let b1 = chain(funding_block(&keys), b0.block.hash());
+    let b0 = chain(build_typical_case_scannable_block(1, &fresh_tx_key()), None);
+    let b1 = chain(funding_block(&keys), Some(&b0));
 
     // ---- Scenario A: cross-step (watch-cache path). --------------------
     let handle = spawn_actor()?;
@@ -229,7 +234,7 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
         ));
     }
     let key_image = expected_key_image(&keys, &accrual.funding_outputs()[0])?;
-    let b2 = chain(spend_block(key_image), b1.block.hash());
+    let b2 = chain(spend_block(key_image), Some(&b1));
     step(&handle, &mut accrual, 2, vec![b2.clone()]).await?;
     let cross_step_pruned = accrual.spent_pruned_total();
     let records_after_a = accrual.funding_outputs().len();
@@ -250,8 +255,7 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
         &BTreeSet::new(),
         AtomicUnits::from_raw(1),
         BlockHeight::from_raw(u64::MAX),
-        // The bond path's own policy: this harness drives the bond sweep.
-        SweepOverflowPolicy::RefuseTooMany,
+        super::super::bond_assembly::FundingSpendLimit::CAP,
     )
     .is_err();
 
@@ -301,10 +305,17 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     let creds = Credentials::password_only(password);
 
     let dummy_daemon = || async {
-        let rpc = shekyl_rpc_transport::HttpRpc::new("http://127.0.0.1:1".to_string())
-            .await
-            .map_err(|e| format!("rpc stub: {e}"))?;
-        Ok::<_, String>(DaemonClient::new(rpc))
+        // Nothing on this path calls the daemon; the client only has to
+        // exist. "This computer" on regtest dials nothing until a call.
+        Ok::<_, String>(DaemonClient::new(
+            shekyl_rpc_transport::DaemonTransport::ThisComputer(
+                shekyl_rpc_transport::local::LocalRpc::new(
+                    shekyl_rpc_transport::local::LocalTarget::this_computer(
+                        shekyl_network::Network::Regtest,
+                    ),
+                ),
+            ),
+        ))
     };
 
     // Create the wallet, then simulate the SA-DQ-3 crash: persist the bond
@@ -327,7 +338,6 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
             p: 1,
         },
         overrides: SafetyOverrides::none(),
-        prefs: shekyl_engine_prefs::WalletPrefs::default(),
     };
     let network = params.network;
     Engine::<SoloSigner>::create(params, dummy_daemon().await?)
@@ -383,17 +393,19 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
         .map_err(|e| format!("derive wallet persona: {e}"))?;
     let scanner = crate::engine::pscan::persona_scanner::guaranteed_scanner_for_persona(&keys)
         .map_err(|e| format!("scanner: {e}"))?;
-    let b0 = chain(
-        build_typical_case_scannable_block(1, &fresh_tx_key()),
-        BlockHash::NULL,
-    );
+    let b0 = chain(build_typical_case_scannable_block(1, &fresh_tx_key()), None);
     let b1 = chain(
         build_typical_case_scannable_block(1, &fresh_tx_key()),
-        b0.block.hash(),
+        Some(&b0),
     );
     let blocks = vec![b0, b1];
-    let verified = verify_exhaustive(BlockHeight::from_raw(0), BlockHash::NULL, &blocks)
-        .map_err(|e| format!("exhaustiveness: {e}"))?;
+    let verified = verify_exhaustive(
+        BlockHeight::from_raw(0),
+        BlockHash::NULL,
+        &shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
+        &blocks,
+    )
+    .map_err(|e| format!("exhaustiveness: {e}"))?;
     let range =
         BlockRange::new(BlockHeight::from_raw(0), BlockHeight::from_raw(2)).ok_or("range")?;
     // The persona rides BOTH extractor inputs, as `bonded_scan_inputs`

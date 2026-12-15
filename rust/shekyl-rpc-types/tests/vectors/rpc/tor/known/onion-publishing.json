@@ -17,7 +17,8 @@
     "onion": {
       "state": "publishing",
       "age": 4,
-      "cause": null
+      "cause": null,
+      "directory": null
     },
     "bootstrap": null,
     "carriage": "carries"

@@ -335,6 +335,12 @@ struct State {
     /// retry contract handles a daemon that errors *before* having
     /// observed the tx.
     submit_errors: VecDeque<RpcError>,
+    /// Verdicts queued for upcoming `submit_transaction` calls (FIFO),
+    /// answered after any queued error and before the dedup check: a
+    /// daemon that refuses the bytes.
+    submit_verdicts: VecDeque<TxSubmitOutcome>,
+    /// Every `submit_transaction` call, whatever it answered.
+    submit_calls: usize,
 
     /// Snapshot returned by `get_fee_estimates` when no error is
     /// queued. Defaults to a monotonically-increasing
@@ -377,6 +383,8 @@ impl State {
             reorgs_after_fetch: VecDeque::new(),
             submitted_hashes: HashSet::new(),
             submit_errors: VecDeque::new(),
+            submit_verdicts: VecDeque::new(),
+            submit_calls: 0,
             fee_estimates: default_fee_estimates(),
             fee_errors: VecDeque::new(),
             health: default_health(),
@@ -677,6 +685,16 @@ impl TestDaemon {
             .push_back(err);
     }
 
+    /// Queue a one-shot verdict for the next `submit_transaction` call,
+    /// answered in place of the dedup outcome (FIFO).
+    pub(crate) fn queue_submit_verdict(&self, verdict: TxSubmitOutcome) {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .submit_verdicts
+            .push_back(verdict);
+    }
+
     /// Queue a one-shot error for the next `get_fee_estimates`
     /// call. Multiple invocations queue multiple errors (FIFO).
     /// Once the queue drains, subsequent calls return the
@@ -697,6 +715,14 @@ impl TestDaemon {
     /// retry path re-submits the same bytes (dedup absorbs it)
     /// rather than constructing a different transaction (which
     /// would double-spend).
+    /// Every `submit_transaction` call so far, refused, failed or taken.
+    pub(crate) fn submit_calls(&self) -> usize {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .submit_calls
+    }
+
     pub(crate) fn submitted_count(&self) -> usize {
         self.state
             .lock()
@@ -728,7 +754,6 @@ impl Rpc for TestDaemon {
     /// read first.
     fn post(
         &self,
-        _route: &str,
         body: Vec<u8>,
     ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
         let state = self.state.clone();
@@ -780,8 +805,14 @@ impl Rpc for TestDaemon {
     }
 }
 
+impl crate::engine::prpc::WalletChainReader for TestDaemon {}
+
 impl DaemonEngine for TestDaemon {
     type Error = RpcError;
+
+    fn bounded(&self, _within: std::time::Duration) -> Self {
+        self.clone()
+    }
 
     /// Serve the in-memory chain directly, overriding the single fetch
     /// override point (the [`block_fetch`](super::block_fetch) default
@@ -879,8 +910,12 @@ impl DaemonEngine for TestDaemon {
             let hash = crate::engine::transaction_submitter::canonical_tx_id_opt(&tx_bytes)
                 .unwrap_or_else(|| TxHash::from_bytes(shekyl_crypto_hash::keccak256(&tx_bytes)));
             let mut state = state.lock().expect("TestDaemon state poisoned");
+            state.submit_calls += 1;
             if let Some(err) = state.submit_errors.pop_front() {
                 return Err(err);
+            }
+            if let Some(verdict) = state.submit_verdicts.pop_front() {
+                return Ok(verdict);
             }
             if state.submitted_hashes.insert(hash) {
                 Ok(TxSubmitOutcome::Submitted { hash })
@@ -964,6 +999,7 @@ pub(crate) fn make_synthetic_block(height: u64, parent_hash: BlockHash) -> Scann
         },
         transactions: vec![],
         first_output_index: None,
+        archival_cumulative: shekyl_types::ArchivalLength::ZERO,
     }
 }
 
@@ -1093,13 +1129,10 @@ use tempfile::TempDir;
 /// A `DaemonClient` that never connects: paths under test short-circuit
 /// before any network I/O, and constructing the client attempts none.
 pub(crate) fn dummy_daemon() -> DaemonClient {
-    let rpc = tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(shekyl_rpc_transport::HttpRpc::new(
-            "http://127.0.0.1:1".to_string(),
-        ))
-    })
-    .expect("construct HttpRpc (no actual connection attempted)");
-    DaemonClient::new(rpc)
+    DaemonClient::new(
+        shekyl_rpc_transport::fake_owner::FakeOwner::absent(shekyl_network::Network::Regtest)
+            .transport(),
+    )
 }
 
 /// Deterministic wallet seed; `multiplier` keeps distinct suites on
@@ -1130,8 +1163,8 @@ pub(crate) fn non_staker_engine(seed_multiplier: u8) -> (TempDir, Engine<SoloSig
 
 /// A **staker** engine (persists a bond record for `slot` →
 /// `staking_enabled`, then reopens so the `StakeEngine` spawns). Idle — the
-/// caller activates a persona if it needs one
-/// ([`activate_persona`]).
+/// caller begins serving a persona if it needs one
+/// ([`serve_persona`]).
 pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, Engine<SoloSigner>) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let base = tmp.path().join("wallet");
@@ -1162,17 +1195,14 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
     (tmp, engine)
 }
 
-/// Mint + activate persona `slot` on a staker engine.
-pub(crate) async fn activate_persona(engine: &Engine<SoloSigner>, slot: u32) {
-    let stake = engine.stake_handle().expect("staker has a StakeEngine");
-    let handle = stake
-        .mint_handle(PSlot::from_raw(slot))
+/// Begin serving persona `slot` on a staker engine.
+pub(crate) async fn serve_persona(engine: &Engine<SoloSigner>, slot: u32) {
+    engine
+        .stake_handle()
+        .expect("staker has a StakeEngine")
+        .begin_serving(PSlot::from_raw(slot))
         .await
-        .expect("mint persona handle");
-    stake
-        .activate_persona(handle)
-        .await
-        .expect("activate persona");
+        .expect("begin serving persona");
 }
 
 #[cfg(test)]

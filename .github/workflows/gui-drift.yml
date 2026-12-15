@@ -23,6 +23,19 @@
 # name are built against each other; a core-only branch still builds
 # wallet `dev`. The called workflow stays pinned to wallet `dev`: that
 # is where the recipe lives, not which wallet commit is compiled.
+#
+# ADVISORY UNTIL BETA (Rick, 2026-12-07). On a pull request and on a push,
+# the wallet build and the pin's four checks report and never fail: a
+# failing check warns, names itself in the job summary, and the job
+# succeeds, so it neither turns a pull request red nor holds its
+# merge-ready label. The GUI is a first-class product and the daemon's
+# primary interface, but until the daemon settles the two repositories keep
+# landing out of step, and a red here held every core merge (three
+# outages on 2026-12-06 and 12-07) without adding anything. The wallet's
+# own CI still fails on a break. The nightly (gui-pin-nightly) still fails
+# and opens its tracking issue through report-dev-red, so drift stays on
+# record without blocking anything. docs/FOLLOWUPS.md carries the
+# reversion: blocking again at beta.
 name: ci/gh-actions/gui-drift
 
 on:
@@ -35,6 +48,8 @@ on:
       - 'scripts/ci/shipped_graph.py'
       - 'scripts/ci/check_production_graph.py'
       - 'scripts/ci/check_p_fetch_dep_cut.py'
+      - 'scripts/ci/check_gui_lock_shared.py'
+      - 'scripts/ci/check_crypto_closure.py'
   push:
     branches: [dev, main]
     paths:
@@ -44,16 +59,32 @@ on:
       - 'scripts/ci/shipped_graph.py'
       - 'scripts/ci/check_production_graph.py'
       - 'scripts/ci/check_p_fetch_dep_cut.py'
-  # The GUI pin's nightly (gui-pin-nightly below). A schedule runs main's
-  # copy of this file, so it starts once this reaches main.
-  schedule:
-    - cron: "15 4 * * *"
+      - 'scripts/ci/check_gui_lock_shared.py'
+      - 'scripts/ci/check_crypto_closure.py'
+  # The GUI pin's nightly (gui-pin-nightly below): schedule-gui-drift.yml
+  # calls this file once per branch, each at that branch's own ref, so a
+  # branch's pin is read under its own copy of this file. (A schedule here
+  # would run main's copy over both branches.) Inside a call the `github` context
+  # is the caller's (`github.event_name` is `schedule`, `github.sha` main's
+  # head), so the nightly's checkout names its ref.
+  workflow_call:
+    inputs:
+      branch:
+        description: "The branch this call tests; its caller job is named for it."
+        type: string
+        required: true
+      cadence:
+        description: "Which of the caller's crons fired: daily."
+        type: string
+        required: true
 
 # A push run on `dev` is never cancelled once it runs (ruled 2026-11-19):
 # one runs and one waits, and a newer push replaces the waiting one, so the
 # run that finishes covers every merge since the last (06-branching.mdc).
+# A call is its own group: the two calls of a scheduled run share
+# `github.ref` (main's) with each other and with a push run on main.
 concurrency:
-  group: gui-drift-${{ github.ref }}
+  group: gui-drift-${{ inputs.branch && format('{0}-{1}', github.run_id, inputs.branch) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -125,6 +156,9 @@ jobs:
       # that head exists, otherwise wallet dev. The reusable workflow
       # on wallet `dev` already accepts this input.
       wallet_ref: ${{ needs.wallet-ref.outputs.ref }}
+      # Advisory until beta (header): a failure warns and the job
+      # succeeds. The wallet's own entry points leave this unset.
+      advisory: true
       # The MERGE ref on a pull request, not the branch head. The wallet
       # builds against core's `dev`, so testing a branch tip asks "does the
       # wallet build against this branch *as if dev did not exist*" — and any
@@ -167,7 +201,7 @@ jobs:
     needs: wallet-ref
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # a checkout and one Python read; no build
+    timeout-minutes: 10  # a checkout, three Python reads and an index-only cargo resolve; no build
     steps:
       - uses: actions/checkout@v5
       - name: Check out shekyl-gui-wallet
@@ -176,28 +210,94 @@ jobs:
           repository: Shekyl-Foundation/shekyl-gui-wallet
           ref: ${{ needs.wallet-ref.outputs.ref }}
           path: gui-wallet
+      # Advisory until beta (header): each check continues on error, and
+      # the last step warns with the ones that failed.
       - name: The pin matches the GUI wallet's manifest and release
+        id: pin
+        continue-on-error: true
         run: python3 scripts/ci/check_production_graph.py --gui-wallet gui-wallet
+      # Core's lock is the authority for every package the wallet shares
+      # with it (ruled 2026-11-19), and the wallet lock holds the crypto
+      # closure at its reviewed versions (rust/.cargo/crypto-closure.toml).
+      # Both parse lockfiles only. A wallet lock PR that pairs with this
+      # branch by name is the lock read here.
+      - name: The GUI wallet's shared packages are at core's versions
+        id: shared-lock
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python3 scripts/ci/check_gui_lock_shared.py --core rust/Cargo.lock --gui gui-wallet/src-tauri/Cargo.lock
+      - name: The GUI wallet's lock holds the crypto-closure record
+        id: crypto-closure
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: python3 scripts/ci/check_crypto_closure.py --lock gui-wallet/src-tauri/Cargo.lock
+      # The release builds the wallet with --locked, so a wallet lock that
+      # core has moved past (a renamed or split crate, a new edge) fails the
+      # release and nothing before it: the wallet's own CI and this file's
+      # build resolve unlocked. `cargo update --workspace --locked` resolves
+      # the wallet's first-party entries against this branch from the index
+      # alone (no crate sources) and refuses any change to the lock. The
+      # wallet path-depends on ../../shekyl-core from src-tauri, so it is
+      # laid out under RUNNER_TEMP beside a link to this checkout.
+      - name: The GUI wallet's lock resolves --locked against this branch
+        id: lock-resolves
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          lay="$RUNNER_TEMP/lock-lay"
+          mkdir "$lay"
+          cp -a gui-wallet "$lay/gui"
+          ln -s "$GITHUB_WORKSPACE" "$lay/shekyl-core"
+          cd "$lay/gui/src-tauri"
+          cargo update --workspace --locked
+      # `outcome` is each step's own result before continue-on-error;
+      # `conclusion` reads success for an advisory failure.
+      - name: Advisory report
+        if: ${{ !cancelled() }}
+        env:
+          PIN: ${{ steps.pin.outcome }}
+          SHARED_LOCK: ${{ steps.shared-lock.outcome }}
+          CRYPTO_CLOSURE: ${{ steps.crypto-closure.outcome }}
+          LOCK_RESOLVES: ${{ steps.lock-resolves.outcome }}
+          WALLET_REF: ${{ needs.wallet-ref.outputs.ref }}
+        run: |
+          failed=""
+          [ "$PIN" = "failure" ] && failed="$failed pin"
+          [ "$SHARED_LOCK" = "failure" ] && failed="$failed shared-lock"
+          [ "$CRYPTO_CLOSURE" = "failure" ] && failed="$failed crypto-closure"
+          [ "$LOCK_RESOLVES" = "failure" ] && failed="$failed lock-resolves"
+          {
+            echo "### The GUI wallet's pin (advisory until beta)"
+            echo
+            echo "- wallet: \`${WALLET_REF}\`"
+            echo "- pin: ${PIN}; shared lock: ${SHARED_LOCK}; crypto closure: ${CRYPTO_CLOSURE}; lock resolves: ${LOCK_RESOLVES}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$failed" ]; then
+            echo "::warning title=GUI wallet pin (advisory until beta)::failed:$failed (see the step logs above)"
+          fi
 
   # A GUI wallet change to its shekyl-core edges reaches gui-pin only on the
   # next shekyl-core change under its paths. The nightly closes most of that
   # gap: each branch's pin against the same branch of the GUI wallet, main
-  # (both repositories' default branch) and dev (where both integrate). A
+  # (both repositories' default branch) and dev (where both integrate), one
+  # leg per call, at the call's own commit. The matrix of one keeps the
+  # leg's name, `(<branch>)`, which titles its tracking issue. A
   # step in the GUI wallet's own CI would close the rest, failing the GUI
   # change itself.
   gui-pin-nightly:
     name: the GUI wallet's pin is current (nightly)
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10  # two checkouts and one Python read; no build
+    timeout-minutes: 10  # two checkouts, three Python reads and an index-only cargo resolve; no build
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, dev]
+        branch: ${{ fromJSON(format('[{0}]', toJSON(inputs.branch))) }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ job.workflow_sha || matrix.branch }}
       - name: Check out shekyl-gui-wallet
         uses: actions/checkout@v5
         with:
@@ -206,6 +306,26 @@ jobs:
           path: gui-wallet
       - name: The pin matches the GUI wallet's manifest and release
         run: python3 scripts/ci/check_production_graph.py --gui-wallet gui-wallet
+      # Core's lock is the authority for every package the wallet shares
+      # with it (ruled 2026-11-19), and the wallet lock holds the crypto
+      # closure at its reviewed versions (rust/.cargo/crypto-closure.toml).
+      # Both parse lockfiles only. A wallet lock PR that pairs with this
+      # branch by name is the lock read here.
+      - name: The GUI wallet's shared packages are at core's versions
+        run: python3 scripts/ci/check_gui_lock_shared.py --core rust/Cargo.lock --gui gui-wallet/src-tauri/Cargo.lock
+      - name: The GUI wallet's lock holds the crypto-closure record
+        run: python3 scripts/ci/check_crypto_closure.py --lock gui-wallet/src-tauri/Cargo.lock
+      # As in gui-pin: the lock the release builds --locked resolves
+      # against this branch unchanged.
+      - name: The GUI wallet's lock resolves --locked against this branch
+        run: |
+          set -euo pipefail
+          lay="$RUNNER_TEMP/lock-lay"
+          mkdir "$lay"
+          cp -a gui-wallet "$lay/gui"
+          ln -s "$GITHUB_WORKSPACE" "$lay/shekyl-core"
+          cd "$lay/gui/src-tauri"
+          cargo update --workspace --locked
 
   # Every scheduled run reports to report-dev-red.yml: a red job opens or
   # threads its tracking issue, and a job green again closes it. `needs`
@@ -222,3 +342,6 @@ jobs:
       issues: write
       pull-requests: read
     uses: ./.github/workflows/report-dev-red.yml
+    with:
+      subject: ci/gh-actions/gui-drift
+      caller_job: ${{ inputs.branch }}

@@ -13,6 +13,7 @@ use crate::multisig::{
 };
 use crate::output::recover_recipient_spend_pubkey;
 use crate::signature::pqc_leaf_key_bytes;
+use crate::TxKey;
 use curve25519_dalek::scalar::Scalar;
 use shekyl_address::Network;
 use shekyl_curve_generators::T;
@@ -147,6 +148,102 @@ fn member_sign(
     )
 }
 
+/// [`check_group_keys`] makes exactly the refusals
+/// [`construct_multisig_output`] makes on an address, whatever the
+/// transaction key: it accepts the group construction pays, and refuses
+/// each bad address with the error construction reports.
+#[test]
+fn check_group_keys_agrees_with_construct_multisig_output() {
+    let g = group(3, 2);
+    let a = &g.address;
+    let with = |b: [u8; 32], y: [u8; 32], group_kem: Vec<u8>, members: Vec<Vec<u8>>| {
+        MultisigAddressPayload::new(
+            Network::Testnet,
+            a.n_total(),
+            a.m_required(),
+            b,
+            y,
+            group_kem,
+            members,
+        )
+        .expect("the address crate stores the points and KEM keys unchecked")
+    };
+    let group_kem = a.group_kem_pubkey().to_vec();
+    let members = a.hybrid_kem_pubkeys().to_vec();
+    // y = 2: not a point.
+    let mut not_a_point = [0u8; 32];
+    not_a_point[0] = 2;
+    // -B: each point prime-order, their sum the identity.
+    let minus_b = (-curve25519_dalek::edwards::CompressedEdwardsY(*a.b_group())
+        .decompress()
+        .unwrap())
+    .compress()
+    .to_bytes();
+    // A low-order X25519 half (u = 0) on the group KEM key.
+    let mut low_order_group = group_kem.clone();
+    low_order_group[..32].fill(0);
+    // An ML-KEM half that does not parse: every coefficient above q.
+    let mut bad_ml_kem = group_kem.clone();
+    bad_ml_kem[32..].fill(0xff);
+    let mut bad_member = members.clone();
+    bad_member[1][32..].fill(0xff);
+
+    let cases = [
+        ("payable", a.clone()),
+        (
+            "order-4 b_group",
+            with([0u8; 32], *a.y_group(), group_kem.clone(), members.clone()),
+        ),
+        (
+            "y_group not a point",
+            with(
+                *a.b_group(),
+                not_a_point,
+                group_kem.clone(),
+                members.clone(),
+            ),
+        ),
+        (
+            "y_group = -b_group",
+            with(*a.b_group(), minus_b, group_kem.clone(), members.clone()),
+        ),
+        (
+            "low-order group X25519",
+            with(*a.b_group(), *a.y_group(), low_order_group, members.clone()),
+        ),
+        (
+            "bad group ML-KEM",
+            with(*a.b_group(), *a.y_group(), bad_ml_kem, members.clone()),
+        ),
+        (
+            "bad member ML-KEM",
+            with(*a.b_group(), *a.y_group(), group_kem.clone(), bad_member),
+        ),
+    ];
+    let tx_key = tx_key();
+    for (name, address) in &cases {
+        let checked = check_group_keys(address);
+        let built =
+            construct_multisig_output(tx_key.output_positions(1).at(0).unwrap(), address, 1, &NET);
+        match (&checked, &built) {
+            (Ok(()), Ok(_)) => assert_eq!(*name, "payable"),
+            (Err(c), Err(b)) => {
+                assert_ne!(*name, "payable");
+                assert_eq!(
+                    core::mem::discriminant(c),
+                    core::mem::discriminant(b),
+                    "{name}: {c} against {b}"
+                );
+            }
+            _ => panic!(
+                "{name}: check {:?} disagrees with construction {:?}",
+                checked.as_ref().err(),
+                built.as_ref().err().map(ToString::to_string)
+            ),
+        }
+    }
+}
+
 /// The receive positive and the spend positive together: every member opens
 /// the output to the same committed form, that form is what the leaf
 /// commits to, and any `m` members' keys make a spend `verify_multisig`
@@ -156,7 +253,16 @@ fn every_member_opens_the_output_and_any_m_can_spend() {
     for (n, m) in [(2u8, 2u8), (3, 2), (5, 3)] {
         let g = group(n, m);
         let index = 1u64;
-        let out = construct_multisig_output(&tx_key(), &g.address, 7_000, index, &NET).unwrap();
+        let out = construct_multisig_output(
+            tx_key()
+                .output_positions(usize::try_from(index).unwrap() + 1)
+                .at(index)
+                .unwrap(),
+            &g.address,
+            7_000,
+            &NET,
+        )
+        .unwrap();
 
         // The solo part: the group sees its own spend point.
         let spend = curve25519_dalek::edwards::CompressedEdwardsY(*g.address.b_group())
@@ -260,7 +366,16 @@ fn the_group_key_recovers_the_output_the_sender_built() {
     let g = group(3, 2);
     let index = 1u64;
     let amount = 7_000;
-    let out = construct_multisig_output(&tx_key(), &g.address, amount, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        amount,
+        &NET,
+    )
+    .unwrap();
     let committed = open_as(
         &g,
         &out,
@@ -307,8 +422,26 @@ fn a_spent_commitment_opens_to_its_mask_at_its_amount_only() {
     let g = group(3, 2);
     let index = 1u64;
     let amount = 7_000;
-    let out = construct_multisig_output(&tx_key(), &g.address, amount, index, &NET).unwrap();
-    let other = construct_multisig_output(&tx_key(), &g.address, amount, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        amount,
+        &NET,
+    )
+    .unwrap();
+    let other = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        amount,
+        &NET,
+    )
+    .unwrap();
     let committed = open_as(
         &g,
         &out,
@@ -338,7 +471,16 @@ fn another_groups_key_does_not_recover_the_output() {
     let g = group(2, 2);
     let other = group(2, 2);
     let index = 0u64;
-    let out = construct_multisig_output(&tx_key(), &g.address, 1, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        1,
+        &NET,
+    )
+    .unwrap();
     let committed = open_as(
         &g,
         &out,
@@ -368,7 +510,13 @@ fn another_groups_key_does_not_recover_the_output() {
 #[test]
 fn member_ciphertexts_never_share_randomness() {
     let g = group(5, 3);
-    let out = construct_multisig_output(&tx_key(), &g.address, 1, 0, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key().output_positions(1).at(0).unwrap(),
+        &g.address,
+        1,
+        &NET,
+    )
+    .unwrap();
     let mut ephemerals: Vec<&[u8]> = out
         .member_kem_ciphertexts
         .iter()
@@ -386,7 +534,13 @@ fn member_ciphertexts_never_share_randomness() {
 #[test]
 fn a_member_cannot_open_another_members_slot() {
     let g = group(3, 2);
-    let out = construct_multisig_output(&tx_key(), &g.address, 1, 0, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key().output_positions(1).at(0).unwrap(),
+        &g.address,
+        1,
+        &NET,
+    )
+    .unwrap();
     let mut view = member_view(&g, 0);
     view.member_index = 1;
     assert_eq!(
@@ -401,13 +555,26 @@ fn a_member_cannot_open_another_members_slot() {
     );
 }
 
-/// A sender that lies about one member's hash is caught: that member sees
-/// its own hash wrong, every other member sees the leaf not open.
+/// A sender that lies about one member's hash is caught. Under a leaf that
+/// commits to the true hashes, every member reaches the same verdict, the
+/// leaf not opening (R-35: the group's checks run first). Under a leaf the
+/// sender computed over the lie, the leaf opens: the member whose hash is
+/// wrong refuses by its own key, and the others accept an output the group
+/// can still spend.
 #[test]
 fn a_lie_about_one_members_hash_is_caught_by_every_member() {
     let g = group(3, 2);
     let index = 2u64;
-    let out = construct_multisig_output(&tx_key(), &g.address, 1, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        1,
+        &NET,
+    )
+    .unwrap();
     let ss = group_ss(&g, &out);
     let key = derive_multisig_key_hashes_key(&ss, index);
     let cipher = ChaCha20Poly1305::new((&*key).into());
@@ -432,14 +599,31 @@ fn a_lie_about_one_members_hash_is_caught_by_every_member() {
         )
         .unwrap();
     let leaf = out.pqc_leaf.entry_bytes();
-    assert_eq!(
-        open_as(&g, &out, index, 1, g.address.n_total(), &lied, &leaf),
-        Err(MultisigReceiveError::MemberKeyHash)
-    );
-    for i in [0, 2] {
+    for i in 0..3 {
         assert_eq!(
             open_as(&g, &out, index, i, g.address.n_total(), &lied, &leaf),
-            Err(MultisigReceiveError::LeafMismatch)
+            Err(MultisigReceiveError::LeafMismatch),
+            "member {i}, the leaf over the true hashes"
+        );
+    }
+
+    let lied_hashes = hashes
+        .chunks_exact(MULTISIG_KEY_HASH_LEN)
+        .map(|h| h.try_into().unwrap())
+        .collect();
+    let committed = MultisigCommittedForm::new(g.address.m_required(), lied_hashes).unwrap();
+    let lied_leaf = pqc_leaf_commitment(&ss, index, &committed.to_bytes())
+        .unwrap()
+        .entry_bytes();
+    assert_eq!(
+        open_as(&g, &out, index, 1, g.address.n_total(), &lied, &lied_leaf),
+        Err(MultisigReceiveError::MemberKeyHash),
+        "the member whose hash is the lie"
+    );
+    for i in [0, 2] {
+        assert!(
+            open_as(&g, &out, index, i, g.address.n_total(), &lied, &lied_leaf).is_ok(),
+            "member {i}, whose hash is true"
         );
     }
 }
@@ -448,7 +632,16 @@ fn a_lie_about_one_members_hash_is_caught_by_every_member() {
 fn a_damaged_entry_or_leaf_is_refused_by_name() {
     let g = group(3, 2);
     let index = 0u64;
-    let out = construct_multisig_output(&tx_key(), &g.address, 1, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        1,
+        &NET,
+    )
+    .unwrap();
     let leaf = out.pqc_leaf.entry_bytes();
     assert!(open_as(
         &g,
@@ -511,7 +704,12 @@ fn a_damaged_entry_or_leaf_is_refused_by_name() {
 fn the_constructor_refuses_bad_inputs() {
     let g = group(2, 2);
     assert!(matches!(
-        construct_multisig_output(&tx_key(), &g.address, 1, 256, &NET),
+        construct_multisig_output(
+            tx_key().output_positions(257).at(256).unwrap(),
+            &g.address,
+            1,
+            &NET
+        ),
         Err(CryptoError::InvalidInput(_))
     ));
 
@@ -520,7 +718,7 @@ fn the_constructor_refuses_bad_inputs() {
     identity[0] = 1;
     let bad = rebuild(&g, identity, g.address.hybrid_kem_pubkeys().to_vec()).unwrap();
     assert!(matches!(
-        construct_multisig_output(&tx_key(), &bad, 1, 0, &NET),
+        construct_multisig_output(tx_key().output_positions(1).at(0).unwrap(), &bad, 1, &NET),
         Err(CryptoError::InvalidKeyMaterial)
     ));
 }
@@ -581,7 +779,16 @@ fn rebuild(
 fn duplicate_decrypted_key_hashes_are_refused() {
     let g = group(3, 2);
     let index = 0u64;
-    let out = construct_multisig_output(&tx_key(), &g.address, 1, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        1,
+        &NET,
+    )
+    .unwrap();
     let ss = group_ss(&g, &out);
     let key = derive_multisig_key_hashes_key(&ss, index);
     let cipher = ChaCha20Poly1305::new((&*key).into());
@@ -640,7 +847,16 @@ fn a_member_signature_verifies_only_as_that_member_over_that_message() {
     let (n, m) = (3u8, 2u8);
     let g = group(n, m);
     let index = 2u64;
-    let out = construct_multisig_output(&tx_key(), &g.address, 9_000, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        9_000,
+        &NET,
+    )
+    .unwrap();
     let leaf = out.pqc_leaf.entry_bytes();
     let committed = open_as(&g, &out, index, 0, n, &out.enc_key_hashes, &leaf).unwrap();
     let msg = SigningPayloadHash::from_bytes([0x21; 64]);
@@ -725,7 +941,16 @@ fn a_member_public_key_is_the_key_it_signs_with() {
     let n = 3u8;
     let g = group(n, 2);
     let index = 1u64;
-    let out = construct_multisig_output(&tx_key(), &g.address, 4_000, index, &NET).unwrap();
+    let out = construct_multisig_output(
+        tx_key()
+            .output_positions(usize::try_from(index).unwrap() + 1)
+            .at(index)
+            .unwrap(),
+        &g.address,
+        4_000,
+        &NET,
+    )
+    .unwrap();
     let msg = SigningPayloadHash::from_bytes([0x31; 64]);
     for i in 0..n {
         let key = multisig_member_public_key(&member_view(&g, i), &own_ciphertext(&out, i, n))

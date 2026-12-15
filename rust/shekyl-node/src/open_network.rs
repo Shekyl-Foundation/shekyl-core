@@ -8,8 +8,8 @@
 //! [`start`] publishes the handshake tip and the relay's sync watch, starts
 //! the [`Network`], then seats the two things that exist only because it
 //! does: chain sync's owner, on the network's timing engine and the
-//! session port, and the submit nudge, which hands a transaction this node
-//! committed to the relay. Departures attach and the producer's network
+//! session port, and the submit engine, whose nudge hands a transaction
+//! the pool admitted from this node to the relay. Departures attach and the producer's network
 //! slot fills before the owner starts, so a departure during that start
 //! reaches the relay.
 //!
@@ -18,22 +18,24 @@
 //! network before it returns. The bridges keep running until the caller
 //! shuts the runtime down; this module does not stop the ingest service.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
-use shekyl_chain_ingest::service::{Alarm, Departed, Door, PoolHealth};
+use shekyl_chain_ingest::service::{Alarm, Door};
 use shekyl_chain_ingest::{ChainRules, ProductionPow, TipChanged};
+use shekyl_chain_rules::DrawableMemo;
 use shekyl_chain_store::store::ChainStore;
 use shekyl_chain_sync::{Declaration, Requesting, SyncState};
+use shekyl_chain_sync_runtime::caps::{advertised_tip, AdvertisedFault};
 use shekyl_chain_sync_runtime::executor::Executor;
-use shekyl_daemon_rpc::submit::RelayNudge;
-use shekyl_mempool::Pool;
-use shekyl_p2p::{CoreSyncData, Network, NetworkParts, NetworkPlan, NodeSync, SupervisorFeeds};
+use shekyl_daemon_rpc::submit::{RelayNudge, SubmitEngine};
+use shekyl_mempool::owner::{DoorMaker, NodeDoor};
+use shekyl_p2p::{AdvertisedTip, Network, NetworkParts, NetworkPlan, NodeSync, SupervisorFeeds};
 use shekyl_relay::owner::{PoolDoor, RelayHandle};
 use shekyl_relay::{OriginPublication as RelayOrigin, TxId};
 use shekyl_transport_layer::Sockets;
 use shekyl_types::TxHash;
 
-use crate::pool_door::{Departures, NodePoolDoor};
+use crate::pool_door::Departures;
 use crate::sync_owner;
 use crate::OpenError;
 
@@ -42,8 +44,7 @@ pub(crate) struct Started {
     pub network: Network,
     pub sync_owner: sync_owner::Held,
     /// Where a transaction this node offers enters the relay: the submit
-    /// shim's commit nudge, and `tx_relay`'s re-offer through the pool
-    /// handle.
+    /// engine's nudge, and `tx_relay`'s re-offer through the pool handle.
     pub stem: RelayNudge,
 }
 
@@ -75,17 +76,11 @@ pub(crate) struct Parts<'a> {
     pub rules: ChainRules,
     pub requesting: Requesting,
     pub declaration: Declaration,
-    /// The pool chain sync reads when a peer asks which transactions this
-    /// node holds. The same pool as [`Self::submit_pool`].
-    pub sync_pool: Arc<Mutex<Pool>>,
     /// The owner's sender. It is the only publisher of the node's sync watch.
     pub sync_state: tokio::sync::watch::Sender<SyncState>,
-    /// The pool the submit shim admits into.
-    pub submit_pool: Arc<Mutex<Pool>>,
-    pub pool_health: PoolHealth,
-    /// Shown transactions the relay did not take are marked here.
-    pub nudge_door: Arc<NodePoolDoor>,
-    pub departed: Departed,
+    /// What makes the pool's doors: the submit engine's, one for each RPC
+    /// connection.
+    pub pool_doors: DoorMaker,
     /// An offline node has no relay to hand a committed transaction to.
     pub offline: bool,
 }
@@ -118,15 +113,18 @@ pub(crate) fn start(parts: Parts<'_>) -> Result<Started, OpenError> {
         rules,
         requesting,
         declaration,
-        sync_pool,
         sync_state,
-        submit_pool,
-        pool_health,
-        nudge_door,
-        departed,
+        pool_doors,
         offline,
     } = parts;
-    let (tip, node_sync) = publish_watches(runtime, tips.clone(), sync);
+    let (tip, node_sync) = publish_watches(
+        runtime,
+        Arc::clone(&store),
+        rules,
+        tips.clone(),
+        sync,
+        pool_doors.node(),
+    )?;
     let (sync_port, inbound) = shekyl_chain_sync_runtime::port::port();
     let network = Network::start(NetworkParts {
         plan,
@@ -154,7 +152,6 @@ pub(crate) fn start(parts: Parts<'_>) -> Result<Started, OpenError> {
         rules,
         requesting,
         declaration,
-        pool: sync_pool,
         inbound,
         state: sync_state,
     }) {
@@ -167,16 +164,13 @@ pub(crate) fn start(parts: Parts<'_>) -> Result<Started, OpenError> {
             return Err(error);
         }
     };
-    let stem = stem_entry(network.relay().clone(), nudge_door, offline);
-    install_submit(Submit {
-        store,
+    let stem = stem_entry(network.relay().clone(), pool_doors.node(), offline);
+    install_submit(
+        &pool_doors,
         rules,
-        pool: submit_pool,
-        health: pool_health,
-        relay: network.relay().clone(),
-        stem: Arc::clone(&stem),
-        departed,
-    });
+        network.relay().clone(),
+        Arc::clone(&stem),
+    );
     Ok(Started {
         network,
         sync_owner,
@@ -185,59 +179,82 @@ pub(crate) fn start(parts: Parts<'_>) -> Result<Started, OpenError> {
 }
 
 /// The handshake's tip and the relay's reading of chain sync, each kept
-/// current on `runtime` for as long as the runtime runs.
+/// current on `runtime` for as long as the runtime runs. The pool is told
+/// each turn behind and back (A4): while behind, relayed offers wait at the
+/// owner and are not judged.
+///
+/// The advertised tip and the section caps the readers apply are read from
+/// one snapshot each time the tip moves ([`advertised_tip`]), so a session never
+/// holds a tip with the caps of another. A tip whose caps do not read is
+/// not published: the sessions keep the last pair, and the next tip
+/// change reads again.
+///
+/// # Errors
+///
+/// [`OpenError::Store`] or [`OpenError::Caps`] when the first pair does not
+/// read: no session may start without caps.
 fn publish_watches(
     runtime: &shekyl_runtime::Pool,
+    store: Arc<ChainStore>,
+    rules: ChainRules,
     mut tips: tokio::sync::watch::Receiver<TipChanged>,
     mut sync: tokio::sync::watch::Receiver<SyncState>,
-) -> (
-    tokio::sync::watch::Receiver<CoreSyncData>,
-    tokio::sync::watch::Receiver<NodeSync>,
-) {
-    let (tip_tx, tip) = tokio::sync::watch::channel(core_sync_data(tips.borrow_and_update().tip));
+    pool: NodeDoor,
+) -> Result<
+    (
+        tokio::sync::watch::Receiver<AdvertisedTip>,
+        tokio::sync::watch::Receiver<NodeSync>,
+    ),
+    OpenError,
+> {
+    let mut memo = DrawableMemo::new();
+    tips.borrow_and_update();
+    let first = advertised_tip(&store, &rules, &mut memo).map_err(OpenError::from)?;
+    let (tip_tx, tip) = tokio::sync::watch::channel(first);
     runtime.spawn(async move {
         while tips.changed().await.is_ok() {
-            let tip = tips.borrow_and_update().tip;
-            tip_tx.send_replace(core_sync_data(tip));
+            // The published value only wakes this task: the tip read is
+            // the snapshot's, the one the caps are read from.
+            tips.borrow_and_update();
+            match advertised_tip(&store, &rules, &mut memo) {
+                Ok(next) => {
+                    tip_tx.send_replace(next);
+                }
+                Err(fault) => {
+                    tracing::error!(
+                        ?fault,
+                        "the tip's section caps did not read: the last tip and caps stay advertised"
+                    );
+                }
+            }
         }
     });
-    let (node_sync_tx, node_sync) =
-        tokio::sync::watch::channel(node_sync_of(*sync.borrow_and_update()));
+    let first = node_sync_of(*sync.borrow_and_update());
+    pool.set_behind(first == NodeSync::Unsynchronised);
+    let (node_sync_tx, node_sync) = tokio::sync::watch::channel(first);
     runtime.spawn(async move {
         while sync.changed().await.is_ok() {
             let state = node_sync_of(*sync.borrow_and_update());
-            node_sync_tx.send_if_modified(|current| {
+            let changed = node_sync_tx.send_if_modified(|current| {
                 let changed = *current != state;
                 *current = state;
                 changed
             });
+            if changed {
+                pool.set_behind(state == NodeSync::Unsynchronised);
+            }
         }
     });
-    (tip, node_sync)
+    Ok((tip, node_sync))
 }
 
-/// The chain tip as the handshake and timed sync carry it
-/// (`CORE_SYNC_DATA`). No tip is the empty claim: height zero, no work.
-fn core_sync_data(tip: Option<shekyl_chain_ingest::ChainTip>) -> CoreSyncData {
-    tip.map_or(
-        CoreSyncData {
-            current_height: 0,
-            cumulative_difficulty: 0,
-            cumulative_difficulty_top64: 0,
-            top_id: [0; 32],
-        },
-        |tip| {
-            let wide = tip.cumulative_difficulty.to_raw();
-            CoreSyncData {
-                current_height: tip.count.to_raw(),
-                cumulative_difficulty: u64::try_from(wide & u128::from(u64::MAX))
-                    .expect("masked to the low 64 bits"),
-                cumulative_difficulty_top64: u64::try_from(wide >> 64)
-                    .expect("a u128 shifted by 64 fits"),
-                top_id: tip.top_id.to_bytes(),
-            }
-        },
-    )
+impl From<AdvertisedFault> for OpenError {
+    fn from(fault: AdvertisedFault) -> Self {
+        match fault {
+            AdvertisedFault::Store(error) => Self::Store(error),
+            AdvertisedFault::Caps(fault) => Self::Caps(format!("{fault:?}")),
+        }
+    }
 }
 
 /// The relay owner's reading of chain sync's state: it relays what it
@@ -249,17 +266,6 @@ const fn node_sync_of(state: SyncState) -> NodeSync {
             NodeSync::Unsynchronised
         }
     }
-}
-
-/// The submit shim's relay hook, installed for the process.
-struct Submit {
-    store: Arc<ChainStore>,
-    rules: ChainRules,
-    pool: Arc<Mutex<Pool>>,
-    health: PoolHealth,
-    relay: RelayHandle,
-    stem: RelayNudge,
-    departed: Departed,
 }
 
 fn facts_origin(
@@ -276,9 +282,9 @@ fn facts_origin(
 
 /// The stem entry: a transaction this node offers is handed to the relay
 /// owner, which plans it as a local origin.
-fn stem_entry(relay: RelayHandle, door: Arc<NodePoolDoor>, offline: bool) -> RelayNudge {
+fn stem_entry(relay: RelayHandle, pool: NodeDoor, offline: bool) -> RelayNudge {
     if offline {
-        return offline_stem_entry(door);
+        return offline_stem_entry(pool);
     }
     Arc::new(move |txid: &TxHash, blob: &[u8]| {
         // The relay owner takes it before the zone plans on its strand,
@@ -289,7 +295,7 @@ fn stem_entry(relay: RelayHandle, door: Arc<NodePoolDoor>, offline: bool) -> Rel
         let taken =
             !blob.is_empty() && relay.relay_local(TxId::from_bytes(txid.to_bytes()), blob.to_vec());
         if !taken {
-            door.note_shown(*txid);
+            pool.shown(*txid);
         }
     })
 }
@@ -297,34 +303,18 @@ fn stem_entry(relay: RelayHandle, door: Arc<NodePoolDoor>, offline: bool) -> Rel
 /// The stem entry of a node with no network: it has nothing to hide from,
 /// so every transaction it offers is shown at once (RX-2, Rick
 /// 2026-10-29).
-pub(crate) fn offline_stem_entry(door: Arc<NodePoolDoor>) -> RelayNudge {
-    Arc::new(move |txid: &TxHash, _: &[u8]| door.note_shown(*txid))
+pub(crate) fn offline_stem_entry(pool: NodeDoor) -> RelayNudge {
+    Arc::new(move |txid: &TxHash, _: &[u8]| pool.shown(*txid))
 }
 
-fn install_submit(submit: Submit) {
-    let Submit {
-        store,
-        rules,
-        pool,
-        health,
-        relay,
-        stem,
-        departed,
-    } = submit;
+/// The submit engine, installed for the process: every RPC connection
+/// makes its door at the pool from `doors`, and a transaction the pool
+/// admitted from this node is nudged into the relay's stem.
+fn install_submit(doors: &DoorMaker, rules: ChainRules, relay: RelayHandle, stem: RelayNudge) {
+    let origins: shekyl_daemon_rpc::submit::OriginHold =
+        Arc::new(move |txid: &TxHash| facts_origin(&relay, txid));
     shekyl_daemon_rpc::submit::install_production(
-        shekyl_daemon_rpc::submit::RustPoolShim::new(
-            shekyl_daemon_rpc::submit::StoreChain::new(store, Arc::new(crate::RulesOf(rules))),
-            pool,
-            shekyl_chain_rules::AdmissionPolicy::GENESIS,
-            crate::wall_now,
-            rules.trust().network_id(),
-        )
-        .retiring(Arc::new(move |fault| health.retire(fault)))
-        .observing_origin({
-            let relay = relay.clone();
-            Arc::new(move |txid: &TxHash| facts_origin(&relay, txid))
-        })
-        .nudging(stem)
-        .departing(departed),
+        doors.clone(),
+        SubmitEngine::new(rules.trust().network_id(), Some(origins), Some(stem)),
     );
 }

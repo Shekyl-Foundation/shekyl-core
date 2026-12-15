@@ -22,7 +22,7 @@
 # Rust build.
 #
 # Clippy posture mirrors rust-audit-test.yml's rust-audit-and-test job:
-#   - toolchain pinned to rust/rust-toolchain.toml (1.94.0), not @stable
+#   - toolchain pinned to rust/rust-toolchain.toml (1.97.1), not @stable
 #   - `-D warnings` only on the clippy argv (`-- -D warnings`), NOT via
 #     job-level RUSTFLAGS (that promotes rustc warnings in path deps
 #     like helioselene into hard errors that main CI intentionally
@@ -90,7 +90,7 @@ jobs:
       # (advisory canary lives in rust-stable-canary.yml, dispatch-only
       # until `cargo +stable fmt --check` is green).
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.94.0
+        uses: dtolnay/rust-toolchain@1.97.1
         with:
           components: clippy
 

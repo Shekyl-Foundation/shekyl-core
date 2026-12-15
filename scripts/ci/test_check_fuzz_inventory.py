@@ -50,7 +50,8 @@ version = "0.1.0"
 """
 
 WORKFLOW = (
-    "jobs:\n  scope:\n    steps:\n      - run: python3 scripts/ci/check_fuzz_inventory.py --matrix\n"
+    "jobs:\n  scope:\n    steps:\n"
+    '      - run: CHANGED_FILE="$changed_file" python3 scripts/ci/check_fuzz_inventory.py --matrix\n'
     "      - run: python3 scripts/ci/check_fuzz_inventory.py --floors\n"
 )
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -61,11 +62,17 @@ FLOORS = (
     f"shekyl-a/fuzz_one\t182\t43772973669\t{COMMIT}\t180\t43772976347\t90\n"
 )
 FUZZ_WORKFLOW_TEXT = (
+    "on:\n  workflow_call:\n"
+    "jobs:\n  fuzz-targets:\n    steps:\n"
+    "      - run: python3 scripts/ci/check_fuzz_inventory.py --plan\n"
+)
+FUZZ_CALLER_TEXT = (
     "on:\n  schedule:\n"
     '    - cron: "17 15 * * *"\n'
     '    - cron: "17 19 * * 0"\n'
-    "jobs:\n  fuzz-targets:\n    steps:\n"
-    "      - run: python3 scripts/ci/check_fuzz_inventory.py --plan\n"
+    "jobs:\n  dev:\n    with:\n"
+    "      cadence: ${{ github.event.schedule == '17 15 * * *' && 'nightly' "
+    "|| github.event.schedule == '17 19 * * 0' && 'weekly' || '' }}\n"
 )
 # The planted trees' weekly run: the one target they have.
 WEEKLY = ("shekyl-a/fuzz_one",)
@@ -96,6 +103,7 @@ def tree(
     lock=True,
     workflow=WORKFLOW,
     fuzz_workflow=FUZZ_WORKFLOW_TEXT,
+    fuzz_caller=FUZZ_CALLER_TEXT,
     seeds=(),
     fuzz=True,
     floors=FLOORS,
@@ -115,6 +123,8 @@ def tree(
         write(root, gate.WORKFLOW, workflow)
     if fuzz_workflow is not None:
         write(root, gate.FUZZ_WORKFLOW, fuzz_workflow)
+    if fuzz_caller is not None:
+        write(root, gate.FUZZ_CALLER, fuzz_caller)
     if floors is not None:
         write(root, gate.FLOORS, floors)
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
@@ -226,18 +236,37 @@ def selftest() -> int:
     )
     r.expect(
         "a cron the planner does not run", 1, "declares the cron '0 3 * * *'",
-        fuzz_workflow=FUZZ_WORKFLOW_TEXT.replace(
+        fuzz_caller=FUZZ_CALLER_TEXT.replace(
             '    - cron: "17 19 * * 0"\n',
             '    - cron: "17 19 * * 0"\n    - cron: "0 3 * * *"\n',
         ),
     )
     r.expect(
         "the nightly cron missing", 1, "does not declare the cron '17 15 * * *'",
-        fuzz_workflow=FUZZ_WORKFLOW_TEXT.replace('    - cron: "17 15 * * *"\n', ""),
+        fuzz_caller=FUZZ_CALLER_TEXT.replace('    - cron: "17 15 * * *"\n', ""),
+    )
+    r.expect("no caller", 1, "schedule-fuzz-nightly.yml is missing: nothing schedules", fuzz_caller=None)
+    r.expect(
+        "a caller that hands the weekly cron over as the nightly run", 1,
+        "does not hand the cron '17 19 * * 0' to the workflow as the weekly run",
+        fuzz_caller=FUZZ_CALLER_TEXT.replace("&& 'weekly'", "&& 'nightly'"),
+    )
+    r.expect(
+        "a cron left in the workflow, where the schedule runs main's copy over dev", 1,
+        "fuzz-nightly.yml declares the cron '17 15 * * *'",
+        fuzz_workflow=FUZZ_WORKFLOW_TEXT.replace(
+            "on:\n  workflow_call:\n", 'on:\n  workflow_call:\n  schedule:\n    - cron: "17 15 * * *"\n'
+        ),
     )
     r.expect(
         "a compile workflow that does not check the floors", 1, "does not check the coverage floors",
-        workflow="jobs:\n  scope:\n    steps:\n      - run: python3 scripts/ci/check_fuzz_inventory.py --matrix\n",
+        workflow="jobs:\n  scope:\n    steps:\n"
+        '      - run: CHANGED_FILE="$changed_file" python3 scripts/ci/check_fuzz_inventory.py --matrix\n',
+    )
+    r.expect(
+        "a compile workflow that hands the changed paths over in the environment", 1,
+        "does not hand `--matrix` its changed paths in the file",
+        workflow=WORKFLOW.replace('CHANGED_FILE="$changed_file"', 'CHANGED="$changed"'),
     )
     row = "shekyl-a/fuzz_one\t{cov}\t{run}\t{commit}\t{second}\t{second_run}\t{tolerance}\n"
 
@@ -315,6 +344,7 @@ def selftest() -> int:
     expect_resolved("the weekly cron is the weekly run", gate.WEEKLY_CRON, "", "weekly")
     expect_resolved("a dispatch names the nightly run", "", "nightly", "nightly")
     expect_resolved("a dispatch names the weekly run", "", "weekly", "weekly")
+    expect_resolved("a call's cadence names the weekly run", "", "weekly", "weekly")
     expect_resolved("a foreign cron is refused", "0 3 * * *", "", "error: the schedule '0 3 * * *' is not a fuzz run")
     expect_resolved("a dispatch with no plan is refused", "", "", "error: a dispatch names its plan, nightly or weekly")
     with tempfile.TemporaryDirectory() as raw:
@@ -361,6 +391,27 @@ def selftest() -> int:
     r.expect_matrix("the workspace lockfile reaches every harness", "none", ["rust/Cargo.lock"], ["shekyl-a"])
     r.expect_matrix("the workflow reaches every harness", "none", [gate.WORKFLOW], ["shekyl-a"])
     r.expect_matrix("a classifier that says all", "all", [], ["shekyl-a"])
+    # The changed paths come from a file of any size: a release pull
+    # request's diff against `main` listed 216,208 bytes of paths, past the
+    # 128 KiB Linux allows one environment string.
+    with tempfile.TemporaryDirectory() as raw:
+        listed_paths = [f"rust/shekyl-a/src/module_{i:05}/file_with_a_long_name.rs" for i in range(6000)]
+        big = Path(raw) / "changed"
+        big.write_text("\n".join(listed_paths) + "\n", encoding="utf-8")
+        got = gate.changed_paths(str(big))
+        if big.stat().st_size <= 128 * 1024 or got != listed_paths:
+            r.failures.append(f"changed_paths over {big.stat().st_size} bytes: {len(got)} of {len(listed_paths)}")
+        else:
+            r.passed += 1
+        if gate.changed_paths(None) != [] or gate.changed_paths("") != []:
+            r.failures.append("changed_paths with no file named is not the empty change")
+        else:
+            r.passed += 1
+        try:
+            gate.changed_paths(str(Path(raw) / "absent"))
+            r.failures.append("changed_paths read a file that is not there as the empty change")
+        except gate.GateError:
+            r.passed += 1
     if r.failures:
         print("SELFTEST FAIL:")
         for failure in r.failures:

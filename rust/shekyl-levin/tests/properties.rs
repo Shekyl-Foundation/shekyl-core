@@ -14,14 +14,20 @@ use shekyl_levin::{
     fragmented_notify, invoke, noise_notify, notify, response, BucketReader, Received, HEADER_SIZE,
 };
 
+#[path = "support/caps.rs"]
+mod caps;
+
 /// After PWD-B3a, `notify` / `invoke` / `response` are dispatch (Q or S), so
 /// an arbitrary `u32` command is connection-fatal at ingress. Sample from
 /// defined commands whose table cap is above the generated payload sizes;
-/// the handshake's derived cap would fail 0..8192.
-const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2009, 2010];
+/// the handshake's derived cap would fail 0..8192, and the missing-
+/// transactions request's (2009, 2,536 bytes) would fail 0..4096.
+const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2010, 2018];
 
-/// Feed a byte stream to a fresh reader in chunks of at most `chunk` bytes,
-/// pulling messages as they complete.
+/// Feed a byte stream to a fresh reader on an established session in
+/// chunks of at most `chunk` bytes, pulling messages as they complete.
+/// Before the session every bucket is held to the handshake's cap, which
+/// these payloads pass.
 ///
 /// The builders under test emit exactly one logical message, so this returns
 /// `Option` rather than a `Vec`: collecting into a growable batch is the
@@ -30,6 +36,7 @@ const WIDE_CAP_COMMANDS: &[u32] = &[2002, 2008, 2009, 2010];
 /// Any second message is a failure, not an extra element.
 fn read_chunked(stream: &[u8], chunk: usize) -> Option<Received> {
     let mut reader = BucketReader::new();
+    reader.complete_handshake(caps::session());
     let mut got = None;
     for piece in stream.chunks(chunk) {
         reader.feed(piece).expect("stream within limits");
@@ -99,7 +106,8 @@ proptest! {
     /// bucket (`length` covers the padding in that case — C++ parity).
     #[test]
     fn fragmented_notify_roundtrips_at_noise_granularity(
-        command in prop::sample::select(WIDE_CAP_COMMANDS),
+        // A train carries the transaction notice and nothing else (PWD-B12).
+        command in Just(2002u32),
         payload in proptest::collection::vec(any::<u8>(), 0..8192),
         noise_size in (HEADER_SIZE * 2)..2048usize,
         chunk in 1usize..512,

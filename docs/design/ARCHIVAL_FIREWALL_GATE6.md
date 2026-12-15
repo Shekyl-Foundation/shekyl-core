@@ -77,7 +77,7 @@
 
 **GF-1-carve resolved (2026-06-16):** bond-debit authority is a dedicated `bond_spend_pk` (gate-4
 §3.5 step 5 / §4.1 / §3.4.1; §9.3 labels), not the account identity key. Per
-[`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc),
+[`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc),
 adversarial rounds run before Stage 3 `StakeEngine` production code.
 
 **Global PQC policy:** Hybrid genesis stack (Ed25519 + ML-DSA-65 spend auth; X25519 +
@@ -416,9 +416,12 @@ on-chain anchor ([`ARCHIVAL_BOND_GATE4.md`](ARCHIVAL_BOND_GATE4.md)). Off-chain 
   drain) + create `P_new` (fresh `JoinMarket`): two independent lifecycle ops, **no bond migration**
   (S-5, §10.12). It provides **correlation, not decorrelation** (T-A1 portfolio re-linkage), which
   is exactly why **long-lived `P` is the committed architecture** (S-5). `p_slot` (§9.2) derives a
-  *fresh* persona — **not** a rotation of an existing one; the sim's step-0 "over-enumeration (new
-  slot; burn old)" is that same unlink-relink (reversion: per-root subkey only, never
-  cross-authorizing master — [`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md) §*Step 0*).
+  *fresh* persona — **not** a rotation of an existing one, and **not** a genesis reserve slot.
+  The 2026-06 step-0 close called unlink-and-relink "over-enumeration (new slot; burn old)",
+  with a per-root subkey as the only reversion and never a cross-authorizing master
+  ([`STAKER_ARCHIVAL_SIM.md`](STAKER_ARCHIVAL_SIM.md) §*Step 0*). **The genesis reserve list
+  that close described is REJECTED 2026-12-09.** `p_slot` stays the wallet's derivation index
+  for the next persona.
 
 ---
 
@@ -558,8 +561,11 @@ artifact where one exists.
       [`kat_archival_p_derive_v1.rs`](../../rust/shekyl-crypto-pq/tests/kat_archival_p_derive_v2.rs).
 - [ ] Pin off-chain announce/backing presentation wire (daemon + wallet). **R2 transport half
       pinned** (GF-5 broadcast, §10.5 / §10.13); the *wire* half is the residual (§10.13 carry).
-- [ ] Pin rotation ceremony (over-enumeration; holdings/bond migration). **→ R3** (§11; §2.3 P2B-1
-      two-rotation split + `p_slot` over-enumeration already pinned, §9.2).
+- [ ] Pin the persona-replacement ceremony (a new `CompleteTree` bond at the next
+      `p_slot`, then a release of the old one). **→ R3** (§11; §2.3 P2B-1
+      two-rotation split + the `p_slot` derivation already pinned, §9.2). The
+      genesis reserve list that the 2026-06 close called over-enumeration is
+      REJECTED 2026-12-09.
 - [x] Pin network rendezvous requirement for production archival serving — **R2** (§10.2 heavy-path
       onion-rendezvous, no clearnet fallback; §10.9 isolation). **code:** partial, inert (2d-2).
 - [ ] Pin wallet defaults: emission batching, drain decorrelation, bond-funding ramp
@@ -603,13 +609,15 @@ artifact where one exists.
 ```text
 master_seed_64   // wallet file — same as principal ([account.rs](../../rust/shekyl-crypto-pq/src/account.rs))
 network          // the network (NI-R7: no seed format) — same salt_for() as principal
-p_slot: u32      // rotation slot; genesis default 0; increment on pure over-enumeration rotation
+p_slot: u32      // wallet derivation index; the next persona is the next index, starting at 0
 ```
 
-**Slot rule:** `p_slot` is wallet-persisted stake metadata (not consensus). Rotation burns the
-old slot's operational use and derives `P_new` at `p_slot' = p_slot + 1` (or next free slot
-per wallet policy — numeric rule pinned at implementation; minimum requirement: **new slot ⇒
-new keys**). Consensus sees only the resulting `P_canonical_id`.
+**Slot rule:** `p_slot` is wallet-persisted stake metadata (not consensus), and it is not a
+genesis reserve slot. Replacing a persona burns the old index's operational use and derives
+`P_new` at `p_slot' = p_slot + 1` (or the next free index per wallet policy — numeric
+rule pinned at implementation; minimum requirement: **new index ⇒ new keys**). Consensus
+sees only the resulting `P_canonical_id`. The genesis reserve list is REJECTED 2026-12-09
+(§3).
 
 ### 9.3 HKDF pipeline (mirrors `account.rs`)
 
@@ -1086,7 +1094,7 @@ exact workspace version, `onion-service-service` (+ `vanguards`, + `restricted-d
 feature plumbing, MSRV vs. workspace, and the **`launch_onion_service_with_hsid` key-injection
 API shape** (load-bearing for §10.7). **Embed-vs-external (Fork #1) is therefore decidable in
 Round 2** — embed Arti, Rust-canonical per
-[`20-rust-vs-cpp-policy.mdc`](../completed/RULE_20_RUST_VS_CPP.md) — **conditional on**
+[`RULE_20_RUST_VS_CPP.md`](../completed/RULE_20_RUST_VS_CPP.md) — **conditional on**
 that at-source pin, with the external-daemon-over-SOCKS fallback held as the reversion clause
 ([`21-reversion-clause-discipline.mdc`](../../.cursor/rules/21-reversion-clause-discipline.mdc))
 if the at-source check fails.
@@ -1802,7 +1810,7 @@ Engine claim orchestrator returns the assembled reply **unbroadcast** (`claim_or
 `shekyl-standoff` exposes `draw_entry_gap` only; there is **no `draw_exit_gap` and no claim-jitter
 symbol** anywhere under `rust/`, and `ARCHIVAL_TIMING_CONSTANTS.md` §7 still lists "Emission jitter —
 ± fraction of `SEB`" as unlanded. This is therefore a **pre-code structural pin** — arm the mechanism
-before the identifier exists (the M1 discipline; [`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc)).
+before the identifier exists (the M1 discipline; [`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)).
 (UPDATE 2026-07-16: `draw_exit_gap` now exists — F-D3, §12.5, `shekyl-standoff/src/exit.rs` —
 but it is the *exit-seam* draw, not GF-10's claim jitter; the claim-jitter symbol remains absent
 and this pin's status is unchanged. UPDATE 2026-07-17: `draw_exit_gap` deleted with the F-D4
@@ -1931,8 +1939,10 @@ it is a distinct timing surface → routed to the **S-2 exposure ledger** (R5), 
 - **Rotation network leg → pinned in R2.** `P_new` must not share principal clearnet path (§4
   invariant 4): HS key `p_slot`-bound + seed-derived (§10.7), independent guards + restore-flow
   non-co-activation (§10.9). R3 owns only the *timing/portfolio* face of rotation.
-- **`p_slot` over-enumeration ceremony** — two-rotation split (backing-UTXO vs. `P` pseudonym
-  rotation) + `new slot ⇒ new keys` pinned (§3, §9.2).
+- **`p_slot` derivation** — two-rotation split (backing-UTXO vs. `P` pseudonym
+  replacement) + `new index ⇒ new keys` pinned (§3, §9.2). The 2026-06 name
+  "over-enumeration ceremony" described a genesis reserve list; that list is
+  REJECTED 2026-12-09.
 - **Epoch batching + `W` vs cap (GF-11, no new pin)** — `MAX_SETTLEMENT_EPOCHS_PER_EMISSION = 15`
   blunts drip cadence; `W = 26 > 15` so the **batch cap binds** — a `P` cannot widen its claim window
   to the forfeiture horizon to thin its fingerprint (§2.3). Consensus fact, not a lever R3 spends.
@@ -2454,7 +2464,7 @@ The build lands only the piece that lives in `shekyl-core`:
 
   **UPDATE 2026-07-19: the drain-send subsystem design round OPENED** —
   [`ARCHIVAL_DRAIN_SEND_FD2.md`](ARCHIVAL_DRAIN_SEND_FD2.md) (scoping —
-  review rounds 1–4 applied, DS-1…DS-7; rule 26 cited). The round scopes the
+  review rounds 1–4 applied, DS-1…DS-7; rule 126 cited). The round scopes the
   three layers above against
   the verified substrate (gui-wallet `dev` is engine-first — `EngineSession`
   embeds `engine-core::Engine` and starts `start_pscan_if_staker` on open,

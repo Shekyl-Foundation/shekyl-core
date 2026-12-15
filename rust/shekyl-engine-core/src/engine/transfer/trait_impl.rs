@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::future::Future;
 
 use shekyl_curve_tree::{BlockHash, BlockHeight, CurveTreeRoot, ReferenceBlock};
+
+use super::super::curve_tree_actor::CurveTreeHandleError;
 use shekyl_engine_state::LedgerBlock;
 
 use super::super::diagnostics::{
@@ -18,18 +20,24 @@ use super::super::dispatch_durability::{commit_release, LedgerCommit};
 use super::super::error::{PendingTxError, SendError, SignerError, SubmitError};
 use super::super::fee_estimator::FeeEstimator;
 use super::super::fee_snapshot::FeeSnapshotSource;
+use super::super::held_sends::{carried_inputs_free, unheld_standing, UnheldSend};
 use super::super::output_selector::OutputSelector;
-use super::super::pending::{PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest};
+use super::super::pending::{
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
+};
 use super::super::signer::{Signer, TransferSigningContext};
 use super::super::signing_assembly::assemble_tx_to_sign;
+use super::super::spend_readiness::{unserved, Unserved};
 use super::super::submit_lifecycle::{HeldSendFact, ReleasePersistence, WatchdogHost};
 use super::super::submit_watchdog::{self, HeldSubmit};
 use super::super::traits::{LedgerEngine, PendingTxEngine};
 use super::super::transaction_submitter::TransactionSubmitter;
-use super::engine::{BuildReservationCleanup, BuildSelected, LocalPendingTx};
+use super::engine::{BuildSelected, LocalPendingTx};
+use super::reservation_cleanup::BuildReservationCleanup;
 use super::support::{
     build_error_kind, emit_build_failed, fail_build_after_attempted,
-    map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, TreeSpendGate,
+    map_curve_tree_handle_error_for_send, map_fee_estimator_error, map_signer_error, sign_fault_of,
+    TreeSpendGate,
 };
 use super::types::{RescanRequest, Stage1LedgerSpendableAccess};
 
@@ -79,6 +87,34 @@ where
         LocalPendingTx::held_bytes_for(self, tx_hash)
     }
 
+    fn unheld_send(&self, tx_hash: &TxHash) -> UnheldSend {
+        self.ledger.with_wallet_ledger(|wallet| {
+            match wallet.send_journal.rows.get(&tx_hash.to_bytes()) {
+                None => UnheldSend::Unknown,
+                Some(row) => unheld_standing(
+                    row.state,
+                    carried_inputs_free(row, &wallet.ledger.transfers),
+                ),
+            }
+        })
+    }
+
+    fn stop_resubmits(&self, tx_hash: TxHash) -> bool {
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .insert(tx_hash)
+    }
+
+    fn resubmits_stopped(&self, tx_hash: &TxHash) -> bool {
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .contains(tx_hash)
+    }
+
     fn prune_settled_send_bytes(&self) {
         LocalPendingTx::prune_settled_send_bytes(self);
     }
@@ -99,11 +135,13 @@ where
     }
 
     fn release_alarms(&self, live: &HashSet<TxHash>) {
-        self.state
-            .lock()
-            .expect("pending-tx state lock poisoned")
+        let mut state = self.state.lock().expect("pending-tx state lock poisoned");
+        state
             .raised_alarms
             .retain(|tx_hash, _| live.contains(tx_hash));
+        state
+            .resubmits_stopped
+            .retain(|tx_hash| live.contains(tx_hash));
     }
 
     fn clear_alarm(&self, tx_hash: &TxHash) {
@@ -149,11 +187,12 @@ where
         // State first, then the ledger. A build holds the state lock
         // across a ledger read, so the reverse order deadlocks behind a
         // writer waiting on that read.
-        let (session, alarms) = {
+        let (session, alarms, stopped) = {
             let state = self.state.lock().expect("pending-tx state lock poisoned");
             (
                 state.dispatched_this_session.clone(),
                 state.raised_alarms.clone(),
+                state.resubmits_stopped.clone(),
             )
         };
         self.ledger.with_wallet_ledger(|wallet| {
@@ -169,6 +208,7 @@ where
                         sent_height: row.dispatched_at_height,
                         has_bytes: row.tx_bytes.is_some(),
                         dispatched_this_session: session.contains(&tx_hash),
+                        resubmits_stopped: stopped.contains(&tx_hash),
                         latched: alarms.get(&tx_hash).copied(),
                     }
                 })
@@ -179,6 +219,11 @@ where
     fn adopt_into_session(&self, tx_hash: TxHash) {
         LocalPendingTx::adopt_into_session(self, tx_hash);
         self.clear_alarm(&tx_hash);
+        self.state
+            .lock()
+            .expect("pending-tx state lock poisoned")
+            .resubmits_stopped
+            .remove(&tx_hash);
     }
 
     fn emit(&self, event: PendingTxDiagnostic) {
@@ -259,23 +304,27 @@ where
         let fee_snapshot = self.fee_snapshot_source.fetch().await.map_err(|err| {
             fail_build_after_attempted(self.sink.as_ref(), map_fee_estimator_error(&err))
         })?;
-        // CT-5 §3.2.1 D1/D3 (commit 4b): read the curve-tree resume cursor
-        // *before* the synchronous selection so the spendable set is gated on
-        // `min(synced_height, tree_cursor)`. This is the only `.await` the gate
-        // needs — `build_assemble_sync` then runs entirely under the state lock
-        // with the cursor snapshot in hand. A failed read is the hard-failure
-        // path (`CurveTreeUnavailable`), distinct from the benign "tree behind"
-        // lag the gate itself surfaces (`SpendUnavailableRebuilding`).
+        // CT-5 §3.2.1 D1/D3, `CA-7`: read what the curve tree can serve,
+        // the heights its ring anchors and the outputs it holds resolved, in one actor
+        // round-trip *before* the synchronous selection. This is the only
+        // `.await` the gate needs — `build_assemble_sync` then runs entirely
+        // under the state lock with the snapshot in hand. A failed read is the
+        // hard-failure path (`CurveTreeUnavailable`), distinct from the benign
+        // "tree behind" lag the gate itself surfaces
+        // (`SpendUnavailableRebuilding`). The spend path neither registers nor
+        // rebuilds, so an output the refresh has not registered and resolved
+        // is left out of the selection and counted with the rebuild's money.
         let tree_gate = match &self.curve_tree {
             None => TreeSpendGate::Unenforced,
             Some(handle) => {
-                let covered_through = handle.ingested_tip_height().await.map_err(|err| {
+                let fail = |err: &CurveTreeHandleError| {
                     fail_build_after_attempted(
                         self.sink.as_ref(),
-                        map_curve_tree_handle_error_for_send(&err),
+                        map_curve_tree_handle_error_for_send(err),
                     )
-                })?;
-                TreeSpendGate::Enforced { covered_through }
+                };
+                let readiness = handle.spend_readiness().await.map_err(|e| fail(&e))?;
+                TreeSpendGate::Enforced(readiness)
             }
         };
         // CT-5b §3.2 / CT-5c: bind the reference block the proof anchors to and
@@ -288,21 +337,17 @@ where
         // synchronous selection classifies the condition (`WalletTooYoungToSpend`
         // / `SpendUnavailableRebuilding`) or, with no tree, the assembly step
         // below refuses (a spend requires the curve tree — no synthetic
-        // fallback). The depth sizes the FCMP++ proof weight for fee estimation;
-        // its `1` default is inert because those unresolved cases never assemble.
+        // fallback). The depth sizes the input limit. Unresolved, and a tree
+        // with nothing to spend, are `None`: selection uses the count cap and
+        // does not invent a spend depth.
         // One horizon for the build (A17): the reference it binds and the
         // classifier that picks its candidates both come from this tip.
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
             self.ledger.with_ledger_block(LedgerBlock::height),
         );
-        let (reference, tree_depth) = match &self.curve_tree {
+        let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {
-                Some(rh)
-                    if matches!(
-                        tree_gate,
-                        TreeSpendGate::Enforced { covered_through: Some(c) } if c >= rh
-                    ) =>
-                {
+                Some(rh) if tree_gate.covers(rh) => {
                     let (curve_tree_root, depth) =
                         handle.reference_root_and_depth(rh).await.map_err(|err| {
                             fail_build_after_attempted(
@@ -327,24 +372,25 @@ where
                             curve_tree_root: CurveTreeRoot::from_bytes(curve_tree_root),
                             block_hash,
                         }),
-                        depth,
+                        shekyl_tx_weight::SpendLayers::new(depth),
                     )
                 }
-                _ => (None, 1u8),
+                _ => (None, None),
             },
-            None => (None, 1u8),
+            None => (None, None),
         };
         let BuildSelected {
             assemble_inputs,
             fee_directive,
             meta,
+            funds,
         } = self.build_select_sync(
             &request,
             fee_snapshot,
-            tree_gate,
+            &tree_gate,
             horizon,
             reference,
-            tree_depth,
+            layers,
         )?;
         let mut reservation_cleanup = BuildReservationCleanup::new(self, meta.reservation_id);
 
@@ -372,14 +418,19 @@ where
                 },
             )
         })?;
+        // The tree refusing what it cannot serve, an input or the reference,
+        // is the backstop to the selection's readiness (`CA-7`): not ready to
+        // spend yet, still syncing, never a tree fault.
         let paths = handle
             .assemble_tx(reference, assemble_inputs.clone())
             .await
             .map_err(|err| {
-                fail_build_after_attempted(
-                    self.sink.as_ref(),
-                    map_curve_tree_handle_error_for_send(&err),
-                )
+                let mapped = match unserved(&err) {
+                    Some(Unserved::Input(gindex)) => funds.not_ready(gindex),
+                    Some(Unserved::Reference) => funds.none_ready(),
+                    None => map_curve_tree_handle_error_for_send(&err),
+                };
+                fail_build_after_attempted(self.sink.as_ref(), mapped)
             })?;
         // Q1: the assembled depth must equal the depth the fee was sized against.
         // Both are read at the one reference height, so a divergence means the
@@ -387,7 +438,8 @@ where
         // weight the fee did not cover. Holds as a tautology under a valid
         // reference; never fires benignly. The batch is to one tree by
         // construction (R-26), so its depth is every path's.
-        if paths.tree().tree_depth != tree_depth {
+        let priced_depth = layers.map(shekyl_tx_weight::SpendLayers::get).unwrap_or(1);
+        if paths.tree().tree_depth != priced_depth {
             return Err(fail_build_after_attempted(
                 self.sink.as_ref(),
                 SendError::BuildInvariant {
@@ -405,7 +457,7 @@ where
             assemble_tx_to_sign(
                 self.network,
                 &request,
-                &meta.selected.indices,
+                meta.selected.indices.as_slice(),
                 ledger.transfers(),
                 &paths,
                 fee_directive,
@@ -417,7 +469,15 @@ where
             .await
             .map_err(|err| {
                 let signer_err: SignerError = err.into();
-                fail_build_after_attempted(self.sink.as_ref(), map_signer_error(&signer_err))
+                let send_err = super::super::signing_assembly::map_path_fault(
+                    map_signer_error(&signer_err),
+                    sign_fault_of(&signer_err),
+                    &paths,
+                    |fault| {
+                        map_curve_tree_handle_error_for_send(&CurveTreeHandleError::Client(fault))
+                    },
+                );
+                fail_build_after_attempted(self.sink.as_ref(), send_err)
             })?;
         let pending =
             self.commit_built_sync(&request, &meta, &assemble_inputs, reference, signed)?;
@@ -432,20 +492,36 @@ where
         commit: &C,
     ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send {
         let this = self;
-        async move { this.submit_async(id, seen_gen, commit).await }
+        async move { this.submit_async(id, seen_gen, None, commit).await }
+    }
+
+    fn submit_bound<C: LedgerCommit>(
+        &self,
+        id: ReservationId,
+        seen_gen: u64,
+        bound: TxHash,
+        commit: &C,
+    ) -> impl Future<Output = Result<SubmitReceipt, SubmitError>> + Send {
+        let this = self;
+        async move { this.submit_async(id, seen_gen, Some(bound), commit).await }
     }
 
     fn discard(&self, id: ReservationId, reason: DiscardReason) -> Result<(), PendingTxError> {
         self.discard_sync(id, reason)
     }
 
-    fn signal_mempool_evicted(&self, rid: ReservationId) -> Result<(), PendingTxError> {
-        self.signal_mempool_evicted_sync(rid)
+    fn watchdog_host(&self) -> Option<&dyn WatchdogHost> {
+        Some(self)
     }
 
-    fn outstanding(&self) -> usize {
+    fn outstanding_reservations(&self) -> OutstandingReservations {
         let state = self.state.lock().expect("pending-tx state lock poisoned");
-        state.consumer_held.len() + state.in_flight.len()
+        let mut unsubmitted: Vec<ReservationId> = state.consumer_held.keys().copied().collect();
+        unsubmitted.sort_unstable();
+        OutstandingReservations {
+            unsubmitted,
+            submitting: state.in_flight.len(),
+        }
     }
 
     #[cfg(test)]

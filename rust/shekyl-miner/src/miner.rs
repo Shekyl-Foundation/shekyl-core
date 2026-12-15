@@ -28,7 +28,7 @@ use crate::rate::{HashRate, RateRing};
 #[derive(Debug)]
 pub enum MinerStartRefused {
     /// The budget holds one permit. The miner never takes the last free
-    /// permit (`shekyl-hash-budget` module docs), so on this budget it would
+    /// permit (`shekyl-processor-budget` module docs), so on this budget it would
     /// never hash: a miner reported active at zero. Refused instead.
     OnePermit,
     /// The OS refused a thread. The workers already started were stopped
@@ -421,6 +421,19 @@ impl Miner {
             per_thread,
             not_lowered: self.shared.not_lowered.load(Ordering::Relaxed),
         }
+    }
+
+    /// Every hash the workers have tried since the miner started: each one
+    /// a hash completed and then checked against the job's target. A hash
+    /// cut short by a stop or a cancelled loan is not counted, nor one
+    /// finished after a stop. Never reset and never windowed (unlike
+    /// [`MinerStatus::rate`]); not part of [`MinerStatus`], so the status
+    /// shape the RPC serves is unchanged. Each worker's count is read
+    /// `Relaxed`: the sum is a monotone count, exact once the workers are
+    /// idle, and at worst a few hashes behind while they run.
+    #[must_use]
+    pub fn hashes_tried(&self) -> u64 {
+        self.shared.rates.iter().map(RateRing::total).sum()
     }
 
     /// Stop every worker without waiting for them, and return them to be

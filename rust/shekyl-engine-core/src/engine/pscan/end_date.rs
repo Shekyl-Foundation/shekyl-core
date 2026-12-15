@@ -14,8 +14,13 @@
 //! module holds what the dispatch driver and the seams share around it: the
 //! pinned age limit, the mapping from a submit failure to the cause a record
 //! keeps, and the log lines a release writes.
+//!
+//! A dispatched send ends on the same date (Rick, 2026-12-07), once it is
+//! final on the wallet's own chain: [`send_end_rule`] gives the send journal
+//! the pinned limit, so the sentinel below covers sends too.
 
 use shekyl_engine_state::pending_post_block::TerminalCause;
+use shekyl_engine_state::SendEndRule;
 use shekyl_types::BlockCount;
 
 use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitterError};
@@ -45,6 +50,18 @@ const _: () = assert!(
      never rises (WALLET_RPC_STAKING_OUTCOMES.md WR-Q3). A raised limit releases records \
      whose transaction can still land; revisit the end-date release before updating this"
 );
+
+/// When a dispatched send ends in a session whose reorg depth is
+/// `max_reorg_depth` (`WalletSafetyConstants::max_reorg_depth`, or the
+/// session override that raises it): its end date under
+/// [`REFERENCE_MAX_AGE`], final once the wallet has synced that depth past
+/// it ([`SendEndRule`]).
+pub(crate) const fn send_end_rule(max_reorg_depth: BlockCount) -> SendEndRule {
+    SendEndRule {
+        max_age: REFERENCE_MAX_AGE,
+        max_reorg_depth,
+    }
+}
 
 /// Map a submit failure to the cause a pending record keeps (BD-Q3 Rule 2),
 /// or `None` when the failure is not a terminal daemon verdict. The record is

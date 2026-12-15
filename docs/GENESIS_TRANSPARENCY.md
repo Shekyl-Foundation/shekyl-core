@@ -188,26 +188,31 @@ genesis allocation:
 | Founder 3 | 20,000 SHEKYL | Equal share |
 | Founder 4 | 20,000 SHEKYL | Equal share |
 | Founder 5 | 20,000 SHEKYL | Equal share |
-| **Total** | **100,000 SHEKYL** | **0.002329% of total supply** |
+| Six Foundation seed nodes | 60 SHEKYL each, 360 in all | Archival bonds (below) |
+| **Total** | **100,360 SHEKYL** | **0.002337% of total supply** |
 
-All five allocations are identical. There is no tiered or preferential
-distribution among founders.
+All five founder allocations are identical. There is no tiered or
+preferential distribution among founders.
 
 For context: the total genesis allocation represents less than 2.4 thousandths
 of one percent of the 2^32 whole SHEKYL supply ceiling. The remaining
-99.997671% of all SHEKYL that will ever exist must be earned through
+99.997663% of all SHEKYL that will ever exist must be earned through
 proof-of-work mining under the Four-Component emission model described in
 `DESIGN_CONCEPTS.md`.
 
-There is no foundation allocation at genesis. Should the community choose to
-establish a Shekyl Foundation in the future, that body would be a community-
-governed institution funded voluntarily — whether through founder donations,
-community fundraising, or other means decided at that time. No coins are
-reserved or earmarked for this purpose at launch.
+The Shekyl Foundation's only allocation at genesis is 60 SHEKYL for each
+of its six seed nodes, 360 SHEKYL in all, and it exists to fund their
+archival bonds. A daemon discards a shard's transaction bodies two epochs
+after the shard closes, so the chain's earliest history survives only if a
+CompleteTree archival server holds it from the start. A bond needs funds
+that no seed node could mine in time, so genesis pays them, and each seed
+node posts a CompleteTree bond from its first blocks. No other coins are
+reserved or earmarked for the Foundation.
 
-**Genesis shape and reproducibility.** Genesis carries the five-output
-20,000 SHEKYL split on **every** network (the earlier single combined
-treasury output on mainnet/stagenet is retired). The genesis coinbase is
+**Genesis shape and reproducibility.** Genesis pays one output to each
+recipient in its network's recipients file: on mainnet, stagenet and
+testnet the five 20,000 SHEKYL founder outputs and the six 60 SHEKYL seed-node
+outputs; on regtest five published test wallets. The genesis coinbase is
 built by the Rust `geblock` tool (`rust/shekyl-genesis-tool`) from the
 committed recipients files `config/genesis_recipients.{mainnet,testnet,stagenet,regtest}.json`,
 with a **deterministic transaction key** derived from the recipients file
@@ -222,9 +227,13 @@ network's recorded mint time (NI-R18) and byte-compares against the network
 table's pins
 (`rust/shekyl-network/genesis/`).
 
-**The allocations are final and published.** The recipient wallets were
-generated with fresh operating-system entropy, restore-verified from their
-written seeds, and their addresses committed to the recipients files above.
+**The allocations are final and published.** The founders' recipient
+wallets were generated with fresh operating-system entropy, restore-verified
+from their written seeds, and their addresses committed to the recipients
+files above. The seed nodes' wallets were generated on 2026-12-09, and each
+was restore-verified from its written seed through the shipped wallet's
+restore (`shekyl-wallet-rpc` `restore_wallet`) before its address was
+committed.
 Every genesis address, amount, and block identity — together with the exact
 commands to rebuild and check the pinned bytes yourself — is published in
 [`GENESIS_ALLOCATIONS.md`](GENESIS_ALLOCATIONS.md). No seed material has ever

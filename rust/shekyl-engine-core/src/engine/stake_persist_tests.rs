@@ -417,6 +417,29 @@ fn reconcile_at_open_burns_a_retired_slot_beyond_the_lookahead() {
     );
 }
 
+/// A stop belongs to a bonded slot (SV-Q5): a slot the sweep drops as a
+/// phantom, or one that has retired, loses its stop with it, and the other
+/// slots keep theirs. Red edits: delete either `stopped_slots.retain` in
+/// `reconcile_staking_at_open`, and its half fails.
+#[test]
+fn a_dropped_or_retired_slot_loses_its_stop() {
+    let mut st = staking(&[2, 4, 6]);
+    st.stopped_slots = [2u32, 4, 6].into_iter().collect();
+    let ev = evidence(100, vec![match_for(id(6), 10)]);
+    let pending: std::collections::BTreeSet<u32> = [4u32].into_iter().collect();
+    let retired: std::collections::BTreeSet<u32> = [4u32].into_iter().collect();
+    reconcile_staking_at_open(&mut st, &ev, &pending, &retired, 2, |slot| {
+        Ok::<_, ()>(id(u8::try_from(slot).unwrap()))
+    })
+    .expect("reconcile");
+    assert_eq!(st.bonded_slots, vec![6], "2 is a phantom, 4 retired");
+    assert_eq!(
+        st.stopped_slots,
+        [6u32].into_iter().collect(),
+        "only the live slot keeps its stop"
+    );
+}
+
 /// Emptying `bonded_slots` reverts the wallet to a non-staker, and the
 /// cursor is untouched (the dropped slot stays burned).
 #[test]
@@ -576,6 +599,115 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
     assert!(g.ledger.staking.staking_enabled);
     assert_eq!(g.ledger.staking.bonded_slots, vec![7]);
     assert_eq!(g.ledger.staking.p_slot, 8);
+}
+
+/// A stop whose save fails is not a stop: a new one leaves memory again, and
+/// a stop already in memory is saved again on a retry, so the retry after an
+/// unconfirmed save can confirm it. Red edits: drop the undo, and the failed
+/// new stop stays; return early for a stop already present, and the blocked
+/// retry reports success without saving.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_is_on_disk_or_refused() {
+    let tmp = tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    engine
+        .persist_bond_record(PSlot::from_raw(7))
+        .expect("persist bond record");
+
+    let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
+    let refused = engine.persist_stop(PSlot::from_raw(7));
+    drop(blocked);
+    assert!(refused.is_err(), "a failed save is refused");
+    assert!(
+        engine.ledger.read().ledger.staking.stopped_slots.is_empty(),
+        "the refused stop left memory"
+    );
+
+    engine
+        .persist_stop(PSlot::from_raw(7))
+        .expect("the stop saves");
+    let blocked = crate::engine::test_support::BlockedStateSave::block(&base_path);
+    let retry = engine.persist_stop(PSlot::from_raw(7));
+    drop(blocked);
+    assert!(retry.is_err(), "a retry saves again");
+    assert!(
+        engine
+            .ledger
+            .read()
+            .ledger
+            .staking
+            .stopped_slots
+            .contains(&7),
+        "a stop already made stays"
+    );
+}
+
+/// SV-Q5's crash window: the process dies after the stop is saved and before
+/// the host is shut down. The wallet reopens with the persona stopped, so its
+/// onion does not come up (`serving_slot_at_open` skips a stopped slot,
+/// `a_stopped_persona_does_not_serve`). Nothing saves between the stop and
+/// the kill. Red edit: make `persist_stop` insert without saving, and the
+/// reopened wallet has no stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_saved_before_a_crash_is_there_at_reopen() {
+    let tmp = tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let network: Network = params.network;
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    engine
+        .persist_bond_record(PSlot::from_raw(7))
+        .expect("persist bond record");
+    engine
+        .persist_stop(PSlot::from_raw(7))
+        .expect("the stop saves");
+    engine.release().await;
+
+    let reopened = Engine::<SoloSigner>::open_full(
+        &base_path,
+        &creds,
+        network,
+        dummy_daemon(),
+        SafetyOverrides::none(),
+    )
+    .expect("reopen FULL wallet")
+    .into_wallet();
+    assert_eq!(
+        crate::engine::traits::LedgerEngine::stopped_slots(&*reopened.ledger),
+        [7u32].into_iter().collect(),
+        "the stop survived the crash"
+    );
+    assert_eq!(reopened.ledger.read().ledger.staking.bonded_slots, vec![7]);
+}
+
+/// A persona that retires in session takes its stop with it, so the stop
+/// set only ever names bonded slots. Red edit: delete the
+/// `stopped_slots.remove` in `LocalLedger::retire_bonded_slot`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persona_retired_in_session_loses_its_stop() {
+    use crate::engine::traits::LedgerEngine;
+    let tmp = tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    for slot in [5, 7] {
+        engine
+            .persist_bond_record(PSlot::from_raw(slot))
+            .expect("persist bond record");
+        engine
+            .persist_stop(PSlot::from_raw(slot))
+            .expect("the stop saves");
+    }
+    engine.ledger.retire_bonded_slot(7);
+    assert_eq!(engine.ledger.stopped_slots(), [5u32].into_iter().collect());
 }
 
 /// A corrupt (undecodable) pscan seal must NOT brick a staker's wallet

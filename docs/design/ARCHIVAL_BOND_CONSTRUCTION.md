@@ -404,7 +404,7 @@ checked-`u64` newtype over `AtomicUnits` -- make a wrong-side term
 *unrepresentable* (one newtype vs. one enum, comparable machinery, strictly
 stronger). `fee` stays its own distinct field (consensus-load-bearing, already
 wired); the typed slices are the *extra* terms. `shekyl-tx-builder` still never
-learns the word "bond" (`18-type-placement`): it consumes generic typed-side
+learns the word "bond" (`118-type-placement`): it consumes generic typed-side
 terms; the bond-builder supplies `floor` as an `OutputTerm` for JoinMarket.
 
 Note: the economics "burn" (`shekyl-economics::burn::compute_n_split`) is a
@@ -460,10 +460,12 @@ the standard weight-priced floor fee; there is no fee-less class (gate-4
    fresh draw-only pool starts blocked); the residual corner is non-fatal
    (earnings accrue; the reserve releases at retirement; the destitute
    corner below). Destitute corner (pool below
-   reserve): the wallet's `ClaimFeeInputsRequired` refusal relaxes to admit
-   the consensus-admitted Q11 zero-fee-input claim (fee out of the mint),
-   then `Release` funds from the claimed output — the exit chain is
-   constructible from zero pool balance whenever anything is claimable.
+   reserve): **SUPERSEDED 2026-12-13 by `SL-D13`**
+   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4). No relaxation
+   of the wallet's `ClaimFeeInputsRequired` refusal is built, and no
+   wallet path builds a claim with no fee inputs. `SL-D13` rules the fee
+   from the mint for every claim, the release's fee from the bond it
+   returns, and no reserve; the rest of this item is swept at that build.
 3. **No fee knob.** The fee is the canonical per-block floor at construction
    time — deterministic given (weight, floor params), no estimator
    multiplier, no user-visible control. A tunable fee on a `P`-attributed
@@ -614,9 +616,10 @@ of the economic exclusion above: there is no reward to be tricked out of, so
 an unguarded consensus layer is not a reward-theft surface. A consensus-level
 Foundation-identity gate on `CompleteTree` posting is a **separate** question
 (privilege control, not footgun control) and is **not** required by this
-note; if it is ever wanted, its natural shape is a genesis-pinned Foundation
-key set checked in `bond_post` verify — see
-`FOUNDATION_GENESIS_IDENTITY_SET.md`.
+note. That gate, a genesis-pinned Foundation key set checked in `bond_post`
+verify, **was REJECTED on 2026-12-09** (Rick, decision log): any `CompleteTree`
+bond on chain is the whole listing, and the Foundation's seed nodes post
+ordinary ones, funded in genesis.
 
 **Status:** **DISCHARGED 2026-08-16** by the CompleteTree activation round
 (items 1–2 amended above; item 3 held as written). The builder landed: the
@@ -733,7 +736,7 @@ restart re-touches it. Two PR-2 confirmations:
    transition**, not drop-then-derive with a gap. *(Load-bearing and unchanged
    under Model D — rotation switches the active held bundle in one transition.)*
 
-### 10.2 Model D — seed-free actor, bonded-union derive-forward, typed contracts (PR 2c-2a)
+### 10.2 Model D — seed-free actor, bonded-union derive-forward, typed contracts (PR 2c-2a) — rotation AMENDED 2026-12-10 (SV-Q4)
 
 PR 2c-2a wires the inert actor into the lifecycle. The design round rejected the
 "where do we stash the root so it's around at rotation time" trilemma (eager /
@@ -812,6 +815,25 @@ the rotation-wipe path consumes only the `Ephemeral` variant by value
 (`wipe_ephemeral`), so "wipe a persona with a live bond" is uncallable — the
 bonded-union invariant enforced by the type of what wipe can touch, not by a
 remembered check.
+
+**Amendment — no rotation (`SINGLE_STAKE_ENTRY.md` SV-Q4, ruled 2026-12-09,
+built 2026-12-10).** The "rotation" this section describes, an activation that
+switches the active bundle and wipes retired ephemeral personas, is deleted
+with `ActivatePersona`. The actor's `active` slot is the serving slot: set at
+open from the chain (`serving_slot_at_open`, the one bonded persona with no
+matched Release and no persisted stop), set by `BeginServing` when a stake
+comes due, and cleared by `EndServing`. `EndServing` also ends the slot for
+the session (a stop, a withdrawal, a plan ended without a bond), and
+`BeginServing` refuses an ended slot in the same turn that reads `active`, so
+an attempt that read its plan before the ending cannot bring the persona
+back. Changing which persona serves wipes
+nothing and does not advance the generation. The only mid-session wipe is the
+retire wipe, which takes a bonded persona whose bond is terminal, and the
+generation advances on it alone, so typed contract #2's stale-handle check
+still holds against that wipe. The bonded union, the lookahead and
+persist-before-use are unchanged; a stake takes the cursor slot from the held
+lookahead (`LookaheadExhausted` is still a reopen). The text above is kept as
+the 2c-2a design.
 
 **Store decision — a new sealed `StakingBlock` in `WalletLedger` (Option C).**
 Staker metadata persists as a new `StakingBlock` inside `WalletLedger`

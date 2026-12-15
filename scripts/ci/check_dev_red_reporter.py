@@ -28,12 +28,22 @@ What passes, in each of these workflows:
   reports nothing. An exact match, because a check for the parts would
   pass the same parts joined by `||`.
 
-`gui-drift.yml` and `chain-forge.yml` are the scheduled subjects: the
-first's nightly holds the GUI wallet's pinned shekyl-core edges to the
-wallet's manifest (CHAIN_FORGE.md CF-R26), the second's forges the small
-plan at dev's HEAD and holds it to the committed chain (CHAIN_FORGE.md §9),
-so their reporters' `if` is exactly `SCHEDULE_CONDITION`, the same shape on
-a scheduled run.
+`gui-drift.yml` and `freebsd-nightly.yml` are the
+scheduled subjects: the first's nightly holds the GUI wallet's pinned
+shekyl-core edges to the wallet's manifest (CHAIN_FORGE.md CF-R26), the
+second runs the workspace tests on FreeBSD at
+dev's HEAD, so their reporters' `if` is exactly `SCHEDULE_CONDITION`, the
+same shape on a scheduled run.
+
+Each scheduled subject is a reusable body its caller calls once per
+branch (`schedule-<workflow>.yml`, one job per branch, named for it), so
+the run is the caller's: its name is the caller's, and it holds every
+call's jobs, named `<caller job> / <job>`. A called subject's reporter
+passes `subject`, its own workflow's `name:`, which titles the issues as
+before (`dev RED: <name> / <job>`), and `caller_job: ${{ inputs.branch }}`,
+which keeps its own call's jobs and names them without the prefix. Without
+the first every issue would fork under the caller's name; without the
+second one call would close or thread the other's issues.
 
 Rule 47: the workflows are named here, so a renamed or deleted one,
 or a reporter removed from one of them, fails by name rather than
@@ -54,17 +64,19 @@ WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 REPORTER = "./.github/workflows/report-dev-red.yml"
 CONDITION = "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"
 # gui-drift.yml's nightly holds the GUI wallet's pin to its manifest
-# (CHAIN_FORGE.md CF-R26), and chain-forge.yml's holds the small plan to the
-# committed chain (§9); their reds reach the reporter from the schedule.
+# (CHAIN_FORGE.md CF-R26), and freebsd-nightly.yml's runs the workspace tests on
+# FreeBSD; their reds reach the reporter from the schedule.
 SCHEDULE_CONDITION = "${{ !cancelled() && github.event_name == 'schedule' }}"
 # Each subject workflow, and the exact condition its reporter runs under.
+# What a called subject's reporter passes: its call's own jobs.
+CALLER_JOB = "${{ inputs.branch }}"
 SUBJECTS = {
     "build.yml": CONDITION,
     "rust-audit-test.yml": CONDITION,
     "benchmarks.yml": CONDITION,
     "fuzz-harness.yml": CONDITION,
     "gui-drift.yml": SCHEDULE_CONDITION,
-    "chain-forge.yml": SCHEDULE_CONDITION,
+    "freebsd-nightly.yml": SCHEDULE_CONDITION,
 }
 
 
@@ -93,6 +105,19 @@ def problems_in(filename: str, doc: object, condition: str = CONDITION) -> list[
             f"{filename}: {name}'s `if` is {job.get('if')!r}, not the "
             f"reporting condition {condition!r}"
         )
+    trigger = doc.get("on") if isinstance(doc.get("on"), dict) else {}
+    if isinstance(trigger.get("workflow_call"), dict):
+        given = job.get("with") or {}
+        if given.get("subject") != doc.get("name"):
+            problems.append(
+                f"{filename}: is called, and {name} passes subject {given.get('subject')!r}, not "
+                f"this workflow's name {doc.get('name')!r}: its issues would be titled for the caller"
+            )
+        if given.get("caller_job") != CALLER_JOB:
+            problems.append(
+                f"{filename}: is called once per branch, and {name} passes caller_job "
+                f"{given.get('caller_job')!r}, not {CALLER_JOB!r}: one call would report the other's jobs"
+            )
     return problems
 
 
@@ -132,6 +157,25 @@ def selftest() -> int:
     ]
     bad = []
     scheduled = variant(lambda j: j["r"].__setitem__("if", SCHEDULE_CONDITION))
+
+    def called(subject="w", caller_job=CALLER_JOB):
+        doc = yaml.safe_load(yaml.safe_dump(scheduled))
+        doc["name"] = "w"
+        doc["on"] = {"workflow_call": {"inputs": {"branch": {"type": "string"}}}}
+        doc["jobs"]["r"]["with"] = {k: v for k, v in (("subject", subject), ("caller_job", caller_job))
+                                    if v is not None}
+        return doc
+
+    for label, doc, want in (
+        ("a called subject's reporter naming its workflow and its call", called(), 0),
+        ("a called subject's reporter with no subject", called(subject=None), 1),
+        ("a called subject's reporter naming another workflow", called(subject="schedule-w"), 1),
+        ("a called subject's reporter reading every call's jobs", called(caller_job=None), 1),
+        ("a called subject's reporter on another input", called(caller_job="${{ inputs.ref }}"), 1),
+    ):
+        got = len(problems_in("fixture.yml", doc, SCHEDULE_CONDITION))
+        if got != want:
+            bad.append(f"{label}: {got} problem(s), expected {want}")
     for label, doc, condition, want in (
         ("a scheduled subject's reporter on the schedule condition", scheduled,
          SCHEDULE_CONDITION, 0),
@@ -153,7 +197,8 @@ def selftest() -> int:
         "SELFTEST PASS: a reporter needing every job passes; a missing or extra "
         "need, no reporter, two reporters, and any condition but the reporting "
         "one (PR runs, red only, superseded runs, joined by ||, absent) each fail; a "
-        "scheduled subject takes the schedule condition and no other"
+        "scheduled subject takes the schedule condition and no other; a called subject's "
+        "reporter names its own workflow and reads its own call's jobs"
     )
     return 0
 
@@ -181,7 +226,8 @@ def main(argv: list[str]) -> int:
     print(
         f"dev-red reporter: {', '.join(SUBJECTS)} each end in one reporter "
         "that needs every other job and runs on every push run on dev, red or "
-        "green (gui-drift.yml, chain-forge.yml: on their scheduled runs)"
+        "green (gui-drift.yml, freebsd-nightly.yml: on their "
+        "scheduled runs)"
     )
     return 0
 

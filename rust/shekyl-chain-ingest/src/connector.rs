@@ -56,10 +56,11 @@
 //! data on the reply; a fault is the reply's error; the two never meet.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use kameo::actor::{Actor, ActorRef, WeakActorRef};
+use kameo::actor::{Actor, ActorRef, PreparedActor, WeakActorRef};
 use kameo::error::{ActorStopReason, PanicError};
 use kameo::message::{Context, Message};
 use shekyl_chain_rules::{
@@ -74,6 +75,9 @@ use shekyl_types::{
     BlockCount, BlockHash, BlockHeight, CurveTreeRoot, PCanonicalId, SettlementEpoch,
 };
 use shekyl_units::AtomicUnits;
+
+use shekyl_mempool::owner::NodeDoor;
+use shekyl_mempool::TipChange;
 
 use crate::schedule::ChainRules;
 
@@ -249,6 +253,13 @@ pub struct PopBlocks {
 #[derive(Clone, Copy, Debug)]
 pub struct Digest;
 
+/// The store's tables digest now ([`shekyl_chain_store::tables_digest`]):
+/// one commitment to every table it holds, row for row. What a replay
+/// takes at each of a forged chain's indexed events, and what the trace
+/// carries there (`CHAIN_FORGE.md` §8).
+#[derive(Clone, Copy, Debug)]
+pub struct TablesDigest;
+
 /// The redb-side archival state now, as `DRS_E4_ARCHIVAL_WRITER.md`
 /// §3.8.1's rows (`ReadSnapshot::archival_snapshot`): the checkpoint's
 /// other encoding, diffed against the trace's `0x04` record rather than
@@ -416,7 +427,7 @@ fn chain_tip(store: &ChainStore) -> Result<Option<ChainTip>, StoreError> {
     }))
 }
 
-/// What the actor is built from.
+/// What [`Connector::launch`] opens the actor from.
 pub struct ConnectorArgs {
     /// The store this actor alone writes. Shared, so the readers that place
     /// arrivals and answer the RPC take their snapshots off the same file
@@ -434,6 +445,11 @@ pub struct ConnectorArgs {
     /// tip move, and an alternative stored, promoted, refused or retired.
     /// `None` where nothing ranks.
     pub ranked: Option<Arc<tokio::sync::Notify>>,
+    /// The pool owner's door, told what each committed write did to the
+    /// tip before the tip is published (`POOL_OWNER_ROUND.md` §5i,
+    /// `RV-Q3`): the reconcile the new tip asks for looks its spends up in
+    /// the blocks it was told of. `None` where no pool is wired.
+    pub pool: Option<NodeDoor>,
 }
 
 /// The store behind its latch: the only way to a write closure, refusing
@@ -512,34 +528,38 @@ pub struct Connector {
     bundle_queued: Option<Arc<tokio::sync::Notify>>,
     /// [`ConnectorArgs::ranked`].
     ranked: Option<Arc<tokio::sync::Notify>>,
+    /// [`ConnectorArgs::pool`].
+    pool: Option<NodeDoor>,
     /// Drawable sets the count has already built, keyed by the epoch and
     /// the opening block's hash. Not chain state (`SO-D12b`).
     memo: DrawableMemo,
 }
 
-impl Actor for Connector {
-    type Args = ConnectorArgs;
-    type Error = RunFault;
+/// The connector actor's task. It ends when the actor has stopped, and its
+/// output holds the stopped [`Connector`], which still owns its handle on
+/// the [`ChainStore`]. redb's lock is held until the last handle on the
+/// store drops, so a caller that reopens the file first joins this task and
+/// drops its output (as `JoinedConnector::join` does), and drops its own
+/// handles on the store.
+pub type ConnectorTask = tokio::task::JoinHandle<Result<(Connector, ActorStopReason), PanicError>>;
 
-    async fn on_start(args: ConnectorArgs, _actor_ref: ActorRef<Self>) -> Result<Self, RunFault> {
-        let tip = chain_tip(&args.store)?;
-        let degraded = args
-            .store
-            .begin_read()?
-            .get_property::<FollowingDegradedCell>()?;
-        let mut connector = Self {
-            tip: tokio::sync::watch::Sender::new(TipChanged { seq: 0, tip }),
-            degraded: tokio::sync::watch::Sender::new(degraded),
-            deep_reorg: tokio::sync::watch::Sender::new(None),
-            writer: Writer::live(args.store),
-            rules: args.rules,
-            bundle_queued: args.bundle_queued,
-            ranked: args.ranked,
-            memo: DrawableMemo::new(),
-        };
-        // The bundle queue and the body store are reconciled at open
-        // (SI-41): what has no holder is dropped and logged.
-        connector.reconcile_queue()?;
+/// A connector [`Connector::launch`] started: its address and its task.
+pub struct Launched {
+    /// The actor's address.
+    pub actor: ActorRef<Connector>,
+    /// The actor's task ([`ConnectorTask`]).
+    pub task: ConnectorTask,
+}
+
+impl Actor for Connector {
+    /// The connector [`Connector::launch`] built, the only way to one.
+    type Args = Self;
+    /// A start cannot fail: kameo 0.20 logs every error a start returns as
+    /// `ActorStopReason::Panicked` at ERROR, so start work that can fail
+    /// belongs in [`Connector::launch`], never in `on_start`.
+    type Error = Infallible;
+
+    async fn on_start(connector: Self, _actor_ref: ActorRef<Self>) -> Result<Self, Infallible> {
         Ok(connector)
     }
 
@@ -550,12 +570,54 @@ impl Actor for Connector {
         &mut self,
         _actor_ref: WeakActorRef<Self>,
         err: PanicError,
-    ) -> Result<ControlFlow<ActorStopReason>, RunFault> {
+    ) -> Result<ControlFlow<ActorStopReason>, Infallible> {
         Ok(ControlFlow::Break(ActorStopReason::Panicked(err)))
     }
 }
 
 impl Connector {
+    /// Open the connector over `args.store` and spawn it on the current
+    /// Tokio runtime.
+    ///
+    /// Every step of the start that can fail runs here, before the actor
+    /// exists: the tip and the `following_degraded` latch are read, and the
+    /// bundle queue is reconciled with the body store (SI-41: what has no
+    /// holder is dropped and logged). A fault comes back to the caller as
+    /// the store's error. In the actor's start kameo would have logged it as
+    /// a panic.
+    ///
+    /// # Errors
+    ///
+    /// The store's fault reading the tip or the latch, or writing the
+    /// reconcile: a store opened read-only refuses that write.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime, where the actor's task cannot be spawned.
+    pub fn launch(args: ConnectorArgs) -> Result<Launched, StoreError> {
+        let tip = chain_tip(&args.store)?;
+        let degraded = args
+            .store
+            .begin_read()?
+            .get_property::<FollowingDegradedCell>()?;
+        Self::reconcile_queue(&args.store)?;
+        let connector = Self {
+            tip: tokio::sync::watch::Sender::new(TipChanged { seq: 0, tip }),
+            degraded: tokio::sync::watch::Sender::new(degraded),
+            deep_reorg: tokio::sync::watch::Sender::new(None),
+            writer: Writer::live(args.store),
+            rules: args.rules,
+            bundle_queued: args.bundle_queued,
+            ranked: args.ranked,
+            pool: args.pool,
+            memo: DrawableMemo::new(),
+        };
+        let prepared = PreparedActor::<Self>::new(kameo::mailbox::unbounded());
+        let actor = prepared.actor_ref().clone();
+        let task = prepared.spawn(connector);
+        Ok(Launched { actor, task })
+    }
+
     /// Write the `following_degraded` latch if it is clear, and publish
     /// the evidence on the watch. `true` when this call set it. One
     /// writer: the connector's own transaction (DX-Q2 item 8).
@@ -676,8 +738,9 @@ impl Message<Apply> for Connector {
         let rules = self.rules;
         let trust = self.rules.trust();
         let memo = &mut self.memo;
-        let applied = self.writer.write(|batch| {
+        let (applied, committed) = self.writer.write(|batch| {
             let mut applied = Applied::default();
+            let mut committed = Vec::new();
             for (claimed, formed) in msg.0 {
                 let Some(judged) = connect_step::judge_connecting(
                     &mut applied,
@@ -693,13 +756,14 @@ impl Message<Apply> for Connector {
                 };
                 let height = judged.height;
                 applied.exercised.extend(judged.exercised());
+                committed.push(judged.committed());
                 batch.connect(judged.valid, judged.rule_set)?;
                 connect_step::record_connected(&mut applied, height, judged.facts);
             }
-            Ok(applied)
+            Ok((applied, committed))
         })?;
-        if !applied.connected.is_empty() {
-            self.tip_moved();
+        if !committed.is_empty() {
+            self.tip_moved(TipChange::Extended(committed));
         }
         Ok(applied)
     }
@@ -810,7 +874,7 @@ impl Connector {
             batch.retire_alt_blocks_on(&gone)?;
             Ok(())
         })?;
-        self.tip_moved();
+        self.tip_moved(TipChange::Rewound);
         Ok(Rewound::Popped {
             popped: popped.to_raw(),
             tip: to,
@@ -849,6 +913,18 @@ impl Message<Digest> for Connector {
 
     async fn handle(&mut self, _: Digest, _ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(self.writer.read()?.logical_state_digest_v0()?)
+    }
+}
+
+impl Message<TablesDigest> for Connector {
+    type Reply = Result<crate::trace::Digest, RunFault>;
+
+    async fn handle(
+        &mut self,
+        _: TablesDigest,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(self.writer.read()?.tables_digest_v1()?)
     }
 }
 

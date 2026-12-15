@@ -78,7 +78,7 @@
 > **Status: design spec / acceptance doc (WI-4 design round 1, 2026-07-05,
 > `feat/wi4-gf7-measurement`, stacked on `feat/wi3-dispatch-driver`).**
 > Spec-first per rule `05-system-thinking`; process shape per
-> `26-sub-pr-design-discipline` (this slice defines the graded genesis gate
+> `126-sub-pr-design-discipline` (this slice defines the graded genesis gate
 > for the coin's core principal↔`P` unlinkability claim — a priority-2
 > privacy surface — so it gets an explicit design round *before* any grading
 > code lands).
@@ -793,6 +793,12 @@ valid** (positive `P(link)=0.996 ≥ 0.80`; negative `P(link)=0.102`,
 > yet closed. A withdrawal that removed the only published entry-seam number
 > must not read as "nothing here": the accurate reading is *one channel here,
 > structural, already gated, not yet closed* (`FOLLOWUPS.md` GF4b-2).
+>
+> **UPDATE 2026-12-10 — that channel CLOSED.** `stake` funds its persona with
+> one structured output (`SINGLE_STAKE_ENTRY.md` SV-Q1; `stake_in` REJECTED
+> 2026-12-09), pinned by a test, and the GF4b-2 row is removed
+> (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.5). The paragraph above is the
+> reading as of its writing.
 >
 > **The entry window converts to an F-W3-pattern provisional sentinel.**
 > `DEFAULT_ENTRY_GAP_WINDOW = 600` was derived as a multi-event horizon over a
@@ -1522,11 +1528,11 @@ the constant is allowed to price in.
 > result anyone may cite.** Everything below is that record.
 >
 > **Scope — this does NOT touch the Foundation.** The §14.4 "founders" are
-> founder-*cover* personas (a privacy claim). The **Foundation** — the five
-> `CompleteTree` shard servers that anchor genesis **reliability / durability**
-> (`FOUNDATION_GENESIS_IDENTITY_SET.md`: special in exactly one consensus check,
-> full-tree durability credit; market-excluded; "representability + uniform
-> slash path, not economic skin") — is a **distinct object with a distinct
+> founder-*cover* personas (a privacy claim). The **Foundation** — its seed
+> nodes' `CompleteTree` bonds that anchor genesis **reliability / durability**
+> (market-excluded; "representability + uniform slash path, not economic
+> skin"; the genesis identity set that once made them special in one consensus
+> check is REJECTED 2026-12-09) — is a **distinct object with a distinct
 > role** and is entirely unaffected by this withdrawal. Do not read a demotion
 > of the Foundation into a withdrawal of a founder-cover privacy certification.
 
@@ -4387,13 +4393,22 @@ statistic and the same bound (§19.6).
 | Graded runs `R` | 24 | 240 naming tasks; binomial SE at chance `p = 1/9` ≈ 0.021, resolving `r` to ≈ ±0.19 at N = 10 against a bound of 2 — adequate a-priori for a confirmatory form whose expectation is `r ≈ 1` |
 | Phase `φ` | each wallet's task start instant, drawn uniformly staggered over `[0, T)` by the harness | §19.1: the embedder call contributes only the start instant; the harness places `φ ~ U[0, T)` by design |
 | Chain | one `shekyld --regtest` shared across the whole seal session, pre-mined past the production finality horizon (≈ `ARCHIVAL_REORG_DEPTH_BLOCKS` + 30 blocks) before the first run; a background generator mines ~1 block / 30 s during runs | with `reorg_depth = 720` a sub-horizon chain gives the sweep an empty scan window forever — the fetch-burst residue this form exists to catch would be idled away. Pre-mining once (≈ 30 min) puts every sweep on real per-tick fetch work; run independence comes from fresh wallets + fresh `φ` draws, and shared-infrastructure phase coupling is exactly what the §19.8.3 negative control trips on |
-| Posts | seeded directly into `.wallet.pending` (`PendingPostBlock` is `pub`) with `due = anchor_t0` (due immediately) and synthetic tx bytes; round `j+1` is appended through the engine-held `pending_write_lock` (the WI-2 two-writer discipline) after round `j`'s receipts arrive, so the task — and its `φ` — never restarts | the emit precedes the send (`dispatch.rs` phase 3), so the receipt instant is outcome-independent; the daemon's terminal rejection of synthetic bytes retires the record, which is what permits re-seeding under the one-live-post rule |
+| Posts | sealed by each wallet's own dispatch tick through the sealing seam's seeder (`SealingSeeder`, `test` + `gf7-hooks` only), inside the tick's select seal and at the tip that tick reads: `due` is that tip and the reference its canonical one, so no block can land between a seed and the tick that sends it (Rick, 2026-12-08; a synthetic post cannot be re-signed, so one sealed at a count the tick no longer reads is never sent). A post is sealed only when every live post has a terminal verdict, so the tick selects it; round `j+1` follows round `j`'s receipt, so the task — and its `φ` — never restarts | the emit precedes the send (`dispatch.rs` phase 3), so the receipt instant is outcome-independent; the daemon refuses the synthetic bytes terminally, and the record is held to its end date (BD-Q3 Rule 2) before the persona's next round can be sealed under the one-live-post rule |
 
 Wall-clock budget, named so the run is planned and not aborted:
 each round costs `K` ticks per wallet (one dispatch per tick), so a
 run is ≈ `m · K · T` ≈ 8 min plus setup; `R = 24` graded runs plus
 controls ≈ 4–5 h, sequential (runs are not parallelized — scheduler
 contention across concurrent runs would be an unmodeled timing input).
+That figure predates BD-Q3 Rule 2: a persona's next round now waits for
+its previous record's release, which comes when the scan's frontier
+covers the record's end date, `FCMP_REFERENCE_BLOCK_MAX_AGE` blocks past
+its reference. The reference sits `REF_ANCHOR_AGE` (6) below the sealing
+tip and the frontier `ARCHIVAL_REORG_DEPTH_BLOCKS` (720) below the tip, so
+each round after the first waits 814 blocks, ≈ 6.8 h at the chain row's
+rate: ≈ 20 h a run at `m = 4`, and weeks for the 24 graded runs and 8
+controls. The harness bounds the gap between receipts by that hold, not
+the run by a fixed figure (`gf7_sealing_run.rs`, `receipt_gap_bound`).
 
 #### 19.8.3 Controls (adapted to the live form; a failed control grades the run INVALID)
 

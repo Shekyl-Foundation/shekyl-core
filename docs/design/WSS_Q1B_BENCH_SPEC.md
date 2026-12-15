@@ -28,7 +28,7 @@ corpus and protocol §6.3.4 leaves to the bench.
 
 **Identifier family:** `WSS-` — this is bench work under the wallet-side store
 round and registers **no new family**
-([rule 94](../../.cursor/rules/94-tracking-index.mdc), one lane one family).
+([rule 194](../../.cursor/rules/194-tracking-index.mdc), one lane one family).
 
 ---
 
@@ -153,7 +153,7 @@ The chain that does exist:
 
 1. The long-term effective median is floored at the full-reward zone
    `shekyl_wire::transaction::MIN_BLOCK_WEIGHT` = **300 000**.
-2. The short-term governor may run it to `S ×` that floor, `S = 3`
+2. The short-term governor may run it to `S ×` that floor, `S = 2`
    (`shekyl_economics::block_weight::BLOCK_WEIGHT_SURGE_FACTOR`, ratified
    `CONSENSUS_C2_R2_WEIGHT_FEES.md` Q3). `shekyl-economics/src/block_weight.rs`
    records in its own words that for the first ~100 000 blocks this clamp is
@@ -162,7 +162,7 @@ The chain that does exist:
    `shekyl_economics::emission::block_weight_limit(median, zone)` =
    `2 × max(median, zone)` — `shekyl-economics/src/emission.rs:265`.
 
-   **Sustained early-chain ceiling = `2 × 3 × 300 000` = 1 800 000 weight.**
+   **Sustained early-chain ceiling = `2 × 2 × 300 000` = 1 200 000 weight.**
 
 4. The densest leaf-producing shape is searched over the type-bounded
    `(n_in, n_out)` grid through `shekyl_tx_weight::predict_weight` — the
@@ -174,9 +174,10 @@ The chain that does exist:
    there is no second filter to discount by. The coinbase is charged at
    `MAX_OUTPUTS` (16), an upper bound that cannot move a five-figure result.
 
-**Result at depth 6: 800 leaves/block**, hence a worst-case replay window of
-`800 × 725` = **580 000 leaves** (~74 MB of leaf scalars — comfortably within
-the 8 GB rig).
+**Result at depth 6: 528 leaves/block**, hence a worst-case replay window of
+`528 × 725` = **382 800 leaves** (~49 MB of leaf scalars — comfortably within
+the 8 GB rig). That window is a depth-4 tree at every model depth from 3 to 7
+(382 800 … 406 000 leaves, below `min_leaves_for_depth(5)` = 467 857).
 
 **The rate falls as the tree deepens**, because a deeper tree means a larger
 `fcmp_proof_size`, a heavier transaction, and fewer of them per block. That is
@@ -335,7 +336,7 @@ by the 5 s budget.
 
 **Why this is a ruling and not an oversight.** Do the arithmetic the spend edge
 invites and the open edge's answer is pre-written: 790 blocks at the
-1 800 000-weight sustained ceiling is **≈ 1.4 GB decoded** (≈ 2.8 GB on the
+1 200 000-weight sustained ceiling is **≈ 0.95 GB decoded** (≈ 1.9 GB on the
 wire, which is hex). No hardware refetches that in 5 s. **Grading there would
 write §6.3.4 row 3's miss response — the companion file — before measuring
 anything**, which is precisely the failure the amendment above was made to
@@ -445,7 +446,7 @@ it appears to is a refusal rather than a footnote. Beyond the rig pins above:
 | A control arm's timing series did not converge | The divergence is a median, and a median from an unconverged series is the statistic §5.2 says to report rather than compute a licence from |
 | Sparse unlicensed **and** the dense fallback misses the requested depth | The fallback is the *window's* tree, whose depth is set by the leaf count, so a refused control would silently move the denominator to another depth |
 | Control depths repeated, non-adjacent, or below the ladder floor | A set that cannot express flatness across adjacent rungs cannot license anything |
-| A non-loopback daemon with `--grade` (open edge) | §6.3.4 row 3's budget is defined for the local posture and the record hard-codes that claim; grading a remote daemon against it is a category error, not a slow run |
+| A daemon off this computer (open edge) | Not expressible, so not a refusal: `open_edge` names a network and reaches that network's node on this computer's owner leg (RT-W12). §6.3.4 row 3's budget is defined for the local posture and the record hard-codes that claim, and the local posture is the only one the binary can reach |
 | `--json` was requested and could not be written | A pass or miss with no artifact behind it is worse than no run |
 
 Argument validity is checked **before** the rig gate: an unusable control set
@@ -454,7 +455,7 @@ session the rig exists for.
 
 **What this rig grades, and what it does not.** The pins grade **obligation-A**
 quantities — the principal's proving path, which every wallet walks, and which
-is why rule 76's floor is the right subject for them. **No serving-path
+is why rule 176's floor is the right subject for them. **No serving-path
 measurement grades on this rig**, conservative baseline notwithstanding: an
 archiver runs a bonded persona with a Tor service and multi-gigabyte holdings,
 and sizing that box is a separate question with its own reference class, owed
@@ -780,7 +781,7 @@ round-trip term alone reached 5 s.
 ### 7.2 First `Cortex-A72` session — 2026-09-23, **ungraded: the storage pin is unmet**
 
 **Read the pin failure first, because it bounds everything below.** The board
-matches every rule-76 pin *except storage*: root is `/dev/mmcblk0p2`, a
+matches every rule-176 pin *except storage*: root is `/dev/mmcblk0p2`, a
 **microSD**, and the only USB disk present is a rotational WD HDD that is not
 mounted. §6.3.4's rig table requires **USB-SSD** and states why — *"buffer
 refetch and replay are I/O-bound; microSD and SSD differ by more than the
@@ -995,7 +996,7 @@ either quantity measured here, and a faster disk will not move them.
 **FCMP++ proving on a Cortex-A72 is `6.052 s`**, against 1.105 s on x86: a
 **5.5× penalty that is purely the processor**, irreducible by any amortization,
 because it is the prover rather than this project's code. That figure is the
-one bearing on whether the rule-76 floor is the right floor — a question this
+one bearing on whether the rule-176 floor is the right floor — a question this
 session **cannot** answer, because the reducible terms dominate every measured
 total and would be answering for our unoptimised code under the board's name.
 It becomes answerable when increment 4 exists and increment 6 re-grades it.

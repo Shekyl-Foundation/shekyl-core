@@ -16,8 +16,9 @@ That trade is sound only while the feature stays on dev-dependency edges:
 
   * `resolver = "2"` (pinned in `rust/Cargo.toml`) unifies a dev-dependency's
     features only when dev-dependency targets are actually being built, and
-  * the release path never builds test targets (`cmake/BuildRust.cmake` invokes
-    cargo with no `--all-targets` / `--tests`),
+  * the release path never builds test targets (`cargo xtask` invokes cargo
+    with `rust/xtask/matrix.toml`'s arguments, no `--all-targets` / `--tests`;
+    check_rt_p4_standing.py holds every argument),
 
 so a shipped binary cannot contain the arm. One normal-dependency edge enabling
 the feature dissolves both of those, silently: the code still compiles, the
@@ -43,10 +44,10 @@ For every `(package, feature)` in `TEST_ONLY`, over `cargo metadata`:
 # The second limb — consumer-owned features (`CONSUMER_OWNED`)
 
 A different class with the same file as its subject. Some code exists for
-exactly one consumer and must not outlive it — the canonical case is a field
-the DRS-E2 comparator needs for column-completeness of its LMDB parity diff
-and nothing else ever should (`DRS_E1_STX.md` STX-9: `TxHeader.unlock_time`
-behind `shekyl-chain-store/comparator-parity`). Putting such code behind a
+exactly one consumer and must not outlive it — the canonical case is a
+function one bench needs and nothing else ever should (`shekyl-noise`'s
+`rekey-timing`, enabled by `shekyl-p2p-transport` alone so its C5 bench can
+time one rekey). Putting such code behind a
 cfg feature that the consumer alone enables makes its *expiry a consequence
 of the event*: retire the consumer, delete the feature, and the code cannot
 compile. What that construction still rests on is one link — someone
@@ -172,6 +173,45 @@ from pathlib import Path
 # declaration that the feature must never reach a shipped binary; adding the
 # feature without a row leaves it ungated, so add both in the same commit.
 TEST_ONLY: dict[tuple[str, str], str] = {
+    ("shekyl-gbp", "tests"): "insecure test generators (`tests::insecure_test_generators`) "
+    "for the crate's own tests and shekyl-fcmp-membership's (a dev edge). Generators whose "
+    "discrete logarithms are known would forge any proof, so the feature never reaches a "
+    "normal edge. Inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-divisors", "testing"): "the curve-generic calculator tests "
+    "(`testing::assert_calculator_on_curve` and the reference construction) that "
+    "shekyl-helioselene runs on Helios and Selene (a dev edge). Inherited with the crate "
+    "when it became first-party (2026-12-04)",
+    ("shekyl-frost", "tests"): "FROST's test harness (`tests::key_gen`, `tests::sign`, the vectors) and the insecure "
+    "trusted-dealer key generation it runs, for shekyl-fcmp's and shekyl-fcmp-proofs' "
+    "multisig tests (dev edges). A dealer that knows every share is never a production key "
+    "generation, so the feature never reaches a normal edge. Inherited with the crate when it "
+    "became first-party (2026-12-04)",
+    (
+        "shekyl-processor-budget",
+        "test-support",
+    ): "testing::HeldElsewhere: a permit held on a thread of its own, for "
+    "tests that hold one while the code under test asks. A thread holds at "
+    "most one permit (OWNERSHIP_ROUND.md OW-R7), so a holder on its own "
+    "thread is how a test fills the budget. Enabled from the dev edges of "
+    "shekyl-hasher, shekyl-chain-ingest, shekyl-chain-sync-runtime and "
+    "shekyl-node; a shipped build has no use for a thread that only holds",
+    (
+        "shekyl-os-account",
+        "test-fixture",
+    ): "where a test keeps a daemon's data directory: ~/.shekyl-test/<pid>-<name>, "
+    "which passes the daemon's real ancestor check (Rick, 2026-11-23). Enabled "
+    "from the dev edges of the crates whose tests start or lock a daemon",
+    (
+        "shekyl-logging",
+        "audit",
+    ): "shekyl_logging::audit: reads the source and manifests (`cargo "
+    "metadata --no-deps --offline`) of each workspace crate and of the "
+    "vendored path crates they depend on, to learn "
+    "what a binary logs under, for the tests that hold "
+    "the subsystem map and each binary's log-category keys to the code. A "
+    "shipped binary has no source tree or cargo to read. Enabled from the "
+    "daemon configuration's, the CLI's, the wallet RPC's and the tunnel's dev "
+    "edges",
     (
         "shekyl-win-sec",
         "test-utils",
@@ -187,8 +227,18 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "Production names \"this computer\" by its network alone "
     "(LocalTarget::this_computer, DaemonTarget::ThisComputer), so no client "
     "can name a wrong directory or leave the service's out (Rick, "
-    "2026-11-18). Enabled from the transport's own, the CLI's, the tunnel's "
-    "and the daemon's dev edges",
+    "2026-11-18). Enabled from the transport's own, the CLI's, the tunnel's, "
+    "the engine's and the daemon's dev edges",
+    (
+        "shekyl-rpc-rendezvous",
+        "test-override",
+    ): "PresenceAt::StandIn: a marker file a test writes to say whether a "
+    "service node runs, in place of the service's presence socket or the "
+    "service control manager's state. Production asks this computer "
+    "(presence_at, by network alone), so no build that ships can be told a "
+    "service runs, or does not, by a file. Forwarded by shekyl-rpc-transport's "
+    "TEST_ONLY test-override only (LocalTarget::test_override stands the "
+    "service through it)",
     (
         "shekyl-curve-tree",
         "test-tamper",
@@ -198,6 +248,13 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "tests (CURVE_TREE_CLIENT.md §11). The prune-disabled posture is one-way "
     "by ruling, so its clear path must not exist in shipped code; enabled "
     "from the p-host and engine-core dev edges only",
+    (
+        "shekyl-p-store",
+        "test-tamper",
+    ): "BodyStore::test_tamper_chunk: flips a bit of a sealed chunk, as a "
+    "failing disk would, so the body-fill walk can serve a fault and see the "
+    "reconcile it starts (WSS-Q17, 2026-11-20). A shipped store writes only "
+    "chunks it sealed; enabled from the engine-core dev edge only",
     (
         "shekyl-curve-tree",
         "test-paths",
@@ -226,14 +283,30 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     ): "forges VerifiedTorBinary, the SP-T0c hash-pin witness, for lifecycle "
     "tests that inject an arbitrary unpinned tor",
     (
-        "shekyl-chain-store",
-        "pool-commit-fault",
-    ): "PoolStore::write aborts its next successful closure as a commit "
-    "failure, after that closure has run, so shekyl-mempool's reconcile "
-    "test can show the closure's removals roll back with the transaction. "
-    "Enabled from shekyl-mempool's dev-dependency edge only. The pool's "
-    "reconcile does not know the test exists, and a shipped write commits "
-    "exactly what its closure returned",
+        "shekyl-tor-supervisor",
+        "unpinned-tor-for-tests",
+    ): "PinSource::Unchecked: an instance launching a binary a test names, "
+    "unchecked against the pin; it enables the client's forge",
+    (
+        "shekyl-mempool",
+        "owner-test-seams",
+    ): "Pool::plant and NodeDoor::plant hold an entry without the door, so "
+    "shekyl-node's tests can show what the running node does with what its "
+    "pool holds (a host's re-offer, the offline stem entry) without a "
+    "transaction the chain would admit; owner::spawn_counting starts the "
+    "production owner with its step-1 runs counted on the workers, and "
+    "holdable there, so shekyl-chain-ingest's tests can hold that a "
+    "concealed answer verifies what a fresh one does and that a held worker "
+    "leaves the owner serving; FreshWork::for_tests lets shekyl-daemon-rpc's "
+    "race suite script the pool's concealed answer (F41); AtTip::with_floors "
+    "and CommittedBlock::listing let shekyl-chain-ingest's lookup tests "
+    "reconcile at floors no regtest chain records and tell a pool of a block "
+    "without the connector (POOL_OWNER_ROUND.md 5i). Enabled from those "
+    "three crates' dev-dependency edges only; a shipped pool holds only what "
+    "its door admitted, its proofs are not counted, its concealed answer "
+    "exists only once its fresh path ran, it judges at the floors its chain "
+    "recorded, and it is told of a block only by the connector that "
+    "committed it",
     (
         "shekyl-chain-sync-runtime",
         "publish-for-test",
@@ -243,15 +316,6 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "other input. cfg(test) does not cross that crate boundary. Enabled "
     "from shekyl-node's dev-dependency edge only; a shipped owner "
     "publishes only what the model derives",
-    (
-        "shekyl-mempool",
-        "pool-commit-fault",
-    ): "Pool::plant holds an entry without the door, and "
-    "Pool::refuse_next_commit forwards to PoolStore's, so shekyl-node's "
-    "test can show a flush whose pool-file write faults retires the pool "
-    "for the service too. Enabled from shekyl-node's dev-dependency edge "
-    "only; a shipped pool admits only through its door and commits what "
-    "its closure returned",
     (
         "shekyl-chain-rules",
         "harness",
@@ -325,6 +389,21 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "shekyl-crypto-pq). Enabled from shekyl-chain-forge's dev edge alone, "
     "whose example and integration test are the forge; a driver in a "
     "shipped build would be a second producer",
+    (
+        "shekyl-chain-ingest",
+        "forged-snapshot",
+    ): "a hosted forged chain's snapshot at a named event "
+    "(forged_snapshot.rs, CHAIN_FORGE.md §8): the cache key, the pinned "
+    "digest and the rules one event's snapshot is built, found and opened "
+    "under. The public surface "
+    "is this crate's own types; the forge document stays private, and "
+    "snapshot stays crate-private, over an optional edge to "
+    "shekyl-chain-forge's pin. Enabled from shekyl-engine-core's dev edge, "
+    "whose body-fill walks open the snapshot as a daemon's chain store "
+    "before the daemon starts, from shekyl-chain-forge's dev edge, whose "
+    "executor resumes a forging from its chain's checkpoint (CF-7), and "
+    "from the emission-claim and PB-D1 bench rows' required-features. A "
+    "shipped build opens no forged chain",
     (
         "shekyl-p2p-session",
         "harness",
@@ -442,10 +521,7 @@ TEST_ONLY: dict[tuple[str, str], str] = {
 
 # (owning crate, feature) → (the one crate that may enable it, why it exists).
 # A row is the declaration that the feature dies with its enabler; the feature
-# and its row land together. The shape this class was written for remains
-# `("shekyl-chain-store", "comparator-parity") → ("<the DRS-E2 comparator
-# crate>", "TxHeader.unlock_time for the LMDB txindex parity diff")`, which
-# lands only if E2 asks for the column (DRS_E1_STX.md STX-9 / STX-Q3).
+# and its row land together.
 CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
     (
         "shekyl-noise",
@@ -477,6 +553,97 @@ CONSUMER_OWNED: dict[tuple[str, str], tuple[str, str]] = {
 # and `shekyl-p2p-harness` take `pipeline` alone with `default-features =
 # false`; `shekyl-chain-sync` takes none).
 PERMANENT: dict[tuple[str, str], str] = {
+    ("shekyl-gbp", "std"): "the std build of the Generalized Bulletproofs proof system, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-gbp-circuit", "std"): "the std build of its circuit abstraction, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-gadgets", "std"): "the std build of the embedded-curve gadgets, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-divisors", "std"): "the std build of the divisor calculator, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-fcmp-membership", "std"): "the std build of the full-chain membership proof, which every shipped consumer "
+    "takes (its consumers forward their own `std` to it). A production surface, inherited "
+    "with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ec-divisors", "ed25519"): "the Ed25519 (Wei25519) `DivisorCurve`, the "
+    "prover's divisors over the output curve (shekyl-fcmp, shekyl-fcmp-proofs and its build "
+    "script, shekyl-engine-core). A production surface, inherited with the crate when it "
+    "became first-party (2026-12-04)",
+    ("shekyl-frost", "ed25519"): "FROST over Ed25519 through shekyl-ed25519, the threshold spend's signing (shekyl-fcmp's "
+    "and shekyl-fcmp-proofs' normal edges). A production surface, inherited with the crate "
+    "when it became first-party (2026-12-04)",
+    ("shekyl-frost", "ristretto"): "FROST over Ristretto through shekyl-ed25519. No crate here enables it; inherited with "
+    "the crate when it became first-party (2026-12-04)",
+    ("shekyl-schnorr", "std"): "the std build of the Schnorr signatures under FROST's DKG, which shekyl-frost takes. A "
+    "production surface, inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-schnorr", "aggregate"): "half-aggregated Schnorr signatures. No crate here enables it; inherited with the crate "
+    "when it became first-party (2026-12-04)",
+    ("shekyl-schnorr", "transcript"): "the optional transcript dependency, which `aggregate` turns on (a dependency's name as a "
+    "feature). No crate here enables it; inherited with the crate when it became first-party "
+    "(2026-12-04)",
+    ("shekyl-dkg", "std"): "the std build of the DKG's key types, which shekyl-frost, shekyl-dkg-dealer and "
+    "shekyl-dkg-recovery take. A production surface, inherited with the crate when it became "
+    "first-party (2026-12-04)",
+    ("shekyl-dkg", "borsh"): "borsh serialization of the DKG's key types. No crate here enables it; inherited with the "
+    "crate when it became first-party (2026-12-04)",
+    ("shekyl-dkg-dealer", "std"): "the std build of the trusted dealer's key generation, which shekyl-fcmp's multisig "
+    "dealer split takes. A production surface, inherited with the crate when it became "
+    "first-party (2026-12-04)",
+    ("shekyl-dkg-recovery", "std"): "the std build of the group-key recovery, which shekyl-frost's test harness takes (its "
+    "`tests` feature and dev-dependencies); no production edge reaches the crate "
+    "(shipped_graph.py NOT_SHIPPED). Inherited with the crate when it became first-party "
+    "(2026-12-04)",
+    ("shekyl-multiexp", "std"): "the std build of the multi-scalar multiplication, which the FCMP++ prover and verifier "
+    "take. A production surface, inherited with the crate when it became first-party "
+    "(2026-12-04)",
+    ("shekyl-multiexp", "alloc"): "the alloc build without std, which `std` and `batch` turn on and the FCMP++ crates take. "
+    "A production surface, inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-multiexp", "batch"): "the batch verifier (`BatchVerifier`), which the FCMP++ verifier, shekyl-gbp, "
+    "shekyl-frost and shekyl-schnorr take. A production surface, inherited with the crate "
+    "when it became first-party (2026-12-04)",
+    ("shekyl-ed25519", "std"): "the std build of the Ed25519 and Ristretto groups and their field, which every Ed25519 "
+    "consumer here takes. A production surface, inherited with the crate when it became "
+    "first-party (2026-12-04)",
+    ("shekyl-ed25519", "alloc"): "the alloc build without std, which `std` turns on. A production surface, inherited with "
+    "the crate when it became first-party (2026-12-04)",
+    ("shekyl-ciphersuite", "std"): "the std build of the `Ciphersuite` trait, which every ciphersuite consumer here takes. A "
+    "production surface, inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ciphersuite", "alloc"): "the alloc build without std, which `std` turns on, with std-shims' collections. A "
+    "production surface, inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-ciphersuite", "std-shims"): "the optional std-shims dependency, which `alloc` turns on (a dependency's name as a "
+    "feature). Inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-transcript", "tests"): "the transcript's generic test routine "
+    "(`tests::test_transcript`), public under this feature for a downstream crate's tests; it "
+    "holds no key or generator, so nothing in it is unsafe in a build. No crate here enables "
+    "it (so it is not TEST_ONLY, which needs a dev enabler); inherited with the crate when it "
+    "became first-party (2026-12-04)",
+    ("shekyl-transcript", "std"): "the std build of the transcripts, which every transcript consumer here takes. A "
+    "production surface, inherited with the crate when it became first-party (2026-12-04)",
+    ("shekyl-transcript", "recommended"): "the Blake2b-based `RecommendedTranscript`, the FCMP++ and FROST transcripts "
+    "(shekyl-fcmp, shekyl-fcmp-proofs, shekyl-frost). A production surface, inherited with "
+    "the crate when it became first-party (2026-12-04)",
+    ("shekyl-transcript", "blake2"): "the optional blake2 dependency, which `recommended` turns on (a dependency's name as a "
+    "feature). A production surface, inherited with the crate when it became first-party "
+    "(2026-12-04)",
+    ("shekyl-transcript", "merlin"): "the optional merlin (STROBE) dependency, the Merlin transcript. No crate here enables "
+    "it; inherited with the crate when it became first-party (2026-12-04)",
+    (
+        "shekyl-helioselene",
+        "std",
+    ): "the std build of the Helios/Selene curve cycle, which every shipped "
+    "consumer takes (shekyl-curve-generators and shekyl-fcmp-proofs forward "
+    "their own `std` to it). A production surface, inherited with the crate "
+    "when it became first-party (2026-11-29)",
+    (
+        "shekyl-helioselene",
+        "alloc",
+    ): "the alloc build without std: the divisor-backed curve operations and "
+    "std-shims' collections. `std` turns it on. The optional `std-shims` and "
+    "`shekyl-ec-divisors` dependencies are enabled with `dep:` and are not features. "
+    "A production surface",
     (
         "shekyl-mempool",
         "pool",
@@ -547,7 +714,7 @@ PERMANENT: dict[tuple[str, str], str] = {
         "shekyl-fcmp",
         "multisig",
     ): "the threshold spend: frost_sal's dealer split, share loader and FROST "
-    "SAL drivers over modular_frost, and the fcmp-proofs multisig SAL. Off by "
+    "SAL drivers over shekyl-frost, and the fcmp-proofs multisig SAL. Off by "
     "default so a solo build links no FROST code; the multisig wallet's "
     "signing ceremony takes it on a normal edge (shekyl-multisig)",
 }
@@ -589,6 +756,30 @@ PERMANENT: dict[tuple[str, str], str] = {
 # `shekyl-fcmp` joined 2026-11-13 (multisig slice 3 PR-B), the commit whose
 # move of the end-to-end spend test into shekyl-multisig first enabled its
 # `multisig` from another crate. Both its features are PERMANENT.
+# `shekyl-p-store` joined 2026-11-20, the commit that declared `test-tamper`
+# for shekyl-engine-core's serve-fault walk. That is its only feature, and
+# it is test-only.
+# `shekyl-os-account` joined 2026-11-23, the commit that declared `test-fixture`
+# for the tests that start or lock a daemon. That is its only feature, and it
+# is test-only.
+# `shekyl-logging` joined 2026-11-28, the commit that declared `audit` for
+# the four binaries' log-category tests. That is its only feature, and it is
+# test-only.
+# `shekyl-helioselene` joined 2026-11-29, when the move into the workspace
+# made `std` a feature other crates enable (`shekyl-curve-generators` and
+# `shekyl-fcmp-proofs` forward it). Its features are `std` and `alloc`.
+# The optional `std-shims` and `shekyl-ec-divisors` dependencies are `dep:` names,
+# not features: the code is cfg'd on `alloc`.
+# `shekyl-rpc-rendezvous` joined 2026-12-13 (RT-W14 step 3), the commit that
+# declared `test-override` for the presence stand-in shekyl-rpc-transport's
+# test-override forwards. That is its only feature, and it is test-only.
+#
+# serai's nine crypto crates (shekyl-frost, shekyl-schnorr, shekyl-dkg,
+# shekyl-dkg-dealer, shekyl-dkg-recovery, shekyl-multiexp, shekyl-ed25519,
+# shekyl-ciphersuite, shekyl-transcript) joined 2026-12-04, when the move into
+# the workspace made their features ones other crates enable. Their feature
+# tables are serai's, every one categorized; an optional dependency named
+# without `dep:` is a feature of that name, and is categorized as one.
 #
 # This set is opt-in — the crates named below, out of a workspace approaching
 # seventy — so exhaustiveness holds *within* governance. The rule for joining: **a crate
@@ -603,11 +794,14 @@ PERMANENT: dict[tuple[str, str], str] = {
 GOVERNED_OWNERS: frozenset[str] = frozenset(
     {
         "shekyl-win-sec",
+        "shekyl-processor-budget",
         "shekyl-rpc-transport",
+        "shekyl-rpc-rendezvous",
         "shekyl-wire",
         "shekyl-archival-retention",
         "shekyl-chain-store",
         "shekyl-tor-control-client",
+        "shekyl-tor-supervisor",
         "shekyl-chain-rules",
         "shekyl-p-host",
         "shekyl-chain-ingest",
@@ -628,6 +822,24 @@ GOVERNED_OWNERS: frozenset[str] = frozenset(
         "shekyl-harness-spender",
         "shekyl-harness-wallet",
         "shekyl-ct-balance",
+        "shekyl-p-store",
+        "shekyl-os-account",
+        "shekyl-logging",
+        "shekyl-helioselene",
+        "shekyl-gbp",
+        "shekyl-gbp-circuit",
+        "shekyl-ec-gadgets",
+        "shekyl-ec-divisors",
+        "shekyl-fcmp-membership",
+        "shekyl-frost",
+        "shekyl-schnorr",
+        "shekyl-dkg",
+        "shekyl-dkg-dealer",
+        "shekyl-dkg-recovery",
+        "shekyl-multiexp",
+        "shekyl-ed25519",
+        "shekyl-ciphersuite",
+        "shekyl-transcript",
     }
 )
 
@@ -686,8 +898,11 @@ MET_TRIGGER_UNGOVERNED_AT_REGISTRATION: dict[str, tuple[str, frozenset[Hit]]] = 
         }),
     ),
     "shekyl-fcmp-proofs": (
-        "categorization only",
+        "categorization only. The shekyl-wire normal `std` edge (CEN-I4's move, "
+        "ICD-R1, 2026-11-23) is the transaction weight model's: shekyl-wire calls "
+        "the const proof-size functions, and `std` is not a test feature.",
         frozenset({
+            ("std", "shekyl-wire", "normal"),
             ("compile-time-generators", "shekyl-engine-core", "dev"),
             ("compile-time-generators", "shekyl-engine-core", "normal"),
             ("compile-time-generators", "shekyl-fcmp", "normal"),

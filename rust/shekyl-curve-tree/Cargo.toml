@@ -18,7 +18,7 @@ license.workspace = true
 # parsed blob and owns only the daemon-parity post-parse validation
 # (`recon::extract_leaf_commitments`). Keeping scanner's heavy dependency
 # fan-in (rpc, crypto-pq, staking, ...) out of the curve-tree client
-# matches `25-rust-architecture.mdc` layering and the wallet/mobile
+# matches `125-rust-architecture.mdc` layering and the wallet/mobile
 # consumption surface.
 [dependencies]
 redb = { workspace = true }
@@ -28,6 +28,9 @@ redb = { workspace = true }
 # through FFI, so leaf construction cannot diverge (CT2_DRAIN_ORDER.md
 # §3.2).
 shekyl-fcmp = { path = "../shekyl-fcmp" }
+# Constant-time membership and slot masks in the path check (`CA-7`). Already
+# in this crate's graph through `shekyl-fcmp`.
+subtle = { version = "2.4", default-features = false }
 # Single owner of the `0x07` entry's 32/32 byte split
 # (`PQC_LEAF_POINT_LEN` / `PQC_LEAF_RECORD_LEN`). Already in this crate's
 # production graph transitively (`shekyl-fcmp` re-exports its
@@ -77,13 +80,13 @@ test-tamper = []
 test-paths = []
 
 [dev-dependencies]
-ciphersuite = "0.4"
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite" }
 # The reference-window predicates are pinned against CEN-I11 itself
 # (`reference::tests::the_window_is_cen_i11`): the wallet's window is
 # the consensus window, measured from the connecting height, or the test
 # fails. Test-only; `shekyl-chain-rules` does not reach this crate.
 shekyl-chain-rules = { path = "../shekyl-chain-rules" }
-helioselene = { path = "../shekyl-oxide/crypto/helioselene" }
+shekyl-helioselene = { path = "../shekyl-helioselene" }
 rand_chacha = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3.27.0"

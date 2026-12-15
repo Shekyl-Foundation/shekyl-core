@@ -14,6 +14,11 @@
 
 use super::*;
 
+/// How long a linked node is given to open its session with its peer,
+/// resolve the opening, and post its miner's first job; and how long a
+/// restarted node is given to dial back.
+const LINK_WAIT: Duration = Duration::from_secs(90);
+
 /// A node syncs a chain longer than the ingest door's window from one peer.
 ///
 /// The handler downloads spans ahead and hands each to the door; the door
@@ -54,7 +59,7 @@ async fn sync_from_a_peer(blocks: u64, seed: [u8; shekyl_crypto_pq::account::SEE
     let sink_p2p = RegtestDaemon::free_port_excluding(&[source_p2p]);
     let joiner_p2p = RegtestDaemon::free_port_excluding(&[source_p2p, sink_p2p]);
     let address = mine_address_from_seed(&seed, shekyl_address::Network::Regtest);
-    let _sink = RegtestDaemon::spawn(
+    let sink = RegtestDaemon::spawn(
         RegtestSpawn::new(None)
             .with_ports_taken([source_p2p, joiner_p2p])
             .with_peering(Peering::Listening {
@@ -73,18 +78,9 @@ async fn sync_from_a_peer(blocks: u64, seed: [u8; shekyl_crypto_pq::account::SEE
             }),
     )
     .await;
-    let linked = Instant::now() + Duration::from_secs(60);
-    while try_generate_blocks(&source.rpc, 1).await.is_err() {
-        assert!(
-            Instant::now() < linked,
-            "the source did not mine within 60 s (it is closed, so synced from open; \
-             the wait covers its follower's first post and its sink's opening)"
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    first_block_once_linked(&source, "the source", &sink, "the sink", LINK_WAIT).await;
     // The chain is topped up from what it holds, not from the count of
-    // successful calls: a call that mined and then failed in transport is
-    // retried above, and a second block would overshoot `blocks`.
+    // successful calls, as the first block's wait counts its block.
     let mined = source.height().await;
     if let Some(more) = (blocks + 1).checked_sub(mined).filter(|more| *more > 0) {
         source.generate_blocks(more).await;
@@ -134,6 +130,83 @@ async fn sync_from_a_peer(blocks: u64, seed: [u8; shekyl_crypto_pq::account::SEE
     );
 }
 
+/// Mine `node`'s first block once its link to `peer` holds.
+///
+/// `node` is closed, so it is synced at open; `peer`'s session, once it
+/// opens, starts the opening (CS-Q2 step 8) and `node` reads `NoView`
+/// until `peer`'s claim, no heavier than `node`'s chain, resolves it. A
+/// block mined before the session opened leaves the next mine refused
+/// `mine.syncing` (seen 2026-11-16 on #1416's run, and 2026-12-05 in the
+/// longer-than-the-window walk on #1624's), so `node` mines only once its
+/// sync view holds the session and reads synced: the opening has
+/// resolved, and nothing reopens it while the session holds.
+///
+/// Its miner posts a job one follower pass after the state, so the miner
+/// is asked rather than the flag (`daemon_status` said synchronized while
+/// the posting still read `no_view`, observed 2026-10-29). The refusal
+/// retried is the wire-pinned `mine.syncing`; a lost connection is retried
+/// too. The block counts once the chain holds it, not once a call says
+/// so: a call that mined and then lost its reply is not mined again, so
+/// `node` comes out exactly one block taller.
+async fn first_block_once_linked(
+    node: &RegtestDaemon,
+    node_name: &str,
+    peer: &RegtestDaemon,
+    peer_name: &str,
+    wait: Duration,
+) {
+    let deadline = Instant::now() + wait;
+    loop {
+        let view = node
+            .rpc
+            .call::<wire::SyncStatus>(NoParams)
+            .await
+            .expect("sync_status");
+        if !view.session.is_empty() && view.state == wire::p2p::SyncState::Synced {
+            break;
+        }
+        if Instant::now() >= deadline {
+            node.panic_with_log(
+                &format!("{node_name}'s opening never resolved against {peer_name}"),
+                format!(
+                    "after {wait:?}: state {:?}, {} session(s); {peer_name}'s log tail:\n{}",
+                    view.state,
+                    view.session.len(),
+                    peer.log_tail()
+                ),
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let start = node.height().await;
+    let deadline = Instant::now() + wait;
+    loop {
+        let Err(fault) = try_generate_blocks(&node.rpc, 1).await else {
+            return;
+        };
+        if node.height().await > start {
+            return;
+        }
+        let retried = match &fault {
+            shekyl_rpc_client::RpcError::Refused(refusal) => {
+                refusal.diagnostic.code == "mine.syncing"
+            }
+            shekyl_rpc_client::RpcError::ConnectionError(_) => true,
+            _ => false,
+        };
+        if !retried || Instant::now() >= deadline {
+            node.panic_with_log(
+                &format!(
+                    "{node_name}'s miner never posted a job \
+                     ({node_name} never synchronized against {peer_name}?)"
+                ),
+                format!("{fault:?}; {peer_name}'s log tail:\n{}", peer.log_tail()),
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 /// **A node that dials carries its tip** (`DRS_X_STORE_FLIP.md` DX-Q2
 /// item 5; the design review's M2): the connector publishes the tip once
 /// at start and after every connect, the dialer's readiness reads that
@@ -167,7 +240,6 @@ async fn a_dialing_node_hands_its_tip_to_the_peer_it_dials() {
     use std::collections::BTreeSet;
 
     const MINED: u64 = 20;
-    const LINK_WAIT: Duration = Duration::from_secs(90);
 
     async fn incoming_on(daemon: &RegtestDaemon) -> Vec<wire::p2p::Connection> {
         daemon
@@ -198,53 +270,7 @@ async fn a_dialing_node_hands_its_tip_to_the_peer_it_dials() {
     }))
     .await;
 
-    // `A` is closed, so it is synced at open; `B`'s session, once it
-    // opens, starts the opening (CS-Q2 step 8) and `A` reads `NoView`
-    // until `B`'s claim, no heavier than `A`'s chain, resolves it. A block
-    // mined before the session opened would leave the next mine refused
-    // `mine.syncing` (seen 2026-11-16 on #1416's run), so `A` mines only
-    // once its sync view holds the session and reads synced: the opening
-    // has resolved, and nothing reopens it while the session holds.
-    let deadline = Instant::now() + LINK_WAIT;
-    loop {
-        let view = a
-            .rpc
-            .call::<wire::SyncStatus>(NoParams)
-            .await
-            .expect("sync_status");
-        if !view.session.is_empty() && view.state == wire::p2p::SyncState::Synced {
-            break;
-        }
-        if Instant::now() >= deadline {
-            a.panic_with_log(
-                "A's opening never resolved against B",
-                format!(
-                    "after {LINK_WAIT:?}: state {:?}, {} session(s); B's log tail:\n{}",
-                    view.state,
-                    view.session.len(),
-                    b.log_tail()
-                ),
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    // Its miner posts a job one follower pass after the state, so the
-    // miner is asked rather than the flag (`daemon_status` said
-    // synchronized while the posting still read `no_view`, observed
-    // 2026-10-29). The refusal retried is the wire-pinned `mine.syncing`.
-    let deadline = Instant::now() + LINK_WAIT;
-    loop {
-        match try_generate_blocks(&a.rpc, 1).await {
-            Ok(_) => break,
-            Err(e) if format!("{e:?}").contains("mine.syncing") && Instant::now() < deadline => {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            Err(e) => a.panic_with_log(
-                "A's miner never posted a job (A never synchronized against B?)",
-                format!("{e:?}; B's log tail:\n{}", b.log_tail()),
-            ),
-        }
-    }
+    first_block_once_linked(&a, "A", &b, "B", LINK_WAIT).await;
     a.generate_blocks(MINED - 1).await;
     assert_eq!(
         a.height().await,
@@ -303,7 +329,9 @@ async fn a_dialing_node_hands_its_tip_to_the_peer_it_dials() {
 /// **A CS-5 node and an alpha.11 node refuse each other cleanly** (CS-5
 /// §6). The CS-5 node mines a short chain beside a CS-5 sink that requests
 /// nothing; it is closed (its peer list names the sink), so it is synced
-/// from open. The alpha.11 node then links to it. Alpha.11's sync asks with the retired
+/// from open, and it mines once its session with the sink has opened and
+/// resolved ([`first_block_once_linked`]). The alpha.11 node then links to
+/// it. Alpha.11's sync asks with the retired
 /// chain request (2006), which this node's ingress refuses as an
 /// undefined command, and this node's owner asks nothing of a peer that
 /// claims less. So alpha.11 never takes the chain, and neither daemon
@@ -322,7 +350,7 @@ async fn a_node_and_an_alpha_11_node_refuse_each_other_cleanly() {
     let sink_p2p = RegtestDaemon::free_port_excluding(&[node_p2p]);
     let alpha_p2p = RegtestDaemon::free_port_excluding(&[node_p2p, sink_p2p]);
     let address = mine_address_from_seed(&[7u8; 32], shekyl_address::Network::Regtest);
-    let _sink = RegtestDaemon::spawn(
+    let sink = RegtestDaemon::spawn(
         RegtestSpawn::new(None)
             .with_ports_taken([node_p2p, alpha_p2p])
             .with_peering(Peering::Listening {
@@ -341,15 +369,7 @@ async fn a_node_and_an_alpha_11_node_refuse_each_other_cleanly() {
             }),
     )
     .await;
-    let linked = Instant::now() + Duration::from_secs(60);
-    while try_generate_blocks(&node.rpc, 1).await.is_err() {
-        assert!(
-            Instant::now() < linked,
-            "the node did not mine within 60 s (it is closed, so synced from open; \
-             the wait covers its follower's first post and its sink's opening)"
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    first_block_once_linked(&node, "the node", &sink, "the sink", LINK_WAIT).await;
     node.generate_blocks(4).await;
     let want = node.height().await;
     let alpha = RegtestDaemon::spawn(RegtestSpawn::new(None).with_binary(alpha11).with_peering(

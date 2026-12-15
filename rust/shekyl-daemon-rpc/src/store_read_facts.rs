@@ -47,11 +47,14 @@ use shekyl_types::archival::Holdings;
 use shekyl_types::{
     BlockHash, BlockHeight, KeyImage, PCanonicalId, PowHash, SettlementEpoch, ShardId, TxHash,
 };
-use shekyl_wire::{carries_archival_good, Ct, Transaction};
+use shekyl_wire::{carries_archival_good, Transaction};
 
-use super::{connecting, count_at, derivation_fault, held_draws, store_fault, tip_of, StoreFacts};
+use super::{
+    archival_cumulative_at, connecting, count_at, derivation_fault, held_draws, store_fault,
+    tip_of, StoreFacts,
+};
 use crate::chain_facts::FactsFault;
-use crate::info_facts::{PoolScope, PoolState};
+use crate::info_facts::PoolScope;
 use crate::read_facts::{
     AltChainFacts, BlockRead, BlocksAt, ChainReadFacts, ClaimSource, ClaimantBond, CoinbaseRange,
     CoinbaseSum, CurveTreeFacts, ListedTx, PowAnswer, PowDecline, PowSeed, ShardCoverage, SpentAt,
@@ -119,14 +122,11 @@ fn fees_at(snap: &ReadSnapshot<'_>, height: BlockHeight) -> Result<u128, FactsFa
             FactsFault::Inconsistent
         })?;
         // A listed body is an FCMP++ spend. The coinbase is the miner
-        // transaction, not a hash in `transaction_hashes`, so a `Null`
-        // base here is the block disagreeing with its own list.
-        let fee = match tx.ct {
-            Ct::Fcmp { fee, .. } => fee,
-            Ct::Null(_) => {
-                tracing::error!(?hash, "a listed transaction is not an FCMP++ spend");
-                return Err(FactsFault::Inconsistent);
-            }
+        // transaction, not a hash in `transaction_hashes`, so a body with
+        // no fee field is the block disagreeing with its own list.
+        let Some(fee) = tx.fee() else {
+            tracing::error!(?hash, "a listed transaction is not an FCMP++ spend");
+            return Err(FactsFault::Inconsistent);
         };
         fees += u128::from(fee);
     }
@@ -343,12 +343,10 @@ impl ChainReadFacts for StoreFacts {
     fn transactions(&self, ids: &[TxHash], scope: PoolScope) -> Result<TransactionsAt, FactsFault> {
         // The pool before the snapshot, as `key_images_spent` reads: a
         // transaction mined between the two is found in the chain.
-        // A retired pool answers no lookup: an id the chain does not hold
-        // is then marked unavailable, and the chain's ids are answered.
         let pooled = self.node.pool_bodies(ids, scope)?;
         // One answer per id, or the facts layer broke its contract: a short
         // list would leave the tail of the request unanswered.
-        if matches!(&pooled, PoolState::Live(bodies) if bodies.len() != ids.len()) {
+        if pooled.len() != ids.len() {
             return Err(FactsFault::Inconsistent);
         }
         let snap = self.snapshot()?;
@@ -357,14 +355,9 @@ impl ChainReadFacts for StoreFacts {
         for (at, id) in ids.iter().enumerate() {
             let slot = match chain_slot(&snap, id)? {
                 Some(slot) => slot,
-                None => match &pooled {
-                    PoolState::Live(bodies) => {
-                        match bodies.get(at).ok_or(FactsFault::Inconsistent)? {
-                            Some(body) => pool_slot(body)?,
-                            None => crate::core::TxSlot::Missed,
-                        }
-                    }
-                    PoolState::Retired => crate::core::TxSlot::PoolUnavailable,
+                None => match pooled.get(at).ok_or(FactsFault::Inconsistent)? {
+                    Some(body) => pool_slot(body)?,
+                    None => crate::core::TxSlot::Missed,
                 },
             };
             slots.push(slot);
@@ -432,6 +425,7 @@ impl ChainReadFacts for StoreFacts {
                     .unwrap_or_default(),
                 bundle_bodies,
                 draws: held_draws(&snap, tip, height, self.rules.as_ref())?,
+                archival_cumulative: archival_cumulative_at(&snap, height)?,
             });
         }
         Ok(BlocksAt {
@@ -647,7 +641,6 @@ impl ChainReadFacts for StoreFacts {
                     bonded_total: record.bonded_total,
                     bad_interval_count: record.bad_intervals.len(),
                     last_served: whole_record_last_served(&maxima),
-                    last_settled_slash: view.last_settled_slash_epoch().map_err(store_fault)?,
                 })
             }
         };

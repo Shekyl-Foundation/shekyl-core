@@ -21,9 +21,8 @@
 //!
 //! The serving path holds only the keypair, which is what it hands Tor. No
 //! seed exists outside `shekyl-crypto-pq`, and nothing here accepts a wallet
-//! master seed. Serving config takes an [`OnionIdentity`]; see
-//! `shekyl-tor-control-wallet`'s `onion_service::OnionServiceSpec`
-//! (wallet-owned). A serving process holding `master_seed` would be one edit
+//! master seed. The serving host takes an [`OnionIdentity`]
+//! (`shekyl-p-host`'s `PersonaServing`). A serving process holding `master_seed` would be one edit
 //! away from also holding `bond_spend_pk`'s authority, and the type boundary
 //! makes that edit unrepresentable on the serving path.
 
@@ -43,8 +42,8 @@ const _: () = assert!(ONION_KEY_BYTES == ONION_EXPANDED_SECRET_BYTES);
 /// The custody ruling (§7.2(iii)) is a property of *which secret crosses
 /// into the serving role*. What reaches the supervisor is this identity: the
 /// expanded onion key (which authorizes exactly one thing — publishing this
-/// onion) and its address. `OnionServiceSpec::new` takes an `OnionIdentity`,
-/// so no seed can enter the serving config by construction.
+/// onion) and its address. The serving host's inputs take an
+/// `OnionIdentity`, so no seed can enter the serving side by construction.
 ///
 /// # Why it holds the keypair rather than an [`OnionKey`]
 ///

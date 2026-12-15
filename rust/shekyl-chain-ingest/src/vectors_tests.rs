@@ -102,10 +102,22 @@ pub(crate) struct Manifest {
     regen_decision: String,
     /// The `shekyl-chain-replay` commit that wrote `trace.e2`, when the
     /// capture recorded one. Empty on a manifest written before the field
-    /// existed. When present it is the same commit as `built_at_dev_sha`:
-    /// one tree built the daemon and the baseline.
+    /// existed. A capture writes it as `built_at_dev_sha`: one tree built
+    /// the daemon and the baseline. A trace re-baselined later over the
+    /// same corpus (a trace-format change, which moves no block) names the
+    /// commit that re-baselined it, and `trace_rebaseline_decision` says
+    /// why.
     #[serde(default)]
     baseline_built_at_dev_sha: String,
+    /// The decision that authorized re-baselining `trace.e2` over the
+    /// captured corpus at `baseline_built_at_dev_sha`, as
+    /// `YYYY-MM-DD <rationale>`. Absent means the trace is unchanged since
+    /// capture: the capture writer never writes it, and `regen_decision`
+    /// stays the capture's citation either way. Optional without a manifest
+    /// format bump (Rick, 2026-11-21, #1500); it is deleted with the five
+    /// captured vectors in `CF-5`.
+    #[serde(default)]
+    trace_rebaseline_decision: Option<String>,
 }
 
 /// `YYYY-MM-DD <rationale>`, the shape rule 50 requires of a recorded
@@ -148,11 +160,22 @@ pub(crate) fn captured_chains() -> Vec<(PathBuf, Manifest)> {
                 p.display(),
                 manifest.format_version
             );
-            if !manifest.baseline_built_at_dev_sha.is_empty() {
-                assert_eq!(
-                    manifest.baseline_built_at_dev_sha,
-                    manifest.built_at_dev_sha,
-                    "{}: the baseline and the daemon name different commits",
+            let rebaselined = !manifest.baseline_built_at_dev_sha.is_empty()
+                && manifest.baseline_built_at_dev_sha != manifest.built_at_dev_sha;
+            assert_eq!(
+                rebaselined,
+                manifest.trace_rebaseline_decision.is_some(),
+                "{}: the baseline ({}) names another commit than the daemon ({}) exactly when \
+                 trace_rebaseline_decision says why ({:?})",
+                p.display(),
+                manifest.baseline_built_at_dev_sha,
+                manifest.built_at_dev_sha,
+                manifest.trace_rebaseline_decision
+            );
+            if let Some(decision) = &manifest.trace_rebaseline_decision {
+                assert!(
+                    cited_regen_decision(decision),
+                    "{}: trace_rebaseline_decision is not YYYY-MM-DD <rationale> ({decision:?})",
                     p.display()
                 );
             }
@@ -624,6 +647,7 @@ async fn every_captured_chain_replays_and_matches_the_daemons_digest() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real RandomX over every captured chain; minutes; run by nightly.yml's chain-ingest-ignored job"]
 async fn replays_every_captured_chain_under_the_production_pow() {
+    let _lane = crate::test_support::lane_time!();
     let own = crate::test_support::own_hasher();
     let substrate = Arc::new(own.pow.clone());
     for (dir, manifest) in captured_chains() {

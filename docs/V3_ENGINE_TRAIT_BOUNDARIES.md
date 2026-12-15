@@ -6,7 +6,7 @@ round. PR
 absorbed the linear-append review commits per round (Rounds 1, 2,
 3, 4a, 4b, 5 — at the upper bound of the 4–6 review-rounds rule
 per
-[`.cursor/rules/20-rust-vs-cpp-policy.mdc`](completed/RULE_20_RUST_VS_CPP.md))
+[`docs/completed/RULE_20_RUST_VS_CPP.md`](completed/RULE_20_RUST_VS_CPP.md))
 and merged to `dev` on 2026-05-01 (merge commit `40093ac7a`). The
 Round 5 pre-drafting gap-check confirmed Case A (spec is
 structurally complete; Round 6 unnecessary unless post-draft
@@ -47,7 +47,7 @@ Subsequent per-trait PRs follow §8.1's within-stage-1 ordering and
   content originally landed on `dev` outside the review-round
   workflow as `c0a3b75ec` and was reverted by `3ed7ff2c7` to put the
   spec on the markdown-only PR-review path required by
-  [`.cursor/rules/20-rust-vs-cpp-policy.mdc`](completed/RULE_20_RUST_VS_CPP.md).
+  [`docs/completed/RULE_20_RUST_VS_CPP.md`](completed/RULE_20_RUST_VS_CPP.md).
 - **Round 2 record:** `7bd91f402` (substantive revisions: §1.4
   actor-shape discipline, §2.3 `RefreshEngine` collapse to
   producer/driver, §2.5 two-trait `DaemonEngine`, §3.2 async-cascade
@@ -267,7 +267,7 @@ The inlining-for-audit argument is load-bearing at `KeyEngine` —
 every key access should inline into a single audited compilation
 unit so that the compiler's cross-function analysis sees the entire
 secret-handling path. The argument is materially weaker at
-`PersistenceEngine::save_prefs`, `LedgerEngine::balance`, or
+`PersistenceEngine::rotate_password`, `LedgerEngine::balance`, or
 `EconomicsEngine::base_emission_at`, where `dyn`-dispatch overhead
 is irrelevant and the auditing bar is lower. We choose the same
 generic-bounded shape across all seven traits anyway, because (a)
@@ -484,7 +484,7 @@ demonstrate the criteria mechanically:
   shape: methods on `DaemonEngine` or inherent on `Engine<S>`.
 - **`SubaddressEngine`** (proposed for subaddress-management
   workflows). Fails (1) — subaddress data lives in
-  `PersistenceEngine` via `WalletPrefs` and is derived via
+  `PersistenceEngine` and is derived via
   `KeyEngine`. Fails (2) — no independent failure domain;
   subaddress operations fail when key or persistence fails.
   Correct shape: methods on `KeyEngine` (derivation) and
@@ -1579,9 +1579,10 @@ dissolved into collection membership in segment 2h per the
 [`21-reversion-clause-discipline.mdc`](../.cursor/rules/21-reversion-clause-discipline.mdc);
 see §5.6.2 of the design doc for the substrate). The
 build / submit / discard state machine surfaces externally via
-the trait below; the `signal_mempool_evicted` method (Phase 0m,
-segment 2i) admits a narrow consumer-observed mempool-eviction
-signal per the F2 ownership-boundary adjudication discipline.
+the trait below. The `signal_mempool_evicted` method (Phase 0m,
+segment 2i) is **REJECTED** (2026-12-07): an eviction from one pool
+ends no send (`V3_WALLET_DECISION_LOG.md`, "Mempool eviction ends no
+send").
 
 **Stage 1 surface (Round 3-closed; landed via PR 5 §7.X commits
 C0–C8 on `feat/stage-1-pr5-pending-tx-engine`; implementation tip
@@ -1633,11 +1634,14 @@ pub trait PendingTxEngine: Send + Sync + 'static {
     /// rid either (a) drops from `in_flight` on
     /// `TerminalErrorKind` outcomes (and the engine emits
     /// `Discarded { rid, DaemonRejectedTerminal { kind } }`), or
-    /// (b) stays in `in_flight` on `AmbiguousErrorKind` outcomes
-    /// (R9 daemon-side-authority per Finding 2; the engine emits
-    /// `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
-    /// drops from `in_flight` on accept (and the engine emits
-    /// `SubmitSucceeded { rid, tx_hash }`).
+    /// (b) drops from `in_flight` on `AmbiguousErrorKind` outcomes
+    /// once the send journal's row holds the inputs at its dispatch
+    /// height (R9 daemon-side-authority per Finding 2: the submit
+    /// watchdog re-offers the same bytes until a verdict; the engine
+    /// emits `SubmitPendingResolution { rid, tx_hash, kind }`), or (c)
+    /// drops from `in_flight` on accept, once the journal's row holds
+    /// them (and the engine emits `SubmitSucceeded { rid, tx_hash }`).
+    /// A submit dropped before its verdict hands over the same way.
     ///
     /// **Staleness check (segment-2h F1 pin).** Before dispatching
     /// to the daemon, the handler reads `current_snapshot` (Stage 1
@@ -1692,46 +1696,6 @@ pub trait PendingTxEngine: Send + Sync + 'static {
         reason: DiscardReason,
     ) -> Result<(), PendingTxError>;
 
-    /// Signal that a previously-submitted reservation's tx has
-    /// been observed evicted from the daemon's mempool (Phase 0m
-    /// per segment-2i G1 disposition).
-    ///
-    /// **F2 ownership-boundary adjudication (segment-2i G1 pin).**
-    /// Mempool eviction is an *observation* the consumer made
-    /// that the actor couldn't make itself (the actor has no
-    /// direct visibility into the daemon's mempool state); the
-    /// observation is *of a state already terminal at the
-    /// network level* (the tx is gone from the mempool; the
-    /// daemon will never `Accept` it). The signal admits one
-    /// specific observation under F2; it does NOT admit
-    /// consumer-side terminal *decisions* (a hypothetical
-    /// `signal_user_force_cancel` shape that F2 forbids). The
-    /// narrow-vs-wide method-shape question is adjudicated
-    /// per-method: each new "consumer signals terminal"
-    /// candidate gets its own narrow method and its own F2
-    /// adjudication entry. A wider
-    /// `signal_external_terminal(rid, reason)` shape would
-    /// silently admit decision-class signals; the narrow shape
-    /// preserves the per-method F2 adjudication grep-ability
-    /// that the wider shape forecloses. See
-    /// [`STAGE_1_PR_5_PENDING_TX_ENGINE.md`](completed/STAGE_1_PR_5_PENDING_TX_ENGINE.md)
-    /// §5.6.10 G1 for the full F2 adjudication record.
-    ///
-    /// On success: the rid drops from `in_flight`,
-    /// `output_locks` are released for the rid, and the engine
-    /// emits `Discarded { rid, reason:
-    /// DiscardReason::MempoolEvicted }` (all within a single
-    /// P7-atomic handler step). Returns
-    /// `PendingTxError::ReservationNotFound` if `rid` is not in
-    /// `in_flight` — including rids in `consumer_held`
-    /// (eviction is meaningful only for in-flight reservations;
-    /// consumer-held reservations were never submitted to the
-    /// daemon).
-    fn signal_mempool_evicted(
-        &self,
-        rid: ReservationId,
-    ) -> Result<(), PendingTxError>;
-
     /// Total in-process reservations awaiting resolution. Sum of
     /// `consumer_held.len() + in_flight.len()` per the (γ) lean
     /// state shape.
@@ -1772,7 +1736,7 @@ trait surface is identical across both stages.
 **Stage 1 implementing-type note (Round 3 + segment 2h).**
 `LocalPendingTx` holds `Mutex<PendingTxState>` for interior
 mutability over the (γ) three-collection shape. All mutating
-calls (`build`, `submit`, `discard`, `signal_mempool_evicted`)
+calls (`build`, `submit`, `discard`)
 acquire the mutex internally per the **handler-atomicity
 discipline (P7 pin)**: lock claim/release on `output_locks` +
 collection insert/remove on `consumer_held` / `in_flight` + sink
@@ -1795,17 +1759,14 @@ self` on `build`, `submit`, `discard`; revised to `&self` per the
 type) replaces compile-time borrow checking with runtime mutex
 serialization; Stage 4's mailbox replaces the runtime mutex with
 message FIFO. The trait surface is identical across both stages.
-`signal_mempool_evicted` (added in segment 2i, post-sweep) is
-`&self` by construction.
 
 **Concrete return types (segment-2h `Self::Error` retirement).**
 The trait no longer declares an associated `Error` type. The
 original `type Error: Into<PendingTxError>` shape conflated the
-build / submit / discard / signal_mempool_evicted error
+build / submit / discard error
 vocabularies behind a single associated type; the segment-2h
 reshape split the vocabularies (`SendError` for build, `SubmitError`
-for submit, `PendingTxError` for discard /
-`signal_mempool_evicted`) and concrete-typed each return. The
+for submit, `PendingTxError` for discard) and concrete-typed each return. The
 type system now enforces the lifecycle-class distinction
 (`TerminalErrorKind` vs. `AmbiguousErrorKind` inside
 `SubmitError`; `DiscardBlockedPendingDaemonAck` vs.
@@ -1839,8 +1800,9 @@ above lands in two stages:
   [`STAGE_1_PR_5_PENDING_TX_ENGINE.md`](completed/STAGE_1_PR_5_PENDING_TX_ENGINE.md)
   §4: `Send + Sync + 'static` supertrait bound; concrete-typed
   return shapes (`SendError` / `SubmitError` / `PendingTxError`);
-  five-method trait surface (`build` / `submit` / `discard` /
-  `signal_mempool_evicted` / `outstanding`); the supporting
+  the trait surface (`build` / `submit` / `discard` /
+  `outstanding`; Phase 0m's `signal_mempool_evicted` is REJECTED,
+  2026-12-07); the supporting
   `TerminalErrorKind` + `AmbiguousErrorKind` + `SubmitError` +
   `PendingTxError` + `DiscardReason` + `SnapshotId` +
   `ReservationExtension` + `PendingTxDiagnostic` enums; the
@@ -2014,12 +1976,6 @@ pub trait PersistenceEngine {
         ledger: &WalletLedger,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    fn save_prefs(
-        &self,
-        prefs_key: &PrefsHmacKey,
-        prefs: &WalletPrefs,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
-
     fn rotate_password(
         &self,
         old: &Credentials<'_>,
@@ -2030,13 +1986,14 @@ pub trait PersistenceEngine {
 ```
 
 **PR 6 Phase 0a amendment (F5(b), 2026-05-27).** Steady-state saves take
-HKDF-derived sealing keys (`StateWrapKey` = `wrap_key_region_2`,
-`PrefsHmacKey` from `shekyl-engine-prefs`), not `Credentials` or password
+HKDF-derived sealing keys (`StateWrapKey` = `wrap_key_region_2`), not
+`Credentials` or password
 bytes. `type Error` is [`PersistenceError`](../rust/shekyl-engine-core/src/engine/error/lifecycle.rs)
 (not [`OpenError`](../rust/shekyl-engine-core/src/engine/error/lifecycle.rs));
 [`Engine::close`](../rust/shekyl-engine-core/src/engine/lifecycle/session.rs) maps
 persist failures via `OpenError::Persistence`. [`Engine::change_password`](../rust/shekyl-engine-core/src/engine/lifecycle/session.rs)
-uses [`ChangePasswordError`](../rust/shekyl-engine-core/src/engine/error/lifecycle.rs).
+returns `PersistenceError` (the prefs flush that once followed the rotation
+was deleted with the prefs file, 2026-11-21).
 Binding form, open ritual, and commit plan:
 [`docs/design/STAGE_1_PR_6_PERSISTENCE_ENGINE.md`](completed/STAGE_1_PR_6_PERSISTENCE_ENGINE.md).
 
@@ -2048,7 +2005,7 @@ default Stage 1 type) holds two distinct categories of state:
    lock-free; the field types support `&` access without
    coordination.
 2. **Mutable file state** — the KEK rewrap state and the
-   atomic-write coordination for `save_state` / `save_prefs` /
+   atomic-write coordination for `save_state` /
    `rotate_password`. Held behind `Mutex<WalletFileState>`. All
    mutating async methods acquire the mutex internally.
 
@@ -3715,7 +3672,6 @@ not the cancellation surface; the token is).
 | `PendingTxEngine` | `build` | async | no (each build assembles a fresh FCMP++ membership witness against the daemon's current tree root and re-randomizes blinding factors; reservation IDs are monotonic) | **b** (allocates a reservation and mutates the reservation tracker; Stage 4 drop after enqueue is observation-only) |
 | `PendingTxEngine` | `submit` | async | **conditionally** — daemon dedupes by tx hash; calling `submit` twice on the same `ReservationId` produces one mempool submission | **b** (network side effect via `DaemonEngine`; Stage 4 drop after enqueue is observation-only) |
 | `PendingTxEngine` | `discard` | sync | no (a second `discard` of the same rid returns `ReservationNotFound`; the end state is unchanged but the return value is not a success the caller can ignore without mapping it) | n/a (synchronous `fn`; cannot be cancelled mid-call) |
-| `PendingTxEngine` | `signal_mempool_evicted` | sync | no (a second call for the same rid returns `ReservationNotFound`; end state unchanged) | n/a (synchronous `fn`; cannot be cancelled mid-call) |
 | `PendingTxEngine` | `outstanding` | sync | yes (read-only) | n/a |
 | `DaemonEngine` | `get_fee_estimates` | async | yes (read-only; fee state is a snapshot at call time) | **a** (network read; no wallet-side side effect) |
 | `DaemonEngine` | `submit_transaction` | async | **yes, as a status query** — resubmitting the same tx bytes returns the same locally computed hash and a definite verdict for every stable state (`AlreadyInPool` for pool-resident bytes with no relay pulse, `AlreadyInChain` for mined bytes; `DAEMON_SUBMIT_VERDICT.md` §2.5/F31) | **b** (network side effect; daemon may receive and act on the transaction even if the wallet drops the await) |
@@ -3724,7 +3680,6 @@ not the cancellation surface; the token is).
 | `PersistenceEngine` | `network` | sync | yes (read-only) | n/a |
 | `PersistenceEngine` | `capability` | sync | yes (read-only) | n/a |
 | `PersistenceEngine` | `save_state` | async | yes (last-write-wins; saving the same state twice yields the same final on-disk bytes) | **b** (writes file; Stage 4 drop after enqueue is observation-only) |
-| `PersistenceEngine` | `save_prefs` | async | yes (last-write-wins) | **b** |
 | `PersistenceEngine` | `rotate_password` | async | no (state changes per call; old credentials are no longer valid after a successful rotation) | **b** (writes file; Stage 4 drop is observation-only — rotation may complete after caller drops) |
 | `EconomicsEngine` | `base_emission_at` | sync | yes (read-only; deterministic given height at V3.0 neutral projection; V3.x adaptive-burn state may affect other methods — not this height-keyed projection) | n/a |
 | `EconomicsEngine` | `burn_amount` | sync | yes (read-only; deterministic given inputs at V3.0; deterministic given inputs plus state at V3.x) | n/a |
@@ -4944,7 +4899,8 @@ decision-class signals or operations that an established discipline
 [PR 5 §5.4 R9 segment-2f](completed/STAGE_1_PR_5_PENDING_TX_ENGINE.md))
 forbids on adjudicated grounds.
 
-Worked example: PR 5 G1's narrow `signal_mempool_evicted(rid)` over
+Worked example (the method itself REJECTED 2026-12-07; the shape
+argument stands): PR 5 G1's narrow `signal_mempool_evicted(rid)` over
 wider `signal_external_terminal(rid, reason)`. The wider shape would
 silently admit a hypothetical `signal_user_force_cancel` candidate that
 F2's discipline forbids; the narrow shape preserves per-method F2
@@ -6215,5 +6171,5 @@ the threshold conditions is rejected as conjectural.
 - [`rust/shekyl-engine-core/src/engine/test_support.rs`](../rust/shekyl-engine-core/src/engine/test_support.rs) — current `MockDaemon` (renamed from `MockRpc` in Stage 1 PR 1, extended into a full `DaemonEngine` implementor with submit dedup, fixed fee-estimate snapshot with override hook, and queued-error injection per §6.1; `ChaCha20Rng` reserved for future fee-jitter / synthetic-fork randomization per §6.2 but not yet consumed at this PR's contract surface) and `make_synthetic_block` scaffolding; `derive_seed` helper per §6.2.
 - [`docs/FOLLOWUPS.md`](FOLLOWUPS.md) "Generic `DaemonClient`" — closed: spec by §2.5 (two-trait shape); Stage 1 implementation by PR 1 (§2.5 surface + `Engine<S, D>` parameterization + first hybrid test); production-constructor generalization remains pre-genesis (`Engine::create` / `Engine::open_full` still take a concrete `DaemonClient`), not coupled to trait-`pub` (reopen: second in-tree production crate without `Engine`).
 - [`docs/CI_BASELINE.md`](CI_BASELINE.md) — `shekyl-oxide` divergence-canary policy referenced in §2.5's upstream/downstream rationale.
-- [`.cursor/rules/20-rust-vs-cpp-policy.mdc`](completed/RULE_20_RUST_VS_CPP.md) — the "4–6 review rounds before any Rust" rule this document is run against.
+- [`docs/completed/RULE_20_RUST_VS_CPP.md`](completed/RULE_20_RUST_VS_CPP.md) — the "4–6 review rounds before any Rust" rule this document is run against.
 - [PR #20](https://github.com/Shekyl-Foundation/shekyl-core/pull/20) — the spec's review-and-acceptance PR (merged 2026-05-01, merge commit `40093ac7a`; Interpretation D: linear-append commits per round, Rounds 1–5).

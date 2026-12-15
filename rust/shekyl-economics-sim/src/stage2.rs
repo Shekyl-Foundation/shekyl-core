@@ -17,7 +17,7 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use shekyl_chain_rules::EffectiveMedian;
 use shekyl_economics::{params::SCALE, CirculatingSupply, ClosedShardCount, TxVolume};
@@ -209,11 +209,14 @@ pub struct A1YearAgg {
     /// the DQ-2G algorithm zone; SKL/f64 conversion is deferred to the reported
     /// clearance ratio). Sum of the production `split_block_emission` staker leg.
     ///
-    /// The four annual sums are `u128`, not the chain's `u64`: a *year* of
-    /// fees is not a chain quantity, and under the growth schedule run to 60 y
-    /// (`onset.rs`) it passes `u64::MAX` from ≈ year 52. A `u64` here would
-    /// have to clip, and a clipped aggregate fails silently — it stays
-    /// valid-looking while the ratio it feeds goes wrong.
+    /// The four annual sums are `u128`, not the chain's `u64`. One block's
+    /// coinbase fits in `u64`: the fill refuses a reward-plus-fees that does
+    /// not. A year is [`SimParams::blocks_per_year`] of those blocks, and
+    /// that product passes `u64::MAX`. A `u64` here would clip, and a clipped
+    /// aggregate stays valid-looking while the ratio it feeds goes wrong.
+    /// Records-was: the growth schedule run to 60 years was the fold that
+    /// reached the rail, from about year 52. The maximum block weight stops
+    /// that schedule short of it. The width is the rail times the year.
     pub emission_leg_atomic: u128,
     /// Whole fee burn over the year (pre-share), **atomic units**. The fee leg
     /// is [`year_share_atomic`]`(this, share_milli(n))` — production's
@@ -445,6 +448,9 @@ pub(crate) struct BlockSeen<'b, 'a> {
     /// The block's index from the scenario's first block.
     pub(crate) block: u64,
     pub(crate) priced: &'b PricedBlock<'a>,
+    /// Archive fold including the bytes carried by this block.
+    #[cfg(test)]
+    pub(crate) closed_shards: u64,
     /// Coins generated through this block.
     pub(crate) already_generated: u128,
 }
@@ -460,6 +466,33 @@ pub(crate) trait FoldProbe {
 
     /// The block just priced.
     fn seen(&mut self, _seen: &BlockSeen<'_, '_>) {}
+
+    /// Whether the fold stops, instead of refusing, at a [`FoldEdge`]. The
+    /// fold ends at the last whole year before it. Every fold but the
+    /// whole-economy table refuses.
+    fn stops_at_edges(&self) -> bool {
+        false
+    }
+
+    /// The edge the fold stopped at, before `block`, under an effective
+    /// median of `effective_median` bytes. Asked only when
+    /// [`Self::stops_at_edges`].
+    fn stopped(&mut self, _edge: FoldEdge, _block: u64, _effective_median: u64) {}
+}
+
+/// Where a fold stops when its probe asks it to
+/// ([`FoldProbe::stops_at_edges`]), instead of refusing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum FoldEdge {
+    /// The cumulative burn has passed everything emitted: the supply break
+    /// a schedule whose fees are exogenous reaches (§5.28.1), where the
+    /// fold's supply invariant refuses.
+    SupplyBreak,
+    /// The block cannot price a body past its penalty-free weight: the
+    /// penalty's product leaves `u128`, and production's template refuses
+    /// every such body as unpriced (`ChainCursor::penalty_zone_prices`,
+    /// §5.37.1). The fill treats that refusal as a defect.
+    RewardDomain,
 }
 
 /// The probe that asks nothing.
@@ -499,20 +532,30 @@ pub(crate) fn a1_year_aggs_probed(
         let leaves_priced = fold.leaves();
         let closed_before = fold.closed_shard_count();
         let demand = (config.volume.get_volume)(block, params.blocks_per_year());
+        let step = ChainStep {
+            chain_height: abs_height,
+            demand,
+            leaves: leaves_priced,
+            already_generated,
+            total_burned,
+            closed_shards: ClosedShardCount::new(closed_before),
+        };
+        if probe.stops_at_edges() {
+            let edge = if total_burned > already_generated {
+                Some(FoldEdge::SupplyBreak)
+            } else if !chain.penalty_zone_prices(&step, params, economic) {
+                Some(FoldEdge::RewardDomain)
+            } else {
+                None
+            };
+            if let Some(edge) = edge {
+                let median = chain.medians(economic).effective_median.to_raw();
+                probe.stopped(edge, block, median);
+                break;
+            }
+        }
         let own = probe.own_bodies(block);
-        let priced = chain.price_with_own(
-            ChainStep {
-                chain_height: abs_height,
-                demand,
-                leaves: leaves_priced,
-                already_generated,
-                total_burned,
-                closed_shards: ClosedShardCount::new(closed_before),
-            },
-            own,
-            params,
-            economic,
-        );
+        let priced = chain.price_with_own(step, own, params, economic);
         let last_block = LastBlock {
             chain_height: abs_height,
             supply: priced.supply,
@@ -545,10 +588,15 @@ pub(crate) fn a1_year_aggs_probed(
         year_total_emission_atomic += u128::from(paid_reward);
         year_rungs += priced.filled.rungs;
         let waiting = priced.filled.waiting;
-        already_generated += u128::from(paid_reward);
+        // The block reward stays the year's emission. The destination's mint
+        // is separate, on the priced block, and the supply cursor counts both.
+        // Production defers the penalty, so the cursor advances by the reward.
+        already_generated += u128::from(priced.minted());
         probe.seen(&BlockSeen {
             block,
             priced: &priced,
+            #[cfg(test)]
+            closed_shards: fold.closed_shard_count(),
             already_generated,
         });
         // The ledger advances by what production destroys at this block's
@@ -2338,6 +2386,12 @@ mod tests {
         // And past it, the floor continues rather than clipping.
         let pool = u128::from(u64::MAX) * 3;
         assert_eq!(year_share_atomic(pool, SCALE / 2), pool / 2);
+        // A year of blocks each paying half the per-block rail does not fit
+        // in u64. That is why the annual sums are u128.
+        let blocks = u128::from(SimParams::default().blocks_per_year());
+        let year = blocks * u128::from(u64::MAX / 2);
+        assert!(year > u128::from(u64::MAX));
+        assert_eq!(year_share_atomic(year, SCALE), year);
     }
 
     #[test]

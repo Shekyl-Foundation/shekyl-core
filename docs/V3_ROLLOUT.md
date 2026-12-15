@@ -35,12 +35,11 @@ at ~5.4 KB each dominate the size).
 
 Storage reduction is not an operator choice: under archival pruning every
 daemon discards prunable transaction data past the same depth, uniformly
-(`docs/design/ARCHIVAL_PRUNED_DAEMON_MODE.md`). **That discard is not in the
-LMDB daemon.** It lands in the Rust store and takes effect when the daemon
-runs on it (`PDM-Q-S0`: no C++ landing before the cutover), and the Monero-era
-`--prune-blockchain` stripe engine was deleted 2026-09-21 (`PDM-Q7`). Until
-the cutover a daemon keeps every transaction whole: budget disk for an
-unpruned chain.
+(`docs/design/ARCHIVAL_PRUNED_DAEMON_MODE.md`). **The discard runs in the
+Rust store**: the retention prune is a batch inside the connect transaction
+of each epoch-boundary block (`rust/shekyl-chain-store/src/store/prune.rs`).
+The Monero-era `--prune-blockchain` stripe engine was deleted 2026-09-21
+(`PDM-Q7`).
 
 ### Multisig Size Impact (scheme_id = 2)
 
@@ -127,9 +126,9 @@ Operators and indexers must accommodate the increased per-transaction size:
 - **RPC consumers:** adjust any hardcoded maximum payload buffers to at
   least 150 KB per transaction (typical 2-input/2-output tx + PQC auth).
   For multisig, budget up to 200 KB.
-- **Levin relay:** the existing 100 MB default message limit is sufficient, but
-  per-message transaction count assumptions should be revisited if batching
-  relay payloads.
+- **Levin relay:** a transaction notice is capped at one largest transaction
+  (`CAP_NEW_TRANSACTIONS`); there is no packet limit beside the per-command
+  caps.
 - **Monitoring dashboards:** alert thresholds tied to tx size should be
   rebased against post-v3 norms, not pre-PQC averages. Consider separate
   alerting bands for `scheme_id = 1` (single) and `scheme_id = 2` (multisig).

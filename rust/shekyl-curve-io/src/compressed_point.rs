@@ -1,6 +1,7 @@
-// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++
-// lineage), originally `shekyl-oxide/io`, last vendored at 2753111c50. Relocated in the
-// shekyl-oxide un-vendor (slice 2); no longer upstream-tracked.
+// Provenance: forked from monero-oxide (Shekyl-Foundation/monero-oxide, fcmp++ lineage),
+// originally `shekyl-oxide/io`, last vendored at 2753111c50. Relocated in the
+// shekyl-oxide un-vendor (slice 2); upstream changes are read through the upstream watch
+// (rust/UPSTREAM_WATCH.toml).
 
 use std_shims::io::{self, Read, Write};
 

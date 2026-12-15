@@ -102,11 +102,30 @@ impl PeerLabel for () {
 /// wait for every connection to end. `router` is the one router, not yet
 /// stamped: each connection stamps its own authority.
 pub(crate) async fn serve<L>(
+    listener: crate::conn_limit::LimitedListener<L>,
+    leg: Leg,
+    channel: Arc<Channel>,
+    router: Router,
+    signal: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()>
+where
+    L: crate::conn_limit::AdmitAs,
+    L::Addr: PeerLabel + std::fmt::Debug,
+    L::Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_within(listener, leg, channel, router, signal, HANDSHAKE_DEADLINE).await
+}
+
+/// [`serve`], each handshake bounded by `handshake_deadline`. A test gives
+/// a deadline far past its own limit, so that only the stop can end a
+/// handshake inside that limit, however slow the host.
+pub(super) async fn serve_within<L>(
     mut listener: crate::conn_limit::LimitedListener<L>,
     leg: Leg,
     channel: Arc<Channel>,
     router: Router,
     signal: impl std::future::Future<Output = ()> + Send + 'static,
+    handshake_deadline: std::time::Duration,
 ) -> std::io::Result<()>
 where
     L: crate::conn_limit::AdmitAs,
@@ -120,13 +139,17 @@ where
             accepted = axum::serve::Listener::accept(&mut listener) => accepted,
             () = &mut signal => break,
         };
-        let accepted_at = Instant::now();
+        let at = Instant::now();
+        let accepted = Accepted {
+            at,
+            handshake_by: tokio::time::Instant::from_std(at + handshake_deadline),
+        };
         tokio::spawn(connection(
             stop_rx.clone(),
             io,
             peer.label(),
             leg,
-            accepted_at,
+            accepted,
             Arc::clone(&channel),
             router.clone(),
         ));
@@ -138,6 +161,12 @@ where
     Ok(())
 }
 
+/// When a connection was accepted, and when its handshake must be done.
+struct Accepted {
+    at: Instant,
+    handshake_by: tokio::time::Instant,
+}
+
 /// One connection, from `accept` to its close. `stop` is the first
 /// parameter so it is the last value dropped: parameters drop in reverse
 /// order, and [`serve`] counts this connection as ended only when its
@@ -147,17 +176,16 @@ async fn connection<S>(
     mut io: S,
     peer: String,
     leg: Leg,
-    accepted_at: Instant,
+    accepted: Accepted,
     channel: Arc<Channel>,
     router: Router,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let deadline = tokio::time::Instant::from_std(accepted_at + HANDSHAKE_DEADLINE);
     let handshaken = tokio::select! {
         result = tokio::time::timeout_at(
-            deadline,
-            handshake(&mut io, &channel, accepted_at, &peer, leg),
+            accepted.handshake_by,
+            handshake(&mut io, &channel, accepted.at, &peer, leg),
         ) => result,
         _stopped = stop.wait_for(|&stopped| stopped) => return,
     };
@@ -176,7 +204,7 @@ async fn connection<S>(
     // as it would have been (§5). A raised ceiling keeps it: the grant it
     // holds still lies within.
     let registering = Arc::clone(&channel);
-    let mut registered = match channel.sessions.register(fingerprint, move || {
+    let registered = match channel.sessions.register(fingerprint, move || {
         registering
             .admitted(&fingerprint)
             .ok()
@@ -197,9 +225,19 @@ async fn connection<S>(
     };
     let console = admitted == Admitted::Console;
     let authority = Authority::channel(request.intersection(admitted.ceiling()), console);
-    let Ok(stream) =
-        RecordStream::after_first_opened(io, session.send, session.recv, first, Vec::new())
-    else {
+    // The transport holds the session's place from here, and gives it up
+    // before it is closed (`Counted`): at the record stream's shutdown, at
+    // its drop, and when the first record is refused below.
+    let mut closing = registered.closing();
+    let io = super::sessions::Counted::new(registered, io);
+    let Ok(stream) = RecordStream::after_first_opened(
+        io,
+        session.send,
+        session.recv,
+        first,
+        Vec::new(),
+        MESSAGE1_DEADLINE,
+    ) else {
         return;
     };
     // One HTTP message at a time. The submission claim is that message's
@@ -214,6 +252,8 @@ async fn connection<S>(
     let app = router.layer(axum::middleware::from_fn(move |request, next| {
         crate::authority::stamp_channel(authority, call.clone(), request, next)
     }));
+    // The session's own door at the pool, dropped with the session.
+    let app = crate::submit::per_connection(app);
     // No hyper timer: the record stream owns the idle and the stalls (§6.3,
     // step 2), so a session is not opened again through a new handshake.
     let mut served =
@@ -227,7 +267,7 @@ async fn connection<S>(
         // same wake that also saw the close.
         tokio::select! {
             biased;
-            () = registered.closed() => return,
+            () = closing.closed() => break,
             _stopped = stop.wait_for(|&stopped| stopped), if !shutting_down => {
                 shutting_down = true;
                 served.as_mut().graceful_shutdown();
@@ -236,7 +276,7 @@ async fn connection<S>(
                 if let Err(error) = result {
                     tracing::trace!("channel connection ended: {error:#}");
                 }
-                return;
+                break;
             }
         }
     }
@@ -251,9 +291,14 @@ async fn refuse_at_cap<S>(io: S, session: AuthenticatedSession, first: shekyl_no
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let Ok(stream) =
-        RecordStream::after_first_opened(io, session.send, session.recv, first, Vec::new())
-    else {
+    let Ok(stream) = RecordStream::after_first_opened(
+        io,
+        session.send,
+        session.recv,
+        first,
+        Vec::new(),
+        MESSAGE1_DEADLINE,
+    ) else {
         return;
     };
     let app = Router::new().fallback(|body: axum::body::Bytes| async move {

@@ -3,9 +3,19 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The pool as relay reads it: four verbs, implemented by the node over
-//! its mempool. Relay never sees a transaction's fields; it sees whether
-//! the pool took the bytes, and under which id.
+//! The pool as relay reads it, implemented by the node over its mempool's
+//! owner. Relay never sees a transaction's fields; it sees whether the pool
+//! took the bytes, and under which id.
+//!
+//! **Each session has a pool door of its own** ([`SessionPool`]): what a
+//! session offers is charged to that session alone, so one session's flood
+//! costs no other session anything, and the door's drop at the session's
+//! close takes its waiting offers with it. The answer comes later, from the
+//! pool's own thread, to the callback the offer carried.
+
+use std::sync::Arc;
+
+use shekyl_p2p_session::SocketId;
 
 use crate::stem_watch::TxId;
 
@@ -20,7 +30,7 @@ use crate::stem_watch::TxId;
 /// refuses is nobody's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admit {
-    /// Taken into the pool: the transaction relays.
+    /// Taken into the pool.
     Admitted(TxId),
     /// Already held, in the pool or on the chain: nothing to relay.
     Held(TxId),
@@ -30,29 +40,59 @@ pub enum Admit {
     /// Not a transaction this chain can read, or one that fails a rule no
     /// state could change. The session closes.
     RefusedForm,
-    /// The pool could not answer (the store was unreadable). Logged;
-    /// the session stays, the blob is dropped.
+    /// Past the session's own bound at the pool: the newest offer is the
+    /// one ignored, and the session stays.
+    Ignored,
+    /// The pool could not answer (the chain was unreadable, or the session
+    /// closed while the offer waited). Logged; the session stays, the blob
+    /// is dropped.
     Fault,
+}
+
+/// How relay received a transaction, which decides what the pool makes of
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// On a stem: held unshown until the relay fluffs it.
+    Stem,
+    /// Broadcast.
+    Fluff,
+    /// A pool refill this node asked for: public on the sender, so admitted
+    /// shown, and never relayed again.
+    Refill,
+}
+
+/// Where one offer's answer goes. Called once, on the pool's thread.
+pub type Answered = Box<dyn FnOnce(Admit) + Send>;
+
+/// One session's door to the pool.
+pub trait SessionPool: Send + Sync {
+    /// Offer a received blob. Its answer goes to `answered`: at once, on
+    /// this thread, for bytes that are not a transaction or an offer past
+    /// the session's bound.
+    fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered);
 }
 
 /// The pool, as the relay owner reaches it.
 ///
-/// Every method is called from a session's task (admission and the
-/// complement, while that session's `Taken` is held) or from the relay
-/// task. None takes a lock the caller holds.
+/// Every method is called from a session's task or from the relay task.
+/// None takes a lock the caller holds.
 pub trait PoolDoor: Send + Sync {
-    /// Offer a received blob to the pool.
-    fn admit(&self, blob: &[u8]) -> Admit;
-
-    /// Whether the pool still holds `tx`, in any relay state.
-    fn holds(&self, tx: &TxId) -> bool;
+    /// A door for the session `id`, charged to that session alone. Relay
+    /// makes one when the session is established and drops it when the
+    /// session closes.
+    fn session(&self, id: SocketId) -> Arc<dyn SessionPool>;
 
     /// `tx` has been shown to the network: fluffed by this node, or seen
     /// circulating. The pool's relay state moves to shown (Q9) and the tip
     /// follower may rebuild its job.
     fn shown(&self, tx: &TxId);
 
-    /// The pool's transactions whose ids are not in `known`, serialized:
-    /// the 2010 answer.
+    /// The transactions the pool shows whose ids are not in `known`,
+    /// serialized: what a 2010 is answered from.
     fn complement(&self, known: &[TxId]) -> Vec<Vec<u8>>;
+
+    /// The ids of the transactions the pool shows: what this node's own
+    /// 2010 names, so the answer is only what it lacks.
+    fn shown_ids(&self) -> Vec<TxId>;
 }

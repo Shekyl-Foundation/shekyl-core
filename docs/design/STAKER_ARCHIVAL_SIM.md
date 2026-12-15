@@ -59,7 +59,7 @@ churn 0.942→0.865) — it never worsened serving coverage. (2) The L9 *cost* (
 `21-reversion-clause-discipline.mdc`). The honest residue: L10 fixes the benefit's **sign**
 (positive), not its **magnitude** — `fetch_latency_per_unit` is the post-testnet measurement —
 so the remaining decision is the **genesis-pin shape** (flat-constant / age-scaled-constant /
-duration-servo) under sign-known/magnitude-unknown, a priority-3 + `75-system-autonomy` human
+duration-servo) under sign-known/magnitude-unknown, a priority-3 + `175-system-autonomy` human
 call surfaced to the maintainer, **not** flipped unilaterally. **Hardening (§*L10 hardening*)**
 then upgraded that basis: the benefit's sign is **robust across the survivable-latency band**
 `L1–L4` (and honestly washes out at `L6`, where nothing helps); it **saturates in the duration
@@ -246,7 +246,7 @@ four conditions absorbed into scope (actor-level spread metric; coarse bond swee
 age-weighted scarcity incl. `g=1`; whale-under-bond; competitive-share servo
 incentive); later iterations mapped, not yet specified. Spec-first per
 `05-system-thinking.mdc`; a sim that re-prices *what staking is* is a planning
-activity per `20-rust-vs-cpp-policy.mdc`, not "while we're here."**
+activity per `RULE_20_RUST_VS_CPP.md`, not "while we're here."**
 
 This is the gate-7 instrument for the pay-for-service / firewalled-pseudonym
 rebasing. The model it simulates is canonical in
@@ -653,14 +653,63 @@ service per pseudonym; bond membership post-close costs 0.75 coins. Any future
 proposal to re-weight `R_market` onto bond membership must treat this gate-7 close as
 a blocking input, not background.
 
-**Reversion clause (per `21-reversion-clause-discipline.mdc`):** reopen gate 7 iff (a)
-`ARCHIVAL_BOND_FLOOR` or the shard geometry is re-pinned upward by ≥ 3 orders of magnitude
-combined (the level at which `lock/circ` enters the ≥ 10⁻³ band where the gauges begin to
-move), or (b) a V3.x consensus change introduces a new archival-side lock class this model
-does not carry. Re-evaluation shape: re-run the `--gate7` set against the new pins and
-re-apply the same named close criteria; no new design round needed unless a gauge moves.
+#### Gate 7 reversion clause
+
+- **Trigger (a) — RETIRED (Rick, 2026-12-07).** An upward re-pin of
+  `ARCHIVAL_BOND_FLOOR` or shard geometry by at least three orders of magnitude
+  combined used to reopen gate 7. The resulting `lock/circ` of at least 10⁻³
+  was the band where the burn began to respond. The burn no longer reads the
+  stake ratio. EUP-3’s coupling half reports the bonds’ share of circulating
+  supply at the holders per shard it finds in each snapshot.
+  [§6.3 population measures](https://github.com/Shekyl-Foundation/shekyl-core/blob/ceca4c26e7f3e8bf43a19cd7b6132a0d47dc7a52/docs/design/ECONOMICS_SIM_PRODUCTION_REBASE.md#L6180-L6184)
+- **Trigger (b) — ACTIVE.** Reopen gate 7 if a V3.x consensus change introduces
+  a new archival-side lock class the model does not carry. Re-run the `--gate7`
+  set with the new lock class and apply the same close criteria. Reopen the
+  design discussion only if a gauge moves.
+
 (A re-weighting of `R_market` away from serve-credit is *not* a gate-7 reopen — it is a
 consensus §3.3 change that must cite the coupling paragraph above.)
+
+### Gate 7 on the byte fold — results (2026-12-03)
+
+The iteration-5 model closed one shard per `blocks_per_shard` blocks, one per
+settlement epoch by default. Production partitions by archival bytes
+(`SHARD_LENGTH` a shard), and the sim's own byte fold closes a shard about every
+eleven blocks. The lock now reads the closed shards of the engine fold's
+archival bytes (`HonestFold`, the fold stage 2 keeps). The dense-shards arm is
+gone with the parameter it varied. Each gate-7 year reports the closed shards
+and the bytes its lock read. Predictions G7B-1…G7B-9 were written before the
+change and kept with the development records. `--gate7` was run against `dev`
+at `507aff764b`.
+
+| Lean, bonds only | One shard per epoch | Byte fold |
+| --- | --- | --- |
+| Lock, year 1 | 117 coins | 100 566 (22 348 shards) |
+| Lock, year 10 | 1 179 | 1 034 388 (229 864 shards, 877 ×) |
+| Lock, year 30 | 3 546 | 4 755 199.5 (1 056 711 shards) |
+| Lock / circulating, year 30 | 1.0 × 10⁻⁶ | 1.38 × 10⁻³ |
+| Growth arm, year 30 | 3 546 | 102 648 033 (22 810 674 shards; 2.8 × 10⁻²) |
+
+| # | Predicted | Measured | Grade |
+| --- | --- | --- | --- |
+| G7B-1 | Lean lock at y10 ≈ 1.03 M coins, within 5 % | 1 034 388, the ESR-10 baseline's 229 864 shards exactly | Held |
+| G7B-2 | Lean lock at y1, 85 k–104 k | 100 566 | Held |
+| G7B-3 | Lean lock at y30, 3.1 M–5.0 M; lock/circ 9 × 10⁻⁴ to 1.5 × 10⁻³ | 4.76 M; 1.38 × 10⁻³ | Held |
+| G7B-4 | Thick equals lean; thin is 4/6 of lean | Both exact at every year | Held |
+| G7B-5 | Burn, `M_r`, net inflation, circulating and total burned bit-identical | Bit-identical in every scenario and year | Held |
+| G7B-6 | Admission arms exactly additive; at 10 000 × the bonds pass the admission term from about y6 | Exactly additive; the bonds pass it in y6 | Held |
+| G7B-7 | Growth arm 1.0–2.5 × the lean lock at y30 (low confidence) | 21.6 × | **Missed.** The growth schedule's volume, 1.2 a year to y20, is carried: the median grows with it, and the bytes follow |
+| G7B-8 | The dense-shards arm has no meaning on bytes | Deleted with `blocks_per_shard` | Held. Rick confirmed the deletion on 2026-12-07. The shard-size question moves to the [parked bond-sizing note](ARCHIVAL_BOND_SIZING.md#9-proposed-investigation-when-unparked). |
+| G7B-9 | The bonds-only close holds | Holds | Held; see below |
+
+**What the close rests on now.** The macro gauges cannot move at any lock level:
+the burn's `(1 + stake_ratio)` factor is deleted from `shekyl-economics`
+(`burn.rs`), and `calc_stake_ratio` is observability only. The iteration-5 read
+("insensitive to both arms at every `N_P`") therefore holds by construction,
+not by the lock's size. The lock is now inside the 10⁻³ band the reversion
+clause's retired trigger (a) named. The baseline enters it in year 23 and
+the growth arm in year 20. Both leave the gauges unchanged because the
+burn no longer reads the stake ratio.
 
 ## Close-condition (ii) — per-reward proof aggregate (2026-06-11)
 
@@ -993,6 +1042,8 @@ substrate and update this section; design round only on a direct-gauge fail.
 
 ## L17 — black-swan / acute-shock layer (2026-06-11)
 
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `03e14b428c`. The four events report deep and oldest physical-copy shortfalls. The permanent-exit fork measures time to restore the affected shards, with censoring. At the inherited year-10 reference point, 12 of 24 permanent exits recovered in one epoch. A twelve-epoch bad upgrade put 10–76 pairs inside the slash window.
+
 **Why.** The L13/P2 sustainability layers stress *gradual* declines — geometric
 subsidy taper, geometric price decay. Historical crises are step events. This
 layer fires one-epoch discontinuities at a settled, healthy network and reads
@@ -1106,7 +1157,8 @@ floor's coverage of those windows. What the framing missed, swan-4 adds:
 
 - **Foundation re-seed bottleneck (`reseed_rate`).** Post-trough, every
   zero-market-holder shard must re-seed from the foundation seeds —
-  `N_active = 3` public endpoints, a serialized, bandwidth-bound source
+  this run's three public endpoints (recorded here as `N_active = 3`; not a
+  protocol seat count), a serialized, bandwidth-bound source
   (contrast L10's market backfill, which parallelizes across holders).
   `reseed_rate = k` caps network-wide fresh fetches of zero-serving-holder
   shards at *k* per epoch (0 = unlimited, legacy byte-identical; 3 ≈ one
@@ -1288,10 +1340,14 @@ predictable adaptivity does not apply. Landed in the authority pin's
 internal-redundancy requirement (`V3_STAKER_ARCHIVAL.md`), alongside the
 **domain-diversity condition**: during a sole-source window the shard's
 availability is the foundation's uptime with effective domain count 1 in
-the L15 sense unless the `N_active = 3` seats sit in distinct failure
-domains — internal redundancy counts toward the diversity floor only if
-they do, otherwise the "degraded" verdicts here are degraded further
-than the rows imply.
+the L15 sense unless the seed nodes sit in distinct failure domains.
+This run modeled three seats (`N_active = 3`, `reseed_rate = 3`). The
+authority pin no longer has that count (the identity set is REJECTED
+2026-12-09): domain diversity is required of whatever seed nodes are
+bonded, and these rows stay the record of the three-seat run. Internal
+redundancy counts toward the diversity floor only if the seats in the
+run are domain-diverse; otherwise the "degraded" verdicts here are
+degraded further than the rows imply.
 
 *Closure observation — the scarcity servo and foundation seeding compose
 correctly through the sole-source window.* The foundation is not in
@@ -1393,7 +1449,7 @@ authority** (the swan-2 "completeness requirement" converted to documenting
 an existing guarantee — landed in `V3_STAKER_ARCHIVAL.md`), **foundation
 re-seed bandwidth named as an availability-SLO sizing input with a
 provisioning recommendation — ~4× steady-state flow, the crisis multiple,
-plus the `N_active` domain-diversity condition** (Finding 4 / swan-4 —
+plus this run's domain-diversity condition (`N_active = 3` seats in the model; the count is not a protocol constant)** (Finding 4 / swan-4 —
 internal maintenance SLO, not a user promise; surge seeding is the
 foundation's own action and not gameable, so the §3.3 static-margin
 objection doesn't apply), and **foundation treasury diversification as a
@@ -1902,7 +1958,7 @@ binding endowment duplicate passes (a)+(b).
    is `baseline()` default and yields `giniW ≈ 0.71` at budget 100 (`l11_bud_b100` /
    `gate4_fine_2.00`) — a **different bond**, not a conflicting attractor family. At pin
    `0.75`, spread passes with hair margin; atomic mapping lands at **`750_000_000` atomic
-   (0.75 SKL)** per `FOUNDATION_GENESIS_IDENTITY_SET.md` §9.3.
+   (0.75 SKL)** per `ARCHIVAL_BOND_SIZING.md` §10.
 
 5. **Windowed spread (`sprdW`, 2026-06-07).** At `bond_rate* = 0.75`: `gate4_fine_0.75`
    `giniW ≈ 0.593`; whale `≈ 0.594`; coloc `≈ 0.599` — all pass `sprdW`.
@@ -2245,9 +2301,9 @@ shape** under sign-known / magnitude-unknown:
 - **Age-scaled-constant (a chosen `dur_age_scale`)** — captures the benefit; bets on an
   uncalibrated magnitude for the *level*, though the *sign* is now model-backed.
 - **Duration servo (genesis-set range, post-testnet tune)** — preserves the option without a
-  fork; costs a governance/manipulation surface (`75-system-autonomy.mdc` caveat).
+  fork; costs a governance/manipulation surface (`175-system-autonomy.mdc` caveat).
 
-This is a priority-3 (longevity) / `75-system-autonomy` judgment call, not a priority-1/2
+This is a priority-3 (longevity) / `175-system-autonomy` judgment call, not a priority-1/2
 safety question, and it is a human disposition call per the rule. The flip from "defer flat"
 is **not** taken unilaterally: the evidence is recorded, the criterion is marked met, and the
 pin-shape decision is surfaced to the maintainer.
@@ -2302,7 +2358,7 @@ plateau, a genesis *constant* anywhere in a wide band (scale ≳ 2) captures ess
 the pin does **not** need post-testnet precision. That removes the main affirmative case for the
 **servo** (there is no fine level to tune toward), and correspondingly strengthens **age-scaled-constant
 at a safe-side scale** as the shape that captures the benefit without buying a governance/manipulation
-surface (`75-system-autonomy.mdc`).
+surface (`175-system-autonomy.mdc`).
 
 **H3 — the bandwidth-bound regime is the clearest win.** At `L2` with fresh fetches throttled to
 one per epoch (`lag_rate1`, `acq_rate = 1` — backfill cannot keep pace with churn), age-scaling
@@ -2346,7 +2402,7 @@ transport is the **clearest win** (H3). The honest limits that remain: the absol
 at the real operating point still needs `fetch_latency_per_unit` (post-testnet), and the benefit
 *does* wash out at extreme latency (`L6`). On this hardened basis the maintainer call leans
 **age-scaled-constant at a safe-side scale** (H2 removes the servo's affirmative case), but the
-flip remains a priority-3 / `75-system-autonomy` human disposition, not an automatic one.
+flip remains a priority-3 / `175-system-autonomy` human disposition, not an automatic one.
 
 **Disposition (maintainer, 2026-06-11): age-scaled-constant, taken.** The genesis pin is the
 sim-exercised plateau arm — `BOND_DURATION_BASE_EPOCHS = 4`, `BOND_DURATION_AGE_SCALE = 4`,
@@ -2356,7 +2412,7 @@ i.e. `bond_duration(age) = 4 · (1 + 4·age)` settlement epochs over normalized 
 
 - **Shape:** flat-constant forgoes a demonstrated net-positive mechanism (H1/H3); the servo's
   affirmative case is removed by H2's plateau (no fine level to tune toward) and it buys a
-  governance/manipulation surface (`75-system-autonomy.mdc`). Age-scaled-constant is what's left.
+  governance/manipulation surface (`175-system-autonomy.mdc`). Age-scaled-constant is what's left.
 - **Scale = 4:** the H2 plateau point (`d4 ≡ d8` to three decimals) — full benefit capture with
   zero marginal cost vs. `d2` beyond a committed-`cDeepU` delta (0.008→0.011) inside noise, and
   clear of the `d1` low-scale sOUmx non-monotonicity. "Safe-side" resolves to the *low edge of
@@ -2486,7 +2542,7 @@ fewer archivers break even — and coverage drifts toward or below `R_target`, w
 the irreplaceable band. Two failure modes to model:
 - **Demand outgrowing paid capacity.** Deep history grows linearly with chain age; if archival
   demand outgrows the fee-funded population, the system must adaptively raise the archival
-  reward share (per `75-system-autonomy.mdc`, the `burn.rs` adaptive model is the template),
+  reward share (per `175-system-autonomy.mdc`, the `burn.rs` adaptive model is the template),
   not rely on manual intervention. Whether the fee market *can* fund archival of an
   ever-growing deep history is the core sustainability question.
 - **Token-price death-spiral coupling.** Token-denominated reward falls with price → archivers
@@ -2501,6 +2557,8 @@ why the foundation floor (the one non-market capacity source) is load-bearing at
 and why getting its sizing/decay right (L5/L6) is the highest-leverage open item.
 
 ### L11 — endogenous participation: the lean equilibrium *derived*, not asserted
+
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `59f16037ce`. Both starting populations face the same purse and closure rate. The run reports the settled coverage and bonded population separately for each seed. At inherited year 1 under free operation, one and ten bond floors supported 0.333 and 3.333 holders per shard.
 
 **Current reading (2026-11-08).** The default reward arm is production's:
 linear credited work on its integer operands (§*EUP-3 check half*). Its
@@ -2670,6 +2728,8 @@ yield rises). The honest residue: ρ and `budget` are still genesis/economic inp
 
 ### L12 — bootstrapping / cold-start: the transient approach to the attractor
 
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `3b3d384b8a`. The empty start measures entry under each snapshot’s conditions. The initial and final deep-undercoverage fields show its approach to coverage. A full start supplies the incumbent comparison. Of 324 interior-cost pairs at years 10 and 20, 284 settled from both starts. One inherited year-20 pair crossed the deep-coverage bar between starts.
+
 > **The decaying foundation floor is deleted (2026-11-08, D3).** Production
 > keeps a permanent complete-tree support role outside the market and prices
 > one floor; it has no population-decaying floor. Re-run without it (P10,
@@ -2769,7 +2829,7 @@ is the instrument that makes that race safe regardless of its outcome.
 all genesis constants for the *thick steady state* (L1/L7), accept the bootstrap transient
 is suboptimal, and let the **population-decaying foundation floor** cover it. The floor is
 load-bearing *most* at genesis (Finding 2/3), withdraws adaptively as the market thickens
-(Finding 4, per `75-system-autonomy.mdc`: population-indexed, no manual reset), and does
+(Finding 4, per `175-system-autonomy.mdc`: population-indexed, no manual reset), and does
 not crowd out entry (Finding 3). Overshoot is bounded and coverage-neutral (Finding 5).
 
 **Residue / what is post-testnet.** L12 fixes the *shape* (the cold start reaches the
@@ -2782,6 +2842,8 @@ floor's genesis size and decay schedule are gate-5 foundation parameters, pinnab
 thick-state hand-off and re-tunable as the foundation observes the real entry rate.
 
 ### L13 — fee-era end-state: the attractor under a shrinking purse
+
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `6c85e8322a`. The three realized income legs determine the purse. Both emission-share arms report per-seat returns and the operating-cost bracket. At 32 floors and 1/16 cost, deep undercoverage moved from 0.000 at year 10 to 1.000 at year 30 in inherited, and from 0.000 to 1.000 at N = 90.
 
 > **The decaying foundation floor is deleted (2026-11-08, D3).** Production
 > keeps a permanent complete-tree support role outside the market and prices
@@ -2836,7 +2898,7 @@ the purse **shrinks**. The questions, all perturbations of the L11 attractor: do
 purse thin the equilibrium, and is the **oldest (irreplaceable) tail** the most exposed? Is the
 **token-price death-spiral** (`coverage ↓ → trust ↓ → price ↓ → token-denominated yield ↓ →
 exit ↑ → coverage ↓`) damped or undamped? Can an **adaptive reward-share servo**
-(`75-system-autonomy.mdc`, the `burn.rs` template) damp it, and where does the fee market's
+(`175-system-autonomy.mdc`, the `burn.rs` template) damp it, and where does the fee market's
 finite capacity turn damping into failure?
 
 **Model (three composed mechanisms, all gated behind `fee_era`; every pre-L13 scenario
@@ -3480,6 +3542,8 @@ non-productive traffic — lands only on the cold tail.
 
 ### L14 — proof-of-archival: oversight traffic collapses onto the cold tail
 
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `ef00de90bd`. The reference-cost cells report the fraction of oversight traffic going to deep shards at the observed replication. At the inherited year-10 reference point, 98.25–98.46% of oversight went to deep shards.
+
 **Plan ahead** (EUP-3 check half, Appendix B D4). The read-credited audit
 cadence is this sim's design for EUP-5 H. Production draws a fixed
 `COUNTED_DRAWS` per pair per epoch and has no read credit. The audit model
@@ -3589,6 +3653,8 @@ scarcity at E-close; Round-2 must confirm no slot-weighted path. Fat-tail may fo
 
 ### L15 — retrieval availability: coverage ≠ retrieval, and `R_target` is derivable
 
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `ea2d861cc4`. Reference cells report deep retrieval below the SLA and count independent operator copies through each correlated event. At the inherited year-10 reference point, deep retrieval under the SLA was 0.00000 with immediate serving. A provider outage left up to 62.5% of deep shards below their independent-copy target.
+
 L15 is the first layer that scores the property users actually need — *retrieval* (≥1 holder
 reachable at a target availability `A*`) — rather than *coverage* (`R ≥ R_target`, replicas
 merely exist). The model (`src/retrieval.rs`, gated by `retrieval_model`, legacy
@@ -3658,6 +3724,8 @@ the real domain-correlation structure are post-testnet empirics; L15 fixes the *
 serving/diversity substrate L14's challenge cadence rides on.
 
 ### L16 — transport-regime coupling depresses retrieval uptime
+
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `3de59b3fea`. The two-epoch fetch sensitivity reports effective uptime and deep retrieval below the SLA beside immediate serving. At inherited year 10, the two-epoch fetch moved effective uptime from 0.900 to 0.789. Deep retrieval under the SLA moved from 0.00000 to 0.00000–0.00625.
 
 L16 closes the iteration-3 arc by wiring the L10 latency axis to L15 through a transport
 model (`src/transport.rs`, gated by `transport_model`, legacy byte-identical). The
@@ -3847,18 +3915,26 @@ commitments* (2026-06). Summary:
 - **Durability anchor:** foundation managed-N complete archive (public number), market
   additive — not market `D*=0.999`.
 - **Foundation:** permanent complete-tree seeds; **no decaying L12 floor**; fully
-  outside reward formula; genesis-enumerated identity set; **`market_R` ≠
+  outside reward formula; ordinary `CompleteTree` bonds (the genesis-enumerated
+  identity set is REJECTED 2026-12-09; genesis funding is
+  [`GENESIS_ALLOCATIONS.md`](../GENESIS_ALLOCATIONS.md)'s alone); **`market_R` ≠
   `durability_count`** enumerated per consumer.
 - **Step 1 (L15d/L16d)** validated: historical class passes on covered set; L15 wall
   localizes to seeding/instantaneous path.
 
 **Remaining pre-genesis (lifecycle, not soundness):** counsel review of
-`docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`; operational provisioning
-of over-enumerated identity set and reserve custody.
+`docs/design/FOUNDATION_ARCHIVAL_DISCLOSURE.md`.
 
-**Closed (2026-06):** key rotation → pure over-enumeration (reversion: per-root
-subkey only; never cross-authorizing master); foundation bond default → none
-(full uniform per-shard only if policy posts bonds).
+**Closed (2026-06), rotation half REJECTED 2026-12-09.** Foundation bond
+default → none (full uniform per-shard only if policy posts bonds). Key
+rotation was closed the same day as pure over-enumeration of a genesis
+identity set (reserve slots; reversion: per-root subkey only; never a
+cross-authorizing master). **That rotation close is REJECTED 2026-12-09
+(Rick)** with the identity set: a persona is replaced by a new
+`CompleteTree` bond under a new persona and a release of the old one.
+There is no genesis reserve list. A wallet derives the next persona at
+`p_slot` ([`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) §9.2);
+that index is not a genesis slot.
 
 ### Soundness pass ordering
 
@@ -3987,9 +4063,9 @@ worked byte sweep at the pinned cadence (`SETTLEMENT_EPOCH_BLOCKS = 10_000`,
 | L6 | **Foundation floor sizing** (gate 5) | `pop_thin` fails outright (`frac_under 1.000`, storage-bound, `dS/dN` fine); total coverage is supply-bound; a deep-prioritizing `g` leaves a *hot* shortfall during thin periods (`g≥4` band `0.0–0.2` up to 70 % under). | **Decided (sizing input):** the floor must cover (i) the absolute coverage gap when population is thin, **and** (ii) the *hot* class specifically when a deep-prioritizing `g` de-prioritizes it during the thin handoff window. Gate 5 sizes both. |
 | L7 | **`g`-for-steady-state** (gate 4↔5 coupling) | `g` trades hot↔deep; the foundation floor absorbs whichever class `g` de-prioritizes in thin periods. | **Decided (method):** choose `g` for the thick steady state to **seat the residual on the shoulder** (L1 — coverage matched to `R_target(age)`); let gate-5's floor backstop the thin-period de-prioritized class. `g` and the floor are pinned *together*, not independently. |
 | L9 | **Age-scaled bond *duration*** (gate 4, second axis) | The commitment-horizon job the tier system did belongs in the bond's **duration**, not magnitude — but *age-scaling* it is a second oldest-ward redistribution lever, and the lean test downgrades **both** halves of the surplus reading as regime artifacts. **Necessity (benefit): inferred, unmodeled.** `oChrn` is the *abandonment rate*, not the coverage-oscillation metric the churn sub-claim names; at the lean operating point flat duration shows `oUmx 0` (no oscillation — the surplus `oChrn 0.251` was benign rotation the buffer backfilled). The model is capacity- not timing-bound (same-epoch backfill), so the benefit a backfill-lag model might show is not yet representable. **Cost: demonstrated at the operating regime.** The one oscillating regime is a *capacity bind* where age-scaling makes `deep_und` *worse*; the `bind_*` sweep banks this as a robust **lock-in reallocation cost** — age-scaling lifts the oldest band by starving mid-deep (redistribution signature: oldest `frac_under` ↓, mid-deep ↑), coverage-negative at every bind (`a08` 0.025→0.176 [7×], `a10` 0.351→0.377, `stor` 0.57→0.623), saturating at the first increment (`s2`=`s4`). It is the **#3 finding compounded**: `g` already reallocates oldest-ward; age-scaled duration double-counts it, so stacked they over-concentrate the very oldest at a bind. | **DEFER age-scaling — default to FLAT duration (cost demonstrated, benefit unmodeled).** Final genesis bond shape: **flat magnitude + flat (non-zero) duration** — `g` carries deep-prioritization with a *single* oldest-ward lever; flat duration carries the commitment horizon with no reallocation cost. *Demonstrated cost against unmodeled benefit is not insurance — it is an unpriceable bet*, so age-scaling is not adopted now. **Genesis-pin ordering reinforces:** the constant is consensus-visible (pinned pre-genesis), but age-scaling can only be validated by a backfill-lag model needing **post-testnet fetch latencies** — you cannot validate before you must pin, and flat-constant has nothing to walk back. A duration *servo* (genesis range, post-testnet tunable) would preserve the option but adds a governance/manipulation surface not worth it on current evidence. **Reversion (sharpened):** reopen iff a backfill-lag churn model shows the timing-stability benefit **net of** the lean-margin reallocation cost is positive (the damping must beat the demonstrated mid-deep aggregate cost) — a fork-worthy upgrade if earned. The L4 reversion trigger (oldest-band coverage oscillation) is **not discharged** and stays open under this clause. Banked surplus facts (anticipation sign-flip, outcome 3 ruled out) remain valid as surplus facts but don't reach the operating point. **UPDATE (L10): this disposition is REOPENED.** The backfill-lag model both (a) models the benefit (net-positive — serving `oUmx` damped, serving `deep_und` improved across regimes incl. binds) and (b) shows the "demonstrated cost" was a **final-epoch artifact** (windowed mean: `a10` 0.178→0.178 identical). The sharpened reversion criterion is **met**; the remaining call is the genesis-pin *shape* (magnitude is post-testnet), surfaced to the maintainer per L10. **DECIDED (2026-06-11): age-scaled-constant** — see L10 row and §*L10 hardening* disposition. |
-| L10 | **Backfill-lag / timing-bound dynamics** (gate 4; the L9 hinge) | Deep-shard **fetch latency** added (committed-but-not-serving for `round(deep_shard_size · fetch_latency_per_unit)` epochs; drops instant), **decoupled** from the game (game on committed replication = iteration-2-stable; retrieval coverage on seated replication). The timing-bound channel the capacity-bound model could not show now appears: serving `oUmx` rises 0→0.46→0.71→1.0 with latency `L0..L4`. Age-scaled duration **damps it net-positive** — lower oldest churn (0.171→0.090), lower serving `oUmx` *and* lower serving `deep_und` at every latency (`L1` 0.263→0.222; `L2` 0.580→0.465), and lower serving `deep_und` even at capacity binds (`lagbind` churn 0.942→0.865, stor 0.988→0.974). **It also forced the `bind_*` cost re-read:** that cost was a **final-epoch artifact** — on the windowed mean it is within noise (`a10` 0.178→0.178 identical, `a12`/`stor` slightly positive, `a08` +0.013 not 7×). | **RESOLVED — reversion criterion MET; L9 disposition reopened.** The sharpened L9 clause (benefit net of the lean-margin reallocation cost positive) is satisfied: benefit demonstrated net-positive across all regimes incl. binds, and the cost it was netted against dissolves on the proper windowed read. **Residue (honest):** L10 establishes the benefit's **sign** (positive), not its **magnitude** at the real operating point — `fetch_latency_per_unit` is the post-testnet measurement. So the open decision is no longer "cost vs. no-benefit" but the **genesis-pin shape** (flat-constant / age-scaled-constant / duration-servo) under sign-known/magnitude-unknown — a priority-3 + `75-system-autonomy` human call, surfaced to the maintainer, **not** flipped unilaterally. **HARDENED (§*L10 hardening*):** denser latency grid `L1–L6` shows the benefit is robust across the survivable band and honestly **washes out at `L6`** (both arms saturate; nothing helps when backfill can't keep pace); the `dur_age_scale` sweep shows the benefit **saturates** (scale 4 ≡ 8 — a genesis *constant* is calibration-insensitive, which removes the servo's affirmative case); the widened bind grid (`a06–a14`) keeps the committed cost **dissolved** (Δ within ±0.015, mixed sign, on the now-banked `cDeepU` windowed-mean column); the **bandwidth-bound** regime (`acq_rate=1`) is the clearest win (improves even committed coverage 0.106→0.069). Net: the call **leans age-scaled-constant at a safe-side scale**. **DECIDED (maintainer, 2026-06-11): age-scaled-constant**, pinned at the sim-exercised plateau arm (`BOND_DURATION_BASE_EPOCHS = 4`, `BOND_DURATION_AGE_SCALE = 4`; shape pinned, numerics provisional until testnet `fetch_latency_per_unit` — see §*L10 hardening* disposition + reversion clause, [`ARCHIVAL_TIMING_CONSTANTS.md`](ARCHIVAL_TIMING_CONSTANTS.md) §1, gate-4 §3.4). Correlated *actor* exit is scoped to L15 (duration is a shard-drop deterrent, not an uptime guarantee). |
+| L10 | **Backfill-lag / timing-bound dynamics** (gate 4; the L9 hinge) | Deep-shard **fetch latency** added (committed-but-not-serving for `round(deep_shard_size · fetch_latency_per_unit)` epochs; drops instant), **decoupled** from the game (game on committed replication = iteration-2-stable; retrieval coverage on seated replication). The timing-bound channel the capacity-bound model could not show now appears: serving `oUmx` rises 0→0.46→0.71→1.0 with latency `L0..L4`. Age-scaled duration **damps it net-positive** — lower oldest churn (0.171→0.090), lower serving `oUmx` *and* lower serving `deep_und` at every latency (`L1` 0.263→0.222; `L2` 0.580→0.465), and lower serving `deep_und` even at capacity binds (`lagbind` churn 0.942→0.865, stor 0.988→0.974). **It also forced the `bind_*` cost re-read:** that cost was a **final-epoch artifact** — on the windowed mean it is within noise (`a10` 0.178→0.178 identical, `a12`/`stor` slightly positive, `a08` +0.013 not 7×). | **RESOLVED — reversion criterion MET; L9 disposition reopened.** The sharpened L9 clause (benefit net of the lean-margin reallocation cost positive) is satisfied: benefit demonstrated net-positive across all regimes incl. binds, and the cost it was netted against dissolves on the proper windowed read. **Residue (honest):** L10 establishes the benefit's **sign** (positive), not its **magnitude** at the real operating point — `fetch_latency_per_unit` is the post-testnet measurement. So the open decision is no longer "cost vs. no-benefit" but the **genesis-pin shape** (flat-constant / age-scaled-constant / duration-servo) under sign-known/magnitude-unknown — a priority-3 + `175-system-autonomy` human call, surfaced to the maintainer, **not** flipped unilaterally. **HARDENED (§*L10 hardening*):** denser latency grid `L1–L6` shows the benefit is robust across the survivable band and honestly **washes out at `L6`** (both arms saturate; nothing helps when backfill can't keep pace); the `dur_age_scale` sweep shows the benefit **saturates** (scale 4 ≡ 8 — a genesis *constant* is calibration-insensitive, which removes the servo's affirmative case); the widened bind grid (`a06–a14`) keeps the committed cost **dissolved** (Δ within ±0.015, mixed sign, on the now-banked `cDeepU` windowed-mean column); the **bandwidth-bound** regime (`acq_rate=1`) is the clearest win (improves even committed coverage 0.106→0.069). Net: the call **leans age-scaled-constant at a safe-side scale**. **DECIDED (maintainer, 2026-06-11): age-scaled-constant**, pinned at the sim-exercised plateau arm (`BOND_DURATION_BASE_EPOCHS = 4`, `BOND_DURATION_AGE_SCALE = 4`; shape pinned, numerics provisional until testnet `fetch_latency_per_unit` — see §*L10 hardening* disposition + reversion clause, [`ARCHIVAL_TIMING_CONSTANTS.md`](ARCHIVAL_TIMING_CONSTANTS.md) §1, gate-4 §3.4). Correlated *actor* exit is scoped to L15 (duration is a shard-drop deterrent, not an uptime guarantee). |
 | L11 | **Endogenous participation / lean equilibrium derivation** (gate 5 / economics) | The lean operating point was *asserted* (fixed pop + tuned `budget`). L11 makes entry/exit a function of realized `apr = (reward − flow_cost)/committed_bond` vs. per-actor reservation ρ (trickle-entry + hysteretic realized-yield-exit; pool of potential archivers; fully gated, legacy byte-identical). The lean equilibrium now **emerges**: (1) it is an **attractor** — fill-from-empty (`l11_fill`, bondA 79.4) and trim-from-full (`l11_trim`, 78.6) converge to the same point, deep covered — **records-was, pin seed `0x5EED_1234`, 2026-06-06;** the five-seed reading is the current block under §L11; (2) reservation is a **smooth monotone lever** with a coverage knee (ρ 0.01/0.02/0.03 → bondA 101/79/65, deep_und 0/0.002/0.392 — the interior-feasible lean point is ρ≈0.02); (3) **budget transfers to coverage *through participation*** (budget 50/100/200 → bondA 43/79/154, deep_und 1.0/0.002/0 — emergent, no asserted pop); (4) **heterogeneous ρ sorts** (the low-ρ tail self-selects). Calibration note: the pool must exceed the coverage floor with slack or the equilibrium is interior-but-infeasible (a cliff); pool 240 vs. floor ~90 gives the gradient. | **RESOLVED (shape derived) — iteration 3.** The lean equilibrium is no longer asserted: it is the attractor of entry-until-breakeven, and `budget → APR → marginal entry → archiver count → coverage` is the emergent transfer function. Participation churn at the lean margin is **benign for coverage** (records-was, pin seed `0x5EED_1234`: `oUmx=0`; withdrawn — the five-seed column under §L11 replaces it); the spread/lean tradeoff is now emergent (thin purse ⇒ exact-but-concentrated, fat purse ⇒ spread). **Residue:** ρ and `budget` real values are post-testnet/market — L11 fixes the equilibrium's *shape* (attractor, monotone transfer, sorting), not the live operating ρ. **Unlocks L12/L13** as perturbations of this attractor (bootstrap = `l11_fill` cold-start trajectory; fee-era = budget-shrink thinning; ρ is the natural home for L13's price-feedback term). **HARDENED (P1 — L8×L11):** the banked gradient sat on an *all-seatable* pool (both archetypes seat ~10 deep, total ~2400 ≫ the ~720 floor — co-location never bound). Against a **co-location-binding** endowment (`p1_coloc_*`: polarized archetypes seating ~3–4 deep, `dS/dN 1.31`) the lever **survives but compresses**: deep coverage falls *graded* (`deep_und` 0/0/0.067/0.192/1.0 across ρ 0.005–0.03), **not** a 0→1 cliff — the feared knife-edge does not appear — but the feasible band narrows (clean only ρ≤0.01 vs ≤0.02 loose), headroom thins (feasibility needs ~88% of the pool active vs ~42%), the **oldest band fails first** (`sOUmx 0.408` at ρ=0.015, aggregate only 0.067 — P3), and budget is **capped by the co-location ceiling** (`b200`≡`b400` — only capacity manufactures coverage, per L8). Disposition: the smooth lever holds; its *robustness margin is co-location-dependent* and must be sized against the co-located seating, not the raw pool. |
-| L12 | **Bootstrapping / cold-start** (gate 5; genesis transient) | Growing frontier window (genesis hot core + per-epoch block growth via `World::append_shard`, deep history accrues *from zero*) + L11 endogenous entry from empty + a population-decaying foundation floor (`participation::foundation_floor`, invisible to the reward servo); fully gated, legacy byte-identical. Findings: (1) the cold start **reaches the L11 attractor** (steady `bondA≈76`, deep covered) — bootstrap is the *transient approach*, not a separate equilibrium; (2) the bare transient deep gap is **total** (`bDU=1.0`) — a *timing* hole (deep forms ~10 epochs before archivers seat it), not an economic one; (3) a `r_target_deep` floor decaying to ~steady pop collapses it to `bDUf=0.019` with **steady `bondA` unchanged** (no crowd-out — floor not in `R`/`Σwork`); (4) decay schedule is a fine lever (`decay_pop` 40/80/160 → floored gap 0.019/0.019/0.000 — wide safe band); (5) **overshoot is real but modest and is a growth/entry race** (peak `bondA` 83–97 vs steady 76–78; worse on *slow* growth — prolonged high-APR phase), and the shed is **coverage-neutral** (`oUmx=0`, `deep_und` steady ≈0.001 — benign rotation, L9/L11 shape); (6) the stress is the growth/entry mismatch (fast growth 12/epoch > entry 6 ⇒ total gap; slow 3 ⇒ gap 0.009), not the economics. | **RESOLVED (shape derived) — iteration 3.** Disposition confirmed: pin genesis constants for the **thick steady state** (L1/L7); the **population-decaying foundation floor** covers the transient (load-bearing *most* at genesis, withdraws adaptively per `75-system-autonomy.mdc`, does not crowd out entry). Overshoot bounded + coverage-neutral. **Reframes L5/L6:** the floor's bootstrap role is now the primary one; gate-5 sizes the genesis floor + decay schedule. **Residue:** real chain-growth rate, genesis floor size, and safe decay schedule are post-testnet calibrations of an already-understood curve (sign-known/magnitude-unknown, as L9/L10). **Unlocks L13** (fee-era = the budget-shrink mirror of this budget-transfer; the floor's decay reverses into a re-engagement as the market thins). |
+| L12 | **Bootstrapping / cold-start** (gate 5; genesis transient) | Growing frontier window (genesis hot core + per-epoch block growth via `World::append_shard`, deep history accrues *from zero*) + L11 endogenous entry from empty + a population-decaying foundation floor (`participation::foundation_floor`, invisible to the reward servo); fully gated, legacy byte-identical. Findings: (1) the cold start **reaches the L11 attractor** (steady `bondA≈76`, deep covered) — bootstrap is the *transient approach*, not a separate equilibrium; (2) the bare transient deep gap is **total** (`bDU=1.0`) — a *timing* hole (deep forms ~10 epochs before archivers seat it), not an economic one; (3) a `r_target_deep` floor decaying to ~steady pop collapses it to `bDUf=0.019` with **steady `bondA` unchanged** (no crowd-out — floor not in `R`/`Σwork`); (4) decay schedule is a fine lever (`decay_pop` 40/80/160 → floored gap 0.019/0.019/0.000 — wide safe band); (5) **overshoot is real but modest and is a growth/entry race** (peak `bondA` 83–97 vs steady 76–78; worse on *slow* growth — prolonged high-APR phase), and the shed is **coverage-neutral** (`oUmx=0`, `deep_und` steady ≈0.001 — benign rotation, L9/L11 shape); (6) the stress is the growth/entry mismatch (fast growth 12/epoch > entry 6 ⇒ total gap; slow 3 ⇒ gap 0.009), not the economics. | **RESOLVED (shape derived) — iteration 3.** Disposition confirmed: pin genesis constants for the **thick steady state** (L1/L7); the **population-decaying foundation floor** covers the transient (load-bearing *most* at genesis, withdraws adaptively per `175-system-autonomy.mdc`, does not crowd out entry). Overshoot bounded + coverage-neutral. **Reframes L5/L6:** the floor's bootstrap role is now the primary one; gate-5 sizes the genesis floor + decay schedule. **Residue:** real chain-growth rate, genesis floor size, and safe decay schedule are post-testnet calibrations of an already-understood curve (sign-known/magnitude-unknown, as L9/L10). **Unlocks L13** (fee-era = the budget-shrink mirror of this budget-transfer; the floor's decay reverses into a re-engagement as the market thins). |
 | L13 | **Fee-era end-state / sustainability** (mission timeframe 2; ~30 yr) | As subsidy → 0 the archival budget must come from fees/terminal subsidy; a shrinking budget thins the lean equilibrium and the oldest (irreplaceable) tail is most exposed. Deep history grows unboundedly while the paid population may not; token-price ↓ → reward ↓ → exit ↓ → coverage ↓ is a candidate death spiral. | **RESOLVED (shape derived) — iteration 3.** Modeled the shrinking purse + price-coupling + adaptive reward-share servo + foundation-floor backstop (gated, legacy byte-identical). Findings: decay thins the attractor along the L11 transfer curve in reverse (coverage knee at terminal subsidy ~80–100); the **oldest tail goes under first** (`oUmx 0.163` at the knee vs `cDeepU 0.057` — **records-was, pin seed `0x5EED_1234`, 2026-06-06;** the five-seed knee is the table under §L13); the price-coupling spiral is **real** (`bondA` 39→17) but **dampable** by the burn.rs-style servo (`bondA` 17→62, shortfall 1.0→0.21) **conditional** on (a) a *smoothed* trust signal (a reactive servo oscillates) and (b) an adequate fee-market ceiling (below it the servo saturates → graceful loud failure); the L12 floor **re-engages automatically** as the market thins (`bDUf 0.425` vs bare `1.0`). The loop is **not** an undamped priority-1 failure provided the damping apparatus ships; without it, it runs. Residue: live ceiling, coupling strength, terminal-subsidy level, trust horizon are post-testnet empirics. See §*L13 — fee-era end-state*. **HARDENED (P2 — flow-cost denomination):** `flow_cost` is **token-denominated** in the model (every APR term shares the `budget` unit), so the price-cancellation behind "only expected depreciation bites" was a *modeling artifact*. Adding a **fiat** flow cost (`apr = R/B − F/(B·p)`, `p2_fiat_*`) confirms a **second, level-driven leg**: a price falling to 0.25 *with `price_coupling = 0`* (no trust trigger) collapses deep coverage outright (`deep_und 1.0`, `bondA 81→28`) — the level channel ignites the loop with no expectation feedback. It is the **more dangerous leg**: the token-denominated servo damps it only *partially* even at ceiling 400 (2× the purse: `deep_und 1.0→0.607`), because it must over-pay the fiat drag in tokens. The L13 disposition is **sharpened, not overturned** — dampable, but the level-leg damping condition is far stronger than the expectation-leg one, **reinforcing P4** (a token-denominated backstop is weak against a low-price fiat-cost collapse; the terminal subsidy must carry real margin). **HARDENED (P3 — age-stratify the irreplaceable tail):** a new oldest-band-resolved floored gap (`boOld`, age ≥ 0.8) shows the fee-era residual **is** oldest-concentrated (`l13_floor`: `boOld 0.612 > bDUf 0.425`) — L13#2's oscillation is the *least-replaceable* band thinning — while the **bootstrap** residual is **not** (`l12_boot_floor`: `boOld≈0` vs `bDUf 0.019`; the genesis core is covered earliest, so the hand-off slice lands on the *freshly-deepened, most-re-derivable* band — refuting the worry that 0.019 is irreplaceable loss). The lever is a **mean-preserving age-stratified floor** (`participation::foundation_floor_aged`, factor `1+tilt·(2x−1)` over the deep range, mirroring `R_target(age)`, at equal total cost): swept on the realistic `floor_replicas=6` re-engagement floor (`p3_fee_tilt_*`), tilt 0/0.6/0.9 cuts the oldest-band gap `0.612/0.391/0.125` (**~80%**) while the aggregate rises only `0.425→0.467` (the re-derivable band under-floors) — *protect the irreplaceable, let the re-derivable ride the market*. The bootstrap sweep leaves `boOld≈0` at every tilt, so **age-stratification is a fee-era lever, not a bootstrap one**; it composes with **P4** (the trustless terminal subsidy carries the same age-tilt). |
 | L14 | **Proof-of-archival / free-rider gate** (gate 4 / consensus) | Reward is for *provable* work but the model rewards declared holdings; the free-rider (claim without storing, or store-but-refuse-to-serve) is gated by the audit cadence, not the bond. Modeled the deterrence threshold `a* = benefit/penalty` (abstain iff caught-prob·slash ≥ saved flow cost) and the **read-credit**: a content-bound retrieval *is* a proof, so the explicit-challenge rate is only the top-up `max(0, (a*−p_read)/(1−p_read))` the unread tail needs (`src/audit.rs`; gated, legacy byte-identical). | **RESOLVED (shape derived) — iteration 3.** The non-productive (oversight-only) traffic **collapses onto the cold tail**: crediting real reads cuts the mean challenge cadence from the naive `a*=0.1` to `0.035` (**~65%**) with **98% of the residual on deep shards** (`l14_credited`: `auN 0.100 → auC 0.035`, `auDp 0.98`) — hot shards are proven for free by their own reads; only the oldest carry cadence (`auOld 0.090`, P3). Two levers shrink it further: (1) **a credible slash is the primary deterrent** — penalty 0.5/1/2/4 drops `a*` 0.20/0.10/0.05/0.025 and credited cadence 0.106/0.035/0.010/0.002 (`l14_penalty_*`), so the bond/penalty does the deterring and challenges are the top-up, not the reverse; (2) **demand self-polices** — as the cold-tail read floor rises to `a*`, even the oldest self-prove and explicit challenges vanish (`l14_read_*`: `auOld 0.090→0`). **Disposition:** gate-4's free-rider gate is **retrieval-credited PoR** — real reads are the proof wherever they occur; explicit challenges are cover traffic confined to the unread cold tail, sampled/aggregated, rate-set by the band's irreplaceability (P3) and its retrieval SLA (L15); deterrence is carried by a credible slash, with the challenge cadence only topping up the read-audit to `a*`. **Residue:** live read-rate distribution, the real `benefit/penalty` ratio, and the challenge-faking cost (can a free-rider fetch-on-demand to fake a challenge? — sets the floor cadence) are post-testnet/gate-7 empirics. See §*L14 — proof-of-archival* and the §*L14×L15 specification*. |
 | L15 | **Retrieval / correlated-failure realism** (gate 4–5) | Coverage (replicas exist) ≠ retrieval (fetch within latency at target availability); the L4 survival arithmetic assumes *independent* holder failure. Modeled per-holder uptime `u` + a coarse failure-domain bucketing (`a % n_domains`); availability `= 1 − (1−u)^d` where `d` is the count of *distinct domains* among a shard's serving holders (`src/retrieval.rs`; gated, legacy byte-identical). | **RESOLVED (shape derived) — iteration 3.** Two results, both on a **fully-covered** deep set (`deep_und=0`, `R≈6`): (1) **coverage ≠ retrieval** — under independent failure (`l15_indep`) the covered set meets a three-nines SLA (`rUDp=0`), but as holders cluster into fewer domains (`l15_corr_d{6,3,2,1}`) realized availability falls `0.9997/0.997/0.988/0.900` and the under-SLA deep fraction climbs `0.007/0.20/1.0/1.0` **with `R` unchanged** — so **diversity (≥3 domains), not replica count, is the binding retrieval constraint**; (2) **`R_target` is derivable, not stipulated** — `⌈ln(1−A*)/ln(1−u)⌉` gives `rTgtA` 2/3/5/10 at `u` 0.95/0.90/0.80/0.50 (`l15_uptime_*`), so the stipulated `r_target_deep=6` silently assumes `u ≳ 0.85`; below that the covered set is under-redundant for the SLA *even under independence* (`u50`: `rUDp=1.0`). **Disposition:** gate-4/5 must (a) state the retrieval SLA `(u, A*)` and *derive* `R_target` from it, and (b) add a **co-located-with-coverage diversity floor** (≥`d*` distinct domains per deep shard) — a covered-but-clustered set is a latent availability failure. **Reinforces P3** (the oldest band, thinnest, is first under the diversity floor) and **L16** (the onion path depresses `u`, raising the derived `R_target`). **Residue:** live `u`, the SLA `A*`, and the real domain-correlation structure are post-testnet empirics; the privacy tension (diversity must be measured in coarse buckets, never per-holder geolocation — mission priority 2) is the gate-4 design constraint. See §*L15 — retrieval availability*. **Substrate for L14** (the challenge cadence rides on this serving/diversity state). |
@@ -3997,7 +4073,7 @@ worked byte sweep at the pinned cadence (`SETTLEMENT_EPOCH_BLOCKS = 10_000`,
 | L17 | **Black-swan / acute-shock resilience** (gates 5/7; due-diligence close) | L13/P2 stressed *gradual* declines; historical crises are steps (March-2020 gap-down, FTX custody collapse, LUNA compound, 2008 flight-to-liquidity, **Filecoin's fiat-opex provider exodus** — SPs 4 100 → ~1 900 as FIL fell). Gated `shock_*` knobs fire one-epoch discontinuities at the settled pinned-economics attractor; reads `shkP`/`shkRec`/`shkBA` (§*L17*). **swan-2** (W1–W3): extinction accounting (`shkExt` — backfill is *sourceless*), domain-correlated exit, aftershock re-fire, shock-at-knee, cascade × ρ. **swan-3** (W12–W15): per-band extinction read (`extB`), floored extinction read + floor-on closure arms (`shkExF`; deleted with the decaying floor 2026-11-08, last at `b4f753d90`), holder-class-correlated exit (`shock_exit_top_deep`). **swan-4** (retention correction): foundation-as-sole-source re-read; bandwidth-bound re-seed arms (`reseed_rate`, `ssSE`/`ssMxW`/`ssOpn`). | **RESOLVED (measured, re-anchored on the retention guarantee) — 2026-06-11, swan-2/-3/-4 same day.** **swan-4 correction:** genesis foundation seeds retain complete trees permanently (`V3_STAKER_ARCHIVAL.md` authority pin), so market wipe-outs are **foundation-as-sole-source transitions, not data loss** — no shock in the grid loses data; the grid measures availability. Population shocks **absorbed with zero market wipe-outs**: 30 % exit (stride or index-bucketed, attractor or knee), ρ×3 panic, permanent ρ×2 (conditioned on Finding-0). Correlation drives the tail: at 50 %, stride 0 / index-bucketed-domain 1 / **class-correlated 28** wipe-outs — and class-correlated **30 %** costs 4 (outranks every independent 50 %). Aftershock pair 4, **within the independence-to-no-reseat envelope [1.9, 21]** (W14). Price legs, bare-lean: V-crash 37 to sole-source, recovered servo-400 99, permanent-gap 144–649 (market collapse onto the backstop); **band read (W12): mid-deep modal, NOT oldest-concentrated** (vshape 20/17 b4/b5; servo-400 5/64/30). **Re-seed bottleneck sized (swan-4):** at `reseed_rate = 3` (~1 flow/seat) the V-trough costs **429 sole-source shard-epochs, worst window 10**, servo-400 **403/9** (5 windows open at the run boundary); 4× provisioning halves exposure (429→204) and cuts wipe-outs 40→10 — foundation seeding bandwidth = **availability-SLO sizing input, provisioned at the crisis multiple (~4× steady-state; not gameable — foundation's own action)**, with the `N_active` domain-diversity condition folded into the gate-5 ops requirement. Serving-floor arms (`shkExF = 0`) cover every window incl. the 114-epoch servo-400 crossing. swan-2 domain rows ran with **no placement diversity floor (W15 pinned)** — benign results were bucketing luck. **Exports: retention guarantee + single-org threat model documented with authority** (swan-2 "new requirement" → existing-guarantee documentation); **treasury diversification = named ops requirement** (W4). W12/W13 completeness questions **parked against the no-sunset pin** (reversion (d)). Honest-holding = named residue; trigger observables pinned (W17): challenge-latency shift (weak) + **source-load spikes on true holders at challenge anchors** (confirmatory); detection open, not solved. Reversion re-keyed on **class- or domain-concentrated exit ≥ ~0.3** and on reopening the no-sunset pin. §*L17*. |
 | L19 | **Composition variance / per-shard cost heterogeneity** (gate 4–5; `PDM-Q-F34`) | Channel 1 (`(1/R_market)·g(age)`, [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §4.1) takes **no byte operand**, while a fixed-cardinality shard (`T = 200` ids) varies in bytes with the usage density of its era. Every prior arm holds a shard's storage cost at one unit (`deep_shard_size`, class-keyed), so a *redistribution* of cost at constant total is invisible to it by construction. Modeled as `size(age) = 1 + (S−1)(1−age)` normalized mean-preserving (`src/model.rs` `CompositionParams`; gated at `S = 1`, legacy byte-identical), scaling the storage budget, the carry cost and the L10 fetch lag; read out as `frac_under_target` per **size tercile** (`size_band_under`). | **CLOSES BY DISSOLUTION once `SHT-Q2` is built — RULED 2026-09-29** (`ARCHIVAL_SHARD_T_DERIVATION.md` §8.6): shards cut by archival length have no composition spread for this row to test. The funding finding (§L19i–§L19j: paid whole-shard challenge egress at a low SKL price outruns the archival budget) stands separately as a gate 4/5 budget-sizing input. **REOPENED — 2026-09-28** (§L19a–§L19g). Under the ruled domain, a heavy era aged into the deep band breaches on the covered base (§L19b). The carry signal, not capacity, carries that breach (§L19f). `PDM-Q-F34` is read **all-seeds** (RULED 2026-09-28, §L19g §4). Under that reading `S = 4` clears on headroom at 2.00 only, and `S = 10` clears on no lever point, which is §L19c row 3. §L19h calibrated `storage_unit_cost` against real holding cost and §L19i ran it at the realistic spreads `S ≤ 2.5`. The breach threshold sits at 0.06 (φ ≈ 0.65), every floor-device cell with home egress is CLEAR, and the calibrated cells that breach all have paid egress and holding cost above the whole archival budget (φ 2.9–29), i.e. a funding failure. The design owner then disposed composition as closed and funding as a gate 4/5 input, pending two runs (§L19j). Those runs found a **mixed regime** in funded cells at `S = 2.5`: over the bar on 16 of 32 seeds at φ ≈ 0.32, and on 32 of 32 from φ ≈ 0.49, all of them paid-egress cells. So composition does **not** close, and it is back with the design owner; the `PDM-Q-F34` draft is held. The 2026-09-26 resolution follows as recorded; §L19's dated amendment says which parts it superseded. **RESOLVED (shape derived) — 2026-09-26.** Three results. (1) **The aggregate bar cannot see this axis, and moves the wrong way:** on the marginal base the aggregate `frac_under` *improves* `0.050 → 0.021 → 0.037` across `S = 1/4/60` while the heavy band degrades `— / 0.050 / 0.113` — light shards are over-subscribed, heavy ones thin, and at `S = 60` the ratified `frac_under_target < 0.05` gate PASSES on a state with **11 % of heavy shards under target**. (2) **Slack absorbs it entirely:** on the covered base (`storage_scale` 1.3) every band is `0.000` at every `S` through 60 — the exposure is a function of provisioning headroom, not of `S` alone. (3) **Under monotone growth the cost lands where the replication requirement is lowest, and redundancy shifts onto the deep tail:** `deep_mean_r` rises `6.69/7.45/8.38/10.29` at `S = 1/2/4/60` (the light end *is* the old end, so the irreplaceable tail gets more copies as composition spreads), against `7.83` for the decorrelated control at `S = 60`, whose heavy band also breaches (`0.013/0.013/0.025` at `S = 4/10/60`) where the correlated arm reads `0.000`. **Two caveats, both load-bearing:** the arms grade their heavy bands against *different bars* (at `deep_threshold = 0.5` the correlated heavy tercile is entirely hot, `r_target_hot = 3`), so `szHi = 0.000` says byte cost parks where the target is lowest — **not** that channel 1 prices it; and the per-shard carry cost and the per-shard capacity draw push the same way and are not separated here (capacity dominates at `storage_unit_cost = 0.03` against a value term of order `0.2–0.5`). Cheap early history reads as the bootstrap subsidy (`DESIGN_CONCEPTS.md` Component 4) from the storage side, not as a hole. **Structural limits of these runs:** every composition scenario is `dynamic: false`, so the heavy end is **always** the hot end and a heavy *deep* shard is unrepresentable here; and the light end is **coinbase dilution**, i.e. the zero-good floor of the *storage-id* domain — under a spend-ordinal domain the mechanism disappears and the size model becomes per-spend shape. Size is stored **at birth** so the dynamic-window arm (a heavy era ageing into the deep band with its bytes intact, against `r_target_deep` with the premium) is representable but unrun — that is the configuration that could still force a byte operand, owed **after** the domain ruling. **Disposition:** no mechanism owed; `T` is not implicated (the partition is right, `PDM-Q6` item 5) — and this arm **could not** have implicated it: sizes are mean-normalized, so a change in `T` rescales every shard by the same factor and cancels. Gate 4/5 owes **the band read, not a new bar** — a coverage verdict stated per cost band, since the aggregate certifies a failing band. **Residue / falsifier:** the shape is *linear and mean-preserving*, so the heavy END sits near 2× the mean at any `S` (`S` is a ratio between bands, not a multiple of the mean); a **bursty** composition (few very heavy shards) puts more mass at high cost and is the untested arm. Falsifier: a heavy-tailed size shape, or a realized composition once a chain exists, whose heavy band breaches the bar on a *covered* base. No corpus exists pre-genesis (`tests/data` is Monero-lineage), so `S` is swept, not measured — §7.7's bounding use. |
 | T-A1 | **F1 re-linkage instrument** (PHASE_2B §7.7; gate-3 + rotation) | **CLOSED.** Instrument + qual firewall wargame complete. Scarcity-spread → unique portfolios; primary firewall holds lifetime `T_obs` under wallet defaults. | **Conditionally finally accepted — regime-bounded (swan-2/W7).** Form-C reopen not triggered. The acceptance premise (lean-eq cohort ~79–100) is temporarily invalidated in L17 swan troughs (9–25 bonded — intersection surface maximally cheap); holds at the attractor, not in a crisis trough. [`F1_TA3_TA7_LIFETIME_WINDOW.md`](F1_TA3_TA7_LIFETIME_WINDOW.md) §7 regime bound + §9; gate-6 sync-exit wargame (W8) is the mitigation question. |
-| G7 | **Locked-supply re-pricing / admission principal** (gate 7; PHASE_2B §2.4 close-condition (iii)) | Iteration-5 run (2026-06-11; §*Gate 7 iteration-5 — results*): derived archival lock collapses to `bond_floor × R × shards(t)` — 117 → 3 546 coins over 30 yr, `lock/circ ≤ 8.5×10⁻⁷` (10⁻⁵ even at 10× denser shard geometry; 1.4×10⁻⁴ at arm-B `MIN = 10 000×` floor). All three macro gauges (burn servo, release factor, net inflation) **insensitive to both arms at every `N_P`** — burn identical to the cent; both arms clamp identically at the 90 % cap under load. Δ vs. the asserted comparator: legacy schedules overstated burn −22.3 % via the now-inert `(1 + stake_ratio)` factor (FOLLOWUPS item). | **RESOLVED — bonds-only** per the pre-named indeterminate criterion (admission lock does no measurable macro work; smaller consensus surface wins). Cross-doc spec edits **landed 2026-06-11** (emission §10.2 branch deletion, PHASE_2B §2.4 (iii) + admission row, gate-6 §2.5, V3_STAKER_ARCHIVAL). **Reversion:** reopen iff bond floor / shard geometry re-pin ≥ 3 OOM upward combined, or a new archival lock class lands; re-run `--gate7`, re-apply criteria. |
+| G7 | **Locked-supply re-pricing / admission principal** (gate 7; PHASE_2B §2.4 close-condition (iii)) | Iteration-5 run (2026-06-11; §*Gate 7 iteration-5 — results*): derived archival lock collapses to `bond_floor × R × shards(t)` — 117 → 3 546 coins over 30 yr, `lock/circ ≤ 8.5×10⁻⁷` (10⁻⁵ even at 10× denser shard geometry; 1.4×10⁻⁴ at arm-B `MIN = 10 000×` floor). All three macro gauges (burn servo, release factor, net inflation) **insensitive to both arms at every `N_P`** — burn identical to the cent; both arms clamp identically at the 90 % cap under load. Δ vs. the asserted comparator: legacy schedules overstated burn −22.3 % via the now-inert `(1 + stake_ratio)` factor (FOLLOWUPS item). On the byte fold (2026-12-03, §*Gate 7 on the byte fold — results*): 100 566 → 4.76 M coins over 30 years, `lock/circ` 1.38 × 10⁻³ (2.8 × 10⁻² under growth); no gauge moves, since the burn no longer reads the stake ratio. | **RESOLVED — bonds-only** per the pre-named indeterminate criterion (admission lock does no measurable macro work; smaller consensus surface wins). Cross-doc spec edits **landed 2026-06-11** (emission §10.2 branch deletion, PHASE_2B §2.4 (iii) + admission row, gate-6 §2.5, V3_STAKER_ARCHIVAL). **Reversion:** see the [gate 7 reversion clause](#gate-7-reversion-clause). |
 | AGG | **Per-reward proof aggregate** (PHASE_2B §2.4 close-condition (ii); emission §10.1) | Worked byte sweep (2026-06-11; §*Close-condition (ii)*) — no feedback dynamics, every term pinned or banked. Typical emission tx ≈ 17–19 kB, dominated by constant-size hybrid crypto (ML-DSA-65 sig 3.3 kB ×2, hybrid pk 2 kB, FCMP++ ~2.5 kB), not the work claim (≤ 780 B/epoch at year-30 lean portfolio ≈ 60 shards). Aggregate at 20 kB margin: thin/lean/thick = 80/160/310 B per block amortized = **0.027/0.053/0.103 %** of the 300 kB penalty-free zone. Single-tx max (15-epoch batch) ≈ 29 kB; boundary burst drains in ≈ 11 blocks at thick with zero spreading; only `work_claim` grows with chain age (2.6 kB/epoch at year 100 — still < 15 kB constant term). | **RESOLVED — (ii) closes; wire confirmed as pinned.** ≤ 0.11 % amortized across the envelope (≤ 0.21 % at uniform 2× size error). `MAX_SETTLEMENT_EPOCHS_PER_EMISSION = 15` + `SETTLEMENT_EPOCH_BLOCKS = 10_000` confirmed. Caveat: `FcmpMembershipOnly` size assumed at 1-input `FcmpPlusPlus` order (proves strictly less). **Reversion:** reopen iff built proof > 3× estimate, `N_P` envelope re-pins above ~1 500, epoch re-pins below 1 000 blocks, or **the envelope extends below `N_P` ≈ 25–30** (thin direction, W9 — L13 servo floor 17 / swan troughs ~9; per-archiver claim scales as `1/N_P` and a 15-epoch batch ≈ 70 kB at `N_P`=17 year-30; the guard is a per-emission claim cap forcing batch splitting); re-evaluation = re-run sweep with measured sizes. |
 
 ### Robustness-sweep verdicts (which findings are structural)
@@ -4258,6 +4334,8 @@ but four things bound the result; the first two change the meaning, not just the
   window; both stay off the economic axis.
 
 ## L18 — `HoldingsUpdate` release-cooldown freeze (R-3 reconciliation, 2026-06-16) — SUBJECT REJECTED 2026-09-20; records-was
+
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `2b6e1d0339`. The two-epoch whole-record release is paired with immediate release. Both report the oldest committed floor margin. The historical partial-update experiment below has a different subject. At the inherited year-10 reference point, mean deep undercoverage was 0.000 on the shipped cooldown and 0.000 on immediate release. The shipped oldest committed floor margin was one to two replicas.
 
 *(UPDATE 2026-10-04 — this layer's subject no longer exists. `HoldingsUpdate` was
 REJECTED 2026-09-20 under the immutable-bond ruling
@@ -4750,6 +4828,8 @@ availability_floor + 1`, `age_weight = 3`, foundation floor unchanged). The sett
 the protocol parameters — and that, not more sweeps, is where the next work belongs.
 
 ## L19 — composition variance: the aggregate bar certifies a failing heavy band (2026-09-26)
+
+**EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `40f98fc44`. The population pays for storing a production shard and serving three reads per held pair per epoch. The paid-egress predecessor ran at `c391b6862` (§L19i). At inherited year 10, all six reads sustained 1/8 of the purse (0.1563 SKL per shard per epoch). At 1/4 (0.31261 SKL), five reads settled below the target and one was unsettled.
 
 > **The composition axis is deleted (2026-11-08, D6).** `SHT-Q2` cuts a shard
 > by archival length, so a shard is `SHARD_LENGTH` bytes to within one
@@ -5524,7 +5604,7 @@ the sim.
 | epoch | 10,000 blocks × 120 s = **13.9 days** | `settlement_epoch_blocks`, `daa_target_seconds` (`config/consensus_constants.json`) |
 | shard bytes | 200 × 19.6 KB = **3.92 MB** | a 2-input, 2-output single-sig spend's good from code constants (`ARCHIVAL_SHARD_T_DERIVATION.md` §8.1: 10,778 B of authorizations + 8,128 B FCMP++ at 8 layers + ~643 B BP+ + 64 B pseudo-outs). Not the 16.7 KB/tx that sized `T = 200`, an estimate made before the domain ruling |
 | reads per (P, shard) per epoch | **3** whole-shard reads | `COUNTED_DRAWS = 3`, the draws the count rule issues a pair at its target (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §3, §4.3). Organic and band-2 serving are **excluded**: there is no authority for them (`SHT-5`), so `c` is a lower bound on that leg |
-| storage, floor device | $145/TB portable SSD over 36 months = **$4.03/TB-month** | [cheapestssd.com, portable SSDs by $/TB, September 2026](https://cheapestssd.com/portable-ssd/) (SanDisk Extreme 2 TB at $145/TB); rule 76's floor is a Pi 4 with attached storage |
+| storage, floor device | $145/TB portable SSD over 36 months = **$4.03/TB-month** | [cheapestssd.com, portable SSDs by $/TB, September 2026](https://cheapestssd.com/portable-ssd/) (SanDisk Extreme 2 TB at $145/TB); rule 176's floor is a Pi 4 with attached storage |
 | storage, rented | Hetzner Storage Box €3.20 ≈ **$3.70/TB-month**, traffic included; Backblaze B2 **$6.95/TB-month** | [Hetzner Storage Box review, 2026](https://hiltonsoftware.co/tools/hetzner-storage); [Backblaze B2 pricing](https://www.backblaze.com/cloud-storage/pricing) |
 | egress | home flat-rate **$0 marginal**; AWS **$0.09/GB** (first 10 TB) | [EgressCost.com, AWS data transfer out](https://egresscost.com/aws/data-transfer-pricing/) |
 | `budget(E)`, emission leg | **2,413,775 / 960,334 / 304,084 / 3,004 SKL per epoch** at years 1 / 5 / 10 / 30 | computed, not hand-derived: `shekyl_economics::emission::base_block_reward` + `emission_share::compute_emission_split` over `EconomicParams::default()` block by block, at baseline volume (`M_r = 1`). The **fee leg** (the staker pool's 25 % of burned fees) is excluded — unknowable before genesis — so `budget` is a **floor** and every `storage_unit_cost` below is an **upper bound** at its price |

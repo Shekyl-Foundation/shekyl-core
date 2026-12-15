@@ -37,7 +37,7 @@ export PATH=$HOME/.cargo/bin:$PATH
 unset RUSTFLAGS
 
 SYS_PID=$(pgrep -x shekyld | head -1)
-SYNC_RPC=13030; SYNC_P2P=13021; SYNC_RPC_R=13029
+SYNC_P2P=13021; SYNC_RPC_R=13029
 SYNC_PID=""
 IN_FLIGHT="8 16 32 64"
 QUIET_S=45
@@ -92,7 +92,8 @@ probe() {  # label mode [VAR=value ...]
 }
 
 sync_start() {  # a fresh data directory, then the daemon, then wait until it is syncing
-  rm -rf "$WORK/syncdata"; mkdir -p "$WORK/syncdata"
+  # Owner-only: the daemon refuses an existing data directory others can enter.
+  rm -rf "$WORK/syncdata"; mkdir -p -m 0700 "$WORK/syncdata"
   # A private directory for the owner's socket: the bench runs beside the
   # host's own daemon, as the bench's account (RPC_CHANNEL.md §7.1).
   mkdir -m 0700 "$WORK/syncdata/sock"
@@ -101,8 +102,8 @@ sync_start() {  # a fresh data directory, then the daemon, then wait until it is
   "$SHEKYLD" --network testnet --data-dir "$WORK/syncdata" \
     --rpc-socket-dir "$WORK/syncdata/sock" \
     --clearnet-listen none --tor off \
-    --rpc-admin-listen "127.0.0.1:$SYNC_RPC" --rpc-view-listen "127.0.0.1:$SYNC_RPC_R" \
-    --p2p-closed-peer "$PEER" --dev-clearnet-encrypt \
+    --rpc-view-listen "127.0.0.1:$SYNC_RPC_R" \
+    --p2p-closed-peer "$PEER" \
     --log-file "$WORK/syncdata/sync.log" --log-level info > "$WORK/syncdata/stdout.log" 2>&1 &
   SYNC_PID=$!
   echo "$SYNC_PID" > "$WORK/syncdata/pid"

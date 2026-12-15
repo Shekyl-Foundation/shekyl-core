@@ -7,9 +7,8 @@
 # The trybuild harnesses whose fixture build is too long for a pull
 # request, run by nightly.yml's trybuild-ignored job. The set lives here,
 # in the tree under test, for the reason ignored_set_economics_sim.sh
-# gives: a scheduled workflow runs the default branch's copy of nightly.yml
-# over every branch in its matrix, so each branch judges itself by this
-# file.
+# gives: the copy of nightly.yml that runs a leg need not be the tested
+# tree's own, so each branch judges itself by this file.
 #
 # What the tests are. Each `tests/trybuild.rs` compiles programs as a
 # separate crate that depends on the crate under test and compares rustc's
@@ -17,8 +16,9 @@
 # the crate's by-construction guarantees seen from downstream: an output
 # field cannot be built unencrypted (shekyl-crypto-pq), a verdict connects
 # only under the view it was judged against (shekyl-chain-rules), a verdict
-# over the pool's view never reaches `connect` and the pool's internals are
-# not public (shekyl-mempool). trybuild builds those programs in a cargo
+# over the pool's view never reaches `connect`, the pool's internals are
+# not public and a concealed answer is built only by the pool's fresh walk
+# (shekyl-mempool). trybuild builds those programs in a cargo
 # project of its own under target/tests/trybuild, so their first build
 # compiles the crate's whole dependency tree again there, and the
 # workspace's profile overrides do not reach it. On the 4-vCPU runner that
@@ -88,6 +88,8 @@ features_for() {
 run_tests='shekyl-chain-rules:a_verdict_connects_under_the_view_it_was_judged_against_and_no_other
 shekyl-mempool:a_verdict_judged_over_the_pool_view_does_not_connect
 shekyl-mempool:a_block_arrival_and_an_unfiltered_read_are_not_public
+shekyl-mempool:a_concealed_answer_is_built_only_by_the_fresh_walk
+shekyl-mempool:a_reservation_cannot_outlive_its_door
 shekyl-crypto-pq:an_unencrypted_output_field_cannot_be_constructed_downstream
 shekyl-crypto-pq:a_transaction_key_cannot_be_made_from_bytes_downstream'
 

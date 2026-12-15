@@ -37,7 +37,6 @@ use shekyl_rpc_types::wire::chain::{CoinbaseSumRange, CurveSelect};
 use shekyl_rpc_types::wire::shared::Selector;
 use shekyl_rpc_types::HashHex;
 use shekyl_types::{BlockHash, BlockHeight};
-use shekyl_wire::{Ct, Transaction};
 
 use crate::connector::Offered;
 use crate::rpc_store_facts_tests::{facts_over, facts_with_hasher, hex, KeccakPow};
@@ -46,14 +45,6 @@ use crate::test_support::{h, open_store, open_store_under, tmp, Family, FIRST_SP
 
 fn hash_budget() -> shekyl_daemon_rpc::hash_budget::HashBudget {
     shekyl_daemon_rpc::hash_budget::HashBudget::new(std::time::Instant::now())
-}
-
-/// The fee a listed body pays.
-fn fee_of(tx: &Transaction) -> u64 {
-    match tx.ct {
-        Ct::Fcmp { fee, .. } => fee,
-        Ct::Null(_) => 0,
-    }
 }
 
 /// The coinbase's outputs, summed.
@@ -567,7 +558,7 @@ async fn the_tree_after_each_block_is_the_root_the_next_block_was_built_on() {
 /// wait is never counted in `CalcPow`.
 #[tokio::test]
 async fn pow_waits_for_a_hasher_permit_in_its_class() {
-    use shekyl_hash_budget::{Budget, Class};
+    use shekyl_processor_budget::{Budget, Class};
     let budget = Budget::new(std::num::NonZeroUsize::MIN);
     let own = crate::test_support::own_hasher_on(budget.clone());
     let mut s = Scenario::open_with("rpc-reads-calc-pow-permit", own.pow.clone());
@@ -584,7 +575,7 @@ async fn pow_waits_for_a_hasher_permit_in_its_class() {
             hashing: Bytes(mined[1].template.block.pow_blob()),
             seed: None,
         };
-        let held = budget.acquire(Class::Chain);
+        let held = shekyl_processor_budget::testing::HeldElsewhere::acquire(&budget, Class::Chain);
         std::thread::scope(|scope| {
             let asked = scope.spawn(|| pow(&facts, &request, false, &hash_budget()));
             let started = std::time::Instant::now();
@@ -630,7 +621,8 @@ async fn the_coinbase_sum_is_the_supply_growth_and_the_listed_fees() {
             spender.spend_coinbase(wallet, h(1), h(AT), Family::Main.fee()),
         )
     };
-    let fees = u128::from(fee_of(&a) + fee_of(&b));
+    let fees = u128::from(a.fee().expect("a spend carries a fee"))
+        + u128::from(b.fee().expect("a spend carries a fee"));
     assert!(fees > 0, "the spends pay fees (rule 47)");
     let spending = s
         .mine_listing(vec![a, b])

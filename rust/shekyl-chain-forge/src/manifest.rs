@@ -15,11 +15,18 @@
 //! artifact's release notes), not to the chain; a manifest that carried it
 //! would differ at every commit and stop being a known answer.
 //!
-//! `switches` stays empty until `CF-3`'s layout-5 corpus can carry an
-//! alternative block; a reorg in a layout-4 corpus is a rewind and the
-//! branch after it.
+//! `switches` names each switch the replay's fork choice made on the
+//! corpus's `offer` records (corpus layout 5): the record that tipped it,
+//! the fork's height and the depth. The replay test holds a fresh replay's
+//! switches to them, so a change in the fork choice is a red test, not a
+//! changed record.
+
+use std::io;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::plan::{Plan, PlanFault};
 
 /// This manifest's format. Format 5 is the live capture's
 /// (`regtest_e2e.rs`, `format_version` 5); a forged chain's is 6.
@@ -33,6 +40,83 @@ pub struct PlanRef {
     pub path: String,
     /// The SHA-256 of its bytes, hex.
     pub sha256: String,
+}
+
+/// Failure to load the exact plan named by a manifest.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanRefFault {
+    /// The plan path must stay inside this checkout.
+    #[error("the hosted plan path {0:?} is not a repository-relative file")]
+    Path(String),
+    /// A plan or its repository root could not be resolved or read.
+    #[error("the hosted plan path {path}: {source}")]
+    Read {
+        /// The path that failed.
+        path: PathBuf,
+        /// The filesystem error.
+        source: io::Error,
+    },
+    /// The checkout has different plan bytes.
+    #[error("the plan at {path} hashes to {found}; the manifest names {expected}")]
+    Hash {
+        /// The referenced file.
+        path: String,
+        /// The manifest's hash.
+        expected: String,
+        /// The actual hash.
+        found: String,
+    },
+    /// A verified file is not a valid plan.
+    #[error(transparent)]
+    Plan(#[from] PlanFault),
+}
+
+impl PlanRef {
+    /// Read the plan from this checkout and verify its bytes against the
+    /// manifest before interpreting them.
+    ///
+    /// # Errors
+    /// A path outside the checkout, an inaccessible file, a hash mismatch
+    /// or an invalid plan.
+    pub fn load(&self) -> Result<Plan, PlanRefFault> {
+        self.load_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+    }
+
+    fn load_in(&self, repository: &Path) -> Result<Plan, PlanRefFault> {
+        // The manifest's path grammar is identical on Windows and Unix.
+        if self.path.contains(['\\', ':'])
+            || self
+                .path
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(PlanRefFault::Path(self.path.clone()));
+        }
+        let read_error = |path: &Path, source| PlanRefFault::Read {
+            path: path.to_path_buf(),
+            source,
+        };
+        let root = repository
+            .canonicalize()
+            .map_err(|error| read_error(repository, error))?;
+        let joined = root.join(&self.path);
+        let path = joined
+            .canonicalize()
+            .map_err(|error| read_error(&joined, error))?;
+        if !path.starts_with(&root) {
+            return Err(PlanRefFault::Path(self.path.clone()));
+        }
+        let text = std::fs::read_to_string(&path).map_err(|error| read_error(&path, error))?;
+        let found = sha256_hex(text.as_bytes());
+        if found != self.sha256 {
+            return Err(PlanRefFault::Hash {
+                path: self.path.clone(),
+                expected: self.sha256.clone(),
+                found,
+            });
+        }
+        Ok(Plan::parse(&text)?)
+    }
 }
 
 /// The schedule the chain ran, as the plan derived it.
@@ -109,7 +193,8 @@ pub struct Manifest {
     pub trace_sha256: String,
     /// The event index.
     pub events: Vec<EventRecord>,
-    /// The switches the forge expects; empty before `CF-3`.
+    /// The switches the replay's fork choice made, which the forge held to
+    /// the ones its plan expects: one per reorg.
     pub switches: Vec<SwitchRecord>,
 }
 
@@ -168,6 +253,36 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_plan_reference_requires_a_repository_path_and_matching_bytes() {
+        let repository = tempfile::tempdir().unwrap();
+        let plan = include_str!("../plans/small.toml");
+        std::fs::write(repository.path().join("small.toml"), plan).unwrap();
+        let mut reference = PlanRef {
+            path: "small.toml".into(),
+            sha256: sha256_hex(plan.as_bytes()),
+        };
+        assert!(reference.load_in(repository.path()).is_ok());
+        reference.sha256 = sha256_hex(b"different bytes");
+        assert!(matches!(
+            reference.load_in(repository.path()),
+            Err(PlanRefFault::Hash { .. })
+        ));
+        for path in [
+            "../small.toml",
+            "/small.toml",
+            r"..\small.toml",
+            r"C:\small.toml",
+            "a//small.toml",
+        ] {
+            reference.path = path.into();
+            assert!(matches!(
+                reference.load_in(repository.path()),
+                Err(PlanRefFault::Path(_))
+            ));
+        }
+    }
+
     fn sample() -> Manifest {
         Manifest {
             format_version: MANIFEST_FORMAT_VERSION,
@@ -194,7 +309,7 @@ mod tests {
             events: vec![EventRecord {
                 name: "first-spend".into(),
                 height: 2,
-                branch: "main".into(),
+                branch: crate::MAIN_BRANCH.into(),
                 record: 2,
             }],
             switches: Vec::new(),

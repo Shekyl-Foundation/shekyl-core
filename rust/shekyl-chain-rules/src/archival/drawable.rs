@@ -218,7 +218,7 @@ pub fn drawable_epoch_walked_back<'id, V: ChainView<'id>>(
 /// the scan starts at `asked + 1`. That start lies in the range exactly
 /// when `asked + 1 < kept_from`. The last height has no row above it, so
 /// it is not below any floor.
-fn scan_starts_below(asked: BlockHeight, kept_from: BlockHeight) -> bool {
+pub(super) fn scan_starts_below(asked: BlockHeight, kept_from: BlockHeight) -> bool {
     asked
         .checked_add(BlockCount::ONE)
         .is_some_and(|start| start < kept_from)
@@ -282,7 +282,7 @@ impl Undo {
 /// shard it removed, with its add epoch, or the complete tree it demoted.
 ///
 /// Pure: the fold over three reads, so its arms are tested on plain data.
-fn rewind(
+pub(super) fn rewind(
     records: Vec<(PCanonicalId, BondRecord)>,
     releases: Vec<ReleasedRecord>,
     slashes: Vec<LoggedSlash>,

@@ -1,0 +1,5 @@
+error[E0451]: field `sealed` of struct `FreshWork` is private
+  --> tests/trybuild/a_concealed_answer_needs_the_walk.rs:13:46
+   |
+13 |     let _ = Admission::Concealed(FreshWork { sealed: () });
+   |                                              ^^^^^^ private field

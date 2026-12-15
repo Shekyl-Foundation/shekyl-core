@@ -1,0 +1,280 @@
+Excerpts of `dumpbin /disasm` (Microsoft COFF/PE Dumper 14.51.36263.0) of the laptop's +crt-static build,
+rt_p4_decaps_timing.exe from 94cca924d03442537241927c935f7948e8a36464, rustc 1.97.1 (LLVM 22.1.6) (fips203 0.5.0), x86_64-pc-windows-msvc,
+sha256 c7d3522c572f13d34f25df083246bbbcf873487a61300190e764b726e63d01ce.
+Full listing: 4553389 bytes, 73523 lines, sha256 7bab4a1e9edfcee10ba1002fc54605742798dc5b68bb60a8f3e3c8c0721a6186.
+Same sections as laptop_x86_disasm_excerpts_crt_static.txt of 2026-10-23 and 2026-11-21, located by function and instruction pattern in this listing (addresses are this build's; the compiler changed, so they are not expected to match).
+rustc 1.97.1 emits v0 symbols; each is demangled by llvm-cxxfilt (VS Build Tools LLVM) and written in the earlier tables' legacy spelling, generic arguments dropped, so the names can be set side by side.
+
+===== ml_kem_decaps_internal (entry 0000000140010EF0): the ciphertext comparison loop and the derivation of the choice
+  0000000140011131: B3 01              mov         bl,1
+  0000000140011133: 31 C0              xor         eax,eax
+  0000000140011135: 66 66 2E 0F 1F 84  nop         word ptr cs:[rax+rax]
+  0000000140011140: 48 8D 78 01        lea         rdi,[rax+1]
+  0000000140011144: 41 0F B6 4C 05 00  movzx       ecx,byte ptr [r13+rax]
+  000000014001114A: 3A 8C 04 D0 00 00  cmp         cl,byte ptr [rsp+rax+0D0h]
+  0000000140011151: 0F 94 C1           sete        cl
+  0000000140011154: E8 F7 D3 FF FF     call        _RINvCs2KsjpKjppXM_6subtle9black_boxhECshE9miFLEcoH_7fips203
+  0000000140011159: 20 C3              and         bl,al
+  000000014001115B: 48 89 F8           mov         rax,rdi
+  000000014001115E: 48 81 FF 40 04 00  cmp         rdi,440h
+  0000000140011165: 75 D9              jne         0000000140011140
+  0000000140011167: 89 D9              mov         ecx,ebx
+  0000000140011169: E8 E2 D3 FF FF     call        _RINvCs2KsjpKjppXM_6subtle9black_boxhECshE9miFLEcoH_7fips203
+  000000014001116E: F6 D0              not         al
+  0000000140011170: 24 01              and         al,1
+  0000000140011172: 89 C1              mov         ecx,eax
+  0000000140011174: E8 D7 D3 FF FF     call        _RINvCs2KsjpKjppXM_6subtle9black_boxhECshE9miFLEcoH_7fips203
+  0000000140011179: 48 8D 4C 24 50     lea         rcx,[rsp+50h]
+  000000014001117E: 48 8D 54 24 70     lea         rdx,[rsp+70h]
+  0000000140011183: 41 89 C0           mov         r8d,eax
+  0000000140011186: E8 F5 FC FF FF     call        _RNvXsd_Cs2KsjpKjppXM_6subtleAhj20_NtB5_23ConditionallySelectable18conditional_assignCshE9miFLEcoH_7fips203
+
+===== ml_kem_decaps_internal: its 9 conditional jumps
+  0000000140010F1D: 0F 86 68 06 00 00  jbe         000000014001158B
+  0000000140010F2A: 0F 86 70 06 00 00  jbe         00000001400115A0
+  0000000140010F37: 0F 86 7B 06 00 00  jbe         00000001400115B8
+  0000000140010F44: 0F 86 86 06 00 00  jbe         00000001400115D0
+  0000000140010F9D: 74 10              je          0000000140010FAF
+  00000001400110CD: 74 62              je          0000000140011131
+  000000014001112A: 75 B4              jne         00000001400110E0
+  0000000140011165: 75 D9              jne         0000000140011140
+  00000001400111FA: 75 B4              jne         00000001400111B0
+
+===== the conditional select (entry 0000000140010E80, symbol _RNvXsd_Cs2KsjpKjppXM_6subtleAhj20_NtB5_23ConditionallySelectable18conditional_assignCshE9miFLEcoH_7fips203; symbol _$LT$[u8;$u20$32]$u20$as$u20$subtle..ConditionallySelectable$GT$18conditional_assign), in full
+  0000000140010E80: 48 83 EC 28        sub         rsp,28h
+  0000000140010E84: 41 F6 D8           neg         r8b
+  0000000140010E87: 70 52              jo          0000000140010EDB
+  0000000140010E89: F3 0F 6F 02        movdqu      xmm0,xmmword ptr [rdx]
+  0000000140010E8D: 41 0F B6 C0        movzx       eax,r8b
+  0000000140010E91: 66 0F 6E C8        movd        xmm1,eax
+  0000000140010E95: 66 0F 60 C9        punpcklbw   xmm1,xmm1
+  0000000140010E99: F2 0F 70 C9 00     pshuflw     xmm1,xmm1,0
+  0000000140010E9E: 66 0F 70 C9 44     pshufd      xmm1,xmm1,44h
+  0000000140010EA3: F3 0F 6F 11        movdqu      xmm2,xmmword ptr [rcx]
+  0000000140010EA7: F3 0F 6F 59 10     movdqu      xmm3,xmmword ptr [rcx+10h]
+  0000000140010EAC: 66 0F 6F E1        movdqa      xmm4,xmm1
+  0000000140010EB0: 66 0F DF E2        pandn       xmm4,xmm2
+  0000000140010EB4: 66 0F DB C1        pand        xmm0,xmm1
+  0000000140010EB8: 66 0F EB C4        por         xmm0,xmm4
+  0000000140010EBC: F3 0F 7F 01        movdqu      xmmword ptr [rcx],xmm0
+  0000000140010EC0: F3 0F 6F 42 10     movdqu      xmm0,xmmword ptr [rdx+10h]
+  0000000140010EC5: 66 0F DB C1        pand        xmm0,xmm1
+  0000000140010EC9: 66 0F DF CB        pandn       xmm1,xmm3
+  0000000140010ECD: 66 0F EB C8        por         xmm1,xmm0
+  0000000140010ED1: F3 0F 7F 49 10     movdqu      xmmword ptr [rcx+10h],xmm1
+  0000000140010ED6: 48 83 C4 28        add         rsp,28h
+  0000000140010EDA: C3                 ret
+
+===== ntt (entry 000000014000F1D0): the division and what feeds it
+  000000014000F1DC: 48 83 EC 68        sub         rsp,68h
+  000000014000F1E0: 48 C7 44 24 30 80  mov         qword ptr [rsp+30h],80h
+  000000014000F1E9: 48 C7 44 24 38 40  mov         qword ptr [rsp+38h],40h
+  000000014000F1F2: 48 C7 44 24 40 20  mov         qword ptr [rsp+40h],20h
+  000000014000F1FB: 48 C7 44 24 48 10  mov         qword ptr [rsp+48h],10h
+  000000014000F204: 48 C7 44 24 50 08  mov         qword ptr [rsp+50h],8
+  000000014000F20D: 48 C7 44 24 58 04  mov         qword ptr [rsp+58h],4
+  000000014000F216: 48 C7 44 24 60 02  mov         qword ptr [rsp+60h],2
+  000000014000F21F: 41 B8 01 00 00 00  mov         r8d,1
+  000000014000F225: 45 31 C9           xor         r9d,r9d
+  000000014000F228: EB 13              jmp         000000014000F23D
+  000000014000F22A: 66 0F 1F 44 00 00  nop         word ptr [rax+rax]
+  000000014000F230: 49 FF C1           inc         r9
+  000000014000F233: 49 83 F9 07        cmp         r9,7
+  000000014000F237: 0F 84 38 01 00 00  je          000000014000F375
+  000000014000F23D: 4E 8B 5C CC 30     mov         r11,qword ptr [rsp+r9*8+30h]
+  000000014000F242: 4D 85 DB           test        r11,r11
+  000000014000F245: 0F 88 B9 01 00 00  js          000000014000F404
+  000000014000F24B: 0F 84 35 01 00 00  je          000000014000F386
+  000000014000F251: 4B 8D 34 1B        lea         rsi,[r11+r11]
+  000000014000F255: 48 81 FE 00 01 00  cmp         rsi,100h
+  000000014000F25C: 77 12              ja          000000014000F270
+  000000014000F25E: B8 00 01 00 00     mov         eax,100h
+  000000014000F263: 31 D2              xor         edx,edx
+  000000014000F265: F7 F6              div         eax,esi
+  000000014000F267: EB 0E              jmp         000000014000F277
+  000000014000F269: 0F 1F 80 00 00 00  nop         dword ptr [rax]
+  ...
+
+===== ntt_inv (entry 000000014000F420): the division and what feeds it
+  000000014000F42C: 48 83 EC 68        sub         rsp,68h
+  000000014000F430: 48 C7 44 24 30 02  mov         qword ptr [rsp+30h],2
+  000000014000F439: 48 C7 44 24 38 04  mov         qword ptr [rsp+38h],4
+  000000014000F442: 48 C7 44 24 40 08  mov         qword ptr [rsp+40h],8
+  000000014000F44B: 48 C7 44 24 48 10  mov         qword ptr [rsp+48h],10h
+  000000014000F454: 48 C7 44 24 50 20  mov         qword ptr [rsp+50h],20h
+  000000014000F45D: 48 C7 44 24 58 40  mov         qword ptr [rsp+58h],40h
+  000000014000F466: 48 C7 44 24 60 80  mov         qword ptr [rsp+60h],80h
+  000000014000F46F: 41 B8 7F 00 00 00  mov         r8d,7Fh
+  000000014000F475: 45 31 D2           xor         r10d,r10d
+  000000014000F478: EB 13              jmp         000000014000F48D
+  000000014000F47A: 66 0F 1F 44 00 00  nop         word ptr [rax+rax]
+  000000014000F480: 49 FF C2           inc         r10
+  000000014000F483: 49 83 FA 07        cmp         r10,7
+  000000014000F487: 0F 84 43 01 00 00  je          000000014000F5D0
+  000000014000F48D: 4A 8B 74 D4 30     mov         rsi,qword ptr [rsp+r10*8+30h]
+  000000014000F492: 48 85 F6           test        rsi,rsi
+  000000014000F495: 0F 88 34 02 00 00  js          000000014000F6CF
+  000000014000F49B: 0F 84 A8 01 00 00  je          000000014000F649
+  000000014000F4A1: 48 8D 3C 36        lea         rdi,[rsi+rsi]
+  000000014000F4A5: 48 81 FF 00 01 00  cmp         rdi,100h
+  000000014000F4AC: 77 12              ja          000000014000F4C0
+  000000014000F4AE: B8 00 01 00 00     mov         eax,100h
+  000000014000F4B3: 31 D2              xor         edx,edx
+  000000014000F4B5: F7 F7              div         eax,edi
+  000000014000F4B7: EB 0E              jmp         000000014000F4C7
+  000000014000F4B9: 0F 1F 80 00 00 00  nop         dword ptr [rax]
+  ...
+
+===== byte_decode (the standalone symbol, entry 0000000140010980): each conditional jump with the instruction before it
+  0000000140010989: 4D 85 C0           test        r8,r8
+  000000014001098C: 0F 84 9D 00 00 00  je          0000000140010A2F
+  000000014001099D: 83 F8 1F           cmp         eax,1Fh
+  00000001400109A0: 77 74              ja          0000000140010A16
+  00000001400109C7: 4C 39 C2           cmp         rdx,r8
+  00000001400109CA: 74 63              je          0000000140010A2F
+  00000001400109CC: 83 F9 1F           cmp         ecx,1Fh
+  00000001400109CF: 0F 87 DA 00 00 00  ja          0000000140010AAF
+  00000001400109DF: 39 C7              cmp         edi,eax
+  00000001400109E1: 72 DD              jb          00000001400109C0
+  00000001400109F0: 49 81 FA FF 00 00  cmp         r10,0FFh
+  00000001400109F7: 0F 87 9C 00 00 00  ja          0000000140010A99
+  0000000140010A10: 39 C7              cmp         edi,eax
+  0000000140010A12: 73 DC              jae         00000001400109F0
+  0000000140010A16: 49 83 F8 04        cmp         r8,4
+  0000000140010A1A: 72 13              jb          0000000140010A2F
+  0000000140010A1C: 83 F8 20           cmp         eax,20h
+  0000000140010A1F: 0F 84 98 00 00 00  je          0000000140010ABD
+  0000000140010A25: 49 83 F8 04        cmp         r8,4
+  0000000140010A29: 0F 85 80 00 00 00  jne         0000000140010AAF
+  0000000140010A50: 48 81 FA 00 02 00  cmp         rdx,200h
+  0000000140010A57: 74 31              je          0000000140010A8A
+  0000000140010A5E: 44 39 C1           cmp         ecx,r8d
+  0000000140010A61: 76 29              jbe         0000000140010A8C
+  0000000140010A69: 44 39 C1           cmp         ecx,r8d
+  0000000140010A6C: 76 1E              jbe         0000000140010A8C
+  0000000140010A74: 44 39 C1           cmp         ecx,r8d
+  0000000140010A77: 76 13              jbe         0000000140010A8C
+  0000000140010A83: 44 39 C1           cmp         ecx,r8d
+  0000000140010A86: 77 C8              ja          0000000140010A50
+
+===== the range checks as inlined into decrypt and re-encrypt: compares against 0D01h/0D00h (q = 3329), 400h (d = 10), 10h (d = 4), 2/1 (d = 1), each with the conditional jump after it
+  [fips2035k_pke13k_pke_encrypt entry 0000000140001000]
+  0000000140001471: 41 81 F8 01 0D 00  cmp         r8d,0D01h
+  0000000140001478: 73 0C              jae         0000000140001486
+  [fips2035k_pke13k_pke_encrypt entry 0000000140001000]
+  0000000140001491: 81 FA 00 0D 00 00  cmp         edx,0D00h
+  0000000140001497: 0F 87 33 FE FF FF  ja          00000001400012D0
+  [fips2035k_pke13k_pke_decrypt entry 0000000140012110]
+  0000000140012316: 48 3D 00 04 00 00  cmp         rax,400h
+  000000014001231C: 75 A2              jne         00000001400122C0
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012C1D: 66 81 BC 0C 4A 25  cmp         word ptr [rsp+rcx+254Ah],0D00h
+  0000000140012C27: 77 28              ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012C29: 66 81 BC 0C 4C 25  cmp         word ptr [rsp+rcx+254Ch],0D00h
+  0000000140012C33: 77 1C              ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012C35: 66 81 BC 0C 4E 25  cmp         word ptr [rsp+rcx+254Eh],0D00h
+  0000000140012C3F: 77 10              ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012C41: 66 81 BC 0C 50 25  cmp         word ptr [rsp+rcx+2550h],0D01h
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012D69: 66 81 BC 0C 4A 25  cmp         word ptr [rsp+rcx+254Ah],0D00h
+  0000000140012D73: 0F 87 D8 FE FF FF  ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012D79: 66 81 BC 0C 4C 25  cmp         word ptr [rsp+rcx+254Ch],0D00h
+  0000000140012D83: 0F 87 C8 FE FF FF  ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012D89: 66 81 BC 0C 4E 25  cmp         word ptr [rsp+rcx+254Eh],0D00h
+  0000000140012D93: 0F 87 B8 FE FF FF  ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140012D99: 66 81 BC 0C 50 25  cmp         word ptr [rsp+rcx+2550h],0D01h
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140013501: 66 81 BC 0C 50 29  cmp         word ptr [rsp+rcx+2950h],0D00h
+  000000014001350B: 0F 87 40 F7 FF FF  ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140013511: 66 81 BC 0C 52 29  cmp         word ptr [rsp+rcx+2952h],0D00h
+  000000014001351B: 0F 87 30 F7 FF FF  ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140013521: 66 81 BC 0C 54 29  cmp         word ptr [rsp+rcx+2954h],0D00h
+  000000014001352B: 0F 87 20 F7 FF FF  ja          0000000140012C51
+  [fips2035k_pke13k_pke_encrypt entry 0000000140012AC0]
+  0000000140013531: 66 81 BC 0C 56 29  cmp         word ptr [rsp+rcx+2956h],0D01h
+
+===== counts, by this script (conditional jump = j.. except jmp; cmov/set; div/idiv), every function whose symbol names fips203, subtle::black_box, keccak or sha3
+   insns  condj  cmov/set  div  function  (entry)   [as the listing attributes them]
+    1435    110         8    0  fips2035k_pke13k_pke_encrypt  (0000000140012AC0)
+    1205     81         6    0  fips2035k_pke13k_pke_encrypt  (0000000140001000)
+     707     37         6    0  fips2035k_pke13k_pke_key_gen  (00000001400149A0)
+     500     37         3    0  fips2035k_pke13k_pke_decrypt  (0000000140012110)
+     407      3         0    0  _$LT$sha3..state..Sha3State$u20$as$u20$core..ops..drop..Drop$GT$4drop  (00000001400157F0)
+     308      1         0    0  _$LT$fips203..traits..DummyRng$u20$as$u20$rand_core..RngCore$GT$14try_fill_bytes  (0000000140011C10)
+     307      9         1    0  fips2036ml_kem22ml_kem_decaps_internal  (0000000140010EF0)
+     289      9         1    0  fips2037helpers14shake256_wiped  (000000014000FB40)
+     253     16         6    0  fips2037helpers13mul_mat_t_vec  (000000014000EBB0)
+     253     16         6    0  fips2037helpers11mul_mat_vec  (000000014000E730)
+     216      5         0    0  fips2036ml_kem13ml_kem_encaps  (000000014000CD90)
+     210      7         0    0  fips2037helpers14sha3_512_wiped  (000000014000F6E0)
+     207     15         4    0  fips2038sampling15sample_poly_cbd  (00000001400118E0)
+     162     17         1    1  fips2033ntt7ntt_inv  (000000014000F420)
+     149      7         0    0  fips2038sampling10sample_ntt  (00000001400115F0)
+     149      2         0    0  fips2037helpers1h  (0000000140010260)
+     138     14         1    1  fips2033ntt3ntt  (000000014000F1D0)
+     135      0         0    0  fips2037helpers3xof  (00000001400105B0)
+     102      5         2    0  fips2033ntt17multiply_ntts_acc  (000000014000F030)
+      95     15         1    0  fips2038byte_fns11byte_decode  (0000000140010980)
+      94      2         0    0  subtle9black_box  (000000014000E550)
+      59      0         0    0  _$LT$fips203..ml_kem_768..KG$u20$as$u20$fips203..traits..KeyGen$GT$16keygen_from_seed  (0000000140010B70)
+      40      1         0    0  fips2037helpers8add_poly  (00000001400108D0)
+      39      0         0    0  _$LT$fips203..SharedSecretKey$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes  (0000000140010AD0)
+      33      0         0    0  _$LT$fips203..traits..DummyRng$u20$as$u20$zeroize..Zeroize$GT$7zeroize  (0000000140010D40)
+      30      0         0    0  fips2037helpers10dot_t_prod  (000000014000E6C0)
+      26      1         0    0  _$LT$fips203..types..EncapsKey$LT$1184$GT$$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes  (0000000140010CB0)
+      26      1         0    0  _$LT$fips203..types..DecapsKey$LT$2400$GT$$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes  (0000000140010DC0)
+      26      1         0    0  _$LT$fips203..types..CipherText$LT$1088$GT$$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes  (0000000140010E20)
+      26      1         0    0  fips2037helpers16scrub_hash_stack  (00000001400101A0)
+      14      0         0    0  _$LT$fips203..types..DecapsKey$LT$2400$GT$$u20$as$u20$fips203..traits..Decaps$GT$10try_decaps  (0000000140010C70)
+       6      0         0    0  fips2037helpers1g  (0000000140010240)
+       2      0         0    0  keccak5p1600  (0000000140015F80)
+   A label's count runs to the next label, so unlabelled code is counted under the label before it. In this listing: keccak::p1600 (2) is a jmp to 00000001400158E0, a body with no label of its own, counted under Sha3State's drop; subtle::black_box::<u8> is its first 5 instructions, an unlabelled function following it.
+    7648    413        46    2  total, 33 functions
+
+===== the counts beside the 2026-11-21 table (rt_p4_mlkem_decaps_timing_20261121_message_captures/laptop_x86_disasm_excerpts_crt_static.txt: 7297b5cfbc, fips203 0.5.0, rustc 1.94.0), by function name; a name listed twice is two bodies
+   2026-11-21 (insns condj cmov/set div)   ->   this build (insns condj cmov/set div)   function
+   59 0 0 0                           -> 59 0 0 0                           _$LT$fips203..ml_kem_768..KG$u20$as$u20$fips203..traits..KeyGen$GT$16keygen_from_seed
+   39 0 0 0                           -> 39 0 0 0                           _$LT$fips203..SharedSecretKey$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes
+   33 0 0 0                           -> absent                             _$LT$fips203..SharedSecretKey$u20$as$u20$zeroize..Zeroize$GT$7zeroize
+   17 1 0 0                           -> 308 1 0 0                          _$LT$fips203..traits..DummyRng$u20$as$u20$rand_core..RngCore$GT$14try_fill_bytes
+   absent                             -> 33 0 0 0                           _$LT$fips203..traits..DummyRng$u20$as$u20$zeroize..Zeroize$GT$7zeroize
+   absent                             -> 26 1 0 0                           _$LT$fips203..types..CipherText$LT$1088$GT$$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes
+   absent                             -> 14 0 0 0                           _$LT$fips203..types..DecapsKey$LT$2400$GT$$u20$as$u20$fips203..traits..Decaps$GT$10try_decaps
+   absent                             -> 26 1 0 0                           _$LT$fips203..types..DecapsKey$LT$2400$GT$$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes
+   absent                             -> 26 1 0 0                           _$LT$fips203..types..EncapsKey$LT$1184$GT$$u20$as$u20$fips203..traits..SerDes$GT$10into_bytes
+   27 0 0 0                           -> 407 3 0 0                          _$LT$sha3..state..Sha3State$u20$as$u20$core..ops..drop..Drop$GT$4drop
+   14 0 0 0                           -> absent                             fips20310ml_kem_76897_$LT$impl$u20$fips203..traits..Decaps$u20$for$u20$fips203..types..DecapsKey$LT$2400_usize$GT$$GT$10try_decaps
+   26 1 0 0                           -> absent                             fips20310ml_kem_76897_$LT$impl$u20$fips203..traits..SerDes$u20$for$u20$fips203..types..DecapsKey$LT$2400_usize$GT$$GT$10into_bytes
+   26 1 0 0                           -> absent                             fips20310ml_kem_76897_$LT$impl$u20$fips203..traits..SerDes$u20$for$u20$fips203..types..EncapsKey$LT$1184_usize$GT$$GT$10into_bytes
+   26 1 0 0                           -> absent                             fips20310ml_kem_76898_$LT$impl$u20$fips203..traits..SerDes$u20$for$u20$fips203..types..CipherText$LT$1088_usize$GT$$GT$10into_bytes
+   98 5 2 0                           -> 102 5 2 0                          fips2033ntt17multiply_ntts_acc
+   131 14 1 1                         -> 138 14 1 1                         fips2033ntt3ntt
+   155 17 1 1                         -> 162 17 1 1                         fips2033ntt7ntt_inv
+   494 37 3 0                         -> 500 37 3 0                         fips2035k_pke13k_pke_decrypt
+   1738 110 8 0 / 1424 74 52 0        -> 1435 110 8 0 / 1205 81 6 0         fips2035k_pke13k_pke_encrypt
+   959 37 6 0                         -> 707 37 6 0                         fips2035k_pke13k_pke_key_gen
+   216 5 0 0                          -> 216 5 0 0                          fips2036ml_kem13ml_kem_encaps
+   318 9 1 0                          -> 307 9 1 0                          fips2036ml_kem22ml_kem_decaps_internal
+   30 0 0 0                           -> 30 0 0 0                           fips2037helpers10dot_t_prod
+   70 0 0 0                           -> 253 16 6 0                         fips2037helpers11mul_mat_vec
+   70 0 0 0                           -> 253 16 6 0                         fips2037helpers13mul_mat_t_vec
+   210 7 0 0                          -> 210 7 0 0                          fips2037helpers14sha3_512_wiped
+   289 9 1 0                          -> 289 9 1 0                          fips2037helpers14shake256_wiped
+   26 1 0 0                           -> 26 1 0 0                           fips2037helpers16scrub_hash_stack
+   6 0 0 0                            -> 6 0 0 0                            fips2037helpers1g
+   147 2 0 0                          -> 149 2 0 0                          fips2037helpers1h
+   134 0 0 0                          -> 135 0 0 0                          fips2037helpers3xof
+   40 1 0 0                           -> 40 1 0 0                           fips2037helpers8add_poly
+   93 15 1 0                          -> 95 15 1 0                          fips2038byte_fns11byte_decode
+   111 7 0 0                          -> 149 7 0 0                          fips2038sampling10sample_ntt
+   280 16 2 0                         -> 207 15 4 0                         fips2038sampling15sample_poly_cbd
+   381 3 0 0                          -> 2 0 0 0                            keccak5p1600
+   33 1 0 0                           -> 94 2 0 0                           subtle9black_box

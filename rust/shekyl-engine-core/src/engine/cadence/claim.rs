@@ -6,27 +6,31 @@
 //! Leg 3 (`ENGINE_CADENCE_DRIVER.md` §3 leg 3, §4): per-epoch emission claim.
 //!
 //! The scheduler in [`super`] fires this adapter; claim policy — held-epoch
-//! memory, evaluate-and-forfeit, the value floor, the foreground yield —
+//! memory, evaluate-and-forfeit, the value gate, the foreground yield —
 //! lives here, next to the dispatch seam it calls.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use shekyl_engine_file::WalletFile;
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarms};
+use shekyl_operator_alarm::{CadencePark, OperatorAlarms, WatchedRows};
 
 use super::super::claim_dispatch::ClaimTickOutcome;
 use super::super::signer::EngineSignerKind;
+use super::super::stake_engine::PSlot;
+use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
 use super::super::Engine;
 use super::{CadenceLeg, WeakEngine};
 
-/// Consecutive claim-leg faults before [`AlarmCondition::EpochClaim`]
-/// raises (rule 75: rationale + bounds).
+/// Consecutive claim-leg faults before
+/// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
+/// raises (rule 175: rationale + bounds).
 ///
 /// **Rationale.** One fault is routine (a daemon restart, a transient
 /// transport refusal); the leg retries on the next chain advance for free.
@@ -39,25 +43,8 @@ use super::{CadenceLeg, WeakEngine};
 /// hour.
 pub(crate) const CLAIM_FAULT_ALARM_THRESHOLD: u32 = 3;
 
-/// Byte allowance for the single claim vin row, added to
-/// [`EMISSION_NON_CLAIMS_RESERVE_BYTES`] when pricing the claim envelope —
-/// the regtest-e2e fee model (live run 4: the bond's 32 KiB ceiling
-/// underprices a claim, which carries two input proofs; overpaying is a
-/// miner transfer, never a conservation term).
-///
-/// [`EMISSION_NON_CLAIMS_RESERVE_BYTES`]: super::super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES
-const CLAIM_VIN_ALLOWANCE_BYTES: usize = 2048;
-
-/// The weight the claim leg prices a claim at: the non-claims reserve plus
-/// one claim vin row. An allowance, not the claim's predicted weight (the
-/// predictor is unbuilt; `docs/FOLLOWUPS.md`). The relay policy's
-/// emission-claim hold is the fee at this weight at the genesis Economy
-/// rung, and its test reads this same constant, so a change to the weight
-/// moves the hold's test, not a second copy.
-pub(crate) const CLAIM_PRICED_WEIGHT: usize =
-    super::super::emission_claim::EMISSION_NON_CLAIMS_RESERVE_BYTES + CLAIM_VIN_ALLOWANCE_BYTES;
-
-/// Request timeout for the claim leg's loopback claim-source transport.
+/// The bound on each of the claim leg's claim-source reads, on the
+/// wallet's daemon re-bounded for them.
 const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Leg 3's cross-tick state, shared between fires through an `Arc<Mutex>`
@@ -69,23 +56,34 @@ const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 /// [`PendingEmissionClaim`]: shekyl_engine_state::pending_post_block::PendingEmissionClaim
 #[derive(Default)]
 pub(crate) struct ClaimLegState {
-    /// The settled epoch as of the last **completed** evaluation (claimed,
-    /// idle, or value-deferred). `None` until the first one — which is why
-    /// a wallet closed for months evaluates its whole backlog on the first
-    /// post-open tick (§4: expected; for a serving persona, liveness is
-    /// already public). Not advanced by yields, faults, or a pending claim,
-    /// so those retry on the next chain advance instead of waiting a close.
+    /// The settled epoch as of the last evaluation **every** claimant
+    /// completed (claimed, idle, or value-deferred). `None` until the first
+    /// one — which is why a wallet closed for months evaluates its whole
+    /// backlog on the first post-open tick (§4: expected; for a serving
+    /// persona, liveness is already public). Not advanced by yields, faults,
+    /// or a pending claim, so those retry on the next chain advance instead
+    /// of waiting a close.
     pub(crate) evaluated_at_epoch: Option<u64>,
-    /// The last `ValueDeferred` set, `(epoch, reward)` — kept because the
-    /// reward is recomputed inside derivation and is no longer derivable
-    /// once the window expires the epoch; pricing a forfeit honestly needs
-    /// it (§4 evaluate-and-forfeit).
-    pub(crate) held: Vec<(u64, u64)>,
-    /// Consecutive faulted fires; reset by any completed evaluation.
+    /// Per claimant, the settled epoch of its own last completed
+    /// evaluation, so a fire retried because another claimant faulted or
+    /// yielded does not evaluate one that already completed this close.
+    pub(crate) completed: BTreeMap<PSlot, u64>,
+    /// Per persona, its last `ValueDeferred` set, `(epoch, reward)` — kept
+    /// because the reward is recomputed inside derivation and is no longer
+    /// derivable once the window expires the epoch; pricing a forfeit
+    /// honestly needs it (§4 evaluate-and-forfeit). A persona that stopped
+    /// claiming keeps its entry until each epoch reaches the window floor.
+    pub(crate) held: BTreeMap<PSlot, Vec<(u64, u64)>>,
+    /// Consecutive faulted fires; reset by any completed evaluation. A fire
+    /// counts once however many of its claimants faulted.
     pub(crate) consecutive_faults: u32,
     /// Session-running forfeited total ([`record_forfeit`](shekyl_operator_alarm::cadence::record_forfeit)'s
     /// contract: the standing alarm shows the full amount lost this session).
     pub(crate) forfeited_total: u64,
+    /// The last fault logged for each claimant (`None`: a fault before any
+    /// claimant was reached), so a refusal that repeats on every advance is
+    /// warned once and logged at debug after.
+    pub(crate) warned: BTreeMap<Option<PSlot>, String>,
 }
 
 /// Uniform per-epoch claim. Un-GF-4: the "scheduling stays external (the
@@ -93,8 +91,8 @@ pub(crate) struct ClaimLegState {
 /// built; this leg is the scheduler, and the schedule is **uniform** —
 /// every staker wallet evaluates at every settlement close (plus its own
 /// poll phase), no per-wallet jitter, no grading. The *inclusion decision*
-/// is value-conditional (the §4 concession): Σreward across held epochs
-/// must clear [`EMISSION_CLAIM_FEE_FLOOR`] or the whole set holds
+/// is value-conditional (the §4 concession): the claim's total reward must
+/// cover its own fee at the current rate, or the whole set holds
 /// ([`EmissionClaimError::ValueDeferred`]), re-evaluated at every close,
 /// **evaluate-and-forfeit** at the window floor — never force a claim whose
 /// fee exceeds its reward.
@@ -104,9 +102,12 @@ pub(crate) struct ClaimLegState {
 /// 1. **Once per close:** no-op unless the settled epoch advanced past the
 ///    last completed evaluation (or a prior fire faulted/yielded — those
 ///    retry every advance).
-/// 2. **Staker + active persona:** a non-staker produces no claim
-///    observations at all (the board reads "not watched", honestly); an
-///    idle staker has no claimant to sign as.
+/// 2. **Staker, and its claimants:** a non-staker produces no claim
+///    observations at all (the board reads "not watched", honestly). The
+///    claimants are the serving persona and every stopped persona still
+///    bonded (`SINGLE_STAKE_ENTRY.md` SV-Q5), each claimed by its own slot;
+///    one that already completed this close is not evaluated again. A
+///    staker with no claimant only sweeps what a departed persona held.
 /// 3. **User work always wins (§3):** user-initiated pending-post
 ///    operations hold the engine gate's [`ForegroundSession`] across their
 ///    whole assemble→seal span. The leg reads the gauge twice — here, as a
@@ -114,19 +115,19 @@ pub(crate) struct ClaimLegState {
 ///    seam's seal critical section ([`ForegroundHold`]), where the pending
 ///    write lock totally orders the check against every foreground
 ///    registration.
-/// 4. **Fee + transport:** the daemon's live economy estimate over the
-///    claim envelope; the claim-source fetch rides a fresh loopback
-///    [`LocalNodeRpc`] over the driver's daemon target (this computer, or a
-///    loopback address; any other address is a named, alarmable refusal).
+/// 4. **Fee + transport:** the daemon's live fee snapshot, refused by name
+///    when unusable; the claim is priced on its own weight from it
+///    ([`Engine::submit_emission_claim`]). The claim-source fetch rides the
+///    wallet's own daemon, re-bounded for it
+///    ([`DaemonEngine::bounded`]):
+///    this computer, or an enrolled channel (RT-W12).
 /// 5. **Dispatch** through [`Engine::submit_emission_claim`] — the CB-3
 ///    seam, persist-before-dispatch and the audited submitter choke point
 ///    included.
 ///
-/// [`EMISSION_CLAIM_FEE_FLOOR`]: shekyl_economics::EMISSION_CLAIM_FEE_FLOOR
 /// [`EmissionClaimError::ValueDeferred`]: super::super::emission_claim::EmissionClaimError::ValueDeferred
 /// [`ForegroundSession`]: super::super::pending_post_gate::ForegroundSession
 /// [`ForegroundHold`]: super::super::claim_dispatch::EmissionClaimRequestError::ForegroundHold
-/// [`LocalNodeRpc`]: super::super::prpc::LocalNodeRpc
 pub(crate) struct EpochClaimLeg<S, D, L, E, R, P>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -137,18 +138,14 @@ where
     P: PendingTxEngine,
 {
     pub(crate) engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    /// The wallet's daemon target the claim-source fetch rides (this
-    /// computer, or a loopback address) — the same embedder-supplied target
-    /// leg 2 serves over.
-    pub(crate) daemon: shekyl_rpc_transport::DaemonTarget,
-    /// The driver's shared board ([`super::CadenceHandle::alarms`]).
+    /// The wallet's board ([`Engine::operator_alarms`](crate::engine::Engine::operator_alarms)),
+    /// which the driver and every serving start share.
     pub(crate) alarms: Arc<OperatorAlarms>,
     pub(crate) state: Arc<std::sync::Mutex<ClaimLegState>>,
 }
 
-/// One completed evaluation (claimed / deferred / idle): sweep the
-/// previously-held set for forfeits, replace it, advance the epoch
-/// cursor, clear the fault streak, and read healthy on the board.
+/// One claimant's completed evaluation (claimed / deferred / idle): sweep
+/// its previously-held set for forfeits and replace it.
 ///
 /// **Forfeit rule (§4):** a previously-held epoch that is in neither
 /// the newly-claimed nor the newly-deferred set *and* has passed the
@@ -156,42 +153,96 @@ where
 /// reward. (Missing but unexpired epochs just fell out of this
 /// evaluation — a re-derivation picks them up next close; nothing to
 /// record.)
-pub(crate) fn claim_complete(
+pub(crate) fn claimant_complete(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
     settled: u64,
+    p_slot: PSlot,
     claimed: &[u64],
     new_held: Vec<(u64, u64)>,
 ) {
     let mut s = state.lock().expect("claim leg state lock");
-    let previously_held = std::mem::take(&mut s.held);
+    let previously_held = s.held.remove(&p_slot).unwrap_or_default();
     for (epoch, reward) in previously_held {
         let still_present = claimed.contains(&epoch) || new_held.iter().any(|(e, _)| *e == epoch);
-        if !still_present
-            && shekyl_archival_retention::epoch_is_claim_expired(
-                epoch,
-                settled,
-                shekyl_archival_retention::archival_params(),
-            )
-        {
-            s.forfeited_total += reward;
-            shekyl_operator_alarm::cadence::record_forfeit(alarms, epoch, s.forfeited_total);
-            tracing::warn!(
-                epoch,
-                forfeited_atomic = reward,
-                session_total = s.forfeited_total,
-                "emission claim forfeited: epoch reached the window floor \
-                 still below the fee floor and was let expire (§4 \
-                 evaluate-and-forfeit)"
-            );
+        if !still_present && claim_expired(epoch, settled) {
+            forfeit(&mut s, alarms, epoch, reward);
         }
     }
-    s.held = new_held;
+    if !new_held.is_empty() {
+        s.held.insert(p_slot, new_held);
+    }
+    s.completed.insert(p_slot, settled);
+    s.warned.remove(&Some(p_slot));
+}
+
+/// Every claimant completed this close: sweep the held epochs of personas
+/// no longer claiming, advance the epoch cursor, clear the fault streak, and
+/// read healthy on the board.
+///
+/// A persona stops claiming once its exit is observed, and its pool is then
+/// swept, so what it still held can never be claimed: each such epoch is
+/// recorded as forfeited when it reaches the window floor, the same reading
+/// a serving persona's underwater epoch gets.
+pub(crate) fn evaluation_complete(
+    state: &std::sync::Mutex<ClaimLegState>,
+    alarms: &OperatorAlarms,
+    settled: u64,
+    claimants: &BTreeSet<PSlot>,
+) {
+    let mut s = state.lock().expect("claim leg state lock");
+    let departed: Vec<PSlot> = s
+        .held
+        .keys()
+        .filter(|slot| !claimants.contains(slot))
+        .copied()
+        .collect();
+    for slot in departed {
+        let held = s.held.remove(&slot).unwrap_or_default();
+        let mut kept = Vec::new();
+        for (epoch, reward) in held {
+            if claim_expired(epoch, settled) {
+                forfeit(&mut s, alarms, epoch, reward);
+            } else {
+                kept.push((epoch, reward));
+            }
+        }
+        if !kept.is_empty() {
+            s.held.insert(slot, kept);
+        }
+    }
+    s.completed.retain(|slot, _| claimants.contains(slot));
     s.evaluated_at_epoch = Some(settled);
     s.consecutive_faults = 0;
+    s.warned.clear();
+    // The sweeps are the forfeit floor. Arm the row even when nothing was
+    // forfeited, so "checked, nothing forfeited" is a reading this
+    // evaluation earned. A faulted fire does not reach here.
+    shekyl_operator_alarm::cadence::report_forfeit_evaluated(alarms);
     shekyl_operator_alarm::cadence::apply_claim(
         alarms,
         shekyl_operator_alarm::cadence::ClaimObservation::Current,
+    );
+}
+
+fn claim_expired(epoch: u64, settled: u64) -> bool {
+    shekyl_archival_retention::epoch_is_claim_expired(
+        epoch,
+        settled,
+        shekyl_archival_retention::archival_params(),
+    )
+}
+
+fn forfeit(s: &mut ClaimLegState, alarms: &OperatorAlarms, epoch: u64, reward: u64) {
+    s.forfeited_total += reward;
+    shekyl_operator_alarm::cadence::record_forfeit(alarms, epoch, s.forfeited_total);
+    tracing::warn!(
+        epoch,
+        forfeited_atomic = reward,
+        session_total = s.forfeited_total,
+        "emission claim forfeited: epoch reached the window floor \
+         still below the fee floor and was let expire (§4 \
+         evaluate-and-forfeit)"
     );
 }
 
@@ -205,15 +256,12 @@ pub(crate) fn claim_fault(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
     settled: u64,
+    p_slot: Option<PSlot>,
     detail: &dyn std::fmt::Display,
 ) {
+    let _ = log_claim_fault(state, p_slot, detail);
     let mut s = state.lock().expect("claim leg state lock");
     s.consecutive_faults += 1;
-    tracing::warn!(
-        error = %detail,
-        consecutive = s.consecutive_faults,
-        "epoch-claim leg: attempt faulted; retrying on the next chain advance"
-    );
     if s.consecutive_faults >= CLAIM_FAULT_ALARM_THRESHOLD {
         let oldest_epoch = s.evaluated_at_epoch.map_or(settled, |e| e + 1);
         let outstanding_epochs = settled.saturating_sub(oldest_epoch).max(1);
@@ -225,6 +273,33 @@ pub(crate) fn claim_fault(
             },
         );
     }
+}
+
+/// Log a claim refusal: at warn the first time its wording appears for this
+/// claimant, at debug while it repeats. Returns whether it warned.
+pub(crate) fn log_claim_fault(
+    state: &std::sync::Mutex<ClaimLegState>,
+    p_slot: Option<PSlot>,
+    detail: &dyn std::fmt::Display,
+) -> bool {
+    let rendering = detail.to_string();
+    let repeat = state
+        .lock()
+        .expect("claim leg state lock")
+        .warned
+        .insert(p_slot, rendering.clone())
+        .is_some_and(|last| last == rendering);
+    let p_slot = p_slot.map(PSlot::index);
+    if repeat {
+        tracing::debug!(?p_slot, error = %rendering, "epoch-claim leg: the claim was refused again");
+    } else {
+        tracing::warn!(
+            ?p_slot,
+            error = %rendering,
+            "epoch-claim leg: attempt faulted; retrying on the next chain advance"
+        );
+    }
+    !repeat
 }
 
 impl<S, D, L, E, R, P> CadenceLeg for EpochClaimLeg<S, D, L, E, R, P>
@@ -241,17 +316,21 @@ where
         "epoch-claim"
     }
 
-    fn park_condition(&self) -> Option<AlarmCondition> {
-        Some(AlarmCondition::EpochClaim)
+    fn park_conditions(&self) -> WatchedRows {
+        WatchedRows::parked_by(CadencePark::Claim)
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
-        let target = self.daemon.clone();
         let alarms = Arc::clone(&self.alarms);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
             let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+            // A sleep while serving stands until the epoch the machine woke
+            // in has settled, and this leg is what sees epochs close. Before
+            // the once-per-close return, and with no engine: the alarm's
+            // own epoch decides.
+            shekyl_operator_alarm::serving_awake::epoch_reached(&alarms, settled);
             {
                 let s = state.lock().expect("claim leg state lock");
                 // Once per close — unless the last fire faulted or yielded,
@@ -263,7 +342,7 @@ where
             let Some(engine) = weak.upgrade() else {
                 return;
             };
-            let (stake, daemon, pending_gate) = {
+            let (stake, daemon, pending_gate, stopped, records) = {
                 let g = engine.read().await;
                 let Some(stake) = g.stake_handle() else {
                     // Not a staker: no claim obligation, and deliberately no
@@ -272,13 +351,61 @@ where
                     // rendering).
                     return;
                 };
-                (stake, g.daemon().clone(), g.pending_gate.clone())
+                let stopped = g.ledger.stopped_slots();
+                let records = (!stopped.is_empty()).then(|| g.sealed_staking_records());
+                (
+                    stake,
+                    g.daemon().clone(),
+                    g.pending_gate.clone(),
+                    stopped,
+                    records,
+                )
             };
-            let p_slot = match stake.active_persona().await {
-                Ok(Some(identity)) => identity.p_slot,
-                // An idle staker has no claimant to sign as this tick.
-                Ok(None) => return,
-                Err(e) => return claim_fault(&state, &alarms, settled, &e),
+
+            // The claimants: the serving persona, and every stopped persona
+            // still bonded, which keeps claiming the epochs it served until
+            // its exit is observed (SV-Q5).
+            let mut claimants = BTreeSet::new();
+            match stake.active_persona().await {
+                Ok(Some(identity)) => {
+                    claimants.insert(identity.p_slot);
+                }
+                Ok(None) => {}
+                Err(e) => return claim_fault(&state, &alarms, settled, None, &e),
+            }
+            match records {
+                None | Some(Ok((None, _))) => {}
+                Some(Ok((Some(pscan), _))) => {
+                    let live = live_bonded_personas(&pscan);
+                    let read = stake.read_canonical_ids(&stopped).await;
+                    if let Some((slot, error)) = read.unread.first() {
+                        return claim_fault(&state, &alarms, settled, Some(*slot), error);
+                    }
+                    for (slot, id) in read.ids {
+                        if live.contains(&id) {
+                            claimants.insert(slot);
+                        }
+                    }
+                }
+                Some(Err(e)) => return claim_fault(&state, &alarms, settled, None, &e),
+            }
+            let due: Vec<PSlot> = {
+                let s = state.lock().expect("claim leg state lock");
+                if claimants.is_empty() {
+                    // No claimant to sign as. Only a persona that stopped
+                    // claiming with epochs still held has anything to sweep.
+                    let sweep = s.held.keys().next().is_some();
+                    drop(s);
+                    if sweep {
+                        evaluation_complete(&state, &alarms, settled, &claimants);
+                    }
+                    return;
+                }
+                claimants
+                    .iter()
+                    .filter(|slot| s.completed.get(slot) != Some(&settled))
+                    .copied()
+                    .collect()
             };
 
             // §3: user work always wins. A raised foreground gauge means a
@@ -293,105 +420,80 @@ where
             if pending_gate.foreground_in_flight() {
                 return;
             }
+            if due.is_empty() {
+                return evaluation_complete(&state, &alarms, settled, &claimants);
+            }
 
-            let fee = match daemon.get_fee_estimates().await {
-                Ok(estimates) => estimates
-                    .economy
-                    .calculate_fee_from_weight(CLAIM_PRICED_WEIGHT),
-                Err(e) => return claim_fault(&state, &alarms, settled, &e.into()),
+            let estimates = match daemon.get_fee_estimates().await {
+                Ok(estimates) => estimates,
+                Err(e) => return claim_fault(&state, &alarms, settled, None, &e.into()),
             };
-            let claim_rpc =
-                match super::super::prpc::LocalNodeRpc::new(&target, CLAIM_RPC_TIMEOUT).await {
-                    Ok(rpc) => rpc,
-                    Err(e) => {
-                        // Named requirement (rule 82): the claim-source fetch is
-                        // persona-isolated and currently loopback-only.
-                        tracing::warn!(
-                            error = %e,
-                            "epoch-claim leg: emission claims require a loopback \
-                             daemon address; claims are on hold until one is \
-                             configured"
-                        );
-                        return claim_fault(&state, &alarms, settled, &e);
-                    }
-                };
+            let claim_rpc = daemon.bounded(CLAIM_RPC_TIMEOUT);
 
-            match Engine::submit_emission_claim(
-                engine,
-                &claim_rpc,
-                p_slot,
-                shekyl_units::AtomicUnits::from_raw(fee),
-                &super::super::bond_assembly::SpentRecordsDurablyPruned::arm1_watch_pruning_live(),
-            )
-            .await
-            {
-                Ok(receipt) => {
-                    tracing::info!(
-                        claimed = ?receipt.claim.claimed_epochs,
-                        total_reward = receipt.claim.total_reward,
-                        verdict = ?receipt.submit,
-                        "emission claim dispatched"
-                    );
-                    claim_complete(
-                        &state,
-                        &alarms,
-                        settled,
-                        &receipt.claim.claimed_epochs,
-                        Vec::new(),
-                    );
-                }
-                Err(e) => match e.tick_outcome() {
+            let mut every_one_completed = true;
+            let mut fire_faulted = false;
+            for p_slot in due {
+                let result = Engine::submit_emission_claim(
+                    Arc::clone(&engine),
+                    &claim_rpc,
+                    p_slot,
+                    estimates,
+                    &super::super::bond_assembly::SpentRecordsDurablyPruned::arm1_watch_pruning_live(),
+                )
+                .await;
+                let e = match result {
+                    Ok(receipt) => {
+                        tracing::info!(
+                            p_slot = p_slot.index(),
+                            claimed = ?receipt.claim.claimed_epochs,
+                            total_reward = receipt.claim.total_reward,
+                            verdict = ?receipt.submit,
+                            "emission claim dispatched"
+                        );
+                        claimant_complete(
+                            &state,
+                            &alarms,
+                            settled,
+                            p_slot,
+                            &receipt.claim.claimed_epochs,
+                            Vec::new(),
+                        );
+                        continue;
+                    }
+                    Err(e) => e,
+                };
+                match e.tick_outcome() {
                     ClaimTickOutcome::Idle => {
-                        claim_complete(&state, &alarms, settled, &[], Vec::new())
+                        claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
                     }
                     ClaimTickOutcome::Deferred(held) => {
                         tracing::debug!(
+                            p_slot = p_slot.index(),
                             held = ?held,
                             "emission claim value-deferred: holding until the \
                              accumulated set clears the fee floor (§4)"
                         );
-                        claim_complete(&state, &alarms, settled, &[], held);
+                        claimant_complete(&state, &alarms, settled, p_slot, &[], held);
                     }
-                    ClaimTickOutcome::Yield => {}
-                    ClaimTickOutcome::Fault => claim_fault(&state, &alarms, settled, &e),
-                },
+                    ClaimTickOutcome::Yield => every_one_completed = false,
+                    ClaimTickOutcome::Fault => {
+                        every_one_completed = false;
+                        if fire_faulted {
+                            let _ = log_claim_fault(&state, Some(p_slot), &e);
+                        } else {
+                            claim_fault(&state, &alarms, settled, Some(p_slot), &e);
+                        }
+                        fire_faulted = true;
+                    }
+                }
+            }
+            if every_one_completed {
+                evaluation_complete(&state, &alarms, settled, &claimants);
             }
         })
     }
 }
 
 #[cfg(test)]
-mod hold_tests {
-    use super::CLAIM_PRICED_WEIGHT;
-    use shekyl_economics::{
-        economic_params, relay_floor_from, relay_policy, CirculatingSupply, FeeOperands, TxVolume,
-    };
-    use shekyl_units::AtomicUnits;
-
-    /// E16-8 (ruling 9): the hold is the fee, on the shipped lattice, for
-    /// the weight the leg prices a claim at, at the chain's genesis
-    /// Economy rung. At height 0 the volume window is empty, so `M_r` is
-    /// at its low rail and `C` = 0.8: 27 306 atomic per weight unit.
-    /// 51 200 × 27 306 = 1 398 067 200, rounded up to the 1 000-atomic
-    /// lattice.
-    #[test]
-    fn the_claim_hold_is_the_genesis_economy_fee_at_the_priced_weight() {
-        let params = economic_params();
-        let policy = relay_policy();
-        let genesis = FeeOperands {
-            height: 0,
-            parent_coins_generated: 0,
-            supply: CirculatingSupply::derive(AtomicUnits::from_raw(0), AtomicUnits::from_raw(0))
-                .expect("nothing burned at genesis"),
-            tx_volume: TxVolume::ZERO,
-            long_term_effective_median: params.full_reward_zone,
-        };
-        let floor = relay_floor_from(genesis, params, policy).expect("the genesis floor prices");
-        assert_eq!(floor, 27_306);
-        assert_eq!(CLAIM_PRICED_WEIGHT, 51_200);
-        let weight = u64::try_from(CLAIM_PRICED_WEIGHT).expect("the weight fits u64");
-        let fee = policy.quantize(weight, floor).expect("the fee fits u64");
-        assert_eq!(fee, 1_398_068_000);
-        assert_eq!(policy.emission_claim_fee_floor, fee);
-    }
-}
+#[path = "claim_tests.rs"]
+mod claim_tests;

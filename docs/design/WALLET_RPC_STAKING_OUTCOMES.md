@@ -58,16 +58,17 @@ Nothing in `staking_info` names a record in flight, refused or stuck:
   projected through the transfer queries (`project.rs:197`,
   `queries.rs:547`). Pending records never pass through that journal.
 
-### 1.1 Dependency: the bond-post delay does not decorrelate the funding transfer from the bond — OPEN, posed in the bond lane's Round 0
+### 1.1 Dependency: the bond-post delay does not decorrelate the funding transfer from the bond — RULED in the bond lane's Round 0, built in its slice
 
 Recorded in `docs/FOLLOWUPS.md` as "The bond-post delay does not
 decorrelate the funding transfer from the bond", owned by the bond lane's
 Round 0, [`ARCHIVAL_BOND_POST_DELAY.md`](ARCHIVAL_BOND_POST_DELAY.md)
 (`BD-Q1…BD-Q5`: the observers, the delay's anchor, signing at the due
 time, the window, `MIN_COLD_START_SPACING`). BD-Q1, BD-Q2, BD-Q3 and BD-Q5
-were ruled 2026-10-16 and the window is open; the dependency is blocked on
-that round's implementation slice. Its §6 lists what it passes back to this
-round.
+were ruled 2026-10-16, how a plan ends on 2026-11-26 (its §3.6), and the
+window is open. The implementation slice builds them; its §5 says where,
+and its §6 lists what it passes back to this round. "What the code does"
+below describes the code at this document's ground.
 
 **What the code does.**
 
@@ -96,7 +97,7 @@ round.
   reference already past the window. That is 506 of the 601 equally
   likely offsets, about 84 %.
 - **The answer is not final.** The Rust daemon answers a too-old
-  reference `StaleRoot` (`shekyl-daemon-rpc/src/submit/engine.rs:374`).
+  reference `StaleRoot` (`shekyl-daemon-rpc/src/submit/engine.rs:483`).
   The wallet classes `StaleRoot` as retryable
   (`engine/transaction_submitter.rs:270`), so the driver resends the same
   bytes on every due tick until the 900-block alarm
@@ -170,7 +171,7 @@ The four kinds live in one sealed block, `PendingPostBlock`
 | Stake (bond post) | `PendingBondPost` (`:138-177`) | the dispatch driver, every sweep tick (`pscan/dispatch.rs:521-842`) | record removed, reservation released, one log line (`dispatch.rs:794-819`) | resent byte-identical on the next due tick (`:820-839`) | resends stop; one log alarm per session (`:601-610`, `:719-735`); record and reservation held |
 | Emission claim | `PendingEmissionClaim` (`:209-224`) | the claim seam, once (`claim_dispatch.rs:422-435`) | **held**: any submit failure leaves the record live | held; never resent | one log alarm per session (`dispatch.rs:566-599`, `:696-717`); held |
 | Drain | `PendingDrain` (`:252-266`) | the drain seam, once (`drain_dispatch.rs:255`) | **held** | held; never resent | as the claim |
-| Exit (`Release`) | `PendingRelease` (`:296-309`) | the release seam, once (`release_dispatch.rs:655-669`) | **removed at the seam** on a definite first-send `RejectedTerminal` (`:304-310`, `:633-669`; #601) | held; never resent (`:728-736` pins `StaleRoot` as held); the user already sees `-29522 UNSTAKE_FATE_UNKNOWN` from `unstake` (`shekyl-wallet-contract/src/error.rs:339`) | as the claim |
+| Exit (`Release`) | `PendingRelease` (`:296-309`) | the release seam, once (`release_dispatch.rs:655-669`) | **removed at the seam** on a definite first-send `RejectedTerminal` (`:304-310`, `:633-669`; #601) | held; never resent (`:728-736` pins `StaleRoot` as held); the user already sees `-29522 UNSTAKE_FATE_UNKNOWN` from `unstake` (`shekyl-wallet-contract/src/error.rs:339`) (`-29522` RETIRED 2026-12-10: `unstake` sends nothing, and the cadence sends the exit, `SINGLE_STAKE_ENTRY.md` SV-Q5) | as the claim |
 
 **Every kind carries a reference, and none re-proves.**
 
@@ -398,7 +399,7 @@ gain a match (WR-Q3).
   handle is named (WR-Q5).
 
 **Schema.** `PENDING_POST_VERSION` 12 → 13, refuse-not-migrate, schema
-snapshot (rule 42), shared with WR-Q3's `reference_height`.
+snapshot (rule 142), shared with WR-Q3's `reference_height`.
 
 **Falsifier.** `a_terminal_verdict_holds_the_post_and_never_resends`
 (`engine/pscan/dispatch_tests.rs`) and
@@ -435,7 +436,7 @@ became the return at `funds_return_at`.
 **The reference height is durable.** Each pending record gains
 `reference_height: BlockHeight`, written at assembly, where the height is
 already in hand (`reference.height`; `release_dispatch.rs:506`). Schema
-v13, refuse old files (rule 42), shared with WR-Q2. The transaction
+v13, refuse old files (rule 142), shared with WR-Q2. The transaction
 itself carries only a block hash (`rv.referenceBlock`,
 `blockchain.cpp:3600-3601`), and resolving that hash every tick through
 the wallet's own chain view could fail to answer.
@@ -513,9 +514,9 @@ evidence shows no bond and no pending record bridges it.
     outcome on every wallet start, and clears when the outcome is
     acknowledged.
   - An error log line is written on each start while the outcome stands.
-  - Nothing reads the alarm board in production yet (FOLLOWUPS, "No
-    production reader of any operator alarm board"). Until that changes,
-    the log line and the `staking_info` outcome are what a person sees.
+  - A person reads it through `operator_alarm` (`operator alarm` in the
+    CLI), beside the log line and the `staking_info` outcome, and clears
+    it with `operator_alarm_acknowledge`.
 
 **Invariant: the end date assumes the age limit never rises.** The end
 date is `reference_height + FCMP_REFERENCE_BLOCK_MAX_AGE` read now, while
@@ -649,7 +650,7 @@ including the empty and the partly spent reservation.
   record reserved nothing. It then reports `rejected` with its reason
   (the zero-fee claim holds none and reports `ended_unconfirmed`).
 
-**The exit's "fate unknown" gets an end.** `unstake`'s
+**The exit's "fate unknown" gets an end** (the code is RETIRED since 2026-12-10, `SINGLE_STAKE_ENTRY.md` SV-Q5)**.** `unstake`'s
 `-29522 UNSTAKE_FATE_UNKNOWN` today has no way to resolve. Its message
 says the record is held "until it settles" and not to retry blindly
 (`shekyl-wallet-contract/src/error.rs:945-949`), and the contract says it
@@ -669,7 +670,7 @@ completed or been withdrawn with its funds returned."
 - `rg -n 'reference_height' rust/shekyl-engine-state/src/pending_post_block/`
   hits on `PendingBondPost`, `PendingEmissionClaim`, `PendingDrain` and
   `PendingRelease`.
-- The `-29522` message names `staking_info`.
+- The `-29522` message names `staking_info`. RETIRED 2026-12-10 with the code (`SINGLE_STAKE_ENTRY.md` SV-Q5).
 - An exit answered `RejectedTerminal` on its first send stays sealed with
   its reservation and reads `refused`; a `PersonaMismatch` refusal
   releases it.
@@ -901,7 +902,7 @@ and the review rulings of 2026-10-17 (§7.3).
   unsent. The field rides this PR's own v13 bump.
 - **`acknowledge_staking_outcome` answers `cleared`**, the number of
   endings cleared; `0` when there were none, so it adds no error code.
-- **`-29521` now means only a refusal before any byte was sent** (the
+- **`-29521` now means only a refusal before any byte was sent** (both `-29521` and `-29522` RETIRED 2026-12-10, `SINGLE_STAKE_ENTRY.md` SV-Q5) (the
   persona-pairing check). A daemon's terminal verdict on a sent exit is
   `-29522`, held to its end date, because the exit seam keeps that record
   (Rule 2).

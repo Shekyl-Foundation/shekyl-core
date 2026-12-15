@@ -181,7 +181,7 @@ fn verdict_reaches_the_ledger_row_and_the_balance() {
     ));
 
     let amount = td.amount();
-    let summary = BalanceSummary::compute(
+    let summary = BalanceSummary::compute_all_served(
         &ledger.transfers,
         shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
         &shekyl_engine_state::SendJournalBlock::empty(),

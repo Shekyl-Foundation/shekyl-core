@@ -1,0 +1,52 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The schedule of randomx-v2-differential.yml: the RandomX v2 runtime modes
+# and rotating lane on main and dev, and the jobs that test main's tree on
+# the schedule (the body says which).
+#
+# A scheduled workflow runs from the default branch only, so a schedule in
+# randomx-v2-differential.yml itself would run main's copy of it over both
+# branches. This file holds the crons and nothing else, and calls
+# randomx-v2-differential.yml once per branch, each at that branch's own ref
+# (`@main`, `@dev`), so each branch's legs run under that branch's own copy
+# of the body, in one run. Inside a call the `github` context is this run's
+# (`github.sha` is main's head, `github.event_name` is `schedule`); the body
+# names every ref it checks out, and its jobs are named `<this job> / <job>`
+# in the run. Each job is named for its branch, and grants every permission
+# the body's jobs ask for: a call is the ceiling of what the body can do.
+# scripts/ci/check_scheduled_callers.py holds this file to the body.
+
+name: schedule/randomx-v2-differential
+
+on:
+  schedule:
+    # Daily, 05:11 UTC.
+    - cron: "11 5 * * *"
+    # Weekly, Monday 06:13 UTC: the full-parity sweep.
+    - cron: "13 6 * * 1"
+
+# Each call is granted what its body asks for, below; nothing here runs.
+permissions: {}
+
+jobs:
+  main:
+    name: main
+    permissions:
+      contents: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/randomx-v2-differential.yml@main
+    with:
+      branch: main
+      cadence: ${{ github.event.schedule == '11 5 * * *' && 'daily' || github.event.schedule == '13 6 * * 1' && 'weekly' || '' }}
+    secrets: inherit
+  dev:
+    name: dev
+    permissions:
+      contents: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/randomx-v2-differential.yml@dev
+    with:
+      branch: dev
+      cadence: ${{ github.event.schedule == '11 5 * * *' && 'daily' || github.event.schedule == '13 6 * * 1' && 'weekly' || '' }}
+    secrets: inherit

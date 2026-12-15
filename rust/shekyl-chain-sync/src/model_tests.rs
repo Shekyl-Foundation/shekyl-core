@@ -20,8 +20,9 @@ use shekyl_levin::BODIES_RESPONSE_BYTES;
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, CurveTreeRoot, SectionRoot};
 use shekyl_wire::BlockHeader;
 
-use super::{body_deadline, Command, Event, Sync, SYNC_RATE_FLOOR};
+use super::{body_deadline, Command, Event, Sync};
 use crate::{ClaimError, PayloadRefused, PeerClaim, SyncState};
+use shekyl_levin::SYNC_RATE_FLOOR;
 
 struct NoDraw;
 
@@ -201,12 +202,6 @@ fn a_claim_holds_the_opening_and_never_grants_a_state() {
             .any(|command| matches!(command, Command::ArmOpening { session: 1, .. })),
         "{opened:?}"
     );
-    assert!(
-        !opened
-            .iter()
-            .any(|command| matches!(command, Command::RequestComplement { .. })),
-        "{opened:?}"
-    );
     assert_eq!(sync.transit(1), Some(Duration::from_secs(30)));
     hint(&mut sync, claim(9_000, u128::MAX)).unwrap();
     assert_eq!(sync.state(), SyncState::NoView, "a claim granted a state");
@@ -218,12 +213,6 @@ fn a_claim_holds_the_opening_and_never_grants_a_state() {
                 state: SyncState::Synced
             }
         )),
-        "{resolved:?}"
-    );
-    assert!(
-        resolved
-            .iter()
-            .any(|command| matches!(command, Command::RequestComplement { session: 1 })),
         "{resolved:?}"
     );
     hint(&mut sync, claim(9_500, u128::MAX)).unwrap();

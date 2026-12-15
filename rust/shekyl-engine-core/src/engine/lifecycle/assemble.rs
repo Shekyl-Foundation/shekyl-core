@@ -11,20 +11,20 @@
 
 use tracing::warn;
 
+use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
-use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
 use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_prefs::WalletPrefs;
 use shekyl_engine_state::{LedgerIndexes, StakingBlock, WalletLedger};
 
 use crate::engine::error::{IoError, KeyError, OpenError};
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
+use super::serving_slot::{serving_slot_at_open, ServingAtOpen};
 use super::support::rederivation_failure_detail;
-use super::FirstStakeIntent;
+use super::StakeIntent;
 
 impl Engine<SoloSigner> {
     /// Internal field-by-field assembly used by [`Self::create`] and
@@ -34,15 +34,14 @@ impl Engine<SoloSigner> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
         mut file: WalletFile,
-        keys: AllKeysBlob,
+        keys: CheckedKeys,
         master_seed: &[u8; MASTER_SEED_BYTES],
         mut ledger: WalletLedger,
         indexes: LedgerIndexes,
-        prefs: WalletPrefs,
         daemon: DaemonClient,
         network: Network,
         capability: Capability,
-        first_stake_intent: Option<FirstStakeIntent>,
+        stake_intent: Option<StakeIntent>,
     ) -> Result<Self, OpenError> {
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
 
@@ -60,6 +59,24 @@ impl Engine<SoloSigner> {
                 unverdicted,
                 "open: sends whose daemon verdict never arrived are held; resending them is \
                  the user's decision (held sends)"
+            );
+        }
+
+        // A send ends when its end date is final on the wallet's own chain,
+        // under this session's reorg depth (Rick, 2026-12-07). The merge
+        // applies it at every block; it is applied here too, after the sweep
+        // above locks what it must, since this session's depth can differ
+        // from the last one's and no merge may come before the user acts.
+        // In-memory, like the sweep: it re-derives from the same records at
+        // every open until a save writes it.
+        let send_end =
+            crate::engine::pscan::end_date::send_end_rule(file.effective_max_reorg_depth());
+        let ended = ledger.end_final_sends(send_end);
+        if ended > 0 {
+            tracing::info!(
+                ended,
+                "open: sends whose end date is final on this chain have ended; their funds \
+                 are free"
             );
         }
 
@@ -134,11 +151,17 @@ impl Engine<SoloSigner> {
         // re-arms the watch.
         let mut probe_retired: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
         let mut bond_watch_enabled = true;
+        // SV-Q4: which persona serves, read from the same sealed record after
+        // the reconcile has settled the bonded hint. `None` when the record
+        // cannot be read: nothing serves and the serve-persona row stays
+        // unreported, since the record's answer is unknown, not "none".
+        let mut serving_at_open: Option<ServingAtOpen> = None;
         match load_open_staking_evidence(&file, &state_wrap_key) {
             Ok(Some(OpenStakingEvidence {
                 evidence,
                 pending_slots,
                 retired_slots,
+                live_bonded,
             })) => {
                 crate::engine::stake_persist::reconcile_staking_at_open(
                     &mut ledger.staking,
@@ -149,9 +172,16 @@ impl Engine<SoloSigner> {
                     &id_of_slot,
                 )?;
                 probe_retired = retired_slots;
+                serving_at_open = Some(serving_slot_at_open(
+                    &ledger.staking.bonded_slots,
+                    &live_bonded,
+                    &ledger.staking.stopped_slots,
+                    &id_of_slot,
+                )?);
             }
-            // No sealed scan state yet — nothing to reconcile against.
-            Ok(None) => {}
+            // No sealed scan state yet — nothing to reconcile against, and
+            // no bond has been matched, so no persona serves.
+            Ok(None) => serving_at_open = Some(ServingAtOpen::Idle),
             Err(detail) => {
                 bond_watch_enabled = false;
                 tracing::warn!(
@@ -181,34 +211,21 @@ impl Engine<SoloSigner> {
             &id_of_slot,
         )?;
 
-        let prefs_hmac_key = shekyl_engine_prefs::PrefsHmacKey::derive(
-            &file.opened_keys().file_kek,
-            file.expected_classical_address(),
-        );
         // `WSS-Q1`(a): the body store belongs to the stake actor, and only
         // a staker opens one. `file_kek` is wiped on the next line, so the
         // key is derived here, and only when a stake engine will spawn.
-        let opens_stake = ledger.staking.staking_enabled || first_stake_intent.is_some();
+        let opens_stake = ledger.staking.staking_enabled || stake_intent.is_some();
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
         file.zeroize_transient_file_kek();
-        // Construct the producer's view-and-spend material once, from
-        // the freshly-derived `AllKeysBlob`, and move it into the
-        // `LocalRefresh` aggregate per
-        // [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`] §5.4.7 R4
-        // (a-instance-scoped) + §7.X C5. `ViewMaterial` does not
-        // implement `Clone`; the orchestrator never holds a second
-        // copy after the move. The construction site is unique to
-        // `assemble` so future open paths inherit the wiring
-        // automatically.
-        let view_material = crate::engine::view_material::ViewMaterial::try_from_keys(&keys)
+        // The producer's view-and-spend material, from the checked keys.
+        // The spend point is the one `CheckedKeys` holds; the only error
+        // left is a non-canonical view scalar. Moved into `LocalRefresh`.
+        // `ViewMaterial` is not `Clone`. Borrow the keys here, then spawn
+        // moves them below.
+        let view_material = crate::engine::view_material::ViewMaterial::try_from_checked(&keys)
             .map_err(|e| match e {
                 crate::engine::error::RefreshError::Io(io) => OpenError::Io(io),
-                // `try_from_keys` constructs only `RefreshError::Io(IoError::Scanner)`,
-                // but the exhaustive match keeps the mapping
-                // robust if `try_from_keys`'s error surface ever
-                // widens (and surfaces a defensive translation
-                // rather than a panic).
                 other => OpenError::Io(IoError::Scanner {
                     detail: format!("ViewMaterial construction failed: {other:?}"),
                 }),
@@ -223,7 +240,7 @@ impl Engine<SoloSigner> {
         // consumes it below. This is the (6-i) construction-time projection;
         // the full blob then lives only in the actor.
         let merge_view_secret =
-            crate::engine::key_actor::HandleDerivationViewSecret::from_keys(&keys);
+            crate::engine::key_actor::HandleDerivationViewSecret::from_keys(keys.keys());
         let refresh = std::sync::Arc::new(if bond_watch_enabled {
             crate::engine::local_refresh::LocalRefresh::with_bond_watch(
                 view_material,
@@ -266,16 +283,30 @@ impl Engine<SoloSigner> {
         // `ActorRef` does not wait for `on_stop`, and the next open would
         // then see `LockedElsewhere` for a wallet that never opened
         // (`CURVE_TREE_CLIENT.md` §11).
-        let curve_tree_client = {
+        let curve_tree_store_fault = |e: shekyl_curve_tree::ClientError| {
+            OpenError::Io(IoError::CurveTreeStore {
+                fault: e.open_fault(),
+                detail: format!("{e:?}"),
+            })
+        };
+        let mut curve_tree_client = {
             let store_path =
                 shekyl_engine_file::paths::curve_tree_store_path_from(file.base_path());
-            shekyl_curve_tree::CurveTreeClient::open(&store_path).map_err(|e| {
-                OpenError::Io(IoError::CurveTreeStore {
-                    fault: e.open_fault(),
-                    detail: format!("{e:?}"),
-                })
-            })?
+            shekyl_curve_tree::CurveTreeClient::open(&store_path).map_err(curve_tree_store_fault)?
         };
+
+        // The load step (Rick, 2026-12-06): the outputs the wallet's persisted
+        // state names are offered to the client value, so what a send can
+        // spend is derived here, on every path that loads a wallet, and not
+        // first by a refresh. On the value, before the actor exists, so a
+        // failure drops it and closes the file like the open above.
+        crate::engine::ownership::load_ownership(
+            &mut curve_tree_client,
+            &ledger,
+            &file,
+            &state_wrap_key,
+        )
+        .map_err(curve_tree_store_fault)?;
 
         // ARCHIVAL_BOND_CONSTRUCTION.md §10.2 (Model D): for a staker, derive the
         // derive-forward set from the still-borrowed `master_seed` and open the
@@ -288,33 +319,33 @@ impl Engine<SoloSigner> {
             master_seed,
             network,
             &ledger.staking,
-            first_stake_intent,
+            stake_intent,
             p_store_key,
             file.base_path(),
+            #[cfg(feature = "conformance")]
+            SessionRngCheck::for_open(),
         )?;
 
-        // Spawn only after the opens have succeeded. The conformance
-        // self-cert is the one fallible step left, and its failure awaits
-        // the same shutdown `Engine::release` does before returning.
+        // Spawn only after the opens have succeeded: nothing after this
+        // point fails, so no `?` drops a live actor.
         let curve_tree = crate::engine::curve_tree_actor::CurveTreeHandle::spawn(curve_tree_client);
+        let operator_alarms = std::sync::Arc::new(shekyl_operator_alarm::OperatorAlarms::new());
         let stake = match stake_ready {
             None => None,
             Some(ready) => {
-                let handle = Self::spawn_prepared_stake_engine(ready);
-                // The self-cert is the only fallible step after the actors
-                // exist. Its failure awaits their shutdown before the error
-                // leaves this function, so the `?` does not drop a live
-                // `ActorRef`.
-                #[cfg(feature = "conformance")]
-                {
-                    observe_stake_self_cert(&handle, &curve_tree)?;
+                let serving = serving_at_open.and_then(ServingAtOpen::slot);
+                if let Some(reading) = serving_at_open {
+                    shekyl_operator_alarm::serving_persona::apply(
+                        &operator_alarms,
+                        reading.observation(),
+                    );
                 }
-                Some(handle)
+                Some(Self::spawn_prepared_stake_engine(ready, serving))
             }
         };
 
         let ledger = std::sync::Arc::new(crate::engine::local_ledger::LocalLedger::new(
-            ledger, indexes,
+            ledger, indexes, send_end,
         ));
         let fee_snapshot_source =
             crate::engine::fee_snapshot::DaemonFeeSnapshotSource::new(daemon.clone());
@@ -360,19 +391,18 @@ impl Engine<SoloSigner> {
         Ok(Self {
             persistence: file,
             state_wrap_key,
-            prefs_hmac_key,
             key,
             curve_tree,
             merge_view_secret,
             ledger,
             pending,
             submit_driver,
-            prefs,
             daemon,
             network,
             capability,
             refresh_slot: crate::engine::refresh::RefreshSlot::new(),
             open_slots: crate::engine::refresh_slot::OpenTaskSlots::new(),
+            operator_alarms,
             pending_gate: crate::engine::pending_post_gate::PendingPostGate::new(),
             refresh,
             economics,
@@ -402,10 +432,10 @@ impl Engine<SoloSigner> {
     ///
     /// The bundles are derived here from the transiently-borrowed `master_seed`;
     /// the seed is **not** moved in (it stays owned by the caller and drops at the
-    /// caller's function end), and it never reaches the spawned actor. The actor
-    /// starts **idle** (`active = None`): nothing is on the wire until 2c-2b's
-    /// request path mints a [`PersonaHandle`](crate::engine::stake_engine::PersonaHandle)
-    /// and activates it.
+    /// caller's function end), and it never reaches the spawned actor. Which
+    /// slot the actor starts active is not decided here: the open reads it
+    /// from the sealed record (`SINGLE_STAKE_ENTRY.md` SV-Q4) and hands it to
+    /// [`Self::spawn_prepared_stake_engine`].
     ///
     /// # Cost
     ///
@@ -423,9 +453,10 @@ impl Engine<SoloSigner> {
         master_seed: &[u8; MASTER_SEED_BYTES],
         network: Network,
         staking: &StakingBlock,
-        first_stake_intent: Option<FirstStakeIntent>,
+        stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
+        #[cfg(feature = "conformance")] rng_check: SessionRngCheck,
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
         // SA-R1-a (ARCHIVAL_STAKE_ACTIVATION_PLAN.md §5.6/§5.7, RATIFIED):
         // first-stake needs a spawned StakeEngine to assemble against BEFORE
@@ -436,9 +467,17 @@ impl Engine<SoloSigner> {
         // aborted first-stake (spawn without persist) leaves only transient
         // derivation, dropped when the actor dies at close; the durable
         // staker state is exactly what `persist_bond_record` writes.
-        if !staking.staking_enabled && first_stake_intent.is_none() {
+        if !staking.staking_enabled && stake_intent.is_none() {
             return Ok(None);
         }
+
+        // S6 (conformance build only): grade the random source before the
+        // body store opens and before any actor exists, so a refusal leaves
+        // nothing open and no actor start to fail. A failed actor start is
+        // logged by kameo as a panic; this is not one. Which source is the
+        // caller's ([`SessionRngCheck::for_open`]).
+        #[cfg(feature = "conformance")]
+        rng_check.run()?;
 
         // The blocking redb open stays here, off the actor's `on_start`.
         // A spawn without a key is an assemble bug: `file_kek` is already
@@ -481,7 +520,7 @@ impl Engine<SoloSigner> {
         // plan §5.0 step 3) — normally already inside the lookahead window
         // (the monotone cursor IS the next slot), but unioned explicitly so
         // the bootstrap spawn is the real spawn even for a non-default slot.
-        if let Some(intent) = first_stake_intent {
+        if let Some(intent) = stake_intent {
             slots.insert(intent.slot().to_raw());
         }
 
@@ -504,12 +543,12 @@ impl Engine<SoloSigner> {
         // SA-R1-a: the intent slot is tagged bonded-ELECT (actor-local, never
         // persisted): the bonded tag is what makes a persona scannable
         // (`bonded_scan_inputs`) and activation-wipe-proof, and first-stake
-        // needs both — the `stake_in` funding output must be discoverable by
-        // the P-scan before the sweep can validate it, and an activation must
+        // needs both — the stake's funding output must be discoverable by
+        // the P-scan before the plan can reserve it, and an activation must
         // not wipe the elect's keys mid-bootstrap. If the first-stake aborts,
         // the tag dies with the actor (transient); durable bondedness remains
         // solely `persist_bond_record`'s write.
-        if let Some(intent) = first_stake_intent {
+        if let Some(intent) = stake_intent {
             bonded.insert(intent.slot());
         }
 
@@ -521,15 +560,18 @@ impl Engine<SoloSigner> {
         }))
     }
 
-    /// Spawn the stake actor over `ready`. Idle at open: the request path
-    /// mints a handle and activates. Cannot fail: the body store and the
-    /// bundles are already values. The conformance self-cert, the one
-    /// fallible step after this, is the caller's.
-    fn spawn_prepared_stake_engine(ready: PreparedStakeEngine) -> StakeEngineHandle {
+    /// Spawn the stake actor over `ready`, active on `serving`: the one
+    /// persona the sealed record names to serve (SV-Q4), or `None`. Cannot
+    /// fail: the body store and the bundles are already values, and the
+    /// conformance self-cert ran while they were prepared.
+    fn spawn_prepared_stake_engine(
+        ready: PreparedStakeEngine,
+        serving: Option<PSlot>,
+    ) -> StakeEngineHandle {
         StakeEngineHandle::spawn(
             ready.bundles,
             ready.bonded,
-            None,
+            serving,
             ready.bodies,
             ready.network,
         )
@@ -546,48 +588,117 @@ struct PreparedStakeEngine {
     network: shekyl_network::NetworkId,
 }
 
-/// S6 (conformance build only) — eager observation of the actor's
-/// `on_start` RNG self-cert. Block wallet-open until the grade completes;
-/// a non-conformant CSPRNG surfaces as `OpenError`, failing open loudly
-/// rather than staking on an RNG that cannot produce unlinkable timing.
-///
-/// On failure this awaits the stake actor, then the body-store actor, then
-/// the curve-tree actor: the same order [`Engine::release`] uses, so the
-/// files are closed before the error returns. No reopen timer.
-///
-/// This deliberately uses `block_in_place` directly rather than
-/// `drive_persistence`: the awaited work (the actor's `on_start`) runs on
-/// the *ambient* runtime, not inside the future, so `drive_persistence`'s
-/// current-thread fallback (a fresh runtime on a scope thread) would
-/// deadlock — the actor would never be polled while we wait. `block_in_place`
-/// on a multi-thread runtime releases this worker so the actor keeps
-/// running; on a current-thread runtime it *panics* loudly (the
-/// panic-not-deadlock signal). Production wallet-open runs on the
-/// `rt-multi-thread` ambient runtime; conformance tests must use
-/// `#[tokio::test(flavor = "multi_thread")]`.
+/// S6 (conformance build only): a random source whose every read can fail.
+/// The self-cert draws through it, so a source that dies during the grade
+/// refuses the open instead of unwinding it.
 #[cfg(feature = "conformance")]
-pub(super) fn observe_stake_self_cert(
-    handle: &StakeEngineHandle,
-    curve_tree: &crate::engine::curve_tree_actor::CurveTreeHandle,
-) -> Result<(), OpenError> {
-    let rt = tokio::runtime::Handle::current();
-    let cert = tokio::task::block_in_place(|| rt.block_on(handle.wait_for_self_cert()));
-    if let Err(failure) = cert {
-        tracing::error!(%failure, "the stake RNG self-cert refused the open");
-        tokio::task::block_in_place(|| {
-            rt.block_on(async {
-                handle.shutdown().await;
-                curve_tree.shutdown().await;
-            })
-        });
+pub(super) trait EntropySource: Send {
+    /// The next 64-bit word, or why the source gave none.
+    fn try_next_u64(&mut self) -> Result<u64, rand_core::Error>;
+}
+
+/// This computer's OS random source, read fallibly.
+#[cfg(feature = "conformance")]
+struct OsEntropy;
+
+#[cfg(feature = "conformance")]
+impl EntropySource for OsEntropy {
+    fn try_next_u64(&mut self) -> Result<u64, rand_core::Error> {
+        use rand_core::RngCore as _;
+        let mut word = [0u8; 8];
+        rand_core::OsRng.try_fill_bytes(&mut word)?;
+        Ok(u64::from_le_bytes(word))
+    }
+}
+
+/// S6 (conformance build only): the random-source check a staker's open
+/// runs before it prepares the stake engine.
+#[cfg(feature = "conformance")]
+pub(super) enum SessionRngCheck {
+    /// Grade this computer's OS random source: every open outside unit
+    /// tests.
+    Os,
+    /// Grade nothing: unit-test opens, so the grade's one-in-a-million false
+    /// alarm cannot fail an unrelated test. The grade has its own tests.
+    #[cfg(test)]
+    Skip,
+    /// Grade this source: a test's.
+    #[cfg(test)]
+    Source(Box<dyn EntropySource>),
+}
+
+#[cfg(feature = "conformance")]
+impl SessionRngCheck {
+    /// The check a wallet open runs.
+    fn for_open() -> Self {
+        #[cfg(not(test))]
+        {
+            Self::Os
+        }
+        #[cfg(test)]
+        {
+            Self::Skip
+        }
+    }
+
+    fn run(self) -> Result<(), OpenError> {
+        match self {
+            Self::Os => certify_entropy(&mut OsEntropy),
+            #[cfg(test)]
+            Self::Skip => Ok(()),
+            #[cfg(test)]
+            Self::Source(mut source) => certify_entropy(source.as_mut()),
+        }
+    }
+}
+
+/// The grade's view of an [`EntropySource`]: each draw reads the source,
+/// and after its first failure the draws read nothing and give zero. The
+/// failure is kept, and a grade over it is discarded.
+#[cfg(feature = "conformance")]
+struct Graded<'a, S: EntropySource + ?Sized> {
+    source: &'a mut S,
+    failed: Option<rand_core::Error>,
+}
+
+#[cfg(feature = "conformance")]
+impl<S: EntropySource + ?Sized> shekyl_standoff::draw::GapRng for Graded<'_, S> {
+    fn next_u64(&mut self) -> u64 {
+        if self.failed.is_some() {
+            return 0;
+        }
+        self.source.try_next_u64().unwrap_or_else(|error| {
+            self.failed = Some(error);
+            0
+        })
+    }
+}
+
+/// S6 (conformance build only): grade `source`, and refuse the open, with
+/// the unit [`OpenError::StakeRngSelfCertFailed`], when it fails a read or
+/// draws non-conformant entry gaps. What failed goes to the log.
+#[cfg(feature = "conformance")]
+fn certify_entropy<S: EntropySource + ?Sized>(source: &mut S) -> Result<(), OpenError> {
+    let mut graded = Graded {
+        source,
+        failed: None,
+    };
+    let verdict = crate::engine::stake_timing::run_session_self_cert(&mut graded);
+    if let Some(error) = graded.failed {
+        tracing::error!(%error, "the stake RNG self-cert refused the open: the random source failed a read");
         return Err(OpenError::StakeRngSelfCertFailed);
     }
-    Ok(())
+    verdict.map_err(|report| {
+        tracing::error!(?report, "the stake RNG self-cert refused the open");
+        OpenError::StakeRngSelfCertFailed
+    })
 }
 
 /// Sealed evidence the open-time SP-R0 reconcile consumes: arm #3's
 /// reconcile set, the W3 pending bridge, and arm #2's done-side retired
-/// slots. `Ok(None)` if no pscan seal exists yet; `Err(detail)` on ANY
+/// slots; and the personas whose bond is matched with no Release since,
+/// which the serving selection reads (SV-Q4). `Ok(None)` if no pscan seal
+/// exists yet; `Err(detail)` on ANY
 /// read/decode failure — including a pending seal that cannot be read
 /// while the pscan seal can, because a GC run without the pending bridge
 /// could wrongfully drop a W3 slot. The caller degrades an `Err` to
@@ -597,6 +708,7 @@ struct OpenStakingEvidence {
     evidence: crate::engine::pscan::reconcile::PReconcileSet,
     pending_slots: std::collections::BTreeSet<u32>,
     retired_slots: std::collections::BTreeSet<u32>,
+    live_bonded: std::collections::BTreeSet<shekyl_types::PCanonicalId>,
 }
 
 fn load_open_staking_evidence(
@@ -619,6 +731,7 @@ fn load_open_staking_evidence(
         .iter()
         .map(|r| r.p_slot.to_raw())
         .collect();
+    let live_bonded = crate::engine::staking_read::live_bonded_personas(&state);
     let pending_slots: std::collections::BTreeSet<u32> = match file
         .open_pending_posts(state_wrap_key.as_bytes())
         .map_err(|e| format!("pending seal read failed: {e}"))?
@@ -626,9 +739,9 @@ fn load_open_staking_evidence(
         Some(bytes) => {
             shekyl_engine_state::pending_post_block::PendingPostBlock::from_postcard_bytes(&bytes)
                 .map_err(|e| format!("pending seal decode failed: {e}"))?
-                .posts()
-                .iter()
-                .map(|p| p.p_slot.to_raw())
+                .stake_slots()
+                .into_iter()
+                .map(shekyl_types::PSlot::to_raw)
                 .collect()
         }
         None => std::collections::BTreeSet::new(),
@@ -637,5 +750,10 @@ fn load_open_staking_evidence(
         evidence,
         pending_slots,
         retired_slots,
+        live_bonded,
     }))
 }
+
+#[cfg(all(test, feature = "conformance"))]
+#[path = "assemble_tests.rs"]
+mod tests;

@@ -9,8 +9,8 @@
 //! module owns the half [`build_release_vin`] cannot.
 //!
 //! The builder fixes the five fields a producer controls. The remaining arms —
-//! `RecordMissing`, `IntervalLogFull`, `CooldownNotElapsed`,
-//! `SlashSettlementPending` — are **record state**: facts about the chain that
+//! `RecordMissing`, `IntervalLogFull`, `CooldownNotElapsed` — are **record
+//! state**: facts about the chain that
 //! no vin construction can satisfy. A producer that ignored them would assemble
 //! a well-formed post the daemon then rejects, and on this path that is the
 //! difference that matters. An exit is the last step before an irreversible
@@ -18,9 +18,9 @@
 //! the user the wrong thing about an operation they cannot take back. So the
 //! refusal happens **here**, with a named cause, before anything is built.
 //!
-//! **The predicates are consensus's own, called — not restated.**
-//! [`release_cooldown_elapsed`] and [`slashes_settled_through`] are the exact
-//! functions the verify arm runs, and `MAX_BOND_BAD_INTERVALS` is the same
+//! **The predicate is consensus's own, called — not restated.**
+//! [`release_cooldown_elapsed`] is the exact function the verify arm runs, and
+//! `MAX_BOND_BAD_INTERVALS` is the same
 //! constant. A second implementation here could drift from the verifier that
 //! decides the transaction, and the drift would be invisible until a real exit
 //! failed. A gate could report that divergence after the fact; calling the same
@@ -32,22 +32,22 @@ use shekyl_archival_bond_builder::{build_release_vin, verify_debit_funding};
 use shekyl_archival_retention::bond_connect::MAX_BOND_BAD_INTERVALS;
 
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
-use shekyl_archival_retention::release_cooldown::{
-    release_cooldown_elapsed, slashes_settled_through,
-};
+use shekyl_archival_retention::release_cooldown::release_cooldown_elapsed;
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
 use shekyl_tx_builder::TreeContext;
+use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_units::AtomicUnits;
 
 use shekyl_types::{PCanonicalId, SigningPayloadHash};
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
-use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor, SlashWatermark};
+use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
 
 use super::actor::{persona_canonical_id, StakeEngine};
 use super::bond_post_assemble::{
     assemble_signed_bond_post, require_funding_inputs, BondPostAssembleArgs,
 };
+use super::helpers::split_across_minimum_outputs;
 use super::types::*;
 
 /// The record facts an exit's preconditions read, as the daemon reported them,
@@ -67,12 +67,12 @@ use super::types::*;
 ///   persona A's balance and anchors with persona B's handle. Field-by-field
 ///   assembly is what would allow that, and it is not available.
 ///
-/// [`ServeAnchor`] and [`SlashWatermark`] rather than `Option<u64>` on purpose.
-/// Both consensus predicates treat an absent anchor as *permissive*, so a bare
+/// [`ServeAnchor`] rather than `Option<u64>` on purpose. The consensus
+/// predicate treats an absent anchor as *permissive*, so a bare
 /// `Option` reaching this struct could carry "the daemon says nothing served"
 /// (correct, permissive) or "the field never arrived" (must be fail-closed) with
 /// no way to tell them apart. The decoder makes the second unconstructible — an
-/// absent field is a decode error — and these types carry that guarantee the
+/// absent field is a decode error — and this type carries that guarantee the
 /// rest of the way.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReleaseRecordState {
@@ -85,8 +85,6 @@ pub(crate) struct ReleaseRecordState {
     bad_interval_count: usize,
     /// The whole-record release-cooldown anchor, folded by the daemon.
     last_served: ServeAnchor,
-    /// The slash scheduler's monotone watermark.
-    last_settled_slash: SlashWatermark,
     /// The settled epoch the daemon derived from its own tip.
     current_settlement_epoch: u64,
 }
@@ -114,7 +112,6 @@ impl ReleaseRecordState {
             bonded_total_atomic: bond.bonded_total_atomic,
             bad_interval_count: bond.bad_interval_count,
             last_served: bond.last_served,
-            last_settled_slash: bond.last_settled_slash,
             current_settlement_epoch: source.current_settled_epoch,
         })
     }
@@ -162,31 +159,26 @@ impl ReleaseRecordState {
             });
         }
 
-        // Both predicates are called unconditionally, on the operand form
+        // The predicate is called unconditionally, on the operand form
         // `as_verify_operand` produces and nothing else. A tempting shortening
-        // is to note that neither can refuse a never-served record
-        // (`release_cooldown_elapsed(None, _, shekyl_archival_retention::archival_params())` and `slashes_settled_through(_,
-        // None)` are both `true`) and wrap the pair in a `ServedAt` match. That
-        // trades a wrong message for a missing check: if either absent arm ever
-        // moved, the match would *skip* the predicate instead of running it.
+        // is to note that it cannot refuse a record with no pass in the window
+        // (`release_cooldown_elapsed(None, ..)` is `true`) and wrap it in a
+        // `ServedAt` match. That trades a wrong message for a missing check:
+        // if the absent arm ever moved, the match would *skip* the predicate
+        // instead of running it. The cooldown is also the settlement
+        // guarantee: with the L16 pin, every exit it admits connects after the
+        // block that folds the anchor epoch's slashes, so no watermark is
+        // read here (`release_cooldown` module docs).
         // The refusals carry the anchor as read, so no branch here has to
         // restate what consensus does with `None`.
-        let anchor = self.last_served.as_verify_operand();
         if !release_cooldown_elapsed(
-            anchor,
+            self.last_served.as_verify_operand(),
             self.current_settlement_epoch,
             shekyl_archival_retention::archival_params(),
         ) {
             return Err(ReleaseNotReady::CooldownNotElapsed {
                 last_served: self.last_served,
                 current_settlement_epoch: self.current_settlement_epoch,
-            });
-        }
-
-        if !slashes_settled_through(self.last_settled_slash.as_verify_operand(), anchor) {
-            return Err(ReleaseNotReady::SlashSettlementPending {
-                last_served: self.last_served,
-                watermark: self.last_settled_slash,
             });
         }
 
@@ -236,11 +228,13 @@ pub(crate) struct AssembleRelease {
     pub funding: Vec<FundingInputContext>,
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
-    /// The canonical weight-priced P-lane floor fee, resolved engine-side.
+    /// The exit priced over `funding`: the canonical weight-priced P-lane
+    /// floor fee, resolved engine-side, and the weight the built exit must
+    /// have.
     ///
     /// No knob, by contract (§3.5 rule 3): a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field.
-    pub fee: u64,
+    pub exit: crate::engine::p_lane_fee::PricedShape,
 }
 
 /// Reply of [`AssembleRelease`]: the persona-bound wire bytes minted at the
@@ -324,6 +318,7 @@ impl Message<AssembleRelease> for StakeEngine {
         // `an_exit_with_no_funding_inputs_is_refused_by_name` goes red if
         // both calls are deleted.
         require_funding_inputs(msg.funding.len())?;
+        let fee = msg.exit.fee().to_raw();
 
         // The DEBIT rule inverts the credit path rather than sharing it.
         // Released collateral is a *source*: `sum(funding) + bond_debit ==
@@ -339,24 +334,27 @@ impl Message<AssembleRelease> for StakeEngine {
         let sources = funding_total
             .checked_add(bond_debit)
             .ok_or(BondAssemblyError::AmountOverflow)?;
-        if sources < msg.fee {
+        if sources < fee {
             return Err(BondAssemblyError::InsufficientFunding {
                 available: sources,
-                required: msg.fee,
+                required: fee,
             }
             .into());
         }
-        // Payout splits across TWO outputs (daemon prunable-tx floor:
-        // `vout.size() < 2` rejects), as the credit path splits its change.
+        // Payout splits across the consensus minimum of outputs, as the
+        // credit path splits its change.
         //
         // These outputs return to P's OWN base address — never the principal.
         // `release()` is post **plus a decorrelated drain** precisely so
         // returning collateral never draws the P↔principal edge on-chain, and
         // so the retire path's funded gate stays meaningful: wiping the slot
         // while these outputs are unspent would strand them.
-        let payout = sources - msg.fee;
-        let payout_lo = payout / 2;
-        let amounts = [payout_lo, payout - payout_lo];
+        let payout = sources - fee;
+        let amounts =
+            split_across_minimum_outputs(payout).ok_or(BondAssemblyError::OutputsUnfillable {
+                amount: payout,
+                minimum: MIN_NON_COINBASE_OUTPUTS,
+            })?;
 
         // The scalar precondition is CALLED, not restated. `verify_debit_funding`
         // is the mirror of the consensus rule and owns the side: `debit_term`
@@ -377,7 +375,7 @@ impl Message<AssembleRelease> for StakeEngine {
         verify_debit_funding(
             AtomicUnits::from_raw(funding_total),
             AtomicUnits::from_raw(output_total),
-            AtomicUnits::from_raw(msg.fee),
+            AtomicUnits::from_raw(fee),
             &built,
         )
         .map_err(StakeEngineError::BondBuild)?;
@@ -402,7 +400,7 @@ impl Message<AssembleRelease> for StakeEngine {
                 persona,
                 funding: msg.funding,
                 tree_ctx: msg.tree_ctx,
-                fee: msg.fee,
+                fee,
                 amounts,
                 extra_input_terms: vec![debit_term],
                 extra_output_terms: vec![],
@@ -423,6 +421,12 @@ impl Message<AssembleRelease> for StakeEngine {
             },
         )
         .await?;
+
+        // The fee was the floor rate on this shape. A built weight that is
+        // not that prediction is a defect; the exit is not rebuilt.
+        msg.exit
+            .confirm(assembled.bound_tx.bytes())
+            .map_err(BondAssemblyError::from)?;
 
         Ok(AssembledReleasePost {
             bound_tx: assembled.bound_tx,

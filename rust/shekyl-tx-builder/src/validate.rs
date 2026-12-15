@@ -8,9 +8,12 @@ use std::num::NonZeroUsize;
 
 use crate::error::TxBuilderError;
 use crate::types::{OutputInfo, SpendInput, TreeContext};
-use crate::{MAX_INPUTS, MAX_OUTPUTS};
+use crate::MAX_OUTPUTS;
 use shekyl_ct_balance::{InputTerm, OutputTerm};
+use shekyl_curve_generators::SpendLayers;
 use shekyl_units::AtomicUnits;
+use shekyl_wire::transaction::weight::{admitted_input_limit, NonCoinbaseOutputs};
+use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
 
 /// Prover-side input validation for FCMP++ signing.
 ///
@@ -39,14 +42,35 @@ pub(crate) fn validate_inputs(
     let Some(input_count) = NonZeroUsize::new(inputs.len()) else {
         return Err(TxBuilderError::NoInputs);
     };
-    if inputs.len() > MAX_INPUTS {
-        return Err(TxBuilderError::TooManyInputs(inputs.len()));
+    // Depth first, by name. Zero and past the maximum are not a proof.
+    // One layer is a proof (the formula and the synthetic KATs) and not a
+    // spend: the wire refuses it when the transaction is encoded.
+    if tree.tree_depth == 0 {
+        return Err(TxBuilderError::ZeroTreeDepth);
     }
+    let proof_layers = shekyl_curve_generators::ProofLayers::new(tree.tree_depth)
+        .ok_or(TxBuilderError::TreeDepthTooLarge(tree.tree_depth))?;
     if outputs.is_empty() {
         return Err(TxBuilderError::NoOutputs);
     }
+    // CEN-I1: consensus refuses a non-coinbase transaction with fewer outputs,
+    // so the builder does not make one.
+    if outputs.len() < MIN_NON_COINBASE_OUTPUTS {
+        return Err(TxBuilderError::TooFewOutputs(outputs.len()));
+    }
     if outputs.len() > MAX_OUTPUTS {
         return Err(TxBuilderError::TooManyOutputs(outputs.len()));
+    }
+    // A spend depth asks the legal-shape function. A one-layer proof asks
+    // the consensus count cap: it is not rewritten into the shallowest spend.
+    let output_count = NonCoinbaseOutputs::new(outputs.len())
+        .expect("the output count was just bounded to the non-coinbase range");
+    let limit = admitted_input_limit(output_count, SpendLayers::new(proof_layers.get()));
+    if inputs.len() > limit {
+        return Err(TxBuilderError::TooManyInputs {
+            count: inputs.len(),
+            limit,
+        });
     }
 
     // --- Amount checks ---
@@ -95,33 +119,12 @@ pub(crate) fn validate_inputs(
         });
     }
 
-    // --- Tree depth ---
-    if tree.tree_depth == 0 {
-        return Err(TxBuilderError::ZeroTreeDepth);
-    }
-    if tree.tree_depth > shekyl_fcmp::MAX_TREE_DEPTH {
-        return Err(TxBuilderError::TreeDepthTooLarge(tree.tree_depth));
-    }
-
-    let selene_chunk_width = shekyl_fcmp::SELENE_CHUNK_WIDTH;
-
     // --- Per-input structural checks ---
     for (i, inp) in inputs.iter().enumerate() {
-        if inp.leaf_chunk.is_empty() {
-            return Err(TxBuilderError::EmptyLeafChunk { index: i });
-        }
-        if inp.leaf_chunk.len() > selene_chunk_width {
-            return Err(TxBuilderError::LeafChunkTooLarge {
-                index: i,
-                count: inp.leaf_chunk.len(),
-                max: selene_chunk_width,
-            });
-        }
-
         // Branch layer consistency with tree depth (= upstream layers count).
         //
         // tree_depth here is the upstream library's `layers` value, which
-        // includes the leaf layer: layers = LMDB_depth + 1.
+        // includes the leaf layer: layers = consensus depth + 1.
         // Branch layers cover everything above the leaf layer:
         //   branch_count = layers - 1
         // The leaf chunk is a C1 (Selene) node at layer 0; the branch directly
@@ -135,8 +138,8 @@ pub(crate) fn validate_inputs(
         // same inversion, so the two agreed with each other while disagreeing
         // with the real curve-tree layer parity — the real `assemble_paths`
         // surfaced it.)
-        let c1 = inp.c1_layers.len();
-        let c2 = inp.c2_layers.len();
+        let c1 = inp.path.c1.len();
+        let c2 = inp.path.c2.len();
         let branch_count = (tree.tree_depth as usize).saturating_sub(1);
         let expected_c1 = branch_count / 2;
         let expected_c2 = branch_count.div_ceil(2);

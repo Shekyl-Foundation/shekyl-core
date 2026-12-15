@@ -19,11 +19,12 @@ use shekyl_levin::{
 };
 
 use shekyl_p2p::{
-    Admit, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, CoreSyncData, Established, LinkLimits,
-    LinkTally, Network, NetworkParts, NetworkPlan, NodeSync, OriginVerdict, PathFact, PeerPlan,
-    PerConnector, PoolDoor, ProbeArrival, ProbeSink, Sockets, SupervisorFeeds, SyncInbound,
-    SyncOwner, Taken, TorPlan, TxId,
+    Admit, Answered, Arrival, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, CoreSyncData,
+    Established, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan, NodeSync,
+    OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
+    SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
 };
+use shekyl_p2p_transport::Initiator;
 use tokio::sync::watch;
 
 struct NoSync;
@@ -36,15 +37,21 @@ impl SyncOwner for NoSync {
 struct EmptyPool;
 
 impl PoolDoor for EmptyPool {
-    fn admit(&self, _: &[u8]) -> Admit {
-        Admit::RefusedForm
-    }
-    fn holds(&self, _: &TxId) -> bool {
-        false
+    fn session(&self, _: SocketId) -> Arc<dyn SessionPool> {
+        Arc::new(EmptyPool)
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: &[TxId]) -> Vec<Vec<u8>> {
         Vec::new()
+    }
+    fn shown_ids(&self) -> Vec<TxId> {
+        Vec::new()
+    }
+}
+
+impl SessionPool for EmptyPool {
+    fn offer(&self, _: Vec<u8>, _: Arrival, answered: Answered) {
+        answered(Admit::RefusedForm);
     }
 }
 
@@ -73,11 +80,14 @@ fn plan(dir: &std::path::Path, clearnet: Option<ClearnetPlan>) -> NetworkPlan {
 
 fn parts(plan: NetworkPlan) -> NetworkParts {
     let (_, node_sync) = watch::channel(NodeSync::Unsynchronised);
-    let (_, tip) = watch::channel(CoreSyncData {
-        current_height: 1,
-        cumulative_difficulty: 1,
-        cumulative_difficulty_top64: 0,
-        top_id: [1; 32],
+    let (_, tip) = watch::channel(shekyl_p2p_session::AdvertisedTip {
+        sync: CoreSyncData {
+            current_height: 1,
+            cumulative_difficulty: 1,
+            cumulative_difficulty_top64: 0,
+            top_id: [1; 32],
+        },
+        caps: shekyl_levin::TipCaps::of_empty_sections(),
     });
     NetworkParts {
         plan,
@@ -172,7 +182,6 @@ fn clearnet_binds_accepts_and_stops_twice_in_one_process() {
         let clearnet = ClearnetPlan {
             listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
             proxy: None,
-            encrypt: false,
             own: Vec::new(),
         };
         let network = Network::start(parts(plan(dir.path(), Some(clearnet)))).expect("starts");
@@ -209,7 +218,6 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
     let clearnet = ClearnetPlan {
         listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
         proxy: None,
-        encrypt: false,
         own: Vec::new(),
     };
     let network = Network::start(parts(plan(dir.path(), Some(clearnet)))).expect("starts");
@@ -219,10 +227,11 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("read timeout");
+    // The clearnet channel first: a clearnet session is always Noise.
+    let id = [7; 16];
+    let (mut send, mut recv) = Initiator::open(&mut stream, &id).expect("the channel");
     let request = HandshakeRequest {
-        node_data: BasicNodeData {
-            network_id: [7; 16],
-        },
+        node_data: BasicNodeData { network_id: id },
         payload_data: CoreSyncData {
             current_height: 1,
             cumulative_difficulty: 1,
@@ -231,13 +240,15 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
         },
         nonce: [0x5c; 32],
     };
-    stream
-        .write_all(&invoke(
+    let sealed = send
+        .seal(&invoke(
             COMMAND_HANDSHAKE,
             &request.store().expect("a handshake encodes"),
         ))
-        .expect("the handshake is written");
+        .expect("the handshake seals");
+    stream.write_all(&sealed).expect("the handshake is written");
     let mut reader = BucketReader::new();
+    let mut wire = Vec::new();
     let mut buf = vec![0u8; 65536];
     let answered = loop {
         match reader.next_message() {
@@ -250,9 +261,17 @@ fn a_clearnet_handshake_is_answered_with_tor_off() {
             Ok(None) => {}
             Err(e) => panic!("the response did not frame: {e}"),
         }
+        match recv.take_one(&mut wire) {
+            Ok(Some(plain)) => {
+                reader.feed(&plain).expect("feed");
+                continue;
+            }
+            Ok(None) => {}
+            Err(e) => panic!("the record did not open: {e:?}"),
+        }
         match stream.read(&mut buf) {
             Ok(0) => break false,
-            Ok(n) => reader.feed(&buf[..n]).expect("feed"),
+            Ok(n) => wire.extend_from_slice(&buf[..n]),
             Err(e) => panic!("the peer's read ended: {e}"),
         }
     };

@@ -17,7 +17,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_chain_ingest::connector::TipChanged;
 use shekyl_chain_ingest::follower::{NoJob, Posting, Unbuilt};
-use shekyl_chain_ingest::service::PoolHealth;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::handles::MiningFacts;
 use shekyl_daemon_rpc::mining_facts::{
@@ -216,7 +215,6 @@ pub struct MiningControl {
     /// next post the board still holds the previous tip's job; the miner
     /// keeps hashing it, harmlessly, and the RPC answers not ready.
     tips: watch::Receiver<TipChanged>,
-    pool: PoolHealth,
     miner: Mutex<Option<Resident>>,
     /// Stopped workers, and the one gate every join takes ([`DrainGate`]).
     /// [`Self::close`] parks without the gate, so shutdown returns before a
@@ -238,7 +236,6 @@ impl MiningControl {
         found: FoundBlocks,
         configured: Configured,
         watches: Watched,
-        pool: PoolHealth,
     ) -> Self {
         Self {
             board,
@@ -248,7 +245,6 @@ impl MiningControl {
             threads: configured.threads,
             posting: watches.posting,
             tips: watches.tips,
-            pool,
             miner: Mutex::new(None),
             drain: DrainGate::default(),
             closed: AtomicBool::new(false),
@@ -527,7 +523,6 @@ fn no_job_diagnostic(why: &NoJob) -> Diagnostic {
         NoJob::Starting => codes::STARTING,
         NoJob::NoAddress => codes::ADDRESS_UNSET,
         NoJob::NotSynced(_) => codes::SYNCING,
-        NoJob::PoolRetired => codes::POOL_RETIRED,
         NoJob::Unbuilt(_) => codes::UNBUILT,
         NoJob::Stopped => codes::STOPPING,
     };
@@ -648,7 +643,6 @@ impl MiningFacts for MiningControl {
                 difficulty: job.difficulty,
                 reward: job.reward.to_raw(),
             }),
-            pool_retired: self.pool.retired(),
             absent: status.no_job.as_ref().map(no_job_diagnostic),
         })
     }

@@ -17,7 +17,7 @@
 //! | 4. work recompute (M-2 as-of-E sourcing) | [`emission_vin_verify_claims`] |
 //! | 5. economics (three-channel, R1.B) | [`emission_vin_verify_claims`] |
 //! | 6. membership-only backing | [`emission_vin_verify_backing`] |
-//! | 7. FCMP balance for fee inputs | C++ tx layer (existing `shekyl_fcmp_verify` over the fee `txin_to_key`s; not this module) |
+//! | 7. FCMP++ proof over the fee inputs | CEN-J26 in `shekyl-chain-rules`: `I15::verify` over the emission's `ToKey` fee inputs, as CEN-I15 (not this module) |
 //! | 8. hybrid auth gate (§2, R1.A) | [`emission_vin_verify_auth`] (landed with C-1 block 3) |
 //!
 //! ## Fail-closed by type (§3.0 gate-last)
@@ -201,8 +201,8 @@ pub enum EmissionVerifyError {
 }
 
 /// The claimant's **pre-block** bond record — step 2/3 operands, marshaled
-/// by value from the LMDB record as it stood before this block's
-/// transactions (Q7: no callbacks across the FFI).
+/// by value from the bond record as it stood before this block's
+/// transactions (Q7: no callbacks).
 #[derive(Debug, Clone)]
 pub struct ClaimantBondRecord<'a> {
     /// `E_join` — step 2's `E ≥ E_join + 1` operand.
@@ -678,8 +678,8 @@ pub fn emission_vin_verify_claims_under(
     })
 }
 
-/// §7.1 step 6 — membership-only backing (PR-E1 seam; **not**
-/// `shekyl_fcmp_verify`: no key image — anti-replay is the per-epoch dedup).
+/// §7.1 step 6 — membership-only backing (PR-E1 seam; **not** the spend
+/// proof CEN-I15 verifies: no key image — anti-replay is the per-epoch dedup).
 ///
 /// The proof must verify against the reference block's tree root at its
 /// depth with the revealed `backing_pubkey`'s key point `K = H_ℓ(pk)·G_k` as

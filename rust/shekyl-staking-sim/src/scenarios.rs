@@ -168,7 +168,7 @@ pub struct SimConfig {
     /// is below the sustainable purse the market thins and the oldest tail goes under
     /// (the fee market / adaptive share / floor must close the gap).
     pub budget_floor: f64,
-    /// **Adaptive archival reward-share servo** (`75-system-autonomy.mdc`, `burn.rs`
+    /// **Adaptive archival reward-share servo** (`175-system-autonomy.mdc`, `burn.rs`
     /// template): when on, the effective purse is raised above the decayed base toward
     /// `budget_ceiling` in proportion to the observed deep retrieval shortfall — fees
     /// flow to archival automatically when coverage slips, no manual reset. Off ⇒ the
@@ -678,15 +678,13 @@ fn build_world(cfg: &SimConfig, rng: &mut SplitMix64) -> World {
     // there is no deep history at t=0; it accrues as these age and `run_sim` appends new
     // shards. The full-window draw below is the steady-state (every prior scenario).
     let shards: Vec<Shard> = if cfg.bootstrap {
-        (0..cfg.n_shard_genesis)
-            .map(|_| Shard { age: 0.0 })
-            .collect()
+        (0..cfg.n_shard_genesis).map(|_| Shard::new(0.0)).collect()
     } else {
         (0..cfg.n_shard)
             .map(|_| {
                 let u = rng.unit();
                 let age = u.powf(cfg.age_skew);
-                Shard { age }
+                Shard::new(age)
             })
             .collect()
     };
@@ -860,6 +858,13 @@ fn retrieval_uptime(cfg: &SimConfig) -> f64 {
 }
 
 pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
+    run_observed(cfg, None)
+}
+
+pub(crate) fn run_observed(
+    cfg: &SimConfig,
+    mut observer: Option<&mut crate::coupled::Observer<'_>>,
+) -> ScenarioResult {
     // Shock exit knobs are fractions of the active set. A value > 1.0 would make
     // the stride sampler revisit indices and silently exit fewer unique actors
     // than the config implies; misconfiguration fails loudly instead (the configs
@@ -871,6 +876,9 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
     );
     let mut rng = SplitMix64::new(cfg.seed);
     let mut world = build_world(cfg, &mut rng);
+    if let Some(o) = observer.as_deref_mut() {
+        o.initialize(&mut world, cfg, &mut rng);
+    }
 
     let mut rp = RewardParams {
         budget: cfg.budget,
@@ -904,6 +912,9 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
     let mut series_changes = Vec::with_capacity(cfg.epochs);
 
     let mut last_eval = evaluate(&world, &rp, price);
+    if observer.is_some() {
+        price = crate::coupled::entry_price(&world, &rp, &last_eval);
+    }
     let mut last_metrics = coverage(&world, &last_eval, &tp);
 
     // Oldest-band churn (L9): flips and holdings in the deepest age band per epoch.
@@ -1021,6 +1032,9 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
         // best-response. The first epoch keeps the initial distribution.
         if cfg.dynamic && ep > 0 {
             world.advance_epoch(cfg.epoch_aging);
+            if let Some(o) = observer.as_deref_mut() {
+                o.restore_sample_depth(&mut world, cfg, ep);
+            }
         }
 
         // L12 chain growth: append fresh hot shards until the window reaches its
@@ -1205,12 +1219,17 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
 
         last_eval = evaluate(&world, &rp, price);
         reward_dust_atomic_max = reward_dust_atomic_max.max(last_eval.dust_atomic);
-        price = if last_eval.price > 0.0 {
+        price = if observer.is_some() && last_eval.price == 0.0 {
+            crate::coupled::entry_price(&world, &rp, &last_eval)
+        } else if last_eval.price > 0.0 {
             last_eval.price
         } else {
             price
         };
         last_metrics = coverage(&world, &last_eval, &tp);
+        if let Some(o) = observer.as_deref_mut() {
+            o.observe(ep, cfg, &world, &last_eval);
+        }
 
         series_frac_under.push(last_metrics.frac_under_target);
         series_deep_frac_under.push(last_metrics.deep_frac_under_target);
@@ -1474,7 +1493,11 @@ pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
         sole_source_shard_epochs += ss_open_now;
         sole_source_max_window = sole_source_max_window.max(ss_max_now);
         series_active.push(world.active.iter().filter(|&&x| x).count());
-        series_bonded_active.push(bonded_active_count(&world, &ap));
+        let bonded = bonded_active_count(&world, &ap);
+        series_bonded_active.push(bonded);
+        if let Some(o) = observer.as_deref_mut() {
+            o.end_epoch(ep, cfg, bonded, &world);
+        }
 
         // L13: record the realized purse and refresh the feedback signal. The signal is an
         // EMA of the *serving* deep shortfall, not its instantaneous value — trust/price is
@@ -3613,8 +3636,9 @@ pub fn build_scenarios() -> Vec<SimConfig> {
     // foundation-as-sole-source, and the model's sourceless backfill coincidentally
     // models the real recovery path (fetch from a public foundation seed) minus its
     // bandwidth bound. These arms add the bound: `reseed_rate` = network-wide fresh
-    // fetches per epoch of zero-serving-holder shards (N_active = 3 seeds; ~1
-    // seeding flow each ⇒ 3; 12 = 4× provisioning sensitivity). The verdict the
+    // fetches per epoch of zero-serving-holder shards (this 2026-06 run's
+    // three seats, one seeding flow each ⇒ 3; 12 = 4× provisioning
+    // sensitivity). The protocol does not pin a seat count. The verdict the
     // price rows should carry is "deep retrieval degraded for X epochs with the
     // foundation as sole source" (`ssSE`/`ssMxW`/`ssOpn`), not extinction.
     for (name, rate) in [

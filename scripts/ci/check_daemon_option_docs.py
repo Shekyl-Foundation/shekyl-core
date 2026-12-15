@@ -164,8 +164,8 @@ def selftest() -> int:
     guide_ok = (
         "# Guide\n\n<!-- shekyld-options: begin -->\n" + table + "<!-- shekyld-options: end -->\n\n"
         "<!-- shekyld-example: begin -->\n```toml\n" + example + "```\n<!-- shekyld-example: end -->\n\n"
-        "Run `shekyld --row-1`.\n\n```bash\nshekyld --row-2 \\\n    --row-3\nshekyl-cli --proxy x\n```\n"
-        "The wallet takes `--proxy` (shekyl-cli).\n"
+        "Run `shekyld --row-1`.\n\n```bash\nshekyld --row-2 \\\n    --row-3\nshekyl-cli --daemon-socks x\n```\n"
+        "The wallet takes `--daemon-socks` (shekyl-cli).\n"
     )
     cases = [
         ("an embedding guide passes", guide_ok, []),

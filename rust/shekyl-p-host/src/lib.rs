@@ -8,8 +8,8 @@
 //!
 //! Two halves landed separately and are inert on their own: the loopback
 //! serving loop (`shekyl-p-serve`, PR-A) answers shard reads from the store,
-//! and the onion supervisor (`shekyl-tor-control-wallet`, PR-B + VG-1…VG-3) publishes a v3 service
-//! behind full vanguards. Neither knows about the other, and neither knows
+//! and the shared Tor supervisor (`shekyl-tor-supervisor`) publishes a v3
+//! service behind full vanguards. Neither knows about the other, and neither knows
 //! what a bonded persona is obligated to serve. This crate is where those
 //! three facts meet, and it exists because the ways of getting the meeting
 //! wrong are all silent:
@@ -34,8 +34,8 @@
 //! # Where this runs, and what it holds
 //!
 //! In-process with the wallet. The store it reads is the wallet's redb
-//! `LeafStore` (the daemon's LMDB curve tree is the consensus copy and is
-//! not involved), and the tor it publishes through is the wallet's own
+//! `LeafStore` (the daemon's chain-store curve tree is the consensus copy and
+//! is not involved), and the tor it publishes through is the wallet's own
 //! instance. Nothing in this path crosses the FFI boundary.
 //!
 //! What the host can hold is deliberately narrow — an expanded
@@ -84,9 +84,10 @@ pub mod host;
 pub mod runtime;
 pub mod serve_set;
 pub mod signer;
+pub mod tor;
 
-pub use daemon_tip::DaemonTipCache;
-pub use host::{HostError, PersonaServing, PersonaServingHost, ServeCounters};
+pub use daemon_tip::{DaemonTipCache, ReadBegan, Stamp};
+pub use host::{HostError, PersonaServing, PersonaServingHost, ServeCounters, StartFailed};
 pub use runtime::{PriorityFailures, SERVING_BLOCKING, SERVING_WORKERS};
 pub use serve_set::{
     PinError, PinReport, PinnedServeSet, ReportedSet, ServeObligation, ServeSet, ServeSetPinner,
@@ -100,3 +101,14 @@ pub use shekyl_p_serve::{
 pub use signer::signer_over_tip;
 #[cfg(any(test, feature = "test-signer"))]
 pub use signer::{signer_at_synced_tip, RefusingKey};
+// The persona's onion identity and its address, and where a Tor binary
+// comes from: named here so the wallet takes its persona's Tor through
+// this crate and not through the control-protocol client.
+pub use shekyl_tor_control_client::control::ServiceId;
+pub use shekyl_tor_control_client::onion_identity::OnionIdentity;
+pub use shekyl_tor_supervisor::PinSource;
+pub use tor::{
+    persona_line, tor_log_path, Confirmations, FirstInProcess, InstanceFault, LineKind, LineLevel,
+    NoLines, OnionConfirmed, OnionDropped, OnionReading, OnionReadings, PersonaLine, PersonaLines,
+    PersonaTor, Predecessor, StillUp, TorPosture, TransportFault,
+};

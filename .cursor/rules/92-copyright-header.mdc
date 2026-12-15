@@ -1,9 +1,13 @@
 ---
 description: Copyright headers on all source files. Shekyl Foundation is the copyright holder. Never add Monero copyright to new files.
 globs:
-  - "cmake/**/*.cmake"
   - "rust/**/*.rs"
   - "src-tauri/**/*.rs"
+  - "prism-*/**/*.rs"
+  - "shekyl-prism/**/*.rs"
+  - "fuzz/**/*.rs"
+scope: estate
+repos: [core, gui, prism]
 ---
 
 # Copyright Header
@@ -43,7 +47,7 @@ line, no other attribution:
 // ... (BSD-3-Clause terms)
 ```
 
-```cmake
+```toml
 # Copyright (c) 2025-2026, The Shekyl Foundation
 #
 # All rights reserved.

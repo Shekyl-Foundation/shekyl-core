@@ -6,39 +6,158 @@
 //! The owner's seat: the session layer's `RelayOwner`, called from each
 //! session's own task.
 //!
-//! A 2002 batch is admitted here, on the session's task, with the
-//! session's `Taken` held: the pool work is the backpressure the brief
-//! names (§2 rule 6), one batch per session in flight, and the session
-//! reads its next frame when the relay task has taken the arrival into
-//! the zone. A 2010 is answered here from the pool and the `Taken` drops
-//! with the reply queued. Everything that touches zone state goes to the
-//! task as a [`Cmd`].
+//! **Each session offers through a pool door of its own** ([`SessionPool`]),
+//! made when the session is established and dropped when it closes, so what
+//! a session sends is charged to that session alone and its waiting offers
+//! leave with it. A 2002 batch is offered blob by blob; the pool answers
+//! each later, on its own thread, and the batch's arrival goes to the task
+//! once every answer is in. While the node is synchronised the session's
+//! `Taken` is held until then: one batch per session with the pool, the
+//! backpressure the brief names (§2 rule 6). A blob that is not a
+//! transaction closes the session.
+//!
+//! **The pool, not the relay, holds what arrives while the node is behind**:
+//! its relayed lane waits while the node is not synchronised, each session
+//! within its own bound, and judges once the node is synchronised again.
+//! **The permit is not kept while the node is behind**: the block the node
+//! is waiting for may be the next frame on this very session, and a session
+//! that could not read it would never let the node catch up. A batch that
+//! arrives while the node is behind gives its permit back at once, and the
+//! task gives back every held permit when the node falls behind ([`Held`]).
+//!
+//! A 2010 is answered here with one 2018: the transactions the pool shows
+//! that the asker lacks, as many as one answer carries, and whether more
+//! remain. A 2018 goes to the task, which decides whether this node asked
+//! this session for it ([`Cmd::Refill`]). Everything that touches relay
+//! state goes to the task as a [`Cmd`].
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use shekyl_levin::{Command, GetTxpoolComplement, NewTransactions};
+use shekyl_levin::{
+    GetTxpoolComplement, NewTransactions, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
+    CAP_RESPONSE_TXPOOL_COMPLEMENT,
+};
 use shekyl_p2p_session::{
     CloseCause, CloseKind, DialEnd, Established, Message, RelayOwner, SessionFacts, Taken,
 };
 use tokio::sync::{mpsc, watch};
 
 use super::actor::{connection_id, Cmd};
-use super::pool::{Admit, PoolDoor};
+use super::pool::{Admit, Arrival, PoolDoor, SessionPool};
 use crate::graph::{NodeSync, TxBlob};
 use crate::stem_watch::TxId;
+
+/// Every established session's pool door, by its socket id's number. The
+/// port offers through them; the task offers a refill through them.
+pub(super) type Doors = Arc<Mutex<HashMap<u64, Arc<dyn SessionPool>>>>;
+
+/// The batches holding their session's permit while the pool answers. The
+/// task gives every permit back when the node falls behind.
+pub(super) type Held = Arc<Mutex<Vec<Weak<Mutex<Batch>>>>>;
+
+/// Give back every permit a batch holds: the node fell behind, and the pool
+/// answers nothing until it is synchronised again.
+pub(super) fn release_held(held: &Held) {
+    for batch in lock(held).drain(..) {
+        if let Some(batch) = batch.upgrade() {
+            drop(lock(&batch).taken.take());
+        }
+    }
+}
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One 2002 batch with the pool: what its answers have said so far.
+pub(super) struct Batch {
+    session: Established,
+    fluff: bool,
+    remaining: usize,
+    parsed: Vec<TxId>,
+    stem: Vec<(TxId, TxBlob)>,
+    fluffed: Vec<(TxId, TxBlob)>,
+    severs: bool,
+    taken: Option<Taken>,
+    inbox: mpsc::UnboundedSender<Cmd>,
+}
+
+impl Batch {
+    /// One answer in. The last one sends the arrival to the task, and
+    /// closes the session if a blob was not a transaction.
+    fn answered(&mut self, admit: Admit, blob: TxBlob) {
+        let id = self.session.id();
+        match admit {
+            Admit::Admitted(tx) => {
+                self.parsed.push(tx);
+                if self.fluff {
+                    self.fluffed.push((tx, blob));
+                } else {
+                    self.stem.push((tx, blob));
+                }
+            }
+            Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
+            Admit::RefusedForm => self.severs = true,
+            Admit::Ignored => {
+                tracing::debug!(
+                    ?id,
+                    "a received transaction was past the session's bound; ignored"
+                );
+            }
+            Admit::Fault => {
+                tracing::error!(?id, "the pool could not judge a received transaction");
+            }
+        }
+        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining > 0 {
+            return;
+        }
+        if self.severs {
+            tracing::debug!(
+                ?id,
+                "a received transaction was malformed; closing the session"
+            );
+            self.session
+                .close(CloseCause::new(CloseKind::SessionRefused));
+        }
+        let taken = self.taken.take();
+        if self.parsed.is_empty() {
+            drop(taken);
+            return;
+        }
+        let admitted = self.stem.len() + self.fluffed.len();
+        tracing::debug!(
+            ?id,
+            fluff = self.fluff,
+            admitted,
+            known = self.parsed.len() - admitted,
+            txs = TxId::measured_list(&self.parsed).as_deref(),
+            "transactions received"
+        );
+        let _gone = self.inbox.send(Cmd::Arrived {
+            source: connection_id(id),
+            parsed: std::mem::take(&mut self.parsed),
+            stem: std::mem::take(&mut self.stem),
+            fluff: std::mem::take(&mut self.fluffed),
+            taken,
+        });
+    }
+}
 
 /// The relay owner as the session layer holds it (`Owners::relay`).
 pub struct Port {
     inbox: mpsc::UnboundedSender<Cmd>,
     pool: Arc<dyn PoolDoor>,
+    doors: Doors,
     node_sync: watch::Receiver<NodeSync>,
+    held: Held,
 }
 
 impl std::fmt::Debug for Port {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Port")
-            .field("node_sync", &*self.node_sync.borrow())
+            .field("sessions", &lock(&self.doors).len())
             .finish_non_exhaustive()
     }
 }
@@ -47,12 +166,16 @@ impl Port {
     pub(super) fn new(
         inbox: mpsc::UnboundedSender<Cmd>,
         pool: Arc<dyn PoolDoor>,
+        doors: Doors,
         node_sync: watch::Receiver<NodeSync>,
+        held: Held,
     ) -> Self {
         Self {
             inbox,
             pool,
+            doors,
             node_sync,
+            held,
         }
     }
 
@@ -63,57 +186,43 @@ impl Port {
     }
 }
 
-/// The payload bytes one complement batch may hold: the 2002 cap less
-/// room for the envelope (the padding and flag keys, the array's own
-/// header) and a length prefix per entry, which [`complement_batches`]
-/// charges separately.
-fn complement_budget() -> usize {
-    usize::try_from(Command::NewTransactions.payload_cap())
-        .unwrap_or(usize::MAX)
-        .saturating_sub(COMPLEMENT_ENVELOPE)
-}
-
-/// Headroom for a 2002's envelope, well above what portable storage
-/// writes around the array.
-const COMPLEMENT_ENVELOPE: usize = 1024;
-
-/// What one entry costs beyond its bytes: a portable-storage length
-/// prefix is at most 9 bytes.
-const COMPLEMENT_ENTRY: usize = 9;
-
-/// `txs` in order, as batches whose bytes and prefixes fit `budget`; at
-/// least one, so an empty complement is still answered with an empty
-/// 2002. A blob too large for a batch of its own is left out: no 2002 can
-/// carry it, and a transaction that size is not one consensus admits.
-fn complement_batches(txs: Vec<Vec<u8>>, budget: usize) -> Vec<Vec<Vec<u8>>> {
-    let mut batches = Vec::new();
+/// One answer's worth of `txs`, in order, whose encoded answer is within
+/// `cap`, and whether any transaction one answer could carry was left for
+/// the next. Filled by the answer's exact encoded size
+/// ([`ResponseTxpoolComplementSize`]), so at [`CAP_RESPONSE_TXPOOL_COMPLEMENT`]
+/// every transaction of up to `MAX_TX_SIZE` bytes is carried. A blob no
+/// answer can carry is left out, and does not count as more: the pool holds
+/// none, and the asker would otherwise ask for ever.
+fn first_batch(txs: Vec<Vec<u8>>, cap: u64) -> (Vec<Vec<u8>>, bool) {
     let mut batch = Vec::new();
-    let mut used = 0usize;
+    let mut size = ResponseTxpoolComplementSize::EMPTY;
+    let mut more = false;
     for tx in txs {
-        let cost = tx.len().saturating_add(COMPLEMENT_ENTRY);
-        if cost > budget {
+        if ResponseTxpoolComplementSize::EMPTY
+            .with(tx.len())
+            .encoded_len()
+            > cap
+        {
             continue;
         }
-        if used.saturating_add(cost) > budget {
-            batches.push(std::mem::take(&mut batch));
-            used = 0;
+        let with = size.with(tx.len());
+        if !more && with.encoded_len() <= cap {
+            size = with;
+            batch.push(tx);
+        } else {
+            more = true;
         }
-        used += cost;
-        batch.push(tx);
     }
-    if !batch.is_empty() || batches.is_empty() {
-        batches.push(batch);
-    }
-    batches
+    (batch, more)
 }
 
 impl RelayOwner for Port {
     fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken) {
         let id = session.id();
+        // A blob repeated in one batch is the peer's fault, and offering it
+        // twice would cost the pool twice.
         let mut seen = HashSet::with_capacity(batch.txs.len());
         if !batch.txs.iter().all(|blob| seen.insert(blob.as_slice())) {
-            // A batch that repeats a transaction is not a relay's; the
-            // inherited handler dropped the connection for it.
             tracing::debug!(
                 ?id,
                 "a transaction batch repeated a blob; closing the session"
@@ -122,70 +231,47 @@ impl RelayOwner for Port {
             return;
         }
         drop(seen);
-        if *self.node_sync.borrow() == NodeSync::Unsynchronised {
-            tracing::debug!(
-                ?id,
-                count = batch.txs.len(),
-                "transactions received while unsynchronised; ignored"
-            );
+        if batch.txs.is_empty() {
             return;
         }
-        let fluff = batch.dandelionpp_fluff;
-        let mut parsed = Vec::with_capacity(batch.txs.len());
-        let mut to_stem = Vec::new();
-        let mut to_fluff = Vec::new();
-        let mut severs = false;
+        let Some(door) = lock(&self.doors).get(&id.get()).cloned() else {
+            // Established before any of its frames reach this owner.
+            tracing::debug!(?id, "a batch from a session with no pool door");
+            return;
+        };
+        let arrival = if batch.dandelionpp_fluff {
+            Arrival::Fluff
+        } else {
+            Arrival::Stem
+        };
+        // Behind, the permit goes back at once: the block the node waits
+        // for may be this session's next frame.
+        let behind = *self.node_sync.borrow() == NodeSync::Unsynchronised;
+        let state = Arc::new(Mutex::new(Batch {
+            session: session.clone(),
+            fluff: batch.dandelionpp_fluff,
+            remaining: batch.txs.len(),
+            parsed: Vec::new(),
+            stem: Vec::new(),
+            fluffed: Vec::new(),
+            severs: false,
+            taken: (!behind).then_some(taken),
+            inbox: self.inbox.clone(),
+        }));
+        if !behind {
+            let mut held = lock(&self.held);
+            held.retain(|batch| batch.strong_count() > 0);
+            held.push(Arc::downgrade(&state));
+        }
         for blob in batch.txs {
-            match self.pool.admit(&blob) {
-                Admit::Admitted(tx) => {
-                    parsed.push(tx);
-                    let blob: TxBlob = blob.into();
-                    if fluff {
-                        to_fluff.push((tx, blob));
-                    } else {
-                        to_stem.push((tx, blob));
-                    }
-                }
-                Admit::Held(tx) | Admit::RefusedState(tx) => parsed.push(tx),
-                Admit::RefusedForm => {
-                    severs = true;
-                    break;
-                }
-                Admit::Fault => {
-                    tracing::error!(?id, "the pool could not judge a received transaction");
-                }
-            }
-        }
-        if severs {
-            tracing::debug!(
-                ?id,
-                "a received transaction was malformed; closing the session"
+            let relayed: TxBlob = blob.clone().into();
+            let state = Arc::clone(&state);
+            door.offer(
+                blob,
+                arrival,
+                Box::new(move |admit| lock(&state).answered(admit, relayed)),
             );
-            session.close(CloseCause::new(CloseKind::SessionRefused));
         }
-        if parsed.is_empty() {
-            return;
-        }
-        let admitted: Vec<TxId> = to_stem
-            .iter()
-            .chain(to_fluff.iter())
-            .map(|(tx, _)| *tx)
-            .collect();
-        tracing::debug!(
-            ?id,
-            fluff,
-            admitted = admitted.len(),
-            known = parsed.len() - admitted.len(),
-            txs = TxId::measured_list(&admitted).as_deref(),
-            "transactions received"
-        );
-        self.post(Cmd::Arrived {
-            source: connection_id(id),
-            parsed,
-            stem: to_stem,
-            fluff: to_fluff,
-            taken,
-        });
     }
 
     fn txpool_complement(
@@ -195,63 +281,115 @@ impl RelayOwner for Port {
         _taken: Taken,
     ) {
         let known: Vec<TxId> = request.hashes.into_iter().map(TxId::from_bytes).collect();
-        let txs = self.pool.complement(&known);
-        // A pool can hold more than one 2002 may carry, so the complement
-        // goes as batches under the cap. The flag is left at the inherited
-        // reply's value: the C++ handler never set it, and the field
-        // zero-initialises to false (stem).
-        for txs in complement_batches(txs, complement_budget()) {
-            let reply = Message::NewTransactions(NewTransactions {
-                txs,
-                padding: Vec::new(),
-                dandelionpp_fluff: false,
-            });
-            if let Err(refused) = session.send(&reply) {
-                tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
-                return;
-            }
+        let (txs, more) = first_batch(self.pool.complement(&known), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+        // One request, one answer: the asker asks again, naming what it now
+        // holds, for the next batch.
+        let reply = Message::ResponseTxpoolComplement(ResponseTxpoolComplement { txs, more });
+        if let Err(refused) = session.send(&reply) {
+            tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
         }
     }
 
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+        self.post(Cmd::Refill {
+            session: session.clone(),
+            reply,
+            taken,
+        });
+    }
+
     fn on_established(&self, session: &Established) {
+        let door = self.pool.session(session.id());
+        lock(&self.doors).insert(session.id().get(), door);
         self.post(Cmd::Established(session.clone()));
     }
 
     fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {
+        // The door's drop takes the session's waiting offers with it.
+        lock(&self.doors).remove(&facts.id.get());
         self.post(Cmd::Closed(facts.id));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{complement_batches, COMPLEMENT_ENTRY};
+    use shekyl_levin::{
+        PortableMap, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
+        CAP_RESPONSE_TXPOOL_COMPLEMENT,
+    };
+    use shekyl_wire::transaction::MAX_TX_SIZE;
 
-    #[test]
-    fn an_empty_complement_is_one_empty_batch() {
-        assert_eq!(
-            complement_batches(Vec::new(), 1024),
-            vec![Vec::<Vec<u8>>::new()]
-        );
+    use super::first_batch;
+
+    fn stored_len(txs: &[Vec<u8>], more: bool) -> u64 {
+        let answer = ResponseTxpoolComplement {
+            txs: txs.to_vec(),
+            more,
+        };
+        u64::try_from(answer.store().expect("stores").len()).expect("fits")
     }
 
-    /// Every transaction once, in order, and no batch over the budget.
     #[test]
-    fn a_complement_over_the_budget_is_split_in_order() {
+    fn an_empty_complement_is_one_empty_answer_with_nothing_more() {
+        assert_eq!(first_batch(Vec::new(), 1024), (Vec::new(), false));
+    }
+
+    /// The bug this replaces: the batch was filled against the cap less a
+    /// guessed 1,024-byte envelope, so a legal transaction within 1,024
+    /// bytes of `MAX_TX_SIZE` was left out of every refill, silently. Now a
+    /// transaction of exactly `MAX_TX_SIZE` is carried, and the answer the
+    /// encoder writes for it is exactly the cap.
+    ///
+    /// Red edit: take any envelope allowance off the cap in `first_batch`.
+    #[test]
+    fn a_largest_transaction_is_carried_in_an_answer_of_exactly_the_cap() {
+        let largest = vec![0xA5; MAX_TX_SIZE];
+        let (batch, more) = first_batch(vec![largest.clone()], CAP_RESPONSE_TXPOOL_COMPLEMENT);
+        assert_eq!(batch, vec![largest]);
+        assert!(!more);
+        assert_eq!(stored_len(&batch, more), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+        assert_eq!(stored_len(&batch, true), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+    }
+
+    /// One answer's worth, in order, no answer over the cap, and `more`
+    /// exactly when a transaction one answer could carry was left. The
+    /// answer the encoder writes is within the cap.
+    /// Red edit: say `more` only when the next transaction does not fit, so
+    /// a smaller one after it is sent out of order.
+    #[test]
+    fn a_complement_over_the_cap_answers_its_first_batch_and_says_more() {
         let txs: Vec<Vec<u8>> = (0..10u8).map(|n| vec![n; 100]).collect();
-        let budget = 3 * (100 + COMPLEMENT_ENTRY);
-        let batches = complement_batches(txs.clone(), budget);
-        assert_eq!(batches.len(), 4, "3 + 3 + 3 + 1");
-        for batch in &batches {
-            let used: usize = batch.iter().map(|tx| tx.len() + COMPLEMENT_ENTRY).sum();
-            assert!(used <= budget, "a batch of {used} bytes over {budget}");
-        }
-        assert_eq!(batches.concat(), txs);
+        let budget = ResponseTxpoolComplementSize::EMPTY
+            .with(100)
+            .with(100)
+            .with(100)
+            .encoded_len();
+        let (batch, more) = first_batch(txs.clone(), budget);
+        assert_eq!(
+            stored_len(&batch, more),
+            budget,
+            "the counter is the encoder"
+        );
+        assert_eq!(batch, txs[..3].to_vec());
+        assert!(more);
+        let (rest, more) = first_batch(txs[3..].to_vec(), budget);
+        assert_eq!(rest, txs[3..6].to_vec());
+        assert!(more);
+        let (last, more) = first_batch(txs[9..].to_vec(), budget);
+        assert_eq!(last, txs[9..].to_vec());
+        assert!(!more);
     }
 
+    /// A blob no answer can carry is left out and is not `more`: the asker
+    /// would otherwise ask for ever.
+    /// Red edit: count the uncarriable blob as more.
     #[test]
-    fn a_blob_no_batch_can_carry_is_left_out() {
+    fn a_blob_no_answer_can_carry_is_left_out_and_is_not_more() {
         let txs = vec![vec![1u8; 10], vec![2u8; 5000], vec![3u8; 10]];
-        let batches = complement_batches(txs, 1000);
-        assert_eq!(batches, vec![vec![vec![1u8; 10], vec![3u8; 10]]]);
+        let cap = ResponseTxpoolComplementSize::EMPTY.with(1000).encoded_len();
+        assert_eq!(
+            first_batch(txs, cap),
+            (vec![vec![1u8; 10], vec![3u8; 10]], false)
+        );
     }
 }

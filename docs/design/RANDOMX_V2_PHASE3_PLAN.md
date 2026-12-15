@@ -14,17 +14,17 @@
 | Fork pin | `external/randomx-v2` at `aaafe71` (v2.0.1) — the library miners run; the byte-for-byte parity target for the Hole-1 gate (§7). `external/randomx` (v1) was the **outgoing** consensus path at this plan's pin; 3c deleted the configured CMake target / consensus linkage. The gitlink at `102f8acf` remains in `.gitmodules`. |
 | Working branch | `feat/randomx-v2-genesis-cutover` (off `dev`). |
 | Scope | Consensus PoW cutover only: v1-C → v2-Rust for verification, CryptoNight removed from the consensus path, genesis flipped to RandomX v2. See §1. |
-| Originally out of scope — **all LANDED** (as of 2026-09-15) | (a) RPC-payment subsystem deletion — **LANDED** (wallet2 cutover; §1.2 #1). (b) `rx-slow-hash.c` **deleted in PR #235** (2026-07, with the whole v1 machinery); `slow-hash.c` **deleted 2026-09-15** (wallet2 gone; CN-KDF callers were test-only). (c) `IPowSchema` / `pow_registry` / `RX_BLOCK_VERSION` **deleted 2026-09-15** (Phase 4; dispatch is `hash_pow_randomx`). (d) `shekyl_pow_randomx_v2_seedheight` FFI export — the §5 reopening criterion **fired and closed in PR #235** (the export + `…_next_seedheight` landed with the Rust seed-epoch port; the C++ schedule half was deleted). (e) Worst-case per-hash latency gate — **discharged by the test-regime hardening runtime-mode change** (2026-07): T6 adversarial-ratio (≤5.0× − noise-margin per-recipe, in-mode hard gate) runs weekly in `randomx-v2-adversarial-ratio.yml`, and the T5 ≤3.0× median-latency gate runs on the daily cron in `randomx-v2-differential.yml`. |
+| Originally out of scope — **all LANDED** (as of 2026-09-15) | (a) RPC-payment subsystem deletion — **LANDED** (wallet2 cutover; §1.2 #1). (b) `rx-slow-hash.c` **deleted in PR #235** (2026-07, with the whole v1 machinery); `slow-hash.c` **deleted 2026-09-15** (wallet2 gone; CN-KDF callers were test-only). (c) `IPowSchema` / `pow_registry` / `RX_BLOCK_VERSION` **deleted 2026-09-15** (Phase 4; dispatch is `hash_pow_randomx`). (d) `shekyl_pow_randomx_v2_seedheight` FFI export — the §5 reopening criterion **fired and closed in PR #235** (the export + `…_next_seedheight` landed with the Rust seed-epoch port; the C++ schedule half was deleted). (e) Worst-case per-hash latency gate — **discharged by the test-regime hardening runtime-mode change** (2026-07): T6 adversarial-ratio (≤5.0× − noise-margin per-recipe, in-mode hard gate) runs weekly in `randomx-v2-adversarial-ratio.yml`, and the T5 median-latency gate runs on the daily cron in `randomx-v2-differential.yml` (wired at ≤3.0×; UPDATE 2026-12-13: the live budget is ≤4.0×, §9, derivation on `LATENCY_RATIO_BUDGET`). |
 
 ## 0. Why this document exists
 
 Per [`05-system-thinking.mdc`](../../.cursor/rules/05-system-thinking.mdc)
 "specification first, code second" and
-[`26-sub-pr-design-discipline.mdc`](../../.cursor/rules/26-sub-pr-design-discipline.mdc),
+[`126-sub-pr-design-discipline.mdc`](../../.cursor/rules/126-sub-pr-design-discipline.mdc),
 this document is the design-doc-first step before any Phase 3 code. It
 exists because the cutover touches a consensus-rule boundary (the PoW
 hash a validating node computes for every block) and the
-[`20-rust-vs-cpp-policy.mdc`](../completed/RULE_20_RUST_VS_CPP.md)
+[`RULE_20_RUST_VS_CPP.md`](../completed/RULE_20_RUST_VS_CPP.md)
 C/Rust boundary, both of which the sub-PR discipline requires be
 specified, surveyed, and reviewer-mapped before implementation.
 
@@ -86,12 +86,12 @@ Each deferral carries an explicit reopening criterion per
    T6 adversarial-ratio runs weekly; T5 median-latency runs on the
    daily cron. *Reopen criterion:* discharged.
 
-### 1.3 Why `07-consensus-atomic-cutovers` does not bind
+### 1.3 Why `107-consensus-atomic-cutovers` does not bind
 
 This is a **pre-genesis** change: there is no live chain, no
 deployed validators, and no canonical block whose interpretation
 could diverge across nodes mid-cutover.
-[`07-consensus-atomic-cutovers.mdc`](../../.cursor/rules/07-consensus-atomic-cutovers.mdc)
+[`107-consensus-atomic-cutovers.mdc`](../../.cursor/rules/107-consensus-atomic-cutovers.mdc)
 exists to protect against intermediate split points leaving a *live*
 chain non-canonical; with no live chain its criterion 2
 ("indivisible under flag decomposition") is moot — and in fact 3a/3b
@@ -322,7 +322,7 @@ sticky-pin so the canonical cache survives LRU eviction. The eager
 derive is the **internal** prewarm the user direction sanctioned
 (prewarm is forbidden as *FFI surface*, not as Rust-internal
 behavior); moving canonical-cache management into Rust is the
-[`20-rust-vs-cpp-policy.mdc`](../completed/RULE_20_RUST_VS_CPP.md)
+[`RULE_20_RUST_VS_CPP.md`](../completed/RULE_20_RUST_VS_CPP.md)
 forward cut.
 
 ### 4.4 Latency-profile change (named explicitly)
@@ -395,8 +395,9 @@ is a 3c deliverable. Until then the C constants
    (§2.2) → `…_set_canonical`, as one coherent pair. `#else` retains
    the v1 legacy calls so the daemon is buildable both ways for the
    review window.
-5. Activate the per-PR average per-hash latency CI gate (≤3.0×, parent
-   §6 line 246).
+5. Activate the per-PR average per-hash latency CI gate (the step
+   named ≤3.0×, parent §6 line 246; UPDATE 2026-12-13: the live gate
+   is ≤4.0×, §9).
 
 ### 6.2 Reviewer map
 
@@ -535,7 +536,7 @@ exists.)
 |------|---------|---------|
 | Hole-1 C-full vs Rust-light parity (§7) | daily/weekly cron, the `full-parity` job (`full-parity` and `miner-kat` bins; daily 19 datasets, Monday all 32 corpus seeds) | the cutover invariant; **halt-on-red** |
 | 2g differential (light-vs-light) | per-PR | Rust verifier ≡ C v2 light |
-| Per-hash average latency ≤3.0× (T5, in-mode gate) | daily cron in the dedicated `runtime-modes` job, main + dev matrix; opt-in on dispatch (`runtime_modes` input) — wired by the runtime-mode change, 2026-07; interleaved same-process ratio — runner-noise-immune. Baseline recorded 2026-07-04: 1.817× on the committed runner class (budget holds, ~39% headroom); dev-hardware ~3.1× readings are a hardware artifact (no drift vs the 2g-close pin) — canonical record on `LATENCY_RATIO_BUDGET` | parent §6 line 246 |
+| Per-hash average latency ≤4.0× (T5, in-mode gate) | daily cron in the dedicated `runtime-modes` job, main + dev matrix; opt-in on dispatch (`runtime_modes` input) — wired by the runtime-mode change, 2026-07; interleaved same-process ratio — runner-noise-immune. Baseline recorded 2026-07-04: 1.817× on the committed runner class (against the then 3.0 budget, ~39% headroom); dev-hardware ~3.1× readings are a hardware artifact (no drift vs the 2g-close pin). UPDATE 2026-12-13: budget re-derived to 4.0 (worst `ubuntu-latest` class 3.61× × 1.10, one-decimal encoding). The T5 report's `cpu:` line names the host model — canonical record on `LATENCY_RATIO_BUDGET` | parent §6 line 246 |
 | Three-leg correctness `--mode=correctness` (rust ≡ C ≡ canonical) | per-PR at 16×8 sizing + daily cron at full 32×32 (x86, runtime-mode change) and per-PR on the native-arm lane (PR #239) | the 1024 canonical pins, all three legs |
 | Concurrent byte-equality + RSS ceiling (T7/T8, `--mode=concurrent`) | daily cron in the `runtime-modes` job, main + dev matrix; opt-in on dispatch (first CI wiring — the §6.7.5/§6.8 deferral's last unwired runtime mode) | thread-safe verification under the daemon's multi-worker fanout; `(workers + 1) × 256 MiB + 128 MiB` × 1.10 RSS bound (2026-08 re-derivation for Arc reach-through residency — the original 640 MiB slot-only pin failed every daily cron from first execution; see the 2g plan's R1-D9 F4 Round-3 amendment) |
 | Adversarial worst-case ratio (T6, ≤5.0× − noise margin per recipe) | weekly cron + dispatch (`randomx-v2-adversarial-ratio.yml`, main + dev matrix; cadence amended from dispatch-only per the M3 citation in that file) | verification-DoS bound on crafted programs |

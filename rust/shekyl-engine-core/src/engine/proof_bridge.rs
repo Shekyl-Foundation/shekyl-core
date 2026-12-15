@@ -114,8 +114,8 @@ fn rederive_proof_secrets(
     vout_index: u64,
 ) -> Result<shekyl_crypto_pq::output::ProofSecrets, KeyEngineError> {
     let combined_ss = recover_combined_ss(
-        local.keys.view_sk.as_canonical_bytes(),
-        local.keys.ml_kem_dk.as_canonical_bytes(),
+        local.keys().view_sk.as_canonical_bytes(),
+        local.keys().ml_kem_dk.as_canonical_bytes(),
         &ciphertext.x25519,
         &ciphertext.ml_kem,
     )?;
@@ -136,7 +136,7 @@ pub(crate) fn generate_inbound_proof(
     }
     Ok(tx_proof::generate_inbound_proof(
         &req.network_id,
-        local.keys.view_sk.as_canonical_bytes(),
+        local.keys().view_sk.as_canonical_bytes(),
         &req.txid,
         &req.address_bytes,
         &req.message,
@@ -162,7 +162,7 @@ pub(crate) fn generate_reserve_proof(
     }
     Ok(reserve_proof::generate_reserve_proof(
         &req.network_id,
-        local.keys.spend_sk.as_canonical_bytes(),
+        local.keys().spend_sk.as_canonical_bytes(),
         &req.address_bytes,
         &req.message,
         &entries,

@@ -11,6 +11,10 @@ file — and a fix is proposed there, awaiting a ruling.
 `npipe://` and no `uds://` external form — and the client-side peer check is
 **live and load-bearing on the self-hosted path**, a correction of the first
 form of that ruling, recorded in §8.1 as an error corrected by grounding.
+**WP-W5 landed:** the Windows release host (the matrix's MinGW row) builds
+and stages `shekyl-cli` and `shekyl-wallet-rpc`, the Windows archive and
+installer carry them, and the wallet stack's Windows tests and its two
+binaries' start gate the `Windows (MSVC)` job (§7, §8).
 **Verified against:** `shekyl-core` `dev` @ `fbd7e770a` (every claim
 re-anchored at file:line against that tree — see §2's drift note).
 **Re-anchored 2026-08-20** against `4f7098d26`, the WP-W2 tree, for every
@@ -19,8 +23,6 @@ re-anchored at file:line against that tree — see §2's drift note).
 **Decision authority:** Rick. Rulings recorded inline with dates.
 **Origin:** surfaced by PR #500 (C1/C2 install cutover), the first time
 `shekyl-cli` / `shekyl-wallet-rpc` were ever built for a Windows target.
-Tracked since as `docs/FOLLOWUPS.md` → "Rust wallet stack: no Windows
-support".
 
 ---
 
@@ -36,10 +38,9 @@ support".
 > `shekyl_win_sec::free_bytes_available`. **The reasoning below is still why
 > this was a design round rather than a `cfg` sweep — that judgement was
 > correct and is the reason the port exists at all — but read it as history.**
-> What remains unbuilt is everything *after* compilation: nothing is built for
-> Windows through CMake (`BuildRust.cmake` still skips it, deliberately, per
-> §8's WP-W5), so staging, `install()` and the archive layout are unverified
-> and Windows release archives still carry the daemon and no wallet.
+> Everything *after* compilation is WP-W5's: the release matrix
+> (`rust/xtask/matrix.toml`) builds and stages both binaries for both Windows
+> hosts, and the Windows archive and installer carry them.
 
 The Rust wallet stack does not compile for Windows. That is easy to
 misread as a `cfg` sweep. It is not: three of the four blocking sites are
@@ -184,11 +185,13 @@ reader looking), so it is corrected rather than left standing.
 ### The named pipe is better than the Unix path we have, not merely equivalent
 
 - **The DACL is applied atomically at creation** via `SECURITY_ATTRIBUTES` in
-  `CreateNamedPipe`. The UDS path binds
-  ([`server.rs:320`](../../rust/shekyl-wallet-rpc/src/server.rs)) and *then*
-  chmods ([`:324`](../../rust/shekyl-wallet-rpc/src/server.rs)) — a real
-  pre-chmod window, which the code's own comment concedes and mitigates by
-  parenting the socket in a 0700 directory. The pipe has no window to mitigate.
+  `CreateNamedPipe`. The UDS path reaches the same property by order: the
+  listeners' shared bind
+  ([`listen/socket.rs`](../../rust/shekyl-rpc-transport/src/listen/socket.rs)
+  `bind_owner_only_socket`) binds, narrows the socket to 0600, and only then
+  listens, so a connect before the narrowing is refused (Rick, 2026-11-22).
+  Its 0700 directory stays the containment, since BSD-derived systems may not
+  enforce a socket's mode on connect. The pipe needs no ordering.
 - **Peer identity is retrievable** (`GetNamedPipeClientProcessId`,
   `ImpersonateNamedPipeClient`). The Unix path does not use `SO_PEERCRED`, so
   this is capability we do not currently have.
@@ -509,9 +512,13 @@ supply-chain surface.
 
 ### WP-D10 — the build gate comes off last
 
-`cmake/BuildRust.cmake` skips the Rust binaries for Windows targets. That gate
-is removed in the slice that makes them build, not before — a half-ported
-wallet that compiles is worse than an honest skip.
+The Windows rows of the release matrix (`rust/xtask/matrix.toml`) name the
+wallet binaries only from the slice that makes them build and gates them on
+Windows (WP-W5), not before — a half-ported wallet that compiles is worse than
+an honest skip. WP-W5 has landed: the release row, `x86_64-w64-mingw32`,
+names all four binaries. The MSVC row is CI's native build, never shipped,
+and links the daemon and the tunnel; the job runs the wallet's binaries from
+its tests' own build.
 
 ## 6. Scope, and what this does not change
 
@@ -603,34 +610,40 @@ verifiable.** What is not is *integration into the crates that carry TLS*.
   than maintaining them** (`delete-the-duplicate-dont-synchronize-it`). P-8
   now exercises what ships.
 
-- **Full-closure gate — the Windows runner.** The `Windows (MSVC, daemon)` job
-  has the pinned toolchain and a native C compiler, so it is the only place a
-  TLS-carrying crate compiles for Windows at all. Two steps live there:
+- **Full-closure gate — the Windows runner.** The `Windows (MSVC)` job has
+  the pinned toolchain and a native C compiler, so it is the only place a
+  TLS-carrying crate compiles for Windows at all. Its wallet steps, all
+  blocking:
 
-  - **`WP-W1: shekyl-win-sec compiles for Windows`** — blocking. The crate has
-    no `ring` in its graph and is verified locally too, so a failure is a real
+  - **`WP-W1: shekyl-win-sec compiles for Windows`**. The crate has no `ring`
+    in its graph and is verified locally too, so a failure is a real
     regression rather than an environment artifact.
-  - **`WP-W5 scouting: remaining Windows errors + pipe e2e`** — `continue-on-error`,
-    **informational by design and named as such**, the standing form of the
-    one-shot scouting run this section used to plan. It does not gate, because
-    the port is deliberately incomplete until WP-W5 and a red would only
-    restate what WP-D10 already says. **WP-W5 flips `continue-on-error` off in
-    the slice that makes it pass — that flip is the gate.** Until then its
-    output is read by a human.
+  - **The clippy step's workspace lane**, which compiles the `cfg(windows)`
+    arms of `shekyl-wallet-rpc` and `shekyl-cli` — the named-pipe listener
+    seam and the verified dial — that no Linux box can compile (their graphs
+    reach `ring`), and WP-D9's `GetDiskFreeSpaceExW` half.
+  - **`The wallet stack's tests (Windows)`**: `shekyl-engine-file`'s tests
+    (the atomic write, the keys-file lock and password rotation, every
+    Windows file primitive the wallet has) and the two end-to-end tests, the
+    self-hosted pipe under axum (P-10). Each runs whatever the others did,
+    each result lands in a table on the job summary, and a floor of passed
+    tests per command fails a run whose tests were filtered away.
+  - **`the wallet binaries start`**: each wallet binary the tests step built
+    (Cargo builds a package's binaries for its integration tests) answers
+    `--version` after its process hardening, so a binary that cannot load,
+    or a hardening step Windows refuses, fails the job. That is §8's smoke
+    test, at no build of its own: the MSVC row's release link stays the
+    daemon and the tunnel, as that build is never shipped.
 
-    Today it proves one thing outright: WP-D9's `GetDiskFreeSpaceExW` half is
-    compiled *somewhere*, which no Linux runner can do. **As of WP-W2** it is
-    also the only compiler that sees the `cfg(windows)` arms of
-    `shekyl-wallet-rpc` and `shekyl-cli`, and once the check passes it runs
-    the two end-to-end tests — the first execution anywhere of the
-    self-hosted pipe under axum (P-10). Same `continue-on-error`, same
-    ending event.
+  The release host's MinGW cross build is the depends workflow's
+  `x86_64-w64-mingw32` leg, which checks the shipped four binaries'
+  hardening and import-library names.
 
-  The distinction matters because this round has spent two commits on gates
-  that passed while checking nothing. A permanently non-blocking step is that
-  antipattern unless its non-blocking-ness is deliberate, documented, and has a
-  named event that ends it. All three hold here; the `dalek_ff_group` step in
-  `rust-audit-test.yml` is the existing precedent.
+  The wallet tests ran non-blocking (`continue-on-error`) until WP-W5, with
+  WP-W5 named as the event that ended it: a non-blocking step is a gate that
+  passes while checking nothing unless its non-blocking-ness is deliberate,
+  documented and has a named end. That step found the mandatory keys-file
+  lock (WINDOWS_WALLET_PROBE_SHEET.md §4.3) before it gated.
 
 ## 8. Slicing (ratified after the §7 scouting run)
 
@@ -640,7 +653,7 @@ verifiable.** What is not is *integration into the crates that carry TLS*.
 | WP-W2 | WP-B1/WP-B2 named-pipe listener + client, WP-D1 naming, WP-D3 mitigations **1, 2 and 3**, WP-D6 DACL; **plus WP-W3's peer check at the dial and WP-W4's seed file (WP-B3 / WP-D8)** — both folded in 2026-08-20, see below | the security boundary; the bulk of the work. **Read §8.1 first** — three of the five error sites delete rather than port, and one required decision (the parse surface) is invisible to the compiler. **Cut 2026-08-20, self-hosted only.** Gate asymmetry, stated: the `shekyl-win-sec` half is checked, clippy'd, doc'd and probed for a Windows target; the `cfg(windows)` arms in `shekyl-wallet-rpc` / `shekyl-cli` are seen by no compiler until the Windows runner's scouting step (§7) |
 | WP-W3 | WP-D4 peer checks (owner SID + integrity) and WP-D5 refusal | **Folded into WP-W2, 2026-08-20.** There is no external path to ship it on, and the self-hosted path needs it (§8.1) — one dial site, one check, live. Not a separate slice because "ships with, never after" collapsed into "is part of" |
 | WP-W4 | WP-B3 seed-file DACL | **Folded into WP-W2, 2026-08-20** (the task that cut WP-W2 included WP-B3). Policy in WP-D8; probe P-16 |
-| WP-W5 | Remove the WP-D10 build gate; Windows CI builds and smoke-tests both binaries; FOLLOWUPS entry closed | the gate comes off only here. Owns the `continue-on-error` flip on the scouting step (§7) — not flipped blind in WP-W2, because nothing on the Linux box can observe the arms it guards |
+| WP-W5 | Remove the WP-D10 build gate; Windows CI builds and smoke-tests both binaries; FOLLOWUPS entry closed | **LANDED** — the release row names the wallet binaries, the installer carries them, the wallet tests and the binaries' start gate (§7). The gate comes off only here. Owns the `continue-on-error` flip on the scouting step (§7) — not flipped blind in WP-W2, because nothing on the Linux box can observe the arms it guards |
 
 **WP-W3 does not float — and as of 2026-08-20 it does not exist apart from
 WP-W2.** The first form of this paragraph said WP-D3 makes the client-side
@@ -650,11 +663,9 @@ amendment gives, so a WP-W2 without it would put a named-pipe client in the
 tree that sends a wallet password before verifying who owns the pipe — on the
 default path, not an opt-in one.
 
-Sequencing note: WP-W5 is what actually restores a Windows wallet to release
-archives, and until it lands the Windows release story is unchanged from
-PR #500 — daemon yes, wallet no. The Windows CI job is currently named
-`Windows (MSVC, daemon)` and covers the daemon's crates alone;
-**WP-W5 owns renaming it back** and re-adding the wallet binaries.
+Sequencing note: WP-W5 restores a Windows wallet to the release archive and
+the installer, and the Windows CI job is `Windows (MSVC)` again, covering the
+wallet stack beside the daemon's crates.
 
 ## 8.1 WP-W2 preamble — what the scouting runs actually found
 
@@ -695,12 +706,12 @@ scatter the platform boundary across a file whose job is the serve loop.
 This is the part that a `cfg`-split-everything reflex gets wrong, and it is
 wrong three times out of four:
 
-- **`restrict_socket_perms` — no Windows counterpart, because its reason is
-  gone.** Its own doc comment states the case: applied *after* `bind`, with a
-  0700 parent making the pre-chmod window unreachable. `CreateNamedPipe` takes
-  `SECURITY_ATTRIBUTES` **at creation** — the atomicity WP-Q1 was partly decided
-  on. There is no post-creation step to port. The function does not gain a
-  Windows arm; it ceases to exist on that platform.
+- **The Unix socket's narrowing — no Windows counterpart, because there is no
+  step to order.** On Unix the socket is bound, narrowed to 0600, and only
+  then listens (`bind_owner_only_socket`), so no connect lands at a wider
+  mode. `CreateNamedPipe` takes `SECURITY_ATTRIBUTES` **at creation** — the
+  atomicity WP-Q1 was partly decided on. The narrowing does not gain a Windows
+  arm; it does not exist on that platform.
 - **`private_socket_dir` — all three of its jobs are subsumed or absent.**
   Access control moves to the DACL; collision-avoidance to the per-spawn
   name (pid + spawn counter, WP-D1 — an earlier form of this sentence said

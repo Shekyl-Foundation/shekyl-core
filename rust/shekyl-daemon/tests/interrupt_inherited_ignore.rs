@@ -31,17 +31,16 @@ use shekyl_daemon_config::Platform;
 
 /// The child's working directory. Set only when this binary is the child.
 const CHILD_DIR: &str = "SHEKYL_TEST_INTERRUPT_CHILD_DIR";
-/// The child's admin RPC port. Its bind is the sign that the stop owner is
+/// The child's view RPC port. Its bind is the sign that the stop owner is
 /// installed: the start owns the stop triggers before the RPC listens.
 const CHILD_PORT: &str = "SHEKYL_TEST_INTERRUPT_CHILD_PORT";
 
 /// The line the start announces when `SIGINT` was `SIG_IGN`.
-const IGNORED_LINE: &str =
-    "Ctrl-C is off because the program that started this node asked for it. \
+const IGNORED_LINE: &str = "Ctrl-C is off because the program that started shekyld asked for it. \
      Stop it with SIGTERM or the service stop.";
 
-/// How long the RPC may take to listen.
-const RPC_READY: Duration = Duration::from_secs(120);
+/// How long the RPC may take to listen: the daemon's start.
+const RPC_READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
 /// How long a queued announcement may take to reach the log after the RPC
 /// is up.
 const LINE_ON_DISK: Duration = Duration::from_secs(10);
@@ -72,7 +71,7 @@ fn run_child_if_requested() {
         "off",
         "--tor",
         "off",
-        "--rpc-admin-listen",
+        "--rpc-view-listen",
         listen.as_str(),
         "--data-dir",
         data_dir.to_str().expect("a UTF-8 path"),
@@ -112,7 +111,7 @@ fn run_child_if_requested() {
 /// A daemon child, its directory and its port.
 struct Node {
     child: Child,
-    dir: tempfile::TempDir,
+    dir: shekyl_os_account::test_fixture::FixtureDir,
     port: u16,
 }
 
@@ -120,8 +119,9 @@ impl Node {
     /// Start this test binary again as `test_name`, with `SIGINT` set to
     /// `SIG_IGN` when `ignored` and to `SIG_DFL` otherwise. Returns once
     /// the RPC accepts a connection.
+    #[allow(unsafe_code)]
     fn start(test_name: &str, ignored: bool) -> Self {
-        let dir = tempfile::tempdir().expect("a directory");
+        let dir = shekyl_os_account::test_fixture::tempdir().expect("a directory");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

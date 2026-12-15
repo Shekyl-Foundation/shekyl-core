@@ -139,9 +139,6 @@ pub const TABLE_CLASSES: &[(&str, AccumulatorClass)] = &[
     ("output_amounts", AccumulatorClass::SetShaped),
     ("output_to_leaf", AccumulatorClass::SetShaped),
     ("output_txs", AccumulatorClass::SetShaped),
-    ("pool_blob", AccumulatorClass::Excluded),
-    ("pool_header", AccumulatorClass::Excluded),
-    ("pool_meta", AccumulatorClass::Excluded),
     ("properties", AccumulatorClass::Small),
     ("rule_set_in_force", AccumulatorClass::Small),
     ("spent_keys", AccumulatorClass::SetShaped),
@@ -205,7 +202,7 @@ pub enum SetShapedInsert {
 /// wrong on one of that table's two write sites.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SetShapedContract {
-    /// LMDB table name (`SHEKYL_LMDB_TABLES` spelling).
+    /// The table name, as `schema.rs` declares it.
     pub name: &'static str,
     /// Delete-path exposure of the stored element.
     pub delete: SetShapedDelete,
@@ -214,7 +211,7 @@ pub struct SetShapedContract {
 }
 
 impl SetShapedContract {
-    /// Lookup by LMDB name.
+    /// Lookup by table name.
     #[must_use]
     pub fn for_table(name: &str) -> Option<Self> {
         SET_SHAPED_CONTRACTS

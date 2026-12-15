@@ -189,7 +189,7 @@ impl SupportRoster {
         members: impl IntoIterator<Item = (PCanonicalId, K)>,
     ) -> Result<Self, DrawableEpochError> {
         let mut offered: Vec<(PCanonicalId, K)> = members.into_iter().collect();
-        offered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        offered.sort_unstable_by_key(|a| a.0);
         if let Some(twice) = offered.windows(2).find(|w| w[0].0 == w[1].0) {
             return Err(DrawableEpochError::DuplicateSupportMember {
                 persona: twice[0].0,
@@ -311,7 +311,7 @@ impl DrawableEpoch {
         }
 
         let mut offered: Vec<(PCanonicalId, K)> = receipt_keys.into_iter().collect();
-        offered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        offered.sort_unstable_by_key(|a| a.0);
         if let Some(twice) = offered.windows(2).find(|w| w[0].0 == w[1].0) {
             return Err(DrawableEpochError::DuplicateReceiptKey {
                 persona: twice[0].0,

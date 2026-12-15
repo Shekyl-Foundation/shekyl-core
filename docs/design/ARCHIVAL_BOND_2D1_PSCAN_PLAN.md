@@ -9,7 +9,7 @@ closes `TM-3`; cross-reference table marks what 2d-1 can/can't address) — for 
 terminal-bond predicate exists (`Release` + Full-retirement) with `W` single-sourced from
 config for production; the cover output's *form* is verified-covered (no recovery carve-out;
 FA-6 false-negative-free modulo negligible KEM decap) and its sender corrected to the
-**principal**. Rounds accrete in this one doc. **Process rule:** `26-sub-pr-design-discipline.mdc`
+**principal**. Rounds accrete in this one doc. **Process rule:** `126-sub-pr-design-discipline.mdc`
 (firewall-load-bearing — getting the isolation boundary wrong is a privacy break, not
 a refactor, so the boundary is decided *first* and the rest derived from it).
 
@@ -140,12 +140,18 @@ defer is right** — both as I first framed them are wrong:
   or (b) the cold-start/cover analysis shows the scan-timing channel meaningfully narrows
   `P`'s anonymity set beyond what the **network** and **funder-scope** seams already cover.
   Filed, named, swappable — not silently dropped.
+- **REOPENED 2026-12-08 by criterion (a)** (Rick's ruling, `CRYPTO_AUDIT.md` §8, `CA-8c`). T8
+  (`THREAT_MODEL_WALLET.md`, 2026-12-03) defines the attacker who times the wallet's CPU without
+  reading its files or memory, so timing without memory is in scope. The persona scan's discovery
+  work becomes fixed-work under `CA-8c`, owned by the wallet lane with this design. The
+  constant-rate ownership work the same ruling chose for the principal scan (`CA-8a`) is the pattern:
+  the scan queues, and fixed slots do the work.
 
 So 2d-1 reuses the scanner's primitives (`GuaranteedViewPair`, `Scanner`,
 `scan_output_recover`) with `P`'s keys; isolates **state and the fetch layer** (per-`P`
-fetch-everything `BlockSource`); does the **CT compare + the swappable extractor seam**;
-and defers constant-time-everything behind that seam. This is the boundary the rest
-derives from.
+fetch-everything `BlockSource`); does the **CT compare + the swappable extractor seam**,
+behind which the discovery work is fixed-work (`CA-8c`, the reopening above); and defers
+execution isolation. This is the boundary the rest derives from.
 
 ### DQ2 — the two readers are *not* the same scan (split confirmed at source)
 
@@ -322,7 +328,7 @@ residency, its funding outputs out of the re-scan set. Two things to pin:
 | --- | --- | --- |
 | **SP-0** | The **per-`P` `BlockSource` trait** (fetch-everything; *no* selective-request or shared-buffer method exists) — the DQ1 keystone | 2d-1 ships a local impl; 2d-2 swaps Arti underneath, untouched |
 | **SP-1** | `GuaranteedViewPair`-from-`ArchivalPKeys` adapter + a `P`-scan over the scanner's pure primitives | reuse `GuaranteedScanner`/`scan_output_recover`; **immune variant** (DQ7); no scanner fork |
-| **SP-1a** | The **CT ownership compare** + the per-output **extractor seam** (trait; CT-no-early-exit impl is a drop-in swap) | DQ1 third option — do the cheap part now, defer the perf tax behind the seam |
+| **SP-1a** | The **CT ownership compare** + the per-output **extractor seam** (trait; CT-no-early-exit impl is a drop-in swap) | DQ1 third option, the cheap part first; the discovery work behind the seam is fixed-work (`CA-8c`, reopened 2026-12-08; the wallet lane's, `CRYPTO_AUDIT.md` §8) |
 | **SP-2** | The sealed `P`-scan **cursor** (StakingBlock-class; new version const) | DQ4; separate from `BlockchainTip`; no rollback path (DQ2 c1) |
 | **SP-3** | **Dual extractor** over one block-iteration: view-key funding outputs (a) + public bond-post match (b) | DQ2; cursor at reconcile-grade finality |
 | **SP-4** | The **per-epoch `P`-earnings-inflow accrual** (reader-a output `C_min` consumes) — from **confirmed** outputs only | DQ3/DQ7; `AccrualRecord`-modeled |
@@ -331,9 +337,11 @@ residency, its funding outputs out of the re-scan set. Two things to pin:
 | **SP-7** | The **funding-side completeness gate** — a typed `CoverDiscovery` so cold-start re-fund is gated on header-root-verified absence, never on a withheld block | closes `TM-3`; root-anchored cursor; surface, don't auto-re-fund |
 
 **Scan-timing posture (DQ1, resolved — the third option, not a Round-1 binary):** Round 1
-does the **CT ownership compare** + the **swappable no-early-exit extractor seam** (SP-1a),
-and **defers** constant-time-everything + execution isolation behind that seam under a
-rule-21 reopen (shared-cloud staking-as-a-service, or a cover/cold-start anonymity finding).
+does the **CT ownership compare** + the **swappable no-early-exit extractor seam** (SP-1a).
+Behind that seam the discovery work is **fixed-work**: `CA-8c` reopened the deferral by
+criterion (a) on 2026-12-08 (`CRYPTO_AUDIT.md` §8), with `CA-8a`'s constant-rate ownership
+work as the pattern. **Execution isolation** stays deferred under a rule-21 reopen
+(shared-cloud staking-as-a-service, or a cover/cold-start anonymity finding).
 The catastrophic side-channel family (signing) is separately verified CT-and-guarded, so no
 2d-1 action there.
 
@@ -495,29 +503,29 @@ pub trait OutputExtractor {
 /// `recovered_spend.ct_eq(&self.primary_spend)` (subtle), replacing the plain `!=`.
 pub struct FaFastExtractor { /* GuaranteedViewPair-backed */ }
 
-/// DEFERRED (rule-21 reopen): runs the full per-output path on EVERY output (no
-/// early exit) — closes the pre-filter timing channel at the all-wallet perf cost.
-/// Satisfies the SAME trait — a one-line swap, no caller change.
-// pub struct CtNoEarlyExitExtractor { ... }   // not built until a co-tenancy target reopens
+/// REQUIRED by CA-8c (reopened 2026-12-08, CRYPTO_AUDIT.md §8): the discovery work is
+/// fixed-work — the full per-output path on EVERY output (no early exit), closing the
+/// pre-filter timing channel at the all-wallet perf cost. Satisfies the SAME trait — a
+/// one-line swap, no caller change. Not yet built: the wallet lane's, with the seam.
+// pub struct CtNoEarlyExitExtractor { ... }
 ```
 
 **Enforcement point:** two. (a) `GuaranteedViewPair` is the only type the `P`-scan's
 constructor accepts — variant choice by construction. (b) The CT *compare* is unconditional
-(no argument for a variable-time `!=` on a secret bit); the CT *everything* impl is gated
-behind the trait, so the deferral is a swap, and the architecture (the thing expensive to
+(no argument for a variable-time `!=` on a secret bit); the fixed-work impl sits behind
+the trait, so moving to it is a swap, and the architecture (the thing expensive to
 retrofit) is pinned today.
 
 **Build status (refines the seam decision):** SP-1 (the `GuaranteedViewPair`-only adapter)
 landed in PR #195 and the **CT compare** in PR #194 (`subtle::ct_eq` in the shared scanner).
-The **`OutputExtractor` seam itself is deferred *with* the CT-everything impl it exists to
-enable** (rule-21) — not built now. Reasoning: the seam is a refactor of the *shared*
-scanner's per-output path whose only purpose is to make a **rule-21-deferred** swap cheap;
-building it now is pre-provisioning flexibility for a maybe-never trigger, which
+The **`OutputExtractor` seam is not built ahead of the impl it exists to enable**: the seam
+is a refactor of the *shared* scanner's per-output path whose only purpose is that swap, and
+building it for a trigger that had not fired would pre-provision flexibility, which
 [`21-reversion-clause-discipline`](../../.cursor/rules/21-reversion-clause-discipline.mdc)
-and [`70-modular-consensus`](../../.cursor/rules/70-modular-consensus.mdc) (no speculative
-scaffolding) say to avoid. When a co-tenancy target reopens the CT-everything tax, the seam
-and its impl land together — the re-architecture cost is real but paid against a real target,
-not pre-paid. The CT compare (the correct-now half) did *not* wait on the seam.
+and [`170-modular-consensus`](../../.cursor/rules/170-modular-consensus.mdc) (no speculative
+scaffolding) say to avoid. `CA-8c` is the real target (criterion (a), 2026-12-08): the seam
+and the fixed-work impl land together, owned by the wallet lane (`CRYPTO_AUDIT.md` §8). The CT
+compare (the correct-now half) did *not* wait on the seam.
 
 ---
 
@@ -731,7 +739,7 @@ DQ5/DQ6). Two refinements over the sketch above, with their rationale:
 
 **PR-B (remaining SP-5):** the driving P-scan **task** + injectable cadence (`ScanSchedule`);
 the **new sealed P-isolated cursor/inflow persistence** (the write-discipline: persist outputs
-→ seal cursor; rule-42 schema + version const — the genesis-freeze-sensitive surface that
+→ seal cursor; rule-142 schema + version const — the genesis-freeze-sensitive surface that
 motivated the split); `PFundingInflow` finalization at epoch-close; `Engine::start_pscan`
 wiring; and the DQ8 retirement/union-shrink reading consensus `W`. `block_source` and `inflow`
 keep their transient `#[allow(dead_code)]` until that task wires them.
@@ -746,7 +754,7 @@ points on the file-backed engine (`engine/pscan/start.rs`): `Engine::start_pscan
 (the auto-start lifecycle call — a staker gets its P-scan at production settings, a non-staker
 gets `Ok(None)`) and `Engine::start_pscan` (the on-demand entry, mirroring `start_refresh`;
 `NoStakeEngine` for a non-staker). Both run `PScanConfig::production()` at
-`DEFAULT_PSCAN_CADENCE` (60 s; rule-75 rationale + bounds on the constant); the
+`DEFAULT_PSCAN_CADENCE` (60 s; rule-175 rationale + bounds on the constant); the
 config-injectable seam stays `pub(crate)` as `start_pscan_with` for tests. The `PScanHandle`
 is **embedder-held, not engine-held**: the running task's store holds a strong engine arc, so
 engine-held storage would make the pair immortal; embedder-held makes "close stops the task"
@@ -1078,11 +1086,11 @@ independent gates that the `pending_releases` precedent only *looked* fused:
   argument is unchanged); no deployed
   wallet (RC tags included) has ever persisted
   a v1 `.wallet.pscan`, so nothing reads v1 forward → **no migration code**.
-- *The version number* is gated on **rule-42's snapshot guard** — a post-merge `.snap` diff forces
+- *The version number* is gated on **rule-142's snapshot guard** — a post-merge `.snap` diff forces
   the paired constant to move in the same PR (mechanical, persistence-independent). `pending_releases`
   needed no bump only because it rode v1's *creating* PR (a fresh `+` const line — a new, not a
   changed, version); this is a post-merge amend, so the bump is **forced**. It also honestly marks
-  the real `height → verified-frontier` shape change. No rule-42 escape was taken: suppressing the
+  the real `height → verified-frontier` shape change. No rule-142 escape was taken: suppressing the
   guard to preserve a "true amend" would weaken a mechanical, self-documenting invariant on
   sealed funds-bearing state to save one integer — a bad trade.
 
@@ -1114,7 +1122,7 @@ in-memory, per-session match set would be structurally absent exactly when SP-R0
 is also the *superset*: it supports corroboration at observation-time **or** retire-time, so it
 does not bet on SP-R0's still-settling shape. The accrual accumulates matches inside the same
 all-or-nothing `ingest` commit as the funding deltas, and converts them to the state-shaped twin
-`BondPostRecord` at the seal (rule 18, like the cursor/accrual split).
+`BondPostRecord` at the seal (rule 118, like the cursor/accrual split).
 
 **The match set is the most privacy-sensitive field in `PScanState`.** It is `P`'s
 persona-activity history (id × height × post-kind) — the exact thing the firewall keeps
@@ -1231,9 +1239,9 @@ not as work for it.
 
 ### What stays deferred (seam in place)
 
-- **Constant-time-everything** (the `CtNoEarlyExitExtractor` impl behind SP-1a) +
-  **execution isolation** — rule-21 reopen on a shared-cloud staking-as-a-service target or
-  a cover/cold-start anonymity finding (Round 0 DQ1).
+- **Execution isolation** — rule-21 reopen on a shared-cloud staking-as-a-service target or
+  a cover/cold-start anonymity finding (Round 0 DQ1). The fixed-work discovery behind SP-1a
+  (the `CtNoEarlyExitExtractor` impl) is not deferred: `CA-8c` requires it (§SP-1a above).
 - **The Arti transport** behind `BlockSource` (SP-0 interface pinned; impl is 2d-2).
 - **The `bonded_slots`/`p_slot` GC action** (2d-2 consumes `PReconcileSet`).
 - **The `archival_reorg_depth_blocks` funding-visibility lag** as a cold-start sequencing

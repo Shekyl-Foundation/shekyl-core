@@ -70,7 +70,8 @@ const LINUX_SERVICE_RENDEZVOUS: &str = "/run/shekyl";
 /// constant and requires the rc.d script to create it.
 const FREEBSD_SERVICE_RENDEZVOUS: &str = "/var/run/shekyl";
 
-/// macOS, created by the installer.
+/// macOS (`contrib/packaging/macos/shekyld-install`). The launch-recipe
+/// gate reads this constant and requires the installer to create it.
 const MACOS_SERVICE_RENDEZVOUS: &str = "/Library/Application Support/Shekyl";
 
 /// The fixed rendezvous directory for `os` (`std::env::consts::OS`), or
@@ -98,12 +99,39 @@ pub fn service_rendezvous() -> Option<PathBuf> {
     fixed_service_rendezvous(std::env::consts::OS).map(PathBuf::from)
 }
 
+/// The key under `HKEY_LOCAL_MACHINE` that holds a Windows service's
+/// rendezvous records: one subkey per network ([`network_key`]), each
+/// writable by its own network's service alone (RT-W14 D3, ruled
+/// 2026-12-10). The installer creates them; the daemon checks its own.
+pub const RENDEZVOUS_KEY: &str = r"SOFTWARE\Shekyl\Rendezvous";
+
+/// `network`'s subkey of `rendezvous_key` ([`RENDEZVOUS_KEY`], or a test's
+/// own): the one composition the installer creates, the daemon publishes
+/// in and every client reads.
+#[must_use]
+pub fn network_key(rendezvous_key: &str, network: shekyl_network::Network) -> String {
+    format!(r"{rendezvous_key}\{}", network.name())
+}
+
+/// How the bytes at a service's record compare with the ones a publisher wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublishedBytes {
+    /// Nothing is published.
+    Clear,
+    /// The published bytes are the ones compared.
+    Same,
+    /// Something else is published.
+    Other,
+}
+
 /// Where a service's rendezvous record is: a file in the service's
 /// rendezvous directory on Linux, FreeBSD and macOS, and on Windows a value
-/// under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18): a local
+/// under its network's subkey of [`RENDEZVOUS_KEY`] (Rick, 2026-11-18): a local
 /// account can hold a world-readable file open without delete sharing and
 /// so block the service's publish, and nothing holds a registry value.
-/// [`Self::read`] is the one reader over both.
+/// [`Self::published_bytes`] compares what a publisher wrote, and
+/// [`crate::Present::record`] is how a client reads the bytes, after a
+/// presence check opened this place. Both go through one reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServiceRecordAt {
     /// A file.
@@ -130,7 +158,7 @@ impl ServiceRecordAt {
     }
 
     /// The registry value for `network_id` and `instance` under `key`
-    /// (`shekyl_win_sec::registry::RENDEZVOUS_KEY`, or a test's own).
+    /// (its network's [`network_key`], or a test's own).
     #[cfg(windows)]
     #[must_use]
     pub fn registry(
@@ -144,13 +172,30 @@ impl ServiceRecordAt {
         }
     }
 
+    /// How the bytes published here compare with `expected`, for the daemon
+    /// that wrote them: it removes the record on a clean stop only while
+    /// this is [`PublishedBytes::Same`]. The bytes themselves are not
+    /// returned. A client reads them through [`crate::Present::record`],
+    /// once a presence check opened this place.
+    ///
+    /// # Errors
+    ///
+    /// The record is there and could not be read.
+    pub fn published_bytes(&self, expected: &[u8]) -> std::io::Result<PublishedBytes> {
+        match self.read_through_presence()? {
+            None => Ok(PublishedBytes::Clear),
+            Some(held) if held == expected => Ok(PublishedBytes::Same),
+            Some(_) => Ok(PublishedBytes::Other),
+        }
+    }
+
     /// The record's bytes, or `None` when there is none.
     ///
     /// # Errors
     ///
     /// The record is there and could not be read (a denied read is not an
     /// absent node).
-    pub fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+    pub(crate) fn read_through_presence(&self) -> std::io::Result<Option<Vec<u8>>> {
         match self {
             Self::File(path) => match std::fs::read(path) {
                 Ok(bytes) => Ok(Some(bytes)),
@@ -175,24 +220,26 @@ impl std::fmt::Display for ServiceRecordAt {
     }
 }
 
-/// This machine's service record for `network_id` and `instance`: the file
-/// in [`service_rendezvous`], or on Windows the registry value.
+/// This machine's service record for `network` and `instance`: the file
+/// in [`service_rendezvous`], or on Windows the value under the network's
+/// subkey.
 #[must_use]
 pub fn service_record_at(
-    network_id: &[u8; crate::NETWORK_ID_LEN],
+    network: shekyl_network::Network,
     instance: &crate::Instance,
 ) -> Option<ServiceRecordAt> {
+    let network_id = network.network_id();
     #[cfg(windows)]
     {
         Some(ServiceRecordAt::registry(
-            shekyl_win_sec::registry::RENDEZVOUS_KEY,
-            network_id,
+            &network_key(RENDEZVOUS_KEY, network),
+            &network_id,
             instance,
         ))
     }
     #[cfg(not(windows))]
     {
-        service_rendezvous().map(|dir| ServiceRecordAt::file(&dir, network_id, instance))
+        service_rendezvous().map(|dir| ServiceRecordAt::file(&dir, &network_id, instance))
     }
 }
 
@@ -541,7 +588,10 @@ mod tests {
 mod service_directories {
     use std::path::PathBuf;
 
-    use super::{fixed_service_rendezvous, service_record_at, service_rendezvous, ServiceRecordAt};
+    use super::{
+        fixed_service_rendezvous, network_key, service_record_at, service_rendezvous,
+        PublishedBytes, ServiceRecordAt, RENDEZVOUS_KEY,
+    };
     use crate::Instance;
 
     /// Every platform's directory is the ruled one (`RPC_CHANNEL.md`
@@ -565,18 +615,25 @@ mod service_directories {
     }
 
     /// This machine's record is the file in the platform's directory on
-    /// Linux, FreeBSD and macOS, and the value under the rendezvous key on
-    /// Windows. Red edit: return the file on Windows, and a reader there
-    /// looks for a record nothing publishes.
+    /// Linux, FreeBSD and macOS, and on Windows the value under its
+    /// network's subkey of the rendezvous key, one subkey per network.
+    /// Red edits: return the file on Windows, and a reader there looks for
+    /// a record nothing publishes; or read the shared key, which another
+    /// network's service could write.
     #[test]
     fn this_machine_s_record_is_the_file_or_the_registry_value() {
-        let network_id = [7u8; crate::NETWORK_ID_LEN];
-        let at = service_record_at(&network_id, &Instance::Default);
+        let network = shekyl_network::Network::Testnet;
+        let network_id = network.network_id();
+        let at = service_record_at(network, &Instance::Default);
+        assert_eq!(
+            network_key(RENDEZVOUS_KEY, network),
+            r"SOFTWARE\Shekyl\Rendezvous\testnet"
+        );
         #[cfg(windows)]
         assert_eq!(
             at,
             Some(ServiceRecordAt::registry(
-                shekyl_win_sec::registry::RENDEZVOUS_KEY,
+                r"SOFTWARE\Shekyl\Rendezvous\testnet",
                 &network_id,
                 &Instance::Default
             ))
@@ -600,10 +657,15 @@ mod service_directories {
         std::fs::create_dir_all(&dir).unwrap();
         let network_id = [1u8; crate::NETWORK_ID_LEN];
         let at = ServiceRecordAt::file(&dir, &network_id, &Instance::Default);
-        assert_eq!(at.read().unwrap(), None);
+        assert_eq!(at.read_through_presence().unwrap(), None);
         let path = super::service_record_path(&dir, &network_id, &Instance::Default);
         std::fs::write(&path, b"record").unwrap();
-        assert_eq!(at.read().unwrap().as_deref(), Some(&b"record"[..]));
+        assert_eq!(
+            at.read_through_presence().unwrap().as_deref(),
+            Some(&b"record"[..])
+        );
+        assert_eq!(at.published_bytes(b"record").unwrap(), PublishedBytes::Same);
+        assert_eq!(at.published_bytes(b"other").unwrap(), PublishedBytes::Other);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

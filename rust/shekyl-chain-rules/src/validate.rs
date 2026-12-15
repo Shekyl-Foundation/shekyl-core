@@ -77,7 +77,7 @@ use crate::rules::tx::{H1, H10, H11, H14, H15, H16, H17, H18, H19, H21, H22, H3,
 use crate::rules::tx_against::{judge_reference, judge_signatures, I7, L1};
 use crate::rules::tx_bond::judge_bond_post;
 use crate::rules::tx_emission::{J19, J20, J22, J24};
-use crate::rules::tx_emission_against::judge_emission_claim;
+use crate::rules::tx_emission_against::{judge_emission_claim, EmissionProofs};
 use crate::rules::tx_extra::{I19, I20};
 use crate::rules::tx_inputs::{I1, I14, I16, I4, I5, I6, I8, I9, J11, J12, J28};
 use crate::rules::{self, FormContext};
@@ -297,13 +297,9 @@ fn slot_rows(
         .map(|(n, tx)| (TxSlot::Listed(n), tx));
     let mut verified = Vec::with_capacity(candidate.transactions.len());
     for (slot, tx) in core::iter::once(miner).chain(listed) {
-        match judge_slot_stateless(tx, slot, rule_set, network, references, coverage) {
-            Ok(reference) => {
-                if slot != TxSlot::Miner {
-                    verified.push(reference);
-                }
-            }
-            Err(refused) => return Err(refused),
+        let reference = judge_slot_stateless(tx, slot, rule_set, network, references, coverage)?;
+        if slot != TxSlot::Miner {
+            verified.push(reference);
         }
     }
     rules::run_form::<H19>(&FormContext::new(candidate, rule_set), coverage)?;
@@ -359,96 +355,6 @@ pub fn judge_slot_stateless(
         coverage.insert(<H19 as rules::Rule>::ROW);
     }
     Ok(verified)
-}
-
-/// What a transaction's whole stateless judgement at [`TxSlot::Lone`]
-/// established — the pool's (DRS-E5 PR-b; the review of #1102, S1), and
-/// CEN-M8's cache. Only [`judge_lone_stateless`] constructs one.
-///
-/// The judgement is a function of the transaction's bytes, the rule set,
-/// the network the signatures bound, and the claim the chain made for its
-/// reference: the transaction's hash commits to every byte (the prunable
-/// hash and the PQC-auth component included), so a pass for one hash, under
-/// one rule set, on one network, against one claim stays the answer for as
-/// long as all four do. The pool keeps it beside
-/// each held transaction and judges again only the view-bound half
-/// (`tx_against`, and the policy) while the chain moves under it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StatelessPass {
-    txid: shekyl_types::TxHash,
-    rule_set: RuleSet,
-    network: NetworkId,
-    proven: Option<VerifiedReference>,
-    coverage: RuleCoverage,
-}
-
-impl StatelessPass {
-    /// What the proof was verified against, for `tx_against`'s comparison;
-    /// `None` when the judgement verified no reference (its reference had
-    /// no claim, or the class carries no proof).
-    #[must_use]
-    pub const fn proven(&self) -> Option<VerifiedReference> {
-        self.proven
-    }
-
-    /// The rows the judgement recorded.
-    #[must_use]
-    pub const fn coverage(&self) -> RuleCoverage {
-        self.coverage
-    }
-
-    /// Whether this pass is still `tx`'s judgement under `rule_set` on
-    /// `network` against `claims`: the same transaction, the same rule set,
-    /// the same network, and the claim its reference has now is the one the
-    /// proof was verified against — or it had none then and has none now.
-    #[must_use]
-    pub fn holds_under(
-        &self,
-        tx: &Transaction,
-        rule_set: &RuleSet,
-        network: &NetworkId,
-        claims: &ReferenceClaims,
-    ) -> bool {
-        let now = crate::rules::tx_against::proof_reference(tx).and_then(|reference| {
-            claims
-                .get(&reference)
-                .map(|claim| VerifiedReference { reference, claim })
-        });
-        self.rule_set == *rule_set
-            && self.network == *network
-            && self.proven == now
-            && self.txid == tx.txid_parts().hash
-    }
-}
-
-/// [`judge_slot_stateless`] at [`TxSlot::Lone`], as a [`StatelessPass`] —
-/// or `prior` itself when it [still holds](StatelessPass::holds_under), and
-/// nothing is verified again: no signature, no range proof, no FCMP++
-/// proof. `form` never passes a prior: a block's proofs are verified in
-/// its own judgement (`E5-Q8`).
-///
-/// # Errors
-///
-/// The refusal, at `Lone`.
-pub fn judge_lone_stateless(
-    tx: &Transaction,
-    rule_set: &RuleSet,
-    network: &NetworkId,
-    claims: &ReferenceClaims,
-    prior: Option<&StatelessPass>,
-) -> Verdict<StatelessPass> {
-    if let Some(pass) = prior.filter(|pass| pass.holds_under(tx, rule_set, network, claims)) {
-        return Ok(*pass);
-    }
-    let mut coverage = RuleCoverage::EMPTY;
-    let proven = judge_slot_stateless(tx, TxSlot::Lone, rule_set, network, claims, &mut coverage)?;
-    Ok(StatelessPass {
-        txid: tx.txid_parts().hash,
-        rule_set: *rule_set,
-        network: *network,
-        proven,
-        coverage,
-    })
 }
 
 /// The view-bound stage: judge a [`StructurallyValid`] against the chain it
@@ -657,7 +563,7 @@ pub fn validate_with_memo<'id, V: ChainView<'id>>(
     let weights = Weights::derive(medians, cx.candidate(), &mut coverage);
 
     // The reward chain (slice 7 commits 5 and 9): F14 refuses a block over
-    // twice the median, F14b prices the penalised reward, F16 splits it,
+    // the block-weight limit, F14b prices the penalised reward, F16 splits it,
     // F17 splits the listed fees, G11/G13 state the accrual and the burn,
     // F18 holds the coinbase to the two miner legs, G12 advances the
     // supply — one sequence after the medians, in the C++'s order
@@ -799,13 +705,18 @@ pub fn tx_form(tx: &Transaction, slot: TxSlot, _rule_set: &RuleSet) -> Verdict<R
     //    `check_outs_valid` (H7) and before `check_money_overflow` (H9).
     //    I20 is `TxScope::Coinbase` and records as vacuous on every listed
     //    slot.
+    //    I4 (the input cap) sits immediately before H3 (`ICD-R11`), so a
+    //    transaction over the cap is named by the cap. It hides nothing: the
+    //    cap is the weight limit's own maximum, so every transaction I4
+    //    refuses is also over H3, and H3 already runs ahead of the shape rows.
+    //    The cheaper check runs first.
     // 2. Class shape (H20–H22), then H19's BP+ layout. A transaction that
     //    fails its shape and an input-path row is named by the shape: a
     //    proof-less bond post is H21, not "fewer than two outputs". That is
-    //    also where the C++ caller runs these arms
-    //    (`ver_non_input_consensus`, then `ver_mixed_ct_semantics`, then
-    //    `check_tx_inputs`). Pulling I1 or I4 ahead of H21 would hide the
-    //    class failure. H19's verification half is `form`'s block fold
+    //    also where the C++ caller ran these arms. I1 stays in band 3 for
+    //    this reason: a transaction under two outputs is not implied by any
+    //    band-1 row, so pulling I1 ahead of H21 would hide the class failure.
+    //    H19's verification half is `form`'s block fold
     //    (`rules::range_proof`), which records the row once the batch has
     //    decided, so this call stays unrecorded: a pass here is the layout
     //    alone.
@@ -819,15 +730,12 @@ pub fn tx_form(tx: &Transaction, slot: TxSlot, _rule_set: &RuleSet) -> Verdict<R
     //    emission statics J19, J20, J22, J24 (the vin's parse, the slot's
     //    key, the signable hash and the reward commit set, after H22 has
     //    required the shape — the C++ emission arm's byte-only checks, in
-    //    its order; `rules::tx_emission`). The cap does not have to precede
-    //    the shape rules to bound proof work: `form` runs the H19 batch after
-    //    every slot's `tx_form`, and I15 runs in `form` (`judge_proofs`),
-    //    so I4 has already refused.
-    judge_tx!(cx, coverage; H1, H3, H4, H7, I19, I20, H9, H10, H11, H14, H15, H16, H17, H18);
+    //    its order; `rules::tx_emission`).
+    judge_tx!(cx, coverage; H1, I4, H3, H4, H7, I19, I20, H9, H10, H11, H14, H15, H16, H17, H18);
     judge_tx!(cx, coverage; H21, H22);
     rules::run_tx_unrecorded::<H19>(&cx)?;
     judge_tx!(
-        cx, coverage; I1, I4, I5, I6, I8, I9, I14, I16, J11, J12, J28, J19, J20, J22, J24
+        cx, coverage; I1, I5, I6, I8, I9, I14, I16, J11, J12, J28, J19, J20, J22, J24
     );
     Ok(coverage)
 }
@@ -871,6 +779,28 @@ pub fn tx_against<'id, V: ChainView<'id>>(
     verified: Option<VerifiedReference>,
     attempt: FormAttempt,
 ) -> Result<Verdict<RuleCoverage>, Fault<V::Fault>> {
+    Ok(
+        judge_against(tx, slot, view, rule_set, network, verified, attempt, None)?
+            .map(|pass| pass.coverage()),
+    )
+}
+
+/// [`tx_against`]'s body, with the kept proofs [`judge_lone_against`](crate::judge_lone_against)
+/// hands J25.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "tx_against's seven and the kept proofs"
+)]
+pub(crate) fn judge_against<'id, V: ChainView<'id>>(
+    tx: &Transaction,
+    slot: TxSlot,
+    view: &V,
+    rule_set: &RuleSet,
+    network: &NetworkId,
+    verified: Option<VerifiedReference>,
+    attempt: FormAttempt,
+    kept: Option<&EmissionProofs>,
+) -> Result<Verdict<crate::lone::AgainstPass>, Fault<V::Fault>> {
     // The rule set reaches the archival rows here: J15's reorg cap and
     // settlement schedule, J16's current epoch at the connecting height
     // (`judge_bond_post`), J23's close heights and J25's schedule
@@ -928,16 +858,20 @@ pub fn tx_against<'id, V: ChainView<'id>>(
     // context and the statics' operands (J25), then the fee inputs' FCMP++
     // proof as I15's over the `ToKey` subset (J26). Before the signatures,
     // as the C++ verifies the claim before `verify_transaction_pqc_auth`.
-    match judge_emission_claim(&cx, view, rule_set, reference.as_ref(), &mut coverage)? {
-        Ok(()) => {}
-        Err(refused) => return Ok(Err(refused)),
-    }
+    let claim_proofs =
+        match judge_emission_claim(&cx, view, rule_set, reference.as_ref(), kept, &mut coverage)? {
+            Ok(claim_proofs) => claim_proofs,
+            Err(refused) => return Ok(Err(refused)),
+        };
     // The signature sequence (CEN-I17/I18) and the proofs (I15, J26, J27's
     // verify) ran in `form` — nothing they read is the chain's
     // (2026-10-16). What this stage holds for them is above: the context
     // the chain yields, compared with the claim the proof was verified
     // under.
-    Ok(Ok(coverage))
+    Ok(Ok(crate::lone::AgainstPass::from_judgement(
+        coverage,
+        claim_proofs,
+    )))
 }
 
 #[cfg(test)]

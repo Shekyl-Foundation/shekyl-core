@@ -12,14 +12,15 @@
 //! the server (rewrite-plan pin: the RPC surface is UI-free).
 
 use serde_json::{json, Value};
+use shekyl_rpc_types::operator::{Command, TXID};
 use shekyl_wallet_rpc::types::{SubmitPendingTxResult, SubmitVerdictView};
 
 use super::{format_amount, format_amount_str, require_open};
 use crate::outcome::CommandResult;
 use crate::rpc_client::{RpcError, RpcSession};
 
-/// The handle fields of a `build_pending_tx`-shaped success (`transfer` and
-/// `stake_in` share this contract shape) that the confirm/submit flow needs.
+/// The handle fields of a `build_pending_tx`-shaped success (`transfer`'s
+/// contract shape) that the confirm/submit flow needs.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BuiltPendingTx {
     pub id: String,
@@ -198,7 +199,7 @@ fn discard_reservation(rpc: &RpcSession, pending_tx_id: &str) {
              later send reports insufficient funds)",
             &e,
         );
-        eprintln!("{}", reported.message);
+        crate::err_line!("{}", reported.message);
     }
 }
 
@@ -227,12 +228,16 @@ pub fn cmd_transfers(
 pub(crate) fn show_transfers(val: &Value) {
     let transfers = val.get("transfers").and_then(|v| v.as_array());
     let Some(transfers) = transfers.filter(|a| !a.is_empty()) else {
-        println!("No transfers.");
+        crate::out_line!("No transfers.");
         return;
     };
-    println!(
+    crate::out_line!(
         "{:<10} {:<12} {:>16} {:>12} {:>8}  Id",
-        "Direction", "State", "Amount", "Fee", "Block"
+        "Direction",
+        "State",
+        "Amount",
+        "Fee",
+        "Block"
     );
     for t in transfers {
         print_transfer_row(t);
@@ -244,30 +249,31 @@ pub(crate) fn show_submit(val: &Value) {
         Ok(result) => {
             let tx_hash = result.tx_hash;
             match result.verdict {
-                SubmitVerdictView::Accepted => println!("Transaction submitted: {tx_hash}"),
-                SubmitVerdictView::AlreadyInPool => println!(
+                SubmitVerdictView::Accepted => crate::out_line!("Transaction submitted: {tx_hash}"),
+                SubmitVerdictView::AlreadyInPool => crate::out_line!(
                     "Transaction already in the network's pool (an earlier submit went \
                      through): {tx_hash}"
                 ),
                 SubmitVerdictView::AlreadyInChain => match result.confirmed_height {
-                    Some(h) => println!(
+                    Some(h) => crate::out_line!(
                         "Transaction already confirmed on chain (at block {h}): \
                          {tx_hash}"
                     ),
-                    None => println!("Transaction already confirmed on chain: {tx_hash}"),
+                    None => crate::out_line!("Transaction already confirmed on chain: {tx_hash}"),
                 },
             }
             if !result.verdict_saved {
-                eprintln!(
+                crate::err_line!(
                     "Warning: the send went out and stands, but the wallet could not save \
                      the daemon's answer (see the wallet log). The next save writes it; if \
-                     the wallet stops first, `tx alarm` lists this send when it reopens."
+                     the wallet stops first, `{}` lists this send when it reopens.",
+                    Command::TxAlarm.words()
                 );
             }
         }
         Err(_) => {
             let tx_hash = val.get("tx_hash").and_then(|v| v.as_str()).unwrap_or("?");
-            println!("Transaction submitted (verdict not recognized): {tx_hash}");
+            crate::out_line!("Transaction submitted (verdict not recognized): {tx_hash}");
         }
     }
 }
@@ -297,11 +303,11 @@ fn print_transfer_row(t: &Value) {
     let fee = format_amount_str(s("fee"));
     let height = format_height(t);
     let id = listed_tx_id(t);
-    println!("{direction:<10} {state:<12} {amount:>16} {fee:>12} {height:>8}  {id}");
+    crate::out_line!("{direction:<10} {state:<12} {amount:>16} {fee:>12} {height:>8}  {id}");
     // An UNSPENDABLE row (PL-D3 §6.2) carries why; print it beside the row
     // so the user sees the failure where the money is listed (rule 82).
     if let Some(reason) = t.get("unspendable_reason").and_then(|v| v.as_str()) {
-        println!(
+        crate::out_line!(
             "{:<10} received but unspendable: {}",
             "",
             unspendable_reason_text(reason)
@@ -379,8 +385,8 @@ pub fn cmd_get_tx_note(rpc: &RpcSession, txid: &str) -> CommandResult {
 
 pub(crate) fn show_note(val: &Value) {
     match val.get("note").and_then(|v| v.as_str()) {
-        Some(note) => println!("{note}"),
-        None => println!("No note stored for this transaction."),
+        Some(note) => crate::out_line!("{note}"),
+        None => crate::out_line!("No note stored for this transaction."),
     }
 }
 
@@ -398,10 +404,10 @@ pub fn cmd_set_tx_note(rpc: &RpcSession, txid: &str, note: &str) -> CommandResul
 
 pub(crate) fn show_note_stored(val: &Value) {
     match val.get("note").and_then(|v| v.as_str()) {
-        Some(stored) => println!("Note stored: {stored}"),
+        Some(stored) => crate::out_line!("Note stored: {stored}"),
         // Unreachable through this CLI (the parser requires a non-empty
         // note), but the wire allows a clearing write — echo it honestly.
-        None => println!("Note cleared."),
+        None => crate::out_line!("Note cleared."),
     }
 }
 
@@ -437,28 +443,65 @@ fn report_refusal(rpc: &RpcSession, context: &str, e: &RpcError) -> crate::outco
 
 /// The daemon's refusal cause (`-29106`'s `cause`, `row` beside a
 /// consensus refusal) in words a user can act on.
+///
+/// `ended` is present only on a resend. Absent means a submit: this
+/// command discards the reservation, so nothing of the attempt remains.
+/// `ended: false` means the resend left the send held, so the remedy must
+/// not tell the user to build another payment while this one can still land.
 fn refusal_words(data: &Value) -> Option<String> {
     let cause = data.get("cause")?.as_str()?;
-    Some(match cause {
-        "double_spend_conflict" => "the network already has a transaction spending one of \
-             its inputs — an earlier send of yours, or one from another copy of this wallet. \
-             Refresh and check your history before sending again"
-            .to_owned(),
-        "fee_too_low" => "the fee is below what the network accepts now; build it again".to_owned(),
-        "malformed" => {
-            "the daemon could not accept the transaction as built; build it again".to_owned()
+    let held = data.get("ended").and_then(Value::as_bool) == Some(false);
+    let fact = match cause {
+        "double_spend_conflict" => {
+            "the network already has a transaction spending one of \
+             its inputs — an earlier send of yours, or one from another copy of this wallet"
         }
-        "stale_root" | "reference_too_recent" | "reference_not_found" => {
-            "the block the transaction was built against cannot be used now; build it again"
-                .to_owned()
+        "fee_too_low" => "the fee is below what the network accepts now",
+        "malformed" => "the daemon could not accept the transaction as built",
+        "stale_root" => {
+            "the block this transaction was built against is no longer one the \
+             daemon can use"
         }
-        "consensus_rule" => match data.get("row").and_then(Value::as_str) {
-            Some(row) => format!("the chain refuses it under consensus rule {row}"),
-            None => "the chain refuses it under a consensus rule".to_owned(),
-        },
-        "unrecognized" => "the daemon refused it for a reason this wallet does not know".to_owned(),
+        "reference_too_recent" | "reference_not_found" => {
+            "the daemon has not reached the block this transaction was built against yet"
+        }
+        "consensus_rule" => {
+            let named = match data.get("row").and_then(Value::as_str) {
+                Some(row) => format!("the chain refuses it under consensus rule {row}"),
+                None => "the chain refuses it under a consensus rule".to_owned(),
+            };
+            return Some(format!("{named}. {}", refusal_remedy(cause, held)));
+        }
+        "unrecognized" => "the daemon refused it for a reason this wallet does not know",
         _ => return None,
-    })
+    };
+    Some(format!("{fact}. {}", refusal_remedy(cause, held)))
+}
+
+/// What the user should do next. A held send is one a resend left in
+/// progress (`ended: false`).
+fn refusal_remedy(cause: &str, held: bool) -> &'static str {
+    if held {
+        match cause {
+            "reference_too_recent" | "reference_not_found" => {
+                "The wallet will offer this same transaction again once the daemon has caught \
+                 up. Do not send this payment again yourself"
+            }
+            _ => {
+                "This send is still in progress and its funds stay locked. Do not send this \
+                 payment again"
+            }
+        }
+    } else {
+        match cause {
+            "reference_too_recent" | "reference_not_found" => {
+                "Nothing was sent. Wait until the daemon has caught up, then build the payment \
+                 again"
+            }
+            "double_spend_conflict" => "Refresh and check your history before sending again",
+            _ => "Build the payment again",
+        }
+    }
 }
 
 /// `tx alarm`: the held sends that need your decision (A19).
@@ -481,14 +524,14 @@ pub fn cmd_tx_resend(rpc: &RpcSession, txid: &str) -> CommandResult {
 
 pub(crate) fn show_tx_alarm(val: &Value) {
     let Some(sends) = val.as_array() else {
-        println!("(the wallet's answer was not a list)");
+        crate::out_line!("(the wallet's answer was not a list)");
         return;
     };
     if sends.is_empty() {
-        println!("No sends need your decision.");
+        crate::out_line!("No sends need your decision.");
         return;
     }
-    println!("Sends that need your decision:");
+    crate::out_line!("Sends that need your decision:");
     for send in sends {
         let id = send.get("id").and_then(Value::as_str).unwrap_or("?");
         let height = send
@@ -508,17 +551,18 @@ pub(crate) fn show_tx_alarm(val: &Value) {
             "bytes-missing" => "the wallet has no saved copy to resend",
             _ => "(a reason this version does not know)",
         };
-        println!("  {id}  sent at height {height}: {why}");
+        crate::out_line!("  {id}  sent at height {height}: {why}");
     }
-    println!(
-        "Resend one with `tx resend <id>` (the same transaction, offered again), or give it \
-         up with `tx abandon <id>`."
+    crate::out_line!(
+        "Resend one with `{}` (the same transaction, offered again), or give it up with `{}`.",
+        Command::TxResend { txid: TXID }.words(),
+        Command::TxAbandon { txid: TXID }.words()
     );
 }
 
 pub(crate) fn show_abandoned(_val: &Value) {
-    println!("Send abandoned: the wallet has given up on it.");
-    println!(
+    crate::out_line!("Send abandoned: the wallet has given up on it.");
+    crate::out_line!(
         "Its funds stay locked until the network is confirmed to have \
          dropped it — and if the network confirms it after all, the \
          send shows as confirmed again."
@@ -548,6 +592,54 @@ mod tests {
         assert!(row.contains("CEN-J15"), "{row}");
         assert_eq!(refusal_words(&json!({"detail": "x"})), None);
     }
+
+    /// A submit discards the reservation, so every refusal says to build
+    /// again (after waiting, when the daemon has not reached the block).
+    /// A resend that leaves the send held (`ended: false`) does not: a
+    /// stale root stays locked, and a daemon that has not caught up gets
+    /// the same transaction offered again by the wallet.
+    #[test]
+    fn a_held_resend_does_not_ask_for_a_second_payment() {
+        let submit_stale =
+            refusal_words(&json!({"verdict": "rejected", "cause": "stale_root"})).expect("worded");
+        assert!(
+            submit_stale.contains("Build the payment again"),
+            "{submit_stale}"
+        );
+        let held_stale =
+            refusal_words(&json!({"verdict": "rejected", "cause": "stale_root", "ended": false}))
+                .expect("worded");
+        assert!(held_stale.contains("funds stay locked"), "{held_stale}");
+        assert!(
+            !held_stale.contains("Build the payment again"),
+            "{held_stale}"
+        );
+
+        let submit_behind =
+            refusal_words(&json!({"verdict": "rejected", "cause": "reference_too_recent"}))
+                .expect("worded");
+        assert!(
+            submit_behind.contains("build the payment again"),
+            "{submit_behind}"
+        );
+        let held_behind = refusal_words(
+            &json!({"verdict": "rejected", "cause": "reference_too_recent", "ended": false}),
+        )
+        .expect("worded");
+        assert!(
+            held_behind.contains("offer this same transaction again"),
+            "{held_behind}"
+        );
+        assert!(
+            !held_behind.contains("Build the payment again"),
+            "{held_behind}"
+        );
+        let held_unknown = refusal_words(
+            &json!({"verdict": "rejected", "cause": "reference_not_found", "ended": false}),
+        )
+        .expect("worded");
+        assert_eq!(held_behind, held_unknown);
+    }
     use crate::resolve::FeePriority;
     use serde_json::json;
 
@@ -566,8 +658,8 @@ mod tests {
     /// CONTENT_GEN_MISMATCH on submit, leaving the reservation live), and
     /// the refusal MUST carry the reservation id so the abort path can
     /// release it — the `Discardable` arm is the type-level statement that
-    /// there is a live reservation to clean up. `transfer` and `stake_in`
-    /// both flow through this parse.
+    /// there is a live reservation to clean up. `transfer` flows through
+    /// this parse.
     #[test]
     fn missing_required_fields_refuse_with_the_discardable_id() {
         let missing_gen = json!({ "pending_tx_id": "42", "fee": "700" });

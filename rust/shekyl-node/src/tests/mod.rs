@@ -26,10 +26,54 @@ mod producer;
 fn config_at(dir: &Path) -> DaemonConfig {
     dev_config(dir, &[])
 }
+/// The descriptor soft limit this test process runs under, at least: the
+/// hard limit when that is lower. Measured on macOS (soft limit 256 by
+/// default): the suite's parallel threads exhausted 256 descriptors and one
+/// node's transport runtime failed to start (`EMFILE`); one thread at 256,
+/// or every thread at 4096, passed.
+#[cfg(unix)]
+const IN_PROCESS_NODES_DESCRIPTORS: u64 = 4096;
+
+/// Every node a test opens stands in for a daemon, which has its own process
+/// and its own descriptor table, and sizes its inbound ceiling from the soft
+/// limit it observes and never raises (`shekyl-p2p`'s `descriptors`). Here
+/// the suite's nodes share this one process's table, so the process holds
+/// enough for the nodes running at once: the soft limit is raised once, to
+/// [`IN_PROCESS_NODES_DESCRIPTORS`] or the hard limit, never lowered. A
+/// refusal fails the test that asked, naming the limits.
+fn in_process_nodes_share_one_descriptor_table() {
+    #[cfg(unix)]
+    {
+        static RAISED: std::sync::Once = std::sync::Once::new();
+        RAISED.call_once(|| {
+            use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+            let now = getrlimit(Resource::Nofile);
+            let want = now.maximum.map_or(IN_PROCESS_NODES_DESCRIPTORS, |hard| {
+                hard.min(IN_PROCESS_NODES_DESCRIPTORS)
+            });
+            if now.current.is_some_and(|soft| soft < want) {
+                setrlimit(
+                    Resource::Nofile,
+                    Rlimit {
+                        current: Some(want),
+                        maximum: now.maximum,
+                    },
+                )
+                .unwrap_or_else(|e| {
+                    panic!("raise the descriptor soft limit from {now:?} to {want}: {e}")
+                });
+            }
+        });
+    }
+}
+
 /// A network plan with no connectors: an in-process node binds nothing and
 /// dials nothing, whatever the configuration declares. The address file
-/// sits under the data directory, as the daemon's plan puts it.
+/// sits under the data directory, as the daemon's plan puts it. Every node
+/// a test opens takes its plan here, so this is where the process makes
+/// room for the nodes it holds ([`in_process_nodes_share_one_descriptor_table`]).
 fn test_plan(config: &DaemonConfig) -> NetworkPlan {
+    in_process_nodes_share_one_descriptor_table();
     NetworkPlan {
         network_id: [0; 16],
         seeds: None,
@@ -69,6 +113,7 @@ fn open_at(dir: &Path, stop: Arc<dyn Fn() + Send + Sync>) -> Node {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: stop,
         plan: test_plan(&config),
     })
@@ -77,9 +122,16 @@ fn open_at(dir: &Path, stop: Arc<dyn Fn() + Send + Sync>) -> Node {
 /// A regtest node mining to [`mining_address`] at difficulty one, with
 /// `extra` options, once its first template is posted.
 fn open_posted(dir: &Path, extra: &[&str]) -> Node {
+    open_posted_to(
+        dir,
+        &mining_address(shekyl_address::Network::Regtest),
+        extra,
+    )
+}
+/// [`open_posted`] mining to `address`.
+fn open_posted_to(dir: &Path, address: &str, extra: &[&str]) -> Node {
     std::fs::create_dir_all(dir).expect("dir");
-    let address = mining_address(shekyl_address::Network::Regtest);
-    let mut args = vec!["--mine-address", address.as_str(), "--dev-difficulty", "1"];
+    let mut args = vec!["--mine-address", address, "--dev-difficulty", "1"];
     args.extend(extra);
     let config = config_on(dir, "regtest", &args);
     let node = Node::open(OpenArgs {
@@ -88,6 +140,7 @@ fn open_posted(dir: &Path, extra: &[&str]) -> Node {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })
@@ -114,6 +167,10 @@ fn a_runtime() -> tokio::runtime::Runtime {
 /// difficulty one, and submit it. Waits for the next template first,
 /// so the block extends the current tip.
 fn mine_one(node: &Node, above: u64) -> BlockHash {
+    mine_block(node, above).hash()
+}
+/// [`mine_one`], answering the block it connected.
+fn mine_block(node: &Node, above: u64) -> shekyl_wire::Block {
     use shekyl_daemon_rpc::mining_methods::{block_submit, block_template};
     let handles = node.handles();
     let started = std::time::Instant::now();
@@ -129,19 +186,44 @@ fn mine_one(node: &Node, above: u64) -> BlockHash {
             }
         }
     };
+    let block = shekyl_wire::Block::from_bytes(&reply.body.0).expect("the template decodes");
     let made = a_runtime()
         .block_on(block_submit(
             &*handles.door,
             shekyl_rpc_types::wire::block::BlockBody { body: reply.body },
         ))
         .expect("it connects");
-    BlockHash::from_bytes(made.hash.to_bytes())
+    assert_eq!(
+        BlockHash::from_bytes(made.hash.to_bytes()),
+        block.hash(),
+        "the block connected is the one decoded"
+    );
+    block
 }
 /// A full address on `network`, from a fixed seed's keys derived on that
 /// network (the salt is the network's name, NI-R10).
 fn mining_address(network: shekyl_address::Network) -> String {
     use shekyl_crypto_pq::account::rederive_account;
-    let blob = rederive_account(&[0x5a; 64], network).expect("the keys");
+    address_of(
+        &rederive_account(&[0x5a; 64], network).expect("the keys"),
+        network,
+    )
+}
+/// The address of the harness's regtest miner
+/// (`MinerWallet::harness_regtest`): a chain mined to it is spendable by
+/// `shekyl_harness_spender::Spender`.
+fn harness_address() -> String {
+    use shekyl_crypto_pq::account::account_from_seed;
+    let network = shekyl_address::Network::Regtest;
+    let (_master, blob) =
+        account_from_seed(&shekyl_harness_wallet::HARNESS_SEED, network).expect("the keys");
+    address_of(&blob, network)
+}
+/// The full address of `blob`'s keys on `network`.
+fn address_of(
+    blob: &shekyl_crypto_pq::account::AllKeysBlob,
+    network: shekyl_address::Network,
+) -> String {
     shekyl_address::ShekylAddress::new(
         network,
         *blob.spend_pk.as_canonical_bytes(),
@@ -176,6 +258,7 @@ fn open_mining_with(
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
     })
@@ -196,25 +279,6 @@ fn put_chain_version(path: &std::path::Path, version: u64) {
         table
             .insert(
                 "schema_version",
-                Raw::<PropertyCellBytes>::new(&version.encode()),
-            )
-            .expect("version");
-    }
-    txn.commit().expect("commit");
-}
-fn put_pool_version(path: &std::path::Path, version: u64) {
-    use shekyl_chain_store::codec::PropertyCellBytes;
-    use shekyl_chain_store::pool::schema::POOL_HEADER;
-    use shekyl_chain_store::pool::{PoolSchemaVersion, POOL_VERSION_KEY};
-    use shekyl_store_codec::{Canonical, Raw};
-    let db = redb::Database::open(path).expect("the pool file opens");
-    let txn = db.begin_write().expect("write");
-    {
-        let mut table = txn.open_table(POOL_HEADER).expect("header");
-        let version = PoolSchemaVersion::new(version);
-        table
-            .insert(
-                POOL_VERSION_KEY,
                 Raw::<PropertyCellBytes>::new(&version.encode()),
             )
             .expect("version");

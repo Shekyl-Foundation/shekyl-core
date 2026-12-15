@@ -11,14 +11,14 @@ use std::sync::Arc;
 use kameo::actor::{ActorRef, Spawn, WeakActorRef};
 
 use super::body_store_actor::{BodyStoreHandle, WeakBodyStoreHandle};
+use crate::engine::holdings_fill::FilledHoldings;
 use kameo::error::SendError;
-use shekyl_archival_retention::HoldingsDescriptor;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
+use shekyl_p_host::OnionIdentity;
 use shekyl_scanner::ScannableBlock;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::NoOpObserver;
-use shekyl_tor_control_wallet::service::OnionIdentity;
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::PCanonicalId;
 
@@ -26,9 +26,9 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::persona::{
-    ActivatePersona, ActivePersona, ActivePersonaPaymentDestination, BondPostPlacement,
-    MintPersonaHandle, PersonaIdentityOf, PersonaOnionIdentityOf, PlanBondPost,
-    SignReceiptTranscript,
+    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, NotePersistedBond,
+    PersonaIdentityOf, PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost,
+    SignReceiptTranscript, SubscribeServing,
 };
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
@@ -83,13 +83,25 @@ impl WeakStakeEngineHandle {
     }
 }
 
+/// Ids the actor gave for a set of slots, and the slots it did not.
+///
+/// `ids` holds only the slots that were read. `unread` is in ascending slot
+/// order, the order of the `BTreeSet` the read walked.
+pub(crate) struct CanonicalIdRead {
+    /// Slots whose canonical id was read.
+    pub(crate) ids: BTreeMap<PSlot, PCanonicalId>,
+    /// Slots whose id could not be read, with the actor's error.
+    pub(crate) unread: Vec<(PSlot, StakeEngineError)>,
+}
+
 impl StakeEngineHandle {
     /// Spawn the StakeEngine over the pre-derived derive-forward set.
     ///
     /// The bundles were derived at `assemble()` while the master seed was
     /// transiently borrowed; the seed is dropped there and never reaches the
     /// actor (Model D). `bonded` tags which held slots carry a live bond
-    /// (activation never wipes them); `active` is the initial current slot.
+    /// (scanned, and retirable on a witness); `active` is the slot serving at
+    /// open.
     ///
     /// **Runtime hosting — require-ambient.** A [`StakeEngine`] is an async
     /// task; spawning one *requires* a Tokio runtime. `spawn` asserts an ambient
@@ -121,12 +133,6 @@ impl StakeEngineHandle {
             bonded,
             active,
             network,
-            // A non-test `conformance` build always grades the real OsRng adapter
-            // (no field); in `test + conformance` the default is `Skip` so
-            // unrelated stake tests are not flaked by the grade. The dedicated S6
-            // tests build args directly with their mode.
-            #[cfg(all(test, feature = "conformance"))]
-            self_cert: TestSelfCert::Skip,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
             // (sim/tests), never through this spawn path.
@@ -151,39 +157,6 @@ impl StakeEngineHandle {
         self.bodies.shutdown().await;
     }
 
-    /// S6 — block until the actor's `on_start` self-cert completes, returning the
-    /// **structured** [`StakeSelfCertFailure`] on failure (the grade's
-    /// `CertifyReport` is preserved, not stringified). Conformance build only —
-    /// the **eager** observation path ([`ActorRef::wait_for_startup_result`], S6
-    /// plan §2.1). `Ok(())` means the actor started and the CSPRNG graded
-    /// conformant.
-    #[cfg(feature = "conformance")]
-    pub(crate) async fn wait_for_self_cert(
-        &self,
-    ) -> Result<(), crate::engine::error::StakeSelfCertFailure> {
-        use super::actor::StakeEngineStartError;
-        use crate::engine::error::StakeSelfCertFailure;
-        use kameo::error::HookError;
-        match self.actor.wait_for_startup_result().await {
-            Ok(()) => Ok(()),
-            // Match the inner error generically rather than by variant, so a
-            // future `StakeEngineStartError` variant (2d-1's always-on startup
-            // failures) does not force a refactor here. Today the only variant is
-            // `RngSelfCertFailed`, whose `CertifyReport` is kept structured; any
-            // other (future) start error renders via `Debug`.
-            Err(HookError::Error(start_err)) => match start_err {
-                StakeEngineStartError::RngSelfCertFailed(report) => {
-                    Err(StakeSelfCertFailure::NonConformant(report))
-                }
-                #[allow(unreachable_patterns)]
-                other => Err(StakeSelfCertFailure::StartupFailed(format!("{other:?}"))),
-            },
-            Err(HookError::Panicked(p)) => Err(StakeSelfCertFailure::StartupFailed(format!(
-                "on_start panicked (likely the OS entropy source failed mid-draw): {p:?}"
-            ))),
-        }
-    }
-
     /// Mint an operation-scoped [`PersonaHandle`] for `p_slot` (the single
     /// held-set membership check). Errors with
     /// [`StakeEngineError::LookaheadExhausted`] when the slot is not held.
@@ -197,9 +170,9 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Project the public canonical id of held slot `p_slot` (no activation,
-    /// no rotation side effects — an identity read for the first-stake
-    /// W2/confirmed split and reconcile lookups).
+    /// Project the public canonical id of held slot `p_slot` (no side
+    /// effects — an identity read for the stake entry's W2/confirmed split
+    /// and reconcile lookups).
     pub(crate) async fn persona_canonical_id(
         &self,
         p_slot: PSlot,
@@ -210,20 +183,83 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Activate the persona named by `handle` and return its public identity.
-    /// Activation (with ephemeral-only wipe) when a different slot is active.
-    #[allow(dead_code)] // 2c-2a: the production caller lands with the assemble wiring; today's callers are all `cfg(test)`.
-    pub(crate) async fn activate_persona(
-        &self,
-        handle: PersonaHandle,
-    ) -> Result<PersonaIdentity, StakeEngineError> {
+    /// The canonical id of each slot in `slots`, and the slots whose id the
+    /// actor did not give.
+    ///
+    /// An unread slot is absent from [`CanonicalIdRead::ids`]. A caller that
+    /// treats absence as "not this persona" refuses when [`CanonicalIdRead::unread`]
+    /// is non-empty: the claim leg faults, the release leg will not go quiet,
+    /// and a new stake refuses. The three policies stay at those callers; the
+    /// walk lives here because the actor is the only place a slot's id is derived.
+    pub(crate) async fn read_canonical_ids(&self, slots: &BTreeSet<u32>) -> CanonicalIdRead {
+        let mut ids = BTreeMap::new();
+        let mut unread = Vec::new();
+        for &raw in slots {
+            let slot = PSlot::from_raw(raw);
+            match self.persona_canonical_id(slot).await {
+                Ok(id) => {
+                    ids.insert(slot, id);
+                }
+                Err(error) => unread.push((slot, error)),
+            }
+        }
+        CanonicalIdRead { ids, unread }
+    }
+
+    /// Promote `p_slot` to bonded after its bond record was saved
+    /// ([`NotePersistedBond`]).
+    pub(crate) async fn note_persisted_bond(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
         self.actor
-            .ask(ActivatePersona { handle })
+            .ask(NotePersistedBond { p_slot })
             .await
             .map_err(collapse_send_error)
     }
 
-    /// The public identity of the currently-active persona, or `None` when idle.
+    /// Make the persona at `p_slot` the one this wallet serves
+    /// ([`BeginServing`]); refuses while another serves.
+    pub(crate) async fn begin_serving(
+        &self,
+        p_slot: PSlot,
+    ) -> Result<PersonaIdentity, StakeEngineError> {
+        self.actor
+            .ask(BeginServing { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Draw the gap after another persona's stop for the plan at `p_slot`
+    /// ([`DrawStopGap`]); refuses while another still serves.
+    pub(crate) async fn draw_stop_gap(
+        &self,
+        p_slot: PSlot,
+    ) -> Result<BlockCount, StakeEngineError> {
+        self.actor
+            .ask(DrawStopGap { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Stop the persona at `p_slot` being the one this wallet serves
+    /// ([`EndServing`]).
+    pub(crate) async fn end_serving(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
+        self.actor
+            .ask(EndServing { p_slot })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Each change of the slot this wallet serves ([`SubscribeServing`]).
+    pub(crate) async fn serving_changes(
+        &self,
+    ) -> Result<tokio::sync::watch::Receiver<Option<PSlot>>, StakeEngineError> {
+        self.actor
+            .ask(SubscribeServing)
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// The public identity of the persona this wallet serves, or `None` when
+    /// none serves.
     pub(crate) async fn active_persona(&self) -> Result<Option<PersonaIdentity>, StakeEngineError> {
         self.actor
             .ask(ActivePersona)
@@ -231,21 +267,20 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// The currently-active persona's payment destination, or `None` when
-    /// idle — the funding side of `Engine::stake_in`. Public keys only
-    /// (rule 36).
-    pub(crate) async fn active_persona_payment_destination(
+    /// The payment destination of the persona `handle` names: where its
+    /// stake's funding goes. Public keys only (rule 36).
+    pub(crate) async fn persona_payment_destination(
         &self,
-    ) -> Result<Option<PersonaDestination>, StakeEngineError> {
+        handle: PersonaHandle,
+    ) -> Result<PersonaDestination, StakeEngineError> {
         self.actor
-            .ask(ActivePersonaPaymentDestination)
+            .ask(PersonaPaymentDestination { handle })
             .await
             .map_err(collapse_send_error)
     }
 
     /// The public identity of the held persona at `p_slot` — a pure
-    /// projection: no activation, no retired-slot wipe, no generation advance
-    /// (see [`PersonaIdentityOf`]).
+    /// projection (see [`PersonaIdentityOf`]).
     pub(crate) async fn persona_identity(
         &self,
         p_slot: PSlot,
@@ -306,50 +341,35 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Construct a JoinMarket archival bond-post vin for the persona named by
-    /// `handle` (Bond-PR 2c-2b), returning the constructed vin **paired with**
-    /// its block-timed placement plan ([`BondPostPlacement`]). No on-vin
-    /// signature (SA-2b); surface-A signing is the assemble path.
+    /// Plan the stake for the persona named by `handle`: draw the bond-post
+    /// delay, once (BD-Q2). Nothing is built or signed; see [`PlanBondPost`].
     ///
     /// Consumes both `handle` (operation-scoped capability, typed contract #2)
     /// and `ticket` (persist-before-use witness, typed contract #1) by value,
-    /// so "construct before persist" and "construct for an unheld persona" are
+    /// so "plan before persist" and "plan for an unheld persona" are
     /// uncallable.
-    ///
-    /// See [`PlanBondPost`] for the full caller workflow.
     ///
     /// # Errors
     ///
     /// - [`StakeEngineError::StakeActorUnavailable`] — actor stopped (terminal).
     /// - [`StakeEngineError::StaleHandle`] — the handle is from a prior
-    ///   generation *or* its slot is no longer in the held set. Both collapse to
-    ///   `StaleHandle` in `validate_handle` (a wipe advances the generation, so a
-    ///   stale-generation handle and a no-longer-held slot are the same failure).
-    ///   `LookaheadExhausted` is *not* reachable here — it is a `mint_handle`
-    ///   error; construction only validates an already-minted handle.
+    ///   generation *or* its slot is no longer in the held set.
     /// - [`StakeEngineError::SlotMismatch`] — `handle.p_slot != ticket.p_slot`.
     /// - [`StakeEngineError::RngSourceFailed`] — OS entropy source unavailable.
     /// - [`StakeEngineError::RngDegeneracy`] — the entry-gap run collided; the source is stuck.
-    /// - [`StakeEngineError::BondBuild`] — bond construction failed (see inner).
-    #[allow(dead_code)] // 2c-2b: the production caller lands with the request path; today's callers are all `cfg(test)`.
     pub(crate) async fn plan_bond_post(
         &self,
         handle: PersonaHandle,
         ticket: crate::engine::stake_persist::PersistedBondTicket,
-        holdings: HoldingsDescriptor,
-    ) -> Result<BondPostPlacement, StakeEngineError> {
+    ) -> Result<BlockCount, StakeEngineError> {
         self.actor
-            .ask(PlanBondPost {
-                handle,
-                ticket,
-                holdings,
-            })
+            .ask(PlanBondPost { handle, ticket })
             .await
             .map_err(collapse_send_error)
     }
 
     /// Ask the actor to assemble the full, broadcast-ready JoinMarket bond
-    /// (`AssembleBond`). Engine-side caller is [`Engine::assemble_bond_post`](crate::engine::Engine::assemble_bond_post)
+    /// (`AssembleBond`). Engine-side caller is [`Engine::sign_bond_at_due`](crate::engine::Engine::sign_bond_at_due)
     /// (WI-2 §3.3), so this carries no suppression. Go-live still needs
     /// **both** SP-R0 / 2d-1 pruning **and** the RPC stake entry — neither
     /// alone (half (a) landed 2026-07-18 with SP-R0 arm #1; half (b) remains).
@@ -357,10 +377,10 @@ impl StakeEngineHandle {
         &self,
         handle: PersonaHandle,
         ticket: crate::engine::stake_persist::PersistedBondTicket,
-        holdings: HoldingsDescriptor,
+        holdings: FilledHoldings,
         funding: Vec<FundingInputContext>,
         tree_ctx: TreeContext,
-        fee: u64,
+        post: crate::engine::p_lane_fee::PricedShape,
     ) -> Result<AssembledBondPost, StakeEngineError> {
         self.actor
             .ask(AssembleBond {
@@ -369,7 +389,7 @@ impl StakeEngineHandle {
                 holdings,
                 funding,
                 tree_ctx,
-                fee,
+                post,
             })
             .await
             .map_err(collapse_send_error)

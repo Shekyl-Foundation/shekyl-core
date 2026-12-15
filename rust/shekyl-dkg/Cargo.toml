@@ -1,0 +1,73 @@
+[package]
+edition = "2021"
+rust-version.workspace = true
+name = "shekyl-dkg"
+version = "0.6.1"
+authors = [
+    "Luke Parker <lukeparker5132@gmail.com>",
+    "Shekyl Foundation <dev@shekyl.org>",
+]
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Distributed key generation over ff/group"
+readme = "README.md"
+keywords = [
+    "dkg",
+    "multisig",
+    "threshold",
+    "ff",
+    "group",
+]
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = [
+    "--cfg",
+    "docsrs",
+]
+
+[features]
+default = ["std"]
+std = [
+    "thiserror/std",
+    "std-shims/std",
+    "ciphersuite/std",
+]
+
+[lib]
+name = "shekyl_dkg"
+path = "src/lib.rs"
+
+[dependencies.ciphersuite]
+package = "shekyl-ciphersuite"
+path = "../shekyl-ciphersuite"
+features = ["alloc"]
+default-features = false
+
+[dependencies.std-shims]
+version = "0.1"
+default-features = false
+
+[dependencies.thiserror]
+version = "2"
+default-features = false
+
+[dependencies.zeroize]
+version = "^1.5"
+features = [
+    "zeroize_derive",
+    "alloc",
+]
+default-features = false
+
+[dev-dependencies.shekyl-ed25519]
+path = "../shekyl-ed25519"
+
+[lints]
+workspace = true

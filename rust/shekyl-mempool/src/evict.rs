@@ -47,7 +47,6 @@
 use std::collections::BTreeSet;
 
 use shekyl_chain_rules::{block_weight_limit_at, ChainView, Fault, Tip};
-use shekyl_chain_store::store::StoreError;
 use shekyl_types::TxHash;
 
 use crate::policy::{make_room, trim_to, FeeRate, Limits};
@@ -119,19 +118,9 @@ impl Pool {
     /// selection refused against its parent: those leave, then the
     /// cheapest per weight until the pool is within its limit, passing over
     /// `listed`, the bodies that template lists (a posted job must not name
-    /// a body the pool no longer holds). Writes every removal to the file
-    /// in one batch (P3), then drops the entries and their key images from
-    /// the index.
-    ///
-    /// # Errors
-    ///
-    /// The pool file's; nothing is dropped from the index unless the file
-    /// dropped it.
-    pub fn evict(
-        &mut self,
-        refused: &[TxHash],
-        listed: &[TxHash],
-    ) -> Result<Vec<(TxHash, Evicted)>, StoreError> {
+    /// a body the pool no longer holds), and drops the entries and their key
+    /// images from the index.
+    pub fn evict(&mut self, refused: &[TxHash], listed: &[TxHash]) -> Vec<(TxHash, Evicted)> {
         let mut evicted: Vec<(TxHash, Evicted)> = Vec::new();
         let mut gone: BTreeSet<TxHash> = BTreeSet::new();
         for txid in refused {
@@ -154,42 +143,29 @@ impl Pool {
                 .into_iter()
                 .map(|txid| (txid, Evicted::OverWeight)),
         );
-        if !evicted.is_empty() {
-            self.store()
-                .write(|batch| evicted.iter().try_for_each(|(txid, _)| batch.remove(txid)))?;
-            for (txid, _) in &evicted {
-                self.drop_held(txid);
-            }
+        for (txid, _) in &evicted {
+            self.drop_held(txid);
         }
-        Ok(evicted)
+        evicted
     }
 }
 
 impl Pool {
     /// Remove `ids` that the pool holds, at the host administrator's
     /// request (`txpool_flush`): each tagged [`Evicted::Flushed`], an id the
-    /// pool does not hold skipped. Writes every removal to the file in one
-    /// batch, then drops the entries and their key images from the index.
-    ///
-    /// # Errors
-    ///
-    /// The pool file's; nothing is dropped from the index unless the file
-    /// dropped it.
-    pub fn flush(&mut self, ids: &[TxHash]) -> Result<Vec<(TxHash, Evicted)>, StoreError> {
+    /// pool does not hold skipped, and drops the entries and their key
+    /// images from the index.
+    pub fn flush(&mut self, ids: &[TxHash]) -> Vec<(TxHash, Evicted)> {
         let mut gone: BTreeSet<TxHash> = BTreeSet::new();
         let flushed: Vec<(TxHash, Evicted)> = ids
             .iter()
             .filter(|txid| self.held().contains_key(txid) && gone.insert(**txid))
             .map(|txid| (*txid, Evicted::Flushed))
             .collect();
-        if !flushed.is_empty() {
-            self.store()
-                .write(|batch| flushed.iter().try_for_each(|(txid, _)| batch.remove(txid)))?;
-            for (txid, _) in &flushed {
-                self.drop_held(txid);
-            }
+        for (txid, _) in &flushed {
+            self.drop_held(txid);
         }
-        Ok(flushed)
+        flushed
     }
 }
 

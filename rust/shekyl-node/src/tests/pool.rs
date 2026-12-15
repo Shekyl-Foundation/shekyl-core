@@ -3,189 +3,325 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A pool-file fault retires the pool.
+//! The node's pool: memory only (the pool has no file, Rick 2026-11-28),
+//! and what the node does with what it holds.
 
 use super::*;
 
-/// A flush whose pool-file write faults retires the pool, for the
-/// service too: the flush answers a store fault, the next pool read is
-/// not ready, and mining status reports the pool retired (the review of
-/// #1165, M5).
-///
-/// The retirement does not black out the chain (the landing's N1). The
-/// node goes on following the chain, so the chain's reads answer:
-///
-/// - `daemon_status` answers with the pool's counts `null` and the
-///   chain's members as ever;
-/// - `tx_list` answers a chain id, and gives an id the chain does not
-///   hold a `null` slot, not `{"missing": null}`: whether the pool holds
-///   it has no answer;
-/// - a key image's spend stays failed closed: a spend the pool may hold
-///   is unknowable, and "unspent" is a double spend's first step.
-///
-/// Red edits: the bridge does not retire the pool; the surroundings do not
-/// read the retirement; `pool_counts` refuses on retirement.
-#[test]
-fn a_flush_over_a_faulted_pool_file_retires_the_pool() {
-    use shekyl_chain_store::pool::{PoolRecord, ReceivedHour};
-    use shekyl_daemon_rpc::info::{daemon_status, Disclosure};
-    use shekyl_daemon_rpc::info_facts::PoolScope;
-    use shekyl_daemon_rpc::pool_methods::{txpool_flush, txpool_list};
-    use shekyl_daemon_rpc::reads::tx_list;
-    use shekyl_rpc_types::errors::ErrorClass;
-    use shekyl_rpc_types::wire::shared::{Slot, SlotState};
-    use shekyl_rpc_types::wire::tx::{FlushIds, TxListQuery};
-    use shekyl_rpc_types::HashHex;
-    let dir = tempfile::tempdir().expect("temp");
-    let node = open_posted(dir.path(), &[]);
-    let pool = node.pool().expect("a pool");
-    let planted = {
-        let mut pool = pool.lock().expect("the pool");
-        let txid = pool.plant(
-            shekyl_chain_rules::harness::fixture::paying_fee(
-                shekyl_chain_rules::harness::fixture::listed([7; 32]),
-                1,
-            ),
-            PoolRecord {
-                received: ReceivedHour::from_raw(1),
-                public: true,
+/// A harness spend the chain would refuse, held without the door.
+fn fixture() -> shekyl_wire::Transaction {
+    shekyl_chain_rules::harness::fixture::paying_fee(
+        shekyl_chain_rules::harness::fixture::listed([7; 32]),
+        1,
+    )
+}
+
+/// Hold the fixture in `doors`' pool, shown or held.
+fn plant(doors: &shekyl_mempool::owner::DoorMaker, public: bool) -> shekyl_types::TxHash {
+    plant_body(doors, fixture(), public)
+}
+
+/// Hold `tx` in `doors`' pool, shown or held.
+fn plant_body(
+    doors: &shekyl_mempool::owner::DoorMaker,
+    tx: shekyl_wire::Transaction,
+    public: bool,
+) -> shekyl_types::TxHash {
+    doors
+        .node()
+        .plant(
+            tx,
+            shekyl_mempool::PoolRecord {
+                received: shekyl_mempool::ReceivedHour::from_raw(1),
+                public,
             },
+        )
+        .expect("the owner runs")
+        .recv()
+        .expect("planted")
+}
+
+/// Wait until the chain follower has ended a pass at `node`'s tip, so the
+/// pool has been reconciled against it.
+fn followed(node: &Node) {
+    let seq = node.tips().borrow().seq;
+    let mut followed = node
+        .service
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .expect("the service runs")
+        .followed();
+    let started = std::time::Instant::now();
+    while !followed.borrow_and_update().is_some_and(|at| at >= seq) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the follower has not passed publication {seq}: {:?}",
+            *followed.borrow()
         );
-        pool.refuse_next_commit();
-        txid
-    };
-    let handles = node.handles();
-    let flushed = a_runtime().block_on(txpool_flush(
-        &*handles.pool,
-        &FlushIds {
-            id: Some(vec![HashHex::from_bytes(planted.to_bytes())]),
-        },
-        PoolScope::WithUnbroadcast,
-    ));
-    let after = txpool_list(&*handles.pool, PoolScope::Broadcast);
-    let spent = handles
-        .chain
-        .key_images_spent(&[shekyl_types::KeyImage::from_bytes([7; 32])]);
-    let status = handles.mining.status();
-    // The Tor read is the supervisor's, which a node test does not run: a
-    // Tor-off node's answer, as the handler would pass it.
-    let tor = shekyl_daemon_rpc::tor_facts::TorRead {
-        hiding: false,
-        status: Some(shekyl_tor_status::TorStatus {
-            posture: shekyl_tor_status::Posture {
-                tor: shekyl_tor_status::TorSetting::Off,
-                clearnet: shekyl_tor_status::Clearnet::On,
-            },
-            origination: shekyl_tor_status::Origination::ClearnetOnly,
-            sync_connector: vec![],
-            tor_quiet: None,
-            tor: None,
-        }),
-    };
-    let info = daemon_status(&*handles.chain, &*handles.chain, Disclosure::FULL, 0, tor);
-    // The genesis coinbase: an id the chain holds.
-    let genesis = handles
-        .chain
-        .blocks_by_height(&[shekyl_types::BlockHeight::ZERO])
-        .expect("the genesis block");
-    let coinbase = shekyl_wire::Block::from_bytes(&genesis.blocks[0].block)
-        .expect("a recorded block parses")
-        .miner_transaction
-        .txid_parts()
-        .hash;
-    let asked = |id: &shekyl_types::TxHash| HashHex::from_bytes(id.to_bytes());
-    let txs = tx_list(
-        &*handles.chain,
-        &TxListQuery {
-            id: vec![asked(&coinbase), asked(&planted)],
-            prune: false,
-        },
-        true,
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Wait until `node`'s tip has moved past publication `before`, then
+/// until the chain follower has ended a pass at the new tip: a reconcile
+/// that ran after whatever the test did before the tip moved.
+fn followed_past(node: &Node, before: u64) {
+    let mut tips = node.tips();
+    let started = std::time::Instant::now();
+    while tips.borrow_and_update().seq <= before {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the tip has not moved past publication {before}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    followed(node);
+}
+
+/// Chain L's event the pool's tests start on, its first: the plan's first
+/// hundred blocks mature the coinbases it leaves unspent for a reader that
+/// starts from a snapshot, 1 to 9 (`shekyl-chain-forge/plans/chain-l.toml`),
+/// all mined to the harness's regtest miner (`MinerWallet::harness_regtest`).
+const CHAIN_L_EVENT: &str = "first-spend-1in-2out";
+
+/// The coinbase the tests spend: block 1's, one of those L leaves unspent.
+const L_UNSPENT_COINBASE: shekyl_types::BlockHeight = shekyl_types::BlockHeight::from_raw(1);
+
+/// Chain L at [`CHAIN_L_EVENT`]: its snapshot in the cache, and the node
+/// rows for L's schedule. The snapshot is replayed from genesis the first
+/// time a run asks for it and copied after (`ForgedEvent::ensure`); the
+/// cache's lock holds across processes, so the tests that start here build
+/// it once between them.
+struct ChainL {
+    at: shekyl_chain_ingest::forged_snapshot::ForgedEvent,
+    cached: shekyl_chain_ingest::forged_snapshot::CachedSnapshot,
+    rows: Vec<String>,
+}
+
+impl ChainL {
+    /// L's snapshot at [`CHAIN_L_EVENT`], ready, with its readiness line
+    /// printed: how long it took, and whether this run replayed it.
+    fn ready() -> Self {
+        use shekyl_chain_ingest::forged_snapshot::{event, CHAIN_L};
+        let started = std::time::Instant::now();
+        let at = event(CHAIN_L, CHAIN_L_EVENT);
+        let ensured = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(at.ensure());
+        eprintln!("{}", ensured.readiness(at.name(), started.elapsed()));
+        // The node runs L's schedule from its rows. The process's own
+        // schedule (the archival crate's, read by shard coverage and bond
+        // duration) stays the genesis pin, and decides nothing on L before
+        // its first settlement boundary.
+        assert!(
+            at.height().to_raw() < at.settlement_epoch_blocks(),
+            "`{CHAIN_L_EVENT}` is before L's first settlement boundary"
+        );
+        let rows = vec![
+            "--dev-settlement-epoch-blocks".to_owned(),
+            at.settlement_epoch_blocks().to_string(),
+            "--dev-archival-reorg-depth".to_owned(),
+            at.reorg_cap_blocks().to_string(),
+        ];
+        Self {
+            cached: ensured.cached().clone(),
+            at,
+            rows,
+        }
+    }
+
+    /// L's height at the event: the node's tip when it opens on it.
+    fn height(&self) -> u64 {
+        self.at.height().to_raw()
+    }
+
+    /// A regtest node in `dir` on L, mining to the harness's regtest miner
+    /// at difficulty one, on L's schedule. The first open copies the
+    /// snapshot in as the node's chain store (`ForgedEvent::open`, held to
+    /// its seal and the pinned tables digest); a later one opens the chain
+    /// the node left.
+    fn open(&self, dir: &Path) -> Node {
+        let store = dir.join(shekyl_daemon_config::marker::CHAIN_STORE_FILE);
+        if !store.exists() {
+            std::fs::create_dir_all(dir).expect("dir");
+            self.at.open(&self.cached, &store);
+        }
+        let rows: Vec<&str> = self.rows.iter().map(String::as_str).collect();
+        open_posted_to(dir, &harness_address(), &rows)
+    }
+
+    /// A spend of [`L_UNSPENT_COINBASE`] that `node`'s chain keeps, built
+    /// over L's blocks through the event for the block after it, at the
+    /// node's high fee tier, priced as a wallet prices it. `node` stands at
+    /// the event.
+    fn kept_spend(&self, node: &Node) -> shekyl_wire::Transaction {
+        use shekyl_harness_spender::{Linked, MinerWallet, Spender};
+        let prefix = self.at.prefix();
+        assert_eq!(
+            node.tips().borrow().tip.map(|tip| tip.top_id),
+            prefix.last().map(|block| block.block.hash()),
+            "the node stands at `{CHAIN_L_EVENT}`"
+        );
+        let linked: Vec<_> = prefix
+            .iter()
+            .map(|block| Linked::new(&block.block, &block.listed))
+            .collect();
+        let genesis = prefix.first().expect("L has a genesis").block.hash();
+        let network = shekyl_network::network_id_from_genesis(&genesis.to_bytes());
+        let spender = Spender::on(network, &linked);
+        let wallet = MinerWallet::harness_regtest();
+        let connecting = shekyl_types::BlockHeight::from_raw(self.height() + 1);
+        let rate = node
+            .handles()
+            .chain
+            .fee_estimate()
+            .unwrap_or_else(|_| panic!("a fee estimate"))
+            .fees[2];
+        // Priced as a wallet prices it: the fee whose weight, at that fee,
+        // the tier's rate prices at the fee.
+        let sized = spender.spend_coinbase(wallet, L_UNSPENT_COINBASE, connecting, 0);
+        let weight = u64::try_from(sized.weight()).expect("a weight fits u64");
+        let fee = shekyl_tx_weight::converge_fee_by(
+            |fee| shekyl_tx_weight::weight_at_fee(weight, 0, fee),
+            0,
+            |weight| shekyl_economics::quantized_fee(weight, rate),
+        )
+        .expect("the spend is priceable");
+        spender.spend_coinbase(wallet, L_UNSPENT_COINBASE, connecting, fee)
+    }
+}
+
+/// Everything `doors`' pool holds.
+fn held(doors: &shekyl_mempool::owner::DoorMaker) -> shekyl_mempool::owner::PoolRead {
+    doors
+        .operator()
+        .read_held()
+        .expect("the owner runs")
+        .recv()
+        .expect("read")
+}
+
+/// **A restarted node starts with an empty pool**: what the pool held
+/// before the stop is gone after the start, and nothing was written for
+/// it. The node starts on Chain L ([`ChainL`]); the entry is a spend L's
+/// chain keeps, and a block connected after the plant shows a reconcile
+/// keeping it, so only the restart can empty the pool. The restart opens
+/// the same chain, at the block after the plant. Red edit: give the node a
+/// pool file again.
+#[test]
+fn a_restarted_node_starts_with_an_empty_pool() {
+    let chain_l = ChainL::ready();
+    let dir = tempfile::tempdir().expect("temp");
+    let node = chain_l.open(dir.path());
+    let spend = chain_l.kept_spend(&node);
+    let doors = node.pool_doors().expect("the pool's owner runs");
+    let planted = plant_body(&doors, spend, false);
+    let before = node.tips().borrow().seq;
+    let after_plant = mine_block(&node, chain_l.height()).hash();
+    followed_past(&node, before);
+    let kept = held(&doors);
+    drop(doors);
+    node.stop();
+    assert!(
+        kept.iter().any(|row| row.id == planted),
+        "the reconcile keeps the spend: {kept:?}"
     );
+    assert!(
+        !dir.path().join("pool.db").exists(),
+        "the pool writes no file"
+    );
+    let node = chain_l.open(dir.path());
+    let reopened = node.tips().borrow().tip.map(|tip| tip.top_id);
+    let doors = node.pool_doors().expect("the pool's owner runs");
+    let after = held(&doors);
+    drop(doors);
     node.stop();
     assert_eq!(
-        flushed.expect_err("the file faulted").class,
-        ErrorClass::StoreFault
+        reopened,
+        Some(after_plant),
+        "the restart opens the same chain"
     );
-    assert_eq!(after.expect_err("retired").class, ErrorClass::NotReady);
+    assert!(after.is_empty(), "the restarted pool holds {after:?}");
+}
+
+/// **The pool files an earlier release left are removed at start and
+/// never read**: the pool file, its creation lock and a set-aside
+/// unfinished creation, each holding bytes any read would refuse, stop
+/// neither the preflight nor the start, and are gone after it; a file that
+/// only shares the prefix stays. The next start finds nothing to remove.
+/// Red edits: read a file; keep one; match by prefix alone.
+#[test]
+fn a_leftover_pool_file_is_removed_and_never_parsed() {
+    let dir = tempfile::tempdir().expect("temp");
+    open_at(dir.path(), Arc::new(|| {})).stop();
+    let leftovers = [
+        "pool.db",
+        "pool.db.creation-lock",
+        "pool.db.unfinished-1700000000",
+    ]
+    .map(|name| dir.path().join(name));
+    for leftover in &leftovers {
+        std::fs::write(leftover, b"not a pool file").expect("a leftover");
+    }
+    let unrelated = dir.path().join("pool.dbx");
+    std::fs::write(&unrelated, b"someone else's").expect("an unrelated file");
+    let config = config_at(dir.path());
+    Node::preflight(&config).expect("the preflight does not read the leftovers");
+    let node = open_at(dir.path(), Arc::new(|| {}));
+    for leftover in &leftovers {
+        assert!(
+            !leftover.exists(),
+            "{} is removed at start",
+            leftover.display()
+        );
+    }
+    assert!(
+        unrelated.exists(),
+        "a file that only shares the prefix stays"
+    );
     assert_eq!(
-        spent.expect_err("a key image's pool spend is unknowable: failed closed"),
-        shekyl_daemon_rpc::chain_facts::FactsFault::NotReady
+        node.handles()
+            .pool
+            .broadcast_count()
+            .expect("the pool answers"),
+        0
     );
-    assert!(
-        status.expect("status").pool_retired,
-        "the service's pool is retired"
-    );
-    let info = info.unwrap_or_else(|_| panic!("daemon_status answers over a retired pool"));
-    assert_eq!(
-        info.txpool_count.shown().expect("the pool part is shown").0,
-        None,
-        "the pool's count has no answer"
-    );
-    assert_eq!(
-        info.txpool_private_count.shown().map(|count| count.0),
-        Some(None),
-        "the host's count is shown with no answer"
-    );
-    assert_eq!(info.hash, HashHex::from_bytes(genesis_hash().to_bytes()));
-    let txs = txs.unwrap_or_else(|_| panic!("tx_list answers over a retired pool"));
-    assert_eq!(txs.len(), 2);
-    assert!(
-        matches!(&txs[0], Slot::Item(entry) if entry.id == asked(&coinbase)),
-        "the chain's id is answered"
-    );
-    assert!(
-        !matches!(&txs[1], Slot::State(SlotState::Missing(_))),
-        "an unread pool misses nothing"
-    );
-    assert!(
-        matches!(&txs[1], Slot::Unasked),
-        "the pool's id has no answer"
-    );
+    node.stop();
+    open_at(dir.path(), Arc::new(|| {})).stop();
+    assert!(leftovers.iter().all(|leftover| !leftover.exists()));
 }
 
 /// `tx_relay` on a running node with no network (clearnet and Tor off):
 /// the host's re-offer answers the held entry and enters the stem entry
-/// the node installed, which no longer holds it; a caller without the
-/// host's view is not shown it and its re-offer reaches nothing (IG-Q89).
+/// the node installed, which shows it; a caller without the host's view is
+/// not shown it and its re-offer reaches nothing (IG-Q89).
 ///
-/// That the entry turns public is
-/// `a_reoffer_through_the_offline_stem_entry_shows_the_entry`'s claim. Here
-/// a listing cannot read it: showing the entry wakes the tip follower (Q9),
-/// whose reconcile judges the pool against the chain and drops this
-/// fixture, which the chain would refuse. A read after the re-offer races
-/// that removal, and on a loaded runner the removal won (run 43719108962,
-/// all three tries). What holds either way is that the entry is no longer
-/// held: the pool's record is public, or gone by the reconcile its showing
-/// woke. This node does not mine and the follower has no timer, so nothing
-/// else wakes it, and an entry the stem left alone is still held.
+/// The node starts on Chain L ([`ChainL`]) and the entry is a spend L's
+/// chain keeps. Showing the entry wakes the tip follower (Q9), whose
+/// reconcile keeps it, so a read after the re-offer finds it shown and in
+/// the broadcast listing whenever that pass lands.
 ///
 /// Red edits: `tx_relay` gives a caller without the host's view the held
 /// entry; `PoolBridge::relay` answers no id it offered; the node installs
 /// a stem entry that does not show what it is offered.
 #[test]
 fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
-    use shekyl_chain_store::pool::{PoolRecord, ReceivedHour};
     use shekyl_daemon_rpc::info_facts::PoolScope;
     use shekyl_daemon_rpc::pool_methods::{tx_relay, txpool_list};
     use shekyl_rpc_types::wire::shared::{Slot, SlotState};
     use shekyl_rpc_types::wire::tx::RelayIds;
     use shekyl_rpc_types::HashHex;
+    let chain_l = ChainL::ready();
     let dir = tempfile::tempdir().expect("temp");
-    let node = open_posted(dir.path(), &[]);
-    let pool = node.pool().expect("a pool");
-    let held = pool.lock().expect("the pool").plant(
-        shekyl_chain_rules::harness::fixture::paying_fee(
-            shekyl_chain_rules::harness::fixture::listed([7; 32]),
-            1,
-        ),
-        PoolRecord {
-            received: ReceivedHour::from_raw(1),
-            public: false,
-        },
-    );
+    let node = chain_l.open(dir.path());
+    let spend = chain_l.kept_spend(&node);
+    let doors = node.pool_doors().expect("the pool's owner runs");
+    let planted = plant_body(&doors, spend, false);
     let handles = node.handles();
-    let id = HashHex::from_bytes(held.to_bytes());
+    let id = HashHex::from_bytes(planted.to_bytes());
     let public = |handles: &shekyl_daemon_rpc::handles::Handles| {
         txpool_list(&*handles.pool, PoolScope::Broadcast)
             .unwrap_or_else(|_| panic!("a listing"))
@@ -204,7 +340,14 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
         &RelayIds { id: vec![id] },
         PoolScope::WithUnbroadcast,
     );
-    let after_host = pool.lock().expect("the pool").relay_view().record(&held);
+    // The stem entry's showing reaches the owner before this read: one
+    // inbox, in order.
+    let after_host = held(&doors)
+        .iter()
+        .find(|row| row.id == planted)
+        .map(|row| row.shown);
+    let listed = public(&handles);
+    drop(doors);
     node.stop();
     assert!(!before, "a held entry is not public");
     assert_eq!(
@@ -218,70 +361,62 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
         host.unwrap_or_else(|_| panic!("the host's re-offer answers")),
         vec![Slot::Item(id)]
     );
-    assert!(
-        !matches!(after_host, Some(PoolRecord { public: false, .. })),
-        "the node's stem entry no longer holds the re-offered entry: {after_host:?}"
+    assert_eq!(
+        after_host,
+        Some(true),
+        "the node's stem entry shows the re-offered entry"
     );
+    assert!(listed, "the shown entry is in the broadcast listing");
 }
 
 /// A held entry the host re-offers turns public at once on a node with no
 /// network: `PoolBridge::relay` hands it to the offline stem entry, which
-/// shows it through the pool door (RX-2). Before the re-offer the
-/// broadcast listing lacks it, after it the listing holds it.
+/// shows it at the pool's owner (RX-2). Before the re-offer the broadcast
+/// listing lacks it, after it the listing holds it.
 ///
-/// The bridge, the stem entry, the door and the pool are the running
-/// node's own types over its own pool. The door's wake goes to a `Notify`
-/// nothing waits on, so no follower pass judges the pool between the
-/// re-offer and the read: the fixture is a transaction the chain would
-/// refuse, and a reconcile drops it (see
-/// `a_reoffer_enters_the_stem_entry_a_submission_takes`). The node's tip
-/// does not move here, so nothing else wakes the follower.
+/// The bridge, the stem entry and the owner are the node's own, started as
+/// the node starts its pool's owner, over a store of their own. The
+/// owner's wake goes to a `Notify` nothing waits on, so no follower pass
+/// judges the pool between the re-offer and the read: the fixture is a
+/// transaction the chain would refuse, and a reconcile drops it (see
+/// `a_reoffer_enters_the_stem_entry_a_submission_takes`).
 ///
 /// Red edits: `PoolBridge::relay` collects the ids without offering them;
 /// the offline stem entry does not show what it is offered.
 #[test]
 fn a_reoffer_through_the_offline_stem_entry_shows_the_entry() {
-    use shekyl_chain_store::pool::{PoolRecord, ReceivedHour};
     use shekyl_daemon_rpc::info_facts::PoolScope;
     use shekyl_daemon_rpc::pool_methods::{tx_relay, txpool_list};
     use shekyl_rpc_types::wire::shared::Slot;
     use shekyl_rpc_types::wire::tx::RelayIds;
     use shekyl_rpc_types::HashHex;
     let dir = tempfile::tempdir().expect("temp");
-    let node = open_posted(dir.path(), &[]);
-    let pool = node.pool().expect("a pool");
-    let held = pool.lock().expect("the pool").plant(
-        shekyl_chain_rules::harness::fixture::paying_fee(
-            shekyl_chain_rules::harness::fixture::listed([7; 32]),
-            1,
-        ),
-        PoolRecord {
-            received: ReceivedHour::from_raw(1),
-            public: false,
-        },
+    let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("an epoch");
+    let store = Arc::new(
+        shekyl_chain_store::store::ChainStore::create(dir.path().join("chain.db"), epoch)
+            .expect("a store"),
     );
-    let pool_slot: crate::pool_door::PoolSlot = Arc::new(Mutex::new(Some(Arc::clone(&pool))));
     let rules = ChainRules::new(
         Network::Regtest,
         None,
         shekyl_chain_rules::CappedEpoch::PRODUCTION,
     )
     .expect("rules");
-    let door = Arc::new(crate::pool_door::NodePoolDoor::new(
-        Arc::new(Mutex::new(None)),
-        Arc::clone(&pool_slot),
+    let owner = crate::start_pool_owner(
+        &store,
         rules,
-        shekyl_chain_rules::AdmissionPolicy::GENESIS,
-        Arc::new(crate::pool_door::Departures::default()),
-        Arc::new(tokio::sync::Notify::new()),
-    ));
+        &Arc::new(crate::pool_door::Departures::default()),
+        &Arc::new(tokio::sync::Notify::new()),
+        &shekyl_processor_budget::testing::floor_budget(),
+    )
+    .expect("the owner starts");
+    let doors = owner.doors();
+    let planted = plant(&doors, false);
     let bridge = crate::facts::PoolBridge::new(
-        pool_slot,
-        shekyl_chain_ingest::service::PoolHealth::unwired(),
-        Arc::new(|_: &[shekyl_types::TxHash]| {}),
-        crate::open_network::offline_stem_entry(door),
+        Arc::new(Mutex::new(Some(doors.operator()))),
+        crate::open_network::offline_stem_entry(doors.node()),
     );
-    let id = HashHex::from_bytes(held.to_bytes());
+    let id = HashHex::from_bytes(planted.to_bytes());
     let public = || {
         txpool_list(&bridge, PoolScope::Broadcast)
             .unwrap_or_else(|_| panic!("a listing"))
@@ -295,7 +430,9 @@ fn a_reoffer_through_the_offline_stem_entry_shows_the_entry() {
         PoolScope::WithUnbroadcast,
     );
     let after = public();
-    node.stop();
+    drop(bridge);
+    drop(doors);
+    owner.stop();
     assert!(!before, "a held entry is not public");
     assert_eq!(
         host.unwrap_or_else(|_| panic!("the host's re-offer answers")),

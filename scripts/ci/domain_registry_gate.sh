@@ -461,8 +461,26 @@ count_pattern() {
 # executor a test-kind target; the site is under src/ and so counted.
 # The producer receipt's message-bound seed (`seed_for_message`) is a
 # second call of the same customization: 73 -> 74.
-MECH1_EXPECTED=74
-mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(')
+# WSS-Q16 (the body-store fill): 74 -> 75. One production site in
+# rust/shekyl-wire/src/shard_frame.rs (`rows_digest_step`, under
+# shekyl/shard-rows-digest-v1). Its tests call the step, not cSHAKE, so they
+# add no site.
+# CF-4b (the trace's per-event digest): 75 -> 76. One production site in
+# rust/shekyl-chain-store/src/tables_digest.rs (`tables_digest_v1`, under
+# shekyl/chain-store/tables-digest/v1). Its tests call the function, not
+# cSHAKE, so they add no site.
+# The streamed tables digest (#1805): 76 -> 82, and the pattern now counts
+# `Cshake256Stream::new(`, the incremental entry point. Without it a stream
+# site was a cSHAKE call site the pin could not see: `tables_digest_v1`'s
+# move to the stream read as one site gone. The six: the tables digest's
+# production site moves from `cshake256_32` to the stream (net 0);
+# `cshake256::<N>` itself now opens a stream (+1; its `CShake256Core::new`
+# moved into the stream's constructor, net 0); the tables digest's test
+# keeps the one-shot form as its reference (+1); the stream's tests in
+# shekyl-crypto-hash hash under the one-shot once (+1) and open three
+# streams (+3). No domain is added.
+MECH1_EXPECTED=82
+mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 1 (cSHAKE call sites): found $mech1, pinned $MECH1_EXPECTED." >&2
   echo "  A cSHAKE call site was added/removed. Register the new domain in $REGISTRY and update the pin." >&2
@@ -474,7 +492,13 @@ fi
 # that inject a free-form domain label. Does NOT cover Ed25519T::ID / ::CONTEXT
 # (those are typed associated consts; covered by row-presence + const binding,
 # and by the ciphersuite pin below scoped to shekyl-fcmp-proofs).
-MECH3_TRANSCRIPT_EXPECTED=2
+# serai's crates first-party (2026-12-04): 2 -> 10. shekyl-frost's sign.rs
+# (FROST) and nonce.rs (nonce, commitments), three frozen rows (sign.rs's
+# FROST_rho, built through A::Transcript::new, is rowed but not counted here); shekyl-schnorr's
+# aggregate.rs (signatures, two sites, one excluded row: no Shekyl crate
+# aggregated), until 2026-12-05 deleted it: 10 -> 8; shekyl-transcript's src/tests.rs (d, d1, d2, test-only rows,
+# under cfg(any(test, feature = "tests")) in a file this count reads).
+MECH3_TRANSCRIPT_EXPECTED=8
 mech3_tx=$(count_pattern 'RecommendedTranscript::new\(|\.domain_separate\(')
 if [[ "$mech3_tx" != "$MECH3_TRANSCRIPT_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 3 (FROST transcript labels): found $mech3_tx, pinned $MECH3_TRANSCRIPT_EXPECTED." >&2
@@ -484,8 +508,8 @@ fi
 
 # --- mech 3b: FROST ciphersuite ID/CONTEXT associated consts ---
 # Scoped to shekyl-fcmp-proofs (the only production FROST ciphersuite owner in
-# our tree). Helios/Selene curve IDs in shekyl-oxide are unrelated and out of
-# scope. Catches a new production ID/CONTEXT declaration in the SAL path.
+# our tree). Helios/Selene curve IDs in shekyl-helioselene are unrelated and
+# out of scope. Catches a new production ID/CONTEXT declaration in the SAL path.
 MECH3_CIPHERSUITE_EXPECTED=2
 mech3_cs=$(count_pattern 'const (?:ID|CONTEXT):\s*&'\''static \[u8\]' rust/shekyl-fcmp-proofs)
 if [[ "$mech3_cs" != "$MECH3_CIPHERSUITE_EXPECTED" ]]; then

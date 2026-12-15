@@ -21,7 +21,7 @@ use std::future::Future;
 use shekyl_net_address::NetworkAddress;
 use shekyl_tor_control_client::control::onion::ServiceId;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
-use shekyl_tor_control_daemon::{DaemonTorControl, DaemonTorPublishError, OnionPow};
+use shekyl_tor_supervisor::{DaemonTorControl, DaemonTorPublishError, OnionPow};
 
 use crate::ForwardAddr;
 
@@ -94,7 +94,7 @@ mod tests {
     use super::{publish_forward, InboundPosture, PublishFault};
     use shekyl_net_address::NetworkAddress;
     use shekyl_tor_control_client::control::onion::ServiceId;
-    use shekyl_tor_control_daemon::{DaemonTorPublishError, OnionPow};
+    use shekyl_tor_supervisor::{DaemonTorPublishError, OnionPow};
     use std::net::{Ipv4Addr, SocketAddr};
 
     use crate::ForwardAddr;

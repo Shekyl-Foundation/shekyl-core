@@ -122,3 +122,19 @@ refresh-driver split was designed to remove.
 | Balance computation | ✅ Complete (no staking bucket; that is engine-core) |
 | Coin selection | ✅ Complete |
 | FCMP++ membership path | ✅ Assembled wallet-side from the block-derived leaf stream (`shekyl-curve-tree::assemble_path`); no daemon path RPC exists (`SOK-10` Q7 → A, spend-revealing) |
+
+## Upstream
+
+`src/view_pair.rs` was adapted from monero-oxide's wallet (`monero-oxide/wallet/src/view_pair.rs`), and
+the first scan loop from its `scan.rs`, through an earlier Shekyl fork of that wallet; the commit they
+were taken at is not recorded. Both are Shekyl's own code now (the KEM keys, the PQC residue). The
+upstream watch (`rust/UPSTREAM_WATCH.toml`) maps both upstream files to this crate from 2026-12-04,
+starting where the crates forked in the un-vendor's slice 2 start (upstream `066229801a`). Each
+upstream commit it lists is ported here or recorded below with its reason.
+
+### Upstream commits read
+
+| Upstream commit | What it changes | Taken? |
+|---|---|---|
+| `946ec5f` (#178) | A documentation line of the guaranteed view pair drops "non-zero". | No: documentation of a type not here. |
+| `0556a8a` | The merge of upstream's `main` into `fcmp++`. | Nothing of its own: the commits it brought are read on their own. |

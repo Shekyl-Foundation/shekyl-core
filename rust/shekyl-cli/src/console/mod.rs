@@ -6,9 +6,9 @@
 //! Console rendering for the daemon's words (`INPUT_GRAMMAR.md` §13, R8).
 //!
 //! The interactive C++ console and `shekyld <command>` both rendered here.
-//! R8 keeps the remote arm: `shekyl-cli` posts through
-//! [`shekyl_rpc_transport::SyncDaemon`] and renders the typed reply. The
-//! in-process arm is gone with the console.
+//! R8 keeps the remote arm: `shekyl-cli` posts through its
+//! [`crate::daemon::DaemonClient`] (the owner's leg or an enrolled channel)
+//! and renders the typed reply. The in-process arm is gone with the console.
 
 use shekyl_rpc_client::{wire, RpcMethod};
 use shekyl_rpc_types::hash::HashHex;

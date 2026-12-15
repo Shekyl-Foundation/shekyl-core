@@ -1,0 +1,31 @@
+[package]
+name = "shekyl-gbp-circuit"
+version = "0.1.0"
+description = "An abstraction for arithmetic circuits over Generalized Bulletproofs"
+license = "MIT"
+repository = "https://github.com/Shekyl-Foundation/shekyl-core"
+authors = ["Luke Parker <lukeparker5132@gmail.com>", "Shekyl Foundation <dev@shekyl.org>"]
+keywords = ["bulletproofs", "circuit"]
+edition = "2021"
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+std-shims = { version = "^0.1.1", default-features = false }
+
+zeroize = { version = "^1.5", default-features = false, features = ["zeroize_derive"] }
+subtle = { version = "2.4", default-features = false }
+
+shekyl-ciphersuite = { path = "../shekyl-ciphersuite", default-features = false }
+
+shekyl-gbp = { path = "../shekyl-gbp", default-features = false }
+
+[features]
+std = ["std-shims/std", "zeroize/std", "subtle/std", "shekyl-ciphersuite/std", "shekyl-gbp/std"]
+default = ["std"]

@@ -2,7 +2,7 @@
 
 **Status: SCOPING — review rounds 1–4 applied (threat-model axis closed,
 maintainer-accepted 2026-07-19); opened 2026-07-19. No implementation has
-begun; this document is the scoping artifact rule 26 requires before
+begun; this document is the scoping artifact rule 126 requires before
 code.**
 
 Charter: `ARCHIVAL_FIREWALL_GATE6.md` §12.4 names F-D2's remaining half a
@@ -21,10 +21,10 @@ it was never seal evidence either way)*. It
 remains pre-genesis work on its own Gate-6 track: R4 is open on F-D2
 alone, and the FOLLOWUPS "P-drain mechanism re-walk" riders are V3.0.
 
-Process: this round cites **`26-sub-pr-design-discipline.mdc`**
+Process: this round cites **`126-sub-pr-design-discipline.mdc`**
 explicitly — the work is a multi-sub-PR subsystem crossing an FFI-adjacent
 boundary (Tauri GUI ↔ engine crates) with firewall-class (priority-2)
-properties. A pre-flight pass (rule 26 §"Pre-flight pass") is owed between
+properties. A pre-flight pass (rule 126 §"Pre-flight pass") is owed between
 this round's closure and the first production commit; the **core-side
 half (DS-PR-1/DS-PR-2) was run early 2026-07-19** — substrate re-check +
 artifact execution at `28870bd61`, one errata (R0-D1), all 24 core
@@ -32,7 +32,7 @@ artifacts green — recorded in `ARCHIVAL_DRAIN_SEND_FD2_AUDIT.md`. The
 GUI-side half (DS-PR-3/4/5) is carried to each GUI sub-PR's open
 (R0-D3-B). Design questions
 mint the **DS-N** family (registered at birth in
-`IMPLEMENTATION_INDEX.md` §2 per rule 94; prefix `DS-` passes the
+`IMPLEMENTATION_INDEX.md` §2 per rule 194; prefix `DS-` passes the
 uniqueness check — no registered family's tokens parse as `DS<digits>`).
 
 ---
@@ -239,8 +239,8 @@ by the engine's P-scan task) — **substantially landed** as of
 GUI-PR0…GUI-PR3 (§2.4): the GUI holds an `Engine`, starts the P-scan at
 open, and can activate a staker; the layer's remainder is the aggregate
 `P`-balance read. Layer 2 is *engine-core work*
-(secrets + membership proofs + persona transport — Rust per rule 20;
-new code originates in `shekyl-core` per rule 10; the GUI is a
+(secrets + membership proofs + persona transport — Rust per `RULE_20_RUST_VS_CPP`;
+new code originates in `shekyl-core` per rule 110; the GUI is a
 consumer). Only layer 3 is genuinely GUI work.
 
 ## 3. Design questions (DS-N) — proposed dispositions, review pending
@@ -255,7 +255,9 @@ the single trust boundary, assembles membership paths against one
 reference snapshot, signs **inside the `StakeEngine` actor**, persists a
 sealed pending record (feeding `reserved_gindexes`) before any submitter
 sees bytes, and dispatches through the posture→submitter choke point on
-persona-isolated transport. The GUI calls one engine entry point; no
+the wallet's daemon (RT-W12). The persona-isolated second connection
+named here is refuted: the node already sees the persona's reads and the
+principal's as one client key. The GUI calls one engine entry point; no
 drain logic lives in Tauri commands.
 
 **Rejected alternative.** Assembling in the GUI process outside the
@@ -478,7 +480,7 @@ updates so the new code never cites retired discipline.
 | DS-PR-5 | shekyl-gui-wallet | DS-6 funding default (separable) | DS-PR-3 |
 | DS-PR-6 | shekyl-core | DS-7 doc sweep + Gate-6/M1/FOLLOWUPS close-out lines | last |
 
-Cross-repo note (rule 10): every engine-side API lands in `shekyl-core`
+Cross-repo note (rule 110): every engine-side API lands in `shekyl-core`
 first; the GUI consumes released surface, never the reverse.
 
 ### Composition discipline (`ENGINE_COMPOSITION_DECOMPOSITION.md` alignment)
@@ -525,7 +527,7 @@ no `Engine` generic — the same make-bad-states-unrepresentable
 discipline the `fd1_arm_*` guards and the fee-contract pin already use,
 so a monolith regression is caught mechanically, not by review vigilance.
 
-## 5. Threat-model addenda (Rounds 3–4 — rule 26 A3)
+## 5. Threat-model addenda (Rounds 3–4 — rule 126 A3)
 
 Late-round adversarial pass against named attacker objectives, run now
 that the shape survived review rounds 1–2 (A3 timing: after feature
@@ -640,10 +642,11 @@ composite arm's final leg, all on `shekyl-core`:
   generic or inherent multi-step method (`drain_orchestrator.rs`).
 - **T-DS-4 exit-reserve disposition (the one sentence owed at DS-4).**
   `EXIT_FEE_RESERVE_ATOMIC` lands as a **real constant**
-  (`shekyl-standoff/src/reserve.rs`, `50_000_000` atomic = 0.05 SKL,
-  `0 < reserve < COVER_RUNG_ATOMIC` asserted at compile time — re-grounded
-  post-#350 as a corner-fraction bound vs the tiling cover draw,
-  `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2) and
+  (`shekyl-standoff/src/reserve.rs`, `0 < reserve < COVER_RUNG_ATOMIC`
+  asserted at compile time — re-grounded post-#350 as a corner-fraction
+  bound vs the tiling cover draw, `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2;
+  computed since 2026-11-23 from the heaviest legal `Release`, 148 388
+  weight at 600 atomic per unit, 89 033 000 atomic, `ICD-R10`) and
   is **enforced in the orchestrator**: a **partial** drain from a **live**
   persona is a mid-life constructor and may not spend the pool below the
   reserve (refused with `DrainOrchestrationError::ReserveBreached`); a
@@ -656,7 +659,7 @@ composite arm's final leg, all on `shekyl-core`:
 - **T-DS-2 transport arm (self-grep, now live).** `submit_drain`
   (`drain_dispatch.rs`, the `claim_dispatch` sibling) dispatches **only**
   through the audited persona-transport choke point
-  (`BroadcastSubmitter::local` → `submit_bound`), never a bare submitter and
+  (`BroadcastSubmitter::for_wallet` → `submit_bound`), never a bare submitter and
   never a default `DaemonClient`; a comment-stripped self-grep test
   (`seam_routes_through_the_pipeline_and_the_submit_choke_point`) enforces it
   mechanically, plus a persist-before-dispatch ordering pin (the
@@ -668,8 +671,13 @@ composite arm's final leg, all on `shekyl-core`:
   daemon-accepted (consensus verify at submit), and asserts their normalized
   wire skeletons are **byte-identical** while their raw bytes differ
   (non-vacuous). `flatten_tx_shape` is the `stake_engine` in-slice
-  `normalize_shape` plus the public `fee` varint (a weight-priced transfer
-  and a caller-priced drain price the fee independently). This discharges
+  `normalize_shape` plus the public `fee` varint, because the transfer is
+  quoted at its own rung. The drain's fee is asserted beside it: it is the
+  send path's converged fee for a solo 1-in/2-out spend at its depth at the
+  economy rate, and the economy rate on the drain's own measured weight —
+  every `P`-lane spend pays the floor rate on its own weight (ruled
+  2026-11-23; until then the drain paid that rate on the weight limit, about
+  six times an ordinary transfer's fee, a fingerprint). This discharges
   the arm's "a real drain tx must exist to diff against a real transfer"
   condition that DS-PR-1 could only stage.
 - **Deferred (named, WI-3 sibling slice).** Retirement wiring — the drain
@@ -738,7 +746,7 @@ sub-PR lands.
   DS-6.)*
 - UI visual design (page placement, staking-page integration) — product
   surface, not firewall surface; falls out at DS-PR-4.
-- ~~Threat-model addenda (rule 26 A3) — owed as a late-round pass~~ —
+- ~~Threat-model addenda (rule 126 A3) — owed as a late-round pass~~ —
   **discharged in §5** (Round 3, extended Round 4, **Round 4 closed
   maintainer-accepted 2026-07-19**): seven attacker objectives
   (T-DS-1…T-DS-7) graded and routed — amount channel, transport
@@ -785,7 +793,7 @@ sub-PR lands.
   the retracted claim); dual-open rejected; DS-PR-3 re-scoped to its
   remainder (aggregate `P`-balance read) with its former dependency
   edges recorded closed (§4).
-- **2026-07-19 — Round 3 (threat-model addenda, rule 26 A3; §5).** Late-
+- **2026-07-19 — Round 3 (threat-model addenda, rule 126 A3; §5).** Late-
   round adversarial pass run now that the shape survived rounds 1–2.
   Five attacker objectives graded (T-DS-1…T-DS-5): amount-channel
   recovery, transport linkage, mis-send, crossing-class inflation,
@@ -882,7 +890,7 @@ sub-PR lands.
   T-DS-7 + GF-7 disposition + scope boundary) closes clean;** the three
   impl-time arms (composite wire-shape, change→`P`-space, `unlock_time`/
   `tx_extra` re-walk) are forward-actions that gate DS-PR-1, not this
-  round. Standing rule-26 thin re-confirm at DS-PR-1 open remains the only
+  round. Standing rule-126 thin re-confirm at DS-PR-1 open remains the only
   threat-adjacent item outstanding — which is where those arms fire.
 - **2026-07-20 — DS-PR-1 landed (drain assembly, `shekyl-core`).** The
   actor-side assembly slice: `AssembleDrain` handler in `stake_engine.rs`

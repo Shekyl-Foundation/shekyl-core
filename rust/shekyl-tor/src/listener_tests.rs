@@ -108,7 +108,24 @@ fn onion() -> NetworkAddress {
     }
 }
 
+/// How long a test waits for a close cause.
+const CAUSE_BOUND: Duration = Duration::from_secs(2);
+
+/// How long a test waits for the cause of a dial to a closed port. Linux
+/// refuses a loopback connect at once; Windows retries the SYN after the
+/// reset and reports the refusal only after about two seconds (2.0 to 2.7 s
+/// measured on a Windows build host), past [`CAUSE_BOUND`].
+const REFUSED_CONNECT_BOUND: Duration = Duration::from_secs(10);
+
 fn wait_kind(seen: &Mutex<Vec<CloseCause>>, kind: CloseKind) -> CloseCause {
+    wait_kind_within(seen, kind, CAUSE_BOUND)
+}
+
+fn wait_kind_within(
+    seen: &Mutex<Vec<CloseCause>>,
+    kind: CloseKind,
+    within: Duration,
+) -> CloseCause {
     let start = Instant::now();
     loop {
         if let Some(cause) = seen
@@ -120,7 +137,7 @@ fn wait_kind(seen: &Mutex<Vec<CloseCause>>, kind: CloseKind) -> CloseCause {
         {
             return cause;
         }
-        assert!(start.elapsed() < Duration::from_secs(2), "cause {kind:?}");
+        assert!(start.elapsed() < within, "cause {kind:?} within {within:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -708,7 +725,7 @@ fn a_closed_socks_port_is_the_proxy_and_does_not_implicate_the_onion() {
         host: v3_onion_hostname(&[0x11; 32]),
         port: 12021,
     });
-    wait_kind(&seen, CloseKind::ProxyUnavailable);
+    wait_kind_within(&seen, CloseKind::ProxyUnavailable, REFUSED_CONNECT_BOUND);
     listener.shutdown();
     drop(engine);
 }

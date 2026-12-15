@@ -25,12 +25,23 @@
 # Called by the last job of `build.yml`, `rust-audit-test.yml`,
 # `benchmarks.yml` and `fuzz-harness.yml`, which needs every other job of
 # its workflow, on every push run on `dev`, red or green; and of
-# `gui-drift.yml` and `chain-forge.yml` on their scheduled runs.
+# `gui-drift.yml` and `freebsd-nightly.yml` on their scheduled runs.
 # scripts/ci/check_dev_red_reporter.py holds the list and the condition to
 # the file. A run cancelled as a whole, because a newer merge superseded
 # it, reports nothing. On a run with no red job it only closes issues, so
 # it runs each time: a job past its `timeout-minutes` is cancelled, not
 # failed, and is red here.
+#
+# A scheduled subject is itself a reusable body, called once per branch by
+# its `schedule-<workflow>.yml` (one job per branch, named for it), so the
+# run is the caller's: its name is the caller's and it holds every call's
+# jobs, named `<caller job> / <job>`. Such a subject passes `subject` (its
+# own workflow's name, which titles its issues as before) and `caller_job`
+# (its call's job, `inputs.branch`): this reads that call's jobs only and
+# names them without the prefix, so one call neither threads nor closes
+# the other's issues. A push subject passes neither. The checkout is the
+# subject's own commit (`job.workflow_sha`), never the caller's.
+# check_dev_red_reporter.py holds what a called subject passes.
 #
 # The failing tests come from each red job's log (scripts/ci/failed_tests.py,
 # which reads nextest's and `cargo test`'s output). The checkout is that
@@ -42,6 +53,17 @@ name: report-dev-red
 
 on:
   workflow_call:
+    inputs:
+      subject:
+        description: "The workflow the issues are titled for; the run's name when empty."
+        type: string
+        required: false
+        default: ''
+      caller_job:
+        description: "A called subject's caller job: report that call's jobs only."
+        type: string
+        required: false
+        default: ''
 
 permissions:
   actions: read
@@ -56,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.caller_job && job.workflow_sha || '' }}
           sparse-checkout: |
             scripts/ci/failed_tests.py
             scripts/ci/workflow_pass.py
@@ -64,10 +87,13 @@ jobs:
       - name: the red jobs, their failed steps and failing tests
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/failed_tests.py --run "${{ github.run_id }}" > "$RUNNER_TEMP/red-jobs.json"
+          CALLER_JOB: ${{ inputs.caller_job }}
+        run: python3 scripts/ci/failed_tests.py --run "${{ github.run_id }}" ${CALLER_JOB:+--caller-job "$CALLER_JOB"} > "$RUNNER_TEMP/red-jobs.json"
       - uses: actions/github-script@v8
         env:
           RED_JOBS: ${{ runner.temp }}/red-jobs.json
+          SUBJECT: ${{ inputs.subject }}
+          CALLER_JOB: ${{ inputs.caller_job }}
         with:
           script: |
             // The Foundation's lead: every dev-red issue is theirs to route
@@ -81,12 +107,17 @@ jobs:
               repo,
               run_id: context.runId,
             });
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            // A called subject's own call's jobs (`<caller job> / <job>`),
+            // named as in a run of its own; failed_tests.py reads the same.
+            const callerJob = process.env.CALLER_JOB;
+            const callPrefix = callerJob ? `${callerJob} / ` : '';
+            const jobs = (await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner,
               repo,
               run_id: context.runId,
               per_page: 100,
-            });
+            })).filter((job) => job.name.startsWith(callPrefix))
+              .map((job) => ({ ...job, name: job.name.slice(callPrefix.length) }));
             // This job is still running and has no conclusion. Rule 47: a
             // run in which no job concluded is not a run to report on.
             const finished = jobs.filter((job) => job.conclusion);
@@ -100,10 +131,12 @@ jobs:
             const green = finished.filter((job) => job.conclusion === 'success');
             // The branch the issue is about: a push run's own branch, so a
             // red on any other branch can neither thread onto nor close a
-            // `dev` issue; `dev` for a scheduled subject, which tests `dev`'s
-            // state from the default branch's workflow file.
+            // `dev` issue; `dev` for a scheduled subject, whatever branch the
+            // call tests, so its issues keep the titles they have always had
+            // (a call's leg on `main` names `main` in its job's name).
             const branch = run.event === 'push' ? run.head_branch : 'dev';
-            const prefix = `${branch} RED: ${run.name} / `;
+            const subject = process.env.SUBJECT || run.name;
+            const prefix = `${branch} RED: ${subject} / `;
             const titleOf = (name) => `${prefix}${name}`;
 
             // Exact-title match over open issues, not text search: the search

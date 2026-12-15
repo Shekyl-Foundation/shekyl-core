@@ -37,10 +37,12 @@ shekyl-genesis-tool = { path = "../shekyl-genesis-tool" }
 # The budget the node's one hasher takes its permits from: the node
 # starts the hasher over it and hands every consumer the hasher, never the
 # budget.
-shekyl-hash-budget = { path = "../shekyl-hash-budget" }
+shekyl-processor-budget = { path = "../shekyl-processor-budget" }
 # The one owner of every RandomX cache in the daemon
 # (RANDOMX_CACHE_ACTOR.md).
 shekyl-hasher = { path = "../shekyl-hasher" }
+# The pool's bound for one source is one 2002's worth (`CAP_NEW_TRANSACTIONS`).
+shekyl-levin = { path = "../shekyl-levin" }
 shekyl-mempool = { path = "../shekyl-mempool" }
 shekyl-miner = { path = "../shekyl-miner" }
 # Hostnames the connection list renders from a dialed onion's service key.
@@ -68,6 +70,9 @@ tracing = "0.1"
 tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 
 [dev-dependencies]
+# A permit held on a thread of its own, for tests that hold one while the
+# code under test asks (`testing::HeldElsewhere`).
+shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }
 # The Tor status a node test hands `daemon_status`, as the daemon's supervisor
 # would answer it.
 shekyl-tor-status = { path = "../shekyl-tor-status" }
@@ -75,12 +80,26 @@ shekyl-tor-status = { path = "../shekyl-tor-status" }
 # check_test_only_features.py holds that the normal dependency above
 # leaves it off.
 shekyl-chain-sync-runtime = { path = "../shekyl-chain-sync-runtime", features = ["publish-for-test"] }
-# The flush-fault test refuses the pool file's next commit
-# (`pool-commit-fault`). Dev edge only; check_test_only_features.py holds
-# that the normal dependency above leaves it off.
-shekyl-mempool = { path = "../shekyl-mempool", features = ["pool-commit-fault"] }
-# The planted entry's body, a harness spend.
+# The planted pool entries (`owner-test-seams`). Dev edge only;
+# check_test_only_features.py holds that the normal dependency above leaves
+# it off.
+shekyl-mempool = { path = "../shekyl-mempool", features = ["owner-test-seams"] }
+# The planted entries' bodies: a harness spend the chain refuses, and a
+# spend of a Chain L coinbase L's chain keeps (the harness's regtest
+# miner, its wallet-side tree over L's blocks, the network id of L's
+# genesis, and the fee a wallet prices it at).
 shekyl-chain-rules = { path = "../shekyl-chain-rules", features = ["harness"] }
+shekyl-harness-spender = { path = "../shekyl-harness-spender" }
+shekyl-harness-wallet = { path = "../shekyl-harness-wallet" }
+shekyl-network = { path = "../shekyl-network" }
+shekyl-economics = { path = "../shekyl-economics" }
+shekyl-tx-weight = { path = "../shekyl-tx-weight" }
+# The pool tests that need a spend the chain keeps start on Chain L's
+# snapshot (CHAIN_FORGE.md §8), copied in as the node's chain store before
+# it opens. `forged-snapshot` is TEST_ONLY: dev edge only, and
+# check_test_only_features.py holds that the normal dependency above leaves
+# it off.
+shekyl-chain-ingest = { path = "../shekyl-chain-ingest", features = ["forged-snapshot"] }
 # A mining address for the template tests, from a fixed seed's keys.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
@@ -88,6 +107,14 @@ shekyl-options = { path = "../shekyl-options" }
 shekyl-store-codec = { path = "../shekyl-store-codec" }
 tempfile = "3"
 redb = { workspace = true }
+
+# The suite's nodes share this test process's descriptor table, so the
+# tests raise its soft limit once (`tests::in_process_nodes_share_one_descriptor_table`).
+# rustix is a normal dependency above; this edge adds only `process`
+# (`getrlimit`/`setrlimit` on `Resource::Nofile`, verified at 1.1.6, rule 17),
+# on unix test builds.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [lints]
 workspace = true

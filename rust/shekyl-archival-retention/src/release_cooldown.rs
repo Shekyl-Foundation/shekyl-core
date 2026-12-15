@@ -9,42 +9,50 @@
 //!
 //! The cooldown anchor is a persona's **last-served settlement epoch**, and it is
 //! *derived*, never stored (P2B-8 Q1/Q2 — "derive from the landed source of truth,
-//! don't add a mutable field"). The serve-credit table is keyed
-//! `P_id ‖ BE64(shard) ‖ BE64(epoch) ‖ BE64(block_height)` (`PC-D4`); byte-sort
-//! *is* `(P_id, shard, epoch, height)` ascending, so shard `s`'s last-served
-//! epoch is the predecessor of the ceiling probe
-//! `P ‖ BE64(s) ‖ BE64(u64::MAX) ‖ BE64(u64::MAX)` — MAX in the appended
-//! height too. That LMDB cursor I/O stays C++-side; the derived per-shard
-//! maxima arrive here as data, and this module owns the decisions on top:
-//! the whole-record anchor (max over shards, for `Release`), the cooldown
-//! predicate, and the slash-settlement predicate.
+//! don't add a mutable field"). The caller derives it
+//! (`shekyl-chain-rules`'s `release_last_served`) from the issued-draw index
+//! over the cooldown's window, the epochs `current − (RELEASE_COOLDOWN_EPOCHS −
+//! 1)` through `current`: for a compact holding, each held shard's latest epoch
+//! in that window with a passed economy draw; for a complete tree, the latest
+//! epoch with a passed support draw. A shard with no pass in the window is
+//! omitted, so an empty result means no pass **in the window**, not that the
+//! persona never served: an earlier pass has had its cooldown elapse and its
+//! epoch reach its slash deadline, so it changes neither predicate. This module
+//! owns the decisions on top: the whole-record anchor (max over shards, for
+//! `Release`) and the cooldown predicate.
 //!
 //! ## The guarantee (ratified 2026-07-12, maintainer)
 //!
-//! Together the two predicates ([`release_cooldown_elapsed`] and
-//! [`slashes_settled_through`]) guarantee: **at `Release` legality, every settlement
-//! epoch up to and including the record's last-served anchor has passed its slash
-//! deadline and been processed by the deterministic slash scheduler** — any
-//! held-but-unserved failure at or before the last serve has already been slashed
-//! on still-bonded collateral. Epochs *after* the last serve (at most the cooldown
-//! window, unserved by definition, earning nothing) are **exit-forgiven by
-//! construction**: slashability ends at the `Release` connect, and the refund is
-//! never clawed back. The epoch-distance predicate alone is not sufficient — the
-//! connect dispatch runs *before* the per-block slash fold
-//! (`BlockchainDB::add_block` ordering), so in the first block past the anchor
-//! epoch's slash deadline a `Release` would exit the record ahead of the fold that
-//! settles the anchor epoch; [`slashes_settled_through`] closes exactly that
-//! one-block race by requiring the scheduler's settled watermark to have reached
-//! the anchor before the release verifies.
+//! **At `Release` legality, every settlement epoch up to and including the
+//! record's last-served anchor has passed its slash deadline and been processed by
+//! the deterministic slash scheduler**: any held-but-unserved failure at or before
+//! the last serve has already been slashed on still-bonded collateral. Epochs
+//! *after* the last serve (at most the cooldown window, unserved by definition,
+//! earning nothing) are **exit-forgiven by construction**: slashability ends at the
+//! `Release` connect, and the refund is never clawed back.
+//!
+//! [`release_cooldown_elapsed`] and the L16 pin hold it together, on every
+//! schedule. The fold for epoch `E` runs in the block at
+//! `slash_deadline_height(E) = last_block(E + k)`, `k` the slash grace
+//! ([`SLASH_GRACE_EPOCHS`](crate::constants::SLASH_GRACE_EPOCHS)): the scheduler
+//! folds every epoch whose deadline the connecting count (height plus one)
+//! passes, with no cap per block. The cooldown first admits a `Release` for
+//! anchor `L` in the first block of epoch `L + c`, `c` the cooldown in epochs. A
+//! `Release` is judged against its parent's state (CEN-J16 reads the parent), and
+//! that parent is `last_block(L + c − 1)`, at or past `last_block(L + k)` exactly
+//! when `c > k`: the L16 pin (`ARCHIVAL_TIMING_CONSTANTS.md` §2.2), refused by
+//! [`ArchivalParams::validate`](crate::ArchivalParams::validate) and asserted at
+//! compile time beside `k ≥ 1` (`failure_window.rs`). So the block that folds
+//! the anchor epoch has connected before any `Release` the cooldown admits.
 
 /// The whole-record last-served settlement epoch: the max over the record's current
 /// shards of each shard's last-served epoch (P2B-8 Q2 — the `Release` cooldown
-/// anchor). `None` when the persona has never served any shard.
+/// anchor). `None` when no held shard has a pass in the cooldown's window.
 ///
-/// `per_shard_served` carries the reverse-cursor maximum of each **served** shard;
-/// never-served shards are omitted by the caller (they carry no serve-credit bit, so
-/// they cannot lower the max). An empty slice therefore means the persona has never
-/// served, folding to `None`.
+/// `per_shard_served` carries each held shard's latest passed epoch in the window;
+/// a shard with no pass there is omitted by the caller, so it cannot lower the max.
+/// An empty slice therefore means no pass in the window (module docs), folding to
+/// `None`.
 #[must_use]
 pub fn whole_record_last_served(per_shard_served: &[u64]) -> Option<u64> {
     per_shard_served.iter().copied().max()
@@ -60,14 +68,13 @@ pub fn whole_record_last_served(per_shard_served: &[u64]) -> Option<u64> {
 /// `RELEASE_COOLDOWN_EPOCHS` covers the slash grace by construction
 /// (`ARCHIVAL_TIMING_CONSTANTS.md` §2.2 L16 pin: `RELEASE_COOLDOWN_EPOCHS >
 /// SLASH_GRACE_EPOCHS`, both in epochs, so it holds on every schedule). A
-/// persona that never served (`None`) has earned
+/// persona with no pass in the window (`None`) has earned
 /// nothing whose settlement the exit could outrun — every epoch it held without
 /// serving either was already slashed at its deadline while bonded or falls in the
 /// exit-forgiven tail (module docs) — so the cooldown is vacuously elapsed.
 ///
-/// This predicate is necessary but not sufficient on its own; pair it with
-/// [`slashes_settled_through`] (see the module docs for the combined guarantee and
-/// the one-block connect-ordering race the second predicate closes).
+/// With the L16 pin it is the whole guarantee (module docs): every `Release` it
+/// admits connects after the block that folds the anchor epoch.
 #[must_use]
 pub fn release_cooldown_elapsed(
     last_served_epoch: Option<u64>,
@@ -98,34 +105,6 @@ pub fn release_cooldown_elapsed(
 // must agree at the boundary, including the overflow arm), and specs its own
 // requirements — this comment is the pointer, git history is the reference.
 
-/// Whether the deterministic slash scheduler has settled every settlement epoch up
-/// to and including the record's last-served anchor.
-///
-/// `last_settled_slash_epoch` is the scheduler's monotone watermark (the LMDB
-/// `archival_last_slash_epoch` scalar): `Some(S)` means every epoch `<= S` has been
-/// scanned at its slash deadline; `None` means no epoch has been settled yet.
-///
-/// Settled iff the anchor is `None` (never served — nothing the exit could outrun
-/// beyond the exit-forgiven tail) or `watermark >= anchor`. Without this predicate,
-/// a `Release` in the exact first block past the anchor epoch's slash deadline
-/// connects *before* that block's slash fold (`add_transaction` precedes
-/// `process_archival_slash_at_height` in `BlockchainDB::add_block`) and exits the
-/// record ahead of the fold that would have slashed a held-but-unserved shard at
-/// the anchor epoch — the one-block race the module docs name.
-#[must_use]
-pub fn slashes_settled_through(
-    last_settled_slash_epoch: Option<u64>,
-    last_served_epoch: Option<u64>,
-) -> bool {
-    match last_served_epoch {
-        None => true,
-        Some(anchor) => match last_settled_slash_epoch {
-            Some(watermark) => watermark >= anchor,
-            None => false,
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,8 +127,8 @@ mod tests {
 
     #[test]
     fn whole_record_last_served_ignores_omitted_never_served_shards() {
-        // Never-served shards are omitted by the caller, so the fold sees only the
-        // served maxima and cannot be lowered by a shard that never served.
+        // Shards with no pass in the window are omitted by the caller, so the fold
+        // sees only the passed maxima and cannot be lowered by an omitted shard.
         assert_eq!(whole_record_last_served(&[9, 3]), Some(9));
     }
 
@@ -201,30 +180,6 @@ mod tests {
             0,
             &crate::ArchivalParams::SHIPPED
         ));
-    }
-
-    #[test]
-    fn settled_through_requires_watermark_at_or_past_the_anchor() {
-        // The one-block race: anchor L, watermark L-1 (epoch L's deadline block has
-        // not folded yet) must reject; watermark L (and beyond) accepts.
-        let anchor = Some(100);
-        assert!(!slashes_settled_through(Some(99), anchor));
-        assert!(slashes_settled_through(Some(100), anchor));
-        assert!(slashes_settled_through(Some(101), anchor));
-    }
-
-    #[test]
-    fn settled_through_rejects_before_any_epoch_settles() {
-        // A served record with no scheduler watermark yet: the anchor epoch cannot
-        // have settled, so the release must wait (fail-closed).
-        assert!(!slashes_settled_through(None, Some(0)));
-    }
-
-    #[test]
-    fn settled_through_vacuous_for_never_served() {
-        // Never served: no anchor to settle through, with or without a watermark.
-        assert!(slashes_settled_through(None, None));
-        assert!(slashes_settled_through(Some(7), None));
     }
 
     #[test]

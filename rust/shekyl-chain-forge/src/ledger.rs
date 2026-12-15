@@ -13,10 +13,14 @@
 
 use core::fmt;
 
-/// Which branch a block was written on. A layout-4 corpus writes every
-/// block as it extends the chain (a reorg is a rewind, then the new
-/// branch), so every line is [`Branch::Main`] until `CF-3` adds the
-/// `offer` record.
+/// The spelling the ledger and a manifest share for [`Branch::Main`].
+pub const MAIN_BRANCH: &str = "main";
+
+/// Which branch a block was written on: [`Branch::Main`] for a block the
+/// corpus writes as an `extend`, [`Branch::Alt`] for one of a competing
+/// branch it writes as an `offer` (corpus layout 5). The line names the
+/// branch the block arrived on, not the chain the fork choice ends on: a
+/// branch the replay switches to keeps its `alt:<n>` lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Branch {
     /// The chain the corpus extends.
@@ -28,7 +32,7 @@ pub enum Branch {
 impl fmt::Display for Branch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Main => f.write_str("main"),
+            Self::Main => f.write_str(MAIN_BRANCH),
             Self::Alt(n) => write!(f, "alt:{n}"),
         }
     }
@@ -167,7 +171,7 @@ impl BlocksTxt {
                 return Err(malformed("a height in its one spelling"));
             }
             let branch = match branch {
-                "main" => Branch::Main,
+                MAIN_BRANCH => Branch::Main,
                 other => {
                     let n = other
                         .strip_prefix("alt:")

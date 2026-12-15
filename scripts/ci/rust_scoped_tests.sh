@@ -5,9 +5,8 @@
 # BSD-3-Clause
 #
 # The Rust job's scoped tests, in one place: rust-audit-test.yml's
-# "cargo nextest" and "doctests" steps run it, and so does the freshness
-# re-test (freshness.yml), so a pull request re-tested against a newer `dev`
-# runs exactly the tests its own CI ran.
+# "cargo nextest" and "doctests" steps run it, and so does the FreeBSD
+# nightly (freebsd-nightly.yml), so both run the same selection.
 #
 #   rust_scoped_tests.sh install-nextest
 #                                  the pinned cargo-nextest (idempotent on a
@@ -19,7 +18,7 @@
 #
 # nextest is pinned: the runner decides which tests run and what counts as a
 # pass, so a new version is a change to the gate and comes in its own
-# commit. 0.9.138 needs Rust 1.91; the workspace pins 1.94.0.
+# commit. 0.9.138 needs Rust 1.91; the workspace pins 1.97.1.
 #
 # Run from `rust/` (install-nextest from anywhere). RUST_TESTS is
 # change_scope.py's `rust_tests` (`all` or
@@ -44,6 +43,18 @@ fi
 
 case "${1:-}" in
   nextest)
+    # The forged chains the tests read (CHAIN_FORGE.md §10.4): shard-fill,
+    # which the store's prune and slash tests start from (CF-4a), and
+    # Chain L, which the ingest's network-identity test judges
+    # (`chain_l_identity_tests`, CF-R33) and two of the node's pool tests
+    # start on (`shekyl-node/src/tests/pool.rs`, `ChainL`). Each is an OCI artifact on GHCR,
+    # public, pulled by its pinned digest and checked layer by layer before
+    # any test reads it. A pull needs no credential, so a fork's pull
+    # request fetches them too. Fetched whatever the scope: about 13 MB and
+    # 20 MB, a few seconds each, and a failed fetch stops the step here, by
+    # name, before a test reports it as a missing file.
+    python3 ../scripts/ci/fetch_test_chain.py shard-fill
+    python3 ../scripts/ci/fetch_test_chain.py chain-l
     if [ "$RUST_TESTS" = all ]; then
       echo "scope: every workspace test"
       cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential

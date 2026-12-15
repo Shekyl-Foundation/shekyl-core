@@ -38,8 +38,8 @@ construction in a listed function is reviewed like a new site.
 
 The crates the shipped binaries build (`CF-R26`, Rick, 2026-11-15): the
 set `shipped_graph.py` computes, which `check_production_graph.py` reads
-too. It is this repository's release (`cmake/BuildRust.cmake`'s roots in
-one invocation, with the release's features, every platform's
+too. It is this repository's release (`rust/xtask/matrix.toml`'s roots in
+one invocation per host, with the release's features, every platform's
 `[target.*]` tables) and the GUI wallet's release (its pinned shekyl-core
 edges). A crate enters when either build activates it, and its sites are
 checked from the commit it enters: there is no list of crates to update.
@@ -143,6 +143,19 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "check of the aggregate signature and never reaches a nonce (CF-F14)"),
     ("shekyl-onion-key/src/lib.rs", "ephemeral"): (
         "G0", 1, "an onion key's seed filled from OsRng on the spot"),
+    ("shekyl-frost/src/sign.rs", "seeded_preprocess"): (
+        "G0", 1, "the 32-byte CachedPreprocess that preprocess fills just before from the "
+        "RngCore + CryptoRng it is passed: shekyl-fcmp's frost_sal::preprocess and hold pass "
+        "on the one shekyl-multisig's ceremony takes from its caller (Responder::respond, and "
+        "Proposer through hold_all). No production code calls the ceremony yet: the wallet "
+        "engine wires it in multisig slice 4a-2, and its RNG is reviewed there (a seeded "
+        "generator it built would be a site this gate reads). from_cache re-enters a seed an "
+        "earlier preprocess drew; its one caller, frost_sal's HeldSession::resume, owns that "
+        "seed with the parameters it was made under and consumes it (PQC_MULTISIG.md section "
+        "11.4). The nonces hash this stream with the member's share"),
+    ("shekyl-frost/src/sign.rs", "complete"): (
+        "G0", 1, "blame_entropy, 32 bytes of seeded_preprocess's stream; it only weights the "
+        "batch check that names an invalid share and never reaches a nonce"),
     # G1: the output of a key derivation over a secret seed or key.
     ("shekyl-crypto-pq/src/account.rs", "ml_kem_keypair_from_d_z"): (
         "G1", 1, "ML-KEM's (d, z), derived from the wallet's master seed"),
@@ -163,6 +176,10 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
     ("shekyl-crypto-pq/src/fn_dsa_hybrid.rs", "fn_dsa_keygen"): (
         "G1", 1, "FN-DSA keygen from a seed its callers derive (or, in generate_keypair, "
         "draw from the OS)"),
+    ("shekyl-crypto-pq/src/message_signing.rs", "slh_identity_from_okm"): (
+        "G1", 1, "SLH-DSA-SHA2-192s keygen (FIPS 205 Algorithm 18, deterministic by design) "
+        "from SK.seed, SK.prf and PK.seed split out of an HKDF-SHA512 over the wallet's master "
+        "seed (derive_message_signing_identity); its only caller"),
     ("shekyl-crypto-pq/src/multisig_intent.rs", "rng"): (
         "G1", 1, "a multisig input's rerandomization seed (RerandomizationSeed): the blinds "
         "r_o, r_i, r_r_i that shekyl-fcmp's SalSigningParams::new draws from this stream, "
@@ -192,10 +209,11 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "mu, r_z, r_p, r_r_p, parameters not secret within the group. Condition (a): the "
         "threshold secret y's nonce is FROST's, never this stream "
         "(tests/sal/multisig.rs, the_y_share_takes_its_nonce_from_frost_never_from_the_"
-        "transcript). Condition (b): before sign_share, modular-frost 0.11.0's sign() binds "
+        "transcript). Condition (b): before sign_share, shekyl-frost's sign() (serai's "
+        "modular-frost 0.11.1) binds "
         "every included participant's index, preprocess commitments (commitment_D and "
         "commitment_E of every nonce) and addendum into this transcript, then the merged rho "
-        "challenge (src/sign.rs:325-357, :373-377; sign_share at :398), so no derived value "
+        "challenge (shekyl-frost/src/sign.rs:345-389, :411-416; sign_share at :435), so no derived value "
         "repeats across signing sessions"),
 }
 

@@ -27,6 +27,11 @@ shekyl-curve-generators = { path = "../shekyl-curve-generators" }
 # pitfall `RAW_TYPE_NEWTYPE_MIGRATION.md` §6 exists to close. `TxHash` for
 # `hash()` itself is that plan's PR C.
 shekyl-types = { path = "../shekyl-types" }
+# The maximum block weight `MAX_BLOCK_TXS` divides by `MIN_TX_WEIGHT`: the
+# most transactions a block lists is a weight fact, kept beside the weight
+# model so the framing crate and the rules read one constant (`SO-D12u`).
+# shekyl-economics depends only on shekyl-units, so there is no edge back.
+shekyl-economics = { path = "../shekyl-economics" }
 # `BpPlus::to_bulletproof`: the one wire-to-verifier reassembly of a Bp+, read
 # by every Shekyl verifier (CEN-H19's fold in shekyl-chain-rules, the submit
 # engine's N8 leg). Moved here from shekyl-daemon-rpc so a third verifier
@@ -34,6 +39,15 @@ shekyl-types = { path = "../shekyl-types" }
 # reaches (shekyl-curve-generators) plus shekyl-curve-io/-primitives,
 # shekyl-crypto-hash and rand_chacha — no edge back to this crate.
 shekyl-bulletproofs = { path = "../shekyl-bulletproofs" }
+# The weight model lives beside `Transaction::write` (`ICD-R1`,
+# CEN_I4_INPUT_CAP_DERIVATION.md): the proof's length is
+# `FcmpPlusPlus::proof_size`, a `const fn` the input cap is computed from. Only
+# the size arithmetic is read; `compile-time-generators` stays off, so a
+# consumer of this crate does not build the generator tables through this edge.
+shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs", default-features = false, features = ["std"] }
+# The hybrid KEM ciphertext and the multisig key-blob and signature-container
+# lengths the weight model prices (`ICD-R1`).
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 
 [features]
 # `BoundTx::whole` / `BoundTx::modify`: a fixture's whole body bound to the
@@ -56,15 +70,15 @@ serde_json = { workspace = true }
 # capturing a "known-good" transaction blob from the C++ daemon — whose FCMP++
 # spend path never produced a daemon-accepted transaction, so there is nothing
 # valid to capture — the test BUILDS a consensus-valid spend in Rust and
-# self-validates it against `shekyl_fcmp::proof::verify` (the exact function the
-# daemon's `shekyl_fcmp_verify` FFI calls, i.e. the consensus rule itself).
+# self-validates it against `shekyl_fcmp::proof::verify` (the function the
+# consensus rule CEN-I15 calls, `I15::verify` in `shekyl-chain-rules`).
 # These deps are dev-only: `shekyl-wire` has no runtime dependents, so the test
 # fixture cannot leak into the serializer's dependency surface.
 shekyl-tx-builder = { path = "../shekyl-tx-builder" }
 shekyl-curve-tree = { path = "../shekyl-curve-tree" }
 # `seeded-rng` (TEST_ONLY): the fixtures' transaction keys come from the
 # seeded stream (`TxKey::seeded`, R-21).
-shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng"] }
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng", "test-utils"] }
 # Live empty-section section_root for block-header KATs (no hand-copied pin).
 shekyl-archival-retention = { path = "../shekyl-archival-retention" }
 # Regtest mining-address emitter (`tests/emit_regtest_addr.rs`).

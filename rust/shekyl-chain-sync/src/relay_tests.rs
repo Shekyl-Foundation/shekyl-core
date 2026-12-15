@@ -259,7 +259,6 @@ fn with_requests_off_nothing_is_asked_and_a_mined_tip_still_relays() {
                 command,
                 Command::RequestHeaders { .. }
                     | Command::RequestBodies { .. }
-                    | Command::RequestComplement { .. }
                     | Command::RequestMissingTxs { .. }
             )
         });

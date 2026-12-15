@@ -47,7 +47,8 @@
 use core::cell::{Cell, RefCell};
 
 use redb::{
-    Key, ReadTransaction, ReadableTable, TableDefinition, TableHandle, Value, WriteTransaction,
+    Key, ReadTransaction, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle,
+    Value, WriteTransaction,
 };
 
 use crate::codec::{
@@ -199,6 +200,21 @@ pub(crate) trait UndoTarget {
     ///
     /// Engine errors.
     fn raw_rows(&self, txn: &ReadTransaction) -> Result<Option<RawRows>, EngineError>;
+
+    /// Every row as stored bytes, in key order, absorbed into `digest` as
+    /// it is read, nothing held: the table's part of the tables digest
+    /// ([`crate::tables_digest`]). `false` when the table does not exist in
+    /// `txn`'s view, and nothing is absorbed.
+    ///
+    /// # Errors
+    ///
+    /// Engine errors; [`redb::StorageError::Corrupted`] when the table
+    /// yields a different number of rows than its length says.
+    fn digest_rows(
+        &self,
+        txn: &ReadTransaction,
+        digest: &mut crate::tables_digest::TablesDigest,
+    ) -> Result<bool, EngineError>;
 }
 
 /// One table's rows as stored bytes, `(key, value)` in key order.
@@ -246,6 +262,37 @@ where
             ));
         }
         Ok(Some(rows))
+    }
+
+    fn digest_rows(
+        &self,
+        txn: &ReadTransaction,
+        digest: &mut crate::tables_digest::TablesDigest,
+    ) -> Result<bool, EngineError> {
+        if !self.exists(txn)? {
+            return Ok(false);
+        }
+        let table = txn.open_table(*self).map_err(EngineError::Table)?;
+        let length = table.len().map_err(EngineError::Storage)?;
+        digest.table(UndoTarget::name(self), length);
+        let mut read = 0u64;
+        for row in table.iter().map_err(EngineError::Storage)? {
+            let (key, value) = row.map_err(EngineError::Storage)?;
+            digest.row(
+                K::as_bytes(&key.value()).as_ref(),
+                V::as_bytes(&value.value()).as_ref(),
+            );
+            read += 1;
+        }
+        if read != length {
+            return Err(EngineError::Storage(redb::StorageError::Corrupted(
+                format!(
+                    "table `{}` yielded {read} rows; its length is {length}",
+                    UndoTarget::name(self)
+                ),
+            )));
+        }
+        Ok(true)
     }
 
     fn undo(&self, txn: &WriteTransaction, entry: &UndoEntry) -> Result<Undone, StoreError> {

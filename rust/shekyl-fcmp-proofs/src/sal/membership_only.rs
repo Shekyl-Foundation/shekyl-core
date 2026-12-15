@@ -36,13 +36,13 @@ use zeroize::{Zeroize, Zeroizing};
 
 use blake2::{Blake2b512, Digest};
 
-use ciphersuite::{
+use shekyl_ciphersuite::{
     group::{ff::PrimeField, Group, GroupEncoding},
     Ciphersuite,
 };
-use dalek_ff_group::{Ed25519, EdwardsPoint, Scalar};
+use shekyl_ed25519::{Ed25519, EdwardsPoint, Scalar};
 
-use shekyl_curve_generators::T;
+use shekyl_curve_generators::ed25519;
 use shekyl_types::TxSignableHash;
 
 use crate::{
@@ -231,7 +231,7 @@ impl MembershipSpendAuth {
         opening: &OpenedInputTuple,
     ) -> MembershipSpendAuth {
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
+        let T_ = *ed25519::T;
 
         let index_bytes = input_index.to_le_bytes();
         let o_tilde = opening.input.O_tilde().to_bytes();
@@ -271,13 +271,13 @@ impl MembershipSpendAuth {
     pub fn verify(
         &self,
         rng: &mut (impl RngCore + CryptoRng),
-        verifier: &mut multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
+        verifier: &mut shekyl_multiexp::BatchVerifier<(), <Ed25519 as Ciphersuite>::G>,
         signable_tx_hash: TxSignableHash,
         input_index: u32,
         input: &Input,
     ) {
         let G = <Ed25519 as Ciphersuite>::G::generator();
-        let T_ = EdwardsPoint(*T);
+        let T_ = *ed25519::T;
 
         let e = Self::challenge(signable_tx_hash, input_index, input, self.R_O);
 

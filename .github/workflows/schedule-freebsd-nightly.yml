@@ -1,0 +1,42 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The schedule of freebsd-nightly.yml: the FreeBSD workspace tests at dev's
+# HEAD.
+#
+# A scheduled workflow runs from the default branch only, so a schedule in
+# freebsd-nightly.yml itself would run main's copy of it over dev's tree. This
+# file holds the crons and nothing else, and calls freebsd-nightly.yml on
+# `dev`, at `dev`'s own ref (`@dev`), so dev is tested under dev's own copy
+# of the body. Inside a call the `github` context is this run's
+# (`github.sha` is main's head, `github.event_name` is `schedule`); the body
+# names every ref it checks out, and its jobs are named `<this job> / <job>`
+# in the run. Each job is named for its branch, and grants every permission
+# the body's jobs ask for: a call is the ceiling of what the body can do.
+# scripts/ci/check_scheduled_callers.py holds this file to the body.
+
+name: schedule/freebsd-nightly
+
+on:
+  schedule:
+    # Daily, 09:37 UTC.
+    - cron: "37 9 * * *"
+
+# Each call is granted what its body asks for, below; nothing here runs.
+permissions: {}
+
+jobs:
+  dev:
+    name: dev
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/freebsd-nightly.yml@dev
+    with:
+      branch: dev
+      cadence: daily
+    secrets: inherit

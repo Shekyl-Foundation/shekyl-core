@@ -6,9 +6,9 @@
 #
 # The staking sim's `#[ignore]`d tests, run by nightly.yml's
 # staking-sim-ignored job. The set lives here, in the tree under test, for
-# the reason ignored_set_economics_sim.sh gives: a scheduled workflow runs
-# the default branch's copy of nightly.yml over every branch in its matrix,
-# so each branch judges itself by this file.
+# the reason ignored_set_economics_sim.sh gives: the copy of nightly.yml
+# that runs a leg need not be the tested tree's own, so each branch judges
+# itself by this file.
 #
 # The tests run here are the five-seed L11/L13 pins
 # (`docs/design/STAKER_ARCHIVAL_SIM.md`, EUP-3 check half): the registered

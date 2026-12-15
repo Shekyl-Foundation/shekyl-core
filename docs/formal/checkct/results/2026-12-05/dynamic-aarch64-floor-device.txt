@@ -1,0 +1,121 @@
+dynamic (dudect-style) run at rustc 1.97.1 — the rule-176 FLOOR DEVICE: Raspberry Pi 4 Model B, Cortex-A72, aarch64 Linux, 4 cores, the standing testnet daemon stopped through its service for the run (load 0.35 at start, the hash series before it decaying; 1.00 at end)
+binary: docs/formal/checkct/dynamic at c4f05e4be0 (#1628), cargo build --release --target aarch64-unknown-linux-gnu on an x86_64 build host, the crate's pinned 1.97.1 (8bab26f4f 2026-07-14, LLVM 22.1.6), +crt-static; SHA-256 91db43b2da448efba6576fdaa6cb8263fa297a8a245274679044bdb62a351983, checked on the device before the run
+clock: governor ondemand; under-voltage alarm 0 at start and end; 99.92 % of the window at 1.8 GHz (cpufreq time_in_state); SoC 50.6 °C at start, 56.0 °C at end
+run window (UTC): Sat Dec  5 05:42:07 UTC 2026 -> Sat Dec  5 06:11:58 UTC 2026
+
+## default suite, 20000 samples/class
+ct-dynamic: 20000 samples/class x 32 ops; dudect threshold |t| > 4.5; target aarch64
+-- null control (both classes fresh; must show no difference)
+null: fe25519 mul                  t=   -0.17  t(crop 1%)=    1.18  mean ns fixed/random      7908/     7912  no difference seen
+null: fe25519 mul (direct)         t=    1.76  t(crop 1%)=    3.80  mean ns fixed/random      7984/     7951  no difference seen
+null: fe25519 square               t=    0.59  t(crop 1%)=    2.73  mean ns fixed/random      7044/     7038  no difference seen
+null: fe25519 square (direct)      t=   -0.01  t(crop 1%)=   -3.51  mean ns fixed/random      7033/     7033  no difference seen
+null: helio mul                    t=    0.42  t(crop 1%)=   -1.04  mean ns fixed/random      4747/     4738  no difference seen
+null: helio mul (direct)           t=   -0.07  t(crop 1%)=    0.85  mean ns fixed/random      4575/     4577  no difference seen
+null: helio square                 t=    2.22  t(crop 1%)=    1.21  mean ns fixed/random      3776/     3747  no difference seen
+null: helio square (direct)        t=    0.52  t(crop 1%)=    0.61  mean ns fixed/random      3742/     3735  no difference seen
+-- helioselene::Field25519 (dalek_ff_group::FieldElement)
+fe25519 add                        t=    1.58  t(crop 1%)=    0.41  mean ns fixed/random      3840/     3808  no difference seen
+fe25519 add [fixed-pair]           t=   -0.52  t(crop 1%)=    0.12  mean ns fixed/random      3820/     3831  no difference seen
+fe25519 sub                        t=    0.86  t(crop 1%)=   -0.17  mean ns fixed/random      3600/     3582  no difference seen
+fe25519 sub [fixed-pair]           t=   -0.17  t(crop 1%)=   -0.71  mean ns fixed/random      3573/     3577  no difference seen
+fe25519 mul                        t=   -0.49  t(crop 1%)=   -0.13  mean ns fixed/random      7903/     7912  no difference seen
+fe25519 mul [fixed-pair]           t=   -0.01  t(crop 1%)=   -0.09  mean ns fixed/random      7892/     7892  no difference seen
+fe25519 mul (direct)               t=   -0.28  t(crop 1%)=   -0.58  mean ns fixed/random      7930/     7935  no difference seen
+fe25519 mul (direct) [fixed-pair]  t=   -0.13  t(crop 1%)=   -1.88  mean ns fixed/random      7928/     7930  no difference seen
+fe25519 square                     t=   -0.95  t(crop 1%)=   -1.51  mean ns fixed/random      7040/     7050  no difference seen
+fe25519 square [fixed-pair]        t=   -0.43  t(crop 1%)=    1.28  mean ns fixed/random      7041/     7046  no difference seen
+fe25519 square (direct)            t=   -0.84  t(crop 1%)=    0.40  mean ns fixed/random      7017/     7027  no difference seen
+fe25519 square (direct) [fixed-pair] t=   -1.12  t(crop 1%)=   -1.17  mean ns fixed/random      7022/     7035  no difference seen
+fe25519 invert                     t=    0.27  t(crop 1%)=    1.19  mean ns fixed/random   1900359/  1900288  no difference seen
+fe25519 invert [fixed-pair]        t=    0.26  t(crop 1%)=    0.29  mean ns fixed/random   1900510/  1900427  no difference seen
+fe25519 sqrt                       t=   -0.57  t(crop 1%)=   -1.09  mean ns fixed/random   1913882/  1914021  no difference seen
+fe25519 sqrt [fixed-pair]          t=   -0.02  t(crop 1%)=    1.60  mean ns fixed/random   1912881/  1912886  no difference seen
+fe25519 pow (secret exponent)      t=   -0.83  t(crop 1%)=   -0.57  mean ns fixed/random   1899781/  1900021  no difference seen
+fe25519 pow (secret exponent) [fixed-pair] t=    0.10  t(crop 1%)=    1.01  mean ns fixed/random   1898886/  1898875  no difference seen
+fe25519 from_repr                  t=   -2.08  t(crop 1%)=   -3.53  mean ns fixed/random      9086/     9111  no difference seen
+fe25519 from_repr [fixed-pair]     t=    0.60  t(crop 1%)=    1.07  mean ns fixed/random      9108/     9100  no difference seen
+fe25519 wide_reduce                t=    1.92  t(crop 1%)=    2.20  mean ns fixed/random    218746/   218646  no difference seen
+fe25519 wide_reduce [fixed-pair]   t=   -0.66  t(crop 1%)=   -0.93  mean ns fixed/random    219139/   219195  no difference seen
+-- helioselene::HelioseleneField
+helio add                          t=   -1.12  t(crop 1%)=    2.10  mean ns fixed/random       858/      873  no difference seen
+helio add [fixed-pair]             t=    0.15  t(crop 1%)=    0.95  mean ns fixed/random       861/      859  no difference seen
+helio sub                          t=   -1.04  t(crop 1%)=    0.84  mean ns fixed/random       848/      864  no difference seen
+helio sub [fixed-pair]             t=   -0.26  t(crop 1%)=    0.33  mean ns fixed/random       853/      856  no difference seen
+helio mul                          t=   -0.70  t(crop 1%)=    0.48  mean ns fixed/random      4733/     4748  no difference seen
+helio mul [fixed-pair]             t=    0.39  t(crop 1%)=    1.41  mean ns fixed/random      4743/     4735  no difference seen
+helio mul (direct)                 t=   -1.22  t(crop 1%)=    0.76  mean ns fixed/random      4576/     4601  no difference seen
+helio mul (direct) [fixed-pair]    t=   -0.03  t(crop 1%)=    0.57  mean ns fixed/random      4586/     4587  no difference seen
+helio square                       t=    1.16  t(crop 1%)=    1.51  mean ns fixed/random      3744/     3729  no difference seen
+helio square [fixed-pair]          t=    0.11  t(crop 1%)=   -1.89  mean ns fixed/random      3738/     3737  no difference seen
+helio square (direct)              t=    0.16  t(crop 1%)=   -0.57  mean ns fixed/random      3738/     3736  no difference seen
+helio square (direct) [fixed-pair] t=   -3.43  t(crop 1%)=   -1.88  mean ns fixed/random      3717/     3759  no difference seen
+helio invert                       t=   -0.72  t(crop 1%)=   -0.75  mean ns fixed/random    658056/   658109  no difference seen
+helio invert [fixed-pair]          t=   -0.57  t(crop 1%)=   -2.36  mean ns fixed/random    658929/   659034  no difference seen
+helio sqrt                         t=   -1.64  t(crop 1%)=    0.68  mean ns fixed/random   1081326/  1081536  no difference seen
+helio sqrt [fixed-pair]            t=    0.09  t(crop 1%)=   -0.06  mean ns fixed/random   1081480/  1081470  no difference seen
+helio pow (secret exponent)        t=    1.30  t(crop 1%)=   -0.02  mean ns fixed/random   1485811/  1485713  no difference seen
+helio pow (secret exponent) [fixed-pair] t=   -1.18  t(crop 1%)=   -1.30  mean ns fixed/random   1486169/  1486362  no difference seen
+helio from_repr                    t=   -0.55  t(crop 1%)=   -0.33  mean ns fixed/random      1155/     1162  no difference seen
+helio from_repr [fixed-pair]       t=   -0.77  t(crop 1%)=   -0.15  mean ns fixed/random      1173/     1184  no difference seen
+helio wide_reduce                  t=    0.19  t(crop 1%)=   -1.03  mean ns fixed/random      3528/     3524  no difference seen
+helio wide_reduce [fixed-pair]     t=   -1.24  t(crop 1%)=   -1.77  mean ns fixed/random      3518/     3543  no difference seen
+-- constant-value control (class 0: one value, allocated fresh per batch; class 1: fresh values)
+constant: fe25519 square           t=    0.43  t(crop 1%)=   -1.01  mean ns fixed/random      7049/     7044  no difference seen
+constant: fe25519 square (direct)  t=    1.86  t(crop 1%)=    1.81  mean ns fixed/random      7041/     7020  no difference seen
+constant: fe25519 mul              t=    0.97  t(crop 1%)=    3.20  mean ns fixed/random      7906/     7889  no difference seen
+constant: fe25519 mul (direct)     t=    1.82  t(crop 1%)=   -0.08  mean ns fixed/random      7954/     7920  no difference seen
+constant: fe25519 sqrt             t=   -0.18  t(crop 1%)=   -1.85  mean ns fixed/random   1913017/  1913047  no difference seen
+constant: helio square             t=   -0.07  t(crop 1%)=    0.37  mean ns fixed/random      3745/     3746  no difference seen
+constant: helio square (direct)    t=   -1.96  t(crop 1%)=   -0.11  mean ns fixed/random      3725/     3749  no difference seen
+constant: helio mul                t=   -0.16  t(crop 1%)=    3.10  mean ns fixed/random      4745/     4748  no difference seen
+constant: helio mul (direct)       t=   -1.03  t(crop 1%)=   -0.10  mean ns fixed/random      4573/     4595  no difference seen
+constant: helio sqrt               t=    1.24  t(crop 1%)=    1.57  mean ns fixed/random   1082663/  1082500  no difference seen
+-- operand property (class 0: structured values, regenerated per batch; class 1: random) — which property moves the time?
+property: fe25519 square sparse    t=    0.03  t(crop 1%)=   -0.17  mean ns fixed/random      7049/     7049  no difference seen
+property: fe25519 square small     t=    0.32  t(crop 1%)=    1.00  mean ns fixed/random      7047/     7043  no difference seen
+property: fe25519 square dense     t=    1.27  t(crop 1%)=    2.68  mean ns fixed/random      7048/     7034  no difference seen
+property: fe25519 square (direct) sparse t=   -0.45  t(crop 1%)=   -1.34  mean ns fixed/random      7025/     7031  no difference seen
+property: fe25519 square (direct) small t=    0.54  t(crop 1%)=   -0.71  mean ns fixed/random      7030/     7024  no difference seen
+property: fe25519 square (direct) dense t=   -2.04  t(crop 1%)=   -2.74  mean ns fixed/random      7018/     7040  no difference seen
+property: fe25519 sqrt sparse      t=    0.18  t(crop 1%)=    0.96  mean ns fixed/random   1912618/  1912601  no difference seen
+property: fe25519 sqrt small       t=   -0.14  t(crop 1%)=   -0.73  mean ns fixed/random   1913521/  1913548  no difference seen
+property: fe25519 sqrt dense       t=    1.75  t(crop 1%)=   -0.55  mean ns fixed/random   1913532/  1913267  no difference seen
+property: helio square sparse      t=   -1.72  t(crop 1%)=   -2.13  mean ns fixed/random      3730/     3752  no difference seen
+property: helio square small       t=    0.29  t(crop 1%)=    0.33  mean ns fixed/random      3745/     3741  no difference seen
+property: helio square dense       t=    2.62  t(crop 1%)=    1.46  mean ns fixed/random      3763/     3729  no difference seen
+property: helio square (direct) sparse t=   -0.53  t(crop 1%)=   -0.12  mean ns fixed/random      3730/     3737  no difference seen
+property: helio square (direct) small t=    0.07  t(crop 1%)=    0.47  mean ns fixed/random      3735/     3734  no difference seen
+property: helio square (direct) dense t=   -2.09  t(crop 1%)=   -0.02  mean ns fixed/random      3720/     3747  no difference seen
+property: helio sqrt sparse        t=    0.42  t(crop 1%)=   -0.21  mean ns fixed/random   1081567/  1081517  no difference seen
+property: helio sqrt small         t=   -0.63  t(crop 1%)=   -0.93  mean ns fixed/random   1082486/  1082563  no difference seen
+property: helio sqrt dense         t=   -0.15  t(crop 1%)=   -1.59  mean ns fixed/random   1081510/  1081526  no difference seen
+-- the two halves of a square (crypto-bigint 0.5.5 U256::square_wide is shared by both fields; the reduction is not)
+half: U256::square_wide            t=   -0.57  t(crop 1%)=   -0.01  mean ns fixed/random      1369/     1376  no difference seen
+half: U256::square_wide [fixed-pair] t=   -0.16  t(crop 1%)=    1.28  mean ns fixed/random      1368/     1370  no difference seen
+half: U256::mul_wide               t=   -0.30  t(crop 1%)=    0.61  mean ns fixed/random      2158/     2164  no difference seen
+half: U256::mul_wide [fixed-pair]  t=   -1.25  t(crop 1%)=   -1.00  mean ns fixed/random      2145/     2169  no difference seen
+half: helio wide_reduce (red512)   t=   -1.01  t(crop 1%)=   -0.41  mean ns fixed/random      3541/     3563  no difference seen
+half: helio wide_reduce (red512) [fixed-pair] t=    0.16  t(crop 1%)=   -2.37  mean ns fixed/random      3534/     3530  no difference seen
+half: red512 of a square_wide      t=    0.48  t(crop 1%)=    0.62  mean ns fixed/random      5168/     5162  no difference seen
+half: red512 of a square_wide [fixed-pair] t=    1.12  t(crop 1%)=   -1.47  mean ns fixed/random      5168/     5156  no difference seen
+-- CA-2: fe25519 with a sparse Montgomery residue (class 0: sparse residue; class 1: random)
+property: fe25519 Montgomery-sparse square (direct) t=    0.70  t(crop 1%)=    0.57  mean ns fixed/random      7029/     7021  no difference seen
+property: fe25519 Montgomery-sparse mul (direct) t=   -0.73  t(crop 1%)=   -0.80  mean ns fixed/random      7925/     7938  no difference seen
+-- crypto-bigint 0.5.5 Residue::pow with a secret exponent (BINSEC found a branch; unreached by our code)
+residue pow (secret exponent)      t=   -0.34  t(crop 1%)=   -0.13  mean ns fixed/random   1535107/  1535143  no difference seen
+residue pow (secret exponent) [fixed-pair] t=   -1.71  t(crop 1%)=   -0.52  mean ns fixed/random   1534973/  1535429  no difference seen
+-- CA-2: ML-KEM-768 ciphertext compare (subtle 2.6.1 [u8]::ct_ne, as fips203 0.5.0 ml_kem.rs:144). Class 0 is equal; class 1 is named by the row.
+-- property: ct_ne 1088 equal vs random: windowed inputs (profiling span includes input rebuilds)
+property: ct_ne 1088 equal vs random t=    1.56  t(crop 1%)=    1.70  mean ns fixed/random    125493/   125299  no difference seen
+-- property: ct_ne 1088 equal vs one bit flipped: windowed inputs (profiling span includes input rebuilds)
+property: ct_ne 1088 equal vs one bit flipped t=    0.24  t(crop 1%)=    0.21  mean ns fixed/random    125658/   125626  no difference seen
+-- null: ct_ne 1088 random pairs: windowed inputs (profiling span includes input rebuilds)
+null: ct_ne 1088 random pairs      t=   -0.59  t(crop 1%)=   -0.53  mean ns fixed/random    125378/   125453  no difference seen
+-- null: ct_ne 1088 equal pairs: windowed inputs (profiling span includes input rebuilds)
+null: ct_ne 1088 equal pairs       t=    1.18  t(crop 1%)=    1.14  mean ns fixed/random    125697/   125542  no difference seen
+-- positive controls (must show a class difference)
+control: branch on a byte          t= -145.83  t(crop 1%)= -778.48  mean ns fixed/random      9352/    10942  CLASS DIFFERENCE
+control: data-dependent loop       t=-1180.19  t(crop 1%)=-1323.10  mean ns fixed/random       272/    27014  CLASS DIFFERENCE
+
+reading: every one of the 96 null, field, property, CA-2 and ct_ne rows says "no difference seen" (largest |t| 3.43, largest cropped |t| 3.80, against 4.5); both positive controls far over the threshold (t = -145.83 and -1180.19). As on 2026-10-24 at 1.94.0 / LLVM 21.1.8, the floor device shows nothing on any row. Dynamic evidence: this device, this binary, this run.

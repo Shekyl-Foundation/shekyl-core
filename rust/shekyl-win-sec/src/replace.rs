@@ -383,6 +383,7 @@ pub fn create_staged(path: &Path, descriptor: StagedDescriptor) -> io::Result<St
 /// # Errors
 ///
 /// Exactly [`create_staged`]'s.
+#[allow(unsafe_code)]
 pub fn create_staged_with(
     path: &Path,
     descriptor: StagedDescriptor,
@@ -531,6 +532,7 @@ impl Staged {
 }
 
 /// `FlushFileBuffers` on the handle: the file's data and metadata.
+#[allow(unsafe_code)]
 fn flush(file: &File) -> io::Result<()> {
     // SAFETY: the handle is open for `GENERIC_WRITE`, which the call needs.
     let flushed = unsafe { FlushFileBuffers(file.as_raw_handle()) };
@@ -556,6 +558,7 @@ fn delete(file: &File) -> io::Result<()> {
 }
 
 /// `SetFileInformationByHandle` with `info` as the class's structure.
+#[allow(unsafe_code)]
 fn set_info<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::Result<()> {
     let size = u32::try_from(size_of::<T>())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the structure is too large"))?;
@@ -577,6 +580,7 @@ fn set_info<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> io::R
 }
 
 /// The name of the file system of the volume `file` is on.
+#[allow(unsafe_code)]
 fn file_system_of(file: &File) -> io::Result<String> {
     let mut name = [0u16; MAX_PATH as usize + 1];
     let len = u32::try_from(name.len())
@@ -608,6 +612,7 @@ fn file_system_of(file: &File) -> io::Result<String> {
 
 /// Whether the volume `file` is on is a network drive: its device's
 /// characteristics carry `FILE_REMOTE_DEVICE`.
+#[allow(unsafe_code)]
 fn is_remote(file: &File) -> io::Result<bool> {
     let mut status = IO_STATUS_BLOCK::default();
     let mut device = FILE_FS_DEVICE_INFORMATION::default();
@@ -693,6 +698,7 @@ fn destination_fault(error: io::Error, destination: &Path, rename: Renamed) -> F
     }
 }
 
+#[allow(unsafe_code)]
 fn rename_with(file: &File, destination: &Path, rename: Rename) -> io::Result<()> {
     // The rename takes a full path when no root directory handle is
     // given.
@@ -810,6 +816,7 @@ mod tests {
     /// `FILE_WRITE_THROUGH`. Red edit: drop `FILE_FLAG_WRITE_THROUGH` from
     /// `create_staged`, and the bit is clear.
     #[test]
+    #[allow(unsafe_code)]
     fn the_staged_handle_is_write_through() {
         use windows_sys::Wdk::Storage::FileSystem::{
             FileModeInformation, NtQueryInformationFile, FILE_MODE_INFORMATION, FILE_WRITE_THROUGH,
@@ -930,24 +937,29 @@ mod tests {
     }
 
     /// A commit over a destination whose read-only attribute is set, in
-    /// `dir`, is refused as [`ReplaceError::ReadOnly`] at once, never waited
-    /// for as a reader, and the destination keeps its bytes.
+    /// `dir`, is refused as [`ReplaceError::ReadOnly`], never waited for as
+    /// a reader, and the destination keeps its bytes.
+    ///
+    /// The refusal's kind is what says it was not waited for: a destination
+    /// taken for held is retried until the deadline and then refused as
+    /// [`ReplaceError::HeldOpen`]. The time the commit took says nothing
+    /// more, and it is not this code's alone: another process that opens
+    /// the file for a moment (a scanner, an indexer) is waited for, as it
+    /// should be, before the attribute is read.
     fn a_read_only_destination_is_refused_at_once_in(dir: &Path) {
         let live = dir.join("record");
         std::fs::write(&live, b"old").unwrap();
         set_read_only(&live, true);
         let (staged, staged_path) = staged_in(dir, "record", b"new");
-        let started = Instant::now();
-        let refused = staged.commit(&live, started + Duration::from_secs(2), OnFailure::Remove);
-        let waited = started.elapsed();
+        let refused = staged.commit(
+            &live,
+            Instant::now() + Duration::from_secs(2),
+            OnFailure::Remove,
+        );
         set_read_only(&live, false);
         assert!(
             matches!(refused, Err(ReplaceError::ReadOnly)),
             "{refused:?}"
-        );
-        assert!(
-            waited < Duration::from_secs(1),
-            "the refusal waited {waited:?}"
         );
         assert_eq!(std::fs::read(&live).unwrap(), b"old");
         assert!(!staged_path.exists());
@@ -1007,10 +1019,10 @@ mod tests {
 
     /// A watcher that opens the staged file without delete sharing, between
     /// the create and the rename, fails its own open with a sharing
-    /// violation, and the commit completes without waiting for it. Red
-    /// edit: drop `DELETE` from the creating handle's access (renaming
-    /// through a reopened handle instead), and the watcher's open succeeds
-    /// and holds the rename until the deadline.
+    /// violation, so it holds no handle the commit could wait for, and
+    /// the commit replaces the destination. Red edit: drop `DELETE` from
+    /// the creating handle's access (renaming through a reopened handle
+    /// instead), and the watcher's open succeeds.
     #[test]
     fn a_watcher_without_delete_sharing_fails_its_own_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -1022,14 +1034,13 @@ mod tests {
             .open(&staged_path)
             .unwrap_err();
         assert!(is_sharing_violation(&watcher), "{watcher}");
-        let began = Instant::now();
-        let deadline = began + Duration::from_secs(5);
-        staged.commit(&live, deadline, OnFailure::Remove).unwrap();
-        assert!(
-            began.elapsed() < Duration::from_secs(1),
-            "the commit waited {:?}",
-            began.elapsed()
-        );
+        staged
+            .commit(
+                &live,
+                Instant::now() + Duration::from_secs(5),
+                OnFailure::Remove,
+            )
+            .unwrap();
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
     }
 

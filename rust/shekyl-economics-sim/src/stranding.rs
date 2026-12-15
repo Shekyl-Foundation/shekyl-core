@@ -73,7 +73,7 @@ impl Scoring {
                 // Per-shard floor at MILLI — the D1 defect: `g/r` floors to 0 past
                 // the cliff, so a bulk holder of common shards scores nothing.
                 let g = cliff_g_milli(run);
-                let per_shard = if r_market == 0 { 0 } else { g / r_market };
+                let per_shard = g.checked_div(r_market).unwrap_or(0);
                 per_shard.saturating_mul(shards)
             }
             Scoring::PostD1 => {

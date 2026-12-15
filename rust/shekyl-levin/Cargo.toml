@@ -16,6 +16,9 @@ shekyl-portable-storage = { path = "../shekyl-portable-storage" }
 # Chain-sync bodies are `shekyl-wire` values: the validator binds them, and
 # this crate only moves them. The framing crate does not judge a block.
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
+# The maximum block weight, which bounds how many transactions a block lists
+# (`MAX_BLOCK_TXS`) and so the missing-transactions request's cap.
+shekyl-economics = { path = "../shekyl-economics" }
 shekyl-types = { path = "../shekyl-types" }
 shekyl-wire = { path = "../shekyl-wire" }
 
@@ -34,9 +37,19 @@ shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 # The live gates pace at clearnet's accept row (`accept_bound`). Dev-only:
 # production Levin does not admit sockets.
 shekyl-transport-layer = { path = "../shekyl-transport-layer" }
+# The live gates make a spawned daemon's data directory the way the daemon
+# does (owner-only on Unix), which the daemon requires of an existing one
+# (`config.data-dir.exposed`).
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 # Bind a simulated peer to its own loopback address before connecting,
 # without unsafe code. Already in the workspace lockfile (through tokio).
 socket2 = "0.6"
+# The live gates call their daemon on its owner leg, the socket or pipe in
+# the directory each names (`tests/support/owner_rpc.rs`): the host's
+# posture, which no plaintext listener serves since RT-W12. Dev-only.
+shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
+shekyl-network = { path = "../shekyl-network" }
 
 [lints]
 workspace = true

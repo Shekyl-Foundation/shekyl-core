@@ -5,16 +5,19 @@
 
 //! The managed Tor's phase machine.
 //!
-//! One [`Input`] moves the [`Phase`]. The [`Action`]s that come back are
-//! the whole instruction to the driver. A publish the driver could not
-//! perform comes back as an input, and the phase keeps the duty.
+//! One [`Input`] moves the [`Phase`]. What comes back is a [`Step`]: the
+//! [`Action`]s the driver performs, and the [`Report`]s for the host that
+//! keeps facts beside this instance, in the order the fold produced them.
+//! A publish the driver could not perform comes back as an input, and the
+//! phase keeps the duty.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use shekyl_timing_engine::Asleep;
+
 use super::posture::{
-    fixes, own_tx, BootstrapLine, Carriage, Cause, Connectors, Inbound, OriginVerdict,
-    ProgressWindow, ReportedSkew, Sessions, Shown, Space, Status, TorSetting,
+    BootstrapLine, Carriage, Cause, Inbound, ProgressWindow, ReportedSkew, Shown, Space, Status,
 };
 
 mod announce;
@@ -22,26 +25,31 @@ mod backoff;
 mod clock;
 mod clock_evidence;
 mod clock_jump;
-mod dials;
 mod directories;
+mod guards;
 mod network_view;
 mod onion_path;
 mod probe;
+mod report;
 mod requests;
 mod resume;
 mod running;
 
 use crate::binary::VerifiedTorBinary;
 use crate::control::{DescriptorKey, NetworkView, RelayFingerprint, ServiceDescriptor};
+use crate::vanguard_rotation::VanguardsMode;
+pub use announce::SayAsk;
 use announce::{Announcements, Cadence};
 use backoff::Backoff;
-use dials::Dials;
-pub use dials::{DialTally, TorCensus};
 pub use directories::{
     Counted, DirectoryAnswer, DirectoryFetch, DirectoryReport, Exclusion, OpenUploads,
 };
-pub use onion_path::{OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, READING_WAIT};
+pub use guards::GuardFault;
+pub use onion_path::{
+    OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, MISSED_CHECK_LONGEST, READING_WAIT,
+};
 use probe::Probe;
+pub use report::{Report, RunState};
 
 /// How long a respawn waits, and how often a failure is said again.
 ///
@@ -114,6 +122,17 @@ pub struct Policy {
     /// core's clock, restarted at a wake. The driver never waits on it; the
     /// request runs off the loop (Rick, 2026-11-10).
     pub reply_bound: Duration,
+    /// How long after a wake the overdue check leaves Tor to start its own
+    /// upload round (§4.5, "Overdue"; Rick, 2026-12-05). Tor's upload
+    /// schedule is on the wall clock, so a descriptor that came due in the
+    /// sleep is usually uploaded soon after the wake; the check is the
+    /// backstop for when it is not.
+    pub wake_floor: Duration,
+    /// Whether this Tor's second-layer guards are pinned before its onion is
+    /// published (`TSR-W1`): [`VanguardsMode::Managed`] for an onion that
+    /// keeps its guards, [`VanguardsMode::Off`] for one whose Tor keeps its
+    /// own. Not a wait: the one field here a host sets per instance.
+    pub vanguards: VanguardsMode,
 }
 
 impl Policy {
@@ -160,6 +179,9 @@ impl Policy {
             // second; 30 s keeps a wedge a fault within about a minute with
             // `alive_every`.
             reply_bound: REPLY_BOUND,
+            wake_floor: WAKE_FLOOR,
+            // A per-boot onion; an onion that keeps its guards sets Managed.
+            vanguards: VanguardsMode::Off,
         }
     }
 }
@@ -216,10 +238,38 @@ pub const EARLY_CONSENSUS_SKEW: Duration = Duration::from_secs(60);
 pub const CLOCK_BEHIND_AFTER: Duration =
     Duration::from_secs(CONSENSUS_DIST_DELAY.as_secs() + EARLY_CONSENSUS_SKEW.as_secs());
 
+/// How long after a wake the overdue check waits for Tor's own upload
+/// round: twice the 75.646 s the floor device measured from a wake to
+/// that round's first upload, to the second above (`TSR-M17`,
+/// `TOR_SUPERVISOR.md` §10; the ledger's `tor_wake_floor_ns`). A republish
+/// before then would cost a second round where Tor was about to start its
+/// own.
+pub const WAKE_FLOOR: Duration = Duration::from_secs(152);
+
 /// Tor's `HS_DESC_DEFAULT_LIFETIME` at the pinned tor 0.4.9.14
 /// (`src/feature/hs/hs_descriptor.h:30`): 3 hours.
 pub const DESCRIPTOR_LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
 
+/// How old a `Reachable` verdict's evidence can be in a healthy instance
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8, `TSR-F25`;
+/// `TOR_PERSONA_HOST_ROUND.md` §4). A host that reads a verdict older than
+/// this reads one its instance has stopped checking.
+///
+/// A healthy instance begins an upload round within
+/// [`DESCRIPTOR_LIFETIME`], or the core republishes to force one. After a
+/// sleep that check waits [`WAKE_FLOOR`] for Tor's own round first. Then
+/// the check runs its two attempts ([`CHECK_LONGEST`]: the first held by
+/// the young round, the second with a delay drawn anew), with the refetch
+/// between them answered within [`REPLY_BOUND`]. A check can run past
+/// [`CHECK_LONGEST`] (its directory fetches wait their turn behind the
+/// request queue), and a verdict that does so reads unchecked until it
+/// lands: the side that withholds a confirmation, never one that gives it.
+/// The age is the evidence's on the wake's clock: awake time, with the
+/// machine's sleep since counted ([`shekyl_timing_engine::Asleep::elapsed`]).
+pub const VERDICT_FRESH: Duration = DESCRIPTOR_LIFETIME
+    .saturating_add(WAKE_FLOOR)
+    .saturating_add(CHECK_LONGEST)
+    .saturating_add(REPLY_BOUND);
 /// The data directory a launch takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchDirectory {
@@ -276,9 +326,6 @@ pub struct Launch {
 pub enum Action {
     /// Discover and pin. No spawn until this accepts.
     CheckPin,
-    /// Publish the onion-path reading on the Tor link for the connector's
-    /// path source (§4.5a): it changed.
-    PathReading(PathReading),
     /// Stop and reap the incarnation that ended, keeping its data
     /// directory for the next launch: the owning connection closes, Tor is
     /// given its grace to exit, and is killed past it. A request: the
@@ -377,11 +424,22 @@ pub enum Action {
         /// How far past its deadline the waited timer fired.
         late_by: Duration,
     },
+    /// Pin this Tor's second-layer guards: the guard manager's whole
+    /// pipeline, one request (`TSR-W1`). Answered by
+    /// [`Input::GuardsPinned`], [`Input::GuardsRefused`] or
+    /// [`Input::GuardsUnfilled`]; a control failure is
+    /// [`Input::ControlEnded`].
+    PinGuards,
+    /// A rotation on a Tor already pinned did not take, for this reason. The
+    /// confirmed set keeps serving. Said at warn, once per attempt.
+    RotationFailed(GuardFault),
     /// Say the posture. At most once per cap interval, except a recovery.
-    /// The driver logs a healthy posture at info and any other at warn.
+    /// The host renders it with its own part of the status beside this
+    /// instance's, and logs a healthy posture at info and any other at warn.
     Announce,
-    /// Say the bootstrap progress line. News, logged at info. Not
-    /// [`Self::Announce`]: a named cause and an origin-hold keep that path.
+    /// Say the progress line: the bootstrap's, or a host's quiet line
+    /// ([`SayAsk::Progress`]). News, logged at info. Not [`Self::Announce`]: a
+    /// named cause and an origin-hold keep that path.
     SayProgress,
     /// The daemon is stopping. Tear the child down and wipe.
     StopChild,
@@ -402,7 +460,7 @@ impl ManagedRunning {
 }
 
 /// What the driver observed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// The pin accepted the binary: the witness the next launch spawns.
     PinAccepted {
@@ -488,10 +546,13 @@ pub enum Input {
     },
     /// Tor resumed and closed its circuits.
     ClockJumped,
-    /// The driver was waiting on a timer and found it more than
-    /// `control::RESUMED_AFTER` late ([`crate::control::resume_lateness`]).
-    /// The machine slept. Folded before the reply that wait produced, so
-    /// the reply is judged on windows that start at the wake.
+    /// The machine slept, or the process stalled: across the driver's
+    /// wait the sleep total moved more than `control::RESUMED_AFTER`, or
+    /// the wait returned that much late
+    /// ([`crate::control::resume_lateness`]). Folded before the reply that
+    /// wait produced, so the reply is judged on windows that start at the
+    /// wake. The total itself is not an input. The driver stores it with
+    /// [`Core::hear_asleep`] before this fold, so the ages below count it.
     Resumed {
         /// How far past its deadline the waited timer fired.
         late_by: Duration,
@@ -628,6 +689,10 @@ pub enum Input {
         /// Process time when the handshake took the nonce, on this core's
         /// clock. Evidence only when it is before the probe's bound.
         arrived_at: u64,
+        /// The machine's sleep total read at that take. The fold can come
+        /// after a sleep the take was before, so the core does not date the
+        /// take from its own total.
+        asleep: Asleep,
     },
     /// The consensus does not recommend this Tor.
     DangerousVersion,
@@ -635,57 +700,46 @@ pub enum Input {
     StateFileAppeared,
     /// The daemon is stopping.
     Shutdown,
-    /// The relay's hop-0 verdict for a local origin moved (`GS-Q3`).
-    AddressHidingOrigin(OriginVerdict),
-    /// The dialer's tally of this node's Tor dials changed (§4.2). Display
-    /// only, never a cause (`TSR-Q14`).
-    DialEvidence(DialTally),
-    /// The sessions each connector holds changed (`TSR-Q12`): what the
-    /// node syncs over. Display only.
-    Sessions(Sessions),
     /// Tor's sampled view of its network. Ignored unless Running.
     NetworkView(NetworkView),
+    /// [`Action::PinGuards`] was confirmed. The set's earliest expiry, when
+    /// it has one, and the wall it was read beside, both in Unix seconds.
+    /// `None` is a set the clock does not rotate.
+    GuardsPinned {
+        /// The earliest expiry of the pinned set.
+        next_expiry: Option<u64>,
+        /// The wall when the pin was confirmed.
+        wall: u64,
+    },
+    /// Tor refused the pins' `SETCONF`.
+    GuardsRefused,
+    /// Tor's view could not fill the set, or it had no consensus to read.
+    GuardsUnfilled,
     /// Tor says it reaches its network: `NETWORK_LIVENESS UP` or
     /// `CIRCUIT_ESTABLISHED`.
     ExternalCleared,
-    /// The Tor connector completed an outbound onion dial at `at`: the
-    /// onion path worked (§4.5a).
-    OnionDialOpened {
-        /// When the stream opened, on this core's clock.
-        at: u64,
-    },
-    /// A new inbound Tor session was established at `at`: a peer reached
-    /// this node's onion. The probe of this node's own onion is dropped in
-    /// its handshake, so it is never one (§4.5a).
-    InboundTorSession {
-        /// When the session's handshake finished, on this core's clock.
-        at: u64,
-    },
-    /// The Tor connector asks for a reading after `after`: a failed dial
-    /// waits on it (§4.5a). `draw` is a CSPRNG draw for a check's delay.
-    PathWanted {
+    /// A host wants a reading of the onion path after `after` (§4.5a): a
+    /// failed dial waits on it. `draw` is a CSPRNG draw for a check's delay.
+    /// Any host may send it. The daemon's node layer does
+    /// (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.4), and a persona's host does when
+    /// nothing has come in through its onion for [`CHECK_SPACING`] while its
+    /// row reads confirmed (`TOR_PERSONA_HOST_ROUND.md` §5).
+    CheckWanted {
         /// The failure's instant, on this core's clock.
         after: u64,
         /// The draw for the check's delay.
         draw: u64,
     },
-}
-
-impl Input {
-    /// An answer to the pin check or a launch: what only a supervisor that
-    /// runs its Tor asks for.
-    fn answers_a_launch(&self) -> bool {
-        matches!(
-            self,
-            Self::PinAccepted { .. }
-                | Self::PinRefused
-                | Self::BundleMissing
-                | Self::Unavailable
-                | Self::DirectoryUnusable { .. }
-                | Self::Spawned
-                | Self::SpawnFailed
-        )
-    }
+    /// A host learned a fact about the onion path at `at`, on its own (an
+    /// outbound onion dial that completed, a new inbound Tor session, Tor's
+    /// own statement that it cannot reach its network): a waiting want
+    /// before it is answered.
+    CheckAnswered {
+        /// When the fact was learned, on this core's clock.
+        at: u64,
+    },
+    /// A host asks the posture line for a cadence ([`SayAsk`]).
+    Say(SayAsk),
 }
 
 /// How one upload round ended (§4.5). The three counts are one fact: how
@@ -711,14 +765,115 @@ impl RoundTally {
     }
 }
 
-/// Actions and the next absolute deadline, in the caller's clock units.
-/// `None` waits until the next input.
+/// One thing a fold produced, in order. A [`Produced::Report`] is not driver
+/// work: the driver posts it to the host that keeps facts beside this
+/// instance and does nothing else for it. It keeps its place among the
+/// actions so a report is heard before the later actions of the same fold.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Produced {
+    /// The driver performs this.
+    Act(Action),
+    /// The host hears this.
+    Report(Report),
+}
+
+/// What a fold produced, and the next absolute deadline, in the caller's
+/// clock units. `None` waits until the next input.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
-    /// What to perform, in order.
-    pub actions: Vec<Action>,
+    /// Reports and driver actions, in the order the fold produced them.
+    pub items: Vec<Produced>,
     /// When to call [`Core::on_deadline`], if anything is waiting.
     pub deadline: Option<u64>,
+}
+
+/// The driver's actions of a [`Step`], reports omitted, order kept.
+#[derive(Clone, Copy)]
+pub struct Acts<'a> {
+    items: &'a [Produced],
+}
+
+impl Step {
+    /// Driver work, in order.
+    #[must_use]
+    pub fn actions(&self) -> Acts<'_> {
+        Acts { items: &self.items }
+    }
+
+    /// Driver work, owned. Reports are dropped: a caller that continues the
+    /// driver's queue does not perform them again.
+    #[must_use]
+    pub fn into_actions(self) -> Vec<Action> {
+        self.items
+            .into_iter()
+            .filter_map(|item| match item {
+                Produced::Act(action) => Some(action),
+                Produced::Report(_) => None,
+            })
+            .collect()
+    }
+
+    /// The reports, in order.
+    pub fn reports(&self) -> impl Iterator<Item = &Report> {
+        self.items.iter().filter_map(|item| match item {
+            Produced::Report(report) => Some(report),
+            Produced::Act(_) => None,
+        })
+    }
+
+    /// A step whose items are `actions` and nothing reported.
+    #[must_use]
+    pub fn from_actions(actions: Vec<Action>, deadline: Option<u64>) -> Self {
+        Self {
+            items: produced(actions),
+            deadline,
+        }
+    }
+}
+
+impl std::fmt::Debug for Acts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<'a> Acts<'a> {
+    /// Whether the driver was asked for `action`.
+    #[must_use]
+    pub fn contains(&self, action: &Action) -> bool {
+        self.iter().any(|item| item == action)
+    }
+
+    /// The driver was asked for nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// The driver's actions, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &'a Action> {
+        self.items.iter().filter_map(|item| match item {
+            Produced::Act(action) => Some(action),
+            Produced::Report(_) => None,
+        })
+    }
+
+    /// How many actions the driver was asked for.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.iter().count()
+    }
+
+    /// The action at `index` among the driver's actions.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&'a Action> {
+        self.iter().nth(index)
+    }
+}
+
+/// `actions` as fold output, each one driver work.
+pub(super) fn produced(actions: Vec<Action>) -> Vec<Produced> {
+    actions.into_iter().map(Produced::Act).collect()
 }
 
 /// Why there is no process, and what the next deadline may do.
@@ -730,11 +885,6 @@ enum AbsentDuty {
     Held,
     /// This build has no managed Tor. Nothing is spawned.
     Fixed,
-    /// Tor is not this node's to run: `tor = off`, or an operator's Tor.
-    /// Nothing is spawned and nothing is announced. The core folds the
-    /// relay's verdict, the sessions and the dialer's tally, so the status
-    /// it answers carries them under every setting (Rick, 2026-11-10).
-    Unmanaged,
 }
 
 /// A publish the running Tor still owes the driver.
@@ -782,21 +932,22 @@ enum Phase {
         onion: Duty,
         disk: Disk,
         link: Link,
+        guards: guards::Guards,
     },
     Stopping,
 }
 
-/// The sans-IO supervisor.
+/// The sans-IO supervisor of one managed Tor. A node that runs no Tor of
+/// its own has none: its node layer answers alone
+/// (`TOR_SUPERVISOR_LIFT_ROUND.md` §9.1).
 #[derive(Debug)]
 pub struct Core {
     policy: Policy,
-    connectors: Connectors,
-    /// The relay's hop-0 verdict, as last folded (`GS-Q3`).
-    origin: OriginVerdict,
-    /// The sessions each connector holds, as last folded.
-    sessions: Sessions,
     phase: Phase,
     cause: Cause,
+    /// The gate state last told to the host. The fold's close says
+    /// [`Report::Standing`] only when [`Self::run_state`] has moved past it.
+    told: RunState,
     /// The [`Shown`] value [`Self::since`] names. `since` moves when the
     /// projection changes, which is not the same event as a new cause.
     posted: Shown,
@@ -807,9 +958,7 @@ pub struct Core {
     backoff: Backoff,
     /// The bootstrap percent and the byte mark the progress line measures.
     progress: ProgressWindow,
-    /// What this node's own Tor dials show (§4.2). Display only.
-    dials: Dials,
-    /// Whether the onion path works (§4.5a).
+    /// The onion-path check a host wants (§4.5a).
     path: onion_path::PathState,
     /// When the next pin check is due. Only while [`Phase::Absent`] is
     /// [`AbsentDuty::Retry`] or [`AbsentDuty::Held`].
@@ -842,7 +991,25 @@ pub struct Core {
     /// first of those and after the probe is dropped. Standing down because
     /// a republish cannot help does not move it, and a hand-over the driver
     /// then withholds puts back the anchor it moved.
-    lifetime_from: Option<u64>,
+    lifetime_from: Option<resume::Marked>,
+    /// The machine's sleep total last stored by [`Core::hear_asleep`].
+    asleep: Asleep,
+    /// The overdue check does not fire before this: a wake plus
+    /// `Policy::wake_floor`.
+    wake_floor_until: Option<u64>,
+    /// Tor said it cannot reach its network while it runs, as of the last
+    /// fold ([`Core::network_edge`]).
+    network_down: bool,
+    /// When a reachability check asked by the end of Tor's network
+    /// statement goes out, while no probe can run yet. None when none is
+    /// owed. Armed from [`Core::arm_owed_recovery`] once a probe can;
+    /// cleared when one is already in hand and can finish, when the
+    /// statement begins again, or when Tor leaves Running.
+    recovery_check_at: Option<u64>,
+    /// Fetches whose check was dropped while Tor may still answer them.
+    /// The next check does not count those answers, and does not send to
+    /// the same directory until the answer arrives or the window ends.
+    retired_fetches: Vec<directories::RetiredFetch>,
     /// The anchor and hold to restore if the remedial send in
     /// [`clock::QueuedSend`] is withheld before it is published.
     queued_send: Option<clock::QueuedSend>,
@@ -869,25 +1036,22 @@ pub struct Core {
     service_republish: bool,
     /// The requests to Tor, and the one in flight.
     requests: requests::Requests,
+    /// The consensus `valid-after` the sample last read, in Unix seconds.
+    /// A pin that waits for a new consensus records the one it has seen.
+    valid_after: Option<u64>,
 }
 
 impl Core {
     /// Start. The first action is the pin check.
     #[must_use]
-    pub fn start(policy: Policy, connectors: Connectors, now: u64) -> (Self, Step) {
+    pub fn start(policy: Policy, now: u64) -> (Self, Step) {
         let mut core = Self {
             policy,
-            connectors,
-            origin: OriginVerdict::Absent,
-            sessions: Sessions::default(),
             phase: Phase::Absent {
-                duty: if connectors.tor == TorSetting::Managed {
-                    AbsentDuty::Retry
-                } else {
-                    AbsentDuty::Unmanaged
-                },
+                duty: AbsentDuty::Retry,
             },
             cause: Cause::None,
+            told: RunState::default(),
             posted: Shown::Restarting,
             since: now,
             announcements: Announcements::new(),
@@ -895,7 +1059,6 @@ impl Core {
             launch_failures: 0,
             backoff: Backoff::new(),
             progress: ProgressWindow::start(now, policy.alive_every),
-            dials: Dials::new(now),
             path: onion_path::PathState::default(),
             pin_at: None,
             sample_at: None,
@@ -908,6 +1071,11 @@ impl Core {
             rounds: Vec::new(),
             stuck_rounds: 0,
             lifetime_from: None,
+            asleep: Asleep::NONE,
+            wake_floor_until: None,
+            network_down: false,
+            recovery_check_at: None,
+            retired_fetches: Vec::new(),
             queued_send: None,
             check_from: 0,
             probe_confirms: false,
@@ -918,70 +1086,74 @@ impl Core {
             clock_evidence: clock_evidence::ClockEvidence::default(),
             service_republish: false,
             requests: requests::Requests::default(),
+            valid_after: None,
         };
-        let first = if core.managed() {
-            vec![Action::CheckPin]
-        } else {
-            Vec::new()
-        };
-        let step = core.step(now, first);
+        let step = core.step(now, produced(vec![Action::CheckPin]));
         (core, step)
     }
 
     /// Fold one observation in.
     ///
     pub fn on(&mut self, input: Input, now: u64) -> Step {
-        // A Tor this node does not run has no pin and no launch, so their
-        // answers are not this core's: one folded would show an install or
-        // launch cause, and its fixes, against a Tor the operator runs.
-        if !self.managed() && input.answers_a_launch() {
-            return self.step(now, Vec::new());
-        }
-        let actions = match input {
-            Input::PinAccepted { binary } => self.pin_accepted(binary),
-            Input::PinRefused => self.hold(now, Cause::PinRefused, AbsentDuty::Held),
-            Input::BundleMissing => self.hold(now, Cause::BundleMissing, AbsentDuty::Held),
-            Input::Unavailable => self.hold(now, Cause::Unavailable, AbsentDuty::Fixed),
-            Input::DirectoryUnusable { space } => {
-                self.hold(now, Cause::DirectoryUnusable { space }, AbsentDuty::Held)
+        let mut items = match input {
+            Input::PinAccepted { binary } => produced(self.pin_accepted(binary)),
+            Input::PinRefused => produced(self.hold(now, Cause::PinRefused, AbsentDuty::Held)),
+            Input::BundleMissing => {
+                produced(self.hold(now, Cause::BundleMissing, AbsentDuty::Held))
             }
-            Input::Spawned => self.spawned(now),
-            Input::SpawnFailed => self.launch_failed(now),
+            Input::Unavailable => produced(self.hold(now, Cause::Unavailable, AbsentDuty::Fixed)),
+            Input::DirectoryUnusable { space } => {
+                produced(self.hold(now, Cause::DirectoryUnusable { space }, AbsentDuty::Held))
+            }
+            Input::Spawned => produced(self.spawned(now)),
+            Input::SpawnFailed => produced(self.launch_failed(now)),
             Input::BootstrapComplete => self.bootstrap_complete(now),
             Input::DirectorySample {
                 progress,
                 socks,
                 read,
             } => self.note_sample(now, progress, socks, read),
-            Input::BootstrapNoted { progress } => self.note_bootstrap(now, progress),
-            Input::Replied { number } => self.replied(number),
+            Input::BootstrapNoted { progress } => produced(self.note_bootstrap(now, progress)),
+            Input::Replied { number } => produced(self.replied(number)),
             Input::ProcessEnded { exit_code } => {
-                self.process_fault(now, Cause::Died { exit_code }, false)
+                produced(self.process_fault(now, Cause::Died { exit_code }, false))
             }
-            Input::ControlEnded => self.process_fault(now, Cause::Died { exit_code: None }, false),
-            Input::HostAbsent => self.host_absent(),
-            Input::RouteInstalled => self.route_installed(now),
-            Input::ForwardAbsent => self.forward_absent(),
-            Input::OnionPublished => self.onion_published(now),
-            Input::UploadRoundStarted { descriptor } => self.round_started(now, descriptor),
-            Input::FirstUploaded { descriptor, draw } => self.first_uploaded(now, descriptor, draw),
+            Input::ControlEnded => {
+                produced(self.process_fault(now, Cause::Died { exit_code: None }, false))
+            }
+            Input::HostAbsent => produced(self.host_absent()),
+            Input::RouteInstalled => produced(self.route_installed(now)),
+            Input::ForwardAbsent => produced(self.forward_absent()),
+            Input::OnionPublished => produced(self.onion_published(now)),
+            Input::UploadRoundStarted { descriptor } => {
+                produced(self.round_started(now, descriptor))
+            }
+            Input::FirstUploaded { descriptor, draw } => {
+                produced(self.first_uploaded(now, descriptor, draw))
+            }
             Input::UploadRoundEnded {
                 descriptor,
                 tally,
                 draw,
-            } => self.round_ended(now, descriptor, tally, draw),
-            Input::UploadRoundForgotten { descriptor } => self.round_forgotten(now, descriptor),
-            Input::ConsensusClock { valid_after, wall } => {
-                self.consensus_clock(now, valid_after, wall)
+            } => produced(self.round_ended(now, descriptor, tally, draw)),
+            Input::UploadRoundForgotten { descriptor } => {
+                produced(self.round_forgotten(now, descriptor))
             }
-            Input::DescriptorRefetched { draw } => self.refetched(now, draw),
-            Input::JumpProbeDrawn { draw } => self.jump_probe_drawn(now, draw),
+            Input::ConsensusClock { valid_after, wall } => {
+                let mut actions = self.consensus_clock(now, valid_after, wall);
+                actions.extend(self.guards_on_consensus(valid_after, wall));
+                produced(actions)
+            }
+            Input::DescriptorRefetched { draw } => produced(self.refetched(now, draw)),
+            Input::JumpProbeDrawn { draw } => produced(self.jump_probe_drawn(now, draw)),
             Input::DirectoriesDrawn {
                 fetches,
                 ours,
                 open_uploads,
             } => self.directories_drawn(now, fetches, ours, &open_uploads),
-            Input::DirectoryFetchAccepted { hsdir } => self.directory_fetch_accepted(now, hsdir),
+            Input::DirectoryFetchAccepted { hsdir } => {
+                produced(self.directory_fetch_accepted(now, hsdir))
+            }
             Input::DirectoryAsked {
                 hsdir,
                 descriptor_id,
@@ -991,53 +1163,54 @@ impl Core {
                 descriptor_id,
                 answer,
             } => self.directory_answered(now, hsdir, descriptor_id.as_deref(), answer),
-            Input::ProbeDialed { minted_at } => self.probe_dialed(minted_at),
-            Input::ProbeNotDialed => self.probe_not_dialed(),
+            Input::ProbeDialed { minted_at } => produced(self.probe_dialed(minted_at)),
+            Input::ProbeNotDialed => produced(self.probe_not_dialed(now)),
             Input::ProbeArrived {
                 minted_at,
                 arrived_at,
-            } => self.probe_arrived(now, minted_at, arrived_at),
-            Input::OnionRejected => self.onion_refused(now),
-            Input::EndpointReady => self.endpoint_ready(),
-            Input::ExternalBlocked => self.blocked(now),
-            Input::DirectoryUnreachable => self.unreachable_directories(now),
-            Input::ClockSkew { skew } => self.clock_skew(now, skew),
-            Input::ClockJumped => self.clock_jumped(now),
+                asleep,
+            } => self.probe_arrived(
+                now,
+                minted_at,
+                resume::Marked {
+                    at: arrived_at,
+                    asleep,
+                },
+            ),
+            Input::OnionRejected => produced(self.onion_refused(now)),
+            Input::EndpointReady => produced(self.endpoint_ready()),
+            Input::ExternalBlocked => produced(self.blocked(now)),
+            Input::DirectoryUnreachable => produced(self.unreachable_directories(now)),
+            Input::ClockSkew { skew } => produced(self.clock_skew(now, skew)),
+            Input::ClockJumped => produced(self.clock_jumped(now)),
             Input::Resumed { late_by } => self.resumed(now, late_by),
-            Input::CertificateOutOfDate => self.line_logged(now),
-            Input::HandshakeClosed { relay } => self.handshake_closed(relay, now),
-            Input::TooManyFiles { open } => self.too_many_files(now, open),
+            Input::CertificateOutOfDate => produced(self.line_logged(now)),
+            Input::HandshakeClosed { relay } => produced(self.handshake_closed(relay, now)),
+            Input::TooManyFiles { open } => produced(self.too_many_files(now, open)),
             Input::DangerousVersion => {
                 self.set_cause(Cause::DangerousVersion);
-                self.say(now, Cadence::Due)
+                produced(self.say(now, Cadence::Due))
             }
-            Input::StateFileAppeared => self.state_file(),
-            Input::Shutdown => self.shutdown(),
-            Input::AddressHidingOrigin(verdict) => self.origin_verdict(verdict, now),
-            Input::DialEvidence(tally) => self.dial_evidence(tally),
-            Input::Sessions(sessions) => {
-                self.sessions = sessions;
+            Input::StateFileAppeared => produced(self.state_file()),
+            Input::Shutdown => produced(self.shutdown()),
+            Input::NetworkView(view) => produced(self.network_view(now, view)),
+            Input::ExternalCleared => produced(self.external_cleared(now)),
+            Input::CheckWanted { after, draw } => produced(self.check_wanted(now, after, draw)),
+            Input::CheckAnswered { at } => {
+                self.answered(at);
                 Vec::new()
             }
-            Input::NetworkView(view) => self.network_view(now, view),
-            Input::ExternalCleared => self.external_cleared(now),
-            Input::OnionDialOpened { at } | Input::InboundTorSession { at } => {
-                self.path_fact(OnionPath::Working, at)
+            Input::Say(ask) => produced(self.say_asked(ask, now)),
+            Input::GuardsPinned { next_expiry, wall } => {
+                produced(self.guards_pinned(now, next_expiry, wall))
             }
-            Input::PathWanted { after, draw } => self.path_wanted(now, after, draw),
+            Input::GuardsRefused => produced(self.guards_failed(now, GuardFault::Refused)),
+            Input::GuardsUnfilled => produced(self.guards_failed(now, GuardFault::Unfilled)),
         };
-        let mut actions = actions;
-        // Tor's own statement that it cannot reach its network is an
-        // impaired reading, however it arrived (an event or a sample).
-        if self.tor_says_unreachable()
-            && self
-                .path
-                .latest()
-                .is_none_or(|reading| reading.path == OnionPath::Working)
-        {
-            actions.extend(self.path_fact(OnionPath::Impaired, now));
-        }
-        self.step(now, actions)
+        // The fold's close. An input that ends with Tor saying it cannot
+        // reach its network is an impaired reading; a deadline is not.
+        self.close(true, &mut items);
+        self.step(now, items)
     }
 
     /// Whether `action` still names work this core is waiting on.
@@ -1053,12 +1226,12 @@ impl Core {
     #[must_use]
     pub fn action_stands(&self, action: &Action) -> bool {
         match action {
-            Action::RepublishOnion => !self.service_republish || !self.republish_cannot_help(),
+            Action::RepublishOnion => !self.service_republish || !self.republish_held_off(),
             Action::Probe => matches!(self.probe, probe::Probe::InFlight { .. }),
             Action::CheckDirectories => {
                 matches!(
                     self.directories,
-                    Some(directories::DirectoryHalf::AwaitingDraw)
+                    Some(directories::DirectoryHalf::AwaitingDraw { .. })
                 )
             }
             Action::FetchFromDirectory { hsdir } => {
@@ -1072,31 +1245,32 @@ impl Core {
         }
     }
 
-    /// The connector settings this core runs under.
-    pub(in crate::supervisor) fn connectors(&self) -> Connectors {
-        self.connectors
+    /// The deadline fired. Each armed time is its own kind of work: a pin
+    /// check, a sample, or another announcement. The host hears a gate state
+    /// that changed. A deadline does not republish an impaired reading.
+    pub fn on_deadline(&mut self, now: u64) -> Step {
+        let mut items = self.deadline_work(now);
+        self.close(false, &mut items);
+        self.step(now, items)
     }
 
-    /// The deadline fired. Each armed time is its own kind of work: a pin
-    /// check, a sample, or another announcement.
-    pub fn on_deadline(&mut self, now: u64) -> Step {
+    /// The work a deadline at `now` does.
+    fn deadline_work(&mut self, now: u64) -> Vec<Produced> {
         // A request past its bound is a process fault, whatever else is due.
         if self.phase != Phase::Stopping && self.reply_late(now) {
-            let actions = self.process_fault(now, Cause::ReplyLate, false);
-            return self.step(now, actions);
+            return produced(self.process_fault(now, Cause::ReplyLate, false));
         }
         if self.phase == Phase::Stopping {
             self.pin_at = None;
             self.sample_at = None;
             self.announcements.disarm();
             self.alive_at = None;
-            let dropped = self.drop_probe();
-            return self.step(now, dropped.into_iter().collect());
+            return self.drop_probe().map(Produced::Act).into_iter().collect();
         }
         if self.deadline().is_none_or(|due| now < due) {
-            return self.step(now, Vec::new());
+            return Vec::new();
         }
-        let mut actions = Vec::new();
+        let mut items = Vec::new();
         let pin_due = self.pin_at.is_some_and(|at| now >= at);
         if self.announcements.on_deadline(
             now,
@@ -1105,7 +1279,7 @@ impl Core {
             self.repeats_announcement(),
             pin_due,
         ) {
-            actions.push(Action::Announce);
+            items.push(Produced::Act(Action::Announce));
         }
         if pin_due {
             self.pin_at = None;
@@ -1115,7 +1289,7 @@ impl Core {
                     duty: AbsentDuty::Retry | AbsentDuty::Held
                 }
             ) {
-                actions.push(Action::CheckPin);
+                items.push(Produced::Act(Action::CheckPin));
             }
         }
         // The liveness sample is first. The driver folds it before the
@@ -1125,8 +1299,10 @@ impl Core {
             self.alive_at = None;
             match self.phase {
                 Phase::Running { .. } => {
-                    actions.push(Action::Sample);
-                    actions.extend(self.quiet_line());
+                    items.push(Produced::Act(Action::Sample));
+                    let tor = self.run_state();
+                    self.told = tor;
+                    items.push(Produced::Report(Report::Alive(tor)));
                     self.arm_alive(now);
                 }
                 Phase::Bootstrapping { .. } => {
@@ -1136,7 +1312,7 @@ impl Core {
                     // it cannot say the cause again; nor the clock, which
                     // the consensus check names beside no cause.
                     if self.cause == Cause::None && !self.clock_is_behind() {
-                        actions.push(Action::SayProgress);
+                        items.push(Produced::Act(Action::SayProgress));
                     }
                     self.arm_alive(now);
                 }
@@ -1147,35 +1323,33 @@ impl Core {
         }
         if self.sample_at.is_some_and(|at| now >= at) {
             self.sample_at = None;
-            actions.extend(self.on_sample_deadline(now));
+            items.extend(produced(self.on_sample_deadline(now)));
         }
         if self.round_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_round_deadline(now));
+            items.extend(produced(self.on_round_deadline(now)));
         }
         if self.overdue_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_overdue_deadline(now));
+            items.extend(produced(self.on_overdue_deadline(now)));
         }
         if self.probe.due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_probe_deadline(now));
+            items.extend(self.on_probe_deadline(now));
+        }
+        if self.holds_due().is_some_and(|at| now >= at) {
+            self.forget_ended_holds(now);
         }
         if self.directories_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_directories_deadline(now));
+            items.extend(self.on_directories_deadline(now));
         }
         if self.republish_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_republish_deadline(now));
+            items.extend(produced(self.on_republish_deadline(now)));
         }
         if self.path_due().is_some_and(|at| now >= at) {
-            actions.extend(self.on_path_deadline(now));
+            items.extend(produced(self.on_path_deadline(now)));
         }
-        self.step(now, actions)
-    }
-
-    /// Health's one boolean, `hiding`: an address-hiding session exists
-    /// now, the relay's verdict with no pin state (IG-Q67). Its own read, so
-    /// a caller shown only Health causes no status read.
-    #[must_use]
-    pub fn hiding(&self) -> bool {
-        self.origin.hides_address()
+        if self.guards_due().is_some_and(|at| now >= at) {
+            items.extend(produced(self.on_guards_deadline(now)));
+        }
+        items
     }
 
     /// The typed read.
@@ -1189,24 +1363,14 @@ impl Core {
             _ => None,
         };
         Status {
-            health: self.origin.hides_address(),
             shown,
             carriage: self.carriage(),
             cause: self.cause.clone(),
             since: self.since,
             respawn_count: self.respawn_count,
-            // What the node syncs over is the sessions it holds, not the
-            // configuration or the link (alpha.11 finding 9).
-            sync: self.sessions.syncing(),
-            own_tx: own_tx(self.origin, self.connectors),
-            fixes: fixes(&self.cause, self.connectors),
             progress: self.progress.percent(),
             bootstrap,
             pace: bootstrap.and_then(BootstrapLine::pace),
-            tor_quiet: match (&self.phase, &self.cause) {
-                (Phase::Running { .. }, Cause::None) => self.dials.line(),
-                _ => None,
-            },
             inbound: self.inbound,
             stuck_upload_rounds: self.stuck_rounds,
             clock_behind: self.clock_lag(),
@@ -1224,9 +1388,11 @@ impl Core {
             self.probe.due(),
             self.round_due(),
             self.overdue_due(),
+            self.holds_due(),
             self.directories_due(),
             self.republish_due(),
             self.path_due(),
+            self.guards_due(),
             self.requests.due(duration_ns(self.policy.reply_bound)),
         ]
         .into_iter()
@@ -1264,7 +1430,7 @@ impl Core {
         vec![Action::Sample]
     }
 
-    fn bootstrap_complete(&mut self, now: u64) -> Vec<Action> {
+    fn bootstrap_complete(&mut self, now: u64) -> Vec<Produced> {
         let bound = match &mut self.phase {
             Phase::Bootstrapping { ready, socks } => {
                 *ready = true;
@@ -1277,7 +1443,7 @@ impl Core {
         } else {
             // One ask for the listener. A reply that still omits it waits
             // out the sample interval instead of asking again.
-            vec![Action::Sample]
+            produced(vec![Action::Sample])
         }
     }
 
@@ -1287,14 +1453,14 @@ impl Core {
         progress: Option<u8>,
         socks: Option<SocketAddr>,
         read: Option<u64>,
-    ) -> Vec<Action> {
+    ) -> Vec<Produced> {
         if let Some(progress) = progress {
             self.progress.note_percent(progress, now);
         }
         self.progress.note_read(read, now);
         self.jump.note_read(read, now);
         if let Some(fault) = self.stranded_after_jump(now) {
-            return fault;
+            return produced(fault);
         }
         if let Phase::Running { link, .. } = &mut self.phase {
             *link = Link::Open;
@@ -1512,7 +1678,7 @@ impl Core {
         self.sample_at = None;
         self.alive_at = None;
         self.pin_at = match duty {
-            AbsentDuty::Fixed | AbsentDuty::Unmanaged => None,
+            AbsentDuty::Fixed => None,
             AbsentDuty::Held | AbsentDuty::Retry => Some(now.saturating_add(self.cap())),
         };
         self.set_cause(cause);
@@ -1565,28 +1731,33 @@ impl Core {
     }
 
     fn keeps_sampling(&self) -> bool {
-        matches!(
-            self.phase,
-            Phase::Bootstrapping { .. }
-                | Phase::Running {
-                    disk: Disk::Watching,
-                    ..
-                }
-                | Phase::Running {
-                    route: Duty::Owed,
-                    ..
-                }
-                | Phase::Running {
-                    onion: Duty::Owed,
-                    ..
-                }
-        )
+        match &self.phase {
+            Phase::Bootstrapping { .. } => true,
+            // The fast cadence watches the state file, an owed route, or an
+            // owed onion whose pin already allows the publish. A withheld
+            // onion waits on the pin: the liveness sample's consensus clock
+            // asks an unfilled pin again (`guards`).
+            Phase::Running {
+                disk,
+                route,
+                onion,
+                guards,
+                ..
+            } => {
+                *disk == Disk::Watching
+                    || *route == Duty::Owed
+                    || (*onion == Duty::Owed && guards.allows_publish())
+            }
+            Phase::Absent { .. } | Phase::Launching | Phase::Stopping => false,
+        }
     }
 
     fn say(&mut self, now: u64, cadence: Cadence) -> Vec<Action> {
-        if !self.managed() {
-            return Vec::new();
-        }
+        // The line's key includes the inbound facet. Tor's statement about
+        // its network is applied first, so the line carries the facet that
+        // statement just wrote and a later close of the fold does not say
+        // it again.
+        self.network_edge(now);
         if self.announcements.say(
             now,
             cadence,
@@ -1611,28 +1782,23 @@ impl Core {
         announce::SayKey::new(self.shown(), &self.cause, self.inbound)
     }
 
-    /// The relay's verdict moved. Only a change in whether a local origin
-    /// leaves is said. A loss is one announcement under the cap. A recovery
-    /// is said at once, unless it retires a loss that has not been said: that
-    /// once is forgiven and nothing is said, so churn inside the cap is
-    /// silent. The first recovery, and a recovery after a loss that was said,
-    /// have no armed once, so they are said. The class moving on its own says
-    /// nothing. The same routable state again is not a change. Health still
-    /// follows the stored verdict.
-    fn origin_verdict(&mut self, verdict: OriginVerdict, now: u64) -> Vec<Action> {
-        let was_leaving = self.origin.origin_leaves();
-        let leaves = verdict.origin_leaves();
-        self.origin = verdict;
-        if was_leaving == leaves {
-            return Vec::new();
+    /// A host asked the posture line for `ask`. The daemon's node layer
+    /// asks when its relay verdict moves: a loss is one announcement under
+    /// the cap, and a recovery is said at once unless it retires a loss not
+    /// yet said, so churn inside the cap is silent. It asks for its quiet
+    /// line as the progress line, in its turn.
+    fn say_asked(&mut self, ask: SayAsk, now: u64) -> Vec<Action> {
+        match ask {
+            SayAsk::Once => self.say(now, Cadence::Once),
+            SayAsk::ForgiveElseNow => {
+                if self.announcements.forgive_once(self.repeats_announcement()) {
+                    Vec::new()
+                } else {
+                    self.say(now, Cadence::Now)
+                }
+            }
+            SayAsk::Progress => vec![Action::SayProgress],
         }
-        if !leaves {
-            return self.say(now, Cadence::Once);
-        }
-        if self.announcements.forgive_once(self.repeats_announcement()) {
-            return Vec::new();
-        }
-        self.say(now, Cadence::Now)
     }
 
     fn repeats_announcement(&self) -> bool {
@@ -1688,7 +1854,7 @@ impl Core {
             } => Shown::Usable,
             Phase::Bootstrapping { .. } | Phase::Running { .. } => Shown::Bootstrapping,
             Phase::Absent {
-                duty: AbsentDuty::Held | AbsentDuty::Fixed | AbsentDuty::Unmanaged,
+                duty: AbsentDuty::Held | AbsentDuty::Fixed,
             } => Shown::RestartingHeld,
             Phase::Absent { .. } | Phase::Launching | Phase::Stopping => Shown::Restarting,
         }
@@ -1780,26 +1946,30 @@ impl Core {
         }
     }
 
-    fn step(&mut self, now: u64, actions: Vec<Action>) -> Step {
-        let mut actions = self.route_requests(now, actions);
+    fn step(&mut self, now: u64, mut items: Vec<Produced>) -> Step {
+        // A fold that built no line still ends Tor's statement here: a
+        // cause another cause overwrote, or a phase that left Running.
+        // A line built in the handler already applied the edge, so this
+        // call says only when that handler did not.
+        if self.network_edge(now) {
+            items.extend(produced(self.say(now, Cadence::Due)));
+        }
+        self.arm_owed_recovery(now);
+        let mut items = self.route_requests(now, items);
         self.settle_shown(now);
-        if self.inbound != self.published_inbound {
-            self.published_inbound = self.inbound;
-            actions.push(Action::PublishInbound(self.inbound));
+        let inbound = self.inbound;
+        if inbound != self.published_inbound {
+            self.published_inbound = inbound;
+            items.push(Produced::Act(Action::PublishInbound(inbound)));
         }
         Step {
-            actions,
+            items,
             deadline: self.deadline(),
         }
     }
 
     fn base(&self) -> u64 {
         duration_ns(self.policy.base)
-    }
-
-    /// Whether this node runs its Tor (`tor = managed`).
-    fn managed(&self) -> bool {
-        self.connectors.tor == TorSetting::Managed
     }
 
     fn cap(&self) -> u64 {

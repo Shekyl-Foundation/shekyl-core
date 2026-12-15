@@ -7,10 +7,13 @@
 //! the sync-over-async persistence drive.
 
 use shekyl_address::Network;
+use shekyl_crypto_pq::account::AllKeysBlob;
+use shekyl_crypto_pq::address_derivation_freeze::address_derivation_manifest_self_check;
 use shekyl_crypto_pq::wallet_envelope::WalletEnvelopeError;
 use shekyl_engine_file::{SafetyOverrides, WalletFileError};
 
 use crate::engine::error::{IoError, OpenError};
+use crate::engine::local_keys::CheckedKeys;
 #[cfg(test)]
 use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
 #[cfg(test)]
@@ -37,6 +40,51 @@ pub(super) fn map_wallet_file_error(err: WalletFileError, expected: Network) -> 
             expected,
         },
         other => OpenError::Io(IoError::WalletFile(other)),
+    }
+}
+
+/// Refuse when this binary's address-derivation corpus does not hash to its
+/// pin, naming the platform the binary was built for.
+///
+/// Called first on create, restore and open, before any derivation. It costs
+/// about 0.6 ms on the floor device, 1.5 ms at worst from a cold page cache
+/// (decision log, 2026-11-23), so it runs at every open.
+pub(super) fn check_address_derivation() -> Result<(), OpenError> {
+    #[cfg(test)]
+    let forced_failure = DERIVATION_CHECK_FAILS.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let forced_failure = false;
+
+    if forced_failure || address_derivation_manifest_self_check().is_err() {
+        return Err(OpenError::DerivationSelfCheckFailed {
+            platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    static DERIVATION_CHECK_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While held, [`check_address_derivation`] fails on this thread. The corpus
+/// is compiled in, so a test has no other way to make the real check fail.
+#[cfg(test)]
+pub(super) struct DerivationCheckFails;
+
+#[cfg(test)]
+impl DerivationCheckFails {
+    pub(super) fn new() -> Self {
+        DERIVATION_CHECK_FAILS.with(|fails| fails.set(true));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for DerivationCheckFails {
+    fn drop(&mut self) {
+        DERIVATION_CHECK_FAILS.with(|fails| fails.set(false));
     }
 }
 
@@ -94,6 +142,13 @@ pub(super) fn rederivation_failure_detail(_err: &shekyl_crypto_pq::CryptoError) 
     // expansion or X25519 birational mapping; we collapse them to a
     // single category here.
     "rederive_account failed (HKDF / scalar / ML-KEM / X25519)"
+}
+
+/// The derived keys as [`CheckedKeys`], the only key material `assemble`
+/// and the key actor take: create and open call this right after they
+/// derive the keys, before create writes the wallet file.
+pub(super) fn check_spend_key(keys: AllKeysBlob) -> Result<CheckedKeys, OpenError> {
+    CheckedKeys::check(keys).map_err(OpenError::Key)
 }
 
 /// Predicate for "this `SafetyOverrides` matches the create-time
@@ -167,19 +222,18 @@ impl<
         let Engine {
             persistence,
             state_wrap_key,
-            prefs_hmac_key,
             key,
             curve_tree,
             merge_view_secret,
             ledger,
             pending,
             submit_driver,
-            prefs,
             daemon: _old,
             network,
             capability,
             refresh_slot,
             open_slots,
+            operator_alarms,
             pending_gate,
             refresh,
             economics,
@@ -189,24 +243,50 @@ impl<
         Engine {
             persistence,
             state_wrap_key,
-            prefs_hmac_key,
             key,
             curve_tree,
             merge_view_secret,
             ledger,
             pending,
             submit_driver,
-            prefs,
             daemon,
             network,
             capability,
             refresh_slot,
             open_slots,
+            operator_alarms,
             pending_gate,
             refresh,
             economics,
             stake,
             _signer,
         }
+    }
+}
+
+#[cfg(test)]
+mod check_spend_key_tests {
+    use super::*;
+    use crate::engine::error::KeyError;
+
+    #[test]
+    fn a_seed_derived_spend_key_starts_the_key_engine() {
+        let (_, blob) = shekyl_crypto_pq::account::account_from_seed(
+            &[7u8; 32],
+            shekyl_crypto_pq::account::Network::Testnet,
+        )
+        .expect("derive");
+        assert!(check_spend_key(blob).is_ok());
+    }
+
+    #[test]
+    fn a_zeroed_spend_key_is_refused_with_its_own_variant() {
+        // All-zero bytes decode to a point of order 4: a decompress-only
+        // check would pass them.
+        let refused = check_spend_key(AllKeysBlob::zeroed());
+        assert!(matches!(
+            refused,
+            Err(OpenError::Key(KeyError::SpendKeyNotPrimeOrder))
+        ));
     }
 }

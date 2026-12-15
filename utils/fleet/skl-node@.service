@@ -24,6 +24,10 @@ Description=Shekyl stagenet fleet node %i (anonymity-capable)
 Requires=skl-tor@%i.service
 After=skl-tor@%i.service
 PartOf=skl-fleet.target
+# The shipped unit's start limit (SWR-Q4): 3 starts in the 600 seconds that
+# begin at the first; the next start in that window is refused.
+StartLimitIntervalSec=600
+StartLimitBurst=3
 
 [Service]
 Type=simple
@@ -37,6 +41,9 @@ RuntimeDirectory=shekyl-fleet/%i
 RuntimeDirectoryMode=0700
 Restart=on-failure
 RestartSec=10
+# Exit 130 is a second stop: an operator forced the stop, so it is not
+# restarted (Rick, 2026-11-21), as in the packaged unit.
+SuccessExitStatus=130
 StateDirectory=shekyl-fleet/%i
 StateDirectoryMode=0750
 # The node config writes to /var/log/shekyl-fleet; StateDirectory does not

@@ -71,6 +71,7 @@ pub mod pass_anchor;
 pub mod release_cooldown;
 pub mod reward_arithmetic;
 pub mod secret_draw;
+pub mod section_bytes;
 pub mod segment_freeze;
 pub mod settlement_select;
 pub mod shard_coverage;
@@ -141,7 +142,7 @@ pub use constants::{
     effective_settlement_epoch_blocks, parse_reorg_cap_override, parse_settlement_epoch_override,
     settlement_epoch_override_floor, settlement_epoch_override_ignored,
     settlement_epoch_override_present, SettlementEpochOverrideError, CHALLENGE_RESPONSE_BLOCKS,
-    SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
+    MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
 };
 pub use debit_auth::{
     cold_authority_pin, debit_auth_pin, requires_cold_authority, ColdAuthorityError, DebitAuthError,
@@ -183,7 +184,7 @@ pub use failure_window::{
 };
 pub use held_at_height::holds_shard_at;
 pub use id::{p_canonical_id_from_hybrid_pubkey, P_CANONICAL_ID_CUSTOMIZATION};
-pub use params::{archival_params, ArchivalParams, ArchivalParamsError};
+pub use params::{archival_params, ArchivalParams, ArchivalParamsError, ValidArchivalParams};
 pub use release_cooldown::{release_cooldown_elapsed, whole_record_last_served};
 pub use reward_arithmetic::{
     curve_milli, g_age_milli, mul_div_floor, reward_share_floor, scarcity_micro,
@@ -194,6 +195,10 @@ pub use secret_draw::{
     challenge_nonce, draw_commit, draw_count, draw_horizon, draw_target, select_draw, DrawTarget,
     SelectedDraw, CHALLENGE_NONCE_CUSTOMIZATION, CHALLENGE_READS, DRAW_ATTEMPTS,
     DRAW_COMMIT_CUSTOMIZATION, DRAW_CUSTOMIZATION,
+};
+pub use section_bytes::{
+    bundle_byte_bound, section_byte_bound, DrawablePairs, DrawableSizes, ParamSet, PastBondable,
+    SectionBytes, Shipped, SupportMembers, REFERENCE_FIXED_BYTES, SECTION_BYTES_MAX,
 };
 pub use segment_freeze::SEGMENT_LEAF_COUNT;
 pub use shard_coverage::{

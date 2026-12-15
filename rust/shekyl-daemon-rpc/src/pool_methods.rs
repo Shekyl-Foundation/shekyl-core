@@ -46,7 +46,7 @@ fn listed(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<PoolEntryFacts>,
 ///
 /// # Errors
 ///
-/// The handle's fault; `txpool.retired` while the pool is retired.
+/// The handle's fault.
 pub fn txpool_list(pool: &dyn PoolFacts, scope: PoolScope) -> Result<Vec<tx::PoolEntry>, RpcError> {
     Ok(listed(pool, scope)?
         .iter()
@@ -137,8 +137,7 @@ fn slots(asked: &[TxHash], acted: &[TxHash]) -> tx::Acted {
 ///
 /// # Errors
 ///
-/// The handle's fault: `txpool.retired` once the pool is retired, a store
-/// fault when its file faults (which retires it).
+/// The handle's fault.
 pub async fn txpool_flush(
     pool: &dyn PoolFacts,
     request: &tx::FlushIds,

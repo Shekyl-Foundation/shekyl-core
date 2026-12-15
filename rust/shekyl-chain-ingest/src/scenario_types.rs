@@ -24,7 +24,7 @@ use shekyl_wire::Transaction;
 use shekyl_hasher::{Class, Ranked, Resident};
 
 use crate::connector::RunFault;
-use crate::pow::{Fixture, LendJob, Pow, RunJob};
+use crate::pow::{Fixture, Forms, FormsJob, LendJob, Pow, RunJob};
 
 /// The seconds between the driver's blocks by default — the DAA target, so
 /// a scripted chain's timestamps look like a chain's.
@@ -68,6 +68,12 @@ impl<P> Clocked<P> {
         self.interval.store(seconds.get(), Ordering::Relaxed);
     }
 
+    /// Set the clock to `at`: a driver resuming a chain from a snapshot
+    /// starts from the tip's time.
+    pub fn set_now(&self, at: Timestamp) {
+        self.clock.store(at.to_raw(), Ordering::Relaxed);
+    }
+
     /// The clock now.
     pub fn now(&self) -> Timestamp {
         Timestamp::from_raw(self.clock.load(Ordering::Relaxed))
@@ -100,6 +106,26 @@ impl<J: Substrate + ?Sized> Substrate for ClockedJob<'_, J> {
 
     fn longhash(&self, pow_blob: &[u8], seed: &BlockHash) -> Result<PowHash, J::Fault> {
         self.job.longhash(pow_blob, seed)
+    }
+}
+
+/// A forms job under the driver's clock: each form's substrate is
+/// [`ClockedJob`] over the inner one.
+struct ClockedForms<'a, F: ?Sized> {
+    now: Timestamp,
+    forms: &'a F,
+}
+
+impl<F: Forms + ?Sized> Forms for ClockedForms<'_, F> {
+    type Fault = F::Fault;
+
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, F::Fault>)) -> bool {
+        self.forms.held(&mut |inner| {
+            form(&ClockedJob {
+                now: self.now,
+                job: inner,
+            });
+        })
     }
 }
 
@@ -143,6 +169,30 @@ impl<P: Pow> Pow for Clocked<P> {
         })
     }
 
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, P::Fault>) -> R,
+    ) -> Option<R> {
+        self.pow.lend_forms(class, seed, stop, |inner| {
+            job(&ClockedForms {
+                now: self.now(),
+                forms: inner,
+            })
+        })
+    }
+
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.pow.hold_permit(class, stop, job)
+    }
+
     fn wake(&self) {
         self.pow.wake();
     }
@@ -163,8 +213,8 @@ impl<P: Pow> Pow for Clocked<P> {
         self.pow.permits()
     }
 
-    fn derives(&self) -> crate::metrics::Derives {
-        self.pow.derives()
+    fn hasher_reading(&self) -> crate::metrics::HasherReading {
+        self.pow.hasher_reading()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, P::Fault>) -> R) -> R {
@@ -223,6 +273,19 @@ pub struct NextBlock {
     pub target: Target,
 }
 
+/// Whether the daemon's pool admitted this block's listing before the
+/// block connected (`CHAIN_FORGE.md` §11.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolPassage {
+    /// The listing was not offered to the pool. That agrees with the
+    /// block only when the block lists nothing.
+    NotOffered,
+    /// [`super::Scenario::mine_admitted`] admitted every listed
+    /// transaction, evicting nothing, and the block lists those
+    /// transactions.
+    Admitted,
+}
+
 /// One mined block: what the template priced and what the validator
 /// judged it under.
 #[derive(Clone, Debug)]
@@ -258,9 +321,22 @@ pub struct Mined {
     /// The body each reference names, in section order; empty with no
     /// references.
     pub bundle_bodies: Vec<BundleBody>,
+    /// How the daemon's pool stands toward this listing.
+    pub pool_passage: PoolPassage,
 }
 
 impl Mined {
+    /// The pool passage agrees with the listing. [`PoolPassage::Admitted`]
+    /// means the pool judged the listing before the block connected.
+    /// [`PoolPassage::NotOffered`] agrees only when the block lists nothing.
+    #[must_use]
+    pub fn pool_passage_agrees(&self) -> bool {
+        match self.pool_passage {
+            PoolPassage::Admitted => true,
+            PoolPassage::NotOffered => self.template.transactions.is_empty(),
+        }
+    }
+
     /// The block as a candidate: the template's block, its listed bodies,
     /// and the section it carried. A block's header commits its section, so
     /// without it a block that admitted a bundle is refused at CEN-J29.

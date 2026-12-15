@@ -50,9 +50,20 @@
 //!
 //! Never ask for a job while holding a budget permit. The builder takes a
 //! permit to build the cache the job waits for; on a one-permit budget the
-//! caller's own permit is the one it waits for. The crate cannot see this:
-//! a permit belongs to no thread. Every consumer takes its permits through
-//! the hasher (`run`, [`Loan::hash`]) and holds none of its own (doc §5.3).
+//! caller's own permit is the one it waits for. A permit belongs to the
+//! thread that took it, so `run`, `lend` and `lend_warm` refuse a caller
+//! that holds one, with a panic, before they wait for the cache
+//! (`shekyl_processor_budget::assert_none_held`; `OWNERSHIP_ROUND.md`
+//! `OW-R7`). Every consumer takes its permits through the hasher (`run`,
+//! [`Loan::hash`], [`Loan::held`] for a form that hashes under one permit
+//! inside a loan, and [`Hasher::hold_permit`] for work that hashes
+//! nothing) and holds none of its own (doc §5.3).
+//!
+//! # Stop
+//!
+//! [`Owner::stop`] refuses new jobs and waits for every job already
+//! granted: a lease, and a [`Hasher::hold_permit`] job whose permit was
+//! granted. A `hold_permit` job still waiting for its permit stops waiting.
 //!
 //! # Builds
 //!
@@ -64,7 +75,7 @@
 //!
 //! # This crate has no end of its own
 //!
-//! Rule 25 asks a long-lived task the node starts to report its end through
+//! Rule 125 asks a long-lived task the node starts to report its end through
 //! `Node::ended()` when it can end on its own, by a fault or by a closed
 //! input. This one cannot. `PreparedCache::derive` is infallible. An
 //! allocation failure aborts in `Box::new_zeroed_slice`. Both production
@@ -81,9 +92,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use shekyl_hash_budget::Budget;
-pub use shekyl_hash_budget::Class;
 use shekyl_pow_randomx::{compute_hash, PreparedCache, Seedhash};
+use shekyl_processor_budget::Budget;
+pub use shekyl_processor_budget::Class;
 use shekyl_thread_ledger::{spawn_dedicated, DedicatedThread, ThreadName};
 
 use crate::core::{Core, Decision, LeaseId, WarmRefused};
@@ -188,6 +199,16 @@ pub struct Resident {
     pub builds: u64,
     /// Nanoseconds those derives took, summed.
     pub build_ns: u64,
+    /// Jobs asked for and not yet granted: outside jobs queued for a place
+    /// (HA-R8), and jobs waiting on their seed's build. The core's count,
+    /// set under its lock with every change, so a reader sees a job queued
+    /// once its request has returned to waiting, never by a guess at time.
+    pub waiting: usize,
+    /// The most jobs [`Resident::waiting`] has counted at once since the
+    /// hasher started: the backlog's high-water mark, the operational
+    /// reading of it (the metrics artifact's `jobs_waiting_max`), which a
+    /// reading taken at rest still carries.
+    pub waiting_max: usize,
     /// Nothing is in motion: no job waits, no lease is out, no build is
     /// reserved or deriving, and no freed cache is still being returned.
     /// The core's fact, set under its lock with every change. A quiet
@@ -204,6 +225,8 @@ impl Default for Resident {
             caches: Vec::new(),
             builds: 0,
             build_ns: 0,
+            waiting: 0,
+            waiting_max: 0,
             quiet: true,
         }
     }
@@ -299,7 +322,8 @@ impl Lent<'_> {
     }
 }
 
-/// From [`Hasher::lend`] and [`Hasher::lend_warm`]: one permit per hash.
+/// From [`Hasher::lend`] and [`Hasher::lend_warm`]: one permit per hash,
+/// or one for a whole form ([`Loan::held`]).
 pub struct Loan<'job> {
     cache: &'job PreparedCache,
     budget: &'job Budget,
@@ -325,14 +349,30 @@ impl Loan<'_> {
         self.hash_timed(blob).map(|(hash, _)| hash)
     }
 
-    /// [`hash`](Self::hash), with how long RandomX itself ran: the permit
-    /// wait is not in it. A caller that measures the verifier reads this,
-    /// since it cannot time the hash apart from the wait from outside.
+    /// Run `job` under one permit of the loan's class held for the whole
+    /// job, hashing through a [`Lent`] that takes no further permit: one
+    /// form, however many hashes it needs. The lease stays the loan's, so
+    /// the cache stays resident from one form to the next (a switch forms
+    /// a seed's run this way, `OWNERSHIP_ROUND.md` `OW-R7`).
     ///
     /// # Errors
     ///
-    /// As [`hash`](Self::hash).
-    pub fn hash_timed(&self, blob: &[u8]) -> Result<([u8; 32], std::time::Duration), Unhashed> {
+    /// As [`hash`](Self::hash): the loan was cancelled, or the stop ended
+    /// the permit wait.
+    ///
+    /// # Panics
+    ///
+    /// When the calling thread already holds a permit (crate docs,
+    /// *Deadlock*).
+    pub fn held<R>(&self, job: impl FnOnce(&Lent<'_>) -> R) -> Result<R, Unhashed> {
+        let permit = self.permit()?;
+        let result = job(&Lent { cache: self.cache });
+        drop(permit);
+        Ok(result)
+    }
+
+    /// One permit of the loan's class, or why not.
+    fn permit(&self) -> Result<shekyl_processor_budget::Permit, Unhashed> {
         let cancelled = || self.cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
         if cancelled() {
             return Err(Unhashed::Cancelled);
@@ -353,6 +393,18 @@ impl Loan<'_> {
         if cancelled() {
             return Err(Unhashed::Cancelled);
         }
+        Ok(permit)
+    }
+
+    /// [`hash`](Self::hash), with how long RandomX itself ran: the permit
+    /// wait is not in it. A caller that measures the verifier reads this,
+    /// since it cannot time the hash apart from the wait from outside.
+    ///
+    /// # Errors
+    ///
+    /// As [`hash`](Self::hash).
+    pub fn hash_timed(&self, blob: &[u8]) -> Result<([u8; 32], std::time::Duration), Unhashed> {
+        let permit = self.permit()?;
         let started = Instant::now();
         let hash = compute_hash(self.cache, blob);
         let took = started.elapsed();
@@ -381,6 +433,9 @@ struct Shared {
     /// The builder's permit wait gives up when this is set: its build's
     /// class rose, the choice moved, or the hasher is stopping.
     raise: AtomicBool,
+    /// Set as the hasher stops: a [`Hasher::hold_permit`] job still waiting
+    /// for its permit stops waiting.
+    closing: AtomicBool,
 }
 
 struct State {
@@ -390,6 +445,9 @@ struct State {
     builds: u64,
     build_ns: u64,
     builder_exit: bool,
+    /// [`Hasher::hold_permit`] jobs counted in, from before their permit
+    /// wait until they end. The stop waits for none to be left.
+    holds: usize,
 }
 
 impl Shared {
@@ -479,6 +537,8 @@ impl Shared {
             caches: state.core.residency(),
             builds: state.builds,
             build_ns: state.build_ns,
+            waiting: state.core.waiting(),
+            waiting_max: state.core.waiting_max(),
             quiet: state.core.quiet(),
         };
         self.resident.send_if_modified(|current| {
@@ -591,10 +651,12 @@ impl Hasher {
                 builds: 0,
                 build_ns: 0,
                 builder_exit: false,
+                holds: 0,
             }),
             changed: Condvar::new(),
             resident: tokio::sync::watch::Sender::new(Resident::default()),
             raise: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
         });
         let name = ThreadName::new("shekyl-hasher-build").expect("the name is static");
         let worker = Arc::clone(&shared);
@@ -632,7 +694,8 @@ impl Hasher {
     ///
     /// # Panics
     ///
-    /// When called from inside another job's closure on this thread.
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
     pub fn run<R>(
         &self,
         class: Class,
@@ -641,6 +704,7 @@ impl Hasher {
         job: impl for<'job> FnOnce(&Lent<'job>) -> R,
     ) -> Option<R> {
         InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
         let lease = self.shared.lease(class, seed, stop)?;
         let permit = self.shared.budget.acquire_unless(class, stop)?;
         let result = {
@@ -666,7 +730,8 @@ impl Hasher {
     ///
     /// # Panics
     ///
-    /// When called from inside another job's closure on this thread.
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
     pub fn lend<R>(
         &self,
         class: Class,
@@ -675,6 +740,7 @@ impl Hasher {
         job: impl for<'job> FnOnce(&Loan<'job>) -> R,
     ) -> Option<R> {
         InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
         let lease = self.shared.lease(class, seed, stop)?;
         let result = {
             let _in_job = InJob::enter();
@@ -710,7 +776,8 @@ impl Hasher {
     ///
     /// # Panics
     ///
-    /// When called from inside another job's closure on this thread.
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
     pub fn lend_warm<R>(
         &self,
         class: Class,
@@ -719,6 +786,7 @@ impl Hasher {
         job: impl for<'job> FnOnce(&Loan<'job>) -> R,
     ) -> Result<R, Declined> {
         InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
         if stop.load(Ordering::Acquire) {
             return Err(Declined::Stopped);
         }
@@ -755,6 +823,39 @@ impl Hasher {
         Ok(result)
     }
 
+    /// Run `job` with one permit of `class` held for the whole job and no
+    /// cache: work that keeps a core busy and hashes nothing, such as a
+    /// block judged on a proof chain sync already checked (`OWNERSHIP_ROUND.md`
+    /// `OW-R7`). It waits for nothing but the permit. `None` when `stop`
+    /// was set first, or the hasher is stopping: a job whose permit was
+    /// granted runs, and the stop waits for it ([`Owner::stop`]).
+    ///
+    /// # Panics
+    ///
+    /// When called from inside another job's closure on this thread, or
+    /// from a thread that holds a budget permit (crate docs, *Deadlock*).
+    /// The job itself may ask for no job and no permit.
+    pub fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        InJob::check();
+        shekyl_processor_budget::assert_none_held("a hasher job");
+        let _counted = Hold::enter(&self.shared, stop)?;
+        let permit = self
+            .shared
+            .budget
+            .acquire_unless_either(class, stop, &self.shared.closing)?;
+        let result = {
+            let _in_job = InJob::enter();
+            job()
+        };
+        drop(permit);
+        Some(result)
+    }
+
     /// Wake every waiter to re-read its stop flag, and the budget's. The
     /// lock is taken before the notify, as `Budget::wake` does, so the wake
     /// cannot land between a waiter's stop check and its wait.
@@ -780,10 +881,40 @@ impl Hasher {
     }
 }
 
+/// A [`Hasher::hold_permit`] job counted in, until it drops.
+struct Hold<'a> {
+    shared: &'a Shared,
+}
+
+impl<'a> Hold<'a> {
+    /// Count a job in, or `None` when `stop` is set or the hasher is
+    /// stopping. Read under the lock the stop takes, so a job counted in
+    /// is one the stop waits for.
+    fn enter(shared: &'a Shared, stop: &AtomicBool) -> Option<Self> {
+        let mut state = shared.lock();
+        if stop.load(Ordering::Acquire) || state.core.closed() {
+            return None;
+        }
+        state.holds += 1;
+        Some(Self { shared })
+    }
+}
+
+impl Drop for Hold<'_> {
+    fn drop(&mut self) {
+        let mut state = self.shared.lock();
+        state.holds -= 1;
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+}
+
 impl Owner {
     /// Refuse new jobs, drop every request not yet granted (its caller
-    /// returns stopped), wait for every lease already granted to return,
-    /// let a running derive finish, free every cache, and join the builder.
+    /// returns stopped), end every `hold_permit` wait not yet granted, wait
+    /// for every lease and every `hold_permit` job already granted to
+    /// return, let a running derive finish, free every cache, and join the
+    /// builder.
     pub fn stop(self) {
         drop(self);
     }
@@ -795,11 +926,12 @@ impl Owner {
         let mut state = self.shared.lock();
         let decisions = state.core.close();
         let freed = self.shared.apply(&mut state, decisions);
+        self.shared.closing.store(true, Ordering::Release);
         self.shared.budget.wake();
         drop(state);
         self.shared.retire(freed);
         let mut state = self.shared.lock();
-        while !state.core.drained() {
+        while !state.core.drained() || state.holds > 0 {
             state = self.shared.wait(state);
         }
         state.builder_exit = true;

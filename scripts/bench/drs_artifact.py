@@ -375,7 +375,7 @@ FLOOR_NUMERATOR_ENGINE = ENGINE_SELECTORS[ENGINE_DEFAULT_REDB]
 #
 # A coinbase-only chain holds no non-coinbase transaction, so it carries no
 # transaction PRUNABLE REGION — the part of a tx covered by the
-# `txs_prunable_hash` table that already exists in `db_lmdb.h`. Store-size and IBD
+# chain store's `txs_prunable_hash` table. Store-size and IBD
 # figures taken on such a fixture are therefore measured on the block shape LEAST
 # sensitive to any scheme that discards prunable bytes, and they do not transfer to
 # a fixture containing transactions.
@@ -761,7 +761,7 @@ def artifact_refusals(a):
 # directory, a port) and say nothing about the engine. The grammar takes a
 # value as the next word or after `=` (INPUT_GRAMMAR.md §5); both are masked.
 PER_RUN_FLAGS = ("--data-dir", "--log-file", "--clearnet-listen",
-                 "--rpc-admin-listen", "--p2p-closed-peer", "--rpc-socket-dir")
+                 "--p2p-closed-peer", "--rpc-socket-dir")
 
 
 def _masked_argv(a):

@@ -3,82 +3,53 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The supervisor's status in the wire's shape
+//! The managed Tor's status in the wire's shape
 //! (`docs/design/TOR_STATUS_CRATE.md` §5).
 //!
-//! [`snapshot`] is the one place the supervisor's typed read becomes
-//! `shekyl_tor_status::TorStatus`. Its clock readings (when the state began,
-//! when the onion's state began, when the last probe came back, when the
-//! quiet span began) become ages at `now`, the moment the status is asked,
-//! on the clock the supervisor's own windows run on: awake time (IG-Q93,
-//! IG-Q96). Nothing it returns is a clock reading. The bootstrap's figures
-//! are a reading taken at the last sample and cross as they were taken.
+//! [`managed`] is the one place the managed Tor's typed read becomes
+//! `shekyl_tor_status::ManagedTor`, the `tor` part of the node's status. The
+//! daemon's node layer composes that part with its own (the posture, what
+//! the node's transactions do, what it syncs over, the quiet line): two
+//! answers, each read by its owner (`TOR_SUPERVISOR_LIFT_ROUND.md` §3.3).
+//! The clock readings here (when the state began, when the onion's state
+//! began, when the last probe came back) become ages at `now`, the moment
+//! the managed Tor is asked, on the clock its own windows run on: awake time
+//! (IG-Q93, IG-Q96). One age is not this node's own wait: a `Reachable`
+//! onion's is the age of its evidence, and the evidence aged through every
+//! sleep the core has folded since the probe came back
+//! ([`shekyl_timing_engine::Asleep::elapsed`]; Rick, 2026-12-05). Nothing
+//! it returns is a clock reading. The bootstrap's figures are a reading
+//! taken at the last sample and cross as they were taken.
 
-use shekyl_tor_status::{self as wire, TorStatus};
+use shekyl_timing_engine::Asleep;
+use shekyl_tor_status as wire;
 
 use super::posture::{
-    BootstrapPace, Carriage, Cause, Connectors, Inbound, InboundCause, ManagedTorFix, OwnTx,
-    ReportedSkew, Shown, Status, TorQuiet, TorSetting,
+    BootstrapPace, Carriage, Cause, Directories, Inbound, ReportedSkew, Shown, Status,
 };
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 
-/// Whole seconds from `since` to `now`, both in the core's clock.
-fn age(since: u64, now: u64) -> u64 {
+/// Whole seconds from `since` to `now`, both in the core's clock: how every
+/// part of the status turns a clock reading into an age at its read.
+#[must_use]
+pub fn age(since: u64, now: u64) -> u64 {
     now.saturating_sub(since) / NANOS_PER_SECOND
 }
 
-/// `status`, read at `now`, under `connectors`, in the wire's shape.
+/// Whole seconds of [`Asleep::elapsed`](shekyl_timing_engine::Asleep::elapsed).
+fn evidence_seconds(evidence_at: u64, taken: Asleep, now: u64, asleep: Asleep) -> u64 {
+    asleep.elapsed(evidence_at, taken, now) / NANOS_PER_SECOND
+}
+
+/// `status`, read at `now` with the machine's sleep total `asleep`, in the
+/// wire's shape: the `tor` part of the node's status.
+///
+/// `asleep` is the total the core has folded. [`super::core::Core::view`]
+/// passes its own. A `Reachable` onion's age is that total against the
+/// sleep stored with the evidence.
 #[must_use]
-pub fn snapshot(status: &Status, connectors: Connectors, now: u64) -> TorStatus {
-    TorStatus {
-        posture: wire::Posture {
-            tor: tor_setting(connectors.tor),
-            clearnet: if connectors.clearnet_on {
-                wire::Clearnet::On
-            } else {
-                wire::Clearnet::Off
-            },
-        },
-        origination: origination(status),
-        sync_connector: [
-            (status.sync.clearnet, wire::Connector::Clearnet),
-            (status.sync.tor, wire::Connector::Tor),
-        ]
-        .into_iter()
-        .filter_map(|(on, connector)| on.then_some(connector))
-        .collect(),
-        tor_quiet: status.tor_quiet.map(|quiet| match quiet {
-            TorQuiet::Unreached { since } => wire::TorQuiet::Unreached {
-                age: age(since, now),
-            },
-        }),
-        tor: (connectors.tor == TorSetting::Managed).then(|| managed(status, now)),
-    }
-}
-
-fn tor_setting(setting: TorSetting) -> wire::TorSetting {
-    match setting {
-        TorSetting::Managed => wire::TorSetting::Managed,
-        TorSetting::Operator => wire::TorSetting::Operator,
-        TorSetting::Off => wire::TorSetting::Off,
-    }
-}
-
-/// `OwnTx`, with `Held` split by the relay's verdict: a session that hides
-/// the address and an exhausted pin is rebuilding; none is connecting
-/// (IG-Q68).
-fn origination(status: &Status) -> wire::Origination {
-    match status.own_tx {
-        OwnTx::AddressHiding => wire::Origination::AddressHiding,
-        OwnTx::Held if status.health => wire::Origination::Rebuilding,
-        OwnTx::Held => wire::Origination::Connecting,
-        OwnTx::ClearnetOnly => wire::Origination::ClearnetOnly,
-        OwnTx::Offline => wire::Origination::Offline,
-    }
-}
-
-fn managed(status: &Status, now: u64) -> wire::ManagedTor {
+pub fn managed(status: &Status, now: u64, asleep: Asleep) -> wire::ManagedTor {
     // The bootstrap is spoken of while the state is bootstrapping and while
     // a reading stands; the percent is on the wire exactly then, because
     // the renderer reads it then.
@@ -96,17 +67,11 @@ fn managed(status: &Status, now: u64) -> wire::ManagedTor {
         respawn_count: status.respawn_count,
         progress: speaks_bootstrap.then_some(status.progress),
         flagged: status.cause == Cause::DangerousVersion,
-        fix: status
-            .fixes
-            .iter()
-            .map(|fix| match fix {
-                ManagedTorFix::RestoreManaged => wire::Fix::RestoreManaged,
-                ManagedTorFix::Operator => wire::Fix::Operator,
-                ManagedTorFix::ClearnetOn => wire::Fix::ClearnetOn,
-                ManagedTorFix::ClearnetOnly => wire::Fix::ClearnetOnly,
-            })
-            .collect(),
-        onion: onion(status.inbound, now),
+        // The fixes are advice about the host's own settings, which only the
+        // host holds. The daemon's node layer fills them when it composes
+        // the node's status (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8).
+        fix: Vec::new(),
+        onion: onion(status.inbound, now, asleep),
         bootstrap: status.bootstrap.map(|line| wire::Bootstrap {
             pace: match status.pace {
                 Some(BootstrapPace::Advancing) => wire::Pace::Advancing,
@@ -157,39 +122,44 @@ pub fn wire_cause(cause: &Cause) -> Option<wire::TorCause> {
     })
 }
 
-fn onion(inbound: Inbound, now: u64) -> Option<wire::Onion> {
+fn onion(inbound: Inbound, now: u64, asleep: Asleep) -> Option<wire::Onion> {
     Some(match inbound {
         Inbound::NotOffered => return None,
         Inbound::Publishing { since } => wire::Onion {
             state: wire::OnionState::Publishing,
             age: age(since, now),
             cause: None,
+            directory: None,
         },
-        Inbound::Reachable { evidence_at } => wire::Onion {
+        Inbound::Reachable {
+            evidence_at,
+            asleep: taken,
+            directories,
+        } => wire::Onion {
             state: wire::OnionState::Reachable,
-            age: age(evidence_at, now),
+            age: evidence_seconds(evidence_at, taken, now, asleep),
             cause: None,
+            directory: Some(match directories {
+                Directories::Held => wire::OnionDirectory::Held,
+                Directories::Unmatched => wire::OnionDirectory::Unmatched,
+            }),
         },
         Inbound::Unreachable { cause, since } => wire::Onion {
             state: wire::OnionState::Unreachable,
             age: age(since, now),
-            cause: Some(match cause {
-                InboundCause::ProbeTimedOut => wire::OnionCause::ProbeMissed,
-                InboundCause::UploadsRefused => wire::OnionCause::UploadsRefused,
-                InboundCause::DescriptorNotFound => wire::OnionCause::DescriptorMissing,
-                InboundCause::ClockBehind { behind } => {
-                    wire::OnionCause::ClockBehind(behind.as_secs())
-                }
-            }),
+            directory: None,
+            cause: Some(wire::OnionCause::from(cause.fault())),
         },
     })
 }
 
 impl super::core::Core {
-    /// The status at `now`, in the wire's shape: what a status ask is
-    /// answered with, and what the daemon's log line renders.
+    /// The managed Tor's part of the status at `now`, in the wire's shape:
+    /// what this instance answers a status ask with. Its ages are taken
+    /// now, by this instance, against the sleep total it has folded. The
+    /// node layer's part carries its own.
     #[must_use]
-    pub fn view(&self, now: u64) -> TorStatus {
-        snapshot(&self.status(), self.connectors(), now)
+    pub fn view(&self, now: u64) -> wire::ManagedTor {
+        managed(&self.status(), now, self.asleep())
     }
 }

@@ -1,7 +1,7 @@
 name: rust stable canary
 
 # Non-blocking forward-compatibility canary. The dev toolchain is pinned to the
-# MSRV (1.94.0) via rust/rust-toolchain.toml; this job runs the fmt + clippy gates
+# MSRV (1.97.1) via rust/rust-toolchain.toml; this job runs the fmt + clippy gates
 # on the current `@stable` toolchain instead, to surface — ahead of a deliberate
 # toolchain bump — any new clippy lints or rustfmt layout changes the next stable
 # would introduce. It is scheduled (never on push/PR), so it cannot block a merge:
@@ -40,7 +40,7 @@ jobs:
       # `--all-targets`.
       - name: install valgrind headers + libclang
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind libclang-dev clang
-      # `cargo +stable` overrides the 1.94.0 pin in rust/rust-toolchain.toml for
+      # `cargo +stable` overrides the 1.97.1 pin in rust/rust-toolchain.toml for
       # this advisory run. Vendored crypto stays out of scope because those
       # crates are WORKSPACE-EXCLUDED (the `exclude` list in rust/Cargo.toml),
       # so `cargo fmt --all` never visits them — same as the pinned gate. (An

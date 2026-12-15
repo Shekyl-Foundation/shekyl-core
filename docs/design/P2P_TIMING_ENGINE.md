@@ -3,7 +3,7 @@
 **Status: CLOSED — Round 2, 2026-09-25.** The nine proposals are ruled.
 Wakes go to the owner's home. The wake set is ordered by time. Slice 1
 holds one list deadline. PWD-B2 leaves the interim tick first. Nothing
-here is a number. Periods belong to their owners. **Rule 26 is cited
+here is a number. Periods belong to their owners. **Rule 126 is cited
 explicitly.** This document mints no identifier family. The register
 row is P2P-3's **TE**. The design is closed. The pre-flight is
 `ca825e8df`, which re-read `dev` `78eef562d` and landed before the
@@ -255,6 +255,18 @@ hibernation, as Windows documents, and most of the time a Modern Standby
 how much of a standby it leaves out depends on how long the platform holds
 DRIPS (measured, `TOR_SUPERVISOR.md` §10, `TSR-M8`).
 The transport layer and the dialer use this clock. They do not keep their own.
+
+`Clock::asleep` is what the tick leaves out: how long the machine has slept
+since the origin (`Asleep`). A span that must count a sleep, the age of
+something another machine's clock is ageing, adds the sleep between its two
+ends to the ticks between them. `MonotonicClock` reads it as the
+platform's sleep-counting clock since the origin, less the tick: on Linux
+`CLOCK_BOOTTIME`, on macOS `CLOCK_MONOTONIC`, on Windows `Instant`
+(`TSR-M8`). On FreeBSD `Instant` is `CLOCK_MONOTONIC`, which counts a
+suspend, so the tick already counts it there and the sleep total stays at
+nothing. A reading never goes back. `ManualClock::sleep` moves it by hand.
+The first reader is the Tor supervisor (`TOR_SUPERVISOR.md` §5, "Resumed
+from suspend").
 
 The engine thread sleeps on `Clock::wait_for`. It does not link tokio. A
 tokio task's timer is a different clock, and on Windows that timer counts

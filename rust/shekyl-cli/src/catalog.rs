@@ -13,6 +13,7 @@
 //! fails the tree test.
 
 use shekyl_economics::FeePriority;
+use shekyl_wallet_rpc::Network;
 use std::fmt::Write as _;
 
 /// One node of the command language.
@@ -74,6 +75,10 @@ pub(crate) enum CommandId {
     RpcKey,
     RpcKeyCreate,
     RpcKeyShow,
+    Service,
+    ServiceDaemon,
+    ServiceDaemonInstall,
+    ServiceDaemonRemove,
     Option,
     OptionSet,
     OptionShow,
@@ -108,6 +113,10 @@ pub(crate) enum CommandId {
     ShardListMine,
     ShardShow,
     ShardFetch,
+    ShardAlarm,
+    Operator,
+    OperatorAlarm,
+    OperatorAlarmAcknowledge,
     Mine,
     MineStart,
     MineStop,
@@ -168,6 +177,10 @@ const IDS: &[CommandId] = &[
     CommandId::ShardListMine,
     CommandId::ShardShow,
     CommandId::ShardFetch,
+    CommandId::ShardAlarm,
+    CommandId::Operator,
+    CommandId::OperatorAlarm,
+    CommandId::OperatorAlarmAcknowledge,
     CommandId::Mine,
     CommandId::MineStart,
     CommandId::MineStop,
@@ -225,6 +238,10 @@ const IDS: &[CommandId] = &[
     CommandId::RpcKey,
     CommandId::RpcKeyCreate,
     CommandId::RpcKeyShow,
+    CommandId::Service,
+    CommandId::ServiceDaemon,
+    CommandId::ServiceDaemonInstall,
+    CommandId::ServiceDaemonRemove,
     CommandId::Option,
     CommandId::OptionSet,
     CommandId::OptionShow,
@@ -288,9 +305,24 @@ impl Flag {
 
 const NO_FLAGS: &[Flag] = &[];
 const YES: &[Flag] = &[Flag::switch("--yes")];
+/// `--archival-acknowledge` is the rest of the line (the phrase has
+/// spaces), so it comes last; `grammar::parse_stake_add` cuts it off before
+/// the other flags are read.
+pub(crate) const ARCHIVAL_ACKNOWLEDGE: &str = "--archival-acknowledge";
+pub(crate) const ARCHIVAL_COMPLETE_TREE: &str = "--archival-complete-tree";
+const STAKE_ADD_FLAGS: &[Flag] = &[
+    Flag::switch(ARCHIVAL_COMPLETE_TREE),
+    Flag::switch("--yes"),
+    Flag::value(ARCHIVAL_ACKNOWLEDGE),
+];
 const SEND_FLAGS: &[Flag] = &[
     Flag::one_of("--priority", &FeePriority::NAMES),
     Flag::switch("--yes"),
+];
+const WALLET_CREATE_FLAGS: &[Flag] = &[Flag::value("--mnemonic-file")];
+const WALLET_RESTORE_FLAGS: &[Flag] = &[
+    Flag::value("--mnemonic-file"),
+    Flag::value("--wallet-restore-height"),
 ];
 const ADDRESS_FLAGS: &[Flag] = &[Flag::switch("--full"), Flag::value("--out")];
 const FEE_FLAGS: &[Flag] = &[Flag::value("--inputs"), Flag::value("--outputs")];
@@ -301,6 +333,8 @@ const COINBASE_SUM_FLAGS: &[Flag] = &[Flag::value("--from"), Flag::value("--to")
 const TXPOOL_LIST_FLAGS: &[Flag] = &[Flag::switch("--short")];
 const BAN_ADD_FLAGS: &[Flag] = &[Flag::value("--duration")];
 const CEILING_FLAGS: &[Flag] = &[Flag::list("--ceiling")];
+const SERVICE_INSTALL_FLAGS: &[Flag] = &[Flag::value("--rpc-client-fingerprint")];
+const SERVICE_REMOVE_FLAGS: &[Flag] = &[Flag::switch("--data")];
 const PEER_LIST_FLAGS: &[Flag] = &[
     Flag::switch("--white"),
     Flag::switch("--gray"),
@@ -346,17 +380,27 @@ fn meta(id: CommandId) -> Meta {
             omit_history: false,
             flags: NO_FLAGS,
         },
-        WalletCreate => child("create", "wallet create <name>", Wallet),
+        WalletCreate => Meta {
+            word: "create",
+            synonyms: &[],
+            usage: "wallet create <name> [--mnemonic-file <path>]",
+            parent: Some(Wallet),
+            bare: false,
+            omit_history: false,
+            flags: WALLET_CREATE_FLAGS,
+        },
         WalletOpen => child("open", "wallet open <name>", Wallet),
         WalletClose => child("close", "wallet close", Wallet),
         WalletRestore => Meta {
             word: "restore",
             synonyms: &[],
-            usage: "wallet restore <name> <seed...>",
+            usage: "wallet restore <name> [--mnemonic-file <path>] [--wallet-restore-height <n>]",
             parent: Some(Wallet),
             bare: false,
+            // The words are never on the line, but someone will paste them
+            // there; the refusal must not archive what they pasted.
             omit_history: true,
-            flags: NO_FLAGS,
+            flags: WALLET_RESTORE_FLAGS,
         },
         WalletPassword => child("password", "wallet password", Wallet),
         WalletRefresh => child("refresh", "wallet refresh", Wallet),
@@ -456,7 +500,7 @@ fn meta(id: CommandId) -> Meta {
         RpcClient => interior("client", "rpc client", Some(Rpc)),
         RpcClientAdd => flagged(
             "add",
-            "rpc client add <fingerprint> --ceiling <grant> [--ceiling <grant>]...",
+            "rpc client add <fingerprint> <grant-or-preset> | rpc client add <fingerprint> --ceiling <grant> [--ceiling <grant>]...",
             RpcClient,
             CEILING_FLAGS,
         ),
@@ -473,6 +517,20 @@ fn meta(id: CommandId) -> Meta {
         RpcKey => interior("key", "rpc key", Some(Rpc)),
         RpcKeyCreate => child("create", "rpc key create", RpcKey),
         RpcKeyShow => child("show", "rpc key show", RpcKey),
+        Service => interior("service", "service", None),
+        ServiceDaemon => interior("daemon", "service daemon", Some(Service)),
+        ServiceDaemonInstall => flagged(
+            "install",
+            "service daemon install [--rpc-client-fingerprint <fingerprint>]",
+            ServiceDaemon,
+            SERVICE_INSTALL_FLAGS,
+        ),
+        ServiceDaemonRemove => flagged(
+            "remove",
+            "service daemon remove [--data]",
+            ServiceDaemon,
+            SERVICE_REMOVE_FLAGS,
+        ),
         Option => interior("option", "option", None),
         OptionSet => child("set", "option set <name> <value>", Option),
         OptionShow => child("show", "option show [<name>]", Option),
@@ -535,7 +593,12 @@ fn meta(id: CommandId) -> Meta {
         StakeBalance => child("balance", "stake balance", Stake),
         StakeOutputs => child("outputs", "stake outputs", Stake),
         StakeAvailable => child("available", "stake available", Stake),
-        StakeAdd => flagged("add", "stake add <amount> [--yes]", Stake, YES),
+        StakeAdd => flagged(
+            "add",
+            "stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]",
+            Stake,
+            STAKE_ADD_FLAGS,
+        ),
         StakeReturn => flagged("return", "stake return <amount> [--yes]", Stake, YES),
         StakeRelease => flagged("release", "stake release [--yes]", Stake, YES),
         StakeCollect => flagged("collect", "stake collect [--yes]", Stake, YES),
@@ -555,6 +618,22 @@ fn meta(id: CommandId) -> Meta {
             "shard fetch <id> [--png <path>] [--size <n>]",
             Shard,
             SHARD_FETCH_FLAGS,
+        ),
+        ShardAlarm => child("alarm", "shard alarm", Shard),
+        Operator => interior("operator", "operator", None),
+        OperatorAlarm => Meta {
+            word: "alarm",
+            synonyms: &[],
+            usage: "operator alarm",
+            parent: Some(Operator),
+            bare: true,
+            omit_history: false,
+            flags: NO_FLAGS,
+        },
+        OperatorAlarmAcknowledge => child(
+            "acknowledge",
+            "operator alarm acknowledge <incident>",
+            OperatorAlarm,
         ),
         Mine => interior("mine", "mine", None),
         MineStart => child("start", "mine start [threads|auto]", Mine),
@@ -845,7 +924,18 @@ fn known_flag<'a>(flags: &'a [Flag], name: &str) -> Result<&'a Flag, String> {
     flags
         .iter()
         .find(|flag| flag.name == name)
-        .ok_or_else(|| format!("unexpected flag {name}"))
+        .ok_or_else(|| misplaced_or_unknown_flag(name))
+}
+
+/// A flag this command does not take. One of the program's own options
+/// belongs before the command, because options end at the first word.
+fn misplaced_or_unknown_flag(name: &str) -> String {
+    let bare = name.trim_start_matches("--");
+    if crate::table::TABLE.row(bare).is_some() {
+        format!("{name} is an option of shekyl-cli: put it before the command")
+    } else {
+        format!("unexpected flag {name}")
+    }
 }
 
 fn missing_flag_value(flag: &Flag) -> String {
@@ -1059,14 +1149,11 @@ const RETIRED: &[Retired] = &[
     Retired {
         tokens: &["stake", "foundation"],
         redirect: Redirect::Say(
-            "stake foundation → not a prompt command. CompleteTree is a startup flag \
-             (--complete-tree-foundation): unbounded disk, no reward.",
+            "stake foundation → stake add <amount> --archival-complete-tree: \
+             unbounded disk, no reward.",
         ),
     },
 ];
-
-const COMPLETE_TREE_FLAG: &str =
-    "--complete-tree-foundation → startup flag, not a command word. Unbounded disk, no reward.";
 
 fn longest_retired(tokens: &[&str]) -> Option<&'static Retired> {
     RETIRED
@@ -1091,11 +1178,6 @@ fn retired_omits_history(retired: &Retired) -> bool {
 
 /// Diagnostic for a retired line, if `tokens` begins with one.
 pub fn retired_message(tokens: &[&str]) -> Option<String> {
-    if tokens.iter().any(|token| {
-        *token == "--complete-tree-foundation" || token.starts_with("--complete-tree-foundation=")
-    }) {
-        return Some(COMPLETE_TREE_FLAG.to_owned());
-    }
     longest_retired(tokens).map(retired_text)
 }
 
@@ -1176,6 +1258,14 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
             CommandId::ShardListMine,
             CommandId::ShardShow,
             CommandId::ShardFetch,
+            CommandId::ShardAlarm,
+        ],
+    ),
+    (
+        "Alarms",
+        &[
+            CommandId::OperatorAlarm,
+            CommandId::OperatorAlarmAcknowledge,
         ],
     ),
     (
@@ -1239,6 +1329,13 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
         ],
     ),
     (
+        "This computer's node as a Windows service (as an administrator)",
+        &[
+            CommandId::ServiceDaemonInstall,
+            CommandId::ServiceDaemonRemove,
+        ],
+    ),
+    (
         "Other",
         &[
             CommandId::Address,
@@ -1251,9 +1348,15 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
     ),
 ];
 
-/// Grouped help. Order is the order `help` prints.
-pub fn help_listing() -> String {
-    let mut out = String::new();
+/// Grouped help. Order is the order `help` prints. The network comes
+/// first: every command acts on the run's network, which only `--network`,
+/// before the command, changes.
+pub fn help_listing(network: Network) -> String {
+    let mut out = format!(
+        "This run is on {network}. Without --network, given before the command, a run is \
+         on {}.\n\n",
+        crate::table::DEFAULT_NETWORK
+    );
     for (index, (title, ids)) in HELP_GROUPS.iter().enumerate() {
         if index > 0 {
             out.push('\n');
@@ -1392,9 +1495,28 @@ fn listed(id: CommandId) -> bool {
 mod tests {
     use super::*;
 
+    /// The listing opens with the run's network and the default: every
+    /// command acts on the run's network. Red edit: drop the first line,
+    /// and a testnet run's `help` no longer says where it is.
+    #[test]
+    fn the_listing_names_the_runs_network_first() {
+        for network in Network::ALL {
+            let listing = help_listing(network);
+            let first = listing.lines().next().unwrap_or_default();
+            assert!(
+                first.starts_with(&format!("This run is on {network}.")),
+                "{first}"
+            );
+            assert!(
+                first.ends_with(&format!("a run is on {}.", crate::table::DEFAULT_NETWORK)),
+                "{first}"
+            );
+        }
+    }
+
     #[test]
     fn every_listed_command_is_in_help_once() {
-        let listing = help_listing();
+        let listing = help_listing(crate::table::DEFAULT_NETWORK);
         for id in IDS {
             if !listed(*id) {
                 continue;

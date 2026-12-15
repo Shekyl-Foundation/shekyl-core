@@ -208,6 +208,19 @@ pub(crate) const fn max_tx_weight() -> usize {
     shekyl_wire::transaction::TX_WEIGHT_LIMIT
 }
 
+// The largest legal transaction and the largest coinbase fit in a block at
+// the maximum block weight (ruled 2026-12-07): a transaction CEN-H3 admits
+// is never one no block can carry. Within one parameter set the wire's
+// derivation makes the two `zone / 2`, which `EconomicParams::validate`'s
+// `zone × multiple ≤ max` covers; this holds the wire's actual constants
+// against the shipped maximum, where both crates are visible, so a change
+// to the wire's derivation that outgrows the maximum fails the build.
+const _: () = assert!(
+    (max_tx_weight() + shekyl_wire::transaction::COINBASE_RESERVE) as u128
+        <= shekyl_economics::BLOCK_WEIGHT_MAX_BYTES as u128,
+    "the largest transaction plus the largest coinbase exceeds block_weight_max_bytes"
+);
+
 // SHT-Q2's static relation (RULED, Rick 2026-09-29): no transaction's
 // archival length reaches a shard's `W`. The chain is `archival_len ≤
 // serialized_len ≤ weight ≤ max_tx_weight()` for every non-coinbase class —
@@ -659,14 +672,14 @@ impl TxRule for H18 {
         if !matches!(cx.class, TxClass::Spend { .. }) {
             return Ok(());
         }
-        let Ct::Fcmp { fee, .. } = &cx.tx.ct else {
+        let Some(fee) = cx.tx.fee() else {
             // H15 refused a `Null` spend before this ran.
             return Err(InvalidBlock::new(Self::ROW, cx.locus()));
         };
         let balanced = shekyl_ct_balance::verify_ct_balance(
             &flat_pseudo_outs(cx.tx),
             &flat_masks(cx.tx),
-            AtomicUnits::from_raw(*fee),
+            AtomicUnits::from_raw(fee),
             &[],
             &[],
         );
@@ -684,11 +697,11 @@ impl TxRule for H18 {
 /// sum mismatch, or both terms set.
 fn archival_balance(tx: &Transaction, credit: u64, debit: u64) -> Result<(), ()> {
     use shekyl_archival_retention::bond_ct_balance::{verify_bond_post_ct_balance, BondTerm};
-    let Ct::Fcmp { fee, .. } = &tx.ct else {
+    let Some(fee) = tx.fee() else {
         return Err(());
     };
     let term = BondTerm::from_credit_debit(credit, debit).map_err(|_| ())?;
-    verify_bond_post_ct_balance(&flat_pseudo_outs(tx), &flat_masks(tx), *fee, term).map_err(|_| ())
+    verify_bond_post_ct_balance(&flat_pseudo_outs(tx), &flat_masks(tx), fee, term).map_err(|_| ())
 }
 
 /// CEN-H21: the bond-post shape and balance (`ver_non_input_consensus`'s
@@ -801,7 +814,7 @@ impl TxRule for H22 {
 mod tx_tests;
 
 #[cfg(test)]
-pub(crate) use tx_tests::{emission, refused_listed, refused_lone, spend, with_inputs};
+pub(crate) use tx_tests::{bond_post, emission, refused_listed, refused_lone, spend, with_inputs};
 
 #[cfg(test)]
 #[path = "tx_domain_tests.rs"]

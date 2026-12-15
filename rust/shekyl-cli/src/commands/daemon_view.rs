@@ -4,9 +4,8 @@
 // BSD-3-Clause
 
 //! The daemon's words (`INPUT_GRAMMAR.md` §13) whose renderer already
-//! moved. The report is that renderer's text. The transport is
-//! [`shekyl_rpc_transport::SyncDaemon`], the client the renderer posts
-//! through.
+//! moved. The report is that renderer's text. The renderer posts through
+//! [`DaemonClient`], on the owner's leg or an enrolled channel.
 
 use crate::console;
 use crate::daemon::{DaemonClient, DaemonError};

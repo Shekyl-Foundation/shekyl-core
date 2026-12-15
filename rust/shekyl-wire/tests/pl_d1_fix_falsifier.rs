@@ -56,7 +56,7 @@ use shekyl_curve_tree::{
     ReferenceBlock, TargetKind, TxLeafInputs,
 };
 use shekyl_fcmp::{tree::ed25519_point_to_selene_scalar, PqcKeyScalar};
-use shekyl_tx_builder::{sign_pqc_auths, tx_prefix_hash_from_parts, LeafEntry, SpendInput};
+use shekyl_tx_builder::{sign_pqc_auths, tx_prefix_hash_from_parts, SpendInput};
 use shekyl_types::SigningPayloadHash;
 use shekyl_units::AtomicUnits;
 
@@ -71,12 +71,11 @@ fn real_output(rng: &mut ChaCha20Rng, amount: u64) -> OutputData {
     let recipient = random_wallet(rng);
     let tx_secret = TxKey::seeded(Scalar::random(rng).to_bytes());
     construct_output(
-        &tx_secret,
+        tx_secret.output_positions(1).at(0).unwrap(),
         &recipient.x25519_pk,
         &recipient.ml_kem_ek,
         &recipient.spend_public,
         amount,
-        0,
     )
     .expect("construct decoy output")
 }
@@ -91,12 +90,14 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
     // ── Our output, at genesis vout 0 ─────────────────────────────────────
     let tx_secret = TxKey::seeded(Scalar::random(&mut rng).to_bytes());
     let spent = construct_output(
-        &tx_secret,
+        tx_secret
+            .output_positions(usize::try_from(spent_index).unwrap() + 1)
+            .at(spent_index)
+            .unwrap(),
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
         input_amount,
-        spent_index,
     )
     .expect("construct spent output");
     let combined_ss = recover_combined_ss(
@@ -215,16 +216,6 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
         .assemble_paths(std::slice::from_ref(&target), &reference)
         .expect("assemble membership path");
     let (_, path) = paths.paths().next().expect("one input, one path");
-    let leaf_chunk: Vec<LeafEntry> = path
-        .leaf_chunk()
-        .iter()
-        .map(|cl| LeafEntry {
-            output_key: cl.output_key.to_bytes(),
-            key_image_gen: cl.key_image_gen,
-            commitment: cl.commitment.to_bytes(),
-            cm_x: cl.cm_x,
-        })
-        .collect();
     let spend_input = SpendInput {
         output_key: spent.output_key,
         commitment: spent.commitment,
@@ -234,20 +225,20 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
         commitment_mask: spent.z,
         combined_ss: combined_ss.0.to_vec(),
         output_index: spent_index,
-        leaf_chunk,
-        c1_layers: path.c1_layers().to_vec(),
-        c2_layers: path.c2_layers().to_vec(),
+        path: path.wide().clone(),
     };
     // A payment to a random recipient; the prefix hash is what the PQC auth
     // signs, and the auth is what reveals the key.
     let recipient = random_wallet(&mut rng);
     let payment = construct_output(
-        &TxKey::seeded(Scalar::random(&mut rng).to_bytes()),
+        TxKey::seeded(Scalar::random(&mut rng).to_bytes())
+            .output_positions(1)
+            .at(0)
+            .unwrap(),
         &recipient.x25519_pk,
         &recipient.ml_kem_ek,
         &recipient.spend_public,
         input_amount - 1_000_000,
-        0,
     )
     .expect("construct payment output");
     let tx_prefix_hash = tx_prefix_hash_from_parts(
@@ -291,8 +282,8 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
         .collect();
     // Surface 2: every leaf 4th scalar the chain serves in the assembled
     // chunk (the served-leaf surface) against K.x.
-    let chunk_matches: Vec<usize> = path
-        .leaf_chunk()
+    let leaf = &path.wide().leaf;
+    let chunk_matches: Vec<usize> = leaf.slots()[..leaf.count().get()]
         .iter()
         .enumerate()
         .filter(|(_, cl)| cl.cm_x == observed_x)

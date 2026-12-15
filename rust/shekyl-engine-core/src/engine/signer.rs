@@ -443,16 +443,22 @@ impl Signer for LocalSigner {
             fcmp_layers: signatures.tree_depth,
         };
 
-        let tx_bytes =
-            shekyl_tx_builder::encode_final_tx(&wire_input).map_err(|_| SignerError::Internal {
-                fault: SignerFault::WireEncode,
-            })?;
-
         Ok(SignedTransfer {
-            tx_bytes,
+            tx_bytes: encode_signed(&wire_input)?,
             tx_key: signatures.tx_key,
         })
     }
+}
+
+/// The signed transaction's bytes. A refusal is the builder's own fault, as
+/// it is on every other path that encodes a spend.
+pub(super) fn encode_signed(
+    wire: &shekyl_tx_builder::WireEncodeInput,
+) -> Result<Vec<u8>, SignerError> {
+    shekyl_tx_builder::encode_final_tx(wire).map_err(|e| {
+        tracing::debug!(error = %e, "the transaction builder refused the final encoding");
+        SignerError::Sign(e.fault())
+    })
 }
 
 #[cfg(test)]
@@ -528,7 +534,10 @@ mod tests {
     async fn local_signer_holds_handle_not_blob() {
         // The engine builds the handle, then hands the signer a clone
         // (mirrors `assemble`: `LocalSigner::new(key.clone())`).
-        let engine_handle = KeyEngineHandle::spawn(deterministic_keys());
+        let engine_handle = KeyEngineHandle::spawn(
+            crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
+                .expect("a seed derives a valid spend key"),
+        );
         let signer = LocalSigner::new(engine_handle.clone());
 
         // Dropping the engine's own clone must NOT stop the actor: the
@@ -549,7 +558,10 @@ mod tests {
 
     #[tokio::test]
     async fn local_signer_sign_transfer_rejects_empty_inputs() {
-        let signer = LocalSigner::new(KeyEngineHandle::spawn(deterministic_keys()));
+        let signer = LocalSigner::new(KeyEngineHandle::spawn(
+            crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
+                .expect("a seed derives a valid spend key"),
+        ));
         let context = TransferSigningContext::from_tx(empty_tx_to_sign());
         let err = signer
             .sign_transfer(context)

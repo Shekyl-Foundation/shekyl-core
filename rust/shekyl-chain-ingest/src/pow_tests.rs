@@ -16,8 +16,8 @@ use shekyl_hasher::{Class, Ranked, Resident};
 use shekyl_pow_randomx::Seedhash;
 use shekyl_types::{BlockHash, PowHash, Timestamp};
 
-use super::{LendJob, Pow, ProductionPow, RunJob};
-use crate::metrics::Derives;
+use super::{FormsJob, LendJob, Pow, ProductionPow, RunJob};
+use crate::metrics::HasherReading;
 use crate::scenario::{Scenario, RULES};
 use crate::service::service_tests::arrival;
 use crate::service::{Reply, Service, ServiceConfig, ServiceFault};
@@ -66,7 +66,7 @@ fn a_job_hashes_under_its_seed_and_the_sink_counts_hashes_and_leases() {
     let seen = own.pow.artifact();
     assert_eq!(seen.hashes, 3, "every hash is counted, held permit or lent");
     assert_eq!(seen.leases, 3, "every job's lease wait is counted");
-    let Derives { builds, .. } = own.pow.derives();
+    let HasherReading { builds, .. } = own.pow.hasher_reading();
     assert_eq!(
         seen.cache_derives, builds,
         "the artifact's derives are the hasher's"
@@ -142,7 +142,11 @@ fn a_ranked_seed_is_built_once() {
             .expect("granted")
             .expect("hashes");
     }
-    assert_eq!(own.pow.derives().builds, 1, "a hit, not a second fill");
+    assert_eq!(
+        own.pow.hasher_reading().builds,
+        1,
+        "a hit, not a second fill"
+    );
     assert!(own.pow.warm(&a), "and it is warm for a warm loan");
     assert!(!own.pow.warm(&seed(0x5c)), "an unbuilt seed is not");
 }
@@ -162,7 +166,7 @@ fn a_stop_grants_no_job_and_is_not_a_fault() {
     assert!(own.pow.lend(Class::Chain, a, &stopped, |_| ()).is_none());
     assert!(ProductionPow::stopped(&SubstrateFault::Stopped));
     assert!(!ProductionPow::stopped(&SubstrateFault::ClockBeforeEpoch));
-    assert_eq!(own.pow.derives().builds, 0, "and nothing was built");
+    assert_eq!(own.pow.hasher_reading().builds, 0, "and nothing was built");
 }
 
 #[test]
@@ -214,6 +218,25 @@ impl Pow for Misdirected {
         self.pow.lend(class, self.wrong, stop, job)
     }
 
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        _seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, SubstrateFault>) -> R,
+    ) -> Option<R> {
+        self.pow.lend_forms(class, self.wrong, stop, job)
+    }
+
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.pow.hold_permit(class, stop, job)
+    }
+
     fn wake(&self) {
         self.pow.wake();
     }
@@ -234,8 +257,8 @@ impl Pow for Misdirected {
         self.pow.permits()
     }
 
-    fn derives(&self) -> Derives {
-        self.pow.derives()
+    fn hasher_reading(&self) -> HasherReading {
+        self.pow.hasher_reading()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, SubstrateFault>) -> R) -> R {
@@ -272,7 +295,8 @@ async fn a_form_on_a_job_for_another_seed_ends_the_service_and_refuses_nothing()
         }),
         ServiceConfig::default(),
         crate::service::Follow::default(),
-    );
+    )
+    .expect("the service starts");
     let reply = service
         .door()
         .offer(arrival(1, 1, &blocks[0]))

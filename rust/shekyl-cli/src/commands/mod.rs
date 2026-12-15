@@ -11,6 +11,7 @@
 //! time, see [`crate::resolve`]); commands whose native surface is designed
 //! but not yet landed answer with a RESERVED message naming what gates them.
 
+use shekyl_daemon_config::exit::EXIT_FAILED;
 use shekyl_wallet_rpc::Network;
 
 mod balance;
@@ -19,13 +20,14 @@ mod daemon_view;
 mod fees;
 mod lifecycle;
 pub(crate) mod mine;
+mod operator;
 mod proofs;
 mod receiving;
 pub mod scripted;
 mod signing;
 mod staking;
 
-pub use staking::{accept_foundation_terms, post_foundation_stake, FOUNDATION_PHRASE};
+pub use staking::StakePosture;
 mod transfers;
 #[cfg(test)]
 pub(crate) use transfers::listed_tx_id;
@@ -85,7 +87,7 @@ pub enum CommandSource {
     Terminal,
     /// Stdin, one command per line. A pipe, not a conversation.
     Stdin,
-    /// `--script`. The file has already been read.
+    /// `script-file`. The file has already been read.
     File(Vec<String>),
     /// One-shot argv. The shell already split the words.
     One(Vec<String>),
@@ -96,6 +98,7 @@ pub fn run(
     rpc: RpcSession,
     daemon_client: Option<&DaemonClient>,
     enroll: &crate::enroll::EnrollOptions,
+    password: Option<&scripted::PasswordSource>,
     network: Network,
     presentation: Presentation,
     source: CommandSource,
@@ -110,7 +113,7 @@ pub fn run(
                 Err(error) => {
                     // `process::exit` in the caller skips destructors, so the
                     // self-hosted server has to stop before this returns.
-                    rpc.shutdown();
+                    crate::rpc_client::exit_if_output_closed(rpc.shutdown());
                     return Err(error.into());
                 }
             };
@@ -130,10 +133,17 @@ pub fn run(
     };
 
     if matches!(reader, LineReader::Terminal { .. }) && presentation.human() {
-        println!("Welcome to shekyl-cli. Type \"help\" for commands.");
+        crate::out_line!("Welcome to shekyl-cli. Type \"help\" for commands.");
     }
 
     loop {
+        // The output is gone (a reader that ended, `| head`): end the session
+        // the way the end of input does. The shutdown closes the wallet and
+        // removes the server's socket directory; the line says the wallet was
+        // saved only when that close succeeded.
+        if crate::out::output_closed() {
+            crate::rpc_client::end_for_closed_output(rpc.shutdown());
+        }
         let prompt = crate::session::prompt(network.name(), rpc.open_wallet_name().as_deref());
         let resolved = match next_line(&mut reader, &presentation, &rpc, &prompt) {
             Line::Prompt(raw) => {
@@ -156,20 +166,27 @@ pub fn run(
             Line::Skip => continue,
             Line::Done => break,
             Line::Broken(error) => {
-                rpc.shutdown();
+                crate::rpc_client::exit_if_output_closed(rpc.shutdown());
                 return Err(error);
             }
         };
 
+        // A failed command exits [`EXIT_FAILED`]. A service word carries
+        // its own status, so a service that runs but was not enrolled is
+        // not reported as an install that did not happen.
+        let mut exit_status = EXIT_FAILED;
         let ok = match resolved {
             ResolvedCommand::Help => {
-                let text = crate::catalog::help_listing();
+                let text = crate::catalog::help_listing(network);
                 present(
                     &presentation,
                     "help",
                     Ok(serde_json::json!({ "text": text })),
                     |val| {
-                        print!("{}", val.get("text").and_then(|v| v.as_str()).unwrap_or(""));
+                        crate::out_inline!(
+                            "{}",
+                            val.get("text").and_then(|v| v.as_str()).unwrap_or("")
+                        );
                     },
                 )
             }
@@ -179,7 +196,10 @@ pub fn run(
                     "help",
                     Ok(serde_json::json!({ "text": block })),
                     |val| {
-                        println!("{}", val.get("text").and_then(|v| v.as_str()).unwrap_or(""));
+                        crate::out_line!(
+                            "{}",
+                            val.get("text").and_then(|v| v.as_str()).unwrap_or("")
+                        );
                     },
                 ),
                 None => present_failure(
@@ -192,19 +212,29 @@ pub fn run(
             },
             ResolvedCommand::Exit => break,
 
-            // The seed is shown inside the handler, between the announcement
-            // and the return, then wiped. The result carries only the name,
-            // so the human formatter has nothing left to print.
-            ResolvedCommand::Create { filename } => present(
+            // The screen path shows the seed inside the handler, between the
+            // announcement and the return, then wipes it. The file path's
+            // receipt names the file. One password policy covers both.
+            ResolvedCommand::Create {
+                filename,
+                mnemonic_file,
+            } => present(
                 &presentation,
                 "wallet create",
-                lifecycle::cmd_create(&rpc, &presentation, &filename),
-                |_| {},
+                lifecycle::create_wallet(
+                    &rpc,
+                    &presentation,
+                    password,
+                    &filename,
+                    mnemonic_file.as_deref(),
+                    network,
+                ),
+                scripted::show_created_wallet,
             ),
             ResolvedCommand::Open { filename } => present(
                 &presentation,
                 "wallet open",
-                lifecycle::cmd_open(&rpc, &presentation, &filename),
+                lifecycle::cmd_open(&rpc, &presentation, password, &filename),
                 lifecycle::show_opened,
             ),
             ResolvedCommand::Close => present(
@@ -215,11 +245,20 @@ pub fn run(
             ),
             ResolvedCommand::Restore {
                 filename,
-                seed_words,
+                mnemonic_file,
+                restore_height,
             } => present(
                 &presentation,
                 "wallet restore",
-                lifecycle::cmd_restore(&rpc, &presentation, &filename, &seed_words),
+                lifecycle::restore_wallet(
+                    &rpc,
+                    &presentation,
+                    password,
+                    &filename,
+                    mnemonic_file.as_deref(),
+                    restore_height,
+                    network,
+                ),
                 lifecycle::show_restored,
             ),
             ResolvedCommand::Refresh => present(
@@ -375,11 +414,15 @@ pub fn run(
                 staking::cmd_staked_outputs(&rpc),
                 staking::show_staked_outputs,
             ),
-            ResolvedCommand::StakeIn { amount, yes } => present(
+            ResolvedCommand::StakeAdd {
+                amount,
+                posture,
+                yes,
+            } => present(
                 &presentation,
                 "stake add",
-                staking::cmd_stake_in(&rpc, &presentation, amount, yes),
-                transfers::show_submit,
+                staking::cmd_stake_add(&rpc, &presentation, password, amount, &posture, yes),
+                staking::show_stake_add,
             ),
             ResolvedCommand::DrainBalance => present(
                 &presentation,
@@ -423,6 +466,24 @@ pub fn run(
                 chain::cmd_shard_list_mine(&rpc),
                 |_| {},
             ),
+            ResolvedCommand::ShardAlarm => present(
+                &presentation,
+                "shard alarm",
+                chain::cmd_shard_alarm(&rpc),
+                chain::show_shard_alarm,
+            ),
+            ResolvedCommand::OperatorAlarm => present(
+                &presentation,
+                "operator alarm",
+                operator::cmd_operator_alarm(&rpc),
+                operator::show_operator_alarm,
+            ),
+            ResolvedCommand::OperatorAlarmAcknowledge { incident } => present(
+                &presentation,
+                "operator alarm acknowledge",
+                operator::cmd_operator_alarm_acknowledge(&rpc, incident),
+                operator::show_acknowledged,
+            ),
             ResolvedCommand::ShardShow { shard_id } => present(
                 &presentation,
                 "shard show",
@@ -459,14 +520,26 @@ pub fn run(
                 &presentation,
                 view.label(),
                 daemon_view::command(daemon_client, &view),
-                |text| println!("{text}"),
+                |text| crate::out_line!("{text}"),
             ),
+            // A one-shot runs an enrollment word before any session
+            // (`main`). A script or the prompt runs it here.
             ResolvedCommand::Enroll(word) => present(
                 &presentation,
                 word.label(),
                 crate::enroll::run(enroll, &word).map_err(crate::outcome::refusal),
-                |text| println!("{text}"),
+                |text| crate::out_line!("{text}"),
             ),
+            // A one-shot runs a service word before any session (`main`).
+            // A script or the prompt runs it here; the loop below exits
+            // with the word's status.
+            ResolvedCommand::Service(word) => {
+                let ended = crate::service::run(network, &word);
+                exit_status = ended.status;
+                present(&presentation, word.label(), ended.result, |text| {
+                    crate::out_line!("{text}");
+                })
+            }
 
             ResolvedCommand::MineStart { threads } => present(
                 &presentation,
@@ -582,8 +655,8 @@ pub fn run(
             }
         };
         if !ok && !presentation.interactive() {
-            rpc.shutdown();
-            std::process::exit(1);
+            crate::rpc_client::exit_if_output_closed(rpc.shutdown());
+            std::process::exit(exit_status);
         }
         if matches!(reader, LineReader::One(_)) {
             break;
@@ -594,8 +667,8 @@ pub fn run(
         drop(editor.save_history(hist));
     }
     // Closes any open wallet and stops the self-hosted server (removing its
-    // private UDS socket directory).
-    rpc.shutdown();
+    // private UDS socket directory). A closed output exits from that result.
+    crate::rpc_client::exit_if_output_closed(rpc.shutdown());
     Ok(())
 }
 
@@ -672,7 +745,7 @@ fn next_line(
                 Err(ReadlineError::Interrupted) => Line::Skip,
                 Err(ReadlineError::Eof) => Line::Done,
                 Err(error) => {
-                    eprintln!("Input error: {error}");
+                    crate::err_line!("Input error: {error}");
                     Line::Done
                 }
             }
@@ -743,25 +816,25 @@ fn cmd_version(rpc: &RpcSession, daemon: Option<&crate::daemon::DaemonClient>) -
 }
 
 fn show_version(report: &VersionReport) {
-    println!("shekyl-cli {}", report.cli_version);
+    crate::out_line!("shekyl-cli {}", report.cli_version);
     match &report.wallet_rpc_error {
-        Some(error) => eprintln!("{error}"),
+        Some(error) => crate::err_line!("{error}"),
         None => {
             let server = report.version.as_deref().unwrap_or("?");
             let api = report.api_version.unwrap_or(0);
-            println!("shekyl-wallet-rpc {server} (api v{api})");
+            crate::out_line!("shekyl-wallet-rpc {server} (api v{api})");
         }
     }
     match (&report.daemon_version, &report.daemon_error) {
-        (Some(version), _) => println!("shekyld {version}"),
-        (None, Some(error)) => eprintln!("shekyld: {error}"),
+        (Some(version), _) => crate::out_line!("shekyld {version}"),
+        (None, Some(error)) => crate::err_line!("shekyld: {error}"),
         (None, None) => {}
     }
 }
 
 /// Standard confirmation: "Type 'yes' to confirm: "
 pub(crate) fn confirm(prompt: &str) -> bool {
-    eprint!("{prompt} Type 'yes' to confirm: ");
+    crate::err_inline!("{prompt} Type 'yes' to confirm: ");
     drop(std::io::Write::flush(&mut std::io::stderr()));
     let mut input = String::new();
     if std::io::stdin().read_line(&mut input).is_err() {
@@ -787,7 +860,7 @@ pub(crate) fn confirm_money(
         MoneyGate::Refuse(error) => Err(error),
         MoneyGate::Ask { ignored_yes } => {
             if ignored_yes {
-                eprintln!("--yes is only honored for a script or a one-shot; confirming.");
+                crate::err_line!("--yes is only honored for a script or a one-shot; confirming.");
             }
             if confirm(prompt) {
                 Ok(())
@@ -859,21 +932,6 @@ pub fn publish_wallet_open(
         "wallet open",
         lifecycle::open_with_password(rpc, filename, password),
         lifecycle::show_opened,
-    )
-}
-
-/// The hidden `--complete-tree-foundation` stake, through the same printer.
-/// The command name is the flag: it is not a prompt verb.
-pub fn publish_foundation_stake(
-    presentation: &Presentation,
-    rpc: &RpcSession,
-    password: &str,
-) -> bool {
-    present(
-        presentation,
-        "complete-tree-foundation",
-        staking::post_foundation_stake(rpc, password),
-        staking::show_foundation,
     )
 }
 

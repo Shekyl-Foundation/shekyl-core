@@ -12,24 +12,26 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use shekyl_draw_rng::SplitMix64;
+use shekyl_draw_rng::{RelayRng, SplitMix64};
 use shekyl_levin::{
     notify, GetTxpoolComplement, NewTransactions, PeerlistEntry, PortableMap, Received,
-    NOTIFY_NEW_TRANSACTIONS,
+    ResponseTxpoolComplement, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_TRANSACTIONS,
+    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_session::harness::{self, Loopback, Wire};
 use shekyl_p2p_session::{
-    ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction, Endpoint,
-    Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink,
-    SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound, SyncOwner, Taken,
+    AdvertisedTip, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction,
+    Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival,
+    ProbeSink, SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound, SyncOwner, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
-    start, Admit, PoolDoor, Port, RelayConfig, RelayHandle, RelayParts, Started,
+    start, Admit, Answered, Arrival, PoolDoor, Port, RelayConfig, RelayHandle, RelayParts,
+    SessionPool, Started,
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
 use shekyl_timing_engine::{
@@ -82,6 +84,14 @@ pub fn new_transactions(blobs: Vec<Vec<u8>>, fluff: bool) -> Vec<u8> {
     notify(NOTIFY_NEW_TRANSACTIONS, &payload)
 }
 
+/// A 2018 carrying `blobs`, saying whether `more` remain.
+pub fn refill_answer(blobs: Vec<Vec<u8>>, more: bool) -> Vec<u8> {
+    let payload = ResponseTxpoolComplement { txs: blobs, more }
+        .store()
+        .expect("an answer stores");
+    notify(NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, &payload)
+}
+
 /// A 2010 naming `known`.
 pub fn txpool_complement(known: Vec<[u8; 32]>) -> Vec<u8> {
     let payload = GetTxpoolComplement { hashes: known }
@@ -111,27 +121,119 @@ pub fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
 /// What the fake pool was asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
-    Admit(Vec<u8>),
+    Admit(Vec<u8>, Arrival),
     Shown(TxId),
     Complement(Vec<TxId>),
 }
 
+/// An offer waiting for its answer: its blob and where the answer goes.
+type Deferred = (Vec<u8>, Answered);
+
 /// The pool as the owner sees it, scripted per blob.
-#[derive(Default)]
 pub struct FakePool {
+    me: Weak<FakePool>,
     verdicts: Mutex<HashMap<Vec<u8>, Admit>>,
-    held: Mutex<Vec<TxId>>,
     complement: Mutex<Vec<Vec<u8>>>,
+    shown_ids: Mutex<Vec<TxId>>,
     asked: Mutex<Vec<Asked>>,
-    /// While closed, `admit` blocks: the backpressure test's gate.
+    /// While closed, an offer blocks: the backpressure test's gate.
     gate: (Mutex<bool>, Condvar),
+    /// While `Some`, offers are answered later, as the real pool answers
+    /// from its own thread: each waits here until [`FakePool::answer_deferred`].
+    deferred: Mutex<Option<Vec<Deferred>>>,
+    /// The session doors made and not yet dropped.
+    doors_open: std::sync::atomic::AtomicUsize,
+}
+
+/// One session's door to the fake pool.
+struct FakeSession {
+    pool: Arc<FakePool>,
+}
+
+impl Drop for FakeSession {
+    fn drop(&mut self) {
+        self.pool
+            .doors_open
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl SessionPool for FakeSession {
+    fn offer(&self, blob: Vec<u8>, arrival: Arrival, answered: Answered) {
+        let mut deferred = self.pool.deferred.lock().expect("deferred");
+        if let Some(waiting) = deferred.as_mut() {
+            self.pool.record(Asked::Admit(blob.clone(), arrival));
+            waiting.push((blob, answered));
+            return;
+        }
+        drop(deferred);
+        answered(self.pool.offer(&blob, arrival));
+    }
 }
 
 impl FakePool {
     pub fn new() -> Arc<Self> {
-        let pool = Self::default();
-        *pool.gate.0.lock().expect("gate") = true;
-        Arc::new(pool)
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            verdicts: Mutex::new(HashMap::new()),
+            complement: Mutex::new(Vec::new()),
+            shown_ids: Mutex::new(Vec::new()),
+            asked: Mutex::new(Vec::new()),
+            gate: (Mutex::new(true), Condvar::new()),
+            deferred: Mutex::new(None),
+            doors_open: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+
+    /// How many session doors are open: made and not yet dropped.
+    pub fn doors_open(&self) -> usize {
+        self.doors_open.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// From now on, offers are answered only at [`Self::answer_deferred`].
+    pub fn defer_answers(&self) {
+        *self.deferred.lock().expect("deferred") = Some(Vec::new());
+    }
+
+    /// Answer every deferred offer, and answer at once from now on.
+    pub fn answer_deferred(&self) {
+        let waiting = self
+            .deferred
+            .lock()
+            .expect("deferred")
+            .take()
+            .unwrap_or_default();
+        for (blob, answered) in waiting {
+            let verdict = self
+                .verdicts
+                .lock()
+                .expect("verdicts")
+                .get(&blob)
+                .copied()
+                .unwrap_or(Admit::Admitted(id_of(&blob)));
+            answered(verdict);
+        }
+    }
+
+    fn offer(&self, blob: &[u8], arrival: Arrival) -> Admit {
+        self.record(Asked::Admit(blob.to_vec(), arrival));
+        {
+            let mut open = self.gate.0.lock().expect("gate");
+            while !*open {
+                open = self.gate.1.wait(open).expect("gate");
+            }
+        }
+        self.verdicts
+            .lock()
+            .expect("verdicts")
+            .get(blob)
+            .copied()
+            .unwrap_or(Admit::Admitted(id_of(blob)))
+    }
+
+    /// What this node's own 2010 names.
+    pub fn set_shown_ids(&self, ids: Vec<TxId>) {
+        *self.shown_ids.lock().expect("shown ids") = ids;
     }
 
     /// What `admit` answers for `blob`. Unscripted blobs are admitted
@@ -151,11 +253,23 @@ impl FakePool {
         self.asked.lock().expect("asked").clone()
     }
 
+    /// Every blob offered, however it arrived.
     pub fn admits(&self) -> Vec<Vec<u8>> {
         self.asked()
             .into_iter()
             .filter_map(|asked| match asked {
-                Asked::Admit(blob) => Some(blob),
+                Asked::Admit(blob, _) => Some(blob),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The blobs offered as a refill.
+    pub fn refills(&self) -> Vec<Vec<u8>> {
+        self.asked()
+            .into_iter()
+            .filter_map(|asked| match asked {
+                Asked::Admit(blob, Arrival::Refill) => Some(blob),
                 _ => None,
             })
             .collect()
@@ -171,7 +285,7 @@ impl FakePool {
             .collect()
     }
 
-    /// Close the gate: `admit` blocks until [`Self::open`].
+    /// Close the gate: an offer blocks until [`Self::open_gate`].
     pub fn close_gate(&self) {
         *self.gate.0.lock().expect("gate") = false;
     }
@@ -181,47 +295,18 @@ impl FakePool {
         self.gate.1.notify_all();
     }
 
-    /// The pool holds `tx` without having admitted it: a transaction this
-    /// node originated, which reaches the relay by `relay_local` rather
-    /// than through `admit`.
-    pub fn hold(&self, tx: TxId) {
-        self.held.lock().expect("held").push(tx);
-    }
-
-    /// The pool no longer holds `tx`: mined, or evicted.
-    pub fn forget(&self, tx: &TxId) {
-        self.held.lock().expect("held").retain(|held| held != tx);
-    }
-
     fn record(&self, asked: Asked) {
         self.asked.lock().expect("asked").push(asked);
     }
 }
 
 impl PoolDoor for FakePool {
-    fn admit(&self, blob: &[u8]) -> Admit {
-        self.record(Asked::Admit(blob.to_vec()));
-        {
-            let mut open = self.gate.0.lock().expect("gate");
-            while !*open {
-                open = self.gate.1.wait(open).expect("gate");
-            }
-        }
-        let verdict = self
-            .verdicts
-            .lock()
-            .expect("verdicts")
-            .get(blob)
-            .copied()
-            .unwrap_or(Admit::Admitted(id_of(blob)));
-        if let Admit::Admitted(tx) | Admit::Held(tx) = verdict {
-            self.held.lock().expect("held").push(tx);
-        }
-        verdict
-    }
-
-    fn holds(&self, tx: &TxId) -> bool {
-        self.held.lock().expect("held").contains(tx)
+    fn session(&self, _id: SocketId) -> Arc<dyn SessionPool> {
+        self.doors_open
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Arc::new(FakeSession {
+            pool: self.me.upgrade().expect("the pool is alive"),
+        })
     }
 
     fn shown(&self, tx: &TxId) {
@@ -231,6 +316,10 @@ impl PoolDoor for FakePool {
     fn complement(&self, known: &[TxId]) -> Vec<Vec<u8>> {
         self.record(Asked::Complement(known.to_vec()));
         self.complement.lock().expect("complement").clone()
+    }
+
+    fn shown_ids(&self) -> Vec<TxId> {
+        self.shown_ids.lock().expect("shown ids").clone()
     }
 }
 
@@ -288,13 +377,44 @@ impl ProbeSink for Others {
     fn probe_arrived(&self, _arrival: ProbeArrival) {}
 }
 
+/// A draw source that returns one word for ever, so a test can state what
+/// the owner drew: a deadline drawn from it is the same number whichever
+/// draw of the owner's it was. The word must lie under 2^63, where every
+/// bounded draw accepts it at the first try.
+#[derive(Clone, Copy, Debug)]
+pub struct FixedDraw(pub u64);
+
+impl RelayRng for FixedDraw {
+    fn next_u64(&mut self) -> u64 {
+        self.0
+    }
+}
+
+/// What the relay owner draws from.
+#[derive(Clone, Copy)]
+pub enum Draws {
+    /// The rig's seeded generator.
+    Seeded,
+    /// [`FixedDraw`] of this word.
+    Fixed(u64),
+}
+
 #[derive(Clone, Copy)]
 pub struct Build {
     pub noise: bool,
     pub node_sync: NodeSync,
+    /// Build the relay with no connector: a node with no network.
+    pub offline: bool,
     /// Each channel's send-queue cap. A message larger than this closes
     /// the session it is sent on.
     pub send_cap: usize,
+    /// The relay owner's draw source.
+    pub draws: Draws,
+    /// A node synchronised from its start asks its first session for a
+    /// refill: answer it, empty and with nothing more, as a peer with an
+    /// empty pool would, so a test that is not about the refill sees none
+    /// of it. A refill test sets this `false` and drives it.
+    pub answer_start_refill: bool,
 }
 
 impl Default for Build {
@@ -302,7 +422,10 @@ impl Default for Build {
         Self {
             noise: false,
             node_sync: NodeSync::Synchronised,
+            offline: false,
             send_cap: SEND_CAP,
+            draws: Draws::Seeded,
+            answer_start_refill: true,
         }
     }
 }
@@ -319,12 +442,14 @@ pub struct Rig {
     pub others: Arc<Others>,
     send_cap: usize,
     /// Outlives the layer, which reads it.
-    tip: watch::Sender<CoreSyncData>,
+    tip: watch::Sender<AdvertisedTip>,
     /// A manual clock does not wake the engine by moving: a command does.
     /// This owner's `clear` is that command.
     nudge: OwnerHandle<ManualClock>,
     loopback: Arc<Loopback>,
     dialed: Mutex<tokio::sync::mpsc::UnboundedReceiver<Wire>>,
+    /// The start-up refill is still to be answered ([`Build::answer_start_refill`]).
+    start_refill: std::sync::atomic::AtomicBool,
     engine: EngineService<ManualClock>,
     runtime: tokio::runtime::Runtime,
 }
@@ -348,17 +473,30 @@ impl Rig {
         let pool = FakePool::new();
         let (node_sync, node_sync_rx) = watch::channel(build.node_sync);
         let Started { port, handle } = start(RelayParts {
-            config: RelayConfig::inherited(vec![ConnectorId::Clearnet], build.noise),
+            config: RelayConfig::inherited(
+                if build.offline {
+                    Vec::new()
+                } else {
+                    vec![ConnectorId::Clearnet]
+                },
+                build.noise,
+            ),
             pool: pool.clone(),
             node_sync: node_sync_rx,
             timing: timing.clone(),
             runtime: runtime.handle().clone(),
-            rng: Box::new(SplitMix64::new(0x5eed)),
+            rng: match build.draws {
+                Draws::Seeded => Box::new(SplitMix64::new(0x5eed)),
+                Draws::Fixed(word) => Box::new(FixedDraw(word)),
+            },
             verdict: None,
         })
         .expect("the relay owner starts");
         let others = Arc::new(Others::default());
-        let (tip_tx, tip_rx) = watch::channel(tip());
+        let (tip_tx, tip_rx) = watch::channel(AdvertisedTip {
+            sync: tip(),
+            caps: shekyl_levin::TipCaps::of_empty_sections(),
+        });
         let layer = SessionLayer::new(Parts {
             sockets: sockets.clone(),
             config: SessionConfig {
@@ -399,6 +537,11 @@ impl Rig {
             nudge,
             loopback,
             dialed: Mutex::new(dialed),
+            start_refill: std::sync::atomic::AtomicBool::new(
+                build.answer_start_refill
+                    && !build.offline
+                    && build.node_sync == NodeSync::Synchronised,
+            ),
             engine,
             runtime,
         }
@@ -437,6 +580,19 @@ impl Rig {
                 .get(id)
                 .is_some_and(|row| row.established())
         });
+        self.answer_start_refill(wire);
+    }
+
+    /// The first session established in a node synchronised from its
+    /// start is asked for a refill: answer it, empty, once.
+    fn answer_start_refill(&self, wire: &mut Wire) {
+        if self
+            .start_refill
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let _request = self.read_request(wire);
+            wire.inject_blocking(refill_answer(Vec::new(), false));
+        }
     }
 
     /// An inbound peer, established.
@@ -473,6 +629,7 @@ impl Rig {
                 .get(wire.id)
                 .is_some_and(|row| row.established())
         });
+        self.answer_start_refill(&mut wire);
         wire
     }
 
@@ -504,6 +661,30 @@ impl Rig {
     /// Whether `wire` reads nothing within [`SETTLE`].
     pub fn quiet(&self, wire: &mut Wire) -> bool {
         self.read_within(wire, SETTLE).is_none()
+    }
+
+    /// The next 2018 `wire` reads within [`SETTLE`].
+    pub fn read_answer(&self, wire: &mut Wire) -> ResponseTxpoolComplement {
+        let received = self
+            .read_within(wire, SETTLE)
+            .expect("an answer within the settle window");
+        let Received::Notification { command, payload } = received else {
+            panic!("expected a notification, got {received:?}");
+        };
+        assert_eq!(command, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT);
+        ResponseTxpoolComplement::load(&payload).expect("an answer")
+    }
+
+    /// The next 2010 `wire` reads within [`SETTLE`]: this node asking.
+    pub fn read_request(&self, wire: &mut Wire) -> GetTxpoolComplement {
+        let received = self
+            .read_within(wire, SETTLE)
+            .expect("a request within the settle window");
+        let Received::Notification { command, payload } = received else {
+            panic!("expected a notification, got {received:?}");
+        };
+        assert_eq!(command, NOTIFY_GET_TXPOOL_COMPLEMENT);
+        GetTxpoolComplement::load(&payload).expect("a request")
     }
 
     /// The next 2002 `wire` reads within [`SETTLE`].

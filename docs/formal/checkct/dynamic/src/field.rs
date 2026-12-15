@@ -4,15 +4,15 @@
 // BSD-3-Clause
 
 //! The two fields under comparison, behind one trait, so every row is
-//! written once and run on both: `Field25519` (dalek-ff-group, Montgomery
-//! form) and `HelioseleneField` (canonical form). CA-2 is the contrast
-//! between them, so the rows must be the same rows.
+//! written once and run on both: `Field25519` (`shekyl_ed25519`, five
+//! 51-bit limbs on fiat-crypto) and `HelioseleneField` (canonical form).
+//! CA-2 is the contrast between them, so the rows must be the same rows.
 
 use core::hint::black_box;
 
-use dalek_ff_group::FieldElement as Field25519;
 use ff::{Field, PrimeField};
 use helioselene::HelioseleneField;
+use shekyl_ed25519::FieldElement as Field25519;
 
 /// A field the harness times. Every contrast of an operation (null, fixed
 /// set, fixed pair, constant, operand shape) runs the same code path, so

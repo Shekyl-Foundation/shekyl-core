@@ -4,10 +4,13 @@
 **RULED**; implementation opened (profit-hint RPC + operator fetch-request
 RPC; GUI picker). `SL-D6` payout-floor filter stays FOLLOWUPS. Market
 `first_stake` posting stays a typed refusal this round.
+`SL-D9`…`SL-D19`, the round that posts a market stake over shards the
+user picks, are in [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+(**RULED** 2026-12-12 and 2026-12-13; not built).
 
 **Scope:** how a market staker's wallet decides which shards to bond. Nothing
 here is consensus-visible: no wire field moves, no admission rule changes, no
-LMDB table is added. The whole surface is one read-only daemon RPC plus wallet
+chain-store table is added. The whole surface is one read-only daemon RPC plus wallet
 presentation, so it is **build-and-pivot**, not design-first.
 
 **Grounded on `dev@37accf6f`, 2026-09-13.** Every row below was read at source.
@@ -15,7 +18,7 @@ Where a claim could not be verified in code it is marked as such rather than
 asserted.
 
 **Process:** disposition IDs `SL-D1` … `SL-Dn`, registered at birth per
-[`94-tracking-index`](../../.cursor/rules/94-tracking-index.mdc). Prefix `SL-`
+[`194-tracking-index`](../../.cursor/rules/194-tracking-index.mdc). Prefix `SL-`
 checked tree-wide across `docs/`, `src/`, `rust/`, `.cursor/` — **zero hits**
 before this document. `SA-` was the obvious choice and is **taken** by the
 signature-alignment round (`SA-R-1`…`SA-R-7`).
@@ -348,6 +351,7 @@ challenge/organic (`SF-D7`).
 | `SL-D6` | Payout threshold, not a coverage cap; advisory, no era table — filter stays FOLLOWUPS | **RULED** |
 | `SL-D7` | The hint never feeds a consensus-checked input | **RULED** |
 | `SL-D8` | Available set = all shards (reading 1); reading 2 rejected — RULED 2026-09-14 | **RULED** |
+| `SL-D9`…`SL-D19` | The market stake entry: who picks, the amount, the due, the fetch of a discarded shard, who sends the funding, the claim and release fees, the test — [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4 | **RULED** 2026-12-12 and 2026-12-13; not built |
 
 ---
 

@@ -6,7 +6,7 @@
 //! CEN-H19's verification cost on the Rust path, at the captured chains'
 //! own densities.
 //!
-//! A measurement, not a gate: wall time on a shared box (rule 76 — shape
+//! A measurement, not a gate: wall time on a shared box (rule 176 — shape
 //! data, not a floor). Run in release:
 //! `cargo test --release -p shekyl-chain-ingest --features pipeline --lib
 //! h19_batch_cost_at_the_captured_densities -- --ignored --nocapture`.
@@ -41,6 +41,7 @@ const SAMPLES: usize = 7;
 #[test]
 #[ignore = "a measurement; run by nightly.yml's chain-ingest-ignored job"]
 fn h19_batch_cost_at_the_captured_densities() {
+    let _lane = crate::test_support::lane_time!();
     for (dir, manifest) in captured_chains() {
         let corpus = std::fs::read(dir.join("corpus.e2")).expect("read corpus");
         let mut reader =

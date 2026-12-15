@@ -45,6 +45,9 @@ fn main() {
     let block_weight_limit_multiple = get_u64(&consensus_map, "block_weight_limit_multiple_scaled");
     let block_weight_long_term_clamp =
         get_u64(&consensus_map, "block_weight_long_term_clamp_scaled");
+    // The consensus maximum block weight in bytes (ruled 2026-12-07): the
+    // limit is the smaller of the multiple of the effective median and this.
+    let block_weight_max_bytes = get_u64(&consensus_map, "block_weight_max_bytes");
     // The penalty-free block-weight zone: the same authority as the surge
     // factor (config/consensus_constants.json drives both the C++ header
     // generator and this). Until E6 slice 4 it was a hand-written C++ macro
@@ -93,6 +96,7 @@ fn main() {
         "pub const GENERATED_BLOCK_WEIGHT_SURGE_FACTOR: u64 = {block_weight_surge_factor};\n\
          pub const GENERATED_BLOCK_WEIGHT_LIMIT_MULTIPLE: u64 = {block_weight_limit_multiple};\n\
          pub const GENERATED_BLOCK_WEIGHT_LONG_TERM_CLAMP: u64 = {block_weight_long_term_clamp};\n\
+         pub const GENERATED_BLOCK_WEIGHT_MAX_BYTES: u64 = {block_weight_max_bytes};\n\
          pub const GENERATED_BLOCK_WEIGHT_FULL_REWARD_ZONE: u64 = {block_weight_full_reward_zone};\n\
          pub const GENERATED_BLOCK_WEIGHT_LONG_TERM_WINDOW: u64 = {block_weight_long_term_window};\n\
          pub const GENERATED_BLOCK_WEIGHT_SHORT_TERM_WINDOW: u64 = {block_weight_short_term_window};\n\
@@ -117,8 +121,7 @@ fn main() {
          pub const GENERATED_FEE_DECIMAL_PLACES: u64 = {fee_decimals};\n\
          pub const GENERATED_RELAY_FLOOR_REFERENCE_TX_WEIGHT: u64 = {w_ref};\n\
          pub const GENERATED_STANDARD_RUNG_OVER_ECONOMY: u64 = {standard};\n\
-         pub const GENERATED_HIGH_RUNG_FACTOR: u64 = {high};\n\
-         pub const GENERATED_EMISSION_CLAIM_FEE_FLOOR: u64 = {claim_hold};\n",
+         pub const GENERATED_HIGH_RUNG_FACTOR: u64 = {high};\n",
         scale = get_u64(&map, "shekyl_fixed_point_scale"),
         release_min = get_u64(&map, "shekyl_release_min"),
         release_max = get_u64(&map, "shekyl_release_max"),
@@ -141,7 +144,6 @@ fn main() {
         w_ref = get_u64(&relay, "relay_floor_reference_tx_weight"),
         standard = get_u64(&relay, "standard_rung_over_economy"),
         high = get_u64(&relay, "high_rung_factor"),
-        claim_hold = get_u64(&relay, "emission_claim_fee_floor_atomic"),
     );
 
     fs::write(&out_file, output).expect("failed writing generated Rust economics params");

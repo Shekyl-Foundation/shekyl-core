@@ -522,10 +522,16 @@ impl BundleRef {
         self.kept.charge()
     }
 
+    /// The longest body a reference can name: the witness, and a record
+    /// for every bit of both bitmaps, each popcount a `u32`. Every
+    /// [`Self::body_len`] is at most this.
+    pub const MAX_BODY_LEN: u64 =
+        BUNDLE_WITNESS_LEN as u64 + 2 * (u32::MAX as u64) * BUNDLE_RECORD_LEN as u64;
+
     /// The length of the body this reference names: the witness, then one
-    /// record per set bit of the economy bitmap and of the support bitmap.
-    /// The reference fixes it, so a longer fetch is refused before it
-    /// completes (§7.5).
+    /// record per set bit of the economy bitmap and of the support bitmap,
+    /// at most [`Self::MAX_BODY_LEN`]. The reference fixes it, so a longer
+    /// fetch is refused before it completes (§7.5).
     #[must_use]
     pub fn body_len(&self) -> u64 {
         // Each popcount is a `u32`. Their sum times [`BUNDLE_RECORD_LEN`]
@@ -1029,11 +1035,26 @@ pub fn section_budget(
     d_max: u64,
     seb: SettlementEpochBlocks,
 ) -> SectionBudget {
-    let cap = u128::from(d_max) * u128::from(params.count_cap_base_multiple())
-        / u128::from(seb.get())
-        + 1;
+    SectionBudget(section_budget_exact(params, d_max, seb).unwrap_or(u64::MAX))
+}
+
+/// `⌊9·D / SEB⌋ + 1`, the count cap: the most economy draws one block
+/// issues. A `u64` times the multiple fits 128 bits, so it is exact.
+/// `const` so `ArchivalParams::validate` bounds the section bytes with the
+/// formula the bound itself uses.
+pub(crate) const fn count_cap(params: &ArchivalParams, d: u64, seb: SettlementEpochBlocks) -> u128 {
+    // Widening casts: `From` is not callable in a `const fn`.
+    (d as u128) * (params.count_cap_base_multiple() as u128) / (seb.get() as u128) + 1
+}
+
+/// [`section_budget`] unsaturated: `None` past `u64::MAX`.
+pub(crate) fn section_budget_exact(
+    params: &ArchivalParams,
+    d_max: u64,
+    seb: SettlementEpochBlocks,
+) -> Option<u64> {
     let c = u128::from(params.bundle_section_budget_multiple);
-    SectionBudget(u64::try_from(c.saturating_mul(cap)).unwrap_or(u64::MAX))
+    u64::try_from(c.checked_mul(count_cap(params, d_max, seb))?).ok()
 }
 
 /// The section budget, in draws: [`section_budget`]'s result.

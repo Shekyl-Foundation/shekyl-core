@@ -241,9 +241,10 @@ n/a = lens does not apply (documented exemption); — = not yet audited
    `LedgerSnapshot`, `u64`) rather than trait-owned value types, so
    CL-7's `#[non_exhaustive]` requirement does not apply; the exemption
    is documented per the CL-7 pass criterion.
-2. All five methods now carry the C/I/P triad. `build` / `submit` are
-   class **b** async; `discard` / `signal_mempool_evicted` are sync
-   (`n/a` cancel — they cannot be cancelled mid-call — and **not**
+2. All four methods now carry the C/I/P triad (Phase 0m's
+   `signal_mempool_evicted` is REJECTED, 2026-12-07). `build` / `submit` are
+   class **b** async; `discard` is sync
+   (`n/a` cancel — it cannot be cancelled mid-call — and **not**
    idempotent: a second call returns `ReservationNotFound`);
    `outstanding` is the sync read. The `# Panics` precision requirement
    is satisfied: the mutators map `Mutex` poisoning to a domain error

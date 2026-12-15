@@ -90,15 +90,31 @@
 //! persona refused. A relay can cut a stream at a byte of its choosing and
 //! cannot write into it.
 //!
+//! # A held shard that does not read back is reported to the store
+//!
+//! Three faults end a 200 short of its signature: the store fails
+//! mid-body, it yields a byte past the length the body was opened at, or
+//! the body ends before that length. Each is counted in
+//! [`ServeCounterReader::lookup_failure_count`], and each is also reported
+//! to the store the body came from
+//! ([`HeldShardSource::report_fault`](crate::HeldShardSource::report_fault)),
+//! so the wallet's reconcile checks that shard now rather than at its next
+//! scheduled pass (`WALLET_SIDE_STORE.md` §6.7.1). The report carries the
+//! opened body and nothing of the request. A requester that stops reading
+//! is not a fault of the store, and reports nothing.
+//!
 //! # No request logging, at any level
 //!
 //! Not the path, not the peer, not the timing. The only observables are
-//! six aggregate monotone counters with no per-request structure:
+//! seven aggregate monotone counters with no per-request structure:
 //! [`ServeCounterReader::served_count`], [`ServeCounterReader::refused_count`],
+//! [`ServeCounterReader::not_held_count`],
 //! [`ServeCounterReader::lookup_failure_count`],
 //! [`ServeCounterReader::sign_failure_count`],
 //! [`ServeCounterReader::late_sign_failure_count`],
-//! [`ServeCounterReader::accept_error_count`].
+//! [`ServeCounterReader::accept_error_count`]. The fault report above
+//! is not one: it goes to the store's owner in this process, names the
+//! opened shard and nothing of the request, and is not logged.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -111,6 +127,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
 use crate::countersign::{anchor_within_gate, envelope, PassSigner, RECEIPT_ENVELOPE_LEN};
+use crate::probe::{recognise, Head, Probes, Recognised};
 use crate::provider::{ShardBody, ShardProvider};
 use crate::serve_counters::{ServeCounterReader, ServeCounterWriter};
 use shekyl_archival_retention::{PassRequestHeader, PassTranscript, PASS_NONCE_LEN};
@@ -157,7 +174,7 @@ pub const MAX_REQUEST_BYTES: usize = 8 * 1024;
 /// costs descriptors, tasks, and one chunk each — not `N × 3.33 MB`. Keep
 /// it that way: a change that materialises whole shards silently
 /// reinterprets this constant as a `MAX_INFLIGHT × 3.33 MB` resident-memory
-/// budget, which at 64 is 213 MB and does not fit the rule-76 provisioning
+/// budget, which at 64 is 213 MB and does not fit the rule-176 provisioning
 /// floor. The W₂ rig derives the real value on that hardware; a rising
 /// [`PServeEndpoint::refused_count`] is the operator signal that the
 /// placeholder is binding.
@@ -268,7 +285,29 @@ impl PServeEndpoint {
         signer: Arc<dyn PassSigner>,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-        Self::serve(listener, provider, signer)
+        Self::serve(listener, provider, signer, None)
+    }
+
+    /// [`Self::bind`], for a persona whose Tor instance probes its own
+    /// onion: a head carrying a nonce held in `probes`' table is that
+    /// probe. It is taken from the table and said to `probes`' sink, the
+    /// connection is closed with no HTTP byte, and no counter moves
+    /// ([`crate::probe`]). Recognition is the connection task's first step
+    /// after the head is read, so a probe meets the connection cap as any
+    /// caller does and [`Self::refused_count`] counts one that is turned
+    /// away there.
+    ///
+    /// # Errors
+    ///
+    /// The bind error, verbatim, if the loopback listener cannot be
+    /// created.
+    pub async fn bind_with_probes(
+        provider: Arc<dyn ShardProvider>,
+        signer: Arc<dyn PassSigner>,
+        probes: Probes,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
+        Self::serve(listener, provider, signer, Some(probes))
     }
 
     /// [`Self::bind`], with the send buffer of every accepted connection
@@ -293,7 +332,7 @@ impl PServeEndpoint {
         let socket = tokio::net::TcpSocket::new_v4()?;
         socket.set_send_buffer_size(send_buffer_bytes)?;
         socket.bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
-        Self::serve(socket.listen(1024)?, provider, signer)
+        Self::serve(socket.listen(1024)?, provider, signer, None)
     }
 
     /// Start answering on `listener`. The one accept loop, whichever way
@@ -302,6 +341,7 @@ impl PServeEndpoint {
         listener: TcpListener,
         provider: Arc<dyn ShardProvider>,
         signer: Arc<dyn PassSigner>,
+        probes: Option<Probes>,
     ) -> io::Result<Self> {
         let addr = listener.local_addr()?;
         let counters = ServeCounterReader::zeroed();
@@ -338,12 +378,13 @@ impl PServeEndpoint {
                 let provider = Arc::clone(&provider);
                 let signer = Arc::clone(&signer);
                 let connection_writer = writer.clone();
+                let probes = probes.clone();
                 tokio::spawn(async move {
                     // Errors are swallowed by design: a failed connection
                     // must produce no log line and no differing response,
                     // or the failure itself becomes an observable. `.ok()`
                     // rather than `let _ =` so the discard is explicit.
-                    handle_connection(stream, provider, signer, &connection_writer)
+                    handle_connection(stream, provider, signer, probes, &connection_writer)
                         .await
                         .ok();
                     // Held for the whole connection, so the slot reopens
@@ -393,6 +434,12 @@ impl PServeEndpoint {
     #[must_use]
     pub fn refused_count(&self) -> u64 {
         self.counters.refused_count()
+    }
+
+    /// See [`ServeCounterReader::not_held_count`].
+    #[must_use]
+    pub fn not_held_count(&self) -> u64 {
+        self.counters.not_held_count()
     }
 
     /// See [`ServeCounterReader::lookup_failure_count`].
@@ -485,11 +532,35 @@ async fn handle_connection(
     mut stream: TcpStream,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
+    probes: Option<Probes>,
     counters: &ServeCounterWriter,
 ) -> io::Result<()> {
     let head = tokio::time::timeout(READ_TIMEOUT, read_head(&mut stream))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "request head"))??;
+
+    // The persona's own probe is recognised here, before the head is
+    // parsed, the gate, the store, the counters and the signer
+    // (`TOR_SUPERVISOR_LIFT_ROUND.md` §4.2). Only the other arm holds a
+    // `Head`, which is all the lookup and the signer take. Either arm is
+    // something that came in through the onion, and the sink hears it.
+    let table = probes.as_ref().map(|probes| &*probes.table);
+    let head = match recognise(table, head) {
+        Recognised::Probe { minted_at } => {
+            if let Some(probes) = &probes {
+                probes.sink.arrived(minted_at);
+            }
+            // The probe's dial waits for this close and reads no reply.
+            close_gracefully(&mut stream).await;
+            return Ok(());
+        }
+        Recognised::Request(head) => {
+            if let Some(probes) = &probes {
+                probes.sink.request();
+            }
+            head
+        }
+    };
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;
 
@@ -656,12 +727,12 @@ fn response_head(
 ///
 /// [`PassKey::ready`]: crate::countersign::PassKey::ready
 async fn resolve(
-    head: &[u8],
+    head: &Head,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
 ) -> Resolved {
-    let Some(Request::Shard { shard_id, header }) = parse_request(head) else {
+    let Some(Request::Shard { shard_id, header }) = parse_request(head.bytes()) else {
         return Resolved::Invalid;
     };
     let Some(fields) = PassRequestHeader::from_bytes(&header) else {
@@ -674,7 +745,10 @@ async fn resolve(
     .await;
     match looked_up {
         Ok(Lookup::OutOfGate) => Resolved::Invalid,
-        Ok(Lookup::NotHeld) => Resolved::NotHeld,
+        Ok(Lookup::NotHeld) => {
+            counters.record_not_held();
+            Resolved::NotHeld
+        }
         Ok(Lookup::Held(body)) => Resolved::Held(Held {
             body,
             shard_id,
@@ -706,7 +780,9 @@ async fn resolve(
 ///
 /// * the store fails mid-body, or yields a body that is not the length it
 ///   was opened at — the response ends there, short, counted in
-///   [`PServeEndpoint::lookup_failure_count`];
+///   [`PServeEndpoint::lookup_failure_count`], and the body is reported to
+///   its store
+///   ([`HeldShardSource::report_fault`](crate::HeldShardSource::report_fault));
 /// * the body completes and the signer refuses, or returns an envelope of
 ///   the wrong length — the envelope is written as the **refusal trailer**
 ///   ([`REFUSAL_TRAILER_BYTE`] at the envelope's width), so the response
@@ -773,18 +849,21 @@ async fn write_response<S: AsyncWrite + Unpin>(
                 // Do not write a byte the head did not declare, and sign
                 // nothing.
                 counters.record_lookup_failure();
+                body.report_fault();
                 return Err(io::Error::other("shard body longer than declared"));
             }
             Folded::StoreFault => {
-                // The head is already out; all that is left is to close.
-                // The counter is the only place this is visible.
+                // The head is already out; all that is left is to close,
+                // count it, and tell the store.
                 counters.record_lookup_failure();
+                body.report_fault();
                 return Err(io::Error::other("shard body read failed mid-stream"));
             }
         }
     }
     let Some(digest) = running.finish() else {
         counters.record_lookup_failure();
+        body.report_fault();
         return Err(io::Error::other("shard body shorter than declared"));
     };
     // Every body byte is written and hashed. Sign for exactly those bytes.
@@ -895,10 +974,14 @@ pub fn serve_one_in_memory(
         match folded {
             Folded::Bytes(bytes) => out.extend_from_slice(&bytes),
             Folded::End => break,
-            Folded::PastLength | Folded::StoreFault => return InMemoryServe::Truncated,
+            Folded::PastLength | Folded::StoreFault => {
+                body.report_fault();
+                return InMemoryServe::Truncated;
+            }
         }
     }
     let Some(digest) = running.finish() else {
+        body.report_fault();
         return InMemoryServe::Truncated;
     };
     match sign_envelope(signer, &fields.transcript(shard_id, digest)) {

@@ -26,11 +26,12 @@ use shekyl_types::{BlockHash, BlockHeight, PowHash, Timestamp};
 
 use super::{Arrival, ArrivalTag, Origin, Refusal, Reply, Service, ServiceConfig, SessionId};
 use crate::connector::Rewind;
-use crate::pow::{LendJob, Pow, RunJob};
+use crate::pow::{Forms, FormsJob, LendJob, Pow, RunJob};
 use crate::scenario::{Mined, Scenario, CLOCK_START, RULES};
 use crate::test_support::{open_store, tmp, TestPath};
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::{Class, Ranked, Resident};
+use shekyl_processor_budget::testing::HeldElsewhere;
+use shekyl_processor_budget::Budget;
 
 /// The free longhash under a clock ahead of the scenarios', with a gate.
 pub(crate) struct Gated {
@@ -142,6 +143,40 @@ impl Pow for Gated {
         Some(job(self))
     }
 
+    /// A forms job: recorded in [`Gated::jobs`], and each form under one
+    /// permit of the fixture's budget.
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, Self::Fault>) -> R,
+    ) -> Option<R> {
+        self.jobs.lock().expect("jobs").push((class, seed));
+        if stop.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(job(&GatedForms {
+            gated: self,
+            class,
+            stop,
+        }))
+    }
+
+    /// A judged form: one permit of the fixture's budget and no job, so it
+    /// is not in [`Gated::jobs`].
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let permit = self.budget.acquire_unless(class, stop)?;
+        let result = job();
+        drop(permit);
+        Some(result)
+    }
+
     fn wake(&self) {
         self.budget.wake();
     }
@@ -162,8 +197,8 @@ impl Pow for Gated {
         self.budget.permits()
     }
 
-    fn derives(&self) -> crate::metrics::Derives {
-        crate::metrics::Derives::default()
+    fn hasher_reading(&self) -> crate::metrics::HasherReading {
+        crate::metrics::HasherReading::default()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, Self::Fault>) -> R) -> R {
@@ -172,6 +207,27 @@ impl Pow for Gated {
 
     fn stopped(fault: &Self::Fault) -> bool {
         match *fault {}
+    }
+}
+
+/// A [`Gated`] forms job: each form under one permit of the fixture's
+/// budget, the gate itself its substrate.
+struct GatedForms<'a> {
+    gated: &'a Gated,
+    class: Class,
+    stop: &'a AtomicBool,
+}
+
+impl Forms for GatedForms<'_> {
+    type Fault = std::convert::Infallible;
+
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, Self::Fault>)) -> bool {
+        let Some(permit) = self.gated.budget.acquire_unless(self.class, self.stop) else {
+            return false;
+        };
+        form(self.gated);
+        drop(permit);
+        true
     }
 }
 
@@ -259,7 +315,8 @@ pub(crate) fn service(name: &str, substrate: Arc<Gated>, config: ServiceConfig) 
             substrate,
             config,
             super::Follow::default(),
-        ),
+        )
+        .expect("the service starts"),
         _path: path,
     }
 }
@@ -285,7 +342,8 @@ pub(crate) fn service_under(
             substrate,
             config,
             super::Follow::default(),
-        ),
+        )
+        .expect("the service starts"),
         _path: path,
     }
 }
@@ -457,7 +515,8 @@ async fn a_form_that_faults_fails_the_service_before_the_run_lands() {
         }),
         ServiceConfig::default(),
         super::Follow::default(),
-    );
+    )
+    .expect("the service starts");
     let door = service.door();
     let span = blocks
         .iter()
@@ -572,6 +631,7 @@ async fn a_spend_anchored_on_a_root_its_own_run_writes_lands_with_it() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "mines past the first seed epoch; the chain-ingest ignored lane runs it"]
 async fn a_run_across_a_seed_boundary_lands_in_one_commit() {
+    let _lane = crate::test_support::lane_time!();
     use shekyl_difficulty::{SEEDHASH_EPOCH_BLOCKS, SEEDHASH_EPOCH_LAG};
     let boundary = SEEDHASH_EPOCH_BLOCKS + SEEDHASH_EPOCH_LAG; // 2112
     let mut y = Scenario::open("service-seed-run-y");
@@ -947,7 +1007,8 @@ fn service_with_clock(
                 config,
                 super::Follow::default(),
                 clock,
-            ),
+            )
+            .expect("the service starts"),
             _path: path,
         },
         millis,
@@ -1118,7 +1179,7 @@ async fn an_arrival_forms_in_the_class_its_origin_names() {
     {
         let header_permit = {
             let budget = budget.clone();
-            tokio::task::spawn_blocking(move || budget.acquire(Class::HeaderPow))
+            tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
                 .await
                 .expect("joins")
         };
@@ -1159,9 +1220,27 @@ async fn an_arrival_forms_in_the_class_its_origin_names() {
 /// connect, pop and switch, and never before the commit: a watcher that
 /// reads the store on every publication finds the published tip already
 /// recorded there. A connect the validator refuses publishes nothing.
+///
+/// The watcher checks every publication: a watch channel keeps only its
+/// latest value, so two commits made before the watcher runs would reach
+/// it as one. The test waits for the watcher to report each publication
+/// checked before it makes the next commit.
 #[tokio::test(flavor = "multi_thread")]
 async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
     use crate::connector::TipChanged;
+    /// Wait for the watcher to report publication `seq` checked.
+    async fn checked(
+        acks: &mut tokio::sync::mpsc::UnboundedReceiver<u64>,
+        deadline: Deadline,
+        seq: u64,
+    ) {
+        let acked = deadline
+            .wait("the watcher's check of a publication", acks.recv())
+            .await
+            .expect("the watcher is running");
+        assert_eq!(acked, seq, "the watcher checked the publication");
+    }
+    let deadline = Deadline::start();
     let mut y = Scenario::open("service-tip-y");
     let mut z = Scenario::open("service-tip-z");
     let prefix = y.mine(4).await;
@@ -1185,6 +1264,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
     // The watcher: every publication's tip is already the store's record.
     let store = Arc::clone(&service.shared.store);
     let mut watched = service.watch_tip().await.expect("watch");
+    let (acked, mut acks) = tokio::sync::mpsc::unbounded_channel();
     let watcher = tokio::spawn(async move {
         let mut seen = 0;
         while watched.changed().await.is_ok() {
@@ -1198,6 +1278,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
                 published.seq
             );
             seen += 1;
+            acked.send(published.seq).expect("the test is listening");
         }
         seen
     });
@@ -1209,6 +1290,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
         let now = *tips.borrow_and_update();
         assert_eq!(now.seq, expect_seq, "once per commit");
         assert_eq!(now.tip.map(|t| t.top_id), Some(top));
+        expect_seq
     };
     for mined in &prefix {
         assert!(matches!(
@@ -1219,13 +1301,13 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
                 .reply,
             Reply::Connected { .. }
         ));
-        next(&mut tips, mined.hash);
+        checked(&mut acks, deadline, next(&mut tips, mined.hash)).await;
     }
     door.offer(arrival(10, 1, &ours[0]))
         .expect("room")
         .reply()
         .await;
-    next(&mut tips, ours[0].hash);
+    checked(&mut acks, deadline, next(&mut tips, ours[0].hash)).await;
     // A block `validate` refuses publishes nothing: a timestamp below the
     // median of the blocks before it (CEN-C2), judged in the connect's
     // write, so the `Apply` runs and commits no block.
@@ -1265,7 +1347,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
         matches!(switched.reply, Reply::Switched { .. }),
         "{switched:?}"
     );
-    next(&mut tips, theirs[1].hash);
+    checked(&mut acks, deadline, next(&mut tips, theirs[1].hash)).await;
     // A pop.
     service
         .connector()
@@ -1274,7 +1356,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
         })
         .await
         .expect("rewind");
-    next(&mut tips, theirs[0].hash);
+    checked(&mut acks, deadline, next(&mut tips, theirs[0].hash)).await;
     service.stop().await.expect("stops");
     assert_eq!(
         watcher.await.expect("joins"),
@@ -1312,12 +1394,16 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
             pool: None,
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     let mut followed = service.followed();
-    let until_followed = |followed: &mut tokio::sync::watch::Receiver<u64>, seq: u64| {
+    let until_followed = |followed: &mut tokio::sync::watch::Receiver<Option<u64>>, seq: u64| {
         let mut followed = followed.clone();
         async move {
-            followed.wait_for(|at| *at >= seq).await.expect("following");
+            followed
+                .wait_for(|at| at.is_some_and(|at| at >= seq))
+                .await
+                .expect("following");
         }
     };
     posting
@@ -1368,6 +1454,44 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
     service.stop().await.expect("stops");
     drop(sender);
     y.close().await;
+}
+
+/// **The follower's mark is `None` until its first pass ends**:
+/// publication 0 is a publication like any other, so a start that nothing
+/// has followed yet must not read as followed (`Service::followed`). On a
+/// current-thread runtime the follower `Service::start` spawns cannot run
+/// before this test yields, so the first read is the start's own value;
+/// the wait then sees the first pass's mark, publication 0. The readers
+/// wait for `Some`, so none of them can tell an unfollowed start from a
+/// mark that begins at `Some(0)`; this test can. Red edit: start the mark
+/// at `Some(0)`.
+#[tokio::test(flavor = "current_thread")]
+async fn followed_reads_none_until_the_first_pass_ends() {
+    let path = tmp("service-followed-none");
+    let service = Service::start(
+        Arc::new(open_store(&path)),
+        RULES,
+        Arc::new(Gated::new()),
+        ServiceConfig::default(),
+        super::Follow::default(),
+    )
+    .expect("the service starts");
+    let mut followed = service.followed();
+    assert_eq!(
+        *followed.borrow_and_update(),
+        None,
+        "nothing has followed the start"
+    );
+    let first = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        followed.wait_for(Option::is_some),
+    )
+    .await
+    .expect("the follower's first pass ends")
+    .map(|at| *at)
+    .expect("following");
+    assert_eq!(first, Some(0), "the first pass follows publication 0");
+    service.stop().await.expect("stops");
 }
 
 /// The door's answer to a fork past the cap is the hint, `BeyondCap`, and
@@ -1596,7 +1720,8 @@ fn service_mining(
                 pool: None,
                 ..Default::default()
             },
-        ),
+        )
+        .expect("the service starts"),
         _path: path,
     };
     (service, posting)
@@ -1692,40 +1817,22 @@ struct SeatedPool {
     service: Service<Gated>,
     board: Arc<shekyl_miner::JobBoard>,
     posting: tokio::sync::watch::Receiver<crate::follower::Posting>,
-    pool: Arc<Mutex<shekyl_mempool::Pool>>,
-    /// The two stores' directories, removed when this drops (after the
-    /// service and the pool above).
+    owner: shekyl_mempool::owner::OwnerThread,
+    operator: shekyl_mempool::owner::OperatorDoor,
+    /// The store's directory, removed when this drops (after the service
+    /// and the owner above).
     _store_path: TestPath,
-    _pool_path: TestPath,
     _sync: tokio::sync::watch::Sender<shekyl_chain_sync::SyncState>,
     _found: shekyl_miner::FoundBlocks,
 }
 
 impl SeatedPool {
     fn start(name: &str) -> Self {
-        use shekyl_chain_rules::AdmissionPolicy;
-        use shekyl_chain_store::store::SnapshotView;
-        use shekyl_mempool::Pool;
-        use shekyl_types::{BlockHeight, UnixSeconds};
+        use shekyl_types::UnixSeconds;
 
         let store_path = tmp(name);
-        let pool_path = tmp(&format!("{name}-pool"));
         let store = Arc::new(open_store(&store_path));
-        let pool = {
-            let snap = store.begin_read().expect("a snapshot");
-            let view = SnapshotView::new(&snap);
-            let rule_set = RULES.in_force(BlockHeight::ZERO);
-            let (pool, _, _) = Pool::open(
-                &pool_path,
-                UnixSeconds::from_raw(1),
-                &view,
-                &rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("the pool opens");
-            Arc::new(Mutex::new(pool))
-        };
+        let owner = crate::pool_owner_support::pool_owner(&store, UnixSeconds::from_raw(10));
         let board = Arc::new(shekyl_miner::JobBoard::new());
         let (sync_tx, sync) = tokio::sync::watch::channel(shekyl_chain_sync::SyncState::Synced);
         let (seat, found, posting) =
@@ -1737,61 +1844,37 @@ impl SeatedPool {
             ServiceConfig::default(),
             super::Follow {
                 job: Some(seat),
-                pool: Some(super::PoolWiring {
-                    pool: Arc::clone(&pool),
-                    policy: AdmissionPolicy::GENESIS,
-                    wall: Arc::new(|| UnixSeconds::from_raw(10)),
-                    departed: None,
-                }),
+                pool: Some(super::PoolWiring { node: owner.node() }),
                 ..Default::default()
             },
-        );
+        )
+        .expect("the service starts");
         Self {
             service,
             board,
             posting,
-            pool,
+            operator: owner.operator(),
+            owner,
             _store_path: store_path,
-            _pool_path: pool_path,
             _sync: sync_tx,
             _found: found,
         }
     }
 
-    /// Admit `tx` and mark it shown. The follower is not woken: the test
-    /// wakes it once the hook it wants is in place. Production wakes on
-    /// `shekyl_pool_fluffed` (Q9); tests that admit through this lock
-    /// still call [`Self::wake`].
+    /// Admit `tx` and mark it shown. The follower is not woken: the
+    /// owner's events reach nothing here, and the test wakes it once the
+    /// hook it wants is in place. Production wakes on the owner's
+    /// shown-changed event (Q9).
     fn show(&self, tx: &shekyl_wire::Transaction) {
-        use shekyl_chain_rules::AdmissionPolicy;
-        use shekyl_chain_store::store::{ChainStore, SnapshotView};
+        use shekyl_mempool::owner::Answer;
         use shekyl_mempool::Admission;
-        use shekyl_types::UnixSeconds;
 
-        let txid = tx.txid_parts().hash;
-        let store: &ChainStore = &self.service.shared.store;
-        let snap = store.begin_read().expect("a snapshot");
-        let view = SnapshotView::new(&snap);
-        let connecting = shekyl_chain_rules::Tip::connecting_height(
-            shekyl_chain_rules::HeaderView::tip(&view)
-                .expect("a tip")
-                .as_ref(),
-        );
-        let mut pool = self.pool.lock().expect("the pool");
-        let admitted = pool
-            .admit(
-                tx.clone(),
-                UnixSeconds::from_raw(10),
-                &view,
-                &RULES.in_force(connecting),
-                &AdmissionPolicy::GENESIS,
-            )
-            .expect("judged");
+        let answer = crate::pool_owner_support::offer(&self.operator, tx.clone());
         assert!(
-            matches!(admitted, Admission::Admitted { .. }),
-            "{admitted:?}"
+            matches!(answer, Answer::Settled(Admission::Admitted { .. })),
+            "{answer:?}"
         );
-        assert!(pool.fluffed(&txid).expect("the pool file"), "shown");
+        self.owner.node().shown(tx.txid_parts().hash);
     }
 
     fn set_hook(&self, hook: Arc<crate::template::HeldBetweenLocks>) {
@@ -1804,7 +1887,7 @@ impl SeatedPool {
 
     async fn stop(self) {
         self.service.stop().await.expect("stops");
-        drop(self.pool);
+        self.owner.stop();
     }
 }
 
@@ -1812,11 +1895,12 @@ impl SeatedPool {
 /// finds nothing left to flush. The count is how many builds ran the hook.
 fn flush_series(
     ids: Vec<shekyl_types::TxHash>,
+    operator: shekyl_mempool::owner::OperatorDoor,
 ) -> (Arc<crate::template::HeldBetweenLocks>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
     let remaining = AtomicUsize::new(ids.len());
-    let hook = Arc::new(move |pool: &Mutex<shekyl_mempool::Pool>| {
+    let hook = Arc::new(move |_: &shekyl_mempool::owner::NodeDoor| {
         counted.fetch_add(1, Ordering::AcqRel);
         let Ok(before) = remaining.fetch_update(Ordering::AcqRel, Ordering::Acquire, |left| {
             left.checked_sub(1)
@@ -1824,12 +1908,12 @@ fn flush_series(
             return;
         };
         let index = ids.len() - before;
-        let flushed = pool.lock().expect("the pool").flush(&[ids[index]]);
-        assert_eq!(
-            flushed.expect("the pool file").len(),
-            1,
-            "flushed between the locks"
-        );
+        let flushed = operator
+            .flush(Some(vec![ids[index]]))
+            .expect("the owner runs")
+            .recv_timeout(crate::pool_owner_support::WAIT)
+            .expect("answered");
+        assert_eq!(flushed, vec![ids[index]], "flushed between the locks");
     });
     (hook, calls)
 }
@@ -1901,7 +1985,7 @@ async fn a_body_flushed_between_the_locks_is_left_out_of_the_rebuilt_job() {
     else {
         unreachable!("posted_job waits for a posting");
     };
-    let (hook, calls) = flush_series(vec![txid]);
+    let (hook, calls) = flush_series(vec![txid], seated.operator.clone());
     seated.set_hook(hook);
     seated.wake();
     posted_job(
@@ -2031,7 +2115,7 @@ async fn a_second_withdrawal_is_a_refusal_and_the_next_wake_rebuilds() {
         |_at, job| lists(job, first_id) && lists(job, second_id),
     )
     .await;
-    let (hook, first_calls) = flush_series(vec![first_id, second_id]);
+    let (hook, first_calls) = flush_series(vec![first_id, second_id], seated.operator.clone());
     seated.set_hook(hook);
     seated.wake();
     let settled = tokio::time::timeout_at(
@@ -2051,7 +2135,7 @@ async fn a_second_withdrawal_is_a_refusal_and_the_next_wake_rebuilds() {
     .map(|now| now.clone());
     let stuck_builds = first_calls.load(Ordering::Acquire);
     seated.show(&third);
-    let (hook, next_calls) = flush_series(vec![third_id]);
+    let (hook, next_calls) = flush_series(vec![third_id], seated.operator.clone());
     seated.set_hook(hook);
     seated.wake();
     posted_job(
@@ -2096,7 +2180,7 @@ async fn a_closed_sync_channel_withdraws_the_job_and_following_goes_on() {
     assert!(published >= 1, "the span published its tip");
     tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        followed.wait_for(|at| *at >= published),
+        followed.wait_for(|at| at.is_some_and(|at| at >= published)),
     )
     .await
     .expect("the follower still follows")
@@ -2304,6 +2388,7 @@ fn miner_follow(
             ..Default::default()
         },
     )
+    .expect("the service starts")
 }
 
 fn report(done: &std::sync::mpsc::Sender<bool>, stopped: bool) {
@@ -2361,9 +2446,8 @@ fn stop_answers_a_found_block_waiting_inside_the_door() {
                     tokio::sync::watch::channel(shekyl_chain_sync::SyncState::NoView);
                 let service = miner_follow(&path, found, sync);
                 let mut followed = service.followed();
-                followed.borrow_and_update();
                 deadline
-                    .wait("the follower started", followed.changed())
+                    .wait("the follower started", followed.wait_for(Option::is_some))
                     .await
                     .expect("followed");
                 let before = service.door().room();
@@ -2516,6 +2600,165 @@ async fn a_bound_arrival_connects_through_form_judged_without_a_hash() {
         "a bound arrival is formed without a longhash"
     );
     service.stop().await.expect("stops");
+    y.close().await;
+}
+
+/// A bound arrival for `mined`, judged against the store's tip.
+fn bound_arrival(store: &ChainStore, gate: &Gated, mined: &Mined, tag: u64) -> super::BoundArrival {
+    super::BoundArrival {
+        tag: ArrivalTag(tag),
+        session: SessionId(1),
+        judged: judged_header(store, gate, mined),
+        block: mined.template.block.serialize(),
+        bodies: mined
+            .template
+            .transactions
+            .iter()
+            .map(shekyl_wire::Transaction::serialize)
+            .collect(),
+        bundle_references: Vec::new(),
+        bundle_bodies: Vec::new(),
+    }
+}
+
+/// How long a judged form may take to reach its permit wait. The
+/// observation ends when the waiter is counted; this bounds a form that
+/// never is.
+const JUDGED_WAIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The pause between waiter-count reads, so the reads do not spin a core
+/// until the bound expires.
+const JUDGED_WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Wait until `budget` counts one more `Chain` waiter than `before`.
+async fn until_a_chain_waiter(budget: &Budget, before: usize) {
+    let appeared = tokio::time::timeout(JUDGED_WAIT_WITHIN, async {
+        while budget.waiting(Class::Chain) == before {
+            tokio::time::sleep(JUDGED_WAIT_POLL).await;
+        }
+    })
+    .await;
+    assert!(
+        appeared.is_ok(),
+        "the judged form never waited for a Chain permit"
+    );
+    assert_eq!(
+        budget.waiting(Class::Chain),
+        before.checked_add(1).expect("the waiter count fits"),
+        "one judged form waits"
+    );
+}
+
+/// A judged form keeps a core busy on its signatures and proofs, so it
+/// holds a `Chain` permit while it runs (`OWNERSHIP_ROUND.md` `OW-R7`,
+/// `OW-F15`): on a one-permit budget held elsewhere it waits, asks for no
+/// hashing job, and connects once the permit is free. Red edit:
+/// `spawn_form_judged` calls `form_judged` without
+/// `Pow::hold_permit`, and the form never waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_judged_form_waits_for_a_chain_permit() {
+    let mut y = Scenario::open("service-judged-permit-y");
+    let blocks = y.mine(3).await;
+    let budget = Budget::new(NonZeroUsize::MIN);
+    let gate = Arc::new(Gated::on(budget.clone()));
+    let service = service(
+        "service-judged-permit",
+        Arc::clone(&gate),
+        ServiceConfig::default(),
+    );
+    let door = service.door();
+    let (prefix, last) = blocks.split_at(blocks.len() - 1);
+    offer_all(&service, 1, prefix).await;
+    let mined = &last[0];
+    let bound = bound_arrival(&service.shared.store, gate.as_ref(), mined, 77);
+    let jobs_before = gate.jobs().len();
+    let hashes_before = gate.hashes();
+    let elsewhere = {
+        let budget = budget.clone();
+        tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
+            .await
+            .expect("joins")
+    };
+    // Sampled before the offer, with the one permit held: a waiter counted
+    // after it cannot have been granted and left.
+    let waiting_at_offer = budget.waiting(Class::Chain);
+    let ticket = door
+        .offer_bound(vec![bound])
+        .expect("room")
+        .into_iter()
+        .next()
+        .expect("one ticket");
+    until_a_chain_waiter(&budget, waiting_at_offer).await;
+    drop(elsewhere);
+    let reply = ticket.reply().await;
+    assert_eq!(
+        reply.reply,
+        Reply::Connected {
+            height: mined.height,
+            hash: mined.hash
+        }
+    );
+    assert_eq!(
+        gate.jobs().len(),
+        jobs_before,
+        "a judged form asks for no job"
+    );
+    assert_eq!(gate.hashes(), hashes_before, "and hashes nothing");
+    assert_eq!(budget.held(Class::Chain), 0, "its permit is back");
+    service.stop().await.expect("stops");
+    y.close().await;
+}
+
+/// The service's stop ends a judged form's wait for its permit: the stop
+/// wakes the budget, the form reads the stop flag and gives up, and the
+/// stop returns while the permit is still held elsewhere. Red edit: in
+/// `spawn_form_judged`, hand `hold_permit` a stop flag of its own that is
+/// never set in place of the service's: the form waits on, and the stop
+/// does not return within the bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_a_judged_forms_wait_for_its_permit() {
+    /// How long the stop may take. It waits for nothing but the woken
+    /// form; this bounds a stop that never returns.
+    const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+    let mut y = Scenario::open("service-judged-stop-y");
+    let blocks = y.mine(3).await;
+    let budget = Budget::new(NonZeroUsize::MIN);
+    let gate = Arc::new(Gated::on(budget.clone()));
+    let service = service(
+        "service-judged-stop",
+        Arc::clone(&gate),
+        ServiceConfig::default(),
+    );
+    let door = service.door();
+    let (prefix, last) = blocks.split_at(blocks.len() - 1);
+    offer_all(&service, 1, prefix).await;
+    let bound = bound_arrival(&service.shared.store, gate.as_ref(), &last[0], 78);
+    let elsewhere = {
+        let budget = budget.clone();
+        tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
+            .await
+            .expect("joins")
+    };
+    let waiting_at_offer = budget.waiting(Class::Chain);
+    let ticket = door
+        .offer_bound(vec![bound])
+        .expect("room")
+        .into_iter()
+        .next()
+        .expect("one ticket");
+    until_a_chain_waiter(&budget, waiting_at_offer).await;
+    let stopped = tokio::time::timeout(STOP_WITHIN, service.stop()).await;
+    assert!(
+        matches!(stopped, Ok(Ok(()))),
+        "the stop ends the wait: {stopped:?}"
+    );
+    let reply = ticket.reply().await;
+    assert!(
+        !matches!(reply.reply, Reply::Connected { .. }),
+        "a form stopped before its permit connects nothing: {reply:?}"
+    );
+    assert_eq!(budget.waiting(Class::Chain), 0, "no form still waits");
+    drop(elsewhere);
     y.close().await;
 }
 
@@ -2878,7 +3121,8 @@ async fn a_closed_frontier_ranks_without_it_and_the_service_keeps_serving() {
             frontier: Some(listening),
             ..Default::default()
         },
-    );
+    )
+    .expect("the service starts");
     offer_all(&service, 1, &blocks[..2]).await;
     frontier.send_replace(Some(Frontier {
         seed: ahead,
@@ -2946,7 +3190,7 @@ async fn a_span_has_one_form_waiting_for_its_job_at_a_time() {
     let asked_before = gate.jobs().len();
     let held = {
         let budget = budget.clone();
-        tokio::task::spawn_blocking(move || budget.acquire(Class::HeaderPow))
+        tokio::task::spawn_blocking(move || HeldElsewhere::acquire(&budget, Class::HeaderPow))
             .await
             .expect("joins")
     };

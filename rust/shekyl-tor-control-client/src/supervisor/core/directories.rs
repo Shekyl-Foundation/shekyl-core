@@ -19,7 +19,9 @@
 //! at all (`dirclient.c:713-727`), and its answer window decides it.
 //!
 //! The check is a closed set. A line counts only for a directory this check
-//! has already sent a fetch to. `REQUESTED` from one of those names the
+//! has already sent a fetch to. A fetch whose check was dropped is not this
+//! check's: its answer is discarded, and this check does not send to that
+//! directory until the answer arrives or the window ends. `REQUESTED` from one of those names the
 //! descriptor Tor's client is asking for; a directory whose upload was a
 //! different descriptor is then excluded. An answer that arrives before the
 //! send, or from any other directory, is not evidence: the probe and a
@@ -101,6 +103,13 @@ pub enum Counted {
     /// confirmed, any answer but a matching copy; and no answer within the
     /// window, when the fetch path was shown working ([`Exclusion::Silent`]).
     Missing,
+    /// It holds a copy of the descriptor ours names at a counter above
+    /// ours. Tor returns only a copy it decoded, which the onion's key
+    /// signed, so another holder of that key published it, or this node did
+    /// before its clock went back; the judge tells them apart by whether the
+    /// clock or a refused round is named (Rick, 2026-11-21). Neither found
+    /// nor missing.
+    NewerCopy,
     /// Not counted.
     Excluded(Exclusion),
 }
@@ -126,6 +135,12 @@ pub enum Exclusion {
     /// fetches of confirmed uploads were answered: this node's own fetch
     /// path is the likeliest fault (Rick, 2026-11-16).
     Silent,
+    /// A copy above our counter, of a descriptor whose new round began after
+    /// the check was asked. Our counter was read for the check, and this
+    /// node's own Tor may since have uploaded a newer revision, so the copy
+    /// may be ours: it names no other publisher. The next check reads the
+    /// counter afresh.
+    Republished,
 }
 
 /// One directory's line in a settled check, said at debug (§4.5).
@@ -203,7 +218,13 @@ pub(super) enum DirectoryHalf {
     /// `CheckDirectories` is out. The driver's list has not been folded.
     /// The verdict waits. An empty list is [`Self::Open`] and unmatched,
     /// not this.
-    AwaitingDraw,
+    AwaitingDraw {
+        /// The descriptors whose new round began since the check was asked.
+        /// Our counter is read off the loop while this waits, before or
+        /// after such a round's upload, so the check cannot trust it for
+        /// them (§4.5, "Another publisher").
+        republished: Vec<DescriptorKey>,
+    },
     /// The list is in.
     Open(DirectoryCheck),
 }
@@ -213,6 +234,8 @@ struct Ask {
     hsdir: RelayFingerprint,
     /// The descriptor id the upload named.
     descriptor_id: String,
+    /// Which of the service's descriptors that is.
+    descriptor: DescriptorKey,
     /// How the upload ended.
     upload: UploadEnd,
     /// When the fetch comes due. `None` once due or decided.
@@ -238,6 +261,7 @@ impl Ask {
         Self {
             hsdir: upload.hsdir,
             descriptor_id: upload.descriptor_id,
+            descriptor: upload.descriptor,
             upload: upload.ended,
             due,
             sent: false,
@@ -282,6 +306,9 @@ pub(super) enum DirectoryVerdict {
     /// descriptor Tor's client asks for, or none answered about it. The
     /// probe alone decides, and the driver says so once.
     Unmatched,
+    /// A directory holds a newer copy this node did not publish
+    /// ([`Counted::NewerCopy`]): one is proof, whatever the others hold.
+    Contested,
 }
 
 /// The fetches of one probe's check.
@@ -290,6 +317,9 @@ pub(super) struct DirectoryCheck {
     /// This service's `desc_current`: a copy of that descriptor counts only
     /// at its counter. `None` when Tor gave none.
     ours: Option<ServiceDescriptor>,
+    /// The descriptors whose new round began after the check was asked:
+    /// a copy above our counter may be this node's own newer revision.
+    republished: Vec<DescriptorKey>,
     asks: Vec<Ask>,
     /// The descriptor Tor's client asks for, learned from a `REQUESTED`
     /// of a fetch this check has sent.
@@ -302,8 +332,13 @@ impl DirectoryCheck {
     /// is not asked. A check with nothing to ask is complete: nothing to
     /// count, so the probe decides. So is a missing counter of ours: no
     /// fetch is sent, and the probe is not held for answer windows it
-    /// cannot compare (§4.5).
-    pub(super) fn new(rows: Vec<DirectoryRow>, ours: Option<ServiceDescriptor>) -> Self {
+    /// cannot compare (§4.5). `republished` are the descriptors whose new
+    /// round began while the list was drawn.
+    pub(super) fn new(
+        rows: Vec<DirectoryRow>,
+        ours: Option<ServiceDescriptor>,
+        republished: Vec<DescriptorKey>,
+    ) -> Self {
         let asks = if ours.is_none() {
             Vec::new()
         } else {
@@ -318,6 +353,7 @@ impl DirectoryCheck {
         };
         let mut check = Self {
             ours,
+            republished,
             asks,
             asked_for: None,
             complete: false,
@@ -327,27 +363,47 @@ impl DirectoryCheck {
     }
 
     /// The next time the check needs the core: a fetch to send, or an
-    /// answer window ending.
-    pub(super) fn due(&self) -> Option<u64> {
+    /// answer window ending. A fetch to a directory in `held` is sent no
+    /// sooner than that directory's hold ends ([`Self::send_at`]).
+    pub(super) fn due(&self, held: &[RetiredFetch]) -> Option<u64> {
         if self.complete {
             return None;
         }
         self.asks
             .iter()
             .filter(|ask| ask.is_pending())
-            .filter_map(|ask| ask.due.or(ask.answer_by))
+            .filter_map(|ask| Self::send_at(ask, held).or(ask.answer_by))
             .min()
+    }
+
+    /// When a fetch not yet sent goes: its own drawn moment, or the end of
+    /// its directory's hold when that is later. The drawn moment is kept,
+    /// so a hold that ends early (its answer came) gives back exactly the
+    /// delay the check chose, and never an earlier one.
+    fn send_at(ask: &Ask, held: &[RetiredFetch]) -> Option<u64> {
+        let due = ask.due?;
+        Some(
+            held.iter()
+                .find(|row| row.hsdir == ask.hsdir)
+                .map_or(due, |row| due.max(row.until)),
+        )
     }
 
     /// The fetches whose time has come, to be sent; and a sent fetch whose
     /// answer window has elapsed is silent. A fetch's window starts
     /// when it is sent ([`Self::dispatched`]): the request queue sends one
     /// request at a time, so a fetch can wait behind others.
-    pub(super) fn on_deadline(&mut self, now: u64) -> Vec<RelayFingerprint> {
+    ///
+    /// `held` are directories whose previous check's fetch is still out.
+    /// This check does not send there yet: an answer cannot say which
+    /// fetch it belongs to, so the next send waits until that one ends.
+    /// The send time is derived from the hold ([`Self::send_at`]), the same
+    /// one [`Self::due`] arms, so the deadline neither spins nor stalls.
+    pub(super) fn on_deadline(&mut self, now: u64, held: &[RetiredFetch]) -> Vec<RelayFingerprint> {
         self.expire(now);
         let mut fetch = Vec::new();
         for ask in &mut self.asks {
-            if ask.is_pending() && ask.due.is_some_and(|due| now >= due) {
+            if ask.is_pending() && Self::send_at(ask, held).is_some_and(|at| now >= at) {
                 ask.due = None;
                 fetch.push(ask.hsdir);
             }
@@ -453,9 +509,7 @@ impl DirectoryCheck {
             return Counted::Excluded(Exclusion::OtherDescriptor);
         }
         let counted = match answer {
-            DirectoryAnswer::Received { revision_counter } => {
-                self.copy_held(&ask.descriptor_id, revision_counter)
-            }
+            DirectoryAnswer::Received { revision_counter } => self.copy_held(ask, revision_counter),
             DirectoryAnswer::NotFound => Counted::Missing,
             DirectoryAnswer::Other => Counted::Excluded(Exclusion::SaidNothing),
             DirectoryAnswer::Unusable => return Counted::Excluded(Exclusion::NotAsked),
@@ -472,17 +526,25 @@ impl DirectoryCheck {
     /// descriptor, the copy says nothing. When ours names a different
     /// descriptor, a stored copy counts by being there (`desc_next`). When
     /// this is the descriptor ours names, the counters decide: equal is
-    /// found, any other counter is missing, and an unreadable counter says
-    /// nothing.
-    fn copy_held(&self, uploaded: &str, revision_counter: Option<u64>) -> Counted {
+    /// found, a higher counter is a newer copy this node did not publish
+    /// unless a round of that descriptor began after the check was asked, a
+    /// lower one is missing, and an unreadable counter says nothing.
+    fn copy_held(&self, ask: &Ask, revision_counter: Option<u64>) -> Counted {
         let Some(ours) = &self.ours else {
             return Counted::Excluded(Exclusion::SaidNothing);
         };
-        if ours.descriptor_id != uploaded {
+        if ours.descriptor_id != ask.descriptor_id {
             return Counted::Found;
         }
         match revision_counter {
             Some(theirs) if theirs == ours.revision_counter => Counted::Found,
+            Some(theirs) if theirs > ours.revision_counter => {
+                if self.republished.contains(&ask.descriptor) {
+                    Counted::Excluded(Exclusion::Republished)
+                } else {
+                    Counted::NewerCopy
+                }
+            }
             Some(_) => Counted::Missing,
             None => Counted::Excluded(Exclusion::SaidNothing),
         }
@@ -505,11 +567,23 @@ impl DirectoryCheck {
 
     /// Every directory answered, was excluded, or its answer window passed,
     /// and the silent ones have been decided.
+    /// A new round of `descriptor` began. Tor's events reach the core in
+    /// the order Tor sent them, so this comes before any answer from a
+    /// directory that holds what the round uploads.
+    pub(super) fn round_started(&mut self, descriptor: DescriptorKey) {
+        if !self.republished.contains(&descriptor) {
+            self.republished.push(descriptor);
+        }
+    }
+
     pub(super) fn is_complete(&self) -> bool {
         self.complete
     }
 
     pub(super) fn verdict(&self) -> DirectoryVerdict {
+        if self.count(Counted::NewerCopy) > 0 {
+            return DirectoryVerdict::Contested;
+        }
         let found = self.count(Counted::Found);
         let counted = found + self.count(Counted::Missing);
         if counted == 0 {
@@ -615,5 +689,183 @@ impl DirectoryCheck {
                 (answered + usize::from(ask.answer.is_some()), fetched + 1)
             });
         answered * 2 > fetched
+    }
+
+    /// Fetches this check has sent and not decided: the directory, and when
+    /// its answer window ends.
+    pub(super) fn fetches_in_flight(&self) -> Vec<(RelayFingerprint, Option<u64>)> {
+        self.asks
+            .iter()
+            .filter(|ask| ask.is_open())
+            .map(|ask| (ask.hsdir, ask.answer_by))
+            .collect()
+    }
+}
+
+/// A fetch whose check is gone, and Tor may still answer it.
+///
+/// An answer names the directory, not which of our fetches it belongs to.
+/// Until this window ends, or the answer arrives and is discarded, the next
+/// check does not send there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RetiredFetch {
+    pub(super) hsdir: RelayFingerprint,
+    /// When the answer window ends. After this the fetch is not coming.
+    until: u64,
+}
+
+impl super::Core {
+    /// Close the open check: its sent fetches outlive it, so they are
+    /// remembered ([`Self::hold_fetch`]) and a later check does not count
+    /// their answers as its own. Every path that ends a check before it is
+    /// judged comes here; only a Tor that is gone forgets them instead,
+    /// since its control connection took them along.
+    pub(super) fn close_check(&mut self, now: u64) {
+        if let Some(DirectoryHalf::Open(check)) = self.directories.take() {
+            let within = super::duration_ns(self.policy.probe_within);
+            for (hsdir, answer_by) in check.fetches_in_flight() {
+                self.hold_fetch(
+                    hsdir,
+                    answer_by.unwrap_or_else(|| now.saturating_add(within)),
+                    now,
+                );
+            }
+        }
+    }
+
+    /// Hold `hsdir` until `until`: a fetch there is out and its answer
+    /// would not say which fetch it is. A later end extends a hold already
+    /// there; an end already passed holds nothing.
+    fn hold_fetch(&mut self, hsdir: RelayFingerprint, until: u64, now: u64) {
+        if until <= now {
+            return;
+        }
+        match self
+            .retired_fetches
+            .iter_mut()
+            .find(|row| row.hsdir == hsdir)
+        {
+            Some(row) => row.until = row.until.max(until),
+            None => self.retired_fetches.push(RetiredFetch { hsdir, until }),
+        }
+    }
+
+    /// When the first hold's window ends. A hold is one of the core's own
+    /// waits, with its own deadline: it is forgotten when it ends, whether
+    /// or not a check is open, so the holds kept between passes are the
+    /// ones still running.
+    pub(super) fn holds_due(&self) -> Option<u64> {
+        self.retired_fetches.iter().map(|row| row.until).min()
+    }
+
+    /// Forget the holds whose window has passed.
+    pub(super) fn forget_ended_holds(&mut self, now: u64) {
+        self.retired_fetches.retain(|row| row.until > now);
+    }
+
+    /// Whether `hsdir` is still held. A passed window is not.
+    pub(super) fn fetch_is_held(&mut self, hsdir: RelayFingerprint, now: u64) -> bool {
+        self.forget_ended_holds(now);
+        self.retired_fetches.iter().any(|row| row.hsdir == hsdir)
+    }
+
+    /// The machine slept (§5). A held fetch's answer window is this node's
+    /// own wait, as an open check's is: it runs again from the wake. Every
+    /// hold here was still running when the wait began, since one that
+    /// ended was forgotten at its own deadline ([`Self::holds_due`]).
+    pub(super) fn holds_resumed(&mut self, now: u64) {
+        let until = now.saturating_add(super::duration_ns(self.policy.probe_within));
+        for row in &mut self.retired_fetches {
+            row.until = row.until.max(until);
+        }
+    }
+
+    /// The answer is the previous check's. It does not count, and the hold
+    /// ends: the next check's fetch goes at its own drawn moment.
+    fn take_retired_fetch(&mut self, hsdir: RelayFingerprint) -> bool {
+        let Some(at) = self
+            .retired_fetches
+            .iter()
+            .position(|row| row.hsdir == hsdir)
+        else {
+            return false;
+        };
+        self.retired_fetches.swap_remove(at);
+        true
+    }
+
+    /// The fetch of `hsdir` was sent at `now`: its answer window starts.
+    /// A fetch whose previous check still holds the directory is not this
+    /// check's send.
+    pub(super) fn directory_fetch_sent(&mut self, now: u64, hsdir: RelayFingerprint) {
+        if self.fetch_is_held(hsdir, now) {
+            return;
+        }
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.dispatched(hsdir, now, super::duration_ns(self.policy.probe_within));
+        }
+    }
+
+    /// The fetch of `hsdir` was withheld at its turn in the queue.
+    pub(super) fn directory_fetch_withheld(&mut self, hsdir: RelayFingerprint) {
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.withheld(hsdir);
+        }
+    }
+
+    /// Tor accepted one fetch. That fetch's answer window starts now.
+    /// An acceptance of a held directory is the closed check's fetch: its
+    /// hold runs a whole window from the acceptance, and this check's
+    /// window does not start.
+    pub(super) fn directory_fetch_accepted(
+        &mut self,
+        now: u64,
+        hsdir: RelayFingerprint,
+    ) -> Vec<super::Action> {
+        if self.fetch_is_held(hsdir, now) {
+            let until = now.saturating_add(super::duration_ns(self.policy.probe_within));
+            self.hold_fetch(hsdir, until, now);
+            return Vec::new();
+        }
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.accepted(hsdir, now, super::duration_ns(self.policy.probe_within));
+        }
+        Vec::new()
+    }
+
+    /// Tor named the descriptor a sent fetch asks for. A held directory's
+    /// line is the previous check's and does not choose this check's
+    /// descriptor.
+    pub(super) fn directory_asked(
+        &mut self,
+        now: u64,
+        hsdir: RelayFingerprint,
+        descriptor_id: &str,
+    ) -> Vec<super::Produced> {
+        if !self.fetch_is_held(hsdir, now) {
+            if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+                check.requested(hsdir, descriptor_id);
+            }
+        }
+        self.judge(now)
+    }
+
+    /// A directory answered a fetch. An answer whose check was dropped ends
+    /// that hold and does not count for the check open now: the answer names
+    /// the directory, not which fetch it belongs to.
+    pub(super) fn directory_answered(
+        &mut self,
+        now: u64,
+        hsdir: RelayFingerprint,
+        descriptor_id: Option<&str>,
+        answer: DirectoryAnswer,
+    ) -> Vec<super::Produced> {
+        if self.take_retired_fetch(hsdir) {
+            return Vec::new();
+        }
+        if let Some(DirectoryHalf::Open(check)) = &mut self.directories {
+            check.answered(hsdir, descriptor_id, answer);
+        }
+        self.judge(now)
     }
 }

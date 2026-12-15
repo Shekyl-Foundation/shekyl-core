@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_draw_rng::SplitMix64;
-use shekyl_levin::{GetTxpoolComplement, NewTransactions, PeerlistEntry, Received};
+use shekyl_levin::{
+    GetTxpoolComplement, NewTransactions, PeerlistEntry, Received, ResponseTxpoolComplement,
+};
 use shekyl_net_address::NetworkAddress;
 use shekyl_p2p_session::harness;
 use shekyl_p2p_session::{
@@ -98,6 +100,9 @@ pub enum Event {
     Sync(SocketId, Command, Taken),
     Relay(SocketId, usize, Taken),
     Complement(SocketId, usize, Taken),
+    /// A refill batch arrived: its session, its transaction count and
+    /// whether more remain.
+    Refill(SocketId, usize, bool, Taken),
     Probe(ProbeArrival),
 }
 
@@ -172,6 +177,15 @@ impl RelayOwner for Recorder {
         self.send(Event::Complement(session.id(), request.hashes.len(), taken));
     }
 
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken) {
+        self.send(Event::Refill(
+            session.id(),
+            reply.txs.len(),
+            reply.more,
+            taken,
+        ));
+    }
+
     fn on_established(&self, _session: &Established) {
         self.established_told.fetch_add(1, Ordering::SeqCst);
     }
@@ -201,7 +215,7 @@ pub struct Rig {
     pub dialed: mpsc::UnboundedReceiver<Wire>,
     pub recorder: Arc<Recorder>,
     pub loopback: Arc<Loopback>,
-    pub tip: watch::Sender<CoreSyncData>,
+    pub tip: watch::Sender<shekyl_p2p_session::AdvertisedTip>,
     pub timing: shekyl_timing_engine::Handle<MonotonicClock>,
     /// Every report of the sessions each connector holds, in order.
     pub held: Arc<Mutex<Vec<PerConnector<u32>>>>,
@@ -249,7 +263,10 @@ impl Rig {
         let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING, settings.send_cap);
         let engine = EngineService::start(MonotonicClock::new());
         let timing = engine.handle();
-        let (tip, tip_rx) = watch::channel(our_tip());
+        let (tip, tip_rx) = watch::channel(shekyl_p2p_session::AdvertisedTip {
+            sync: our_tip(),
+            caps: shekyl_levin::TipCaps::of_empty_sections(),
+        });
         let held = Arc::new(Mutex::new(Vec::new()));
         let reports = Arc::clone(&held);
         let established = Arc::new(Mutex::new(Vec::new()));
@@ -439,4 +456,16 @@ pub use harness::{new_transactions, request_headers, txpool_complement};
 
 pub fn kind(end: DialEnd) -> CloseKind {
     end.cause().kind()
+}
+
+/// The first fragment of a train, not its last: command 0, `BEGIN` alone,
+/// `body` as the bytes the train opens with.
+pub fn first_fragment(body: &[u8]) -> Vec<u8> {
+    use shekyl_levin::{BucketHead, Flags};
+    let len = u64::try_from(body.len()).expect("fits");
+    let mut bucket = BucketHead::make(0, len, Flags::BEGIN, false)
+        .write()
+        .to_vec();
+    bucket.extend_from_slice(body);
+    bucket
 }

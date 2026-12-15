@@ -8,8 +8,8 @@
 //! Structural bounds (hybrid pubkey length) and `P_canonical_id` hint checks stay
 //! in C++ consensus glue; this module covers post-kind, the JoinMarket's endpoint,
 //! holdings, term rigidity, floor equality, and record-existence
-//! (via `record_exists` from LMDB). The receipt key is not this module's:
-//! CEN-J28 and the pool's credit arm both call
+//! (via `record_exists`, the caller's chain-store read). The receipt key is
+//! not this module's: CEN-J28 and the pool's credit arm both call
 //! `FnDsaHybridPublicKey::from_receipt_sign_pk`, and this verifier does not
 //! read the key.
 //!
@@ -26,7 +26,7 @@ use thiserror::Error;
 use crate::bond_floor::{bond_floor, bond_floor_of};
 use crate::bond_wire::{ArchivalBondPostVin, BondKind, BondPostKind, HoldingsKind};
 use crate::distinct::all_distinct;
-use crate::release_cooldown::{release_cooldown_elapsed, slashes_settled_through};
+use crate::release_cooldown::release_cooldown_elapsed;
 
 #[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
 pub enum BondPostError {
@@ -72,8 +72,6 @@ pub enum BondPostError {
     CooldownNotElapsed,
     #[error("record interval log is full; the connect's clean interval-close cannot append")]
     IntervalLogFull,
-    #[error("slash scheduler has not settled every epoch through the last-served anchor")]
-    SlashSettlementPending,
     #[error("post_kind is not Reinstate")]
     PostKindNotReinstate,
     #[error("Reinstate is only valid on a ShardSetCompact record (not CompleteTree)")]
@@ -221,7 +219,8 @@ pub fn verify_reinstate_bond_post(
     Ok(())
 }
 
-/// Verify JoinMarket bond-post semantics after wire decode and LMDB substrate read.
+/// Verify JoinMarket bond-post semantics after wire decode and the caller's
+/// bond-record read.
 ///
 /// `record_exists` is `true` when `get_archival_bond_hybrid_pubkey` would succeed.
 ///
@@ -367,15 +366,15 @@ pub fn release_vin_statics(vin: &ArchivalBondPostVin) -> Result<(), BondPostErro
 /// Verify `Release` bond-post semantics — a full record release (gate-4 §3.2/§3.4/
 /// §3.5/§4.3; `PHASE_2B_FSM_RETOOL.md` P2B-8).
 ///
-/// Marshaled facts from LMDB (C++ reads, Rust decides — same split as
+/// Facts the caller reads from the chain store (the caller reads, this
+/// function decides — same split as
 /// [`verify_join_market_bond_post`]): `record_bonded_total` is `None` when no bond
 /// record exists for `P_canonical_id`; `last_served_epoch` is the derived
 /// whole-record release-cooldown anchor
 /// ([`crate::release_cooldown::whole_record_last_served`] over the per-shard
 /// reverse-cursor maxima — for a `CompleteTree` record the maxima come from the
 /// all-shards `P`-prefix scan, since the record stores no shard list), read at
-/// `current_settlement_epoch`; `last_settled_slash_epoch` is the slash scheduler's
-/// monotone watermark (`None` before any epoch settles).
+/// `current_settlement_epoch`.
 ///
 /// The vin's `holdings` / `bonded_total_atomic` are the **post-connect** state
 /// (gate-4 §3.5 debit-path note, ratified P2B-8): a full `Release` ends at empty
@@ -393,7 +392,6 @@ pub fn verify_release_bond_post(
     record_bonded_total: Option<u64>,
     record_bad_interval_count: usize,
     last_served_epoch: Option<u64>,
-    last_settled_slash_epoch: Option<u64>,
     current_settlement_epoch: u64,
 ) -> Result<(), BondPostError> {
     if vin.post_kind() != BondPostKind::Release {
@@ -406,24 +404,17 @@ pub fn verify_release_bond_post(
     release_pre_cooldown_guards(vin, current_bonded, record_bad_interval_count)?;
 
     // Release cooldown: the grace window past the last served epoch must have
-    // elapsed (gate-4 §4.3; the Gate-6 F-D3/F-D4 gate).
+    // elapsed (gate-4 §4.3; the Gate-6 F-D3/F-D4 gate). With the L16 pin it is
+    // the ratified guarantee (2026-07-12): every epoch through the anchor is
+    // settled before any Release the cooldown admits connects, the unserved
+    // exit tail is forgiven, and slashability ends at the Release connect, so
+    // the refund is never clawed back (`release_cooldown` module docs).
     if !release_cooldown_elapsed(
         last_served_epoch,
         current_settlement_epoch,
         crate::archival_params(),
     ) {
         return Err(BondPostError::CooldownNotElapsed);
-    }
-
-    // Slash settlement: the scheduler's watermark must have reached the anchor,
-    // so every epoch up to the last serve has been slash-processed on bonded
-    // collateral before the release verifies. The cooldown alone leaves a
-    // one-block connect-ordering race open (`release_cooldown` module docs).
-    // Together the two checks pin the ratified guarantee (2026-07-12): epochs
-    // through the anchor are settled; the unserved exit tail is forgiven;
-    // slashability ends at the Release connect — the refund is never clawed back.
-    if !slashes_settled_through(last_settled_slash_epoch, last_served_epoch) {
-        return Err(BondPostError::SlashSettlementPending);
     }
 
     Ok(())

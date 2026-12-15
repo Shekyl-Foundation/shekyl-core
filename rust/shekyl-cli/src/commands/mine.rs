@@ -84,7 +84,7 @@ fn gate(daemon: Option<&DaemonClient>) -> Result<(&DaemonClient, DaemonStatus), 
 /// Reminder, not a refusal. Mining on a daemon that is not on this machine
 /// uses that machine's CPU.
 fn remote_mining_note(dc: &DaemonClient) -> Option<String> {
-    if dc.is_loopback() {
+    if dc.on_this_computer() {
         None
     } else {
         Some(format!(
@@ -96,7 +96,7 @@ fn remote_mining_note(dc: &DaemonClient) -> Option<String> {
 
 fn remind_if_remote(dc: &DaemonClient) {
     if let Some(note) = remote_mining_note(dc) {
-        eprintln!("{note}");
+        crate::err_line!("{note}");
     }
 }
 
@@ -165,7 +165,7 @@ pub(crate) fn show_mine_start(val: &Value) {
         .unwrap_or(false)
     {
         let threads = val.get("threads").and_then(Value::as_u64).unwrap_or(0);
-        println!(
+        crate::out_line!(
             "The daemon is already mining with {threads} thread(s). \
              Run \"mine stop\" first to change the thread count."
         );
@@ -173,15 +173,15 @@ pub(crate) fn show_mine_start(val: &Value) {
     }
     let threads = val.get("threads").and_then(Value::as_u64).unwrap_or(0);
     let address = val.get("address").and_then(|v| v.as_str()).unwrap_or("");
-    println!(
+    crate::out_line!(
         "Mining started: {threads} thread(s) on the daemon, paying to {}.",
         short_address(address)
     );
-    println!(
+    crate::out_line!(
         "The daemon owns the mining threads — they keep running after this \
          CLI exits. \"mine stop\" stops them."
     );
-    println!("{BUILT_IN_MINER_NOTICE}");
+    crate::out_line!("{BUILT_IN_MINER_NOTICE}");
 }
 
 /// `mine stop` — stop mining on the daemon.
@@ -202,9 +202,9 @@ pub fn cmd_mine_stop(daemon: Option<&DaemonClient>) -> CommandResult {
 
 pub(crate) fn show_mine_stop(val: &Value) {
     if val.get("idle").and_then(Value::as_bool).unwrap_or(false) {
-        println!("The daemon is not mining.");
+        crate::out_line!("The daemon is not mining.");
     } else {
-        println!("Mining stopped.");
+        crate::out_line!("Mining stopped.");
     }
 }
 
@@ -218,17 +218,17 @@ pub fn cmd_mine_status(daemon: Option<&DaemonClient>) -> CommandResult<MineStatu
 
 pub(crate) fn show_mine_status(status: &MineStatus) {
     if !status.active {
-        println!("Mining: idle.");
+        crate::out_line!("Mining: idle.");
         return;
     }
-    println!("Mining: active");
-    println!("  Threads:    {}", status.threads.0);
-    println!("  Hash rate:  {}", hashes_per_second_text(status.speed));
+    crate::out_line!("Mining: active");
+    crate::out_line!("  Threads:    {}", status.threads.0);
+    crate::out_line!("  Hash rate:  {}", hashes_per_second_text(status.speed));
     if let Some(address) = &status.address.0 {
-        println!("  Paying to:  {}", short_address(&address.0));
+        crate::out_line!("  Paying to:  {}", short_address(&address.0));
     }
     if let Some(difficulty) = status.difficulty.0 {
-        println!("  Difficulty: {}", difficulty.get());
+        crate::out_line!("  Difficulty: {}", difficulty.get());
     }
 }
 
@@ -347,38 +347,45 @@ mod tests {
         );
     }
 
-    /// A loopback daemon is the silent default: no reminder.
+    /// This computer's daemon is the silent default: no reminder.
     #[test]
     fn a_loopback_daemon_is_not_reminded() {
         let daemon = crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address("http://127.0.0.1:18081"),
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Mainnet).daemon(),
             None,
             Network::Mainnet,
-        )
-        .expect("loopback parses");
+        );
         assert!(super::remote_mining_note(&daemon).is_none());
     }
 
     /// A non-loopback daemon is reminded, and mining still starts.
     ///
-    /// The reminder is the daemon URL. The start goes to the console's route
-    /// server (`console/tests.rs`). When G3 moves the session onto one
-    /// `SyncDaemon`, this test moves with it and keeps that server.
+    /// The reminder names the channel's leg. The start goes to the console's
+    /// route server (`console/tests.rs`), a node on this computer.
     ///
     /// `cmd_mine_start` takes no session, so it cannot ask whether a wallet
     /// is open.
     #[test]
     fn a_remote_daemon_is_reminded_and_mining_still_starts() {
         let remote = crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address("http://203.0.113.5:18081"),
+            shekyl_rpc_transport::DaemonTarget::Channel {
+                network: Network::Mainnet,
+                node: shekyl_rpc_transport::channel::RemoteNode {
+                    leg: shekyl_rpc_transport::channel::Leg::ip(
+                        "203.0.113.5:18081".parse().expect("an address"),
+                        None,
+                    ),
+                    bundle_file: "absent.bundle".into(),
+                },
+                key_file: None,
+            },
             None,
             Network::Mainnet,
-        )
-        .expect("remote address parses");
+        );
         let note = super::remote_mining_note(&remote).expect("a remote daemon is reminded");
         assert_eq!(
             note,
-            "Note: this daemon (http://203.0.113.5:18081) is not on this machine. \
+            "Note: this daemon (203.0.113.5:18081) is not on this machine. \
              Mining will run on that machine's CPU."
         );
 
@@ -387,7 +394,7 @@ mod tests {
         let mine_status = shekyl_rpc_transport::json_rpc_result_body(&serde_json::json!({
             "active": false, "speed": {"count": 0, "window": 0}, "threads": 0,
             "address": "4test", "block_spacing": 120, "height": 1, "reward": "1",
-            "difficulty": "0x1", "cause": null, "txpool_retired": false,
+            "difficulty": "0x1", "cause": null,
         }));
         let key =
             |name: &str| -> &'static str { Box::leak(format!("json_rpc:{name}").into_boxed_str()) };
@@ -399,12 +406,7 @@ mod tests {
                 shekyl_rpc_transport::json_rpc_result_body(&serde_json::json!({})),
             ),
         ]);
-        let daemon = crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address(format!("http://{address}")),
-            None,
-            Network::Mainnet,
-        )
-        .expect("the route server parses");
+        let daemon = crate::daemon::DaemonClient::new(address.daemon(), None, Network::Mainnet);
 
         let result = super::cmd_mine_start(Some(&daemon), Some(1)).expect("mining starts");
         assert_eq!(result["started"], true);
@@ -420,14 +422,14 @@ mod tests {
 
     /// `mine status --json` prints the daemon's `mine_status` reply as the
     /// wire serializes it, member for member. Red edit: rebuild the object
-    /// by hand (the old body dropped `block_spacing`, `height`, `reward`,
-    /// `cause` and `txpool_retired`).
+    /// by hand (the old body dropped `block_spacing`, `height`, `reward` and
+    /// `cause`).
     #[test]
     fn mine_status_json_is_the_wire_s_reply() {
         let served = serde_json::json!({
             "active": true, "speed": {"count": 600, "window": 5}, "threads": 2,
             "address": "4test", "block_spacing": 120, "height": 10, "reward": "5000000000",
-            "difficulty": "0x1e240", "cause": null, "txpool_retired": false,
+            "difficulty": "0x1e240", "cause": null,
         });
         let key =
             |name: &str| -> &'static str { Box::leak(format!("json_rpc:{name}").into_boxed_str()) };
@@ -441,12 +443,7 @@ mod tests {
                 shekyl_rpc_transport::json_rpc_result_body(&served),
             ),
         ]);
-        let daemon = crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address(format!("http://{address}")),
-            None,
-            Network::Mainnet,
-        )
-        .expect("the route server parses");
+        let daemon = crate::daemon::DaemonClient::new(address.daemon(), None, Network::Mainnet);
         let reply = super::cmd_mine_status(Some(&daemon)).expect("mine_status");
         assert_eq!(serde_json::to_value(&reply).expect("serializes"), served);
     }
@@ -464,12 +461,7 @@ mod tests {
             key(<wire::DaemonStatus as RpcMethod>::NAME),
             shekyl_rpc_transport::json_rpc_result_body(&status),
         )]);
-        let daemon = crate::daemon::DaemonClient::new(
-            shekyl_rpc_transport::DaemonTarget::address(format!("http://{address}")),
-            None,
-            Network::Mainnet,
-        )
-        .expect("the route server parses");
+        let daemon = crate::daemon::DaemonClient::new(address.daemon(), None, Network::Mainnet);
         let refused = super::cmd_mine_start(Some(&daemon), Some(1)).expect_err("refused");
         assert!(
             refused.message.contains("mining-control grant"),

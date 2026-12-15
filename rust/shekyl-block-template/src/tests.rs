@@ -344,10 +344,7 @@ fn the_coinbase_pays_exactly_the_miners_leg_of_the_split_plus_its_fee_share() {
 
     let fees: u64 = listed
         .iter()
-        .map(|tx| match &tx.ct {
-            Ct::Fcmp { fee, .. } => *fee,
-            Ct::Null(_) => unreachable!("fixture spends carry a fee"),
-        })
+        .map(|tx| tx.fee().expect("fixture spends carry a fee"))
         .sum();
     let supply = CirculatingSupply::derive(
         cx.emission.already_generated_coins,
@@ -1008,9 +1005,11 @@ fn the_burn_operands_leave_the_fill_and_the_template_on_one_reward() {
     }
 }
 
-/// Bodies at the fill's bound build a block at or under twice the median.
+/// Bodies at the fill's bound build a block at or under the consensus
+/// block-weight limit.
 ///
-/// The bound is `2·median −` the derived reserve, and the reserve covers
+/// At the shipped set the bound is `2·median −` the derived reserve (twice
+/// the zone, under the maximum), and the reserve covers
 /// the coinbase, so the block the bodies make is one the penalty accepts.
 /// Filler spends are refused at CEN-I13, so this does not call `validate`.
 /// The validator's admission of real spends at this bound is

@@ -21,10 +21,15 @@
 #     staged directory. These are the crash/reap/hang guarantees whose whole
 #     point is that a unit test cannot reach them. On Windows this is TB-11's
 #     launch test: the pinned tor.exe started by Shekyl's own launcher.
-#  3. daemon ephemeral-onion lifecycle (PWD-E7) — `shekyl-tor-control-daemon`'s
+#  3. daemon ephemeral-onion lifecycle (PWD-E7) — `shekyl-tor-supervisor`'s
 #     `#[ignore]`d live tests: two boots publishing two different onion
 #     addresses with real reaps, and (Linux) the death watcher telling a
 #     killed tor from a stopped one.
+#  4. a persona beside a daemon (TSR-W3) — `shekyl-engine-core`'s
+#     `#[ignore]`d two-process test on the Unix entries: a `shekyld` built
+#     from this tree and a persona's serving task, each on its own Tor; a
+#     kill of either leaves the other alone, and the persona's endpoint
+#     outlives its Tor.
 #
 # The live tests bootstrap against the real Tor network, which times out now
 # and then from a runner. scripts/ci/run_live_tor_tests.sh retries a step once
@@ -53,21 +58,24 @@
 # full tor install until a gencert source is wired.
 #
 # Each entry carries the facts that differ by platform: the runner, the
-# pinned host, the client floor, and the client tests. The wallet's four
-# live tests and the daemon's five are one list each (`WALLET_LIVE_TESTS`,
-# `DAEMON_LIVE_TESTS`), required by name on every entry
+# pinned host, the client floor, and the client tests. The daemon's seven
+# live tests are one list (`DAEMON_LIVE_TESTS`), required by name on every entry
 # (scripts/ci/require_live_tests.sh), and their floors are the same
 # everywhere. Those tests kill tor from outside (`shekyl-tor-control-client`
 # `outside_kill`). The client's descriptor-inheritance test is Linux-only,
 # so it is on the Linux entries and off the others. A test that one platform
 # cannot run is left off that entry's list, never skipped by a condition
-# inside a step. A later platform that drops a wallet or daemon test puts
-# that list and its floor back on the entry.
+# inside a step. A later platform that drops a daemon test puts that list
+# and its floor back on the entry.
 #
 # Every step runs in bash, Git for Windows' on the Windows runner, so one
 # script serves both.
 #
-# Dispatch after every pin bump, and freely otherwise — it is read-only.
+# Dispatch after every pin bump, at each release's frozen SHA
+# (RELEASE_PROMOTION.md §4), and for any pull request that touches the
+# persona's Tor code (`shekyl-p-host`'s `tor/`, the serving task's Tor
+# configuration) before it is labelled merge-ready (Rick, 2026-12-12). Not
+# on every pull request. Freely otherwise: it is read-only.
 
 name: tor-pin-verify
 
@@ -81,7 +89,12 @@ jobs:
   verify:
     name: tor integration — pin + live lifecycle (${{ matrix.target.label }})
     runs-on: ${{ matrix.target.runner }}
-    timeout-minutes: 30  # p90 11.3 min (the slowest leg, macos-aarch64, 6 runs)
+    # p90 11.3 min (the slowest leg, macos-aarch64, 6 runs) before the
+    # isolation and durable-directory tests, which add up to about 15 min of
+    # bootstraps (three instances in child processes, then two starts). The
+    # persona step adds a debug `shekyld` and `shekyl-engine-core`'s test
+    # build, and a run of 340 to 730 s on a build VM (four bootstraps).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -138,19 +151,15 @@ jobs:
       # One list for every entry. See the note above the job: a platform
       # that cannot run one of these puts the list and the floor back on
       # that entry.
-      WALLET_LIVE_FLOOR: 4
-      DAEMON_LIVE_FLOOR: 5
-      WALLET_LIVE_TESTS: >-
-        service::live_tests::crash_is_survived_respawn_reaches_ready_again
-        service::live_tests::onion_is_republished_on_every_incarnation
-        service::live_tests::degraded_episode_clears_only_after_sustained_ready
-        service::live_tests::bootstrap_timeout_restart_does_not_self_lock
+      DAEMON_LIVE_FLOOR: 7
       DAEMON_LIVE_TESTS: >-
         ephemeral::tests::ephemeral_onion_publishes_and_rotates_across_boots
         ephemeral::tests::a_death_watcher_hears_tor_exit_and_tells_it_from_a_stop
         probe_live_tests::a_cold_start_is_reachable_and_the_probe_is_on_its_own_circuit
         probe_live_tests::a_respawn_republishes_the_same_onion_and_is_reachable_again
         probe_live_tests::a_deleted_onion_is_missed_and_the_republish_restores_it
+        isolation_live_tests::two_instances_in_two_processes_share_nothing
+        durable_live_tests::a_durable_directory_is_reused_and_never_swept
     defaults:
       run:
         shell: bash
@@ -233,7 +242,7 @@ jobs:
           python3 scripts/release/tor_bundle.py verify --host "$HOST" --dir "$TOR_DIR" \
             --sources tor-sources
 
-      - uses: dtolnay/rust-toolchain@1.94.0
+      - uses: dtolnay/rust-toolchain@1.97.1
 
       # The process clock is awake time on every platform (Rick,
       # 2026-11-11): every deadline and age in the node leaves a machine's
@@ -263,7 +272,7 @@ jobs:
 
       # TWO invocations, not one, because the pinned-tor set now spans two
       # crates: the control protocol and the pin gate live in
-      # `shekyl-tor-control-client`, the supervisor that drives them in `shekyl-tor-control-wallet`.
+      # `shekyl-tor-control-client`, the supervisor that drives them in `shekyl-tor-supervisor`.
       # One `-p a -p b` run would print TWO "test result:" lines, and the
       # single-valued count below would silently grade only the first — a crate
       # could stop running its ignored set entirely and the floor would still
@@ -289,7 +298,7 @@ jobs:
           cd rust
           SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
           SHEKYL_TEST_TOR_DIRECTORY_CACHE="$cache" \
-            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-control-daemon ignored-cold.out \
+            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-supervisor ignored-cold.out \
               --exact ephemeral::tests::a_cold_boot_saves_the_public_directory_cache
           ../scripts/ci/require_live_tests.sh ignored-cold.out \
             ephemeral::tests::a_cold_boot_saves_the_public_directory_cache
@@ -319,24 +328,6 @@ jobs:
           echo "ran ${passed:-0} pinned-tor control tests (floor ${{ matrix.target.client_floor }})"
           [ "${passed:-0}" -ge ${{ matrix.target.client_floor }} ]
 
-      - name: live supervisor lifecycle (shekyl-tor-control-wallet)
-        run: |
-          set -o pipefail
-          cd rust
-          SHEKYL_TEST_PINNED_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
-          SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
-            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-control-wallet ignored.out
-          # All four wallet live tests, by name, on every platform: the three
-          # that kill tor from outside (`outside_kill`) and the
-          # bootstrap-timeout restart. Floor = that count. Same `-ge`
-          # discipline as above. Unquoted so each name is one argument.
-          ../scripts/ci/require_live_tests.sh ignored.out $WALLET_LIVE_TESTS
-          passed=$(sed -n '/^test result: ok\. [0-9]* passed/{s/^test result: ok\. \([0-9]*\) passed.*/\1/p;q;}' ignored.out)
-          echo "ran ${passed:-0} pinned-tor supervisor tests (floor $WALLET_LIVE_FLOOR)"
-          [ "${passed:-0}" -ge "$WALLET_LIVE_FLOOR" ]
-          # No tor WE launched may survive the run (the reap/shutdown guarantee).
-          ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
-
       - name: the owning connection under a managed Tor (shekyl-daemon, Linux)
         # GS-C3 test 4: with the managed Tor running, the daemon's owning
         # connection is in none of Tor's descriptors (read from /proc, so
@@ -357,24 +348,27 @@ jobs:
           ../scripts/ci/require_live_tests.sh owning-tor.out tor_does_not_hold_the_owning_connection
           ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
 
-      - name: live ephemeral-onion lifecycle (shekyl-tor-control-daemon)
+      - name: live ephemeral-onion lifecycle (shekyl-tor-supervisor)
         run: |
           set -o pipefail
           cd rust
           SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
-            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-control-daemon ignored-daemon.out \
+            ../scripts/ci/run_live_tor_tests.sh shekyl-tor-supervisor ignored-daemon.out \
               --skip a_cold_boot_saves_the_public_directory_cache
           # The PWD-E7 posture end-to-end: spawn → bootstrap → ADD_ONION with
           # DiscardPK → ServiceID verified → bounded teardown with a real reap,
           # twice, asserting the two boots publish DIFFERENT addresses (the
           # ephemeral property observed, not asserted). The cold-boot cache
           # seed is the step above and is skipped here. `DAEMON_LIVE_TESTS`
-          # names the five that remain, on every platform: the rotation test,
+          # names the seven that remain, on every platform: the rotation test,
           # TSR-F1's death watcher (a killed tor is Exited, a shutdown is
-          # Stopped), and the probe's three (TOR_SUPERVISOR.md §4.5:
+          # Stopped), the probe's three (TOR_SUPERVISOR.md §4.5:
           # reachable on its own circuit, reachable again after a respawn, a
-          # deleted onion missed and restored). The death watcher and the
-          # probe's respawn case kill tor from outside (`outside_kill`).
+          # deleted onion missed and restored), the isolation test (two
+          # instances in two child processes, TOR_SUPERVISOR_LIFT_ROUND.md
+          # §5.1) and the durable directory's (§6). The death watcher, the
+          # probe's respawn case, the isolation test and the durable test
+          # kill tor from outside (`outside_kill`).
           # `-ge` so adding a live test never breaks the lane; bump the floor
           # only on a deliberate removal. Unquoted so each name is one argument.
           ../scripts/ci/require_live_tests.sh ignored-daemon.out $DAEMON_LIVE_TESTS
@@ -384,3 +378,26 @@ jobs:
           # Same no-orphan guarantee as the wallet step: a failed daemon start
           # tears its incarnation down before returning, and shutdown reaps.
           ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
+
+      - name: a persona and a daemon, each on its own Tor (shekyl-engine-core, Unix)
+        # TOR_PERSONA_HOST_ROUND.md §7 (Rick, 2026-12-12): a `shekyld` built
+        # from this tree with its managed Tor and onion, and a persona's
+        # serving task with its own, in two processes. Both onions are
+        # confirmed by their own probes; killing either Tor leaves the
+        # other's row and Tor alone; the persona's endpoint keeps its port
+        # and is confirmed again through its next Tor. The test names a Tor
+        # by its command line, so it is `cfg(unix)` and Windows has no
+        # entry here. Named, so a rename cannot drop it silently.
+        if: runner.os != 'Windows'
+        run: |
+          set -o pipefail
+          cd rust
+          cargo build --locked -p shekyld --bin shekyld
+          SHEKYLD_BIN="$PWD/target/debug/shekyld" \
+          SHEKYL_TEST_TOR_BINARY="$TOR_DIR/$TOR_EXE" \
+            ../scripts/ci/run_live_tor_tests.sh shekyl-engine-core ignored-persona.out \
+              --exact "$PERSONA_LIVE_TEST"
+          ../scripts/ci/require_live_tests.sh ignored-persona.out "$PERSONA_LIVE_TEST"
+          ../scripts/ci/check_no_orphan_tor.sh "$TOR_DIR/$TOR_EXE"
+        env:
+          PERSONA_LIVE_TEST: engine::stake_engine::serving::task::lifecycle_tests::live_tor::a_persona_and_a_daemon_each_keep_their_own_tor

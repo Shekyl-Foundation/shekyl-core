@@ -132,10 +132,9 @@ impl TxAgainstRule for I7 {
 
 /// CEN-L1: no key image appears twice among one block's inputs — the
 /// intra-block half of key-image uniqueness (C2-R8 Q6, minted as the
-/// validator's rule; the C++ enforces it only at `add_spent_key`'s
-/// `MDB_NODUPDATA` put, caught as a block rejection). Runs after every
-/// slot has passed `tx_form` and `tx_against`, over the listed transactions
-/// only: the coinbase has no key image, and a repeat *within* one
+/// validator's rule). Runs after every slot has passed `tx_form` and
+/// `tx_against`, over the listed transactions only: the coinbase has no key
+/// image, and a repeat *within* one
 /// transaction is H10's and has already refused. The refusal names the
 /// second occurrence — the slot and the input — so the operator sees which
 /// spend collided, not merely that one did.
@@ -459,15 +458,19 @@ impl I13 {
 /// multisig blob's committed form), the root at the reference,
 /// `layers = depth + 1`, and the transaction's signable hash
 /// (`FCMP_PLUS_PLUS.md` §7 step 4). The body is
-/// [`shekyl_fcmp::proof::verify`], **the function daemon-rpc's K12 calls**
-/// — one verifier, reached from both sites. The operands are assembled here, beside I12's anchor and
+/// [`shekyl_fcmp::proof::verify`]. Daemon-rpc's K12 is this row: the pool's
+/// door judges a submission through [`crate::judge_lone_stateless`], which
+/// runs this body — one verifier, reached from both sites. The operands are assembled here, beside I12's anchor and
 /// I13's depth, where they are defined.
 ///
-/// The row is a function over a **spend subset**, because its two callers
-/// name different subsets of the same vector: every input on a spend;
-/// the `ToKey` fee inputs on an emission (CEN-J26, *"exactly as
-/// CEN-I15"*), where the pseudo-outs are indexed by spend ordinal and the
-/// auths by input slot (`blockchain.cpp:4071–4078`, `spend_indices`). A
+/// The row is a function over a **spend subset**, because its three
+/// callers name different subsets of the same vector: every input on a
+/// spend (CEN-I15); the `ToKey` fee inputs on an emission (CEN-J26,
+/// *"exactly as CEN-I15"*); the bond post's funding spends (CEN-J27). The
+/// pseudo-outs are indexed by spend ordinal and the auths by input slot
+/// (`blockchain.cpp:4071–4078`, `spend_indices`), and the loop below keeps
+/// the two aligned: the `n`-th named slot's key image and key scalar sit
+/// beside the `n`-th pseudo-out. A
 /// subset of zero spends has nothing to prove and the proof must be
 /// absent — the C++ `num_spend == 0` arm; on both classes the shape row
 /// (H21, H22) has already required that, and this row refuses it again

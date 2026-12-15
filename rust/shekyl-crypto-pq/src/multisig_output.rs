@@ -29,10 +29,10 @@
 //! The hashes are encrypted because in the clear they would equal the
 //! committed form a spend reveals, and link the spend to its output.
 
+use crate::secret_scalar::canonical_secret_scalar;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
-use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
-use curve25519_dalek::Scalar;
+use curve25519_dalek::edwards::EdwardsPoint;
 use hkdf::Hkdf;
 use sha2::Sha512;
 use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
@@ -46,6 +46,7 @@ use crate::encrypted_output_field::EncryptedOutputField;
 use crate::error::CryptoError;
 use crate::kem::{HybridKemSecretKey, X25519_KEM_CT_LEN};
 use crate::key_image::KeyImage;
+use crate::keys::SpendPublicKey;
 use crate::leaf_commitment::{
     pqc_leaf_commitment, PqcLeafCommitment, PqcLeafCommitmentError, PQC_LEAF_ENTRY_LEN,
     PQC_LEAF_POINT_LEN,
@@ -55,11 +56,11 @@ use crate::output::{
     compute_output_key_image, construct_output_core, encapsulate_deterministic, recover_combined_ss,
 };
 use crate::output_mask::OutputMask;
+use crate::output_order::OutputPosition;
 use crate::signature::{
     HybridEd25519MlDsa, HybridPublicKey, HybridSecretKey, HybridSignature, SignatureScheme,
     SCHEME_DOMAIN_PQC_AUTH_TX_MULTISIG,
 };
-use crate::tx_key::TxKey;
 use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_types::SigningPayloadHash;
 
@@ -112,13 +113,35 @@ fn split_kem_pubkey(pubkey: &[u8]) -> Result<([u8; 32], &[u8]), CryptoError> {
 }
 
 fn group_point(bytes: &[u8; 32]) -> Result<EdwardsPoint, CryptoError> {
-    let point = CompressedEdwardsY(*bytes)
-        .decompress()
-        .ok_or(CryptoError::InvalidKeyMaterial)?;
-    if point == EdwardsPoint::default() || !point.is_torsion_free() {
-        return Err(CryptoError::InvalidKeyMaterial);
+    SpendPublicKey::from_canonical_bytes(*bytes).prime_order_point()
+}
+
+/// Whether an output can be built to this group: the points, the spend key
+/// their sum compresses to, and every KEM key. These are the refusals
+/// [`construct_multisig_output`] makes on the address, and none of the
+/// transaction work. A sender checks a group here before it selects inputs.
+///
+/// The address crate stores `b_group` and `y_group` as opaque bytes. Their
+/// prime-order check, and the ML-KEM parse the address crate does not make,
+/// live here because this is where the points are used.
+///
+/// # Errors
+///
+/// [`CryptoError::InvalidKeyMaterial`] when a group point is not
+/// prime-order, when the points' sum is the identity, or when a KEM key is
+/// the wrong length. [`CryptoError::LowOrderPoint`] and
+/// [`CryptoError::EncapsulationFailed`] when a KEM key cannot be
+/// encapsulated to.
+pub fn check_group_keys(address: &MultisigAddressPayload) -> Result<(), CryptoError> {
+    let spend = group_point(address.b_group())? + group_point(address.y_group())?;
+    let spend_key = spend.compress().to_bytes();
+    let (group_x25519, group_ml_kem) = split_kem_pubkey(address.group_kem_pubkey())?;
+    crate::output::check_recipient_keys(&spend_key, &group_x25519, group_ml_kem)?;
+    for member in address.hybrid_kem_pubkeys() {
+        let (x25519, ml_kem) = split_kem_pubkey(member)?;
+        crate::output::parse_recipient_kem(&x25519, ml_kem)?;
     }
-    Ok(point)
+    Ok(())
 }
 
 fn hashes_aad(out_idx: u8, n: u8) -> [u8; 2] {
@@ -194,24 +217,25 @@ impl MultisigOutputData {
 }
 
 /// Build an output paying `amount` to the multisig group `address`, at
-/// `output_index` in a transaction keyed by `tx_key`, on the chain
+/// `position` (its transaction's key and its index, R-34), on the chain
 /// whose id is `network`.
 ///
 /// # Errors
 ///
-/// [`CryptoError::InvalidKeyMaterial`] for an address point that is not a
-/// prime-order, non-identity point. The KEM keys need no check here: a
-/// [`MultisigAddressPayload`] exists only once its keys are the right
-/// shape, canonical and pairwise different.
-/// [`CryptoError::InvalidInput`] for an output index above 255 (the `0x0D`
-/// entry names its output in one byte); the solo core's own errors.
+/// As [`check_group_keys`] for the address, then the solo core's own
+/// errors. [`CryptoError::InvalidInput`] for an output index above 255
+/// (the `0x0D` entry names its output in one byte).
 pub fn construct_multisig_output(
-    tx_key: &TxKey,
+    position: OutputPosition<'_>,
     address: &MultisigAddressPayload,
     amount: u64,
-    output_index: u64,
     network: &NetworkId,
 ) -> Result<MultisigOutputData, CryptoError> {
+    // The address's refusals first, the ones a sender checks before it
+    // selects inputs: an output is built only to a group that check passes.
+    check_group_keys(address)?;
+    let tx_key = position.tx_key();
+    let output_index = position.index();
     let out_idx = u8::try_from(output_index)
         .map_err(|_| CryptoError::InvalidInput("multisig output index above 255".into()))?;
     let spend_point = group_point(address.b_group())? + group_point(address.y_group())?;
@@ -219,12 +243,11 @@ pub fn construct_multisig_output(
     let (group_x25519, group_ml_kem) = split_kem_pubkey(address.group_kem_pubkey())?;
 
     let core = construct_output_core(
-        tx_key,
+        position,
         &group_x25519,
         group_ml_kem,
         &spend_key,
         amount,
-        output_index,
         &crate::label::sentinel_plaintext(),
     )?;
 
@@ -280,10 +303,10 @@ pub fn construct_multisig_output(
     })
 }
 
-/// Why a member's receive check refuses an output it otherwise owns. Every
-/// variant leaves the output received but unspendable by this group as
-/// published: the sender can always burn an output, and this is how a
-/// member sees that it did.
+/// Why a member's receive check refuses an output it otherwise owns. The
+/// sender can always burn an output, and this is how a member sees that it
+/// did. [`Self::reach`] says whether the whole group lost it or only this
+/// member's signature (R-35).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MultisigReceiveError {
     /// The entry's member count is not the group's, or this member's index
@@ -308,6 +331,35 @@ pub enum MultisigReceiveError {
     /// from the decrypted hashes: a hash for some other member is wrong.
     #[error("the output's leaf does not commit to the entry's key hashes")]
     LeafMismatch,
+}
+
+/// Who an output that failed the member check is lost to (R-35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalReach {
+    /// No member can spend it: the group-level commitment does not hold.
+    /// It counts in no balance.
+    Everyone,
+    /// The group can spend it and this member cannot sign for it: the
+    /// group-level checks passed and this member's own entry did not. It is
+    /// group funds, and this member cannot be a signer of an intent that
+    /// spends it.
+    ThisMember,
+}
+
+impl MultisigReceiveError {
+    /// Who the output is lost to. The member check runs every
+    /// group-level check before this member's own, so a member-level
+    /// refusal means the group-level checks passed.
+    #[must_use]
+    pub const fn reach(self) -> RefusalReach {
+        match self {
+            Self::GroupSize
+            | Self::HashesUndecryptable
+            | Self::DuplicateKeyHash
+            | Self::LeafMismatch => RefusalReach::Everyone,
+            Self::MemberDecap | Self::MemberKeyHash => RefusalReach::ThisMember,
+        }
+    }
 }
 
 /// The receive-side context one member brings to an output its group owns.
@@ -344,18 +396,29 @@ pub struct MultisigEntryView<'a> {
 }
 
 /// Check, as one member, that an output the group owns can be spent by the
-/// group as published (`docs/PQC_MULTISIG.md` §8): decrypt the key hashes
-/// under the group secret, check this member's own hash against its key,
-/// and check that the published leaf commits to the committed form the
-/// hashes make. Returns the committed form, which a spend reveals.
+/// group as published (`docs/PQC_MULTISIG.md` §8). Returns the committed
+/// form, which a spend reveals.
 ///
-/// `group_combined_ss` is the group KEM secret the solo scanner recovered
-/// for this output, and `published_leaf` the output's `0x07` entry.
+/// The group-level checks run first, and every member reaches the same
+/// verdict on them: the entry is for a group of this size, the key hashes
+/// decrypt under the group secret, no hash repeats, and the published leaf
+/// commits to the committed form the hashes make. Only then does this
+/// member check its own entry: its ciphertext decapsulates and the hash at
+/// its index is its key's. So a refusal from the second half
+/// ([`MultisigReceiveError::reach`] is [`RefusalReach::ThisMember`]) is
+/// one where the group can still spend the output and this member cannot
+/// sign for it (R-35).
+///
+/// `group_combined_ss` is the group KEM secret recovered for this output,
+/// and `published_leaf` the output's `0x07` entry. Crate-private: a wallet
+/// receives a group output through
+/// [`crate::multisig_receive::receive_group_output`], whose receipt only
+/// this crate can make.
 ///
 /// # Errors
 ///
 /// [`MultisigReceiveError`], naming the first check that failed.
-pub fn open_multisig_entry(
+pub(crate) fn open_multisig_entry(
     group_combined_ss: &[u8; 64],
     output_index: u64,
     member: &MultisigMemberView<'_>,
@@ -366,6 +429,8 @@ pub fn open_multisig_entry(
     if entry.n != n || member.member_index >= n {
         return Err(MultisigReceiveError::GroupSize);
     }
+
+    // --- The group's checks: every member reaches the same verdict. ---
 
     let key = derive_multisig_key_hashes_key(group_combined_ss, output_index);
     let plaintext = Zeroizing::new(
@@ -401,6 +466,16 @@ pub fn open_multisig_entry(
         }
     }
 
+    let committed = MultisigCommittedForm::new(member.m_required, std::mem::take(&mut *key_hashes))
+        .map_err(|_| MultisigReceiveError::GroupSize)?;
+    let leaf = pqc_leaf_commitment(group_combined_ss, output_index, &committed.to_bytes())
+        .map_err(|_| MultisigReceiveError::LeafMismatch)?;
+    if !bool::from(leaf.entry_bytes().ct_eq(published_leaf)) {
+        return Err(MultisigReceiveError::LeafMismatch);
+    }
+
+    // --- This member's own entry: the group can spend the output either way. ---
+
     let member_ss = recover_combined_ss(
         &member.member_kem_secret.x25519,
         &member.member_kem_secret.ml_kem,
@@ -411,16 +486,8 @@ pub fn open_multisig_entry(
     let (member_pk, _member_sk) = derive_multisig_member_keypair(&member_ss.0)
         .map_err(|_| MultisigReceiveError::MemberDecap)?;
     let own_hash = multisig_key_hash(member.network, &member_pk);
-    if !bool::from(own_hash.ct_eq(&key_hashes[usize::from(member.member_index)])) {
+    if !bool::from(own_hash.ct_eq(&committed.key_hashes()[usize::from(member.member_index)])) {
         return Err(MultisigReceiveError::MemberKeyHash);
-    }
-
-    let committed = MultisigCommittedForm::new(member.m_required, std::mem::take(&mut *key_hashes))
-        .map_err(|_| MultisigReceiveError::GroupSize)?;
-    let leaf = pqc_leaf_commitment(group_combined_ss, output_index, &committed.to_bytes())
-        .map_err(|_| MultisigReceiveError::LeafMismatch)?;
-    if !bool::from(leaf.entry_bytes().ct_eq(published_leaf)) {
-        return Err(MultisigReceiveError::LeafMismatch);
     }
     Ok(committed)
 }
@@ -638,15 +705,13 @@ impl GroupSpendSecrets {
     /// `C = z·G + amount·H` (R-27).
     #[must_use]
     pub fn commitment_opens(&self, commitment: &[u8; 32], amount: u64) -> bool {
-        Option::<Scalar>::from(Scalar::from_canonical_bytes(*self.commitment_mask))
-            .map(Zeroizing::new)
-            .is_some_and(|mask| {
-                Commitment::new(*mask, amount)
-                    .calculate()
-                    .compress()
-                    .to_bytes()
-                    == *commitment
-            })
+        canonical_secret_scalar(&self.commitment_mask).is_some_and(|mask| {
+            Commitment::new(*mask, amount)
+                .calculate()
+                .compress()
+                .to_bytes()
+                == *commitment
+        })
     }
 
     /// The leaf commitment's blind `r`, the prover's witness.

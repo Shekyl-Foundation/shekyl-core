@@ -3,7 +3,7 @@
   "chain": "small",
   "plan": {
     "path": "rust/shekyl-chain-forge/plans/small.toml",
-    "sha256": "567b5b351bd8b5ca6a8d609ac1bc0168c5eb5ecd1b5f716d852d69eb7744f2dc"
+    "sha256": "584ed59dc48eaeedba5523ff51e607f00ab9ec76f6977d34812bd72885d370ea"
   },
   "seed": "4caafe22ad997dbcdf53d5a74394c7d9f594482231d080f2e43bb364170cdf9d",
   "network": "regtest",
@@ -14,12 +14,12 @@
     "fixed_difficulty": 1,
     "block_seconds": 1
   },
-  "corpus_format_version": 4,
-  "blocks": 1507,
-  "tip_height": 1504,
+  "corpus_format_version": 5,
+  "blocks": 1508,
+  "tip_height": 1505,
   "transactions": 292,
-  "corpus_sha256": "241beb8e57896cbd5b989da42365b8150982b840c86e79298280cf816db4bc72",
-  "trace_sha256": "04bd05cb99c8165464943fa5341aefaa4e2357c97f1bd9a7000f125aa15f6939",
+  "corpus_sha256": "70c9b68a22bfb946ed956423f58b12fd39f9d4c3bfa187d402baecb8a67aafd8",
+  "trace_sha256": "c92a4a46f737b9eb88a7c9544b2b37e2f357aa4af0bb1d03d3cc5d545b0f9ed8",
   "events": [
     {
       "name": "first-spend-2in",
@@ -52,11 +52,17 @@
       "record": 1500
     },
     {
-      "name": "rewound-depth-2",
+      "name": "reorg-shallow",
       "height": 1504,
-      "branch": "main",
-      "record": 1507
+      "branch": "alt:1",
+      "record": 1506
     }
   ],
-  "switches": []
+  "switches": [
+    {
+      "at_record": 1506,
+      "fork_height": 1501,
+      "depth": 2
+    }
+  ]
 }

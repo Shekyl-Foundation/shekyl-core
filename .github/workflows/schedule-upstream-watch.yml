@@ -1,0 +1,37 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The schedule of upstream-watch.yml: the weekly read of upstream commits and
+# releases since the reviewed ones, on dev.
+#
+# A scheduled workflow runs from the default branch only, so a schedule in
+# upstream-watch.yml itself would run main's copy of it over main's tree, whose
+# rust/UPSTREAM_WATCH.toml lags dev's. This file holds the cron and nothing
+# else, and calls upstream-watch.yml at `@dev`, so the watch reads dev, where
+# pins move and reviews are recorded, under dev's own copy of the body. There
+# is no main call. The job is named for its branch, and grants every
+# permission the body's jobs ask for: a call is the ceiling of what the body
+# can do. scripts/ci/check_scheduled_callers.py holds this file to the body.
+
+name: schedule/upstream-watch
+
+on:
+  schedule:
+    # Weekly, Monday 04:41 UTC.
+    - cron: "41 4 * * 1"
+
+# Each call is granted what its body asks for, below; nothing here runs.
+permissions: {}
+
+jobs:
+  dev:
+    name: dev
+    permissions:
+      contents: read
+    uses: Shekyl-Foundation/shekyl-core/.github/workflows/upstream-watch.yml@dev
+    with:
+      branch: dev
+      cadence: weekly
+    secrets: inherit

@@ -56,7 +56,7 @@ at close):
 - Market exclusion is a **shape rule**: `market_member_at_epoch` early-returns
   on the holdings-kind byte (E-2, `ARCHIVAL_CONSENSUS_STATE.md` §3.3).
   Identity is never read by the market gate
-  (`FOUNDATION_GENESIS_IDENTITY_SET.md` §2 factored rule, RULING 2026-07-19).
+  (RULING 2026-07-19; its record, `../completed/FOUNDATION_GENESIS_IDENTITY_SET.md`, is RETIRED 2026-12-09).
 - Slash side is live for CompleteTree — not exempt
   (`ARCHIVAL_CHALLENGE_MECHANISM.md` §6, closed 2026-08-07).
 - A foundation record's holdings cannot change — and since 2026-09-20
@@ -241,7 +241,9 @@ stale summary would silently omit owed shards, is the one that earns its
 keep). A production enumeration authority would be a second representation of
 one fact, which is what D-1 rejected.
 
-**Q-5 — No serve-time off-switch: confirmed deliberate; the exit is Release.**
+**Q-5 — No serve-time off-switch: confirmed deliberate; the exit is Release.
+AMENDED 2026-12-10 by [`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md) SV-Q5:
+a persisted stop ends serving before the bond's Release.**
 *(Ruled 2026-08-15, R3; verified at source.)* `verify_release_bond_post`
 (`bond_post.rs:571-586`) is holdings-kind-blind: a CompleteTree record releases
 under the same rules as any P. **Serving follows the bond**: bonded means
@@ -252,6 +254,22 @@ Named residue: the prune-disabled flag survives release (one-way), so a former
 foundation node's store retains everything after a clean exit —
 over-retention, conservative, harmless; the clear-path reopen criterion on the
 setter owns it.
+
+*Amendment, SV-Q5 (Rick, 2026-12-09; built 2026-12-10).* "Serving follows the
+bond" no longer holds to the Release. `unstake` persists a stop, then shuts the
+persona's host down; the wallet posts the Release itself once CEN-J16 admits it
+(`RELEASE_COOLDOWN_EPOCHS` past the last-served epoch, slashes settled through
+it), then drains. The unserved epochs between the stop and the Release are the
+ones `release_cooldown.rs`'s ratified guarantee already treats as exit-forgiven:
+unserved, earning nothing, with slashability ending at the Release's connect.
+The stop is not a serve-time off-switch in the sense ruled out above: the
+wallet carries it through to the Release, so an open wallet never leaves the
+persona bonded and unserving past the window. A wallet closed after `unstake`
+posts no Release until it reopens; until then the persona is bonded and
+unserving, exactly as for any closed staking wallet, and an unserved epoch
+past the window is slashed at its deadline. The stop adds no exposure a
+closed wallet does not already carry. The text above is kept as the ruling of
+2026-08-15.
 
 **AF-1 (slice-3 agent finding, ruled R5) — `PostureMismatch` omitted; the
 brief's oracle did not exist.** Nothing posture-shaped is durable wallet-side
@@ -370,7 +388,7 @@ inside the m-of-n window (nothing to reinstate — the node just resumes serving
 crossing the window slashes; for a CompleteTree record the slash **demotes**
 to market kind with holdings cleared and collateral taken; from there
 **Reinstate** reinstates as a market participant, or continued failure degrades
-out entirely. Return to CompleteTree posture is a **fresh foundation bond
+out entirely. Return to CompleteTree posture is a **fresh `CompleteTree` bond
 under a new persona** (`RecordExists` blocks the slot). The
 `ARCHIVAL_CONSENSUS_STATE.md` "CompleteTree resume" phrasing was drift and is
 corrected.
@@ -398,7 +416,12 @@ corrected.
    holdings-kind-blind (`bond_post.rs:571-586`), so a CompleteTree record
    releases under exactly the rules every other P does. There is deliberately
    no way to stop serving while *remaining* bonded: that state is the silent
-   slash this round exists to make unreachable. **Residue, accepted and
+   slash this round exists to make unreachable. *(AMENDED 2026-12-10, SV-Q5:
+   `unstake`'s persisted stop ends serving and always leads to the Release,
+   which the wallet posts once CEN-J16 admits it; while the wallet is open the
+   unserved interval is the cooldown's exit-forgiven window. A wallet closed
+   after the stop is bonded and unserving like any closed staking wallet. See
+   the Q-5 amendment in §3.)* **Residue, accepted and
    named:** the prune-disabled flag survives the release, so a former
    foundation node's store keeps retaining everything after a clean exit. That
    is over-retention — it costs disk and nothing else — and it fails in the
@@ -410,14 +433,19 @@ corrected.
    serving host from it (fail-closed at open; see the F-3 retraction in §2 for
    the three call sites and why their asymmetry is correct). No local setting
    can create, change, or suppress the posture — only bond lifecycle events
-   can.
+   can. *(AMENDED 2026-12-10, SV-Q5: the persisted bond record and a persisted
+   stop together decide it. A bonded persona serves at open unless the record
+   holds its stop, and `unstake` writing that stop is a bond lifecycle event:
+   the first step of the exit, which the wallet carries through Release and
+   drain. Which one bonded persona serves at open is SV-Q4's rule,
+   `SINGLE_STAKE_ENTRY.md` §2.)*
 5. **The host still never chooses its own duty:** the prefix arm is reported
    by the pinner, same as the list arm — the `ServeSet` no-public-constructor
    rule is preserved.
 
 ---
 
-## 5. D-4 warning text (verbatim; the served string)
+## 5. D-4 warning text (verbatim; the served string) — item 5 REJECTED 2026-12-09
 
 This text is the body of `-29506 STAKE_FOUNDATION_UNACKNOWLEDGED` and what the
 CLI prints before it will accept the typed phrase. It is single-sourced as
@@ -428,11 +456,12 @@ so the contract and the served string cannot drift.
 > This bond declares your node a whole-corpus archival backstop. It is not a staking product:
 > **1. It never earns.** CompleteTree holdings are excluded from the reward market by holdings shape, permanently. This is not a phase or a promotion path.
 > **2. The obligation grows forever.** You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
-> **3. The penalty side is fully live.** You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh foundation bond under a new persona.
+> **3. The penalty side is fully live.** You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh CompleteTree bond under a new persona.
 > **4. Capital is locked at zero yield.** The bond floor is nominal, but it is collateral against the largest possible obligation.
-> **5. Durability credit is genesis-gated.** Unless your identity is in the genesis foundation enumeration, this node also receives no durability_count credit — it is a pure donation to the network. Donations are welcome and genuinely valuable; they are simply not compensated.
 > To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 > CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.
+
+The warning had a fifth item, "durability credit is genesis-gated", which **was REJECTED on 2026-12-09 (Rick)** with the genesis foundation enumeration it described: no identity is enumerated at genesis, and a `CompleteTree` bond on chain is the whole listing (decision log 2026-12-09). No code ever implemented the gate.
 
 ---
 
@@ -512,7 +541,7 @@ wired** (the request path was unchanged; `StoreShardProvider`'s per-read
 `Ok(None)` stays the live servability authority — the brief's halt condition,
 honored by stopping there). `ReportedSet::CompleteTreePrefix { frozen_count,
 declaration }` carries no pin outcomes; the freeze-lag window is documented at
-the variant. A `frozen_count = 0` prefix witness mints: the genesis foundation
+the variant. A `frozen_count = 0` prefix witness mints: a Foundation seed
 node starts empty and grows.
 
 ### Slice 3 — Engine (#489)
@@ -552,7 +581,7 @@ The §9.1 amendment at its definition site; the `ARCHIVAL_CONSENSUS_STATE.md`
 F-2 correction; the FOLLOWUPS sweep (the `first_stake` hardcode item closed as
 discharged-by-deletion, with its live remainder carried forward); the
 shard-assignment, F5-inheritance, and rule-35 follow-on entries; the
-`IMPLEMENTATION_INDEX.md` row (rule 94) and `CHANGELOG.md`; and this document.
+`IMPLEMENTATION_INDEX.md` row (rule 194) and `CHANGELOG.md`; and this document.
 
 ---
 
@@ -628,7 +657,7 @@ Rule 15 (hardcode deleted before genesis), Rule 21 (reopen criteria: flag
 clear path; alarm thresholds), Rule 22 (Market refusal is typed with a named
 remedy, not a silent deferral), Rule 35 (the password-copy gap, found and
 shelved with instruments rather than half-fixed), Rule 36 (no secret handling
-introduced), Rule 76 (the disk threshold is provisioned against the stated
+introduced), Rule 176 (the disk threshold is provisioned against the stated
 device floor), Rule 80/82 (warning UX; typed refusals name remedies; a
 disarmed check never renders as healthy), Rule 81 (deferred with the
-assignment round), Rule 91 (docs last), Rule 94 (index entry).
+assignment round), Rule 91 (docs last), Rule 194 (index entry).

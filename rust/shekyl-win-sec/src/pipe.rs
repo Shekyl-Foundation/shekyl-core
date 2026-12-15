@@ -56,7 +56,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
@@ -178,6 +178,24 @@ impl OwnerOnlyPipeListener {
         let owner = current_user_sid()?;
         let logon = current_logon_sid()?;
         let descriptor = OwnerOnlyDescriptor::new(&owner, &logon)?;
+        let first = create_instance(&name, &descriptor, true).map_err(PipeBindError::Create)?;
+        Ok(Self {
+            name,
+            descriptor,
+            waiting: Some(first),
+            live: Arc::new(AtomicUsize::new(0)),
+        })
+    }
+
+    /// [`Self::bind`] at Low integrity, for a test only
+    /// ([`OwnerOnlyDescriptor::low_label_for_testing`]): a stand-in that a
+    /// client's peer check refuses after it opens, so the test can count
+    /// the connections made to something that is not this account's node.
+    #[cfg(feature = "test-utils")]
+    pub fn bind_low_label_for_testing(name: String) -> Result<Self, PipeBindError> {
+        let owner = current_user_sid()?;
+        let logon = current_logon_sid()?;
+        let descriptor = OwnerOnlyDescriptor::low_label_for_testing(&owner, &logon)?;
         let first = create_instance(&name, &descriptor, true).map_err(PipeBindError::Create)?;
         Ok(Self {
             name,
@@ -317,6 +335,7 @@ impl AsyncWrite for ConnectedPipe {
 /// Every instance gets the same descriptor — the DACL and label are
 /// per-instance on Windows, so setting them once on the first would leave
 /// every later instance at the OS default.
+#[allow(unsafe_code)]
 fn create_instance(
     name: &str,
     descriptor: &OwnerOnlyDescriptor,
@@ -361,11 +380,9 @@ impl fmt::Display for DialError {
         match self {
             Self::Sid(e) => write!(f, "could not identify this process for the peer check: {e}"),
             Self::NotFound => f.write_str("no wallet RPC pipe is listening at the expected name"),
-            Self::Busy => write!(
-                f,
-                "the wallet RPC pipe is busy and did not free up within {} ms",
-                BUSY_WAIT_MS * BUSY_RETRIES
-            ),
+            Self::Busy => {
+                f.write_str("the wallet RPC pipe stayed busy for as long as the dial could wait")
+            }
             Self::Open(e) => write!(f, "could not open the wallet RPC pipe: {e}"),
             // The peer check's own message already names the property and
             // the remedy (rule 82); wrapping it would bury that.
@@ -409,12 +426,16 @@ impl io::Write for VerifiedPipe {
     }
 }
 
-/// How long one `WaitNamedPipe` blocks when every instance is busy.
+/// How long a dial with no deadline of its own waits, in all, for a busy
+/// pipe. Busy is a time, never a count of waits: the server keeps one spare
+/// instance, and each instance that frees releases every waiting client at
+/// once, of whom one gets in. A wallet's concurrent calls are such clients,
+/// and one of them can lose many rounds within a second (16 clones of one
+/// wallet asking together, on a Windows host).
+const BUSY_WAIT: Duration = Duration::from_secs(15);
+/// The longest one `WaitNamedPipe` blocks, so a wait never outlasts the
+/// dial's remaining time by much.
 const BUSY_WAIT_MS: u32 = 5_000;
-/// How many such waits before giving up. The in-process server keeps a
-/// spare instance listening at all times, so busy is a race between two
-/// concurrent clients of the same process, which the CLI never is.
-const BUSY_RETRIES: u32 = 3;
 
 /// Open the pipe at `name` and verify it **before** returning it.
 ///
@@ -433,6 +454,7 @@ pub fn open_verified_by(name: &str, deadline: Instant) -> Result<VerifiedPipe, D
     open_verified_checked(name, Some(deadline))
 }
 
+#[allow(unsafe_code)]
 fn open_verified_checked(name: &str, deadline: Option<Instant>) -> Result<VerifiedPipe, DialError> {
     let me = current_user_sid()?;
     let file = open_pipe_handle(name, deadline)?;
@@ -446,11 +468,14 @@ fn open_verified_checked(name: &str, deadline: Option<Instant>) -> Result<Verifi
     })
 }
 
-/// `CreateFile` on the pipe name, synchronous, with a bounded busy-wait:
-/// at most [`BUSY_RETRIES`] waits of [`BUSY_WAIT_MS`], none past `deadline`.
+/// `CreateFile` on the pipe name, synchronous, with a busy-wait bounded by
+/// time: until `deadline`, or [`BUSY_WAIT`] from now when there is none,
+/// each wait at most [`BUSY_WAIT_MS`]. A wait that ends with the pipe still
+/// busy is not the end: the dial tries again while time is left.
+#[allow(unsafe_code)]
 fn open_pipe_handle(name: &str, deadline: Option<Instant>) -> Result<File, DialError> {
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut busy_waits = 0;
+    let until = deadline.unwrap_or_else(|| Instant::now() + BUSY_WAIT);
     loop {
         // SAFETY: `wide` is NUL-terminated and outlives the call; every other
         // argument is a constant or null. No `FILE_FLAG_OVERLAPPED`, so the
@@ -478,32 +503,25 @@ fn open_pipe_handle(name: &str, deadline: Option<Instant>) -> Result<File, DialE
         let err = io::Error::last_os_error();
         match os_code(&err) {
             Some(ERROR_FILE_NOT_FOUND) => return Err(DialError::NotFound),
-            Some(ERROR_PIPE_BUSY) if busy_waits < BUSY_RETRIES => {
-                busy_waits += 1;
-                let wait_ms = match deadline {
-                    None => BUSY_WAIT_MS,
-                    Some(deadline) => {
-                        let left = deadline.saturating_duration_since(Instant::now());
-                        if left.is_zero() {
-                            return Err(DialError::Busy);
-                        }
-                        u32::try_from(left.as_millis())
-                            .unwrap_or(u32::MAX)
-                            .clamp(1, BUSY_WAIT_MS)
-                    }
-                };
+            Some(ERROR_PIPE_BUSY) => {
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(DialError::Busy);
+                }
+                let wait_ms = u32::try_from(left.as_millis())
+                    .unwrap_or(u32::MAX)
+                    .clamp(1, BUSY_WAIT_MS);
                 // SAFETY: `wide` as above. Blocks for at most `wait_ms`.
                 let freed = unsafe { WaitNamedPipeW(wide.as_ptr(), wait_ms) };
                 if freed == 0 {
                     let wait_err = io::Error::last_os_error();
-                    return Err(if os_code(&wait_err) == Some(ERROR_SEM_TIMEOUT) {
-                        DialError::Busy
-                    } else {
-                        DialError::Open(wait_err)
-                    });
+                    // Still busy when the wait ended: the loop reads the time
+                    // left. Any other failure is the open's.
+                    if os_code(&wait_err) != Some(ERROR_SEM_TIMEOUT) {
+                        return Err(DialError::Open(wait_err));
+                    }
                 }
             }
-            Some(ERROR_PIPE_BUSY) => return Err(DialError::Busy),
             _ => return Err(DialError::Open(err)),
         }
     }
@@ -526,6 +544,7 @@ fn os_code(err: &io::Error) -> Option<u32> {
 /// # Errors
 ///
 /// The operating system's, other than "nothing to cancel".
+#[allow(unsafe_code)]
 pub fn cancel_synchronous_io<T>(thread: &std::thread::JoinHandle<T>) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::ERROR_NOT_FOUND;

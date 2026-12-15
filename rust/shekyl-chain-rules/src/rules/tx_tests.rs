@@ -406,7 +406,7 @@ pub(crate) fn emission() -> Input {
     }
 }
 
-fn bond_post() -> Input {
+pub(crate) fn bond_post() -> Input {
     use shekyl_wire::{BondPost, BondPostKind, Holdings};
     Input::BondPost(Box::new(BondPost {
         hybrid_public_key: Vec::new(),

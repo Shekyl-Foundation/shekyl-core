@@ -19,8 +19,9 @@
 //! Stop is one path: chain sync is asked to stop, the RPC drains, the node
 //! is dropped (the network stops, the connector finishes its message and
 //! the store closes), and the managed Tor is torn down. The lock is
-//! released last. A refusal exits with 2, a runtime failure with 1, and a
-//! requested stop with 0.
+//! released then, and a service's presence last of all (RT-W14 §3.1). A
+//! refusal exits with 2, a runtime failure with 1, and a requested stop
+//! with 0.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -30,7 +31,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use shekyl_daemon_config::sections::{log_location_writable, DaemonConfig};
-use shekyl_daemon_config::{announce, marker, Lock, Platform, TABLE};
+use shekyl_daemon_config::{announce, marker, ConsoleSession, Lock, Platform, TABLE};
 use shekyl_options::{read_cli, Cli, Code, Diagnostic};
 use shekyl_runtime::{RuntimeBudget, ThreadName};
 use shekyl_spawn::owning::OwningConnection;
@@ -38,10 +39,18 @@ use shekyl_spawn::owning::OwningConnection;
 use shekyl_daemon_config::{load, Loaded};
 
 use crate::options::DaemonOptions;
-use crate::{help, levers, network, notify, signals, tor, verify};
+use crate::service::Starter;
+use crate::{help, levers, network, notify, stop, tor, verify};
 use shekyl_daemon_rpc::options::OptionsHandle;
 
 pub use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
+
+/// Whether `cli` gave `session`. The name is the table's.
+fn gave(cli: &Cli, session: ConsoleSession) -> bool {
+    cli.given
+        .iter()
+        .any(|given| given.row.name == session.name())
+}
 
 /// One line for the operator. Help and version use standard output; a
 /// refusal or a failure uses standard error. A closed stream does not
@@ -146,9 +155,14 @@ pub type LoadStep = fn(Cli, &Platform) -> Result<Loaded, Vec<Diagnostic>>;
 
 /// The whole sequence, returning the exit status. `platform` is the
 /// account's and the machine's roots, so a test can run it without an
-/// account.
+/// account. On Windows a start with `service` runs under the service
+/// manager's dispatcher (RT-W14 D1).
 #[must_use]
 pub fn main(args: &[OsString], platform: &Platform) -> i32 {
+    #[cfg(windows)]
+    if crate::service::answers_the_service_manager(args) {
+        return crate::service::serve(args, platform);
+    }
     main_loading(args, platform, load)
 }
 
@@ -161,8 +175,24 @@ pub fn main(args: &[OsString], platform: &Platform) -> i32 {
 #[must_use]
 pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i32 {
     // Before any handler: what this process can know about an inherited
-    // ignore. On Unix that is `SIGINT`'s disposition.
-    let interrupt = signals::InheritedInterrupt::at_start();
+    // ignore. On Unix those are `SIGINT`'s and `SIGHUP`'s dispositions.
+    sequence(
+        args,
+        platform,
+        load,
+        &Starter::console(shekyl_process::stop::Inherited::at_start()),
+    )
+}
+
+/// The sequence, reporting to `starter` as it goes: a step of the start,
+/// the node reachable, a step of the stop.
+pub(crate) fn sequence(
+    args: &[OsString],
+    platform: &Platform,
+    load: LoadStep,
+    starter: &Starter,
+) -> i32 {
+    let inherited = starter.inherited();
     let mut end = StartEnd::Stderr;
     let (program, rest) = match args.split_first() {
         Some((p, rest)) => (p.clone(), rest.to_vec()),
@@ -173,6 +203,11 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         Ok(cli) => cli,
         Err(ds) => return end.refuse(&ds),
     };
+    // A Windows service has no standard error anyone reads: until the
+    // configuration names its log file, a refusal goes to the default one.
+    if let Some(log) = starter.early_log(&cli, platform) {
+        end = StartEnd::LogFile(log);
+    }
     // The owning connection, adopted before anything else this process does
     // (IG-Q106): close-on-exec or not inheritable before any child can be
     // spawned, so none holds a copy that outlives the daemon.
@@ -195,14 +230,14 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // The build identity, from the one home every binary reads (DC-Q20).
     let release_name = shekyl_version::RELEASE_NAME;
     let version_full = shekyl_version::VERSION_FULL;
-    if cli.given.iter().any(|g| g.row.name == "help") {
+    if gave(&cli, ConsoleSession::Help) {
         print!(
             "{}",
             help::render(&TABLE, &program, release_name, version_full)
         );
         return 0;
     }
-    if cli.given.iter().any(|g| g.row.name == "version") {
+    if gave(&cli, ConsoleSession::Version) {
         tell(
             &mut std::io::stdout(),
             &format!(
@@ -229,6 +264,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     if !config.session.verify {
         end = StartEnd::LogFile(config.logging.file.clone());
     }
+    starter.step();
 
     // The walk (IG-Q59): every refusal a start makes before it creates
     // anything, with nothing created. The check prints its verdict and
@@ -241,6 +277,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         return verify::accept(&resolved, &config_file, &config, &walked.warnings);
     }
     let network_id = walked.network_id;
+    starter.step();
 
     // The lock, the marker (read again under the lock, written when
     // absent), the log location.
@@ -248,6 +285,23 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         Ok(l) => l,
         Err(d) => return end.refuse(&[d]),
     };
+    // Every store is checked read-only before anything is written: the
+    // marker, the RPC channel's files, and the stores themselves (a writable
+    // redb open rewrites the file's header even when nothing else changes).
+    // A start a store refuses on its file leaves every store, the marker and
+    // the RPC channel's files as it found them. The two things it does write
+    // are this lock, which must be held for the check to mean anything, and
+    // the refusal itself, in the log the configuration names. Each refusal
+    // ends as its open's would. The console key's reset
+    // opens no node store, so it is not held to theirs.
+    if !config.session.console_key_reset {
+        if let Err(error) = shekyl_node::Node::preflight(&config) {
+            return end.fail(format!("the node did not start: {error}"));
+        }
+        if let Err(e) = shekyl_daemon_rpc::channel::check_store(&config.data_dir) {
+            return end.rpc_fault(e, &config.data_dir, "the RPC channel cannot start");
+        }
+    }
     // A marker written on storage the daemon does not support is logged once
     // the logger runs, below (Rick, 2026-11-19).
     let marker_unconfirmed = match marker::check_or_write(&lock, network, network_id) {
@@ -278,6 +332,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     if let Err(d) = log_location_writable(&config.logging.file) {
         return end.refuse(&[d]);
     }
+    starter.step();
 
     // Logging, from its section; then the announcements, to standard error
     // and the log file whatever the level (IG-14).
@@ -297,7 +352,7 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     announced.rest.extend(mining_notice(&config));
     announced
         .rest
-        .extend(interrupt.line(owning.is_some()).map(str::to_owned));
+        .extend(stop::notice(inherited, owning.is_some()));
     announced.rest.extend(
         walked
             .owner_socket
@@ -324,6 +379,17 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         );
     }
 
+    // This computer's service node for the network, before anything opens:
+    // a run-as-me default daemon does not start beside one (RT-16; RT-W14
+    // D5), and once running it watches for one, below.
+    let beside = crate::side_by_side::presence_at(&config, platform);
+    if let Some(refusal) = beside
+        .as_ref()
+        .and_then(|at| crate::side_by_side::refusal(at, network))
+    {
+        return end.refuse(&[refusal]);
+    }
+
     // The RPC's runtime and the owner's leg, dialled and bound before the
     // node opens: a second daemon of this account, network and instance
     // refuses here, with nothing opened (`RPC_CHANNEL.md` §7.1). The RPC
@@ -332,12 +398,14 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // first start, its enrolled set, a service's console key (RT-O34).
     let channel = shekyl_daemon_rpc::channel::ChannelSetup {
         data_dir: config.data_dir.clone(),
-        network_id,
+        network,
         service: config.run_mode == shekyl_daemon_config::RunMode::Service,
         service_rendezvous: walked.service_rendezvous.clone(),
         instance: config.rpc.instance.clone(),
     };
-    let prepared = match shekyl_daemon_rpc::run::prepare(
+    // A service's presence is bound here, saying "starting", and held to
+    // the end of the teardown: released after the store has closed.
+    let (prepared, presence) = match shekyl_daemon_rpc::run::prepare(
         walked
             .owner_socket
             .as_ref()
@@ -352,7 +420,13 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         Err(shekyl_daemon_rpc::run::PrepareError::Channel(e)) => {
             return end.rpc_fault(e, &config.data_dir, "the RPC channel cannot start");
         }
+        Err(shekyl_daemon_rpc::run::PrepareError::Presence(e)) => return end.fail(e),
     };
+    // Held to the end of the run, however it ends. Declared before the
+    // node, so the node, and its store, close first.
+    let held = HeldToTheEnd { lock, presence };
+
+    starter.step();
 
     // The settlement schedule, armed before the node whose first epoch
     // arithmetic would latch it exists; a value the owner refuses is the
@@ -371,7 +445,33 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // The managed Tor's inbox, before the node: the network publishes into
     // it from its first value (`TOR_SUPERVISOR.md` §5). The supervisor
     // starts on it once the node is open.
-    let (tor_inbox, tor_feeds) = tor::prepare();
+    let (tor_inbox, tor_feeds) = tor::prepare(walked.persistent_onion);
+    // The supervision runtime, before the store opens. The side-by-side
+    // watch runs on it during the open, which is a repair as long as the
+    // file: a service that appears then is already a stop when the open
+    // returns, rather than after another watch period. The stop streams
+    // live on `shekyl-process`'s `shekyl-stops` thread. This runtime keeps
+    // the name `shekyld-signals`: TOR_SUPERVISOR.md §10 (TSR-M15) measured
+    // it under that name, and the latch wait still runs here.
+    stop::install_dispositions();
+    let budget = RuntimeBudget {
+        workers: NonZeroUsize::MIN,
+        blocking: NonZeroUsize::MIN,
+    };
+    let name = ThreadName::new("shekyld-signals").expect("a non-empty name");
+    let pool = match shekyl_runtime::runtime(budget, &name) {
+        Ok(p) => p,
+        Err(e) => {
+            return end.fail(format!("the supervision runtime could not start: {e}"));
+        }
+    };
+    // `own` clears a latched stop, so the watch starts after it: a stop the
+    // watch latches during the open is this start's.
+    if let Err(e) = stop::own(pool.handle(), inherited) {
+        pool.shutdown_background();
+        return end.fail(format!("the stop triggers could not be owned: {e}"));
+    }
+    let _beside_watch = beside.map(|at| crate::side_by_side::watch(&pool, at, network));
     // The node, after the marker (DX-Q6): the store, ingest, the pool,
     // chain sync, and the network built from the plan (§2). The network's
     // ban file entries are applied before its first accept, and its
@@ -383,12 +483,18 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
         // `SHEKYL_VERSION_IS_RELEASE`, the constant the version string is
         // built from. `debug_assertions` is not that flag (FLIP-Q3).
         release_build: shekyl_version::IS_RELEASE,
-        request_stop: Arc::new(signals::request_stop),
+        request_stop: Arc::new(stop::request_stop),
         plan: network::plan(&config, network_id),
         supervisor: Some(tor_feeds),
+        // The open of a store the last stop did not close is a repair
+        // as long as the file; under the service manager its work is the
+        // start's checkpoints.
+        progress: starter.store_progress(),
     }) {
         Ok(node) => node,
         Err(error) => {
+            drop(_beside_watch);
+            pool.shutdown_background();
             return end.fail(format!("the node did not start: {error}"));
         }
     };
@@ -398,29 +504,16 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     // the same stop would run twice.
     if config.mine.start {
         if let Err(refused) = node.mining().start(None) {
+            drop(_beside_watch);
+            pool.shutdown_background();
             return end.fail(format!("the miner did not start: {refused}"));
         }
     }
     for bound in &node.network().listening().clearnet {
         tracing::info!(target: "global", "clearnet bound to {bound}");
     }
+    starter.step();
 
-    // The one signal owner, on a runtime of its own.
-    signals::install_dispositions();
-    let budget = RuntimeBudget {
-        workers: NonZeroUsize::MIN,
-        blocking: NonZeroUsize::MIN,
-    };
-    let name = ThreadName::new("shekyld-signals").expect("a non-empty name");
-    let pool = match shekyl_runtime::runtime(budget, &name) {
-        Ok(p) => p,
-        Err(e) => {
-            return end.fail(format!("the signal owner's runtime could not start: {e}"));
-        }
-    };
-    if let Err(e) = signals::own(pool.handle(), interrupt) {
-        return end.fail(format!("the stop triggers could not be owned: {e}"));
-    }
     // The options handle: the resolved values, the runtime rows' owners
     // behind the RPC's two methods (§2.7). The link rows reach the
     // network's gate.
@@ -435,12 +528,16 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     let ready = match owning.map(watch_owning_connection).transpose() {
         Ok(ready) => ready,
         Err(e) => {
+            drop(_beside_watch);
+            pool.shutdown_background();
             return end.fail(format!("the owning connection could not be watched: {e}"));
         }
     };
-    let status = supervise(&config, &pool, options, node, tor_inbox, prepared, ready);
+    let status = supervise(
+        &config, &pool, options, node, tor_inbox, prepared, held, ready, starter,
+    );
+    starter.stopping();
     pool.shutdown_background();
-    drop(lock);
     // Last: every sink is a queue, and the lines logged up to here (the
     // stop's own included) reach it before the process exits. Bounded: a
     // stalled sink costs at most the flush's deadline, and nothing is said
@@ -450,17 +547,36 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     status
 }
 
+/// What a run holds to its very end, however it ends: the data directory's
+/// lock, and a service's presence, released in that order, after the node
+/// and its store have closed (RT-W14 §3.1; Rick, 2026-12-14: the presence
+/// is the last thing released, after the store closes and the record is
+/// removed). Fields drop in declaration order.
+pub(crate) struct HeldToTheEnd {
+    #[allow(
+        dead_code,
+        reason = "held for its drop: the kernel keys the lock to the open file"
+    )]
+    pub(crate) lock: Lock,
+    pub(crate) presence: shekyl_daemon_rpc::run::PresenceHold,
+}
+
 /// A stop was requested, or a task the node owns ended on its own. Owned
 /// for the report: the fatal arm holds the fault's words, and the wait
 /// moves the value out to where the report is made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RunWait {
-    /// [`signals::stop_requested`] resolved with this cause.
-    StopRequested(signals::StopCause),
+    /// [`stop::stop_requested`] resolved with this cause.
+    StopRequested(stop::StopCause),
     /// A task the node owns ended on its own ([`shekyl_node::Node::ended`]):
     /// the daemon would stay up and never sync, or never connect a block,
     /// so it stops and exits failed.
     NodeEnded(shekyl_node::NodeEnd),
+    /// The Tor supervisor ended on its own ([`tor::Supervisor::ended`]): the
+    /// daemon would stay up with no managed Tor, and with clearnet off no
+    /// network, answering every status ask "not ready". It stops and exits
+    /// failed.
+    TorEnded(tor::SupervisorEnd),
 }
 
 /// The run: the RPC's start, the notify driver, the managed Tor's start,
@@ -469,6 +585,10 @@ enum RunWait {
 /// The wait runs on `pool`. The teardown runs on this thread, outside any
 /// async context, because the RPC's stop blocks on its own runtime's drain
 /// and a runtime cannot be entered from inside another's `block_on`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the run's parts, each moved or borrowed once"
+)]
 fn supervise(
     config: &DaemonConfig,
     pool: &shekyl_runtime::Pool,
@@ -476,14 +596,16 @@ fn supervise(
     node: shekyl_node::Node,
     tor_inbox: tor::Prepared,
     prepared: shekyl_daemon_rpc::run::Prepared,
+    held: HeldToTheEnd,
     ready: Option<OwningConnection>,
+    starter: &Starter,
 ) -> i32 {
     // The RPC, bound before anything is announced as up. A refusal is a
     // failed start: the node is torn down the one way. The owner's socket
     // going stops the daemon through the one stop owner. The RPC asks the
     // supervisor for `daemon_status`'s Tor fields; its inbox is made
     // already, so an ask before the loop starts waits for it.
-    let gone: shekyl_daemon_rpc::run::OnRendezvousGone = Arc::new(signals::rendezvous_gone);
+    let gone: shekyl_daemon_rpc::run::OnRendezvousGone = Arc::new(stop::rendezvous_gone);
     let (rpc, refused) = match shekyl_daemon_rpc::run::start(
         &config.rpc,
         options,
@@ -503,27 +625,32 @@ fn supervise(
             Some(StartEnd::Logger.rpc_fault(fault, &config.data_dir, "the RPC did not start")),
         ),
     };
-    // The owner's leg is bound, served and published: the starting process
-    // may call. A failed write is that process gone, which the watch reports.
+    // The owner's leg is bound, served and published, and a service's
+    // record with it: the starting process, or any client of a service,
+    // may call. A failed write is that process gone, which the watch
+    // reports.
+    if rpc.is_some() {
+        starter.running();
+    }
     if let (Some(_), Some(mut ready)) = (&rpc, ready) {
         if let Err(e) = ready.write_ready() {
             tracing::debug!(target: "daemon", "the ready line was not written: {e}");
         }
     }
     // The notify runner, pushed from the chain's tip watch; its children
-    // run on the signal owner's runtime (§2.10).
+    // run on the supervision runtime (§2.10).
     let runner = Arc::new(notify::Runner::new(&config.notify, pool.handle().clone()));
     let notify_driver = pool.spawn(notify::drive_blocks(runner, node.tips()));
     // The supervisor starts with the node, under every `tor` setting. A
     // managed Tor starts with it, and the node does not wait for it:
     // clearnet, the listeners and the dialer are up already, and the
     // managed connector is parked until the supervisor publishes a route.
-    let supervisor = tor::begin(
+    let mut supervisor = tor::begin(
         tor_inbox,
         &config.tor,
         config.clearnet_on(),
         config.network.ports().p2p,
-        &config.data_dir,
+        tor::root(&config.data_dir, config.run_mode),
         pool.handle(),
         node.network().clone(),
     );
@@ -533,11 +660,11 @@ fn supervise(
     let mut preserve_status = rpc.is_some();
     if rpc.is_some() {
         let mut ended = node.ended();
-        let wait = pool.block_on(run_or_stop(&mut ended));
+        let wait = pool.block_on(run_or_stop(&mut ended, &mut supervisor));
         note_run(&mut preserve_status, wait);
     }
     notify_driver.abort();
-    let status = finish(pool, supervisor, rpc, preserve_status, node);
+    let status = finish(pool, supervisor, rpc, preserve_status, node, held, starter);
     exit_status(refused, status)
 }
 
@@ -548,10 +675,12 @@ fn exit_status(refused: Option<i32>, teardown: i32) -> i32 {
     refused.unwrap_or(teardown)
 }
 
-/// The teardown: chain sync is asked to stop, the RPC drains, the node is
-/// dropped (its network stops, the connector finishes its message and the
-/// store closes) while the managed Tor is torn down (`TOR_SUPERVISOR.md`
-/// §1, DX-Q6). Returns the exit status.
+/// The teardown: a service's presence says "stopping", chain sync is asked
+/// to stop, the RPC drains, the node is dropped (its network stops, the
+/// connector finishes its message and the store closes) while the managed
+/// Tor is torn down (`TOR_SUPERVISOR.md` §1, DX-Q6), and last the data
+/// directory's lock and a service's presence are released
+/// ([`HeldToTheEnd`]). Returns the exit status.
 ///
 /// The last line the stop logs names how long the node took to close.
 /// The stop path reports on itself: a store on a slow disk once held the
@@ -564,21 +693,31 @@ fn finish(
     rpc: Option<shekyl_daemon_rpc::run::Running>,
     preserve_status: bool,
     node: shekyl_node::Node,
+    held: HeldToTheEnd,
+    starter: &Starter,
 ) -> i32 {
+    // Before the record goes, and a refused start's teardown too.
+    held.presence.stopping();
     // Before the network closes. The owner's end reads a stop that is
     // already asked as a stop; a port dropped first would be a failure.
+    starter.stopping();
     node.request_sync_stop();
     if let Some(rpc) = rpc {
         rpc.stop();
     }
+    starter.stopping();
     let closing = std::time::Instant::now();
     drop(node);
     let closed_in = closing.elapsed();
+    starter.stopping();
     let managed = supervisor.managed();
     pool.block_on(supervisor.shutdown());
     if managed {
         tracing::info!(target: "global", "the managed Tor was torn down");
     }
+    // Last: the lock, then a service's presence, once the store has closed
+    // and the record is removed (RT-W14 §3.1; Rick, 2026-12-14).
+    drop(held);
     tracing::info!(
         target: "daemon",
         "the node closed in {closed_in:?}; the daemon exits"
@@ -590,18 +729,25 @@ fn finish(
     }
 }
 
-/// A stop request, or a task the node owns ending on its own.
+/// A stop request, a task the node owns ending on its own, or the Tor
+/// supervisor ending on its own.
 ///
-/// Only this wait reads the node's end watch. Teardown asks chain sync's
-/// owner to stop before the network closes, and a task that was asked to
-/// stop does not report, so this wait is not polled while the node is
-/// dropped. A reported end is read before a stop request: the node's
-/// tasks are stopped only in the teardown, so a stop cannot cause one.
-async fn run_or_stop(ended: &mut watch::Receiver<Option<shekyl_node::NodeEnd>>) -> RunWait {
+/// Only this wait reads the node's end watch and the supervisor's end.
+/// Teardown asks chain sync's owner to stop before the network closes, and
+/// a task that was asked to stop does not report, so this wait is not
+/// polled while the node is dropped; the supervisor is stopped after it, so
+/// its stop is never read as an end. A reported end is read before a stop
+/// request: the node's tasks and the supervisor are stopped only in the
+/// teardown, so a stop cannot cause one.
+async fn run_or_stop(
+    ended: &mut watch::Receiver<Option<shekyl_node::NodeEnd>>,
+    supervisor: &mut tor::Supervisor,
+) -> RunWait {
     tokio::select! {
         biased;
         end = node_ended(ended) => RunWait::NodeEnded(end),
-        cause = signals::stop_requested() => RunWait::StopRequested(cause),
+        end = supervisor.ended() => RunWait::TorEnded(end),
+        cause = stop::stop_requested() => RunWait::StopRequested(cause),
     }
 }
 
@@ -622,27 +768,32 @@ async fn node_ended(
     }
 }
 
-/// Record what the wait returned: a stop, or a node task's own end, which
-/// stops the daemon through the one stop owner and makes its exit a
-/// failure.
+/// Record what the wait returned: a stop, or a node task's or the Tor
+/// supervisor's own end, which stops the daemon through the one stop owner
+/// and makes its exit a failure.
 fn note_run(preserve_status: &mut bool, wait: RunWait) {
     match wait {
         RunWait::StopRequested(cause) => {
-            if matches!(cause, signals::StopCause::Fatal(_)) {
+            if cause.fails_the_exit() {
                 *preserve_status = false;
             }
             deliver(stop_report(cause));
         }
         RunWait::NodeEnded(end) => {
-            deliver(stop_report(signals::StopCause::Fatal(end.clone())));
-            signals::fatal(end);
+            deliver(stop_report(stop::StopCause::Fatal(end.clone())));
+            stop::fatal(end);
+            *preserve_status = false;
+        }
+        RunWait::TorEnded(end) => {
+            deliver(stop_report(stop::StopCause::TorEnded(end.clone())));
+            stop::tor_ended(end);
             *preserve_status = false;
         }
     }
 }
 
 /// What the operator is told about one stop. The match is the whole
-/// policy: a new [`signals::StopCause`] variant has to choose here.
+/// policy: a new [`stop::StopCause`] variant has to choose here.
 #[derive(Debug, PartialEq, Eq)]
 enum StopReport {
     /// An IG-14 announcement: standard error and the log, whatever the
@@ -652,17 +803,30 @@ enum StopReport {
     Error(String),
 }
 
-fn stop_report(cause: signals::StopCause) -> StopReport {
+fn stop_report(cause: stop::StopCause) -> StopReport {
     match cause {
-        signals::StopCause::Signal(_)
-        | signals::StopCause::Requested
-        | signals::StopCause::RendezvousGone => {
+        stop::StopCause::Signal(_)
+        | stop::StopCause::Requested
+        | stop::StopCause::RendezvousGone => {
             StopReport::Announce(format!("stop requested by {cause}"))
         }
-        signals::StopCause::OwningConnectionClosed => StopReport::Announce(
+        stop::StopCause::OwningConnectionClosed => StopReport::Announce(
             "the process that started this daemon closed its owning connection".to_owned(),
         ),
-        signals::StopCause::Fatal(end) => StopReport::Error(format!("{end}; the daemon stops")),
+        stop::StopCause::Fatal(end) => StopReport::Error(format!("{end}; the daemon stops")),
+        stop::StopCause::TorEnded(end) => {
+            StopReport::Error(format!("{end}; the daemon stops. {}", end.remedy()))
+        }
+        // RT-16's words: the run-as-me node stands down for the service.
+        started @ stop::StopCause::ServiceStarted { .. } => {
+            StopReport::Announce(format!("{started}; shutting down"))
+        }
+        shutting @ stop::StopCause::ComputerShuttingDown => {
+            StopReport::Announce(format!("{shutting}; shutting down"))
+        }
+        fault @ stop::StopCause::ServiceFault { .. } => {
+            StopReport::Error(format!("{fault}; the daemon stops"))
+        }
     }
 }
 
@@ -719,7 +883,7 @@ fn watch_owning_connection(owning: OwningConnection) -> std::io::Result<OwningCo
             if let Err(e) = closed {
                 tracing::debug!(target: "daemon", "the owning connection failed: {e}");
             }
-            signals::owning_connection_closed();
+            stop::owning_connection_closed();
         })?;
     Ok(ready)
 }

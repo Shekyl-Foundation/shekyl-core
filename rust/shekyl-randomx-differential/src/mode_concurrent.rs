@@ -101,9 +101,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::{Class, Hasher, Ranked, Residency, CAP};
 use shekyl_pow_randomx::Seedhash;
+use shekyl_processor_budget::Budget;
 
 use crate::c_oracle::{COracleError, COracleSession, RANDOMX_HASH_SIZE};
 use crate::corpus_random::{

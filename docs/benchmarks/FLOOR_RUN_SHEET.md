@@ -8,13 +8,13 @@ lists equal. A row leaves this sheet when its capture lands and the ledger
 row turns current, or when the ledger gives it another disposition.
 
 The device is the floor of
-[`76-device-provisioning-floor`](../../.cursor/rules/76-device-provisioning-floor.mdc),
+[`176-device-provisioning-floor`](../../.cursor/rules/176-device-provisioning-floor.mdc),
 the Raspberry Pi 4 Model B. The session is claimed on the shared estate
 before it starts (rule 38); hosts are named by role here (rule 37). Each
 session's record is a dated file under `docs/benchmarks/`, registered
 before the run, with the conditions the earlier record of the same session
 kept (governor, temperature, what else ran). A count from the CI runner
-does not stand in for any row here: these are device times (rule 76).
+does not stand in for any row here: these are device times (rule 176).
 
 Rows needing chain state only the chain forge builds are not here. They
 are the ledger's `forge` rows, which name the event they wait on.
@@ -26,23 +26,16 @@ are the ledger's `forge` rows, which name the event they wait on.
 `block_connect_verify` bench (criterion, 10 samples a point), including the
 depth sweep (ruled 2026-11-08: the admission pair's depth cells measured,
 not projected). The input-count cells are `shekyl-wire`'s
-`tests/input_cap_cost.rs` (`#[ignore]`d, run with `--ignored`). The door's
-cells are `shekyl-verify-cost`'s `relay_admission_verify` bench.
+`tests/input_cap_cost.rs` (`#[ignore]`d, run with `--ignored`).
 
 **Preconditions.** None beyond the device: the fixtures are in the tree.
 
 | Constant | What the session reads |
 | --- | --- |
-| `block_weight_short_term_surge_factor` | the depth-24 block verify, on which `S` is re-signed (C2-R2 Q3) |
+| `block_weight_short_term_surge_factor` | the worst cold-block verify at the deepest legal tree, both brackets (S is held by ruling until the surge-bound follow-up re-signs it) |
 | `block_weight_full_reward_zone_bytes` | the block verify at the zone's fill |
-| `fcmp_max_inputs_per_tx` | the verify cost by input count, the cap's derivation (CEN-I4) |
-| `fcmp_max_tree_depth` | the verify cost past depth 7, to depth 24 |
-| `spec_verify_cost_modal_cell` | the door's masks-and-proof term at the modal cell, after `PL-D3` |
-| `pi4_hybrid_sig_1in_ms` | `pqc_per_input` at one input |
-| `pi4_hybrid_sig_8in_ms` | `pqc_per_input` at eight inputs |
-| `pi4_range_proof_lone_1in_2out_ms` | the lone range proof at 1-in/2-out, on the constant-time opening |
-| `pi4_range_proof_lone_8in_2out_ms` | the lone range proof at 8-in/2-out, on the constant-time opening |
-| `pi4_aes_bytes_per_sec` | software AES-128-CTR throughput (the device has no AES instructions) |
+| `fcmp_max_inputs_per_tx` | the verify cost by input count, through the derived cap |
+| `fcmp_max_tree_depth` | the verify cost past depth 7, through the derived maximum (14) |
 
 ## 2. The serve path (`BA-T5`)
 
@@ -149,9 +142,159 @@ profile because the default is too slow under callgrind).
 ## 9. RandomX cache derivation (`BA-T14`)
 
 **Instrument.** `shekyl-pow-randomx`'s `cache_derive` bench, light mode,
-100 samples: never yet run on the floor (341 ms on x86 against the 200 ms
-target).
+100 samples. Run on the floor of record twice: 2.09 s
+([`cache_derive_pi4_20261110.txt`](cache_derive_pi4_20261110.txt)) and
+2.16 s ([`cache_derive_pi4_20261129.txt`](cache_derive_pi4_20261129.txt)),
+each about eleven times the 200 ms target. A 1.5 GHz test device, not the
+floor, read 2.30 s
+([`cache_derive_pi4_20261128.txt`](cache_derive_pi4_20261128.txt)). The
+target is withdrawn (`RANDOMX_V2_RUST.md` §8, 2026-11-29;
+[`RANDOMX_ROUNDING_DECISION.md`](../design/RANDOMX_ROUNDING_DECISION.md)
+§7), and restating it is Rick's ruling (`docs/FOLLOWUPS.md`). The row
+stays here until a target is restated; the session then re-runs this
+bench against it.
 
 | Constant | What the session reads |
 | --- | --- |
 | `randomx_cache_derivation_target_ms` | one cache derivation on the floor |
+| `randomx_vm_allocation_target_us` | one per-call `Vm` allocation (`per_call_alloc` bench), at the pinned compiler |
+
+## 10. The pool's owner (`BA-T48`)
+
+**Instrument.** `shekyl-chain-ingest`'s `pool_owner_floor_tests` (each
+`#[ignore]`d):
+
+- `the_relayed_lane_at_the_design_load` offers the committed design-load
+  block's spends at once through as many peer doors, at each proof-worker
+  count from two to the device's cores, with the block pipeline idle and
+  then busy, and prints one line a burst. The relayed lane's wait at the
+  design load is also `RV-Q1`'s lane-wait term (`POOL_OWNER_ROUND.md` §5e,
+  A6), derived with the embargo's shape term from one session.
+- `the_owners_threads` prints the threads an owner starts, the owner's part
+  of the A7 thread table.
+- `a_relayed_flood_leaves_the_chain_and_reads_served` floods the relayed
+  lane from twenty peers and records the slowest reconcile and read
+  answered meanwhile, the owner's half of the build brief's flood proof.
+- `a_fee_refused_flood_leaves_the_chain_and_reads_served` does the same
+  with every offer refused for its fee: answered before any proof, taken
+  in passes of `OFFERS_PER_SERVE`, each one's form check on the owner's
+  thread (§5g).
+- `the_form_step_at_its_worst` times `tx_form` on a spend at the output
+  cap, a real spend at the input cap, a bond post at the holdings cap and
+  a design-load spend, and one proof step in the same run, and prints the
+  proof's time over the worst form check.
+
+And `shekyl-engine-core`'s
+`engine::regtest_e2e::flood::a_flood_of_transactions_leaves_handshakes_and_timed_syncs_answered`,
+the flood proof's live half: twenty peers flood a live daemon with
+well-formed spends refused for their fee, through three timed phases (the
+node held behind, then synchronised, then no flood), while a standing
+session's timed syncs and new sessions' handshakes are timed. Its
+proposition is that every handshake and timed sync is answered; its line
+per phase records their times and the CPU the daemon and the rig spent (the
+rig's peers share the device's cores).
+
+**Preconditions.** For the live flood, an `aarch64` `shekyld` as
+`SHEKYLD_BIN` and the engine's test binary, cross-built at the head the
+session registers. Nothing else: the other fixtures are in the tree.
+
+| Constant | What the session reads |
+| --- | --- |
+| `pool_owner_proof_workers` | the relayed lane's wait at the design load, by proof-worker count, at the pinned compiler |
+| `pool_owner_offers_per_serve` | the fee-refused flood's passes of `OFFERS_PER_SERVE`, and the reads answered meanwhile, at the pinned compiler |
+
+The last readings are at rustc 1.94.0: `pool_owner_proof_workers` from the
+session of 2026-12-03 ([`pool_owner_floor_pi4_20261204.md`](pool_owner_floor_pi4_20261204.md))
+and `pool_owner_offers_per_serve` from the form-step rounds of 2026-12-05
+([`pool_owner_form_step_pi4_20261205.md`](pool_owner_form_step_pi4_20261205.md)).
+
+**F-A's proof, run 2026-12-05** (`POOL_OWNER_ROUND.md` §5h;
+[`pool_owner_floor_pi4_20261205.md`](pool_owner_floor_pi4_20261205.md)).
+The behind phase that failed on 2026-12-03 now passes on the floor device:
+every handshake and timed sync answered while behind, the slowest
+handshake 239 ms.
+
+**F-B's reconcile, read 2026-12-05 at rustc 1.94.0** (`POOL_OWNER_ROUND.md`
+§5i;
+[`pool_owner_floor_pi4_20261205_fb.md`](pool_owner_floor_pi4_20261205_fb.md)).
+A reconcile at a tip the pool was told of looked up each held spend whose
+pass stood: about 0.37 ms a spend, and 10.6 ms with the design load's 28
+held. The relayed lane's last spend waited 2.49 s idle and 2.50 s busy at
+three workers. The binary predates the 1.97.1 pin, so
+`pool_owner_proof_workers` stays in the table above until the floor
+session re-reads it at the pinned compiler.
+
+## 11. The RPC hash budget (`BA-T40`)
+
+**Instrument.** RT-W10's hash series, as
+[`rt_w10_hash_series_20261129.md`](rt_w10_hash_series_20261129.md) ran it:
+`rust/shekyl-pow-randomx/examples/rt_w10_request_cost.rs`, the `header`
+and `max` series, 5 warmup calls then 100 samples each, the thread-CPU
+99th percentile, pinned to core 3 at `nice -n 10` and `ionice -c3`.
+
+No constant waits on this section: `hash_cpu_nanos` is current from the
+session of 2026-12-05 at rustc 1.97.1 (`rt_w10_hash_series_20261205.md`).
+The instrument stays for the next change to the hash budget's path set.
+
+## 12. The shard render (`BA-T18`)
+
+**Instrument.** `rust/shekyl-shard-visual/examples/budget_matrix.rs`, as
+[`shard_visual_budget_matrix_pi4_20260906T090000Z.txt`](shard_visual_budget_matrix_pi4_20260906T090000Z.txt)
+ran it: render and PNG encode through `render_candidate_png_from_params`,
+single-threaded, the median of 5 timed runs after one warm-up, per fixture
+and size. Cross-built for `aarch64` at the head the session registers.
+
+**Preconditions.** None beyond the device: the fixtures are in the tree.
+
+| Constant | What the session reads |
+| --- | --- |
+| `shard_render_floor_targets` | the render and encode at each size tier, against its target, at the pinned compiler |
+
+## 13. The RPC handshake's CPU (`BA-T36`)
+
+**Instrument.** `rust/shekyl-rpc-channel/examples/rt_p6_handshake_cost.rs`,
+as [`rt_p6_mac1_stranger_20261020.md`](rt_p6_mac1_stranger_20261020.md)
+registered it: the daemon's CPU per handshake with mac1, at the 99th
+percentile, built on the device.
+
+**Preconditions.** None beyond the device.
+
+| Constant | What the session reads |
+| --- | --- |
+| `handshake_daemon_cpu_ns` | the daemon's CPU per handshake with mac1, at the 99th percentile, at the pinned compiler |
+
+## 14. The floor link (`BA-T49`)
+
+**Instrument.** Not built. The method is CS-Q11's body-response timings
+over the managed Tor and clearnet (`P2P_3_CHAIN_SYNC_BRIEF.md`, the
+constants table), taken to the link's sustained and burst rate each way at
+the sizes of a full block and of a body response.
+
+**Preconditions.** The floor link of record, which Rick names (as the floor
+device was named, ICD-F12). The economics sim lane derives the value from
+this session (the maximum block weight's ruling of 2026-12-07, §3).
+
+| Constant | What the session reads |
+| --- | --- |
+| `block_weight_max_bytes` | bytes per second each way over Tor and clearnet on the floor link, the burst, sustained, catch-up and storage bounds' input |
+
+## 15. The managed Tor after a wake (`BA-T50`)
+
+**Instrument.** The reading is Tor's own: on a node whose onion is
+published and reachable, the time from a wake to the first
+`HS_DESC UPLOAD` of a round Tor begins by itself, from the daemon's
+`tor=debug` log (`TOR_SUPERVISOR.md` §10, `TSR-M17`). A wake in which the
+supervisor publishes first is censored and is not a reading, so the
+measurement build raises `Policy::wake_floor` above the time watched. Run
+2026-12-11: `tor_wake_floor_20261211.md`.
+
+**Preconditions.** The floor device's kernel offers no sleep state and it
+has no clock to wake it, so the sleep is a freeze (Rick, 2026-12-10): the
+daemon and its Tor are stopped in one signal and the node's own link is
+taken down for the sleep's length, then both are restored. Tor sees its
+wall clock jump, as after a suspend. Two legs: a short sleep, and one
+longer than the descriptor's lifetime (3 h).
+
+**Recorded.** `tor_wake_floor_ns` is a current row of the ledger: seconds
+from the wake to Tor's first upload of its own, and the floor is twice the
+worst. Nothing is owed here until the row reopens.

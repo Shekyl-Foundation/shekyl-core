@@ -3,35 +3,32 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Assemble this wallet's [`WalletTorControlConfig`].
+//! Where this wallet's Tor lives and which binary it runs: the two things
+//! the wallet supplies to its persona's Tor instance
+//! ([`shekyl_p_host::PersonaTor`]).
 //!
-//! # Four rulings, recorded here because this is where they are visible
+//! # Three rulings, recorded here because this is where they are visible
 //!
-//! `WalletTorControlConfig` has public fields, which makes it look like a settings
-//! struct. It is not, and the organizing principle is that **every knob is a
-//! fingerprint** — DQ-T0.7's argument about data-directory rotation (deviation
-//! from defaults is itself a signature) generalizes to the whole surface. So the
-//! default answer is derive-or-inherit, and exposure is justified only where the
-//! operator holds information the wallet cannot.
+//! The organizing principle is that **every knob is a fingerprint** —
+//! DQ-T0.7's argument about data-directory rotation (deviation from
+//! defaults is itself a signature) generalizes to the whole surface. So the
+//! default answer is derive-or-inherit, and exposure is justified only where
+//! the operator holds information the wallet cannot.
 //!
-//! 1. **`data_dir` is derived, never configured** —
+//! 1. **The directory is derived, never configured** —
 //!    [`tor_data_dir_from`](shekyl_engine_file::paths::tor_data_dir_from)
 //!    gives DQ-T0.7's three placement requirements by construction, and
 //!    forecloses the cross-wallet guard linkage a shared directory would create.
-//! 2. **`binary` is discovery by default**, with one override
-//!    ([`DevicePrefs::tor_binary_path`](shekyl_engine_prefs::DevicePrefs::tor_binary_path))
-//!    — the single item where the operator knows something the wallet cannot
-//!    derive. The hash gate runs either way.
-//! 3. **`policy` gets no surface at all.** Backoff curve, `degrade_after`,
-//!    `bootstrap_deadline` and `trust_retry` are all observable in retry
-//!    timing, so an operator-tuned supervisor is a *distinguishable client*.
-//!    The defaults are taken and pinned. This is the field most likely to
-//!    acquire a knob by accident, precisely because it is a struct of public
-//!    `Duration`s sitting right there.
-//! 4. **`posture` is not a choice.** `PersonaServingHost::start` is the sole
-//!    author of it (it overwrites whatever is passed), and vanguards are
-//!    already ruled `Managed` for a serving persona and enforced by the sealed
-//!    witness. `disable_network` is an offline-test knob and stays `false`.
+//! 2. **The binary is discovery by default**, with one override, the serving
+//!    host's `tor-file` option ([`TorFile`]) — the single item where the
+//!    operator knows something the wallet cannot derive. It is an option of
+//!    the process, never stored with a wallet: which Tor binary a machine has
+//!    is the machine's. The pin's check runs either way, before each launch.
+//! 3. **The supervisor's waits get no surface at all.** They are observable
+//!    in retry timing, so an operator-tuned supervisor is a *distinguishable
+//!    client*. The serving host fixes them, with the onion, the managed
+//!    guards and everything else its instance starts with; nothing here can
+//!    name them.
 //!
 //! # The non-item, stated so nobody adds it
 //!
@@ -51,7 +48,11 @@
 //! them from separate machines. Written down so it is a stated recommendation
 //! rather than a discovered surprise.
 
-use shekyl_tor_control_wallet::service::WalletTorControlConfig;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use shekyl_p_host::{LineKind, LineLevel, PersonaLine, PersonaLines, PersonaTor, PinSource};
+use shekyl_timing_engine::{Handle, MonotonicClock};
 
 /// Why a staker could not be given a Tor configuration.
 ///
@@ -113,7 +114,141 @@ impl std::error::Error for TorConfigError {
     }
 }
 
-/// Assemble this wallet's [`WalletTorControlConfig`].
+/// The serving host's `tor-file` option, resolved once when the host reads
+/// its options: the Tor binary serving runs, or discovery when unset.
+///
+/// The value is a `path` (`INPUT_GRAMMAR.md` IG-6), so it is absolute: serving
+/// starts its supervisor again on a cadence, and a relative path would name
+/// whatever file sits at that spelling under the process's working directory
+/// at each start, not the one the operator named. A relative path is refused
+/// before it is looked for.
+///
+/// A path that names no file on this machine is refused at start with its
+/// remedy, never replaced by discovery, as the daemon's `tor-file` is
+/// (`INPUT_GRAMMAR.md` IG-Q41; Rick, 2026-11-21): the option is the
+/// machine's, so a missing file is a typo or a removed install, and serving
+/// a different binary than the one named would hide it. A path naming a file
+/// is taken, and the hash gate still decides whether it runs.
+#[derive(Clone, Debug)]
+pub struct TorFile(Option<std::path::PathBuf>);
+
+/// Why a `tor-file` was refused at start.
+#[derive(Debug)]
+pub enum TorFileRefused {
+    /// The path is relative (IG-6: a `path` is absolute).
+    NotAbsolute(std::path::PathBuf),
+    /// The path names no file on this machine (IG-Q41).
+    Missing(std::path::PathBuf),
+}
+
+impl std::fmt::Display for TorFileRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAbsolute(path) => write!(
+                f,
+                "tor-file {} is not an absolute path: give the Tor binary's full path",
+                path.display()
+            ),
+            Self::Missing(path) => write!(
+                f,
+                "tor-file {} names no file on this machine: point it at the Tor binary \
+                 here, or remove the option to use the bundled one",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for TorFileRefused {}
+
+impl TorFile {
+    /// Unset: discovery. The only constructor for an absent option, so a
+    /// host names discovery on purpose.
+    #[must_use]
+    pub fn discover() -> Self {
+        Self(None)
+    }
+
+    /// The option as given: `None` is discovery; an absolute path naming a
+    /// file is that file.
+    ///
+    /// # Errors
+    ///
+    /// [`TorFileRefused::NotAbsolute`] for a relative path, before it is
+    /// looked for; [`TorFileRefused::Missing`] when the path names no file on
+    /// this machine.
+    pub fn from_option(path: Option<std::path::PathBuf>) -> Result<Self, TorFileRefused> {
+        match path {
+            None => Ok(Self(None)),
+            Some(path) if !path.is_absolute() => Err(TorFileRefused::NotAbsolute(path)),
+            Some(path) if path.is_file() => Ok(Self(Some(path))),
+            Some(path) => Err(TorFileRefused::Missing(path)),
+        }
+    }
+
+    /// The source the persona's Tor instance discovers and pin-checks.
+    fn source(&self) -> PinSource {
+        PinSource::Discover(self.0.clone())
+    }
+}
+
+/// Where this wallet's Tor lives and which binary it runs. Assembled when
+/// serving is asked for, and made into the instance's start values when the
+/// host starts.
+pub(crate) struct TorPlace {
+    root: PathBuf,
+    pin: PinSource,
+}
+
+impl TorPlace {
+    /// What the serving host starts its Tor instance with: this place, the
+    /// serving task's timing engine, the serving store's free-space probe
+    /// and the wallet's log.
+    ///
+    /// `wakes` counts the wakes the instance says: the serving task's tip
+    /// watch reads it ([`super::tip_gate`]).
+    pub(crate) fn into_tor(
+        self,
+        engine: Handle<MonotonicClock>,
+        wakes: tokio::sync::watch::Sender<u64>,
+    ) -> PersonaTor {
+        PersonaTor {
+            root: self.root,
+            pin: self.pin,
+            engine,
+            free_space: super::disk::free_bytes_available,
+            lines: Arc::new(LoggedLines { wakes }),
+        }
+    }
+}
+
+/// The wallet's log, for its Tor instance's lines. A line is a fixed
+/// sentence and a level: nothing of the persona is in it (`WSS-20`).
+///
+/// One line is also a signal: the instance saying this machine slept
+/// ([`LineKind::Resumed`]) is the wake the tip watch acts on. The wake is
+/// read from that line and from nothing else: a moved onion reading is not
+/// one.
+struct LoggedLines {
+    wakes: tokio::sync::watch::Sender<u64>,
+}
+
+impl PersonaLines for LoggedLines {
+    fn line(&self, line: PersonaLine) {
+        if line.kind == LineKind::Resumed {
+            self.wakes
+                .send_modify(|wakes| *wakes = wakes.wrapping_add(1));
+        }
+        let words = line.kind.words();
+        match line.level {
+            LineLevel::Debug => tracing::debug!("the staking service's Tor: {words}"),
+            LineLevel::Info => tracing::info!("the staking service's Tor: {words}"),
+            LineLevel::Warn => tracing::warn!("the staking service's Tor: {words}"),
+        }
+    }
+}
+
+/// Establish this wallet's Tor directory and name its binary.
 ///
 /// # Errors
 ///
@@ -121,53 +256,14 @@ impl std::error::Error for TorConfigError {
 /// with group/world-write permission. Both are fail-closed at open.
 pub(crate) fn tor_service_config(
     wallet_state_path: &std::path::Path,
-    device: &shekyl_engine_prefs::DevicePrefs,
-) -> Result<WalletTorControlConfig, TorConfigError> {
-    let data_dir = shekyl_engine_file::paths::tor_data_dir_from(wallet_state_path);
-    establish_data_dir(&data_dir)?;
-
-    Ok(WalletTorControlConfig {
-        binary: binary_source(&device.tor_binary_path),
-        data_dir,
-        // Nothing subscribes to tor's async events in production: no call site
-        // issues `SETEVENTS`, so the sink receives nothing at all. Named rather
-        // than left as an anonymous dropped receiver.
-        events: shekyl_tor_control_wallet::service::EventSink::unsubscribed(),
-        // Ruling 3: taken, not exposed.
-        policy: shekyl_tor_control_wallet::service::SupervisorPolicy::default(),
-        disable_network: false,
-        // Ruling 4: overwritten by `PersonaServingHost::start`, which is the
-        // sole author. Passing `Client` asserts we are not the one choosing.
-        posture: shekyl_tor_control_wallet::service::ServingPosture::Client,
+    tor_file: &TorFile,
+) -> Result<TorPlace, TorConfigError> {
+    let root = shekyl_engine_file::paths::tor_data_dir_from(wallet_state_path);
+    establish_data_dir(&root)?;
+    Ok(TorPlace {
+        root,
+        pin: tor_file.source(),
     })
-}
-
-/// Resolve the binary source from the device override.
-///
-/// An override that does not resolve to an existing file falls back to
-/// discovery **and says so once**, rather than failing. The reason is the
-/// travel residual on [`DevicePrefs::tor_binary_path`](shekyl_engine_prefs::schema::DevicePrefs::tor_binary_path): `<P>.prefs.toml` sits
-/// beside the wallet file, so a cluster copied to another machine carries a
-/// path that machine may not have. Treating that as fatal would make moving a
-/// wallet break it; treating it silently would hide a genuine operator typo.
-/// Warn-once-and-fall-back is the same shape the FAKECHAIN settlement-epoch
-/// lever uses for an ignored setting.
-fn binary_source(override_path: &str) -> shekyl_tor_control_wallet::service::TorBinarySource {
-    use shekyl_tor_control_wallet::service::TorBinarySource;
-    if override_path.is_empty() {
-        return TorBinarySource::Discover;
-    }
-    let path = std::path::PathBuf::from(override_path);
-    if path.is_file() {
-        return TorBinarySource::At(path);
-    }
-    tracing::warn!(
-        configured = %path.display(),
-        "device.tor_binary_path does not name a file on this machine; falling back to \
-         discovery (a wallet cluster copied from another machine carries its prefs, and \
-         the override is machine-scoped). Clear or correct the setting to silence this."
-    );
-    TorBinarySource::Discover
 }
 
 /// Create the derived directory **private**, or refuse a too-permissive
@@ -226,26 +322,42 @@ fn establish_data_dir(path: &std::path::Path) -> Result<(), TorConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_prefs::DevicePrefs;
-    use shekyl_tor_control_wallet::service::TorBinarySource;
 
-    fn device(tor_binary_path: &str) -> DevicePrefs {
-        DevicePrefs {
-            tor_binary_path: tor_binary_path.to_owned(),
-            ..DevicePrefs::default()
-        }
+    /// **The instance saying the machine slept is the wake the tip watch
+    /// acts on, and no other line is.** Red edit: drop the `Resumed` test
+    /// from `LoggedLines::line` and the counter never moves, so a wake
+    /// clears no tip and tells no operator.
+    #[test]
+    fn the_resumed_line_counts_a_wake_and_no_other_line_does() {
+        let (wakes, counted) = tokio::sync::watch::channel(0);
+        let lines = LoggedLines { wakes };
+        lines.line(PersonaLine {
+            kind: LineKind::TorStatement,
+            level: LineLevel::Info,
+        });
+        lines.line(PersonaLine {
+            kind: LineKind::ClockEvidence,
+            level: LineLevel::Warn,
+        });
+        assert_eq!(*counted.borrow(), 0, "a line that is not a wake counted");
+        lines.line(PersonaLine {
+            kind: LineKind::Resumed,
+            level: LineLevel::Info,
+        });
+        lines.line(PersonaLine {
+            kind: LineKind::Resumed,
+            level: LineLevel::Info,
+        });
+        assert_eq!(*counted.borrow(), 2, "each wake said is one wake counted");
     }
 
     #[test]
     fn the_data_dir_is_derived_from_the_wallet_path_and_created() {
         let tmp = tempfile::tempdir().expect("tmp");
         let wallet = tmp.path().join("alice.wallet");
-        let cfg = tor_service_config(&wallet, &device("")).expect("config");
-        assert_eq!(cfg.data_dir, tmp.path().join("alice.wallet.tor"));
-        assert!(
-            cfg.data_dir.is_dir(),
-            "the directory is established at open"
-        );
+        let cfg = tor_service_config(&wallet, &TorFile::discover()).expect("config");
+        assert_eq!(cfg.root, tmp.path().join("alice.wallet.tor"));
+        assert!(cfg.root.is_dir(), "the directory is established at open");
     }
 
     /// The linkage property, asserted rather than assumed: a shared directory
@@ -253,54 +365,70 @@ mod tests {
     #[test]
     fn two_wallets_never_share_a_tor_directory() {
         let tmp = tempfile::tempdir().expect("tmp");
-        let a = tor_service_config(&tmp.path().join("one.wallet"), &device("")).expect("a");
-        let b = tor_service_config(&tmp.path().join("two.wallet"), &device("")).expect("b");
-        assert_ne!(a.data_dir, b.data_dir);
+        let a =
+            tor_service_config(&tmp.path().join("one.wallet"), &TorFile::discover()).expect("a");
+        let b =
+            tor_service_config(&tmp.path().join("two.wallet"), &TorFile::discover()).expect("b");
+        assert_ne!(a.root, b.root);
     }
 
     #[test]
-    fn no_override_means_discovery() {
-        assert!(matches!(binary_source(""), TorBinarySource::Discover));
-    }
-
-    #[test]
-    fn an_override_naming_a_real_file_is_taken() {
-        let tmp = tempfile::tempdir().expect("tmp");
-        let bin = tmp.path().join("tor");
-        std::fs::write(&bin, b"not really tor, but it is a file").expect("write");
-        // The hash gate runs on this later; the override selects *which*
-        // candidate is gated, never whether it is.
-        match binary_source(bin.to_str().expect("utf8")) {
-            TorBinarySource::At(p) => assert_eq!(p, bin),
-            other => panic!("expected the override to be taken, got {other:?}"),
-        }
-    }
-
-    /// The travel residual: a cluster copied from another machine carries a
-    /// path this machine does not have. That must not break the wallet.
-    #[test]
-    fn a_travelled_override_falls_back_to_discovery() {
+    fn an_unset_option_means_discovery() {
         assert!(matches!(
-            binary_source("/nonexistent/machine/specific/tor"),
-            TorBinarySource::Discover,
+            TorFile::from_option(None).expect("unset").source(),
+            PinSource::Discover(None)
         ));
     }
 
     #[test]
-    fn the_supervisor_policy_is_taken_not_tuned() {
+    fn an_option_naming_a_file_is_taken() {
         let tmp = tempfile::tempdir().expect("tmp");
-        let cfg = tor_service_config(&tmp.path().join("w.wallet"), &device("")).expect("config");
-        // `SupervisorPolicy` is deliberately not `PartialEq` (it is a config,
-        // not a value), so the assertion compares the fields whose *timing* is
-        // observable — which is the property the ruling is about.
-        let default = shekyl_tor_control_wallet::service::SupervisorPolicy::default();
-        assert_eq!(cfg.policy.backoff_base, default.backoff_base);
-        assert_eq!(cfg.policy.backoff_cap, default.backoff_cap);
-        assert_eq!(cfg.policy.degrade_after, default.degrade_after);
-        assert_eq!(cfg.policy.trust_retry, default.trust_retry);
-        assert_eq!(cfg.policy.bootstrap_deadline, default.bootstrap_deadline);
-        assert_eq!(cfg.policy.stable_reset, default.stable_reset);
-        assert!(!cfg.disable_network, "offline-test knob, never production");
+        let bin = tmp.path().join("tor");
+        std::fs::write(&bin, b"not really tor, but it is a file").expect("write");
+        // The pin's check runs on this later; the option selects *which*
+        // candidate is gated, never whether it is.
+        match TorFile::from_option(Some(bin.clone()))
+            .expect("a file")
+            .source()
+        {
+            PinSource::Discover(Some(p)) => assert_eq!(p, bin),
+            _ => panic!("expected the option to be taken"),
+        }
+    }
+
+    /// An option naming no file on this machine refuses the start with its
+    /// remedy; it is never replaced by discovery (IG-Q41, as the daemon's).
+    #[test]
+    fn an_option_naming_no_file_refuses_the_start_with_its_remedy() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let missing = tmp.path().join("no-such-tor");
+        let refused = TorFile::from_option(Some(missing.clone()))
+            .expect_err("a path naming no file is refused");
+        let said = refused.to_string();
+        assert!(said.contains(&missing.display().to_string()), "{said}");
+        assert!(said.contains("point it at the Tor binary here"), "{said}");
+        assert!(said.contains("remove the option"), "{said}");
+        assert!(matches!(refused, TorFileRefused::Missing(_)), "{refused:?}");
+    }
+
+    /// A relative path is refused as one before it is looked for, even when
+    /// it names a file from the working directory: a later start of the
+    /// supervisor would look again from wherever the process then stands.
+    /// `Cargo.toml` is this crate's own, the test's working directory. Red
+    /// edit: drop the absolute check, and the file is taken.
+    #[test]
+    fn a_relative_path_is_refused_even_when_it_names_a_file() {
+        let relative = std::path::PathBuf::from("Cargo.toml");
+        assert!(relative.is_file(), "the test runs in the crate's directory");
+        let refused =
+            TorFile::from_option(Some(relative.clone())).expect_err("a relative path is refused");
+        assert!(
+            matches!(&refused, TorFileRefused::NotAbsolute(path) if *path == relative),
+            "{refused:?}"
+        );
+        let said = refused.to_string();
+        assert!(said.contains("is not an absolute path"), "{said}");
+        assert!(said.contains("Cargo.toml"), "{said}");
     }
 
     #[cfg(unix)]
@@ -313,9 +441,8 @@ mod tests {
         std::fs::create_dir(&dir).expect("mkdir");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("chmod");
 
-        // `WalletTorControlConfig` is not `Debug` (it holds an `EventSink`, a
-        // forensic surface), so match rather than `expect_err`.
-        match tor_service_config(&wallet, &device("")) {
+        // `TorPlace` is not `Debug`, so match rather than `expect_err`.
+        match tor_service_config(&wallet, &TorFile::discover()) {
             Err(TorConfigError::DataDirTooPermissive { mode, .. }) => {
                 assert_eq!(
                     mode & 0o022,
@@ -339,6 +466,6 @@ mod tests {
         let dir = tmp.path().join("tight.wallet.tor");
         std::fs::create_dir(&dir).expect("mkdir");
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-        assert!(tor_service_config(&tmp.path().join("tight.wallet"), &device("")).is_ok());
+        assert!(tor_service_config(&tmp.path().join("tight.wallet"), &TorFile::discover()).is_ok());
     }
 }

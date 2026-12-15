@@ -59,8 +59,9 @@ use std::collections::BTreeSet;
 
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::pscan_state::{PFundingOutputRecord, PScanState};
+use shekyl_engine_state::PendingPostBlock;
 use shekyl_standoff::EXIT_FEE_RESERVE_ATOMIC;
-use shekyl_tx_builder::{LeafEntry, TreeContext};
+use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
 
@@ -70,9 +71,15 @@ use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::drain_amount::{choose_drain_amount, DrainAmountError, DrainRequest};
 use super::drain_assembly::{AssembleDrain, AssembledDrain, DrainDestination};
 use super::drain_select::{
-    select_for_drain, select_for_sweep, DrainCandidate, DrainSelectError, SweepSelectError,
+    select_for_drain, select_for_sweep, DrainCandidate, DrainSelectError, DrainSelection,
+    SweepSelectError,
 };
+use super::fee_convergence::{converge_selection, Converged};
+use super::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+use super::signing_assembly::membership_path_from;
 use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
+use super::tx_fee_model::InputCount;
+use shekyl_tx_weight::{ProofLayers, SpendLayers};
 
 /// The drain-path `P`-balance surface: a single aggregate spendable scalar
 /// (F-D2 core-side). Carries no per-output/per-epoch breakdown by
@@ -142,8 +149,8 @@ pub enum DrainError {
     #[error("the spendable outputs cannot cover the drain amount")]
     InsufficientSpendable,
     /// The amount is affordable against the aggregate scalar but needs more
-    /// inputs than one drain transaction can spend
-    /// (`shekyl_tx_builder::MAX_INPUTS`) — a fragmented pool. Reachable
+    /// inputs than one drain transaction can spend at the reference tree's
+    /// depth — a fragmented pool. Reachable
     /// through [`plan_drain`] (unlike [`Self::InsufficientSpendable`]): the
     /// affordability check reads the whole spendable sum, while selection is
     /// capped. User-actionable: lower the amount and drain in more passes.
@@ -162,9 +169,9 @@ pub enum DrainError {
     /// the last pass's residue) to mature", distinct from the dust arm.
     #[error("nothing in the exited persona's pool is spendable yet — wait for maturity")]
     SweepNothingSpendable,
-    /// Terminal sweep: the mature pool cannot fund a valid pass — the fee
-    /// plus the 2-atomic-unit minimum the zero-change two-output split can
-    /// pay (T-DS-6). The named dust residual (`collect_unstaked` docs): it
+    /// Terminal sweep: no largest-first prefix of the mature pool funds a
+    /// valid pass — its fee plus the 2-atomic-unit minimum the zero-change
+    /// two-output split can pay (T-DS-6). The named dust residual (`collect_unstaked` docs): it
     /// stays in `P`, and the funded retirement gate stays held by it, until
     /// further value matures into the slot or the fee floor moves.
     /// Scalar-free.
@@ -172,13 +179,17 @@ pub enum DrainError {
     SweepDustPool,
 }
 
-impl From<SweepSelectError> for DrainError {
-    fn from(e: SweepSelectError) -> Self {
-        match e {
-            SweepSelectError::NothingSpendable => DrainError::SweepNothingSpendable,
-            SweepSelectError::DustPool => DrainError::SweepDustPool,
-            SweepSelectError::Overflow => DrainError::AmountOverflow,
+fn sweep_select_error<E>(
+    err: SweepSelectError<E>,
+    fee: impl Fn(E) -> DrainOrchestrationError,
+) -> DrainOrchestrationError {
+    match err {
+        SweepSelectError::NothingSpendable => {
+            DrainOrchestrationError::Plan(DrainError::SweepNothingSpendable)
         }
+        SweepSelectError::DustPool => DrainOrchestrationError::Plan(DrainError::SweepDustPool),
+        SweepSelectError::Overflow => DrainOrchestrationError::Plan(DrainError::AmountOverflow),
+        SweepSelectError::Fee(err) => fee(err),
     }
 }
 
@@ -201,48 +212,66 @@ impl From<DrainSelectError> for DrainError {
     }
 }
 
-/// Witness that a persona's **terminal exit is already public on-chain**:
-/// its confirmed `Release` sits in the sealed P-scan state's
-/// [`pending_releases`](PScanState::pending_releases) — the same authoritative
-/// "no future `Release` is owed" signal the dispatch seam's reserve exemption
-/// reads.
+/// Witness that a persona **owes no exit**, so its drain may sweep it to zero
+/// with no exit-fee reserve. Two facts make that true, each with its own
+/// constructor:
 ///
-/// Private field + the one fallible constructor, so a
-/// [`DrainIntent::TerminalSweep`] is **unconstructable for a live persona**
-/// at the type level (the `load_seal_basis` unconstructable-pair pattern):
-/// the witness makes façade-level misuse a compile error, while the
-/// AUTHORITATIVE check stays the dispatch seam's own basis re-resolution —
-/// a witness minted from one seal read can be stale by the seam's, and the
+/// - its terminal `Release` is public on-chain: the confirmed exit sits in
+///   the sealed P-scan state's
+///   [`pending_releases`](PScanState::pending_releases)
+///   ([`Self::for_released`]);
+/// - its planned stake ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md`
+///   BD-Q3 as ruled 2026-11-26): it never bonded, so no `Release` can ever be
+///   owed, and its funding is drained to the principal
+///   ([`Self::for_ended_plan`]).
+///
+/// Private field + fallible constructors, so a [`DrainIntent::TerminalSweep`]
+/// is **unconstructable for a live persona** at the type level (the
+/// `load_seal_basis` unconstructable-pair pattern): the witness makes
+/// façade-level misuse a compile error, while the AUTHORITATIVE check stays
+/// the dispatch seam's own basis re-resolution
+/// ([`SealBasis::owes_no_exit`](super::pscan::seal_basis::SealBasis::owes_no_exit))
+/// — a witness minted from one seal read can be stale by the seam's, and the
 /// seam refuses the divergence rather than trusting the token
 /// (`submit_drain`).
 #[derive(Clone, Copy)]
-pub(crate) struct TerminalExitObserved {
+pub(crate) struct NoExitOwed {
     p_canonical_id: PCanonicalId,
 }
 
-impl TerminalExitObserved {
+impl NoExitOwed {
     /// Mint the witness iff `p_canonical_id`'s terminal `Release` has been
     /// observed confirmed on-chain. `None` for a live persona — the caller
     /// has no sweep to request.
-    pub(crate) fn for_persona(pscan: &PScanState, p_canonical_id: PCanonicalId) -> Option<Self> {
+    pub(crate) fn for_released(pscan: &PScanState, p_canonical_id: PCanonicalId) -> Option<Self> {
         pscan
             .pending_releases()
             .contains_key(&p_canonical_id)
             .then_some(Self { p_canonical_id })
     }
 
-    /// The exited persona the witness names.
+    /// Mint the witness iff `p_canonical_id`'s planned stake ended without a
+    /// bond and its drain is owed. `None` otherwise.
+    pub(crate) fn for_ended_plan(
+        pending: &PendingPostBlock,
+        p_canonical_id: PCanonicalId,
+    ) -> Option<Self> {
+        pending
+            .has_ended_plan_for(&p_canonical_id)
+            .then_some(Self { p_canonical_id })
+    }
+
+    /// The persona the witness names.
     pub(crate) fn p_canonical_id(&self) -> PCanonicalId {
         self.p_canonical_id
     }
 }
 
-impl std::fmt::Debug for TerminalExitObserved {
-    /// The exit itself is public on-chain, but the id still follows the
-    /// persona-key no-clear-`Debug` discipline of the state it was minted
-    /// from.
+impl std::fmt::Debug for NoExitOwed {
+    /// The id follows the persona-key no-clear-`Debug` discipline of the
+    /// state it was minted from.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TerminalExitObserved(<redacted persona>)")
+        f.write_str("NoExitOwed(<redacted persona>)")
     }
 }
 
@@ -252,7 +281,7 @@ impl std::fmt::Debug for TerminalExitObserved {
 /// validated by the F-D1 amount stage. The `TerminalSweep` arm is
 /// `collect_unstaked`'s — no caller amount exists; the pass's payment is an
 /// output of selection (`Σ selected − fee`,
-/// [`select_for_sweep`]), reachable only under a [`TerminalExitObserved`]
+/// [`select_for_sweep`]), reachable only under a [`NoExitOwed`]
 /// witness. Exactness is the sweep's purpose: the funded retirement gate
 /// needs the slot at zero, and a shaped or user-guessed amount leaves dust
 /// forever (the `unstake_facade` finding).
@@ -261,9 +290,10 @@ pub(crate) enum DrainIntent {
     /// Move exactly this user-requested amount to the principal; the
     /// residual returns to `P` as change.
     Payment(AtomicUnits),
-    /// Sweep the exited persona's pool to the principal, one capped pass at
-    /// a time, zero change by construction.
-    TerminalSweep(TerminalExitObserved),
+    /// Sweep the pool of a persona that owes no exit (exited, or whose plan
+    /// ended without a bond) to the principal, one capped pass at a time,
+    /// zero change by construction.
+    TerminalSweep(NoExitOwed),
 }
 
 /// What one orchestrated drain moved — the output twin of [`DrainIntent`].
@@ -415,33 +445,54 @@ pub fn plan_drain(
     reference_height: BlockHeight,
     target: AtomicUnits,
     reserved: &BTreeSet<GlobalOutputIndex>,
+    max_inputs: usize,
 ) -> Result<DrainPlan, DrainError> {
     let operands = project_drain_operands(records, reference_height, reserved)?;
-    plan_from_operands(&operands, reference_height, target)
+    let selection = select_from_operands(&operands, reference_height, target, max_inputs)?;
+    DrainPlan::covering(selection, target)
 }
 
 /// Run the amount + select stages over already-projected [`DrainOperands`] —
 /// the half of [`plan_drain`] that follows the projection. Split out so a
 /// caller that already holds the operands (the orchestrator, which projects
 /// once to feed both the reserve gate and the planner) does not re-project the
-/// same records a second time.
-fn plan_from_operands(
+/// same records a second time, and so a caller whose target moves with the
+/// selection (the fee-converged payment) plans once, at its final target.
+fn select_from_operands(
     operands: &DrainOperands,
     reference_height: BlockHeight,
     target: AtomicUnits,
-) -> Result<DrainPlan, DrainError> {
+    max_inputs: usize,
+) -> Result<DrainSelection, DrainError> {
     let amount = choose_drain_amount(DrainRequest { target }, operands.balance.spendable)?;
-    let selection = select_for_drain(&operands.candidates, amount, reference_height)?;
-    let change = selection
-        .input_total
-        .checked_sub(amount.get())
-        .ok_or(DrainError::AmountOverflow)?;
-    Ok(DrainPlan {
-        amount: amount.get(),
-        inputs: selection.chosen,
-        input_total: selection.input_total,
-        change,
-    })
+    Ok(select_for_drain(
+        &operands.candidates,
+        amount,
+        reference_height,
+        max_inputs,
+    )?)
+}
+
+impl DrainPlan {
+    /// The plan moving `amount` out of `selection`: its change is what the
+    /// selection holds past the amount.
+    ///
+    /// # Errors
+    ///
+    /// [`DrainError::Unaffordable`] when the selection holds less than
+    /// `amount`.
+    fn covering(selection: DrainSelection, amount: AtomicUnits) -> Result<Self, DrainError> {
+        let change = selection
+            .input_total
+            .checked_sub(amount)
+            .ok_or(DrainError::Unaffordable)?;
+        Ok(Self {
+            amount,
+            inputs: selection.chosen,
+            input_total: selection.input_total,
+            change,
+        })
+    }
 }
 
 /// Why the drain orchestration pipeline refused before (or at) the actor
@@ -495,6 +546,11 @@ pub(crate) enum DrainOrchestrationError {
     /// wraps names the drain-specific reason).
     #[error(transparent)]
     Stake(#[from] StakeEngineError),
+    /// The drain's own-weight fee could not be priced. A refused snapshot
+    /// and a product that does not fit in `u64` both stay this arm, so
+    /// neither is reported as an amount overflow.
+    #[error("the drain's fee: {0}")]
+    Fee(super::fee_policy::FeeEstimatorError),
     /// A [`DrainIntent::TerminalSweep`] arrived for a persona the pipeline's
     /// own `retired` resolution says is still live. The witness certifies an
     /// *earlier* seal read; the seam's basis re-resolution is authoritative,
@@ -548,8 +604,11 @@ pub(crate) struct DrainCtx<'a> {
     /// (`Σ selected − fee`), zero change by construction; legal only for a
     /// retired persona (the witness proposes, [`Self::retired`] disposes).
     pub intent: DrainIntent,
-    /// The fee the drain tx must fund from its swept `P` inputs.
-    pub fee: u64,
+    /// The validated daemon fee snapshot the drain is priced from: the
+    /// `P`-lane floor fee on the drain's own weight
+    /// ([`PLaneLeg::Drain`]), which depends on how many inputs it selects. A transfer-shaped drain so
+    /// pays what an ordinary transfer of its shape pays (T-DS-6/7).
+    pub fee_estimates: super::fee_policy::ValidatedFeeEstimates,
     /// Whether the persona is **retired** (its terminal `Release` has
     /// confirmed). A live persona is a mid-life constructor and must retain the
     /// exit-fee reserve ([`EXIT_FEE_RESERVE_ATOMIC`], DS-4); a retired persona
@@ -717,16 +776,19 @@ fn scoped_records(
 ///    rather than re-deriving `tip − REF_ANCHOR_AGE`.
 /// 2. **Scope + plan** — restrict to the handle slot's unreserved records
 ///    ([`scoped_records`]) and plan per the intent: a payment runs the F-D1
-///    amount+select half ([`plan_from_operands`]) for `payment + fee`; a
-///    terminal sweep runs [`select_for_sweep`] (payment is an output of
-///    selection; the F-D1 amount stage is not consulted).
+///    amount+select half ([`select_from_operands`]) at the fee-converged
+///    target (`payment + fee`), its change the surplus
+///    ([`DrainPlan::covering`]); a terminal sweep runs [`select_for_sweep`]
+///    (payment is an output of selection; the F-D1 amount stage is not
+///    consulted). Either way the drain is priced at the count it spends
+///    ([`PLaneShape::price`]) and that [`PricedShape`] travels to the build.
 /// 3. **Re-map** — the planner returns leaf positions (gindexes); this trust
 ///    boundary re-maps them to the full records the path assembly needs
 ///    (`output_key`, `commitment`), preserving the planner's selection order.
 /// 4. **Assemble paths** — every membership path against ONE reference
 ///    snapshot ([`CurveTreeHandle::assemble_tx`]), zipped into
 ///    [`FundingInputContext`]s + a shared [`TreeContext`] (the exact
-///    `assemble_bond_post` shape).
+///    `sign_bond_at_due` shape).
 /// 5. **Hand off** — [`StakeEngineHandle::assemble_drain`]; derivation,
 ///    proving, and signing stay inside the actor, and the reply returns
 ///    unbroadcast.
@@ -746,12 +808,17 @@ pub(crate) async fn orchestrate_drain(
     // 1. Anchor one ReferenceBlock via the ordinary send-path procedure
     //    (shared with the bond path — never a hand-rolled `tip − age`, WI-2
     //    F-6). Its refusals are scalar-free; render them into the drain arm.
-    let reference = anchored_reference_block(ctx.tree, ctx.chain_tip, block_hash_at)
+    let (reference, tree_depth) = anchored_reference_block(ctx.tree, ctx.chain_tip, block_hash_at)
         .await
         .map_err(|e| DrainOrchestrationError::ReferenceUnanchorable {
             detail: e.to_string(),
         })?;
     let reference_height = reference.height;
+    // A drain is two outputs (T-DS-6), the transfer selector's one-recipient
+    // shape. No spend depth is the consensus count cap: this build does not
+    // invent the shallowest tree.
+    let max_inputs =
+        super::output_selector::transfer_input_limit(1, SpendLayers::new(tree_depth), &[]);
 
     // 2. Scope to the persona's own unreserved records, then plan per the
     //    intent: the F-D1 planner (project → amount → select) for a payment
@@ -778,24 +845,49 @@ pub(crate) async fn orchestrate_drain(
     let operands = project_drain_operands(&scoped, reference_height, ctx.reserved)?;
     let scoped_spendable = operands.balance.spendable.to_raw();
 
+    // The drain priced over `n_in` inputs: a transfer of two outputs at the
+    // reference depth (T-DS-6) on its own weight. With no spend depth the
+    // build does not assemble, and the fee is the one-layer formula, as the
+    // transfer quotes it.
+    let layers = SpendLayers::new(tree_depth).map_or(ProofLayers::ONE, SpendLayers::as_proof);
+    let priced_over = |n_in: usize| -> Result<PricedShape, DrainOrchestrationError> {
+        PLaneShape::new(PLaneLeg::Drain, InputCount::clamped(n_in), layers)
+            .price(ctx.fee_estimates)
+            .map_err(DrainOrchestrationError::Fee)
+    };
+    let fee_for = |n_in: usize| priced_over(n_in).map(|priced| priced.fee());
+
     let (plan, moved) = match ctx.intent {
         DrainIntent::Payment(payment) => {
-            let target = payment
-                .to_raw()
-                .checked_add(ctx.fee)
-                .ok_or(DrainError::AmountOverflow)?;
+            // The send path's convergence: the fee is the drain's own, and
+            // it depends on how many inputs the plan selects. The plan is
+            // made once, at the converged target, so its change is the
+            // selection's surplus over the payment and that fee.
+            let Converged {
+                selection, target, ..
+            }: Converged<DrainSelection> = converge_selection(
+                fee_for,
+                |fee| {
+                    payment
+                        .checked_add(fee)
+                        .ok_or(DrainOrchestrationError::from(DrainError::AmountOverflow))
+                },
+                |target| {
+                    select_from_operands(&operands, reference_height, target, max_inputs)
+                        .map_err(DrainOrchestrationError::from)
+                },
+                |_| DrainOrchestrationError::from(DrainError::Unaffordable),
+            )?;
 
-            // DS-4 exit-reserve enforcement (before selection): a **live**
-            // persona must leave `EXIT_FEE_RESERVE_ATOMIC` in the pool so its
-            // terminal `Release` stays fundable; a **retired** persona
-            // reserves nothing and may sweep to zero. A reserve breach (the
-            // payment would eat into the reserve) is distinct from plain
-            // unaffordability (`plan_drain`'s `Unaffordable`), so it
-            // surfaces its own arm.
-            enforce_exit_reserve(scoped_spendable, target, ctx.retired)?;
-
-            let plan =
-                plan_from_operands(&operands, reference_height, AtomicUnits::from_raw(target))?;
+            // DS-4 exit-reserve enforcement, before the plan is used: a
+            // **live** persona must leave `EXIT_FEE_RESERVE_ATOMIC` in the
+            // pool so its terminal `Release` stays fundable; a **retired**
+            // persona reserves nothing and may sweep to zero. A reserve breach
+            // (the payment would eat into the reserve) is distinct from plain
+            // unaffordability (`plan_drain`'s `Unaffordable`), so it surfaces
+            // its own arm.
+            enforce_exit_reserve(scoped_spendable, target.to_raw(), ctx.retired)?;
+            let plan = DrainPlan::covering(selection, target)?;
             (plan, DrainMoved::Payment(payment))
         }
         DrainIntent::TerminalSweep(_witness) => {
@@ -806,12 +898,9 @@ pub(crate) async fn orchestrate_drain(
             if !ctx.retired {
                 return Err(DrainOrchestrationError::SweepOnLivePersona);
             }
-            let sweep = select_for_sweep(
-                &operands.candidates,
-                AtomicUnits::from_raw(ctx.fee),
-                reference_height,
-            )
-            .map_err(DrainError::from)?;
+            let sweep =
+                select_for_sweep(&operands.candidates, fee_for, reference_height, max_inputs)
+                    .map_err(|err| sweep_select_error(err, std::convert::identity))?;
             // The remainder is summed over the slot's UNfiltered records —
             // never the projection's mature-only candidates (its doc).
             let remainder =
@@ -833,6 +922,9 @@ pub(crate) async fn orchestrate_drain(
             )
         }
     };
+    // The drain at the count it spends: the shape its fee was priced on,
+    // carried to the build, which confirms it.
+    let priced = priced_over(plan.inputs.len())?;
 
     // 3. Re-map the selected leaf positions to the full records the path
     //    assembly consumes, preserving the planner's (largest-first) order.
@@ -853,7 +945,7 @@ pub(crate) async fn orchestrate_drain(
 
     // 4. Assemble every membership path against ONE reference snapshot, then
     //    zip records↔paths into the funding contexts (the exact
-    //    `assemble_bond_post` shape — one shared TreeContext, per-input
+    //    `sign_bond_at_due` shape — one shared TreeContext, per-input
     //    leaf chunk + layers).
     let assemble_inputs: Vec<AssembleInput> = selected
         .iter()
@@ -872,24 +964,12 @@ pub(crate) async fn orchestrate_drain(
         tree_root: tree.tree_root,
         tree_depth: tree.tree_depth,
     };
+    // The operands copy each path; the batch stays for
+    // [`super::signing_assembly::map_path_fault`] if the sign fails.
     let funding: Vec<FundingInputContext> = selected
         .into_iter()
-        .zip(paths.into_paths().map(|(_, path)| path.into_parts()))
-        .map(|(record, path)| FundingInputContext {
-            record,
-            leaf_chunk: path
-                .leaf_chunk
-                .iter()
-                .map(|cl| LeafEntry {
-                    output_key: cl.output_key.to_bytes(),
-                    key_image_gen: cl.key_image_gen,
-                    commitment: cl.commitment.to_bytes(),
-                    cm_x: cl.cm_x,
-                })
-                .collect(),
-            c1_layers: path.c1_layers,
-            c2_layers: path.c2_layers,
-        })
+        .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
+        .map(|(record, path)| FundingInputContext { record, path })
         .collect();
 
     // 5. Hand the operands to the actor (derivation, proving, signing stay
@@ -902,9 +982,18 @@ pub(crate) async fn orchestrate_drain(
             tree_ctx,
             dest: ctx.dest,
             payment_amount: moved.payment().to_raw(),
-            fee: ctx.fee,
+            priced,
         })
-        .await?;
+        .await
+        .map_err(|e| {
+            let sign_fault = e.sign_fault();
+            super::signing_assembly::map_path_fault(
+                DrainOrchestrationError::from(e),
+                sign_fault,
+                &paths,
+                |fault| DrainOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
+            )
+        })?;
     Ok(OrchestratedDrain {
         assembled,
         moved,

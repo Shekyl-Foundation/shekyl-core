@@ -1,6 +1,6 @@
 # Daemon configuration cutover — the option surface moves to Rust
 
-**Status: OPEN — implemented and merged (#1088, merge `09402ea19`, 2026-10-17); `shekyld` a Rust binary in the Rust-binary PR (#1254, 2026-11-01: DC-Q13 amended, DC-Q19…DC-Q24 ruled, DC-F15…DC-F45 established); open residue only: the FOLLOWUPS rows this brief owns (§2.2 step 8's parked Tor connector, §3's SOCKS credentials, §5.1's GUI stop and mainnet listener, §9's utilities), and the §10 carries; the Rust-binary PR's items for Rick were ruled 2026-11-02 (§1.1).** Every DC-Q ruled, the grammar's Part B folded in, PR-3 merged. Rule 26 is cited.
+**Status: OPEN — implemented and merged (#1088, merge `09402ea19`, 2026-10-17); `shekyld` a Rust binary in the Rust-binary PR (#1254, 2026-11-01: DC-Q13 amended, DC-Q19…DC-Q24 ruled, DC-F15…DC-F45 established; DC-F46 found and fixed 2026-12-06); open residue only: the FOLLOWUPS rows this brief owns (§2.2 step 8's parked Tor connector, §3's SOCKS credentials, §5.1's GUI stop and mainnet listener, §9's utilities), and the §10 carries; the Rust-binary PR's items for Rick were ruled 2026-11-02 (§1.1).** Every DC-Q ruled, the grammar's Part B folded in, PR-3 merged. Rule 126 is cited.
 The input grammar is ruled and merged: Part A (#1067, merge `7cf70b7052`)
 and Part B (#1068, merge `cd1d0cc8ed`). Its rules are the cursor rule
 [`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc) and the
@@ -253,38 +253,71 @@ What crosses the FFI after the cutover, and nothing else:
    is released last, after both. `run` and `stop` are `noexcept` and catch every C++ exception;
    `run` returns its status to Rust, which becomes the exit status.
 
-   **An inherited ignore of the interrupt stays ignored, and the start
-   says so** (Rick, 2026-11-08). The observation is `shekyl-daemon`
-   `signals::InheritedInterrupt`, read once at start, before anything
-   installs a handler. On Unix the read is `shekyl-process`
-   `interrupt::sigint_is_ignored`.
-   - **Unix:** `SIGINT`'s disposition, read with `sigaction` and a null new
-     action. The request is `SIG_IGN`. A non-interactive shell sets that for
-     a background list (`sh -c 'shekyld &'`), and `trap "" INT` sets it too.
-     An interactive `&` does not: job control leaves the disposition alone,
-     and the terminal signals the foreground process group. `nohup` sets
-     `SIGHUP` to `SIG_IGN`, not `SIGINT`. When the disposition is `SIG_IGN`
-     the `SIGINT` stream is not opened, so it stays as the parent left it,
-     and the start announces "Ctrl-C is off because the program that started
-     this node asked for it. Stop it with SIGTERM or the service stop."
-     `SIGTERM` is unchanged. Tested by a daemon whose `SIGINT` is set to
-     `SIG_IGN` or `SIG_DFL` between fork and exec
-     (`tests/interrupt_inherited_ignore.rs`).
+   **The stop triggers are one module, `shekyl-process` `stop`, shared by
+   every Shekyl program**: `shekyld`, `shekyl-wallet-rpc`, `shekyl-cli` and
+   `shekyl-rpc-tunnel` (Rick, 2026-11-20). On Unix they are `SIGTERM`,
+   `SIGINT` and `SIGHUP`; on Windows, every console event. `Stops::arm`
+   opens the streams on a thread and runtime of their own, which live as
+   long as the process, so a program's runtime ending does not end them.
+   The first stop is a clean stop. In the daemon it reaches the one latch
+   (`shekyl-daemon` `stop`) beside the RPC's `daemon_stop`, the owner's
+   socket going, the owning connection closing and a fatal end. A signal
+   that arrives after a stop that was not a signal is a first stop.
+   - **A second stop exits at once with status 130 and no cleanup** (Rick,
+     2026-10-14, restated 2026-11-20): `SIGINT`, `SIGTERM` or any Windows
+     console event after the first stop, through `_exit` on Unix and
+     `TerminateProcess` on Windows, from the stops' own thread. **A `SIGHUP`
+     never counts as the second stop** (Rick, 2026-11-21): the escape is for
+     a person pressing Ctrl-C again, and a closing terminal under bash sends
+     two hangups 0.1 ms apart, the kernel's and the shell's. Kill safety is
+     the guarantee: every program's next start takes over or clears what a
+     kill left (the rendezvous record, a socket file, the registry value).
+     The systemd units count exit 130 as clean (`SuccessExitStatus=130`):
+     an operator forced the stop, so the unit does not restart it, as the
+     FreeBSD scripts already did not.
+   - **Each program arms where its stop starts to matter.** The daemon arms
+     at step 6, after the node opens; a stop before that is the signal's
+     default death. The wallet RPC arms before it binds its listener, so a
+     stop in the bind window is a clean stop that removes the socket. The
+     tunnel arms before its listener too. The CLI arms when it starts its
+     in-process wallet RPC server.
+
+   **An inherited ignore of a stop stays ignored** (Rick, 2026-11-08 for
+   the daemon; every program, 2026-11-20). The observation is
+   `shekyl-process` `stop::Inherited`, read once at start, before anything
+   installs a handler.
+   - **Unix:** the dispositions of `SIGINT` and `SIGHUP`, read with
+     `sigaction` and a null new action. The request is `SIG_IGN`. A
+     non-interactive shell sets it on `SIGINT` for a background list
+     (`sh -c 'shekyld &'`), and `trap "" INT` sets it too. An interactive
+     `&` does not: job control leaves the disposition alone, and the
+     terminal signals the foreground process group. `nohup` sets it on
+     `SIGHUP`. An ignored signal's stream is not opened, so it stays as the
+     parent left it. An ignored `SIGINT` is announced once (IG-14), naming
+     the program: "Ctrl-C is off because the program that started shekyld
+     asked for it. Stop it with SIGTERM or the service stop." An ignored
+     `SIGHUP` is not announced: keeping it is what `nohup` asks for.
+     `SIGTERM` is always taken. Tested by a child whose dispositions are
+     set between fork and exec (`rust/shekyl-process/tests/stop_triggers.rs`,
+     `tests/interrupt_inherited_ignore.rs`, and the wallet RPC's
+     `tests/stops.rs`).
    - **Windows:** the request is the inherited "ignore Ctrl-C" attribute
      (`SetConsoleCtrlHandler(NULL, TRUE)`). No documented call reads it, so
-     the observation is `Unreadable` and the node does not invent a value.
+     the observation is unreadable and no program invents a value.
      `start /b` does not set the attribute; it only shares the parent's
-     console. The daemon opens its console handlers either way. Opening them
-     does not clear the attribute, and Windows does not deliver Ctrl-C while
-     it is set. Every start announces the stops that work whatever it holds:
-     "Stop this node with Ctrl-Break or by closing its window. Ctrl-C stops
+     console. Every program opens its console handlers either way. Opening
+     them does not clear the attribute, and Windows does not deliver Ctrl-C
+     while it is set. The daemon, the wallet RPC and the tunnel announce on
+     every start the stops that work whatever it holds, naming the program:
+     "Stop shekyld with Ctrl-Break or by closing its window. Ctrl-C stops
      it too, unless the program that started it asked for Ctrl-C to be
-     ignored, which Windows does not let this node read." `shekyld` has no
-     service-control handler, so the line names no service stop. Measured on
-     Windows Server 2025, 2026-11-08: a daemon started from a process chain
-     that ignored Ctrl-C did not stop on it, and Tor, which shares its
-     console, did not either; with the attribute cleared before the start,
-     Ctrl-C stopped it in 1.5 s (`TOR_SUPERVISOR.md` §7).
+     ignored, which Windows does not let shekyld read." The CLI does not:
+     its console is the operator's own. `shekyld` has no service-control
+     handler, so the line names no service stop. Measured on Windows Server
+     2025, 2026-11-08: a daemon started from a process chain that ignored
+     Ctrl-C did not stop on it, and Tor, which shares its console, did not
+     either; with the attribute cleared before the start, Ctrl-C stopped it
+     in 1.5 s (`TOR_SUPERVISOR.md` §7).
 
 `tools::signal_handler::install` in `Daemon::run`
 (line 272 of `src/daemon/daemon.cpp` at `e8838b0095`) is deleted:
@@ -301,10 +334,10 @@ and C++ calls it once per listener from a loop over admin and restricted
 instances (lines 175, 194 and 287 to 326 of `src/daemon/daemon.cpp` at `e8838b0095`).
 After the cutover it takes the core handle and nothing else. The Rust
 server builds its whole listener set from the RPC section: every
-`rpc-admin-listen` endpoint at the `admin` preset and every `rpc-view-listen`
-endpoint at the `view` preset (`RPC_CHANNEL.md` §6.1), each loopback only by RT-14
-([`RPC_CHANNEL.md`](RPC_CHANNEL.md), RT-14), the origin list, and the one
-connection cap. There is no per-listener C++ loop and no admin-or-restricted
+`rpc-view-listen` endpoint at the `view` preset (`RPC_CHANNEL.md` §6.1),
+loopback only by RT-14 ([`RPC_CHANNEL.md`](RPC_CHANNEL.md), RT-14), the
+origin list, and the one connection cap. No plaintext listener holds the
+full grant set: the owner's socket and the `rpc-listen` channel do (RT-W12). There is no per-listener C++ loop and no admin-or-restricted
 parameter; the C++ `rpcs` vector, the second `core_rpc_server` built for the
 restricted port, and `core_rpc_server::init`'s reading of options go.
 
@@ -399,10 +432,12 @@ a typed code. That closes the pre-created-directory hole of §7 item 7.
 - The per-user runtime directory, when an owner needs one, comes from the
   platform's own interface (IG-Q14). This slice reads none; the socket
   directory of RT-W10 is RPC_CHANNEL's.
-- On Linux, FreeBSD and macOS the data and log defaults sit under the
-  per-account root, the passwd home's `.shekyl` (IG-13), while the config
-  file stays under `/etc/shekyl/`. The default data directory is the
-  root with the network's subdirectory; an explicit `data-dir` is taken as given (DC-Q5). One
+- On Linux, FreeBSD and macOS a run-as-user daemon's data and log
+  defaults sit under the per-account root, the passwd home's `.shekyl`
+  (IG-13), while the config file stays under `/etc/shekyl/`. The default
+  data directory is `<root>/<network>` for every network, mainnet
+  included, with the default log file inside it; an explicit `data-dir`
+  is taken as given (DC-Q5). One
   Windows rule: the admin-membership split in
   lines 79 to 98 of `src/common/daemon_default_data_dir.cpp` at `d26148535e`
   is deleted with the file.
@@ -418,8 +453,8 @@ a typed code. That closes the pre-created-directory hole of §7 item 7.
 
 ### 2.6 The network and the marker (DC-Q5)
 
-The network selects one params row: the ports, the default data
-subdirectory, the default log file name, the seed list, and the network id
+The network selects one params row: the ports, the name (the default
+data directory under the root, and the default log file's name), the seed list, and the network id
 derived from genesis. FAKECHAIN conforms to production. Deleted outright:
 the managed Tor skip (lines 617 and 719 of `src/p2p/net_node.inl` at `e8838b0095`), the database wipe on start
 (lines 523 to 531 of `src/cryptonote_core/cryptonote_core.cpp` at `d26148535e`),
@@ -581,7 +616,7 @@ advertised address has no C++ reader and is not a field.
 **Where it is defined.** The snapshot's structures, its field count and
 the parse export the C++ test binaries and `shekyl-blockchain-import`
 construct core from (`shekyl_daemon_snapshot_parse` / `_free`, through
-`shekyl_daemon_config::load`, the one parse the start also runs; rule 26
+`shekyl_daemon_config::load`, the one parse the start also runs; rule 126
 B2) are `rust/shekyl-ffi/src/daemon_snapshot_ffi.rs`, in the ordinary
 library. A binary that only constructs core from a snapshot links
 `libshekyl_ffi.a`, the one Rust archive a C++ binary links since the
@@ -707,7 +742,7 @@ the base and zero after (rule 47). A literal pipe in a pattern is `\|`.
 | PR-3's pushes | `rg -n -e shekyl_dialer_set_out_peers -e shekyl_peerlist_allow_local_ip -e shekyl_peerlist_admit_operator -e shekyl_peerlist_disclose_early -e shekyl_dialer_set_exclusive -e shekyl_dialer_open_address_file -e note_own_address -e admit_operator_peer src rust/shekyl-ffi src/shekyl/shekyl_ffi.h` → more than 8 (lines 351, 464, 489, 511 and 538 of `rust/shekyl-ffi/src/dialer_ffi.rs` and line 68 of `rust/shekyl-ffi/src/peerlist_ffi.rs`, at `e8838b0095`) | 0; `shekyl_peerlist_set_own_address` survives only as the peer lists' own entry, called by `shekyl-tor` and by the configuration, never by C++ |
 | the reverse pulls | `rg -n -e shekyl_p2p_default_out_peers -e shekyl_relay_zone_min_provisioned_out_peers -e shekyl_dialer_out_target src` → more than 3 | 0 |
 | UPnP | `rg -n -i -e 'upnp' -e 'm_igd' -e 'igd_t' src/p2p` → more than 40 (lines 227 to 231 and 383 to 390 of `src/p2p/net_node.h`; lines 66 to 68, 1013 to 1019, 1275 and 2096 to 2098 of `src/p2p/net_node.inl`; at `e8838b0095`) | 0 |
-| miniupnpc | `rg -n -i -e 'miniupnp' -e 'UPNP' CMakeLists.txt external/CMakeLists.txt cmake/FindMiniupnpc.cmake .gitmodules contrib/brew/Brewfile .github/workflows src/p2p/CMakeLists.txt` → more than 15 ([`CMakeLists.txt:490`](../../CMakeLists.txt), [`external/CMakeLists.txt:32-51`](../../external/CMakeLists.txt)) | 0; the submodule leaves `.gitmodules` and the tree; the note at [`scripts/ci/check_doc_claims.py:694`](../../scripts/ci/check_doc_claims.py) is updated |
+| miniupnpc | `rg -n -i -e 'miniupnp' -e 'UPNP' CMakeLists.txt external/CMakeLists.txt cmake/FindMiniupnpc.cmake .gitmodules contrib/brew/Brewfile .github/workflows src/p2p/CMakeLists.txt` → more than 15 ([`CMakeLists.txt:490`](https://github.com/Shekyl-Foundation/shekyl-core/blob/842d36361c/CMakeLists.txt), [`external/CMakeLists.txt:32-51`](https://github.com/Shekyl-Foundation/shekyl-core/blob/842d36361c/external/CMakeLists.txt)) | 0; the submodule leaves `.gitmodules` and the tree; the note at [`scripts/ci/check_doc_claims.py:694`](../../scripts/ci/check_doc_claims.py) is updated |
 | `out-peers` and its runtime surface | `rg -n -e 'out_peers' -e 'OUT_PEERS' -e 'change_max_out_public_peers' -e 'get_max_out_public_peers' src rust/shekyl-daemon-rpc/src` → more than 20 ([`src/rpc/core_rpc_server.cpp`](../../src/rpc/core_rpc_server.cpp), `src/daemon/command_server.cpp` at `676be4b227` (lines 211–213), [`rust/shekyl-daemon-rpc/src/server.rs:340`](../../rust/shekyl-daemon-rpc/src/server.rs)) | 0 |
 | the inbound cap and every text that names it (§1.1, the inbound-cap ruling) | `rg -n -e 'in_peers' -e 'in-peers' -e 'change_max_in_public_peers' -e 'get_max_in_public_peers' -e 'm_inbound_cap_explicit' src rust tests` → more than 90 (lines 1700 to 1711 of `src/p2p/net_node.inl` at `d26148535e`, lines 1970 to 1999 at `d26148535e`, the console word at `src/daemon/command_server.cpp` at `676be4b227` (line 217), and the five unbounded-case warnings at lines 1825 to 1853 of `src/p2p/net_node.inl` at `d26148535e`) | 0; the safety bound stays, and its warnings say that inbound is unbounded and why, naming nothing the operator can set; `InboundCeiling::resolve`'s `reserved` no longer counts explicit inbound caps, since no zone has one; the C++ tests that pin `--in-peers 0` suppressing the address announcement (lines 1768 to 1774 of `tests/unit_tests/node_server.cpp` at `d26148535e`) are replaced by the same assertion under `clearnet-listen none` |
 | the per-knob runtime endpoints, their callers and the console words (§2.7, `RPC_CHANNEL.md` §6.4) | `rg -n -e '"/set_limit"' -e '"/in_peers"' -e '"/set_log_level"' -e '"/set_log_categories"' -e '"/get_limit"' rust/shekyl-daemon-rpc/src/server.rs` → more than 5 ([`rust/shekyl-daemon-rpc/src/server.rs:276`](../../rust/shekyl-daemon-rpc/src/server.rs), [`:318-345`](../../rust/shekyl-daemon-rpc/src/server.rs)); the callers of `/get_limit`: the Rust console's `print_net_stats` (`rust/shekyl-daemon-rpc/src/console/mod.rs` at `efaaa1bf78` (lines 1121–1166)), the Python framework ([`utils/python-rpc/framework/daemon.py:433-436`](../../utils/python-rpc/framework/daemon.py)), the C++ client test (`tests/unit_tests/daemon_rpc_client.cpp` at `676be4b227` (lines 107–110)), and the regtest check of `print_net_stats` | 0; `option_set` and `option_show` in their place, the callers moved to them; `/get_limit` leaves RK-8 (replaced, not ported). `/pop_blocks` stays and moves behind RT-W10's armed switch (RT-O9.2) |
@@ -729,7 +764,7 @@ the base and zero after (rule 47). A literal pipe in a pattern is `\|`.
 | `utils/conf/shekyld.conf` | the file exists; cited at [`docs/USER_GUIDE.md:131-133`](../USER_GUIDE.md) | gone |
 | `scripts/ci/check_carrier_flag_hidden.sh` | exists | replaced by a table test that `dev-relay-cover` is hidden and refused on mainnet |
 | C++ tests of the deleted mechanism | lines 54 to 120 of `tests/unit_tests/command_line.cpp` at `d26148535e`, `tests/unit_tests/rpc_args_daemon_surface.cpp` | deleted; `IsYes` stays |
-| C++ tests that build a `variables_map` | `rg -n -e 'variables_map' tests/unit_tests/node_server.cpp tests/core_tests/chaingen.h tests/core_tests/chaingen_main.cpp tests/unit_tests/sync_orphan_arm.cpp tests/unit_tests/main.cpp tests/performance_tests/main.cpp` → more than 10 | 0; they construct the remnant from a snapshot built by the real Rust parse of a test argument list (rule 26 B2) |
+| C++ tests that build a `variables_map` | `rg -n -e 'variables_map' tests/unit_tests/node_server.cpp tests/core_tests/chaingen.h tests/core_tests/chaingen_main.cpp tests/unit_tests/sync_orphan_arm.cpp tests/unit_tests/main.cpp tests/performance_tests/main.cpp` → more than 10 | 0; they construct the remnant from a snapshot built by the real Rust parse of a test argument list (rule 126 B2) |
 | the disclose-early rename's acceptance (IG-Q20) | `rg -n -e 'small_network' -e 'SmallNetwork' -e 'SMALL_NETWORK' -e 'small-network' src rust` → 0 at `d26148535e` | no match in `src` or `rust`, the grammar's acceptance (`INPUT_GRAMMAR.md` IG-Q20) |
 
 The Rust-binary PR (#1254, DC-Q19…DC-Q24) adds these rows. "Before" is
@@ -766,10 +801,10 @@ a chain.
 | [`scripts/bench/wss_q1b_regtest_open_edge.sh`](../../scripts/bench/wss_q1b_regtest_open_edge.sh), [`rust/shekyl-wire/tests/vectors/capture_coinbase.py`](../../rust/shekyl-wire/tests/vectors/capture_coinbase.py), [`rust/shekyl-curve-tree/tests/fixtures/gen_ct2_fixture.py`](../../rust/shekyl-curve-tree/tests/fixtures/gen_ct2_fixture.py) | spelling | offline |
 | [`scripts/bench/ba_t5_session2_run.sh`](../../scripts/bench/ba_t5_session2_run.sh), [`scripts/bench/ba_t5_session3_run.sh`](../../scripts/bench/ba_t5_session3_run.sh) | the restricted port becomes a view listener; `--in-peers 0` and the P2P bind flags become `clearnet-listen none` | testnet |
 | [`rust/shekyl-cli/tests/json_script.rs:291`](../../rust/shekyl-cli/tests/json_script.rs), [`rust/shekyl-cli/tests/scripts/daemon_session.txt:8`](../../rust/shekyl-cli/tests/scripts/daemon_session.txt) | spelling | testnet, offline |
-| [`rust/shekyl-cli/src/main.rs:524-532`](../../rust/shekyl-cli/src/main.rs) | its daemon-down message prints the daemon's network spelling | — |
+| `daemon_down_hint` in [`rust/shekyl-cli/src/main.rs`](../../rust/shekyl-cli/src/main.rs) | its daemon-down message prints the daemon's network spelling | — |
 | `contrib/tor/shekyl-over-tor.sh` at `d26148535e` (deleted by commit (f1)) | passes `--detach`, retired in V3.1, so it is broken today (DC-F8); rewritten or deleted | — |
-| [`Dockerfile`](../../Dockerfile) | spelling; drops `--non-interactive` | — |
-| the GUI sidecar (`shekyl-gui-wallet`, `daemon_manager.rs`) | passes `--rpc-admin-listen none --rpc-view-listen 127.0.0.1:<port>` (`INPUT_GRAMMAR.md` §5); a PR in that repository, merged with the cutover | Observed 2026-10-22 (DC-Q8): `shekyl-gui-wallet` dev `479fa1e`, built against this repository's dev `11f8fd1f0`, spawned its bundled `shekyld` with exactly `--rpc-admin-listen none --rpc-view-listen 127.0.0.1:<port> --data-dir <dir>` (`--data-dir` its own word, no `--non-interactive`), and `get_info` answered from the view listener 2.6 s after the spawn. The absent managed Tor is [TB-12](TOR_BUNDLE_DISTRIBUTION.md). The forced stop and the mainnet listener are the FOLLOWUPS rows this section owns |
+| [`Dockerfile`](https://github.com/Shekyl-Foundation/shekyl-core/blob/842d36361c/Dockerfile) | spelling; drops `--non-interactive` | — |
+| the GUI sidecar (`shekyl-gui-wallet`, `daemon_manager.rs`) | passes `--rpc-view-listen 127.0.0.1:<port>` and no `rpc-admin-listen`, which is refused at start (`INPUT_GRAMMAR.md` §5, RT-W12); a PR in that repository, merged with the cutover | Observed 2026-10-22 (DC-Q8): `shekyl-gui-wallet` dev `479fa1e`, built against this repository's dev `11f8fd1f0`, spawned its bundled `shekyld` with exactly `--rpc-admin-listen none --rpc-view-listen 127.0.0.1:<port> --data-dir <dir>` (`--data-dir` its own word, no `--non-interactive`), and `get_info` answered from the view listener 2.6 s after the spawn. The absent managed Tor is [TB-12](TOR_BUNDLE_DISTRIBUTION.md). The forced stop and the mainnet listener are the FOLLOWUPS rows this section owns |
 | `shekyl-dev`: configuration examples, unit files, the stressnet playbook, the Foundation seed recipe (roles only, rule 37) | TOML files at the system path; an explicit `in-peers` goes; a change in that repository under its own authorisation | — |
 
 ### 5.2 Gates
@@ -889,7 +924,7 @@ exit status is 2.
 
 ---
 
-## 7. Threat-model addenda (rule 26 A3)
+## 7. Threat-model addenda (rule 126 A3)
 
 1. **Run code as the daemon's account by writing its config file.** The
    notify commands execute programs. Route: the allowlist and the check
@@ -897,8 +932,8 @@ exit status is 2.
 2. **Read a SOCKS credential** from the process list, a log, the
    effective-configuration line or a bug report. Route: file only, shown as
    set, held in Rust, zeroized (§2.5).
-3. **Drive the admin listener from a web page.** A wildcard origin lets any
-   page in the operator's browser read and call the plaintext admin
+3. **Drive a plaintext listener from a web page.** A wildcard origin lets any
+   page in the operator's browser read and call the plaintext view
    listener. Route: the origin kind accepts only explicit origins
    (`INPUT_GRAMMAR.md` §5). Today a `*` is worse than permissive: it aborts
    the daemon (DC-F10).
@@ -925,7 +960,7 @@ exit status is 2.
 
 ---
 
-## 8. Rejections, with reopening criteria (rules 21, 26 A4)
+## 8. Rejections, with reopening criteria (rules 21, 126 A4)
 
 - **The peer-learned public address (DC-Q10 (b)).** A peer can make the
   node dial any address it names, and a reflector at the candidate passes
@@ -969,7 +1004,7 @@ they own, and `src/blockchain_utilities/blockchain_import.cpp`'s call to
 `shekyl-blockchain-import`, `-export`, `-stats`, `shekyl-mdb-copy` and
 `shekyl-e2-trace-export`; the header they were going to own went with them.
 
-Pre-flight (rule 26), recorded in `docs/design/DAEMON_CONFIG_CUTOVER_AUDIT.md`
+Pre-flight (rule 126), recorded in `docs/design/DAEMON_CONFIG_CUTOVER_AUDIT.md`
 before the first production commit:
 
 1. Re-pin every citation at the implementation pin; re-run
@@ -986,15 +1021,15 @@ before the first production commit:
    a notify spawn through `tools::spawn`, then the managed Tor's exit, whose
    `child.wait()` does not return its status.
 
-Interactions: RT-W10 takes `rpc-listen` from reserved to live and makes
-`rpc-admin-listen` a REJECTED row; RT-16 adds the service run mode on top of
+Interactions: RT-W10 takes `rpc-listen` from reserved to live and RT-W12
+makes `rpc-admin-listen` an X row, refused at start; RT-16 adds the service run mode on top of
 the Rust `main()`, and RT-W14's SCM dispatcher hooks the entry of §2.2
 step 1; slice 4 deletes the C++ peer-list handler; the RD and
 chain-sync lanes do not touch the option surface.
 
 ---
 
-## 10. Carries (rule 26 A5: each has a FOLLOWUPS row and a target)
+## 10. Carries (rule 126 A5: each has a FOLLOWUPS row and a target)
 
 | Carry | Target |
 | --- | --- |
@@ -1006,7 +1041,7 @@ chain-sync lanes do not touch the option surface.
 
 ---
 
-## 11. Findings established at source (DC-F1…DC-F45)
+## 11. Findings established at source (DC-F1…DC-F46)
 
 | Id | Finding | Route |
 | --- | --- | --- |
@@ -1068,6 +1103,7 @@ review of that run, 2026-11-02, and fixed in it).
 | DC-F43 | Three library crates imported C++ symbols by name — `shekyl-daemon-rpc/src/ffi.rs` (the seven core reads and three `shekyl-ffi` entries it cannot reach by dependency), `shekyl-node` (`shekyl_shell_relay_local`) — so every test binary of theirs and of `shekyl-daemon` asked the linker for C++ it did not link, which GNU ld and lld forgave and MSVC did not (DC-F39), and the fix of the day was a `cfg(test)` stand-in per symbol: a stub that compiles into a test and hides the import it shadows. Two more facts of the relay entry fell out: no gate had ever checked its import (shekyl-node's block was not in `check_cpp_import_signatures.py`'s list), and its declaration sat in `src/shekyl/shekyl_ffi.h`, the Rust-export header, where `check_ffi_signatures.sh`'s stale-declaration leg was satisfied by the stubs' `extern "C" fn` of the same name. Made by review 3 §2 of #1254 (the design agent, 2026-11-02) | fixed in the Rust-binary PR (`19c8f32993`): `rust/shekyld/src/main.rs` holds the one `extern "C"` block for every C++ function Rust calls and hands them in as one value — `shekyl_daemon::Remnant { run, stop, relay_local, core: CoreSeam }`. `shekyl_daemon_rpc::seam::CoreSeam` is eleven function pointers (the seven C++ reads and the four `shekyl-ffi` Rust entries, reached the same way), `ABSENT` the "no core here" seam, installed once by `shekyl_daemon::main` and read through `seam()`; `shekyl_node::OpenArgs::relay_local` is an `Arc<dyn Fn(&[u8]) -> bool>` as `request_stop` is. Every `cfg(test)` stand-in is deleted; a test's remnant is `Remnant::absent_core` and a test's relay `no_relay()`. The relay entry is declared in `src/cryptonote_core/cryptonote_core.h` beside its definition. The gate gates `rust/shekyld/src/main.rs` alone (10 imports checked, the relay among them for the first time) and adds a placement leg that reads every other `extern "C" {` block under `rust/` and fails an import whose name a header under `src/` declares (rule 47: reading none is exit 2; selftest for both ways). Falsifier: `rg 'extern "C" \{' rust --glob '!rust/shekyld/**'` lists only `randomx-v2-sys` (its own C library) and `shekyl-daemon-config/src/acl.rs` (libc); `rg -l 'no_mangle' rust/shekyl-node rust/shekyl-daemon/src/lib.rs` → 0; `python3 scripts/ci/check_cpp_import_signatures.py` green |
 | DC-F44 | The Windows acceptance of DC-F38 could pass for nothing, and two of its claims were wrong. (1) Its dump check read `%LOCALAPPDATA%\CrashDumps`, which a `LocalDumps` policy writes to only when one is in force; on a machine with none the folder is empty and the "no dump" assertion holds whatever `harden_process` does. (2) Every child inherited its parent's error mode; the shell Rick ran from carried `0x8003` (`SEM_FAILCRITICALERRORS \| SEM_NOGPFAULTERRORBOX \| SEM_NOOPENFILEERRORBOX`), which alone keeps Windows Error Reporting out of every child, so the check held for the parent's state, not the daemon's — true of `cargo test` from that shell, and possibly of CI's agent. (3) The row above and `harden_process`'s doc named the top-level filter as the mechanism and said removing it writes a dump; Rick's controls at `05e2b73cc9`, each a local edit run through a launcher that cleared the error mode: filter removed, no dump; `SetErrorMode` removed, no dump; both removed, a dump and an `Application Error` 1000 event for the fault and the overflow. Each line closes the path on its own. (4) `panic_hook`'s doc said `abort`'s `__fastfail` "reaches the kernel and WER without passing any filter", so a `LocalDumps` policy would write the dump; a hook changed to call `abort()` under the daemon's hardening ended with `0xC0000409` and wrote no dump, while an unhardened `abort()` program wrote one. A fast-fail passes no filter, so the error-mode flag is what kept it out. Found by Rick's second Windows run of #1254 (2026-11-02; raw logs in `shekyl-dev`, `data/pr1254-windows/2026-11-02-rerun/`) | fixed in the Rust-binary PR: every child of `tests/dc_q21_a_fault_ends_with_its_code.rs` calls `SetErrorMode(0)` before anything else and reports the mode it inherited (the parent asserts the report); the test sets a per-application `LocalDumps` policy for its own binary (`HKLM\…\LocalDumps\<test binary>`, 64-bit view, `DumpFolder` a scratch directory, `DumpCount` 16, `DumpType` 1), shared by the tests of one run and deleted by the last to finish, and refuses with the reason when `HKLM` is not writable (an elevated session; CI's runner is one); before any hardened child runs, an unhardened **control** child faults and must leave `<exe>.<pid>.dmp` in that folder, else the run fails as "WER is not reacting" (rule 47); the hardened children's "no dump" reads the same folder. `harden_process`'s doc records both lines as each sufficient, the filter as the documented contract the property rests on and the error-mode flag as kept for its documented job (no dialog) with the dump suppression observed, not promised, and process-wide state any library can reset; `panic_hook`'s doc and the guide say what the fast-fail control showed. The test's red is both Windows lines gone; one gone stays green, and the doc says so. Shown on Windows by Rick's third run (2026-11-02, at `a9fe0e62ed`): as admin, the control wrote its dump to the scratch folder and 4 of 4 passed; with both lines removed locally, the fault and the overflow each failed on a dump and the control and the panic passed; without admin rights the test refused with its reason; no `LocalDumps` key or dump left behind either way. That run also found the refusal poisoned the shared policy lock, so only the first test said why — the lock is recovered (`PoisonError::into_inner`) and every test retries and reports the reason. Falsifier: `rg -c "clear_inherited_error_mode\(\)" rust/shekyl-process/tests/dc_q21_a_fault_ends_with_its_code.rs` → 5 (the definition and four children); `rg -c prove_wer_reacts` there → 2; `rg -n "reaches the kernel and WER" rust/shekyl-ffi` → 0 |
 | DC-F45 | `shekyl-daemon-rpc`'s `bind::tests::loopback_binds` failed on Windows every time: `[::ffff:127.0.0.1]:0` refused with `WSAEADDRNOTAVAIL` (10049). A bind to an IPv4-mapped address needs a dual-stack IPv6 socket; Linux opens one by default and Windows and FreeBSD default to `IPV6_V6ONLY`, so the test — and an operator's `rpc-bind-ip ::ffff:127.0.0.1` — held on Linux alone. `listen_addrs` already treated the mapped spelling as the same socket as `127.0.0.1` (and said the kernel would answer the second with `EADDRINUSE`, which was Linux's behaviour described as the rule). This test blocked the MSVC job's DC-F39 step. Found by Rick's second Windows run of #1254 (2026-11-02) | fixed in the Rust-binary PR (`a58291608c`): `bind_listener` binds `addr.ip().to_canonical()`, so a mapped IPv4 address binds as the IPv4 socket it names on every platform and `local_addr` reports it; the test pins the address each spelling comes back as (`::ffff:127.0.0.1` → `127.0.0.1`). Falsifier: `rg -c "to_canonical\(\), addr.port" rust/shekyl-daemon-rpc/src/bind.rs` → 1; `cargo test -p shekyl-daemon-rpc --lib bind::` green on Windows (the MSVC job) |
+| DC-F46 | `shekyl-cli`, `shekyl-wallet-rpc` and `shekyl-rpc-tunnel` call `harden_process` first, as `shekyld` does, and install no panic hook: on Windows a panic in any of them ends through `abort`'s `__fastfail`, which passes no top-level filter, so `harden_process`'s filter is not on that path and a fast-fail is kept from Windows Error Reporting by the process-wide error-mode flag alone, the line DC-F44 records as observed and not promised; on every OS the panic's line is the runtime's, which names no program and reaches no log. Only `shekyl-daemon`'s entry installed the hook (`rust/shekyl-daemon/src/lib.rs`). Found while bringing the GUI wallet under the same hardening (shekyl-gui-wallet #104; Rick, 2026-12-05) | fixed: `shekyl_process::start(program)` hardens and then installs the hook, whose line starts with `program`; it is the hook's one installer, and the first statement of `shekyld`, `shekyl-cli`, `shekyl-wallet-rpc`, `shekyl-rpc-tunnel` and the GUI wallet. The hook's log target stays `daemon`, the process subsystem every program's `log-category` lists, and `shekyld`'s line is unchanged. Checks: `rust/shekyl-process/tests/dc_q21_a_fault_ends_by_signal.rs` (a panic after `start` writes the line naming the program; red when `start` does not install the hook) and `dc_q21_a_fault_ends_with_its_code.rs` (the panic child ends under `start` with `0xC0000409` and no dump); the binaries' `process_hardening.rs` hold `start` as their first statement. Falsifier: `rg -n 'harden::harden_process\(\)' rust --glob '!rust/shekyl-process/**'` → 0 |
 
 ---
 
@@ -1084,8 +1120,8 @@ screen, the mobile wallet, the stressnet harness's own configuration.
 
 ## 13. Instructions to the implementing agent
 
-Written for the agent that lands the cutover. Read rules 00, 06, 08, 17, 19, 20, 22, 23, 25, 26, 35, 36, 40, 45,
-47, 50, 71, 82, 83, 90, 94 and 95, and `INPUT_GRAMMAR.md`, before the first
+Written for the agent that lands the cutover. Read rules 00, 06, 08, 17, 119, `RULE_20_RUST_VS_CPP`, 22, 23, 125, 126, 35, 36, `RULE_40_FFI_DISCIPLINE`, 45,
+47, 50, 171, 82, 83, 90, 194 and 95, and `INPUT_GRAMMAR.md`, before the first
 commit.
 
 1. **Preconditions.** PR-3 is on `dev`. The runtime requests are

@@ -192,7 +192,7 @@ the regtest e2e composes it with consensus.
 ## 3. Design questions (round 1) — CB-1…CB-5
 
 Identifier family `CB-N`, registered in `IMPLEMENTATION_INDEX.md` §2 in
-this PR (rule 94 prefix-uniqueness check run against
+this PR (rule 194 prefix-uniqueness check run against
 Phase/Stage/M/Bond-PR/SP/SP-T/PR-A/PR-B/PR-E/CT/GF/S/R/F/DQ/SCE/WI/M1: passes).
 
 ### CB-1 — recompute sourcing: where does the wallet read archival state?
@@ -213,10 +213,9 @@ long-term payout rail):
 - **(a) New daemon RPC** exposing the as-of-`E` snapshot per `(P, E)`
   (the same gather `shekyl_archival_emission_epoch_work` (deleted, `DEL-008`) marshals for
   verify). Pro: single source of truth, byte-identical operands. Con: a
-  new public RPC surface; persona-side calls must ride the `P`-isolated
-  transport (`PTorClient`/`PRpc`) under the 2d-2 posture rules — under
-  the **local-daemon posture** (WI-4's graded assumption) this collapses
-  to loopback and is clean.
+  new public RPC surface; persona-side calls ride the wallet's own daemon
+  (§7.4's transport pin) — under the **local-daemon posture** (WI-4's
+  graded assumption) this is loopback and is clean.
 - **(b) Extend the `P`-scan pipeline** to accrue serve-credit/work state
   wallet-side (as `pscan/accrual.rs` does for funding inflows). Pro: no
   new RPC; offline-capable. Con: it adds a **fourth evaluator** of the
@@ -744,11 +743,16 @@ The query names `P`. `P` is public by role (WI-4 §18.8: only the
 `P`→user/principal link is protected, not `P` itself) — so the reviewed
 surface is the *transport* and the *timing*, not the query content:
 
-- **Transport pin.** Persona-side reads ride the persona's transport
-  (`PTorClient`/`PRpc`, `engine/prpc.rs`) under the 2d-2 posture rules —
-  **never** the principal's daemon session. Under the recommended
-  local-daemon posture (WI-4's graded assumption) this collapses to
-  loopback and is clean. A remote daemon sees `(P, claim-check, time)`;
+- **Transport pin.** Persona-side reads ride the wallet's own daemon —
+  this computer, or an enrolled channel (RT-W12 D1) — through the
+  wallet's one connection, re-bounded for the read
+  (`DaemonEngine::bounded`; Rick, 2026-12-06, RT-W12). The node already
+  knows the persona's reads and the principal's as one client key's, so
+  a second connection separated nothing but sessions, and it competed for
+  the key's sessions and dialed a key the wallet's pool had stopped on.
+  The `WalletChainReader` marker (`engine/prpc.rs`) keeps the plaintext
+  view reader out of persona reads. Under the recommended local-daemon
+  posture (WI-4's graded assumption) this is loopback and is clean. A remote daemon sees `(P, claim-check, time)`;
   that observation joins the **2d-2 remote/untrusted-daemon reopen
   family** alongside CB-1's lying-daemon liveness bound (round 1) and the
   WI-3 tip clock — same posture, same reopen, no new class.
@@ -771,8 +775,8 @@ surface is the *transport* and the *timing*, not the query content:
   privacy-sensitive *content*, only privacy-sensitive *linkage*, which
   the transport pin owns.
 
-**Disposition: RATIFIED (2026-07-09).** PRpc-never-principal-session is
-the held persona-transport pin; remote posture joins the existing 2d-2
+**Disposition: RATIFIED (2026-07-09).** The persona-transport pin is the
+wallet's own daemon, never a drawn peer (RT-W12); remote posture joins the existing 2d-2
 reopen family (no new class). Routing query timing into CB-3's GF-4
 joint-grading obligation rather than opening a fourth independent axis
 is the correct shape — the RPC query is another per-epoch-cadenced
@@ -794,13 +798,13 @@ can lie per-epoch can lie per-window identically).
 ## 8. Implementation plan — the PR chain
 
 Four PRs, each within the 5-day/10-commit ceiling (`06-branching.mdc`),
-split by validation surface (rule 19), ordered by dependency. Branch
+split by validation surface (rule 119), ordered by dependency. Branch
 `feat/emission-claim-builder-impl` (this doc's round-2 commit is its
 first).
 
 | PR | Scope | Validation surface | Gates / pins carried |
 | --- | --- | --- | --- |
-| **1 — daemon RPC** | The §7 endpoint: C++ handler as a marshaling shim over `gather_archival_emission_epoch_snapshot` (rule 20: transport C++, no new logic) + bond-record context read; Rust client decode to `EmissionEpochSource`/`ClaimantBondRecord`; wire tests (round-trip, sentinel decode, window bounds) | RPC wire + operand fidelity (RPC-sourced operands byte-equal the verify shim's in-process gather on the same DB state) | §7.1 single-gather pin; §7.3 exclusion table; close-processing-height lookalike pin |
+| **1 — daemon RPC** | The §7 endpoint: C++ handler as a marshaling shim over `gather_archival_emission_epoch_snapshot` (`RULE_20_RUST_VS_CPP`: transport C++, no new logic) + bond-record context read; Rust client decode to `EmissionEpochSource`/`ClaimantBondRecord`; wire tests (round-trip, sentinel decode, window bounds) | RPC wire + operand fidelity (RPC-sourced operands byte-equal the verify shim's in-process gather on the same DB state) | §7.1 single-gather pin; §7.3 exclusion table; close-processing-height lookalike pin |
 | **2 — pure assembly module** | `engine/emission_claim.rs`: step 1 claimable-epoch derivation (verifier-exact via `reward_share_floor` over RPC-sourced frozen operands), step 2 work-claim rows, step 5 vouts + fee sizing (GF-4b item-5 bound-or-split), step 7 self-check, CB-5 refusal taxonomy. KAT-able with a fixture `EmissionEpochSource` — no live daemon, no actor harness | Builder-vs-verifier differential (assemble ⇒ the three landed verify functions accept; mutate any operand ⇒ reject) + refusal taxonomy (zero-share, window-floor, already-claimed, 15-cap batching) | CB-5 `SelfCheckFailed`-blind; wire positivity as the claimability predicate; no `K_COVER` read anywhere in the module *(pin now trivially met — gate retired PR #346; the live form of this pin is CB-5 cause-blindness across the surviving zero-causes, per §7.3)* |
 | **3 — StakeEngine handler** | The `SignBond`-sibling message (CB-2): backing selection via `BackingSet::from_spendable` (first live consumer — un-deadens GF-4b §5 item 1), membership proof (`prove_membership_only`), dual auth via a **derived bundle**, tx assembly + fee inputs through the existing spend machinery; the `EmissionReward` scan arm's first constructor site (§4 companion — without it claim change strands in rung-3) | Custody boundary (the checkable CB-2 pin: no master-seed re-borrow on the claim path) + scan classification (GF-4b item-3 integration test: first-emission backing = `BondPostChange`) | CB-2 sign-within-`assemble()`; GF-4b §5 items 1/2/3/6; reference-height same-tip rule |
 | **4 — regtest e2e + blob-boundary arm** | Part 2 of the E4 gate, **after #281 lands** (reuses `economics_chain_helpers.h`): mine to an epoch close with served work, build via PRs 1–3's production path, submit over real RPC, assert accepted-and-applied (claimed-set row + vout shape), pop/reorg leg; plus the CB-4 blob-boundary KAT arm (drive full dispatch, assert CT-balance verdict invariant under `canonical_bytes` variation) — landing where its harness is born | End-to-end consensus acceptance (the E4 merge gate, `REWARD_EMISSION_VIN_PLAN.md` §3.0) + CB-4 leg-i/leg-ii tripwire completeness | Q11-KAT FOLLOWUPS item closes here; e2e also carries the conservation KAT's fee-leg residue disclosed in #281 |
@@ -961,10 +965,9 @@ set including the report-cap remainder):
 4. **§7.4 transport pin made structural.** PR-1's "the handler is the
    call site that enforces this" had regressed to caller-discipline
    prose; `orchestrate_emission_claim` is now bounded on the
-   `PersonaIsolatedTransport` marker (`prpc.rs`; `PRpc` implements it,
-   the local-posture transport implements it at DQ-T2.3 as a
-   documented choice site) — a principal-session fetch is a compile
-   error.
+   `WalletChainReader` marker (`prpc.rs`; the wallet's daemon client
+   implements it, the plaintext view reader does not) — a plaintext
+   fetch is a compile error.
 5. **Q11 runtime half at the handler.** The operand-driven handler
    re-verified same-tip but trusted the backing∉fee-set pairing; a
    mispaired message would sign a consensus-valid double-use no daemon
@@ -1046,7 +1049,7 @@ reopening criterion — the §13 wire reshape — has fired), and Phase A
 rejects `Input::ArchivalRewardEmission` outright (the emission submit
 leg — kind classification, fee/vout statics, verifier rows — never
 landed). Implementing both batteries is daemon-submit-engine work — a
-different validation surface (rule 19) and its own crate — and would
+different validation surface (rule 119) and its own crate — and would
 push this PR past the 10-commit ceiling. Split per `06-branching.mdc`:
 
 - **PR-4a (implemented 2026-07-12, `feat/emission-regtest-e2e`, ten

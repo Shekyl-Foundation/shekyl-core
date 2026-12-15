@@ -11,8 +11,8 @@ use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, ArchivalPKeys};
 use shekyl_crypto_pq::output::construct_output;
 use shekyl_curve_generators::biased_hash_to_point;
+use shekyl_curve_tree::LeafSlot;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
-use shekyl_tx_builder::LeafEntry;
 
 use super::{PSlot, StakeEngineHandle};
 use crate::engine::test_support::funding_record;
@@ -55,37 +55,6 @@ pub(crate) fn spawn_over(held: &[u32], bonded: &[u32], active: Option<u32>) -> S
     )
 }
 
-/// The S6 self-cert mode [`spawn_with_self_cert`] takes, named here for
-/// suites outside `stake_engine`, whose `types` module is private.
-#[cfg(feature = "conformance")]
-pub(crate) use super::types::TestSelfCert;
-
-/// Spawn a handle over `held` with an explicit S6 self-cert mode.
-/// [`spawn_over`] always skips the check; the S6 tests here and the
-/// wallet-open refusal test need `RealOsRng` or `Degenerate`.
-#[cfg(feature = "conformance")]
-pub(crate) fn spawn_with_self_cert(held: &[u32], mode: TestSelfCert) -> StakeEngineHandle {
-    use kameo::actor::Spawn;
-
-    let bundles: BTreeMap<PSlot, ArchivalPKeys> = held
-        .iter()
-        .map(|&s| (PSlot::from_raw(s), derive_bundle(s)))
-        .collect();
-    let args = super::types::StakeEngineArgs {
-        bundles,
-        bonded: BTreeSet::new(),
-        active: None,
-        network: shekyl_network::HARNESS_NETWORK_ID,
-        self_cert: mode,
-        #[cfg(feature = "gf7-hooks")]
-        observer: Box::new(shekyl_standoff::gf7::NoOpObserver),
-    };
-    StakeEngineHandle {
-        actor: super::StakeEngine::spawn(args),
-        bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
-    }
-}
-
 /// A REAL P-paid output for `keys`: a funding record carrying the
 /// exact public identity `construct_output` emitted (so the actor's
 /// re-derivation chain — combined-ss recovery, spend/mask scalars,
@@ -101,7 +70,7 @@ pub(crate) fn constructed_record(
     amount: u64,
     index_in_transaction: u64,
     lineage: MintLineageOutput,
-) -> (PFundingOutputRecord, LeafEntry) {
+) -> (PFundingOutputRecord, LeafSlot) {
     let (record, leaf, _entry) =
         constructed_record_with_entry(keys, gindex, height, amount, index_in_transaction, lineage);
     (record, leaf)
@@ -118,14 +87,16 @@ pub(crate) fn constructed_record_with_entry(
     amount: u64,
     index_in_transaction: u64,
     lineage: MintLineageOutput,
-) -> (PFundingOutputRecord, LeafEntry, [u8; 64]) {
+) -> (PFundingOutputRecord, LeafSlot, [u8; 64]) {
     let constructed = construct_output(
-        &shekyl_crypto_pq::TxKey::seeded(FIXTURE_TX_KEY),
+        shekyl_crypto_pq::TxKey::seeded(FIXTURE_TX_KEY)
+            .output_positions(usize::try_from(index_in_transaction).unwrap() + 1)
+            .at(index_in_transaction)
+            .unwrap(),
         &keys.x25519_pk,
         &keys.ml_kem_ek,
         keys.spend_pk.as_canonical_bytes(),
         amount,
-        index_in_transaction,
     )
     .expect("fixture output constructs");
     let mut record = funding_record(0, gindex, height, amount, lineage);
@@ -134,7 +105,7 @@ pub(crate) fn constructed_record_with_entry(
     record.commitment = constructed.commitment;
     record.ciphertext_x25519 = constructed.kem_ciphertext_x25519;
     record.ciphertext_ml_kem = constructed.kem_ciphertext_ml_kem.clone();
-    let leaf = LeafEntry {
+    let leaf = LeafSlot {
         output_key: constructed.output_key,
         key_image_gen: biased_hash_to_point(constructed.output_key)
             .compress()

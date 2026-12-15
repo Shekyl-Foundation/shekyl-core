@@ -28,6 +28,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 #[test]
+#[allow(unsafe_code)]
 fn an_ignored_sigchld_takes_the_exit_status_from_a_tokio_child() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

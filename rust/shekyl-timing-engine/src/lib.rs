@@ -13,8 +13,22 @@
 //! A [`Tick`] is nanoseconds since the clock's origin. [`MonotonicClock`] is
 //! the production clock, one origin for the whole process. [`ManualClock`]
 //! is the one tests move by hand.
+//!
+//! A tick counts awake time. [`Asleep`] is the other half: how long the
+//! machine has slept since the origin. [`Asleep::elapsed`] is a span that
+//! counts that sleep, and [`Asleep::due`] is the awake-clock instant when
+//! the span has passed.
 
 #![deny(unsafe_code)]
+
+mod asleep;
+mod through;
+
+pub use asleep::Asleep;
+
+mod manual;
+
+pub use manual::ManualClock;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -64,7 +78,6 @@ mod sealed {
     /// Only this crate's clocks are clocks: a [`super::Stamp`] is then
     /// always one a real clock read.
     pub trait Sealed {}
-    impl Sealed for super::ManualClock {}
     impl Sealed for super::MonotonicClock {}
 }
 
@@ -81,6 +94,28 @@ pub trait Clock: sealed::Sealed {
         Stamp(self.now())
     }
 
+    /// How long the machine has slept since this clock's origin.
+    fn asleep(&self) -> Asleep;
+
+    /// The tick, then the sleep total: a reading of age now.
+    ///
+    /// The tick is first. A sleep between the two reads is in the total,
+    /// so the age counts it.
+    fn now_then_asleep(&self) -> (Tick, Asleep) {
+        let at = self.now();
+        (at, self.asleep())
+    }
+
+    /// The sleep total, then the tick: a probe's arrival.
+    ///
+    /// The total is first. A sleep between the two reads is not in it, so
+    /// the age counted later includes that sleep. Reading the tick first
+    /// leaves the sleep out of both halves.
+    fn asleep_then_now(&self) -> (Tick, Asleep) {
+        let asleep = self.asleep();
+        (self.now(), asleep)
+    }
+
     /// How long to sleep before `deadline`.
     ///
     /// `Some(Duration::ZERO)` means the deadline is already due.
@@ -93,47 +128,32 @@ pub trait Clock: sealed::Sealed {
     }
 }
 
-/// A clock the test moves by hand. Not behind a cargo feature.
-///
-/// A clone shares the instant. Homes and the engine read the same one.
-#[derive(Clone, Debug)]
-pub struct ManualClock {
-    now: Arc<AtomicU64>,
-}
-
-impl ManualClock {
-    pub fn new(now: Tick) -> Self {
-        Self {
-            now: Arc::new(AtomicU64::new(now.get())),
-        }
-    }
-
-    pub fn set(&self, now: Tick) {
-        self.set_now(now);
-    }
-}
-
-impl Clock for ManualClock {
-    fn now(&self) -> Tick {
-        Tick::new(self.now.load(Ordering::Acquire))
-    }
-
-    fn wait_for(&self, deadline: Tick) -> Option<Duration> {
-        if deadline.get() <= self.now().get() {
-            Some(Duration::ZERO)
-        } else {
-            None
-        }
-    }
-
-    fn set_now(&self, now: Tick) {
-        self.now.store(now.get(), Ordering::Release);
-    }
-}
-
 /// The process origin every [`MonotonicClock`] measures from: the first
 /// reading any of them took.
-static PROCESS_ORIGIN: OnceLock<source::Reading> = OnceLock::new();
+static PROCESS_ORIGIN: OnceLock<Origin> = OnceLock::new();
+
+/// The largest sleep total any [`MonotonicClock`] has read, so a reading
+/// never goes back ([`MonotonicClock::asleep`]).
+static ASLEEP: AtomicU64 = AtomicU64::new(0);
+
+/// The process origin, read once on both sources.
+#[derive(Debug)]
+struct Origin {
+    /// The source that counts a sleep. Read first: see
+    /// [`MonotonicClock::asleep`].
+    through: through::Reading,
+    awake: source::Reading,
+}
+
+impl Origin {
+    fn now() -> Self {
+        let through = through::Reading::now();
+        Self {
+            through,
+            awake: source::Reading::now(),
+        }
+    }
+}
 
 /// Production clock. Every instance reads the one process origin, so two
 /// clocks built at different times give comparable ticks; the instance
@@ -153,13 +173,13 @@ static PROCESS_ORIGIN: OnceLock<source::Reading> = OnceLock::new();
 /// supervisor's resume check reads that as a wake once it passes 10 s.
 #[derive(Clone, Debug)]
 pub struct MonotonicClock {
-    origin: &'static source::Reading,
+    origin: &'static Origin,
 }
 
 impl MonotonicClock {
     pub fn new() -> Self {
         Self {
-            origin: PROCESS_ORIGIN.get_or_init(source::Reading::now),
+            origin: PROCESS_ORIGIN.get_or_init(Origin::now),
         }
     }
 }
@@ -190,7 +210,7 @@ mod source {
     /// the plain call moves only at each clock tick (0.5 to 15.6 ms). It
     /// needs Windows 10 or Windows Server 2016, which every Shekyl Windows
     /// build already does: Rust's `x86_64-pc-windows-msvc` target supports
-    /// nothing older since 1.78, and the workspace pins 1.94.
+    /// nothing older since 1.78, and the workspace pins 1.97.1.
     #[cfg(windows)]
     #[derive(Debug)]
     pub(super) struct Reading(u64);
@@ -242,7 +262,21 @@ impl Default for MonotonicClock {
 
 impl Clock for MonotonicClock {
     fn now(&self) -> Tick {
-        Tick(self.origin.elapsed_nanos())
+        Tick(self.origin.awake.elapsed_nanos())
+    }
+
+    /// The sleep-counting source's time since the origin, less the awake
+    /// source's. The sleep-counting source is read first, here and at the
+    /// origin, so the gap between the two reads only ever makes the
+    /// difference smaller; and the largest total read so far is kept, so a
+    /// reading never goes back. What is left is the gap between the
+    /// origin's two reads, a constant, and it leaves with the subtraction
+    /// in [`Asleep::since`].
+    fn asleep(&self) -> Asleep {
+        let through = self.origin.through.elapsed_nanos();
+        let awake = self.origin.awake.elapsed_nanos();
+        let total = through.saturating_sub(awake);
+        Asleep::from_total(ASLEEP.fetch_max(total, Ordering::AcqRel).max(total))
     }
 
     fn wait_for(&self, deadline: Tick) -> Option<Duration> {

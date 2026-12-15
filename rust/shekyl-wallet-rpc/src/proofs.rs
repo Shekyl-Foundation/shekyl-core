@@ -153,7 +153,7 @@ pub(crate) async fn check_tx_proof(
     // Wallet-less: only the tenant's network / daemon binding is read.
     let (network, endpoint) = network_and_daemon(tenants).await;
     let address = decode_proof_address(&p.address, network)?;
-    let daemon = make_daemon(&endpoint, network).await?;
+    let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
 
     let checked = proofs::check_tx_proof(&daemon, txid, &address, &p.message, &p.proof)
         .await
@@ -203,7 +203,7 @@ pub(crate) async fn check_reserve_proof(
 
     let (network, endpoint) = network_and_daemon(tenants).await;
     let address = decode_proof_address(&p.address, network)?;
-    let daemon = make_daemon(&endpoint, network).await?;
+    let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
 
     let checked = proofs::check_reserve_proof(&daemon, &address, &p.message, &p.proof)
         .await
@@ -367,10 +367,8 @@ mod tests {
         let tenants = tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Testnet,
-            DaemonTarget::Address {
-                url: "http://127.0.0.1:1".to_string(),
-                proxy: None,
-            },
+            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon(),
+            crate::server::TorFile::discover(),
         ));
 
         let err = get_reserve_proof(&tenants, &serde_json::json!({ "amount": "0" }))

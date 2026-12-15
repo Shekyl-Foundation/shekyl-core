@@ -1,0 +1,32 @@
+workspace: fips204-tag
+cargo-checkct: shekyl-checkct:85271e5   options: --timeout 600
+toolchain: nightly-2026-06-13
+profile.release: panic = "abort" overflow-checks = true 
+targets + rustflags: target = ["x86_64-unknown-linux-gnu"] rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld", "-C", "relocation-model=static"] 
+run window (UTC): Sat Dec  5 05:14:13 AM UTC 2026 -> Sat Dec  5 05:14:59 AM UTC 2026
+
+Summary:
+  driver     target                    entrypoint                                status
+  fips204ct  x86_64-unknown-linux-gnu  fips204ct::driver::fips204_decompose_44   insecure
+      0x201f98 has control flow leak (0.233s)
+  fips204ct  x86_64-unknown-linux-gnu  fips204ct::driver::fips204_decompose_65   insecure
+      0x201f98 has control flow leak (0.297s)
+  fips204ct  x86_64-unknown-linux-gnu  fips204ct::driver::fips204_infinity_norm  insecure
+      0x201f28 has control flow leak (0.251s)
+  fips204ct  x86_64-unknown-linux-gnu  fips204ct::driver::fips204_make_hint_44   insecure
+      0x201f98 has control flow leak (0.324s)
+  fips204ct  x86_64-unknown-linux-gnu  fips204ct::driver::fips204_make_hint_65   insecure
+      0x201f98 has control flow leak (0.263s)
+INSECURE
+Error: Insecure code!
+Sat Dec  5 05:14:59 AM UTC 2026
+  [checkct:result] Instruction 0x201f98 has control flow leak (0.233s)
+  [checkct:result] Instruction 0x201f28 has control flow leak (0.251s)
+  [checkct:result] Instruction 0x201f98 has control flow leak (0.263s)
+  [checkct:result] Instruction 0x201f98 has control flow leak (0.297s)
+  [checkct:result] Instruction 0x201f98 has control flow leak (0.324s)
+      0x201f98 has control flow leak (0.233s)
+      0x201f98 has control flow leak (0.297s)
+      0x201f28 has control flow leak (0.251s)
+      0x201f98 has control flow leak (0.324s)
+      0x201f98 has control flow leak (0.263s)

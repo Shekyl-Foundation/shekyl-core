@@ -40,7 +40,7 @@
 //! | [`helpers`] | Shared funding/vout prep, P-secrets, entry-gap draw |
 //! | [`bond_post_assemble`] | Shared prove/sign/encode tail for JoinMarket and Release |
 //! | [`actor`] | `StakeEngine` struct, spawn, inherent methods, Actor |
-//! | [`persona`] | Mint / activate / identity / PlanBondPost |
+//! | [`persona`] | Mint / begin and end serving / identity / PlanBondPost |
 //! | [`bond`] | AssembleBond (credit policy + identity-key slot) |
 //! | [`release`] | AssembleRelease (debit policy + `bond_spend_sk` slot) |
 //! | [`drain`] | AssembleDrain shell |
@@ -80,6 +80,7 @@ mod bond_post_assemble;
 mod claim;
 pub(crate) mod departure_ledger;
 mod drain;
+pub(crate) mod fill;
 mod handle;
 mod helpers;
 mod persona;
@@ -122,7 +123,7 @@ pub(crate) use actor::persona_canonical_id;
 pub(crate) use bond::AssembledBondPost;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 pub(crate) use handle::StakeEngineHandle;
-pub(crate) use helpers::prepare_funding_inputs;
+pub(crate) use helpers::{prepare_funding_inputs, split_across_minimum_outputs};
 
 // `derive_funding_key_image` crosses the boundary for exactly one consumer,
 // `pscan/arm1_fire.rs`, which carries this same gate — so the re-export states
@@ -159,6 +160,6 @@ pub(crate) use actor::StakeEngine;
 pub(crate) use helpers::derive_p_source_secrets_bundle;
 pub(crate) use release::{AssembleRelease, AssembledReleasePost, ReleaseRecordState};
 pub(crate) use types::{
-    FundedSlots, PSlot, PersonaHandle, RetireOutcome, RetirementWitness, StakeEngineError,
-    ARCHIVAL_PERSONA_LOOKAHEAD, ARCHIVAL_PERSONA_PROBE_WINDOW,
+    FundedSlots, PSlot, PersonaHandle, ReleaseNotReady, RetireOutcome, RetirementWitness,
+    StakeEngineError, ARCHIVAL_PERSONA_LOOKAHEAD, ARCHIVAL_PERSONA_PROBE_WINDOW,
 };

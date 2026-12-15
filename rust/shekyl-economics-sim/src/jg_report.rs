@@ -96,7 +96,7 @@ pub(super) fn write_opening(
          demand every block) or variable (the sim's standard traffic, §5.35: each block's interval drawn\n\
          exponential at its height, and each fee rung's Poisson arrivals over it; the pool carries what a\n\
          block does not list){seed_clause}. Zone: N 2-in/2-out\n\
-         spends of {reference} B (genesis depth and Standard fee) plus the coinbase reserve ({} B), beside\n\
+         spends of {reference} B (the shallowest spendable depth and the genesis Standard fee) plus the coinbase reserve ({} B), beside\n\
          the inherited and re-derived zones; w_ref at {} and {} B, each fixed across N. Not re-derived:\n\
          TX_WEIGHT_LIMIT (the sim does not read it; it caps one transaction, not a count) and\n\
          COINBASE_RESERVE (it does not depend on the zone). A ratio is the operand over the baseline\n\

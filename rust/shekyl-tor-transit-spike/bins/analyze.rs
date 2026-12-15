@@ -22,6 +22,8 @@
 //!   they are the backstop's event, but an exclusion nobody can see is
 //!   indistinguishable from a sample that never happened.
 
+#![deny(unsafe_code)]
+
 use std::collections::BTreeMap;
 
 /// One field out of a flat JSONL object. The rig writes this format, so a full

@@ -12,12 +12,11 @@ use shekyl_engine_core::engine::error::{
 };
 use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::{
-    ChangePasswordError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError, OpenError,
-    PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError, ServingStartError,
-    SetTxNoteError, SignFault, StakeInError, StoreOpenFault, MAX_INPUTS, MAX_OUTPUTS,
+    CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError,
+    OpenError, PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError,
+    ServingStartError, SetTxNoteError, SignFault, StakeError, StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
-use shekyl_engine_prefs::PrefsError;
 use shekyl_engine_state::WalletLedgerError;
 use shekyl_engine_state::{SetNoteError, TxNoteTooLong};
 use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
@@ -54,9 +53,12 @@ pub enum RejectCause {
 }
 
 /// The Foundation CompleteTree terms, stated to the operator on the path
-/// that would take them on (`COMPLETETREE_ACTIVATION.md` §5, approved
-/// verbatim — **a defect in this text is a finding for the round record,
-/// never an edit here**).
+/// that would take them on (`COMPLETETREE_ACTIVATION.md` §5).
+///
+/// Item 5 ("durability credit is genesis-gated") was removed on 2026-12-09
+/// with the genesis identity set, and the reinstatement sentence says a
+/// fresh CompleteTree bond. A wording change lands in this constant, in
+/// `docs/api/wallet_rpc.yaml`, and in §5 together.
 ///
 /// # One text, two surfaces, and a gate that keeps them one
 ///
@@ -79,9 +81,8 @@ Foundation CompleteTree posture — read before confirming.
 This bond declares your node a whole-corpus archival backstop. It is not a staking product:
 1. It never earns. CompleteTree holdings are excluded from the reward market by holdings shape, permanently. This is not a phase or a promotion path.
 2. The obligation grows forever. You commit to storing and serving every frozen shard the chain ever produces. Disk consumption is unbounded and monotone. Your drive space is your commitment.
-3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh foundation bond under a new persona.
+3. The penalty side is fully live. You are challenged like any archiver, over the entire frozen corpus. Missed service inside the tolerance window is absorbed; crossing it slashes your collateral, clears your holdings, and demotes this record to an ordinary market position. Reinstatement from there is as a market participant. Returning to CompleteTree posture requires a fresh CompleteTree bond under a new persona.
 4. Capital is locked at zero yield. The bond floor is nominal, but it is collateral against the largest possible obligation.
-5. Durability credit is genesis-gated. Unless your identity is in the genesis foundation enumeration, this node also receives no durability_count credit — it is a pure donation to the network. Donations are welcome and genuinely valuable; they are simply not compensated.
 To proceed, confirm that you are choosing a non-earning, unbounded-storage service posture.
 CLI: type exactly: `serve without reward` — RPC: set `acknowledge_non_earning_unbounded: true`.";
 
@@ -179,6 +180,20 @@ wallet_rpc_error_codes! {
     /// check, so the wallet did not open. Only a `conformance` build runs
     /// the check.
     RandomSourceCheckFailed = -29017 => "RANDOM_SOURCE_CHECK_FAILED",
+    /// Create, restore, open: this binary failed its address-derivation
+    /// self-check, so nothing was derived or written. `data.platform` names
+    /// the build to replace.
+    DerivationSelfCheckFailed = -29018 => "DERIVATION_SELF_CHECK_FAILED",
+    /// Create, restore, open: the spend key this binary derived from the
+    /// seed is not a valid key, so the wallet was not created or opened.
+    SpendKeyDerivationFailed = -29019 => "SPEND_KEY_DERIVATION_FAILED",
+    /// Close, stake: a request in progress is using the open wallet, so
+    /// this request did nothing and the wallet stays open; wait for that
+    /// request to finish, then send this one again.
+    WalletInUse = -29020 => "WALLET_IN_USE",
+    /// Stake: the open wallet changed while the request was in flight, so
+    /// it did nothing; open the wallet meant, then stake again.
+    WalletChanged = -29021 => "WALLET_CHANGED",
     /// Build: address parse / network check failed.
     InvalidRecipient = -29100 => "INVALID_RECIPIENT",
     /// Build: spendable balance too low.
@@ -327,9 +342,34 @@ wallet_rpc_error_codes! {
     /// The wallet did not connect, and does not retry or try another leg.
     DaemonPeerCheckFailed = -29213 => "DAEMON_PEER_CHECK_FAILED",
     /// "This computer"'s node runs as a service, which a wallet reaches
-    /// only over the channel (RT-W12); until then it names the service's
-    /// view listener as `daemon-address`. Nothing was dialled.
+    /// over the enrolled channel. Nothing was dialled.
     DaemonIsAService = -29214 => "DAEMON_IS_A_SERVICE",
+    /// Enroll this wallet on your node with: shekyl-cli rpc client add the client fingerprint wallet, --network before rpc naming the wallet's network unless it is mainnet
+    ChannelNotEnrolled = -29215 => "CHANNEL_NOT_ENROLLED",
+    /// The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
+    ChannelNotTheDaemon = -29216 => "CHANNEL_NOT_THE_DAEMON",
+    /// The node closed before sending its proof. Check daemon-bundle-file, the network and the channel version against your node.
+    ChannelNotRecognised = -29217 => "CHANNEL_NOT_RECOGNISED",
+    /// The channel endpoint did not answer. Check the node, daemon-endpoint and daemon-socks.
+    ChannelUnreachable = -29218 => "CHANNEL_UNREACHABLE",
+    /// The channel handshake timed out. Check the connection to your node.
+    ChannelTimedOut = -29219 => "CHANNEL_TIMED_OUT",
+    /// The node is busy. Try again shortly.
+    ChannelBusy = -29220 => "CHANNEL_BUSY",
+    /// All this wallet's channel connections are busy. Wait for an outstanding call to finish.
+    ChannelPoolFull = -29221 => "CHANNEL_POOL_FULL",
+    /// This account has reached the node's channel session limit. Close an unused client session.
+    ChannelSessionCap = -29222 => "CHANNEL_SESSION_CAP",
+    /// The node closed the connection during the call. Check its status before repeating a submission.
+    ChannelClosed = -29223 => "CHANNEL_CLOSED",
+    /// The wallet could not open the channel. Check its key and daemon bundle files and the local log.
+    ChannelLocal = -29224 => "CHANNEL_LOCAL",
+    /// The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
+    ChannelBudget = -29225 => "CHANNEL_BUDGET",
+    /// The node revoked this client's enrollment. Enroll it again with: shekyl-cli rpc client add the client fingerprint wallet, --network before rpc naming the wallet's network unless it is mainnet
+    ChannelRevoked = -29226 => "CHANNEL_REVOKED",
+    /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
+    ChannelRuntimeGone = -29227 => "CHANNEL_RUNTIME_GONE",
     /// `check_*`: proof string failed decode / framing / size caps.
     ProofMalformed = -29300 => "PROOF_MALFORMED",
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
@@ -349,13 +389,15 @@ wallet_rpc_error_codes! {
     ProofDaemonSyncing = -29305 => "PROOF_DAEMON_SYNCING",
     /// `get_transfer_by_id`: no match.
     UnknownTransferId = -29400 => "UNKNOWN_TRANSFER_ID",
-    /// Stake: funding not ready (W1-clean refusal — fund the persona /
-    /// let the scan catch up, then retry).
-    StakeNotReady = -29500 => "STAKE_NOT_READY",
-    /// Stake: a signed bond post is already awaiting dispatch.
+    // -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
+    // whose persona was not yet funded, and `stake_in`'s funding of an
+    // existing persona. `stake` now funds the persona itself
+    // (`SINGLE_STAKE_ENTRY.md` SV-Q1), so neither refusal has a producer.
+    /// Stake: a stake is already in flight (a plan waiting for its due
+    /// block, or a signed post awaiting its send).
     StakeInFlight = -29501 => "STAKE_IN_FLIGHT",
-    /// Stake: the wallet already holds a confirmed bond (idempotency).
-    AlreadyStaked = -29502 => "ALREADY_STAKED",
+    // -29502 ALREADY_STAKED is RETIRED (never reuse): a staker may stake
+    // again, each stake a new persona (`SINGLE_STAKE_ENTRY.md` SV-Q6).
     /// Stake: the wallet's persona record moved during the credentialed
     /// reopen; nothing was written — re-invoke `stake`.
     StakeRecordMoved = -29503 => "STAKE_RECORD_MOVED",
@@ -368,14 +410,11 @@ wallet_rpc_error_codes! {
     /// Stake: the foundation posture was requested without the
     /// acknowledgment; the refusal message is the warning itself (D-4).
     StakeFoundationUnacknowledged = -29506 => "STAKE_FOUNDATION_UNACKNOWLEDGED",
-    /// Stake: the persona's spendable funding is fragmented across more
-    /// outputs than one bond post's vin headroom carries (the consensus
-    /// vin cap minus the post's own bond input). W1-clean; funding is
-    /// intact — neither "fund and retry" nor an internal fault.
-    StakeFundingFragmented = -29512 => "STAKE_FUNDING_FRAGMENTED",
+    // -29512 STAKE_FUNDING_FRAGMENTED is RETIRED (never reuse): a stake's
+    // funding is one structured output to its new persona
+    // (`SINGLE_STAKE_ENTRY.md` SV-Q1), so it cannot arrive fragmented.
     /// Drain: this wallet runs no stake engine — it is not an archival
-    /// staker, and the drain path does not exist here (WI-RPC-5;
-    /// `stake_in`'s equivalent refusal is `-29500`).
+    /// staker, and the drain path does not exist here (WI-RPC-5).
     DrainNotStaker = -29507 => "DRAIN_NOT_STAKER",
     /// Drain: the wallet is a staker but no persona is currently active.
     /// The façade resolves the LIVE active persona from actor state — there
@@ -401,32 +440,16 @@ wallet_rpc_error_codes! {
     /// Unstake: the only bond activity is a confirming bond post — wait
     /// for it to confirm, then unstake.
     UnstakeBondConfirming = -29515 => "UNSTAKE_BOND_CONFIRMING",
-    /// Unstake: an exit is already in progress (dispatched or awaiting
-    /// collection) — wait, then `collect_unstaked`.
+    /// Unstake: an exit is already in progress for every bonded persona
+    /// (stopped, or its exit in flight) — wait, then `collect_unstaked`.
     UnstakeExitInProgress = -29516 => "UNSTAKE_EXIT_IN_PROGRESS",
-    /// Unstake: consensus's readiness predicates refuse the exit for now
-    /// (cooldown / slash watermark / interval log); `data.detail` carries
-    /// the operands that say when the refusal lifts.
-    UnstakeNotReady = -29517 => "UNSTAKE_NOT_READY",
-    /// Unstake: the daemon holds no bond record for the resolved persona —
-    /// wallet and chain disagree; resync and retry.
-    UnstakeNoBondRecord = -29518 => "UNSTAKE_NO_BOND_RECORD",
-    /// Unstake: the exit's floor fee cannot be funded from the persona pool
-    /// yet — wait for outputs to mature or land.
-    UnstakeNotFundable = -29519 => "UNSTAKE_NOT_FUNDABLE",
-    /// Unstake: a transient condition (reference view syncing, or a
-    /// concurrent operation raced the exit's inputs); nothing was sent —
-    /// retry. `data.cause` distinguishes `"syncing"` / `"raced"`.
-    UnstakeRetryTransient = -29520 => "UNSTAKE_RETRY_TRANSIENT",
-    /// Unstake: the daemon refused the exit with a definite first-send
-    /// verdict and the sealed record was RELEASED — nothing propagated;
-    /// address the named refusal and retry at will.
-    UnstakeRefusedReleased = -29521 => "UNSTAKE_REFUSED_RELEASED",
-    /// Unstake: the exit's network fate is unknown (or retryable-refused);
-    /// its sealed record is HELD funds-safe and the one-live-exit lane
-    /// stays shut until it settles or the recovery slice disposes of it.
-    /// Do NOT retry blindly; the stall alarm names the record.
-    UnstakeFateUnknown = -29522 => "UNSTAKE_FATE_UNKNOWN",
+    // -29517 UNSTAKE_NOT_READY through -29522 UNSTAKE_FATE_UNKNOWN are
+    // RETIRED (never reuse): they answered the exit `unstake` assembled and
+    // sent. `unstake` now stops the persona and sends nothing; the cadence
+    // sends the exit once consensus admits it (SINGLE_STAKE_ENTRY.md SV-Q5),
+    // so no `unstake` call can meet a readiness, funding, transport or fate
+    // refusal. The numbers stay recorded in wallet_rpc.yaml so they are
+    // never reallocated.
     /// Collect: no confirmed exit awaits collection — unstake first, or
     /// wait for the exit to confirm and be observed.
     CollectNoExit = -29523 => "COLLECT_NO_EXIT",
@@ -443,12 +466,11 @@ wallet_rpc_error_codes! {
     /// Collect: no submittable curve-tree reference can be anchored yet —
     /// transient; sync and retry.
     CollectSyncing = -29527 => "COLLECT_SYNCING",
-    /// Unstake: the exit's record fetch rides the wallet's OWN node on
-    /// loopback only (the local transport posture; remote posture for the
-    /// exit lands with posture selection, DQ-T2.3) — this server's daemon
-    /// address is not loopback. Operator-actionable configuration, never an
-    /// internal fault.
-    UnstakeLocalNodeRequired = -29528 => "UNSTAKE_LOCAL_NODE_REQUIRED",
+    // -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
+    // refused a plaintext daemon address on another computer. RT-W12
+    // deleted the plaintext target (a wallet's node is this computer or an
+    // enrolled channel), so the refusal is unreachable. The number stays
+    // recorded in wallet_rpc.yaml so it is never reallocated.
     /// Collect: a daemon query needed to prepare the sweep failed (the
     /// dispatch-tip clock read) before anything was sealed — the daemon is
     /// unreachable, not the wallet out of sync (`-29527`) nor an internal
@@ -462,8 +484,11 @@ wallet_rpc_error_codes! {
     ServingTorUnusable = -29531 => "SERVING_TOR_UNUSABLE",
     /// Open (staker): the persona's serving identity is unavailable.
     ServingIdentityUnavailable = -29532 => "SERVING_IDENTITY_UNAVAILABLE",
-    /// Open (staker): serving needs the wallet's own node on loopback.
-    ServingLocalNodeRequired = -29533 => "SERVING_LOCAL_NODE_REQUIRED",
+    // -29533 SERVING_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
+    // refused a plaintext daemon address on another computer. RT-W12
+    // deleted the plaintext target (a wallet's node is this computer or an
+    // enrolled channel), so the refusal is unreachable. The number stays
+    // recorded in wallet_rpc.yaml so it is never reallocated.
     /// `get_shard_view`: the shard is still open — the chain has not filled
     /// it, so it has no view yet (the daemon's `-24`). Wait for it to close.
     ShardStillOpen = -29534 => "SHARD_STILL_OPEN",
@@ -479,6 +504,46 @@ wallet_rpc_error_codes! {
     /// bounded caller and opens one such fetch at a time (`bound.shard`).
     /// Transient; retry shortly.
     ShardViewBusy = -29537 => "SHARD_VIEW_BUSY",
+    /// Stake: the persona scan has not yet verified the chain up to the
+    /// finality horizon, so the shards a `CompleteTree` bond owes are not
+    /// known yet (`WSS-Q15`). Nothing was written; retry once the scan has
+    /// caught up.
+    StakeScanBehind = -29538 => "STAKE_SCAN_BEHIND",
+    /// Stake: the wallet's node has discarded the bodies of a shard the bond
+    /// owes. They come back only through the node's recovery fetch (the
+    /// `WSS-Q9` handoff), which is not built, so the bond cannot be posted
+    /// until it is (`WSS-Q15`). Nothing was written.
+    StakeShardDiscarded = -29539 => "STAKE_SHARD_DISCARDED",
+    /// Stake: the node's reply for a shard the bond owes does not match the
+    /// chain the persona scan verified. Nothing was written; the node needs
+    /// attention.
+    StakeDaemonMismatch = -29540 => "STAKE_DAEMON_MISMATCH",
+    // -29541 STAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
+    // refused a plaintext daemon address on another computer. RT-W12
+    // deleted the plaintext target (a wallet's node is this computer or an
+    // enrolled channel), so the refusal is unreachable. The number stays
+    // recorded in wallet_rpc.yaml so it is never reallocated.
+    /// Stake: the persona body store could not write a shard the bond owes.
+    /// Nothing was posted; check the disk.
+    StakeBodyStoreFailed = -29542 => "STAKE_BODY_STORE_FAILED",
+    /// Stake: the node reports that it is still synchronizing, so finality
+    /// cannot be judged yet. Retry once it has caught up.
+    StakeDaemonSyncing = -29543 => "STAKE_DAEMON_SYNCING",
+    /// Stake: the node could not be read while filling the persona body
+    /// store. Nothing was posted; check the node and retry.
+    StakeDaemonUnreachable = -29544 => "STAKE_DAEMON_UNREACHABLE",
+    /// Stake: a stake ended without bonding and its funds are still
+    /// returning to the principal balance; staking again waits until they
+    /// arrive (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
+    StakeFundsReturning = -29545 => "STAKE_FUNDS_RETURNING",
+    /// `stake`: the amount cannot bond — it is below the cheapest bond
+    /// plus its post's fee and the exit's fee at today's network fee
+    /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). Local; nothing was built.
+    StakeAmountCannotBond = -29546 => "STAKE_AMOUNT_CANNOT_BOND",
+    /// `stake`: the chain reorganized under the stake's funding while it was
+    /// being sent, more times than the stake follows. Nothing was sent;
+    /// the stake ended and its slot retired, so a retry funds the next slot.
+    StakeFundingReanchored = -29547 => "STAKE_FUNDING_REANCHORED",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -507,6 +572,9 @@ impl WalletRpcErrorCode {
 /// convert into this enum at the lifecycle / send boundary.
 #[derive(Debug, Error)]
 pub enum WalletRpcError {
+    /// The authenticated wallet-to-node connection failed.
+    #[error("{0}")]
+    Channel(shekyl_rpc_client::WalletChannelFault),
     /// JSON body could not be parsed.
     #[error("parse error")]
     ParseError,
@@ -593,11 +661,21 @@ pub enum WalletRpcError {
     /// disk full, filesystem error. The cause stays in the server log.
     #[error("reading or writing the wallet's files failed — check the disk, then retry")]
     WalletFileIoFailed,
-    /// `-29014`: close refused while transactions are in flight.
-    #[error("{count} transaction(s) are in flight — submit or discard them, then close")]
+    /// `-29014`: close refused while transactions are unfinished. A built
+    /// one the caller has not submitted is named, to submit or discard; a
+    /// submit still running is counted, to wait for. A sent transaction
+    /// never blocks a close: once its submit returns, the wallet holds it
+    /// across the close.
+    #[error(
+        "{} built transaction(s) are not submitted and {submitting} are still submitting \
+         — submit or discard each built one, let the others finish, then close",
+        .unsubmitted.len()
+    )]
     WalletCloseBlocked {
-        /// Pending transactions still held.
-        count: usize,
+        /// The built transactions' `pending_tx_id`s, ascending.
+        unsubmitted: Vec<String>,
+        /// Submits still running.
+        submitting: usize,
     },
     /// `-29015`: the curve-tree membership data is unavailable for this
     /// session — its actor stopped, or its store would not rebuild.
@@ -623,6 +701,51 @@ pub enum WalletRpcError {
          another computer"
     )]
     RandomSourceCheckFailed,
+    /// `-29018`: this binary's address-derivation corpus does not match its
+    /// pin, so the addresses it would derive cannot be trusted. Checked
+    /// before any derivation, so no wallet was created, restored or opened
+    /// and no file was touched. The wallet and its seed are not at fault;
+    /// the binary is.
+    #[error(
+        "this {platform} build of Shekyl failed its address-derivation check, so it derived \
+         no keys and changed no file — your wallet is not damaged; do not use this copy, \
+         install the {platform} release again"
+    )]
+    DerivationSelfCheckFailed {
+        /// The platform the binary was built for, as `<os> <arch>`.
+        platform: String,
+    },
+    /// `-29019`: the spend key derived from the seed is not a valid key
+    /// (`KeyError::SpendKeyNotPrimeOrder`). The file does not store it and
+    /// every seed derives a valid one, so the binary or the computer is at
+    /// fault, not the wallet or its seed. Refused before the wallet file is
+    /// created and before the wallet opens.
+    #[error(
+        "this copy of Shekyl derived a spend key from your seed that is not valid, so the \
+         wallet was not created or opened — your wallet and seed are not damaged; install \
+         the release again, and if this happens again, report it"
+    )]
+    SpendKeyDerivationFailed,
+    /// `-29020`: a request that closes the open wallet (`close_wallet`, and
+    /// `stake`, which closes and reopens it) found another request still
+    /// using it (its engine still has another holder), so the wallet stays
+    /// open and nothing was saved or released. An expected refusal, not a
+    /// fault: the remedy is to wait for that request and send this one
+    /// again, never to restart. The sentence names no close, since a
+    /// `stake` caller did not ask for one.
+    #[error(
+        "a request in progress is using the wallet, so this one did nothing and the wallet \
+         stays open — wait for that request to finish, then send this one again"
+    )]
+    WalletInUse,
+    /// `-29021`: a close bound to one wallet (the `stake` reopen) found
+    /// another open, because the open wallet changed while the request was
+    /// in flight. Nothing was closed, and the sentence names no close.
+    #[error(
+        "the open wallet changed while this request was in flight, so it did nothing — open \
+         the wallet you meant, then send it again"
+    )]
+    WalletChanged,
     /// `-29201`: the daemon did not answer.
     #[error(
         "the daemon did not answer — check that it is running and its address is right, then retry"
@@ -835,7 +958,8 @@ pub enum WalletRpcError {
     TooManyInputs {
         /// The inputs the build needed.
         count: usize,
-        /// [`MAX_INPUTS`].
+        /// The most this transaction's shape can spend: at most
+        /// the consensus cap, fewer in a deep tree.
         limit: usize,
     },
     /// `-29124`: more recipients than one transaction carries.
@@ -993,10 +1117,14 @@ pub enum WalletRpcError {
         /// What the save was of.
         of: SaveOf,
     },
-    /// `-29121`: `tx_resend` named a transaction that is not a held send:
-    /// it confirmed, was released, or was never this wallet's.
-    #[error("no held send with this id — tx_alarm lists the held sends")]
-    TxNotHeld,
+    /// `-29121`: `tx_resend` named a transaction that is not a held send.
+    /// `words` is [`shekyl_engine_core::engine::UnheldSend::words`]: what
+    /// the journal holds, and what to do.
+    #[error("{words}")]
+    TxNotHeld {
+        /// The sentence for this standing.
+        words: &'static str,
+    },
     /// `-29122`: the held send's record holds no bytes to resend.
     #[error(
         "this held send has no saved bytes to resend — abandon it, or wait for refresh to \
@@ -1062,49 +1190,22 @@ pub enum WalletRpcError {
     /// `get_transfer_by_id`: no match.
     #[error("unknown transfer id")]
     UnknownTransferId,
-    /// Stake: funding not ready — a W1-clean refusal (nothing durable was
-    /// written): fund the persona and/or wait for the wallet's persona scan
-    /// to catch up, then call `stake` again.
-    #[error("stake not ready: fund the wallet's staking balance and retry once synced")]
-    StakeNotReady {
-        /// Server-side detail (`error.data.detail`) — operational cause, no
-        /// secrets or amounts.
-        detail: String,
-    },
-    /// Stake: a signed bond post is already sealed and awaiting its
-    /// scheduled broadcast; no action needed.
-    #[error("stake already in flight: the bond will broadcast at its scheduled time")]
+    /// Stake: a stake is already in flight — a plan waiting for its due
+    /// block, or a signed post awaiting its send; no action needed.
+    #[error("a stake is already in flight: its bond is signed and sent at its due time")]
     StakeInFlight,
-    /// Stake: the persona's spendable funding is fragmented across more
-    /// outputs than one bond post can carry (W1-clean; the funding is
-    /// intact). Carries the public headroom constant, never the wallet's
-    /// record count.
-    #[error(
-        "stake refused: persona funding is fragmented across more than {max} spendable          outputs — more than one bond post can carry; avoid splitting persona funding          across more than {max} stake_in transfers"
-    )]
-    StakeFundingFragmented {
-        /// The per-transaction funding-input headroom (public constant).
-        max: usize,
-    },
-    /// Stake: the wallet already staked (a confirmed bond exists).
-    #[error("already staking")]
-    AlreadyStaked,
     /// Stake: the wallet's own persona record advanced between the request
     /// and the credentialed reopen, so the slot chosen before it is stale.
     ///
-    /// Two SP-R0 open-time reconcile outcomes reach this code:
+    /// Three SP-R0 open-time reconcile outcomes reach this code:
     /// - **arm #3 (phantom GC)** collected the slot the request had picked,
     ///   while other bonded slots survive;
     /// - **arm #2 (retired burn)** advanced the monotone cursor past the
-    ///   pre-read value.
-    ///
-    /// **Arm #4 adoption does NOT reach this code**, and the distinction is
-    /// load-bearing: adoption re-arms `staking_enabled` and puts a slot with a
-    /// matching bond post into `bonded_slots`, so `first_stake`'s
-    /// already-staked scan fires first and the answer is
-    /// [`Self::AlreadyStaked`] (`-29502`) — which is the correct one, since the
-    /// wallet just proved it holds a confirmed bond. Do not "fix" that
-    /// precedence.
+    ///   pre-read value;
+    /// - **arm #4 (adoption)** raised the cursor past a chain-proven bond at
+    ///   the picked slot. A staker may stake again, each stake a new persona
+    ///   (`SINGLE_STAKE_ENTRY.md` SV-Q6), so no already-staked refusal
+    ///   answers first, and the re-invoke funds the slot after the adopted one.
     ///
     /// A **domain** refusal, not a fault: nothing durable was written and a
     /// plain re-invoke picks up the reconciled record. Deliberately carries
@@ -1128,8 +1229,8 @@ pub enum WalletRpcError {
     /// `stake` (`-29505`): market staking bonds over an **assigned** shard
     /// subset, and the assignment mechanism is its own unbuilt round — so
     /// there is nothing for a market bond to cover yet. A domain refusal
-    /// with a named remedy, kept off `-29500` because "fund and retry" is
-    /// the wrong instruction for a wallet whose funding is fine (rule 82).
+    /// with a named remedy, its own code because "fund and retry" is the
+    /// wrong instruction for a wallet whose funding is fine (rule 82).
     /// Nothing durable was written.
     #[error(
         "market staking assigns a shard automatically, and shard assignment \
@@ -1151,9 +1252,8 @@ pub enum WalletRpcError {
 
     /// `drain` (`-29507`): this wallet runs no stake engine — the drain
     /// path does not exist here. Permanent for this wallet, not transient
-    /// (rule 82: "you are not a staker" is a different sentence from
-    /// "fund and retry", which is why `stake_in`'s no-persona refusal
-    /// stays on `-29500` while this one gets its own code).
+    /// (rule 82: "you are not a staker" is its own sentence, so its own
+    /// code).
     #[error("this wallet is not a staker: there is no staking balance to drain")]
     DrainNotStaker,
     /// `drain` (`-29508`): the wallet is a staker but no persona is
@@ -1224,55 +1324,11 @@ pub enum WalletRpcError {
     UnstakeBondConfirming,
     /// `unstake` (`-29516`): an exit is already in progress.
     #[error(
-        "an exit is already in progress — wait for it to confirm, then \
-         collect the released collateral with collect_unstaked"
+        "an exit is already in progress — the stake is stopped and its exit is \
+         sent on its own once its cooldown ends; collect the released \
+         collateral with collect_unstaked once the exit confirms"
     )]
     UnstakeExitInProgress,
-    /// `unstake` (`-29517`): consensus readiness refuses for now;
-    /// `data.detail` carries the predicate's own operands (when it lifts).
-    #[error("the exit is not ready yet — see data.detail for when it lifts")]
-    UnstakeNotReady {
-        /// The readiness predicate's own rendering.
-        detail: String,
-    },
-    /// `unstake` (`-29518`): the daemon holds no bond record.
-    #[error(
-        "the daemon holds no bond record for this persona — the wallet and \
-         chain disagree; resync and retry"
-    )]
-    UnstakeNoBondRecord,
-    /// `unstake` (`-29519`): the exit fee cannot be funded from the pool yet.
-    #[error("the exit cannot be funded from the persona pool yet — see data.detail")]
-    UnstakeNotFundable {
-        /// The assembly's own reason.
-        detail: String,
-    },
-    /// `unstake` (`-29520`): transient — retry. `data.cause` says which.
-    #[error("a transient condition refused the exit; nothing was sent — retry")]
-    UnstakeRetryTransient {
-        /// `"syncing"` or `"raced"`.
-        cause: &'static str,
-        /// The refusing stage's own rendering.
-        detail: String,
-    },
-    /// `unstake` (`-29521`): refused before anything was sent, seal released
-    /// — retry at will after addressing `data.detail`.
-    #[error("the exit was refused before anything was sent — see data.detail, then retry")]
-    UnstakeRefusedReleased {
-        /// The daemon's verdict rendering.
-        detail: String,
-    },
-    /// `unstake` (`-29522`): the exit was sent; its record is held
-    /// funds-safe until it lands or its end date passes (WR-Q3).
-    #[error(
-        "the exit was sent and its record is held funds-safe; do not retry. \
-         Check staking_info: by the height it names, this exit will either \
-         have completed or been withdrawn with its funds returned"
-    )]
-    UnstakeFateUnknown {
-        /// The transport/verdict rendering.
-        detail: String,
-    },
     /// `collect_unstaked` (`-29523`): nothing awaits collection.
     #[error(
         "no confirmed exit awaits collection — unstake first, or wait for \
@@ -1310,18 +1366,6 @@ pub enum WalletRpcError {
     #[error("the daemon could not be reached to prepare the sweep — check the daemon and retry")]
     CollectDaemonUnreachable {
         /// Which daemon query failed, and the transport's own reason.
-        detail: String,
-    },
-    /// `unstake` (`-29528`): the exit lane needs the wallet's own loopback
-    /// node; this server points at a non-loopback daemon.
-    #[error(
-        "unstake needs this wallet's own node: the exit's record fetch runs \
-         over loopback only — point the wallet server's daemon address at a \
-         local node (remote-daemon support for the exit arrives with \
-         transport-posture selection)"
-    )]
-    UnstakeLocalNodeRequired {
-        /// The transport constructor's own refusal.
         detail: String,
     },
     /// `-29530`: a staker's sealed scan state would not load, and a staker
@@ -1365,12 +1409,6 @@ pub enum WalletRpcError {
     /// `-29532`: the persona's serving identity is unavailable.
     #[error("the persona's serving identity is unavailable, so serving cannot start")]
     ServingIdentityUnavailable,
-    /// `-29533`: serving needs the wallet's own node on loopback.
-    #[error(
-        "serving needs this wallet's own node: point the wallet server's daemon \
-         address at a local node"
-    )]
-    ServingLocalNodeRequired,
 
     /// `get_shard_view` (`-29534`): the shard is still open. Its picture
     /// would change every block, so no view exists until it closes
@@ -1409,6 +1447,100 @@ pub enum WalletRpcError {
         /// The daemon's message.
         detail: String,
     },
+
+    /// `stake` (`-29538`): the persona scan has verified the chain to
+    /// `scanned` and must reach `needed`, the finality horizon at the
+    /// node's tip, before the shards a `CompleteTree` bond owes are known
+    /// (`WALLET_SIDE_STORE.md` `WSS-Q15`). The scan runs on its own; nothing
+    /// was written.
+    #[error(
+        "the staking scan has checked the chain up to block {scanned} and needs to reach block \
+         {needed} before this bond's shards are known; nothing was written — try again once it \
+         has caught up"
+    )]
+    StakeScanBehind {
+        /// The scan's frontier: the first height it has not verified.
+        scanned: u64,
+        /// The frontier the fill needs.
+        needed: u64,
+    },
+    /// `stake` (`-29539`): the node has already discarded the bodies of
+    /// `shard`, which this bond owes: its full-form read answers `archived`
+    /// (`SB-Q2`). The bodies come back only through the node's recovery
+    /// fetch (`WALLET_SIDE_STORE.md` §6.5.4, the `WSS-Q9` handoff), which is
+    /// not built, so the persona body store cannot be filled with it and the
+    /// bond cannot be posted. This is also what a `CompleteTree` server
+    /// joining after the first epochs meets. Nothing was written.
+    #[error(
+        "your node has already discarded shard {shard}, which this bond must hold; its bodies \
+         come back only through the node's recovery fetch, which does not exist yet, so this \
+         bond cannot be posted until it does. Nothing was written"
+    )]
+    StakeShardDiscarded {
+        /// The discarded shard.
+        shard: u64,
+    },
+    /// `stake` (`-29540`): the node's reply for `shard` does not match the
+    /// chain the persona scan verified (a block off that chain, totals or
+    /// bodies that do not add up). Bonding against it would be slashed, so
+    /// nothing was written.
+    #[error(
+        "your node's reply for shard {shard} does not match the chain this wallet verified, so \
+         nothing was written — check the node: {detail}"
+    )]
+    StakeDaemonMismatch {
+        /// The shard being filled.
+        shard: u64,
+        /// What disagreed.
+        detail: String,
+    },
+    /// `stake` (`-29542`): the persona body store could not write `shard`.
+    #[error("the staking body store could not write shard {shard}, so nothing was posted — check the disk: {detail}")]
+    StakeBodyStoreFailed {
+        /// The shard being written.
+        shard: u64,
+        /// The store's reason.
+        detail: String,
+    },
+    /// `stake` (`-29543`): the node is still synchronizing, so which shards
+    /// are final cannot be judged yet.
+    #[error(
+        "your node is still synchronizing; nothing was written — try again once it has caught up"
+    )]
+    StakeDaemonSyncing,
+    /// `stake` (`-29544`): the node could not be read while filling the
+    /// persona body store.
+    #[error("your node could not be read while filling the staking body store, so nothing was posted — check the node and retry")]
+    StakeDaemonUnreachable {
+        /// The transport's reason.
+        detail: String,
+    },
+    /// `stake` (`-29545`): an ended stake's funds are still returning.
+    #[error(
+        "your last stake ended without bonding and its funds are still returning to your \
+         balance; you can stake again once they arrive. While the network fee is above what \
+         they hold, they return once the fee falls"
+    )]
+    StakeFundsReturning,
+    /// `stake` (`-29546`): the amount cannot bond.
+    #[error(
+        "this amount cannot become a stake: a bond and its network fees need {required} \
+         atomic units at today's fee, {shortfall} more than the amount. Nothing was sent"
+    )]
+    StakeAmountCannotBond {
+        /// The cheapest bond, its post's fee and the exit's fee at today's
+        /// fee, atomic units.
+        required: u64,
+        /// How far the amount falls short of `required`, atomic units.
+        shortfall: u64,
+    },
+    /// `stake` (`-29547`): the funding was re-anchored under the send more
+    /// times than the stake follows.
+    #[error(
+        "the network's latest blocks changed while this stake's payment was being sent, \
+         so nothing was sent and the stake did not start. Try again"
+    )]
+    StakeFundingReanchored,
 
     /// `verify_message` (`-29800`): the signature is well-formed and intact
     /// but does not verify for that address, message, and network. This is
@@ -1460,6 +1592,10 @@ impl WalletRpcError {
             Self::CurveTreeUnavailable => WalletRpcErrorCode::CurveTreeUnavailable,
             Self::CurveTreeStoreUnusable { .. } => WalletRpcErrorCode::CurveTreeStoreUnusable,
             Self::RandomSourceCheckFailed => WalletRpcErrorCode::RandomSourceCheckFailed,
+            Self::DerivationSelfCheckFailed { .. } => WalletRpcErrorCode::DerivationSelfCheckFailed,
+            Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
+            Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
+            Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::RefreshInProgress => WalletRpcErrorCode::RefreshInProgress,
             Self::RescanBlocked { .. } => WalletRpcErrorCode::RescanBlocked,
@@ -1472,6 +1608,7 @@ impl WalletRpcError {
             Self::DaemonProtocolViolation => WalletRpcErrorCode::DaemonProtocolViolation,
             Self::DaemonGrantRefused => WalletRpcErrorCode::DaemonGrantRefused,
             Self::DaemonPeerCheckFailed => WalletRpcErrorCode::DaemonPeerCheckFailed,
+            Self::Channel(fault) => channel_rpc_code(*fault),
             Self::DaemonIsAService { .. } => WalletRpcErrorCode::DaemonIsAService,
             Self::ChainUnstable => WalletRpcErrorCode::ChainUnstable,
             Self::ResyncRequired { .. } => WalletRpcErrorCode::ResyncRequired,
@@ -1501,7 +1638,7 @@ impl WalletRpcError {
             Self::SaveRenameUnconfirmed { .. } => WalletRpcErrorCode::SaveRenameUnconfirmed,
             Self::SaveInternalFault { .. } => WalletRpcErrorCode::SaveInternalFault,
             Self::SaveOnNetworkDrive { .. } => WalletRpcErrorCode::SaveOnNetworkDrive,
-            Self::TxNotHeld => WalletRpcErrorCode::TxNotHeld,
+            Self::TxNotHeld { .. } => WalletRpcErrorCode::TxNotHeld,
             Self::TxBytesMissing => WalletRpcErrorCode::TxBytesMissing,
             Self::ReservationNotFound => WalletRpcErrorCode::ReservationNotFound,
             Self::SnapshotInvalidated => WalletRpcErrorCode::SnapshotInvalidated,
@@ -1516,10 +1653,7 @@ impl WalletRpcError {
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
             Self::ProofDaemonSyncing => WalletRpcErrorCode::ProofDaemonSyncing,
             Self::UnknownTransferId => WalletRpcErrorCode::UnknownTransferId,
-            Self::StakeNotReady { .. } => WalletRpcErrorCode::StakeNotReady,
             Self::StakeInFlight => WalletRpcErrorCode::StakeInFlight,
-            Self::StakeFundingFragmented { .. } => WalletRpcErrorCode::StakeFundingFragmented,
-            Self::AlreadyStaked => WalletRpcErrorCode::AlreadyStaked,
             Self::StakeRecordMoved => WalletRpcErrorCode::StakeRecordMoved,
             Self::StakeRecoveredPendingReopen => WalletRpcErrorCode::StakeRecoveredPendingReopen,
             Self::StakeNoShardsAvailable => WalletRpcErrorCode::StakeNoShardsAvailable,
@@ -1535,12 +1669,6 @@ impl WalletRpcError {
             Self::UnstakeNothingStaked => WalletRpcErrorCode::UnstakeNothingStaked,
             Self::UnstakeBondConfirming => WalletRpcErrorCode::UnstakeBondConfirming,
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
-            Self::UnstakeNotReady { .. } => WalletRpcErrorCode::UnstakeNotReady,
-            Self::UnstakeNoBondRecord => WalletRpcErrorCode::UnstakeNoBondRecord,
-            Self::UnstakeNotFundable { .. } => WalletRpcErrorCode::UnstakeNotFundable,
-            Self::UnstakeRetryTransient { .. } => WalletRpcErrorCode::UnstakeRetryTransient,
-            Self::UnstakeRefusedReleased { .. } => WalletRpcErrorCode::UnstakeRefusedReleased,
-            Self::UnstakeFateUnknown { .. } => WalletRpcErrorCode::UnstakeFateUnknown,
             Self::CollectNoExit => WalletRpcErrorCode::CollectNoExit,
             Self::CollectNotSpendableYet => WalletRpcErrorCode::CollectNotSpendableYet,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
@@ -1549,17 +1677,24 @@ impl WalletRpcError {
             }
             Self::CollectSyncing { .. } => WalletRpcErrorCode::CollectSyncing,
             Self::CollectDaemonUnreachable { .. } => WalletRpcErrorCode::CollectDaemonUnreachable,
-            Self::UnstakeLocalNodeRequired { .. } => WalletRpcErrorCode::UnstakeLocalNodeRequired,
             Self::StakeStateUnreadable | Self::StakeStateVersionUnsupported { .. } => {
                 WalletRpcErrorCode::StakeStateUnreadable
             }
             Self::ServingTorUnusable => WalletRpcErrorCode::ServingTorUnusable,
             Self::ServingIdentityUnavailable => WalletRpcErrorCode::ServingIdentityUnavailable,
-            Self::ServingLocalNodeRequired => WalletRpcErrorCode::ServingLocalNodeRequired,
             Self::ShardStillOpen { .. } => WalletRpcErrorCode::ShardStillOpen,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
+            Self::StakeScanBehind { .. } => WalletRpcErrorCode::StakeScanBehind,
+            Self::StakeShardDiscarded { .. } => WalletRpcErrorCode::StakeShardDiscarded,
+            Self::StakeDaemonMismatch { .. } => WalletRpcErrorCode::StakeDaemonMismatch,
+            Self::StakeBodyStoreFailed { .. } => WalletRpcErrorCode::StakeBodyStoreFailed,
+            Self::StakeDaemonSyncing => WalletRpcErrorCode::StakeDaemonSyncing,
+            Self::StakeDaemonUnreachable { .. } => WalletRpcErrorCode::StakeDaemonUnreachable,
+            Self::StakeFundsReturning => WalletRpcErrorCode::StakeFundsReturning,
+            Self::StakeAmountCannotBond { .. } => WalletRpcErrorCode::StakeAmountCannotBond,
+            Self::StakeFundingReanchored => WalletRpcErrorCode::StakeFundingReanchored,
             Self::MessageSigVerifyFailed => WalletRpcErrorCode::MessageSigVerifyFailed,
             Self::MessageSigCorrupted => WalletRpcErrorCode::MessageSigCorrupted,
             Self::MessageSigUnsupportedScheme { .. } => {
@@ -1580,19 +1715,29 @@ impl WalletRpcError {
             Self::AbandonStateForbids { state } => Some(json!({ "state": state.as_str() })),
             Self::ContentGenMismatch { content_gen } => Some(json!({ "content_gen": content_gen })),
             Self::SubmitRejected { data } => Some(data.clone()),
-            Self::StakeNotReady { detail }
-            | Self::RescanBlocked { detail }
+            Self::RescanBlocked { detail }
             | Self::DrainUnanchorable { detail }
-            | Self::UnstakeNotReady { detail }
-            | Self::UnstakeNotFundable { detail }
-            | Self::UnstakeRefusedReleased { detail }
-            | Self::UnstakeFateUnknown { detail }
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
-            | Self::UnstakeLocalNodeRequired { detail }
             | Self::ShardStillOpen { detail }
             | Self::ShardUnavailable { detail }
-            | Self::ShardViewBusy { detail } => Some(json!({ "detail": detail })),
+            | Self::ShardViewBusy { detail }
+            | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
+            Self::StakeAmountCannotBond {
+                required,
+                shortfall,
+            } => Some(json!({
+                "required": required.to_string(),
+                "shortfall": shortfall.to_string(),
+            })),
+            Self::StakeScanBehind { scanned, needed } => {
+                Some(json!({ "scanned": scanned, "needed": needed }))
+            }
+            Self::StakeShardDiscarded { shard } => Some(json!({ "shard": shard })),
+            Self::StakeDaemonMismatch { shard, detail }
+            | Self::StakeBodyStoreFailed { shard, detail } => {
+                Some(json!({ "shard": shard, "detail": detail }))
+            }
             Self::ShardViewNotOffered { cause, detail } => {
                 Some(json!({ "cause": cause.as_str(), "detail": detail }))
             }
@@ -1606,18 +1751,22 @@ impl WalletRpcError {
             } => Some(json!({ "file": file, "found": found, "expected": expected })),
             // The `-29511` pair shares one code with two remedies; the
             // structured discriminant is what lets automation branch
-            // wait-vs-retry without parsing prose (the -29500 `data.detail`
-            // precedent, F-2).
+            // wait-vs-retry without parsing prose (F-2).
             Self::DrainInFlight | Self::CollectPassInFlight => Some(json!({ "cause": "pending" })),
             Self::DrainInputRaced | Self::CollectInputRaced => Some(json!({ "cause": "raced" })),
-            Self::UnstakeRetryTransient { cause, detail } => {
-                Some(json!({ "cause": cause, "detail": detail }))
-            }
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
             }
-            Self::WalletCloseBlocked { count } => Some(json!({ "count": count })),
+            Self::WalletCloseBlocked {
+                unsubmitted,
+                submitting,
+            } => Some(json!({
+                "count": unsubmitted.len() + submitting,
+                "unsubmitted": unsubmitted,
+                "submitting": submitting,
+            })),
+            Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause.as_str() })),
             Self::DaemonVersionMismatch {
                 wallet_version,
@@ -1671,6 +1820,10 @@ impl WalletRpcError {
                 "ref_anchor_age": ref_anchor_age,
             })),
             Self::SubmitLoopBreakerTripped { cause } => Some(json!({ "cause": cause })),
+            Self::Channel(
+                shekyl_rpc_client::WalletChannelFault::NotEnrolled { fingerprint, .. }
+                | shekyl_rpc_client::WalletChannelFault::Revoked { fingerprint, .. },
+            ) => Some(serde_json::json!({"fingerprint": HashHex::from_bytes(*fingerprint)})),
             Self::DaemonIsAService { view } => {
                 Some(json!({ "view": view.map(|view| view.to_string()) }))
             }
@@ -1700,6 +1853,16 @@ impl WalletRpcError {
             data["row"] = json!(row);
         }
         Self::SubmitRejected { data }
+    }
+
+    /// `tx_resend`'s `-29106`: the submit's data, plus `ended`, whether the
+    /// refusal ended the send and released its inputs.
+    fn resend_rejected(cause: RejectCause, row: Option<String>, ended: bool) -> Self {
+        let mut rejected = Self::submit_rejected(cause, row);
+        if let Self::SubmitRejected { data } = &mut rejected {
+            data["ended"] = json!(ended);
+        }
+        rejected
     }
 
     /// Map a producer failure that arrives **after** `start_rescan` returned
@@ -1764,7 +1927,14 @@ impl From<OpenError> for WalletRpcError {
     fn from(err: OpenError) -> Self {
         match err {
             OpenError::IncorrectPassword => Self::InvalidPassword,
-            OpenError::OutstandingPendingTx { count } => Self::WalletCloseBlocked { count },
+            OpenError::OutstandingPendingTx { outstanding } => Self::WalletCloseBlocked {
+                unsubmitted: outstanding
+                    .unsubmitted
+                    .iter()
+                    .map(|id| id.raw().to_string())
+                    .collect(),
+                submitting: outstanding.submitting,
+            },
             OpenError::NetworkMismatch { wallet, expected } => Self::WalletNetworkMismatch {
                 wallet: wallet.to_string(),
                 expected: expected.to_string(),
@@ -1775,20 +1945,8 @@ impl From<OpenError> for WalletRpcError {
             // The grade was logged where the check ran. The wire carries the
             // remedy only.
             OpenError::StakeRngSelfCertFailed => Self::RandomSourceCheckFailed,
-        }
-    }
-}
-
-impl From<ChangePasswordError> for WalletRpcError {
-    fn from(err: ChangePasswordError) -> Self {
-        match err {
-            ChangePasswordError::RotateFailed(e) => e.into(),
-            // The password DID change; only the preferences flush failed. A
-            // storage code here would tell the client the rotation failed, and
-            // a retry with the old password would then refuse. Category-only,
-            // naming what happened.
-            ChangePasswordError::RotatedButPrefsFlushFailed(e) => {
-                internal_detail("password rotated but preferences flush failed", e)
+            OpenError::DerivationSelfCheckFailed { platform } => {
+                Self::DerivationSelfCheckFailed { platform }
             }
         }
     }
@@ -1903,10 +2061,6 @@ impl From<ServingStartError> for WalletRpcError {
                 tracing::warn!(error = %source, "serving start: persona identity unavailable");
                 Self::ServingIdentityUnavailable
             }
-            ServingStartError::DaemonNotLoopback(source) => {
-                tracing::warn!(error = %source, "serving start: daemon is not loopback");
-                Self::ServingLocalNodeRequired
-            }
         }
     }
 }
@@ -1946,7 +2100,7 @@ impl From<SendError> for WalletRpcError {
             SendError::Fee(e) => e.into(),
             SendError::InsufficientFunds { .. } => Self::InsufficientFunds,
             SendError::Io(io) => from_io_error(io),
-            SendError::Sign(fault) => from_sign_fault(fault),
+            SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
             // No spend-key material in scope: the session's signer is gone,
             // which is what `-29006` names — reopen the wallet.
@@ -1979,22 +2133,23 @@ impl From<SendError> for WalletRpcError {
 
 /// The signing pass's fault to its code: the four the user acts on each
 /// get their own, with the limit or the input named; every internal
-/// invariant is `-29119`, named by its keyword (A16).
-fn from_sign_fault(fault: SignFault) -> WalletRpcError {
-    match fault {
-        SignFault::TooManyInputs { count } => WalletRpcError::TooManyInputs {
-            count,
-            limit: MAX_INPUTS,
-        },
-        SignFault::TooManyOutputs { count } => WalletRpcError::TooManyOutputs {
-            count,
-            limit: MAX_OUTPUTS,
-        },
-        SignFault::SpentOutputNotInLeafChunk { input } => WalletRpcError::InputNotInTree { input },
-        SignFault::PqcLeafMismatch { input } => WalletRpcError::InputUnspendable { input },
-        SignFault::Internal(internal) => WalletRpcError::SignerFailed {
-            fault: internal.keyword(),
-        },
+/// invariant is `-29119`, named by its keyword (A16). The one mapping for
+/// every path that signs: a transfer, a stake, a drain, an unstake and a
+/// collect.
+impl From<SignFault> for WalletRpcError {
+    fn from(fault: SignFault) -> Self {
+        match fault {
+            SignFault::TooManyInputs { count, limit } => Self::TooManyInputs { count, limit },
+            SignFault::TooManyOutputs { count } => Self::TooManyOutputs {
+                count,
+                limit: MAX_OUTPUTS,
+            },
+            SignFault::SpentOutputNotInLeafChunk { input } => Self::InputNotInTree { input },
+            SignFault::PqcLeafMismatch { input } => Self::InputUnspendable { input },
+            SignFault::Internal(internal) => Self::SignerFailed {
+                fault: internal.keyword(),
+            },
+        }
     }
 }
 
@@ -2002,12 +2157,33 @@ fn from_sign_fault(fault: SignFault) -> WalletRpcError {
 // The daemon: each fault, named where it was raised, to its own code.
 // ---------------------------------------------------------------------------
 
+/// The wallet RPC code for a channel failure. A new fault is named here.
+/// [`WalletRpcError::code`] does not grow an inner match.
+const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> WalletRpcErrorCode {
+    use shekyl_rpc_client::WalletChannelFault as Fault;
+    match fault {
+        Fault::NotEnrolled { .. } => WalletRpcErrorCode::ChannelNotEnrolled,
+        Fault::NotTheDaemon => WalletRpcErrorCode::ChannelNotTheDaemon,
+        Fault::NotRecognised => WalletRpcErrorCode::ChannelNotRecognised,
+        Fault::Unreachable => WalletRpcErrorCode::ChannelUnreachable,
+        Fault::TimedOut => WalletRpcErrorCode::ChannelTimedOut,
+        Fault::Busy => WalletRpcErrorCode::ChannelBusy,
+        Fault::PoolFull => WalletRpcErrorCode::ChannelPoolFull,
+        Fault::SessionCap => WalletRpcErrorCode::ChannelSessionCap,
+        Fault::Closed => WalletRpcErrorCode::ChannelClosed,
+        Fault::Budget => WalletRpcErrorCode::ChannelBudget,
+        Fault::Revoked { .. } => WalletRpcErrorCode::ChannelRevoked,
+        Fault::RuntimeGone => WalletRpcErrorCode::ChannelRuntimeGone,
+        Fault::Local => WalletRpcErrorCode::ChannelLocal,
+    }
+}
+
 /// A daemon failure by its [`DaemonFault`]. `detail` is the failure's own
 /// rendering and can carry text the daemon sent, so it goes to the log
 /// only. The "no answer" arm is `-29201`; a caller whose contract names a
 /// narrower "no answer" code (the fee query's `-29102`) matches that arm
 /// before delegating here.
-pub(crate) fn from_daemon_fault(fault: DaemonFault, detail: &str) -> WalletRpcError {
+pub fn from_daemon_fault(fault: DaemonFault, detail: &str) -> WalletRpcError {
     match fault {
         DaemonFault::Unreachable => {
             tracing::info!(detail, "daemon did not answer");
@@ -2029,6 +2205,10 @@ pub(crate) fn from_daemon_fault(fault: DaemonFault, detail: &str) -> WalletRpcEr
         DaemonFault::NotPermitted => {
             tracing::warn!(detail, "daemon refused the call as outside the grant");
             WalletRpcError::DaemonGrantRefused
+        }
+        DaemonFault::Channel(channel) => {
+            tracing::info!(%channel, detail, "daemon channel call failed");
+            WalletRpcError::Channel(channel)
         }
         DaemonFault::PeerCheck => {
             tracing::error!(
@@ -2228,6 +2408,11 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         F::Payload(PayloadError::UnsupportedVersion { .. }) => {
             WalletRpcError::WalletFileVersionUnsupported
         }
+        // A file that parsed and cannot be this wallet's state: a damaged
+        // frame, a network byte this build does not know, a postcard body
+        // that does not decode, or records that contradict each other. A
+        // group ledger that holds one output twice is that last case, the
+        // same class as a solo ledger that breaks an invariant.
         F::Payload(
             PayloadError::TooShort { .. }
             | PayloadError::BadMagic
@@ -2237,15 +2422,20 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
             | PayloadError::BodyLenTooLarge { .. },
         )
         | F::UnexpectedPayloadKind { .. }
-        | F::UnknownNetwork(_) => WalletRpcError::WalletFileCorrupt,
+        | F::UnknownNetwork(_)
+        | F::Ledger(
+            WalletLedgerError::Postcard(_)
+            | WalletLedgerError::InvariantFailed { .. }
+            | WalletLedgerError::GroupInvariantFailed { .. },
+        ) => WalletRpcError::WalletFileCorrupt,
         F::Ledger(
             WalletLedgerError::UnsupportedFormatVersion { .. }
+            | WalletLedgerError::UnsupportedGroupFormatVersion { .. }
             | WalletLedgerError::UnsupportedBlockVersion { .. },
         )
-        | F::UnknownCapability(_) => WalletRpcError::WalletFileVersionUnsupported,
-        F::Ledger(WalletLedgerError::Postcard(_) | WalletLedgerError::InvariantFailed { .. }) => {
-            WalletRpcError::WalletFileCorrupt
-        }
+        | F::UnknownCapability(_)
+        | F::GroupWalletKeysFile
+        | F::NotAGroupWalletKeysFile => WalletRpcError::WalletFileVersionUnsupported,
         F::Io(e) => from_io_kind(e.kind()),
         F::KeysFileAlreadyExists { .. } | F::SaveAsTargetExists { .. } => {
             WalletRpcError::WalletFileExists
@@ -2261,7 +2451,6 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
             wallet: found.to_string(),
             expected: expected.to_string(),
         },
-        F::Prefs(e) => return from_prefs_error(e, err),
         // `save_as` is not a JSON-RPC method, and a write-once violation is a
         // bug by the variant's own contract.
         F::SaveAsCrossFilesystem { .. } | F::KeysFileWriteOnceViolation { .. } => {
@@ -2292,23 +2481,6 @@ fn from_envelope_error(e: &WalletEnvelopeError, whole: &WalletFileError) -> Wall
     code
 }
 
-/// A preferences failure. `logged` is what the log names — the wrapping
-/// file error when there is one, so the log keeps its context.
-fn from_prefs_error(e: &PrefsError, logged: &dyn std::fmt::Display) -> WalletRpcError {
-    let code = match e {
-        PrefsError::Io(io) => from_io_kind(io.kind()),
-        PrefsError::UnsupportedSchemaVersion { .. } => WalletRpcError::WalletFileVersionUnsupported,
-        PrefsError::Bucket3Field { .. }
-        | PrefsError::OversizeToml { .. }
-        | PrefsError::TomlParse(_)
-        | PrefsError::HmacMismatch { .. }
-        | PrefsError::HmacWrongLength { .. } => WalletRpcError::WalletFileCorrupt,
-        PrefsError::TomlSerialize(_) => return internal_detail("wallet preferences", logged),
-    };
-    tracing::warn!(error = %logged, code = code.code().as_i32(), "wallet preferences refused");
-    code
-}
-
 /// A filesystem failure by kind. `NotFound` is the file-level answer: a
 /// missing *directory* on create is named before any write
 /// ([`WalletFileError::DirectoryMissing`]).
@@ -2326,7 +2498,6 @@ impl From<PersistenceError> for WalletRpcError {
     fn from(err: PersistenceError) -> Self {
         match err {
             PersistenceError::WalletFile(e) => from_wallet_file_error(&e),
-            PersistenceError::Prefs(e) => from_prefs_error(&e, &e),
             // A dispatch whose rename landed but whose durability was not
             // confirmed. Nothing was sent. The submit path reports this as
             // `DispatchNotSaved`; this arm is the same answer, by cause, if
@@ -2510,9 +2681,10 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
             | F::UnknownNetwork(_)
             | F::NetworkMismatch { .. }
             | F::UnknownCapability(_)
+            | F::GroupWalletKeysFile
+            | F::NotAGroupWalletKeysFile
             | F::SaveAsCrossFilesystem { .. }
-            | F::SaveAsTargetExists { .. }
-            | F::Prefs(_) => WalletRpcError::SaveInternalFault { of },
+            | F::SaveAsTargetExists { .. } => WalletRpcError::SaveInternalFault { of },
         },
         PersistenceError::DurabilityUnconfirmed(why) => match why {
             U::Remote(_) => WalletRpcError::SaveOnNetworkDrive { of },
@@ -2529,8 +2701,6 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
             // it never reports this; if it did, that would be a fault.
             U::Reopened => WalletRpcError::SaveInternalFault { of },
         },
-        // A send's or a seal's save never writes the preferences.
-        PersistenceError::Prefs(_) => WalletRpcError::SaveInternalFault { of },
     }
 }
 
@@ -2580,6 +2750,9 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
             WalletRpcError::WalletFileCorrupt
         }
         KeyError::Primitive { detail } => internal_detail("key derivation primitive", detail),
+        // Derived from the seed, never read from the file: the binary or
+        // the computer, not a damaged file.
+        KeyError::SpendKeyNotPrimeOrder => WalletRpcError::SpendKeyDerivationFailed,
     }
 }
 
@@ -2633,36 +2806,6 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
     }
 }
 
-impl From<StakeInError> for WalletRpcError {
-    /// `stake_in` mints no new codes (WI-RPC-5 F-2 pin): the no-persona
-    /// refusals reuse `-29500` (`STAKE_NOT_READY` — the remedy really is
-    /// "get a funded persona, then retry"), the transfer-build failures
-    /// reuse the `-291xx` send codes via the [`SendError`] mapping, and
-    /// everything else is an internal fault with server-side detail.
-    fn from(err: StakeInError) -> Self {
-        match err {
-            // The engine arm's own Display IS the wire `data.detail` (one
-            // body — a hardcoded copy here drifted the moment the engine
-            // rewords; the HTTP suite pins the current spelling).
-            e @ (StakeInError::NotStaking | StakeInError::NoActivePersona) => Self::StakeNotReady {
-                detail: e.to_string(),
-            },
-            // The -291xx family: recipient (unreachable here — the address
-            // is engine-derived), funds, fee, and their internal residue.
-            StakeInError::Send(e) => e.into(),
-            StakeInError::StakeEngine(detail) => internal_detail("stake engine", detail),
-            StakeInError::RngSourceFailed(e) => {
-                internal_detail("entropy source unavailable for the cover draw", e)
-            }
-            // The Display carries the offending amounts; category-only on
-            // the wire, full detail server-side (`message()` contract).
-            e @ StakeInError::CoverOverflow { .. } => {
-                internal_detail("stake_in cover arithmetic overflow", e)
-            }
-        }
-    }
-}
-
 impl From<DrainToPrincipalError> for WalletRpcError {
     /// The `drain` code table (WI-RPC-5 F-2): `-29507..-29511` for the five
     /// named drain refusals; the fee arms reuse the send path's
@@ -2679,6 +2822,9 @@ impl From<DrainToPrincipalError> for WalletRpcError {
             DrainToPrincipalError::Unanchorable { detail } => Self::DrainUnanchorable { detail },
             DrainToPrincipalError::InFlight => Self::DrainInFlight,
             DrainToPrincipalError::InputRaced => Self::DrainInputRaced,
+            // The send path's code and remedy: a persona output the curve
+            // tree registers at the next refresh (`CA-7`).
+            DrainToPrincipalError::Syncing => Self::SpendUnavailableRebuilding,
             // A zero payment is a malformed request (`-32602`), never
             // `-29101` — "lower the payment" is unsatisfiable at zero
             // (rule 82). The `drain` handler already refuses zero at its
@@ -2705,6 +2851,8 @@ impl From<DrainToPrincipalError> for WalletRpcError {
                 rate,
                 bound,
             },
+            DrainToPrincipalError::Signer(fault) => fault.into(),
+            DrainToPrincipalError::Daemon(fault) => from_daemon_fault(fault, "drain"),
             DrainToPrincipalError::State { context, detail } => internal_detail(context, detail),
             DrainToPrincipalError::Submit { detail } => {
                 tracing::warn!(detail = %detail, "drain dispatch failed at the choke point");
@@ -2720,12 +2868,11 @@ impl From<DrainToPrincipalError> for WalletRpcError {
 }
 
 impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
-    /// The `unstake` code table (PR-C): `-29513..-29522`, every arm named —
-    /// no engine refusal falls through to `-32603` (the round-5 lesson from
-    /// `-29512`). The two dispatch dispositions stay distinct because they
-    /// demand opposite client behavior: `-29521` (refused before sending,
-    /// seal released — retry at will) vs `-29522` (sent, seal held until it
-    /// lands or its end date passes — do not re-fire).
+    /// The `unstake` code table: `-29513..-29516` and the save's own codes,
+    /// every arm named — no engine refusal falls through to `-32603`. The
+    /// call sends nothing (`SINGLE_STAKE_ENTRY.md` SV-Q5), so it has no
+    /// readiness, funding, transport or fate codes (`-29517..-29522`,
+    /// retired).
     fn from(err: shekyl_engine_core::UnstakeError) -> Self {
         use shekyl_engine_core::UnstakeError as E;
         match err {
@@ -2733,51 +2880,10 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
-            E::NotReady { detail } => Self::UnstakeNotReady { detail },
-            E::NoBondRecord => Self::UnstakeNoBondRecord,
-            E::ExitNotFundable { detail } => Self::UnstakeNotFundable { detail },
-            E::Resyncing { detail } => Self::UnstakeRetryTransient {
-                cause: "syncing",
-                detail,
-            },
-            E::InputRaced => Self::UnstakeRetryTransient {
-                cause: "raced",
-                detail: "a concurrent operation raced the exit's inputs".into(),
-            },
-            // A pre-seal daemon outage is transient like the two above, on the
-            // same generic retry code with its own cause; NOT -32603.
-            E::DaemonUnreachable { detail } => Self::UnstakeRetryTransient {
-                cause: "daemon",
-                detail,
-            },
-            // Not that retry. A failed peer check and a service at this
-            // computer are the daemon-target codes, the same ones every
-            // other wallet verb uses.
-            E::DaemonTarget(fault) => from_daemon_fault(fault, "unstake"),
-            E::FeeEstimate(e) => e.into(),
-            E::FeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            } => Self::DaemonFeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            },
-            E::ExitRefusedAndReleased { detail } => Self::UnstakeRefusedReleased { detail },
-            // The seal's save was not confirmed: nothing was sent and the
-            // seal was removed, so the lane is open. The save's cause
-            // answers, never -29522 (Rick, 2026-11-19).
+            // The stop's save was not confirmed: the persona was not
+            // stopped and still serves. The save's cause answers (Rick,
+            // 2026-11-19).
             E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
-            E::ExitFateUnknown { detail } => {
-                tracing::warn!(detail = %detail, "unstake dispatch fate unknown; seal held");
-                Self::UnstakeFateUnknown { detail }
-            }
-            // NOT -32603: a non-loopback daemon address
-            // is operator-fixable configuration — every other verb works over
-            // a remote daemon, so "internal error" on exactly this one is the
-            // hard-to-diagnose shape rule 82 forbids. Named code + remedy.
-            E::Transport { detail } => Self::UnstakeLocalNodeRequired { detail },
             E::Engine { context, detail } => internal_detail(context, detail),
         }
     }
@@ -2804,6 +2910,7 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
             // daemon") is not `CollectSyncing`'s ("wait for sync"), so it gets
             // its own code rather than borrowing one with the wrong text
             // NOT -32603.
+            E::Daemon(fault) => from_daemon_fault(fault, "collect"),
             E::DaemonUnreachable { detail } => Self::CollectDaemonUnreachable { detail },
             E::FeeEstimate(e) => e.into(),
             E::FeeUnreasonable {
@@ -2822,6 +2929,7 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
             // The seal's save was not confirmed: nothing was sent and the
             // seal was removed. The save's cause answers (Rick, 2026-11-19).
             E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
+            E::Signer(fault) => fault.into(),
             E::Engine { context, detail } => internal_detail(context, detail),
         }
     }
@@ -2852,6 +2960,9 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
+            // Only a stake binds its submit, and only a stake reaches this
+            // after following the re-anchored id as often as it will.
+            SubmitError::BoundIdChanged { .. } => Self::StakeFundingReanchored,
             // `SubmitError` is `#[non_exhaustive]` (Phase 0a); every variant is
             // named above, so inside one workspace build this is unreachable.
             other => internal_detail("submit variant unmapped at the RPC boundary", other),
@@ -2862,20 +2973,33 @@ impl From<SubmitError> for WalletRpcError {
 impl From<ResendError> for WalletRpcError {
     /// A resend's refusals speak the submit's vocabulary: a daemon refusal
     /// is `-29106` with the same `data` (`verdict`, `cause`, and `row` for
-    /// a consensus refusal), and no verdict is `-29107`.
+    /// a consensus refusal), and no verdict is `-29107`. A resend's refusal
+    /// data also always carries `ended`: whether that refusal released the
+    /// inputs. A terminal refusal does. A retryable refusal does not — a
+    /// stale root stops the wallet's resubmits and asks for a new payment,
+    /// and a reference the daemon has not reached is offered again. A send
+    /// the end step has already released is not held (`-29121`). The
+    /// message says the funds are free when those outputs are still
+    /// unspent.
     fn from(err: ResendError) -> Self {
         match err {
-            ResendError::NotHeld => Self::TxNotHeld,
+            ResendError::NotHeld(standing) => Self::TxNotHeld {
+                words: standing.words(),
+            },
             ResendError::BytesMissing => Self::TxBytesMissing,
-            ResendError::RejectedTerminal { kind, .. } => Self::submit_rejected(
+            ResendError::RejectedTerminal { kind, released } => Self::resend_rejected(
                 terminal_to_reject_cause(kind),
                 match kind {
                     TerminalErrorKind::ConsensusRule { row } => Some(row.as_str().to_owned()),
                     _ => None,
                 },
+                // Durable release only. A save that failed restored the
+                // lock; one whose durability was not confirmed has not
+                // freed the inputs across a crash.
+                released,
             ),
             ResendError::RejectedRetryable { cause } => {
-                Self::submit_rejected(retryable_to_reject_cause(cause), None)
+                Self::resend_rejected(retryable_to_reject_cause(cause), None, false)
             }
             ResendError::Ambiguous { .. } => Self::SubmitAmbiguous,
         }
@@ -2984,6 +3108,138 @@ impl From<PendingTxError> for WalletRpcError {
     }
 }
 
+/// The answer for a refused `stake`, the one mapping every front end uses
+/// (the wallet RPC and the desktop wallet), so each refusal answers the
+/// same code wherever it is made.
+impl From<StakeError> for WalletRpcError {
+    fn from(error: StakeError) -> Self {
+        use StakeError as E;
+        match error {
+            E::BondInFlight => WalletRpcError::StakeInFlight,
+            E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
+            // The amount cannot pay the cheapest bond and its two fees:
+            // `-29546`, which names the shortfall (§3.7).
+            E::AmountCannotBond { amount, required } => WalletRpcError::StakeAmountCannotBond {
+                required,
+                shortfall: required.saturating_sub(amount),
+            },
+            // Building the funding is an ordinary transfer build: its
+            // refusals answer the send path's codes (funds, fee, sync).
+            E::FundingBuild(e) => e.into(),
+            // The daemon refused the funding, or it could not be sent: the
+            // submit's own code. The plan ended unfunded (SV-Q2), so a
+            // later `stake` takes the next slot.
+            E::FundingNotSent(e) => e.into(),
+            // Category-only on the wire: the overflow's Display carries the
+            // stake and its cover, which never leave the wallet's own log.
+            E::RngSourceFailed(e) => {
+                tracing::warn!(error = %e, "stake: entropy source unavailable");
+                WalletRpcError::InternalError(
+                    "entropy source unavailable for the cover draw".into(),
+                )
+            }
+            e @ E::CoverOverflow { .. } => {
+                tracing::warn!(error = %e, "stake: cover arithmetic overflow");
+                WalletRpcError::InternalError("stake cover arithmetic overflow".into())
+            }
+            // A failed fee query: the build path's mapping, so the same
+            // cause answers the same code — never the "fund and retry"
+            // misdiagnosis (rule 82).
+            E::Daemon(fault) => from_daemon_fault(fault, "stake"),
+            E::FeeEstimate(e) => e.into(),
+            // The daemon ANSWERED and the wallet refused the answer. The
+            // same -29102/-29109 split the send path draws, for the same
+            // reason: "check the connection and retry" is the wrong
+            // remedy when the connection worked (rule 82). The bond fee
+            // is charged to persona working capital with no user-facing
+            // control, so this refusal is the only place the operator
+            // ever learns the daemon quoted an absurd rate — it has to
+            // say which check fired and what the bound was.
+            E::FeeUnreasonable(v) => WalletRpcError::DaemonFeeUnreasonable {
+                reason: v.reason(),
+                rate: v.rate(),
+                bound: v.bound(),
+            },
+            // The wallet has not synced a block: the same readiness state,
+            // and the same remedy, as a send's (rule 82), never -32603.
+            E::NotSynced => WalletRpcError::WalletNotSynced,
+            // W1-clean internal failures: state file / persona-id reads.
+            E::State(d) => WalletRpcError::InternalError(format!(
+                "stake preflight failed ({d}); nothing durable was written"
+            )),
+            E::NoStakeEngine => {
+                WalletRpcError::InternalError("stake: no stake engine after intent open".into())
+            }
+            E::RecoveredPendingReopen => WalletRpcError::StakeRecoveredPendingReopen,
+            // NOT an internal fault: the slot above is read from the engine
+            // BEFORE the credentialed reopen, and that reopen runs the SP-R0
+            // open-time reconcile — which can GC the picked slot as a phantom
+            // (arm #3) or burn the cursor past it for a retired persona
+            // (arm #2), either of which moves the record out from under the
+            // read. The engine refuses fail-closed; the operator's remedy is to
+            // call `stake` again, which reads the reconciled record. Rule 82: a
+            // legitimate domain state gets a domain code, never `-32603`.
+            E::WrongSlot { .. } => WalletRpcError::StakeRecordMoved,
+            // The plan's seal was not confirmed on disk: the funding was
+            // not sent and its inputs were released (SV-Q2 W1), and the
+            // save's cause answers (Rick, 2026-11-19).
+            E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
+            // Nothing was sent and the funding's inputs were released.
+            E::Persist(d) | E::Engine(d) => WalletRpcError::InternalError(format!(
+                "stake failed before the funding was sent ({d}); nothing was sent"
+            )),
+            // A designed refusal with a named remedy, not an internal
+            // fault and not a funding problem: shard assignment is an
+            // unbuilt round, so market staking has nothing to bond over
+            // yet. Its own code, because funding is not what is missing
+            // (rule 82).
+            E::NoShardsAvailable => WalletRpcError::StakeNoShardsAvailable,
+            // Fill first (WSS-Q4, WSS-Q15): each refusal names its own
+            // remedy, so each has its own code (rule 82). All are
+            // W1-clean: the fill runs before the durable point.
+            E::Fill(fill) => stake_fill_error(fill),
+        }
+    }
+}
+
+/// The contract code for a refused fill: each refusal its own remedy.
+fn stake_fill_error(fill: CompleteTreeFillError) -> WalletRpcError {
+    use shekyl_engine_core::FillFailure as F;
+    use CompleteTreeFillError as C;
+    match fill {
+        C::ScanBehind { scanned, needed } => WalletRpcError::StakeScanBehind {
+            scanned: scanned.to_raw(),
+            needed: needed.to_raw(),
+        },
+        // A plain miss is this verb's unreachable code. A fault that names
+        // its own remedy uses the shared catalog, so enrollment is not
+        // reported as "the node could not be read".
+        C::Fill(F::Daemon {
+            fault: shekyl_rpc_client::DaemonFault::Unreachable,
+            detail,
+        }) => WalletRpcError::StakeDaemonUnreachable { detail },
+        C::Fill(F::Daemon { fault, detail }) => from_daemon_fault(fault, &detail),
+        C::Fill(F::DaemonSyncing) => WalletRpcError::StakeDaemonSyncing,
+        C::Fill(F::Discarded { shard }) => WalletRpcError::StakeShardDiscarded {
+            shard: shard.to_raw(),
+        },
+        C::Fill(F::DaemonMismatch { shard, detail }) => WalletRpcError::StakeDaemonMismatch {
+            shard: shard.to_raw(),
+            detail,
+        },
+        C::Fill(F::StoreFailed { shard, detail }) => WalletRpcError::StakeBodyStoreFailed {
+            shard: shard.to_raw(),
+            detail,
+        },
+        // A staker's scan state loaded when the wallet opened (it does not
+        // open without it), so failing to read it now is a fault of this
+        // process, not a state the operator can act on.
+        C::Fill(F::ScanStateUnreadable { detail }) => WalletRpcError::InternalError(format!(
+            "stake: the persona scan state could not be read for the fill ({detail})"
+        )),
+    }
+}
+
 /// Map an internal error to a category-only RPC message, logging the raw cause
 /// server-side. `message()` is the most-logged surface and, in remote mode,
 /// crosses to the client, so it must never carry a local filesystem path or
@@ -3000,6 +3256,7 @@ fn internal_detail(category: &'static str, detail: impl std::fmt::Display) -> Wa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_engine_core::{OutstandingReservations, ReservationId, MAX_INPUTS};
 
     #[test]
     fn maps_incorrect_password() {
@@ -3448,11 +3705,68 @@ mod tests {
         );
     }
 
+    /// A resend's refusal says whether that refusal released the inputs.
+    /// A terminal refusal did. A stale refusal did not: the send ends at
+    /// its end date, and a resend of that id is not held.
+    #[test]
+    fn a_resend_refusal_says_whether_it_released_the_inputs() {
+        use shekyl_engine_core::engine::error::TerminalErrorKind;
+        use shekyl_engine_core::engine::{ResendError, UnheldSend};
+
+        let ended = |err: ResendError| {
+            let err: WalletRpcError = err.into();
+            assert_eq!(err.code(), WalletRpcErrorCode::SubmitRejected);
+            let data = err.data().expect("data");
+            (data["cause"].clone(), data["ended"].clone())
+        };
+        assert_eq!(
+            ended(ResendError::RejectedRetryable {
+                cause: RetryableRejectCause::StaleRoot,
+            }),
+            (json!("stale_root"), json!(false))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedRetryable {
+                cause: RetryableRejectCause::ReferenceTooRecent,
+            }),
+            (json!("reference_too_recent"), json!(false))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedTerminal {
+                kind: TerminalErrorKind::FeeTooLow,
+                released: true,
+            }),
+            (json!("fee_too_low"), json!(true))
+        );
+        assert_eq!(
+            ended(ResendError::RejectedTerminal {
+                kind: TerminalErrorKind::FeeTooLow,
+                released: false,
+            }),
+            (json!("fee_too_low"), json!(false)),
+            "a release the save did not confirm does not say the inputs are free"
+        );
+
+        let released: WalletRpcError = ResendError::NotHeld(UnheldSend::Released).into();
+        assert_eq!(released.code(), WalletRpcErrorCode::TxNotHeld);
+        assert!(
+            released.message().contains("funds are free"),
+            "{}",
+            released.message()
+        );
+        let unknown: WalletRpcError = ResendError::NotHeld(UnheldSend::Unknown).into();
+        assert!(
+            unknown.message().contains("tx_alarm"),
+            "{}",
+            unknown.message()
+        );
+    }
+
     /// The WI-RPC-5 F-2 pin, mechanically: the five drain refusals carry
     /// `-29507..-29511` exactly, and the two `-29511` arms (in-flight seal
     /// vs. input race) share the code while keeping distinct remedies in
     /// their messages. Bites against a re-numbering or an accidental reuse
-    /// of the live `-29500..-29506` stake codes; it does NOT exercise the
+    /// of the live `-29501..-29506` stake codes; it does NOT exercise the
     /// engine paths that produce these errors (the façade suite does).
     #[test]
     fn drain_refusals_carry_the_pinned_code_table() {
@@ -3472,6 +3786,14 @@ mod tests {
         for (err, code) in table {
             assert_eq!(err.code().as_i32(), code, "{err:?}");
         }
+        // A drain input the curve tree has not registered yet takes the send
+        // path's code and remedy (`CA-7`), never a drain-only code.
+        assert_eq!(
+            WalletRpcError::from(DrainToPrincipalError::Syncing)
+                .code()
+                .as_i32(),
+            -29111
+        );
 
         // The shared-code pair keeps distinct remedies — structurally, in
         // `data.cause` (automation must never have to parse the prose), and
@@ -3497,7 +3819,7 @@ mod tests {
         );
         assert!(WalletRpcError::DrainInputRaced.message().contains("retry"));
 
-        // The transient arm carries its cause in data, like -29500 does.
+        // The transient arm carries its cause in data.
         let err = WalletRpcError::DrainUnanchorable {
             detail: "tree behind tip".into(),
         };
@@ -3569,126 +3891,21 @@ mod tests {
         assert_eq!(wire.code().as_i32(), -32603);
     }
 
-    /// The fragmented-funding stake refusal mints `-29512` and renders the
-    /// public headroom constant, never the wallet's record count (which the
-    /// arm does not even carry) — the classification whose absence routed
-    /// this condition to `-32603` "internal error" (review #601 r5).
+    /// Every `unstake` refusal maps to its own named code, never `-32603`.
+    /// Red edit: map an arm to `internal_detail`, and its code is `-32603`.
     #[test]
-    fn stake_funding_fragmented_is_29512_and_count_free() {
-        let err = WalletRpcError::StakeFundingFragmented { max: 7 };
-        assert_eq!(err.code().as_i32(), -29512);
-        assert!(err.to_string().contains('7'), "the headroom renders");
-        assert!(
-            err.to_string().contains("fragmented"),
-            "names the condition"
-        );
-    }
-
-    /// This bites against any `unstake` refusal falling through to `-32603`
-    /// (the classification gap `-29512` was minted to close, #601 r5): every
-    /// user-recoverable façade arm maps to its own `-295xx` code, and the two
-    /// dispatch dispositions get DIFFERENT codes because they demand opposite
-    /// client behavior (released ⇒ retry at will; held ⇒ do not re-fire).
-    /// It does NOT cover the engine's own arm selection.
-    #[test]
-    fn every_unstake_refusal_has_a_named_code_and_dispositions_differ() {
+    fn every_unstake_refusal_has_a_named_code() {
         use shekyl_engine_core::UnstakeError as E;
         let cases: Vec<(WalletRpcError, i32)> = vec![
             (E::NotStaker.into(), -29513),
             (E::NothingStaked.into(), -29514),
             (E::BondConfirming.into(), -29515),
             (E::ExitInProgress.into(), -29516),
-            (
-                E::NotReady {
-                    detail: "cooldown".into(),
-                }
-                .into(),
-                -29517,
-            ),
-            (E::NoBondRecord.into(), -29518),
-            (
-                E::ExitNotFundable {
-                    detail: "immature".into(),
-                }
-                .into(),
-                -29519,
-            ),
-            (
-                E::Resyncing {
-                    detail: "lagging".into(),
-                }
-                .into(),
-                -29520,
-            ),
-            (E::InputRaced.into(), -29520),
-            (
-                E::DaemonUnreachable {
-                    detail: "connection refused".into(),
-                }
-                .into(),
-                -29520,
-            ),
-            (
-                E::ExitRefusedAndReleased {
-                    detail: "refused".into(),
-                }
-                .into(),
-                -29521,
-            ),
-            (
-                E::ExitFateUnknown {
-                    detail: "timeout".into(),
-                }
-                .into(),
-                -29522,
-            ),
         ];
         for (err, code) in &cases {
             assert_eq!(err.code().as_i32(), *code, "{err}");
             assert_ne!(err.code().as_i32(), -32603, "no fall-through: {err}");
         }
-        let fee_query: WalletRpcError =
-            E::FeeEstimate(FeeEstimatorError::Daemon(DaemonFault::Unreachable)).into();
-        assert_eq!(
-            fee_query.code().as_i32(),
-            -29102,
-            "a failed fee QUERY keeps the shared retry-the-daemon code"
-        );
-        let fee_refused: WalletRpcError = E::FeeUnreasonable {
-            reason: "per-weight rate above ceiling",
-            rate: 9,
-            bound: 3,
-        }
-        .into();
-        assert_eq!(
-            fee_refused.code().as_i32(),
-            -29109,
-            "a refused fee ANSWER keeps the shared sanity-ceiling code"
-        );
-        let transport: WalletRpcError = E::Transport {
-            detail: "not loopback".into(),
-        }
-        .into();
-        assert_eq!(
-            transport.code().as_i32(),
-            -29528,
-            "a non-loopback daemon is operator config, never -32603"
-        );
-        // The shared-transient pair splits on data.cause, the -29511 shape.
-        let syncing: WalletRpcError = E::Resyncing {
-            detail: "lagging".into(),
-        }
-        .into();
-        assert_eq!(syncing.data().expect("data")["cause"], "syncing");
-        let raced: WalletRpcError = E::InputRaced.into();
-        assert_eq!(raced.data().expect("data")["cause"], "raced");
-        // A pre-seal daemon outage joins the same generic retry code on its
-        // own cause — retryable, never -32603.
-        let daemon: WalletRpcError = E::DaemonUnreachable {
-            detail: "connection refused".into(),
-        }
-        .into();
-        assert_eq!(daemon.data().expect("data")["cause"], "daemon");
     }
 
     /// The `collect_unstaked` table: named codes for the exit-collection
@@ -3754,38 +3971,6 @@ mod tests {
         assert_eq!(pending.data().expect("data")["cause"], "pending");
         let raced: WalletRpcError = E::InputRaced.into();
         assert_eq!(raced.data().expect("data")["cause"], "raced");
-    }
-
-    /// `stake_in` mints no new codes: the no-persona arms are `-29500`
-    /// (with distinguishing `data.detail`), the transfer-build arms are the
-    /// `-291xx` family, and internal arms are category-only `-32603`.
-    #[test]
-    fn stake_in_reuses_send_and_stake_not_ready_codes() {
-        let err: WalletRpcError = StakeInError::NotStaking.into();
-        assert_eq!(err.code().as_i32(), -29500);
-
-        let err: WalletRpcError = StakeInError::NoActivePersona.into();
-        assert_eq!(err.code().as_i32(), -29500);
-        assert_eq!(
-            err.data().expect("data")["detail"],
-            "no active persona to fund"
-        );
-
-        let err: WalletRpcError = StakeInError::Send(SendError::InsufficientFunds {
-            needed: 10,
-            available: 5,
-        })
-        .into();
-        assert_eq!(err.code(), WalletRpcErrorCode::InsufficientFunds);
-
-        // Internal arm: category-only on the wire, no amounts.
-        let err: WalletRpcError = StakeInError::CoverOverflow { stake: 7, cover: 3 }.into();
-        assert_eq!(err.code(), WalletRpcErrorCode::InternalError);
-        assert!(
-            !err.message().contains('7') && !err.message().contains('3'),
-            "amounts must not reach the wire: {}",
-            err.message()
-        );
     }
 
     /// The drain façade's fee arms preserve the send path's remedy split:
@@ -3921,19 +4106,18 @@ mod tests {
                 WalletRpcErrorCode::WalletFileVersionUnsupported,
             ),
             (
+                WalletFileError::Ledger(WalletLedgerError::GroupInvariantFailed {
+                    invariant: "group-outputs-unique",
+                    detail: "two group outputs share an output key".into(),
+                }),
+                WalletRpcErrorCode::WalletFileCorrupt,
+            ),
+            (
                 WalletFileError::NetworkMismatch {
                     expected: shekyl_engine_file::Network::Testnet,
                     found: shekyl_engine_file::Network::Mainnet,
                 },
                 WalletRpcErrorCode::WalletNetworkMismatch,
-            ),
-            (
-                WalletFileError::Prefs(PrefsError::Io(IoErr::from(ErrorKind::PermissionDenied))),
-                WalletRpcErrorCode::WalletFileAccessDenied,
-            ),
-            (
-                WalletFileError::Prefs(PrefsError::TomlParse("bad".into())),
-                WalletRpcErrorCode::WalletFileCorrupt,
             ),
             (
                 WalletFileError::KeysFileWriteOnceViolation { path: path() },
@@ -4009,11 +4193,65 @@ mod tests {
         }
     }
 
+    /// A spend key derived from the seed that is not a valid key is
+    /// `-29019`, carries no data, and says the wallet and seed are fine.
     #[test]
-    fn a_blocked_close_counts_what_is_in_flight() {
-        let err: WalletRpcError = OpenError::OutstandingPendingTx { count: 2 }.into();
+    fn an_invalid_derived_spend_key_is_its_own_code() {
+        let err: WalletRpcError = OpenError::Key(KeyError::SpendKeyNotPrimeOrder).into();
+        assert_eq!(err.code(), WalletRpcErrorCode::SpendKeyDerivationFailed);
+        assert_eq!(err.code().as_i32(), -29019);
+        assert_eq!(err.data(), None);
+        let message = err.message();
+        assert!(!message.contains("prime"), "{message}");
+        for part in ["not damaged", "install", "report"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+
+    /// A build that fails its derivation check is `-29018`, names its
+    /// platform in the message and in `data`, and says the wallet is fine.
+    #[test]
+    fn a_failed_derivation_check_names_the_platform() {
+        let err: WalletRpcError = OpenError::DerivationSelfCheckFailed {
+            platform: "linux aarch64".into(),
+        }
+        .into();
+        assert_eq!(err.code(), WalletRpcErrorCode::DerivationSelfCheckFailed);
+        assert_eq!(err.code().as_i32(), -29018);
+        assert_eq!(err.data().expect("data")["platform"], "linux aarch64");
+        let message = err.message();
+        for part in ["linux aarch64", "not damaged", "install"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+
+    /// Issue 04 (alpha.12 stressnet): the refusal told the caller to
+    /// "submit or discard" every reservation, and named none, so a caller
+    /// that had lost its handles, or whose reservations were mid-submit,
+    /// could not follow it. It names the built handles in the build's own
+    /// `pending_tx_id` form and counts the running submits apart.
+    #[test]
+    fn a_blocked_close_names_the_built_handles_and_counts_running_submits() {
+        let err: WalletRpcError = OpenError::OutstandingPendingTx {
+            outstanding: OutstandingReservations {
+                unsubmitted: vec![ReservationId::from_raw(3), ReservationId::from_raw(7)],
+                submitting: 1,
+            },
+        }
+        .into();
         assert_eq!(err.code().as_i32(), -29014);
-        assert_eq!(err.data().expect("data")["count"], 2);
+        assert_eq!(
+            err.data().expect("data"),
+            json!({ "count": 3, "unsubmitted": ["3", "7"], "submitting": 1 })
+        );
+        let message = err.message();
+        for part in [
+            "2 built",
+            "1 are still submitting",
+            "submit or discard each built one",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
     }
 
     /// The curve-tree store's classified fault reaches its code; the store's
@@ -4081,7 +4319,10 @@ mod tests {
                 WalletRpcErrorCode::SignerFailed,
             ),
             (
-                SendError::Sign(SignFault::TooManyInputs { count: 9 }),
+                SendError::Sign(SignFault::TooManyInputs {
+                    count: MAX_INPUTS + 1,
+                    limit: MAX_INPUTS,
+                }),
                 WalletRpcErrorCode::TooManyInputs,
             ),
             (
@@ -4269,7 +4510,7 @@ mod tests {
 
     /// A staking seal whose save was not confirmed answers with the save's
     /// own code, by cause, from every staking call that seals (Rick,
-    /// 2026-11-19): never `-29522` or `-29107`, whose "sent, held" and
+    /// 2026-11-19): never `-29107`, whose "sent, held" and
     /// "may have propagated" are false when nothing was sent. The words are
     /// a staking transaction's: the seal was removed, so the remedy ends in
     /// a retry, never "discard the send". Red edit: map `SealNotSaved` to
@@ -4501,12 +4742,6 @@ mod tests {
                 None,
                 "report it",
             ),
-            (
-                PersistenceError::Prefs(PrefsError::TomlParse("bad".into())),
-                C::SaveInternalFault,
-                None,
-                "report it",
-            ),
         ];
         for (cause, code, data, advice) in cases {
             let shown = format!("{cause}");
@@ -4541,7 +4776,71 @@ mod tests {
     fn every_daemon_fault() -> Vec<(DaemonFault, WalletRpcErrorCode, Option<Value>)> {
         use WalletRpcErrorCode as C;
         let digest = |b| HashHex::from_bytes([b; 32]);
+        use shekyl_rpc_client::WalletChannelFault as Channel;
         vec![
+            (
+                DaemonFault::Channel(Channel::NotEnrolled {
+                    network: shekyl_rpc_client::Network::Testnet,
+                    fingerprint: [9; 32],
+                }),
+                C::ChannelNotEnrolled,
+                Some(json!({"fingerprint": digest(9)})),
+            ),
+            (
+                DaemonFault::Channel(Channel::NotTheDaemon),
+                C::ChannelNotTheDaemon,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::NotRecognised),
+                C::ChannelNotRecognised,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::Unreachable),
+                C::ChannelUnreachable,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::TimedOut),
+                C::ChannelTimedOut,
+                None,
+            ),
+            (DaemonFault::Channel(Channel::Busy), C::ChannelBusy, None),
+            (
+                DaemonFault::Channel(Channel::PoolFull),
+                C::ChannelPoolFull,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::SessionCap),
+                C::ChannelSessionCap,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::Closed),
+                C::ChannelClosed,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::Budget),
+                C::ChannelBudget,
+                None,
+            ),
+            (
+                DaemonFault::Channel(Channel::Revoked {
+                    network: shekyl_rpc_client::Network::Testnet,
+                    fingerprint: [9; 32],
+                }),
+                C::ChannelRevoked,
+                Some(json!({"fingerprint": digest(9)})),
+            ),
+            (DaemonFault::Channel(Channel::Local), C::ChannelLocal, None),
+            (
+                DaemonFault::Channel(Channel::RuntimeGone),
+                C::ChannelRuntimeGone,
+                None,
+            ),
             (DaemonFault::Unreachable, C::DaemonUnreachable, None),
             (
                 wire(0x0003_001d, 0x0003_001c),
@@ -4614,41 +4913,26 @@ mod tests {
         ]
     }
 
-    /// A service at "this computer" says what to set (Rick, 2026-11-17):
-    /// the view listener as the `daemon-address`, or, with none, that the
-    /// node serves no wallet leg and `rpc-view-listen`. A failed peer check
-    /// is reported as the security failure it is.
+    /// A service at "this computer" is reached over its channel. The view
+    /// address stays in `data` and is not a `daemon-address` to set. A
+    /// failed peer check is reported as the security failure it is.
     #[test]
     fn a_service_here_names_the_setting_and_a_peer_check_is_a_security_failure() {
         let view = from_daemon_fault(
             DaemonFault::Service(Some("127.0.0.1:11030".parse().unwrap())),
             DAEMON_TEXT,
         );
-        assert_eq!(
-            view.message(),
-            "The node on this computer runs as a service. Until wallets reach a service over \
-             the channel, set daemon-address = 127.0.0.1:11030"
+        assert!(view.message().contains("channel"), "{}", view.message());
+        assert!(
+            !view.message().contains("daemon-address"),
+            "{}",
+            view.message()
         );
         let none = from_daemon_fault(DaemonFault::Service(None), DAEMON_TEXT).message();
-        assert!(none.contains("serves no wallet leg"), "{none}");
-        assert!(none.contains("rpc-view-listen"), "{none}");
+        assert!(none.contains("rpc-listen"), "{none}");
+        assert!(!none.contains("daemon-address"), "{none}");
         let peer = from_daemon_fault(DaemonFault::PeerCheck, DAEMON_TEXT).message();
         assert!(peer.contains("did not connect"), "{peer}");
-
-        // The exit reports the same codes, not a retry. Red edit: map
-        // `UnstakeError::DaemonTarget` to `UnstakeRetryTransient`.
-        use shekyl_engine_core::UnstakeError;
-        let exit_peer: WalletRpcError = UnstakeError::DaemonTarget(DaemonFault::PeerCheck).into();
-        assert_eq!(exit_peer.code(), WalletRpcErrorCode::DaemonPeerCheckFailed);
-        let exit_service: WalletRpcError = UnstakeError::DaemonTarget(DaemonFault::Service(Some(
-            "127.0.0.1:11030".parse().unwrap(),
-        )))
-        .into();
-        assert_eq!(exit_service.code(), WalletRpcErrorCode::DaemonIsAService);
-        assert_ne!(
-            exit_service.code(),
-            WalletRpcErrorCode::UnstakeRetryTransient
-        );
     }
 
     /// A daemon fault answers the same code whichever operation met it, and
@@ -4705,9 +4989,7 @@ mod tests {
     /// staking lane that quotes a fee.
     #[test]
     fn a_failed_fee_query_names_its_cause() {
-        use shekyl_engine_core::{
-            CollectUnstakedError, DrainToPrincipalError, FirstStakeError, UnstakeError,
-        };
+        use shekyl_engine_core::{CollectUnstakedError, DrainToPrincipalError, StakeError};
         let wrong_network = DaemonFault::Identity(IdentityMismatch::Network {
             ours: Network::Mainnet,
             theirs: Network::Testnet,
@@ -4728,10 +5010,9 @@ mod tests {
             ),
         ] {
             let fee = FeeEstimatorError::Daemon(fault);
-            let lanes: [(&str, WalletRpcError); 4] = [
+            let lanes: [(&str, WalletRpcError); 3] = [
                 ("send", SendError::Fee(fee).into()),
                 ("drain", DrainToPrincipalError::FeeEstimate(fee).into()),
-                ("unstake", UnstakeError::FeeEstimate(fee).into()),
                 ("collect", CollectUnstakedError::FeeEstimate(fee).into()),
             ];
             for (lane, err) in lanes {
@@ -4740,9 +5021,57 @@ mod tests {
             // First-stake maps inside its handler; its payload is the same
             // typed error the lanes above carry.
             assert!(matches!(
-                FirstStakeError::FeeEstimate(fee),
-                FirstStakeError::FeeEstimate(FeeEstimatorError::Daemon(f)) if f == fault
+                StakeError::FeeEstimate(fee),
+                StakeError::FeeEstimate(FeeEstimatorError::Daemon(f)) if f == fault
             ));
+        }
+    }
+
+    /// A stake on a wallet that has not synced a block answers the send
+    /// path's not-synced code, `-29110`, whose remedy is the same: let the
+    /// wallet sync, then retry. Red edit: map `StakeError::NotSynced` to an
+    /// internal error, and the stake answers `-32603`.
+    #[test]
+    fn an_unsynced_stake_answers_the_send_paths_not_synced_code() {
+        let stake: WalletRpcError = StakeError::NotSynced.into();
+        let send: WalletRpcError = SendError::NotSynced.into();
+        assert_eq!(stake.code(), WalletRpcErrorCode::WalletNotSynced);
+        assert_eq!(stake.code(), send.code());
+    }
+
+    /// A signer fault answers the same on every path that signs: an internal
+    /// one is `-29119` with its keyword, and one the user can act on keeps
+    /// its own code. Red edit: map a lane's `Signer` arm to an internal error.
+    #[test]
+    fn a_signer_fault_answers_the_same_on_every_signing_path() {
+        use shekyl_engine_core::{CollectUnstakedError, DrainToPrincipalError, InternalSignFault};
+        let internal = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
+        for (fault, code) in [
+            (internal, WalletRpcErrorCode::SignerFailed),
+            (
+                SignFault::PqcLeafMismatch { input: 1 },
+                WalletRpcErrorCode::InputUnspendable,
+            ),
+        ] {
+            let lanes: [(&str, WalletRpcError); 3] = [
+                ("send", SendError::Sign(fault).into()),
+                ("drain", DrainToPrincipalError::Signer(fault).into()),
+                ("collect", CollectUnstakedError::Signer(fault).into()),
+            ];
+            for (lane, err) in lanes {
+                assert_eq!(err.code(), code, "{lane}: {fault:?}");
+                if fault == internal {
+                    assert!(
+                        matches!(
+                            err,
+                            WalletRpcError::SignerFailed {
+                                fault: "membership-self-check"
+                            }
+                        ),
+                        "{lane}: {err:?}"
+                    );
+                }
+            }
         }
     }
 

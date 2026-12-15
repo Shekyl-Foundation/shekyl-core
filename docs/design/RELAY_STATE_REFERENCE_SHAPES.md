@@ -12,7 +12,7 @@ CHANGELOG and the atomicity audit but was not cited by the store's
 discardable-file ruling; the peerlist → Dandelion++ chain was stated wrong in
 a review. That is the documented gap this file closes — the port reads the
 C++ and the design doc, and the ruling that stops the drift was in neither.
-**Consumers:** [`DRS_E1_SPOOL.md`](DRS_E1_SPOOL.md) (SPL-14, SPL-16, SPL-17,
+**Consumers:** [`DRS_E1_SPOOL.md`](../completed/DRS_E1_SPOOL.md) (SPL-14, SPL-16, SPL-17,
 SPL-18, `SPL-Q9`), the E5 pool increment, the P2P-3 slices. Where a section
 says *docs owed*, the owing document is named. Every cite is at source on the
 verifying tree; a claim this lane could not verify is marked as such rather

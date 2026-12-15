@@ -324,6 +324,10 @@ macro_rules! stage2_common {
             read("economic.staker_emission_decay", 850_000),
             read("economic.block_weight_surge_factor", 6),
             read("economic.block_weight_limit_multiple", 3_000_000),
+            // The smallest maximum the shipped zone and multiple accept, so
+            // a median above the zone is capped. The probe value, not the
+            // shipped 4 000 000.
+            read("economic.block_weight_max_bytes", 600_000),
             read("archival.bond_floor_atomic", 800_000_000),
             read("archival.settlement_epoch_blocks", 8_000),
             read("archival.max_claim_age_w", 30),
@@ -335,9 +339,9 @@ macro_rules! stage2_common {
 
 /// `--stage2` on the production fee arm: the common set, the long-term
 /// clamp, and the relay fields the production ladder prices the fee with
-/// (`w_ref`, the Standard ratio, the lattice). The lookback, the slack, the
-/// claim hold and the High factor are not read: every ordinary
-/// transaction pays Standard and no fold admits against a window.
+/// (`w_ref`, the Standard ratio, the lattice). The lookback, the slack and
+/// the High factor are not read: every ordinary transaction pays Standard
+/// and no fold admits against a window.
 pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
     let common = stage2_common!();
     let more = [
@@ -346,7 +350,7 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
         read("relay.ref_tx_weight", 4_000),
         read("relay.standard_over_economy", 5),
     ];
-    let mut all = [read("", 0); 26];
+    let mut all = [read("", 0); 27];
     let mut i = 0;
     while i < common.len() {
         all[i] = common[i];
@@ -369,7 +373,7 @@ pub const STAGE2_PRODUCTION_READS: &[Reader] = &{
 /// reach no `--esr10` figure, on every scenario, and are not listed.
 pub const ESR10_READS: &[Reader] = &{
     let stage2 = STAGE2_PRODUCTION_READS;
-    let mut all = [read("", 0); 23];
+    let mut all = [read("", 0); 24];
     let mut i = 0;
     let mut j = 0;
     while i < stage2.len() {
@@ -414,7 +418,7 @@ pub fn esr10_reach() -> (&'static str, &'static [Reader]) {
 /// the High factor, which prices no rung they send demand to.
 pub const INSTRUMENT_READS: &[Reader] = &{
     let esr10 = ESR10_READS;
-    let mut all = [read("", 0); 22];
+    let mut all = [read("", 0); 23];
     let mut i = 0;
     let mut j = 0;
     while i < esr10.len() {
@@ -452,6 +456,24 @@ pub fn instrument_reach(instrument: crate::eup4::Instrument) -> (&'static str, &
         | Instrument::StuffingEnvelope => INSTRUMENT_READS,
     };
     (instrument.flag(), reads)
+}
+
+/// `--economies-slice`: the staker emission share's decay, the one field
+/// a ruling has asked the slice to hold (the staker emission share's first
+/// look, `ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.38).
+///
+/// Every slice cell sets its own zone and `w_ref`, and the C3 and
+/// together arms set the escalation, so an override on one of those would
+/// be overwritten cell by cell. Only fields no cell sets can be listed,
+/// and only those a ruling names: a named EUP-4 arm adds its field here.
+/// Whether the field reaches the slice's figures is read where the cell
+/// runs, from the two narrations, as for the instruments (`main.rs`).
+pub const ECONOMIES_SLICE_READS: &[Reader] = &[read("economic.staker_emission_decay", 1_000_000)];
+
+/// `--economies-slice`'s name and readers.
+#[must_use]
+pub fn economies_slice_reach() -> (&'static str, &'static [Reader]) {
+    ("--economies-slice", ECONOMIES_SLICE_READS)
 }
 
 /// The refusal for a cell whose report is its baseline's: the overrides
@@ -801,9 +823,9 @@ mod tests {
         write_header(&mut header, &[]).expect("String sink");
         assert_eq!(
             header,
-            "baseline params digest:    50376bfff9b581026383deb54bc4848541658efc3eb7b12bf22f6f8544dfbf6e\n\
-             baseline consensus digest: 92f90c92135177a89c9791059dece31e0357840a09896a655639e878ed3e13de\n\
-             baseline relay digest:     5f19950d8d031d0efa1f8e09f06d92c3b9a357175a9685ab7bd7fd49b45cc6b2\n\
+            "baseline params digest:    131f64f3acb03a5dfe22793b07e7d2524a75e0836a0cade4e264e3d8255fbba3\n\
+             baseline consensus digest: e7695d86740f94c6ddad9d83e877c808daa139329444068bcf9cf037841c5f0a\n\
+             baseline relay digest:     ac865b99bf2914f7087fe8d9b96b7ffc2d53a42e32e1d645e7b75de6bc3eac85\n\
              overrides: (none)\n\
              \n"
         );
@@ -862,7 +884,12 @@ mod tests {
             Ok(())
         );
         // Every declared value passes its validator.
-        for (mode, reads) in [stage2_reach(false), stage2_reach(true), esr10_reach()] {
+        for (mode, reads) in [
+            stage2_reach(false),
+            stage2_reach(true),
+            esr10_reach(),
+            economies_slice_reach(),
+        ] {
             for r in reads {
                 let mut cell =
                     vec![Override::parse(&format!("{}={}", r.path, r.moves_at))

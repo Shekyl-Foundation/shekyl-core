@@ -24,8 +24,8 @@ budget schedule source; gate 2 retention-proof **construction** bytes (interface
 
 **Upstream:** [`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md) §*Pay-for-service
 rebasing*; [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §2.4;
-[`FOUNDATION_GENESIS_IDENTITY_SET.md`](FOUNDATION_GENESIS_IDENTITY_SET.md) §4
-(`HoldingsDescriptor`).
+[`ARCHIVAL_BOND_GATE4.md`](ARCHIVAL_BOND_GATE4.md) §3.4.1 (`holdings_kind`:
+`ShardSetCompact` or `CompleteTree`).
 
 ---
 
@@ -900,11 +900,13 @@ the premise is restored (round doc §12 item 4) —
 dispreferred): the wallet rule is that the bond post / re-bond **sweeps P's entire spendable
 funding set**, so no raw funding output survives to be backing-eligible and first-emission backing
 is necessarily the bond-post change. Pinned **mandatory, firewall-class** in the gate-6 spec
-(§2.4/§2.5); bakes into the `stake_in` flow at zero cost.
+(§2.4/§2.5); bakes into the stake's funding flow at zero cost (`stake_in` when written; `stake`
+since 2026-12-09, `SINGLE_STAKE_ENTRY.md` SV-Q1, which funds with one output).
 
 > **Correction 2026-09-11.** This sentence read "the **unbuilt** `stake_in` flow".
-> `stake_in` landed 2026-07-18 (`f8a1254c2`,
-> `rust/shekyl-engine-core/src/engine/principal_stake.rs:153`), so the qualifier was
+> `stake_in` landed 2026-07-18 (`f8a1254c2`; line 153 of
+> `rust/shekyl-engine-core/src/engine/principal_stake.rs` at `ad08c1157c`, deleted
+> with `stake_in` by SV-Q1), so the qualifier was
 > 55 days stale. **The claim it qualified is unchanged** — the zero-cost argument
 > never depended on the flow being unbuilt, only on the sweep rule holding — so this
 > is the cheapest of the five surfaces that carried the stale word, and is recorded
@@ -1023,9 +1025,8 @@ indeterminate criterion resolves **bonds-only**. Consequences executed in this s
 - `ADMISSION_MIN_ATOMIC` is **not a consensus constant**; gate-6 §2.5 additionally
   pins **no wallet-policy minimum** (no funding minimum at any layer).
 
-**Reversion:** reopen only per the gate-7 reversion clause (bond floor / shard geometry
-re-pinned ≥ 3 OOM upward combined, or a new archival lock class lands); re-evaluation is
-a `--gate7` re-run plus this section, not a new design round unless a gauge moves.
+**Reversion:** follow the [gate 7 reversion clause](STAKER_ARCHIVAL_SIM.md#gate-7-reversion-clause).
+A re-evaluation updates this section with the result.
 
 ---
 

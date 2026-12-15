@@ -20,7 +20,7 @@ mod live_daemon;
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -164,11 +164,10 @@ fn serve(mut stream: TcpStream, accept: bool, seen: &mut Seen) -> std::io::Resul
 struct Daemon {
     child: Child,
     data_dir: PathBuf,
-    rpc_port: u16,
 }
 
 impl Daemon {
-    fn start(test: &str, rpc_port: u16, args: &[String], toml: &str) -> Self {
+    fn start(test: &str, args: &[String], toml: &str) -> Self {
         let bin = PathBuf::from(std::env::var_os("SHEKYLD_BIN").unwrap_or_else(|| {
             panic!(
                 "SHEKYLD_BIN not set. Build the daemon and run e.g. \
@@ -176,14 +175,14 @@ impl Daemon {
                  --test socks_credentials -- --ignored --nocapture ({test})"
             )
         }));
-        let data_dir = owner_only_base().join(format!("shekyl-{test}-{rpc_port}"));
+        let data_dir =
+            shekyl_os_account::test_fixture::path(&format!("{test}-{}", std::process::id()))
+                .expect("a fixture path");
         drop(std::fs::remove_dir_all(&data_dir));
-        // Owner-only: the daemon refuses a configuration file whose directory
-        // its group or others can write.
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&data_dir)
-            .expect("create data dir");
+        // Owner-only, as the daemon makes a data directory: the daemon refuses
+        // a configuration file whose directory its group or others can write,
+        // and an existing data directory others can enter.
+        shekyl_os_account::create_account_dir_all(&data_dir).expect("create data dir");
         let config = data_dir.join("shekyld.toml");
         std::fs::OpenOptions::new()
             .write(true)
@@ -199,8 +198,6 @@ impl Daemon {
                 "regtest",
                 "--dev-difficulty",
                 "1",
-                "--rpc-admin-listen",
-                &format!("127.0.0.1:{rpc_port}"),
                 "--data-dir",
                 data_dir.to_str().expect("utf8 data dir"),
                 "--log-file",
@@ -212,6 +209,7 @@ impl Daemon {
                 // The owner's socket in the owner-only data directory: a
                 // harness names it, so the test needs no session directory
                 // and never meets another daemon's (`RPC_CHANNEL.md` §7.1).
+                // The test's readiness call goes there.
                 "--rpc-socket-dir",
                 data_dir.to_str().expect("utf8 data dir"),
             ])
@@ -221,22 +219,18 @@ impl Daemon {
             .stdin(Stdio::null())
             .spawn()
             .unwrap_or_else(|e| panic!("spawn {}: {e}", bin.display()));
-        let mut daemon = Self {
-            child,
-            data_dir,
-            rpc_port,
-        };
+        let mut daemon = Self { child, data_dir };
         daemon.await_rpc();
         daemon
     }
 
     fn await_rpc(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(90);
+        let deadline = Instant::now() + shekyl_os_account::test_fixture::DAEMON_START;
         while Instant::now() < deadline {
             if let Ok(Some(status)) = self.child.try_wait() {
                 panic!("daemon exited early ({status}):\n{}", self.output());
             }
-            if rpc_ok(self.rpc_port) {
+            if rpc_ok(&self.data_dir) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -263,47 +257,6 @@ impl Drop for Daemon {
         drop(self.child.wait());
         drop(std::fs::remove_dir_all(&self.data_dir));
     }
-}
-
-/// A directory whose every ancestor only root or this account can write:
-/// the daemon refuses a configuration file anywhere else (`file.rs`; a
-/// sticky world-writable `/tmp` included). The runtime directory, then
-/// `$HOME`, then the account's passwd home, which is where the daemon itself
-/// takes its home from; in a CI container running as root, `$HOME` is a
-/// directory another account owns and the passwd home is `/root`.
-fn owner_only_base() -> PathBuf {
-    use std::os::unix::fs::MetadataExt;
-    let probe = std::env::temp_dir().join(format!("shekyl-uid-probe-{}", std::process::id()));
-    std::fs::write(&probe, b"").expect("the uid probe");
-    let me = std::fs::metadata(&probe).expect("the uid probe").uid();
-    drop(std::fs::remove_file(&probe));
-    let safe = |dir: &std::path::Path| {
-        dir.ancestors().all(|a| {
-            std::fs::metadata(a)
-                .map(|m| (m.uid() == 0 || m.uid() == me) && m.mode() & 0o022 == 0)
-                .unwrap_or(false)
-        })
-    };
-    ["XDG_RUNTIME_DIR", "HOME"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .chain(passwd_home(me))
-        .find(|dir| dir.is_absolute() && safe(dir))
-        .expect(
-            "none of $XDG_RUNTIME_DIR, $HOME and the passwd home is writable by root and \
-             this account alone",
-        )
-}
-
-/// The home directory `/etc/passwd` names for `uid`.
-fn passwd_home(uid: u32) -> Option<PathBuf> {
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    passwd.lines().find_map(|line| {
-        let fields: Vec<&str> = line.split(':').collect();
-        (fields.len() >= 6 && fields[2].parse::<u32>().ok() == Some(uid))
-            .then(|| PathBuf::from(fields[5]))
-    })
 }
 
 fn pair_toml(option: &str) -> String {
@@ -333,13 +286,12 @@ fn clearnet_args(proxy: SocketAddr, listen: u16, peer: SocketAddr) -> Vec<String
 #[ignore = "live: requires SHEKYLD_BIN; spawns a daemon behind a SOCKS5 proxy"]
 fn the_clearnet_dial_presents_its_pair_and_tunnels_through_the_proxy() {
     let proxy = AuthProxy::start(true);
-    // The proxy already holds its port. These three are the daemon's admin
-    // listener, its clearnet listener, and the peer it dials.
-    let [rpc_port, listen, peer_port] = distinct_ports();
+    // The proxy already holds its port. These two are the daemon's
+    // clearnet listener and the peer it dials.
+    let [listen, peer_port] = distinct_ports();
     let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, peer_port));
     let _daemon = Daemon::start(
         "socks-clearnet",
-        rpc_port,
         &clearnet_args(proxy.at, listen, peer),
         &pair_toml("clearnet-socks"),
     );
@@ -360,11 +312,10 @@ fn the_clearnet_dial_presents_its_pair_and_tunnels_through_the_proxy() {
 fn a_refused_pair_names_its_rows_and_the_daemon_keeps_running() {
     const NAMED: &str = "refused this node's username and password";
     let proxy = AuthProxy::start(false);
-    let [rpc_port, listen, peer_port] = distinct_ports();
+    let [listen, peer_port] = distinct_ports();
     let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, peer_port));
     let mut daemon = Daemon::start(
         "socks-refused",
-        rpc_port,
         &clearnet_args(proxy.at, listen, peer),
         &pair_toml("clearnet-socks"),
     );
@@ -398,10 +349,8 @@ fn a_refused_pair_names_its_rows_and_the_daemon_keeps_running() {
 #[ignore = "live: requires SHEKYLD_BIN; spawns a daemon behind a SOCKS5 proxy"]
 fn the_operator_tor_dial_presents_its_pair() {
     let proxy = AuthProxy::start(true);
-    let [rpc_port] = distinct_ports();
     let _daemon = Daemon::start(
         "socks-tor",
-        rpc_port,
         &[
             "--clearnet".into(),
             "off".into(),

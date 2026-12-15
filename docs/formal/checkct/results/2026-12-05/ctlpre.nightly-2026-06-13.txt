@@ -1,0 +1,97 @@
+workspace: ctlpre
+cargo-checkct: shekyl-checkct:85271e5   options: --timeout 900
+toolchain: nightly-2026-06-13
+profile.release: panic = "immediate-abort" overflow-checks = true 
+targets + rustflags: target = ["x86_64-unknown-linux-gnu", "thumbv6m-none-eabi", "riscv32imac-unknown-none-elf", "thumbv7em-none-eabihf"] rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld", "-C", "relocation-model=static"] 
+run window (UTC): Sat Dec  5 04:54:44 AM UTC 2026 -> Sat Dec  5 05:10:43 AM UTC 2026
+
+Summary:
+  driver  target                        entrypoint                            status
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::div_exact_u64         insecure
+      0x016be4 has control flow leak (0.106s)
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::div_rem_u64           insecure
+      0x0164e2 has control flow leak (0.092s)
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::leading_zeros_u512    insecure
+      0x012390 has control flow leak (0.148s)
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::montgomery_form_p384  insecure
+      0x013684 has control flow leak (0.148s)
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::pow_amm_u128          insecure
+      0x014608 has control flow leak (0.146s)
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::rem_wide_u64          insecure
+      0x015e34 has control flow leak (0.121s)
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::sub_mod_u256          secure
+  ctlpre  riscv32imac-unknown-none-elf  ctlpre::driver::trailing_zeros_u512   insecure
+      0x012c90 has control flow leak (0.138s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::div_exact_u64         insecure
+      0x02542e has control flow leak (0.742s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::div_rem_u64           insecure
+      0x023af4 has control flow leak (0.631s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::leading_zeros_u512    insecure
+      0x020cf4 has control flow leak (0.446s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::montgomery_form_p384  insecure
+      0x0211e4 has control flow leak (0.999s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::pow_amm_u128          insecure
+      0x021bde has control flow leak (0.267s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::rem_wide_u64          insecure
+      0x0234dc has control flow leak (0.686s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::sub_mod_u256          insecure
+      0x0245f8 has control flow leak (0.526s)
+  ctlpre  thumbv6m-none-eabi            ctlpre::driver::trailing_zeros_u512   insecure
+      0x020d44 has control flow leak (0.481s)
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::div_exact_u64         secure
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::div_rem_u64           unknown
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::leading_zeros_u512    secure
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::montgomery_form_p384  unknown
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::pow_amm_u128          unknown
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::rem_wide_u64          unknown
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::sub_mod_u256          secure
+  ctlpre  thumbv7em-none-eabihf         ctlpre::driver::trailing_zeros_u512   secure
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::div_exact_u64         secure
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::div_rem_u64           unknown
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::leading_zeros_u512    secure
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::montgomery_form_p384  unknown
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::pow_amm_u128          unknown
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::rem_wide_u64          unknown
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::sub_mod_u256          secure
+  ctlpre  x86_64-unknown-linux-gnu      ctlpre::driver::trailing_zeros_u512   secure
+INSECURE
+Error: Insecure code!
+Sat Dec  5 05:10:43 AM UTC 2026
+  [checkct:result] Instruction 0x0164e2 has control flow leak (0.092s)
+  [checkct:result] Instruction 0x016be4 has control flow leak (0.106s)
+  [checkct:result] Instruction 0x021bde has control flow leak (0.267s)
+  [checkct:result] Instruction 0x015e34 has control flow leak (0.121s)
+  [checkct:result] Instruction 0x012390 has control flow leak (0.148s)
+  [checkct:result] Instruction 0x014608 has control flow leak (0.146s)
+  [checkct:result] Instruction 0x012c90 has control flow leak (0.138s)
+  [checkct:result] Instruction 0x020cf4 has control flow leak (0.446s)
+  [checkct:result] Instruction 0x013684 has control flow leak (0.148s)
+  [checkct:result] Instruction 0x020d44 has control flow leak (0.481s)
+  [checkct:result] Instruction 0x0245f8 has control flow leak (0.526s)
+  [checkct:result] Instruction 0x023af4 has control flow leak (0.631s)
+  [checkct:result] Instruction 0x0234dc has control flow leak (0.686s)
+  [checkct:result] Instruction 0x02542e has control flow leak (0.742s)
+  [checkct:result] Instruction 0x0211e4 has control flow leak (0.999s)
+  [checkct:result] Program status is : unknown (900.103)
+  [checkct:result] Program status is : unknown (900.108)
+  [checkct:result] Program status is : unknown (900.080)
+  [checkct:result] Program status is : unknown (900.115)
+  [checkct:result] Program status is : unknown (900.105)
+  [checkct:result] Program status is : unknown (900.203)
+  [checkct:result] Program status is : unknown (900.074)
+  [checkct:result] Program status is : unknown (900.438)
+      0x016be4 has control flow leak (0.106s)
+      0x0164e2 has control flow leak (0.092s)
+      0x012390 has control flow leak (0.148s)
+      0x013684 has control flow leak (0.148s)
+      0x014608 has control flow leak (0.146s)
+      0x015e34 has control flow leak (0.121s)
+      0x012c90 has control flow leak (0.138s)
+      0x02542e has control flow leak (0.742s)
+      0x023af4 has control flow leak (0.631s)
+      0x020cf4 has control flow leak (0.446s)
+      0x0211e4 has control flow leak (0.999s)
+      0x021bde has control flow leak (0.267s)
+      0x0234dc has control flow leak (0.686s)
+      0x0245f8 has control flow leak (0.526s)
+      0x020d44 has control flow leak (0.481s)

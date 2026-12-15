@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The ranker, and the pool steps that run beside it.
+//! The ranker, and the wait for the pool owner's answers.
 //!
 //! [`rank`] is the one task that tells the hasher which seeds the node
 //! needs (`RANDOMX_CACHE_ACTOR.md` §5.1). Each wake reads one fresh store
@@ -12,18 +12,15 @@
 //! coalesce, so the last list sent is always from the newest snapshot. A
 //! hash never waits on the list: every hash is a job on its own seed.
 //!
-//! A pool-file fault retires the pool. A chain-store fault stops the
-//! service.
+//! A chain-store fault stops the service.
 
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use shekyl_chain_rules::{AdmissionPolicy, Corrupt, Fault, RuleSet, ViewRead};
-use shekyl_chain_store::store::{ReadSnapshot, SnapshotView, StoreError};
-use shekyl_mempool::{Pool, PoolFault};
+use shekyl_chain_rules::{Corrupt, ViewRead};
+use shekyl_chain_store::store::StoreError;
 use shekyl_types::archival::MAX_SECTION_REFERENCES;
-use shekyl_types::{BlockHeight, TxHash, UnixSeconds};
-use shekyl_wire::Transaction;
+use shekyl_types::BlockHeight;
 
 use super::{
     Accepted, Arrival, ArrivalLengths, Door, Refusal, ReplySlot, ServiceFault, SessionId, Shared,
@@ -31,7 +28,6 @@ use super::{
 };
 use crate::cache_window::{self, Frontier};
 use crate::pow::Pow;
-use crate::schedule::ChainRules;
 use tokio::sync::oneshot;
 
 /// The ranker (module docs). It ends when the service stops.
@@ -144,112 +140,13 @@ fn height_of(corrupt: &Corrupt) -> BlockHeight {
     }
 }
 
-/// Run `f` over the pool against the chain the store holds now.
-/// `None` when no pool is wired, or the pool file has been retired.
-pub(crate) async fn with_pool<P, R, F>(
-    shared: &Arc<Shared<P>>,
-    f: F,
-) -> Option<Result<R, StoreError>>
-where
-    P: Pow,
-    R: Send + 'static,
-    F: FnOnce(
-            &mut Pool,
-            &ReadSnapshot<'_>,
-            &SnapshotView<'_>,
-            &RuleSet,
-            &AdmissionPolicy,
-            UnixSeconds,
-        ) -> R
-        + Send
-        + 'static,
-{
-    if !shared.pool_is_live() {
-        return None;
-    }
-    let wiring = shared.pool.clone()?;
-    let store = Arc::clone(&shared.store);
-    let rules: ChainRules = shared.rules;
-    Some(
-        tokio::task::spawn_blocking(move || {
-            let snap = store.begin_read()?;
-            let view = SnapshotView::new(&snap);
-            let tip = shekyl_chain_rules::HeaderView::tip(&view)?;
-            let rule_set = rules.in_force(shekyl_chain_rules::Tip::connecting_height(tip.as_ref()));
-            let mut pool = wiring.pool.lock().unwrap_or_else(PoisonError::into_inner);
-            Ok(f(
-                &mut pool,
-                &snap,
-                &view,
-                &rule_set,
-                &wiring.policy,
-                (wiring.wall)(),
-            ))
-        })
+/// Wait for the pool owner's answer to one question, off the runtime.
+/// `None` when the owner stopped before it answered.
+pub(crate) async fn ask<T: Send + 'static>(wait: std::sync::mpsc::Receiver<T>) -> Option<T> {
+    tokio::task::spawn_blocking(move || wait.recv().ok())
         .await
-        .expect("a pool step does not panic"),
-    )
-}
-
-/// How one pool door's faults divide.
-///
-/// A moved tip parks its bodies to be judged again. A file fault retires
-/// the pool. A chain fault stops the service. The caller applies them by
-/// severity — chain, then file — and parks only when neither is set. The
-/// chain is the record; the pool file is discardable.
-#[derive(Default)]
-pub(crate) struct PoolDivision {
-    /// Bodies whose connecting height moved.
-    pub parked: Vec<Transaction>,
-    /// The pool file faulted.
-    pub file: Option<StoreError>,
-    /// The chain view faulted.
-    pub chain: Option<Fault<StoreError>>,
-}
-
-/// Divide `faults` against the bodies that produced them.
-///
-/// A moved tip whose body is not in `bodies` parks nothing: there is
-/// nothing left to judge. The first file fault and the first chain fault
-/// are the ones kept.
-pub(crate) fn divide_pool_faults(
-    faults: Vec<(TxHash, PoolFault<StoreError>)>,
-    bodies: &[Transaction],
-) -> PoolDivision {
-    let mut parked = Vec::new();
-    let mut file = None;
-    let mut chain = None;
-    for (txid, fault) in faults {
-        match fault {
-            PoolFault::TipMoved { .. } => {
-                if let Some(body) = body_of(bodies, &txid) {
-                    parked.push(body);
-                }
-            }
-            PoolFault::Store(store) => {
-                if file.is_none() {
-                    file = Some(store);
-                }
-            }
-            PoolFault::Chain(fault) => {
-                if chain.is_none() {
-                    chain = Some(fault);
-                }
-            }
-        }
-    }
-    PoolDivision {
-        parked,
-        file,
-        chain,
-    }
-}
-
-fn body_of(bodies: &[Transaction], txid: &TxHash) -> Option<Transaction> {
-    bodies
-        .iter()
-        .find(|tx| tx.txid_parts().hash == *txid)
-        .cloned()
+        .ok()
+        .flatten()
 }
 
 impl super::Admission {

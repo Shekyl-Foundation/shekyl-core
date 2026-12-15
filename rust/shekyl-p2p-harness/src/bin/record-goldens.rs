@@ -15,6 +15,8 @@
 //! diff of the committed files is the review. *Records-was:*
 //! `record-goldens EPEE_HOST DIR`, against the epee host.
 
+#![deny(unsafe_code)]
+
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;

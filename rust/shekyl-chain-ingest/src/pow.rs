@@ -6,7 +6,8 @@
 //! The ingest's proof-of-work boundary (`RANDOMX_CACHE_ACTOR.md` §5.3).
 //!
 //! A hash happens inside a job, and a job borrows one seed's cache for its
-//! scope. [`Pow`] mirrors the hasher's two entry points, and each job is
+//! scope. [`Pow`] mirrors the hasher's entry points (`run`, `lend`, and
+//! `lend` with [`Loan::held`] as [`Pow::lend_forms`]), and each job is
 //! handed a [`Substrate`] whose longhash hashes only under the job's seed.
 //!
 //! Production plugs in [`ProductionPow`], over the node's one
@@ -17,7 +18,8 @@
 //! # No permit of the caller's own
 //!
 //! Every permit is taken through a job: [`Pow::run`] holds one for the
-//! job, and a [`Pow::lend`] job takes one per hash. A caller that held a
+//! job, a [`Pow::lend`] job takes one per hash, and a [`Pow::lend_forms`]
+//! job takes one per form. A caller that held a
 //! permit while it asked for a job could wait for the build that needs
 //! that permit (`shekyl-hasher` crate docs, *Deadlock*).
 
@@ -30,7 +32,7 @@ use shekyl_hasher::{Class, Hasher, Lent, Loan, Ranked, Residency, Resident, Unha
 use shekyl_pow_randomx::Seedhash;
 use shekyl_types::{BlockHash, PowHash, Timestamp};
 
-use crate::metrics::{Derives, Metrics};
+use crate::metrics::{HasherReading, Metrics};
 use crate::substrate::SubstrateFault;
 
 /// What a [`Pow::run`] job hashes through.
@@ -39,6 +41,23 @@ pub type RunJob<'job, F> = dyn Substrate<Fault = F> + 'job;
 /// What a [`Pow::lend`] job hashes through. `Sync`: the job may hash from
 /// several scoped threads.
 pub type LendJob<'job, F> = dyn Substrate<Fault = F> + Sync + 'job;
+
+/// What a [`Pow::lend_forms`] job forms through: one seed's cache, held for
+/// the whole job, and one permit per form.
+pub trait Forms: Sync {
+    /// What a form's substrate can fail with.
+    type Fault;
+
+    /// Run `form` under one permit of the job's class, held for the whole
+    /// form, hashing through the job's cache under that one permit.
+    /// `false` when the caller's stop ended the permit wait: `form` did not
+    /// run. Called from a thread the job spawned, one form at a time per
+    /// thread.
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, Self::Fault>)) -> bool;
+}
+
+/// What a [`Pow::lend_forms`] job is handed.
+pub type FormsJob<'job, F> = dyn Forms<Fault = F> + 'job;
 
 /// The proof-of-work service the ingest runs over (module docs).
 pub trait Pow: Send + Sync + 'static {
@@ -74,6 +93,26 @@ pub trait Pow: Send + Sync + 'static {
         job: impl for<'job> FnOnce(&LendJob<'job, Self::Fault>) -> R,
     ) -> Option<R>;
 
+    /// Run `job` under `seed`'s cache with no permit held for the job:
+    /// each form takes one of `class` for its whole run ([`Forms::held`]).
+    /// The lease is the job's, so the cache stays from one form to the
+    /// next, on a one-permit budget too. `None` when `stop` was set before
+    /// the job was granted. Blocking.
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, Self::Fault>) -> R,
+    ) -> Option<R>;
+
+    /// Run `job` with one permit of `class` held for the whole job and no
+    /// cache: a form that judges without hashing (`OWNERSHIP_ROUND.md`
+    /// `OW-R7`). `None` when `stop` was set before the permit was granted.
+    /// Blocking.
+    fn hold_permit<R>(&self, class: Class, stop: &AtomicBool, job: impl FnOnce() -> R)
+        -> Option<R>;
+
     /// Wake every job waiting for a cache or a permit to read its stop
     /// flag again.
     fn wake(&self);
@@ -92,9 +131,10 @@ pub trait Pow: Send + Sync + 'static {
     /// spreading over.
     fn permits(&self) -> usize;
 
-    /// The caches derived so far and the time they took: the metrics
-    /// artifact's one source for both.
-    fn derives(&self) -> Derives;
+    /// What the hasher published: the caches derived so far and the time
+    /// they took, and the jobs waiting for a cache now and at most. The
+    /// metrics artifact's one source for each.
+    fn hasher_reading(&self) -> HasherReading;
 
     /// Run `job` over the clock and no cache: a block whose hash this node
     /// already recorded is re-judged through it. A longhash that reaches
@@ -146,10 +186,10 @@ impl ProductionPow {
     }
 
     /// The artifact, as of now: this sink's counters and the hasher's
-    /// derives.
+    /// reading.
     #[must_use]
     pub fn artifact(&self) -> crate::metrics::MetricsArtifact {
-        self.metrics.snapshot(self.derives())
+        self.metrics.snapshot(self.hasher_reading())
     }
 
     /// The hasher this boundary asks.
@@ -233,6 +273,34 @@ impl Substrate for LendSubstrate<'_, '_> {
     }
 }
 
+/// The job's forms under a lease, one permit each ([`Pow::lend_forms`]).
+struct HeldForms<'a, 'job> {
+    loan: &'a Loan<'job>,
+    seed: BlockHash,
+    metrics: &'a Metrics,
+}
+
+impl Forms for HeldForms<'_, '_> {
+    type Fault = SubstrateFault;
+
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, SubstrateFault>)) -> bool {
+        let formed = self.loan.held(|lent| {
+            form(&RunSubstrate {
+                lent,
+                seed: self.seed,
+                metrics: self.metrics,
+            });
+        });
+        match formed {
+            Ok(()) => true,
+            Err(Unhashed::Stopped) => false,
+            Err(Unhashed::Cancelled) => {
+                unreachable!("a job's loan is never cancelled (HA-R1): only a warm loan is")
+            }
+        }
+    }
+}
+
 /// The clock and no cache ([`Pow::unlent`]).
 struct Unlent;
 
@@ -294,6 +362,33 @@ impl Pow for ProductionPow {
         })
     }
 
+    fn lend_forms<R>(
+        &self,
+        class: Class,
+        seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, SubstrateFault>) -> R,
+    ) -> Option<R> {
+        let asked = Instant::now();
+        self.hasher.lend(class, seedhash(&seed), stop, |loan| {
+            self.metrics.leased(asked.elapsed());
+            job(&HeldForms {
+                loan,
+                seed,
+                metrics: &self.metrics,
+            })
+        })
+    }
+
+    fn hold_permit<R>(
+        &self,
+        class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        self.hasher.hold_permit(class, stop, job)
+    }
+
     fn wake(&self) {
         self.hasher.wake();
     }
@@ -322,12 +417,14 @@ impl Pow for ProductionPow {
         self.hasher.permits()
     }
 
-    fn derives(&self) -> Derives {
+    fn hasher_reading(&self) -> HasherReading {
         let resident = self.hasher.resident();
         let resident = resident.borrow();
-        Derives {
+        HasherReading {
             builds: resident.builds,
             build_ns: resident.build_ns,
+            waiting: resident.waiting,
+            waiting_max: resident.waiting_max,
         }
     }
 
@@ -388,6 +485,31 @@ where
         Some(job(self))
     }
 
+    fn lend_forms<R>(
+        &self,
+        _class: Class,
+        _seed: BlockHash,
+        stop: &AtomicBool,
+        job: impl for<'job> FnOnce(&FormsJob<'job, S::Fault>) -> R,
+    ) -> Option<R> {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        Some(job(&FixtureForms(self)))
+    }
+
+    fn hold_permit<R>(
+        &self,
+        _class: Class,
+        stop: &AtomicBool,
+        job: impl FnOnce() -> R,
+    ) -> Option<R> {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        Some(job())
+    }
+
     fn wake(&self) {}
 
     fn rank(&self, _list: Ranked) {}
@@ -404,8 +526,8 @@ where
         std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
     }
 
-    fn derives(&self) -> Derives {
-        Derives::default()
+    fn hasher_reading(&self) -> HasherReading {
+        HasherReading::default()
     }
 
     fn unlent<R>(&self, job: impl for<'job> FnOnce(&LendJob<'job, S::Fault>) -> R) -> R {
@@ -414,6 +536,24 @@ where
 
     fn stopped(_fault: &S::Fault) -> bool {
         false
+    }
+}
+
+/// A fixture's forms: the fixture is its own job, and takes no permit.
+#[cfg(any(test, feature = "bench-internals", feature = "forge"))]
+struct FixtureForms<'a, S>(&'a S);
+
+#[cfg(any(test, feature = "bench-internals", feature = "forge"))]
+impl<S> Forms for FixtureForms<'_, S>
+where
+    S: Fixture,
+    S::Fault: core::fmt::Debug + Send + 'static,
+{
+    type Fault = S::Fault;
+
+    fn held(&self, form: &mut dyn FnMut(&RunJob<'_, S::Fault>)) -> bool {
+        form(self.0);
+        true
     }
 }
 

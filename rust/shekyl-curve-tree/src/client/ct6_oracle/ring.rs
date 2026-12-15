@@ -499,6 +499,102 @@ fn persistent_client(path: &std::path::Path) -> (CurveTreeClient, BlockHeight) {
     (client, tip)
 }
 
+/// The held open tail serves the open leaf chunk at every height the ring
+/// holds, slot for slot equal to the leaf rows and padded with the fixed
+/// slot, and holds exactly the leaf rows from its start to the tip (`CA-7`):
+/// after an ingest past the horizon, so the tail has trimmed, after a
+/// rollback, and after a resume over the same store.
+#[test]
+fn the_open_tail_serves_every_height_the_ring_holds() {
+    use super::super::open_tail::{identity_slot, PADDING_SLOT};
+    use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
+
+    fn serves_the_ring(client: &CurveTreeClient, after: &str) {
+        let tail = &client.open_tail;
+        let tip_count = client.store.leaf_count().expect("leaf count");
+        assert_eq!(
+            tail.end(),
+            tip_count,
+            "the tail ends at the tip after {after}"
+        );
+        let held_rows = if tail.start() < tip_count {
+            client
+                .store
+                .read_drained_range(
+                    crate::types::TreePosition::from_raw(tail.start()),
+                    crate::types::TreePosition::from_raw(tip_count - 1),
+                )
+                .expect("rows")
+        } else {
+            Vec::new()
+        };
+        let expected: Vec<_> = held_rows.iter().map(identity_slot).collect();
+        assert_eq!(
+            tail.slots(),
+            expected.as_slice(),
+            "the tail's slots after {after}"
+        );
+
+        let (oldest, newest) = client
+            .snapshot_span()
+            .expect("span")
+            .expect("the ring holds rows");
+        for height in oldest.to_raw()..=newest.to_raw() {
+            let through = crate::reference::drained_through(BlockHeight::from_raw(height));
+            let drained = client.drained_leaf_count_at(through);
+            let open = tail.open_chunk(drained).unwrap_or_else(|| {
+                panic!("the tail lacks the open chunk at ring height {height} after {after}")
+            });
+            let width = SELENE_CHUNK_WIDTH as u64;
+            let start = drained / width * width;
+            assert_eq!(open.count, drained - start);
+            let real = usize::try_from(open.count).expect("count fits usize");
+            let rows = if real > 0 {
+                client
+                    .store
+                    .read_drained_range(
+                        crate::types::TreePosition::from_raw(start),
+                        crate::types::TreePosition::from_raw(drained - 1),
+                    )
+                    .expect("rows")
+            } else {
+                Vec::new()
+            };
+            let want: Vec<_> = rows.iter().map(identity_slot).collect();
+            assert_eq!(
+                &open.slots[..real],
+                want.as_slice(),
+                "height {height} after {after}"
+            );
+            assert!(
+                open.slots[real..].iter().all(|slot| *slot == PADDING_SLOT),
+                "height {height} after {after}: the rest is the fixed padding slot"
+            );
+        }
+    }
+
+    // Past the horizon by the lock and five schedule cycles (about 110
+    // leaves), so the drained count at the ring's floor has passed whole
+    // leaf chunks and the tail has trimmed some.
+    let horizon = BlockCount::from_raw(SEGMENT_FREEZE_REORG_MARGIN_BLOCKS);
+    let cycles = u64::try_from(5 * super::OUTPUTS_PER_BLOCK.len()).expect("fits u64");
+    let tip = BlockHeight::ZERO + horizon + lock_count() + BlockCount::from_raw(cycles);
+    let mut client = CurveTreeClient::new();
+    ingest_through(&mut client, tip, scheduled_outputs);
+    assert!(
+        client.open_tail.start() > 0,
+        "the chain must outrun the horizon, or the trim is untested"
+    );
+    serves_the_ring(&client, "the ingest");
+
+    let fork = BlockHeight::from_raw(tip.to_raw() - SEGMENT_FREEZE_REORG_MARGIN_BLOCKS / 2);
+    client.rollback_to_fork(fork).expect("the fork rolls back");
+    serves_the_ring(&client, "the rollback");
+
+    client.rebuild().expect("the client resumes over its store");
+    serves_the_ring(&client, "the resume");
+}
+
 /// With no ring row at the tip, resume **folds** — and lands on the same
 /// frontier the ring would have supplied.
 ///

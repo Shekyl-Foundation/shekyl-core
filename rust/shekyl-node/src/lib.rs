@@ -39,13 +39,15 @@
 //! the runtime has a thread for each one that can be outstanding at once:
 //!
 //! - **A granted form**: a hashing job that holds its cache and its
-//!   permit ([`Hasher::run`](shekyl_hasher::Hasher::run)). At most the
-//!   budget's permits.
-//! - **A span's one other task**: a form whose job is not yet granted (it
-//!   waits for its cache and its permit on its thread), a claim, a
+//!   permit ([`Hasher::run`](shekyl_hasher::Hasher::run)), or a judged
+//!   form that holds a `Chain` permit and no cache
+//!   ([`Hasher::hold_permit`](shekyl_hasher::Hasher::hold_permit);
+//!   `OWNERSHIP_ROUND.md` `OW-R7`). At most the budget's permits.
+//! - **A span's one other task**: a form not yet granted (it waits on its
+//!   thread for its permit, and a hashed one for its cache), a claim, a
 //!   switch's forming, or a pool step. A span sends its next form only
-//!   once the previous one's job was granted, so it has one of these at a
-//!   time, and every span holds a seat: at most the arrival window.
+//!   once the previous one was granted, so it has one of these at a time,
+//!   and every span holds a seat: at most the arrival window.
 //! - **The tip follower's one**: its pool step, or the template build,
 //!   which asks for no job.
 //!
@@ -54,6 +56,14 @@
 //! the window, plus one. A local arrival waits for its seat without a
 //! thread. The ranker reads its snapshot on one more blocking task,
 //! briefly, and is not counted: it waits for nothing.
+//!
+//! Threads are not busy cores. The work that keeps a core busy holds one
+//! of the budget's permits, the pool's proofs included, so at most the
+//! permits run at once. The connector is the exception: it is the serial
+//! stage every form drains through, one message at a time, and it checks bundle
+//! witness signatures and receipts as it connects without a permit
+//! (`OWNERSHIP_ROUND.md` `OW-R7`). So a sync runs up to the permits plus
+//! one busy threads.
 //!
 //! # The board
 //!
@@ -70,6 +80,9 @@
 //! configuration. Stop withdraws the board.
 
 #![deny(unsafe_code)]
+// A guard in an `if let` scrutinee lives through the body under edition
+// 2021, so a stop or join there would run with its slot locked (`OW-F12`).
+#![deny(clippy::significant_drop_in_scrutinee)]
 
 mod ended;
 mod facts;
@@ -93,6 +106,17 @@ pub use shekyl_p2p::{
     BanTarget, ClearnetPlan, LinkLimits, Network, NetworkPlan, PeerPlan, SupervisorFeeds, TorPlan,
 };
 
+// The embargo table's input domain is the consensus cap. Its crate cannot see
+// the wire and the wire cannot see it, and this crate links both. A cap that
+// moves either way fails the build here: a smaller cap would leave the table
+// pricing a count consensus refuses, a larger one a legal count the table
+// cannot price. Moving the cap owes a floor session for the new cells
+// (`ICD-R5`).
+const _: () = assert!(
+    shekyl_relay::MAX_TABLE_INPUTS == shekyl_wire::transaction::MAX_FCMP_INPUTS,
+    "the embargo table's input domain is not the consensus cap",
+);
+
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -106,16 +130,18 @@ use shekyl_chain_ingest::{ChainRules, Metrics, ProductionPow, SubstrateFault};
 pub use shekyl_chain_ingest::{ChainTip, TipChanged};
 use shekyl_chain_rules::{AdmissionPolicy, CappedEpoch, GenesisPin, RuleSet};
 use shekyl_chain_store::apply_policy::ApplyPolicy;
-use shekyl_chain_store::pool::PoolOpen;
-use shekyl_chain_store::store::{ChainStore, CutShort, Horizons, SnapshotView};
+use shekyl_chain_store::store::{
+    ChainStore, CutShort, Horizons, OpenProgress, OpenStep, SnapshotView,
+};
 use shekyl_chain_sync::{Requesting, SyncState};
 use shekyl_daemon_config::sections::{DaemonConfig, Dev};
 use shekyl_daemon_rpc::handles::Handles;
 use shekyl_daemon_rpc::store_facts::{NodeIdentity, RulesAt, StoreFacts};
-use shekyl_hash_budget::Budget;
 use shekyl_hasher::Hasher;
+use shekyl_mempool::owner::{Capacity, OwnerParts, OwnerThread, PoolEvent};
 use shekyl_mempool::Pool;
 use shekyl_miner::{JobBoard, MiningAddress};
+use shekyl_processor_budget::Budget;
 use shekyl_runtime::{RuntimeBudget, ThreadName};
 use shekyl_transport_layer::Sockets;
 use shekyl_types::{BlockHeight, UnixSeconds};
@@ -136,7 +162,7 @@ fn blocking_threads(permits: NonZeroUsize, window: NonZeroUsize) -> NonZeroUsize
 /// The operator's declaration of the node's network (CS-Q2 step 8), from
 /// the resolved configuration: `Offline` when both connectors are off,
 /// `Closed` when the peer list is closed, `Open` otherwise. Configuration,
-/// never the network type (rule 71). Public so the daemon's start can say,
+/// never the network type (rule 171). Public so the daemon's start can say,
 /// before the node opens, that an `Open` node's miner waits for a view
 /// (`shekyl-daemon`'s mining notice, DC-F41).
 #[must_use]
@@ -187,9 +213,12 @@ pub enum OpenError {
         /// The layout this binary writes.
         expected: shekyl_chain_store::codec::SchemaVersion,
     },
-    /// The pool file did not open.
-    #[error("the pool did not open: {0}")]
+    /// The pool's limits could not be read at the chain's tip.
+    #[error("the pool's limits could not be read at the tip: {0}")]
     Pool(String),
+    /// The pool's owner or one of its proof workers did not start.
+    #[error("the pool's owner did not start: {0}")]
+    PoolThread(std::io::Error),
     /// The node's runtime did not start.
     #[error("the runtime did not start: {0}")]
     Runtime(#[from] std::io::Error),
@@ -199,6 +228,10 @@ pub enum OpenError {
     /// The pinned genesis did not connect.
     #[error("genesis did not connect: {0}")]
     Genesis(String),
+    /// The section caps at the tip did not read: no session may start
+    /// without the caps its reader applies (`SO-D12u`).
+    #[error("the section caps at the tip did not read: {0}")]
+    Caps(String),
     /// The ingest service did not answer at open.
     #[error("the ingest service did not answer: {0}")]
     Service(String),
@@ -233,6 +266,13 @@ pub struct OpenArgs<'a> {
     /// opens, so the network's producers publish into it from the start
     /// (`TOR_SUPERVISOR.md` §5).
     pub supervisor: Option<SupervisorFeeds>,
+    /// Called on the opening thread while the chain store opens, at each
+    /// read and write of its file and each mark of a repair: the open's
+    /// progress, for a start that reports it to a supervisor (the Windows
+    /// service manager's checkpoints). A repair of a file the last stop
+    /// did not close reads the whole file three times, so no bound set
+    /// beforehand fits it. Called often; it keeps its own pace.
+    pub progress: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct Slots {
@@ -242,10 +282,9 @@ struct Slots {
     /// time, and either one stalls every other chain read if the guard
     /// spans it.
     facts: Arc<Mutex<Option<Arc<StoreFacts>>>>,
-    pool: Arc<Mutex<Option<Arc<Mutex<Pool>>>>>,
+    /// The pool's operator door, for the RPC's reads and flush.
+    pool: facts::PoolSlot,
     door: Arc<Mutex<Option<DoorEntry>>>,
-    /// The relay door's store handle (`pool_door`).
-    store: pool_door::StoreSlot,
 }
 
 /// The daemon's one node (module docs).
@@ -273,6 +312,9 @@ pub struct Node {
     /// the only owner of a RandomX cache in the process. Stopped last
     /// ([`Self::stop`], step 8).
     hasher: Mutex<Option<shekyl_hasher::Owner>>,
+    /// The pool's owner: its thread and its proof workers. It holds the
+    /// chain store, so it stops before the store closes ([`Self::stop`]).
+    pool_owner: Mutex<Option<OwnerThread>>,
     /// Chain sync's owner (CS-5 §2), the node's for its lifetime. It
     /// publishes into [`Self::sync`] and reads the session layer's port.
     sync_owner: Mutex<Option<sync_owner::Held>>,
@@ -286,20 +328,52 @@ pub struct Node {
 }
 
 impl Node {
+    /// Check both stores this node opens, read-only, before either is
+    /// opened writable.
+    ///
+    /// A writable redb open rewrites the file's header even when nothing
+    /// else in it changes, so a start one store refuses after another was
+    /// opened would leave that other one changed. [`open`](Self::open) runs
+    /// this first. A daemon runs it before anything of its own is written
+    /// (its network marker, its RPC channel), so a start a store refuses on
+    /// its file writes nothing. A file the engine must repair first, an
+    /// unfinished initialization and the older chain layout the pre-genesis
+    /// wipe replaces are not refusals: only their open can act on them, and
+    /// it writes.
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`open`](Self::open) makes on the files themselves:
+    /// [`OpenError::NewerChainLayout`], the chain store's other header
+    /// refusals ([`OpenError::Store`]); [`OpenError::Rules`] when the
+    /// configuration makes no rule schedule.
+    pub fn preflight(config: &DaemonConfig) -> Result<(), OpenError> {
+        StoreSites::of(config)?.check()
+    }
+
     /// Open the store, start ingest, and connect genesis when the store is empty.
     ///
     /// # Errors
     ///
     /// [`OpenError`]. A failure stops anything this call started.
     pub fn open(args: OpenArgs<'_>) -> Result<Self, OpenError> {
-        let rules = rules_of(args.config)?;
-        let horizons = Horizons::under(&rules.in_force(BlockHeight::ZERO))
-            .map_err(|error| OpenError::Rules(format!("the store horizons: {error}")))?;
-        let genesis = genesis_pin_of(rules);
+        let stores = StoreSites::of(args.config)?;
+        stores.check()?;
+        let StoreSites {
+            rules,
+            horizons,
+            genesis,
+            chain: store_path,
+            ..
+        } = stores;
         std::fs::create_dir_all(&args.config.data_dir).map_err(OpenError::Directory)?;
-        let store_path = args.config.data_dir.join("chain.db");
-        let pool_path = args.config.data_dir.join("pool.db");
-        let store = Arc::new(open_chain(&store_path, horizons, &genesis)?);
+        remove_leftover_pool_file(&args.config.data_dir);
+        let store = Arc::new(open_chain(
+            &store_path,
+            horizons,
+            &genesis,
+            &store_progress(Arc::clone(&args.progress)),
+        )?);
         tracing::info!("{}", store_durability_line());
         let parallelism = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         // The one hasher: the only owner of a RandomX cache in the
@@ -312,31 +386,19 @@ impl Node {
         // channel exists before either service starts; neither calls the
         // other.
         let (frontier, frontier_seen) = tokio::sync::watch::channel(None);
-        let pool = open_pool(&store, &pool_path, rules)?;
-        let submit_pool = Arc::clone(&pool);
-        let sync_pool = Arc::clone(&pool);
         let sync_pow = ProductionPow::clone(&pow);
         // Every id that leaves the pool releases its relay state in the
         // relay owner (`DRS_X_STORE_FLIP.md` §2), once the network is up.
         let departures = Arc::new(Departures::default());
-        let departed: shekyl_chain_ingest::service::Departed = Arc::new({
-            let departures = Arc::clone(&departures);
-            move |ids| departures.departed(ids)
-        });
         // Q9: fluff at this tip rebuilds the posted job. Same Notify the
         // follower waits on for parked bodies, and the one the bundle
         // queue's admission fires (the service hands it to the connector).
         let shown = Arc::new(Notify::new());
-        let pool_slot = Arc::new(Mutex::new(Some(Arc::clone(&pool))));
-        let store_slot: pool_door::StoreSlot = Arc::new(Mutex::new(Some(Arc::clone(&store))));
-        let pool_door = Arc::new(NodePoolDoor::new(
-            Arc::clone(&store_slot),
-            Arc::clone(&pool_slot),
-            rules,
-            AdmissionPolicy::GENESIS,
-            Arc::clone(&departures),
-            Arc::clone(&shown),
-        ));
+        let pool_owner = start_pool_owner(&store, rules, &departures, &shown, &budget)?;
+        let pool_doors = pool_owner.doors();
+        let pool_slot: facts::PoolSlot = Arc::new(Mutex::new(Some(pool_doors.operator())));
+        let pool_door: Arc<dyn shekyl_relay::owner::PoolDoor> =
+            Arc::new(NodePoolDoor::new(pool_doors.clone()));
         let sockets = Sockets::new();
         // The network, once it starts: the bundle producer's managed route
         // reads it at use, and the producer is seated before the chain
@@ -381,10 +443,7 @@ impl Node {
                 witness: Arc::clone(&witness),
             }),
             pool: Some(PoolWiring {
-                pool,
-                policy: AdmissionPolicy::GENESIS,
-                wall: Arc::new(wall_now),
-                departed: Some(Arc::clone(&departed)),
+                node: pool_doors.node(),
             }),
             producer,
             shown: Some(shown),
@@ -403,7 +462,7 @@ impl Node {
             &ThreadName::new("shekyl-node").expect("the name is static"),
         )?;
         let started = runtime.block_on(async {
-            let service = Service::start(Arc::clone(&store), rules, pow, service_config, follow);
+            let service = Service::start(Arc::clone(&store), rules, pow, service_config, follow)?;
             if let Err(error) = connect_genesis(&service, nettype).await {
                 if let Err(stop) = service.stop().await {
                     tracing::error!("genesis did not connect, and the service stopped on {stop}");
@@ -437,7 +496,6 @@ impl Node {
                 return Err(OpenError::Service(error.to_string()));
             }
         };
-        let pool_health = service.pool_health();
         let seated = match open_network::start(open_network::Parts {
             runtime: &runtime,
             tips: tips.clone(),
@@ -445,7 +503,6 @@ impl Node {
             plan: args.plan,
             supervisor: args.supervisor,
             sockets: sockets.clone(),
-            nudge_door: Arc::clone(&pool_door),
             relay_door: pool_door,
             departures,
             network_slot,
@@ -462,11 +519,8 @@ impl Node {
                 Requesting::Off
             },
             declaration: declared,
-            sync_pool,
             sync_state: sync_tx,
-            submit_pool,
-            pool_health: pool_health.clone(),
-            departed: Arc::clone(&departed),
+            pool_doors,
             offline: args.config.offline(),
         }) {
             Ok(seated) => seated,
@@ -497,7 +551,6 @@ impl Node {
             sync: sync.clone(),
             latch,
             view: sync_owner.view(),
-            health: pool_health.clone(),
             network: Arc::new(network.clone()),
         });
         let mining =
@@ -518,7 +571,6 @@ impl Node {
                     posting: posting.clone(),
                     tips: tips.clone(),
                 },
-                pool_health.clone(),
             ));
         let started_at = facts::unix_now();
         #[cfg(test)]
@@ -541,12 +593,7 @@ impl Node {
         let door_slot = Arc::new(Mutex::new(Some(DoorEntry { door, rewinder })));
         let handles = Handles {
             chain: Arc::new(ChainBridge::new(Arc::clone(&facts_slot))),
-            pool: Arc::new(PoolBridge::new(
-                Arc::clone(&pool_slot),
-                pool_health.clone(),
-                Arc::clone(&departed),
-                stem,
-            )),
+            pool: Arc::new(PoolBridge::new(Arc::clone(&pool_slot), stem)),
             door: Arc::new(DoorBridge::new(Arc::clone(&door_slot), tips.clone())),
             mining: Arc::clone(&mining) as _,
             bans: Arc::new(BansBridge::new(network.bans().clone())),
@@ -562,7 +609,6 @@ impl Node {
             facts: facts_slot,
             pool: pool_slot,
             door: door_slot,
-            store: store_slot,
         });
         let ended = ended::start(runtime.handle(), sync_owner.ended(), service.ended());
         let node = Self {
@@ -577,6 +623,7 @@ impl Node {
             handles,
             service: Mutex::new(Some(service)),
             hasher: Mutex::new(Some(hasher_owner)),
+            pool_owner: Mutex::new(Some(pool_owner)),
             ended,
             sync_owner: Mutex::new(Some(sync_owner)),
             runtime: Mutex::new(Some(runtime)),
@@ -634,18 +681,6 @@ impl Node {
     #[must_use]
     pub fn ended(&self) -> tokio::sync::watch::Receiver<Option<NodeEnd>> {
         self.ended.subscribe()
-    }
-
-    /// The node's one pool, while it runs: what the composition root hands
-    /// the submit engine's shim (`RustPoolShim::new`), so the service and
-    /// the shim share it. `None` after stop.
-    #[must_use]
-    pub fn pool(&self) -> Option<Arc<Mutex<Pool>>> {
-        self.slots
-            .pool
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
     }
 
     /// Ask chain sync to stop before the network is.
@@ -736,12 +771,14 @@ impl Node {
         uninstall_process_doors();
         // Chain sync after the RPC's last read (the composition root stops
         // the RPC first) and before the service it offers into.
-        if let Some(owner) = self
+        // Taken out first: the guard ends with this statement, so the
+        // stop below runs with the slot's lock free (`OW-F12`).
+        let owner = self
             .sync_owner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(owner) = owner {
             owner.stop(SYNC_OWNER_SHUTDOWN);
         }
         let Some(runtime) = self
@@ -752,12 +789,12 @@ impl Node {
         else {
             return;
         };
-        if let Some(service) = self
+        let service = self
             .service
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(service) = service {
             if let Err(error) = runtime.block_on(service.stop()) {
                 tracing::error!("the ingest service stopped on a fault: {error}");
             }
@@ -777,11 +814,17 @@ impl Node {
             .door
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        *self
-            .slots
-            .store
+        // The pool's owner after the service, whose follower asks it to
+        // the end, and before the runtime: it holds the store, which
+        // closes only once it has stopped.
+        let owner = self
+            .pool_owner
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(owner) = owner {
+            owner.stop();
+        }
         runtime.shutdown(RUNTIME_SHUTDOWN);
         // The store has closed with the service and the slots: only now
         // wait for the stopped miner's last hashes.
@@ -789,14 +832,25 @@ impl Node {
         // The hasher last: every job, loan and form that borrowed a cache
         // has ended above, so this waits on none. It blocks while the
         // builder is joined, where this stop already blocks.
-        if let Some(hasher) = self
+        let hasher = self
             .hasher
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(hasher) = hasher {
             hasher.stop();
         }
+    }
+
+    /// What makes the pool's doors, while the node runs: the tests plant
+    /// through its node door.
+    #[cfg(test)]
+    fn pool_doors(&self) -> Option<shekyl_mempool::owner::DoorMaker> {
+        self.pool_owner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(OwnerThread::doors)
     }
 
     /// The budget the hasher takes its permits from. The lock test holds
@@ -864,7 +918,7 @@ fn uninstall_process_doors() {
 /// How far [`Node::open`] got when it fails, so the service is stopped
 /// once. Genesis connect stops the service itself before it returns.
 enum OpenUnwind {
-    /// The service already stopped.
+    /// The service already stopped, or its connector never started.
     ServiceStopped,
     /// The service is still running.
     StillRunning {
@@ -886,29 +940,42 @@ fn abandon_open(runtime: shekyl_runtime::Pool, unwind: OpenUnwind) {
     runtime.shutdown(RUNTIME_SHUTDOWN);
 }
 
+/// The chain store's open progress: a repair's marks are logged, and every
+/// step is handed to `progress` ([`OpenArgs::progress`]).
+fn store_progress(progress: Arc<dyn Fn() + Send + Sync>) -> OpenProgress {
+    OpenProgress::to(move |step| {
+        if let OpenStep::Repair { done } = step {
+            tracing::warn!(
+                "the chain file was not closed by the last stop; repairing it, which reads the \
+                 whole file: {:.0}% done",
+                done * 100.0
+            );
+        }
+        progress();
+    })
+}
+
 fn open_chain(
     path: &std::path::Path,
     horizons: Horizons,
     genesis: &GenesisPin,
+    progress: &OpenProgress,
 ) -> Result<ChainStore, OpenError> {
-    use shekyl_chain_store::store::{StoreCannot, StoreError};
-    match ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis) {
-        Ok((store, cut)) => {
-            log_chain_cut(cut);
-            Ok(store)
-        }
-        Err(StoreError::Cannot(StoreCannot::SchemaVersionMismatch { found, expected }))
-            if found > expected =>
-        {
-            Err(OpenError::NewerChainLayout { found, expected })
-        }
+    let refused =
+        match ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis, progress) {
+            Ok((store, cut)) => {
+                log_chain_cut(cut);
+                return Ok(store);
+            }
+            Err(error) => error,
+        };
+    match chain_refusal(refused) {
+        ChainRefusal::Refuse(refusal) => Err(refusal),
         // TEMPORARY, pre-genesis only (FOLLOWUPS, trigger: before mainnet
         // genesis): an older layout is removed so an alpha starts on a fresh
         // store. The permanent policy ships each layout bump with its
         // migration and never deletes (`DAEMON_REDB_STORE.md` §11.1, S3).
-        Err(StoreError::Cannot(StoreCannot::SchemaVersionMismatch { found, expected }))
-            if found < expected =>
-        {
+        ChainRefusal::OlderLayout { found, expected } => {
             tracing::warn!(
                 %found,
                 %expected,
@@ -916,16 +983,94 @@ fn open_chain(
             );
             std::fs::remove_file(path).map_err(OpenError::Wipe)?;
             let (store, cut) =
-                ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis)?;
+                ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis, progress)?;
             log_chain_cut(cut);
             Ok(store)
         }
-        Err(error) => Err(error.into()),
     }
 }
 
-/// The chain's half of the pool's creation log: a seal finished in place,
-/// or an initialization moved aside.
+/// What a chain-store refusal is to the node: one it refuses on, or the
+/// older layout the pre-genesis wipe replaces. The one split
+/// [`open_chain`] and [`StoreSites::check`] share.
+enum ChainRefusal {
+    /// The node refuses to start.
+    Refuse(OpenError),
+    /// The file is sealed at an older layout than this release writes.
+    OlderLayout {
+        /// The layout the file was sealed at.
+        found: shekyl_chain_store::codec::SchemaVersion,
+        /// The layout this binary writes.
+        expected: shekyl_chain_store::codec::SchemaVersion,
+    },
+}
+
+fn chain_refusal(error: shekyl_chain_store::store::StoreError) -> ChainRefusal {
+    use shekyl_chain_store::store::{StoreCannot, StoreError};
+    match error {
+        StoreError::Cannot(StoreCannot::SchemaVersionMismatch { found, expected })
+            if found > expected =>
+        {
+            ChainRefusal::Refuse(OpenError::NewerChainLayout { found, expected })
+        }
+        StoreError::Cannot(StoreCannot::SchemaVersionMismatch { found, expected })
+            if found < expected =>
+        {
+            ChainRefusal::OlderLayout { found, expected }
+        }
+        error => ChainRefusal::Refuse(error.into()),
+    }
+}
+
+/// Where this node's stores are, and what they are judged against: the
+/// configuration's rule schedule, its store horizons and its network's
+/// genesis.
+struct StoreSites {
+    rules: ChainRules,
+    horizons: Horizons,
+    genesis: GenesisPin,
+    directory: std::path::PathBuf,
+    chain: std::path::PathBuf,
+}
+
+impl StoreSites {
+    fn of(config: &DaemonConfig) -> Result<Self, OpenError> {
+        let rules = rules_of(config)?;
+        let horizons = Horizons::under(&rules.in_force(BlockHeight::ZERO))
+            .map_err(|error| OpenError::Rules(format!("the store horizons: {error}")))?;
+        Ok(Self {
+            rules,
+            horizons,
+            genesis: genesis_pin_of(rules),
+            directory: config.data_dir.clone(),
+            chain: config
+                .data_dir
+                .join(shekyl_daemon_config::marker::CHAIN_STORE_FILE),
+        })
+    }
+
+    /// The chain store's read-only check ([`Node::preflight`]), then the
+    /// directory when the store will be created in it: nothing is written
+    /// and no lock outlives the check.
+    fn check(&self) -> Result<(), OpenError> {
+        let chain_creates =
+            match ChainStore::check_with_genesis(&self.chain, self.horizons, &self.genesis) {
+                Ok(found) => found.creates(),
+                Err(error) => match chain_refusal(error) {
+                    ChainRefusal::Refuse(refusal) => return Err(refusal),
+                    ChainRefusal::OlderLayout { .. } => true,
+                },
+            };
+        if chain_creates {
+            shekyl_daemon_config::lock::Lock::files_creatable(&self.directory)
+                .map_err(OpenError::Directory)?;
+        }
+        Ok(())
+    }
+}
+
+/// The chain file's creation log: a seal finished in place, or an
+/// initialization moved aside.
 fn log_chain_cut(cut: Option<CutShort>) {
     match cut {
         Some(CutShort::Unsealed) => tracing::info!(
@@ -959,45 +1104,100 @@ fn genesis_pin_of(rules: ChainRules) -> GenesisPin {
     GenesisPin::for_network(rules.network())
 }
 
-fn open_pool(
-    store: &ChainStore,
-    path: &std::path::Path,
-    rules: ChainRules,
-) -> Result<Arc<Mutex<Pool>>, OpenError> {
-    let snap = store.begin_read()?;
-    let tip = snap.tip()?;
-    let height = tip
-        .recorded
-        .map(|recorded| recorded.height)
-        .unwrap_or(BlockHeight::ZERO);
-    let rule_set = rules.in_force(height);
-    let view = SnapshotView::new(&snap);
-    let (pool, opened, _) = Pool::open(
-        path,
-        wall_now(),
-        &view,
-        &rule_set,
-        &rules.trust().network_id(),
-        &AdmissionPolicy::GENESIS,
-    )
-    .map_err(|error| OpenError::Pool(format!("{error:?}")))?;
-    match opened {
-        PoolOpen::Recreated { from } => tracing::warn!(
-            %from,
-            "the pool file is a layout this release does not speak; it was recreated empty"
-        ),
-        PoolOpen::Finished => tracing::info!(
-            "the pool file's creation was cut short (a power loss on an earlier start); \
-             it was finished empty"
-        ),
-        PoolOpen::SetAside { to } => tracing::warn!(
-            moved_to = %to.display(),
-            "the pool file was a creation cut short before the engine finished it (a power \
-             loss on an earlier start); it was moved aside and a fresh pool created"
-        ),
-        PoolOpen::Created | PoolOpen::Opened => {}
+/// The file an earlier release kept its pool in. The pool has no file
+/// (Rick 2026-11-28): a daemon starts with an empty pool and refills it
+/// from a peer.
+const LEFTOVER_POOL_FILE: &str = "pool.db";
+
+/// Whether `name` is a file an earlier release's pool store left: the pool
+/// file, its creation lock, or an unfinished creation it set aside (which
+/// holds what that node's pool held).
+fn is_leftover_pool_file(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    name == LEFTOVER_POOL_FILE
+        || name
+            .strip_prefix(LEFTOVER_POOL_FILE)
+            .is_some_and(|rest| rest == ".creation-lock" || rest.starts_with(".unfinished-"))
+}
+
+/// Remove the pool files an earlier release left in `data_dir`, unread.
+/// The first start after the upgrade logs each; every later start finds
+/// nothing. A removal that fails is logged and the start goes on: nothing
+/// reads the files, so they are only space.
+fn remove_leftover_pool_file(data_dir: &std::path::Path) {
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(
+                target: "txpool",
+                %error,
+                "the data directory could not be listed for an earlier release's pool files"
+            );
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        if !is_leftover_pool_file(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
+        match std::fs::remove_file(&path) {
+            Ok(()) => tracing::info!(
+                target: "txpool",
+                path = %path.display(),
+                "removed a pool file an earlier release left: the pool is held in memory \
+                 only, and refills from a peer"
+            ),
+            Err(error) => tracing::warn!(
+                target: "txpool",
+                path = %path.display(),
+                %error,
+                "a pool file an earlier release left could not be removed; nothing reads it"
+            ),
+        }
     }
-    Ok(Arc::new(Mutex::new(pool)))
+}
+
+/// Start the pool's owner over an empty pool, its limits read at the
+/// chain's tip. Its departures reach the relay through `departures`; a
+/// change in what it shows wakes the tip follower through `shown`.
+fn start_pool_owner(
+    store: &Arc<ChainStore>,
+    rules: ChainRules,
+    departures: &Arc<Departures>,
+    shown: &Arc<Notify>,
+    budget: &Budget,
+) -> Result<OwnerThread, OpenError> {
+    let pool = {
+        let snap = store.begin_read()?;
+        let view = SnapshotView::new(&snap);
+        Pool::empty(&view, rules.trust().network_id())
+            .map_err(|error| OpenError::Pool(format!("{error:?}")))?
+    };
+    let events: shekyl_mempool::owner::EventSink = Arc::new({
+        let departures = Arc::clone(departures);
+        let shown = Arc::clone(shown);
+        move |event| match event {
+            PoolEvent::Departed(ids) => departures.departed(&ids),
+            PoolEvent::ShownChanged => shown.notify_one(),
+            PoolEvent::Admitted { .. } => {}
+        }
+    });
+    shekyl_mempool::owner::spawn(OwnerParts {
+        pool,
+        store: Arc::clone(store),
+        rules: Arc::new(move |height| rules.in_force(height)),
+        policy: AdmissionPolicy::GENESIS,
+        wall: Arc::new(wall_now),
+        events,
+        source_budget: usize::try_from(shekyl_levin::CAP_NEW_TRANSACTIONS)
+            .expect("one message's cap fits a usize"),
+        workers: Capacity::for_budget(budget),
+        budget: budget.clone(),
+    })
+    .map_err(OpenError::PoolThread)
 }
 
 async fn connect_genesis(

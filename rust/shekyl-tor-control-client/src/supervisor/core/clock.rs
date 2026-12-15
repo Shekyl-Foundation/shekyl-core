@@ -206,7 +206,7 @@ impl RepublishHold {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QueuedSend {
     /// `lifetime_from` before the hand-over moved it.
-    anchor: Option<u64>,
+    anchor: Option<super::resume::Marked>,
     /// The hold's `until` before the hand-over cleared it.
     until: Option<u64>,
     /// The hold's `owed` before the hand-over cleared it.
@@ -244,7 +244,7 @@ impl Core {
             // A probe already in hand would judge the copy a republish
             // cannot replace. Drop it, including one this same deadline
             // armed before the sample was folded.
-            let mut actions = self.stand_down_probe();
+            let mut actions = self.stand_down_probe(now);
             if (newly && !named) || displaced {
                 actions.extend(self.say(now, Cadence::Due));
             } else {
@@ -269,11 +269,8 @@ impl Core {
         if self.any_refused() {
             self.inbound_unreachable(now, InboundCause::UploadsRefused);
         } else {
-            self.inbound = if self.onion_published_here() {
-                Inbound::Publishing { since: now }
-            } else {
-                Inbound::NotOffered
-            };
+            // A withheld pin names itself once the clock no longer does.
+            self.inbound = self.inbound_for_unproven(now);
         }
         if matches!(
             self.cause,
@@ -340,10 +337,13 @@ impl Core {
         if self.republish.judging {
             self.republish_failed(now);
         }
-        let mut actions = self.stand_down_probe();
+        let mut actions = self.stand_down_probe(now);
         if self.clock_is_behind() || !newly {
             return actions;
         }
+        // A refusal names itself over another publisher: the refused-upload
+        // path is the one that names a clock run, and a newer copy is never
+        // let swallow it (Rick, 2026-11-21).
         self.inbound_unreachable(now, InboundCause::UploadsRefused);
         actions.extend(self.say(now, Cadence::Due));
         actions
@@ -393,9 +393,33 @@ impl Core {
     }
 
     /// While the clock is named, or either descriptor's latest round was
-    /// refused, a republish cannot help.
+    /// refused, a republish cannot help, and the probe stands down.
     pub(super) fn republish_cannot_help(&self) -> bool {
         self.clock_is_behind() || self.any_refused()
+    }
+
+    /// No republish is sent: it cannot help, another publisher is named and
+    /// a republish would only race it, or Tor says its network is down and
+    /// no upload could leave (Rick, 2026-12-11). Every republish passes
+    /// here: the overdue check, an owed retry, and a send already queued
+    /// ([`Core::action_stands`], which withholds it and puts its anchor
+    /// back). A retry stays owed and an overdue check stays due, and each
+    /// runs once the hold clears. Unlike standing down, the other two leave
+    /// the probe as it is: another publisher's copy is still checked, and
+    /// a probe cannot run while Tor's network is down.
+    pub(super) fn republish_held_off(&self) -> bool {
+        self.republish_cannot_help() || self.published_elsewhere() || self.tor_says_unreachable()
+    }
+
+    /// Another Tor holding this onion's key is named as publishing it.
+    pub(super) fn published_elsewhere(&self) -> bool {
+        matches!(
+            self.inbound,
+            Inbound::Unreachable {
+                cause: InboundCause::PublishedElsewhere,
+                ..
+            }
+        )
     }
 
     /// The republish is waiting on its own round's probe.
@@ -407,7 +431,7 @@ impl Core {
     /// hold that expired during standing down does not spin; the original
     /// instant is still there and fires once standing down clears.
     pub(super) fn republish_due(&self) -> Option<u64> {
-        if self.republish_cannot_help() {
+        if self.republish_held_off() {
             None
         } else {
             self.republish.due()
@@ -457,13 +481,14 @@ impl Core {
     /// driver may still withhold the send: a liveness sample queued ahead of
     /// it can name the clock first ([`Self::republish_withheld`]).
     pub(super) fn republish(&mut self, now: u64) -> Vec<Action> {
-        if self.republish_cannot_help() {
+        if self.republish_held_off() {
             return Vec::new();
         }
         if self.republish.judging || self.republish.until.is_some_and(|until| now < until) {
             self.republish.owed = true;
             return Vec::new();
         }
+        let handed = self.mark(now);
         let Phase::Running { onion, .. } = &mut self.phase else {
             return Vec::new();
         };
@@ -474,13 +499,13 @@ impl Core {
         });
         // The republish's own lifetime, not the remainder of the descriptor
         // the previous upload numbered (§4.5). A withhold puts `anchor` back.
-        self.lifetime_from = Some(now);
+        self.lifetime_from = Some(handed);
         *onion = Duty::Owed;
         self.service_republish = true;
         self.republish.judging = true;
         self.republish.until = None;
         self.republish.owed = false;
-        let mut actions = self.disarm_probe();
+        let mut actions = self.disarm_probe(now);
         actions.push(Action::RepublishOnion);
         actions
     }
@@ -536,7 +561,7 @@ impl Core {
     /// this does not spin). A phase that can no longer send drops the debt
     /// rather than arming a past instant forever.
     pub(super) fn on_republish_deadline(&mut self, now: u64) -> Vec<Action> {
-        if self.republish_cannot_help() {
+        if self.republish_held_off() {
             return Vec::new();
         }
         let actions = self.republish(now);
@@ -560,7 +585,7 @@ impl Core {
         self.queued_send = None;
     }
 
-    fn inbound_unreachable(&mut self, now: u64, cause: InboundCause) {
+    pub(super) fn inbound_unreachable(&mut self, now: u64, cause: InboundCause) {
         let since = match self.inbound {
             Inbound::Unreachable { since, .. } => since,
             _ => now,
@@ -568,7 +593,7 @@ impl Core {
         self.inbound = Inbound::Unreachable { cause, since };
     }
 
-    fn onion_published_here(&self) -> bool {
+    pub(super) fn onion_published_here(&self) -> bool {
         matches!(
             self.phase,
             Phase::Running {

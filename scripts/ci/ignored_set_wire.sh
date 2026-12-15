@@ -6,8 +6,8 @@
 #
 # shekyl-wire's `#[ignore]`d tests, run by nightly.yml's wire-ignored job.
 # The set lives here, in the tree under test, for the reason the other
-# lanes' sets do (ignored_set_economics_sim.sh): the schedule runs main's
-# copy of nightly.yml over every branch, so each branch judges itself.
+# lanes' sets do (ignored_set_chain_store.sh): the copy of nightly.yml that
+# runs a leg need not be the tested tree's own, so each branch judges itself.
 #
 # Run here: the RT-W10 listed-tx parse harness (`rt_w10_tx_parse`), which
 # with RT_W10_OUT unset writes a few samples into a temporary directory and

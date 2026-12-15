@@ -73,8 +73,9 @@ use tokio::sync::Notify;
 
 use crate::connector::{
     AltBlocksHeld, Applied, Apply, BondRecordOf, BudgetAccruingOf, ChainFacts, Connector,
-    ConnectorArgs, Digest, HashAt, HeaderAt, OfferAlt, Offered, RefusePromotion, Reorganize,
-    Rewind, Rewound, RootAt, RunFault, SwitchPlan, Switched, TableRows, TemplateFacts,
+    ConnectorArgs, ConnectorTask, Digest, HashAt, HeaderAt, Launched, OfferAlt, Offered,
+    RefusePromotion, Reorganize, Rewind, Rewound, RootAt, RunFault, SwitchPlan, Switched,
+    TableRows, TemplateFacts,
 };
 use crate::pow::Pow;
 use crate::schedule::ChainRules;
@@ -85,20 +86,14 @@ use crate::test_support::{open_store, open_store_under, tmp, TestPath};
 mod types;
 
 pub use types::{
-    Clocked, FreeHash, Mined, NextBlock, ReorgTiming, StepOutcome, Unconnected, CLOCK_START,
+    Clocked, FreeHash, Mined, NextBlock, PoolPassage, ReorgTiming, StepOutcome, Unconnected,
+    CLOCK_START,
 };
 
-/// The connector actor's task handle.
-type ConnectorTask = tokio::task::JoinHandle<
-    Result<(Connector, kameo::error::ActorStopReason), kameo::error::PanicError>,
->;
-
-/// Spawn a connector whose task the caller keeps.
-fn spawn_connector(args: ConnectorArgs) -> (ActorRef<Connector>, ConnectorTask) {
-    let prepared = kameo::actor::PreparedActor::<Connector>::new(kameo::mailbox::unbounded());
-    let actor = prepared.actor_ref().clone();
-    let task = prepared.spawn(args);
-    (actor, task)
+/// Launch a connector whose task the caller keeps. The driver opens its
+/// own writable stores, so a start fault is a driver defect.
+fn launch_connector(args: ConnectorArgs) -> Launched {
+    Connector::launch(args).expect("the driver's store starts a connector")
 }
 
 /// The driver. Owns the connector (and through it the store) and the
@@ -141,11 +136,18 @@ pub struct Scenario<P> {
     /// A commitment the next template carries instead, once: a test that
     /// holds the witness key and seed itself.
     next_commitment: Option<shekyl_types::archival::DrawCommitment>,
+    /// The pool owner's door the connector tells of each committed write
+    /// ([`ConnectorArgs::pool`]); `None` until [`Self::wire_pool`].
+    pool: Option<shekyl_mempool::owner::NodeDoor>,
     /// The directory this scenario's store lives in. Last, so it drops
     /// after the store this struct holds. [`Self::close`] joins the
     /// connector; dropping the task handle detaches that task.
     path: TestPath,
 }
+
+/// Where the template counter starts on an adopted store: above any count
+/// of templates a forging makes.
+const ADOPTED_STORE_TX_SECRETS: u64 = 1 << 40;
 
 /// The rules every scenario runs under: regtest at fixed difficulty one,
 /// so a nonce of zero satisfies any longhash — real or free — and the
@@ -262,11 +264,15 @@ impl<P: Pow> Scenario<P> {
         let path = tmp(name);
         let opened: Arc<ChainStore> = store(path.path()).into();
         let ranked = Arc::new(Notify::new());
-        let (connector, task) = spawn_connector(ConnectorArgs {
+        let Launched {
+            actor: connector,
+            task,
+        } = launch_connector(ConnectorArgs {
             store: Arc::clone(&opened),
             rules,
             bundle_queued: None,
             ranked: Some(Arc::clone(&ranked)),
+            pool: None,
         });
         Self {
             connector,
@@ -290,6 +296,7 @@ impl<P: Pow> Scenario<P> {
             store: Some(opened),
             witness: None,
             next_commitment: None,
+            pool: None,
             path,
         }
     }
@@ -686,6 +693,7 @@ impl<P: Pow> Scenario<P> {
             target,
             bundle_references,
             bundle_bodies,
+            pool_passage: PoolPassage::NotOffered,
         })
     }
 
@@ -969,15 +977,37 @@ impl<P: Pow> Scenario<P> {
     /// A fresh connector over the store at [`Self`]'s path, under the same rules.
     fn start_connector(&mut self) {
         let opened: Arc<ChainStore> = (self.opener)(self.path.path()).into();
-        let (connector, task) = spawn_connector(ConnectorArgs {
-            store: Arc::clone(&opened),
+        self.connector_over(opened);
+    }
+
+    /// A connector over `store`, under the same rules, telling the wired
+    /// pool's owner of each committed write.
+    fn connector_over(&mut self, store: Arc<ChainStore>) {
+        let Launched {
+            actor: connector,
+            task,
+        } = launch_connector(ConnectorArgs {
+            store: Arc::clone(&store),
             rules: self.rules,
             bundle_queued: None,
             ranked: Some(Arc::clone(&self.ranked)),
+            pool: self.pool.clone(),
         });
         self.task = Some(task);
         self.connector = connector;
-        self.store = Some(opened);
+        self.store = Some(store);
+    }
+
+    /// Restart the connector over the same store, telling `pool` what each
+    /// committed write does to the tip, as the node's service wires it
+    /// ([`ConnectorArgs::pool`]): for a test that drives the pool's owner
+    /// itself. `None` unwires it. The store stays open across the restart,
+    /// as the owner over it holds it too.
+    pub async fn wire_pool(&mut self, pool: Option<shekyl_mempool::owner::NodeDoor>) {
+        let store = self.store();
+        self.stop_connector().await;
+        self.pool = pool;
+        self.connector_over(store);
     }
 
     /// Space the next blocks `seconds` apart instead of the DAA's target:
@@ -1011,6 +1041,60 @@ impl<P: Pow> Scenario<P> {
         self.stop_connector().await;
         edit(self.path.path());
         self.start_connector();
+    }
+
+    /// Continue this driver on a store `place` writes over its file: a
+    /// snapshot's copy (`crate::snapshot`). The clock moves to the tip's
+    /// time, and the template counter past any a forging used, so a coinbase
+    /// mined here never repeats a key the snapshot's chain paid.
+    pub async fn adopt_store(
+        &mut self,
+        place: impl FnOnce(&std::path::Path),
+        tip_timestamp: Timestamp,
+    ) {
+        self.reopen(place).await;
+        self.substrate.set_now(tip_timestamp);
+        self.next_tx_secret = ADOPTED_STORE_TX_SECRETS;
+    }
+
+    /// A sibling of the block `facts` is for: the template listing `listed`
+    /// at `now`, built as this driver builds its own and taking the next
+    /// counter, with its commitment the counter's (no witness draw), and
+    /// not connected. The chain forge's control beside a measured block:
+    /// the same parent, the same bodies, no section (`CHAIN_FORGE.md`
+    /// `CF-7`).
+    ///
+    /// # Errors
+    ///
+    /// [`TemplateError`]: the production builder's refusal.
+    pub fn sibling_template(
+        &mut self,
+        facts: &ChainFacts,
+        now: Timestamp,
+        listed: &[Transaction],
+    ) -> Result<Template, TemplateError> {
+        let counter = self.next_tx_secret;
+        self.next_tx_secret += 1;
+        build_template(
+            self.rules,
+            &self.params,
+            &self.miner,
+            counter,
+            facts,
+            now,
+            listed,
+            None,
+        )
+    }
+
+    /// Continue the template counter after `tip`, the counter the adopted
+    /// chain's tip was built with: a forging resumed from a snapshot of its
+    /// own chain mines the blocks a forging from genesis mines from there
+    /// (`CHAIN_FORGE.md` `CF-7`). Only such a forging calls it; any other
+    /// adopted store keeps [`Self::adopt_store`]'s counter, above every
+    /// one its chain used.
+    pub fn continue_templates_after(&mut self, tip: u64) {
+        self.next_tx_secret = tip + 1;
     }
 
     /// Every table of the store as stored bytes (`TableRows`), for a
@@ -1172,6 +1256,7 @@ fn handler_error<M>(e: kameo::error::SendError<M, RunFault>) -> RunFault {
 
 #[path = "scenario_pool.rs"]
 mod pool;
+pub use pool::{ListingFault, PoolRefused};
 
 /// The chain that carries a network's identity: regtest's table genesis as
 /// block 0, its miner and its id (`CHAIN_FORGE.md` §6, `CF-1a`).

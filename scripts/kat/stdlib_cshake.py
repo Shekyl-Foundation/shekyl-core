@@ -42,9 +42,9 @@ NETWORK_ID_DST = b"shekyl/p2p-network-id-v1"
 # The ids rust/shekyl-network/src/tests.rs records (`RECORDED`), written out:
 # the derivation below must reproduce them before it is trusted.
 RECORDED_IDS = {
-    "mainnet": "d7baeb42d838ba20a6abc1ae08e71933",
-    "testnet": "73ebdf3cad085c1978013182687ade42",
-    "stagenet": "0abddf62b16365c0b9a06a3a94df38bd",
+    "mainnet": "090c4beee339caa5be187ae9381002d4",
+    "testnet": "b0609591d4e47844a1c7272d748c90a0",
+    "stagenet": "36ee3d509ef1240126f5fb1639154514",
     "regtest": "dd007e2d53a391032af85b8f096d5cae",
 }
 

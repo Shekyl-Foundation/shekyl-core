@@ -12,8 +12,8 @@
 //! # Why this derives the outcome instead of importing it
 //!
 //! The obvious wiring is to let `tx_pool` report each embargo's resolution,
-//! since that is where the embargo arms and fires today. **Rejected under rule
-//! 20.** `tx_pool` holds no relay-zone handle, so importing the outcome means
+//! since that is where the embargo arms and fires today. **Rejected under
+//! `RULE_20_RUST_VS_CPP`.** `tx_pool` holds no relay-zone handle, so importing the outcome means
 //! building a new C++ path from the mempool into the relay layer, and every
 //! byte of that path is C++ deciding something Rust could decide.
 //!
@@ -234,6 +234,12 @@ pub struct StemWatch {
 #[derive(Debug, Clone, Copy)]
 struct Pending {
     successor: ConnectionId,
+    /// The peer this node stemmed the transaction to before `successor`:
+    /// the first successor, once a reshape has re-stemmed it. It was handed
+    /// the bytes too, so its echo is no more evidence than the successor's
+    /// ([`StemWatch::seen`]). It is not charged: its silence was tallied
+    /// when its own deadline passed.
+    earlier: Option<ConnectionId>,
     source: Option<ConnectionId>,
     /// The connector the stem was forwarded on. The embargo was drawn from
     /// this connector's measured transit. The draw consumes it; the stored
@@ -241,6 +247,27 @@ struct Pending {
     #[cfg_attr(not(test), allow(dead_code))]
     connector: crate::ConnectorId,
     deadline: Millis,
+    /// Whether the outcome is written to `successor`'s tally. [`Charge::Released`]
+    /// once the successor has disconnected ([`StemWatch::forget`]): it was
+    /// not given its deadline, so neither its silence nor a third peer's
+    /// arrival is its to count. The observation stays, at its drawn
+    /// deadline, because the embargo it drives still has to fire.
+    charge: Charge,
+}
+
+/// Whether a pending observation's outcome is written to its successor's tally.
+///
+/// The embargo clock is [`Pending::deadline`] either way. What this chooses
+/// is the tally alone: a successor that disconnected was not given its
+/// deadline, and a tally is not re-created for a closed connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Charge {
+    /// The successor was given the deadline. Silence and a third peer's
+    /// arrival both count on its tally.
+    Charged,
+    /// The successor disconnected before the deadline. The embargo still
+    /// fires then. The outcome counts for nobody.
+    Released,
 }
 
 impl StemWatch {
@@ -253,10 +280,17 @@ impl StemWatch {
     /// different successor, and the observation belongs to whoever holds it
     /// now. Without this the original successor would be charged for a
     /// silence it was never given the chance to break.
+    ///
+    /// `earlier` is the peer this node stemmed `tx` to before this one, when
+    /// there was one: a re-stem names the first successor here. The record
+    /// then holds every peer the transaction was handed to, at most two
+    /// (one re-stem is all the reshape cap allows), and
+    /// [`Self::seen`] counts an arrival from neither.
     pub fn stemmed(
         &mut self,
         tx: TxId,
         successor: ConnectionId,
+        earlier: Option<ConnectionId>,
         source: Option<ConnectionId>,
         connector: crate::ConnectorId,
         deadline: Millis,
@@ -265,9 +299,11 @@ impl StemWatch {
             tx,
             Pending {
                 successor,
+                earlier: earlier.filter(|earlier| *earlier != successor),
                 source,
                 connector,
                 deadline,
+                charge: Charge::Charged,
             },
         );
     }
@@ -282,8 +318,19 @@ impl StemWatch {
     /// the arrival has no peer — a local re-relay or a synthetic call).
     ///
     /// Resolves a pending observation as [`StemOutcome::Propagated`] — unless
-    /// the arrival came **from the successor the observation is charged to**,
-    /// which resolves nothing (F-10, §49).
+    /// the arrival came **from a peer this node handed the transaction to**:
+    /// the successor the observation is charged to, or the first successor
+    /// a reshape re-stemmed away from. Either resolves nothing (F-10, §49;
+    /// `DAEMON_RELAY_PRIVACY.md` §102).
+    ///
+    /// **The first successor stays excluded after a re-stem.** A successor
+    /// that drops the stem could otherwise wait for this node's embargo to
+    /// fire, then echo the bytes back and disarm the second fire: the
+    /// last-resort fluff would never happen, on the word of a peer the
+    /// transaction was given to. An honest first successor never returns a
+    /// transaction to the node that stemmed it (it fluffs to every peer but
+    /// its source and does not relay what it already holds), so the
+    /// exclusion costs an honest peer nothing.
     ///
     /// **The exclusion is the whole signal.** Without it the successor
     /// holding `O`'s stem slot drops the transaction, echoes the same bytes
@@ -315,14 +362,15 @@ impl StemWatch {
     /// holds one.
     ///
     /// `false` covers three different states deliberately: unknown (never
-    /// stemmed here, or already resolved), charged-successor echo (F-10), and
+    /// stemmed here, or already resolved), an echo from a peer the
+    /// transaction was handed to (F-10), and
     /// silence. A caller disarming on `true` therefore keeps retrying through
     /// all three, which is the conservative direction.
     pub fn seen(&mut self, tx: &TxId, from: Option<ConnectionId>) -> bool {
         let Some(p) = self.pending.get(tx) else {
             return false;
         };
-        if from.is_some_and(|f| f == p.successor) {
+        if from.is_some_and(|f| f == p.successor || p.earlier == Some(f)) {
             return false;
         }
         let p = self.pending.remove(tx).expect("checked present above");
@@ -337,6 +385,10 @@ impl StemWatch {
     /// that fired: the successor it was charged to did not propagate it in
     /// time, and the zone's reshape acts on it (`Relay::fire_embargoes`). The
     /// length is also what a witness asserts to see the drive ran.
+    ///
+    /// An observation [`Self::forget`] released fires at its own drawn
+    /// deadline like any other, and is not tallied: its successor
+    /// disconnected and was not given that deadline.
     pub fn expire(&mut self, now: Millis) -> Vec<TxId> {
         let due: Vec<TxId> = self
             .pending
@@ -352,17 +404,28 @@ impl StemWatch {
         due
     }
 
+    /// Count `outcome` against the successor `p` was charged to.
+    ///
+    /// A [`Charge::Released`] observation writes nothing. Its successor is
+    /// gone, and entering the tally map here would re-create a row for a
+    /// closed connection. The match is the whole decision: a new charge
+    /// has to say, here, whether it writes.
     fn resolve(&mut self, p: Pending, outcome: StemOutcome) {
-        let tally = self.tallies.entry(p.successor).or_default();
-        // First observation wins. The successor is one session.
-        if tally.connector.is_none() {
-            tally.connector = Some(p.connector);
+        match p.charge {
+            Charge::Released => {}
+            Charge::Charged => {
+                let tally = self.tallies.entry(p.successor).or_default();
+                // First observation wins. The successor is one session.
+                if tally.connector.is_none() {
+                    tally.connector = Some(p.connector);
+                }
+                match outcome {
+                    StemOutcome::Propagated => tally.propagated += 1,
+                    StemOutcome::Silent => tally.silent += 1,
+                }
+                tally.sources.insert(p.source);
+            }
         }
-        match outcome {
-            StemOutcome::Propagated => tally.propagated += 1,
-            StemOutcome::Silent => tally.silent += 1,
-        }
-        tally.sources.insert(p.source);
     }
 
     /// The tally for one successor, if it has any resolved observations.
@@ -417,9 +480,21 @@ impl StemWatch {
     ///
     /// **Two different things happen here and only one of them is obvious.**
     ///
-    /// Dropping the **in-flight** observations is uncontroversial: a peer that
-    /// disconnected was not given its deadline, so charging it a silence would
-    /// be charging it for our own disconnect.
+    /// The **in-flight** observations charged to it are released, not
+    /// dropped. A peer that disconnected was not given its deadline, so
+    /// charging it a silence would be charging it for our own disconnect: a
+    /// released observation is never tallied. But the transaction it watched
+    /// is still held, and the only thing that moves a held transaction on is
+    /// its embargo firing. So the observation stays until its own drawn
+    /// deadline, and [`Self::expire`] returns it then: the zone re-stems it
+    /// to a live alternate or fluffs it (`Relay::fire_embargoes`). Dropped,
+    /// it would stay held, and unpublished, until the pool lost it.
+    ///
+    /// **The deadline is kept, not brought forward.** Firing at the close
+    /// would let the successor choose the moment the origin re-stems or
+    /// fluffs, by closing; at the drawn deadline a successor that closes is
+    /// indistinguishable from one that stays silent (W3, §102), and the
+    /// fire's time is the draw's, as it is for every other embargo.
     ///
     /// Dropping the **tally** is a decision, not cleanup — **it answers
     /// §33.6's persistence question, and the answer is "no"** (F-8, §39). An
@@ -438,7 +513,11 @@ impl StemWatch {
     /// its own right, not a change of one line.
     pub fn forget(&mut self, peer: &ConnectionId) {
         self.tallies.remove(peer);
-        self.pending.retain(|_, p| p.successor != *peer);
+        for p in self.pending.values_mut() {
+            if p.successor == *peer {
+                p.charge = Charge::Released;
+            }
+        }
     }
 
     /// Earliest in-flight observation deadline, if any.
@@ -493,7 +572,14 @@ mod tests {
     #[test]
     fn a_transaction_that_returns_before_its_deadline_counts_as_propagated() {
         let mut w = StemWatch::default();
-        w.stemmed(tx(1), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         assert_eq!(w.in_flight(), 1, "fixture: the observation is armed");
         w.seen(&tx(1), Some(peer(3)));
         assert_eq!(w.in_flight(), 0, "resolution clears the pending entry");
@@ -505,7 +591,14 @@ mod tests {
     #[test]
     fn a_transaction_that_never_returns_counts_as_silent_at_its_deadline() {
         let mut w = StemWatch::default();
-        w.stemmed(tx(1), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         assert_eq!(w.expire(999).len(), 0, "not due yet");
         assert!(w.tally(&peer(9)).is_none(), "nothing resolved before due");
         assert_eq!(w.expire(1_000).len(), 1, "due at exactly the deadline");
@@ -520,8 +613,22 @@ mod tests {
         // no longer holding — and reshape fires precisely when a successor
         // looks dark, so this is the operative case, not an edge one.
         let mut w = StemWatch::default();
-        w.stemmed(tx(1), peer(1), None, crate::ConnectorId::Clearnet, 1_000);
-        w.stemmed(tx(1), peer(2), None, crate::ConnectorId::Clearnet, 2_000);
+        w.stemmed(
+            tx(1),
+            peer(1),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
+        w.stemmed(
+            tx(1),
+            peer(2),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            2_000,
+        );
         assert_eq!(w.in_flight(), 1, "one observation, not two");
         assert_eq!(w.expire(2_000).len(), 1);
         assert!(
@@ -542,6 +649,7 @@ mod tests {
             w.stemmed(
                 tx(i),
                 peer(9),
+                None,
                 Some(peer(42)),
                 crate::ConnectorId::Clearnet,
                 1_000,
@@ -557,13 +665,72 @@ mod tests {
              counts 100, the gate cannot distinguish farming from breadth"
         );
 
-        w.stemmed(tx(200), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(200),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         w.seen(&tx(200), Some(peer(7)));
         assert_eq!(
             w.tally(&peer(9)).expect("resolved").distinct_sources(),
             2,
             "local origin is its own mapping (in_mapping_[nil])"
         );
+    }
+
+    /// F-10 after a re-stem (`DAEMON_RELAY_PRIVACY.md` §102): the first
+    /// successor was handed the transaction too. It drops the stem, waits
+    /// for the embargo to fire and the re-stem to go out, then echoes the
+    /// bytes back. The observation stays armed, so the second fire and its
+    /// last-resort fluff still come.
+    ///
+    /// Red edit: compare against the current successor only (drop the
+    /// `earlier` arm in `seen`). The first assertion then finds the
+    /// observation resolved by the first successor's echo.
+    #[test]
+    fn the_first_successor_cannot_resolve_by_echoing_after_a_re_stem() {
+        let mut w = StemWatch::default();
+        w.stemmed(
+            tx(1),
+            peer(1),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
+        assert_eq!(w.expire(1_000), vec![tx(1)], "the first embargo fires");
+        w.stemmed(
+            tx(1),
+            peer(2),
+            Some(peer(1)),
+            None,
+            crate::ConnectorId::Clearnet,
+            2_000,
+        );
+
+        assert!(
+            !w.seen(&tx(1), Some(peer(1))),
+            "the first successor's echo resolves nothing after the re-stem"
+        );
+        assert!(
+            !w.seen(&tx(1), Some(peer(2))),
+            "nor does the alternate's, the charged successor now"
+        );
+        assert_eq!(w.in_flight(), 1, "the embargo is still armed");
+        assert_eq!(
+            w.tally(&peer(1)).expect("tallied at the fire").silent,
+            1,
+            "the first successor's silence stands"
+        );
+
+        assert!(
+            w.seen(&tx(1), Some(peer(4))),
+            "a peer the transaction was never handed to is propagation"
+        );
+        assert_eq!(w.tally(&peer(2)).expect("resolved").propagated, 1);
     }
 
     #[test]
@@ -573,7 +740,14 @@ mod tests {
         // fix does not help. If the echo resolves, the signal is defeated by
         // one message, by exactly the adversary it exists to detect.
         let mut w = StemWatch::default();
-        w.stemmed(tx(1), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
 
         w.seen(&tx(1), Some(peer(9)));
         assert_eq!(
@@ -591,7 +765,14 @@ mod tests {
 
         // And an arrival with no peer resolves: it cannot be the successor,
         // which is always a real connection.
-        w.stemmed(tx(2), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(2),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         w.seen(&tx(2), None);
         assert_eq!(w.tally(&peer(9)).expect("resolved").propagated, 2);
     }
@@ -600,11 +781,32 @@ mod tests {
     fn the_snapshot_is_ordered_and_omits_peers_with_no_resolved_observations() {
         let mut w = StemWatch::default();
         // Inserted out of order; only peer 2 and peer 7 resolve anything.
-        w.stemmed(tx(1), peer(7), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(1),
+            peer(7),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         w.seen(&tx(1), Some(peer(3)));
-        w.stemmed(tx(2), peer(2), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(2),
+            peer(2),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         assert_eq!(w.expire(1_000).len(), 1);
-        w.stemmed(tx(3), peer(5), None, crate::ConnectorId::Clearnet, 9_000); // still pending — no outcome
+        w.stemmed(
+            tx(3),
+            peer(5),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            9_000,
+        ); // still pending — no outcome
 
         let snap = w.snapshot();
         assert_eq!(
@@ -621,9 +823,16 @@ mod tests {
     #[test]
     fn the_first_resolved_observation_keeps_its_connector() {
         let mut w = StemWatch::default();
-        w.stemmed(tx(1), peer(9), None, crate::ConnectorId::Tor, 1_000);
+        w.stemmed(tx(1), peer(9), None, None, crate::ConnectorId::Tor, 1_000);
         w.seen(&tx(1), Some(peer(3)));
-        w.stemmed(tx(2), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(2),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         w.seen(&tx(2), Some(peer(4)));
         assert_eq!(
             w.tally(&peer(9)).expect("resolved").connector(),
@@ -633,19 +842,77 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_peer_drops_its_tally_and_its_in_flight_observations() {
+    fn forgetting_a_peer_drops_its_tally_and_releases_its_in_flight_observations() {
         let mut w = StemWatch::default();
-        w.stemmed(tx(1), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            1_000,
+        );
         w.seen(&tx(1), Some(peer(3)));
-        w.stemmed(tx(2), peer(9), None, crate::ConnectorId::Clearnet, 5_000);
+        w.stemmed(
+            tx(2),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            5_000,
+        );
         assert!(w.tally(&peer(9)).is_some());
         w.forget(&peer(9));
         assert!(w.tally(&peer(9)).is_none(), "tally dropped, not retained");
         assert_eq!(
             w.in_flight(),
-            0,
+            1,
+            "the in-flight observation is released, not dropped"
+        );
+        assert_eq!(
+            w.next_deadline(),
+            Some(5_000),
+            "released keeps its drawn deadline"
+        );
+        assert!(w.expire(4_999).is_empty(), "not brought forward");
+        assert_eq!(
+            w.expire(5_000),
+            vec![tx(2)],
+            "the released transaction fires"
+        );
+        assert!(
+            w.tally(&peer(9)).is_none(),
             "a disconnected peer is not charged for a deadline it never had"
         );
+        assert_eq!(w.in_flight(), 0);
+    }
+
+    /// A third peer's arrival still resolves a released observation, so
+    /// its embargo is disarmed, but counts for nobody: the successor's
+    /// tally is gone and is not re-created for a closed connection.
+    ///
+    /// Red edit: tally from the [`Charge::Released`] arm the same way as
+    /// from [`Charge::Charged`]. Deleting the arm does not compile: the
+    /// match is what makes a new charge say whether it writes.
+    #[test]
+    fn a_released_observation_resolves_without_a_tally() {
+        let mut w = StemWatch::default();
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            5_000,
+        );
+        w.forget(&peer(9));
+        assert!(w.seen(&tx(1), Some(peer(3))), "the arrival resolves it");
+        assert_eq!(w.in_flight(), 0);
+        assert!(
+            w.tally(&peer(9)).is_none(),
+            "no tally re-created for a closed connection"
+        );
+        assert!(w.snapshot().is_empty());
     }
 
     #[test]
@@ -656,7 +923,14 @@ mod tests {
         // in, counts out, no ratio and no decay.
         let mut w = StemWatch::default();
         for i in 0..10u8 {
-            w.stemmed(tx(i), peer(9), None, crate::ConnectorId::Clearnet, 1_000);
+            w.stemmed(
+                tx(i),
+                peer(9),
+                None,
+                None,
+                crate::ConnectorId::Clearnet,
+                1_000,
+            );
         }
         assert_eq!(w.expire(1_000).len(), 10);
         let t = w.tally(&peer(9)).expect("resolved");
@@ -671,9 +945,30 @@ mod tests {
     fn next_deadline_is_the_earliest_in_flight_observation() {
         let mut w = StemWatch::default();
         assert!(w.next_deadline().is_none(), "empty watch has no wake");
-        w.stemmed(tx(1), peer(9), None, crate::ConnectorId::Clearnet, 5_000);
-        w.stemmed(tx(2), peer(8), None, crate::ConnectorId::Clearnet, 3_000);
-        w.stemmed(tx(3), peer(7), None, crate::ConnectorId::Clearnet, 9_000);
+        w.stemmed(
+            tx(1),
+            peer(9),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            5_000,
+        );
+        w.stemmed(
+            tx(2),
+            peer(8),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            3_000,
+        );
+        w.stemmed(
+            tx(3),
+            peer(7),
+            None,
+            None,
+            crate::ConnectorId::Clearnet,
+            9_000,
+        );
         assert_eq!(w.next_deadline(), Some(3_000));
         w.seen(&tx(2), Some(peer(1)));
         assert_eq!(

@@ -26,14 +26,14 @@ folded into §3.10.3 / §3.2 — **PF1**: `FeeEstimationContext` must carry the 
 `FeeEstimates` snapshot (not only `output_count`) so the frozen *synchronous*
 `estimate_fee` produces a non-stub fee; **PF2**: the fee-source handle is a
 separate narrowed capability beside `fee_estimator: F`, not a stateful
-`DaemonFeeEstimator`. Neither is a frozen-signature reopen (rule-26 A1), so **no
+`DaemonFeeEstimator`. Neither is a frozen-signature reopen (rule-126 A1), so **no
 design round is required**. Full trail: `PHASE_2A_SEND_PATH_AUDIT.md`.  
 **Scope:** Land a **real** transfer on `Engine<S>`: daemon-backed fees, signed
 `tx_bytes`, daemon broadcast. Excludes Phase **2b** (stake), **2c**
 (addresses/proofs), **2d** (cold bundles), and Phase **6** regtest e2e (tracked
 separately; 2a unit/hybrid tests use `TestDaemon`).
 
-**Process:** Per `26-sub-pr-design-discipline.mdc`, adversarial review on this
+**Process:** Per `126-sub-pr-design-discipline.mdc`, adversarial review on this
 doc before the first implementation commit. Sub-PRs stay within
 `06-branching.mdc` size guidance (~5 files / ~200 lines each where possible).
 
@@ -290,9 +290,10 @@ A component — provisionally the **curve-tree client** — that:
    `get_curve_tree_checkpoint` / `get_curve_tree_info` root for that reference
    block (integrity gate — a lying daemon cannot substitute a tree, only deny
    service);
-5. extracts the wallet's own output's path: the `leaf_chunk` (the output's
-   Selene chunk peers), `c1_layers` (Selene sibling hashes bottom-to-top),
-   `c2_layers` (Helios sibling hashes bottom-to-top), and the `TreeContext`
+5. extracts the wallet's own output's path: the `leaf` (the output's
+   Selene chunk peers), `c1` (Selene sibling hashes bottom-to-top),
+   `c2` (Helios sibling hashes bottom-to-top), together a `WidePath` at the
+   circuit's width (`CA-7`), and the `TreeContext`
    (`reference_block`, `tree_root`, `tree_depth`).
 
 Privacy invariant: **only bulk/contiguous fetches; never a per-output query.**
@@ -300,7 +301,7 @@ Privacy invariant: **only bulk/contiguous fetches; never a per-output query.**
 This is plausibly its **own phase** given the effort (local tree persistence,
 delta sync, reorg handling at the wallet tier, root verification, reference-block
 selection). 2A does **not** implement it. The interface 2A codes against is "give
-me a verified, locally-computed `{leaf_chunk, c1_layers, c2_layers, TreeContext}`
+me a verified, locally-computed `{WidePath, TreeContext}`
 for output X at reference block B" — satisfied by synthetic vectors in 2A tests
 and by the curve-tree client in production.
 
@@ -327,7 +328,7 @@ RPC contract. 2A consumes its §3.5 public contract.
 F2's detailed field pass runs **next**, now that source-shape and scope are
 fixed. F1 pins these constraints on it:
 
-- `SpendInput.leaf_chunk` / `c1_layers` / `c2_layers` carry **locally-assembled,
+- `SpendInput.path` (`leaf` / `c1` / `c2`) carries **locally-assembled,
   serialized sibling-hash data** — *not* a live handle into a daemon tree, and
   *not* freshly-fetched per-leaf blobs. The signing context therefore carries
   **owned `Vec<[u8; 32]>` layer data**, classified **public** (every sibling
@@ -343,7 +344,7 @@ fixed. F1 pins these constraints on it:
   → actor-internal `SpendInput` (public path **+** derived secrets). The
   `FcmpPlusPlusContext` / per-input `TxInputSigningContext` fields are the carrier
   for the public path data above — F2 enumerates them against `SpendInput`'s
-  `leaf_chunk` / `c1_layers` / `c2_layers` exactly.
+  `path` (`leaf` / `c1` / `c2`) exactly.
 
 ### 3.1 Async boundary
 
@@ -425,7 +426,7 @@ arithmetic and by the daemon's admission alike (FL-R27).
 - Selected `TransferDetails` indices / public tx metadata (tx hash, output keys,
   amounts, on-chain ciphertexts, output tree position).
 - The **locally-assembled, public** membership path for each selected input —
-  `leaf_chunk` + `c1_layers` + `c2_layers` (owned `Vec<[u8; 32]>` data from the
+  `path` (an owned, fixed-width `WidePath` from the
   curve-tree client per §3.0.4/§3.0.6), **not** daemon-fetched-per-leaf blobs and
   **not** a live tree handle.
 - Recipient `Address` + amounts.
@@ -462,7 +463,7 @@ One round-trip, the two-phase ordering absorbed inside the actor (§3.7.7):
    `TxInputSigningContext` (§3.7.2) + engine-derived `SourceSecretsBundle` +
    engine-recovered amount. **C3 precondition check** before proving: recompute
    the leaf (`construct_leaf`), hash the path to the claimed `tree_root`, and
-   assert `c1_layers.len() + c2_layers.len() + 1 == tree_depth` (§3.7.6).
+   assert `path.c1.len() + path.c2.len() + 1 == tree_depth` (§3.7.6).
 3. `sign_transaction(...)` → `SignedProofs` (aggregate `fcmp_proof`; per-input
    `pseudo_outs`; empty `pqc_auths`).
 4. Encoder **phase 1** (actor-reachable, §4): build the skeleton (proofs +
@@ -611,7 +612,7 @@ computation (step 2) once the parser/serializer lands.
 ### 3.7 F2 — signing-context vessel (type design)
 
 §3.0 (F1) pinned **where** the membership path comes from and in what shape
-(public, locally-assembled `leaf_chunk` / `c1_layers` / `c2_layers`; secrets in
+(public, locally-assembled `path`; secrets in
 the engine). F2 pins **the types that carry it** through
 `TransferSigningContext` → `TxToSign` → the actor's internal `SpendInput`. The
 field sets below are **source-verified** against `shekyl-tx-builder`
@@ -621,7 +622,7 @@ so they do not reshape later. C-tags below match the Round-0 F2 constraint set.
 
 #### 3.7.1 C1 — one tree snapshot per tx, made structurally unrepresentable
 
-The per-input `leaf_chunk` / `c1_layers` / `c2_layers` and the shared
+The per-input `path` and the shared
 `tree_root` **must** all derive from the same reference block. A block arriving
 mid-assembly that computed input A against height `H` and input B against `H+1`
 yields a mixed-snapshot witness — invalid at best, subtly wrong at worst.
@@ -652,11 +653,10 @@ than catching them. This is the anchor point for F5's validity-horizon (§3.6,
     carried was removed by `PL-D3`, 2026-09-14: the input's leaf opening is
     re-derived by the signer from `combined_ss` / `output_index` and checked
     against the chunk, never read from the tree.)
-  - `leaf_chunk: Vec<LeafEntry>` — the sibling leaf chunk `(O, I=key_image_gen,
-    C, CM.x)` (maps to `SpendInput.leaf_chunk`).
-  - `c1_layers: Vec<Vec<[u8; 32]>>`, `c2_layers: Vec<Vec<[u8; 32]>>` — the
-    locally-assembled Selene/Helios branch siblings (maps to
-    `SpendInput.c1_layers` / `c2_layers`).
+  - `path: WidePath` — the locally-assembled membership path at the circuit's
+    width (`CA-7`): the sibling leaf chunk of 38 `(O, I=key_image_gen, C, CM.x)`
+    slots with its count beside them, and the Selene/Helios branch siblings,
+    each at its layer's width (maps to `SpendInput.path`).
   - **`amount` is NOT here.** It is `OutputClaim.amount_atomic_units` (secret,
     wiped on drop) — it never rides the message; the actor recovers it
     engine-side via `handle` (C5). All fields above are public on-chain data.
@@ -806,7 +806,7 @@ actor cheaply:
 - recomputes the leaf via `construct_leaf(O, C, CM)` and hashes the path up to
   the claimed `tree_root` (`hash_grow_selene` / `hash_grow_helios`); and
 - checks the well-formedness precondition
-  **`c1_layers.len() + c2_layers.len() + 1 == tree_depth`** (layer 0 is the leaf,
+  **`path.c1.len() + path.c2.len() + 1 == tree_depth`** (layer 0 is the leaf,
   which has no branch entry).
 
 Feeding our modified FCMP++ circuit a malformed path is undefined-behaviour
@@ -884,7 +884,7 @@ cancelled).
   fee, and tx-prefix inputs.
 - `TxToSign` is the **projection** the actor needs: per-input public
   `{ handle, source_ciphertext, output_index, output_key, commitment,
-  leaf_chunk, c1_layers, c2_layers }` (`h_pqc` removed by `PL-D3`), per-output recipient context, and the
+  path }` (`h_pqc` removed by `PL-D3`; `path` is the fixed-width `WidePath`, `CA-7`), per-output recipient context, and the
   tx-level `FcmpPlusPlusContext { tree }`.
 - The actor-internal `SpendInput` = the projection's public path + engine-derived
   secrets + engine-recovered amount.
@@ -990,7 +990,7 @@ with-change fee and a change of at least one unit), so `InsufficientFunds` at
 the build is a **defensive** outcome (an input locked/spent between select and
 sign), not the normal re-selection driver.
 
-**Denominated in spend cost, not nominal SKL (rule 05 + rule 75).** An output is
+**Denominated in spend cost, not nominal SKL (rule 05 + rule 175).** An output is
 dust iff it is worth less than `k×` **the cost to spend it later** — the Bitcoin
 Core `dustRelayFee` model (`k ≈ 3`), measured against `MARGINAL_INPUT_WEIGHT`
 (the weight one input adds when *spent*), **not** the output's own
@@ -998,7 +998,7 @@ inclusion weight. (Prose and formula must agree on this: the threshold is the
 *spend* cost.) Reachable for free because the per-weight `FeeRate` primitive
 (`shekyl-oxide` rpc `calculate_fee_from_weight`) already exists and §3.8.2 already
 holds the rate. Properties: (a) **self-scaling** with the adaptive fee market
-(`shekyl-economics::burn`, rule 75's "no hard-coded thresholds" model);
+(`shekyl-economics::burn`, rule 175's "no hard-coded thresholds" model);
 (b) **immune to nominal drift** — if SKL appreciates, the per-weight fee falls in
 SKL terms and the threshold falls with it, so the satoshi-in-2009 problem (a
 *nominal* problem) cannot recur; (c) **wallet policy only** — see the consensus
@@ -1083,7 +1083,7 @@ shape — the same shared-prerequisite relationship as the curve-tree client
 The single source-of-truth shapes the 2a-2 / 2a-3 implementation copies into
 `rust/shekyl-engine-core/src/engine/traits/key.rs`. Types marked **(verified)**
 are source-checked against `shekyl-tx-builder` / `shekyl-fcmp` /
-`shekyl-crypto-pq` (`TreeContext`, `LeafEntry`, `KeyImage`, `PqcAuth`,
+`shekyl-crypto-pq` (`TreeContext`, `WidePath`, `KeyImage`, `PqcAuth`,
 `SignedProofs`); types marked **(placeholder)** name a shape whose internals
 defer (the recipient destination + KEM context defers to 2c per §3.7.2). The
 design principle the shapes enforce — per the network/code-over-knobs rule:
@@ -1108,9 +1108,8 @@ pub struct TxInputSigningContext {
     pub output_key: [u8; 32],
     pub commitment: [u8; 32],
     // (`h_pqc` removed by PL-D3 — the signer re-derives the leaf opening)
-    pub leaf_chunk: Vec<LeafEntry>,           // (verified) sibling leaf chunk
-    pub c1_layers: Vec<Vec<[u8; 32]>>,        // locally-assembled Selene siblings (F1)
-    pub c2_layers: Vec<Vec<[u8; 32]>>,        // locally-assembled Helios siblings (F1)
+    pub path: WidePath,                       // (verified) leaf chunk + Selene/Helios siblings,
+                                              // locally assembled (F1), at the circuit's width (CA-7)
     // NOTE (refinement C): `output_index` is NOT a standalone field. The PQC
     // keypair is f(combined_ss, output_index); `combined_ss` is recovered in-actor
     // from `handle`, so `output_index` must be recovered from the SAME handle —
@@ -1343,6 +1342,19 @@ Gated on the 2a-3 encoder existing (it needs a serializable tx); until then the
 predictor is validated component-wise (`fcmp_proof_size` KAT + BP+ size +
 `varint_len` + fixed fields).
 
+**A payment to a multisig group** (R-37, 2026-11-21) carries a `0x0D` entry of
+one KEM ciphertext and one encrypted key hash per member, so its weight is the
+shape's, not the counts'. The send path prices it with
+`predict_spend_weight(SpendShape)`, whose `group_payees` lists the size of each
+group the request pays: the fee estimate and both directive variants
+(`converge_fee`, `build_fee_directive`) take them, and the change output is the
+wallet's own, never a group's. The fee loop is one loop over a shape
+(`converge_spend_fee_by`); the count form calls it with a solo shape paying no
+group. `a_solo_wallet_pays_a_three_of_five_group` holds the gate for a group
+payee: the group-aware weight equals the built transaction's and exceeds the
+solo shape's. The fee quote (`fee_query`) names counts only and stays a solo
+payment's while no caller can name a group.
+
 #### 3.10.2 D — canonical `dust()` + `K_DUST` + `MARGINAL_INPUT_WEIGHT` (§9 #4)
 
 §3.8.5 pinned the *form* (`amount < K_DUST · fee_rate.calculate_fee_from_weight(
@@ -1469,6 +1481,23 @@ stream of the key under `shekyl/tx-output-order-v1`, with pinned vectors
   is unchanged. The single-output builder is private to that crate
   (a `compile_fail` holds it). A caller that needs one recipient's output
   asks for it by recipient.
+- **A position is a type** (R-34, amended 2026-11-21). The
+  `shekyl-crypto-pq` output constructors take an `OutputPosition`, which
+  carries the transaction key and the index together. Production code
+  gets positions only from `TxKey::place`, which takes the whole set of
+  outputs and returns each paired with its position in the key's order.
+  Reading one chosen position (`TxKey::output_positions(n).at(i)`), or
+  naming an index no order can draw (`TxKey::position_at_any_index`, for a
+  derivation test at `u64::MAX`), exists only under the TEST_ONLY
+  `test-utils` feature. The block
+  producers below name their fixed position with
+  `OutputPosition::for_block_producer`, and
+  `scripts/ci/check_fixed_output_position_callers.py` allows only their
+  three files. The type stops a bare or made-up index, two outputs on one
+  index, and a position used with another key. It does not stop a caller
+  that holds the key, computes its order and arranges its outputs to suit;
+  no type can, and the guarantee it gives is that no wallet code path
+  places an output except by the key's order.
 - **Solo.** The key is drawn from the OS, so the change lands at each
   position with equal probability (a seeded chi-square test holds it).
 - **Multisig.** The key comes from the intent, so every member derives the
@@ -1489,7 +1518,10 @@ stream of the key under `shekyl/tx-output-order-v1`, with pinned vectors
   forged chain's spends are the transactions a wallet makes, `R` in
   `tx_extra` included.
 - **Not wallet-built.** The coinbase and the genesis transaction, whose
-  outputs are public by construction, take no order.
+  outputs are public by construction, take no order. Their producers
+  (the genesis builder, the coinbase template and the harness coinbase)
+  name each output's fixed position with
+  `OutputPosition::for_block_producer`.
 - **An exact spend** (two outputs, no change) pads nothing here; that
   question is the wallet lane's.
 
@@ -1518,7 +1550,10 @@ expects (see "Typed handoff" below). It gains a dependency on the top
 `shekyl-oxide` crate; this is **cycle-free** (`shekyl-oxide`'s `Cargo.toml`
 depends only on its own sub-crates, never on `shekyl-tx-builder`).
 
-**Ownership note (`shekyl-oxide` is first-party).** `shekyl-oxide` is an
+**Ownership note (`shekyl-oxide` is first-party), as of `f4dcb30ade`.** `shekyl-oxide`
+has since dissolved: the builder's `wire` module produces `shekyl-wire`'s transaction,
+and the FCMP++ crates are workspace members (`rust/shekyl-tx-builder/Cargo.toml`). At
+that commit, `shekyl-oxide` was an
 **in-tree path dependency** under `rust/shekyl-oxide/`, authored "Shekyl
 Foundation" (+ upstream `monero-oxide` attribution), repo
 `github.com/Shekyl-Foundation/shekyl-oxide`. Its lower layers track audited
@@ -1526,7 +1561,7 @@ upstream **primitives** (dalek, generators, bulletproofs); its
 transaction/FCMP++/PQC-auth/fee layer (`transaction.rs`, `fcmp.rs`,
 `CTTypeFcmpPlusPlusPqc`, `pqc_auths`, sentinel `encrypted_labels`) is Shekyl's
 own divergence. So `shekyl-tx-builder → shekyl-oxide` is a first-party in-tree
-edge, **not** a `10-shekyl-first.mdc` "depend on the fork" violation — that rule
+edge, **not** a `110-shekyl-first.mdc` "depend on the fork" violation — that rule
 governs the separate `monero-oxide` repo, not this vendored-but-owned copy.
 
 - **Reject a dedicated `shekyl-tx-wire` crate** (the §4-Round-0 alternative):
@@ -1682,7 +1717,7 @@ bisectable.
 
 **FCMP tree fixture:** `transfer_e2e` bench notes missing tree fixture
 (`docs/benchmarks/shekyl_rust_v0.manifest.md`). Per §3.0.5, 2a-3 tests use
-**synthetic** `{leaf_chunk, c1_layers, c2_layers, TreeContext}` vectors from
+**synthetic** `{WidePath, TreeContext}` vectors from
 existing `shekyl-tx-builder` tests / KATs — these stand in for the curve-tree
 client's output (§3.0.4), **not** mainnet chain sync. The seam 2A codes against
 is "verified, locally-computed path for output X at reference block B"; the
@@ -1765,7 +1800,7 @@ step 2), never read from a daemon field.
    `shekyl-tx-wire` crate, `shekyl-engine-core`, and `shekyl-io` ownership all
    rejected with named reopening criteria (§4).
 3. **`TransferDetails` FCMP fields (reframed by §3.0):** branch layers
-   (`c1_layers` / `c2_layers`) and `leaf_chunk` are **not** sourced from
+   (`WidePath::c1` / `c2`) and the leaf chunk (`WidePath::leaf`) are **not** sourced from
    `TransferDetails` — they are assembled locally by the curve-tree client
    (§3.0.4). `TransferDetails` supplies the output's **identity and tree
    position** (`global_output_index`, `output_key`, `commitment`
@@ -1880,7 +1915,7 @@ step 2), never read from a daemon field.
 - `docs/V3_WALLET_DECISION_LOG.md` — fee priority mapping, payment ID dropped
 - `rust/shekyl-tx-builder/src/lib.rs` — signing pipeline documentation
 - `rust/shekyl-tx-builder/src/sign.rs` — two-phase `sign_transaction` / `sign_pqc_auths` (C4 source)
-- `rust/shekyl-tx-builder/src/types.rs` — `SpendInput` / `LeafEntry` / `TreeContext` (the path vessel)
+- `rust/shekyl-tx-builder/src/types.rs` — `SpendInput` / `TreeContext` (the path vessel; the path is `shekyl_fcmp::WidePath`)
 - `rust/shekyl-fcmp/src/proof.rs` — `ShekylFcmpProof` (aggregate blob) / `ProveResult.pseudo_outs` / `verify` (C6 source); `KeyImage` re-export (C7)
 - `rust/shekyl-engine-core/src/engine/traits/key.rs` — `TxToSign` / `TxInputSigningContext` / `FcmpPlusPlusContext` / `TxSignatures` forward declarations (F2 vessel)
 - `rust/shekyl-crypto-pq/src/key_image.rs` — `KeyImage` newtype; non-normalizing `from_canonical_bytes` (C7)

@@ -85,6 +85,57 @@ pub mod probes {
 /// step rows.
 const PROOF_ROWS: [CenRow; 3] = [I15::ROW, J26::ROW, J27::ROW];
 
+/// The row `class`'s proof is verified under in [`judge_proofs`] — CEN-I15
+/// on a spend, J26 on an emission's fee inputs, J27's verify half on a bond
+/// post's funding — and `None` for the coinbase, which carries no proof.
+/// The one home of the mapping: [`record_proof_rows`] writes [`PROOF_ROWS`]
+/// from it, and a pass read without its claim
+/// ([`crate::StatelessPass::standing_under`]) rewrites those rows through
+/// the same function.
+pub(crate) const fn proof_row(class: &TxClass) -> Option<CenRow> {
+    match class {
+        TxClass::Spend { .. } => Some(I15::ROW),
+        TxClass::Emission { .. } => Some(J26::ROW),
+        TxClass::BondPost { .. } => Some(J27::ROW),
+        TxClass::Coinbase => None,
+    }
+}
+
+/// Record [`PROOF_ROWS`] for `class`.
+///
+/// Every row but the class's own is vacuous, and is recorded either way.
+/// The class's own row is recorded only when `verified`: [`judge_proofs`]
+/// inserts it after the proof verifies, and nowhere else. A coinbase has
+/// no own row, so all three are vacuous. This is the only writer of these
+/// rows.
+pub(crate) fn record_proof_rows(class: &TxClass, verified: bool, coverage: &mut RuleCoverage) {
+    let own = proof_row(class);
+    for row in PROOF_ROWS {
+        if Some(row) != own || verified {
+            coverage.insert(row);
+        }
+    }
+}
+
+/// `coverage` with its proof rows rewritten as [`judge_proofs`] records
+/// them when `class` verifies nothing. Every row outside [`PROOF_ROWS`] is
+/// kept. The proof rows come from [`record_proof_rows`] with nothing
+/// verified, so a row that function records only on a verify cannot survive
+/// here.
+pub(crate) fn coverage_without_verified_proof(
+    class: &TxClass,
+    coverage: RuleCoverage,
+) -> RuleCoverage {
+    let mut kept = RuleCoverage::EMPTY;
+    for row in coverage.iter() {
+        if !PROOF_ROWS.contains(&row) {
+            kept.insert(row);
+        }
+    }
+    record_proof_rows(class, false, &mut kept);
+    kept
+}
+
 /// The verify rows, run in `form` over the caller's claims (2026-10-16,
 /// `CHAIN_RULES_CRATE.md` §4.6 — the third claim): CEN-I15 on a spend,
 /// CEN-J26 on an emission's fee inputs, CEN-J27's verify half on a bond
@@ -110,20 +161,10 @@ pub(crate) fn judge_proofs(
     claims: &ReferenceClaims,
     coverage: &mut RuleCoverage,
 ) -> Verdict<Option<VerifiedReference>> {
-    let (row, verifies) = match cx.class {
-        TxClass::Spend { .. } => (I15::ROW, true),
-        TxClass::Emission { .. } => (J26::ROW, true),
-        TxClass::BondPost { .. } => (J27::ROW, true),
-        TxClass::Coinbase => (I15::ROW, false),
-    };
-    for vacuous in PROOF_ROWS {
-        if !verifies || vacuous != row {
-            coverage.insert(vacuous);
-        }
-    }
-    if !verifies {
+    record_proof_rows(&cx.class, false, coverage);
+    let Some(row) = proof_row(&cx.class) else {
         return Ok(None);
-    }
+    };
     let Some(reference) = proof_reference(cx.tx) else {
         // A `Null` CT on a proof-bearing class: CEN-H15 in `tx_form`, and
         // I10's refusal in `validate`. Nothing to verify.
@@ -154,7 +195,7 @@ pub(crate) fn judge_proofs(
     if I15::verify(cx.tx, &to_key_slots(cx.tx), &context, cx.network()).is_err() {
         return Err(InvalidBlock::new(row, cx.locus()));
     }
-    coverage.insert(row);
+    record_proof_rows(&cx.class, true, coverage);
     Ok(Some(verified))
 }
 

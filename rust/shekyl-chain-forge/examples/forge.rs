@@ -11,10 +11,19 @@
 //!     -p shekyl-chain-forge --example forge -- \
 //!     --plan rust/shekyl-chain-forge/plans/small.toml --out <dir> \
 //!     [--hashers N] [--swap S1,S5] [--stop-at <committed blocks.txt>]
-//!     [--live-producer] [--start-spread-ms N]
+//!     [--live-producer] [--start-spread-ms N] [--resume-at <event>]
+//!     [--admit-everything]
 //! cargo run --manifest-path rust/Cargo.toml -p shekyl-chain-forge \
 //!     --example forge -- --diff <old blocks.txt> <new blocks.txt>
+//! cargo run --manifest-path rust/Cargo.toml -p shekyl-chain-forge \
+//!     --example forge -- --layers
 //! ```
+//!
+//! `--layers` prints a hosted chain's layers, one `file:media_type` line
+//! each in the artifact's order (`hosted::LAYERS`): what
+//! `shekyl-test-chains`' publish workflow packs a forging as, read from the
+//! commit it forged, so a layout change at that commit moves the media
+//! type the artifact carries with it.
 //!
 //! `--diff` prints the first block where two ledgers differ, the line a
 //! regeneration's pull request names (`CHAIN_FORGE.md` §9), and exits 1 if
@@ -28,7 +37,14 @@
 //! entry points), and the release build never asks for examples. `--swap`
 //! names sources to draw from the OS instead of the plan's seed, a negative
 //! control's run; `--stop-at` ends the run at the first block that differs
-//! from a committed ledger. The time each half took is printed, not
+//! from a committed ledger. `--resume-at` resumes the forging at the
+//! hosted chain's event of that name, the step completing it and those
+//! before it read off the event's snapshot and the pinned prefix rather
+//! than forged again (`CHAIN_FORGE.md` `CF-7`); the files written are the
+//! whole chain's. `--admit-everything` swaps the max-bundle step's
+//! admission controller for admitting every held bundle at every block:
+//! the negative control the controller's forging is held to, which must
+//! fail. The time each half took is printed, not
 //! written: the manifest holds nothing that varies between forgings.
 
 #![deny(unsafe_code)]
@@ -46,7 +62,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use executor::seeds::Source;
-use executor::{forge, Options, Outcome, ProducerOptions};
+use executor::{forge, forge_resumed, Options, Outcome, ProducerOptions};
 use shekyl_chain_forge::{sha256_hex, BlocksTxt, Plan, PlanRef};
 
 fn main() -> ExitCode {
@@ -66,6 +82,14 @@ fn run() -> Result<ExitCode, String> {
             return diff(old, new);
         }
     }
+    if let [flag] = args.as_slice() {
+        if flag == "--layers" {
+            for (file, media_type) in shekyl_chain_forge::hosted::LAYERS {
+                println!("{file}:{media_type}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     let mut plan_path = None;
     let mut out = None;
     let mut hashers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
@@ -73,6 +97,8 @@ fn run() -> Result<ExitCode, String> {
     let mut stop_at = None;
     let mut live_producer = false;
     let mut start_spread_ms: Option<u64> = None;
+    let mut resume_at: Option<String> = None;
+    let mut admit_everything = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or(format!("{flag} takes a value"));
@@ -91,6 +117,8 @@ fn run() -> Result<ExitCode, String> {
             }
             "--stop-at" => stop_at = Some(PathBuf::from(value()?)),
             "--live-producer" => live_producer = true,
+            "--resume-at" => resume_at = Some(value()?),
+            "--admit-everything" => admit_everything = true,
             "--start-spread-ms" => {
                 start_spread_ms = Some(
                     value()?
@@ -126,6 +154,11 @@ fn run() -> Result<ExitCode, String> {
             live: live_producer,
             start_spread: start_spread_ms.map(std::time::Duration::from_millis),
         },
+        admission: if admit_everything {
+            executor::admission::Admission::Everything
+        } else {
+            executor::admission::Admission::Controlled
+        },
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -133,7 +166,12 @@ fn run() -> Result<ExitCode, String> {
         .map_err(|e| format!("the runtime: {e}"))?;
     let started = std::time::Instant::now();
     let outcome = runtime
-        .block_on(forge(&plan, plan_ref, &out, options))
+        .block_on(async {
+            match &resume_at {
+                None => forge(&plan, plan_ref, &out, options).await,
+                Some(event) => forge_resumed(&plan, plan_ref, &out, options, event).await,
+            }
+        })
         .map_err(|e| e.to_string())?;
     let took = started.elapsed();
     match outcome {
@@ -146,6 +184,9 @@ fn run() -> Result<ExitCode, String> {
                 forged.manifest.transactions,
                 took.as_secs_f64(),
             );
+            if let Some((key, height)) = forged.harness_funding {
+                eprintln!("  harness funding output {} at {height}", hex::encode(key));
+            }
             for file in executor::FILES {
                 let path = out.join(file);
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;

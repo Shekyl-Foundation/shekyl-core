@@ -135,16 +135,48 @@ pub const HOLDINGS_COMPLETE_TREE: u8 = 1;
 /// the oversized *transaction* independently.
 pub const ARCHIVAL_EMISSION_VIN_MAX_BYTES: usize = 1024 * 1024;
 
+/// The shortest emission `canonical_bytes` blob the transport admits: the
+/// leading wire tag and one byte after it. `shekyl-archival-retention`'s parse
+/// asks far more of a blob; this is only the guard this crate applies.
+pub const ARCHIVAL_EMISSION_VIN_MIN_BYTES: usize = 2;
+
 /// The largest point vector a legitimate read allocates up front.
 const MAX_BRANCH_SCALARS: usize = 256;
 
 // §10 resource bounds (structural; the chain-context rules of §13 — double-spend,
 // CT balance, referenceBlock window, per-arm pqc_auths semantics — are the
 // consensus layer's job, not the wire serializer's).
-/// Max key-image (fcmp) inputs per tx (`FCMP_MAX_INPUTS_PER_TX`).
-pub const MAX_FCMP_INPUTS: usize = 8;
+/// Max inputs per transaction, counting the whole `vin` (CEN-I4).
+///
+/// **Computed, not chosen** (`ICD-R1`,
+/// `docs/design/CEN_I4_INPUT_CAP_DERIVATION.md`): the most inputs
+/// [`TX_WEIGHT_LIMIT`] admits at the lightest legal shape, over every legal tree
+/// depth. It follows the weight limit, and every table sized by it asserts its
+/// range against it (`ICD-R8`). The limit a transaction meets at a given depth
+/// can be lower: [`weight::max_inputs_at`].
+pub const MAX_FCMP_INPUTS: usize = weight::derive_input_cap();
 /// Max outputs per tx (`BULLETPROOF_PLUS_MAX_OUTPUTS`).
 pub const MAX_OUTPUTS: usize = 16;
+/// The fewest outputs a non-coinbase transaction carries: consensus row
+/// CEN-I1, read by `shekyl-chain-rules`, by this file's two pre-checks, by
+/// the transaction builder, and by every model of the shapes a transaction
+/// can take.
+///
+/// **Which forms it covers.** Every transaction except the coinbase: a
+/// spend, a bond post and an emission claim alike, whatever its inputs.
+/// CEN-I1's scope is every non-coinbase transaction, so no admitted form
+/// has fewer. The coinbase's own count is CEN-F4's, not this.
+/// [`Transaction::validate`]'s no-prunable arm, which requires zero
+/// outputs, describes no admitted transaction: consensus refuses every
+/// non-coinbase transaction without a prunable region (a bond post on
+/// CEN-H21, the rest on CEN-I1). The arm is a refusal path only.
+///
+/// **Why two.** A transaction with one output pays all it spends to one
+/// place, which marks that output as the payment and leaves no change to
+/// hide it among (anti-deanonymization, `blockchain.cpp:3599-3602`).
+/// Privacy is the same for every network, so this is a named constant
+/// here, not a key in `config/consensus_constants.json`.
+pub const MIN_NON_COINBASE_OUTPUTS: usize = 2;
 /// Max Bp+ `|L|` / `|R|` — `6 + log2(MAX_OUTPUTS)`. A well-formed aggregated Bp+
 /// has `|L| == |R| == 6 + ceil(log2(n_padded))` with `n_padded ≤ MAX_OUTPUTS`, so
 /// this is the largest length any valid proof carries; the C++ deserializer
@@ -273,7 +305,7 @@ pub const PQC_MAX_SIGNATURE_BLOB: usize = 32768;
 /// already-bounded `n_padded_outputs` (≤ [`MAX_OUTPUTS`] for any valid tx);
 /// `saturating_mul` keeps it overflow-safe.
 #[must_use]
-pub fn bp_plus_weight_clawback(n_padded_outputs: usize) -> usize {
+pub const fn bp_plus_weight_clawback(n_padded_outputs: usize) -> usize {
     if n_padded_outputs <= 2 {
         return 0;
     }
@@ -414,14 +446,18 @@ pub enum Input {
 
 /// The emission-blob transport guard (`cryptonote_basic.h` at `ac3836de90`
 /// (lines 308–311)): length in
-/// `2..=`[`ARCHIVAL_EMISSION_VIN_MAX_BYTES`], leading byte echoing the wire tag.
+/// [`ARCHIVAL_EMISSION_VIN_MIN_BYTES`]`..=`[`ARCHIVAL_EMISSION_VIN_MAX_BYTES`], leading
+/// byte echoing the wire tag.
 /// One source for the two sites that must agree — [`Input::read`] (accept/reject
 /// parity with the C++ deserializer) and `validate_context_free_pruned`'s per-arm
 /// pass (the in-memory gate that keeps a hand-built tx round-trippable).
 fn check_emission_blob(canonical_bytes: &[u8]) -> io::Result<()> {
-    if canonical_bytes.len() < 2 || canonical_bytes.len() > ARCHIVAL_EMISSION_VIN_MAX_BYTES {
+    if canonical_bytes.len() < ARCHIVAL_EMISSION_VIN_MIN_BYTES
+        || canonical_bytes.len() > ARCHIVAL_EMISSION_VIN_MAX_BYTES
+    {
         return Err(io::Error::other(format!(
-            "shekyl-wire: emission canonical_bytes length {} outside 2..={ARCHIVAL_EMISSION_VIN_MAX_BYTES}",
+            "shekyl-wire: emission canonical_bytes length {} outside \
+             {ARCHIVAL_EMISSION_VIN_MIN_BYTES}..={ARCHIVAL_EMISSION_VIN_MAX_BYTES}",
             canonical_bytes.len()
         )));
     }
@@ -452,6 +488,17 @@ impl Input {
     #[must_use]
     pub fn is_spend(&self) -> bool {
         matches!(self, Input::ToKey { .. })
+    }
+
+    /// The input's length as [`Self::write`] emits it, tag included: the
+    /// `vin_len` of a [`weight::BesideSpend`], which prices a bond post, an
+    /// exit or a claim before it is built. `None` for an input
+    /// `write` refuses (a `BondPostKind::Other` carrying the JoinMarket tag).
+    #[must_use]
+    pub fn serialized_len(&self) -> Option<usize> {
+        let mut counter = CountingWriter::default();
+        self.write(&mut counter).ok()?;
+        Some(counter.bytes)
     }
 
     /// Write the input.
@@ -567,7 +614,12 @@ impl Holdings {
                         "shekyl-wire: holdings shard count {count} exceeds {MAX_HOLDINGS_SHARDS}"
                     )));
                 }
-                let mut shard_ids = Vec::new();
+                // Exactly `count`, which the cap above bounds (at most
+                // `MAX_HOLDINGS_SHARDS` ids): a list grown by pushes could
+                // hold twice what it carries, and a parsed transaction's
+                // memory is bounded against its bytes on the wire (the pool
+                // owner's per-source bound, `POOL_OWNER_ROUND.md` §5g).
+                let mut shard_ids = Vec::with_capacity(count);
                 for _ in 0..count {
                     shard_ids.push(read_varint(r)?);
                 }
@@ -766,6 +818,49 @@ impl BondPost {
         }
         Ok(())
     }
+}
+
+/// Which bond-post body [`bond_post_input_len`] measures.
+///
+/// The kind byte of a non-JoinMarket post does not change its length, so
+/// Release and every other `Other` post are one arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BondInputKind {
+    /// JoinMarket: spend key, receipt key, and endpoint.
+    JoinMarket,
+    /// One kind byte and the holdings. No spend key, receipt, or endpoint.
+    Other,
+}
+
+/// Serialized length of a bond-post input, tag included, with the three amount
+/// varints at their widest.
+///
+/// The keys are canonical length, so only `kind` and `holdings` move the
+/// length. Measuring [`Input::write`] is the length: a second formula would
+/// drift from the writer.
+#[must_use]
+pub fn bond_post_input_len(kind: BondInputKind, holdings: &Holdings) -> usize {
+    let key = vec![0u8; PQC_HYBRID_SINGLE_KEY_LEN];
+    let post_kind = match kind {
+        BondInputKind::JoinMarket => BondPostKind::JoinMarket {
+            bond_spend_pk: key.clone(),
+            receipt_sign_pk: ReceiptSignPk::from_bytes([0u8; RECEIPT_SIGN_PK_LEN]),
+            endpoint: [0u8; BOND_POST_ENDPOINT_LEN],
+        },
+        BondInputKind::Other => BondPostKind::Other(0),
+    };
+    let input = Input::BondPost(Box::new(BondPost {
+        hybrid_public_key: key,
+        p_canonical_id: PCanonicalId::from_bytes([0u8; 32]),
+        kind: post_kind,
+        holdings: holdings.clone(),
+        bonded_total_atomic: u64::MAX,
+        bond_credit: u64::MAX,
+        bond_debit: u64::MAX,
+    }));
+    let mut counted = CountingWriter::default();
+    input.write(&mut counted).expect("a length count writes");
+    counted.bytes
 }
 
 /// One-time output key on a `tagged_key` (`Output::write`'s key).
@@ -1471,14 +1566,16 @@ pub use txid::{
 mod signing_preimage;
 pub use signing_preimage::{tx_signable, PqcSigningPreimage, FCMP_SPEND_SIGNING, TX_SIGNABLE};
 
+pub mod weight;
+#[cfg(test)]
+mod weight_tests;
+
 /// A transaction's bytes as the chain store's three segments.
 ///
 /// `concat(pruned, pqc_auths, prunable)` is exactly [`Transaction::write`]'s
-/// output; the cuts are the two offsets the C++ store takes as
-/// `pqc_auths_offset` and `unprunable_size` (`db_lmdb.cpp`
-/// `add_transaction_data`), so `txs_pruned` / `txs_pqc_auths` /
-/// `txs_prunable` hold byte-identical rows on both engines. Layout, not
-/// consensus: nothing here changes what [`Transaction::write`] emits.
+/// output. The chain store writes the three segments as `txs_pruned`,
+/// `txs_pqc_auths` and `txs_prunable`. Layout, not consensus: nothing here
+/// changes what [`Transaction::write`] emits.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TxSegments {
     /// Version, prefix, ct type byte, fee / reference block (FCMP) and the
@@ -1486,10 +1583,10 @@ pub struct TxSegments {
     pub pruned: Vec<u8>,
     /// The tx-level `pqc_auths` — `txs_pqc_auths`. Empty for a coinbase,
     /// for the serve-credit form, and for a spend with no inputs; the
-    /// store writes no row for an empty segment (LMDB parity).
+    /// store writes no row for an empty segment.
     pub pqc_auths: Vec<u8>,
     /// The prunable region — `txs_prunable`. Empty when absent; the store
-    /// writes the (empty) row regardless (LMDB parity).
+    /// writes the (empty) row regardless.
     pub prunable: Vec<u8>,
 }
 
@@ -1656,6 +1753,16 @@ impl Transaction {
         counter.bytes
     }
 
+    /// The fee field. `Some` for an `Fcmp` ct, including `Some(0)`.
+    /// `None` for a `Null` ct, which has no fee field.
+    #[must_use]
+    pub const fn fee(&self) -> Option<u64> {
+        match &self.ct {
+            Ct::Fcmp { fee, .. } => Some(*fee),
+            Ct::Null(_) => None,
+        }
+    }
+
     /// The consensus **transaction weight** — the serialized size **plus** the
     /// bulletproof-plus clawback, mirroring the C++ `get_transaction_weight`
     /// (`blob_size + bp_clawback`, `cryptonote_format_utils.cpp` at `ac3836de90`
@@ -1813,8 +1920,9 @@ impl Transaction {
             return Err(io::Error::other("shekyl-wire: transaction has no inputs"));
         }
         let n_out = self.prefix.outputs.len();
-        // Upper bound is structural; the lower bound is shape-aware (a spend/coinbase
-        // has >=1 output, the fee-only serve-credit form has 0) — enforced per-ct below.
+        // Upper bound is structural; the lower bound is shape-aware, enforced per-ct
+        // below: `MIN_NON_COINBASE_OUTPUTS` for a spend here and a bond post in
+        // `validate`; the coinbase's count is CEN-F4's, in the consensus layer.
         if n_out > MAX_OUTPUTS {
             return Err(io::Error::other(format!(
                 "shekyl-wire: output count {n_out} exceeds {MAX_OUTPUTS}"
@@ -1935,7 +2043,7 @@ impl Transaction {
         // a single input and uses the non-fcmp path, so scope this to non-coinbase.
         if !is_coinbase && self.prefix.inputs.len() > MAX_FCMP_INPUTS {
             return Err(io::Error::other(format!(
-                "shekyl-wire: {} inputs exceed {MAX_FCMP_INPUTS}",
+                "shekyl-wire: CEN-I4: {} inputs exceed {MAX_FCMP_INPUTS}",
                 self.prefix.inputs.len()
             )));
         }
@@ -2048,15 +2156,15 @@ impl Transaction {
                 base.commitments.len()
             )));
         }
-        // §10 anti-deanonymization: a spend (a key-image-bearing tx) must have >= 2
-        // outputs (blockchain.cpp:3599-3602). Pruned-safe — outputs survive pruning and
+        // §10 anti-deanonymization: a spend (a key-image-bearing tx) must have at
+        // least `MIN_NON_COINBASE_OUTPUTS` outputs (blockchain.cpp:3599-3602). Pruned-safe — outputs survive pruning and
         // the spend is identified by its key-image inputs, not the dropped prunable proof
         // — so it is enforced at ingestion, not only in `validate`. Checked after the ct
         // shape so a malformed-ct error still surfaces first. Coinbase / fee-only forms
-        // carry no key image (exempt); a bond_post's >= 2 rule is prunable-coupled.
-        if !key_images.is_empty() && n_out < 2 {
+        // carry no key image (exempt); a bond_post's minimum is prunable-coupled.
+        if !key_images.is_empty() && n_out < MIN_NON_COINBASE_OUTPUTS {
             return Err(io::Error::other(format!(
-                "shekyl-wire: spend has {n_out} output(s), needs >= 2"
+                "shekyl-wire: spend has {n_out} output(s), needs >= {MIN_NON_COINBASE_OUTPUTS}"
             )));
         }
         Ok(())
@@ -2104,13 +2212,15 @@ impl Transaction {
             match prunable {
                 // Spend / bond-post: a prunable proof is present.
                 Some(prunable) => {
-                    // >= 2 outputs (anti-deanonymization; blockchain.cpp:3599-3602).
-                    // Spends are already gated in `validate_context_free_pruned` (keyed
-                    // on key-image inputs, pruned-safe); this guards a bond_post, whose
-                    // >= 2 rule is prunable-coupled (a fee-only bond_post is 0-output).
-                    if n_out < 2 {
+                    // At least `MIN_NON_COINBASE_OUTPUTS` outputs (anti-deanonymization;
+                    // blockchain.cpp:3599-3602). Spends are already gated in
+                    // `validate_context_free_pruned` (keyed on key-image inputs,
+                    // pruned-safe); this guards a bond_post, whose minimum is
+                    // prunable-coupled: a bond post without its region is refused
+                    // whole (the no-prunable arm below; CEN-H21).
+                    if n_out < MIN_NON_COINBASE_OUTPUTS {
                         return Err(io::Error::other(format!(
-                            "shekyl-wire: spend/bond_post has {n_out} output(s), needs >= 2"
+                            "shekyl-wire: spend/bond_post has {n_out} output(s), needs >= {MIN_NON_COINBASE_OUTPUTS}"
                         )));
                     }
                     // pqc_auths are per-input (count == nvin): one slot per input,

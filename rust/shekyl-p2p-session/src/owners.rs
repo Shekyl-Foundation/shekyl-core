@@ -21,8 +21,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use shekyl_levin::{Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PeerlistEntry};
-use shekyl_timing_engine::Tick;
+use shekyl_levin::{
+    Command, CoreSyncData, GetTxpoolComplement, NewTransactions, PeerlistEntry,
+    ResponseTxpoolComplement,
+};
+use shekyl_timing_engine::{Asleep, Tick};
 use shekyl_transport_layer::{ConnectorId, DialEnd, Direction, SocketId};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -189,6 +192,10 @@ pub trait RelayOwner: Send + Sync {
     /// 2010 arrived and decoded.
     fn txpool_complement(&self, session: &Established, request: GetTxpoolComplement, taken: Taken);
 
+    /// 2018 arrived and decoded: a refill batch. The owner decides whether
+    /// this node asked this session for it, and closes the session if not.
+    fn txpool_refill(&self, session: &Established, reply: ResponseTxpoolComplement, taken: Taken);
+
     /// A session completed its handshake.
     fn on_established(&self, session: &Established) {
         let _ = session;
@@ -209,6 +216,10 @@ pub struct ProbeArrival {
     pub minted_at: Tick,
     /// When the handshake carrying it was read, on the same clock.
     pub arrived_at: Tick,
+    /// The machine's sleep total read with `arrived_at`. The evidence is
+    /// aged by every sleep after this reading, so the two are one moment
+    /// on that clock.
+    pub asleep: Asleep,
 }
 
 /// Who hears a probe arrive: the managed Tor supervisor. Not a command's

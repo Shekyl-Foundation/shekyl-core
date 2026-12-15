@@ -8,6 +8,8 @@
 //! assembly file stays under the decomposition ratchet's `NEW_FILE_CAP`
 //! (`scripts/ci/engine_decomposition_ratchet.conf`).
 
+use crate::engine::error::{CarriedFailure, ClassifiedFailure, PipelineFailure};
+
 /// Failure surface of the bond-assembly path (`ARCHIVAL_BOND_WI2_ASSEMBLY.md`
 /// §3.6). Every arm names its operator-facing disposition: refusals are
 /// caller-recoverable states, defects are fail-closed build errors.
@@ -29,6 +31,21 @@ pub(crate) enum BondAssemblyError {
         required: u64,
     },
 
+    /// What is left for the outputs after the fee and the bond term cannot give
+    /// each required output one atomic unit (`ICD-F19`). Named here, before any
+    /// proving, instead of reaching the builder as a generic zero-amount
+    /// refusal. The remedy is more funding.
+    #[error(
+        "{amount} atomic units left for the outputs cannot fill the {minimum} nonzero \
+         outputs a transaction requires; fund the persona and retry"
+    )]
+    OutputsUnfillable {
+        /// The amount that had to be split.
+        amount: u64,
+        /// The consensus minimum output count.
+        minimum: usize,
+    },
+
     /// The persona's eligible funding set is **empty** at the sweep's
     /// reference height: nothing discovered, or everything is immature or
     /// reserved by in-flight posts. Structurally distinct from
@@ -43,11 +60,12 @@ pub(crate) enum BondAssemblyError {
     )]
     NoSpendableFunding,
 
-    /// The eligible funding set exceeds the per-transaction vin headroom
-    /// ([`MAX_RETENTION_FUNDING_INPUTS`](super::MAX_RETENTION_FUNDING_INPUTS):
-    /// the consensus vin cap minus the one non-funding vin this transaction
-    /// carries) and the caller's sweep semantics forbid a silent subset
-    /// ([`SweepOverflowPolicy::RefuseTooMany`](super::SweepOverflowPolicy::RefuseTooMany)).
+    /// The eligible funding set exceeds the transaction's funding limit (its
+    /// class's legal shape at the reference depth, the one non-funding vin
+    /// beside the funding: `max_spends_beside`) and the
+    /// caller's sweep semantics forbid a silent subset: the consume-everything
+    /// sweep ([`sweep_funding_outputs`](super::sweep_funding_outputs)) refuses
+    /// by name rather than leave records behind.
     /// Raised BEFORE assembly, so a transaction every public network would
     /// reject is never built —
     /// FAKECHAIN does not enforce the cap, so an e2e cannot catch this. The
@@ -144,6 +162,23 @@ pub(crate) enum BondAssemblyError {
         gindex: u64,
     },
 
+    /// A funding output the curve tree does not serve yet, so it holds no
+    /// captures for its membership path. The wallet's outputs are registered
+    /// when it loads and at each refresh, and a spend never registers one
+    /// (`CA-7`: the only store read at a spend is the frontier snapshot), so
+    /// this is an output the persona's scan has not yet sealed, or one the
+    /// tree has not yet resolved: wait-and-retry, like
+    /// [`Self::OutputNotYetDrained`], and never folded into it (its end is
+    /// the wallet's sync, not the reference tree's drain).
+    #[error(
+        "funding output (gindex {gindex}) is not ready to spend yet, the wallet is \
+         still syncing; retry after the next refresh"
+    )]
+    OutputNotYetRegistered {
+        /// The global output index the curve tree holds no registration for.
+        gindex: u64,
+    },
+
     /// The funding arithmetic (`floor + fee`, change split, balance rule)
     /// overflowed u64 — unreachable with consensus-bounded amounts; fail
     /// closed rather than wrap.
@@ -169,14 +204,61 @@ pub(crate) enum BondAssemblyError {
         /// Rendered cause.
         detail: String,
     },
+
+    /// The signer refused the spend, with its own bounded fault, which
+    /// reaches the wallet RPC as it does for a transfer. Nothing was
+    /// persisted (§3.6).
+    #[error("the signer refused the spend: {0}")]
+    Signer(shekyl_tx_builder::SignFault),
+
+    /// The built transaction's weight is not the weight its fee was priced
+    /// on. The fee would not be the lane's own. A defect in the weight
+    /// model or the assembly, refused before the bytes are returned.
+    #[error("the built transaction weighs {built} bytes; its shape predicted {predicted}")]
+    WeightMispredicted {
+        /// The weight the fee was priced on.
+        predicted: usize,
+        /// The built transaction's weight.
+        built: usize,
+    },
 }
 
 impl BondAssemblyError {
-    /// Shorthand for the pipeline-step failure arm.
-    pub(crate) fn build(stage: &'static str, err: impl std::fmt::Display) -> Self {
-        Self::Build {
-            stage,
-            detail: err.to_string(),
+    /// The one constructor for a step that failed. A signer refusal keeps its
+    /// [`SignFault`](shekyl_tx_builder::SignFault); every other failure is the
+    /// [`Build`](Self::Build) arm. The type of `err` decides which
+    /// ([`PipelineFailure`]), so a
+    /// [`TxBuilderError`](shekyl_tx_builder::TxBuilderError) cannot be
+    /// stringified into an internal fault.
+    pub(crate) fn build(stage: &'static str, err: impl PipelineFailure) -> Self {
+        match err.carry().classify(stage, "bond") {
+            ClassifiedFailure::Signer(fault) => Self::Signer(fault),
+            ClassifiedFailure::Pipeline { stage, detail } => Self::Build { stage, detail },
+        }
+    }
+}
+
+// Store and wire errors the bond pipeline renders. They are not signer
+// faults. Named here, beside the constructor, so the error module does not
+// depend on the stores that already depend on it.
+crate::engine::error::pipeline_detail!(
+    crate::engine::pscan::start::WalletFilePendingStoreError,
+    crate::engine::pscan::start::WalletFilePScanStoreError,
+    crate::engine::pscan::block_source::BlockSourceError,
+    shekyl_archival_retention::EmissionWireError,
+);
+
+impl PipelineFailure for BondAssemblyError {
+    fn carry(self) -> CarriedFailure {
+        match self {
+            Self::Signer(fault) => CarriedFailure {
+                fault: Some(fault),
+                detail: fault.to_string(),
+            },
+            other => CarriedFailure {
+                fault: None,
+                detail: other.to_string(),
+            },
         }
     }
 }

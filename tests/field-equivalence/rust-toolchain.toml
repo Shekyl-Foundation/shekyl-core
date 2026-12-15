@@ -1,0 +1,4 @@
+# The workspace toolchain (rust/rust-toolchain.toml): the comparison is of the code the
+# workspace builds, under the compiler it builds with.
+[toolchain]
+channel = "1.97.1"

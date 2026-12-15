@@ -7,19 +7,22 @@
 //!
 //! A hashed form is one job on the seed its claims name ([`Pow::run`]):
 //! the job borrows that seed's cache and one permit for the form, and the
-//! hasher builds the cache when it is not warm. An alternative is gated
-//! before any job is asked for. A switch forms its plan through
-//! [`form_plan`], one cache per run of blocks under the same seed.
+//! hasher builds the cache when it is not warm. A judged form, a block
+//! whose header chain sync already proved, hashes nothing and holds one
+//! `Chain` permit for the form and no cache ([`Pow::hold_permit`];
+//! `OWNERSHIP_ROUND.md` `OW-R7`). An alternative is gated before any job
+//! is asked for. A switch forms its plan through [`form_plan`], one cache
+//! per run of blocks under the same seed.
 //!
 //! # One form of a span waits at a time
 //!
-//! A job that is not yet granted occupies a blocking thread while it
-//! waits for its cache and its permit. The span sends no further form
-//! until the previous one's job was granted, so each span has at most one
-//! ungranted form on a thread. Granted forms hold a permit, so there are
-//! at most as many of them as the budget has permits. The node sizes the
-//! blocking pool from those two bounds (`shekyl-node`, *Blocking
-//! threads*).
+//! A form that is not yet granted occupies a blocking thread while it
+//! waits for its permit, and a hashed one for its cache. The span sends no
+//! further form until the previous one was granted, so each span has at
+//! most one ungranted form on a thread. Granted forms, hashed or judged,
+//! hold a permit, so there are at most as many of them as the budget has
+//! permits. The node sizes the blocking pool from those two bounds
+//! (`shekyl-node`, *Blocking threads*).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,12 +31,14 @@ use std::sync::Arc;
 use kameo::error::SendError;
 use shekyl_archival_retention::BundleBody;
 use shekyl_chain_rules::{
-    form, form_judged, Candidate, CenRow, Fault, FormAttempt, FormClaims, HeaderJudged, HeaderView,
-    InvalidBlock, StatelessPass, StructurallyValid, Tip,
+    form, form_judged, Candidate, CenRow, FormAttempt, FormClaims, HeaderJudged, InvalidBlock,
+    StructurallyValid,
 };
-use shekyl_chain_store::store::{AltCannot, ChainStore, SnapshotView, StoreCannot, StoreError};
+use shekyl_chain_store::store::{AltCannot, ChainStore, StoreCannot, StoreError};
 use shekyl_hasher::Class;
-use shekyl_mempool::{stateless, Admission, Duplicate, Pool, PoolFault};
+use shekyl_mempool::owner::CarriedAnswer;
+use shekyl_mempool::owner::PoolRow;
+use shekyl_mempool::{Admission, Duplicate};
 use shekyl_types::archival::BundleReferences;
 use shekyl_types::{BlockHash, BlockHeight};
 use shekyl_wire::{Block, Transaction};
@@ -75,14 +80,6 @@ pub(super) enum Carried {
     Alt(BlockHash),
     /// Bodies in hand.
     Bodies(Vec<Transaction>),
-}
-
-/// Why preparing those bodies stopped before the pool lock.
-enum PrepFault {
-    /// The chain store could not be read.
-    Store(StoreError),
-    /// The chain view faulted while step 1 ran.
-    Chain(Fault<StoreError>),
 }
 
 /// What one step of a span leaves for the rest of it.
@@ -157,12 +154,12 @@ enum Assembly {
 
 /// The candidate for `parsed`: its listed bodies in listed order, then any
 /// carried body the list does not name. A listed body the arrival did not
-/// carry is resolved from the bodies `pool` shows, and only those: a stem
-/// transaction the pool holds counts as missing. The bundle bodies are
-/// [`bundle_bodies`]'.
+/// carry is resolved from the bodies the pool shows (`shown`, the owner's
+/// shown read), and only those: a stem transaction the pool holds counts as
+/// missing. The bundle bodies are [`bundle_bodies`]'.
 fn assemble(
     parsed: &Parsed,
-    pool: Option<&Pool>,
+    shown: Option<&[PoolRow]>,
     store: &ChainStore,
 ) -> Result<Candidate, Assembly> {
     let mut carried: Vec<Option<&Transaction>> = parsed.bodies.iter().map(Some).collect();
@@ -173,7 +170,13 @@ fn assemble(
             .iter_mut()
             .find(|slot| slot.is_some_and(|tx| tx.txid_parts().hash == *txid))
             .and_then(Option::take);
-        match found.or_else(|| pool.and_then(|pool| pool.shown_body(txid))) {
+        match found.or_else(|| {
+            shown.and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.shown && row.id == *txid)
+                    .map(|row| &*row.tx)
+            })
+        }) {
             Some(tx) => listed.push(tx.clone()),
             None => missing.push(index),
         }
@@ -271,11 +274,13 @@ where
         }
         return;
     }
+    // What the pool shows, read once for the whole queue.
+    let shown = shared.shown_rows().await;
     while let Some(front) = queue.pop_front() {
         if shared.stopping() {
             return;
         }
-        let candidate = match assemble(&front, shared.shown_pool().as_deref(), &shared.store) {
+        let candidate = match assemble(&front, shown.as_deref(), &shared.store) {
             Ok(candidate) => candidate,
             Err(Assembly::MissingTxs(indices)) => {
                 let hash = front.hash();
@@ -308,9 +313,7 @@ where
                     if next.block.header.previous != run[run.len() - 1].0.hash() {
                         break;
                     }
-                    let Ok(next_candidate) =
-                        assemble(next, shared.shown_pool().as_deref(), &shared.store)
-                    else {
+                    let Ok(next_candidate) = assemble(next, shown.as_deref(), &shared.store) else {
                         break;
                     };
                     let next = queue.pop_front().expect("peeked");
@@ -340,13 +343,12 @@ where
 /// A block's `form`, or nothing when the run was abandoned before it began.
 type Formed<F> = Result<Result<StructurallyValid, InvalidBlock>, F>;
 
-/// A form that was started: its answer, and for a hashed form the signal
-/// that its job was granted. A judged form waits for nothing, so it has no
-/// signal. A signal dropped unfired is a job that was never granted: the
-/// service is stopping.
+/// A form that was started: its answer, and the signal that its job or
+/// its permit was granted. A signal dropped unfired is a form that was
+/// never granted: the service is stopping.
 struct Forming<F> {
     answer: tokio::task::JoinHandle<Option<Formed<F>>>,
-    granted: Option<oneshot::Receiver<()>>,
+    granted: oneshot::Receiver<()>,
 }
 
 /// `form` one block on a blocking thread, as one job on its claimed seed:
@@ -392,38 +394,53 @@ fn spawn_form<P: Pow>(
     });
     Forming {
         answer,
-        granted: Some(was_granted),
+        granted: was_granted,
     }
 }
 
-/// `form_judged` one bound block on a blocking thread. It does not hash, so
-/// it asks for no job: the proof inside `judged` is the one chain sync's
-/// executor paid for (CS2-Q1). Its time goes to `metrics`, when the
-/// service has a sink.
-fn spawn_form_judged<F>(
+/// `form_judged` one bound block on a blocking thread, under one `Chain`
+/// permit held for the life of the form (`OWNERSHIP_ROUND.md` `OW-R7`).
+/// It does not hash, so it asks for no cache: the proof inside `judged`
+/// is the one chain sync's executor paid for (CS2-Q1). Its signatures and
+/// proofs keep a core busy all the same, so it takes a permit and sends
+/// the same signal a hashed form does, and a span paces it (module docs).
+/// Its time goes to `metrics`, when the service has a sink. The answer is
+/// `None` when the form was abandoned, or the service stopped before the
+/// permit was granted.
+fn spawn_form_judged<P: Pow>(
+    shared: &Arc<Shared<P>>,
     candidate: Candidate,
     judged: Box<HeaderJudged>,
     claims: Claims,
     abandon: Arc<AtomicBool>,
-    metrics: Option<Arc<crate::metrics::Metrics>>,
-) -> tokio::task::JoinHandle<Option<Formed<F>>>
-where
-    F: Send + 'static,
-{
-    tokio::task::spawn_blocking(move || {
-        if abandon.load(Ordering::Acquire) {
-            return None;
-        }
-        let started = std::time::Instant::now();
-        let verdict = form_judged(candidate, &judged, &claims.references, &claims.network);
-        if let Some(metrics) = &metrics {
-            metrics.block_formed(started.elapsed());
-        }
-        if verdict.is_err() {
-            abandon.store(true, Ordering::Release);
-        }
-        Some(Ok(verdict))
-    })
+) -> Forming<P::Fault> {
+    let pow = Arc::clone(shared.pow());
+    let stop = Arc::clone(shared.stop_flag());
+    let metrics = shared.metrics.clone();
+    let (granted, was_granted) = oneshot::channel();
+    let answer = tokio::task::spawn_blocking(move || {
+        pow.hold_permit(Class::Chain, &stop, || {
+            let _span_may_send_its_next_form = granted.send(());
+            if abandon.load(Ordering::Acquire) {
+                return None;
+            }
+            let _forming = metrics.as_deref().map(crate::metrics::Metrics::judged_form);
+            let started = std::time::Instant::now();
+            let verdict = form_judged(candidate, &judged, &claims.references, &claims.network);
+            if let Some(metrics) = &metrics {
+                metrics.block_formed(started.elapsed());
+            }
+            if verdict.is_err() {
+                abandon.store(true, Ordering::Release);
+            }
+            Some(Ok(verdict))
+        })
+        .flatten()
+    });
+    Forming {
+        answer,
+        granted: was_granted,
+    }
 }
 
 /// What one form returned.
@@ -452,8 +469,9 @@ fn formed_one<F>(formed: Option<Formed<F>>, stopped: impl Fn(&F) -> bool) -> For
     }
 }
 
-/// Start the arrival's form. A judged proof asks for no job. A hashed one
-/// is one job of its class on its claimed seed.
+/// Start the arrival's form. A judged proof holds one `Chain` permit and
+/// asks for no cache. A hashed one is one job of its class on its claimed
+/// seed.
 fn begin_form<P: Pow>(
     shared: &Arc<Shared<P>>,
     proof: Proof,
@@ -462,10 +480,7 @@ fn begin_form<P: Pow>(
     abandon: Arc<AtomicBool>,
 ) -> Forming<P::Fault> {
     match proof {
-        Proof::Judged(judged) => Forming {
-            answer: spawn_form_judged(candidate, judged, claims, abandon, shared.metrics.clone()),
-            granted: None,
-        },
+        Proof::Judged(judged) => spawn_form_judged(shared, candidate, judged, claims, abandon),
         Proof::Hash { class } => spawn_form(shared, class, candidate, claims, abandon),
     }
 }
@@ -523,12 +538,11 @@ where
                         let _unread = sender.send(formed);
                     }
                 }));
-                // The next form is sent once this one's job was granted. A
-                // signal dropped unfired is a job that never was: a stop.
-                if let Some(granted) = granted {
-                    if granted.await.is_err() {
-                        break;
-                    }
+                // The next form is sent once this one's job or permit was
+                // granted. A signal dropped unfired is a form that never
+                // was: a stop.
+                if granted.await.is_err() {
+                    break;
                 }
             }
             for form in forming {
@@ -903,13 +917,14 @@ fn settled(offered: Offered) -> Result<Reply, Carry> {
 }
 
 /// The reply for a switch's outcome. `Err` hands back the landed switch,
-/// whose returned bodies the caller offers first.
+/// whose returned bodies the caller offers first; boxed, since it carries
+/// every promoted block's facts.
 ///
 /// Past the cap and below the floor are proven outcomes:
 /// [`Reply::CannotFollow`] (DX-Q2 item 8).
-fn switch_reply(switched: Switched) -> Result<Reply, crate::connector::SwitchDone> {
+fn switch_reply(switched: Switched) -> Result<Reply, Box<crate::connector::SwitchDone>> {
     match switched {
-        Switched::Done(done) => Err(done),
+        Switched::Done(done) => Err(Box::new(done)),
         Switched::Refused {
             at, hash, refused, ..
         } => Ok(Reply::PromotionRefused { at, hash, refused }),
@@ -957,8 +972,8 @@ fn refuse(arrival: Parsed, refused: InvalidBlock) -> Next {
 }
 
 /// Carry out a switch an arrival made due. The plan is formed through
-/// [`form_plan`]: one cache per run of blocks under the same seed, and
-/// none for a run whose hashes are all on record. `None` when the service
+/// [`form_plan`]: one `Chain` permit a block, one cache per run of blocks
+/// under the same seed, and none for a block whose hash is on record. `None` when the service
 /// stopped or failed.
 async fn carry_out<P: Pow>(
     shared: &Arc<Shared<P>>,
@@ -1035,107 +1050,82 @@ async fn form_switch<P: Pow>(
         .expect("the plan's forming does not panic")
 }
 
-/// Offer carried bodies to the pool. Step 1 runs before the pool lock.
-/// A tip that moved parks the bodies for the follower. A pool-file fault
-/// retires the pool and leaves block ingest running. A chain fault stops
-/// the service.
+/// Offer carried bodies to the pool, through its owner, which runs their
+/// step 1 on the chain's lane and parks a body whose tip moved for its next
+/// reconcile. A chain fault in the pool's judgement stops the service.
+/// Bodies the pool admitted or showed, or parked, wake the attendant: the
+/// posted job is rebuilt (Q9) and the parked bodies are judged at its
+/// reconcile.
 pub(super) async fn offer_carried<P>(shared: &Arc<Shared<P>>, carried: Carried)
 where
     P: Pow,
 {
-    if !shared.pool_is_live() {
+    let Some(node) = shared.node_door().cloned() else {
         return;
-    }
-    let prepared = match prepare_carried(shared, carried).await {
+    };
+    let bodies = match load_carried(shared, carried).await {
         Ok(None) => return,
-        Ok(Some(prepared)) => prepared,
-        Err(PrepFault::Store(e)) => return shared.fail(e.into()),
-        Err(PrepFault::Chain(fault)) => {
-            return shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-        }
+        Ok(Some(bodies)) => bodies,
+        Err(e) => return shared.fail(e.into()),
     };
-    let bodies: Vec<Transaction> = prepared.iter().map(|(tx, _)| tx.clone()).collect();
-    let done = super::with_pool(shared, move |pool, _, view, rule_set, policy, now| {
-        pool.offer_prepared(prepared, now, view, rule_set, policy)
-    })
-    .await;
-    let offers = match done {
-        None => return,
-        Some(Err(e)) => return shared.fail(e.into()),
-        Some(Ok(offers)) => offers,
+    let Some(wait) = node.carried(bodies) else {
+        return;
     };
-    // A returned body the pool now shows is a shown-set change the relay's
-    // hook never sees (it came from a block, not a submit), and its
-    // admission judged at the tip the pop left, which the pool's work order
-    // keeps behind the heavier tip it last judged at: the attendant's
-    // reconcile re-judges at this tip and the next build lists it. Without
-    // the wake the posted job stayed the one built before the return, and a
-    // `dev_block_generate` after a pop waited on it for ever.
-    let shown_changed = offers.admissions.iter().any(|(_, admission)| {
+    let Some(answer) = super::ask(wait).await else {
+        return;
+    };
+    match carried_outcome(answer) {
+        Err(fault) => shared.fail(fault),
+        Ok(true) => shared.shown_changed(),
+        Ok(false) => {}
+    }
+}
+
+/// What the pool's answer to carried bodies asks of the service: a chain
+/// fault stops it, and a shown-set change or a parked body wakes the tip
+/// follower (`Ok(true)`).
+///
+/// A returned body the pool now shows is a shown-set change, and its
+/// admission judged at the tip the pop left, which the pool's work order
+/// keeps behind the heavier tip it last judged at: the attendant's
+/// reconcile re-judges at this tip and the next build lists it. Without the
+/// wake the posted job stayed the one built before the return, and a
+/// `dev_block_generate` after a pop waited on it for ever.
+fn carried_outcome<F>(answer: CarriedAnswer) -> Result<bool, ServiceFault<F>> {
+    if let Some((_, fault)) = answer.offers.faults.into_iter().next() {
+        return Err(ServiceFault::Pool(fault));
+    }
+    let shown_changed = answer.offers.admissions.iter().any(|(_, admission)| {
         matches!(
             admission,
             Admission::Admitted { .. } | Admission::Duplicate(Duplicate::InPool)
         )
     });
-    let division = super::window::divide_pool_faults(offers.faults, &bodies);
-    if let Some(fault) = division.chain {
-        return shared.fail(ServiceFault::Pool(PoolFault::Chain(fault)));
-    }
-    if let Some(store) = division.file {
-        return shared.pool_dead(&store);
-    }
-    if !division.parked.is_empty() {
-        shared.hand_pending(division.parked);
-    } else if shown_changed {
-        shared.shown_changed();
-    }
+    Ok(shown_changed || !answer.parked.is_empty())
 }
 
-/// One carried body's step 1, computed before the pool lock.
-type PreparedStep1 = Vec<(Transaction, Result<StatelessPass, InvalidBlock>)>;
-
-/// Step 1 for `carried`, against the chain, with the pool unlocked. `None`
-/// when an alternative's bodies are no longer stored.
-async fn prepare_carried<P>(
+/// The bodies `carried` names: in hand, or an alternative's stored bodies.
+/// `None` when an alternative's bodies are no longer stored.
+async fn load_carried<P>(
     shared: &Arc<Shared<P>>,
     carried: Carried,
-) -> Result<Option<PreparedStep1>, PrepFault>
+) -> Result<Option<Vec<Transaction>>, StoreError>
 where
     P: Pow,
 {
-    let store = Arc::clone(&shared.store);
-    let rules = shared.rules;
-    tokio::task::spawn_blocking(move || prepare_blocking(&store, rules, carried))
-        .await
-        .expect("preparing carried bodies does not panic")
-}
-
-fn prepare_blocking(
-    store: &shekyl_chain_store::store::ChainStore,
-    rules: crate::schedule::ChainRules,
-    carried: Carried,
-) -> Result<Option<PreparedStep1>, PrepFault> {
-    let snap = store.begin_read().map_err(PrepFault::Store)?;
-    let bodies = match carried {
-        Carried::Alt(block) => match snap.alt_block_bodies(&block).map_err(PrepFault::Store)? {
-            Some(stored) => stored.into_transactions(),
-            None => return Ok(None),
-        },
-        Carried::Bodies(bodies) => bodies,
+    let block = match carried {
+        Carried::Bodies(bodies) => return Ok(Some(bodies)),
+        Carried::Alt(block) => block,
     };
-    let view = SnapshotView::new(&snap);
-    let tip = HeaderView::tip(&view)
-        .map_err(Fault::View)
-        .map_err(PrepFault::Chain)?;
-    let rule_set = rules.in_force(Tip::connecting_height(tip.as_ref()));
-    let mut prepared = Vec::with_capacity(bodies.len());
-    for tx in bodies {
-        match stateless(&tx, &view, &rule_set, &rules.trust().network_id(), None) {
-            Ok(step1) => prepared.push((tx, step1)),
-            Err(fault) => return Err(PrepFault::Chain(fault)),
-        }
-    }
-    Ok(Some(prepared))
+    let store = Arc::clone(&shared.store);
+    tokio::task::spawn_blocking(move || {
+        let snap = store.begin_read()?;
+        Ok(snap
+            .alt_block_bodies(&block)?
+            .map(shekyl_chain_store::codec::AltBodies::into_transactions))
+    })
+    .await
+    .expect("reading an alternative's bodies does not panic")
 }
 
 /// A connector reply's error without the message type: the handler's
@@ -1190,6 +1180,84 @@ mod tests {
     use super::*;
     use crate::connector::PopBeyondReorgCap;
     use shekyl_types::BlockCount;
+
+    /// The pool's answer to carried bodies: `admissions`, one chain fault
+    /// if `fault`, and `parked`.
+    fn carried(admissions: Vec<Admission>, fault: bool, parked: usize) -> CarriedAnswer {
+        let id = |n: u8| shekyl_types::TxHash::from_bytes([n; 32]);
+        CarriedAnswer {
+            offers: shekyl_mempool::Offers {
+                admissions: admissions
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, admission)| (id(u8::try_from(n).expect("few")), admission))
+                    .collect(),
+                faults: if fault {
+                    vec![(
+                        id(0xF0),
+                        shekyl_mempool::PoolFault::Chain(shekyl_chain_rules::Fault::View(
+                            shekyl_chain_store::store::StoreError::Cannot(
+                                shekyl_chain_store::store::StoreCannot::SchemaVersionAbsent,
+                            ),
+                        )),
+                    )]
+                } else {
+                    Vec::new()
+                },
+            },
+            parked: (0..parked)
+                .map(|n| id(0xA0 + u8::try_from(n).expect("few")))
+                .collect(),
+        }
+    }
+
+    /// A chain fault in the pool's judgement of carried bodies stops the
+    /// service, whatever else the answer holds; a body the pool now shows,
+    /// or one it parked, wakes the tip follower; a refusal alone does not.
+    /// Red edits: drop the fault arm; wake on nothing; wake on everything.
+    #[test]
+    fn a_chain_fault_in_carried_judgement_stops_the_service() {
+        let admitted = || Admission::Admitted {
+            evicted: Vec::new(),
+        };
+        assert!(matches!(
+            carried_outcome::<()>(carried(vec![admitted()], true, 1)),
+            Err(ServiceFault::Pool(shekyl_mempool::PoolFault::Chain(_)))
+        ));
+        assert_eq!(
+            carried_outcome::<()>(carried(vec![admitted()], false, 0)).ok(),
+            Some(true),
+            "shown"
+        );
+        assert_eq!(
+            carried_outcome::<()>(carried(
+                vec![Admission::Duplicate(Duplicate::InPool)],
+                false,
+                0
+            ))
+            .ok(),
+            Some(true),
+            "already held, now shown"
+        );
+        assert_eq!(
+            carried_outcome::<()>(carried(Vec::new(), false, 1)).ok(),
+            Some(true),
+            "parked"
+        );
+        assert_eq!(
+            carried_outcome::<()>(carried(
+                vec![
+                    Admission::PoolFull,
+                    Admission::Duplicate(Duplicate::OnChain)
+                ],
+                false,
+                0
+            ))
+            .ok(),
+            Some(false),
+            "nothing shown"
+        );
+    }
 
     fn beyond() -> PopBeyondReorgCap {
         PopBeyondReorgCap {
