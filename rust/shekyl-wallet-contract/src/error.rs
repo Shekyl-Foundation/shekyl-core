@@ -344,7 +344,7 @@ wallet_rpc_error_codes! {
     /// "This computer"'s node runs as a service, which a wallet reaches
     /// over the enrolled channel. Nothing was dialled.
     DaemonIsAService = -29214 => "DAEMON_IS_A_SERVICE",
-    /// Enroll this wallet on your node with: shekyl-cli --network the wallet's network rpc client add the client fingerprint wallet
+    /// Enroll this wallet on your node with: shekyl-cli rpc client add the client fingerprint wallet, --network before rpc naming the wallet's network unless it is mainnet
     ChannelNotEnrolled = -29215 => "CHANNEL_NOT_ENROLLED",
     /// The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
     ChannelNotTheDaemon = -29216 => "CHANNEL_NOT_THE_DAEMON",
@@ -366,7 +366,7 @@ wallet_rpc_error_codes! {
     ChannelLocal = -29224 => "CHANNEL_LOCAL",
     /// The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
     ChannelBudget = -29225 => "CHANNEL_BUDGET",
-    /// The node revoked this client's enrollment. Enroll it again with: shekyl-cli --network the wallet's network rpc client add the client fingerprint wallet
+    /// The node revoked this client's enrollment. Enroll it again with: shekyl-cli rpc client add the client fingerprint wallet, --network before rpc naming the wallet's network unless it is mainnet
     ChannelRevoked = -29226 => "CHANNEL_REVOKED",
     /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
     ChannelRuntimeGone = -29227 => "CHANNEL_RUNTIME_GONE",

@@ -13,7 +13,7 @@
 # With --rpc-client-fingerprint, once the service answers, the installer
 # enrolls that fingerprint with the wallet preset (RT-W14 D4): a wallet on
 # this computer prints its fingerprint with
-# `shekyl-cli --network <network> rpc key show`, run as the wallet's account. The
+# `shekyl-cli [--network <network>] rpc key show`, run as the wallet's account. The
 # installer never makes or reads anyone's key. A fingerprint the node
 # already holds is left with the ceiling it has. A failed enrollment leaves
 # the service running, exits 3 and prints the command that enrolls it.
@@ -339,13 +339,17 @@ case "$network" in
 mainnet | testnet | stagenet) ;;
 *) die "$network is not a network this installs: mainnet, testnet or stagenet" ;;
 esac
+# The command a person types, as shekyl-cli's own lines spell it: mainnet
+# is its default, so --network is left out there and named on any other.
+cli_line="shekyl-cli"
+[ "$network" = mainnet ] || cli_line="shekyl-cli --network $network"
 # A fingerprint is 64 hexadecimal digits, checked before anything changes.
 # An empty value was still given, so it is refused rather than skipped.
 if [ "$given" -eq 1 ]; then
 	case "$fingerprint" in
-	*[!0-9a-fA-F]*) die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli --network $network rpc key show prints" ;;
+	*[!0-9a-fA-F]*) die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as $cli_line rpc key show prints" ;;
 	esac
-	[ "${#fingerprint}" -eq 64 ] || die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as shekyl-cli --network $network rpc key show prints"
+	[ "${#fingerprint}" -eq 64 ] || die "$fingerprint is not a fingerprint: 64 hexadecimal digits, as $cli_line rpc key show prints"
 	# The node lists fingerprints in lower case.
 	fingerprint="$(printf '%s' "$fingerprint" | tr 'A-F' 'a-f')"
 fi
@@ -585,11 +589,11 @@ swapping=""
 rm -rf "$home.old"
 echo "shekyld-install: $label started; its log is /var/log/shekyl/$network/shekyld.log"
 
-enroll_command="sudo shekyl-cli --network $network rpc client add ${fingerprint:-<fingerprint>} wallet"
+enroll_command="sudo $cli_line rpc client add ${fingerprint:-<fingerprint>} wallet"
 if [ -z "$fingerprint" ]; then
 	echo "shekyld-install: no one is enrolled. As the wallet's account, print its fingerprint with" \
-		"shekyl-cli --network $network rpc key show" \
-		"(shekyl-cli --network $network rpc key create makes the key if there is none);" \
+		"$cli_line rpc key show" \
+		"($cli_line rpc key create makes the key if there is none);" \
 		"enroll it with: $enroll_command"
 	exit 0
 fi
@@ -625,7 +629,7 @@ done
 case "$enrolled" in
 *"$fingerprint"*)
 	echo "shekyld-install: $fingerprint was already enrolled; its ceiling is as it" \
-		"was (shekyl-cli --network $network rpc client set changes it)"
+		"was ($cli_line rpc client set changes it)"
 	exit 0
 	;;
 esac

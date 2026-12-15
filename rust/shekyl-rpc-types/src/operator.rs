@@ -7,16 +7,19 @@
 //! so every program spells a command the same way and names its network
 //! the same way (`INPUT_GRAMMAR.md` IG-Q87).
 //!
-//! `shekyl-cli` acts on mainnet unless `--network` names another network.
-//! A command written out without the network sends a testnet or stagenet
-//! operator who runs it to mainnet's node, keys or service. A command has
-//! two renderings, and which one a program prints depends on who reads it:
+//! `shekyl-cli` acts on [`DEFAULT_NETWORK`], mainnet, unless `--network`
+//! names another network. A command written out without the network sends
+//! a testnet or stagenet operator who runs it to mainnet's node, keys or
+//! service; a command that names mainnet makes the line most people type
+//! longer than it needs to be. A command has two renderings, and which one
+//! a program prints depends on who reads it:
 //!
-//! - [`Command::invocation`] is a whole line, `shekyl-cli --network
-//!   <network> ...`, for a reader who has no invocation in hand: the node's
-//!   operator, an administrator, another account, a GUI's user, a fresh
-//!   terminal. The network is always named, mainnet included, so one
-//!   spelling serves every network with no branch on which one it is.
+//! - [`Command::invocation`] is a whole line for a reader who has no
+//!   invocation in hand: the node's operator, an administrator, another
+//!   account, a GUI's user, a fresh terminal. It leaves `--network` out on
+//!   mainnet, as the reader would, and names every other network:
+//!   `shekyl-cli rpc key create`, `shekyl-cli --network testnet rpc key
+//!   create`.
 //! - [`Command::words`] is the command's words alone, for a reply to the
 //!   reader's own run: the run's options already chose the network and the
 //!   target, and the reader gives these words with those options (in a
@@ -33,6 +36,11 @@ use crate::Network;
 
 /// The program every printed command is typed to.
 pub const PROGRAM: &str = "shekyl-cli";
+
+/// The network [`PROGRAM`] runs on when `--network` is not given: its
+/// `network` row's default, what its `--help` and `help` say first, and the
+/// one network a whole line leaves `--network` out on.
+pub const DEFAULT_NETWORK: Network = Network::Mainnet;
 
 /// The placeholder for a client's fingerprint the reader fills in.
 pub const FINGERPRINT: &str = "<fingerprint>";
@@ -178,11 +186,16 @@ impl Command<'_> {
         }
     }
 
-    /// The whole line on `network`: `shekyl-cli --network <network>`, the
-    /// command's options, then its words.
+    /// The whole line on `network`: `shekyl-cli`, `--network <network>`
+    /// unless `network` is [`DEFAULT_NETWORK`], the command's options, then
+    /// its words.
     #[must_use]
     pub fn invocation(&self, network: Network) -> String {
-        let mut line = format!("{PROGRAM} --network {network}");
+        let mut line = PROGRAM.to_owned();
+        if network != DEFAULT_NETWORK {
+            line.push_str(" --network ");
+            line.push_str(network.name());
+        }
         let options = self.options();
         if !options.is_empty() {
             line.push(' ');
@@ -259,7 +272,8 @@ mod tests {
     use super::*;
 
     /// The one place the spelling is pinned: every other test reads the
-    /// owner.
+    /// owner. Mainnet, the default, is left out; every other network is
+    /// named.
     #[test]
     fn a_line_names_the_program_the_network_and_the_words() {
         let fingerprint = "ab".repeat(32);
@@ -272,7 +286,11 @@ mod tests {
         );
         assert_eq!(
             Command::KeyCreate.invocation(Network::Mainnet),
-            "shekyl-cli --network mainnet rpc key create"
+            "shekyl-cli rpc key create"
+        );
+        assert_eq!(
+            Command::WalletCreateFromFiles { name: NAME }.invocation(Network::Mainnet),
+            "shekyl-cli --wallet-password-file <path> wallet create <name> --mnemonic-file <path>"
         );
         assert_eq!(
             Command::WalletCreateFromFiles { name: NAME }.invocation(Network::Stagenet),

@@ -51,8 +51,9 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
     );
     assert!(said.ends_with(&format!("{ENROLLEE} is enrolled as a wallet.")));
 
-    // Every network, mainnet included: the lines are the owner's, whole,
-    // since the wallet's account and the administrator run them on their own.
+    // Every network: the lines are the owner's, whole (`--network` left out
+    // on mainnet, named on any other), since the wallet's account and the
+    // administrator run them on their own.
     for network in Network::ALL {
         let ended = installed(network, &plan(), None, Ok(Report::default()), |_| {
             unreachable!("no fingerprint, no enrollment")

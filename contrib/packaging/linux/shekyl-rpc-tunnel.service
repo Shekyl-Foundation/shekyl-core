@@ -23,7 +23,7 @@ StartLimitBurst=3
 # root:shekyl-tunnel 0640: the tunnel reads them and cannot write them.
 #
 #   write the node's bundle (on the node,
-#     `shekyl-cli --network <network> rpc bundle show`) and the
+#     `shekyl-cli [--network <network>] rpc bundle show`) and the
 #     configuration: daemon-endpoint, daemon-bundle-file =
 #     "/etc/shekyl-tunnel/node.bundle", and listen, a loopback address and
 #     port; rpc-grant if the default `view` is not what the consumers need
@@ -35,7 +35,7 @@ StartLimitBurst=3
 #       --config-file /etc/shekyl-tunnel/shekyl-rpc-tunnel.toml \
 #       --rpc-key-file /var/lib/shekyl-tunnel/rpc-shekyl-rpc-tunnel.key
 #     (prints the fingerprint; enroll it on the node with
-#      `shekyl-cli --network <network> rpc client add FINGERPRINT --ceiling GRANT`,
+#      `shekyl-cli [--network <network>] rpc client add FINGERPRINT --ceiling GRANT`,
 #      one --ceiling per grant)
 #   systemctl enable --now shekyl-rpc-tunnel
 #

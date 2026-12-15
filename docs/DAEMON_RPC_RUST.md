@@ -283,7 +283,7 @@ disclose `0`, matching the other peer/connection fields).
 
 ```bash
 shekyld                        # Axum on 11029
-shekyld --testnet              # Axum on 12029
+shekyld --network testnet      # Axum on 12029
 ```
 
 ### Port Mapping

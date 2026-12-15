@@ -96,8 +96,9 @@ const ROWS: &[Row] = &[
 ];
 
 /// The network a run is on when `--network` is not given: the network row's
-/// default, and what `--help` and `help` say it is.
-pub const DEFAULT_NETWORK: Network = Network::Mainnet;
+/// default, and what `--help` and `help` say it is. The command owner holds
+/// it, because the lines it prints leave `--network` out on this network.
+pub use shekyl_rpc_types::operator::DEFAULT_NETWORK;
 
 /// The note `--help` prints above the options. The network comes first:
 /// most people never give `--network`, and the few who do need to know
