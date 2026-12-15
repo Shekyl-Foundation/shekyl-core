@@ -23,7 +23,7 @@ use shekyl_rpc_transport::channel::{socks5h_url, PeerRoute, RemoteNode};
 
 use crate::auth::{AuthConfig, BasicCredential};
 use crate::server::{tcp_listen_posture, ListenAddr, ServerConfig, TOR_FILE_OPTION};
-use crate::table::TABLE;
+use crate::table::{DEFAULT_LISTEN, TABLE};
 use crate::tenant::DaemonTarget;
 
 /// What this run of the server does.
@@ -89,7 +89,8 @@ where
         return Ok(Action::Version);
     }
     let verify = given("config-verify");
-    let loaded = load_table(&TABLE, TABLE.binary, cli, platform)?;
+    let mut loaded = load_table(&TABLE, TABLE.binary, cli, platform)?;
+    derive_listen(&mut loaded.resolved);
     let effective = effective_configuration(&TABLE, &loaded.resolved, &loaded.config_file);
     let stdin_is_terminal = std::io::stdin().is_terminal();
     let built = build(
@@ -268,13 +269,32 @@ fn open_at_start_of(
     (Some(OpenAtStart { name, password }), Some(folder))
 }
 
+/// `rpc-listen`'s derived default: [`DEFAULT_LISTEN`] when neither it nor
+/// `rpc-socket-file` is set, and nothing beside a socket file, which is
+/// listened on in its place. Filled in before the effective configuration
+/// is said, so the line names only the listener the server binds.
+fn derive_listen(resolved: &mut Resolved) {
+    if resolved.get("rpc-listen").is_some() || resolved.get("rpc-socket-file").is_some() {
+        return;
+    }
+    // The row's own kind reads it, as a given value is read; a test holds
+    // that it reads.
+    if let Some(Ok(value)) = TABLE
+        .row("rpc-listen")
+        .map(|row| row.kind.parse_text(DEFAULT_LISTEN))
+    {
+        resolved
+            .values
+            .insert("rpc-listen", (value, Source::Default));
+    }
+}
+
 fn listen_of(resolved: &Resolved, faults: &mut Vec<Diagnostic>) -> Option<ListenAddr> {
-    let named = !matches!(resolved.source("rpc-listen"), None | Some(Source::Default));
     match (
         path_of(resolved, "rpc-socket-file"),
         resolved.get("rpc-listen"),
     ) {
-        (Some(_), Some(_)) if named => {
+        (Some(_), Some(_)) => {
             faults.push(
                 Diagnostic::new(Code::ValueConflict, Source::Cli)
                     .option("rpc-listen")
@@ -490,6 +510,13 @@ mod tests {
         assert!(loaded.logging.file_sink.is_none(), "no file unless named");
         assert_eq!(loaded.logging.directive.as_str(), "warn");
         assert!(loaded.effective.starts_with("effective configuration: "));
+        assert!(
+            loaded
+                .effective
+                .contains(&format!("rpc-listen={DEFAULT_LISTEN} (default)")),
+            "{}",
+            loaded.effective
+        );
     }
 
     /// An absolute path on this platform, for a test that names a file.
@@ -691,12 +718,27 @@ mod tests {
     }
 
     /// A socket file replaces the default listen address, and a named listen
-    /// address beside it is a conflict.
+    /// address beside it is a conflict. The effective configuration names
+    /// only the socket.
     #[cfg(unix)]
     #[test]
     fn a_socket_file_replaces_the_default_listen_address() {
         let loaded = served(&["--rpc-socket-file", "/run/user/1000/w/rpc.sock"]);
         assert!(matches!(loaded.server.listen, ListenAddr::Uds(_)));
+        // The effective line names the socket alone: no TCP listener is
+        // bound, so none is said. Red edit: resolve the default beside it.
+        assert!(
+            !loaded.effective.contains("rpc-listen="),
+            "{}",
+            loaded.effective
+        );
+        assert!(
+            loaded
+                .effective
+                .contains("rpc-socket-file=/run/user/1000/w/rpc.sock (cli)"),
+            "{}",
+            loaded.effective
+        );
         assert_eq!(
             refused(&[
                 "--rpc-socket-file",
