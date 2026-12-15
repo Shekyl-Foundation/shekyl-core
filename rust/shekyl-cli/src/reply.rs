@@ -11,7 +11,9 @@
 //! one-shot has no session: its reply gives a whole line, rendered by
 //! [`shekyl_rpc_types::operator`] from this run's [`RunTarget`], so the line
 //! reaches what this run did. [`Replies::for_source`] is the one place the
-//! choice is made.
+//! choice is made. On Windows the line is a PowerShell line, for Windows
+//! PowerShell 5.1 and PowerShell 7; `cmd` is not supported (Rick,
+//! 2026-12-15).
 //!
 //! The target holds this run's resolved network, the configuration file it
 //! named, its wallet file or folder, wallet server, daemon target and

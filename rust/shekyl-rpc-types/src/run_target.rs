@@ -186,11 +186,12 @@ impl RunTarget {
 
 /// `path` as a line gives it: its own text, less any trailing separator
 /// that names nothing, the text's other separators kept as written. A
-/// quoted word that ends in a backslash has no spelling every Windows
-/// shell reads alike: `cmd` and Windows PowerShell 5.1 take `"C:\a b\\"`
-/// as `C:\a b\`, and PowerShell 7 passes both backslashes (measured on a
-/// Windows host). A separator is dropped only when the path's components
-/// stay the same without it, so a root (`/`, `C:\`) keeps its own.
+/// value with a space that ends in a backslash has no spelling both
+/// PowerShells pass alike: Windows PowerShell 5.1 puts it in double quotes
+/// on the program's command line without doubling that backslash, so the
+/// program reads `\"` as a quote in the value, and PowerShell 7 doubles
+/// it. A separator is dropped only when the path's components stay the
+/// same without it, so a root (`/`, `C:\`) keeps its own.
 fn path_text(path: &Path) -> Cow<'_, str> {
     let mut text = path.to_string_lossy();
     while let Some(shorter) = text.strip_suffix(std::path::is_separator) {
@@ -228,55 +229,30 @@ fn posix_word(value: &str) -> Cow<'_, str> {
     }
 }
 
-/// The characters a Windows shell reads inside double quotes: cmd expands
-/// `%NAME%`, and PowerShell expands `$name` and `$(...)` and escapes with a
-/// backtick.
-const WINDOWS_EXPANDED: [char; 3] = ['%', '$', '`'];
+/// The characters PowerShell reads as a single quote: the ASCII one and
+/// the typographic `‘`, `’`, `‚` and `‛`. Inside a single-quoted word each
+/// is doubled.
+const POWERSHELL_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
 
-/// [`word`] for Windows (Rick, 2026-12-15). A plain value is bare, unless
-/// it starts with `@`, which PowerShell reads as a splat. A value holding
-/// `%`, `$` or a backtick is in PowerShell's single quotes, inside which
-/// PowerShell 5.1 and 7 read nothing, a single quote doubled. No quoting is
-/// literal in both cmd and PowerShell; in cmd such a line fails, the single
-/// quotes reaching the program as part of the value, which then names no
-/// file, where double quotes would let cmd expand `%NAME%` into another
-/// path. A cmd operator (`&`, `|`, `<`, `>`) in such a value still ends
-/// cmd's command there. Any other value is in double quotes, which cmd and
-/// both PowerShells read alike, by the rule Windows programs split a
-/// command line by (`CommandLineToArgvW`): a double quote as `\"`, and the
-/// backslashes before a double quote, the closing one included, doubled,
-/// so `C:\a b\` stays one word that ends in its backslash.
-/// `tests/windows_shells.rs` runs each form through all three shells.
+/// [`word`] for Windows, whose lines are PowerShell lines, for Windows
+/// PowerShell 5.1 and PowerShell 7 alike; `cmd` is not supported (Rick,
+/// 2026-12-15). A plain value is bare. Any other value is in single quotes,
+/// inside which PowerShell reads nothing but a single quote, so each
+/// character PowerShell takes for one is doubled.
+/// `tests/windows_shells.rs` runs each form through both PowerShells.
 fn windows_word(value: &str) -> Cow<'_, str> {
-    if !value.is_empty() && !value.starts_with('@') && value.chars().all(|c| plain(c) || c == '\\')
-    {
+    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '\\') {
         return Cow::Borrowed(value);
     }
-    if value.contains(WINDOWS_EXPANDED) {
-        return Cow::Owned(format!("'{}'", value.replace('\'', "''")));
-    }
     let mut quoted = String::with_capacity(value.len() + 2);
-    quoted.push('"');
-    let mut backslashes = 0;
+    quoted.push('\'');
     for c in value.chars() {
-        if c == '\\' {
-            backslashes += 1;
-            continue;
+        if POWERSHELL_QUOTES.contains(&c) {
+            quoted.push(c);
         }
-        // Backslashes before a double quote are doubled, and the quote
-        // escaped; anywhere else they stand as they are.
-        let run = if c == '"' {
-            backslashes * 2 + 1
-        } else {
-            backslashes
-        };
-        quoted.extend(std::iter::repeat_n('\\', run));
         quoted.push(c);
-        backslashes = 0;
     }
-    // The closing quote is a double quote too.
-    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
-    quoted.push('"');
+    quoted.push('\'');
     Cow::Owned(quoted)
 }
 
@@ -340,20 +316,24 @@ mod tests {
         assert_eq!(posix_word("/a$HOME"), "'/a$HOME'");
         assert_eq!(posix_word(""), "''");
         assert_eq!(windows_word(r"C:\w\alice.wallet"), r"C:\w\alice.wallet");
-        assert_eq!(windows_word(r"C:\My Wallets"), r#""C:\My Wallets""#);
-        assert_eq!(windows_word(r"C:\a b\"), r#""C:\a b\\""#);
-        // What a Windows shell expands inside double quotes is in
-        // PowerShell's single quotes, a single quote doubled.
+        assert_eq!(windows_word(r"C:\a@b,c"), r"C:\a@b,c");
+        // Anything else is in PowerShell's single quotes, each character
+        // PowerShell reads as a single quote doubled.
+        assert_eq!(windows_word(r"C:\My Wallets"), r"'C:\My Wallets'");
+        assert_eq!(windows_word(r"C:\a b\"), r"'C:\a b\'");
         assert_eq!(windows_word(r"C:\100%"), r"'C:\100%'");
         assert_eq!(windows_word(r"C:\a$b c"), r"'C:\a$b c'");
+        assert_eq!(windows_word("$x&calc"), "'$x&calc'");
         assert_eq!(windows_word(r"C:\a`b"), r"'C:\a`b'");
         assert_eq!(windows_word(r"C:\it's $x"), r"'C:\it''s $x'");
-        assert_eq!(windows_word(r"C:\it's here"), r#""C:\it's here""#);
-        assert_eq!(windows_word(r"C:\a&b(c)"), r#""C:\a&b(c)""#);
-        assert_eq!(windows_word("@x.wallet"), r#""@x.wallet""#);
-        assert_eq!(windows_word(r"C:\a@b,c"), r"C:\a@b,c");
-        assert_eq!(windows_word(r#"a\"b"#), r#""a\\\"b""#);
-        assert_eq!(windows_word(""), r#""""#);
+        assert_eq!(windows_word(r"C:\a&b(c)"), r"'C:\a&b(c)'");
+        assert_eq!(windows_word("C:\\it\u{2019}s"), "'C:\\it\u{2019}\u{2019}s'");
+        assert_eq!(
+            windows_word("\u{2018}a\u{201A}b\u{201B}"),
+            "'\u{2018}\u{2018}a\u{201A}\u{201A}b\u{201B}\u{201B}'"
+        );
+        assert_eq!(windows_word(r#"a\"b"#), r#"'a\"b'"#);
+        assert_eq!(windows_word(""), "''");
     }
 
     /// A printed path is its own text less a trailing separator that names
