@@ -106,28 +106,64 @@ pub fn check_service_data_home(
 /// The console key's reset runs as the account its files belong to, and
 /// is refused for any other with its own code (IG-Q88): on Linux, FreeBSD
 /// and macOS, the owner of the network's data directory and no other
-/// account, root included; on Windows, an elevated run. Checked before the
-/// service's data home is, so a reset from the wrong account is told who
-/// runs it, not that the home is not its own.
+/// account, root included; on Windows, the network's service account, as
+/// whom the service manager runs the reset an administrator asked for
+/// (`check_console_key_reset_elevated`, built on Windows). Checked before the service's
+/// data home is, so a reset from the wrong account is told who runs it,
+/// not that the home is not its own.
 ///
 /// # Errors
 /// [`Code::ConsoleKeyResetAccount`], naming what this run is and who runs
 /// the reset.
-pub fn check_console_key_reset_account(data_dir: &Path) -> Result<(), Diagnostic> {
+pub fn check_console_key_reset_account(
+    data_dir: &Path,
+    network: crate::network::Network,
+) -> Result<(), Diagnostic> {
     #[cfg(unix)]
     {
+        let _ = network;
         check_console_key_reset_account_as(data_dir, rustix::process::geteuid().as_raw())
     }
     #[cfg(windows)]
     {
         let _ = data_dir;
-        match shekyl_win_sec::install::is_elevated() {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(reset_account_refusal("this run is not elevated".to_owned())),
-            Err(error) => Err(reset_account_refusal(format!(
-                "whether this run is elevated cannot be read: {error}"
+        let account = format!(
+            r"NT SERVICE\{}",
+            shekyl_rpc_rendezvous::daemon_service_name(network)
+        );
+        let service = shekyl_win_sec::install::account_sid(&account).map_err(|error| {
+            reset_account_refusal(format!("the account {account} cannot be read: {error}"))
+        })?;
+        let me = shekyl_win_sec::current_user_sid().map_err(|error| {
+            reset_account_refusal(format!("this run's account cannot be read: {error}"))
+        })?;
+        match service {
+            Some(service) if service == me => Ok(()),
+            Some(_) => Err(reset_account_refusal(format!(
+                "this run is not the service's account {account}"
+            ))),
+            None => Err(reset_account_refusal(format!(
+                "the service's account {account} does not exist: the service is not installed"
             ))),
         }
+    }
+}
+
+/// On Windows an administrator asks for the reset, and the service manager
+/// runs it in the network's service (IG-Q88; Rick, 2026-12-15): the run at
+/// the console is refused unless it is elevated.
+///
+/// # Errors
+/// [`Code::ConsoleKeyResetAccount`]: this run is not elevated, or whether
+/// it is cannot be read.
+#[cfg(windows)]
+pub fn check_console_key_reset_elevated() -> Result<(), Diagnostic> {
+    match shekyl_win_sec::install::is_elevated() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(reset_account_refusal("this run is not elevated".to_owned())),
+        Err(error) => Err(reset_account_refusal(format!(
+            "whether this run is elevated cannot be read: {error}"
+        ))),
     }
 }
 
@@ -153,7 +189,7 @@ fn check_console_key_reset_account_as(data_dir: &Path, me: u32) -> Result<(), Di
     }
 }
 
-fn reset_account_refusal(found: String) -> Diagnostic {
+pub(crate) fn reset_account_refusal(found: String) -> Diagnostic {
     Diagnostic::new(Code::ConsoleKeyResetAccount, Source::Machine)
         .option(crate::table::ConsoleSession::ConsoleKeyReset.name())
         .param("found", found)
@@ -350,23 +386,31 @@ mod tests {
         assert!(missing.contains("cannot be read"), "{missing}");
     }
 
-    /// On Windows the reset runs elevated: an unelevated run is refused
-    /// with the reset's own code, naming who runs it; an elevated one is
-    /// let through to the data home's check. Which one this test sees is
-    /// the session's: CI's Windows daemon job runs elevated.
+    /// On Windows the reset runs in the network's service, as its account:
+    /// any other account, an administrator's included, is refused with the
+    /// reset's own code, naming the service's account. The console run is
+    /// refused unless it is elevated. Which way the second goes is the
+    /// session's: CI's Windows daemon job runs elevated. Red edit: let an
+    /// elevated run through the first, as before.
     #[cfg(windows)]
     #[test]
-    fn the_reset_runs_elevated() {
+    fn the_reset_runs_as_the_services_account() {
         let parent = tempfile::tempdir().unwrap();
-        let checked = super::check_console_key_reset_account(parent.path());
+        let refusal =
+            super::check_console_key_reset_account(parent.path(), crate::Network::Regtest)
+                .expect_err("a test is not the regtest service's account");
+        assert_eq!(refusal.code, Code::ConsoleKeyResetAccount);
+        let said = refusal.render();
+        assert!(said.contains(r"NT SERVICE\shekyld-regtest"), "{said}");
+        assert!(said.contains("as an administrator"), "{said}");
+
+        let asked = super::check_console_key_reset_elevated();
         if shekyl_win_sec::install::is_elevated().unwrap() {
-            checked.expect("an elevated run");
+            asked.expect("an elevated run");
         } else {
-            let refusal = checked.expect_err("an unelevated run");
+            let refusal = asked.expect_err("an unelevated run");
             assert_eq!(refusal.code, Code::ConsoleKeyResetAccount);
-            let said = refusal.render();
-            assert!(said.contains("not elevated"), "{said}");
-            assert!(said.contains("as an administrator"), "{said}");
+            assert!(refusal.render().contains("not elevated"));
         }
     }
 

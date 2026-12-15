@@ -59,12 +59,26 @@ pub(crate) fn tell(out: &mut impl Write, line: &str) {
     drop(writeln!(out, "{line}"));
 }
 
+/// The lines a run says, kept for the person who asked for it elsewhere:
+/// a console key's reset the service manager ran (IG-Q88), whose lines
+/// reach its result record.
+pub(crate) type Transcript = Arc<std::sync::Mutex<Vec<String>>>;
+
 /// The one way a start ends refused or failed (Rick, 2026-11-18): each line
 /// on standard error, prefixed with the daemon's name, and in the log file
 /// when it can be opened. Every refusal and failure of [`main_loading`]
 /// goes through it, so a service, whose standard error the operator may
-/// never see, leaves why it did not start where its log is.
-pub(crate) enum StartEnd {
+/// never see, leaves why it did not start where its log is. A run with a
+/// transcript keeps each line in it too.
+pub(crate) struct StartEnd {
+    /// Where the lines go.
+    pub(crate) sink: Sink,
+    /// Where they are kept as well, when someone else reads them.
+    transcript: Option<Transcript>,
+}
+
+/// Where [`StartEnd`]'s lines go.
+pub(crate) enum Sink {
     /// Before the configuration names a log file, and in `--config-verify`,
     /// which writes nothing: standard error alone.
     Stderr,
@@ -78,6 +92,53 @@ pub(crate) enum StartEnd {
 }
 
 impl StartEnd {
+    /// Standard error, with no transcript: before a run is told apart.
+    pub(crate) const STDERR: Self = Self {
+        sink: Sink::Stderr,
+        transcript: None,
+    };
+
+    /// The logger, with no transcript.
+    pub(crate) const LOGGER: Self = Self {
+        sink: Sink::Logger,
+        transcript: None,
+    };
+
+    /// A log file, with no transcript: a refusal the service makes before
+    /// its run is told apart.
+    #[cfg(windows)]
+    pub(crate) fn log_file(path: std::path::PathBuf) -> Self {
+        Self {
+            sink: Sink::LogFile(path),
+            transcript: None,
+        }
+    }
+
+    /// Standard error, keeping each line in `transcript` when there is
+    /// one.
+    pub(crate) fn stderr(transcript: Option<Transcript>) -> Self {
+        Self {
+            sink: Sink::Stderr,
+            transcript,
+        }
+    }
+
+    /// A result the run reports on standard output: the console key's
+    /// reset done. Kept in the transcript too.
+    pub(crate) fn report(&self, line: &str) {
+        tell(&mut std::io::stdout(), line);
+        self.keep(&[line.to_owned()]);
+    }
+
+    fn keep(&self, lines: &[String]) {
+        if let Some(transcript) = &self.transcript {
+            transcript
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(lines);
+        }
+    }
+
     /// A refusal: its diagnostics, and [`EXIT_REFUSED`].
     pub(crate) fn refuse(&self, diagnostics: &[Diagnostic]) -> i32 {
         self.say(
@@ -96,13 +157,14 @@ impl StartEnd {
     }
 
     fn say(&self, lines: &[String]) {
-        match self {
-            Self::Stderr => {
+        self.keep(lines);
+        match &self.sink {
+            Sink::Stderr => {
                 for line in lines {
                     tell(&mut std::io::stderr(), &format!("shekyld: {line}"));
                 }
             }
-            Self::LogFile(path) => {
+            Sink::LogFile(path) => {
                 for line in lines {
                     tell(&mut std::io::stderr(), &format!("shekyld: {line}"));
                 }
@@ -110,7 +172,7 @@ impl StartEnd {
                 // error has the lines.
                 drop(shekyl_logging::append_before_start(path, lines));
             }
-            Self::Logger => {
+            Sink::Logger => {
                 for line in lines {
                     shekyl_logging::announce(&format!("shekyld: {line}"), line);
                 }
@@ -163,6 +225,10 @@ pub fn main(args: &[OsString], platform: &Platform) -> i32 {
     if crate::service::answers_the_service_manager(args) {
         return crate::service::serve(args, platform);
     }
+    #[cfg(windows)]
+    if let Some(status) = crate::service::console_key_reset(args, platform) {
+        return status;
+    }
     main_loading(args, platform, load)
 }
 
@@ -193,7 +259,7 @@ pub(crate) fn sequence(
     starter: &Starter,
 ) -> i32 {
     let inherited = starter.inherited();
-    let mut end = StartEnd::Stderr;
+    let mut end = StartEnd::stderr(starter.transcript());
     let (program, rest) = match args.split_first() {
         Some((p, rest)) => (p.clone(), rest.to_vec()),
         None => (OsString::from("shekyld"), Vec::new()),
@@ -206,7 +272,7 @@ pub(crate) fn sequence(
     // A Windows service has no standard error anyone reads: until the
     // configuration names its log file, a refusal goes to the default one.
     if let Some(log) = starter.early_log(&cli, platform) {
-        end = StartEnd::LogFile(log);
+        end.sink = Sink::LogFile(log);
     }
     // The owning connection, adopted before anything else this process does
     // (IG-Q106): close-on-exec or not inheritable before any child can be
@@ -262,7 +328,7 @@ pub(crate) fn sequence(
     // From here a refusal also reaches the log file the configuration
     // names; `--config-verify` writes nothing.
     if !config.session.verify {
-        end = StartEnd::LogFile(config.logging.file.clone());
+        end.sink = Sink::LogFile(config.logging.file.clone());
     }
     starter.step();
 
@@ -316,13 +382,10 @@ pub(crate) fn sequence(
     if config.session.console_key_reset {
         return match shekyl_daemon_rpc::channel::reset_console_key(&config.data_dir) {
             Ok(path) => {
-                tell(
-                    &mut std::io::stdout(),
-                    &format!(
-                        "the console key was replaced; its private half is {}",
-                        path.display()
-                    ),
-                );
+                end.report(&format!(
+                    "the console key was replaced; its private half is {}",
+                    path.display()
+                ));
                 drop(lock);
                 0
             }
@@ -346,7 +409,7 @@ pub(crate) fn sequence(
             return end.fail(format!("logging could not start: {e}"));
         }
     };
-    end = StartEnd::Logger;
+    end.sink = Sink::Logger;
     let mut announced =
         announce::announcements(&TABLE, &resolved, &config_file, &config, &walked.warnings);
     announced.rest.extend(mining_notice(&config));
@@ -622,7 +685,7 @@ fn supervise(
         // the teardown reports.
         Err(fault) => (
             None,
-            Some(StartEnd::Logger.rpc_fault(fault, &config.data_dir, "the RPC did not start")),
+            Some(StartEnd::LOGGER.rpc_fault(fault, &config.data_dir, "the RPC did not start")),
         ),
     };
     // The owner's leg is bound, served and published, and a service's

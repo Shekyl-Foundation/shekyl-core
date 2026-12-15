@@ -72,8 +72,11 @@ pub(crate) fn walk(
     // refused for any other with its own code, before the data home's
     // check would refuse it as a home that is not its own (IG-Q88).
     let service_rendezvous = if config.session.console_key_reset {
-        shekyl_daemon_config::paths::check_console_key_reset_account(&config.data_dir)
-            .map_err(one)?;
+        shekyl_daemon_config::paths::check_console_key_reset_account(
+            &config.data_dir,
+            config.network,
+        )
+        .map_err(one)?;
         None
     } else {
         owner_socket::service_rendezvous(config, platform).map_err(one)?

@@ -411,6 +411,58 @@ fn a_state_without_progress_is_held_to_the_last_hint() {
     assert_eq!(reads, 1);
 }
 
+/// A start that ends by itself (the console key's reset) is waited on to
+/// its stop for as long as its checkpoints advance, whatever its exit code:
+/// the reset's result is its record, not its stop. Running is not its end,
+/// and a stall is one, as for any start. Red edit: take `Running` as the
+/// end, and a service that started the node reads as a reset done.
+#[test]
+fn a_start_that_ends_by_itself_is_waited_on_to_its_stop() {
+    let ended = |states: &[ServiceState]| {
+        let at = Cell::new(0);
+        let end = wait(
+            || {
+                let state = states[at.get().min(states.len() - 1)];
+                at.set(at.get() + 1);
+                Ok(state)
+            },
+            |_| {},
+            Duration::from_secs(1),
+            Goal::Ended {
+                log_dir: Path::new("logs"),
+            },
+        );
+        (end, at.get())
+    };
+    let mut states: Vec<ServiceState> = (1..=120).map(|c| starting(c, 60)).collect();
+    states.push(STOPPED);
+    let (end, reads) = ended(&states);
+    end.unwrap();
+    assert_eq!(reads, 121);
+
+    let (ran, _) = ended(&[starting(1, 60), ServiceState::Running]);
+    let ran = ran.unwrap_err();
+    assert_eq!(
+        ran,
+        Refusal::Start {
+            end: StartEnd::Ran,
+            log_dir: PathBuf::from("logs"),
+        }
+    );
+    assert!(ran
+        .to_string()
+        .contains("where this start was to end by itself"));
+
+    let (stalled, _) = ended(&[starting(1, 2), starting(1, 2)]);
+    assert!(matches!(
+        stalled,
+        Err(Refusal::Start {
+            end: StartEnd::Stalled { hint },
+            ..
+        }) if hint == Duration::from_secs(2)
+    ));
+}
+
 /// A removal's wait ends when the service has stopped, or at its bound,
 /// which is its own refusal. The clock is the start wait's. Red edit:
 /// time the stop out as [`Refusal::Start`], and a removal that does not
@@ -563,4 +615,48 @@ fn a_failed_install_says_what_it_left() {
         "{text}"
     );
     assert!(!text.contains("was undone"), "{text}");
+}
+
+/// Only Administrators and SYSTEM may start the node's service, or give
+/// themselves the right to: the stock descriptor, with the status grant
+/// the install adds, passes, and each wider grant is named. An entry the
+/// judge cannot read is refused, never passed. Red edit: drop `RP` from
+/// the rights read as a start, and a grant of `SERVICE_START` to
+/// Authenticated Users passes.
+#[test]
+fn only_administrators_and_system_may_start_the_service() {
+    use crate::{other_starters, who_may_start};
+    let stock = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
+                 (A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;LC;;;AU)";
+    assert_eq!(
+        who_may_start(stock),
+        Ok(vec!["SY".to_owned(), "BA".to_owned()])
+    );
+    assert_eq!(other_starters(stock), Ok(Vec::new()));
+    for (grant, account) in [
+        ("(A;;RP;;;AU)", "AU"),
+        ("(A;;0x10;;;WD)", "WD"),
+        ("(A;;GA;;;BU)", "BU"),
+        ("(A;;GX;;;IU)", "IU"),
+        ("(A;;LCWD;;;IU)", "IU"),
+        ("(A;;WO;;;AU)", "AU"),
+        ("(A;;DC;;;S-1-5-21-1-2-3-1001)", "S-1-5-21-1-2-3-1001"),
+    ] {
+        assert_eq!(
+            other_starters(&format!("{stock}{grant}")),
+            Ok(vec![account.to_owned()]),
+            "{grant}"
+        );
+    }
+    for unread in [
+        "(D;;RP;;;AU)",
+        "(OA;;RP;x;;AU)",
+        "(A;;ZZ;;;AU)",
+        "(A;;RPX;;;AU)",
+    ] {
+        assert!(
+            other_starters(&format!("{stock}{unread}")).is_err(),
+            "{unread}"
+        );
+    }
 }

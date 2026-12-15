@@ -20,10 +20,10 @@ use shekyl_win_sec::service::{
 };
 
 use crate::{
-    aside, network_dir_sddl, network_key_sddl, os, parent_key_sddl, release, root_sddl, wait,
-    with_status_for_all, Controls, Failed, Goal, Judged, Pending, Plan, Refusal, Released, Report,
-    ServiceState, StopAnswer, FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT,
-    PRIVILEGES, RESTART_DELAYS,
+    aside, network_dir_sddl, network_key_sddl, os, other_starters, parent_key_sddl, release,
+    root_sddl, wait, with_status_for_all, Controls, Failed, Goal, Judged, Pending, Plan, Refusal,
+    Released, Report, ServiceState, StopAnswer, FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL,
+    PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -107,6 +107,7 @@ fn make(
     configure(&service)?;
     check_settings(&service, command_line, &account)?;
     share_status(&service)?;
+    check_starters(&service)?;
 
     let sid = account_sid(&account)
         .map_err(os("reading the service's account"))?
@@ -292,6 +293,29 @@ fn share_status(service: &Service) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Only Administrators and SYSTEM may start the service, or give
+/// themselves the right to (`other_starters`): a start may run the console
+/// key's reset (IG-Q88). Read back from the descriptor the service manager
+/// holds, after the status grant is written.
+fn check_starters(service: &Service) -> Result<(), Refusal> {
+    let dacl = service
+        .dacl_sddl()
+        .map_err(os("reading the service's permissions"))?;
+    match other_starters(&dacl) {
+        Ok(others) if others.is_empty() => Ok(()),
+        Ok(others) => Err(read_back(
+            "start permission",
+            "Administrators and SYSTEM alone",
+            &others.join(", "),
+        )),
+        Err(unread) => Err(read_back(
+            "start permission",
+            "Administrators and SYSTEM alone",
+            &unread,
+        )),
+    }
+}
+
 /// The data home at `path`: kept when it is exactly the installer's,
 /// created when missing, and anything else moved aside and reported first.
 fn home(path: &Path, sddl: &str, made: &mut Vec<Made>, report: &mut Report) -> Result<(), Refusal> {
@@ -457,6 +481,43 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
         std::thread::sleep,
         POLL,
         Goal::Running {
+            log_dir: &plan.data_dir,
+        },
+    )
+}
+
+/// Start the registered, stopped service with `arguments` after its name,
+/// and wait until it has stopped by itself, for as long as its start
+/// reports progress ([`Goal::Ended`]): the console key's reset (IG-Q88).
+/// The service's own command line names everything else; its result is
+/// the service's to report, not its stop's.
+///
+/// # Errors
+///
+/// [`Refusal::NotInstalled`], [`Refusal::NotStopped`] when it is starting,
+/// running or stopping, [`Refusal::Start`] when it ran or stalled, or the
+/// step that failed.
+pub fn start_to_end(plan: &Plan, arguments: &[&str]) -> Result<(), Refusal> {
+    let manager = Manager::to_install().map_err(os("opening the service manager"))?;
+    let service = manager
+        .open(&plan.name)
+        .map_err(os("opening the service"))?
+        .ok_or_else(|| Refusal::NotInstalled(plan.name.clone()))?;
+    if !matches!(
+        service.state().map_err(os("reading the service's state"))?,
+        State::Stopped { .. }
+    ) {
+        return Err(Refusal::NotStopped(plan.name.clone()));
+    }
+    service.start_with(arguments).map_err(|fault| match fault {
+        scm::StartFault::AlreadyRunning => Refusal::NotStopped(plan.name.clone()),
+        scm::StartFault::Os(error) => os("starting the service")(error),
+    })?;
+    wait(
+        || service.state().map(neutral),
+        std::thread::sleep,
+        POLL,
+        Goal::Ended {
             log_dir: &plan.data_dir,
         },
     )

@@ -1380,7 +1380,30 @@ R0 RT-7 stands: generated material only, never typed from memory.
   and exits, `INPUT_GRAMMAR.md` IG-Q88). On Linux, FreeBSD and macOS that
   is the account `shekyl`, the network data directory's owner; on Windows,
   an elevated administrator. Any other account, root included, is refused
-  (`config.console-key-reset.account`). The reset
+  (`config.console-key-reset.account`). On Windows the service's files are
+  its own virtual account's, which an administrator cannot open, so the
+  service manager runs the reset in the network's service (Rick,
+  2026-12-15). The run at the console takes `--service`, `--network` and the
+  switch and nothing else (`config.value.conflict`), is refused unelevated,
+  and starts `shekyld-<network>` with `--rpc-console-key-reset` as its one
+  start argument; a running or starting service refuses that start
+  (`service.not-stopped`). Start arguments have their own grammar: none is
+  the node, exactly the reset switch is the reset, and anything else is
+  refused (`config.service.start-argument`); the network, data folder and
+  log file come only from the service's registered command line. The
+  service runs the reset as its own account, refused for any other
+  (`config.console-key-reset.account`), and reports a clean stop whatever
+  the reset's end, so its failure actions never start the node. It writes
+  the reset's exit status and lines to a result record,
+  `console-key-reset.result` in the network's folder, a console file the
+  service's account owns and Administrators may read. The run at the
+  console waits as the installer waits, for as long as checkpoints arrive,
+  then reads the record, checks that its owner is the network's service
+  account, prints the reset's own code and words, removes the record and
+  exits with the reset's status. A start that fails, a stop with no record
+  or a record that is refused is `config.console-key-reset.service`. Only
+  Administrators and SYSTEM may start the service: the installer reads its
+  access list back and refuses another starter. The reset
   generates a new console key, replaces the old console enrollment with it,
   and writes the new private half under the same ACL. **It takes the data
   home's exclusive lock — the same lock the daemon takes at start and

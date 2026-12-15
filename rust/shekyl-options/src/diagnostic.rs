@@ -121,6 +121,14 @@ pub enum Code {
     /// account but the owner of the network's data directory, root included;
     /// on Windows an unelevated run (IG-Q88).
     ConsoleKeyResetAccount,
+    /// On Windows the console key's reset could not run its service: none
+    /// is installed for the network, it is not stopped, or its run did not
+    /// end with a result (IG-Q88).
+    ConsoleKeyResetService,
+    /// A Windows service start gave arguments other than the reset switch,
+    /// alone: the service's own command line names everything else
+    /// (IG-Q88).
+    ServiceStartArgument,
     /// A run-as-me daemon has no per-user session directory and was named
     /// no socket directory (`RPC_CHANNEL.md` §7.1).
     SocketDirNone,
@@ -234,6 +242,8 @@ impl Code {
             Self::ServiceRoot => "config.service.root",
             Self::ServiceRendezvous => "config.service.rendezvous",
             Self::ConsoleKeyResetAccount => "config.console-key-reset.account",
+            Self::ConsoleKeyResetService => "config.console-key-reset.service",
+            Self::ServiceStartArgument => "config.service.start-argument",
             Self::SocketDirNone => "config.socket-dir.none",
             Self::SocketDirUnusable => "config.socket-dir.unusable",
             Self::SocketPathLong => "config.socket-dir.path-long",
@@ -521,6 +531,15 @@ impl Diagnostic {
                 p("found"),
                 p("account")
             ),
+            Code::ConsoleKeyResetService => {
+                format!("`{opt}` did not run in the node's service: {}", p("found"))
+            }
+            Code::ServiceStartArgument => format!(
+                "the service was started with {}; a start takes no argument but \
+                 `--rpc-console-key-reset`, and the service's own command line names \
+                 everything else",
+                p("found")
+            ),
             Code::ServiceRendezvous => format!(
                 "`{opt}` cannot run here: {}; a service runs under the daemon's own account, never root, and the installer or the service manager gives that account the service's rendezvous directory {}",
                 p("found"),
@@ -736,6 +755,8 @@ mod tests {
             Code::ServiceRoot,
             Code::ServiceRendezvous,
             Code::ConsoleKeyResetAccount,
+            Code::ConsoleKeyResetService,
+            Code::ServiceStartArgument,
             Code::SocketDirNone,
             Code::SocketDirUnusable,
             Code::SocketPathLong,
