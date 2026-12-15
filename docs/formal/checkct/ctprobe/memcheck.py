@@ -75,8 +75,11 @@ def one(probe, variant, op, tmp):
     prefix = f"--vgdb-prefix={tmp}/vgdb"
     resume = Path(tmp) / "resume"
     resume.unlink(missing_ok=True)
+    # --error-limit=no: Helios's divisor path has more than Memcheck's default 1,000 distinct
+    # contexts (fiat-crypto's overflow checks, inlined at each call site), and a run that stops
+    # printing them can't be read.
     cmd = ["valgrind", "--tool=memcheck", f"--error-exitcode={ERROR_EXIT}", "--track-origins=yes",
-           "--fullpath-after=", "--vgdb-poll=1000", prefix, probe, variant, op, str(resume)]
+           "--error-limit=no", "--fullpath-after=", "--vgdb-poll=1000", prefix, probe, variant, op, str(resume)]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         try:
             if not select.select([proc.stdout], [], [], 120)[0]:
