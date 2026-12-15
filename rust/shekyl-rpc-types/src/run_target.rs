@@ -215,11 +215,11 @@ pub(crate) fn word(value: &str) -> Cow<'_, str> {
 }
 
 /// The characters a word keeps unquoted, on every platform (Rick,
-/// 2026-12-15): alphanumerics and `_ - . / : +`. Not `@`, which PowerShell
-/// reads as a splat at a word's start; not `,`, PowerShell's array operator
-/// anywhere in a bare word; not `=`, which zsh expands at a word's start.
+/// 2026-12-15): alphanumerics and `_ - . / : + =`. Not `@`, which
+/// PowerShell reads as a splat at a word's start, and not `,`, PowerShell's
+/// array operator anywhere in a bare word.
 fn plain(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "_-./:+".contains(c)
+    c.is_ascii_alphanumeric() || "_-./:+=".contains(c)
 }
 
 /// [`word`] for a POSIX shell: single quotes, inside which the shell reads
@@ -320,10 +320,10 @@ mod tests {
         assert_eq!(posix_word("/it's"), r"'/it'\''s'");
         assert_eq!(posix_word("/a$HOME"), "'/a$HOME'");
         assert_eq!(posix_word("/w/100%"), "'/w/100%'");
-        // `@`, `,` and `=` are quoted on every platform.
+        // `@` and `,` are quoted on every platform; `=` is plain.
         assert_eq!(posix_word("@w/a"), "'@w/a'");
         assert_eq!(posix_word("a,b"), "'a,b'");
-        assert_eq!(posix_word("=w/a"), "'=w/a'");
+        assert_eq!(posix_word("a=b"), "a=b");
         assert_eq!(posix_word(""), "''");
         assert_eq!(windows_word("w/alice.wallet"), "w/alice.wallet");
         assert_eq!(windows_word("203.0.113.7:13029"), "203.0.113.7:13029");
@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(windows_word(r"C:\w\alice.wallet"), r"'C:\w\alice.wallet'");
         assert_eq!(windows_word("@w.wallet"), "'@w.wallet'");
         assert_eq!(windows_word("a,b.wallet"), "'a,b.wallet'");
-        assert_eq!(windows_word("=w.wallet"), "'=w.wallet'");
+        assert_eq!(windows_word("a=b.wallet"), "a=b.wallet");
         assert_eq!(windows_word(r"C:\My Wallets"), r"'C:\My Wallets'");
         assert_eq!(windows_word(r"C:\a b\"), r"'C:\a b\'");
         assert_eq!(windows_word(r"C:\100%"), r"'C:\100%'");
