@@ -293,7 +293,7 @@ fn a_directory_without_a_held_lock_is_removed_at_the_next_start() {
         .expect("run shekyl-cli");
     assert!(
         out.status.success(),
-        "shekyl-cli version failed: {}",
+        "the version command failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
@@ -364,7 +364,7 @@ fn a_directory_whose_lock_is_held_is_left_in_place() {
     drop(lock);
     assert!(
         status.success(),
-        "shekyl-cli version failed ({status}); stderr:\n{stderr}"
+        "the version command failed ({status}); stderr:\n{stderr}"
     );
     assert!(
         held.join(SOCKET_FILE).exists(),

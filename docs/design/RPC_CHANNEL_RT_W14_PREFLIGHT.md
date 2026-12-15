@@ -412,7 +412,7 @@ run.
 | the tunnel's `service` switch | none; a row in the tunnel's table |
 
 The install step enrolls the fingerprint with the `wallet` preset, the
-ceiling `shekyl_rpc_client::enrollment_command` prints.
+ceiling `shekyl_rpc_types::operator::Command::ClientAdd` prints.
 
 ### 3.3 The tunnel's pipe follows the wait rule
 

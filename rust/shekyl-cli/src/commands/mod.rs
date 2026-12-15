@@ -177,7 +177,7 @@ pub fn run(
         let mut exit_status = EXIT_FAILED;
         let ok = match resolved {
             ResolvedCommand::Help => {
-                let text = crate::catalog::help_listing();
+                let text = crate::catalog::help_listing(network);
                 present(
                     &presentation,
                     "help",
@@ -227,6 +227,7 @@ pub fn run(
                     password,
                     &filename,
                     mnemonic_file.as_deref(),
+                    network,
                 ),
                 scripted::show_created_wallet,
             ),
@@ -256,6 +257,7 @@ pub fn run(
                     &filename,
                     mnemonic_file.as_deref(),
                     restore_height,
+                    network,
                 ),
                 lifecycle::show_restored,
             ),

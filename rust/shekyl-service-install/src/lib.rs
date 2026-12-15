@@ -723,7 +723,7 @@ impl fmt::Display for Refusal {
             Self::Installed(name) => write!(
                 f,
                 "The service {name} is already installed. To install it again, remove it \
-                 first with: shekyl-cli service daemon remove"
+                 first."
             ),
             Self::NotInstalled(name) => write!(f, "No service {name} is installed."),
             Self::KeyExists(key) => write!(
@@ -800,8 +800,7 @@ impl fmt::Display for Failed {
         if !self.left.is_empty() {
             write!(
                 f,
-                " The install could not undo {}; take them away with: shekyl-cli service \
-                 daemon remove",
+                " The install could not undo {}; removing the service takes them away.",
                 self.left.join(", ")
             )
         } else if self.undone {

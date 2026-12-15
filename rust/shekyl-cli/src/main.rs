@@ -27,11 +27,6 @@ use shekyl_wallet_rpc::Network;
 
 const PROGRAM: &str = "shekyl-cli";
 
-/// The note `--help` prints above the options.
-const HELP_NOTE: &str = "Shekyl wallet. Options come before the command; `shekyl-cli help` lists \
-                         the commands. Values come from the command line, then the \
-                         configuration file, then the defaults.";
-
 /// Every endpoint this invocation opens, decided once from the options.
 ///
 /// The wallet server and the daemon are separately configurable, and the
@@ -145,7 +140,7 @@ fn main() {
                 PROGRAM,
                 shekyl_version::RELEASE_NAME,
                 shekyl_version::VERSION_FULL,
-                HELP_NOTE,
+                &shekyl_cli::table::help_note(),
             )
         ),
         Action::Version => {
@@ -169,8 +164,8 @@ fn main() {
 /// the only place the CLI shows it, and the exposure warnings a start would
 /// give are on standard error.
 fn verify(options: &Options) {
-    if let DaemonTarget::Channel { node, .. } = &options.daemon {
-        if let Err(e) = node.bundle() {
+    if let DaemonTarget::Channel { network, node, .. } = &options.daemon {
+        if let Err(e) = node.bundle(*network) {
             shekyl_cli::err_line!("{PROGRAM}: {e}");
             std::process::exit(EXIT_REFUSED);
         }

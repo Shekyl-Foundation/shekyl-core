@@ -34,6 +34,7 @@ fn a_deadline_is_not_a_closed_connection() {
 fn a_recheck_parks_its_session_and_keeps_an_admission_fault() {
     assert_eq!(recheck_end(Ok(7_u8)).expect("parked"), 7);
     let revoked = ChannelFault::Revoked {
+        network: shekyl_network::Network::Regtest,
         fingerprint: [1; 32],
     };
     assert_eq!(
@@ -79,6 +80,7 @@ fn a_recheck_parks_its_session_and_keeps_an_admission_fault() {
 async fn a_stopped_pool_opens_no_session() {
     let pool = pool_to_nothing();
     let revoked = ChannelFault::Revoked {
+        network: shekyl_network::Network::Regtest,
         fingerprint: [3; 32],
     };
     pool.state().stopped = Some(revoked.clone());
@@ -106,7 +108,7 @@ fn pool_at(at: std::net::SocketAddr) -> Arc<Pool> {
     Pool::new(
         Handle::current(),
         ChannelTarget::new(
-            shekyl_network::Network::Regtest.network_id(),
+            shekyl_network::Network::Regtest,
             StaticKeypair::generate()
                 .expect("a daemon key")
                 .public()
@@ -159,6 +161,7 @@ fn a_pool_whose_runtime_is_gone_lends_nothing() {
 #[test]
 fn allowing_a_lend_then_fitting_the_session_covers_every_one_a_lend_finds() {
     let stop = ChannelFault::Revoked {
+        network: shekyl_network::Network::Regtest,
         fingerprint: [3; 32],
     };
     let earlier = Generation::default();
@@ -220,6 +223,7 @@ fn a_stopped_pool_whose_runtime_is_gone_says_the_runtime() {
         .expect("the pool's runtime");
     let pool = home.block_on(async { pool_to_nothing() });
     let refused = ChannelFault::NotEnrolled {
+        network: shekyl_network::Network::Regtest,
         fingerprint: [7; 32],
     };
     pool.state().stopped = Some(refused.clone());
@@ -347,9 +351,11 @@ fn a_session_handed_as_its_lend_leaves_is_taken_back() {
 async fn an_opens_outcome_is_the_pools_only_in_its_generation() {
     let pool = pool_to_nothing();
     let not_enrolled = || ChannelFault::NotEnrolled {
+        network: shekyl_network::Network::Regtest,
         fingerprint: [5; 32],
     };
     let revoked = ChannelFault::Revoked {
+        network: shekyl_network::Network::Regtest,
         fingerprint: [5; 32],
     };
     let before = pool.state().generation;

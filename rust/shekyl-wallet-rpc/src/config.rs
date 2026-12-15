@@ -402,7 +402,10 @@ pub fn daemon_of(
             let Some(bundle_file) = bundle else {
                 faults.push(requires(
                     "daemon-endpoint",
-                    "daemon-bundle-file exported by the node with shekyl-cli rpc bundle show",
+                    &format!(
+                        "daemon-bundle-file exported by the node with {}",
+                        shekyl_rpc_types::operator::Command::BundleShow.invocation(network)
+                    ),
                 ));
                 return None;
             };

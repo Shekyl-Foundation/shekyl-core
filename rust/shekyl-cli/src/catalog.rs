@@ -13,6 +13,7 @@
 //! fails the tree test.
 
 use shekyl_economics::FeePriority;
+use shekyl_wallet_rpc::Network;
 use std::fmt::Write as _;
 
 /// One node of the command language.
@@ -1347,9 +1348,15 @@ const HELP_GROUPS: &[(&str, &[CommandId])] = &[
     ),
 ];
 
-/// Grouped help. Order is the order `help` prints.
-pub fn help_listing() -> String {
-    let mut out = String::new();
+/// Grouped help. Order is the order `help` prints. The network comes
+/// first: every command acts on the run's network, which only `--network`,
+/// before the command, changes.
+pub fn help_listing(network: Network) -> String {
+    let mut out = format!(
+        "This run is on {network}. Without --network, given before the command, a run is \
+         on {}.\n\n",
+        crate::table::DEFAULT_NETWORK
+    );
     for (index, (title, ids)) in HELP_GROUPS.iter().enumerate() {
         if index > 0 {
             out.push('\n');
@@ -1488,9 +1495,28 @@ fn listed(id: CommandId) -> bool {
 mod tests {
     use super::*;
 
+    /// The listing opens with the run's network and the default: every
+    /// command acts on the run's network. Red edit: drop the first line,
+    /// and a testnet run's `help` no longer says where it is.
+    #[test]
+    fn the_listing_names_the_runs_network_first() {
+        for network in Network::ALL {
+            let listing = help_listing(network);
+            let first = listing.lines().next().unwrap_or_default();
+            assert!(
+                first.starts_with(&format!("This run is on {network}.")),
+                "{first}"
+            );
+            assert!(
+                first.ends_with(&format!("a run is on {}.", crate::table::DEFAULT_NETWORK)),
+                "{first}"
+            );
+        }
+    }
+
     #[test]
     fn every_listed_command_is_in_help_once() {
-        let listing = help_listing();
+        let listing = help_listing(crate::table::DEFAULT_NETWORK);
         for id in IDS {
             if !listed(*id) {
                 continue;

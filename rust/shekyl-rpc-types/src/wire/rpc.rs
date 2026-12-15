@@ -18,6 +18,28 @@ use super::daemon::GrantName;
 use crate::hash::HashHex;
 use crate::kinds::Bytes;
 
+/// The enrollment methods' diagnostic codes (IG-Q86). A client branches on
+/// these, never on the English; the daemon sends them.
+pub mod codes {
+    /// `rpc_client_add` on a fingerprint already enrolled; `set` changes it.
+    pub const ENROLLED: &str = "rpc.client.enrolled";
+    /// `rpc_client_set` or `rpc_client_remove` on a fingerprint not
+    /// enrolled; `add` enrolls it.
+    pub const NOT_ENROLLED: &str = "rpc.client.not-enrolled";
+    /// A ceiling, given or held, beyond the caller's own grant (RT-O9.1).
+    pub const BEYOND_CALLER: &str = "rpc.client.beyond-caller";
+    /// The console key, which is not an enrollment (§5).
+    pub const CONSOLE: &str = "rpc.client.console";
+    /// Enrollment off the owner's leg and the channel, where alone it is
+    /// served (§5).
+    pub const PLAINTEXT: &str = "rpc.client.plaintext";
+    /// The enrolled set could not be read or written.
+    pub const STORE: &str = "rpc.client.store";
+    /// A `tx_submit` over the channel whose body was not padded to the
+    /// submission's fixed size (RT-O28).
+    pub const UNPADDED: &str = "submit.unpadded";
+}
+
 crate::wire_keywords! {
     /// A grant or a preset, as a ceiling names them (`RPC_CHANNEL.md` §6.1).
     pub enum CeilingWord {

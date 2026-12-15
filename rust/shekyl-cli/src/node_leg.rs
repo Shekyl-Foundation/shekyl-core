@@ -75,6 +75,17 @@ impl std::fmt::Display for LegError {
     }
 }
 
+impl LegError {
+    /// The method's refusal code, when the node refused the call.
+    pub(crate) fn refusal_code(&self) -> Option<&str> {
+        match self {
+            Self::Owner(JsonRpcError::Refusal(refusal))
+            | Self::Channel(JsonRpcError::Refusal(refusal)) => Some(&refusal.diagnostic.code),
+            Self::Owner(_) | Self::Channel(_) => None,
+        }
+    }
+}
+
 impl NodeLeg {
     /// This computer's node: its service's console leg when a service runs
     /// here, otherwise the owner's leg of the daemon this account runs.
@@ -170,7 +181,7 @@ pub(crate) fn console_leg(
         .and_then(|bytes| bundle_from_bytes(&bytes))
         .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned())?;
     let leg = console_leg_of(&shekyl_rpc_rendezvous::console_leg_place(dir))?;
-    let target = ChannelTarget::new(network.network_id(), daemon, console, leg);
+    let target = ChannelTarget::new(network, daemon, console, leg);
     ChannelDaemon::connect(&target, request, CALL_WITHIN)
         .map(NodeLeg::Channel)
         .map_err(|fault| fault.to_string())

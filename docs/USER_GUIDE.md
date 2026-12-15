@@ -461,6 +461,14 @@ A pipe runs the same commands and stops at the first failure; pass
 `--wallet-password-file` with `--wallet-file`. Options come before the
 command: `shekyl-cli --network testnet balance`, not the other way round.
 
+`shekyl-cli` runs on mainnet unless `--network` names testnet, stagenet or
+regtest. On mainnet, leave `--network` out; on any other network, give it.
+`shekyl-cli --help` says so first, and `help` opens with the run's network.
+A command a Shekyl program prints for you to type follows the same rule:
+it leaves `--network` out on mainnet and names any other network. This
+guide writes such a command `shekyl-cli [--network <network>] ...`: drop
+the brackets' part on mainnet, and put the network's name in it otherwise.
+
 Wallet files live under `~/.shekyl/wallets/<network>/` by default
 (`%LOCALAPPDATA%\Shekyl\wallets\<network>\` on Windows), one directory
 per network, so a testnet wallet can never shadow a mainnet one.
@@ -555,7 +563,7 @@ your account's node on its owner socket or pipe. A system service publishes
 a loopback channel endpoint and its public bundle for local wallets.
 
 To connect two machines, enable `rpc-listen` on the node. Export its public
-bundle with `shekyl-cli --network <network> rpc bundle show` on the node and transfer the output
+bundle with `shekyl-cli [--network <network>] rpc bundle show` on the node and transfer the output
 to the wallet over a trusted path. Supply that file and the channel endpoint
 to the wallet. For example, with an onion forwarded to the node's listener:
 
@@ -569,8 +577,9 @@ to the wallet. For example, with an onion forwarded to the node's listener:
 For a LAN connection, use the node's IP and channel port. The first channel
 use creates an owner-only key for this OS account and shows its fingerprint.
 On the node, run
-`shekyl-cli --network <network> rpc client add <fingerprint> wallet` with
-the wallet's network, then reopen the wallet connection. The daemon uses the
+`shekyl-cli [--network <network>] rpc client add <fingerprint> wallet`,
+naming the wallet's network unless it is mainnet, then reopen the wallet
+connection. The daemon uses the
 enrolled permissions for the connection and checks every RPC call. You can set `rpc-key-file`
 to select an existing account key. Two wallets may use the same node and
 account key. The node sees their chain requests and signed submissions.
@@ -1043,19 +1052,20 @@ operator sees what it asks for — true of your own node too; see
 
 Shekyl runs four networks. Use the right one for your purpose:
 
-| Network | Daemon | P2P Port | RPC Port | Use |
+| Network | Option | P2P Port | RPC Port | Use |
 |---------|--------|----------|----------|-----|
-| Mainnet | *(default)* | 11021 | 11029 | Production -- real money |
+| Mainnet | none: the default | 11021 | 11029 | Production -- real money |
 | Testnet | `--network testnet` | 12021 | 12029 | Protocol experiments |
 | Stagenet | `--network stagenet` | 13021 | 13029 | Integration testing (exchange, wallet) |
 | Regtest | `--network regtest` | n/a | n/a | Local deterministic testing |
 
-Both the daemon and wallet must be started on the same network (the
-wallet's `--testnet` / `--stagenet` are shorthand for `--network …`):
+Every program runs on mainnet unless `--network` names another network,
+so on mainnet you never give it. The daemon and the wallet must run on the
+same network; on any other network, give both the same `--network`:
 
 ```bash
 ./shekyld --network testnet
-./shekyl-cli --testnet
+./shekyl-cli --network testnet
 ```
 
 The wallet keeps the networks from mixing on its own:
@@ -1070,7 +1080,7 @@ The wallet keeps the networks from mixing on its own:
   network than the CLI was started with.
 
 Switching networks is a restart (`exit`, then start again with the other
-flag) — a deliberate speed bump between test money and real money.
+network) — a deliberate speed bump between test money and real money.
 
 ---
 
@@ -1191,7 +1201,7 @@ For the full RPC reference, see the wallet-RPC contract
 `shekyl-rpc-tunnel` lets a program on one computer, such as a miner or a
 script that speaks JSON-RPC over HTTP, use a node on another. The tunnel
 holds its own key, which the node's operator enrolls for the grants the
-program needs (`shekyl-cli --network <network> rpc client add <fingerprint>
+program needs (`shekyl-cli [--network <network>] rpc client add <fingerprint>
 --ceiling <grant>`, one `--ceiling` per grant). It
 carries each request to the node over the node's encrypted channel and
 listens on this computer for the programs it serves: on a loopback
