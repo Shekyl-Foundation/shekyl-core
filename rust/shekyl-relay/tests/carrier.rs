@@ -161,7 +161,8 @@ fn a_discarded_origin_is_held_unshown_and_leaves_on_the_next_outbound_session() 
 
     // Read without moving the clock: the carrier cannot have sent it.
     let mut fresh = rig.outbound(3);
-    let batch = support::batch_of(rig.read_within(&mut fresh, SETTLE).expect(
+    let batch = support::batch_of(rig.read_arrival(
+        &mut fresh,
         "the discarded origin was not held: a new outbound session should \
          take it at once as an ordinary stem, and nothing came",
     ));
@@ -276,9 +277,12 @@ fn a_batch_the_carrier_partly_refuses_stems_only_the_refused_half() {
     let large = oversize(2);
     sender.inject_blocking(new_transactions(vec![blob(1), large.clone()], false));
     support::wait_until("both blobs were admitted", || rig.pool.admits().len() == 2);
-    thread::sleep(SETTLE);
 
-    let ordinary = read_all(&rig, &mut [&mut first, &mut second]);
+    let ordinary: Vec<NewTransactions> = rig
+        .batches_after_one(&mut [&mut first, &mut second], "the ordinary stem")
+        .into_iter()
+        .flatten()
+        .collect();
     assert_eq!(
         ordinary.len(),
         1,

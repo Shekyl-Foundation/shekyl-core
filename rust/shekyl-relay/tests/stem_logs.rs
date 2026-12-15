@@ -12,7 +12,7 @@
 mod support;
 
 use std::io::Write;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
 use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, DialFailure, Reached, Retry};
@@ -34,6 +34,13 @@ fn captured() -> Arc<Mutex<Vec<u8>>> {
         tracing::subscriber::set_global_default(subscriber).expect("the one subscriber");
         log
     }))
+}
+
+/// One test at a time: the capture is process-wide, so a wait for a line
+/// must not be met by the other test's events.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Sink(Arc<Mutex<Vec<u8>>>);
@@ -59,7 +66,9 @@ impl Write for Sink {
 /// `tx = ?pending.tx` on the carrier's discard, and this fails.
 #[test]
 fn the_log_never_names_a_stems_transactions_or_its_successor() {
+    let _serial = one_at_a_time();
     let log = captured();
+    let from = log.lock().expect("the log").len();
     let rig = Rig::build(Build::default());
     let mut successor = rig.outbound(1);
     let sender = rig.inbound(1);
@@ -75,7 +84,15 @@ fn the_log_never_names_a_stems_transactions_or_its_successor() {
     support::wait_until("the fallback showed it", || {
         rig.pool.shown().contains(&id_of(&blob(2)))
     });
-    thread::sleep(SETTLE);
+    // The pool is told before the fallback queues the fluff and logs the
+    // outcome, so the snapshot waits for that outcome: the fallback's last
+    // record. Nothing earlier in this test fluffs, so only the fallback
+    // writes either line after `from`.
+    support::wait_until("the capture saw the fallback's last record", || {
+        let ours = String::from_utf8_lossy(&log.lock().expect("the log")[from..]).into_owned();
+        ours.contains("transactions queued for fluff")
+            || ours.contains("unable to send transaction(s)")
+    });
 
     let text = String::from_utf8(log.lock().expect("the log").clone()).expect("UTF-8");
     assert!(
@@ -113,6 +130,7 @@ fn text(log: &Mutex<Vec<u8>>) -> String {
 /// stem was written", and this fails.
 #[test]
 fn the_carrier_discard_and_the_reshape_name_nothing_either() {
+    let _serial = one_at_a_time();
     let log = captured();
 
     let rig = carrier_rig();
