@@ -257,18 +257,22 @@ impl RunTarget<'_> {
     }
 }
 
-/// `path` as a line gives it: its components, so a trailing separator,
-/// which names nothing, is not printed. A quoted word that ends in a
-/// backslash has no spelling every Windows shell reads alike: `cmd` and
-/// Windows PowerShell 5.1 take `"C:\a b\\"` as `C:\a b\`, and PowerShell 7
-/// passes both backslashes (measured on a Windows host).
-fn path_text(path: &Path) -> Cow<'static, str> {
-    Cow::Owned(
-        path.components()
-            .collect::<std::path::PathBuf>()
-            .to_string_lossy()
-            .into_owned(),
-    )
+/// `path` as a line gives it: its own text, less any trailing separator
+/// that names nothing, the text's other separators kept as written. A
+/// quoted word that ends in a backslash has no spelling every Windows
+/// shell reads alike: `cmd` and Windows PowerShell 5.1 take `"C:\a b\\"`
+/// as `C:\a b\`, and PowerShell 7 passes both backslashes (measured on a
+/// Windows host). A separator is dropped only when the path's components
+/// stay the same without it, so a root (`/`, `C:\`) keeps its own.
+fn path_text(path: &Path) -> Cow<'_, str> {
+    let mut text = path.to_string_lossy();
+    while let Some(shorter) = text.strip_suffix(std::path::is_separator) {
+        if !Path::new(shorter).components().eq(path.components()) {
+            break;
+        }
+        text = Cow::Owned(shorter.to_owned());
+    }
+    text
 }
 
 const NETWORK: &str = "network";
@@ -662,6 +666,25 @@ mod tests {
         assert_eq!(windows_word(r"C:\100%"), r#""C:\100%""#);
         assert_eq!(windows_word(r#"a\"b"#), r#""a\\\"b""#);
         assert_eq!(windows_word(""), r#""""#);
+    }
+
+    /// A printed path is its own text less a trailing separator that names
+    /// nothing: the other separators stay as written, and a root keeps its
+    /// own. Red edit: rebuild the path from its components, and on Windows
+    /// `C:/w/x` prints as `C:\w\x`.
+    #[test]
+    fn a_path_prints_as_written_less_its_trailing_separator() {
+        let text = |path: &str| path_text(Path::new(path)).into_owned();
+        assert_eq!(text("/w/alice.wallet"), "/w/alice.wallet");
+        assert_eq!(text("/w/my wallets/"), "/w/my wallets");
+        assert_eq!(text("/w//"), "/w");
+        assert_eq!(text("/"), "/");
+        if cfg!(windows) {
+            assert_eq!(text(r"C:\a b\"), r"C:\a b");
+            assert_eq!(text("C:/w/x/"), "C:/w/x");
+            assert_eq!(text(r"C:\"), r"C:\");
+            assert_eq!(text("C:/"), "C:/");
+        }
     }
 
     /// Every variant is listed once in [`Command::every`].
