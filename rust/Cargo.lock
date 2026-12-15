@@ -4764,6 +4764,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-daemon-config",
  "shekyl-network",
+ "shekyl-options",
  "shekyl-rpc-rendezvous",
  "shekyl-win-sec",
 ]

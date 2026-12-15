@@ -464,8 +464,13 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
 
 /// Take the service down for good ([`release`]) and delete its rendezvous
 /// subkey; with `data`, its network's data directory too. The data home's
-/// root stays. Returns how the service was taken down, or `None` when no
-/// service was registered.
+/// root (`%ProgramData%\shekyl`) and the `HKLM\SOFTWARE\Shekyl` key stay,
+/// by design (Rick, 2026-12-15). A kept root cannot be taken over, since
+/// only Administrators and SYSTEM can change it, and the next install
+/// reuses it. Deleting it would let any user create the folder before the
+/// next install, since every user may add a folder to `%ProgramData%`.
+/// Returns how the service was taken down, or `None` when no service was
+/// registered.
 ///
 /// # Errors
 ///

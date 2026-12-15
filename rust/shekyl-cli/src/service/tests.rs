@@ -19,6 +19,10 @@ fn plan() -> Plan {
     )
 }
 
+fn config_file() -> PathBuf {
+    PathBuf::from(r"C:\ProgramData\shekyl\testnet\shekyld-testnet.toml")
+}
+
 fn code(ended: &Ended) -> Option<String> {
     let failed = ended.result.as_ref().err()?;
     Some(failed.data.as_ref()?["code"].as_str()?.to_owned())
@@ -34,6 +38,7 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
     let ended = installed(
         Network::Testnet,
         &plan(),
+        &config_file(),
         Some(ENROLLEE),
         Ok(Report::default()),
         |fingerprint| {
@@ -50,14 +55,26 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
         "{said}"
     );
     assert!(said.ends_with(&format!("{ENROLLEE} is enrolled as a wallet.")));
+    // Where its settings go, and that a moved-in file is not read.
+    assert!(
+        said.contains(
+            r"is C:\ProgramData\shekyl\testnet\shekyld-testnet.toml: create it there or copy one in"
+        ),
+        "{said}"
+    );
 
     // Every network: the lines are the owner's, whole (`--network` left out
     // on mainnet, named on any other), since the wallet's account and the
     // administrator run them on their own.
     for network in Network::ALL {
-        let ended = installed(network, &plan(), None, Ok(Report::default()), |_| {
-            unreachable!("no fingerprint, no enrollment")
-        });
+        let ended = installed(
+            network,
+            &plan(),
+            &config_file(),
+            None,
+            Ok(Report::default()),
+            |_| unreachable!("no fingerprint, no enrollment"),
+        );
         assert_eq!(ended.status, 0);
         let said = ended.result.unwrap();
         assert!(
@@ -87,6 +104,7 @@ fn a_failed_install_enrolls_no_one() {
     let ended = installed(
         Network::Testnet,
         &plan(),
+        &config_file(),
         Some(ENROLLEE),
         Err(Box::new(Failed {
             refusal: Refusal::NotElevated,
@@ -110,6 +128,7 @@ fn a_failed_enrollment_has_its_own_status_and_prints_the_command() {
     let ended = installed(
         Network::Testnet,
         &plan(),
+        &config_file(),
         Some(ENROLLEE),
         Ok(Report::default()),
         |_| Err("the pipe closed".to_owned()),
@@ -144,6 +163,7 @@ fn a_fingerprint_already_held_is_enrolled() {
     let ended = installed(
         Network::Testnet,
         &plan(),
+        &config_file(),
         Some(ENROLLEE),
         Ok(Report::default()),
         |_| Ok(Enrollment::Held),
@@ -205,6 +225,7 @@ fn a_home_moved_aside_is_said_first() {
     let ended = installed(
         Network::Testnet,
         &plan(),
+        &config_file(),
         None,
         Ok(Report {
             moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],

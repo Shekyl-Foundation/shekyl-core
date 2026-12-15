@@ -104,14 +104,20 @@ const WRITE_MASK: u32 = FILE_WRITE_DATA
     | GENERIC_WRITE
     | GENERIC_ALL;
 
-/// The write rights on a directory that let a principal replace or remove
-/// an entry below it: add a file, delete a child, or take the descriptor.
-/// Not `FILE_APPEND_DATA`, which on a directory is "add a subdirectory":
-/// a default `C:\` grants BUILTIN\Users exactly that, and it changes no
-/// child the daemon reads. Not the attribute and EA writes either, which
-/// touch the directory's own metadata.
+/// The rights on a directory that let a principal replace or remove an
+/// entry below it, or the directory itself: delete a child, delete or
+/// rename the directory, or take its descriptor. Every directory this rule
+/// judges is one a path the daemon opened passes through, so the entry
+/// below it exists, and adding an entry cannot take its name. So neither
+/// `FILE_WRITE_DATA` ("add a file") nor `FILE_APPEND_DATA` ("add a
+/// subdirectory") is here: a stock `C:\ProgramData` grants BUILTIN\Users
+/// both, and a stock `C:\` the second, and neither changes a file the
+/// daemon reads. Nor are the attribute and EA writes, which touch the
+/// directory's own metadata, or `GENERIC_WRITE`, which on a directory maps
+/// to those same adds and writes. `DELETE` is: a principal that can rename a
+/// directory away can make another in its place.
 const DIRECTORY_WRITE_MASK: u32 =
-    FILE_WRITE_DATA | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
+    FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
 
 /// Any read right.
 const READ_MASK: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
@@ -125,9 +131,10 @@ pub fn write_grantees(path: &Path) -> Result<Vec<Grantee>, DaclError> {
     grantees(path, WRITE_MASK, true)
 }
 
-/// Who may replace or remove an entry of the directory `path`: the owner,
-/// and every allow entry that can add a file, delete a child, or take the
-/// descriptor. The rule for a directory above a file the daemon reads.
+/// Who may replace or remove an entry of the directory `path`, or the
+/// directory itself: the owner, and every allow entry that can delete a
+/// child, delete or rename the directory, or take the descriptor. The rule
+/// for a directory above a file the daemon reads.
 ///
 /// # Errors
 /// [`DaclError`] when the descriptor cannot be read.
@@ -401,6 +408,87 @@ mod tests {
         ));
         assert!(!opaque_entry(ACCESS_ALLOWED_ACE_TYPE, 0));
         assert!(!opaque_entry(ACCESS_DENIED_ACE_TYPE, 0));
+    }
+
+    /// `sddl`'s owner and the entries that apply to the object, as
+    /// [`read_descriptor`] reads them from a file.
+    #[allow(unsafe_code)]
+    fn view_of_sddl(sddl: &str) -> DescriptorView {
+        use windows_sys::Win32::Security::{GetSecurityDescriptorDacl, GetSecurityDescriptorOwner};
+        let descriptor = crate::sddl::OwnerOnlyDescriptor::from_sddl(sddl).expect("parses");
+        let mut owner: *mut c_void = std::ptr::null_mut();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut defaulted = 0;
+        let mut present = 0;
+        // SAFETY: the descriptor is live for both calls and every
+        // out-parameter is a local; `owner` and `dacl` point into it.
+        let read = unsafe {
+            GetSecurityDescriptorOwner(
+                descriptor.descriptor_ptr(),
+                &raw mut owner,
+                &raw mut defaulted,
+            ) != 0
+                && GetSecurityDescriptorDacl(
+                    descriptor.descriptor_ptr(),
+                    &raw mut present,
+                    &raw mut dacl,
+                    &raw mut defaulted,
+                ) != 0
+        };
+        assert!(read && present != 0, "{sddl} has an owner and a DACL");
+        // SAFETY: `owner` and `dacl` point into `descriptor`, alive here.
+        unsafe { view_of(owner, dacl) }.expect("the DACL reads")
+    }
+
+    /// **A directory above a file the daemon reads is judged by who can
+    /// replace an entry below it, or the directory itself.** The stock
+    /// descriptors a Windows service's folders sit below pass: a stock
+    /// `C:\ProgramData` lets Users add files and folders and a stock `C:\`
+    /// lets Authenticated Users add folders, and neither takes the name of
+    /// an entry that exists. Deleting a child, deleting or renaming the
+    /// directory, taking its descriptor and owning it are each refused. Red
+    /// edits: `FILE_WRITE_DATA` back in the mask, and `C:\ProgramData` names
+    /// Users, so a configured service never starts on a stock install (found
+    /// on a Windows host); `DELETE` out, and a directory Users can rename
+    /// away passes.
+    #[test]
+    fn a_directory_is_judged_by_who_can_replace_an_entry() {
+        const USERS: &str = "S-1-5-32-545";
+        const PROGRAM_DATA: &str = "O:SYG:SYD:PAI(A;OICIIO;GA;;;CO)(A;OICI;FA;;;SY)\
+                                    (A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;CI;DCLCRPCR;;;BU)";
+        const DRIVE_ROOT: &str = "O:SYG:SYD:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)\
+                                  (A;OICI;0x1200a9;;;BU)(A;OICIIO;SDGXGWGR;;;AU)(A;;LC;;;AU)";
+        let others = |sddl: &str| -> Vec<String> {
+            grantees_in(&view_of_sddl(sddl), DIRECTORY_WRITE_MASK, true)
+                .into_iter()
+                .filter_map(|g| match g {
+                    Grantee::Permitted => None,
+                    Grantee::Other(sid) => Some(sid),
+                })
+                .collect()
+        };
+        assert!(
+            others(PROGRAM_DATA).is_empty(),
+            "{:?}",
+            others(PROGRAM_DATA)
+        );
+        assert!(others(DRIVE_ROOT).is_empty(), "{:?}", others(DRIVE_ROOT));
+        // Delete a child, delete the directory, take its descriptor, own it.
+        for (grant, what) in [
+            ("(A;;DT;;;BU)", "delete a child"),
+            ("(A;;SD;;;BU)", "delete or rename the directory"),
+            ("(A;;WD;;;BU)", "rewrite its access list"),
+            ("(A;;WO;;;BU)", "take it"),
+            ("(A;;FA;;;BU)", "full control"),
+        ] {
+            let sddl = format!("O:SYG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA){grant}");
+            assert_eq!(others(&sddl), vec![USERS.to_owned()], "a grant to {what}");
+        }
+        assert_eq!(
+            others("O:BUG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)"),
+            vec![USERS.to_owned()],
+            "an owner"
+        );
     }
 
     /// **The owner of a secret file is one of its readers**: it can always

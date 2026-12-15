@@ -3069,6 +3069,22 @@ The check runs again after RT-W14, when that row goes.
   pipe either (WP-D6).
 - **Running the daemon as SYSTEM or root.** Any parser defect becomes a
   whole-machine compromise (RT-16).
+- **Modify, not full control, for a service on its network's folder, and
+  a configuration the service cannot write — REJECTED 2026-12-15 (Rick).**
+  The Modify ruling was never applied. Both defend against a compromised
+  daemon. Code running as the service's account already holds the chain
+  store, the node's keys and the enrollment store, all worth more than its
+  configuration file, so neither adds a defense worth what it costs the
+  design. The threat the folders answer is other accounts: other users,
+  and other networks' services. A network's folder answers it, because it
+  admits only its own service, Administrators and SYSTEM. So
+  `network_dir_sddl` keeps full control for the service, and a Windows
+  service's configuration file sits in its network's folder and takes that
+  folder's access list (`INPUT_GRAMMAR.md`, the `config-file` row).
+  **Reopen (rule 21):** something the service's account must not change is
+  to be kept in its network's folder, or the node's keys or stores leave
+  the service's account. The decision authority re-rules in this section;
+  no symbol is minted until then.
 - **An `anonymity` grant** holding the stem tallies and unrelayed pool
   entries, for measurement tooling. A grant can be put in a ceiling and
   used from another machine; no remote job needs this data, and it is what

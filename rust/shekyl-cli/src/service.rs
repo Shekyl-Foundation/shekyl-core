@@ -64,14 +64,15 @@ pub struct Ended {
 #[cfg(windows)]
 #[must_use]
 pub fn run(network: Network, word: &Service) -> Ended {
-    let plan = match plan(network) {
-        Ok(plan) => plan,
+    let (plan, config_file) = match plan(network) {
+        Ok(planned) => planned,
         Err(refusal) => return refused(&refusal),
     };
     match word {
         Service::DaemonInstall { fingerprint } => installed(
             network,
             &plan,
+            &config_file,
             fingerprint.as_deref(),
             shekyl_service_install::install(&plan),
             |fingerprint| enroll(&plan, network, fingerprint),
@@ -92,9 +93,10 @@ pub fn run(_network: Network, _word: &Service) -> Ended {
 
 /// The node's service for `network`: `shekyld.exe` beside this program,
 /// and the service's data home and its default data directory, as the
-/// daemon names them.
+/// daemon names them; and its configuration file's default path, in that
+/// directory.
 #[cfg(windows)]
-fn plan(network: Network) -> Result<Plan, Refusal> {
+fn plan(network: Network) -> Result<(Plan, std::path::PathBuf), Refusal> {
     use shekyl_daemon_config::{paths, RunMode};
 
     let exe = std::env::current_exe().map_err(|error| Refusal::Os {
@@ -108,11 +110,16 @@ fn plan(network: Network) -> Result<Plan, Refusal> {
             error: diagnostic.render(),
         })?;
     let data_dir = paths::data_dir_default(&root, network);
-    Ok(Plan::daemon(
-        network,
-        exe.with_file_name("shekyld.exe"),
-        root,
-        data_dir,
+    let config_file =
+        paths::config_file_default(&platform, RunMode::Service, network).map_err(|diagnostic| {
+            Refusal::Os {
+                step: "finding the configuration file's path",
+                error: diagnostic.render(),
+            }
+        })?;
+    Ok((
+        Plan::daemon(network, exe.with_file_name("shekyld.exe"), root, data_dir),
+        config_file,
     ))
 }
 
@@ -145,10 +152,12 @@ fn enroll(plan: &Plan, network: Network, fingerprint: &str) -> Result<Enrollment
 
 #[cfg(any(windows, test))]
 /// How an install ended: `install` is the install's result, and `enroll`
-/// enrolls a fingerprint once the service runs.
+/// enrolls a fingerprint once the service runs. `config_file` is where the
+/// service reads its settings, which the install names.
 fn installed(
     network: Network,
     plan: &Plan,
+    config_file: &std::path::Path,
     fingerprint: Option<&str>,
     install: Result<Report, Box<Failed>>,
     enroll: impl FnOnce(&str) -> Result<Enrollment, String>,
@@ -163,7 +172,13 @@ fn installed(
         }
     };
     let mut said = moved_aside(&report);
-    said.push_str(&format!("The node runs as the service {}.", plan.name));
+    said.push_str(&format!(
+        "The node runs as the service {}. Its settings file, when you make one, is {}: create \
+         it there or copy one in, since a file moved in keeps its own access list, which the \
+         service cannot read.",
+        plan.name,
+        config_file.display()
+    ));
     let Some(fingerprint) = fingerprint else {
         // The wallet's account and the administrator have no invocation of
         // this one in hand: each line is whole, its network named.

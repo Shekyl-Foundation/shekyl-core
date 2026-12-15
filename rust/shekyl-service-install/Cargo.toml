@@ -31,6 +31,11 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 # service manager must still show once it has given up.
 [target.'cfg(windows)'.dev-dependencies]
 shekyl-daemon-config = { path = "../shekyl-daemon-config" }
+# tests/config_in_network_folder.rs: a configuration file in a network's
+# folder, opened as that network's service through a token restricted to
+# its SID (`restricted`, behind `test-utils`), and the refusal's code.
+shekyl-options = { path = "../shekyl-options" }
+shekyl-win-sec = { path = "../shekyl-win-sec", features = ["test-utils"] }
 
 [lints]
 workspace = true
