@@ -633,6 +633,11 @@ fn only_administrators_and_system_may_start_the_service() {
         Ok(vec!["SY".to_owned(), "BA".to_owned()])
     );
     assert_eq!(other_starters(stock), Ok(Vec::new()));
+    // The installer's own grant, the state for every account, lets no one
+    // else start it.
+    let without_status = stock.replace("(A;;LC;;;AU)", "");
+    let widened = crate::with_status_for_all(&without_status).expect("the grant is added");
+    assert_eq!(other_starters(&widened), Ok(Vec::new()));
     for (grant, account) in [
         ("(A;;RP;;;AU)", "AU"),
         ("(A;;0x10;;;WD)", "WD"),
