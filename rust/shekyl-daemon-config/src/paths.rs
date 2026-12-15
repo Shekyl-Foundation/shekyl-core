@@ -390,7 +390,10 @@ mod tests {
             root.contains(&crate::command::reset_account()),
             "the refusal says who runs it: {root}"
         );
-        let missing = refused(&parent.path().join("stagenet"), owner);
+        // Root is refused before the directory is read, so the missing
+        // directory is read as an account that is not root: CI runs as root.
+        let not_root = if owner == 0 { 1 } else { owner };
+        let missing = refused(&parent.path().join("stagenet"), not_root);
         assert!(missing.contains("cannot be read"), "{missing}");
     }
 
