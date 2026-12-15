@@ -14,6 +14,7 @@
 
 #![deny(unsafe_code)]
 
+mod console_reset;
 pub mod help;
 pub mod levers;
 pub mod network;
@@ -24,6 +25,7 @@ mod reset_record;
 pub mod run;
 mod service;
 pub mod side_by_side;
+mod start_end;
 pub mod stop;
 pub mod tor;
 pub mod verify;
