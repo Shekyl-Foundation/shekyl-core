@@ -597,6 +597,7 @@ fn the_installer_names_the_services_and_keys_this_crate_does() {
         STOP_WITHIN.as_millis().to_string()
     );
     assert_eq!(define("POLL_MS"), POLL.as_millis().to_string());
+    assert_eq!(define("END_WITHIN_MS"), END_WITHIN.as_millis().to_string());
 
     let networks: Vec<&str> = script
         .split("!macro ForEachNetwork m")

@@ -39,6 +39,10 @@
 ; How long a stop may take before the upgrade gives up, as a removal waits
 ; (`STOP_WITHIN`), and how often a wait reads the service's state (`POLL`).
 !define STOP_WITHIN_MS 120000
+; How long a stopped service's process may still hold its files: the
+; handler reports the stop before the process ends (D1), as a release
+; waits for a process it ended (`END_WITHIN`).
+!define END_WITHIN_MS 30000
 !define POLL_MS 500
 
 ; Each network a node's service can run, in `Network::ALL`'s order.
@@ -254,6 +258,43 @@ FunctionEnd
   Var WasRunning_${net}
 !macroend
 !insertmacro ForEachNetwork DeclareWasRunning
+; 1 once this install stopped a service.
+Var StoppedAny
+
+; Whether `file` opens for writing, into $R1 (left 1 when it does or
+; is not there).
+!macro OpensForWriting file
+  ${If} ${FileExists} "${file}"
+    ClearErrors
+    FileOpen $R0 "${file}" a
+    ${If} ${Errors}
+      StrCpy $R1 0
+    ${Else}
+      FileClose $R0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Wait, up to END_WITHIN_MS, until the binaries the upgrade replaces open
+; for writing: a stopped service's process can hold them a moment longer.
+Function WaitReleased
+  StrCpy $SvcOk 0
+  StrCpy $R4 0
+  ${Do}
+    StrCpy $R1 1
+    !insertmacro OpensForWriting "$INSTDIR\shekyld.exe"
+    !insertmacro OpensForWriting "$INSTDIR\tor\tor.exe"
+    ${If} $R1 = 1
+      StrCpy $SvcOk 1
+      ${Break}
+    ${ElseIf} $R4 >= ${END_WITHIN_MS}
+      StrCpy $SvcWhy "its process still held the node's files 30 seconds after it stopped"
+      ${Break}
+    ${EndIf}
+    Sleep ${POLL_MS}
+    IntOp $R4 $R4 + ${POLL_MS}
+  ${Loop}
+FunctionEnd
 
 !macro StopForUpgrade net
   StrCpy $WasRunning_${net} 0
@@ -273,6 +314,7 @@ FunctionEnd
     ${If} $SvcOk <> 1
       Call AbortUpgrade
     ${EndIf}
+    StrCpy $StoppedAny 1
   ${EndIf}
 !macroend
 
@@ -415,6 +457,12 @@ Section "Shekyl Core (required)" SecCore
   ; A running service holds shekyld.exe and Tor's binary open: each is
   ; stopped before anything is replaced, and started again at the end.
   !insertmacro ForEachNetwork StopForUpgrade
+  ${If} $StoppedAny = 1
+    Call WaitReleased
+    ${If} $SvcOk <> 1
+      Call AbortUpgrade
+    ${EndIf}
+  ${EndIf}
   SetOutPath "$INSTDIR"
 
   ; What the Windows archive ships (rust/xtask/matrix.toml): the daemon,
@@ -537,7 +585,10 @@ Section /o "Run the node as a service" SecService
   ; 0: the service runs, the fingerprint given enrolled; 3: it runs, but
   ; the fingerprint was not enrolled, and the words carry the command that
   ; enrolls it; anything else: nothing was installed (IG-Q123).
+  ; Its words are shown on success too: they name a data home found in
+  ; place and moved aside, which the operator must know of.
   ${If} $1 == "0"
+    MessageBox MB_OK|MB_ICONINFORMATION "$2" /SD IDOK
     Return
   ${ElseIf} $1 == "3"
     MessageBox MB_OK|MB_ICONEXCLAMATION "The node runs as the service $SvcName, but your wallet's key was not let in:$\r$\n$\r$\n$2" /SD IDOK
