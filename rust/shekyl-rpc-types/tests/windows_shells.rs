@@ -14,11 +14,13 @@
 //!
 //! The files are real and their names hold what each shell reads: spaces,
 //! `%`, `$`, `$(...)`, a backtick, a single quote, `&`, `^`, `;`, `#`, a
-//! comma and a leading `@`. Run on a Windows host; elsewhere there is no
-//! Windows shell, and the binary says so and ends.
+//! comma and a leading `@`. It runs on a Windows host; elsewhere there is
+//! no Windows shell, and the binary lists no test.
 //!
-//! Not a libtest harness: the binary is also the stand-in it runs, and a
-//! filter cargo passes to every test binary is ignored.
+//! Not a libtest harness: the binary is also the stand-in it runs. It
+//! answers the listing a test runner asks every test binary for (libtest's
+//! `--list --format terse`, which cargo-nextest runs before any test), and
+//! runs its one test when no filter is given or a filter matches its name.
 
 /// The first word that makes this binary the stand-in for `shekyl-cli`.
 const ECHO: &str = "--echo";
@@ -27,6 +29,9 @@ const ECHO: &str = "--echo";
 /// folder, as a JSON array.
 const RECEIVED: &str = "received.json";
 
+/// The one test's name, as a runner lists and selects it.
+const TEST: &str = "each_shell_delivers_the_line_as_written";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some(ECHO) {
@@ -34,10 +39,27 @@ fn main() {
         std::fs::write(RECEIVED, words).expect("the stand-in writes what it received");
         return;
     }
-    #[cfg(windows)]
-    windows::run();
-    #[cfg(not(windows))]
-    println!("windows_shells: no Windows shell on this platform; nothing run");
+    let given = |flag: &str| args.iter().any(|arg| arg == flag);
+    // The test is never an ignored one.
+    let only_ignored = given("--ignored") && !given("--include-ignored");
+    let filters: Vec<&String> = args.iter().filter(|arg| !arg.starts_with('-')).collect();
+    let selected = filters.is_empty()
+        || filters.iter().any(|filter| {
+            if given("--exact") {
+                filter.as_str() == TEST
+            } else {
+                TEST.contains(filter.as_str())
+            }
+        });
+    let listed = cfg!(windows) && !only_ignored && selected;
+    if given("--list") {
+        if listed {
+            println!("{TEST}: test");
+        }
+    } else if listed {
+        #[cfg(windows)]
+        windows::run();
+    }
 }
 
 #[cfg(windows)]
