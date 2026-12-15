@@ -215,26 +215,34 @@ evaporates), so SP-T0c's definition of done — "the bundle **and** the checklis
 (Per-target Guix coverage for macOS/Windows is a packaging detail to work; reuse-don't-own
 bounds the cost regardless.)
 
-**Current pin (recorded 2026-11-21, `TOR_BUNDLE_DISTRIBUTION.md` TB-10; Rick: re-pin to the latest
-Tor):** verified `tor-expert-bundle-linux-x86_64-16.0.1.tar.gz` (Tor `0.4.9.16`) — tarball SHA256
-`7039cb16060ab22e669852e55774d894b55f25ea8bd0ab7194d3478429a58725`, GPG-signed by the **Tor Browser
+**Current pin (recorded 2026-12-14, `TOR_BUNDLE_DISTRIBUTION.md` TB-10; Rick: re-pin to the current
+Tor before the alpha.13 cut):** verified `tor-expert-bundle-linux-x86_64-16.0.4.tar.gz` (Tor `0.4.9.18`) — tarball SHA256
+`a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7`, GPG-signed by the **Tor Browser
 Developers** key `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290` (signing subkey
 `022DA248432D2A0E0F54E65E316C1FACD62D07D9`). The durable pin is *that signing key*, not just this one
 hash — a version bump re-verifies the new bundle's signature against the same fingerprint, then records
 the new digests. **The pin of record is `config/tor_pins.json`**, which `build.rs` compiles into the
 binary and the packaging tool reads; this paragraph is a pointer to it. Since TB-7 the runtime gate is
 no longer one digest: it is the SHA256 of **each of the four files** tor's directory holds (`tor`
-`39c9db0654d2ec218892bd00f75eccb5b641a7222754436c2e4a8d2f764a57d3`, and `libevent-2.1.so.7`,
+`b552fc01a8d81f131b5f73cf3bbc88531fccc0af733ff5f18f309db7f688b742`, and `libevent-2.1.so.7`,
 `libssl.so.3`, `libcrypto.so.3` as the file records them), together with the rule that the directory
 holds nothing else. The same bundle version is the `windows-x86_64` pin (TB-11), over `tor.exe`
 alone, with the DLLs it may import (tarball SHA256
+`a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9`, `tor.exe`
+`67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43`; its imports, re-derived from this
+`tor.exe`, are the 15.0.25 set unchanged, and it has no delay-load import). This pin carries Tor
+`0.4.9.17` (2026-11-13: directory authority bastet's keys removed over a potential compromise,
+maatuska's address changed, the client fix TROVE-2026-075) and `0.4.9.18` (2026-12-02: sekhmet added
+in bastet's place, v3 onion addresses must say version 3, key material wiped from the stack).
+(Superseded pins, kept so the earlier verification claims stay
+independently checkable: **16.0.1** recorded 2026-11-21 / Tor `0.4.9.16`, tarball SHA256
+`7039cb16060ab22e669852e55774d894b55f25ea8bd0ab7194d3478429a58725`, `tor` SHA256
+`0769509fb10e5b916d91f824fdb7575ae142f5afe134b16e9ea174074a327ccf`, `libevent-2.1.so.7`
+`d252ad9c63de5ac276bdcf73f466ecf6ce0b390f33c3d241b6a32ea4e2f59ef6` (unchanged in 16.0.4), `libssl.so.3`
+`cb31eaf171a10f660137b6c3d1ff552c2e89fdedd20e8523a7bf30cc06727457`, `libcrypto.so.3`
+`e2c0901c520c07cdaab4af3507bf20f6c80273571764b4dc9b3b0b4a75621052`; its `windows-x86_64` tarball
 `9eed3c3ff1fe43df034ce360196c9ec95472560d77ff55614d0cd5120edea27b`, `tor.exe`
-`da22856f95ee24f8ace4ad1ab04acbd818fd6c3042bc3cf8f1d7cc3fa3edcb2b`; its imports, re-derived from this
-`tor.exe`, are the 15.0.25 set unchanged, and it has no delay-load import). Tor `0.4.9.17`
-(2026-11-13: directory authority bastet's keys removed over a potential compromise, maatuska's address
-changed, the client fix TROVE-2026-075) is in no Expert Bundle at this pin; the next bundle that
-carries it is the next re-pin. (Superseded pins, kept so the earlier verification claims stay
-independently checkable: **15.0.25** recorded 2026-10-17 / Tor `0.4.9.14`, tarball SHA256
+`da22856f95ee24f8ace4ad1ab04acbd818fd6c3042bc3cf8f1d7cc3fa3edcb2b`; **15.0.25** recorded 2026-10-17 / Tor `0.4.9.14`, tarball SHA256
 `19cf18726eecb362e0f21d27afa9ea9efe5da928bfdfbb1ceb5fe54519e87f4a`, `tor` SHA256
 `39c9db0654d2ec218892bd00f75eccb5b641a7222754436c2e4a8d2f764a57d3`, `libevent-2.1.so.7`
 `b51ca562ec232785856c454ce4f3621d957f39d0db87919e237590b0331544ff`, `libssl.so.3`
@@ -255,14 +263,19 @@ extracted-binary digest as 15.0.19 — two bundle releases that moved the label 
 **15.0.16** recorded 2026-06-29 / Tor `0.4.9.9`, tarball SHA256
 `71c838387ec0019a7c7f9f60a5538f7fcae0521a29924c992b84189c9ec4d7f1`.)
 
-**`linux-aarch64` pin (RULED 2026-09-29; re-pinned 2026-11-21): Expert Bundle 16.0.1, tor
-`0.4.9.16`, stable.** 16.0.1 is the first stable bundle that ships `linux-aarch64`, which was the
+**`linux-aarch64` pin (RULED 2026-09-29; re-pinned 2026-12-14): Expert Bundle 16.0.4, tor
+`0.4.9.18`, stable.** 16.0.1 was the first stable bundle that ships `linux-aarch64`, which was the
 ruling's condition for leaving the alpha line. Verified
-`tor-expert-bundle-linux-aarch64-16.0.1.tar.gz` — tarball SHA256
-`67040520d44c87ccaaf5aa7df0dc1ff122eb938dbb600ae7722e8b6b75282a4b`, `VALIDSIG` under
+`tor-expert-bundle-linux-aarch64-16.0.4.tar.gz` — tarball SHA256
+`e0d3c391e5e94a9052e2a88c3d37548923b6f4a1b6011645d399a0ee7932ce98`, `VALIDSIG` under
 `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290`; the runtime gate is the four per-file digests in the
 `linux`/`aarch64` row of `config/tor_pins.json` (`tor`
-`689da686cdc64d2238430a5100460dd45fc045dabed88989dfcf553e06b48609`; the three libraries are byte-identical to 16.0a14's). (Superseded: **16.0a14** recorded
+`1b7adac3be2d6427afe1b7fdbb52601495ebf6e13383c73921ed9d878c94c139`; `libevent-2.1.so.7` is
+byte-identical to 16.0.1's, and `libssl.so.3` and `libcrypto.so.3` moved to OpenSSL 3.5.10). (Superseded: **16.0.1** recorded
+2026-11-21 / tor `0.4.9.16`, tarball SHA256 `67040520d44c87ccaaf5aa7df0dc1ff122eb938dbb600ae7722e8b6b75282a4b`, `tor` SHA256
+`689da686cdc64d2238430a5100460dd45fc045dabed88989dfcf553e06b48609`, `libssl.so.3`
+`080e70629ffe87e3c5bbbb59bc231da4c5d68100dd6b43b522bcaf8447d85eaf`, `libcrypto.so.3`
+`f50977cdfd82a28ab7ac327daa11841486193888365a149f1409ce5a3b1e61b3`, its libraries byte-identical to 16.0a14's; **16.0a14** recorded
 2026-10-17 / tor `0.4.9.14`, an alpha, tarball SHA256 `6c2da4c58b50fb9554f1b1f4f5b23fbdeaf36207baddcd9f90785a854cc04bd2`, `tor` SHA256
 `0acff9cc36f225adf6f068187ec620712ca838ad12c19d69259623effc0ea17b`; **16.0a13** recorded
 2026-10-07 / tor `0.4.9.13`, tarball SHA256 `e1685ff7a531e7b50b77ce231e8be397c835dd2dcb96b2fd8feb02c638acc517`, `tor` SHA256
