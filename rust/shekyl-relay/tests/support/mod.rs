@@ -43,9 +43,18 @@ use tokio::sync::watch;
 pub const NETWORK: [u8; 16] = [7; 16];
 pub const SEND_CAP: usize = 64 * 1024;
 pub const CEILING: InboundCeiling = InboundCeiling::Bounded(64);
+/// How long a frame, a row or a state the test expects may take to show.
+/// A read that waits for something that must come waits this long and
+/// returns as soon as it comes, so a loaded host only slows it.
 pub const WAIT: Duration = Duration::from_secs(5);
-/// Long enough for anything queued to have been written.
+/// Long enough for anything queued to have been written. Only for showing
+/// that nothing comes (`quiet`, a drain): a wait for something that must
+/// come is [`WAIT`], since a loaded host can take longer than this to write
+/// it, and a frame that comes late is then read as a frame that never came.
 pub const SETTLE: Duration = Duration::from_millis(150);
+/// One look at a wire while waiting on several: short, so each wire is
+/// looked at often within [`WAIT`].
+const GLANCE: Duration = Duration::from_millis(10);
 
 pub fn tip() -> CoreSyncData {
     CoreSyncData {
@@ -663,11 +672,31 @@ impl Rig {
         self.read_within(wire, SETTLE).is_none()
     }
 
-    /// The next 2018 `wire` reads within [`SETTLE`].
+    /// The next frame `wire` reads, which must come: waited for up to
+    /// [`WAIT`].
+    pub fn read_arrival(&self, wire: &mut Wire, what: &str) -> Received {
+        self.read_within(wire, WAIT)
+            .unwrap_or_else(|| panic!("{what} within {WAIT:?}"))
+    }
+
+    /// The first of `wires` to read a frame, and the frame, which must come
+    /// on one of them: each is looked at in turn until one reads, up to
+    /// [`WAIT`].
+    pub fn first_to_read(&self, wires: &mut [&mut Wire], what: &str) -> (usize, Received) {
+        let start = Instant::now();
+        loop {
+            for (at, wire) in wires.iter_mut().enumerate() {
+                if let Some(received) = self.read_within(wire, GLANCE) {
+                    return (at, received);
+                }
+            }
+            assert!(start.elapsed() < WAIT, "{what} within {WAIT:?}");
+        }
+    }
+
+    /// The next 2018 `wire` reads, waited for up to [`WAIT`].
     pub fn read_answer(&self, wire: &mut Wire) -> ResponseTxpoolComplement {
-        let received = self
-            .read_within(wire, SETTLE)
-            .expect("an answer within the settle window");
+        let received = self.read_arrival(wire, "an answer");
         let Received::Notification { command, payload } = received else {
             panic!("expected a notification, got {received:?}");
         };
@@ -675,11 +704,10 @@ impl Rig {
         ResponseTxpoolComplement::load(&payload).expect("an answer")
     }
 
-    /// The next 2010 `wire` reads within [`SETTLE`]: this node asking.
+    /// The next 2010 `wire` reads, waited for up to [`WAIT`]: this node
+    /// asking.
     pub fn read_request(&self, wire: &mut Wire) -> GetTxpoolComplement {
-        let received = self
-            .read_within(wire, SETTLE)
-            .expect("a request within the settle window");
+        let received = self.read_arrival(wire, "a request");
         let Received::Notification { command, payload } = received else {
             panic!("expected a notification, got {received:?}");
         };
@@ -687,12 +715,27 @@ impl Rig {
         GetTxpoolComplement::load(&payload).expect("a request")
     }
 
-    /// The next 2002 `wire` reads within [`SETTLE`].
+    /// The next 2002 `wire` reads, waited for up to [`WAIT`].
     pub fn read_batch(&self, wire: &mut Wire) -> NewTransactions {
-        let received = self
-            .read_within(wire, SETTLE)
-            .expect("a batch within the settle window");
-        batch_of(received)
+        batch_of(self.read_arrival(wire, "a batch"))
+    }
+
+    /// Every 2002 `wires` read once one of them has read one, which must
+    /// come: the first is waited for up to [`WAIT`], then each wire is
+    /// drained until it is quiet for [`SETTLE`]. One list per wire, in
+    /// order.
+    pub fn batches_after_one(
+        &self,
+        wires: &mut [&mut Wire],
+        what: &str,
+    ) -> Vec<Vec<NewTransactions>> {
+        let (at, first) = self.first_to_read(wires, what);
+        let mut out: Vec<Vec<NewTransactions>> = vec![Vec::new(); wires.len()];
+        out[at].push(batch_of(first));
+        for (wire, read) in wires.iter_mut().zip(out.iter_mut()) {
+            read.extend(self.batches(wire));
+        }
+        out
     }
 
     /// Advance the clock `step` at a time, up to `steps` times, until
@@ -785,13 +828,20 @@ pub const PAST_THE_FIRST_EPOCH: Duration = Duration::from_secs(640);
 /// until the map is rebuilt, and only a due tick on an empty slot clears
 /// the channel's queue, reporting each message it held as discarded.
 pub fn discard_the_carrier(rig: &Rig, outbound: Vec<Wire>) {
+    let doors = rig.pool.doors_open();
+    let closing = outbound.len();
     for mut wire in outbound {
         let id = wire.id;
         wire.peer_closes();
         rig.wait_closed(id);
         drop(wire);
     }
-    // The owner hears the closes after the board does.
+    // The owner hears the closes after the board does: the port drops each
+    // session's door and then posts the close, so the doors going is the
+    // close on its way. The settle covers the post that follows the drop.
+    wait_until("the closed sessions' doors were dropped", || {
+        rig.pool.doors_open() + closing <= doors
+    });
     thread::sleep(SETTLE);
     rig.advance(PAST_THE_FIRST_EPOCH);
     thread::sleep(SETTLE);

@@ -75,7 +75,9 @@ fn the_log_never_names_a_stems_transactions_or_its_successor() {
     support::wait_until("the fallback showed it", || {
         rig.pool.shown().contains(&id_of(&blob(2)))
     });
-    thread::sleep(SETTLE);
+    support::wait_until("the capture saw the stem's own event", || {
+        String::from_utf8_lossy(&log.lock().expect("the log")).contains("a stem was forwarded")
+    });
 
     let text = String::from_utf8(log.lock().expect("the log").clone()).expect("UTF-8");
     assert!(

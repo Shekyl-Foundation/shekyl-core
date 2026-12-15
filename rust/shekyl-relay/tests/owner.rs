@@ -300,7 +300,8 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
     support::wait_until("the stem was recorded", || {
         rig.relay.snapshot().stem_in_flight == 1
     });
-    let (first, second) = (rig.batches(&mut one), rig.batches(&mut two));
+    let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
+    let (second, first) = (read.pop().expect("two"), read.pop().expect("two"));
     let (mut first_took, mut alternate) = match (first.len(), second.len()) {
         (1, 0) => (first, two),
         (0, 1) => (second, one),
@@ -415,10 +416,14 @@ fn a_turn_to_synchronised_asks_for_a_refill_and_relays_none_of_it() {
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
     // One of the two is drawn.
-    let (mut asked, mut bystander) = if rig.read_within(&mut first, SETTLE).is_some() {
+    let (at, request) = rig.first_to_read(&mut [&mut first, &mut second], "the refill request");
+    let shekyl_levin::Received::Notification { command, .. } = request else {
+        panic!("expected a notification, got {request:?}");
+    };
+    assert_eq!(command, shekyl_levin::NOTIFY_GET_TXPOOL_COMPLEMENT);
+    let (mut asked, mut bystander) = if at == 0 {
         (first, second)
     } else {
-        let _request = rig.read_request(&mut second);
         (second, first)
     };
     asked.inject_blocking(refill_answer(vec![blob(5), blob(6)], false));
