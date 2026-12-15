@@ -522,10 +522,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D3
   - Target: pre-genesis
 
-- **The Windows installer does not create the daemon's machine-wide root (`INPUT_GRAMMAR.md` IG-F13).** IG-13 says only the installer creates `%ProgramData%\shekyl\`, and it creates it when the daemon runs as a Windows service. That waits on RT-W14 (`INPUT_GRAMMAR.md` §22, IG-Q64). The Linux half is built: the packages declare `/etc/shekyl/`. Falsify by a Windows install with `service` that leaves `%ProgramData%\shekyl\`.
-  - Owner: [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) IG-Q64
-  - Target: pre-genesis
-
 - **Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`**
   - Target: pre-genesis
 

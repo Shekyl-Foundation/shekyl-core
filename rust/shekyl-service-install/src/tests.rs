@@ -564,3 +564,48 @@ fn a_failed_install_says_what_it_left() {
     );
     assert!(!text.contains("was undone"), "{text}");
 }
+
+/// The Windows installer (`contrib/packaging/windows/shekyl.nsi`) finds,
+/// stops, starts and removes the node's services by name, and deletes the
+/// keys this crate creates: its copies of the names, the keys and the
+/// stop's bound are this crate's, every network included.
+#[test]
+fn the_installer_names_the_services_and_keys_this_crate_does() {
+    let script = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contrib/packaging/windows/shekyl.nsi"),
+    )
+    .expect("the installer's script");
+    let define = |name: &str| -> String {
+        let prefix = format!("!define {name} ");
+        let line = script
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("the installer defines {name}"));
+        line.trim().trim_matches('"').to_owned()
+    };
+    assert_eq!(
+        define("DAEMON_SERVICE_PREFIX"),
+        shekyl_rpc_rendezvous::DAEMON_SERVICE_PREFIX
+    );
+    assert_eq!(define("SHEKYL_KEY"), SHEKYL_KEY);
+    assert_eq!(
+        define("RENDEZVOUS_KEY"),
+        shekyl_rpc_rendezvous::RENDEZVOUS_KEY
+    );
+    assert_eq!(
+        define("STOP_WITHIN_MS"),
+        STOP_WITHIN.as_millis().to_string()
+    );
+    assert_eq!(define("POLL_MS"), POLL.as_millis().to_string());
+
+    let networks: Vec<&str> = script
+        .split("!macro ForEachNetwork m")
+        .nth(1)
+        .and_then(|rest| rest.split("!macroend").next())
+        .expect("the installer's ForEachNetwork")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("!insertmacro ${m} "))
+        .collect();
+    let all: Vec<&str> = Network::ALL.iter().map(|network| network.name()).collect();
+    assert_eq!(networks, all);
+}

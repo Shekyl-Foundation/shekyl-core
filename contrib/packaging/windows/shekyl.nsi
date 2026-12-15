@@ -10,6 +10,9 @@
 !include "MUI2.nsh"
 !include "StrFunc.nsh"
 !include "x64.nsh"
+!include "LogicLib.nsh"
+!include "nsDialogs.nsh"
+!include "Sections.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -27,10 +30,333 @@
   !define OUTPUT_FILE "shekyl-setup.exe"
 !endif
 
+; The node's services, as `shekyl-service-install` names them: one per
+; network, `shekyld-<network>` (RPC_CHANNEL_RT_W14_PREFLIGHT.md D3). A test
+; in that crate holds these names, the key and the stop's bound to its own.
+!define DAEMON_SERVICE_PREFIX "shekyld-"
+!define SHEKYL_KEY "SOFTWARE\Shekyl"
+!define RENDEZVOUS_KEY "SOFTWARE\Shekyl\Rendezvous"
+; How long a stop may take before the upgrade gives up, as a removal waits
+; (`STOP_WITHIN`), and how often a wait reads the service's state (`POLL`).
+!define STOP_WITHIN_MS 120000
+!define POLL_MS 500
+
+; Each network a node's service can run, in `Network::ALL`'s order.
+!macro ForEachNetwork m
+  !insertmacro ${m} mainnet
+  !insertmacro ${m} testnet
+  !insertmacro ${m} stagenet
+  !insertmacro ${m} regtest
+!macroend
+
+; The service manager's values this script reads and passes (winsvc.h,
+; winerror.h).
+!define SC_MANAGER_CONNECT 0x0001
+!define SERVICE_QUERY_STATUS 0x0004
+!define SERVICE_START_AND_QUERY 0x0014
+!define SERVICE_STOP_AND_QUERY 0x0024
+!define SERVICE_CONTROL_STOP 1
+!define SERVICE_STOPPED 1
+!define SERVICE_START_PENDING 2
+!define SERVICE_RUNNING 4
+!define ERROR_SERVICE_ALREADY_RUNNING 1056
+!define ERROR_SERVICE_DOES_NOT_EXIST 1060
+!define ERROR_SERVICE_CANNOT_ACCEPT_CTRL 1061
+!define ERROR_SERVICE_NOT_ACTIVE 1062
+
 Name "Shekyl ${VERSION}"
 OutFile "${OUTPUT_FILE}"
 InstallDir "$PROGRAMFILES64\Shekyl"
 RequestExecutionLevel admin
+
+; The service manager, read and driven through its own calls (advapi32),
+; never through a tool's printed words, which Windows translates.
+;
+; Each function takes $SvcName and leaves its answer in the variables
+; below; it uses $R0-$R9 and nothing a section holds.
+Var SvcName
+; 0: no such service is installed; -1: its state could not be read (an
+; access failure is never read as "not installed"); else the service's
+; current state.
+Var SvcState
+Var SvcCheckpoint
+Var SvcHint
+Var SvcError
+; 1 when a stop or a start reached its state; else 0, with $SvcWhy.
+Var SvcOk
+Var SvcWhy
+
+!macro SERVICE_FUNCTIONS un
+; The status of the open service handle on the stack into $SvcState,
+; $SvcCheckpoint and $SvcHint.
+Function ${un}ReadStatus
+  Exch $R5
+  Push $R6
+  Push $R7
+  Push $R8
+  Push $R9
+  System::Call '*(i, i, i, i, i, i, i) p .R6'
+  System::Call 'advapi32::QueryServiceStatus(p R5, p R6) i .R7 ?e'
+  Pop $SvcError
+  ${If} $R7 = 0
+    StrCpy $SvcState -1
+  ${Else}
+    System::Call '*$R6(i, i .R7, i, i, i, i .R8, i .R9)'
+    StrCpy $SvcState $R7
+    StrCpy $SvcCheckpoint $R8
+    StrCpy $SvcHint $R9
+  ${EndIf}
+  System::Free $R6
+  Pop $R9
+  Pop $R8
+  Pop $R7
+  Pop $R6
+  Pop $R5
+FunctionEnd
+
+; Whether $SvcName is installed, and its state ($SvcState).
+Function ${un}ServiceState
+  System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i ${SC_MANAGER_CONNECT}) p .R0 ?e'
+  Pop $SvcError
+  ${If} $R0 P= 0
+    StrCpy $SvcState -1
+    Return
+  ${EndIf}
+  System::Call 'advapi32::OpenServiceW(p R0, w "$SvcName", i ${SERVICE_QUERY_STATUS}) p .R1 ?e'
+  Pop $SvcError
+  ${If} $R1 P<> 0
+    Push $R1
+    Call ${un}ReadStatus
+    System::Call 'advapi32::CloseServiceHandle(p R1)'
+  ${ElseIf} $SvcError = ${ERROR_SERVICE_DOES_NOT_EXIST}
+    StrCpy $SvcState 0
+  ${Else}
+    StrCpy $SvcState -1
+  ${EndIf}
+  System::Call 'advapi32::CloseServiceHandle(p R0)'
+FunctionEnd
+!macroend
+!insertmacro SERVICE_FUNCTIONS ""
+!insertmacro SERVICE_FUNCTIONS "un."
+
+; Stop $SvcName and wait, up to STOP_WITHIN_MS, for it to be stopped. A
+; stop already under way is waited for. The process is never ended: a node
+; that does not stop in time keeps its binary, and the upgrade replaces
+; nothing.
+Function StopService
+  StrCpy $SvcOk 0
+  StrCpy $SvcWhy "Windows error"
+  System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i ${SC_MANAGER_CONNECT}) p .R0 ?e'
+  Pop $SvcError
+  ${If} $R0 P= 0
+    StrCpy $SvcWhy "Windows error $SvcError"
+    Return
+  ${EndIf}
+  System::Call 'advapi32::OpenServiceW(p R0, w "$SvcName", i ${SERVICE_STOP_AND_QUERY}) p .R1 ?e'
+  Pop $SvcError
+  ${If} $R1 P= 0
+    StrCpy $SvcWhy "Windows error $SvcError"
+  ${Else}
+    System::Call '*(i, i, i, i, i, i, i) p .R2'
+    System::Call 'advapi32::ControlService(p R1, i ${SERVICE_CONTROL_STOP}, p R2) i .R3 ?e'
+    Pop $SvcError
+    System::Free $R2
+    ${If} $R3 = 0
+    ${AndIf} $SvcError <> ${ERROR_SERVICE_NOT_ACTIVE}
+    ${AndIf} $SvcError <> ${ERROR_SERVICE_CANNOT_ACCEPT_CTRL}
+      StrCpy $SvcWhy "Windows error $SvcError"
+    ${Else}
+      StrCpy $R4 0
+      ${Do}
+        Push $R1
+        Call ReadStatus
+        ${If} $SvcState = ${SERVICE_STOPPED}
+          StrCpy $SvcOk 1
+          ${Break}
+        ${ElseIf} $SvcState = -1
+          StrCpy $SvcWhy "Windows error $SvcError"
+          ${Break}
+        ${ElseIf} $R4 >= ${STOP_WITHIN_MS}
+          StrCpy $SvcWhy "it did not stop within two minutes"
+          ${Break}
+        ${EndIf}
+        Sleep ${POLL_MS}
+        IntOp $R4 $R4 + ${POLL_MS}
+      ${Loop}
+    ${EndIf}
+    System::Call 'advapi32::CloseServiceHandle(p R1)'
+  ${EndIf}
+  System::Call 'advapi32::CloseServiceHandle(p R0)'
+FunctionEnd
+
+; Start $SvcName and wait for it to run, for as long as its start makes
+; progress, as `shekyl-service-install` waits: each new checkpoint starts
+; the wait again, and a checkpoint not followed within the hint the service
+; gave with it is a stall. The service manager's report before the process
+; connected (checkpoint 0) is the manager's to end.
+Function StartService
+  StrCpy $SvcOk 0
+  StrCpy $SvcWhy "Windows error"
+  System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i ${SC_MANAGER_CONNECT}) p .R0 ?e'
+  Pop $SvcError
+  ${If} $R0 P= 0
+    StrCpy $SvcWhy "Windows error $SvcError"
+    Return
+  ${EndIf}
+  System::Call 'advapi32::OpenServiceW(p R0, w "$SvcName", i ${SERVICE_START_AND_QUERY}) p .R1 ?e'
+  Pop $SvcError
+  ${If} $R1 P= 0
+    StrCpy $SvcWhy "Windows error $SvcError"
+  ${Else}
+    System::Call 'advapi32::StartServiceW(p R1, i 0, p 0) i .R3 ?e'
+    Pop $SvcError
+    ${If} $R3 = 0
+    ${AndIf} $SvcError <> ${ERROR_SERVICE_ALREADY_RUNNING}
+      StrCpy $SvcWhy "Windows error $SvcError"
+    ${Else}
+      ; $R4: milliseconds since the last new checkpoint; $R5: that checkpoint.
+      StrCpy $R4 0
+      StrCpy $R5 -1
+      ${Do}
+        Push $R1
+        Call ReadStatus
+        ${If} $SvcState = ${SERVICE_RUNNING}
+          StrCpy $SvcOk 1
+          ${Break}
+        ${ElseIf} $SvcState = ${SERVICE_STOPPED}
+          StrCpy $SvcWhy "it stopped as it started"
+          ${Break}
+        ${ElseIf} $SvcState = -1
+          StrCpy $SvcWhy "Windows error $SvcError"
+          ${Break}
+        ${EndIf}
+        ${If} $SvcCheckpoint <> $R5
+          StrCpy $R5 $SvcCheckpoint
+          StrCpy $R4 0
+        ${ElseIf} $SvcCheckpoint <> 0
+        ${AndIf} $R4 > $SvcHint
+          StrCpy $SvcWhy "its start stalled"
+          ${Break}
+        ${EndIf}
+        Sleep ${POLL_MS}
+        IntOp $R4 $R4 + ${POLL_MS}
+      ${Loop}
+    ${EndIf}
+    System::Call 'advapi32::CloseServiceHandle(p R1)'
+  ${EndIf}
+  System::Call 'advapi32::CloseServiceHandle(p R0)'
+FunctionEnd
+
+; An upgrade stops each installed node service before it replaces a binary,
+; and starts again each one that was running or starting (RT-W14 D2). One
+; the operator had stopped stays stopped.
+!macro DeclareWasRunning net
+  Var WasRunning_${net}
+!macroend
+!insertmacro ForEachNetwork DeclareWasRunning
+
+!macro StopForUpgrade net
+  StrCpy $WasRunning_${net} 0
+  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+  Call ServiceState
+  ${If} $SvcState = -1
+    StrCpy $SvcWhy "its state could not be read (Windows error $SvcError)"
+    Call AbortUpgrade
+  ${ElseIf} $SvcState <> 0
+  ${AndIf} $SvcState <> ${SERVICE_STOPPED}
+    ${If} $SvcState = ${SERVICE_RUNNING}
+    ${OrIf} $SvcState = ${SERVICE_START_PENDING}
+      StrCpy $WasRunning_${net} 1
+    ${EndIf}
+    DetailPrint "Stopping the service $SvcName"
+    Call StopService
+    ${If} $SvcOk <> 1
+      Call AbortUpgrade
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro StartAfterUpgrade net
+  ${If} $WasRunning_${net} = 1
+    StrCpy $WasRunning_${net} 0
+    StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+    DetailPrint "Starting the service $SvcName"
+    Call StartService
+    ${If} $SvcOk <> 1
+      ReadEnvStr $R0 ProgramData
+      DetailPrint "The service $SvcName did not start again: $SvcWhy."
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The service $SvcName did not start again: $SvcWhy.$\r$\n$\r$\nIts log, in $R0\shekyl\${net}, says why." /SD IDOK
+      SetErrorLevel 2
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function StartServicesAfterUpgrade
+  !insertmacro ForEachNetwork StartAfterUpgrade
+FunctionEnd
+
+; A service that could not be stopped: nothing is replaced, the services
+; this upgrade stopped run again, and the install ends.
+Function AbortUpgrade
+  DetailPrint "The service $SvcName could not be stopped: $SvcWhy."
+  MessageBox MB_OK|MB_ICONSTOP "The installer could not stop the service $SvcName: $SvcWhy.$\r$\n$\r$\nNothing was replaced. Stop the service, then run the installer again." /SD IDOK
+  Call StartServicesAfterUpgrade
+  SetErrorLevel 2
+  Abort
+FunctionEnd
+
+; While a node service is installed, its registration names the installed
+; shekyld.exe, so the directory is not offered: the upgrade goes where the
+; service runs from.
+!macro SkipIfServiceInstalled net
+  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+  Call ServiceState
+  ${If} $SvcState <> 0
+    Abort
+  ${EndIf}
+!macroend
+
+Function DirectoryPre
+  !insertmacro ForEachNetwork SkipIfServiceInstalled
+FunctionEnd
+
+; The "Run the node as a service" page (RT-W14 D4): the network the service
+; runs, and the fingerprint of the wallet key it lets in, never a key. It is
+; filled in only when the installer runs as the person logged in: under UAC
+; the elevated account can be another administrator, whose key it would
+; otherwise read. It never creates a key.
+Var ServiceNetwork
+Var Fingerprint
+Var OwnAccount
+Var CliReady
+Var NetworkList
+Var FingerprintField
+
+; $OwnAccount: 1 when this process runs as the session's logged-in person.
+Function ReadOwnAccount
+  StrCpy $OwnAccount 0
+  System::Call 'secur32::GetUserNameExW(i 2, w .R0, *i ${NSIS_MAX_STRLEN}) i .R1'
+  ${If} $R1 = 0
+    Return
+  ${EndIf}
+  System::Call 'wtsapi32::WTSQuerySessionInformationW(p 0, i -1, i 7, *p .R2, *i .R3) i .R1'
+  ${If} $R1 = 0
+    Return
+  ${EndIf}
+  System::Call 'kernel32::lstrcpynW(w .R4, p R2, i ${NSIS_MAX_STRLEN})'
+  System::Call 'wtsapi32::WTSFreeMemory(p R2)'
+  System::Call 'wtsapi32::WTSQuerySessionInformationW(p 0, i -1, i 5, *p .R2, *i .R3) i .R1'
+  ${If} $R1 = 0
+    Return
+  ${EndIf}
+  System::Call 'kernel32::lstrcpynW(w .R5, p R2, i ${NSIS_MAX_STRLEN})'
+  System::Call 'wtsapi32::WTSFreeMemory(p R2)'
+  ${If} $R5 != ""
+  ${AndIf} "$R4\$R5" == $R0
+    StrCpy $OwnAccount 1
+  ${EndIf}
+FunctionEnd
+
 
 ; Shekyl is 64-bit only, and the installer itself is a 32-bit program: on
 ; 64-bit Windows its HKLM writes are redirected into the 32-bit view
@@ -46,9 +372,17 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
-  ReadRegStr $0 HKLM "Software\Shekyl" "InstallDir"
+  ReadRegStr $0 HKLM "${SHEKYL_KEY}" "InstallDir"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
+  StrCpy $ServiceNetwork "mainnet"
+  Call ReadOwnAccount
+FunctionEnd
+
+; An install that failed, a file it could not replace included, starts
+; again the services it stopped.
+Function .onInstFailed
+  Call StartServicesAfterUpgrade
 FunctionEnd
 
 Function un.onInit
@@ -60,8 +394,10 @@ FunctionEnd
 !define MUI_ABORTWARNING
 
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
+Page custom ServicePage ServicePageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -76,6 +412,9 @@ ${UnStrRep}
 
 Section "Shekyl Core (required)" SecCore
   SectionIn RO
+  ; A running service holds shekyld.exe and Tor's binary open: each is
+  ; stopped before anything is replaced, and started again at the end.
+  !insertmacro ForEachNetwork StopForUpgrade
   SetOutPath "$INSTDIR"
 
   ; What the Windows archive ships (rust/xtask/matrix.toml): the daemon,
@@ -104,7 +443,7 @@ Section "Shekyl Core (required)" SecCore
   File /r "${BIN_DIR}\tor-licenses\*"
   SetOutPath "$INSTDIR"
 
-  WriteRegStr HKLM "Software\Shekyl" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "${SHEKYL_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl" \
     "DisplayName" "Shekyl ${VERSION}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl" \
@@ -167,13 +506,207 @@ Section "Start Menu Shortcuts" SecShortcuts
   Delete "$SMPROGRAMS\Shekyl\Shekyl CLI Wallet.lnk"
 SectionEnd
 
+; The node as the network's Windows service, through `shekyl-cli service
+; daemon install` (RT-W14 D2): its steps, refusals and undo are
+; `shekyl-service-install`'s, and its words are shown as it says them. An
+; upgrade keeps a service that is installed.
+Section /o "Run the node as a service" SecService
+  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}$ServiceNetwork"
+  Call ServiceState
+  ${If} $SvcState = -1
+    MessageBox MB_OK|MB_ICONSTOP "The installer could not read whether the service $SvcName is installed (Windows error $SvcError), so it did not install it." /SD IDOK
+    SetErrorLevel 2
+    Return
+  ${ElseIf} $SvcState <> 0
+    DetailPrint "The service $SvcName is installed; it was kept."
+    Return
+  ${EndIf}
+  StrCpy $0 '"$INSTDIR\shekyl-cli.exe"'
+  ${If} $ServiceNetwork != "mainnet"
+    StrCpy $0 "$0 --network $ServiceNetwork"
+  ${EndIf}
+  StrCpy $0 "$0 service daemon install"
+  ${If} $Fingerprint != ""
+    StrCpy $0 "$0 --rpc-client-fingerprint $Fingerprint"
+  ${EndIf}
+  DetailPrint "Installing the node as the service $SvcName"
+  nsExec::ExecToStack $0
+  Pop $1
+  Pop $2
+  DetailPrint $2
+  ; 0: the service runs, the fingerprint given enrolled; 3: it runs, but
+  ; the fingerprint was not enrolled, and the words carry the command that
+  ; enrolls it; anything else: nothing was installed (IG-Q123).
+  ${If} $1 == "0"
+    Return
+  ${ElseIf} $1 == "3"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The node runs as the service $SvcName, but your wallet's key was not let in:$\r$\n$\r$\n$2" /SD IDOK
+  ${Else}
+    MessageBox MB_OK|MB_ICONSTOP "The node was not installed as a service:$\r$\n$\r$\n$2" /SD IDOK
+  ${EndIf}
+  SetErrorLevel 2
+SectionEnd
+
+Section "-StartServices"
+  Call StartServicesAfterUpgrade
+SectionEnd
+
+; Whether the text on the stack is a fingerprint: 64 hexadecimal characters.
+Function IsFingerprint
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  StrCpy $R3 0
+  StrLen $R1 $R0
+  ${If} $R1 = 64
+    StrCpy $R3 1
+    ${For} $R1 0 63
+      StrCpy $R2 $R0 1 $R1
+      ${StrStr} $R2 "0123456789abcdefABCDEF" $R2
+      ${If} $R2 == ""
+        StrCpy $R3 0
+        ${Break}
+      ${EndIf}
+    ${Next}
+  ${EndIf}
+  StrCpy $R0 $R3
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
+FunctionEnd
+
+; $Fingerprint: this account's key's on $ServiceNetwork, as `rpc key show`
+; prints it, when the installer runs as the person and the key is there;
+; else empty. The shekyl-cli.exe this installer carries runs from
+; $PLUGINSDIR, which NSIS restricts to the elevated account.
+Function ReadOwnFingerprint
+  StrCpy $Fingerprint ""
+  ${If} $OwnAccount <> 1
+    Return
+  ${EndIf}
+  ${If} $CliReady <> 1
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File "${BIN_DIR}\shekyl-cli.exe"
+    StrCpy $CliReady 1
+  ${EndIf}
+  StrCpy $R0 '"$PLUGINSDIR\shekyl-cli.exe"'
+  ${If} $ServiceNetwork != "mainnet"
+    StrCpy $R0 "$R0 --network $ServiceNetwork"
+  ${EndIf}
+  nsExec::ExecToStack "$R0 rpc key show"
+  Pop $R1
+  Pop $R2
+  ${If} $R1 == "0"
+    StrCpy $R2 $R2 64
+    Push $R2
+    Call IsFingerprint
+    Pop $R3
+    ${If} $R3 = 1
+      StrCpy $Fingerprint $R2
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function ServicePage
+  ${IfNot} ${SectionIsSelected} ${SecService}
+    Abort
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "Run the node as a service" "The network it runs, and the wallet it lets in."
+  nsDialogs::Create 1018
+  Pop $R0
+  ${If} $R0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 20u "The node starts with Windows, under its own account, and serves every wallet on this computer that it lets in. The network it runs:"
+  Pop $R0
+  ${NSD_CreateDropList} 0 22u 40% 60u ""
+  Pop $NetworkList
+  ${NSD_CB_AddString} $NetworkList "mainnet"
+  ${NSD_CB_AddString} $NetworkList "testnet"
+  ${NSD_CB_AddString} $NetworkList "stagenet"
+  ${NSD_CB_SelectString} $NetworkList $ServiceNetwork
+  ${NSD_OnChange} $NetworkList ServiceNetworkChanged
+  ${NSD_CreateLabel} 0 44u 100% 20u "The fingerprint of the wallet key it lets in, as the wallet shows it. Leave it empty to let no wallet in now."
+  Pop $R0
+  ${If} $Fingerprint == ""
+    Call ReadOwnFingerprint
+  ${EndIf}
+  ${NSD_CreateText} 0 66u 100% 12u $Fingerprint
+  Pop $FingerprintField
+  ${If} $OwnAccount = 1
+    ${NSD_CreateLabel} 0 84u 100% 30u "Filled in with your key for this network when you have one. The wallet shows it in Settings, under Daemon Connection."
+  ${Else}
+    ${NSD_CreateLabel} 0 84u 100% 30u "The installer runs as another administrator, so it cannot read your key. Your wallet shows its fingerprint in Settings, under Daemon Connection."
+  ${EndIf}
+  Pop $R0
+  nsDialogs::Show
+FunctionEnd
+
+Function ServiceNetworkChanged
+  Pop $R0
+  ${NSD_GetText} $NetworkList $ServiceNetwork
+  ${If} $OwnAccount = 1
+    Call ReadOwnFingerprint
+    ${NSD_SetText} $FingerprintField $Fingerprint
+  ${EndIf}
+FunctionEnd
+
+Function ServicePageLeave
+  ${NSD_GetText} $NetworkList $ServiceNetwork
+  ${NSD_GetText} $FingerprintField $Fingerprint
+  ${If} $Fingerprint != ""
+    Push $Fingerprint
+    Call IsFingerprint
+    Pop $R0
+    ${If} $R0 <> 1
+      MessageBox MB_OK|MB_ICONEXCLAMATION "A fingerprint is 64 hexadecimal characters, as the wallet shows it. Leave it empty to let no wallet in now."
+      Abort
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The Shekyl daemon and its pinned Tor, the wallet, the wallet RPC, and the RPC tunnel."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Add Shekyl installation directory to the system PATH."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecShortcuts} "Create Start Menu shortcuts."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecService} "Run the node as a Windows service: it starts with Windows, under its own account."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
+; Each installed node service is removed first, by the shekyl-cli.exe it
+; was installed with, keeping its data directory and keys. One that is not
+; removed stops the uninstall: a service left registered would point at a
+; deleted binary.
+!macro RemoveService net
+  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+  Call un.ServiceState
+  ${If} $SvcState = -1
+    MessageBox MB_OK|MB_ICONSTOP "The uninstaller could not read whether the service $SvcName is installed (Windows error $SvcError). Nothing more was removed." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${ElseIf} $SvcState <> 0
+    !if "${net}" == "mainnet"
+      StrCpy $0 '"$INSTDIR\shekyl-cli.exe"'
+    !else
+      StrCpy $0 '"$INSTDIR\shekyl-cli.exe" --network ${net}'
+    !endif
+    DetailPrint "Removing the service $SvcName"
+    nsExec::ExecToStack "$0 service daemon remove"
+    Pop $1
+    Pop $2
+    DetailPrint $2
+    ${If} $1 != "0"
+      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName was not removed, so nothing more was:$\r$\n$\r$\n$2" /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section "Uninstall"
+  !insertmacro ForEachNetwork RemoveService
   Delete "$INSTDIR\shekyld.exe"
   Delete "$INSTDIR\shekyl-cli.exe"
   Delete "$INSTDIR\shekyl-wallet-rpc.exe"
@@ -206,5 +739,10 @@ Section "Uninstall"
   DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyl-wallet-rpc.exe"
   DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyl-rpc-tunnel.exe"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl"
-  DeleteRegKey HKLM "Software\Shekyl"
+  ; Only the installer's own value, then each key only when empty: a
+  ; network's rendezvous subkey is its service's, removed above with it
+  ; (RT-W14 preflight 3.5).
+  DeleteRegValue HKLM "${SHEKYL_KEY}" "InstallDir"
+  DeleteRegKey /ifempty HKLM "${RENDEZVOUS_KEY}"
+  DeleteRegKey /ifempty HKLM "${SHEKYL_KEY}"
 SectionEnd

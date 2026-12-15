@@ -395,12 +395,23 @@ listeners.
 
 `shekyld` always runs in the foreground. Use your platform's service
 manager for background operation (systemd on Linux, launchd on macOS,
-Task Scheduler on Windows); the GUI wallet supervises its own bundled
+the service manager on Windows); the GUI wallet supervises its own bundled
 `shekyld` via the Tauri sidecar. An example systemd unit lives at
 `contrib/packaging/linux/shekyld@.service`, one instance per network
 (`systemctl enable --now shekyld@testnet`); it passes `--service`, so the
 daemon runs as the machine's service instance, serves no owner's socket,
-and keeps its loopback RPC listeners. The daemon has no console and
+and keeps its loopback RPC listeners. On Windows the installer's optional
+**Run the node as a service** component installs the service
+`shekyld-<network>` for the network you pick, under its own account, and
+lets in the wallet key whose fingerprint you give; it fills in your own
+key's when the installer runs as you, and the wallet shows it in Settings,
+under Daemon Connection. From an elevated PowerShell the same install is
+`shekyl-cli service daemon install --rpc-client-fingerprint <fingerprint>`
+(add `--network <network>` for any network but mainnet), and
+`shekyl-cli service daemon remove` takes it down, keeping its data. An
+upgrade stops each installed node service before it replaces a file, and
+starts again each one that was running; the uninstaller removes each one,
+keeping its data directory. The daemon has no console and
 reads nothing from stdin; its commands are `shekyl-cli` words (see
 [Commands](#commands)).
 

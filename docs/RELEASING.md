@@ -252,8 +252,16 @@ The NSIS installer:
 - Optionally adds to system PATH
 - Creates Start Menu shortcuts for the daemon and the uninstaller
 - Registers a standard Windows uninstaller
-- Does not install a service: on Windows the daemon runs as the user until
-  RT-W14
+- Optionally runs the node as a Windows service (`shekyl-cli service
+  daemon install`, RT-W14): for the network picked, with the wallet key
+  whose fingerprint is given, filled in only when the installer runs as
+  the person logged in
+- On an upgrade, stops each installed node service before replacing a
+  file, and starts again each one that was running; refuses to replace
+  anything when a service does not stop within two minutes
+- On uninstall, removes each installed node service first (keeping its
+  data), then only its own `InstallDir` value and the `Shekyl` keys left
+  empty
 
 ## Gitian Deterministic Builds
 

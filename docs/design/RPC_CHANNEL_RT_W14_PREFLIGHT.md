@@ -4,7 +4,8 @@
 the design's six questions ruled 2026-12-10, the pre-flight's four
 on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library and
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
-#1823; step 3, side by side, is in progress. The steps are in §6; each is its own pull request,
+#1823, with its NSIS section after WP-W5; step 3, side by side, in #1835. Step 4,
+the tunnel, is next. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -61,15 +62,24 @@ library (§2, D2).
   run-as-me refusal and the watch. Both clients resolve through
   `LocalTarget::resolve`, and a `Present` reads only the record
   `PresenceAt::open` named.
+- **The NSIS section** (D2, D4, §3.5), in `contrib/packaging/windows/shekyl.nsi`.
+  The optional "Run the node as a service" component runs `service daemon
+  install` for the network picked on its page, with the fingerprint given
+  there, filled in from `rpc key show` only when the installer's account is
+  the session's logged-in person. While a node service is installed the
+  directory page is not offered. An upgrade stops each installed node
+  service through the service manager's own calls before it replaces a
+  file, refusing to replace anything when one does not stop within
+  `STOP_WITHIN`, and starts again each one that was running. The uninstall
+  runs `service daemon remove` for each installed network first, stopping
+  at one that is not removed, then deletes only `InstallDir`, then
+  `Rendezvous` and `Software\Shekyl` when empty. A test in
+  `shekyl-service-install` holds the script's service names, keys and
+  bound to the crate's.
 - **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2, and item 7
   in step 3 on a Windows host and a Linux host (`RPC_CHANNEL.md` §9.1).
 
 **Not built (RT-W14's job):**
-- **The NSIS section.** The NSIS installer copies binaries and Tor and
-  sets PATH; it writes `HKLM\Software\Shekyl` `InstallDir` with an
-  inherited ACL, and its uninstall runs `DeleteRegKey HKLM
-  "Software\Shekyl"`, which would also delete every network's rendezvous
-  subkey (§2.6).
 - **The GUI's side of step 3** (§3.4), a paired GUI pull request.
 - **The tunnel's own account on Windows and macOS.** On Windows the tunnel
   serves consumers on loopback TCP only.
