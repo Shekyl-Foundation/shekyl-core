@@ -497,10 +497,15 @@ of its own, for the same reason as the negative one.
   configuration file by the file write mask, which holds
   `FILE_APPEND_DATA`; on a directory that right is "add a subdirectory",
   and a default `C:\` grants BUILTIN\Users exactly that, so no file under
-  `C:\` could have passed. A directory is now judged by the rights that
-  replace or remove an entry (add a file, delete a child, take the
-  descriptor); the file itself keeps the full mask. Found while writing
-  the Windows job's access-list case, before its first run.
+  `C:\` could have passed. A directory is judged by the rights that
+  replace or remove an entry below it or the directory itself: delete a
+  child, delete or rename the directory, take its descriptor. Adding an
+  entry is not one: every directory judged lies on the path of a file
+  just opened, so the entry below it exists and a new one cannot take its
+  name. A stock `C:\ProgramData` grants Users both adds, which a Windows
+  host showed refused every configured service while "add a file"
+  counted (2026-12-15). The file itself keeps the full mask. Found while
+  writing the Windows job's access-list case, before its first run.
 - **Step 8 and the managed Tor.** The Tor lane's §11 (ratified
   2026-10-15, after this implementation's (c2)) has step 8 not wait for
   Tor: the connector starts parked on its link. The link is that lane's
