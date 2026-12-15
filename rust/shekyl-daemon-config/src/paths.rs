@@ -221,7 +221,18 @@ fn service_owned(dir: &Path, me: u32) -> Result<(), String> {
     }
 }
 
-/// The configuration file's default path for a network.
+/// The configuration file's name for a network: `shekyld-<network>.toml`.
+fn config_file_name(network: Network) -> String {
+    format!("shekyld-{}.toml", network.name())
+}
+
+/// The configuration file's default path for a network: under
+/// `/etc/shekyl` on Linux, FreeBSD and macOS; on Windows, the account's
+/// root for a run-as-user daemon, and for a service its network's data
+/// directory (Rick, 2026-12-15). That folder admits only its own service,
+/// Administrators and SYSTEM, and a file an administrator creates or saves
+/// there inherits its access list, so the service reads it and no other
+/// account does.
 ///
 /// # Errors
 /// On Windows, the root's refusal; never on Unix, where the path is fixed.
@@ -230,12 +241,46 @@ pub fn config_file_default(
     mode: RunMode,
     network: Network,
 ) -> Result<PathBuf, Diagnostic> {
-    let file = format!("shekyld-{}.toml", network.name());
-    if cfg!(windows) {
-        Ok(root(platform, mode, "config-file")?.join(file))
-    } else {
-        Ok(Path::new("/etc/shekyl").join(file))
+    let file = config_file_name(network);
+    if !cfg!(windows) {
+        return Ok(Path::new("/etc/shekyl").join(file));
     }
+    let root = root(platform, mode, "config-file")?;
+    Ok(match mode {
+        RunMode::User => root.join(file),
+        RunMode::Service => data_dir_default(&root, network).join(file),
+    })
+}
+
+/// Where a Windows service's configuration file was before it moved into
+/// its network's folder: the service's root. A file there is refused,
+/// never read, so a node does not start on defaults while its operator's
+/// file sits where it is no longer looked for. `None` where nothing moved:
+/// a run-as-user daemon, and every service off Windows.
+///
+/// # Errors
+/// The root's refusal.
+pub fn config_file_old(
+    platform: &Platform,
+    mode: RunMode,
+    network: Network,
+) -> Result<Option<PathBuf>, Diagnostic> {
+    if !cfg!(windows) || mode != RunMode::Service {
+        return Ok(None);
+    }
+    Ok(Some(
+        root(platform, mode, "config-file")?.join(config_file_name(network)),
+    ))
+}
+
+/// [`config_file_old`]'s refusal: a file at `old`, the configuration file
+/// now at `new` (`config.file.old-path`).
+#[must_use]
+pub fn config_file_old_refusal(old: &Path, new: &Path) -> Diagnostic {
+    Diagnostic::new(Code::FileOldPath, Source::Machine)
+        .option("config-file")
+        .param("path", old.display().to_string())
+        .param("new", new.display().to_string())
 }
 
 /// The default data directory: the network's name under the root, for
@@ -408,9 +453,48 @@ mod tests {
             );
         }
         #[cfg(not(windows))]
+        for mode in [RunMode::User, RunMode::Service] {
+            assert_eq!(
+                config_file_default(&Platform::default(), mode, Network::Testnet).unwrap(),
+                PathBuf::from("/etc/shekyl/shekyld-testnet.toml")
+            );
+            assert_eq!(
+                config_file_old(&Platform::default(), mode, Network::Testnet).unwrap(),
+                None
+            );
+        }
+    }
+
+    /// A Windows service's configuration file is in its network's folder,
+    /// and only a service has an old path, its root's. A run-as-user
+    /// daemon's stays in its root. Red edits: keep the service's file in the
+    /// root, and the first assertion fails; give a run-as-user daemon an old
+    /// path, and its own file is refused.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_services_configuration_is_in_its_network_folder() {
+        let p = Platform {
+            home: Some(PathBuf::from("C:/Users/a")),
+            service_parent: Some(PathBuf::from("C:/ProgramData")),
+            ..Platform::default()
+        };
+        let root = root(&p, RunMode::Service, "config-file").unwrap();
         assert_eq!(
-            config_file_default(&Platform::default(), RunMode::User, Network::Testnet).unwrap(),
-            PathBuf::from("/etc/shekyl/shekyld-testnet.toml")
+            config_file_default(&p, RunMode::Service, Network::Testnet).unwrap(),
+            root.join("testnet").join("shekyld-testnet.toml")
+        );
+        assert_eq!(
+            config_file_old(&p, RunMode::Service, Network::Testnet).unwrap(),
+            Some(root.join("shekyld-testnet.toml"))
+        );
+        let user = super::root(&p, RunMode::User, "config-file").unwrap();
+        assert_eq!(
+            config_file_default(&p, RunMode::User, Network::Testnet).unwrap(),
+            user.join("shekyld-testnet.toml")
+        );
+        assert_eq!(
+            config_file_old(&p, RunMode::User, Network::Testnet).unwrap(),
+            None
         );
     }
 

@@ -104,6 +104,32 @@ pub fn secret_file_reader(file: &File, path: &Path) -> Option<String> {
 /// `config.file.missing`, `config.file.unreadable` or
 /// `config.file.permissions`, each naming the path.
 pub fn open(path: &Path, named: bool) -> Result<Option<ConfigFile>, Diagnostic> {
+    open_at(path, named, Place::Elsewhere)
+}
+
+/// [`open`] for a Windows service's default file, in its network's folder
+/// (`paths::config_file_default`): a file the service is refused is
+/// `config.file.service-unreadable`, whose words say to copy a file in
+/// rather than move it. A file moved in from elsewhere on the disk keeps the
+/// access list it had, which does not admit the service; a copied or saved
+/// one takes the folder's.
+///
+/// # Errors
+/// As [`open`], with `config.file.service-unreadable` for a refused open.
+pub fn open_service_default(path: &Path) -> Result<Option<ConfigFile>, Diagnostic> {
+    open_at(path, false, Place::ServiceFolder)
+}
+
+/// Where the opened file is, for the words of a refused open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// A Windows service's network folder.
+    ServiceFolder,
+    /// Anywhere else.
+    Elsewhere,
+}
+
+fn open_at(path: &Path, named: bool, place: Place) -> Result<Option<ConfigFile>, Diagnostic> {
     let shown = path.display().to_string();
     let mut file = match File::open(path) {
         Ok(f) => f,
@@ -113,12 +139,7 @@ pub fn open(path: &Path, named: bool) -> Result<Option<ConfigFile>, Diagnostic> 
                 .option("config-file")
                 .param("path", shown));
         }
-        Err(e) => {
-            return Err(Diagnostic::new(Code::FileUnreadable, Source::Machine)
-                .option("config-file")
-                .param("path", shown)
-                .param("error", e.to_string()));
-        }
+        Err(e) => return Err(unreadable(path, &e, place)),
     };
     if let Some((where_, principal)) = writer_outside_permitted(&file, path) {
         return Err(Diagnostic::new(Code::FilePermissions, Source::Machine)
@@ -139,6 +160,28 @@ pub fn open(path: &Path, named: bool) -> Result<Option<ConfigFile>, Diagnostic> 
         text,
         file,
     }))
+}
+
+/// The refusal of a file that exists and cannot be opened: a service's
+/// default file it is denied names its folder and says to copy the file
+/// in; anything else is `config.file.unreadable`.
+fn unreadable(path: &Path, error: &std::io::Error, place: Place) -> Diagnostic {
+    let shown = path.display().to_string();
+    match (place, path.parent()) {
+        (Place::ServiceFolder, Some(folder))
+            if error.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            Diagnostic::new(Code::FileServiceUnreadable, Source::Machine)
+                .option("config-file")
+                .param("path", shown)
+                .param("error", error.to_string())
+                .param("folder", folder.display().to_string())
+        }
+        _ => Diagnostic::new(Code::FileUnreadable, Source::Machine)
+            .option("config-file")
+            .param("path", shown)
+            .param("error", error.to_string()),
+    }
 }
 
 /// Every directory from the file's parent to the root, nearest first.
@@ -820,5 +863,46 @@ mod tests {
         let e = open(&link, true).unwrap_err();
         assert_eq!(e.code, Code::FilePermissions);
         assert_eq!(e.get("principal"), Some("every account (world-writable)"));
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::{unreadable, Place};
+    use shekyl_options::Code;
+    use std::io::{Error, ErrorKind};
+    use std::path::Path;
+
+    /// A Windows service's default file it is denied is refused with words
+    /// that say to copy the file into its folder rather than move it; any
+    /// other unreadable file, and any other error there, keeps
+    /// `config.file.unreadable`. Red edits: drop the place, and a moved-in
+    /// file is told only that it cannot be read; drop the error's kind, and
+    /// a damaged disk is told to copy a file.
+    #[test]
+    fn a_denied_service_file_is_told_to_copy_the_file_in() {
+        let path = Path::new("/data/shekyl/testnet/shekyld-testnet.toml");
+        let denied = Error::from(ErrorKind::PermissionDenied);
+        let refusal = unreadable(path, &denied, Place::ServiceFolder);
+        assert_eq!(refusal.code, Code::FileServiceUnreadable);
+        let words = refusal.render();
+        assert!(
+            words.contains("copy the file in instead of moving it"),
+            "{words}"
+        );
+        assert!(
+            words.contains("moved into /data/shekyl/testnet keeps"),
+            "{words}"
+        );
+        assert!(words.contains("shekyld-testnet.toml"), "{words}");
+        assert_eq!(
+            unreadable(path, &denied, Place::Elsewhere).code,
+            Code::FileUnreadable
+        );
+        let other = Error::other("the device is not ready");
+        assert_eq!(
+            unreadable(path, &other, Place::ServiceFolder).code,
+            Code::FileUnreadable
+        );
     }
 }

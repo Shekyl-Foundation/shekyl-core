@@ -59,6 +59,14 @@ pub enum Code {
     FileMissing,
     /// A file exists and cannot be opened or read.
     FileUnreadable,
+    /// A Windows service's configuration file in its network's folder is
+    /// refused to the service: a file moved in keeps the access list it
+    /// had, where a copied one takes the folder's (Rick, 2026-12-15).
+    FileServiceUnreadable,
+    /// A Windows service's configuration file is at the path it had
+    /// before it moved into the network's folder: it is not read there
+    /// (Rick, 2026-12-15).
+    FileOldPath,
     /// A file, or a directory above it, can be written outside the
     /// permitted principals.
     FilePermissions,
@@ -209,6 +217,8 @@ impl Code {
             Self::DevNetwork => "config.dev.network",
             Self::FileMissing => "config.file.missing",
             Self::FileUnreadable => "config.file.unreadable",
+            Self::FileServiceUnreadable => "config.file.service-unreadable",
+            Self::FileOldPath => "config.file.old-path",
             Self::FilePermissions => "config.file.permissions",
             Self::FileSecretReadable => "config.file.secret-readable",
             Self::FileSyntax => "config.file.syntax",
@@ -423,6 +433,21 @@ impl Diagnostic {
             Code::FileUnreadable => {
                 format!("{} cannot be read: {}", p("path"), p("error"))
             }
+            Code::FileServiceUnreadable => format!(
+                "the node's service cannot read {}: {}. A file moved into {} keeps the access \
+                 list it had, which does not admit the service; copy the file in instead of \
+                 moving it, so it takes the folder's",
+                p("path"),
+                p("error"),
+                p("folder")
+            ),
+            Code::FileOldPath => format!(
+                "{} is not read: the service's configuration file is {}. Copy it there, rather \
+                 than moving it, so it takes that folder's access list, then delete {}",
+                p("path"),
+                p("new"),
+                p("path")
+            ),
             Code::FilePermissions | Code::DataDirAncestorWritable => format!(
                 "{} can be written by {}, who is not permitted to change this {}; restrict it to {}",
                 p("path"),
@@ -705,6 +730,8 @@ mod tests {
             Code::DevNetwork,
             Code::FileMissing,
             Code::FileUnreadable,
+            Code::FileServiceUnreadable,
+            Code::FileOldPath,
             Code::FilePermissions,
             Code::FileSecretReadable,
             Code::FileSyntax,
