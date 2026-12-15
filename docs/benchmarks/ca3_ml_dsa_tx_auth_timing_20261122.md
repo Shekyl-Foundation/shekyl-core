@@ -1,8 +1,8 @@
 # `CA-3`, ML-DSA-65: the transaction authorisation's signing time, registered 2026-11-22
 
 **State of this record: revision 4 (fips204 0.5.1) REGISTERED 2026-12-14;
-it PASSED on the floor device (2026-12-14); the Windows desktop's run is
-owed.** Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
+it PASSED on the floor device and on the physical Windows desktop
+(2026-12-14).** Revision 3 on the fork passed on a Pi 4 (2026-11-24) and the
 physical Windows desktop (2026-11-25), and closed CA-3; a version change of
 fips204 re-runs this line (`CRYPTO_AUDIT.md`, the standing checks). Revision 2 on published
 fips204 0.5.0 passed on the laptop and was inconclusive (7.55) on the
@@ -1414,7 +1414,7 @@ These results meet the registered signing criterion on both devices.
 
 ## Registered before the run: revision 4, fips204 0.5.1 (2026-12-14)
 
-**Status: REGISTERED; the floor device's run PASSED (below); the Windows desktop's run is owed.** shekyl-core #1838
+**Status: REGISTERED; PASSED on the floor device and on the physical Windows desktop (below).** shekyl-core #1838
 moves fips204 from the retired Shekyl fork of 0.5.0 (`54b76cf714`) to the
 crates.io release 0.5.1, which carries the fork's fixes in upstream's own
 form: masks in `infinity_norm`, wrapping arithmetic in the reductions and in
@@ -1515,5 +1515,67 @@ here.
 
 **Captures:** `floor_reg4_registered_attempt1.txt`, `floor_reg4_shakedown.txt`,
 `floor_reg4_rustc_vV.txt` and `floor_reg4_binary_sha256.txt`, with SHA256SUMS.
-The physical Windows desktop's revision-4 run is still owed; CA-3's ML-DSA row
-on fips204 0.5.1 is not closed by the floor result alone.
+The physical Windows desktop's revision-4 run follows.
+
+### Revision 4: the physical Windows desktop's shake-down and registered attempt 1 (2026-12-14): PASS
+
+**Status: PASS on the registered signing line.** An agent session on the
+desktop ran it on the maintainer's word, under the registered conditions. It
+built a fresh recursive checkout of `90bc1e5c3274bd38fffada25d111ddc82a30dd8f`,
+clean, natively on the physical Core i9-13900K desktop: rustc 1.97.1
+(`x86_64-pc-windows-msvc`, LLVM 22.1.6), release with locked dependencies, the
+workspace's static CRT, no extra RUSTFLAGS, 20:52:12–20:53:02Z, under a limited
+token. Binary SHA-256:
+`10634dfffa9d6a498737f017ccf5513b49a6f81deb81028db6e0f8f421267b54`; both
+runs' logs read the same hash back. The Windows CPU-set API again reports
+logical processors 4 and 5 on one performance core (core 4, efficiency class
+1). Each run used logical 4 (affinity `0x10`) at Normal priority. Conditions at
+both ends of both runs: the Balanced plan on mains power, Defender's real-time
+protection on, no browser, not elevated.
+
+**The shake-down, not an attempt:** explicit seed `2026121401`,
+20:59:13–21:02:13Z, exit 0, `inputs=NOT-REGISTERED`. Valid, and it passed:
+pair 4.36, null 1.59, control 88.67, delta10 176 ns. Its full output is
+`windows_desktop_reg4_shakedown.txt`.
+
+**Registered attempt 1:** 21:06:22–21:09:12Z, no seed argument,
+`inputs=registered`, exit 0. The two keys matched after 28 candidates, on
+2,487 ExpandS bytes and eight ExpandA rejections, the floor's pair; both
+replicas agreed with the library. The four quiet samples before it read
+Defender 0.9–2.1 % of one logical, the machine 3.7–4.0 %, logical 5 at most
+0.1 %. The ten-second monitor took 16 samples of logical 5 during the run, at
+most 0.43 %, so nothing stopped it.
+
+```text
+pass-line=sign-fixed-a-vs-fixed-b max_abs_t=3.12 median_ns=312400
+null=sign-fixed-a-vs-fixed-a-again max_abs_t=2.98
+control=sign-planted-leak planted_ns=1562 max_abs_t=98.10 delta10_ns=159
+result=PASS sign_pair=3.12 sign_null=2.98 sign_control=98.10 delta10_ns=159 information_composed_pair=2.09 information_keygen_pair=10.69
+```
+
+Read in the registered order: every check held in every comparison; the
+control exceeds 10; the null is below 4.5; the signing pair is below 4.5.
+**PASS.** Each comparison returned all 50,500 calls and verified all 790
+retained results, with no malformed hint sections.
+
+The stated sensitivity is delta10 159 ns, about 0.051 % of the signing median.
+The pass says nothing below that bound. Information, outside the registered
+line: the composed pair reads 2.09 and the key-generation pair 10.69 (revision
+3's desktop run: 2.11 and 7.15). The matched keys' hint counts differ as on the
+floor (mean 39.28 against 38.08); within equal hint counts the pair reads 2.71.
+
+**Conditions recorded.** The desktop's user left two applications running, an
+input-device agent and a desktop AI client, and a file-sync service paused.
+Over the registered run they used about one logical processor's worth of time
+on other cores: the machine's total stayed under 4 % in the quiet samples, and
+logical 5 at or below 0.43 %. The control's detection at 98.10 is what guards
+the reading against that load.
+
+**Captures:** `windows_desktop_reg4_registered_attempt1.txt`,
+`windows_desktop_reg4_shakedown.txt`, `windows_desktop_reg4_rustc_vV.txt` and
+`windows_desktop_reg4_binary_sha256.txt` (transcribed from the run's UTF-16
+file), with SHA256SUMS. The run's conditions and process logs are in the private
+estate record.
+
+With the floor's pass above, the registered signing line passes on both
+devices on fips204 0.5.1, so CA-3's ML-DSA row stays closed on that release.
