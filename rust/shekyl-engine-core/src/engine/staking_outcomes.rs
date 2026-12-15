@@ -128,6 +128,22 @@ pub enum InFlightState {
 }
 
 impl InFlightState {
+    /// The block after which a refused or expired record can no longer be
+    /// mined, and what it holds returns; `None` in every other state, which
+    /// has no end date to show.
+    #[must_use]
+    pub const fn funds_return_at(&self) -> Option<BlockHeight> {
+        match self {
+            Self::Refused {
+                funds_return_at, ..
+            }
+            | Self::Expired {
+                funds_return_at, ..
+            } => Some(*funds_return_at),
+            Self::Planned { .. } | Self::Pending | Self::Dispatched | Self::Held => None,
+        }
+    }
+
     /// The user sentence for a refused or held record, and for an expired
     /// one a daemon refused (rule 81); `None` for every other state, which
     /// needs none. It never says the record holds funds: a zero-fee claim

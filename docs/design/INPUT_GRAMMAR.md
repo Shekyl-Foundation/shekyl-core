@@ -815,6 +815,16 @@ The spend path neither registers nor rebuilds a membership path (`CRYPTO_AUDIT.m
 
 A send that needs that money is refused `-29111 SPEND_UNAVAILABLE_REBUILDING`, as when the tree is behind the reference. `syncing` joins the glossary under `balance`.
 
+### 16.5 The wallet RPC's stake reply takes staking_info's keyword
+
+A stake that is saved and not yet sent had two names on the wallet RPC: `stake` answered `state: pending_dispatch`, and `staking_info` reads the same record as `state: pending`. One thing has one name (IG-5, no aliases), so the reply takes the read's keyword (Rick, 2026-12-14). Wallet RPC 0.39.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | `state` | value renamed: `pending` replaces `pending_dispatch` (deleted) | one keyword (IG-Q86): the stake is saved and its funding sent; the bond is sent at its due block, `staking_info`'s `pending` |
+
+`stake` gains the refusal `-29110 WALLET_NOT_SYNCED`, the send path's code for the same state: the wallet has not synced a block, so the stake cannot be priced against its tree. It answered `-32603` before.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), 47 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
