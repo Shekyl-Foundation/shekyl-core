@@ -25,14 +25,20 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
         client::account_target(
             shekyl_network::Network::Regtest,
             node.leg.clone(),
-            node.bundle().unwrap(),
+            node.bundle(super::network()).unwrap(),
             Some(&key_file),
         )
     };
     let first = open().err().expect("first use creates a key and stops");
     let key = client::read_client_key(&key_file).unwrap().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
-    assert_eq!(first, client::ChannelFault::NotEnrolled { fingerprint });
+    assert_eq!(
+        first,
+        client::ChannelFault::NotEnrolled {
+            network: super::network(),
+            fingerprint
+        }
+    );
     let network = shekyl_network::Network::Regtest;
     let instance = shekyl_rpc_rendezvous::Instance::Default;
     let local = shekyl_rpc_transport::local::LocalTarget::test_override(
@@ -93,7 +99,10 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     served.channel.client_remove(HOST, fingerprint).unwrap();
     assert_eq!(
         wallet.post(body.to_vec()).await.unwrap_err(),
-        client::ChannelFault::Revoked { fingerprint }
+        client::ChannelFault::Revoked {
+            network: super::network(),
+            fingerprint
+        }
     );
     let other = StaticKeypair::generate().unwrap();
     std::fs::write(
@@ -131,7 +140,7 @@ async fn wallet_enrollment_wrong_bundle_and_revocation() {
     let target = client::account_target(
         network,
         client::Leg::ip(addr, None),
-        node.bundle().unwrap(),
+        node.bundle(super::network()).unwrap(),
         Some(&key_file),
     )
     .unwrap();
@@ -159,7 +168,7 @@ async fn wallet_and_console_receive_the_grants_enrolled_on_the_daemon() {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::Wallet]);
     let target = client::ChannelTarget::new(
-        super::network_id(),
+        super::network(),
         served.bundle(),
         key,
         client::Leg::ip(served.addr, None),
@@ -235,7 +244,7 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::Wallet]);
     let target = client::ChannelTarget::new(
-        super::network_id(),
+        super::network(),
         served.bundle(),
         key,
         client::Leg::ip(served.addr, None),
@@ -263,7 +272,10 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
     );
 
     served.channel.client_remove(HOST, fingerprint).unwrap();
-    let revoked = client::ChannelFault::Revoked { fingerprint };
+    let revoked = client::ChannelFault::Revoked {
+        network: super::network(),
+        fingerprint,
+    };
     assert_eq!(engine.post(version.to_vec()).await.unwrap_err(), revoked);
     assert_eq!(
         wallet.post(version.to_vec()).await.unwrap_err(),
@@ -338,7 +350,7 @@ async fn a_persona_read_waits_on_the_wallets_pool() {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::Wallet]);
     let target = client::ChannelTarget::new(
-        super::network_id(),
+        super::network(),
         served.bundle(),
         key,
         client::Leg::ip(served.addr, None),
@@ -409,7 +421,7 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::Wallet]);
     let target = client::ChannelTarget::new(
-        super::network_id(),
+        super::network(),
         served.bundle(),
         key,
         client::Leg::ip(served.addr, None),

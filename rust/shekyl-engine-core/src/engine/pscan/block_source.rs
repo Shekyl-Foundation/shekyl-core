@@ -354,21 +354,20 @@ mod tests {
     /// `Failed`, and `own_remedy` is `None`.
     #[test]
     fn a_channel_fault_keeps_its_remedy_on_a_block_read() {
-        let fingerprint = [7_u8; 32];
-        let err = RpcError::Channel(
-            shekyl_rpc_client::WalletChannelFault::NotEnrolled(fingerprint),
-            "127.0.0.1:11029".into(),
-        );
+        let refused = shekyl_rpc_client::WalletChannelFault::NotEnrolled {
+            network: shekyl_rpc_client::Network::Testnet,
+            fingerprint: [7_u8; 32],
+        };
+        let err = RpcError::Channel(refused, "127.0.0.1:11029".into());
         let source = BlockSourceError::from(err);
-        assert_eq!(
-            source.own_remedy(),
-            Some(DaemonFault::Channel(
-                shekyl_rpc_client::WalletChannelFault::NotEnrolled(fingerprint)
-            ))
-        );
+        assert_eq!(source.own_remedy(), Some(DaemonFault::Channel(refused)));
         let shown = source.to_string();
+        let command = shekyl_rpc_types::operator::Command::ClientAdd {
+            fingerprint: &hex::encode([7_u8; 32]),
+        }
+        .invocation(shekyl_rpc_client::Network::Testnet);
         assert!(
-            shown.contains("shekyl-cli rpc client add"),
+            shown.contains(&command),
             "the enrollment command is the sentence: {shown}"
         );
         assert!(

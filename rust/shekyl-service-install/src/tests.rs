@@ -557,6 +557,10 @@ fn a_failed_install_says_what_it_left() {
         text.contains("could not undo the service shekyld-testnet"),
         "{text}"
     );
-    assert!(text.ends_with("shekyl-cli service daemon remove"), "{text}");
+    // The removal is the CLI's to spell, with its network (IG-Q87).
+    assert!(
+        text.ends_with("; removing the service takes them away."),
+        "{text}"
+    );
     assert!(!text.contains("was undone"), "{text}");
 }

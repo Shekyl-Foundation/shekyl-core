@@ -17,6 +17,7 @@ use shekyl_daemon_config::{load_table, logging_to_named_file, paths, Platform, R
 use shekyl_options::{read_cli_then_words, Cli, Code, Diagnostic, Source, Value};
 use shekyl_rpc_transport::channel::PeerRoute;
 use shekyl_rpc_transport::DaemonTarget;
+use shekyl_rpc_types::operator::{Command, NAME};
 use shekyl_wallet_rpc::config::{daemon_of, proxy_without_endpoint, socks_addr, socks_of};
 use shekyl_wallet_rpc::server::{TorFile, TOR_FILE_OPTION};
 use shekyl_wallet_rpc::Network;
@@ -411,8 +412,11 @@ fn wallet_of(
     if external {
         faults.push(conflict(
             "wallet-file",
-            "an external wallet server is set: its wallets are on its computer, so use \
-             `wallet open <name>`",
+            &format!(
+                "an external wallet server is set: its wallets are on its computer, so use \
+                 `{}`",
+                Command::WalletOpen { name: NAME }.words()
+            ),
         ));
         return (None, named_dir);
     }
@@ -532,6 +536,137 @@ mod tests {
         match load_args(list, false) {
             Err(faults) => faults.into_iter().map(|d| d.code).collect(),
             Ok(_) => panic!("{list:?}: accepted"),
+        }
+    }
+
+    /// Every command a program prints reaches its own network: on each
+    /// network, each of the owner's commands, its placeholders filled in,
+    /// loads as that network's run and parses back to what it was spelled
+    /// from. The CLI's default is mainnet, so a command printed without its
+    /// network sends a testnet operator to mainnet's node. The match has no
+    /// wildcard, so a command added to the owner fails to compile here until
+    /// this test reads it. Red edit: drop `--network` from
+    /// `Command::invocation`, and every network but mainnet fails here.
+    #[test]
+    fn every_printed_command_reaches_its_own_network() {
+        use crate::grammar::parse;
+        use crate::resolve::{Enroll, ResolvedCommand, Service, View};
+        use shekyl_rpc_types::operator::{Ceiling, Command, PATH};
+        use shekyl_rpc_types::wire::rpc::CeilingWord;
+
+        let fingerprint = hex::encode([0xab_u8; 32]);
+        let ceiling =
+            shekyl_rpc_grants::Preset::Wallet
+                .grants()
+                .union(shekyl_rpc_grants::GrantSet::of(&[
+                    shekyl_rpc_grants::Grant::MiningControl,
+                ]));
+        let txid = "cd".repeat(32);
+        let loaded = |printed: &str| {
+            // A path the reader fills in is an absolute path here, on
+            // every platform.
+            let filled = printed.replace(PATH, &absolute("file"));
+            let args: Vec<&str> = filled
+                .strip_prefix("shekyl-cli ")
+                .unwrap_or_else(|| panic!("the CLI's command: {printed}"))
+                .split(' ')
+                .collect();
+            let (options, words) = run(&args);
+            (options.network, parse(&words.join(" ")))
+        };
+        for network in Network::ALL {
+            for listed in Command::every() {
+                let command = match listed {
+                    Command::ClientAdd { .. } => Command::ClientAdd {
+                        fingerprint: &fingerprint,
+                    },
+                    Command::ClientSet { .. } => Command::ClientSet {
+                        fingerprint: &fingerprint,
+                        ceiling: Ceiling::Grants(ceiling),
+                    },
+                    Command::WalletCreateFromFiles { .. } => {
+                        Command::WalletCreateFromFiles { name: "savings" }
+                    }
+                    Command::WalletRestoreFromFiles { .. } => {
+                        Command::WalletRestoreFromFiles { name: "savings" }
+                    }
+                    Command::WalletOpen { .. } => Command::WalletOpen { name: "savings" },
+                    Command::TxResend { .. } => Command::TxResend { txid: &txid },
+                    Command::TxAbandon { .. } => Command::TxAbandon { txid: &txid },
+                    Command::OptionSet { .. } => Command::OptionSet {
+                        name: "log-level",
+                        value: "debug",
+                    },
+                    Command::KeyCreate
+                    | Command::KeyShow
+                    | Command::BundleShow
+                    | Command::ServiceDaemonRemove
+                    | Command::TxAlarm
+                    | Command::OperatorAlarmAcknowledge { .. } => listed,
+                };
+                let printed = command.invocation(network);
+                let (on, resolved) = loaded(&printed);
+                assert_eq!(on, network, "{printed}");
+                let parsed = match (command, resolved) {
+                    (Command::ClientAdd { .. }, ResolvedCommand::Enroll(enroll)) => {
+                        enroll
+                            == Enroll::ClientAdd {
+                                fingerprint: fingerprint.clone(),
+                                ceiling: vec![CeilingWord::Wallet],
+                            }
+                    }
+                    (
+                        Command::ClientSet { .. },
+                        ResolvedCommand::Enroll(Enroll::ClientSet {
+                            fingerprint: got,
+                            ceiling: parsed,
+                        }),
+                    ) => got == fingerprint && CeilingWord::expand(&parsed) == ceiling,
+                    (Command::KeyCreate, ResolvedCommand::Enroll(Enroll::KeyCreate))
+                    | (Command::KeyShow, ResolvedCommand::Enroll(Enroll::KeyShow))
+                    | (Command::BundleShow, ResolvedCommand::Enroll(Enroll::BundleShow))
+                    | (
+                        Command::ServiceDaemonRemove,
+                        ResolvedCommand::Service(Service::DaemonRemove { data: false }),
+                    )
+                    | (Command::TxAlarm, ResolvedCommand::TxAlarm) => true,
+                    (
+                        Command::WalletCreateFromFiles { name },
+                        ResolvedCommand::Create {
+                            filename,
+                            mnemonic_file: Some(_),
+                        },
+                    )
+                    | (
+                        Command::WalletRestoreFromFiles { name },
+                        ResolvedCommand::Restore {
+                            filename,
+                            mnemonic_file: Some(_),
+                            restore_height: None,
+                        },
+                    )
+                    | (Command::WalletOpen { name }, ResolvedCommand::Open { filename }) => {
+                        filename == name
+                    }
+                    (Command::TxResend { txid: want }, ResolvedCommand::TxResend { txid: got })
+                    | (Command::TxAbandon { txid: want }, ResolvedCommand::Abandon { txid: got }) => {
+                        got == want
+                    }
+                    (
+                        Command::OptionSet { name, value },
+                        ResolvedCommand::Daemon(View::OptionSet {
+                            name: got_name,
+                            value: got_value,
+                        }),
+                    ) => got_name == name && got_value == value,
+                    (
+                        Command::OperatorAlarmAcknowledge { incident },
+                        ResolvedCommand::OperatorAlarmAcknowledge { incident: got },
+                    ) => got == incident,
+                    (_, other) => panic!("{printed} parsed as {other:?}"),
+                };
+                assert!(parsed, "{printed} parsed to another command's arguments");
+            }
         }
     }
 

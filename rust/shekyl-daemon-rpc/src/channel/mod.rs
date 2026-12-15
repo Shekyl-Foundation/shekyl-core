@@ -50,26 +50,9 @@ use crate::run::StartFault;
 use sessions::Sessions;
 use store::{Enroller, Enrollment, Store, StoreError};
 
-/// The enrollment methods' diagnostic codes.
-pub mod codes {
-    /// `rpc_client_add` on a fingerprint already enrolled; `set` changes it.
-    pub const ENROLLED: &str = "rpc.client.enrolled";
-    /// `rpc_client_set` or `rpc_client_remove` on a fingerprint not
-    /// enrolled; `add` enrolls it.
-    pub const NOT_ENROLLED: &str = "rpc.client.not-enrolled";
-    /// A ceiling, given or held, beyond the caller's own grant (RT-O9.1).
-    pub const BEYOND_CALLER: &str = "rpc.client.beyond-caller";
-    /// The console key, which is not an enrollment (§5).
-    pub const CONSOLE: &str = "rpc.client.console";
-    /// Enrollment off the owner's leg and the channel, where alone it is
-    /// served (§5).
-    pub const PLAINTEXT: &str = "rpc.client.plaintext";
-    /// The enrolled set could not be read or written.
-    pub const STORE: &str = "rpc.client.store";
-    /// A `tx_submit` over the channel whose body was not padded to the
-    /// submission's fixed size (RT-O28).
-    pub const UNPADDED: &str = "submit.unpadded";
-}
+/// The enrollment methods' diagnostic codes: the wire contract's, so a
+/// client branches on the same constants the daemon sends.
+pub use shekyl_rpc_types::wire::rpc::codes;
 
 /// What the channel listens with and where its files are.
 #[derive(Clone, Debug)]
@@ -323,7 +306,7 @@ impl Channel {
             if self.store.get(&fingerprint).map_err(store_fault)?.is_some() {
                 return Err(refused(
                     codes::ENROLLED,
-                    "this client is already enrolled; `rpc client set` changes its ceiling",
+                    "this client is already enrolled",
                     &fingerprint,
                 ));
             }
@@ -530,7 +513,7 @@ fn refused(code: &'static str, message: &str, fingerprint: &[u8; 32]) -> RpcErro
 fn not_enrolled(fingerprint: &[u8; 32]) -> RpcError {
     refused(
         codes::NOT_ENROLLED,
-        "this client is not enrolled; `rpc client add` enrolls it",
+        "this client is not enrolled",
         fingerprint,
     )
 }

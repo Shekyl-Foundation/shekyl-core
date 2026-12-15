@@ -34,6 +34,7 @@
 use std::path::{Path, PathBuf};
 
 use shekyl_rpc_client::wire;
+use shekyl_rpc_client::RpcMethod;
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_transport::channel::default_key_file;
 use shekyl_rpc_transport::channel::{
@@ -42,7 +43,8 @@ use shekyl_rpc_transport::channel::{
 };
 use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::kinds::NoParams;
-use shekyl_rpc_types::wire::rpc::{ClientCeiling, ClientFingerprint};
+use shekyl_rpc_types::operator::{Ceiling, Command};
+use shekyl_rpc_types::wire::rpc::{codes, ClientCeiling, ClientFingerprint};
 use shekyl_wallet_rpc::Network;
 
 use crate::node_leg::NodeLeg;
@@ -96,20 +98,39 @@ pub fn run(options: &EnrollOptions, word: &Enroll) -> Result<String, String> {
             fingerprint,
             ceiling,
         } => {
-            leg.call_text::<wire::RpcClientAdd>(&ClientCeiling {
-                fingerprint: hash(fingerprint)?,
-                ceiling: ceiling.clone(),
-            })?;
+            enrolling::<wire::RpcClientAdd>(
+                &leg,
+                &ClientCeiling {
+                    fingerprint: hash(fingerprint)?,
+                    ceiling: ceiling.clone(),
+                },
+                Sibling {
+                    refused: codes::ENROLLED,
+                    command: Command::ClientSet {
+                        fingerprint,
+                        ceiling: Ceiling::Chosen,
+                    },
+                    does: "changes its ceiling",
+                },
+            )?;
             Ok(format!("enrolled {fingerprint}"))
         }
         Enroll::ClientSet {
             fingerprint,
             ceiling,
         } => {
-            leg.call_text::<wire::RpcClientSet>(&ClientCeiling {
-                fingerprint: hash(fingerprint)?,
-                ceiling: ceiling.clone(),
-            })?;
+            enrolling::<wire::RpcClientSet>(
+                &leg,
+                &ClientCeiling {
+                    fingerprint: hash(fingerprint)?,
+                    ceiling: ceiling.clone(),
+                },
+                Sibling {
+                    refused: codes::NOT_ENROLLED,
+                    command: Command::ClientAdd { fingerprint },
+                    does: "enrolls it",
+                },
+            )?;
             Ok(format!("changed {fingerprint}'s ceiling"))
         }
         Enroll::ClientRemove { fingerprint } => {
@@ -157,7 +178,7 @@ fn resolve_leg(options: &EnrollOptions) -> Result<NodeLeg, String> {
     let target = match held_target(
         options.network,
         remote.leg.clone(),
-        remote.bundle().map_err(|e| e.to_string())?,
+        remote.bundle(options.network).map_err(|e| e.to_string())?,
         options.key_file.as_deref(),
     )
     .map_err(|e| e.to_string())?
@@ -185,11 +206,101 @@ fn key_show(path: &Path) -> Result<String, String> {
 
 /// A word that reads this client's key found none at `path`. No word that
 /// reads the key makes one; only a wallet opening its channel does (D2),
-/// or `rpc key create`.
+/// or [`Command::KeyCreate`]. The run's options chose the key's path, so
+/// the reply names the word, to give with those options.
 pub(crate) fn no_key_line(path: &Path) -> String {
     format!(
-        "this client has no key at {}; `rpc key create` makes one and prints its fingerprint \
-         for the node's operator to enroll",
-        path.display()
+        "this client has no key at {}; `{}`, with the same options, makes one and prints its \
+         fingerprint for the node's operator to enroll",
+        path.display(),
+        Command::KeyCreate.words()
     )
+}
+
+/// The word that does what an enrollment call meant, when the daemon
+/// refuses it with `refused`: `rpc client add` of a fingerprint already
+/// enrolled means `rpc client set`, and the reverse.
+#[derive(Clone, Copy)]
+struct Sibling<'a> {
+    /// The refusal's code.
+    refused: &'static str,
+    /// The word that does what was meant.
+    command: Command<'a>,
+    /// What it does, after the word.
+    does: &'static str,
+}
+
+/// One enrollment call. A refusal with `sibling`'s code names the sibling
+/// word: the run's options chose the node (this computer's, or a remote
+/// one), so the reply names the word, to give with those options.
+fn enrolling<M: RpcMethod>(
+    leg: &NodeLeg,
+    request: &M::Request,
+    sibling: Sibling<'_>,
+) -> Result<M::Reply, String> {
+    leg.call::<M>(request)
+        .map_err(|error| refused_with(&error.to_string(), error.refusal_code(), &sibling))
+}
+
+/// A failed enrollment call's text: the daemon's refusal with `sibling`'s
+/// code goes on with the sibling word; any other failure is as it was.
+fn refused_with(text: &str, code: Option<&str>, sibling: &Sibling<'_>) -> String {
+    if code == Some(sibling.refused) {
+        format!(
+            "{text}. `{}`, with the same options, {}.",
+            sibling.command.words(),
+            sibling.does
+        )
+    } else {
+        text.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An add the daemon refuses as already enrolled names the set that
+    /// changes the ceiling, and a set it refuses as not enrolled names the
+    /// add, each as the owner spells it; any other failure is left as it
+    /// was. Red edit: drop the code check, and every failed add names a
+    /// set.
+    #[test]
+    fn a_refused_enrollment_names_the_word_that_does_what_was_meant() {
+        let fingerprint = "ab".repeat(32);
+        let set = Sibling {
+            refused: codes::ENROLLED,
+            command: Command::ClientSet {
+                fingerprint: &fingerprint,
+                ceiling: Ceiling::Chosen,
+            },
+            does: "changes its ceiling",
+        };
+        let said = refused_with("refused: already enrolled", Some(codes::ENROLLED), &set);
+        assert_eq!(
+            said,
+            format!(
+                "refused: already enrolled. `{}`, with the same options, changes its ceiling.",
+                set.command.words()
+            )
+        );
+        assert_eq!(
+            refused_with("refused: beyond", Some(codes::BEYOND_CALLER), &set),
+            "refused: beyond"
+        );
+        assert_eq!(refused_with("timed out", None, &set), "timed out");
+
+        let add = Sibling {
+            refused: codes::NOT_ENROLLED,
+            command: Command::ClientAdd {
+                fingerprint: &fingerprint,
+            },
+            does: "enrolls it",
+        };
+        let said = refused_with("refused: not enrolled", Some(codes::NOT_ENROLLED), &add);
+        assert!(said.ends_with(&format!(
+            "`{}`, with the same options, enrolls it.",
+            add.command.words()
+        )));
+    }
 }

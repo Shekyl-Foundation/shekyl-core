@@ -316,8 +316,8 @@ impl Drop for UdsCleanup {
 /// proxy's shapes are the grammar's, checked when the configuration loads.
 fn validate_daemon_endpoint(config: &ServerConfig) -> Result<(), BoxErr> {
     match &config.daemon {
-        DaemonTarget::Channel { node, .. } => {
-            node.bundle()?;
+        DaemonTarget::Channel { network, node, .. } => {
+            node.bundle(*network)?;
             Ok(())
         }
         // "This computer" has no address to check: its rendezvous is read

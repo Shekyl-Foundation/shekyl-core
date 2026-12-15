@@ -12,6 +12,7 @@
 //! the server (rewrite-plan pin: the RPC surface is UI-free).
 
 use serde_json::{json, Value};
+use shekyl_rpc_types::operator::{Command, TXID};
 use shekyl_wallet_rpc::types::{SubmitPendingTxResult, SubmitVerdictView};
 
 use super::{format_amount, format_amount_str, require_open};
@@ -265,7 +266,8 @@ pub(crate) fn show_submit(val: &Value) {
                 crate::err_line!(
                     "Warning: the send went out and stands, but the wallet could not save \
                      the daemon's answer (see the wallet log). The next save writes it; if \
-                     the wallet stops first, `tx alarm` lists this send when it reopens."
+                     the wallet stops first, `{}` lists this send when it reopens.",
+                    Command::TxAlarm.words()
                 );
             }
         }
@@ -552,8 +554,9 @@ pub(crate) fn show_tx_alarm(val: &Value) {
         crate::out_line!("  {id}  sent at height {height}: {why}");
     }
     crate::out_line!(
-        "Resend one with `tx resend <id>` (the same transaction, offered again), or give it \
-         up with `tx abandon <id>`."
+        "Resend one with `{}` (the same transaction, offered again), or give it up with `{}`.",
+        Command::TxResend { txid: TXID }.words(),
+        Command::TxAbandon { txid: TXID }.words()
     );
 }
 

@@ -320,8 +320,8 @@ service shekyld start
 
 `sysrc shekyld_args="--network testnet"` selects another network. Once
 the node runs, enroll a wallet's fingerprint (the wallet's account prints
-it with `shekyl-cli --network <network> rpc key show`, as above) as root with
-`shekyl-cli --network <network> rpc client add <fingerprint> wallet`.
+it with `shekyl-cli [--network <network>] rpc key show`, as above) as root with
+`shekyl-cli [--network <network>] rpc client add <fingerprint> wallet`.
 The script runs the daemon as `shekyl` with `--service`, creates
 `/var/run/shekyl`, `/var/db/shekyl` and `/var/log/shekyl` before each
 start, and restarts it 30 seconds after a failed exit. A clean stop
@@ -343,7 +343,7 @@ sudo ./launchd/shekyld-install testnet
 With `--rpc-client-fingerprint <fingerprint>` after the network, the
 installer also enrolls that fingerprint as a wallet once the service
 answers. The wallet's account prints its fingerprint with
-`shekyl-cli --network <network> rpc key show`, as above.
+`shekyl-cli [--network <network>] rpc key show`, as above.
 A fingerprint the node already holds keeps the ceiling it has. If the
 enrollment fails, the service keeps running, the installer exits
 with status 3, and it prints the command that enrolls the fingerprint.

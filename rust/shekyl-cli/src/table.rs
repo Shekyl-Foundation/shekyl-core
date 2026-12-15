@@ -14,6 +14,7 @@ use shekyl_options::{
     Default, EndpointRule, Grant, Kind, PeerRule, Row, Surface, Table, Takes, Visibility,
 };
 use shekyl_wallet_rpc::server::TOR_FILE_OPTION;
+use shekyl_wallet_rpc::Network;
 
 /// The subsystems `shekyl-cli` logs under: the wallet's crates, `shekyl-fcmp`'s
 /// proof checks (`chain`), the peer list it reads (`p2p`), the RPC transport
@@ -69,15 +70,15 @@ const ROWS: &[Row] = &[
     row("help", Kind::Switch, Default::Unset, Surface::Cli, "Print the options and exit."),
     row("version", Kind::Switch, Default::Unset, Surface::Cli, "Print the version and exit."),
     row("config-verify", Kind::Switch, Default::Unset, Surface::Cli, "Check the configuration as a start would, print the effective configuration, and exit. Creates nothing and connects to nothing."),
-    row("network", Kind::OneOf(NETWORKS), Default::Value("mainnet"), Surface::Cli, "The network: mainnet, testnet, stagenet or regtest. Chooses the configuration file."),
+    row("network", Kind::OneOf(NETWORKS), Default::Value(DEFAULT_NETWORK.name()), Surface::Cli, "The network: mainnet, testnet, stagenet or regtest. Leave it out for the default. Chooses the configuration file."),
     row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-cli-<network>.toml"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),
     row("wallet-dir", Kind::PATH, Default::Derived("this account's root and wallets/<network>"), Surface::Both, "The directory of wallet files, for the wallet server this program hosts."),
-    row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Not with wallet-rpc-endpoint or wallet-rpc-socket-file: that server's wallets are on its computer, so use `wallet open <name>`."),
+    row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Not with wallet-rpc-endpoint or wallet-rpc-socket-file: that server's wallets are on its computer, so open one there by its name."),
     rejected("daemon-address", Takes::Value, "use daemon-endpoint and daemon-bundle-file for the node’s authenticated channel"),
     rejected("proxy", Takes::Value, "use daemon-socks with daemon-endpoint to reach the node through SOCKS5"),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The daemon on another computer: an IP address and a port, or an onion and a port (reached through daemon-socks). Unset is this computer's node."),
     rejected("daemon-socket-file", Takes::Value, shekyl_wallet_rpc::table::NO_DAEMON_SOCKET),
-    row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle, as `rpc bundle show` prints it on that node. Set, the enrollment words reach the node at daemon-endpoint over the channel, and daemon-endpoint is required."),
+    row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle, the file the node's operator exports for this network. Set, the enrollment words reach the node at daemon-endpoint over the channel, and daemon-endpoint is required."),
     row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-client-<network>.key"), Surface::Both, "This client's channel key, readable by this account alone."),
     row("wallet-rpc-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "An external shekyl-wallet-rpc to use instead of hosting one: an IP address and a port, or an onion and a port (reached through daemon-socks)."),
     row("wallet-rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "An external shekyl-wallet-rpc's Unix socket, in place of wallet-rpc-endpoint. Not on Windows."),
@@ -93,6 +94,41 @@ const ROWS: &[Row] = &[
     row("log-size-max", BYTES, Default::Value("1GiB"), Surface::Both, "The disk a named log file may use, live file and archives together."),
     row(TOR_FILE_OPTION, Kind::PATH, Default::Unset, Surface::Both, "The Tor binary the wallet server this program hosts runs when it serves. Unset, the bundled one is found. Either way it must match the pinned build. Not with wallet-rpc-endpoint or wallet-rpc-socket-file."),
 ];
+
+/// The network a run is on when `--network` is not given: the network row's
+/// default, and what `--help` and `help` say it is. The command owner holds
+/// it, because the lines it prints leave `--network` out on this network.
+pub use shekyl_rpc_types::operator::DEFAULT_NETWORK;
+
+/// The note `--help` prints above the options. The network comes first:
+/// most people never give `--network`, and the few who do need to know
+/// what leaving it out means.
+#[must_use]
+pub fn help_note() -> String {
+    format!(
+        "Shekyl wallet. It runs on {DEFAULT_NETWORK} unless --network names {}, so \
+         most people never give --network. Options come before the command; the command \
+         `help` lists the commands. Values come from the command line, then the \
+         configuration file, then the defaults.",
+        other_networks()
+    )
+}
+
+/// The networks but the default, as a sentence lists them: "testnet,
+/// stagenet or regtest".
+#[must_use]
+pub fn other_networks() -> String {
+    let others: Vec<&str> = Network::ALL
+        .into_iter()
+        .filter(|network| *network != DEFAULT_NETWORK)
+        .map(Network::name)
+        .collect();
+    match others.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
 
 /// `shekyl-cli`'s table.
 pub const TABLE: Table = Table {
@@ -146,5 +182,27 @@ mod tests {
             .at("log-category", shekyl_options::Source::Cli);
         assert_eq!(refusal.code, shekyl_options::Code::ValueKeyNotTaken);
         assert_eq!(refusal.get("binary"), Some("shekyl-cli"));
+    }
+
+    /// `--help` says, before any option, which network a run is on without
+    /// `--network`, and names every other network: the default is the
+    /// network row's, never written twice. Red edit: drop the network
+    /// sentence from the note, and this fails.
+    #[test]
+    fn the_help_note_says_the_default_network_first() {
+        let note = help_note();
+        let row = TABLE.row("network").expect("the network row");
+        assert!(
+            matches!(row.default, Default::Value(name) if name == DEFAULT_NETWORK.name()),
+            "the row's default is the constant"
+        );
+        assert!(
+            note.contains(&format!("runs on {DEFAULT_NETWORK} unless --network names")),
+            "{note}"
+        );
+        for network in Network::ALL {
+            assert!(note.contains(network.name()), "{note} lacks {network}");
+        }
+        assert_eq!(other_networks(), "testnet, stagenet or regtest");
     }
 }

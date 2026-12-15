@@ -24,39 +24,10 @@ use zeroize::Zeroize;
 use serde_json::{json, Value};
 
 use shekyl_rpc_types::core_rpc_version_string;
+use shekyl_rpc_types::operator::Command;
 use shekyl_types::{BlockHash, ChainCount};
 
 pub mod tx_fee;
-
-/// The operator command that enrolls `fingerprint` on its node.
-///
-/// One spelling: the wallet wire, the channel's own sentence, and a
-/// revocation all name this command.
-#[must_use]
-pub fn enrollment_command(fingerprint: &[u8; 32]) -> String {
-    format!(
-        "shekyl-cli rpc client add {} wallet",
-        hex::encode(fingerprint)
-    )
-}
-
-/// The operator command that sets `fingerprint`'s ceiling to `ceiling` on
-/// its node: `shekyl-cli rpc client set <fingerprint> --ceiling <grant>...`,
-/// one word per grant in the grant table's order.
-///
-/// `rpc client set` replaces the ceiling, so a client asking for a grant it
-/// lacks passes the ceiling the node reported plus that grant; the command
-/// keeps the operator's other grants. One spelling, as
-/// [`enrollment_command`].
-#[must_use]
-pub fn ceiling_command(fingerprint: &[u8; 32], ceiling: shekyl_rpc_grants::GrantSet) -> String {
-    let mut command = format!("shekyl-cli rpc client set {}", hex::encode(fingerprint));
-    for grant in ceiling.iter() {
-        command.push_str(" --ceiling ");
-        command.push_str(grant.name());
-    }
-    command
-}
 
 /// What the operator is told when a call exceeds the bound it was opened under.
 ///
@@ -69,8 +40,16 @@ pub const CALL_BUDGET_EXCEEDED: &str = "The call exceeded its time limit. The no
 #[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq, Hash)]
 pub enum WalletChannelFault {
     /// This client key needs enrollment on the wallet’s node.
-    #[error("Enroll this wallet on your node with: {}", enrollment_command(.0))]
-    NotEnrolled([u8; 32]),
+    #[error(
+        "Enroll this wallet on your node with: {}",
+        Command::ClientAdd { fingerprint: &hex::encode(.fingerprint) }.invocation(*.network)
+    )]
+    NotEnrolled {
+        /// The network the wallet is on, whose node enrolls it.
+        network: Network,
+        /// This client's fingerprint.
+        fingerprint: [u8; 32],
+    },
     /// The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
     #[error("The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.")]
     NotTheDaemon,
@@ -102,9 +81,14 @@ pub enum WalletChannelFault {
     /// The node revoked this client's enrollment. Enroll it again with the command.
     #[error(
         "The node revoked this client's enrollment. Enroll it again with: {}",
-        enrollment_command(.0)
+        Command::ClientAdd { fingerprint: &hex::encode(.fingerprint) }.invocation(*.network)
     )]
-    Revoked([u8; 32]),
+    Revoked {
+        /// The network the wallet is on, whose node enrolls it again.
+        network: Network,
+        /// This client's fingerprint.
+        fingerprint: [u8; 32],
+    },
     /// The call exceeded the bound it was opened under. The request was not sent again.
     #[error("{CALL_BUDGET_EXCEEDED}")]
     Budget,
@@ -122,8 +106,8 @@ impl WalletChannelFault {
     pub const fn terminal(self) -> bool {
         matches!(
             self,
-            Self::NotEnrolled(_)
-                | Self::Revoked(_)
+            Self::NotEnrolled { .. }
+                | Self::Revoked { .. }
                 | Self::NotTheDaemon
                 | Self::NotRecognised
                 | Self::RuntimeGone

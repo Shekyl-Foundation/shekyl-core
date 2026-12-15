@@ -22,7 +22,10 @@ This document describes every binary produced by a Shekyl build.
 | Testnet | 12021 | 12029 | 12025 |
 | Stagenet | 13021 | 13029 | 13025 |
 
-Select a network with `--testnet` or `--stagenet`. Mainnet is the default.
+Mainnet is the default: leave `--network` out on mainnet, and give
+`--network testnet`, `--network stagenet` or `--network regtest` for any
+other network. A command a Shekyl program prints for you to type does the
+same: it leaves `--network` out on mainnet and names any other network.
 
 ---
 
@@ -176,7 +179,7 @@ The ones most runs use:
 
 | Option | Description |
 |--------|-------------|
-| `--network <name>` | `mainnet` (default), `testnet`, `stagenet` or `regtest` |
+| `--network <name>` | `testnet`, `stagenet` or `regtest`; left out, `mainnet`, the default |
 | `--daemon-endpoint <ip:port or onion:port>` | A daemon on another computer. Unset, this computer's node on `--network`, on its own socket or pipe. A daemon that is not loopback is disclosed on stderr at startup |
 | `--daemon-socks <ip:port>` | A SOCKS5 proxy for connections to another computer; it resolves names |
 | `--wallet-dir <path>` | Directory for wallet files. Default: `wallets/<network>/` in the per-account root (`~/.shekyl`, or `%LOCALAPPDATA%\Shekyl` on Windows; INPUT_GRAMMAR IG-13), created when a wallet is made |
@@ -401,6 +404,5 @@ These options are accepted by most executables:
 | `--max-log-files <n>` | Number of rotated log files to keep |
 | `--max-concurrency <n>` | Cap thread usage |
 | `--config-file <file>` | Read options from a config file |
-| `--testnet` | Use testnet (port and data directory defaults change) |
-| `--stagenet` | Use stagenet |
+| `--network <name>` | `testnet`, `stagenet` or `regtest` (port and data directory defaults change); left out, `mainnet` |
 | `--data-dir <path>` | Override the data directory |
