@@ -1355,8 +1355,9 @@ contexts per curve (§2.2). The pin's record of it is a run of the probe at `ca9
 22.04 (valgrind 3.18.1, rustc 1.97.1): the planted control detected, the field's five operations
 clean, and each curve's 25 jumps on reviewed lines (shekyl-dev
 `claude/tc1628_memcheck_20261205/`, each operation's stderr kept). The `ct_gate` dispatch's own
-Memcheck step has not yet reached valgrind in CI; its FOLLOWUPS row is the CI lane's, due before the
-next release cut. The branch gate passes on all six release targets in that dispatch at `f8cd61923d`
+Memcheck step runs the same probe in CI: at the alpha.13 freeze (run 49429995288, 2026-12-15) the
+control is detected, the field's five operations are clean, and Selene's 50 and Helios's 1,085 jump
+contexts are all on reviewed lines. The branch gate passes on all six release targets in that dispatch at `f8cd61923d`
 (run 47561505077).
 
 **The re-read at rustc 1.97.1 (2026-12-08).** Once the GUI wallet built at 1.97.1, every
