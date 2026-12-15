@@ -337,7 +337,7 @@ every entry under the prefix, a symlink as a link (§8).
 
 **TSR-F15 (medium; TB lane). macOS has a managed Tor; §7's macOS cases are
 the supervisor's acceptance tests there.** Both macOS rows are pinned
-(TB-11, Rick 2026-10-23), at 16.0.1 since 2026-11-21, with the Developer
+(TB-11, Rick 2026-10-23), at 16.0.4 since 2026-12-15, with the Developer
 ID-signed `tor` and
 `libevent` as what ships (`TOR_BUNDLE_DISTRIBUTION.md` §4). TB-11's launch
 test on both platforms is `tor-pin-verify`: its Windows entry and its two

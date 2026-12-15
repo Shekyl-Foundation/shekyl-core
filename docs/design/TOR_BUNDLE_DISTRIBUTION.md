@@ -165,8 +165,8 @@ said about a row on its own.
 Every tarball carries a valid signature (`VALIDSIG`, not only `GOODSIG`) from
 the Tor Browser Developers key `EF6E286DDA85EA2A4BA7DE684E2C6E8793298290`
 (signing subkey `022DA248432D2A0E0F54E65E316C1FACD62D07D9`), the key
-`binary.rs`'s `TOR_SIGNING_KEY_FPR` names. The Linux and Windows bundles below
-were downloaded from the Tor Project's archive on 2026-12-14 and ship tor
+`binary.rs`'s `TOR_SIGNING_KEY_FPR` names. The bundles below were
+downloaded from the Tor Project's archive on 2026-12-14 and ship tor
 `0.4.9.18`.
 
 | Target | Bundle | Tarball SHA-256 |
@@ -174,8 +174,8 @@ were downloaded from the Tor Project's archive on 2026-12-14 and ship tor
 | `linux-x86_64` | 16.0.4 (stable) | `a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7` |
 | `linux-aarch64` | 16.0.4 (stable) | `e0d3c391e5e94a9052e2a88c3d37548923b6f4a1b6011645d399a0ee7932ce98` |
 | `windows-x86_64` | 16.0.4 (stable) | `a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9` |
-| `macos-aarch64` | 16.0.1 (stable) | `0b7d022017c31e3f972d06465bcd7ac50feb66ac825547419a934914fe4bb156` |
-| `macos-x86_64` | 16.0.1 (stable) | `15464d99adc3bb4de1308260d79878336b04a1ac1aeff83e10f192de7d235946` |
+| `macos-aarch64` | 16.0.4 (stable) | `cad68d130daeaa24a10a6dd3c42174f5c20cbc0a91e84a9e0a88422fafebf0c8` |
+| `macos-x86_64` | 16.0.4 (stable) | `ef8d2b4e251b4649816caccac4b1006c0b44aa1d61ee7f08f3e10bb7724a6fd0` |
 
 From 16.0.1 the `macos-aarch64` `tor` and `libevent` arrive carrying the
 linker's ad-hoc signature (`adhoc,linker-signed`); the `macos-x86_64` files
@@ -194,23 +194,23 @@ Extracted files, by target:
 | | `libssl.so.3` | `fa774fca7fbc066015a34844dfd81229653b6a1005c2ca5164025dccd460bc89` |
 | | `libcrypto.so.3` | `fcd2e9e3b000c49599b9b4d6aa8a560ca6850b97facbefe7292a93614f6db40d` |
 | `windows-x86_64` | `tor.exe` | `67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43` |
-| `macos-aarch64` | `tor` | `1a910d08cc88e23d5823554272dc1722c6275e322230455ea4dddf9c99e4de7a` |
+| `macos-aarch64` | `tor` | `980c40538b7fcb3f1ae7e491d018044f477226763f95a43476e947097259dc4b` |
 | | `libevent-2.1.7.dylib` | `d51339ae695865b911c56c6d4da9a4084a74c9484c856c4fa5c22440ba82e0b9` |
-| `macos-x86_64` | `tor` | `41ac55a641569ddb94fbd42059799bcf4c00291b6cd8a607aed53e5eaa5ba016` |
+| `macos-x86_64` | `tor` | `6feecbe49c5c5f1af57995a56dfa3c2981f0c9e5006b59f92b42ac475ec7fdaf` |
 | | `libevent-2.1.7.dylib` | `25646a77c3f71f62f7cc3756320e6f7c3cc48174d5763b11ba03148daaae81e9` |
 
 The macOS files above are the rows' `upstream`. What ships is Shekyl's
 Developer ID-signed copy of each (TB-7 part 1, TB-11), signed once on
-2026-11-21, hardened runtime on, and published in the
-`tor-macos-16.0.1-signed` release on this repository. These are the rows'
+2026-12-15, hardened runtime on, and published in the
+`tor-macos-16.0.4-signed` release on this repository. These are the rows'
 `files`, the digests the daemon checks at launch:
 
 | Target | File | Signed SHA-256 |
 | --- | --- | --- |
-| `macos-aarch64` | `tor` | `f1e7283007c79f50d46428923238b432959c25370ee22a5af96de8e6508faef1` |
-| | `libevent-2.1.7.dylib` | `bf940212466065cea143c7c157c26eb46bc8d206d1c36ad8d1beb71daf1e0a79` |
-| `macos-x86_64` | `tor` | `3533d0debc16ad65a15fb1e9840d3e2f1d78ae5384a623750d11d40d99f2815d` |
-| | `libevent-2.1.7.dylib` | `3c7c2bab19e7457f2abac8f2ea977a764552a18ecee35e24dc390f6db7e3e62f` |
+| `macos-aarch64` | `tor` | `67fa5f82dd3135c71412eafbb6a21757f08298e5de79994f8b87163879eb8733` |
+| | `libevent-2.1.7.dylib` | `a5c20cace76c1e808ac50257216cfe0781263a9240b5371e3c1a28ff466dbc73` |
+| `macos-x86_64` | `tor` | `b9b12f9518c1f303aafd54adf7fd6ddb3675253380ba2f63fd073e0b788908f7` |
+| | `libevent-2.1.7.dylib` | `84da96543892113c948bf29b536967887d6c02cc0c6a8d6b32810664d950cba7` |
 
 Every pinned bundle carries OpenSSL **3.5.10** (1 Dec 2026), read on
 2026-12-14 at 16.0.4 from the version string in the staged files: `libcrypto.so.3` in
@@ -319,7 +319,7 @@ current" procedure.
    GUI wallet's installers (TB-12), in `shekyl-gui-wallet`. **The Windows
    and macOS halves are LANDED**; the GUI wallet's installers are not. The
    macOS half:
-   - The pin: both `macos` rows at 16.0.1, each with two digest sets, `files`
+   - The pin: both `macos` rows at 16.0.4, each with two digest sets, `files`
      (the Developer ID-signed bytes the daemon checks) and `upstream` (Tor's).
      `build.rs` and `load_pins` refuse a macOS row without `upstream` and any
      other row with it.
