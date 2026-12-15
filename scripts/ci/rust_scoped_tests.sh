@@ -46,7 +46,8 @@ case "${1:-}" in
     # The forged chains the tests read (CHAIN_FORGE.md §10.4): shard-fill,
     # which the store's prune and slash tests start from (CF-4a), and
     # Chain L, which the ingest's network-identity test judges
-    # (`chain_l_identity_tests`, CF-R33). Each is an OCI artifact on GHCR,
+    # (`chain_l_identity_tests`, CF-R33) and two of the node's pool tests
+    # start on (`shekyl-node/src/tests/pool.rs`, `ChainL`). Each is an OCI artifact on GHCR,
     # public, pulled by its pinned digest and checked layer by layer before
     # any test reads it. A pull needs no credential, so a fork's pull
     # request fetches them too. Fetched whatever the scope: about 13 MB and

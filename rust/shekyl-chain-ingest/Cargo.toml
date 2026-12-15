@@ -70,12 +70,13 @@ fetch = ["dep:shekyl-rpc-client", "dep:shekyl-rpc-types"]
 bench-internals = ["pipeline", "dep:tempfile", "dep:shekyl-processor-budget"]
 # forged-snapshot: a hosted forged chain's snapshot at a named event
 # (`forged_snapshot.rs`, CHAIN_FORGE.md §8) for a reader outside this
-# crate: on Chain L the emission-claim bench row and shekyl-engine-core's
-# body-fill walks, which open it as a daemon's chain store before the
-# daemon starts; on Chain M the PB-D1 row. A TEST_ONLY feature
+# crate: on Chain L the emission-claim bench row, shekyl-engine-core's
+# body-fill walks and depth-3 spend, which open it as a daemon's chain
+# store before the daemon starts, and shekyl-node's pool tests, which open
+# it as an in-process node's; on Chain M the PB-D1 row. A TEST_ONLY feature
 # (check_test_only_features.py): no feature here enables it. The enablers
-# are shekyl-engine-core's [dev-dependencies] edge and the emission-claim
-# and PB-D1 benches' required-features. shekyl-chain-forge's own dev edge to this
+# are shekyl-engine-core's and shekyl-node's [dev-dependencies] edges and
+# the emission-claim and PB-D1 benches' required-features. shekyl-chain-forge's own dev edge to this
 # crate does not name it, but a workspace build (`cargo test --workspace`,
 # `cargo clippy --workspace`) unifies features across the selected
 # packages' dev edges, so engine-core's edge turns it on for chain-forge's

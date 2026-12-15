@@ -760,7 +760,14 @@ info:
   # stopped. -29517 UNSTAKE_NOT_READY through -29522 UNSTAKE_FATE_UNKNOWN
   # are retired, never reused: each answered an exit unstake assembled and
   # sent, which it no longer does. api_version stays 1.
-  version: 0.38.0
+  # 0.39.0 (follows 0.38.0): StakeResult's state is `pending`, the keyword
+  # staking_info's state uses for the same saved, unsent stake
+  # (INPUT_GRAMMAR.md §16.5); `pending_dispatch` is gone. A client that
+  # matched `pending_dispatch` must read `pending`. stake on a wallet that
+  # has not synced a block yet refuses -29110 WALLET_NOT_SYNCED, the
+  # send path's code for the same state, where it answered -32603.
+  # api_version stays 1.
+  version: 0.39.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -2374,7 +2381,9 @@ components:
         foundation posture is reachable ONLY by also
         setting `acknowledge_non_earning_unbounded`; without it the call
         refuses -29506 and the refusal message is the full warning (D-4).
-        Market staking today refuses -29505: shard assignment is its own
+        A wallet that has not synced a block yet refuses -29110
+        WALLET_NOT_SYNCED, as a send does: nothing was built; let the wallet
+        sync, then stake again. Market staking today refuses -29505: shard assignment is its own
         round, so a well-funded wallet is told so rather than silently
         owing the corpus. Fill first, then post (WSS-Q4): after the amount
         check and before the funding is built, the persona body store is filled
@@ -2482,7 +2491,10 @@ components:
           description: The funding's transaction id, 64 hexadecimal characters.
         state:
           type: string
-          enum: [pending_dispatch]
+          enum: [pending]
+          description: >
+            `pending`: saved, not yet sent, the keyword staking_info's
+            `state` uses for the same record (INPUT_GRAMMAR.md §16.5).
 
     # ── Balance / address ────────────────────────────────────────────
     GetBalanceParams:
