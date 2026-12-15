@@ -114,6 +114,31 @@ pub struct ServiceSpec<'a> {
     pub account: &'a str,
 }
 
+/// Bit 29 of a service-specific exit code: the code is the application's.
+/// Windows has no message for such a code, so Event Viewer shows the number
+/// rather than a system message that shares it (Rick, 2026-12-15). Without
+/// the bit, a 7024 rendered the node's refusal, status 2, as "The system
+/// cannot find the file specified."
+const APPLICATION_CODE: u32 = 0x2000_0000;
+
+/// The service-specific code a stopped service reports for its process's
+/// exit status `exit`, with [`APPLICATION_CODE`] set. Event Viewer's 7024
+/// shows a refusal (status 2) as `%%536870914`, and `sc queryex` shows
+/// `SERVICE_EXIT_CODE 536870914 (0x20000002)`. The node's status is the
+/// shown number less 536870912 (`0x20000000`), which is the low digits of
+/// the hex form: 1 is a failure, 2 a refusal that the node's log file
+/// names, and 4 a refused wallet. The process's own exit status is
+/// unchanged.
+pub(crate) fn service_code(exit: i32) -> u32 {
+    exit.cast_unsigned() | APPLICATION_CODE
+}
+
+/// The process exit status a stopped service's code reports:
+/// [`service_code`] read back, with [`APPLICATION_CODE`] cleared.
+fn exit_status_of(specific: u32) -> u32 {
+    specific & !APPLICATION_CODE
+}
+
 /// A service's state, as `QueryServiceStatusEx` reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -121,7 +146,8 @@ pub enum State {
     Stopped {
         /// `dwWin32ExitCode`.
         win32: u32,
-        /// `dwServiceSpecificExitCode`.
+        /// `dwServiceSpecificExitCode`, as the process's exit status: the
+        /// [`service_code`] the service reported, read back.
         specific: u32,
     },
     /// `SERVICE_START_PENDING`, at this checkpoint.
@@ -839,7 +865,7 @@ impl Service {
         Ok(match status.dwCurrentState {
             SERVICE_STOPPED => State::Stopped {
                 win32: status.dwWin32ExitCode,
-                specific: status.dwServiceSpecificExitCode,
+                specific: exit_status_of(status.dwServiceSpecificExitCode),
             },
             SERVICE_START_PENDING => State::StartPending(progress),
             SERVICE_STOP_PENDING => State::StopPending(progress),
@@ -1091,6 +1117,21 @@ mod tests {
     use windows_sys::Win32::System::Services::{
         SC_ACTION_NONE, SC_ACTION_RESTART, SERVICE_AUTO_START, SERVICE_WIN32_OWN_PROCESS,
     };
+
+    /// A stopped service's code carries bit 29, so Windows shows the number
+    /// and not a system message that shares it, and it reads back as the
+    /// process's exit status. Red edit: report the bare status, and 2 is
+    /// "The system cannot find the file specified." in Event Viewer.
+    #[test]
+    fn a_stop_code_is_the_applications_and_reads_back_as_the_exit_status() {
+        assert_eq!(service_code(2), 0x2000_0002);
+        assert_eq!(service_code(2), 536_870_914);
+        for exit in [1, 2, 4] {
+            let code = service_code(exit);
+            assert_ne!(code & APPLICATION_CODE, 0, "{exit}");
+            assert_eq!(exit_status_of(code), exit.cast_unsigned());
+        }
+    }
 
     /// The privilege list is one NUL per item and one more; read back, it
     /// is the same list. Red edit: drop the final NUL, and the reader runs

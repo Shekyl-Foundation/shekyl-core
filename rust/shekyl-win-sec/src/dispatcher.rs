@@ -431,8 +431,10 @@ impl Status {
         let (win32, specific) = if exit == 0 {
             (NO_ERROR, 0)
         } else {
-            // A Windows exit status is a `DWORD`: the bits are the code.
-            (ERROR_SERVICE_SPECIFIC_ERROR, exit.cast_unsigned())
+            (
+                ERROR_SERVICE_SPECIFIC_ERROR,
+                crate::service::service_code(exit),
+            )
         };
         self.report(SERVICE_STOPPED, 0, win32, specific, 0, Duration::ZERO)
     }

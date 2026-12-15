@@ -3079,6 +3079,15 @@ The check runs again after RT-W14, when that row goes.
   `calc_pow` admin-only because they are expensive (RT-O9.4, §6.3).
 - **A reload signal or editable file for the enrolled set.** A revocation
   that waits for a reload is a revocation that can be forgotten (§5).
+- **The node writing its own Event Log entries — REJECTED 2026-12-15
+  (Rick).** A Windows service that stops names its reason in its log
+  file. Event Viewer has only the service manager's 7024, which carries
+  the node's code with bit 29 set, so Windows shows the number
+  (`%%536870914` for a refusal) instead of a system message that happens
+  to share it. The number maps back to the node's exit status. Writing
+  the refusal into the Event Log would need a registered event source and
+  a message resource in the binary. **Reopen (rule 21):** operators report
+  that the log file isn't enough.
 
 ---
 
