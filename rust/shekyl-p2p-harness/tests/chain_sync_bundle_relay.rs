@@ -99,8 +99,7 @@ fn pump(
     })
 }
 
-/// A and B linked through two bridges: A dials, B accepts. Returns once
-/// each side's sync owner holds the other's claim.
+/// A and B linked through two bridges: A dials, B accepts.
 struct Link {
     a_id: SocketId,
     b_id: SocketId,
@@ -110,6 +109,8 @@ struct Link {
     from_b: Carried,
 }
 
+/// Link A and B. Returns once each side's sync owner holds the other's
+/// claim, so a relay sent after it is gated on a claim the owner holds.
 async fn link(a: &mut Node, b: &mut Node) -> Link {
     let (to_b, from_a) = mpsc::channel();
     let (to_a, from_b) = mpsc::channel();
@@ -140,8 +141,9 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
         .await;
     b_session.set(b_id).expect("set once");
     // A relay reaches only a session whose claim the sender's owner holds
-    // (`SO-D12u` §18.5), and the claim reaches the owner after the
-    // session does. Each side holds the other's claim before a test files.
+    // (`SO-D12u` §18.5). The claim and a filed bundle reach the owner on
+    // separate channels, and its select takes a filed bundle first, so a
+    // bundle filed while the claim still waits is fanned out without it.
     assert!(
         a.wait(LIMIT, |node| holds_claim(node, a_id)).await,
         "A's owner never held B's claim"
