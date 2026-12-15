@@ -219,8 +219,8 @@ impl RunTarget<'_> {
             options.push((NETWORK, Cow::Borrowed(self.network.name())));
         }
         match self.wallet {
-            Some(WalletPlace::File(path)) => options.push((WALLET_FILE, path.to_string_lossy())),
-            Some(WalletPlace::Dir(path)) => options.push((WALLET_DIR, path.to_string_lossy())),
+            Some(WalletPlace::File(path)) => options.push((WALLET_FILE, path_text(path))),
+            Some(WalletPlace::Dir(path)) => options.push((WALLET_DIR, path_text(path))),
             None => {}
         }
         match self.wallet_server {
@@ -228,7 +228,7 @@ impl RunTarget<'_> {
                 options.push((WALLET_RPC_ENDPOINT, Cow::Borrowed(endpoint)));
             }
             Some(WalletServer::SocketFile(path)) => {
-                options.push((WALLET_RPC_SOCKET_FILE, path.to_string_lossy()));
+                options.push((WALLET_RPC_SOCKET_FILE, path_text(path)));
             }
             None => {}
         }
@@ -239,14 +239,14 @@ impl RunTarget<'_> {
             options.push((DAEMON_SOCKS, Cow::Borrowed(socks)));
         }
         if let Some(path) = self.daemon.bundle_file {
-            options.push((DAEMON_BUNDLE_FILE, path.to_string_lossy()));
+            options.push((DAEMON_BUNDLE_FILE, path_text(path)));
         }
         if let Some(path) = self.daemon.key_file {
-            options.push((RPC_KEY_FILE, path.to_string_lossy()));
+            options.push((RPC_KEY_FILE, path_text(path)));
         }
         match self.password {
             Some(PasswordPlace::File(path)) => {
-                options.push((WALLET_PASSWORD_FILE, path.to_string_lossy()));
+                options.push((WALLET_PASSWORD_FILE, path_text(path)));
             }
             Some(PasswordPlace::Stdin(word)) => {
                 options.push((WALLET_PASSWORD_FILE, Cow::Borrowed(word)));
@@ -255,6 +255,20 @@ impl RunTarget<'_> {
         }
         options
     }
+}
+
+/// `path` as a line gives it: its components, so a trailing separator,
+/// which names nothing, is not printed. A quoted word that ends in a
+/// backslash has no spelling every Windows shell reads alike: `cmd` and
+/// Windows PowerShell 5.1 take `"C:\a b\\"` as `C:\a b\`, and PowerShell 7
+/// passes both backslashes (measured on a Windows host).
+fn path_text(path: &Path) -> Cow<'static, str> {
+    Cow::Owned(
+        path.components()
+            .collect::<std::path::PathBuf>()
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 const NETWORK: &str = "network";
@@ -578,6 +592,27 @@ mod tests {
              203.0.113.7:13029 --daemon-socks 127.0.0.1:9050 --daemon-bundle-file \
              /w/node.bundle --rpc-key-file /w/rpc.key --wallet-password-file /w/password tx \
              resend <txid>"
+        );
+        // A folder's trailing separator is not printed: a quoted word that
+        // ends in a backslash reads differently in each Windows shell.
+        let (folder, printed) = if cfg!(windows) {
+            (
+                r"C:\my wallets\",
+                r#"--wallet-dir "C:\my wallets" tx alarm"#,
+            )
+        } else {
+            ("/my wallets/", "--wallet-dir '/my wallets' tx alarm")
+        };
+        let in_folder = RunTarget {
+            wallet: Some(WalletPlace::Dir(Path::new(folder))),
+            ..RunTarget::on(DEFAULT_NETWORK)
+        };
+        assert!(
+            Command::TxAlarm
+                .invocation_for(&in_folder)
+                .ends_with(printed),
+            "{}",
+            Command::TxAlarm.invocation_for(&in_folder)
         );
         let create = Command::WalletCreateFromFiles { name: NAME }.invocation_for(&target);
         assert_eq!(

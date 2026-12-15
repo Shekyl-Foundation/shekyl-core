@@ -554,7 +554,7 @@ mod tests {
         use crate::reply::Replies;
         use shekyl_rpc_types::operator::Command;
 
-        let folder = "/w/my wallets/it's";
+        let folder = "/w/my wallets/it's/";
         let password = "/w/pass word";
         let key = "/w/key";
         let bundle = "/w/bundle";
