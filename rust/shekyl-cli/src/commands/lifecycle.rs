@@ -518,7 +518,12 @@ mod tests {
 
     #[test]
     fn the_daemon_down_hint_rides_only_a_null_daemon_height() {
-        let hint = Some("Start the testnet daemon with: shekyld --network testnet");
+        let line = format!(
+            "Start the testnet daemon with: {}",
+            shekyl_daemon_config::command::DaemonCommand::Start
+                .line(shekyl_wallet_rpc::Network::Testnet)
+        );
+        let hint = Some(line.as_str());
         let mut up = json!({ "wallet_height": 1557, "daemon_height": 1557 });
         attach_daemon_down_hint(&mut up, hint);
         assert!(up.get("daemon_down_hint").is_none(), "{up}");

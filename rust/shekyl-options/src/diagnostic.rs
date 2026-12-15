@@ -117,6 +117,10 @@ pub enum Code {
     /// daemon's account's, writable by its group or by others, or the daemon
     /// runs as root (`RPC_CHANNEL.md` §7.1).
     ServiceRendezvous,
+    /// The console key's reset runs as the wrong account: on Unix any
+    /// account but the owner of the network's data directory, root included;
+    /// on Windows an unelevated run (IG-Q88).
+    ConsoleKeyResetAccount,
     /// A run-as-me daemon has no per-user session directory and was named
     /// no socket directory (`RPC_CHANNEL.md` §7.1).
     SocketDirNone,
@@ -229,6 +233,7 @@ impl Code {
             Self::ServiceNoManager => "config.service.no-manager",
             Self::ServiceRoot => "config.service.root",
             Self::ServiceRendezvous => "config.service.rendezvous",
+            Self::ConsoleKeyResetAccount => "config.console-key-reset.account",
             Self::SocketDirNone => "config.socket-dir.none",
             Self::SocketDirUnusable => "config.socket-dir.unusable",
             Self::SocketPathLong => "config.socket-dir.path-long",
@@ -511,6 +516,11 @@ impl Diagnostic {
                 p("path"),
                 p("found")
             ),
+            Code::ConsoleKeyResetAccount => format!(
+                "`{opt}` cannot run as this account: {}; {}",
+                p("found"),
+                p("account")
+            ),
             Code::ServiceRendezvous => format!(
                 "`{opt}` cannot run here: {}; a service runs under the daemon's own account, never root, and the installer or the service manager gives that account the service's rendezvous directory {}",
                 p("found"),
@@ -725,6 +735,7 @@ mod tests {
             Code::ServiceNoManager,
             Code::ServiceRoot,
             Code::ServiceRendezvous,
+            Code::ConsoleKeyResetAccount,
             Code::SocketDirNone,
             Code::SocketDirUnusable,
             Code::SocketPathLong,

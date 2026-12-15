@@ -403,18 +403,16 @@ fn host_session(
 
 /// The daemon-down hint (CU-1, CLI_USABILITY.md §CU-5 F1): when this run
 /// dials this machine's daemon, a refused connection names the invocation
-/// that would start one — `shekyld --network testnet` — instead of a bare
+/// that would start one, the daemon's owner's start line, instead of a bare
 /// "connection refused". A remote daemon gets no hint: "start it" copy for
 /// a machine the operator may not control would mislead.
 fn daemon_down_hint(network: Network, target: &DaemonTarget) -> Option<String> {
-    // Mainnet is the daemon's default network, so its invocation is flagless.
-    let flag = match network {
-        Network::Mainnet => String::new(),
-        other => format!(" --network {other}"),
-    };
+    // The daemon's owner spells the line: `--network` left out on its
+    // default network, mainnet.
+    let start = shekyl_daemon_config::command::DaemonCommand::Start.line(network);
     match target {
         DaemonTarget::Owner(_) | DaemonTarget::ThisComputer { .. } => Some(format!(
-            "Start the {network} daemon with: shekyld{flag} (this shell reaches it on its own \
+            "Start the {network} daemon with: {start} (this shell reaches it on its own \
              socket)."
         )),
         // The leg knows. An unproxied loopback IP is this computer; a
@@ -422,7 +420,7 @@ fn daemon_down_hint(network: Network, target: &DaemonTarget) -> Option<String> {
         // machine, and "start shekyld" would name a machine the operator
         // may not control.
         DaemonTarget::Channel { node, .. } if node.leg.on_this_computer() => Some(format!(
-            "Start the {network} daemon with: shekyld{flag} (its channel answers on {leg}).",
+            "Start the {network} daemon with: {start} (its channel answers on {leg}).",
             leg = node.leg,
         )),
         DaemonTarget::Channel { .. } => None,

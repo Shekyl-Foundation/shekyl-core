@@ -4,18 +4,22 @@
 # All rights reserved.
 # BSD-3-Clause
 #
-# Every `shekyl-cli` command a Shekyl program prints for a person to type is
-# spelled by one owner, `shekyl_rpc_types::operator`, which always names the
-# network.
+# Every command a Shekyl program prints for a person to type is spelled by
+# one owner per program: `shekyl-cli`'s by `shekyl_rpc_types::operator`,
+# `shekyld`'s by `shekyl_daemon_config::command`. Each names the network
+# unless it is mainnet, the program's default.
 #
-# `shekyl-cli` acts on mainnet unless `--network` names another network. A
+# Both programs act on mainnet unless `--network` names another network. A
 # command written out by hand anywhere else, without the network, sends a
 # testnet or stagenet operator who runs it to mainnet's node, wallets or
-# keys. That happened in ten places before this gate (core #1853). The gate
-# refuses command text in any Rust source but the owner:
+# keys. That happened in ten places before this gate (core #1853), and in
+# the console key's reset line after it. The gate refuses command text in
+# any Rust source but the owners:
 #
 #   - `shekyl-cli` followed by one of its options (`--network`, ...) or by a
 #     command path;
+#   - `shekyld` followed by one of its options (`--service`, `--network`,
+#     `--rpc-console-key-reset`, ...);
 #   - a command path of two or more words inside backticks
 #     (`rpc key create`, `wallet open <name>`);
 #   - a command path of two or more words after a format placeholder, the
@@ -23,16 +27,17 @@
 #     ("{} rpc key show", "{PROGRAM} rpc bundle show").
 #
 # The command paths are read from the CLI's own catalog
-# (rust/shekyl-cli/src/catalog.rs, each command's `usage`) and its options
-# from its table (rust/shekyl-cli/src/table.rs), never typed here, so a
-# command or option added to the grammar is covered without editing this
-# gate. The daemon and the service installer return typed refusals for the
-# program the operator types into to render, so they may not name the owner
-# either. Comments are not program output and are not read; tests are read,
+# (rust/shekyl-cli/src/catalog.rs, each command's `usage`), its options
+# from its table (rust/shekyl-cli/src/table.rs) and the daemon's options
+# from the daemon's table (rust/shekyl-daemon-config/src/table.rs), never
+# typed here, so a command or option added to a grammar is covered without
+# editing this gate. The daemon and the service installer print no
+# `shekyl-cli` command: they return typed refusals for the program the
+# operator types into to render, so they may not name the CLI's owner. Comments are not program output and are not read; tests are read,
 # so a test pins a command through the owner too. A string continued over
 # lines with a trailing `\` is read as one line.
 #
-# Not covered: other programs' commands (`shekyld --...`), shell scripts
+# Not covered: other programs' commands, shell scripts
 # under contrib/, documents under docs/, and the
 # GUI's sources, which live in their own repository and spell commands
 # through the same owner. A command path bare in a string ("rpc key
@@ -41,9 +46,10 @@
 # so reading them refused 441 lines, nearly all of them no command printed
 # for anyone. A one-word command (`help`) is not read either.
 #
-# Instance of 47-gate-subject-assertion.mdc: the gate asserts the owner
-# exists, that the catalog gave it command paths (with `rpc key create`
-# among them), and that it read Rust files at all.
+# Instance of 47-gate-subject-assertion.mdc: the gate asserts both owners
+# exist, that the catalog gave it command paths (with `rpc key create`
+# among them), that the daemon's table gave it `service`, `network` and
+# `rpc-console-key-reset`, and that it read Rust files at all.
 #
 # Usage: check_operator_commands.py [--selftest] [ROOT]
 
@@ -55,9 +61,18 @@ import tempfile
 from pathlib import Path
 
 OWNER = Path("rust/shekyl-rpc-types/src/operator.rs")
+DAEMON_OWNER = Path("rust/shekyl-daemon-config/src/command.rs")
 CATALOG = Path("rust/shekyl-cli/src/catalog.rs")
 TABLE = Path("rust/shekyl-cli/src/table.rs")
+DAEMON_TABLE = Path("rust/shekyl-daemon-config/src/table.rs")
 OPTION = re.compile(r'^\s*row\(\s*"([a-z][a-z0-9-]*)"', re.MULTILINE)
+# The daemon's rows: its constructors, and a row written out in full.
+DAEMON_OPTION = re.compile(
+    r'^\s*(?:public|runtime|dev|rejected)\(\s*"([a-z][a-z0-9-]*)"'
+    r'|^\s*name:\s*"([a-z][a-z0-9-]*)"',
+    re.MULTILINE,
+)
+DAEMON_SUBJECT = ("service", "network", "rpc-console-key-reset")
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 # Crates that render no command: they return typed refusals instead.
 RENDERS_NONE = (Path("rust/shekyl-daemon-rpc"), Path("rust/shekyl-service-install"))
@@ -101,6 +116,16 @@ def logical_lines(text: str):
         yield start + 1, line
 
 
+def daemon_options(table_text: str) -> set[str]:
+    """The daemon table's row names."""
+    return {a or b for a, b in DAEMON_OPTION.findall(table_text)}
+
+
+def daemon_pattern(options: set[str]) -> re.Pattern[str]:
+    flags = "|".join(re.escape(o) for o in sorted(options, key=len, reverse=True))
+    return re.compile(r"shekyld\s+--(?:" + flags + r")(?![A-Za-z0-9_-])")
+
+
 def patterns(
     paths: set[str], options: set[str]
 ) -> tuple[re.Pattern[str], re.Pattern[str], re.Pattern[str]]:
@@ -134,9 +159,23 @@ def command_text(line: str, after_program, backticked, after_placeholder) -> str
 def check(root: Path) -> int:
     owner = root / OWNER
     catalog = root / CATALOG
-    if not owner.is_file():
-        print(f"operator commands: the owner {OWNER} is missing")
+    for path in (OWNER, DAEMON_OWNER):
+        if not (root / path).is_file():
+            print(f"operator commands: the owner {path} is missing")
+            return 1
+    daemon_table = root / DAEMON_TABLE
+    if not daemon_table.is_file():
+        print(f"operator commands: the daemon's table {DAEMON_TABLE} is missing")
         return 1
+    flags = daemon_options(daemon_table.read_text(encoding="utf-8"))
+    missing = [name for name in DAEMON_SUBJECT if name not in flags]
+    if missing:
+        print(
+            f"operator commands: the daemon's table gave {len(flags)} options without "
+            f"{', '.join(missing)}; the reading of {DAEMON_TABLE} is stale"
+        )
+        return 1
+    after_daemon = daemon_pattern(flags)
     if not catalog.is_file():
         print(f"operator commands: the catalog {CATALOG} is missing")
         return 1
@@ -163,14 +202,20 @@ def check(root: Path) -> int:
     hits = []
     for path in sorted((root / "rust").rglob("*.rs")):
         relative = path.relative_to(root)
-        if "target" in relative.parts or relative == OWNER:
+        if "target" in relative.parts or relative in (OWNER, DAEMON_OWNER):
             continue
         files += 1
         text = path.read_text(encoding="utf-8", errors="replace")
         renders_none = any(relative.is_relative_to(crate) for crate in RENDERS_NONE)
         for number, line in logical_lines(text):
             found = command_text(line, after_program, backticked, after_placeholder)
-            if found:
+            daemon = after_daemon.search(line)
+            if daemon:
+                hits.append(
+                    f"{relative}:{number}: `{daemon.group(0)}` (spell it with "
+                    f"shekyl_daemon_config::command) in: {line.strip()[:140]}"
+                )
+            elif found:
                 hits.append(f"{relative}:{number}: `{found}` in: {line.strip()[:140]}")
             elif renders_none and OWNER_NAME in line:
                 hits.append(
@@ -182,14 +227,15 @@ def check(root: Path) -> int:
         return 1
     if hits:
         print(
-            "operator commands: command text written outside "
-            f"{OWNER}; spell it with shekyl_rpc_types::operator::Command, "
-            "which names the network:"
+            "operator commands: command text written outside its owner; spell "
+            "a shekyl-cli command with shekyl_rpc_types::operator::Command and a "
+            "shekyld command with shekyl_daemon_config::command, which name the "
+            "network:"
         )
         for hit in hits:
             print(f"  {hit}")
         return 1
-    print(f"operator commands: {files} Rust files, no command text outside the owner")
+    print(f"operator commands: {files} Rust files, no command text outside the owners")
     return 0
 
 
@@ -203,6 +249,13 @@ def selftest() -> int:
     table = (
         '    row("network", Kind::Network, Default::Value("mainnet"), Surface::Both, "x"),\n'
         '    row("wallet-password-file", Kind::PATH, Default::Unset, Surface::Cli, "x"),\n'
+    )
+    daemon_table = (
+        '    public("rpc-console-key-reset", Kind::Switch, Default::Unset, Surface::Cli, "x"),\n'
+        '    public("network", Kind::OneOf(NETWORKS), Default::Value("mainnet"), Surface::Cli, "x"),\n'
+        "    Row {\n"
+        '        name: "service",\n'
+        "    },\n"
     )
     cases = {
         # (file text, refused?)
@@ -221,14 +274,25 @@ def selftest() -> int:
         'let a = "run: cargo test -p shekyl-cli --test grammar_names";': False,
         'let a = "the wallet opened";': False,
         'let a = "a key create step";': False,
+        'let a = "reset it with shekyld --rpc-console-key-reset";': True,
+        'let a = "shekyld --service --network testnet";': True,
+        'let a = format!("{}", "shekyld --network regtest");': True,
+        "/// `shekyld --rpc-console-key-reset` replaces it": False,
+        'let a = "shekyld did not start";': False,
+        'let a = "run shekyld with --network";': False,
     }
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         (root / CATALOG).parent.mkdir(parents=True)
         (root / CATALOG).write_text(catalog, encoding="utf-8")
         (root / TABLE).write_text(table, encoding="utf-8")
+        (root / DAEMON_TABLE).parent.mkdir(parents=True)
+        (root / DAEMON_TABLE).write_text(daemon_table, encoding="utf-8")
         (root / OWNER).parent.mkdir(parents=True)
         (root / OWNER).write_text('const A: &str = "shekyl-cli --network";\n', encoding="utf-8")
+        (root / DAEMON_OWNER).write_text(
+            'const A: &str = "shekyld --service --rpc-console-key-reset";\n', encoding="utf-8"
+        )
         probe = root / "rust/probe/src/lib.rs"
         probe.parent.mkdir(parents=True)
         for text, refused in cases.items():
@@ -245,6 +309,16 @@ def selftest() -> int:
             print("selftest: the daemon naming the owner passed")
             return 1
         daemon.unlink()
+        (root / DAEMON_TABLE).write_text(daemon_table.replace("service", "srv"), encoding="utf-8")
+        if check(root) == 0:
+            print("selftest: a daemon table without `service` did not fail the gate")
+            return 1
+        (root / DAEMON_TABLE).write_text(daemon_table, encoding="utf-8")
+        (root / DAEMON_OWNER).unlink()
+        if check(root) == 0:
+            print("selftest: a missing daemon owner did not fail the gate")
+            return 1
+        (root / DAEMON_OWNER).write_text("", encoding="utf-8")
         (root / OWNER).unlink()
         if check(root) == 0:
             print("selftest: a missing owner did not fail the gate")

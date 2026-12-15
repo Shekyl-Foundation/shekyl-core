@@ -103,6 +103,66 @@ pub fn check_service_data_home(
     }
 }
 
+/// The console key's reset runs as the account its files belong to, and
+/// is refused for any other with its own code (IG-Q88): on Linux, FreeBSD
+/// and macOS, the owner of the network's data directory and no other
+/// account, root included; on Windows, an elevated run. Checked before the
+/// service's data home is, so a reset from the wrong account is told who
+/// runs it, not that the home is not its own.
+///
+/// # Errors
+/// [`Code::ConsoleKeyResetAccount`], naming what this run is and who runs
+/// the reset.
+pub fn check_console_key_reset_account(data_dir: &Path) -> Result<(), Diagnostic> {
+    #[cfg(unix)]
+    {
+        check_console_key_reset_account_as(data_dir, rustix::process::geteuid().as_raw())
+    }
+    #[cfg(windows)]
+    {
+        let _ = data_dir;
+        match shekyl_win_sec::install::is_elevated() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(reset_account_refusal("this run is not elevated".to_owned())),
+            Err(error) => Err(reset_account_refusal(format!(
+                "whether this run is elevated cannot be read: {error}"
+            ))),
+        }
+    }
+}
+
+/// [`check_console_key_reset_account`] on Unix, for the account `me`.
+#[cfg(unix)]
+fn check_console_key_reset_account_as(data_dir: &Path, me: u32) -> Result<(), Diagnostic> {
+    use std::os::unix::fs::MetadataExt;
+    let shown = data_dir.display();
+    if me == crate::directory::ROOT_ACCOUNT {
+        return Err(reset_account_refusal(format!(
+            "this run is root, and the files of {shown} are the service account's"
+        )));
+    }
+    match std::fs::symlink_metadata(data_dir) {
+        Ok(meta) if meta.uid() == me => Ok(()),
+        Ok(meta) => Err(reset_account_refusal(format!(
+            "{shown} belongs to account {}, and this run is account {me}",
+            meta.uid()
+        ))),
+        Err(error) => Err(reset_account_refusal(format!(
+            "{shown}, whose owner runs the reset, cannot be read: {error}"
+        ))),
+    }
+}
+
+fn reset_account_refusal(found: String) -> Diagnostic {
+    Diagnostic::new(Code::ConsoleKeyResetAccount, Source::Machine)
+        .option(crate::table::ConsoleSession::ConsoleKeyReset.name())
+        .param("found", found)
+        .param(
+            "account",
+            format!("run it {}", crate::command::reset_account()),
+        )
+}
+
 /// [`check_service_data_home`] on Windows: the installer's descriptors, read
 /// back. The account is this process's, which under the service manager is
 /// the service's own.
@@ -254,6 +314,62 @@ pub fn log_file_default(root: &Path, network: Network) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    /// The console key's reset runs as the data directory's owner and no
+    /// other account, root included, and a data directory that is not there
+    /// has no owner to run it: each refuses with its own code, naming who
+    /// runs the reset. Red edit: drop the root test, and root, owning the
+    /// directory, is let through.
+    #[cfg(unix)]
+    #[test]
+    fn the_reset_runs_as_the_data_directorys_owner_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let parent = tempfile::tempdir().unwrap();
+        let data = parent.path().join("regtest");
+        std::fs::create_dir(&data).unwrap();
+        let owner = std::fs::metadata(&data).unwrap().uid();
+        let refused = |dir: &Path, me: u32| {
+            let refusal = super::check_console_key_reset_account_as(dir, me).expect_err("refused");
+            assert_eq!(refusal.code, Code::ConsoleKeyResetAccount);
+            refusal.render()
+        };
+        if owner != 0 {
+            super::check_console_key_reset_account_as(&data, owner).expect("the owner runs it");
+            let other = refused(&data, owner + 1);
+            assert!(
+                other.contains(&format!("belongs to account {owner}")),
+                "{other}"
+            );
+        }
+        let root = refused(&data, 0);
+        assert!(root.contains("this run is root"), "{root}");
+        assert!(
+            root.contains(&crate::command::reset_account()),
+            "the refusal says who runs it: {root}"
+        );
+        let missing = refused(&parent.path().join("stagenet"), owner);
+        assert!(missing.contains("cannot be read"), "{missing}");
+    }
+
+    /// On Windows the reset runs elevated: an unelevated run is refused
+    /// with the reset's own code, naming who runs it; an elevated one is
+    /// let through to the data home's check. Which one this test sees is
+    /// the session's: CI's Windows daemon job runs elevated.
+    #[cfg(windows)]
+    #[test]
+    fn the_reset_runs_elevated() {
+        let parent = tempfile::tempdir().unwrap();
+        let checked = super::check_console_key_reset_account(parent.path());
+        if shekyl_win_sec::install::is_elevated().unwrap() {
+            checked.expect("an elevated run");
+        } else {
+            let refusal = checked.expect_err("an unelevated run");
+            assert_eq!(refusal.code, Code::ConsoleKeyResetAccount);
+            let said = refusal.render();
+            assert!(said.contains("not elevated"), "{said}");
+            assert!(said.contains("as an administrator"), "{said}");
+        }
+    }
+
     /// A service's data home is checked, never created, as its own account:
     /// each condition refuses with `config.service.root` naming it, and a
     /// run-as-user daemon is not checked. Red edit: drop the mode test, and

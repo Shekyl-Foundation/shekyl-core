@@ -38,7 +38,7 @@ pub enum DaemonError {
     ConnectionRefused {
         detail: String,
         /// Recovery copy naming the daemon invocation that would fix it
-        /// (`shekyld --network testnet`), filled by the client for this
+        /// (the daemon's owner's start line), filled by the client for this
         /// computer's node (CU-1; CLI_USABILITY.md §CU-5 F1). `None` for a
         /// remote daemon, where "start it" would mislead.
         hint: Option<String>,
@@ -740,7 +740,10 @@ mod tests {
                 network: super::Network::Testnet,
                 key_file: None,
             },
-            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            Some(format!(
+                "Start the testnet daemon with: {}",
+                shekyl_daemon_config::command::DaemonCommand::Start.line(super::Network::Testnet)
+            )),
             super::Network::Testnet,
         );
         let service = client.owner_fault(LocalFault::Service {
@@ -774,7 +777,10 @@ mod tests {
                 network: super::Network::Testnet,
                 key_file: None,
             },
-            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            Some(format!(
+                "Start the testnet daemon with: {}",
+                shekyl_daemon_config::command::DaemonCommand::Start.line(super::Network::Testnet)
+            )),
             super::Network::Testnet,
         );
         let enrolled = client.channel_error(ChannelFault::NotEnrolled {
@@ -849,7 +855,10 @@ mod tests {
                 },
                 key_file: None,
             },
-            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            Some(format!(
+                "Start the testnet daemon with: {}",
+                shekyl_daemon_config::command::DaemonCommand::Start.line(super::Network::Testnet)
+            )),
             super::Network::Testnet,
         );
         let proxied_down = proxied.channel_error(ChannelFault::Unreachable {

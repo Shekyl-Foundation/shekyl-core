@@ -628,7 +628,7 @@ fn print_gf7_seal_report(report: &gf7_seal::GF7SealReport) {
         "Receipt-timestamped live-driver re-run: production task+dispatch code path against a"
     );
     eprintln!(
-        "  live shekyld --regtest (harness: shekyl-engine-core gf7_sealing_run.rs, gf7-hooks)."
+        "  live regtest shekyld (harness: shekyl-engine-core gf7_sealing_run.rs, gf7-hooks)."
     );
     eprintln!(
         "  Same statistic and bound as §19.4 (circular mean/distance; r = P(link)·(N−1) < {:.1});",

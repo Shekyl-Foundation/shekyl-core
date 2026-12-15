@@ -19,6 +19,7 @@ pub mod account;
 #[cfg(unix)]
 mod acl;
 pub mod announce;
+pub mod command;
 #[cfg(unix)]
 mod directory;
 pub mod docs;
