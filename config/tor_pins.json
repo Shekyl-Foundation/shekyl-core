@@ -31,16 +31,16 @@
       "arch": "x86_64",
       "gitian_host": "x86_64-linux-gnu",
       "disposition": "pinned",
-      "bundle_version": "16.0.1",
+      "bundle_version": "16.0.4",
       "bundle_target": "linux-x86_64",
-      "tor_version": "0.4.9.16",
-      "tarball_sha256": "7039cb16060ab22e669852e55774d894b55f25ea8bd0ab7194d3478429a58725",
+      "tor_version": "0.4.9.18",
+      "tarball_sha256": "a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7",
       "executable": "tor",
       "files": [
-        { "name": "tor", "sha256": "0769509fb10e5b916d91f824fdb7575ae142f5afe134b16e9ea174074a327ccf" },
+        { "name": "tor", "sha256": "b552fc01a8d81f131b5f73cf3bbc88531fccc0af733ff5f18f309db7f688b742" },
         { "name": "libevent-2.1.so.7", "sha256": "d252ad9c63de5ac276bdcf73f466ecf6ce0b390f33c3d241b6a32ea4e2f59ef6" },
-        { "name": "libssl.so.3", "sha256": "cb31eaf171a10f660137b6c3d1ff552c2e89fdedd20e8523a7bf30cc06727457" },
-        { "name": "libcrypto.so.3", "sha256": "e2c0901c520c07cdaab4af3507bf20f6c80273571764b4dc9b3b0b4a75621052" }
+        { "name": "libssl.so.3", "sha256": "174da9f11040f8458da324dd9f12bd5580ac74106300b3fb37ac40ac429c3bcb" },
+        { "name": "libcrypto.so.3", "sha256": "5aeabfdc44a25644ba8aa1fca1195eb8d1ee5620dd997071de96e1e7c8e60323" }
       ],
       "licenses": ["docs/tor.txt", "docs/libevent.txt", "docs/openssl.txt"]
     },
@@ -49,16 +49,16 @@
       "arch": "aarch64",
       "gitian_host": "aarch64-linux-gnu",
       "disposition": "pinned",
-      "bundle_version": "16.0.1",
+      "bundle_version": "16.0.4",
       "bundle_target": "linux-aarch64",
-      "tor_version": "0.4.9.16",
-      "tarball_sha256": "67040520d44c87ccaaf5aa7df0dc1ff122eb938dbb600ae7722e8b6b75282a4b",
+      "tor_version": "0.4.9.18",
+      "tarball_sha256": "e0d3c391e5e94a9052e2a88c3d37548923b6f4a1b6011645d399a0ee7932ce98",
       "executable": "tor",
       "files": [
-        { "name": "tor", "sha256": "689da686cdc64d2238430a5100460dd45fc045dabed88989dfcf553e06b48609" },
+        { "name": "tor", "sha256": "1b7adac3be2d6427afe1b7fdbb52601495ebf6e13383c73921ed9d878c94c139" },
         { "name": "libevent-2.1.so.7", "sha256": "097958f586ffce01273a57557e17062357d92343724e1f112ea61ad8261ce577" },
-        { "name": "libssl.so.3", "sha256": "080e70629ffe87e3c5bbbb59bc231da4c5d68100dd6b43b522bcaf8447d85eaf" },
-        { "name": "libcrypto.so.3", "sha256": "f50977cdfd82a28ab7ac327daa11841486193888365a149f1409ce5a3b1e61b3" }
+        { "name": "libssl.so.3", "sha256": "fa774fca7fbc066015a34844dfd81229653b6a1005c2ca5164025dccd460bc89" },
+        { "name": "libcrypto.so.3", "sha256": "fcd2e9e3b000c49599b9b4d6aa8a560ca6850b97facbefe7292a93614f6db40d" }
       ],
       "licenses": ["docs/tor.txt", "docs/libevent.txt", "docs/openssl.txt"]
     },
@@ -82,13 +82,13 @@
       "arch": "x86_64",
       "gitian_host": "x86_64-w64-mingw32",
       "disposition": "pinned",
-      "bundle_version": "16.0.1",
+      "bundle_version": "16.0.4",
       "bundle_target": "windows-x86_64",
-      "tor_version": "0.4.9.16",
-      "tarball_sha256": "9eed3c3ff1fe43df034ce360196c9ec95472560d77ff55614d0cd5120edea27b",
+      "tor_version": "0.4.9.18",
+      "tarball_sha256": "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9",
       "executable": "tor.exe",
       "files": [
-        { "name": "tor.exe", "sha256": "da22856f95ee24f8ace4ad1ab04acbd818fd6c3042bc3cf8f1d7cc3fa3edcb2b" }
+        { "name": "tor.exe", "sha256": "67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43" }
       ],
       "imports": [
         "ADVAPI32.dll", "CRYPT32.dll", "IPHLPAPI.DLL", "KERNEL32.dll", "SHELL32.dll", "SHLWAPI.dll", "USER32.dll", "WS2_32.dll",
