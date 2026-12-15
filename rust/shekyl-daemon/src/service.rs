@@ -509,6 +509,12 @@ pub(crate) fn console_key_reset(args: &[std::ffi::OsString], platform: &Platform
             )))
         }
     };
+    // One console run per network at a time, from here to its own
+    // record's removal: a second one would remove this one's result.
+    let _held = match reset_record::hold(&folder) {
+        Ok(held) => held,
+        Err(found) => return Some(not_run(found)),
+    };
     // A record an earlier run left is not this run's result.
     if let Err(e) = reset_record::remove(&record) {
         return Some(not_run(format!(

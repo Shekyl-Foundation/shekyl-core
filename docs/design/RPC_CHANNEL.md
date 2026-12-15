@@ -1400,8 +1400,12 @@ R0 RT-7 stands: generated material only, never typed from memory.
   console waits as the installer waits, for as long as checkpoints arrive,
   then reads the record, checks that its owner is the network's service
   account, prints the reset's own code and words, removes the record and
-  exits with the reset's status. A start that fails, a stop with no record
-  or a record that is refused is `config.console-key-reset.service`. Only
+  exits with the reset's status. Two console runs for one network never
+  overlap: each holds `console-key-reset.lock` in the network's folder from
+  removing an earlier record to removing its own, and a second is refused.
+  A start that fails, a stop with no record, a record that is refused, or
+  a reset already running at another console is
+  `config.console-key-reset.service`. Only
   Administrators and SYSTEM may start the service: the installer reads its
   access list back and refuses another starter. The reset
   generates a new console key, replaces the old console enrollment with it,

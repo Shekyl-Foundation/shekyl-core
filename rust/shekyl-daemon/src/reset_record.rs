@@ -23,6 +23,14 @@
 #[cfg(windows)]
 pub(crate) const RECORD_FILE: &str = "console-key-reset.result";
 
+/// The lock a console run holds through its whole reset, from removing an
+/// earlier record to removing its own: a second console run for the same
+/// network is refused, and never takes or removes the first one's result.
+/// It is not the data directory's lock, which the service takes for the
+/// reset itself. The file stays, as that lock's does.
+#[cfg(windows)]
+pub(crate) const LOCK_FILE: &str = "console-key-reset.lock";
+
 /// The most a record holds, in bytes: lines past it are left in the
 /// service's log, and a longer record is refused.
 pub(crate) const RECORD_MAX: usize = 64 * 1024;
@@ -142,6 +150,34 @@ pub(crate) fn read(
         Ok(Some(bytes)) => Record::decode(&bytes).map(Some),
         Ok(None) => Ok(None),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The console run's lock in the network's `folder`, held until the file
+/// is dropped.
+///
+/// # Errors
+///
+/// Another console run holds it, or it cannot be opened or locked: what
+/// is wrong, in words.
+#[cfg(windows)]
+pub(crate) fn hold(folder: &std::path::Path) -> Result<std::fs::File, String> {
+    let path = folder.join(LOCK_FILE);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| format!("its lock {} cannot be opened: {e}", path.display()))?;
+    match shekyl_win_sec::lock::try_lock_exclusive(&file) {
+        Ok(true) => Ok(file),
+        Ok(false) => Err(
+            "another reset of this network's console key is running; wait until it ends, then \
+             run this again"
+                .to_owned(),
+        ),
+        Err(e) => Err(format!("its lock {} cannot be taken: {e}", path.display())),
     }
 }
 
