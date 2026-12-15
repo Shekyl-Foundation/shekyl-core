@@ -109,6 +109,8 @@ struct Link {
     from_b: Carried,
 }
 
+/// Link A and B. Returns once each side's sync owner holds the other's
+/// claim, so a relay sent after it is gated on a claim the owner holds.
 async fn link(a: &mut Node, b: &mut Node) -> Link {
     let (to_b, from_a) = mpsc::channel();
     let (to_a, from_b) = mpsc::channel();
@@ -138,12 +140,32 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
         )
         .await;
     b_session.set(b_id).expect("set once");
+    // A relay reaches only a session whose claim the sender's owner holds
+    // (`SO-D12u` §18.5). The claim and a filed bundle reach the owner on
+    // separate channels, and its select takes a filed bundle first, so a
+    // bundle filed while the claim still waits is fanned out without it.
+    assert!(
+        a.wait(LIMIT, |node| holds_claim(node, a_id)).await,
+        "A's owner never held B's claim"
+    );
+    assert!(
+        b.wait(LIMIT, |node| holds_claim(node, b_id)).await,
+        "B's owner never held A's claim"
+    );
     Link {
         a_id,
         b_id,
         from_a: carried_a,
         from_b: carried_b,
     }
+}
+
+/// Whether `node`'s sync owner holds a claim from session `id`.
+fn holds_claim(node: &Node, id: SocketId) -> bool {
+    node.view()
+        .sessions
+        .iter()
+        .any(|row| row.session == id && row.claim.is_some())
 }
 
 /// A witness key and seed the test holds.
