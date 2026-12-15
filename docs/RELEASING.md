@@ -258,7 +258,7 @@ The NSIS installer:
 ## Gitian Deterministic Builds
 
 The `gitian` workflow is the **sole release pipeline**. It runs automatically
-on every tag push and produces reproducible builds for all platforms, then
+on every release tag push (`v` and a digit: `v3.1.0-alpha.13`) and produces reproducible builds for all platforms, then
 packages and publishes the GitHub Release. It can also be triggered manually
 via the GitHub Actions UI (`workflow_dispatch`), which allows overriding the
 tag and repository URL -- useful for testing against a fork.

@@ -1,0 +1,1 @@
+- **The release build runs on release tags only.** `gitian` started on every pushed tag, so each signed Tor bundle's release tag (`tor-macos-<version>-signed`) started a build that failed at its first gate; it now starts on `v` and a digit.
