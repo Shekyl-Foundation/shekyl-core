@@ -14,6 +14,8 @@
 
 use serde_json::{json, Value};
 use shekyl_rpc_types::operator::Command;
+
+use crate::reply::Replies;
 use shekyl_rpc_types::Nullable;
 use shekyl_wallet_rpc::types::{
     AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeResult,
@@ -41,8 +43,8 @@ pub fn cmd_operator_alarm_acknowledge(rpc: &RpcSession, incident: u64) -> Comman
     .map_err(|e| rpc.report("Failed to acknowledge the alarm", &e))
 }
 
-pub(crate) fn show_operator_alarm(val: &Value) {
-    for line in board_lines(val) {
+pub(crate) fn show_operator_alarm(val: &Value, replies: &Replies) {
+    for line in board_lines(val, replies) {
         crate::out_line!("{line}");
     }
 }
@@ -51,9 +53,9 @@ pub(crate) fn show_acknowledged(val: &Value) {
     crate::out_line!("{}", acknowledged_line(val));
 }
 
-fn board_lines(val: &Value) -> Vec<String> {
+fn board_lines(val: &Value, replies: &Replies) -> Vec<String> {
     match serde_json::from_value(val.clone()) {
-        Ok(board) => operator_alarm_lines(&board),
+        Ok(board) => operator_alarm_lines(&board, replies),
         Err(_) => vec!["(the wallet's answer was not an operator alarm board)".to_owned()],
     }
 }
@@ -75,7 +77,7 @@ fn acknowledged_line(val: &Value) -> &'static str {
 ///
 /// The board is the wallet RPC's view. A new condition, reason, alarm or
 /// cause does not compile here until it has a sentence.
-fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
+fn operator_alarm_lines(board: &OperatorAlarmResult, replies: &Replies) -> Vec<String> {
     let mut faults = Vec::new();
     let mut clean = Vec::new();
     let mut unchecked = Vec::new();
@@ -124,16 +126,14 @@ fn operator_alarm_lines(board: &OperatorAlarmResult) -> Vec<String> {
                 .to_owned(),
         );
         for fault in &board.unacknowledged {
-            // A reply to the session's own run: its words, which the
-            // session's options already put on its network.
+            // A reply to the reader's own run, as its replies name it.
             lines.push(format!(
                 "  {}: {} Run `{}`.",
                 condition_name(fault.condition),
                 alarm_sentence(&fault.alarm, serving_full),
-                Command::OperatorAlarmAcknowledge {
+                replies.command(Command::OperatorAlarmAcknowledge {
                     incident: fault.incident
-                }
-                .words(),
+                }),
             ));
         }
     }
@@ -442,14 +442,17 @@ mod tests {
     /// command never calls it fine. Red edit: count a disarmed row as clean.
     #[test]
     fn a_condition_not_checked_never_reads_fine() {
-        let lines = operator_alarm_lines(&OperatorAlarmResult {
-            conditions: vec![
-                unchecked(AlarmConditionView::TransportLiveness),
-                unchecked(AlarmConditionView::OnionReachability),
-                unchecked(AlarmConditionView::ChainProgress),
-            ],
-            unacknowledged: Vec::new(),
-        });
+        let lines = operator_alarm_lines(
+            &OperatorAlarmResult {
+                conditions: vec![
+                    unchecked(AlarmConditionView::TransportLiveness),
+                    unchecked(AlarmConditionView::OnionReachability),
+                    unchecked(AlarmConditionView::ChainProgress),
+                ],
+                unacknowledged: Vec::new(),
+            },
+            &Replies::Words,
+        );
         let text = lines.join("\n");
         assert!(!text.contains("nothing wrong"), "{text}");
         assert!(
@@ -460,10 +463,12 @@ mod tests {
     }
 
     /// A fault says what is wrong and what to do, with its incident; a
-    /// fault waiting for acknowledgment names the command that clears it.
+    /// fault waiting for acknowledgment names the command that clears it,
+    /// as the run's replies name it: its words in a session or a script,
+    /// a one-shot's whole line. Red edit: print the words in a one-shot.
     #[test]
     fn a_fault_says_what_is_wrong_and_what_to_do() {
-        let lines = operator_alarm_lines(&OperatorAlarmResult {
+        let board = OperatorAlarmResult {
             conditions: vec![AlarmRowView {
                 condition: AlarmConditionView::ChainProgress,
                 arming: ArmingView::Armed(()),
@@ -483,8 +488,8 @@ mod tests {
                     held_count: 0,
                 },
             }],
-        });
-        let text = lines.join("\n");
+        };
+        let text = operator_alarm_lines(&board, &Replies::Words).join("\n");
         assert!(text.contains("Needs you now:"), "{text}");
         assert!(
             text.contains("no new block for 15 minutes (last height 40)"),
@@ -499,19 +504,35 @@ mod tests {
             )),
             "{text}"
         );
+        let one = Replies::for_source(
+            &crate::commands::CommandSource::One(vec!["operator".to_owned()]),
+            crate::reply::Target::on(shekyl_wallet_rpc::Network::Testnet),
+        );
+        let text = operator_alarm_lines(&board, &one).join("\n");
+        assert!(
+            text.contains(&format!(
+                "Run `{}`.",
+                Command::OperatorAlarmAcknowledge { incident: 2 }
+                    .invocation(shekyl_wallet_rpc::Network::Testnet)
+            )),
+            "{text}"
+        );
     }
 
     /// Checked rows with nothing wrong are said once, as checked.
     #[test]
     fn checked_and_clean_rows_are_said_as_checked() {
-        let lines = operator_alarm_lines(&OperatorAlarmResult {
-            conditions: vec![
-                armed_clean(AlarmConditionView::TransportLiveness),
-                armed_clean(AlarmConditionView::OnionReachability),
-                armed_clean(AlarmConditionView::ChainProgress),
-            ],
-            unacknowledged: Vec::new(),
-        });
+        let lines = operator_alarm_lines(
+            &OperatorAlarmResult {
+                conditions: vec![
+                    armed_clean(AlarmConditionView::TransportLiveness),
+                    armed_clean(AlarmConditionView::OnionReachability),
+                    armed_clean(AlarmConditionView::ChainProgress),
+                ],
+                unacknowledged: Vec::new(),
+            },
+            &Replies::Words,
+        );
         assert_eq!(
             lines,
             vec![
@@ -532,7 +553,10 @@ mod tests {
             unacknowledged: Vec::new(),
         };
         let json = serde_json::to_value(&board).expect("the view serializes");
-        assert_eq!(board_lines(&json), operator_alarm_lines(&board));
+        assert_eq!(
+            board_lines(&json, &Replies::Words),
+            operator_alarm_lines(&board, &Replies::Words)
+        );
     }
 
     /// A Tor that ended and will not be started again is not said to be
@@ -563,7 +587,7 @@ mod tests {
     #[test]
     fn a_reply_that_is_not_a_board_says_so() {
         assert_eq!(
-            board_lines(&json!({})),
+            board_lines(&json!({}), &Replies::Words),
             vec!["(the wallet's answer was not an operator alarm board)".to_owned()]
         );
     }

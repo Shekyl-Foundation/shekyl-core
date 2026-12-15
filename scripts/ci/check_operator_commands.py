@@ -276,7 +276,7 @@ def selftest() -> int:
         'let a = "a key create step";': False,
         'let a = "reset it with shekyld --rpc-console-key-reset";': True,
         'let a = "shekyld --service --network testnet";': True,
-        'let a = format!("{}", "shekyld --network regtest");': True,
+        'let a = format!("{}", "shekyld --network stagenet");': True,
         "/// `shekyld --rpc-console-key-reset` replaces it": False,
         'let a = "shekyld did not start";': False,
         'let a = "run shekyld with --network";': False,

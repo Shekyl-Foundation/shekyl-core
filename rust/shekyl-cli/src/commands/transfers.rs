@@ -13,6 +13,8 @@
 
 use serde_json::{json, Value};
 use shekyl_rpc_types::operator::{Command, TXID};
+
+use crate::reply::Replies;
 use shekyl_wallet_rpc::types::{SubmitPendingTxResult, SubmitVerdictView};
 
 use super::{format_amount, format_amount_str, require_open};
@@ -244,7 +246,7 @@ pub(crate) fn show_transfers(val: &Value) {
     }
 }
 
-pub(crate) fn show_submit(val: &Value) {
+pub(crate) fn show_submit(val: &Value, replies: &Replies) {
     match serde_json::from_value::<SubmitPendingTxResult>(val.clone()) {
         Ok(result) => {
             let tx_hash = result.tx_hash;
@@ -267,7 +269,7 @@ pub(crate) fn show_submit(val: &Value) {
                     "Warning: the send went out and stands, but the wallet could not save \
                      the daemon's answer (see the wallet log). The next save writes it; if \
                      the wallet stops first, `{}` lists this send when it reopens.",
-                    Command::TxAlarm.words()
+                    replies.command(Command::TxAlarm)
                 );
             }
         }
@@ -522,7 +524,7 @@ pub fn cmd_tx_resend(rpc: &RpcSession, txid: &str) -> CommandResult {
     }
 }
 
-pub(crate) fn show_tx_alarm(val: &Value) {
+pub(crate) fn show_tx_alarm(val: &Value, replies: &Replies) {
     let Some(sends) = val.as_array() else {
         crate::out_line!("(the wallet's answer was not a list)");
         return;
@@ -555,8 +557,8 @@ pub(crate) fn show_tx_alarm(val: &Value) {
     }
     crate::out_line!(
         "Resend one with `{}` (the same transaction, offered again), or give it up with `{}`.",
-        Command::TxResend { txid: TXID }.words(),
-        Command::TxAbandon { txid: TXID }.words()
+        replies.command(Command::TxResend { txid: TXID }),
+        replies.command(Command::TxAbandon { txid: TXID })
     );
 }
 

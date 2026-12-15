@@ -287,17 +287,60 @@ pub const RUN_TARGET_OPTIONS: [&str; 10] = [
 /// platform: as it is when it holds nothing a shell reads, quoted
 /// otherwise.
 fn word(value: &str) -> Cow<'_, str> {
-    let plain = !value.is_empty()
-        && value.chars().all(|c| {
-            c.is_ascii_alphanumeric() || "_-./:@%+=,".contains(c) || (cfg!(windows) && c == '\\')
-        });
-    if plain {
+    if cfg!(windows) {
+        windows_word(value)
+    } else {
+        posix_word(value)
+    }
+}
+
+/// The characters a word keeps unquoted on every platform.
+fn plain(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "_-./:@+=,".contains(c)
+}
+
+/// [`word`] for a POSIX shell: single quotes, inside which the shell reads
+/// nothing, and a single quote as `'\''`.
+fn posix_word(value: &str) -> Cow<'_, str> {
+    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '%') {
         Cow::Borrowed(value)
-    } else if cfg!(windows) {
-        Cow::Owned(format!("\"{value}\""))
     } else {
         Cow::Owned(format!("'{}'", value.replace('\'', "'\\''")))
     }
+}
+
+/// [`word`] for Windows, by the rule its programs split a command line by
+/// (`CommandLineToArgvW`): double quotes, a double quote as `\"`, and the
+/// backslashes before a double quote, the closing one included, doubled,
+/// so `C:\a b\` stays one word that ends in its backslash. `%`, `$` and a
+/// backtick are not plain: a shell may read them, so the word is quoted.
+fn windows_word(value: &str) -> Cow<'_, str> {
+    if !value.is_empty() && value.chars().all(|c| plain(c) || c == '\\') {
+        return Cow::Borrowed(value);
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0;
+    for c in value.chars() {
+        if c == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        // Backslashes before a double quote are doubled, and the quote
+        // escaped; anywhere else they stand as they are.
+        let run = if c == '"' {
+            backslashes * 2 + 1
+        } else {
+            backslashes
+        };
+        quoted.extend(std::iter::repeat_n('\\', run));
+        quoted.push(c);
+        backslashes = 0;
+    }
+    // The closing quote is a double quote too.
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    Cow::Owned(quoted)
 }
 
 impl Command<'_> {
@@ -573,13 +616,17 @@ mod tests {
     /// A value a shell would split or read is one quoted word.
     #[test]
     fn a_value_a_shell_reads_is_quoted() {
-        assert_eq!(word("/w/alice.wallet"), "/w/alice.wallet");
-        if cfg!(windows) {
-            assert_eq!(word(r"C:\My Wallets"), r#""C:\My Wallets""#);
-        } else {
-            assert_eq!(word("/my wallets/a"), "'/my wallets/a'");
-            assert_eq!(word("/it's"), r"'/it'\''s'");
-        }
+        assert_eq!(posix_word("/w/alice.wallet"), "/w/alice.wallet");
+        assert_eq!(posix_word("/my wallets/a"), "'/my wallets/a'");
+        assert_eq!(posix_word("/it's"), r"'/it'\''s'");
+        assert_eq!(posix_word("/a$HOME"), "'/a$HOME'");
+        assert_eq!(posix_word(""), "''");
+        assert_eq!(windows_word(r"C:\w\alice.wallet"), r"C:\w\alice.wallet");
+        assert_eq!(windows_word(r"C:\My Wallets"), r#""C:\My Wallets""#);
+        assert_eq!(windows_word(r"C:\a b\"), r#""C:\a b\\""#);
+        assert_eq!(windows_word(r"C:\100%"), r#""C:\100%""#);
+        assert_eq!(windows_word(r#"a\"b"#), r#""a\\\"b""#);
+        assert_eq!(windows_word(""), r#""""#);
     }
 
     /// Every variant is listed once in [`Command::every`].

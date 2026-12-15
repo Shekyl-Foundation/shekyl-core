@@ -106,6 +106,10 @@ pub fn run(
     use crate::grammar::parse;
     use crate::resolve::ResolvedCommand;
 
+    // How a reply names a command to this run: the run's one choice, which
+    // the enrollment words carry with the rest of their options.
+    let replies = &enroll.replies;
+
     let mut reader = match source {
         CommandSource::Terminal => {
             let mut editor = match Editor::<CliHelper, DefaultHistory>::new() {
@@ -227,7 +231,7 @@ pub fn run(
                     password,
                     &filename,
                     mnemonic_file.as_deref(),
-                    network,
+                    replies,
                 ),
                 scripted::show_created_wallet,
             ),
@@ -257,7 +261,7 @@ pub fn run(
                     &filename,
                     mnemonic_file.as_deref(),
                     restore_height,
-                    network,
+                    replies,
                 ),
                 lifecycle::show_restored,
             ),
@@ -308,7 +312,7 @@ pub fn run(
                 &presentation,
                 "send",
                 transfers::cmd_transfer(&rpc, &presentation, amount, &dest, priority, yes),
-                transfers::show_submit,
+                |val| transfers::show_submit(val, replies),
             ),
             ResolvedCommand::Transfers {
                 incoming,
@@ -348,13 +352,13 @@ pub fn run(
                 &presentation,
                 "tx alarm",
                 transfers::cmd_tx_alarm(&rpc),
-                transfers::show_tx_alarm,
+                |val| transfers::show_tx_alarm(val, replies),
             ),
             ResolvedCommand::TxResend { txid } => present(
                 &presentation,
                 "tx resend",
                 transfers::cmd_tx_resend(&rpc, &txid),
-                transfers::show_submit,
+                |val| transfers::show_submit(val, replies),
             ),
 
             ResolvedCommand::RequestNew {
@@ -476,7 +480,7 @@ pub fn run(
                 &presentation,
                 "operator alarm",
                 operator::cmd_operator_alarm(&rpc),
-                operator::show_operator_alarm,
+                |val| operator::show_operator_alarm(val, replies),
             ),
             ResolvedCommand::OperatorAlarmAcknowledge { incident } => present(
                 &presentation,

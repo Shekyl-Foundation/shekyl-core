@@ -75,6 +75,8 @@ pub struct Options {
     pub tor_file: TorFile,
     /// The effective-configuration line (IG-14), shown by `config-verify`.
     pub effective: String,
+    /// What a one-shot's whole line carries (`crate::reply`).
+    pub reply_target: crate::reply::Target,
 }
 
 fn conflict(option: &str, with: &str) -> Diagnostic {
@@ -213,6 +215,7 @@ fn service_run(
             script_file: None,
             tor_file: TorFile::discover(),
             effective: String::new(),
+            reply_target: crate::reply::Target::on(network),
         }),
         logging: Box::new(shekyl_logging::Config::default()),
         words,
@@ -278,6 +281,7 @@ fn build(
             script_file,
             tor_file,
             effective,
+            reply_target: crate::reply::Target::of(resolved, network),
         }),
         _ => None,
     }
@@ -537,6 +541,71 @@ mod tests {
             Err(faults) => faults.into_iter().map(|d| d.code).collect(),
             Ok(_) => panic!("{list:?}: accepted"),
         }
+    }
+
+    /// A one-shot's printed line, read back by a shell and loaded, is the
+    /// run it came from: the same target, the command's words, and no
+    /// option the target does not carry. Its paths hold a space and a
+    /// quote, so the line is read by `sh`, not split here. Red edit: drop
+    /// the quoting from `operator::word`, and the folder splits in two.
+    #[cfg(unix)]
+    #[test]
+    fn a_one_shots_line_loads_as_the_run_it_came_from() {
+        use crate::reply::Replies;
+        use shekyl_rpc_types::operator::Command;
+
+        let folder = "/w/my wallets/it's";
+        let password = "/w/pass word";
+        let key = "/w/key";
+        let bundle = "/w/bundle";
+        let (first, _) = run(&[
+            "--network",
+            "testnet",
+            "--wallet-dir",
+            folder,
+            "--daemon-endpoint",
+            "192.0.2.1:18081",
+            "--daemon-socks",
+            "127.0.0.1:9050",
+            "--daemon-bundle-file",
+            bundle,
+            "--rpc-key-file",
+            key,
+            "--wallet-password-file",
+            password,
+            "--debug",
+            "tx",
+            "alarm",
+        ]);
+        let txid = "ab".repeat(32);
+        let replies = Replies::for_source(
+            &crate::commands::CommandSource::One(vec!["tx".to_owned()]),
+            first.reply_target.clone(),
+        );
+        let line = replies.command(Command::TxResend { txid: &txid });
+        assert!(!line.contains("--debug"), "{line}");
+
+        let shell = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf '%s\\0' {line}"))
+            .output()
+            .expect("sh runs");
+        assert!(shell.status.success(), "{shell:?}");
+        let words: Vec<String> = String::from_utf8(shell.stdout)
+            .expect("utf-8")
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(words.first().map(String::as_str), Some("shekyl-cli"));
+        let rest: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        let (second, command) = run(&rest);
+        assert_eq!(second.reply_target, first.reply_target, "{line}");
+        assert_ne!(
+            first.reply_target,
+            crate::reply::Target::on(Network::Testnet)
+        );
+        assert_eq!(command, ["tx", "resend", txid.as_str()], "{line}");
+        assert!(!second.debug, "{line}");
     }
 
     /// Every command a program prints reaches its own network: on each
