@@ -1232,11 +1232,13 @@ mod tests {
                 ])),
             shekyl_rpc_grants::GrantSet::ALL,
         ] {
-            let printed = shekyl_rpc_client::ceiling_command(&raw, ceiling);
-            let words = printed
-                .strip_prefix("shekyl-cli ")
-                .expect("the CLI's command");
-            match parse(words) {
+            let fingerprint = hex::encode(raw);
+            let printed = shekyl_rpc_types::operator::Command::ClientSet {
+                fingerprint: &fingerprint,
+                ceiling: shekyl_rpc_types::operator::Ceiling::Grants(ceiling),
+            }
+            .words();
+            match parse(&printed) {
                 ResolvedCommand::Enroll(Enroll::ClientSet {
                     fingerprint: got,
                     ceiling: parsed,

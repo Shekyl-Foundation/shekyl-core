@@ -172,6 +172,13 @@ jobs:
           # around the mempool's Pool outside tests. `--selftest` first.
           run_one "The pool has one owner (selftest)" \
             python3 scripts/ci/check_pool_has_one_owner.py --selftest
+          # Every command a program prints for a person to type is spelled
+          # by shekyl_rpc_types::operator, which names the network: the
+          # CLI's default is mainnet (IG-Q87). `--selftest` first.
+          run_one "Printed commands have one owner (selftest)" \
+            python3 scripts/ci/check_operator_commands.py --selftest
+          run_one "Printed commands have one owner" \
+            python3 scripts/ci/check_operator_commands.py
           # A red push run on dev reaches report-dev-red.yml only from the
           # jobs its caller `needs`; a job added and left out of that list
           # could go red on dev with no issue.

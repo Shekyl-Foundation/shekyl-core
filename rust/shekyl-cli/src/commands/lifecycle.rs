@@ -8,16 +8,25 @@
 
 use std::path::Path;
 
+use shekyl_rpc_types::operator::{Command, NAME};
+use shekyl_wallet_rpc::Network;
+
 use crate::outcome::{failed, CommandResult, Presentation};
 use serde_json::{json, Value};
 
 use super::{read_password, require_closed, require_open};
 use crate::rpc_client::{params, RpcError, RpcSession};
 
-const SEED_FILE_HINT: &str = "\
-Refusing to create a wallet whose one-time seed backup cannot be shown here.\n\
-For a script or for JSON output, use:\n  \
-shekyl-cli --wallet-password-file <path> wallet create <name> --mnemonic-file <path>";
+/// Why a wallet is not made where its one-time seed backup cannot be
+/// shown, and the whole line that makes one from files on `network`: the
+/// script that reads it has no session to give words to (IG-Q87).
+fn seed_file_hint(network: Network) -> String {
+    format!(
+        "Refusing to create a wallet whose one-time seed backup cannot be shown here.\n\
+         For a script or for JSON output, use:\n  {}",
+        Command::WalletCreateFromFiles { name: NAME }.invocation(network)
+    )
+}
 
 const SEED_NOT_SHOWN: &str = "\
 The output closed before the seed backup could be shown. \
@@ -34,10 +43,11 @@ pub fn create_wallet(
     source: Option<&super::scripted::PasswordSource>,
     filename: &str,
     mnemonic_file: Option<&Path>,
+    network: Network,
 ) -> CommandResult<super::scripted::CreatedWallet> {
     match mnemonic_file {
         Some(path) => super::scripted::run_create(rpc, presentation, source, filename, path),
-        None => create_on_screen(rpc, presentation, source, filename),
+        None => create_on_screen(rpc, presentation, source, filename, network),
     }
 }
 
@@ -46,6 +56,7 @@ fn create_on_screen(
     presentation: &Presentation,
     source: Option<&super::scripted::PasswordSource>,
     filename: &str,
+    network: Network,
 ) -> CommandResult<super::scripted::CreatedWallet> {
     require_closed(rpc)?;
     // Gate the one-time seed display BEFORE creating anything. The server never
@@ -53,10 +64,10 @@ fn create_on_screen(
     // safely show would be permanently unrecoverable. Refuse and create nothing.
     // The file command is the deliberate path: `--mnemonic-file`.
     if !presentation.shows_seed_on_stdout() {
-        return failed(SEED_FILE_HINT);
+        return failed(seed_file_hint(network));
     }
     if let Err(e) = crate::display::preflight_secret_display() {
-        return failed(format!("{e}\n{SEED_FILE_HINT}"));
+        return failed(format!("{e}\n{}", seed_file_hint(network)));
     }
     let password = super::scripted::new_wallet_password(presentation, source)?;
 
@@ -172,6 +183,7 @@ pub fn restore_wallet(
     filename: &str,
     mnemonic_file: Option<&Path>,
     restore_height: Option<u64>,
+    network: Network,
 ) -> CommandResult<super::scripted::RestoredWallet> {
     require_closed(rpc)?;
     // The file first: a refused file costs no password prompt. The prompt
@@ -181,10 +193,10 @@ pub fn restore_wallet(
             .map_err(|fault| super::scripted::secret_refused(&fault))?,
         None => {
             if !presentation.shows_seed_on_stdout() {
-                return failed(
-                    "wallet restore here cannot ask for the seed. Use: shekyl-cli \
-                     --wallet-password-file <path> wallet restore <name> --mnemonic-file <path>",
-                );
+                return failed(format!(
+                    "wallet restore here cannot ask for the seed. Use: {}",
+                    Command::WalletRestoreFromFiles { name: NAME }.invocation(network)
+                ));
             }
             // Asked for without echo, so the words reach no line, history or
             // transcript (IG-Q24). `Zeroizing` wipes them on every path out.
@@ -464,6 +476,24 @@ pub(crate) fn show_password(_val: &Value) {
 
 #[cfg(test)]
 mod tests {
+    use shekyl_rpc_types::operator::{Command, NAME};
+    use shekyl_wallet_rpc::Network;
+
+    /// The hint a script reads names the whole line on its network: a
+    /// script has no session to give words to, and the CLI's default is
+    /// mainnet. Red edit: print the words alone, and a testnet script's
+    /// hint makes a mainnet wallet.
+    #[test]
+    fn the_seed_file_hint_is_a_whole_line_on_its_network() {
+        for network in Network::ALL {
+            let hint = super::seed_file_hint(network);
+            assert!(
+                hint.ends_with(&Command::WalletCreateFromFiles { name: NAME }.invocation(network)),
+                "{hint}"
+            );
+        }
+    }
+
     /// A synced wallet's block equals its daemon's; an unscanned wallet
     /// names no block. Red edit: print the counts as they arrive (the
     /// "Wallet height: 100" this replaced).

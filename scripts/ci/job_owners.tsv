@@ -24,6 +24,7 @@ scripts/ci/check_armed_lever_launchers.py	grep-gates:grep-gates
 scripts/ci/check_crypto_closure.py	rust-audit-test:rust-audit-and-test,gui-drift:gui-pin,gui-drift:gui-pin-nightly,ct-gate:gate
 scripts/ci/check_estate_manifest.py	grep-gates:grep-gates
 scripts/ci/check_gui_lock_shared.py	gui-drift:gui-pin,gui-drift:gui-pin-nightly
+scripts/ci/check_operator_commands.py	grep-gates:grep-gates
 scripts/ci/check_owner_socket_launchers.py	grep-gates:grep-gates
 scripts/ci/check_launcher_config_file.py	grep-gates:grep-gates
 scripts/ci/check_bench_not_a_dependency.py	docs-gates:check-doc-links

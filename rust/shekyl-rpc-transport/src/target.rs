@@ -285,7 +285,7 @@ impl DaemonTarget {
             } => Ok(Door::Channel {
                 network: *network,
                 leg: node.leg.clone(),
-                bundle: Box::new(node.bundle()?),
+                bundle: Box::new(node.bundle(*network)?),
                 key_file: key_file.as_deref(),
             }),
             Self::ThisComputer { network, key_file } => {
@@ -587,7 +587,7 @@ mod tests {
             .and_then(|listener| listener.local_addr())
             .expect("a free loopback port");
         let target = channel::ChannelTarget::new(
-            Network::Regtest.network_id(),
+            Network::Regtest,
             StaticKeypair::generate()
                 .expect("a daemon key")
                 .public()

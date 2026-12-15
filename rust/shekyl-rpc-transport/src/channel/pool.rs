@@ -920,9 +920,13 @@ impl Pool {
                 }
                 Err(fault) => {
                     let fault = match fault {
-                        ChannelFault::NotEnrolled { fingerprint } if state.held => {
-                            ChannelFault::Revoked { fingerprint }
-                        }
+                        ChannelFault::NotEnrolled {
+                            network,
+                            fingerprint,
+                        } if state.held => ChannelFault::Revoked {
+                            network,
+                            fingerprint,
+                        },
                         fault => fault,
                     };
                     if current && fault.admission_stop() {

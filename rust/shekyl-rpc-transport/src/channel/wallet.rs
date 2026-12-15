@@ -12,6 +12,7 @@ use std::time::Duration;
 use shekyl_network::Network;
 use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
+use shekyl_rpc_types::operator::Command;
 
 use super::{
     load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault, ChannelFault,
@@ -53,15 +54,17 @@ pub struct RemoteNode {
 
 impl RemoteNode {
     /// Read the pinned bundle without dialing or creating an identity.
-    pub fn bundle(&self) -> Result<StaticPublic, ChannelFault> {
+    /// `network` is the node's, named in the command a refusal prints.
+    pub fn bundle(&self, network: Network) -> Result<StaticPublic, ChannelFault> {
         let path = &self.bundle_file;
         read_bundle_file(path).map_err(|fault| match fault {
             BundleFileFault::Unreadable(e) => {
                 ChannelFault::Local(format!("daemon-bundle-file {}: {e}", path.display()))
             }
             BundleFileFault::NotABundle => ChannelFault::Local(format!(
-                "daemon-bundle-file {} is not a public bundle exported by shekyl-cli rpc bundle show",
-                path.display()
+                "daemon-bundle-file {} is not a public bundle exported by {}",
+                path.display(),
+                Command::BundleShow.invocation(network)
             )),
         })
     }
@@ -84,11 +87,12 @@ pub fn account_target(
         (key, KeyOrigin::Read) => key,
         (key, KeyOrigin::Created) => {
             return Err(ChannelFault::NotEnrolled {
+                network,
                 fingerprint: *key.public().fingerprint().as_bytes(),
             })
         }
     };
-    Ok(ChannelTarget::new(network.network_id(), bundle, key, leg))
+    Ok(ChannelTarget::new(network, bundle, key, leg))
 }
 
 /// What a read that creates no key finds: the thing it was asked for, or
@@ -127,7 +131,7 @@ pub fn held_target(
 ) -> Result<Held<ChannelTarget>, ChannelFault> {
     let path = key_path(network, key_file)?;
     Ok(match read_client_key(&path).map_err(ChannelFault::Local)? {
-        Some(key) => Held::Ready(ChannelTarget::new(network.network_id(), bundle, key, leg)),
+        Some(key) => Held::Ready(ChannelTarget::new(network, bundle, key, leg)),
         None => Held::NoKey(path),
     })
 }
@@ -214,8 +218,8 @@ impl WalletChannel {
 
     /// The key's ceiling and the grant the node gave, once a session has
     /// opened; `None` before. A refusal for a grant outside the ceiling
-    /// names the grant (`grant`), and [`shekyl_rpc_client::ceiling_command`]
-    /// spells the operator's command from this ceiling plus it.
+    /// names the grant (`grant`), and the operator's
+    /// [`Command::ClientSet`] is this ceiling plus it.
     #[must_use]
     pub fn granted(&self) -> Option<(GrantSet, GrantSet)> {
         self.pool.granted()
@@ -257,6 +261,30 @@ mod tests {
             for b in &names[i + 1..] {
                 assert_ne!(a, b);
             }
+        }
+    }
+
+    /// A file that holds no bundle is refused with the command that exports
+    /// the node's, spelled on the node's network: the CLI's default is
+    /// mainnet, so a bare command sends a testnet operator to mainnet's
+    /// bundle. Red edit: drop the network from the refusal, and this fails.
+    #[test]
+    fn a_file_that_is_no_bundle_names_its_networks_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle_file = dir.path().join("node.bundle");
+        std::fs::write(&bundle_file, "not a bundle\n").unwrap();
+        let node = RemoteNode {
+            leg: Leg::ip(([127, 0, 0, 1], 1).into(), None),
+            bundle_file,
+        };
+        for network in Network::ALL {
+            let Err(ChannelFault::Local(text)) = node.bundle(network) else {
+                panic!("a file that is no bundle is a local refusal");
+            };
+            assert!(
+                text.ends_with(&Command::BundleShow.invocation(network)),
+                "{text}"
+            );
         }
     }
 }

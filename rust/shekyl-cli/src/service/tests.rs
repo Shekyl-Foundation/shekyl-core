@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use super::*;
 
-const FINGERPRINT: &str = "aa00000000000000000000000000000000000000000000000000000000000001";
+const ENROLLEE: &str = "aa00000000000000000000000000000000000000000000000000000000000001";
 
 fn plan() -> Plan {
     Plan::daemon(
@@ -34,10 +34,10 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
     let ended = installed(
         Network::Testnet,
         &plan(),
-        Some(FINGERPRINT),
+        Some(ENROLLEE),
         Ok(Report::default()),
         |fingerprint| {
-            assert_eq!(fingerprint, FINGERPRINT);
+            assert_eq!(fingerprint, ENROLLEE);
             calls.set(calls.get() + 1);
             Ok(Enrollment::Added)
         },
@@ -49,21 +49,35 @@ fn an_install_that_runs_enrolls_the_fingerprint_once() {
         said.contains("runs as the service shekyld-testnet"),
         "{said}"
     );
-    assert!(said.ends_with(&format!("{FINGERPRINT} is enrolled as a wallet.")));
+    assert!(said.ends_with(&format!("{ENROLLEE} is enrolled as a wallet.")));
 
-    let ended = installed(
-        Network::Testnet,
-        &plan(),
-        None,
-        Ok(Report::default()),
-        |_| unreachable!("no fingerprint, no enrollment"),
-    );
-    assert_eq!(ended.status, 0);
-    let said = ended.result.unwrap();
-    assert!(
-        said.ends_with("shekyl-cli --network testnet rpc client add <fingerprint> wallet"),
-        "{said}"
-    );
+    // Every network: the lines are the owner's, whole (`--network` left out
+    // on mainnet, named on any other), since the wallet's account and the
+    // administrator run them on their own.
+    for network in Network::ALL {
+        let ended = installed(network, &plan(), None, Ok(Report::default()), |_| {
+            unreachable!("no fingerprint, no enrollment")
+        });
+        assert_eq!(ended.status, 0);
+        let said = ended.result.unwrap();
+        assert!(
+            said.ends_with(
+                &Command::ClientAdd {
+                    fingerprint: FINGERPRINT
+                }
+                .invocation(network)
+            ),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!("`{}`", Command::KeyShow.invocation(network))),
+            "the key shown is the network's: {said}"
+        );
+        assert!(
+            said.contains(&format!("`{}`", Command::KeyCreate.invocation(network))),
+            "the key made is the network's: {said}"
+        );
+    }
 }
 
 /// An install that did not happen exits with the failure status and its
@@ -73,7 +87,7 @@ fn a_failed_install_enrolls_no_one() {
     let ended = installed(
         Network::Testnet,
         &plan(),
-        Some(FINGERPRINT),
+        Some(ENROLLEE),
         Err(Box::new(Failed {
             refusal: Refusal::NotElevated,
             report: Report::default(),
@@ -96,7 +110,7 @@ fn a_failed_enrollment_has_its_own_status_and_prints_the_command() {
     let ended = installed(
         Network::Testnet,
         &plan(),
-        Some(FINGERPRINT),
+        Some(ENROLLEE),
         Ok(Report::default()),
         |_| Err("the pipe closed".to_owned()),
     );
@@ -110,9 +124,12 @@ fn a_failed_enrollment_has_its_own_status_and_prints_the_command() {
     );
     assert!(said.contains("the pipe closed"), "{said}");
     assert!(
-        said.ends_with(&format!(
-            "shekyl-cli --network testnet rpc client add {FINGERPRINT} wallet"
-        )),
+        said.ends_with(
+            &Command::ClientAdd {
+                fingerprint: ENROLLEE
+            }
+            .invocation(Network::Testnet)
+        ),
         "{said}"
     );
 }
@@ -127,7 +144,7 @@ fn a_fingerprint_already_held_is_enrolled() {
     let ended = installed(
         Network::Testnet,
         &plan(),
-        Some(FINGERPRINT),
+        Some(ENROLLEE),
         Ok(Report::default()),
         |_| Ok(Enrollment::Held),
     );
@@ -135,30 +152,51 @@ fn a_fingerprint_already_held_is_enrolled() {
     let said = ended.result.unwrap();
     assert!(
         said.ends_with(&format!(
-            "{FINGERPRINT} was already enrolled; its ceiling is as it was \
-             (`rpc client set` changes it)."
+            "{ENROLLEE} was already enrolled; its ceiling is as it was. Change it, as an \
+             administrator, with: {}",
+            Command::ClientSet {
+                fingerprint: ENROLLEE,
+                ceiling: Ceiling::Chosen
+            }
+            .invocation(Network::Testnet)
         )),
         "{said}"
     );
 }
 
-/// The code an enrolled fingerprint's add is refused with is the daemon's.
+/// An install that stopped over a service already installed, or that left
+/// some of what it made, names the removal on its own network: the removal
+/// is a run of its own. Red edit: drop the network from the line, and a
+/// testnet install sends the operator to remove mainnet's service.
 #[test]
-fn the_enrolled_refusal_is_the_daemons_code() {
-    assert_eq!(ENROLLED, shekyl_daemon_rpc::channel::codes::ENROLLED);
-}
-
-/// The enrollment command is the one spelling `shekyl-rpc-client` prints,
-/// with the network named when it is not the default.
-#[test]
-fn the_enrollment_command_is_the_one_spelling() {
-    let mut bytes = [0_u8; 32];
-    bytes[0] = 0xaa;
-    bytes[31] = 0x01;
-    assert_eq!(
-        enroll_command(Network::Mainnet, FINGERPRINT),
-        shekyl_rpc_client::enrollment_command(&bytes)
-    );
+fn a_stopped_install_names_the_removal_on_its_network() {
+    for network in Network::ALL {
+        let remove = format!(
+            " Remove it with: {}",
+            Command::ServiceDaemonRemove.invocation(network)
+        );
+        let installed_already = Failed {
+            refusal: Refusal::Installed("shekyld-testnet".to_owned()),
+            report: Report::default(),
+            undone: false,
+            left: Vec::new(),
+        };
+        assert!(stopped(network, &installed_already).ends_with(&remove));
+        let left = Failed {
+            refusal: Refusal::NotElevated,
+            report: Report::default(),
+            undone: true,
+            left: vec!["the service shekyld-testnet".to_owned()],
+        };
+        assert!(stopped(network, &left).ends_with(&remove));
+        let undone = Failed {
+            refusal: Refusal::NotElevated,
+            report: Report::default(),
+            undone: true,
+            left: Vec::new(),
+        };
+        assert_eq!(stopped(network, &undone), undone.to_string());
+    }
 }
 
 /// A data home moved aside is said before the rest.

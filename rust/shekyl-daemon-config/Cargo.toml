@@ -25,6 +25,10 @@ toml = { workspace = true }
 shekyl-address = { path = "../shekyl-address" }
 # The network row (`network.rs`).
 shekyl-network = { path = "../shekyl-network" }
+# The commands its documents print for the operator are spelled by the one
+# owner, `shekyl_rpc_types::operator`, which names the network (IG-Q87).
+# Every binary that reads this crate already depends on shekyl-rpc-types.
+shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 # ... and its keys as a coinbase pays them (`coinbase_recipient`).
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # The instance-name rule and the instance the RPC section carries
