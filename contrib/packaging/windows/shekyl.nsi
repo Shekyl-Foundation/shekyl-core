@@ -434,6 +434,9 @@ FunctionEnd
 !define MUI_ICON "${NSISDIR}\Contrib\Graphics\Icons\modern-install.ico"
 !define MUI_UNICON "${NSISDIR}\Contrib\Graphics\Icons\modern-uninstall.ico"
 !define MUI_ABORTWARNING
+; The install's log stays up until the operator moves on: it holds each
+; service stopped and started again, and shekyl-cli's words.
+!define MUI_FINISHPAGE_NOAUTOCLOSE
 
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
