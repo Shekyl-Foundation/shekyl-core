@@ -1139,7 +1139,7 @@ The full list is [`docs/generated/shekyl-wallet-rpc_options.md`](generated/sheky
 | Option | Description |
 |--------|-------------|
 | `--wallet-dir <path>` | Directory of wallet files; `create_wallet` / `open_wallet` work here |
-| `--rpc-listen <addr>` | A numeric `IP:PORT` (default `127.0.0.1:29500`; IPv6 as `[::1]:29500`; hostnames are not resolved). Wildcard addresses (`0.0.0.0`, `::`, `[::]`) are **refused**. Only loopback addresses are accepted |
+| `--rpc-listen <addr>` | A numeric `IP:PORT` (default `127.0.0.1:29500` unless `--rpc-socket-file` is given, which is listened on in its place; IPv6 as `[::1]:29500`; hostnames are not resolved). Wildcard addresses (`0.0.0.0`, `::`, `[::]`) are **refused**. Only loopback addresses are accepted |
 | `--rpc-socket-file <path>` | A Unix socket in place of `rpc-listen`. Its directory must be yours alone: it is made 0700 if missing, and one that group or others can enter is refused |
 | `rpc-username`, `rpc-password` | HTTP basic auth, set together in the configuration file only. Optional on local connections |
 | `--daemon-endpoint <ip:port or onion:port>` | Your node's RPC address. Unset, this computer's node on `--network`. A daemon that is not loopback is disclosed at startup, through a proxy or not (see "Connecting to a daemon" above) |
