@@ -8,8 +8,8 @@ document, and where this plan and an owning document disagree, the owning
 document wins. When the alpha.14 cut ships it moves to `docs/completed/`
 as CLOSED-as-record (rule 95).
 
-**Ground:** `shekyl-core` `dev` at `355b62512e` (the #1873 merge), read
-2026-12-16.
+**Ground:** `shekyl-core` `dev` at `2a3c211b68`, read 2026-12-16 at
+height 736 of the alpha.13 testnet.
 `v3.1.0-alpha.13` was tagged 2026-12-15.
 
 ## Goal
@@ -19,7 +19,7 @@ Alpha.14 ships staking end to end: a user commits storage, an amount or a list o
 Alpha.14 is complete when three gates pass:
 
 - **Build:** every row of the build table below is merged, and the local walk (SL-D15, on a Chain L snapshot) passes through `shekyl-wallet-rpc` with no state made by hand.
-- **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc.
+- **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc. Bond sizing is one of them; once it is ruled, its build joins the build table, so the Build gate covers it.
 - **Testnet:** the pre-cut market walk passes on the alpha.13 chain, including at least one shard fetched from a seed.
 
 The alpha.14 cut wipes the testnet (ruled 2026-12-16, `MARKET_STAKE_ENTRY.md` §4). SL-D13’s release rule refuses alpha.13’s releases on replay, and bond sizing may change any floor, so the alpha.13 chain does not carry over. Alpha.14’s seeds run complete trees from its new genesis, as alpha.13’s did.
@@ -28,7 +28,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-Twenty-four pieces of work are ruled and unbuilt. Three of them change consensus.
+Twenty-five pieces of work are ruled and unbuilt. Three of them change consensus, and bond sizing may add a fourth. Each row was checked against `dev` at the ground: none is built, and no open pull request builds one.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -54,29 +54,31 @@ Twenty-four pieces of work are ruled and unbuilt. Three of them change consensus
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
 | Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | Staking service on Windows: the per-user scheduled task | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
+| Serving-cost counter: bytes served per shard per epoch, read on the seeds. Today’s serve counters count requests per session (`shekyl-p-serve` `serve_counters.rs`). A complete tree holds every shard, so the seeds’ per-shard figures name no bond’s set (SL-D12) | ABS §8 item 3, §9 gap 5 | `ARCHIVAL_BOND_SIZING.md` | Nothing |
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
 | Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake closure and their FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
 
 Two alpha.13 bugs block staking. One fix has merged and one is owed:
 
 - **No wallet scans block 0,** so a staker funded at genesis reads a zero balance. Fixed on `dev` by #1873 (merged 2026-12-16). Alpha.14’s seeds are funded at genesis again, so before the cut a seed wallet restored from custody on the release candidate must read its genesis balance.
-- **Nothing refreshes the wallet server on a timer** (FOLLOWUPS, `WALLET_SIDE_STORE.md` §6.7.2). The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fix: the sync leg in the cadence driver (wallet lane), not built.
+- **Nothing refreshes the wallet server on a timer** (FOLLOWUPS, `WALLET_SIDE_STORE.md` §6.7.2). The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fix: the sync leg in the cadence driver (wallet lane), in draft as #1875.
 
-Two more items are ruled elsewhere and staking depends on them:
+Two more items gate the cut from outside the market round:
 
-- **Bond sizing (ABS, `ARCHIVAL_BOND_SIZING.md`).** Planned for alpha.14 on 2026-12-12, but the doc and the index still say PARKED (2026-11-22). The round has to be reopened in its own doc, with the sim lane’s five gaps recorded there: a per-shard bond indexed to pay, a derivation target for `k`, the default pick as an actor policy, draw capacity at scale, and a measured serving cost. The wipe at the cut leaves any floor free to change, the complete tree's included.
+- **Bond sizing (ABS, `ARCHIVAL_BOND_SIZING.md`).** Reopened 2026-12-16 (Rick), and the alpha.14 cut waits for its ruling and its build. The sim’s five gaps come first (the note’s §9): a per-shard bond indexed to pay, a derivation target for `k`, the default pick as an actor policy, draw capacity at scale, and a measured serving cost. The wipe at the cut leaves any floor free to change, the complete tree's included.
 - **The embargo by transaction shape (`RV-Q1`, A6).** Not staking, but FOLLOWUPS marks it as blocking the alpha.14 cut on its own.
 
 The fee on each transaction's own weight (the P-lane fee ruling of 2026-11-23) has landed: `p_lane_floor_fee` prices every persona leg on its own weight. What still marks the exit drain is its tier, the economy floor, where an ordinary send defaults to standard; the unstaking row above removes that.
 
 ## Open design rounds
 
-Three questions are still unruled, and staking is not complete until each one is. None of them changes consensus.
+Four questions are still unruled, and staking is not complete until each one is. Only bond sizing can change consensus.
 
 | Question | Where it stands | Why staking needs it | Owner |
 | --- | --- | --- | --- |
 | **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
 | **SWR-Q5: what a user is told when a staking wallet is closed** | Open; SWR-Q1…SWR-Q4 ruled | SL-D19 depends on which open can send a funding | `STAKING_WALLET_RESTART.md` |
+| **Bond sizing (`ABS-`)** | Open, Round 0; reopened 2026-12-16 | The bond a user is quoted, and the floor the seeds post at | `ARCHIVAL_BOND_SIZING.md` |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
 
 Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHIVAL_FIREWALL_GATE6.md` §12.5, and its FOLLOWUPS row is removed). A restake is an unstake of persona A and a new stake that makes persona B. A’s release waits out its cooldown, and B’s bond post waits for its gather and its own delay draw, so the gap between the two public events is never consistent. What could still link A and B is the shard set itself: the default draw is random and picks a different set, and a list the user names again is the user’s choice.
@@ -94,7 +96,7 @@ The earliest alpha.14 cut is late January 2027. Genesis was 2026-12-15, and an e
 | Traffic source and closed shards | alpha.13 testnet | Enough transactions that shards close in epoch 0: at least three, one old shard for each of the walk's three ways in. Rick’s transaction bot (offered 2026-12-16) is the source; the release lane reads the closed-shard count | Now, until block 10,000 (about 2026-12-29) |
 | Seeds bonded and serving | alpha.13 seeds | At least one seed’s complete-tree bond posted and serving, or the pre-cut fetch has no source | About block 852, when the first bonds post |
 | Single-stake walk's remaining steps | alpha.13 testnet | Unstake, cooldown, release and drain as alpha.13 builds them | Block 20,000 (about 2027-01-12) |
-| Serving cost per held shard | alpha.13 seeds | Bytes served per shard per epoch, for bond sizing and the disclosure; the counter it reads is not named yet | Block 20,000, when fetches begin |
+| Serving cost per held shard | alpha.13 seeds | Bytes served per shard per epoch, for bond sizing and the disclosure; needs the serving-cost counter (build table) | Block 20,000, when fetches begin |
 | Market walk, before the cut | alpha.13 testnet, development build | List, gather with the fetch from the seeds, funding, post, serving, settlement | Block 30,000 (about 2027-01-26) |
 | Market walk, local | Chain L snapshot after `settled-on-discarded`, settled schedule | All of SL-D15, including claims, release and the exit drain | When the build lands |
 | Market walk, after the cut | alpha.14 testnet, from its new genesis | Paid claims of the fixed shape, the release, the exit drain | Paid claims: one served epoch after a market bond posts on the new chain. The release and the exit drain: block 20,000 of the new chain, about 28 days after the cut |
@@ -151,4 +153,4 @@ What runs after the cut, on the alpha.14 testnet from its new genesis: paid clai
 - `docs/design/MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19), `docs/design/SINGLE_STAKE_ENTRY.md`, `docs/design/STAKING_WALLET_RESTART.md`, `docs/design/ARCHIVAL_BOND_SIZING.md`, `docs/design/ARCHIVAL_FIREWALL_GATE6.md` §12.5
 - `docs/FOLLOWUPS.md`: the exit readiness view, the single-stake walk's tail, the terminal bond rejection, the drain's fee, persona rotation, the embargo
 - `rust/shekyl-engine-core/src/engine/p_lane_fee.rs`
-- shekyl-core `dev` at `355b62512e`, read 2026-12-16
+- shekyl-core `dev` at `2a3c211b68`, read 2026-12-16

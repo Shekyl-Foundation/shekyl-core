@@ -1,6 +1,6 @@
 # Archival bond sizing: Round 0 note for investigation
 
-**Status: PARKED (Rick, 2026-11-22).** Registered on Rick's direction so it is not lost. No change is proposed. It is taken up only after the economics sim finishes its current series: EUP-4 prep, EUP-4, and the stakers' emission share first look. The right bond depends on what stakers are paid. No brief, measurement or model starts from this note until Rick reopens it, and nothing here is built. Read against `dev` at `27a832cf81`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
+**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). No change is proposed yet. The right bond depends on what stakers are paid; §9 is the run, and the five gaps there come first. Nothing here is built. The alpha.14 cut wipes the testnet, so any floor may change, the complete tree's included. Read against `dev` at `27a832cf81`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
 
 **Identifier family:** `ABS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. No `ABS-` identifier is minted yet.
 
@@ -87,7 +87,16 @@ Two readings follow.
 4. Whether `bond_duration(age)` is live in production or awaiting deletion (gate-4 §4.4 lists it as "delete-or-keep, not ruled").
 5. Whether the staking sim's coupling half, on the economy's real purse, already reports a seat's return on its bond.
 
-## 9. Proposed investigation, when unparked
+## 9. The investigation (reopened 2026-12-16)
+
+The staking sim has five gaps to close before the runs (Rick, 2026-12-12):
+
+1. **A per-shard bond indexed to pay.** The sim prices one flat bond; the candidate shapes in §6 need a bond per shard that follows what the shard pays.
+2. **A derivation target for `k`.** Whatever multiplies the index needs a target it is derived from, not a picked number.
+3. **The wallet's default pick as an actor policy.** The sim's stakers must pick shards the way `MARKET_STAKE_ENTRY.md` SL-D9 does: a random draw weighted by join scarcity over priced rows.
+4. **Draw capacity at scale.** §8 item 2: pairs that cannot be issued their draws in an epoch.
+5. **A measured serving cost.** §8 item 3, read on the alpha.13 seeds (the plan's serving-cost run).
+
 
 The [gate-7 dense-shards arm](STAKER_ARCHIVAL_SIM.md#gate-7-on-the-byte-fold--results-2026-12-03) stays deleted with `blocks_per_shard` (Rick, 2026-12-07). Its successor in `ABS-` asks whether the lock result holds when a different shard size changes the bond per byte.
 
