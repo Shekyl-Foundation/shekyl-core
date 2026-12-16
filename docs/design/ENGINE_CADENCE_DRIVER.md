@@ -4,7 +4,8 @@
 leg 4 slot registered, body staged per FOLLOWUPS); leg 5, pending
 outcomes, live in #1109; one alarm board per open wallet and its reader,
 2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
-(`SINGLE_STAKE_ENTRY.md` SV-Q5); last verified 2026-12-10.**
+(`SINGLE_STAKE_ENTRY.md` SV-Q5); leg 7, sync, ruled 2026-12-15 and
+2026-12-16, in build; last verified 2026-12-16.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
@@ -12,7 +13,7 @@ record for the driver's leg semantics (rule 05: specification first) —
 code comments cite its §3/§4 by section. Index row:
 `IMPLEMENTATION_INDEX.md` §5. Implementation:
 `rust/shekyl-engine-core/src/engine/cadence/` (scheduler in `mod.rs`; legs in `submit.rs` / `serving.rs` / `claim.rs` /
-`outcomes.rs` / `release.rs`).
+`outcomes.rs` / `release.rs` / `sync.rs`).
 
 ---
 
@@ -75,9 +76,12 @@ does not extend to the legs above:
    naming its natural call site ("after each completed refresh cycle"),
    and no embedder ever called it.
 
-Refresh itself stays embedder-driven and on-demand. The driver does
-not subsume `start_refresh`, pscan, or the serving task; it is the
-**scheduler for the entry points that have none**.
+Refresh was the one exception, kept embedder-driven on that premise
+until the alpha.13 testnet refuted it too (§3 leg 7): a wallet server
+that nothing refreshed never scanned, and a one-shot send counted its
+wait from a height twenty blocks in the past. Refresh is now leg 7, and
+the leg is the only thing that scans. The driver does not subsume pscan
+or the serving task.
 
 ### Why a spawned task, not a tick method (the shape is forced)
 
@@ -87,8 +91,8 @@ calls — so the answer is recorded. Exposing a tick **is** the refuted
 premise restated: `run_submit_lifecycle_tick` is exactly that shape,
 and it has zero callers. The other non-task shape — a pure `advance()`
 hung off an existing host loop — has no host: there is no push tip
-signal (the tip is polled), pscan runs only for stakers while leg 1
-must run for every wallet, and refresh is on-demand. No production
+signal (the tip is polled), and pscan runs only for stakers while leg 1
+must run for every wallet. No production
 loop exists that every wallet already runs, so the driver brings its
 own: a spawned task, `Weak` upgrade per tick, `CadenceHandle` per
 §"Ownership and close". The conclusion is forced by the survey
@@ -433,6 +437,84 @@ leg is registered after leg 5 and before leg 3: it seals a pending record,
 as leg 3 does, so it runs before the claim's assembly reads the
 reservations.
 
+### Leg 7 — sync: the wallet's only scanner (every tick) — ruled 2026-12-15, 2026-12-16
+
+The wallet follows the chain without being asked (Rick, 2026-12-15, on
+the RPC lane's design; the shape ruled 2026-12-16). Found on the
+alpha.13 testnet: a send refused "spendable in about 3 blocks" once a
+minute for 29 minutes while twenty blocks went by, because nothing
+scanned unless something called `refresh`, and an unattended wallet
+server never scanned at all.
+
+**One scanner.** Leg 7 (`engine/cadence/sync.rs`, `sync`) is the only
+thing that scans. Every other route to a scan is a request to it:
+
+- **The chain advanced:** the driver's fire hands the leg the new tip.
+  The first observation after open counts as an advance (§2), so a
+  wallet closed for months starts catching up on its first tick.
+- **A client `refresh`** returns once the wallet reaches the node's tip
+  as it stood when the request arrived. It never refuses because a scan
+  is running: `-29200 REFRESH_IN_PROGRESS` is retired, because it was
+  the second scanner's refusal and there is no second scanner.
+- **`rescan_blockchain`** asks the leg to stop at its next chunk
+  boundary; the leg then resets the scan-derived ledger and scans from
+  the start, and the request returns when the rescan reaches the tip.
+  The pre-reset refusals stand (daemon unreachable, in-flight sends a
+  replay cannot rebuild), raised before anything is reset.
+- **A chain-state call within the bound** (below) waits on the leg.
+
+**First in the order.** Leg 7 is registered ahead of leg 1, so each tick
+hands its runner the new tip before any other leg fires.
+
+**Its own runner.** The scan runs on a task of the leg's own, as the
+body-store leg's passes do: `fire` hands the runner the tip and returns,
+so a wallet opened months behind never holds the other legs behind its
+catch-up. Advances that arrive during a pass fold into one pass at the
+latest tip. The legs that fire while the wallet is still behind already
+read it as behind: an assembly against a ledger short of the chain waits
+as `PlanWait::WalletBehind` and is tried again on a later advance, so no
+leg is gated on the sync.
+
+**Chunks.** A pass scans in chunks and merges and saves the wallet after
+each, so a pass that stops keeps every finished chunk, and the wallet's
+own height moves as it goes, which is the progress a client reads. A
+chunk ends at whichever comes first of a block count and a time budget;
+the values are set from the measurement on the Pi 4 floor device (rule
+176) of merge time, save time and bytes written for a small and a large
+wallet, recorded in the PR that built the leg.
+
+**Close.** The leg's teardown stops the runner at the next checkpoint and
+waits until it has dropped the engine, so `CadenceHandle::shutdown` then
+`Arc::try_unwrap → close` still works, and a close during a long
+catch-up keeps every finished chunk.
+
+**Catch up before answering.** A call that answers from chain state
+(balance, transfers, send, staking and proofs, and any "spendable in N
+blocks") first meets the gate, which the engine owns and every front end
+reaches through the same call:
+
+1. The node's tip comes only from `SyncedChainFacts` (`WSS-Q14`), never
+   from a height a syncing node reports. A syncing node refuses the call
+   as node-syncing; an unreachable one as `-29201 DAEMON_UNREACHABLE`.
+2. A wallet at the tip answers.
+3. A wallet behind by no more than the bound waits on the leg to reach
+   the tip, then answers, so every wait count it reports is measured
+   from the caught-up height.
+4. A wallet further behind refuses with a typed "syncing: N blocks
+   behind", carrying its own height, the node's and N. The leg is
+   already catching up; a client that wants to wait polls the wallet's
+   height (`get_height`) and asks again. The one-shot CLI does exactly
+   that, showing the count, and stops cleanly on an interrupt.
+
+**The bound** is computed, not chosen: the leg's poll period over the
+block target (`daa_target_seconds`) is the expected number of blocks a
+healthy server falls behind between two polls, and the bound is the
+smallest count whose Poisson tail beyond it is under the stated miss
+rate, the share of calls on a healthy server that may meet the refusal,
+stated as one in a thousand. The calculation is pinned in a test; at a
+60 s poll and a 120 s target it is 4 (more than 4 blocks in half a
+target: about 1.7 in 10,000).
+
 ## 4. Claim leg policy
 
 ### Un-GF-4
@@ -601,7 +683,9 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 
 ## 6. What this driver does not do
 
-- **Refresh.** Principal refresh stays on-demand and embedder-driven.
+- **A second scanner.** Leg 7 is the only thing that scans (§3 leg 7).
+  A client refresh, a rescan and the catch-up gate are requests to it;
+  no embedder runs a refresh of its own.
 - **Pscan.** The persona scan loop keeps its own 60 s schedule and its
   WI-3 dispatch tick (bond-post due-check, reservation settle). The
   cadence driver does not duplicate WI-3's legs; they compose through
@@ -651,6 +735,15 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 - Wrap-point test: `into_shared` spawns the driver; dropping the
   handle cancels the task; engine close is not blocked by the driver
   (`Weak` upgrade failure exits the loop).
+- Leg 7, each with its red edit: a non-staker server follows new tips
+  with no client call; a one-shot send on a stale wallet catches up and
+  succeeds; a node that is syncing refuses chain-state calls as
+  node-syncing (red: the tip taken from the reported height); one block
+  past the bound refuses with both heights and N, and at the bound the
+  call catches up and answers (red: the bound off by one); a client
+  refresh during a leg pass returns at the tip without `-29200` (red: a
+  second refresher restored); a close during a long catch-up keeps
+  every finished chunk.
 - Live-daemon rows land in the phase6-ci workstream, not here.
 
 ## 8. Implementation checklist (one PR, ordered commits)
