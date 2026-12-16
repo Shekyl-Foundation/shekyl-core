@@ -113,7 +113,7 @@ async fn progress_returns_seeded_baseline() {
 
     let rx = handle.progress();
     let snap = *rx.borrow();
-    assert_eq!(snap.height, shekyl_types::BlockHeight::ZERO);
+    assert_eq!(snap.height, None);
     assert_eq!(snap.blocks_processed, 0);
     assert_eq!(snap.blocks_total, 0);
     // `RefreshProgress::initial()` seeds the phase as
@@ -131,7 +131,7 @@ async fn progress_updates_propagate_to_subscribers() {
     let mut rx = handle.progress();
     progress_tx
         .send(RefreshProgress::phase_only(
-            shekyl_types::BlockHeight::from_raw(42),
+            Some(shekyl_types::BlockHeight::from_raw(42)),
             7,
             100,
             RefreshPhase::Scanning,
@@ -139,7 +139,7 @@ async fn progress_updates_propagate_to_subscribers() {
         .expect("subscriber alive");
     rx.changed().await.expect("update delivered");
     let snap = *rx.borrow();
-    assert_eq!(snap.height, shekyl_types::BlockHeight::from_raw(42));
+    assert_eq!(snap.height, Some(shekyl_types::BlockHeight::from_raw(42)));
     assert_eq!(snap.blocks_processed, 7);
     assert_eq!(snap.blocks_total, 100);
 }
@@ -366,7 +366,7 @@ async fn cancel_during_scan_emits_terminal_cancelled_phase() {
 
     progress_tx
         .send(RefreshProgress::phase_only(
-            shekyl_types::BlockHeight::from_raw(100),
+            Some(shekyl_types::BlockHeight::from_raw(100)),
             50,
             200,
             RefreshPhase::Scanning,
@@ -374,7 +374,7 @@ async fn cancel_during_scan_emits_terminal_cancelled_phase() {
         .expect("subscriber alive");
     rx.changed().await.expect("scanning update delivered");
     let mid = *rx.borrow();
-    assert_eq!(mid.height, shekyl_types::BlockHeight::from_raw(100));
+    assert_eq!(mid.height, Some(shekyl_types::BlockHeight::from_raw(100)));
     assert!(matches!(mid.phase, RefreshPhase::Scanning));
 
     let mut terminal = *progress_tx.borrow();
@@ -389,7 +389,7 @@ async fn cancel_during_scan_emits_terminal_cancelled_phase() {
     );
     assert_eq!(
         last.height,
-        shekyl_types::BlockHeight::from_raw(100),
+        Some(shekyl_types::BlockHeight::from_raw(100)),
         "height preserved across the Scanning→Cancelled transition"
     );
     assert_eq!(

@@ -55,8 +55,8 @@ use rand_chacha::{
 };
 use shekyl_types::BlockCount;
 
-use super::super::test_fixtures::{ingest_outputs_at, raw_outputs_at};
-use super::super::{BlockLeaves, TxLeafInputs};
+use super::super::test_fixtures::{chain_block, ingest_outputs_at, raw_outputs_at};
+use super::super::TxLeafInputs;
 use super::{lock_count, reference_at};
 use crate::types::{AssembleInput, BlockHeight, ReferenceBlock};
 use crate::CurveTreeClient;
@@ -95,10 +95,7 @@ fn tree() -> (CurveTreeClient, BlockHeight) {
     let empty: Vec<TxLeafInputs<'_>> = Vec::new();
     for height in (last + BlockCount::ONE).ordinals_until(tip + BlockCount::ONE) {
         client
-            .ingest_block(BlockLeaves {
-                height,
-                txs: &empty,
-            })
+            .ingest_block(chain_block(height, &empty))
             .expect("an empty block ingests");
     }
     assert_eq!(

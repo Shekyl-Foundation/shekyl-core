@@ -523,9 +523,15 @@ use super::Engine;
 /// ledger-present. **Not** a hand-rolled `tip − FCMP_REFERENCE_BLOCK_MIN_AGE`.
 pub(crate) async fn anchored_reference_block(
     curve_tree: &CurveTreeHandle,
-    chain_tip: shekyl_types::BlockHeight,
+    chain_tip: Option<shekyl_types::BlockHeight>,
     block_hash_at: impl FnOnce(shekyl_types::BlockHeight) -> Option<BlockHash>,
 ) -> Result<(ReferenceBlock, u8), BondAssemblyError> {
+    // A wallet with nothing scanned (fresh, or a rescan under way) has no
+    // tip to anchor at: the same transient refusal as a tree that has
+    // ingested nothing.
+    let chain_tip = chain_tip.ok_or(BondAssemblyError::ReferenceResyncing {
+        detail: "wallet has not scanned any block yet",
+    })?;
     let covered_through = curve_tree
         .ingested_tip_height()
         .await
@@ -625,6 +631,11 @@ where
                 g.ledger.synced_height(),
             )
         };
+        // A plan records the tip its funding was sent through; with
+        // nothing scanned (a rescan under way) there is none yet.
+        let funded_through = chain_tip.ok_or(BondAssemblyError::ReferenceResyncing {
+            detail: "wallet has not scanned any block yet",
+        })?;
         let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
         let persona = stake.persona_canonical_id(p_slot).await?;
 
@@ -664,7 +675,7 @@ where
             requested_at,
             funding_tx,
             funding_gindexes: Vec::new(),
-            funded_through: chain_tip,
+            funded_through,
             wait: None,
             entry_gap: None,
         };
@@ -852,7 +863,17 @@ where
         >,
         persona: &PCanonicalId,
     ) {
-        let at = self_arc.read().await.ledger.synced_height();
+        // With nothing scanned (a rescan cleared the tip) the outcome has
+        // no height to record; the plan stays for the dispatch driver,
+        // which ends an unfunded plan the same way once the scan places a
+        // block.
+        let Some(at) = self_arc.read().await.ledger.synced_height() else {
+            tracing::warn!(
+                "staking: an unfunded plan is left for the dispatch driver; the wallet \
+                 has not scanned a block yet"
+            );
+            return;
+        };
         if let Err(end) = store
             .mutate(|block| {
                 let ended = block.end_plan(persona, PlanEnding::Unfunded, at);

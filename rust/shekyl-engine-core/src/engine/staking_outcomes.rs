@@ -490,14 +490,15 @@ impl FundingScan {
 /// sealed state. With no scan
 /// evidence, past the end date reads expired, because absence has not been
 /// shown to be a spend. Before the end date a recorded verdict reads
-/// [`InFlightState::Refused`].
+/// [`InFlightState::Refused`]. A ledger with nothing scanned (`None`) has
+/// reached no end date.
 fn project(
     record: SealedRecord<'_>,
-    ledger_tip: BlockHeight,
+    ledger_tip: Option<BlockHeight>,
     evidence: ScanEvidence<'_>,
 ) -> InFlightState {
     let funds_return_at = end_date(record.reference_height, REFERENCE_MAX_AGE);
-    if ledger_tip >= funds_return_at {
+    if ledger_tip.is_some_and(|tip| tip >= funds_return_at) {
         match evidence.funding {
             Some(funding) => {
                 match end_date_disposition(record.kind, record.reserved, record.terminal, funding) {
@@ -584,14 +585,15 @@ fn reserved_amount(
 pub(crate) struct ReservedOverflow;
 
 /// Every live record in `block`, judged at `ledger_tip` (the wallet ledger's
-/// synced height, inclusive) against `evidence`.
+/// synced height, inclusive; `None` before the first block is scanned)
+/// against `evidence`.
 ///
 /// # Errors
 ///
 /// [`ReservedOverflow`] when a record's held amount overflows `u64`.
 pub(crate) fn in_flight(
     block: &PendingPostBlock,
-    ledger_tip: BlockHeight,
+    ledger_tip: Option<BlockHeight>,
     evidence: ScanEvidence<'_>,
 ) -> Result<Vec<InFlightRecord>, ReservedOverflow> {
     // Plans first (a stake not yet signed), then the sealed records.
@@ -629,7 +631,7 @@ pub(crate) fn in_flight(
 pub(crate) fn held_spent_stakes(
     pending: &PendingPostBlock,
     pscan: Option<&PScanState>,
-    ledger_tip: BlockHeight,
+    ledger_tip: Option<BlockHeight>,
 ) -> BTreeSet<PCanonicalId> {
     let scan = FundingScan::from_seal(pscan);
     let evidence = scan.evidence();

@@ -301,10 +301,10 @@ fn a_group_ledger_round_trips() {
         receive_as(&g, 0, |out, _| out.enc_key_hashes[0] ^= 1),
         place(3),
     )));
-    ledger.ledger.tip = BlockchainTip::new(
+    ledger.ledger.tip = Some(BlockchainTip::new(
         BlockHeight::from_raw(70),
         shekyl_types::BlockHash::from_bytes([0x99; 32]),
-    );
+    ));
 
     let bytes = ledger.to_postcard_bytes().unwrap();
     let back = GroupWalletLedger::from_postcard_bytes(&bytes).unwrap();

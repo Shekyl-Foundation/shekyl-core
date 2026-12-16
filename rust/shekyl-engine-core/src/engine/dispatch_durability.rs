@@ -351,7 +351,13 @@ pub(crate) fn commit_verdict<C: LedgerCommit + ?Sized>(
         VerdictEdit::LockAtClaimedHeight {
             txid,
             claimed_height,
-        } if claimed_height <= wallet.ledger.height().to_raw() => Some((txid, claimed_height)),
+        } if wallet
+            .ledger
+            .height()
+            .is_some_and(|synced| claimed_height <= synced.to_raw()) =>
+        {
+            Some((txid, claimed_height))
+        }
         _ => None,
     };
     AppliedVerdict { saved, rescan }
@@ -359,17 +365,24 @@ pub(crate) fn commit_verdict<C: LedgerCommit + ?Sized>(
 
 fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEndRule) {
     match edit {
-        VerdictEdit::LockAtSyncedHeight { txid } => {
-            let height = wallet.ledger.height().to_raw();
-            wallet.stamp_send_lock_baseline(&txid, height);
-        }
+        // A rescan keeps dispatched sends while it clears the tip. With no
+        // tip the lock falls back to the row's own dispatch height, the
+        // one height the send recorded.
+        VerdictEdit::LockAtSyncedHeight { txid } => match wallet.ledger.height() {
+            Some(synced) => {
+                wallet.stamp_send_lock_baseline(&txid, synced.to_raw());
+            }
+            None => place_unverdicted_lock(wallet, &txid),
+        },
         VerdictEdit::LockAtClaimedHeight {
             txid,
             claimed_height,
-        } => {
-            let synced = wallet.ledger.height().to_raw();
-            wallet.stamp_send_lock_baseline(&txid, claimed_height.min(synced));
-        }
+        } => match wallet.ledger.height() {
+            Some(synced) => {
+                wallet.stamp_send_lock_baseline(&txid, claimed_height.min(synced.to_raw()));
+            }
+            None => place_unverdicted_lock(wallet, &txid),
+        },
         VerdictEdit::LockAtDispatchHeight { txid } => {
             place_unverdicted_lock(wallet, &txid);
         }
@@ -516,10 +529,12 @@ pub(crate) struct DispatchRecord {
     pub inputs: Vec<SendInputRef>,
     /// Signed transaction bytes about to leave.
     pub tx_bytes: Vec<u8>,
-    /// The height of the reference block those bytes' proof is anchored
-    /// to. The send's end date is keyed on it
+    /// The wallet's tip at dispatch and the height of the reference block
+    /// those bytes' proof is anchored to. The caller reads the tip under
+    /// the write guard the record is written under; the send's end date is
+    /// keyed on the reference
     /// ([`SendRecord::reference_height`](shekyl_engine_state::SendRecord::reference_height)).
-    pub reference_height: shekyl_types::BlockHeight,
+    pub heights: shekyl_engine_state::DispatchHeights,
 }
 
 /// Record a plain send and save it, minting [`DurableTxBytes`] only when
@@ -549,21 +564,14 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
         recipients,
         inputs,
         tx_bytes,
-        reference_height,
+        heights,
     } = record;
     let durability = commit_or_restore(
         wallet,
         commit,
         |wallet| {
             wallet.record_retained_tx_key(txid, retained);
-            wallet.record_dispatched_send(
-                txid,
-                reference_height,
-                fee,
-                recipients,
-                inputs,
-                tx_bytes,
-            );
+            wallet.record_dispatched_send(txid, heights, fee, recipients, inputs, tx_bytes);
         },
         |wallet| wallet.undo_unsaved_dispatch(&txid),
     )?;
@@ -623,7 +631,10 @@ mod tests {
             recipients: Vec::new(),
             inputs: Vec::new(),
             tx_bytes: bytes,
-            reference_height: shekyl_types::BlockHeight::from_raw(0),
+            heights: shekyl_engine_state::DispatchHeights {
+                dispatched_at: shekyl_types::BlockHeight::ZERO,
+                reference: shekyl_types::BlockHeight::ZERO,
+            },
         }
     }
 

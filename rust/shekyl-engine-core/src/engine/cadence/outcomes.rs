@@ -390,14 +390,11 @@ mod tests {
         };
         // The alarm's end-date clock is the wallet ledger. A fresh
         // staker engine is still at genesis, and this stake's end date is 194.
-        arc.read()
-            .await
-            .ledger
-            .write()
-            .ledger
-            .ledger
-            .tip
-            .synced_height = BlockHeight::from_raw(194);
+        arc.read().await.ledger.write().ledger.ledger.tip =
+            Some(shekyl_engine_state::BlockchainTip::new(
+                BlockHeight::from_raw(194),
+                shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+            ));
         seal_scan(Vec::new()).await;
         let held = Arc::new(OperatorAlarms::new());
         leg_on(&held).fire(5).await;

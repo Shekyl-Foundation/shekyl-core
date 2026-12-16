@@ -825,6 +825,12 @@ A stake that is saved and not yet sent had two names on the wallet RPC: `stake` 
 
 `stake` gains the refusal `-29110 WALLET_NOT_SYNCED`, the send path's code for the same state: the wallet has not synced a block, so the stake cannot be priced against its tree. It answered `-32603` before.
 
+### 16.6 The wallet RPC's unstake refuses with nothing scanned
+
+A wallet scans from genesis, and a wallet with nothing scanned has no tip (Rick, 2026-12-15). A rescan keeps the staking records while it clears the tip, so `unstake` can meet a planned stake while the wallet has scanned no block. The withdrawal records the height it was written at, and there is none. Wallet RPC 0.40.0, under the same rules as §16.1:
+
+`unstake` gains the refusal `-29110 WALLET_NOT_SYNCED`, the stake and send paths' code for the same state: nothing is written; let the wallet sync, then unstake again. No name changes.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), 47 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.

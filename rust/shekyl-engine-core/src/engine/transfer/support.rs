@@ -178,12 +178,15 @@ fn client_reanchor_class(err: &ClientError) -> ClientReanchorClass {
         // ring that does not reach that far back is the same defect.
         // `ReferenceResyncing` is the actor-stopped outcome, which this is
         // not: the actor answered.
+        // A hash missing inside the finality depth is a store this build did
+        // not write: delete it and rebuild it, like the corrupt body below.
         ClientError::PathRootMismatch { .. }
         | ClientError::CaptureIdentitiesIncomplete { .. }
         | ClientError::OwnedPositionDrift { .. }
         | ClientError::CaptureMissing { .. }
         | ClientError::ReferenceBelowSnapshotRing { .. }
-        | ClientError::SnapshotRingHole { .. } => ClientReanchorClass::Terminal,
+        | ClientError::SnapshotRingHole { .. }
+        | ClientError::HashUnrecorded { .. } => ClientReanchorClass::Terminal,
         // A body that does not decode is corruption: delete the store and
         // rebuild it. Io, a lock held elsewhere, and an internal fault have
         // different remedies, and they stay on the reselection arm below.
@@ -205,6 +208,8 @@ fn client_reanchor_class(err: &ClientError) -> ClientReanchorClass {
         | ClientError::TooManyInputs { .. }
         | ClientError::Store(_)
         | ClientError::NonConsecutiveBlockHeight { .. }
+        | ClientError::ParentNotOnTreeChain { .. }
+        | ClientError::ParentShape { .. }
         | ClientError::ReferenceBeyondIngestedTip { .. }
         | ClientError::ResumeFromPrunedStore { .. }
         | ClientError::ResumeFromCorruptStore { .. }

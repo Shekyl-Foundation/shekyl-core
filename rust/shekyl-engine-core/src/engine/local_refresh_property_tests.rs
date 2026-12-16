@@ -60,15 +60,24 @@ fn make_local_refresh() -> LocalRefresh {
     LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(0))
 }
 
-fn snapshot_at_anchor(synced: u64, hash: BlockHash) -> LedgerSnapshot {
+/// A ledger birthday-anchored at `block`, the block at `height`.
+fn ledger_at_anchor(block: &ScannableBlock, height: u64) -> LedgerBlock {
     let mut ledger = LedgerBlock::empty();
     crate::engine::scan_floor::anchor_ledger_block(
         &mut ledger,
-        shekyl_types::BlockHeight::from_raw(synced),
-        hash,
+        crate::engine::scan_floor::AnchorBlock::new(
+            shekyl_types::BlockHeight::from_raw(height),
+            block.block.hash(),
+            block.block.header.previous,
+        ),
     )
     .expect("test anchor");
-    LedgerSnapshot::from_ledger(&ledger)
+    ledger
+}
+
+/// The snapshot of [`ledger_at_anchor`].
+fn snapshot_at_anchor(block: &ScannableBlock, height: u64) -> LedgerSnapshot {
+    LedgerSnapshot::from_ledger(&ledger_at_anchor(block, height))
 }
 
 /// A persona derived from the test wallet seed at `slot`.
@@ -178,7 +187,7 @@ async fn bond_watch_emits_sightings_for_watched_ids_only() {
         .push(TxHash::from_bytes([0xA3; 32]));
 
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, vec![b0.clone(), b1.clone()]);
-    let snapshot = snapshot_at_anchor(0, b0.block.hash());
+    let snapshot = snapshot_at_anchor(&b0, 0);
     let watch = std::collections::BTreeMap::from([(test_persona_id(&mine), 4u32)]);
 
     let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest).expect("rederive");
@@ -245,7 +254,7 @@ async fn reorg_discards_abandoned_fork_bond_sightings() {
         chain_a.push(b);
     }
     let tail_b = divergent_tail(&chain_a, FORK, TIP); // no bond posts on B
-    let anchor = chain_a[0].block.hash();
+    let anchor = chain_a[0].clone();
 
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
     daemon.replace_chain_after_fetch(TRIGGER, FORK, tail_b);
@@ -259,7 +268,7 @@ async fn reorg_discards_abandoned_fork_bond_sightings() {
     let (progress_tx, _progress_rx) = fresh_progress_channel();
     let result = refresh
         .produce_scan_result(
-            snapshot_at_anchor(0, anchor),
+            snapshot_at_anchor(&anchor, 0),
             &daemon,
             RefreshOptions::default(),
             CancellationToken::new(),
@@ -359,12 +368,12 @@ async fn intra_attempt_reorg_is_detected_and_rewound() {
 
     let chain_a = linear_chain(TIP);
     let tail_b = divergent_tail(&chain_a, FORK, TIP);
-    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].block.hash();
+    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].clone();
 
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
     daemon.replace_chain_after_fetch(TRIGGER, FORK, tail_b.clone());
 
-    let snapshot = snapshot_at_anchor(SYNCED, anchor);
+    let snapshot = snapshot_at_anchor(&anchor, SYNCED);
     let sink = AssertionSink::new();
     let cancel = CancellationToken::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -416,6 +425,77 @@ async fn intra_attempt_reorg_is_detected_and_rewound() {
     );
 }
 
+/// An intra-attempt reorg on a wallet that has scanned nothing restarts
+/// the attempt at genesis. With no persisted window there is no fork to
+/// walk and nothing for the merge to rewind: the divergence lies in the
+/// attempt's own blocks, so the result carries no rewind and the post-reorg
+/// chain from block 0, never a splice of the two.
+///
+/// Red edit: restart at the detection height instead of genesis
+/// (`detected` for the no-tip arm's `scan_start` in
+/// `fork::restart_after_divergence`) and the rescan starts above the fork:
+/// the result is not the post-reorg chain from genesis.
+#[tokio::test(start_paused = true)]
+async fn intra_attempt_reorg_with_nothing_scanned_restarts_at_genesis() {
+    const TIP: u64 = 8;
+    const FORK: u64 = 3; // first divergent height
+    const TRIGGER: u64 = 4; // daemon reorgs right after serving this fetch
+
+    let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
+        .expect("rederive_account against a regtest master seed");
+    let vm = ViewMaterial::try_from_keys(&blob)
+        .expect("ViewMaterial::try_from_keys against deterministic test blob");
+    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::ZERO);
+
+    let chain_a = linear_chain(TIP);
+    let tail_b = divergent_tail(&chain_a, FORK, TIP);
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
+    daemon.replace_chain_after_fetch(TRIGGER, FORK, tail_b.clone());
+
+    let sink = AssertionSink::new();
+    let (progress_tx, _progress_rx) = fresh_progress_channel();
+    let result = refresh
+        .produce_scan_result(
+            empty_snapshot(),
+            &daemon,
+            RefreshOptions::default(),
+            CancellationToken::new(),
+            progress_tx,
+            &sink,
+        )
+        .await
+        .expect("straddled scan from genesis completes");
+
+    assert_eq!(
+        result.reorg_rewind, None,
+        "nothing was persisted, so there is nothing to rewind"
+    );
+    assert_eq!(
+        result.processed_height_range,
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(TIP),
+        "the attempt covers the chain from genesis"
+    );
+    assert_eq!(result.parent_hash, None, "genesis has no parent");
+    let expected: Vec<(shekyl_types::BlockHeight, BlockHash)> = (0..FORK)
+        .map(|h| {
+            (
+                shekyl_types::BlockHeight::from_raw(h),
+                chain_a[usize::try_from(h).unwrap()].block.hash(),
+            )
+        })
+        .chain((FORK..TIP).map(|h| {
+            (
+                shekyl_types::BlockHeight::from_raw(h),
+                tail_b[usize::try_from(h - FORK).unwrap()].block.hash(),
+            )
+        }))
+        .collect();
+    assert_eq!(
+        result.block_hashes, expected,
+        "the result is the post-reorg chain from genesis, never a torn splice"
+    );
+}
+
 /// The seam case: an intra-attempt reorg whose fork sits at **exactly**
 /// `synced_height` — the boundary between the two expected-parent
 /// lookups (running tail owns heights > `synced_height`, the persisted
@@ -423,14 +503,15 @@ async fn intra_attempt_reorg_is_detected_and_rewound() {
 /// construction" is asserted rather than obvious; an off-by-one at the
 /// seam would splice a fork landing precisely on the boundary.
 ///
-/// Setup: wallet synced to 4 on chain A (window anchor = A4); the daemon
-/// reorgs from height **4** (replacing the window-top block itself) right
-/// after serving the fetch at 6. The fetch at 7 returns B7, whose
-/// `previous` (B6's hash) mismatches the running tail's A6 → the walk
-/// enters the persisted window at its top (4), finds the stored A4 also
-/// replaced (daemon serves B4), continues below the window (no stored
-/// hash at 3) and resolves the conservative fork at 4 — rewinding
-/// *through* the seam, refetching the replaced window-top block.
+/// Setup: wallet anchored at 4 on chain A (the window holds A3 and A4);
+/// the daemon reorgs from height **4** (replacing the window-top block
+/// itself) right after serving the fetch at 6. The fetch at 7 returns B7,
+/// whose `previous` (B6's hash) mismatches the running tail's A6 → the
+/// walk enters the persisted window at its top (4), finds the stored A4
+/// also replaced (daemon serves B4), meets the anchor's recorded parent A3
+/// agreeing and resolves the fork at 4 — rewinding *through* the seam,
+/// refetching the replaced window-top block. The result merges into the
+/// anchored ledger: the parent it links to is the one the anchor recorded.
 #[tokio::test(start_paused = true)]
 async fn intra_attempt_reorg_at_exact_synced_height_rewinds_through_seam() {
     const SYNCED: u64 = 4;
@@ -446,12 +527,12 @@ async fn intra_attempt_reorg_at_exact_synced_height_rewinds_through_seam() {
 
     let chain_a = linear_chain(TIP);
     let tail_b = divergent_tail(&chain_a, FORK, TIP);
-    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].block.hash();
+    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].clone();
 
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a);
     daemon.replace_chain_after_fetch(TRIGGER, FORK, tail_b.clone());
 
-    let snapshot = snapshot_at_anchor(SYNCED, anchor);
+    let snapshot = snapshot_at_anchor(&anchor, SYNCED);
     let sink = AssertionSink::new();
     let cancel = CancellationToken::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -491,6 +572,187 @@ async fn intra_attempt_reorg_at_exact_synced_height_rewinds_through_seam() {
     assert_eq!(
         result.block_hashes, expected,
         "the seam height must carry the post-reorg hash, never the stale window-top"
+    );
+
+    let mut ledger = ledger_at_anchor(&anchor, SYNCED);
+    merge(&mut ledger, result).expect("the rewind to the anchor merges onto its recorded parent");
+    assert_eq!(
+        ledger.tip.map(|tip| tip.tip_hash),
+        tail_b.last().map(|block| block.block.hash()),
+        "the ledger follows chain B"
+    );
+}
+
+/// Merge `result` into `ledger`, which holds no transfers.
+fn merge(
+    ledger: &mut LedgerBlock,
+    result: ScanResult,
+) -> Result<Vec<usize>, crate::engine::RefreshError> {
+    crate::engine::merge::apply_scan_result_to_state(
+        ledger,
+        &mut shekyl_engine_state::LedgerIndexes::empty(),
+        result,
+    )
+}
+
+/// One scan attempt over `ledger`'s snapshot.
+async fn scan_once(
+    refresh: &LocalRefresh,
+    ledger: &LedgerBlock,
+    daemon: &TestDaemon,
+) -> ScanResult {
+    let (progress_tx, _progress_rx) = fresh_progress_channel();
+    refresh
+        .produce_scan_result(
+            LedgerSnapshot::from_ledger(ledger),
+            daemon,
+            RefreshOptions::default(),
+            CancellationToken::new(),
+            progress_tx,
+            &AssertionSink::new(),
+        )
+        .await
+        .expect("the scan completes")
+}
+
+/// A wallet whose birthday floor is block 2 anchors at block 1, and a
+/// reorg that replaces block 1 rescans from it. The anchor records
+/// genesis below block 1, so the rescan links to genesis's recorded hash
+/// and the merge takes it. With block 1's parent unrecorded the merge
+/// would find nothing to check the rescan against and refuse it on every
+/// attempt, leaving the wallet stuck.
+///
+/// Red edit: `AnchorBlock::rows` yields the anchor alone
+/// (`self.parent.into_iter()` → `None.into_iter()`) and the second merge
+/// refuses with `ConcurrentMutation`.
+#[tokio::test(start_paused = true)]
+async fn a_reorg_replacing_a_block_1_anchor_rescans_from_it() {
+    const ANCHOR: u64 = 1; // a birthday floor of 2
+    const FORK: u64 = ANCHOR; // the reorg replaces the anchor block
+    const TIP: u64 = 6; // chain A holds blocks 0..TIP
+
+    let refresh = make_local_refresh();
+    let chain_a = linear_chain(TIP);
+    // Chain B is one block longer, so the daemon adopts it.
+    let tail_b = divergent_tail(&chain_a, FORK, TIP + 1);
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
+    let mut ledger = ledger_at_anchor(&chain_a[usize::try_from(ANCHOR).unwrap()], ANCHOR);
+
+    let first = scan_once(&refresh, &ledger, &daemon).await;
+    merge(&mut ledger, first).expect("the scan above the anchor merges");
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(TIP - 1))
+    );
+
+    daemon.replace_chain_from(FORK, tail_b.clone());
+    let rescan = scan_once(&refresh, &ledger, &daemon).await;
+    assert_eq!(
+        rescan.reorg_rewind.map(|rewind| rewind.fork_height),
+        Some(shekyl_types::BlockHeight::from_raw(FORK)),
+        "the reorg rewinds to the anchor block"
+    );
+    assert_eq!(
+        rescan.parent_hash,
+        Some(chain_a[0].block.hash()),
+        "the rescan links to genesis, which the anchor recorded"
+    );
+    merge(&mut ledger, rescan).expect("the rescan from the anchor merges");
+    assert_eq!(
+        ledger.block_hash_at(shekyl_types::BlockHeight::from_raw(FORK)),
+        Some(&tail_b[0].block.hash()),
+        "block 1 is chain B's"
+    );
+    assert_eq!(
+        ledger.tip.map(|tip| tip.tip_hash),
+        tail_b.last().map(|block| block.block.hash()),
+        "the ledger follows chain B to its tip"
+    );
+}
+
+/// A reorg that forks below a birthday anchor's record, on a chain still
+/// inside finality, rescans from genesis. The walk runs off the record (the
+/// anchor at block 10 and its parent at 9 both disagree, and nothing is
+/// recorded below), so it cannot see where the chains part; the rescan
+/// from block 0 checks every parent itself, and the merge drops every
+/// scanned block and takes the chain again. An output above the anchor that
+/// the new chain re-mines is kept, at its new height; one the new chain
+/// lacks is gone.
+///
+/// The synthetic blocks carry no output this wallet's scanner detects, so
+/// the test adds the scanner's detections to each result.
+///
+/// Red edit: `ForkCursor::record_ended` restarts at the record's end
+/// (`Ok(missing_at.saturating_add(BlockCount::ONE))`) and the merge refuses
+/// the rescan from block 9, whose parent nothing recorded, with
+/// `ConcurrentMutation`.
+#[tokio::test(start_paused = true)]
+async fn a_reorg_below_a_birthday_anchor_rescans_from_genesis() {
+    const ANCHOR: u64 = 10; // a birthday floor of 11
+    const FORK: u64 = 5; // below the anchor's recorded parent (9)
+    const TIP: u64 = 20; // chain A holds blocks 0..TIP, inside finality
+
+    let refresh = make_local_refresh();
+    let chain_a = linear_chain(TIP);
+    // Chain B is one block longer, so the daemon adopts it.
+    let tail_b = divergent_tail(&chain_a, FORK, TIP + 1);
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
+    let mut ledger = ledger_at_anchor(&chain_a[usize::try_from(ANCHOR).unwrap()], ANCHOR);
+
+    // One output, as the scanner recovers it on either chain.
+    let survivor = || crate::engine::test_support::recovered_output(1, 100, 1_000);
+    let orphan = crate::engine::test_support::recovered_output(2, 101, 1_000);
+    let mut first = scan_once(&refresh, &ledger, &daemon).await;
+    first.new_transfers = vec![
+        DetectedTransfer {
+            block_height: shekyl_types::BlockHeight::from_raw(12),
+            output: survivor(),
+        },
+        DetectedTransfer {
+            block_height: shekyl_types::BlockHeight::from_raw(15),
+            output: orphan,
+        },
+    ];
+    merge(&mut ledger, first).expect("the scan above the anchor merges");
+    assert_eq!(ledger.transfers().len(), 2);
+
+    daemon.replace_chain_from(FORK, tail_b.clone());
+    let mut rescan = scan_once(&refresh, &ledger, &daemon).await;
+    assert_eq!(
+        rescan.reorg_rewind.map(|rewind| rewind.fork_height),
+        Some(shekyl_types::BlockHeight::ZERO),
+        "the walk ran off the anchor's record, so the rescan starts at genesis"
+    );
+    assert_eq!(
+        rescan.processed_height_range,
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(TIP + 1)
+    );
+    assert_eq!(rescan.parent_hash, None, "genesis has no parent");
+    rescan.new_transfers = vec![DetectedTransfer {
+        block_height: shekyl_types::BlockHeight::from_raw(13),
+        output: survivor(),
+    }];
+    merge(&mut ledger, rescan).expect("the rescan from genesis merges");
+
+    let kept: Vec<(u64, u64)> = ledger
+        .transfers()
+        .iter()
+        .map(|td| (td.block_height.to_raw(), td.global_output_index.to_raw()))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![(13, 100)],
+        "the re-mined output is kept at its new height; the orphaned one is gone"
+    );
+    assert_eq!(
+        ledger.block_hash_at(shekyl_types::BlockHeight::from_raw(FORK)),
+        Some(&tail_b[0].block.hash()),
+        "block 5 is chain B's"
+    );
+    assert_eq!(
+        ledger.tip.map(|tip| tip.tip_hash),
+        tail_b.last().map(|block| block.block.hash()),
+        "the ledger follows chain B to its tip"
     );
 }
 
@@ -538,7 +800,7 @@ async fn two_reorgs_in_one_attempt_are_both_detected_never_spliced() {
     // Chain C: forks off chain B at FORK2 with a distinct nonce, so it
     // diverges from B (not a reproduction of it) at and above FORK2.
     let tail_c = divergent_tail_nonce(&chain_b, FORK2, TIP, 2);
-    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].block.hash();
+    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].clone();
 
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
     // Queue both reorgs; they fire in FIFO order as their triggers are served
@@ -546,7 +808,7 @@ async fn two_reorgs_in_one_attempt_are_both_detected_never_spliced() {
     daemon.replace_chain_after_fetch(TRIGGER1, FORK1, tail_b.clone());
     daemon.replace_chain_after_fetch(TRIGGER2, FORK2, tail_c.clone());
 
-    let snapshot = snapshot_at_anchor(SYNCED, anchor);
+    let snapshot = snapshot_at_anchor(&anchor, SYNCED);
     let sink = AssertionSink::new();
     let cancel = CancellationToken::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -622,7 +884,7 @@ async fn reorg_past_the_rewind_budget_aborts_as_reorg_storm() {
 
     let refresh = make_local_refresh();
     let chain_a = linear_chain(TIP);
-    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].block.hash();
+    let anchor = chain_a[usize::try_from(SYNCED).unwrap()].clone();
 
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
     // Script MAX + 1 reorgs, each a distinct-nonce tail off the same
@@ -642,7 +904,7 @@ async fn reorg_past_the_rewind_budget_aborts_as_reorg_storm() {
     let (progress_tx, _progress_rx) = fresh_progress_channel();
     let outcome = refresh
         .produce_scan_result(
-            snapshot_at_anchor(SYNCED, anchor),
+            snapshot_at_anchor(&anchor, SYNCED),
             &daemon,
             RefreshOptions::default(),
             CancellationToken::new(),
@@ -717,9 +979,10 @@ async fn produce_scan_respects_birthday_floor_when_ledger_anchored() {
         .expect("ViewMaterial::try_from_keys against deterministic test blob");
     let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(FLOOR));
     let chain = linear_chain(TIP);
-    let parent_at_999 = chain[usize::try_from(FLOOR - 1).unwrap()].block.hash();
+    let anchor = chain[usize::try_from(FLOOR - 1).unwrap()].clone();
+    let parent_at_999 = anchor.block.hash();
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain);
-    let snapshot = snapshot_at_anchor(FLOOR - 1, parent_at_999);
+    let snapshot = snapshot_at_anchor(&anchor, FLOOR - 1);
     let sink = AssertionSink::new();
     let cancel = CancellationToken::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();
@@ -764,9 +1027,9 @@ async fn produce_scan_floor_noop_when_synced_past_birthday() {
         .expect("ViewMaterial::try_from_keys against deterministic test blob");
     let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::from_raw(FLOOR));
     let chain = linear_chain(TIP);
-    let parent = chain[usize::try_from(SYNCED).unwrap()].block.hash();
+    let anchor = chain[usize::try_from(SYNCED).unwrap()].clone();
     let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain);
-    let snapshot = snapshot_at_anchor(SYNCED, parent);
+    let snapshot = snapshot_at_anchor(&anchor, SYNCED);
     let sink = AssertionSink::new();
     let cancel = CancellationToken::new();
     let (progress_tx, _progress_rx) = fresh_progress_channel();

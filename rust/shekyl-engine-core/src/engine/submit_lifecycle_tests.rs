@@ -170,8 +170,8 @@ impl WatchdogHost for StubHost {
         self.state.lock().unwrap().held.clone()
     }
 
-    fn synced_height(&self) -> BlockHeight {
-        BlockHeight::from_raw(self.state.lock().unwrap().synced)
+    fn synced_height(&self) -> Option<BlockHeight> {
+        Some(BlockHeight::from_raw(self.state.lock().unwrap().synced))
     }
 
     fn block_hash_at(&self, height: BlockHeight) -> Option<shekyl_types::BlockHash> {

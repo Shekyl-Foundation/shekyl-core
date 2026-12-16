@@ -62,12 +62,14 @@ use crate::recon::{
     assemble_leaf_stream, collect_block_leaves, extract_leaf_commitments, root_from_scalars,
     TxOutputs,
 };
-use crate::store::{LeafStore, PostureDeclaration, SegmentPin, StoreError, StoreOpenFault};
+use crate::store::{
+    BlockRecord, LeafStore, PostureDeclaration, SegmentPin, StoreError, StoreOpenFault,
+};
 use shekyl_types::TxHash;
 
 use crate::types::{
-    BlockHeight, CommitmentBytes, CurveTreeRoot, Gindex, LeafEntry, OneTimePubkey, OutputIdentity,
-    ReferenceBlock, TargetKind,
+    BlockHash, BlockHeight, CommitmentBytes, CurveTreeRoot, Gindex, LeafEntry, OneTimePubkey,
+    OutputIdentity, ReferenceBlock, TargetKind,
 };
 
 mod capture;
@@ -125,6 +127,12 @@ pub struct TxLeafInputs<'a> {
 pub struct BlockLeaves<'a> {
     /// Block height.
     pub height: BlockHeight,
+    /// The block's hash, which the store records as the tree's chain.
+    pub hash: BlockHash,
+    /// The hash of the block below, from this block's header; `None` exactly
+    /// at genesis, which has no parent. Checked against the hash the tree
+    /// recorded at `height - 1`, so the record is one chain.
+    pub previous: Option<BlockHash>,
     /// Transactions in block order (coinbase first).
     pub txs: &'a [TxLeafInputs<'a>],
 }
@@ -363,6 +371,32 @@ pub enum ClientError {
         /// Height required to continue the replay (`0` on the first block).
         expected: BlockHeight,
     },
+    /// The block does not build on the block the tree holds below it: its
+    /// header names a different parent than the hash the tree recorded at
+    /// `height - 1`. The chain moved under the ingest (a reorg between the
+    /// block the tree took and this one), so the tree would hold two chains.
+    /// Refused before anything is written.
+    ParentNotOnTreeChain {
+        /// Height of the refused block.
+        height: BlockHeight,
+        /// The hash the tree recorded at `height - 1`.
+        recorded: BlockHash,
+        /// The parent the block's header names.
+        previous: BlockHash,
+    },
+    /// The block's parent does not match its height: a block above genesis
+    /// named no parent, or genesis named one. A producer-contract fault.
+    ParentShape {
+        /// Height of the refused block.
+        height: BlockHeight,
+    },
+    /// The store has no hash at a height within the finality depth of the
+    /// tip, though every ingest records one and keeps it that long. The
+    /// store is not one this build wrote.
+    HashUnrecorded {
+        /// Height whose hash is missing.
+        height: BlockHeight,
+    },
     /// A root was requested at a reference height beyond the ingested chain
     /// tip. The client can only reproduce roots for the chain it has replayed
     /// (production reference blocks sit `REFERENCE_BLOCK_MIN_AGE` *behind*
@@ -505,7 +539,8 @@ impl ClientError {
             | ClientError::CaptureIdentitiesIncomplete { .. } => StoreOpenFault::Unsupported,
             ClientError::ResumeFromCorruptStore { .. }
             | ClientError::Frontier { .. }
-            | ClientError::SnapshotLeafCountMismatch { .. } => StoreOpenFault::Corrupt,
+            | ClientError::SnapshotLeafCountMismatch { .. }
+            | ClientError::HashUnrecorded { .. } => StoreOpenFault::Corrupt,
             // Not `Corrupt`: that fault's stated remedy is *delete the
             // store and let the wallet rebuild it*, and drift is the
             // client's in-memory positions disagreeing with the canonical
@@ -529,6 +564,8 @@ impl ClientError {
             | ClientError::IdentityMismatch { .. }
             | ClientError::TooManyInputs { .. }
             | ClientError::NonConsecutiveBlockHeight { .. }
+            | ClientError::ParentNotOnTreeChain { .. }
+            | ClientError::ParentShape { .. }
             | ClientError::ReferenceBeyondIngestedTip { .. }
             | ClientError::Poisoned
             | ClientError::LeafEntries { .. }
@@ -1312,6 +1349,36 @@ impl CurveTreeClient {
         Ok(())
     }
 
+    /// The block builds on the block the tree holds below it.
+    ///
+    /// The store records the hash of every block ingested, so the record is
+    /// one chain only if each block names the last one as its parent. A
+    /// block that does not would leave the tree holding two chains, which
+    /// its roots cannot show until the differing outputs drain.
+    fn check_parent(&self, block: &BlockLeaves<'_>) -> Result<(), ClientError> {
+        let below = block
+            .height
+            .checked_sub_count(shekyl_types::BlockCount::ONE);
+        let (below, previous) = match (below, block.previous) {
+            (None, None) => return Ok(()),
+            (Some(below), Some(previous)) => (below, previous),
+            (None, Some(_)) | (Some(_), None) => {
+                return Err(ClientError::ParentShape {
+                    height: block.height,
+                })
+            }
+        };
+        let recorded = self.block_hash_at(below)?;
+        if recorded != previous {
+            return Err(ClientError::ParentNotOnTreeChain {
+                height: block.height,
+                recorded,
+                previous,
+            });
+        }
+        Ok(())
+    }
+
     /// Fail fast if the client was poisoned by a partially-applied
     /// [`Self::rollback_to_fork`]. See that method's poison contract.
     fn ensure_live(&self) -> Result<(), ClientError> {
@@ -1352,6 +1419,7 @@ impl CurveTreeClient {
                 expected,
             });
         }
+        self.check_parent(&block)?;
 
         // Resolve each output's published leaf commitment from the tx's
         // `0x07` payload, then collect leaves. `identities` is kept alive
@@ -1446,7 +1514,10 @@ impl CurveTreeClient {
             &new_leaves,
             &removed,
             block.height,
-            &snapshot,
+            BlockRecord {
+                hash: block.hash,
+                frontier_snapshot: &snapshot,
+            },
             &captured.rows,
         )?;
 
@@ -1557,6 +1628,23 @@ impl CurveTreeClient {
             .range(..=through)
             .map(|(_, indices)| u64::try_from(indices.len()).expect("bucket fits u64"))
             .sum()
+    }
+
+    /// The hash of the block the tree ingested at `height`.
+    ///
+    /// The store keeps a hash for every height within the finality depth of
+    /// the tip ([`LeafStore::block_hash_at`]), so the caller asks only for
+    /// such a height, deciding by height first; a height the tree never
+    /// reached or has let go is a different question with its own answer.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::HashUnrecorded`] when the store has no hash at
+    /// `height`, and [`ClientError::Store`] on a store read failure.
+    pub fn block_hash_at(&self, height: BlockHeight) -> Result<BlockHash, ClientError> {
+        self.store
+            .block_hash_at(height)?
+            .ok_or(ClientError::HashUnrecorded { height })
     }
 
     /// The last block height passed to [`Self::ingest_block`] — or rebuilt by
@@ -1907,8 +1995,8 @@ pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod tests {
     use super::test_fixtures::{
-        coinbase_block, ingest_coinbase_blocks, ingest_outputs_at, leaf_blob_at, leaf_entry_at,
-        leaves_pairwise_distinct, raw_output_at, raw_outputs_at,
+        chain_block, coinbase_block, ingest_coinbase_blocks, ingest_outputs_at, leaf_blob_at,
+        leaf_entry_at, leaves_pairwise_distinct, raw_output_at, raw_outputs_at,
     };
     use super::*;
     use crate::recon::{
@@ -1959,10 +2047,7 @@ mod tests {
                 },
             ];
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(height),
-                    txs: &txs,
-                })
+                .ingest_block(chain_block(BlockHeight::from_raw(height), &txs))
                 .unwrap();
         }
         let mut widest = 0;
@@ -1986,14 +2071,8 @@ mod tests {
         let outs = raw_outputs_at(0, 1);
         let blob = leaf_blob_at(0, 1);
         let txs = coinbase_block(&outs, &blob);
-        let block0 = BlockLeaves {
-            height: BlockHeight::from_raw(0),
-            txs: &txs,
-        };
-        let block1 = BlockLeaves {
-            height: BlockHeight::from_raw(1),
-            txs: &txs,
-        };
+        let block0 = chain_block(BlockHeight::from_raw(0), &txs);
+        let block1 = chain_block(BlockHeight::from_raw(1), &txs);
         let mut client = CurveTreeClient::new();
 
         assert!(matches!(
@@ -2011,10 +2090,7 @@ mod tests {
                     && expected == BlockHeight::from_raw(1)
         ));
         assert!(matches!(
-            client.ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(2),
-                txs: &txs,
-            }),
+            client.ingest_block(chain_block(BlockHeight::from_raw(2), &txs)),
             Err(ClientError::NonConsecutiveBlockHeight { got, expected })
                 if got == BlockHeight::from_raw(2)
                     && expected == BlockHeight::from_raw(1)
@@ -2121,10 +2197,7 @@ mod tests {
                 },
             ];
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(height),
-                    txs: &txs,
-                })
+                .ingest_block(chain_block(BlockHeight::from_raw(height), &txs))
                 .unwrap();
         }
         for reference in 0..=100u64 {
@@ -2172,16 +2245,10 @@ mod tests {
         ];
         let mut client = CurveTreeClient::new();
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(0),
-                txs: &txs0,
-            })
+            .ingest_block(chain_block(BlockHeight::from_raw(0), &txs0))
             .unwrap();
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(1),
-                txs: &txs1,
-            })
+            .ingest_block(chain_block(BlockHeight::from_raw(1), &txs1))
             .unwrap();
         ingest_coinbase_blocks(&mut client, 2, 62);
 
@@ -2254,14 +2321,8 @@ mod tests {
         let txs0 = coinbase_block(&outs0, &blob0);
         let txs1 = coinbase_block(&outs1, &blob1);
         let blocks = [
-            BlockLeaves {
-                height: BlockHeight::from_raw(0),
-                txs: &txs0,
-            },
-            BlockLeaves {
-                height: BlockHeight::from_raw(1),
-                txs: &txs1,
-            },
+            chain_block(BlockHeight::from_raw(0), &txs0),
+            chain_block(BlockHeight::from_raw(1), &txs1),
         ];
         let client = CurveTreeClient::from_blocks(&blocks).unwrap();
         assert_eq!(client.next_gindex, 2, "two coinbases consume indices 0,1");
@@ -2281,10 +2342,7 @@ mod tests {
         let txs = coinbase_block(&outs, &blob);
         let mut client = CurveTreeClient::new();
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(0),
-                txs: &txs,
-            })
+            .ingest_block(chain_block(BlockHeight::from_raw(0), &txs))
             .unwrap();
         assert_eq!(client.entries.len(), 1);
         let cm_x = shekyl_fcmp::tree::ed25519_point_to_selene_scalar(&cm)
@@ -2301,11 +2359,8 @@ mod tests {
         let outs = [other, raw_output_at(0, 1)];
         let blob = leaf_blob_at(0, 2); // one entry per vout
         let txs = coinbase_block(&outs, &blob);
-        let client = CurveTreeClient::from_blocks(&[BlockLeaves {
-            height: BlockHeight::from_raw(0),
-            txs: &txs,
-        }])
-        .unwrap();
+        let client =
+            CurveTreeClient::from_blocks(&[chain_block(BlockHeight::from_raw(0), &txs)]).unwrap();
         assert_eq!(client.next_gindex, 2, "both vouts consume an index");
         assert_eq!(client.entries.len(), 1, "only the valid output is a leaf");
         assert_eq!(client.entries[0].gindex, Gindex::from_raw(1));
@@ -2454,10 +2509,7 @@ mod tests {
             client.rollback_to_fork(BlockHeight::from_raw(3)),
             Err(ClientError::Poisoned)
         ));
-        let block = BlockLeaves {
-            height: BlockHeight::from_raw(6),
-            txs: &[],
-        };
+        let block = chain_block(BlockHeight::from_raw(6), &[]);
         assert!(matches!(
             client.ingest_block(block),
             Err(ClientError::Poisoned)
@@ -2502,6 +2554,63 @@ mod tests {
         assert_eq!(client.ingested_tip_height(), Some(BlockHeight::from_raw(2)));
     }
 
+    /// A block whose header names a parent other than the block the tree
+    /// holds below it is refused before anything is written, and the block
+    /// that does build on the tree then ingests. The record of the chain the
+    /// tree was built from stays one chain.
+    #[test]
+    fn a_block_off_the_tree_chain_is_refused_and_leaves_the_tree() {
+        let mut client = CurveTreeClient::new();
+        client
+            .ingest_block(chain_block(BlockHeight::ZERO, &[]))
+            .unwrap();
+        client
+            .ingest_block(chain_block(BlockHeight::from_raw(1), &[]))
+            .unwrap();
+        let other = BlockHash::from_bytes([0xEE; 32]);
+        let mut moved = chain_block(BlockHeight::from_raw(2), &[]);
+        moved.previous = Some(other);
+        let err = client
+            .ingest_block(moved)
+            .expect_err("off the tree's chain");
+        assert!(
+            matches!(
+                err,
+                ClientError::ParentNotOnTreeChain { height, recorded, previous }
+                    if height == BlockHeight::from_raw(2)
+                        && recorded == chain_block(BlockHeight::from_raw(1), &[]).hash
+                        && previous == other
+            ),
+            "got {err:?}"
+        );
+        assert_eq!(client.ingested_tip_height(), Some(BlockHeight::from_raw(1)));
+        client
+            .ingest_block(chain_block(BlockHeight::from_raw(2), &[]))
+            .expect("the block on the tree's chain ingests");
+    }
+
+    /// Genesis names no parent and every other block names one; a block
+    /// that does not fit its height is a producer fault.
+    #[test]
+    fn a_parent_that_does_not_fit_the_height_is_refused() {
+        let mut client = CurveTreeClient::new();
+        let mut genesis = chain_block(BlockHeight::ZERO, &[]);
+        genesis.previous = Some(BlockHash::from_bytes([0xEE; 32]));
+        assert!(matches!(
+            client.ingest_block(genesis),
+            Err(ClientError::ParentShape { height }) if height == BlockHeight::ZERO
+        ));
+        client
+            .ingest_block(chain_block(BlockHeight::ZERO, &[]))
+            .unwrap();
+        let mut orphan = chain_block(BlockHeight::from_raw(1), &[]);
+        orphan.previous = None;
+        assert!(matches!(
+            client.ingest_block(orphan),
+            Err(ClientError::ParentShape { height }) if height == BlockHeight::from_raw(1)
+        ));
+    }
+
     #[test]
     fn rollback_to_genesis_keeps_genesis_and_accepts_height_one() {
         let mut client = CurveTreeClient::new();
@@ -2534,14 +2643,8 @@ mod tests {
         let blob1 = leaf_blob_at(1, 2);
         let txs1 = coinbase_block(&out1, &blob1);
         let blocks = [
-            BlockLeaves {
-                height: BlockHeight::from_raw(0),
-                txs: &txs0,
-            },
-            BlockLeaves {
-                height: BlockHeight::from_raw(1),
-                txs: &txs1,
-            },
+            chain_block(BlockHeight::from_raw(0), &txs0),
+            chain_block(BlockHeight::from_raw(1), &txs1),
         ];
         let from_blocks = CurveTreeClient::from_blocks(&blocks).unwrap();
         let mut explicit = CurveTreeClient::new();
@@ -2855,10 +2958,7 @@ mod tests {
         let blob = leaf_blob_at(0, 1);
         let genesis_txs = coinbase_block(&outs, &blob);
         assert!(matches!(
-            resumed.ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(0),
-                txs: &genesis_txs,
-            }),
+            resumed.ingest_block(chain_block(BlockHeight::from_raw(0), &genesis_txs)),
             Err(ClientError::NonConsecutiveBlockHeight { got, expected })
                 if got == BlockHeight::from_raw(0)
                     && expected == BlockHeight::from_raw(71)

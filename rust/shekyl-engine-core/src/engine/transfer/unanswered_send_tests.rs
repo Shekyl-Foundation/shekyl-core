@@ -26,11 +26,20 @@ pub(super) fn merge_blocks_to(
 
     let mut guard = ledger.write();
     let state = &mut *guard;
-    let from = state.ledger.ledger.height().to_raw() + 1;
-    let parent = state
+    let from = state
         .ledger
         .ledger
-        .block_hash_at(BlockHeight::from_raw(from - 1))
+        .next_scan_height()
+        .expect("a test ledger's tip is below the last height")
+        .to_raw();
+    let parent = from
+        .checked_sub(1)
+        .and_then(|parent| {
+            state
+                .ledger
+                .ledger
+                .block_hash_at(BlockHeight::from_raw(parent))
+        })
         .copied();
     let mut result = crate::scan::ScanResult::empty_at(BlockHeight::from_raw(from), parent);
     result.processed_height_range = BlockHeight::from_raw(from)..BlockHeight::from_raw(to + 1);

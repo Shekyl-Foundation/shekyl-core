@@ -13,14 +13,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use shekyl_curve_tree::{ClientError, OwnershipSync};
-use shekyl_types::{BlockCount, BlockHeight, CurveTreeRoot};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, CurveTreeRoot};
 
 use crate::{
     engine::{
-        curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError},
+        curve_tree_actor::{BlockLink, CurveTreeHandle, CurveTreeHandleError},
         curve_tree_decode,
         ownership::{curve_tree_offer, OwnedSet},
-        reorg_finality::{overlap_disagreed, overlap_record_ended, rollback_past_finality},
+        reorg_finality::{overlap_disagreed, rollback_past_finality},
         traits::DaemonEngine,
         CurveTreeIngestFault, RefreshError,
     },
@@ -53,6 +53,12 @@ pub(in crate::engine) fn map_curve_tree_handle_error(err: &CurveTreeHandleError)
         // apart from a generic client rejection.
         CurveTreeHandleError::Client(ClientError::RootMismatch { .. }) => {
             CurveTreeIngestFault::RootMismatch.into()
+        }
+        // A backfilled block does not build on the block the tree holds below
+        // it: the daemon's chain moved between two fetches. Not a lying
+        // daemon, and not terminal: the next refresh scans the moved chain.
+        CurveTreeHandleError::Client(ClientError::ParentNotOnTreeChain { .. }) => {
+            CurveTreeIngestFault::ChainMoved.into()
         }
         CurveTreeHandleError::Client(_) => CurveTreeIngestFault::ClientRejected.into(),
     }
@@ -117,22 +123,122 @@ pub(in crate::engine) fn index_block_leaves(
     Ok(map)
 }
 
-/// The tree already holds a height this scan just verified.
+/// The chain a scan result claims, by height: the parent its first block
+/// builds on and the hash of every block it scanned.
 ///
-/// One shared root that matches means the tree is this chain; the append
-/// loop then ingests only the suffix above the tip. A mismatch walks down
-/// the scanned roots. A common ancestor inside `W` is rolled back so the
-/// loop re-ingests the suffix. Past `W`, or a scan that runs out of roots
-/// first, refuses and does not modify the tree.
-async fn reconcile_overlapping_tree(
-    curve_tree: &CurveTreeHandle,
-    producer_roots: &BTreeMap<BlockHeight, CurveTreeRoot>,
-    range_start: BlockHeight,
-    range_end: BlockHeight,
-) -> Result<(), RefreshError> {
-    if range_end <= range_start {
-        return Ok(());
+/// The tree checks two things against it. The overlap reconcile compares the
+/// hashes the tree recorded with these, and every block the loop ingests from
+/// the scanned range names its parent from here, which the tree checks
+/// against the block it holds below.
+struct ClaimedChain {
+    /// `range_start - 1` and the hash there; `None` for a scan from genesis.
+    parent: Option<(BlockHeight, BlockHash)>,
+    /// One hash per scanned height.
+    hashes: BTreeMap<BlockHeight, BlockHash>,
+}
+
+impl ClaimedChain {
+    /// Index the result's hashes, refusing a repeated height and a parent
+    /// that does not fit the range: a scan above genesis builds on a parent,
+    /// and a scan from genesis builds on none.
+    fn of(result: &ScanResult) -> Result<Self, RefreshError> {
+        let start = result.processed_height_range.start;
+        let parent = match (start.checked_sub_count(BlockCount::ONE), result.parent_hash) {
+            (Some(below), Some(hash)) => Some((below, hash)),
+            (None, None) => None,
+            (Some(_), None) => {
+                return Err(RefreshError::MalformedScanResult {
+                    reason: "parent_hash missing for a scan above genesis",
+                })
+            }
+            (None, Some(_)) => {
+                return Err(RefreshError::MalformedScanResult {
+                    reason: "parent_hash present for a scan from genesis",
+                })
+            }
+        };
+        let mut hashes = BTreeMap::new();
+        for (height, hash) in &result.block_hashes {
+            if hashes.insert(*height, *hash).is_some() {
+                return Err(RefreshError::MalformedScanResult {
+                    reason: "block_hashes contains duplicate height",
+                });
+            }
+        }
+        Ok(Self { parent, hashes })
     }
+
+    /// The lowest height the scan names a hash for.
+    fn bottom(&self, range_start: BlockHeight) -> BlockHeight {
+        self.parent.map_or(range_start, |(below, _)| below)
+    }
+
+    /// The highest height the scan names a hash for, or `None` when it names
+    /// none: an empty scan from genesis.
+    fn top(&self) -> Option<BlockHeight> {
+        self.hashes
+            .last_key_value()
+            .map(|(height, _)| *height)
+            .or(self.parent.map(|(below, _)| below))
+    }
+
+    /// The hash the scan names at `height`, a height between
+    /// [`Self::bottom`] and [`Self::top`].
+    fn at(&self, height: BlockHeight) -> Result<BlockHash, RefreshError> {
+        match self.parent {
+            Some((below, hash)) if below == height => Ok(hash),
+            _ => self
+                .hashes
+                .get(&height)
+                .copied()
+                .ok_or(RefreshError::MalformedScanResult {
+                    reason: "block_hashes missing a height in processed_height_range",
+                }),
+        }
+    }
+
+    /// Where the block the scan names at `height` sits on the chain.
+    fn link(&self, height: BlockHeight) -> Result<BlockLink, RefreshError> {
+        Ok(BlockLink {
+            height,
+            hash: self.at(height)?,
+            previous: height
+                .checked_sub_count(BlockCount::ONE)
+                .map(|below| self.at(below))
+                .transpose()?,
+        })
+    }
+}
+
+/// The tree already holds a height this scan names.
+///
+/// The tree records the hash of each block it ingests, so agreement at a
+/// height means the same block, and by the tree's parent check the same
+/// chain below it. Agreement at the highest height both hold leaves the tree
+/// as it is, including anything it holds above the scan. A disagreement walks
+/// down: through the scan's hashes, then below the scan through the daemon's
+/// blocks, each of which must hash to the parent the block above it names
+/// ([`daemon_parent`]). The first height that agrees is the fork's parent,
+/// and the tree rolls back to it; the ingest loop's backfill then supplies
+/// the blocks from there to the scan's start, each through the tree's parent
+/// check. The walk is bounded by `W`: past it the reconcile refuses with
+/// [`RefreshError::ReorgDeeperThanFinality`] and does not modify the tree,
+/// and that is the only reason it gives that refusal. A tree whose genesis
+/// disagrees inside `W` was built on another chain
+/// ([`CurveTreeIngestFault::OtherChain`]).
+///
+/// A height more than `W` below the tree's tip is final on the tree, which
+/// keeps no hash for it: the scan is behind a tree it cannot reorg, and the
+/// loop ingests nothing until the scan comes within `W` of the tip.
+async fn reconcile_overlapping_tree<D: DaemonEngine>(
+    curve_tree: &CurveTreeHandle,
+    daemon: &D,
+    claimed: &ClaimedChain,
+    range_start: BlockHeight,
+) -> Result<(), RefreshError> {
+    let Some(top) = claimed.top() else {
+        return Ok(());
+    };
     let Some(tip) = curve_tree
         .ingested_tip_height()
         .await
@@ -140,26 +246,30 @@ async fn reconcile_overlapping_tree(
     else {
         return Ok(());
     };
-    if tip < range_start {
+    let bottom = claimed.bottom(range_start);
+    if tip < bottom {
         return Ok(());
     }
-    let last_scanned = range_end - BlockCount::ONE;
-    let mut height = if tip < last_scanned {
-        tip
-    } else {
-        last_scanned
-    };
-    if roots_agree(curve_tree, height, root_at(producer_roots, height)?).await? {
+    let mut height = if tip < top { tip } else { top };
+    if rollback_past_finality(tip, height).is_some() {
+        return Ok(());
+    }
+    let mut expected = claimed.at(height)?;
+    if hashes_agree(curve_tree, height, expected).await? {
         return Ok(());
     }
     loop {
-        let parent = overlap_disagreed(tip, height)
-            .map_err(|stop| RefreshError::ReorgDeeperThanFinality { stop })?;
-        let Some(expected) = producer_roots.get(&parent).copied() else {
-            let stop = overlap_record_ended(tip, height);
-            return Err(RefreshError::ReorgDeeperThanFinality { stop });
+        let Some(parent) = overlap_disagreed(tip, height)
+            .map_err(|stop| RefreshError::ReorgDeeperThanFinality { stop })?
+        else {
+            return Err(CurveTreeIngestFault::OtherChain.into());
         };
-        if roots_agree(curve_tree, parent, expected).await? {
+        let named = if parent >= bottom {
+            claimed.at(parent)?
+        } else {
+            daemon_parent(daemon, height, expected).await?
+        };
+        if hashes_agree(curve_tree, parent, named).await? {
             curve_tree
                 .rollback_to_fork(parent)
                 .await
@@ -167,51 +277,43 @@ async fn reconcile_overlapping_tree(
             return Ok(());
         }
         height = parent;
+        expected = named;
     }
 }
 
-/// The producer's header root for a height inside the scanned range.
-fn root_at(
-    producer_roots: &BTreeMap<BlockHeight, CurveTreeRoot>,
+/// Below the scan, the daemon's chain names the parent: its block at
+/// `height` must be the block the walk expects there (the scan's parent, or
+/// the parent the block above named), and its header names the block below.
+/// A block that is not the expected one means the daemon's chain moved since
+/// the scan read it.
+async fn daemon_parent<D: DaemonEngine>(
+    daemon: &D,
     height: BlockHeight,
-) -> Result<CurveTreeRoot, RefreshError> {
-    producer_roots
-        .get(&height)
-        .copied()
-        .ok_or(RefreshError::MalformedScanResult {
-            reason: "block_curve_tree_roots missing a height the tree already holds",
-        })
+    expected: BlockHash,
+) -> Result<BlockHash, RefreshError> {
+    let number = usize::try_from(height.to_raw())
+        .map_err(|_| CurveTreeIngestFault::BackfillHeightOverflow)?;
+    let block = daemon
+        .fetch_scannable_block(number)
+        .await
+        .map_err(|e| RefreshError::Io(e.into()))?;
+    if block.block.hash() != expected {
+        return Err(CurveTreeIngestFault::ChainMoved.into());
+    }
+    Ok(block.block.header.previous)
 }
 
-/// Whether the tree's root at `height` is the scan's root.
-async fn roots_agree(
+/// Whether the tree's block at `height` is the scan's.
+async fn hashes_agree(
     curve_tree: &CurveTreeHandle,
     height: BlockHeight,
-    expected: CurveTreeRoot,
+    claimed: BlockHash,
 ) -> Result<bool, RefreshError> {
-    let (got, _) = curve_tree
-        .reference_root_and_depth(height)
+    let recorded = curve_tree
+        .block_hash_at(height)
         .await
         .map_err(|e| map_curve_tree_handle_error(&e))?;
-    Ok(got == expected.to_bytes())
-}
-
-/// Reject a reorg `fork_height` of 0 as a producer-contract violation.
-///
-/// `fork_height` is the *first divergent* height; genesis (height 0) is the
-/// universal common ancestor and can never be orphaned, so the honest producer
-/// never emits 0 (`find_fork_point` bottoms out at `Ok(1)`). A 0 reaching here
-/// is a malformed/hostile [`ScanResult`] (O5): left unchecked it silently
-/// rewinds the *entire* tree (`keep = fork_height - 1` underflowing to genesis)
-/// or wipes the whole ledger ([`LedgerIndexes::handle_reorg`](shekyl_engine_state::LedgerIndexes::handle_reorg) drops state
-/// at-and-above 0). Surface it loudly instead of absorbing it.
-pub(super) fn validate_reorg_fork_height(fork_height: BlockHeight) -> Result<(), RefreshError> {
-    if fork_height.is_zero() {
-        return Err(RefreshError::MalformedScanResult {
-            reason: "reorg fork_height of 0 would orphan genesis",
-        });
-    }
-    Ok(())
+    Ok(recorded == claimed)
 }
 
 pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
@@ -250,43 +352,40 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
         }
     }
 
-    // Reorg: drop the orphaned suffix so the cursor-driven loop re-ingests
-    // the new fork. `fork_height` is the first divergent height (validated
-    // ≥ 1 below), so the last common height to keep is `fork_height - 1`.
-    // Only roll back when the tree holds blocks at or above the fork — a tree
-    // still climbing below it has nothing to drop (R3-Q6).
-    if let Some(rewind) = result.reorg_rewind.as_ref() {
-        // Well-formedness first: it is pure, and a fork of 0 must not
-        // spend a tip read. `keep` is the height retained — one definition,
-        // shared with the finality comparison below.
-        validate_reorg_fork_height(rewind.fork_height)?;
-        let keep = rewind.fork_height - BlockCount::ONE;
+    let claimed = ClaimedChain::of(result)?;
+
+    // A reorg the tree cannot follow inside `W` refuses before anything
+    // moves (C7). The reconcile below rolls the tree back for every reorg it
+    // can see, a rewind's included: the scan restarts at the fork, so the
+    // block the rewind keeps is the scan's parent. What the reconcile cannot
+    // see is a fork below a tree it is more than `W` behind, where the tree
+    // keeps no hashes; the rewind names that fork, and this refuses it. The
+    // tree can be ahead of the ledger (ack-before-commit, a rescan that
+    // cleared the ledger, birthday backfill). A hostile result and a tree
+    // that is simply ahead are not distinguishable here, and a wrong tree is
+    // the worse outcome, so both refuse. A rewind to genesis keeps nothing
+    // below its fork and is only produced on a chain inside `W`.
+    let rewind_keep = result
+        .reorg_rewind
+        .as_ref()
+        .and_then(|rewind| rewind.fork_height.checked_sub_count(BlockCount::ONE));
+    if let Some(keep) = rewind_keep {
         if let Some(tip) = curve_tree
             .ingested_tip_height()
             .await
             .map_err(|e| map_curve_tree_handle_error(&e))?
         {
-            // Same comparison the producer walk uses, against the tree tip.
-            // The tree can be ahead of the ledger (ack-before-commit, a
-            // rescan that cleared the ledger, birthday backfill). A hostile
-            // result and a tree that is simply ahead are not distinguishable
-            // here, and a wrong tree is the worse outcome, so both refuse.
             if let Some(stop) = rollback_past_finality(tip, keep) {
                 return Err(RefreshError::ReorgDeeperThanFinality { stop });
-            } else if tip > keep {
-                curve_tree
-                    .rollback_to_fork(keep)
-                    .await
-                    .map_err(|e| map_curve_tree_handle_error(&e))?;
             }
         }
     }
 
-    // A rescan clears the ledger and scans the chain without a rewind. The
-    // tree file is still the previous one. A height both already hold has to
-    // agree, or the append loop below would treat an orphaned fork as caught
-    // up and leave it in place.
-    reconcile_overlapping_tree(curve_tree, &producer_roots, range_start, range_end).await?;
+    // The tree may already hold heights this scan names: after a reorg, a
+    // rescan that cleared the ledger, or a tree that is ahead. A height both
+    // hold has to be the same block, or the append loop below would treat an
+    // orphaned fork as caught up and leave it in place.
+    reconcile_overlapping_tree(curve_tree, daemon, &claimed, range_start).await?;
 
     // Ownership: after any rollback, before the first fold (`ownership.rs`).
     // Returned, because what it cost is the only evidence of when it ran.
@@ -312,7 +411,7 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
 
         // Acquire the block's leaves and the header root the §3.3 verify must
         // match. Both branches yield the pair so the verify below is uniform.
-        let (leaves, expected_root) = if next < range_start {
+        let (link, leaves, expected_root) = if next < range_start {
             // Genesis/birthday backfill: tree-only daemon fetch + decode.
             let number = usize::try_from(next.to_raw())
                 .map_err(|_| CurveTreeIngestFault::BackfillHeightOverflow)?;
@@ -324,12 +423,23 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
                 curve_tree_decode::decode_block_leaves(&block)
                     .map_err(|_| CurveTreeIngestFault::BackfillBlockUndecodable)?,
             );
+            // The block names its own place: its hash, and the parent its
+            // header builds on. The tree refuses it if that parent is not the
+            // block it holds below, which is how a chain that moved between
+            // two backfill fetches is caught.
+            let link = BlockLink {
+                height: next,
+                hash: block.block.hash(),
+                previous: next
+                    .checked_sub_count(BlockCount::ONE)
+                    .map(|_| block.block.header.previous),
+            };
             // Backfill heights are below the producer's scanned range, so their
             // header root is not in `producer_roots`; take it from the
             // daemon-fetched block. The §3.3 verify still gates it: a daemon
             // serving leaves that don't reconstruct to its own header root
             // fails loudly below.
-            (leaves, block.block.header.curve_tree_root)
+            (link, leaves, block.block.header.curve_tree_root)
         } else {
             // Producer range: reuse the materialized leaves (no re-fetch).
             // `Arc::clone` is a refcount bump, not a deep copy, and crucially
@@ -351,11 +461,11 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
                     .ok_or(RefreshError::MalformedScanResult {
                         reason: "block_curve_tree_roots missing a height in processed_height_range",
                     })?;
-            (leaves, expected_root)
+            (claimed.link(next)?, leaves, expected_root)
         };
 
         curve_tree
-            .ingest(next, leaves)
+            .ingest(link, leaves)
             .await
             .map_err(|e| map_curve_tree_handle_error(&e))?;
 

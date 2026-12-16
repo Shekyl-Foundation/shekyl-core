@@ -74,7 +74,7 @@ where
             .with_wallet_ledger(submit_watchdog::held_submits)
     }
 
-    fn synced_height(&self) -> BlockHeight {
+    fn synced_height(&self) -> Option<BlockHeight> {
         self.ledger.with_ledger_block(LedgerBlock::height)
     }
 
@@ -342,8 +342,14 @@ where
         // does not invent a spend depth.
         // One horizon for the build (A17): the reference it binds and the
         // classifier that picks its candidates both come from this tip.
+        // Nothing scanned holds nothing to spend: the build is refused
+        // before it binds a reference.
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
-            self.ledger.with_ledger_block(LedgerBlock::height),
+            self.ledger
+                .with_ledger_block(LedgerBlock::height)
+                .ok_or_else(|| {
+                    fail_build_after_attempted(self.sink.as_ref(), SendError::NotSynced)
+                })?,
         );
         let (reference, layers) = match &self.curve_tree {
             Some(handle) => match horizon.reference() {

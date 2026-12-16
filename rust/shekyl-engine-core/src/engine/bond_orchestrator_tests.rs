@@ -539,18 +539,23 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
     );
 }
 
-/// One-block `ScanResult` continuing a fresh wallet (height 0 → 1).
-fn one_block_scan_result(
-    sightings: Vec<crate::scan::BondSightingObserved>,
-) -> crate::scan::ScanResult {
+/// A fresh wallet's first `ScanResult`: genesis and block 1, so a
+/// sighting at block 1 lands in it.
+fn first_scan_result(sightings: Vec<crate::scan::BondSightingObserved>) -> crate::scan::ScanResult {
     crate::scan::ScanResult {
-        processed_height_range: shekyl_types::BlockHeight::from_raw(1)
+        processed_height_range: shekyl_types::BlockHeight::ZERO
             ..shekyl_types::BlockHeight::from_raw(2),
         parent_hash: None,
-        block_hashes: vec![(
-            shekyl_types::BlockHeight::from_raw(1),
-            BlockHash::from_bytes([0x11; 32]),
-        )],
+        block_hashes: vec![
+            (
+                shekyl_types::BlockHeight::ZERO,
+                BlockHash::from_bytes([0x00; 32]),
+            ),
+            (
+                shekyl_types::BlockHeight::from_raw(1),
+                BlockHash::from_bytes([0x11; 32]),
+            ),
+        ],
         new_transfers: Vec::new(),
         spent_key_images: Vec::new(),
         reorg_rewind: None,
@@ -582,12 +587,10 @@ async fn apply_scan_result_refuses_an_uncached_sighting_without_advancing_the_ti
     let cursor_before = engine.ledger().staking.p_slot;
 
     let err = engine
-        .apply_scan_result(one_block_scan_result(vec![
-            crate::scan::BondSightingObserved {
-                block_height: shekyl_types::BlockHeight::from_raw(1),
-                slot: 999,
-            },
-        ]))
+        .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(1),
+            slot: 999,
+        }]))
         .expect_err("uncached slot is malformed");
     assert!(
         matches!(err, crate::engine::RefreshError::MalformedScanResult { .. }),
@@ -633,12 +636,10 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
     );
 
     engine
-        .apply_scan_result(one_block_scan_result(vec![
-            crate::scan::BondSightingObserved {
-                block_height: shekyl_types::BlockHeight::from_raw(1),
-                slot: 0,
-            },
-        ]))
+        .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(1),
+            slot: 0,
+        }]))
         .expect("adoption merge");
     assert!(
         engine.staking_recovery_pending_reopen(),
@@ -688,14 +689,18 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
     let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
 
-    // First merge: blocks 1..3; slot 0 sighted at 1 (below the coming
-    // fork), slots 1 and 2 sighted at 2 (at the fork — orphaned).
+    // First merge: genesis through block 2; slot 0 sighted at 1 (below
+    // the coming fork), slots 1 and 2 sighted at 2 (at the fork — orphaned).
     engine
         .apply_scan_result(crate::scan::ScanResult {
-            processed_height_range: shekyl_types::BlockHeight::from_raw(1)
+            processed_height_range: shekyl_types::BlockHeight::ZERO
                 ..shekyl_types::BlockHeight::from_raw(3),
             parent_hash: None,
             block_hashes: vec![
+                (
+                    shekyl_types::BlockHeight::ZERO,
+                    BlockHash::from_bytes([0x00; 32]),
+                ),
                 (
                     shekyl_types::BlockHeight::from_raw(1),
                     BlockHash::from_bytes([0x11; 32]),
@@ -806,16 +811,14 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
     );
 
     engine
-        .apply_scan_result(one_block_scan_result(vec![
-            crate::scan::BondSightingObserved {
-                block_height: shekyl_types::BlockHeight::from_raw(1),
-                slot: 0,
-            },
-        ]))
+        .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(1),
+            slot: 0,
+        }]))
         .expect("cached slot is adopted");
     assert_eq!(
         engine.synced_height(),
-        shekyl_types::BlockHeight::from_raw(1),
+        Some(shekyl_types::BlockHeight::from_raw(1)),
         "tip advanced"
     );
     assert_eq!(engine.ledger().staking.bonded_slots, vec![0], "adopted");

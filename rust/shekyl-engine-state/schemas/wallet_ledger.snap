@@ -1299,27 +1299,27 @@
               {
                 "name": "tip",
                 "ty": {
-                  "name": "BlockchainTip",
+                  "name": "Option<T>",
                   "ty": {
-                    "Struct": [
-                      {
-                        "name": "synced_height",
-                        "ty": {
-                          "name": "BlockHeight",
-                          "ty": {
-                            "NewtypeStruct": {
-                              "name": "u64",
-                              "ty": "U64"
+                    "Option": {
+                      "name": "BlockchainTip",
+                      "ty": {
+                        "Struct": [
+                          {
+                            "name": "synced_height",
+                            "ty": {
+                              "name": "BlockHeight",
+                              "ty": {
+                                "NewtypeStruct": {
+                                  "name": "u64",
+                                  "ty": "U64"
+                                }
+                              }
                             }
-                          }
-                        }
-                      },
-                      {
-                        "name": "tip_hash",
-                        "ty": {
-                          "name": "Option<T>",
-                          "ty": {
-                            "Option": {
+                          },
+                          {
+                            "name": "tip_hash",
+                            "ty": {
                               "name": "BlockHash",
                               "ty": {
                                 "NewtypeStruct": {
@@ -1460,9 +1460,9 @@
                               }
                             }
                           }
-                        }
+                        ]
                       }
-                    ]
+                    }
                   }
                 }
               },

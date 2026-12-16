@@ -380,6 +380,17 @@ ARMED_SLOW=(
   # economic pass has no site on this commit. This gate is the floor on a
   # live regtest daemon.
   engine::regtest_e2e::dust::a_send_leaves_an_uneconomic_output_and_a_short_change_takes_one_more_input
+  # The genesis scan (2026-12-15): a wallet with nothing scanned scans
+  # block 0, so regtest wallet 1 finds its genesis allocation and spends
+  # it. On a release daemon built from the branch (2026-12-16, a build VM,
+  # debug test binary) the allocation walk was green in 12 s and the spend
+  # walk in 233 s, its spend confirmed at height 82. Red: a ledger with
+  # nothing scanned starting at block 1 (both `next_scan_height` no-tip
+  # arms) failed each walk's first refresh, the merge refusing block 1's
+  # unrecorded genesis parent (`ConcurrentMutation { expected: 1, result:
+  # 1 }`), in 77 s and 13 s.
+  engine::regtest_e2e::genesis::regtest_wallet_one_sees_its_genesis_allocation
+  engine::regtest_e2e::genesis::a_genesis_output_is_spent_and_confirms
   # Depth-3 on Chain L (CF-5): the daemon starts on L's
   # `body-fill-complete-tree` snapshot, where the tree already has three
   # layers (it deepened inside L's prefix, and the test finds the height).

@@ -11,40 +11,20 @@
 //! test harness is not a re-forming god-object; the split keeps that
 //! distinction structural instead of a judgement call in the conf.
 
-use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
 use shekyl_address::Network;
-use shekyl_curve_primitives::Commitment;
 use shekyl_scanner::{
-    LedgerBlock, LedgerIndexes, LedgerIndexesExt, RecoveredWalletOutput, Timelocked, WalletOutput,
+    LedgerBlock, LedgerIndexes, LedgerIndexesExt, RecoveredWalletOutput, Timelocked,
 };
 use shekyl_types::BlockHeight;
 use shekyl_units::AtomicUnits;
+
+use crate::engine::test_support::recovered_output;
 
 use super::{
     build_pending_tx_in_state, discard_pending_tx_in_state, submit_pending_tx_in_state,
     FeePriority, GroupDestination, PendingTxError, Reservation, ReservationId, SendError,
     TxDestination, TxRecipient, TxRequest, STUB_FEE_ATOMIC_UNITS,
 };
-
-fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredWalletOutput {
-    let mut bytes = [0u8; 32];
-    bytes[..8].copy_from_slice(&global_index.to_le_bytes());
-    bytes[8] = seed;
-    let scalar = Scalar::from_bytes_mod_order(bytes);
-    let key = &scalar * ED25519_BASEPOINT_TABLE;
-    let base = WalletOutput::new_for_test(
-        shekyl_types::TxHash::from_bytes([seed; 32]),
-        0,
-        global_index,
-        key,
-        Scalar::ZERO,
-        Commitment {
-            mask: Scalar::ONE,
-            amount,
-        },
-    );
-    RecoveredWalletOutput::new_for_test(base, amount)
-}
 
 /// Ingest `outputs` at `block_height` (single-block batch), then
 /// keep advancing the ledger by empty blocks up to `final_height`.
@@ -107,12 +87,15 @@ fn build_reserves_outputs_and_advances_id_counter() {
         &mut indexes,
         1,
         vec![
-            make_recovered_output(1, 100, 10_000),
-            make_recovered_output(2, 101, 5_000),
+            recovered_output(1, 100, 10_000),
+            recovered_output(2, 101, 5_000),
         ],
         20,
     );
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(20));
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(20))
+    );
 
     let mut reservations = std::collections::BTreeMap::new();
     let mut next_id = 0u64;
@@ -152,8 +135,8 @@ fn build_filters_outputs_already_reserved_by_another_build() {
         &mut indexes,
         1,
         vec![
-            make_recovered_output(1, 100, 10_000),
-            make_recovered_output(2, 101, 6_000),
+            recovered_output(1, 100, 10_000),
+            recovered_output(2, 101, 6_000),
         ],
         20,
     );
@@ -222,7 +205,7 @@ fn build_returns_insufficient_funds_when_balance_short() {
         &mut ledger,
         &mut indexes,
         1,
-        vec![make_recovered_output(1, 100, 5_000)],
+        vec![recovered_output(1, 100, 5_000)],
         20,
     );
     let mut reservations = std::collections::BTreeMap::new();
@@ -261,7 +244,7 @@ fn submit_too_old_when_built_height_outside_reorg_window() {
         &mut ledger,
         &mut indexes,
         1,
-        vec![make_recovered_output(1, 100, 10_000)],
+        vec![recovered_output(1, 100, 10_000)],
         20,
     );
     let mut reservations = std::collections::BTreeMap::new();
@@ -312,7 +295,7 @@ fn submit_chain_state_changed_when_tip_hash_at_built_height_no_longer_matches() 
         &mut ledger,
         &mut indexes,
         1,
-        vec![make_recovered_output(1, 100, 10_000)],
+        vec![recovered_output(1, 100, 10_000)],
         5,
     );
     let mut reservations = std::collections::BTreeMap::new();
@@ -373,7 +356,7 @@ fn submit_marks_inputs_spent_and_consumes_reservation() {
         &mut ledger,
         &mut indexes,
         1,
-        vec![make_recovered_output(1, 100, 10_000)],
+        vec![recovered_output(1, 100, 10_000)],
         20,
     );
     let mut reservations = std::collections::BTreeMap::new();
@@ -410,7 +393,7 @@ fn discard_releases_reservation_and_outputs_become_selectable_again() {
         &mut ledger,
         &mut indexes,
         1,
-        vec![make_recovered_output(1, 100, 10_000)],
+        vec![recovered_output(1, 100, 10_000)],
         20,
     );
     let mut reservations = std::collections::BTreeMap::new();

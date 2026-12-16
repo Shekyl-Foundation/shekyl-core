@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 
 use shekyl_engine_state::{LedgerBlock, ReorgBlocks};
-use shekyl_types::{BlockHash, BlockHeight};
+use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use crate::engine::pending::SnapshotId;
 use crate::scan::ScanResult;
@@ -60,9 +60,10 @@ use crate::scan::ScanResult;
 /// (`&LedgerSnapshot`) is stable across that change.
 #[derive(Clone, Debug)]
 pub struct LedgerSnapshot {
-    /// Highest height the wallet has fully ingested at snapshot time.
-    /// Equivalent to `LedgerBlock::height()`.
-    pub(crate) synced_height: BlockHeight,
+    /// Highest height the wallet has fully ingested at snapshot time,
+    /// `None` before the first block is scanned. Equivalent to
+    /// `LedgerBlock::height()`.
+    pub(crate) synced_height: Option<BlockHeight>,
 
     /// The wallet's reorg detection window at snapshot time. The
     /// producer queries this for parent-hash compares and the
@@ -90,6 +91,17 @@ impl LedgerSnapshot {
         Self::from_ledger(ledger)
     }
 
+    /// The height of the next block to scan: genesis when nothing was
+    /// scanned, otherwise the block after the tip. Mirrors
+    /// [`LedgerBlock::next_scan_height`]; `None` only for a tip at the
+    /// last representable height, which has no next block.
+    pub(crate) fn next_scan_height(&self) -> Option<BlockHeight> {
+        match self.synced_height {
+            None => Some(BlockHeight::ZERO),
+            Some(tip) => ChainCount::with_tip(tip).map(ChainCount::next_height),
+        }
+    }
+
     /// Look up the recorded block hash at `height`. Mirrors
     /// [`LedgerBlock::block_hash_at`] over the snapshotted window.
     /// Returns `None` if the height is below the window's earliest
@@ -106,18 +118,21 @@ impl LedgerSnapshot {
 
 /// cSHAKE256 customization for [`derive_snapshot_id`].
 ///
-/// House form `b"shekyl/<name>-v1"` (mechanism 1). Versioned so an encoding
-/// change mints `shekyl/snapshot-id-v2` rather than reinterpreting these bytes.
+/// House form `b"shekyl/<name>-vN"` (mechanism 1). Versioned so an encoding
+/// change mints the next version rather than reinterpreting these bytes:
+/// `-v2` is the preimage whose tip is optional (a ledger with nothing
+/// scanned has no tip, and its bytes differ from a ledger at genesis).
 /// Registered in `docs/design/CRYPTO_DOMAIN_REGISTRY.tsv`. SA-3c mint rationale
 /// (unpersisted internal digest; not a re-spelling of a live persisted domain):
 /// `docs/V3_WALLET_DECISION_LOG.md` entry 2026-08-11.
-pub(crate) const SNAPSHOT_ID_CUSTOMIZATION: &[u8] = b"shekyl/snapshot-id-v1";
+pub(crate) const SNAPSHOT_ID_CUSTOMIZATION: &[u8] = b"shekyl/snapshot-id-v2";
 
 /// Canonical cSHAKE **input** for [`derive_snapshot_id`] (domain is the
 /// customization, not part of these bytes):
 ///
 /// ```text
-///   snapshot.synced_height       (LE u64, 8 bytes)
+///   tip tag                      (1 byte: 0 = nothing scanned, 1 = scanned)
+/// ‖ snapshot.synced_height       (LE u64, 8 bytes; only when the tag is 1)
 /// ‖ reorg_blocks.blocks.len()    (LE u64, 8 bytes; length prefix)
 /// ‖ for each (h, hash) in window:
 ///     LE u64 height (8 bytes) ‖ 32-byte block hash
@@ -127,8 +142,14 @@ pub(crate) const SNAPSHOT_ID_CUSTOMIZATION: &[u8] = b"shekyl/snapshot-id-v1";
 /// same-tip ledgers with different reorg-window depth.
 pub(crate) fn snapshot_id_preimage(snapshot: &LedgerSnapshot) -> Vec<u8> {
     let n_blocks = snapshot.reorg_blocks.blocks.len();
-    let mut buf = Vec::with_capacity(8 + 8 + n_blocks * (8 + 32));
-    buf.extend_from_slice(&snapshot.synced_height.to_raw().to_le_bytes());
+    let mut buf = Vec::with_capacity(1 + 8 + 8 + n_blocks * (8 + 32));
+    match snapshot.synced_height {
+        None => buf.push(0),
+        Some(height) => {
+            buf.push(1);
+            buf.extend_from_slice(&height.to_raw().to_le_bytes());
+        }
+    }
     buf.extend_from_slice(&(n_blocks as u64).to_le_bytes());
     for (height, hash) in &snapshot.reorg_blocks.blocks {
         push_window_entry(&mut buf, *height, hash);
@@ -327,8 +348,9 @@ pub enum RefreshPhase {
 /// # Field semantics
 ///
 /// - `height`: the height the producer most recently completed
-///   scanning (i.e. `synced_height + blocks_processed`). On
-///   initial publish this is `synced_height` itself.
+///   scanning (i.e. `synced_height + blocks_processed`), `None` while
+///   nothing is scanned. On initial publish this is `synced_height`
+///   itself.
 /// - `blocks_processed`: count of blocks the producer has fed to
 ///   the scanner during the **current attempt**. Resets to `0` on
 ///   `RefreshPhase::Retrying`.
@@ -360,8 +382,9 @@ pub enum RefreshPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RefreshProgress {
-    /// Height the producer most recently completed scanning.
-    pub height: BlockHeight,
+    /// Height the producer most recently completed scanning, `None`
+    /// before any block (genesis included) is scanned.
+    pub height: Option<BlockHeight>,
 
     /// Blocks processed in the current attempt (resets on retry).
     pub blocks_processed: u64,
@@ -394,7 +417,7 @@ impl RefreshProgress {
     /// not carry a pending-incoming summary. The merge / success
     /// emissions that *do* carry the summary build the literal directly.
     pub(crate) const fn phase_only(
-        height: BlockHeight,
+        height: Option<BlockHeight>,
         blocks_processed: u64,
         blocks_total: u64,
         phase: RefreshPhase,
@@ -410,7 +433,7 @@ impl RefreshProgress {
         }
     }
 
-    /// Synthetic zero-height baseline. **Test helpers only** —
+    /// Synthetic nothing-scanned baseline. **Test helpers only** —
     /// production seeders (today: [`Engine::start_refresh`])
     /// override `height` with the wallet's current `synced_height`
     /// so the contract on [`RefreshProgress::height`] ("on initial
@@ -420,12 +443,7 @@ impl RefreshProgress {
     /// blank starting value.
     #[cfg(test)]
     pub(crate) const fn initial() -> Self {
-        Self::phase_only(
-            shekyl_types::BlockHeight::from_raw(0),
-            0,
-            0,
-            RefreshPhase::Scanning,
-        )
+        Self::phase_only(None, 0, 0, RefreshPhase::Scanning)
     }
 }
 
@@ -433,18 +451,17 @@ impl RefreshProgress {
 /// membership data. `tree_cursor` is the tree's last-ingested height
 /// ([`crate::engine::curve_tree_actor::CurveTreeHandle::ingested_tip_height`]),
 /// `None` when the tree is fresh; `ledger_synced` is the ledger's
-/// confirmed tip. The tree is behind iff its covered height (treating a
-/// fresh tree as `0`) is strictly below the ledger tip — i.e. there are
-/// confirmed blocks whose leaves the tree has not yet ingested. A fresh
-/// wallet syncing from genesis (`ledger_synced == 0`) is not rebuilding;
-/// only an adopting / tree-wiped wallet (ledger ahead of a lagging tree)
-/// is.
+/// confirmed tip, `None` when nothing is scanned. The tree is behind iff
+/// the ledger holds a block the tree has not ingested: a ledger tip with
+/// no tree tip, or a tree tip strictly below it. A fresh wallet syncing
+/// from genesis (nothing scanned) is not rebuilding, and the merge
+/// advances tree and ledger together; only an adopting / tree-wiped
+/// wallet (ledger ahead of a lagging tree) is.
 pub(crate) fn membership_rebuilding(
     tree_cursor: Option<shekyl_curve_tree::BlockHeight>,
-    ledger_synced: BlockHeight,
+    ledger_synced: Option<BlockHeight>,
 ) -> bool {
-    let covered = tree_cursor.unwrap_or(BlockHeight::ZERO);
-    covered < ledger_synced
+    ledger_synced.is_some_and(|synced| tree_cursor.is_none_or(|covered| covered < synced))
 }
 
 /// Snapshot-merge retry state: a 1-indexed attempt plus the remaining

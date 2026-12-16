@@ -221,11 +221,12 @@ impl FundingFate {
     /// confirmed. A missing row is unfunded only when `judge_missing`: no
     /// first stake is in its foreground, so the row was never saved as
     /// dispatched (a crash before the save) or was undone by a retryable
-    /// refusal, and nothing was relayed either way.
+    /// refusal, and nothing was relayed either way. With nothing scanned
+    /// (`synced` is `None`) no end is final.
     #[must_use]
     pub fn of(
         row: Option<&SendRecord>,
-        synced: BlockHeight,
+        synced: Option<BlockHeight>,
         rule: SendEndRule,
         judge_missing: bool,
     ) -> Self {
@@ -234,7 +235,9 @@ impl FundingFate {
                 state: SendState::Confirmed { height },
                 ..
             }) => Self::Landed { height: *height },
-            Some(row) if row.end_is_final(synced, rule) => Self::Unfunded,
+            Some(row) if synced.is_some_and(|synced| row.end_is_final(synced, rule)) => {
+                Self::Unfunded
+            }
             None if judge_missing => Self::Unfunded,
             Some(_) | None => Self::Pending,
         }

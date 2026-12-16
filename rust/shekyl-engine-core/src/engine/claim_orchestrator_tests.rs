@@ -161,7 +161,7 @@ mod end_to_end {
 
     use serde_json::{json, Value};
     use shekyl_archival_retention::{emission_vin_verify_backing, ArchivalRewardEmissionVin};
-    use shekyl_curve_tree::{BlockLeaves, CurveTreeClient, RawOutput, TargetKind, TxLeafInputs};
+    use shekyl_curve_tree::{CurveTreeClient, RawOutput, TargetKind, TxLeafInputs};
     use shekyl_engine_state::pscan_state::MintLineageOutput;
     use shekyl_rpc_client::{Rpc, RpcError};
     use shekyl_wire::{Input, Transaction};
@@ -328,10 +328,10 @@ mod end_to_end {
                     vec![]
                 };
                 client
-                    .ingest_block(BlockLeaves {
-                        height: BlockHeight::from_raw(h),
-                        txs: &txs,
-                    })
+                    .ingest_block(crate::engine::test_support::test_block_leaves(
+                        BlockHeight::from_raw(h),
+                        &txs,
+                    ))
                     .expect("fixture chain ingests");
             }
             client

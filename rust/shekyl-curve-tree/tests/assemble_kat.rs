@@ -26,10 +26,12 @@
 //! chunks; root point excluded) is what the production fold walks. The
 //! membership link inside that fold is pinned in `client::ct6_oracle`.
 
+mod chain;
+
 use serde_json::Value;
 use shekyl_curve_tree::{
-    AssembleInput, BlockHash, BlockHeight, BlockLeaves, CommitmentBytes, CurveTreeClient,
-    CurveTreeRoot, Gindex, OneTimePubkey, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
+    AssembleInput, BlockHash, BlockHeight, CommitmentBytes, CurveTreeClient, CurveTreeRoot, Gindex,
+    OneTimePubkey, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
 };
 
 const FIXTURE: &str = include_str!("fixtures/ct2_tier_a.json");
@@ -119,10 +121,7 @@ fn client_over(blocks: &[Block]) -> CurveTreeClient {
             outputs: &blk.outputs,
         }];
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(blk.height),
-                txs: &txs,
-            })
+            .ingest_block(chain::chain_block(BlockHeight::from_raw(blk.height), &txs))
             .unwrap();
     }
     client

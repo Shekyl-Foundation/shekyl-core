@@ -47,7 +47,7 @@ pub(crate) const STALENESS_BOUND_REFRESHES: u64 = 10;
 /// height `caught_up` compares the bond record's height with (`WSS-Q18`).
 /// A closure over the engine's ledger, built where the task is started, so
 /// the task holds no engine.
-pub(crate) type SyncedHeight = Arc<dyn Fn() -> shekyl_types::BlockHeight + Send + Sync>;
+pub(crate) type SyncedHeight = Arc<dyn Fn() -> Option<shekyl_types::BlockHeight> + Send + Sync>;
 
 /// How far the wallet's sync may trail the chain and still count as caught up.
 ///
@@ -938,10 +938,12 @@ where
 /// `as_of_height` is the chain height the bond record was read at, off the
 /// witness; `synced` is how far this wallet has scanned. The body store holds
 /// no chain position, and whether it holds the bonded shards is the
-/// reconcile's question (`WSS-Q17`), so the store is not read here.
-fn caught_up(pinned: &PinnedServeSet, synced: shekyl_types::BlockHeight) -> bool {
+/// reconcile's question (`WSS-Q17`), so the store is not read here. A
+/// wallet with nothing scanned (`None`, a rescan under way) is not caught
+/// up.
+fn caught_up(pinned: &PinnedServeSet, synced: Option<shekyl_types::BlockHeight>) -> bool {
     let chain = pinned.serve_set().as_of_height().to_raw();
-    chain.saturating_sub(synced.to_raw()) <= CAUGHT_UP_SLACK_BLOCKS
+    synced.is_some_and(|synced| chain.saturating_sub(synced.to_raw()) <= CAUGHT_UP_SLACK_BLOCKS)
 }
 
 #[cfg(test)]

@@ -120,7 +120,7 @@ fn build_ledger(n: usize) -> LedgerBlock {
             })
             .collect(),
     };
-    LedgerBlock::new(transfers, tip, reorg_blocks)
+    LedgerBlock::new(transfers, Some(tip), reorg_blocks)
 }
 
 fn bench_snapshot_clone(c: &mut Criterion) {

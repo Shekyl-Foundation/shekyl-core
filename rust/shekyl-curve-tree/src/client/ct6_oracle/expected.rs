@@ -12,8 +12,9 @@
 //! is by transaction and position with the key as confirmation, never by
 //! key alone.
 
+use super::super::test_fixtures::chain_block;
 use super::super::ExpectedOutput;
-use super::super::{BlockLeaves, TxLeafInputs};
+use super::super::TxLeafInputs;
 use crate::types::{CommitmentBytes, Gindex, OneTimePubkey, TargetKind};
 use crate::RawOutput;
 use crate::{BlockHeight, ClientError, CurveTreeClient};
@@ -88,10 +89,7 @@ fn ingest(client: &mut CurveTreeClient, height: u64, txs: &[Tx]) -> Result<(), C
             outputs: &outs[i],
         })
         .collect();
-    client.ingest_block(BlockLeaves {
-        height: BlockHeight::from_raw(height),
-        txs: &inputs,
-    })
+    client.ingest_block(chain_block(BlockHeight::from_raw(height), &inputs))
 }
 
 /// Ingest `from..=to` as empty blocks.
@@ -235,10 +233,7 @@ fn a_copied_key_in_another_transaction_is_not_registered() {
         },
     ];
     client
-        .ingest_block(BlockLeaves {
-            height: BlockHeight::from_raw(1),
-            txs: &txs,
-        })
+        .ingest_block(chain_block(BlockHeight::from_raw(1), &txs))
         .expect("block 1 ingests");
     let copied_at = gindex_of(&client, expectation().output_key, 1);
     assert!(
@@ -414,15 +409,15 @@ fn a_refused_block_counts_no_mismatch() {
     let outs = outputs(OURS_SEED);
     let leaf_blob = blob(OURS_SEED, OUTPUTS_PER_TX);
     let err = client
-        .ingest_block(BlockLeaves {
-            height: closing,
-            txs: &[TxLeafInputs {
+        .ingest_block(chain_block(
+            closing,
+            &[TxLeafInputs {
                 is_miner: false,
                 tx_hash: Some(hash(OURS)),
                 leaf_entry_blob: Some(&leaf_blob),
                 outputs: &outs,
             }],
-        })
+        ))
         .expect_err("a chunk short of a sibling refuses the block");
     assert!(
         matches!(err, ClientError::CaptureIdentitiesIncomplete { .. }),

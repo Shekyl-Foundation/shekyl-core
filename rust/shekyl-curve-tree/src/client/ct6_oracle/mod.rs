@@ -20,8 +20,8 @@
 //! [`HeightAnswers`]. Increment 4 builds those answers in `ring`, from the
 //! segment tier and the snapshot tier; this function does not change.
 
-use super::test_fixtures::{ingest_outputs_at, raw_outputs_at};
-use super::{BlockLeaves, CurveTreeClient, TxLeafInputs};
+use super::test_fixtures::{chain_block, ingest_outputs_at, raw_outputs_at};
+use super::{CurveTreeClient, TxLeafInputs};
 use crate::assemble::verify_path_against_its_branches;
 use crate::recon::{assemble_leaf_stream, drained_sorted, root_from_scalars};
 use crate::types::{AssembleInput, BlockHeight, CurveTreeRoot, LeafEntry, ReferenceBlock};
@@ -368,9 +368,7 @@ fn ingest_through(
         let n = outputs_at(height);
         if n == 0 {
             let txs: Vec<TxLeafInputs<'_>> = Vec::new();
-            client
-                .ingest_block(BlockLeaves { height, txs: &txs })
-                .unwrap();
+            client.ingest_block(chain_block(height, &txs)).unwrap();
         } else {
             let outs = raw_outputs_at(height.to_raw(), n);
             ingest_outputs_at(client, height.to_raw(), &outs);

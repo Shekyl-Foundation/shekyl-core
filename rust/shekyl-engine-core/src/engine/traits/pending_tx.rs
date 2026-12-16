@@ -223,9 +223,10 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
     /// **Staleness + re-anchor (CT-5d, `docs/design/CT5D_REANCHOR.md`).** The
     /// *reference block* the proof is anchored to is the staleness authority
     /// (this replaces the older `SnapshotId` check, which invalidated on every
-    /// tip advance). Before dispatch the handler tests `should_reanchor(tip,
-    /// reference) || reference_orphaned(reference)`; a still-canonical, in-window
-    /// reference broadcasts as-is. When stale, the handler **re-anchors** in
+    /// tip advance). Before dispatch the handler asks whether the reference is
+    /// still fresh: the wallet has a tip, the reference is not due for
+    /// re-anchor at it (`should_reanchor`), and its block is still canonical.
+    /// A fresh reference broadcasts as-is. When stale, the handler **re-anchors** in
     /// place (the reprove path: fresh reference, re-assemble, re-sign) and
     /// gates the broadcast on consent: `seen_gen` — the `content_gen` the
     /// consumer last reviewed on the [`PendingTx`] handle — must match the

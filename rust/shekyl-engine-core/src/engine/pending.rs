@@ -139,7 +139,7 @@ pub(crate) const STUB_FEE_ATOMIC_UNITS: AtomicUnits = AtomicUnits::from_raw(1_00
 /// Derived by [`derive_snapshot_id`](super::refresh::derive_snapshot_id):
 /// cSHAKE256 ([`shekyl_crypto_hash::cshake256_32`]) with customization
 /// `SNAPSHOT_ID_CUSTOMIZATION`
-/// (`b"shekyl/snapshot-id-v1"`) over the snapshot's deterministic fields,
+/// (`b"shekyl/snapshot-id-v2"`) over the snapshot's deterministic fields,
 /// truncated to 128 bits (structural domain separation, SP 800-185).
 /// Process-local only (no `Serialize`; not in `shekyl-engine-file`; never
 /// wire). 128-bit sizing: bounded-population second-preimage resistance,
@@ -923,7 +923,9 @@ pub(crate) fn build_pending_tx_in_state(
     next_id: &mut u64,
     request: &TxRequest,
 ) -> Result<PendingTx, SendError> {
-    let synced = ledger.height();
+    let Some(synced) = ledger.height() else {
+        return Err(SendError::NotSynced);
+    };
     let Some(tip_hash) = ledger.block_hash_at(synced).copied() else {
         return Err(SendError::NotSynced);
     };
@@ -1058,8 +1060,12 @@ pub(crate) fn submit_pending_tx_in_state(
     };
 
     let max_reorg = WalletSafetyConstants::DEFAULTS.max_reorg_depth;
-    let synced = ledger.height();
     let built = entry.built_at_height;
+    // A rollback past every kept block took the reservation's block with
+    // it: the chain state it was built against is gone.
+    let Some(synced) = ledger.height() else {
+        return Err(PendingTxError::ChainStateChanged { height: built });
+    };
 
     // `synced` is the inclusive tip. Age is instant − instant.
     let age = synced.saturating_sub(built);

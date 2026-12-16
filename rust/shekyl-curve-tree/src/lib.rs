@@ -87,7 +87,7 @@ pub use shekyl_fcmp::wide_path::{
     PADDING_LEAF,
 };
 pub use store::{
-    mixed_composition_root, recompute_segment_r_k, CapturedChunk, FrozenSegmentBody,
+    mixed_composition_root, recompute_segment_r_k, BlockRecord, CapturedChunk, FrozenSegmentBody,
     FrozenSegmentRecord, LeafStore, MixedRootError, PostureDeclaration, SegmentPin, StoreError,
     StoreOpenFault,
 };

@@ -421,7 +421,7 @@ impl MergeProjectionBenchFixture {
                 })
                 .collect(),
         };
-        let ledger = LedgerBlock::new(transfers, tip, reorg_blocks);
+        let ledger = LedgerBlock::new(transfers, Some(tip), reorg_blocks);
         let inserted = (0..n).collect();
 
         Self {

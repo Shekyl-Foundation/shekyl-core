@@ -20,7 +20,7 @@ fn in_flight(
     ledger_tip: BlockHeight,
     evidence: ScanEvidence<'_>,
 ) -> Vec<InFlightRecord> {
-    super::in_flight(block, ledger_tip, evidence).expect("a fixture's amounts fit u64")
+    super::in_flight(block, Some(ledger_tip), evidence).expect("a fixture's amounts fit u64")
 }
 
 use std::collections::BTreeSet;
@@ -572,26 +572,26 @@ fn a_stake_with_every_input_spent_reads_held() {
 
     let behind = state(END.to_raw());
     assert!(
-        held_spent_stakes(&block, Some(&behind), at(END.to_raw() - 1)).is_empty(),
+        held_spent_stakes(&block, Some(&behind), Some(at(END.to_raw() - 1))).is_empty(),
         "the ledger has not reached the end date"
     );
-    let held = held_spent_stakes(&block, Some(&behind), END);
+    let held = held_spent_stakes(&block, Some(&behind), Some(END));
     assert_eq!(
         held,
         [persona(0x81)].into_iter().collect(),
         "the funding set already shows the spend, so the read does not wait for the frontier"
     );
     assert_eq!(
-        held_spent_stakes(&block, Some(&state(END.to_raw() + 1)), END),
+        held_spent_stakes(&block, Some(&state(END.to_raw() + 1)), Some(END)),
         held,
         "once the frontier catches up the same stake is held"
     );
     assert!(
-        held_spent_stakes(&block, None, END).is_empty(),
+        held_spent_stakes(&block, None, Some(END)).is_empty(),
         "no scan, nothing held"
     );
     assert!(
-        held_spent_stakes(&block, Some(&state(0)), END).is_empty(),
+        held_spent_stakes(&block, Some(&state(0)), Some(END)).is_empty(),
         "a frontier still at zero has not shown a spend"
     );
 

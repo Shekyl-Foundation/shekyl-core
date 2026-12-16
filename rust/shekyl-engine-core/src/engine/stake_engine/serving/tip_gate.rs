@@ -268,8 +268,12 @@ async fn run_tip_watch(
     if epoch_owed {
         // The host is going down before the daemon was read again. The
         // alarm needs an epoch to be cleared by, and the wallet's own
-        // synced height is the latest it knows.
-        serving_awake::woke_in(&alarms, epoch_at((watch.synced_height)()));
+        // synced height is the latest it knows. A wallet with nothing
+        // scanned (a rescan under way) knows none, and the next wake
+        // reads the daemon.
+        if let Some(synced) = (watch.synced_height)() {
+            serving_awake::woke_in(&alarms, epoch_at(synced));
+        }
     }
 }
 

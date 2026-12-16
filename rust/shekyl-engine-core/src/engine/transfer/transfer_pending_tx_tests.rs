@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::engine::test_support::test_block_link;
 use shekyl_address::ShekylAddress;
 use shekyl_crypto_pq::account::account_from_seed;
 use shekyl_crypto_pq::account::AllKeysBlob;
@@ -682,7 +683,10 @@ async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
     let (dir, handle) = fresh_tree_handle();
     for h in 0..=cap {
         handle
-            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                std::sync::Arc::new(Vec::new()),
+            )
             .await
             .expect("empty-leaf ingest advances the cursor");
     }
@@ -811,7 +815,7 @@ async fn funded_ledger_and_unregistered_tree(
             Arc::new(Vec::new())
         };
         handle
-            .ingest(BlockHeight::from_raw(h), txs)
+            .ingest(test_block_link(BlockHeight::from_raw(h)), txs)
             .await
             .expect("consistent-fixture ingest");
     }
@@ -949,7 +953,8 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     // The spend path: assembly through the actor over exactly these inputs,
     // from their captures. The handler registers nothing and has no rebuild
     // to fall back to (`CA-7`).
-    let height = ledger.synced_height() - shekyl_curve_tree::REF_ANCHOR_AGE;
+    let height =
+        ledger.synced_height().expect("the wallet has scanned") - shekyl_curve_tree::REF_ANCHOR_AGE;
     let (root, _) = tree
         .reference_root_and_depth(height)
         .await
@@ -1551,7 +1556,10 @@ async fn submit_reanchors_at_horizon_then_broadcasts() {
     advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
     for h in 21..=80 {
         tree_for_advance
-            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                std::sync::Arc::new(Vec::new()),
+            )
             .await
             .expect("advance tree cursor");
     }
@@ -1590,7 +1598,10 @@ async fn a_bound_submit_withholds_a_reanchored_id_then_sends_under_it() {
     advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
     for h in 21..=80 {
         tree_for_advance
-            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                std::sync::Arc::new(Vec::new()),
+            )
             .await
             .expect("advance tree cursor");
     }
@@ -1668,6 +1679,55 @@ async fn submit_reanchor_unavailable_when_tree_too_far_behind() {
         1,
         "reservation preserved on clean fail"
     );
+}
+
+/// A rollback past every block the wallet kept leaves it nothing scanned,
+/// and with it the chain the reservation's bytes were built on: the submit
+/// sends nothing and writes no dispatch record, refuses
+/// `ReanchorUnavailable`, and keeps the reservation for a retry once the
+/// wallet has scanned again. Two checks hold this. The staleness decision
+/// finds no fresh tip for the reference (there is no tip, and its block is
+/// gone from the window), so the submit goes to the re-anchor, which
+/// refuses. The dispatch save reads the tip again under the guard it
+/// records under, for a rollback that lands between the two.
+///
+/// Red edit: let the staleness decision call every reference fresh
+/// (`let stale = false;`) and the save's own check still refuses; record
+/// the dispatch at genesis when there is no tip as well
+/// (`unwrap_or(BlockHeight::ZERO)` for the save's `let ... else`) and the
+/// bytes leave.
+#[tokio::test]
+async fn a_submit_with_nothing_scanned_sends_nothing_and_keeps_the_reservation() {
+    let (ledger, _tree_dir, tree) = funded_ledger_and_tree(&[(1, 50_000)], 1, 20).await;
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+
+    // A rollback past the kept window: no tip and no window, the outputs
+    // below the fork still held.
+    {
+        let mut guard = ledger.write();
+        guard.ledger.ledger.tip = None;
+        guard.ledger.ledger.reorg_blocks.blocks.clear();
+    }
+
+    let err = pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, SubmitError::ReanchorUnavailable { reservation_id } if reservation_id == built.id),
+        "nothing scanned must refuse as ReanchorUnavailable, got {err:?}"
+    );
+    assert_eq!(pending.outstanding(), 1, "the reservation is kept");
+    ledger.with_wallet_ledger(|wallet| {
+        assert!(
+            wallet.send_journal.rows.is_empty(),
+            "no dispatch record was written"
+        );
+    });
 }
 
 /// **A reservation discarded while its submit re-anchors is never reported
@@ -3093,7 +3153,9 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         .expect("derive spend secrets for funding output");
 
     // ── Reference selection — mirror the engine `build` path ─────────
-    let synced = ledger.with_ledger_block(LedgerBlock::height);
+    let synced = ledger
+        .with_ledger_block(LedgerBlock::height)
+        .expect("the wallet has scanned");
     let rh = select_reference_height(synced).expect("reference height resolves");
     let (curve_tree_root, ref_depth) = tree
         .reference_root_and_depth(rh)
@@ -5056,7 +5118,9 @@ async fn balance_and_selection(
     let fresh = tree.spend_readiness().await.expect("a live tree answers");
     let gate = TreeSpendGate::Enforced(Arc::clone(&fresh));
     let partition = ledger.with_wallet_ledger(|wallet| {
-        let horizon = shekyl_engine_state::SpendHorizon::at_tip(wallet.ledger.height());
+        let horizon = shekyl_engine_state::SpendHorizon::at_tip(
+            wallet.ledger.height().expect("the wallet has scanned"),
+        );
         super::candidates::CandidatePartition::of(wallet, horizon, &gate, &HashSet::new())
     });
     (balance, partition, fresh)
@@ -5137,9 +5201,12 @@ async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selec
     let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
     let past = reference.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS + 1;
     for height in 21..=past {
-        tree.ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
-            .await
-            .expect("an empty block ingests");
+        tree.ingest(
+            test_block_link(BlockHeight::from_raw(height)),
+            Arc::new(Vec::new()),
+        )
+        .await
+        .expect("an empty block ingests");
     }
 
     let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;

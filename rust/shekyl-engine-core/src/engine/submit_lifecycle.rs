@@ -181,8 +181,10 @@ pub(crate) trait WatchdogHost: Send + Sync {
     fn held_submits(&self) -> Vec<HeldSubmit>;
 
     /// The wallet's current synced chain height — the horizon reference
-    /// and the fruitless-soundness guard's `synced_height`.
-    fn synced_height(&self) -> BlockHeight;
+    /// and the fruitless-soundness guard's `synced_height`. `None` before
+    /// the first block is scanned; a held send spends ledger outputs, so
+    /// any held send implies a tip (I-1).
+    fn synced_height(&self) -> Option<BlockHeight>;
 
     /// The ledger's stored block hash at `height`, or `None` when the
     /// height is outside the retained range. Used by the F40 executor's
@@ -410,8 +412,11 @@ impl SubmitLifecycleDriver {
         let Ok(health) = daemon.get_health().await else {
             return;
         };
-
-        let synced = host.synced_height().to_raw();
+        // A rescan keeps dispatched sends while it clears the tip; the
+        // ladder waits for the scan to place a block before it judges.
+        let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
+            return;
+        };
         // Snapshot the entries so no overlay borrow is held across the
         // per-tx `.await`.
         let entries: Vec<HeldSubmit> = self.overlay.values().copied().collect();
@@ -461,7 +466,9 @@ impl SubmitLifecycleDriver {
         if self.rescan_targets.is_empty() {
             return;
         }
-        let synced = host.synced_height().to_raw();
+        let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
+            return;
+        };
         // Snapshot keys so no `rescan_targets` borrow is held across the
         // per-target `.await`.
         let targets: Vec<(TxHash, u64)> = self
@@ -694,7 +701,12 @@ impl SubmitLifecycleDriver {
         held: HeldSubmit,
         outcome: TxSubmitOutcome,
     ) -> ReportedVerdict {
-        let synced = host.synced_height().to_raw();
+        // A rescan keeps dispatched sends while it clears the tip; until
+        // the scan places a block there is no height to anchor the sight
+        // at, so the resend's verdict is asked again later.
+        let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
+            return ReportedVerdict::Retryable;
+        };
         match settle_classified(host, held.tx_hash, classify_probe(outcome)) {
             ClassifiedProbe::StaleRoot | ClassifiedProbe::NotYetServed => {
                 ReportedVerdict::Retryable

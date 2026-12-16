@@ -10,10 +10,11 @@
 //! when the walk passes `W` or the hash record ends while a deeper fork
 //! is still possible. [`rollback_past_finality`] is the ingest backstop,
 //! the same comparison against the **tree** tip. A scan that overlaps a
-//! tree without naming a rewind — a rescan, which clears the ledger and
-//! not the file — uses that same backstop ([`overlap_disagreed`]): a
-//! shared root that matches is this chain, and one that does not walks
-//! down until a keep inside `W` or a refusal.
+//! tree — a reorg, or a rescan, which clears the ledger and not the file —
+//! uses that same backstop ([`overlap_disagreed`]): a block hash the tree
+//! recorded that matches the chain's is this chain, and one that does not
+//! walks down, through the scan's hashes and then the daemon's blocks,
+//! until a keep inside `W` or a refusal past it.
 //!
 //! The two tips are different subjects. The tree is acknowledged before
 //! the ledger commits, a rescan clears the ledger and not the tree, and
@@ -101,9 +102,14 @@ impl ForkCursor {
     /// arrives here with that span is the same measured refusal. A gap
     /// still inside `W` on a chain taller than `W` is
     /// [`FinalityBreach::RecordEnded`]: the depth is the mismatches
-    /// actually seen, and a fork is not invented below the record. When
-    /// the whole chain is inside `W`, the rewind to the record's end is
-    /// repairable — nothing at that tip can be frozen.
+    /// actually seen, and a fork is not invented below the record.
+    ///
+    /// When the whole chain is inside `W`, nothing on it can be frozen, and
+    /// the walk restarts at genesis: the fork lies somewhere below the
+    /// record, so the rescan from block 0 checks every parent itself, at a
+    /// cost of at most `W` blocks. Only a birthday-anchored record ends
+    /// above genesis on such a chain, and the birthday is a fact about
+    /// time: scanning below it finds nothing and loses nothing.
     pub(crate) fn record_ended(self, missing_at: BlockHeight) -> Result<BlockHeight, FinalityStop> {
         let shallowest = self
             .tip
@@ -127,7 +133,7 @@ impl ForkCursor {
                 breach: FinalityBreach::RecordEnded,
             })
         } else {
-            Ok(missing_at.saturating_add(BlockCount::ONE))
+            Ok(BlockHeight::ZERO)
         }
     }
 
@@ -163,60 +169,37 @@ pub(crate) fn rollback_past_finality(tip: BlockHeight, keep: BlockHeight) -> Opt
     })
 }
 
-/// `height` on the tree disagreed with the scan.
+/// `height` on the tree disagreed with the chain.
 ///
-/// `Ok` is the parent height, and keeping it still drops at most `W`
-/// blocks from `tip`. The caller compares that parent, or rolls the tree
-/// back to it once the parent agrees. `Err` means even that parent is past
-/// the window, or `height` is genesis and there is no parent to keep: the
-/// tree stays where it is.
+/// `Ok(Some(parent))`: keeping the parent still drops at most `W` blocks
+/// from `tip`. The caller compares that parent, or rolls the tree back to
+/// it once the parent agrees. `Ok(None)`: `height` is genesis on a tree
+/// inside `W`, so the tree's genesis is not the chain's and there is no
+/// block to keep; the tree was built on another chain. `Err`: keeping the
+/// parent, or keeping nothing at genesis, drops more than `W`, a reorg past
+/// finality; the tree stays where it is.
 pub(crate) fn overlap_disagreed(
     tip: BlockHeight,
     height: BlockHeight,
-) -> Result<BlockHeight, FinalityStop> {
-    if height.is_zero() {
-        let depth = tip.saturating_sub(BlockHeight::ZERO);
+) -> Result<Option<BlockHeight>, FinalityStop> {
+    let Some(parent) = height.checked_sub_count(BlockCount::ONE) else {
+        // Dropping genesis drops every block through the tip: one more than
+        // the tip's height.
+        let depth = tip.saturating_sub(BlockHeight::ZERO) + BlockCount::ONE;
         let window = finality_depth();
-        let breach = if depth > window {
-            FinalityBreach::Measured
+        return if depth > window {
+            Err(FinalityStop {
+                depth,
+                finality_depth: window,
+                breach: FinalityBreach::Measured,
+            })
         } else {
-            // Genesis itself disagrees, so there is no ancestor to fold back
-            // to. The span is the chain's age, which is still inside `W`.
-            FinalityBreach::RecordEnded
+            Ok(None)
         };
-        return Err(FinalityStop {
-            depth,
-            finality_depth: window,
-            breach,
-        });
-    }
-    let parent = height - BlockCount::ONE;
+    };
     match rollback_past_finality(tip, parent) {
         Some(stop) => Err(stop),
-        None => Ok(parent),
-    }
-}
-
-/// The lowest scanned root disagreed, and the scan has no root below it.
-///
-/// The caller has already learned from [`overlap_disagreed`] that keeping
-/// the parent would be inside `W`. The depth is the suffix known to
-/// disagree — from `lowest_mismatch` through `tip` — and the breach is
-/// [`FinalityBreach::RecordEnded`] because the confirming ancestor was not
-/// in the scan.
-pub(crate) fn overlap_record_ended(tip: BlockHeight, lowest_mismatch: BlockHeight) -> FinalityStop {
-    let depth = tip
-        .checked_sub(lowest_mismatch)
-        .expect("overlap_record_ended: the mismatch is at or below the tree tip")
-        + BlockCount::ONE;
-    debug_assert!(
-        depth <= finality_depth(),
-        "a suffix past W is Measured, via overlap_disagreed"
-    );
-    FinalityStop {
-        depth,
-        finality_depth: finality_depth(),
-        breach: FinalityBreach::RecordEnded,
+        None => Ok(Some(parent)),
     }
 }
 
@@ -316,12 +299,12 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_inside_the_window_may_rewind_to_the_record_or_to_genesis() {
+    fn a_record_ending_on_a_chain_inside_the_window_restarts_at_genesis() {
         let tip = tip(4);
         let cursor = ForkCursor::at_tip(tip);
         assert_eq!(
             cursor.record_ended(tip).expect("no hash at a young tip"),
-            tip.saturating_add(BlockCount::ONE)
+            BlockHeight::ZERO
         );
         let mut cursor = ForkCursor::at_tip(tip);
         cursor.disagreed().unwrap();
@@ -329,7 +312,7 @@ mod tests {
         let missing_at = tip.saturating_sub_count(BlockCount::from_raw(2));
         assert_eq!(
             cursor.record_ended(missing_at).expect("young chain"),
-            missing_at.saturating_add(BlockCount::ONE)
+            BlockHeight::ZERO
         );
         assert_eq!(
             ForkCursor::at_tip(tip).reached_genesis(),
@@ -341,7 +324,7 @@ mod tests {
     fn an_overlapping_mismatch_folds_through_w_and_refuses_one_deeper() {
         let tip = tip(10_000);
         let parent = overlap_disagreed(tip, tip).expect("the tip's parent is inside W");
-        assert_eq!(parent, tip.saturating_sub_count(BlockCount::ONE));
+        assert_eq!(parent, Some(tip.saturating_sub_count(BlockCount::ONE)));
 
         // Disagreeing at `tip - (W - 1)` offers the keep `tip - W`.
         let still_inside =
@@ -349,7 +332,7 @@ mod tests {
         let keep = overlap_disagreed(tip, still_inside).expect("keeping tip - W folds");
         assert_eq!(
             keep,
-            tip.saturating_sub_count(BlockCount::from_raw(FINALITY_DEPTH_BLOCKS))
+            Some(tip.saturating_sub_count(BlockCount::from_raw(FINALITY_DEPTH_BLOCKS)))
         );
 
         // Disagreeing at `tip - W` would keep `tip - (W + 1)`.
@@ -357,17 +340,29 @@ mod tests {
         let stop = overlap_disagreed(tip, past).expect_err("one deeper refuses");
         assert_eq!(stop.breach, FinalityBreach::Measured);
         assert_eq!(stop.depth, BlockCount::from_raw(FINALITY_DEPTH_BLOCKS + 1));
+    }
 
-        let ended = overlap_record_ended(tip, still_inside);
-        assert_eq!(ended.breach, FinalityBreach::RecordEnded);
-        assert_eq!(ended.depth, BlockCount::from_raw(FINALITY_DEPTH_BLOCKS));
-        assert!(!ended.to_string().contains("outside"), "{ended}");
-
-        let young = overlap_disagreed(BlockHeight::from_raw(4), BlockHeight::ZERO)
-            .expect_err("no parent of genesis");
-        assert_eq!(young.breach, FinalityBreach::RecordEnded);
-        let old = overlap_disagreed(tip, BlockHeight::ZERO).expect_err("genesis on a tall tree");
-        assert_eq!(old.breach, FinalityBreach::Measured);
+    /// A tree whose genesis disagrees is on another chain while it is inside
+    /// `W`, and past finality once dropping it would drop more than `W`.
+    /// The bound is the same as a keep's: genesis and the `W` blocks above it
+    /// are one block more than `W`.
+    #[test]
+    fn a_disagreeing_genesis_is_another_chain_inside_w_and_past_finality_beyond() {
+        let young = overlap_disagreed(tip(4), BlockHeight::ZERO).expect("inside W");
+        assert_eq!(
+            young, None,
+            "no block to keep: the tree is on another chain"
+        );
+        let last_inside = tip(FINALITY_DEPTH_BLOCKS - 1);
+        assert_eq!(
+            overlap_disagreed(last_inside, BlockHeight::ZERO),
+            Ok(None),
+            "dropping blocks 0..=W-1 drops W"
+        );
+        let stop = overlap_disagreed(tip(FINALITY_DEPTH_BLOCKS), BlockHeight::ZERO)
+            .expect_err("dropping blocks 0..=W drops W + 1");
+        assert_eq!(stop.breach, FinalityBreach::Measured);
+        assert_eq!(stop.depth, BlockCount::from_raw(FINALITY_DEPTH_BLOCKS + 1));
     }
 
     #[test]

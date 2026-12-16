@@ -52,8 +52,8 @@ use shekyl_crypto_pq::output::{
 };
 use shekyl_crypto_pq::TxKey;
 use shekyl_curve_tree::{
-    AssembleInput, BlockHash, BlockHeight, BlockLeaves, CurveTreeClient, Gindex, RawOutput,
-    ReferenceBlock, TargetKind, TxLeafInputs,
+    AssembleInput, BlockHash, BlockHeight, CurveTreeClient, Gindex, RawOutput, ReferenceBlock,
+    TargetKind, TxLeafInputs,
 };
 use shekyl_fcmp::{tree::ed25519_point_to_selene_scalar, PqcKeyScalar};
 use shekyl_tx_builder::{sign_pqc_auths, tx_prefix_hash_from_parts, SpendInput};
@@ -168,10 +168,7 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
             outputs: outputs.as_slice(),
         }];
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(height),
-                txs: &txs,
-            })
+            .ingest_block(common::fixture_chain_block(height, &txs))
             .expect("ingest block");
     }
 

@@ -549,6 +549,8 @@ fn build_funding_setup() -> FundingSetup {
         client
             .ingest_block(BlockLeaves {
                 height: TreeHeight::from_raw(height),
+                hash: fixture_chain_hash(height),
+                previous: height.checked_sub(1).map(fixture_chain_hash),
                 txs: &txs,
             })
             .expect("ingest block");
@@ -2387,4 +2389,17 @@ fn an_release_against_a_vanished_record_is_terminal_not_a_fault() {
         rejected(Rejection::DoubleSpendConflict),
         "a vanished record is a moved slot"
     );
+}
+
+/// The byte the fixture chain's block hashes are filled with above the
+/// height, so none is `BlockHash::NULL`.
+const FIXTURE_CHAIN_HASH_FILL: u8 = 0xC7;
+
+/// The hash the fixture chain's block at `height` is ingested under. The
+/// tree records it and checks each block's parent against the block below;
+/// nothing here compares it with a daemon's.
+fn fixture_chain_hash(height: u64) -> shekyl_curve_tree::BlockHash {
+    let mut bytes = [FIXTURE_CHAIN_HASH_FILL; 32];
+    bytes[..8].copy_from_slice(&height.to_le_bytes());
+    shekyl_curve_tree::BlockHash::from_bytes(bytes)
 }

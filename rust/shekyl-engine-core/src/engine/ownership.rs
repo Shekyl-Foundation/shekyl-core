@@ -533,12 +533,12 @@ impl OwnedSet {
 /// ledger's rows, all of them below the height after its synced one, read
 /// at that height.
 fn held_at_load(ledger: &shekyl_engine_state::WalletLedger, seals: &PersonaSeals<'_>) -> OwnedSet {
-    // The height a refresh's result would start at, as the merge reads it.
-    let held_at = ledger
-        .ledger
-        .tip
-        .synced_height
-        .saturating_add(shekyl_types::BlockCount::ONE);
+    // The height a refresh's result would start at, as the merge reads it:
+    // genesis when nothing is scanned. A tip at the last representable
+    // height, which no chain reaches, saturates there.
+    let held_at = ledger.ledger.height().map_or(BlockHeight::ZERO, |tip| {
+        tip.saturating_add(shekyl_types::BlockCount::ONE)
+    });
     let rows = ledger_rows(ledger.ledger.transfers(), held_at, held_at);
     OwnedSet::from_persisted(rows, |_| false, seals)
 }
@@ -580,8 +580,11 @@ pub(crate) fn load_ownership(
     wrap: &StateWrapKey,
 ) -> Result<OfferReply, shekyl_curve_tree::ClientError> {
     let set = held_at_load(ledger, &PersonaSeals { file, wrap });
-    let synced = ledger.ledger.tip.synced_height;
-    let tree_within_ledger = client.ingested_tip_height().is_none_or(|tip| tip <= synced);
+    // A tree that ingested a block the ledger never scanned is ahead.
+    let synced = ledger.ledger.height();
+    let tree_within_ledger = client
+        .ingested_tip_height()
+        .is_none_or(|tip| synced.is_some_and(|synced| tip <= synced));
     let whole = !set.persona_seal_unreadable && tree_within_ledger;
     if !tree_within_ledger {
         tracing::info!(

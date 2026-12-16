@@ -426,7 +426,10 @@ pub(crate) mod ledger_ops {
             .check_invariants(&ledger)
             .expect("after reorg at 200");
         assert_eq!(ledger.transfers().len(), 1);
-        assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(100));
+        assert_eq!(
+            ledger.height(),
+            Some(shekyl_types::BlockHeight::from_raw(100))
+        );
     }
 }
 
@@ -587,17 +590,23 @@ mod ledger_proptest {
                         }
                     }
                     Op::Reorg { frac } => {
-                        if ledger.height().to_raw() > 0 {
-                            let fork_at = ((ledger.height().to_raw() as f64 * frac) as u64).max(1);
+                        if let Some(height) = ledger.height().filter(|h| !h.is_zero()) {
+                            let fork_at = ((height.to_raw() as f64 * frac) as u64).max(1);
                             indexes.handle_reorg(&mut ledger, block(fork_at));
-                            next_height = ledger.height().to_raw() + 10;
+                            // Ten past the next block to scan: genesis when the
+                            // reorg dropped every kept block.
+                            next_height = ledger
+                                .next_scan_height()
+                                .expect("a test tip is below u64::MAX")
+                                .to_raw()
+                                + 9;
                         }
                     }
                 }
 
                 indexes.check_invariants(&ledger).unwrap_or_else(|e| {
                     panic!(
-                        "invariant violated after {:?} (transfers={}, height={}): {}",
+                        "invariant violated after {:?} (transfers={}, height={:?}): {}",
                         op, ledger.transfers().len(), ledger.height(), e
                     );
                 });
@@ -767,7 +776,7 @@ mod sync_bookkeeping {
                 shekyl_types::BlockHash::from_bytes(block_hash(*height)),
                 Timelocked(recovered),
             );
-            heights.push(ledger.height().to_raw());
+            heights.push(ledger.height().expect("a block was ingested").to_raw());
         }
 
         for window in heights.windows(2) {
@@ -848,7 +857,10 @@ mod sync_bookkeeping {
         indexes.handle_reorg(&mut ledger, block(20));
 
         assert_eq!(ledger.transfers().len(), 1);
-        assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(10));
+        assert_eq!(
+            ledger.height(),
+            Some(shekyl_types::BlockHeight::from_raw(10))
+        );
         assert_eq!(
             balance_of(&ledger, 100).balance(),
             AtomicUnits::from_raw(1000)
@@ -886,7 +898,10 @@ mod sync_bookkeeping {
             );
         }
 
-        assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(10));
+        assert_eq!(
+            ledger.height(),
+            Some(shekyl_types::BlockHeight::from_raw(10))
+        );
         assert_eq!(ledger.transfers().len(), 0);
         indexes
             .check_invariants(&ledger)

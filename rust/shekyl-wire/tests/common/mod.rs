@@ -69,3 +69,29 @@ pub fn conforming_pqc_extra(n_outputs: usize) -> Vec<u8> {
     ])
     .expect("conforming PQC tx_extra serializes")
 }
+
+/// The byte a fixture chain's block hashes are filled with above the height,
+/// so none is `BlockHash::NULL`.
+const FIXTURE_CHAIN_HASH_FILL: u8 = 0xC7;
+
+/// `txs` as a fixture chain's block at `height`, for a test that feeds a
+/// curve tree blocks it built itself. The tree records each block's hash and
+/// checks its parent against the block below, so the blocks name one chain:
+/// a hash per height, each naming the one below.
+#[allow(dead_code)]
+pub fn fixture_chain_block<'a>(
+    height: u64,
+    txs: &'a [shekyl_curve_tree::TxLeafInputs<'a>],
+) -> shekyl_curve_tree::BlockLeaves<'a> {
+    let hash_at = |height: u64| {
+        let mut bytes = [FIXTURE_CHAIN_HASH_FILL; 32];
+        bytes[..8].copy_from_slice(&height.to_le_bytes());
+        shekyl_curve_tree::BlockHash::from_bytes(bytes)
+    };
+    shekyl_curve_tree::BlockLeaves {
+        height: shekyl_curve_tree::BlockHeight::from_raw(height),
+        hash: hash_at(height),
+        previous: height.checked_sub(1).map(hash_at),
+        txs,
+    }
+}

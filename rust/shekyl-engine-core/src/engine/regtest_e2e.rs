@@ -2948,7 +2948,11 @@ async fn e2e_refresh_scans_coinbase_balance() {
         {
             let g = arc.read().await;
             let ledger = g.ledger();
-            total_height = ledger.ledger.height().to_raw();
+            total_height = ledger
+                .ledger
+                .height()
+                .expect("the wallet has scanned the chain")
+                .to_raw();
             unlocked = ledger
                 .balance_at(shekyl_engine_state::SpendHorizon::at_tip(
                     shekyl_types::BlockHeight::from_raw(total_height),
@@ -8849,3 +8853,6 @@ mod tor;
 
 #[path = "regtest_e2e_dust.rs"]
 mod dust;
+
+#[path = "regtest_e2e_genesis.rs"]
+mod genesis;

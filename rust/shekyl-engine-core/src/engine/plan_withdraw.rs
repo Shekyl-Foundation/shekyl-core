@@ -41,7 +41,12 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync,
 {
-    let at_height = engine.read().await.ledger.synced_height();
+    let at_height = engine
+        .read()
+        .await
+        .ledger
+        .synced_height()
+        .ok_or(UnstakeError::NotSynced)?;
     let store = pending_post_store_for_engine(engine.clone(), gate);
     let (withdrawal, durability) = store
         .mutate_reporting(|block| {

@@ -367,7 +367,10 @@ mod tests {
             ));
             spent.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
             wallet.ledger.transfers.push(spent);
-            wallet.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(40);
+            wallet.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+                shekyl_types::BlockHeight::from_raw(40),
+                shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+            ));
 
             wallet.reconcile_after_scan_merge(None, send_end);
 
@@ -391,7 +394,7 @@ mod tests {
         let engine = arc.read().await;
         assert_eq!(
             engine.ledger.synced_height(),
-            shekyl_types::BlockHeight::from_raw(40)
+            Some(shekyl_types::BlockHeight::from_raw(40))
         );
     }
 
@@ -428,7 +431,10 @@ mod tests {
         crate::engine::rescan::reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
         let wallet = &mut state.ledger;
         wallet.ledger.transfers.push(mk_row(0x11, 7));
-        wallet.ledger.tip.synced_height = shekyl_types::BlockHeight::from_raw(40);
+        wallet.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(40),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
 
         wallet.reconcile_after_scan_merge(None, send_end);
 

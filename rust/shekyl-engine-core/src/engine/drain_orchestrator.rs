@@ -620,8 +620,10 @@ pub(crate) struct DrainCtx<'a> {
     /// the very drain-all that empties its slot (see `submit_drain` for the
     /// reserve deadlock this avoids).
     pub retired: bool,
-    /// The wallet's synced chain tip — the send-path anchor input.
-    pub chain_tip: shekyl_types::BlockHeight,
+    /// The wallet's synced chain tip — the send-path anchor input. `None`
+    /// before the first block is scanned; the anchor refuses it as
+    /// resyncing.
+    pub chain_tip: Option<shekyl_types::BlockHeight>,
 }
 
 /// The terminal sweep's pool residue: everything the pass leaves on the

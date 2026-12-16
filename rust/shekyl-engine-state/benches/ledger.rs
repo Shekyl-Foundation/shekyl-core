@@ -95,10 +95,10 @@ fn build_ledger(n: usize) -> WalletLedger {
     w.ledger = LedgerBlock {
         block_version: w.ledger.block_version,
         transfers,
-        tip: BlockchainTip {
-            synced_height: shekyl_types::BlockHeight::from_raw(tip_height),
-            tip_hash: Some(shekyl_types::BlockHash::from_bytes([0xAB; 32])),
-        },
+        tip: Some(BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(tip_height),
+            shekyl_types::BlockHash::from_bytes([0xAB; 32]),
+        )),
         reorg_blocks: w.ledger.reorg_blocks.clone(),
     };
     w

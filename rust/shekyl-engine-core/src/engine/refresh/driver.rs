@@ -139,12 +139,13 @@ impl<
     /// baseline that [`RefreshProgress::height`]'s contract promises ("on
     /// initial publish this is `synced_height` itself"), so a caller that
     /// reads `progress().borrow()` before the producer's first per-attempt
-    /// update sees a real baseline rather than a misleading `0`.
+    /// update sees a real baseline (`None` for a wallet with nothing
+    /// scanned).
     pub(crate) fn spawn_refresh_producer(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
         opts: RefreshOptions,
         slot_guard: SlotGuard,
-        synced_height: shekyl_types::BlockHeight,
+        synced_height: Option<shekyl_types::BlockHeight>,
     ) -> RefreshHandle
     where
         S: EngineSignerKind + Send + Sync + 'static,
@@ -322,7 +323,7 @@ impl<
         // (best-effort sends to a no-subscriber watch channel
         // silently succeed by replacing the buffered latest value).
         let (progress_tx, _progress_rx) = tokio::sync::watch::channel(RefreshProgress::phase_only(
-            shekyl_types::BlockHeight::ZERO,
+            None,
             0,
             0,
             RefreshPhase::Scanning,
@@ -404,11 +405,11 @@ impl<
 
             match self.apply_scan_result(result) {
                 Ok(()) => return Ok(summary),
-                Err(RefreshError::ConcurrentMutation { wallet, result }) => {
+                Err(RefreshError::ConcurrentMutation { expected, result }) => {
                     debug!(
                         attempt,
                         max_retries = opts.max_retries,
-                        wallet = wallet.to_raw(),
+                        expected = expected.to_raw(),
                         result = result.to_raw(),
                         "Engine::refresh: snapshot race, retrying with fresh snapshot",
                     );
@@ -418,7 +419,7 @@ impl<
                             continue;
                         }
                         None => {
-                            return Err(RefreshError::ConcurrentMutation { wallet, result });
+                            return Err(RefreshError::ConcurrentMutation { expected, result });
                         }
                     }
                 }

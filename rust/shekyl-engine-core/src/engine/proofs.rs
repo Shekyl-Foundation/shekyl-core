@@ -616,13 +616,15 @@ pub(crate) async fn get_reserve_proof<D: Rpc>(
     // Project candidates under a short read guard.
     let candidates: Vec<ReserveCandidate> = {
         let state = ctx.ledger.read();
-        let horizon =
-            shekyl_engine_state::SpendHorizon::at_tip(state.ledger.ledger.tip.synced_height);
-        reserve_candidates(
-            state.ledger.ledger.transfers(),
-            horizon,
-            &state.ledger.spend_locks(),
-        )
+        // Nothing scanned holds no outputs, so there is nothing to prove.
+        match state.ledger.ledger.height() {
+            Some(tip) => reserve_candidates(
+                state.ledger.ledger.transfers(),
+                shekyl_engine_state::SpendHorizon::at_tip(tip),
+                &state.ledger.spend_locks(),
+            ),
+            None => Vec::new(),
+        }
     };
 
     let (selected, total) = select_reserve_outputs(candidates, amount)?;

@@ -7,7 +7,8 @@
 //! chunks a whole offer still needs (`CA-7`). These passes sit beside
 //! [`super`] so that file stays the fold's grading.
 
-use super::super::super::{BlockLeaves, OwnedRegistration, TxLeafInputs};
+use super::super::super::test_fixtures::chain_block;
+use super::super::super::{OwnedRegistration, TxLeafInputs};
 use super::{
     counts_totalling, drained_chunks, fork_between, ingest_fixture, input_at, keep_only, owned_key,
     rebuilt_batch, reference_at, tip_for, CHUNKS, FOREIGN_CHUNK_END, OWNED_POSITION, REMOVED,
@@ -314,7 +315,7 @@ fn a_rollback_after_a_sweep_keeps_every_remaining_path() {
     for height in (maturity + BlockCount::ONE).ordinals_until(end) {
         let txs: Vec<TxLeafInputs<'_>> = Vec::new();
         client
-            .ingest_block(BlockLeaves { height, txs: &txs })
+            .ingest_block(chain_block(height, &txs))
             .expect("a re-drain ingests");
     }
     assert_eq!(

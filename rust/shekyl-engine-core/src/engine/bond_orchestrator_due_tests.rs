@@ -8,6 +8,7 @@
 //! Split from `bond_orchestrator_tests.rs` when that file crossed 1000 lines.
 
 use super::*;
+use crate::engine::test_support::test_block_link;
 use shekyl_curve_tree::BlockHash;
 use shekyl_types::BlockHeight;
 
@@ -90,9 +91,12 @@ async fn a_due_reference_is_the_named_one_while_the_wallet_has_reached_it() {
     let tree = CurveTreeHandle::spawn(client);
     let ingested = 40u64;
     for h in 0..=ingested {
-        tree.ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
-            .await
-            .expect("empty-leaf ingest advances the cursor");
+        tree.ingest(
+            test_block_link(BlockHeight::from_raw(h)),
+            std::sync::Arc::new(Vec::new()),
+        )
+        .await
+        .expect("empty-leaf ingest advances the cursor");
     }
     let hash = |h: BlockHeight| {
         Some(BlockHash::from_bytes(
@@ -105,7 +109,7 @@ async fn a_due_reference_is_the_named_one_while_the_wallet_has_reached_it() {
     let wallet_tip = BlockHeight::from_raw(ingested);
     let claimed_tip = BlockHeight::from_raw(ingested + 1);
     let canonical = select_reference_height(claimed_tip).expect("a long enough chain");
-    let (from_wallet, _) = anchored_reference_block(&tree, wallet_tip, hash)
+    let (from_wallet, _) = anchored_reference_block(&tree, Some(wallet_tip), hash)
         .await
         .expect("the wallet's own anchor");
     assert_eq!(from_wallet.height.to_raw() + 1, canonical.to_raw());

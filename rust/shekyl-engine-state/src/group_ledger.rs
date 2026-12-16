@@ -36,7 +36,8 @@
 //! - [`GROUP_LEDGER_BLOCK_VERSION`] ↔ `schemas/group_ledger_block.snap`
 //! - [`GROUP_WALLET_LEDGER_FORMAT_VERSION`] ↔ `schemas/group_wallet_ledger.snap`
 //!
-//! Version 1 of each is this layout.
+//! Version 2 of each is this layout: the block's tip is `None` until the
+//! first block is scanned.
 
 use std::collections::HashSet;
 
@@ -60,12 +61,14 @@ use crate::tx_meta_block::TxMetaBlock;
 
 /// Version of [`GroupLedgerBlock`]'s layout. Bumps with
 /// `schemas/group_ledger_block.snap`; a file of another version is refused,
-/// not migrated (pre-genesis, rule 15).
-pub const GROUP_LEDGER_BLOCK_VERSION: u32 = 1;
+/// not migrated (pre-genesis, rule 15). Version 2: a block that has scanned
+/// nothing has no tip, so a group's first scan reads genesis.
+pub const GROUP_LEDGER_BLOCK_VERSION: u32 = 2;
 
 /// Version of [`GroupWalletLedger`]'s layout. Bumps with
-/// `schemas/group_wallet_ledger.snap`.
-pub const GROUP_WALLET_LEDGER_FORMAT_VERSION: u32 = 1;
+/// `schemas/group_wallet_ledger.snap`. Version 2 carries version 2 of
+/// [`GroupLedgerBlock`].
+pub const GROUP_WALLET_LEDGER_FORMAT_VERSION: u32 = 2;
 
 /// Stable name of the load-time check that a group ledger's outputs are a
 /// set: one output key, and one key image, each.
@@ -452,8 +455,8 @@ pub struct GroupLedgerBlock {
     pub block_version: u32,
     /// The outputs the member's scan found paid to the group.
     pub outputs: Vec<GroupOutput>,
-    /// The scan pointer.
-    pub tip: BlockchainTip,
+    /// The scan pointer. `None` until the first block is scanned.
+    pub tip: Option<BlockchainTip>,
     /// The `(height, hash)` window for reorg detection.
     pub reorg_blocks: ReorgBlocks,
 }
@@ -468,7 +471,7 @@ const _GROUP_LEDGER_BLOCK_HOLDS_ONLY_SCAN_DERIVED_TYPES: () = {
     const fn assert_scan_derived<T: ScanDerived>() {}
     assert_scan_derived::<u32>(); // block_version
     assert_scan_derived::<Vec<GroupOutput>>(); // outputs
-    assert_scan_derived::<BlockchainTip>(); // tip
+    assert_scan_derived::<Option<BlockchainTip>>(); // tip
     assert_scan_derived::<ReorgBlocks>(); // reorg_blocks
 };
 
@@ -479,7 +482,7 @@ impl GroupLedgerBlock {
         Self {
             block_version: GROUP_LEDGER_BLOCK_VERSION,
             outputs: Vec::new(),
-            tip: BlockchainTip::default(),
+            tip: None,
             reorg_blocks: ReorgBlocks::default(),
         }
     }
@@ -516,8 +519,7 @@ impl GroupLedgerBlock {
             }
             self.outputs.push(output);
         }
-        self.tip.synced_height = block_height;
-        self.tip.tip_hash = Some(block_hash);
+        self.tip = Some(BlockchainTip::new(block_height, block_hash));
         self.reorg_blocks.blocks.push((block_height, block_hash));
         start..self.outputs.len()
     }

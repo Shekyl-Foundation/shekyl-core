@@ -467,7 +467,7 @@ pub fn build_engine_fixture_with_balance(
             })
             .collect(),
     };
-    let ledger_block = LedgerBlock::new(transfers, tip, reorg_blocks);
+    let ledger_block = LedgerBlock::new(transfers, Some(tip), reorg_blocks);
 
     engine_local_ledger_for_bench(&engine).populate_for_bench(ledger_block);
 

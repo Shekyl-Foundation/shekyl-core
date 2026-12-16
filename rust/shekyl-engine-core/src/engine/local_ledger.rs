@@ -384,7 +384,7 @@ impl LocalLedger {
 impl LedgerEngine for LocalLedger {
     type Error = LedgerError;
 
-    fn synced_height(&self) -> BlockHeight {
+    fn synced_height(&self) -> Option<BlockHeight> {
         self.read().ledger.ledger.height()
     }
 
@@ -448,7 +448,7 @@ impl LedgerEngine for LocalLedger {
 impl<L: LedgerEngine> LedgerEngine for std::sync::Arc<L> {
     type Error = L::Error;
 
-    fn synced_height(&self) -> BlockHeight {
+    fn synced_height(&self) -> Option<BlockHeight> {
         (**self).synced_height()
     }
 

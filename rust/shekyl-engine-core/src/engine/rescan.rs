@@ -68,17 +68,25 @@
 //!
 //! [`CurveTreeActor`](super::curve_tree_actor) owns a **chain-global**
 //! anonymity-set store built from public on-chain material only — no wallet
-//! secret ever enters it, and no wallet event invalidates it. A rescan that
-//! finds the same roots leaves the file where it is: rolling a matching tree
-//! back would discard a structure the wallet did not author and force a full
-//! genesis-onward re-ingest for no gain. Reorgs — the event that does
-//! invalidate a suffix — are compared at ingest. A shared root that matches
-//! leaves the file where it is. One that does not is the same finality
-//! comparison as a rewind: inside `W` it folds, and
-//! past `W` it refuses with the file untouched. Deleting `.curvetree`
-//! before this reset is what lets the empty store rebuild. The producer
-//! walk reads the ledger's hash record before that ingest, so a refresh
-//! that still holds the old record refuses even after the file is gone.
+//! secret ever enters it, and no wallet event invalidates it. A rescan clears
+//! the ledger and leaves the file where it is: rolling back a tree that is
+//! still on the chain would discard a structure the wallet did not author and
+//! force a genesis-onward re-ingest for no gain.
+//!
+//! Whether it is still on the chain is decided at the rescan's first ingest,
+//! by block hash. The tree records the hash of each block it holds inside
+//! `W`, and the reconcile compares them with the chain's: the scan's hashes,
+//! then below the scan the daemon's blocks, each of which must hash to the
+//! parent the block above it names. A tree that agrees is kept and nothing
+//! is re-ingested. One that disagrees is a reorg — the event that does
+//! invalidate a suffix — and the same finality comparison as a rewind:
+//! inside `W` the tree rolls back to the last block both chains share and
+//! the backfill re-supplies the rest; past `W` it refuses with the file
+//! untouched. A tree whose genesis is not the chain's was built on another
+//! chain and refuses as an unusable store. In either refusal, deleting
+//! `.curvetree` is what lets an empty store rebuild. The producer walk reads
+//! the ledger's hash record before that ingest, so a refresh that still
+//! holds the old record refuses even after the file is gone.
 
 use shekyl_engine_state::{LedgerBlock, LedgerIndexes, WalletLedger};
 
@@ -273,13 +281,10 @@ mod tests {
 
     use super::reset_scan_derived_state;
 
-    /// Tip state after a reset — always the unscanned bootstrap tip, with
-    /// nothing scan-derived left behind.
+    /// Tip state after a reset — nothing scanned, so the next scan starts
+    /// at genesis, with nothing scan-derived left behind.
     fn assert_unscanned(ledger: &shekyl_engine_state::LedgerBlock) {
-        assert!(
-            ledger.tip.is_unscanned(),
-            "rescan reset must leave an unscanned tip"
-        );
+        assert_eq!(ledger.tip, None, "rescan reset must leave nothing scanned");
         assert!(ledger.transfers.is_empty());
         assert!(ledger.reorg_blocks.is_empty());
     }
@@ -318,10 +323,10 @@ mod tests {
         wallet.sync_state.pending_tx_hashes.push([9u8; 32]);
 
         wallet.ledger.transfers.push(sample_transfer(1));
-        wallet.ledger.tip = BlockchainTip::new(
+        wallet.ledger.tip = Some(BlockchainTip::new(
             BlockHeight::from_raw(50),
             shekyl_types::BlockHash::from_bytes([1u8; 32]),
-        );
+        ));
         wallet.ledger.reorg_blocks = ReorgBlocks {
             blocks: vec![(
                 shekyl_types::BlockHeight::from_raw(40),
@@ -463,10 +468,10 @@ mod tests {
     #[test]
     fn reset_expires_payment_request_past_its_expiry() {
         let mut wallet = WalletLedger::empty();
-        wallet.ledger.tip = BlockchainTip::new(
+        wallet.ledger.tip = Some(BlockchainTip::new(
             BlockHeight::from_raw(500),
             shekyl_types::BlockHash::from_bytes([8u8; 32]),
-        );
+        ));
         wallet.bookkeeping.payment_requests.push(PaymentRequest {
             id: PaymentRequestId(0x00_00_00_00_00_07),
             label: LocalLabel::from_str("stale invoice"),
@@ -572,10 +577,10 @@ mod start_rescan_integration_tests {
     {
         let engine = arc.write().await;
         let mut guard = engine.ledger.write();
-        guard.ledger.ledger.tip = BlockchainTip::new(
+        guard.ledger.ledger.tip = Some(BlockchainTip::new(
             shekyl_types::BlockHeight::from_raw(500),
             shekyl_types::BlockHash::from_bytes([0xAB; 32]),
-        );
+        ));
         500
     }
 
@@ -623,8 +628,11 @@ mod start_rescan_integration_tests {
 
         let engine = arc.read().await;
         assert_eq!(
-            engine.ledger.synced_height().to_raw(),
-            seeded,
+            engine
+                .ledger
+                .synced_height()
+                .map(shekyl_types::BlockHeight::to_raw),
+            Some(seeded),
             "a refused rescan must not reset the ledger"
         );
         assert!(
@@ -664,8 +672,11 @@ mod start_rescan_integration_tests {
 
         let engine = arc.read().await;
         assert_ne!(
-            engine.ledger.synced_height().to_raw(),
-            seeded,
+            engine
+                .ledger
+                .synced_height()
+                .map(shekyl_types::BlockHeight::to_raw),
+            Some(seeded),
             "the rescan proceeded: scan-derived state was reset"
         );
         assert!(
@@ -699,8 +710,11 @@ mod start_rescan_integration_tests {
 
         let engine = arc.read().await;
         assert_eq!(
-            engine.ledger.synced_height().to_raw(),
-            seeded,
+            engine
+                .ledger
+                .synced_height()
+                .map(shekyl_types::BlockHeight::to_raw),
+            Some(seeded),
             "a blocked rescan must not reset the ledger"
         );
         assert!(
@@ -753,7 +767,7 @@ mod start_rescan_integration_tests {
         let synced_before = arc.read().await.ledger.synced_height();
         assert_eq!(
             synced_before,
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
             "synthetic chain syncs to its tip"
         );
 
