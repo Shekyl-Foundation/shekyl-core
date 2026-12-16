@@ -570,9 +570,7 @@ between them wipes the testnet (ruled 2026-12-16, below).
 - **Before the cut, on the alpha.13 chain,** a development build runs
   the list, the gather, the funding, the post, serving and settlement.
   The fetch from the seeds can only be exercised there once that chain is
-  two epochs old. That build's daemon keeps alpha.13's claim and release
-  rules: with SL-D13's it would refuse the first alpha.13 release on the
-  chain and leave the testnet.
+  two epochs old.
 - **After the alpha.14 cut,** on the alpha.14 testnet from its new
   genesis: paid claims of the fixed shape, the release and the exit
   drain. A release there is admitted no earlier than the cooldown's end,
