@@ -395,12 +395,37 @@ listeners.
 
 `shekyld` always runs in the foreground. Use your platform's service
 manager for background operation (systemd on Linux, launchd on macOS,
-Task Scheduler on Windows); the GUI wallet supervises its own bundled
+the service manager on Windows); the GUI wallet supervises its own bundled
 `shekyld` via the Tauri sidecar. An example systemd unit lives at
 `contrib/packaging/linux/shekyld@.service`, one instance per network
 (`systemctl enable --now shekyld@testnet`); it passes `--service`, so the
 daemon runs as the machine's service instance, serves no owner's socket,
-and keeps its loopback RPC listeners. The daemon has no console and
+and keeps its loopback RPC listeners. On Windows the installer's optional
+**Run the node as a service** component installs the service
+`shekyld-<network>` for the network you pick, under its own account, and
+lets in the wallet key whose fingerprint you give; it fills in your own
+key's when the installer runs as you, and the wallet shows it in Settings,
+under Daemon Connection. What the install says, whether your key was let
+in and the command that lets it in if not, is in the installer's details,
+one line each; a box says how it ended. From an elevated PowerShell the same install is
+`shekyl-cli service daemon install --rpc-client-fingerprint <fingerprint>`
+(add `--network <network>` for any network but mainnet), and
+`shekyl-cli service daemon remove` takes it down, keeping its data. An
+upgrade stops each installed node service before it replaces a file, and
+starts again each one that was running. A folder outside Program Files is
+warned of before anything is installed, since other accounts may be able
+to replace Shekyl's programs there; `service daemon install` names such a
+folder the same way, and both go on; the installer writes the warning
+to `setup.log` in the install folder, which a silent install has no
+other place for. It refuses to run over a service
+another folder's `shekyl-cli` installed, which runs that folder's
+`shekyld.exe`; remove it with that `shekyl-cli` first. The uninstaller removes each one,
+and asks for each network's data directory under `%ProgramData%\shekyl`
+whether to delete it too. It keeps it unless told to, and always on a
+silent uninstall. Some of its files only the service's account may open,
+so once Shekyl is uninstalled an administrator can delete a kept directory
+only after taking ownership of it; while Shekyl is installed,
+`shekyl-cli service daemon remove --data` deletes it. The daemon has no console and
 reads nothing from stdin; its commands are `shekyl-cli` words (see
 [Commands](#commands)).
 

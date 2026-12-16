@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 use super::*;
+use shekyl_service_install::Writable;
 
 const ENROLLEE: &str = "aa00000000000000000000000000000000000000000000000000000000000001";
 
@@ -192,7 +193,7 @@ fn a_fingerprint_already_held_is_enrolled() {
 fn a_stopped_install_names_the_removal_on_its_network() {
     for network in Network::ALL {
         let remove = format!(
-            " Remove it with: {}",
+            "\nRemove it with: {}",
             Command::ServiceDaemonRemove.invocation(network)
         );
         let installed_already = Failed {
@@ -229,6 +230,7 @@ fn a_home_moved_aside_is_said_first() {
         None,
         Ok(Report {
             moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],
+            ..Report::default()
         }),
         |_| Ok(Enrollment::Added),
     );
@@ -239,7 +241,45 @@ fn a_home_moved_aside_is_said_first() {
     );
 }
 
-/// A removal says whether the data went; a refusal exits with its code.
+/// An install from a folder others can write goes on, and says so before
+/// the rest, what that means once and then one path a line; it is a
+/// success (Rick, 2026-12-16). Red edit: drop the report's paths from the
+/// words, and the operator is not told.
+#[test]
+fn an_install_others_can_write_into_goes_on_and_says_so_first() {
+    let ended = installed(
+        Network::Testnet,
+        &plan(),
+        &config_file(),
+        None,
+        Ok(Report {
+            writable: vec![Writable {
+                path: PathBuf::from(r"C:\Shekyl\shekyld.exe"),
+                writers: vec!["S-1-5-11".to_owned()],
+            }],
+            ..Report::default()
+        }),
+        |_| Ok(Enrollment::Added),
+    );
+    assert_eq!(ended.status, 0);
+    let said = ended.result.unwrap();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], WRITABLE_MEANS, "{said}");
+    assert_eq!(
+        lines[1], r"C:\Shekyl\shekyld.exe can be changed by S-1-5-11.",
+        "{said}"
+    );
+    assert!(
+        lines[2].starts_with("The node runs as the service"),
+        "{said}"
+    );
+    assert_eq!(lines.len(), 4, "one item a line: {said}");
+}
+
+/// A removal says whether the data went, and whether a service was
+/// registered: the uninstaller deletes a data directory an earlier
+/// uninstall kept, with no service left. A refusal exits with its code.
+/// Red edit: say a service was removed when none was registered.
 #[test]
 fn a_removal_says_whether_the_data_went() {
     let kept = removed(&plan(), false, Ok(Some(Released::Stopped)))
@@ -251,6 +291,13 @@ fn a_removal_says_whether_the_data_went() {
         .result
         .unwrap();
     assert!(gone.contains("went too"), "{gone}");
+    assert!(gone.starts_with("The service shekyld-testnet "), "{gone}");
+    let leftover = removed(&plan(), true, Ok(None)).result.unwrap();
+    assert!(
+        leftover.starts_with("No service shekyld-testnet was registered;"),
+        "{leftover}"
+    );
+    assert!(leftover.contains("went too"), "{leftover}");
     let refused = removed(
         &plan(),
         false,

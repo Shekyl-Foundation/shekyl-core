@@ -4,7 +4,8 @@
 the design's six questions ruled 2026-12-10, the pre-flight's four
 on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library and
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
-#1823; step 3, side by side, is in progress. The steps are in §6; each is its own pull request,
+#1823, with its NSIS section after WP-W5; step 3, side by side, in #1835. Step 4,
+the tunnel, is next. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -61,15 +62,24 @@ library (§2, D2).
   run-as-me refusal and the watch. Both clients resolve through
   `LocalTarget::resolve`, and a `Present` reads only the record
   `PresenceAt::open` named.
+- **The NSIS section** (D2, D4, §3.5), in `contrib/packaging/windows/shekyl.nsi`.
+  The optional "Run the node as a service" component runs `service daemon
+  install` for the network picked on its page, with the fingerprint given
+  there, filled in from `rpc key show` only when the installer's account is
+  the session's logged-in person. While a node service is installed the
+  directory page is not offered. An upgrade stops each installed node
+  service through the service manager's own calls before it replaces a
+  file, refusing to replace anything when one does not stop within
+  `STOP_WITHIN`, and starts again each one that was running. The uninstall
+  runs `service daemon remove` for each installed network first, stopping
+  at one that is not removed, then deletes only `InstallDir`, then
+  `Rendezvous` and `Software\Shekyl` when empty. A test in
+  `shekyl-service-install` holds the script's service names, keys and
+  bound to the crate's.
 - **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2, and item 7
   in step 3 on a Windows host and a Linux host (`RPC_CHANNEL.md` §9.1).
 
 **Not built (RT-W14's job):**
-- **The NSIS section.** The NSIS installer copies binaries and Tor and
-  sets PATH; it writes `HKLM\Software\Shekyl` `InstallDir` with an
-  inherited ACL, and its uninstall runs `DeleteRegKey HKLM
-  "Software\Shekyl"`, which would also delete every network's rendezvous
-  subkey (§2.6).
 - **The GUI's side of step 3** (§3.4), a paired GUI pull request.
 - **The tunnel's own account on Windows and macOS.** On Windows the tunnel
   serves consumers on loopback TCP only.
@@ -129,16 +139,17 @@ from an optional "Run the node as a service" section; it already runs
 elevated.
 
 On Windows, `install` does the following, in this order, refusing (never
-repairing) at each step:
+repairing) at each step but the second:
 
 1. **Refuses unless elevated.**
-2. **Refuses an install directory a non-administrator can write.**
-   `shekyld.exe`, `tor\tor.exe` and every directory above them must be
-   writable only by Administrators, SYSTEM and TrustedInstaller. The NSIS
-   directory page lets an operator choose a path such as `C:\Shekyl`,
-   which every user can write into; anyone who can replace the binary, or
-   plant a DLL beside it, then runs code as the service account, console
-   key included.
+2. **Names an install directory a non-administrator can write, and goes
+   on** (§8, 2026-12-16). `shekyld.exe`, `tor\tor.exe` and every
+   directory above them are read for writers besides Administrators,
+   SYSTEM and TrustedInstaller. Anyone who can replace the binary, or plant
+   a DLL beside it, runs code as the service account, console key
+   included. Each such path is named, with its writers, before the
+   install's other words; a link among them is refused. The NSIS installer
+   warns of a folder outside Program Files before it extracts anything.
 3. **Registers the service** (D3 names it):
    - its `ImagePath` **quoted**, with `--service --network <n>` and nothing
      else: a service takes the default data directory and log file;
@@ -442,7 +453,9 @@ service still runs.
 
 ## 4. Threats this design answers
 
-- **A writable install directory, or DLL planting:** D2 step 2.
+- **A writable install directory, or DLL planting:** warned of, not
+  refused (§8, 2026-12-16): D2 step 2, and the installer's warning for a
+  folder outside Program Files.
 - **An unquoted service path:** D2 step 3.
 - **A pre-created or pre-ACL'd data home:** creation with the descriptor,
   never adopting a path.
@@ -573,6 +586,15 @@ library; Tor runs as the service's child; the run-as-me home is per-user
 > (b) "Starting" is read from the service's own state, never inferred from a missing record. On Windows that's START_PENDING. On Unix, the presence socket sends one state byte (starting, running, stopping), read only after the uid check. An unknown byte is its own fault. Running with no record gets its own words: the service runs with its channel off.
 > (c) On Unix, EAGAIN on the presence connect counts as present. It is never a fault, never absent, and never stops the node. Connection refused or no file is absent. Only access denied and the wrong uid are faults. On Windows, only ERROR_ACCESS_DENIED is a fault. "Shutdown in progress" takes the normal stop path. Every error the watch can see gets its own code and words.
 > Each of these gets a test, including a test that fills the presence socket's queue.
+
+**A writable install folder (Rick, 2026-12-16), verbatim; one decision
+for the installer and `service daemon install`:**
+
+> no Program Files restriction, and no new CLI command. The default install folder stays under Program Files.
+>
+> If the operator picks a folder outside Program Files, the installer warns once before extracting: other accounts on this computer may be able to replace Shekyl's programs there, including ones the installer and uninstaller run as administrator. The operator can continue. A silent install continues and writes the warning to its log.
+>
+> This also covers the existing refusal of a writable install folder in shekyl-cli service daemon install (#1809). Under this rule it becomes the same warning.
 
 **A service refuses `data-dir` and `instance`** (Rick, 2026-12-11, in
 #1806).

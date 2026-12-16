@@ -539,10 +539,6 @@ fn each_refusal_kind_has_its_own_code() {
         Refusal::NotWindows,
         Refusal::NotElevated,
         Refusal::NoExecutable(PathBuf::new()),
-        Refusal::Writable {
-            path: PathBuf::new(),
-            writers: Vec::new(),
-        },
         Refusal::Installed(String::new()),
         Refusal::NotInstalled(String::new()),
         Refusal::KeyExists(String::new()),
@@ -592,12 +588,22 @@ fn a_failed_install_says_what_it_left() {
         undone: true,
         report: Report {
             moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],
+            writable: vec![Writable {
+                path: PathBuf::from("bin"),
+                writers: vec!["S-1-5-11".to_owned()],
+            }],
         },
         ..before.clone()
     };
-    assert!(undone
-        .to_string()
-        .ends_with(" home was moved aside to home.untrusted-1. The install was undone."));
+    let text = undone.to_string();
+    assert!(
+        text.contains(&format!(
+            "\nhome was moved aside to home.untrusted-1.\n{WRITABLE_MEANS}\nbin can be changed \
+             by S-1-5-11.\n"
+        )),
+        "{text}"
+    );
+    assert!(text.ends_with("\nThe install was undone."), "{text}");
 
     let left = Failed {
         undone: true,
@@ -615,6 +621,52 @@ fn a_failed_install_says_what_it_left() {
         "{text}"
     );
     assert!(!text.contains("was undone"), "{text}");
+}
+
+/// The Windows installer (`contrib/packaging/windows/shekyl.nsi`) finds,
+/// stops, starts and removes the node's services by name, and deletes the
+/// keys this crate creates: its copies of the names, the keys and the
+/// stop's bound are this crate's, every network included.
+#[test]
+fn the_installer_names_the_services_and_keys_this_crate_does() {
+    let script = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contrib/packaging/windows/shekyl.nsi"),
+    )
+    .expect("the installer's script");
+    let define = |name: &str| -> String {
+        let prefix = format!("!define {name} ");
+        let line = script
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("the installer defines {name}"));
+        line.trim().trim_matches('"').to_owned()
+    };
+    assert_eq!(
+        define("DAEMON_SERVICE_PREFIX"),
+        shekyl_rpc_rendezvous::DAEMON_SERVICE_PREFIX
+    );
+    assert_eq!(define("SHEKYL_KEY"), SHEKYL_KEY);
+    assert_eq!(
+        define("RENDEZVOUS_KEY"),
+        shekyl_rpc_rendezvous::RENDEZVOUS_KEY
+    );
+    assert_eq!(
+        define("STOP_WITHIN_MS"),
+        STOP_WITHIN.as_millis().to_string()
+    );
+    assert_eq!(define("POLL_MS"), POLL.as_millis().to_string());
+    assert_eq!(define("END_WITHIN_MS"), END_WITHIN.as_millis().to_string());
+
+    let networks: Vec<&str> = script
+        .split("!macro ForEachNetwork m")
+        .nth(1)
+        .and_then(|rest| rest.split("!macroend").next())
+        .expect("the installer's ForEachNetwork")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("!insertmacro ${m} "))
+        .collect();
+    let all: Vec<&str> = Network::ALL.iter().map(|network| network.name()).collect();
+    assert_eq!(networks, all);
 }
 
 /// Only Administrators and SYSTEM may start the node's service, or give

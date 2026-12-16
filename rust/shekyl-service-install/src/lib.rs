@@ -751,13 +751,6 @@ pub enum Refusal {
         /// What the system said.
         error: String,
     },
-    /// A path the service runs from can be written by these accounts.
-    Writable {
-        /// The path.
-        path: PathBuf,
-        /// The accounts, by SID.
-        writers: Vec<String>,
-    },
     /// The service is already installed.
     Installed(String),
     /// No service of that name is installed, and nothing of it is left.
@@ -808,7 +801,7 @@ impl Refusal {
             Self::NotWindows => "service.platform",
             Self::NotElevated => "service.elevation",
             Self::NoExecutable(_) => "service.executable",
-            Self::Path { .. } | Self::Aside { .. } | Self::Writable { .. } => "service.path",
+            Self::Path { .. } | Self::Aside { .. } => "service.path",
             Self::Installed(_) => "service.installed",
             Self::NotInstalled(_) => "service.not-installed",
             Self::NotStopped(_) => "service.not-stopped",
@@ -846,14 +839,6 @@ impl fmt::Display for Refusal {
                  folder, then install again.",
                 path.display(),
                 to.display()
-            ),
-            Self::Writable { path, writers } => write!(
-                f,
-                "{} can be changed by {}, so anyone with that access could run code as the \
-                 node's service. Install Shekyl where only administrators can write, such as \
-                 Program Files.",
-                path.display(),
-                writers.join(", ")
             ),
             Self::Installed(name) => write!(
                 f,
@@ -929,25 +914,33 @@ pub struct Failed {
     pub left: Vec<String>,
 }
 
+/// One item per line: an installer shows each line as it comes, and no
+/// line carries more than one path.
 impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.refusal)?;
         for (from, to) in &self.report.moved_aside {
             write!(
                 f,
-                " {} was moved aside to {}.",
+                "\n{} was moved aside to {}.",
                 from.display(),
                 to.display()
             )?;
         }
+        if !self.report.writable.is_empty() {
+            write!(f, "\n{WRITABLE_MEANS}")?;
+        }
+        for writable in &self.report.writable {
+            write!(f, "\n{writable}")?;
+        }
         if !self.left.is_empty() {
             write!(
                 f,
-                " The install could not undo {}; removing the service takes them away.",
+                "\nThe install could not undo {}; removing the service takes them away.",
                 self.left.join(", ")
             )
         } else if self.undone {
-            f.write_str(" The install was undone.")
+            f.write_str("\nThe install was undone.")
         } else {
             Ok(())
         }
@@ -956,12 +949,45 @@ impl fmt::Display for Failed {
 
 impl std::error::Error for Failed {}
 
-/// What an install did besides what it was asked: each data home it found
-/// in place and moved aside, from where to where.
+/// What an install did besides what it was asked, and what it found: each
+/// data home it found in place and moved aside, from where to where, and
+/// each path the service runs from that others can write.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     /// Each path moved aside, and where it went.
     pub moved_aside: Vec<(PathBuf, PathBuf)>,
+    /// Each path the service runs from that others can write.
+    pub writable: Vec<Writable>,
+}
+
+/// A path the service runs from that accounts besides Administrators,
+/// SYSTEM and TrustedInstaller can write: anyone with that access can
+/// replace a program the service runs, or plant a DLL beside it, and run
+/// code as the service's account. The install goes on and says so (D2
+/// step 2; Rick, 2026-12-16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Writable {
+    /// The path.
+    pub path: PathBuf,
+    /// The accounts, by SID.
+    pub writers: Vec<String>,
+}
+
+/// What a [`Writable`] means, said once before the paths it names.
+pub const WRITABLE_MEANS: &str = "Other accounts on this computer may be able to replace the \
+     programs the node's service runs, and run code as its account: each path below can be \
+     changed by the accounts named. Only administrators can write in Program Files.";
+
+/// The path and its writers; [`WRITABLE_MEANS`] says what that means.
+impl fmt::Display for Writable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} can be changed by {}.",
+            self.path.display(),
+            self.writers.join(", ")
+        )
+    }
 }
 
 /// Where a path found in place goes: beside it, named for the moment.
