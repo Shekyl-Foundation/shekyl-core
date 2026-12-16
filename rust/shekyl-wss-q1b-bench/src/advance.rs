@@ -28,7 +28,8 @@
 //! 2. `encode` the advanced frontier — the capture;
 //! 3. commit it to the ring through the production
 //!    [`LeafStore::append_block_with_snapshot`], which is where the horizon
-//!    eviction and the store transaction are paid. It is that door and not
+//!    eviction and the store transaction are paid, beside the block-hash row
+//!    and its eviction, which the same transaction writes for every ingest. It is that door and not
 //!    [`LeafStore::append_block_deltas`]: the leaf door cannot write a ring
 //!    row at all, so naming it here would name a call that measures none of
 //!    the cost this module exists to measure.
@@ -48,9 +49,9 @@
 //! A synthetic leaf would measure a different curve point's hash cost.
 
 use shekyl_curve_tree::frontier::Frontier;
-use shekyl_curve_tree::BlockHeight;
 use shekyl_curve_tree::LeafStore;
-use shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS;
+use shekyl_curve_tree::FINALITY_DEPTH_BLOCKS;
+use shekyl_curve_tree::{BlockHash, BlockHeight, BlockRecord};
 use shekyl_fcmp::tree::SCALARS_PER_LEAF;
 
 use crate::fixture::Corpus;
@@ -151,7 +152,10 @@ impl AdvanceRig {
                 &[],
                 &[],
                 BlockHeight::from_raw(self.height),
-                &snapshot,
+                BlockRecord {
+                    hash: bench_block_hash(self.height),
+                    frontier_snapshot: &snapshot,
+                },
                 // The advance measures the ring, not capture.
                 &[],
             )
@@ -173,7 +177,9 @@ impl AdvanceRig {
     /// The prefill is excluded from [`Self::blocks_advanced`] so the rule-47
     /// subject assertion still speaks for the timed series alone.
     pub fn prefill_to_steady_state(&mut self) {
-        while self.height < SEGMENT_FREEZE_REORG_MARGIN_BLOCKS + 1 {
+        // The block-hash record keeps `W` past the ring's horizon, so its
+        // eviction is the later of the two to start paying.
+        while self.height < FINALITY_DEPTH_BLOCKS + 1 {
             self.advance_one_block();
         }
         self.prefilled = self.height;
@@ -199,4 +205,16 @@ impl AdvanceRig {
     pub fn timed_leaves_folded(&self) -> u64 {
         self.frontier.leaf_count() - self.prefilled_leaves
     }
+}
+
+/// The byte the rig's block hashes are filled with above the height, so none
+/// is `BlockHash::NULL`.
+const BENCH_HASH_FILL: u8 = 0xC7;
+
+/// The hash the rig commits for its block at `height`: distinct per height.
+/// Nothing reads it back; the commit pays for writing it.
+fn bench_block_hash(height: u64) -> BlockHash {
+    let mut bytes = [BENCH_HASH_FILL; 32];
+    bytes[..8].copy_from_slice(&height.to_le_bytes());
+    BlockHash::from_bytes(bytes)
 }

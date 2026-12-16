@@ -993,10 +993,7 @@ impl AssembleRig {
                 outputs: &raws,
             }];
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(height_raw),
-                    txs: &txs,
-                })
+                .ingest_block(bench_chain_block(height_raw, &txs))
                 .expect("ingest of a conforming block");
 
             next_gindex += this_block;
@@ -1013,15 +1010,15 @@ impl AssembleRig {
         // it and every fed leaf has matured.
         while height_raw <= reference_height.to_raw() {
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(height_raw),
-                    txs: &[TxLeafInputs {
+                .ingest_block(bench_chain_block(
+                    height_raw,
+                    &[TxLeafInputs {
                         is_miner: false,
                         tx_hash: None,
                         leaf_entry_blob: None,
                         outputs: &[],
                     }],
-                })
+                ))
                 .expect("ingest of an empty block");
             height_raw = height_raw.checked_add(1).expect("chain height fits u64");
         }
@@ -1180,3 +1177,24 @@ fn reference_height_for(last_carrying: BlockHeight) -> BlockHeight {
 #[cfg(test)]
 #[path = "assembleedge_tests.rs"]
 mod tests;
+
+/// The byte the bench chain's block hashes are filled with above the height,
+/// so none is `BlockHash::NULL`.
+const BENCH_CHAIN_HASH_FILL: u8 = 0xC7;
+
+/// `txs` as the bench chain's block at `height`. The tree records each
+/// block's hash and checks its parent against the block below, so the bench
+/// feeds one synthetic chain: a hash per height, each naming the one below.
+fn bench_chain_block<'a>(height: u64, txs: &'a [TxLeafInputs<'a>]) -> BlockLeaves<'a> {
+    let hash_at = |height: u64| {
+        let mut bytes = [BENCH_CHAIN_HASH_FILL; 32];
+        bytes[..8].copy_from_slice(&height.to_le_bytes());
+        BlockHash::from_bytes(bytes)
+    };
+    BlockLeaves {
+        height: BlockHeight::from_raw(height),
+        hash: hash_at(height),
+        previous: height.checked_sub(1).map(hash_at),
+        txs,
+    }
+}

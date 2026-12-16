@@ -12,11 +12,10 @@
 //! comparison is the point — a capture that agreed with its own encoder
 //! would establish nothing.
 
-use super::super::test_fixtures::ingest_outputs_at;
+use super::super::test_fixtures::{chain_block, ingest_outputs_at};
 use super::super::{
-    BlockLeaves, OwnedRegistration, RawOutput, TxLeafInputs, CAPTURED_IDENTITY_BYTES,
-    CAPTURED_IDENTITY_CM_X_AT, CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT,
-    CURVE_ELEMENT_BYTES,
+    OwnedRegistration, RawOutput, TxLeafInputs, CAPTURED_IDENTITY_BYTES, CAPTURED_IDENTITY_CM_X_AT,
+    CAPTURED_IDENTITY_COMMITMENT_AT, CAPTURED_IDENTITY_OUTPUT_KEY_AT, CURVE_ELEMENT_BYTES,
 };
 use super::{lock_count, only_path, reference_at};
 use crate::store::CapturedChunk;
@@ -177,7 +176,7 @@ fn ingest_range_seeded(
         if n == 0 {
             let txs: Vec<TxLeafInputs<'_>> = Vec::new();
             client
-                .ingest_block(BlockLeaves { height, txs: &txs })
+                .ingest_block(chain_block(height, &txs))
                 .expect("an empty block ingests");
         } else {
             let outs: Vec<RawOutput> = (0..n)
@@ -538,7 +537,7 @@ fn a_rollback_keeps_the_registry_and_drops_cut_positions() {
     for height in (maturity + BlockCount::ONE).ordinals_until(end) {
         let txs: Vec<TxLeafInputs<'_>> = Vec::new();
         client
-            .ingest_block(BlockLeaves { height, txs: &txs })
+            .ingest_block(chain_block(height, &txs))
             .expect("a re-drain ingests");
     }
     assert_eq!(
@@ -608,10 +607,7 @@ fn a_missing_leaf_row_refuses_rather_than_capturing_short() {
     let (mut client, closing) = client_before_capture_refusal();
     let txs: Vec<TxLeafInputs<'_>> = Vec::new();
     let err = client
-        .ingest_block(BlockLeaves {
-            height: closing,
-            txs: &txs,
-        })
+        .ingest_block(chain_block(closing, &txs))
         .expect_err("a chunk whose siblings are short must refuse the block");
     match err {
         crate::ClientError::CaptureIdentitiesIncomplete {
@@ -1887,7 +1883,7 @@ fn a_re_offer_after_a_rollback_is_already_held_and_already_captured() {
     for height in (maturity + BlockCount::ONE).ordinals_until(end) {
         let txs: Vec<TxLeafInputs<'_>> = Vec::new();
         client
-            .ingest_block(BlockLeaves { height, txs: &txs })
+            .ingest_block(chain_block(height, &txs))
             .expect("a re-drain ingests");
     }
     let sync = client

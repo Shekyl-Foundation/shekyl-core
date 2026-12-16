@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::engine::test_support::test_block_link;
 use shekyl_address::ShekylAddress;
 use shekyl_crypto_pq::account::account_from_seed;
 use shekyl_crypto_pq::account::AllKeysBlob;
@@ -682,7 +683,10 @@ async fn tree_handle_ingested_through(cap: u64) -> (TempDir, CurveTreeHandle) {
     let (dir, handle) = fresh_tree_handle();
     for h in 0..=cap {
         handle
-            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                std::sync::Arc::new(Vec::new()),
+            )
             .await
             .expect("empty-leaf ingest advances the cursor");
     }
@@ -811,7 +815,7 @@ async fn funded_ledger_and_unregistered_tree(
             Arc::new(Vec::new())
         };
         handle
-            .ingest(BlockHeight::from_raw(h), txs)
+            .ingest(test_block_link(BlockHeight::from_raw(h)), txs)
             .await
             .expect("consistent-fixture ingest");
     }
@@ -1552,7 +1556,10 @@ async fn submit_reanchors_at_horizon_then_broadcasts() {
     advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
     for h in 21..=80 {
         tree_for_advance
-            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                std::sync::Arc::new(Vec::new()),
+            )
             .await
             .expect("advance tree cursor");
     }
@@ -1591,7 +1598,10 @@ async fn a_bound_submit_withholds_a_reanchored_id_then_sends_under_it() {
     advance_ledger_empty_blocks(ledger.as_ref(), 21, 80);
     for h in 21..=80 {
         tree_for_advance
-            .ingest(BlockHeight::from_raw(h), std::sync::Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                std::sync::Arc::new(Vec::new()),
+            )
             .await
             .expect("advance tree cursor");
     }
@@ -5191,9 +5201,12 @@ async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selec
     let reference = select_reference_height(BlockHeight::from_raw(20)).expect("old enough");
     let past = reference.to_raw() + shekyl_curve_tree::SEGMENT_FREEZE_REORG_MARGIN_BLOCKS + 1;
     for height in 21..=past {
-        tree.ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
-            .await
-            .expect("an empty block ingests");
+        tree.ingest(
+            test_block_link(BlockHeight::from_raw(height)),
+            Arc::new(Vec::new()),
+        )
+        .await
+        .expect("an empty block ingests");
     }
 
     let (balance, partition, fresh) = balance_and_selection(&ledger, &tree).await;

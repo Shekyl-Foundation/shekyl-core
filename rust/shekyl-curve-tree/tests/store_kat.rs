@@ -5,12 +5,14 @@
 
 //! CT-1 Tier-A store KAT: `LeafStore` hot-path root matches recon oracle.
 
+mod chain;
+
 use shekyl_curve_tree::recon::{
     assemble_leaf_stream, collect_block_leaves, root_from_scalars, TxOutputs,
 };
 use shekyl_curve_tree::{
-    BlockHash, BlockHeight, BlockLeaves, CommitmentBytes, CurveTreeClient, CurveTreeRoot,
-    OneTimePubkey, OutputIdentity, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
+    BlockHash, BlockHeight, CommitmentBytes, CurveTreeClient, CurveTreeRoot, OneTimePubkey,
+    OutputIdentity, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
 };
 
 const FIXTURE: &str = include_str!("fixtures/ct2_tier_a.json");
@@ -80,10 +82,7 @@ fn ingest_chain(client: &mut CurveTreeClient, blocks: &[ClientBlock]) {
             outputs: &blk.outputs,
         }];
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(blk.height),
-                txs: &txs,
-            })
+            .ingest_block(chain::chain_block(BlockHeight::from_raw(blk.height), &txs))
             .unwrap();
     }
 }
@@ -217,10 +216,7 @@ fn store_root_mixed_maturity_drain_order() {
     ];
     let mut client = CurveTreeClient::new();
     client
-        .ingest_block(BlockLeaves {
-            height: BlockHeight::from_raw(0),
-            txs: &txs,
-        })
+        .ingest_block(chain::chain_block(BlockHeight::from_raw(0), &txs))
         .unwrap();
     // Extend the chain to height 61 with real single-coinbase blocks (the
     // production shape) so the reference height is within the ingested chain.
@@ -235,10 +231,7 @@ fn store_root_mixed_maturity_drain_order() {
             outputs: &[later],
         }];
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(height),
-                txs: &txs_cb,
-            })
+            .ingest_block(chain::chain_block(BlockHeight::from_raw(height), &txs_cb))
             .unwrap();
     }
 

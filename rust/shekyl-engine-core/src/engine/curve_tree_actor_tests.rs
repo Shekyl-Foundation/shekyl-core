@@ -9,7 +9,9 @@
 //! land in later commits where the real `ScannableBlock → BlockLeaves`
 //! decode and fixtures exist.
 
+use super::serving::{PinCompleteTreePrefix, PinServeSet};
 use super::*;
+use crate::engine::test_support::{test_block_leaves, test_block_link};
 
 use tempfile::TempDir;
 
@@ -130,7 +132,10 @@ async fn spawns_and_is_alive() {
 async fn ingest_empty_through(handle: &CurveTreeHandle, tip: u64) {
     for h in 0..=tip {
         handle
-            .ingest(BlockHeight::from_raw(h), Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(h)),
+                Arc::new(Vec::new()),
+            )
             .await
             .expect("ingest empty block");
     }
@@ -153,7 +158,10 @@ async fn a_poisoned_client_recovers_in_place_for_every_clone() {
     assert!(
         matches!(
             clone
-                .ingest(BlockHeight::from_raw(3), Arc::new(Vec::new()))
+                .ingest(
+                    test_block_link(BlockHeight::from_raw(3)),
+                    Arc::new(Vec::new())
+                )
                 .await,
             Err(CurveTreeHandleError::Client(ClientError::Poisoned))
         ),
@@ -168,7 +176,10 @@ async fn a_poisoned_client_recovers_in_place_for_every_clone() {
         "the rebuild resumes from the persisted store cursor (no genesis replay)"
     );
     clone
-        .ingest(BlockHeight::from_raw(3), Arc::new(Vec::new()))
+        .ingest(
+            test_block_link(BlockHeight::from_raw(3)),
+            Arc::new(Vec::new()),
+        )
         .await
         .expect("ingest resumes at cursor+1 through the pre-poison clone");
     assert_eq!(
@@ -213,15 +224,15 @@ async fn an_awaited_shutdown_closes_the_store_for_an_immediate_reopen() {
     // A store holding only an empty genesis resumes as fresh, so each round
     // persists a block above it and the reopen has a tip to resume.
     client
-        .ingest_block(BlockLeaves {
-            height: BlockHeight::from_raw(0),
-            txs: &[],
-        })
+        .ingest_block(test_block_leaves(BlockHeight::from_raw(0), &[]))
         .expect("ingest genesis");
     for round in 1u64..=25 {
         let handle = CurveTreeHandle::spawn(client);
         handle
-            .ingest(BlockHeight::from_raw(round), Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(round)),
+                Arc::new(Vec::new()),
+            )
             .await
             .expect("ingest the next empty block");
         let clone = handle.clone();
@@ -291,7 +302,10 @@ async fn assemble_tx_registers_nothing_and_refuses_an_unregistered_input() {
     // Height 0 on an empty client: `root_and_depth_at` needs an ingested
     // tip, so ingest one empty block first.
     handle
-        .ingest(shekyl_curve_tree::BlockHeight::ZERO, Arc::new(Vec::new()))
+        .ingest(
+            test_block_link(shekyl_curve_tree::BlockHeight::ZERO),
+            Arc::new(Vec::new()),
+        )
         .await
         .expect("an empty genesis ingests");
     let reference = ReferenceBlock {
@@ -375,7 +389,10 @@ async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
     let handle = CurveTreeHandle::spawn(client);
     for height in 0..=4 {
         handle
-            .ingest(BlockHeight::from_raw(height), Arc::new(Vec::new()))
+            .ingest(
+                test_block_link(BlockHeight::from_raw(height)),
+                Arc::new(Vec::new()),
+            )
             .await
             .expect("empty-leaf ingest advances the cursor");
     }
@@ -400,7 +417,10 @@ async fn a_change_that_takes_readiness_away_publishes_what_it_leaves() {
         "the rollback published its tip, with no read after it"
     );
     handle
-        .ingest(BlockHeight::from_raw(3), Arc::new(Vec::new()))
+        .ingest(
+            test_block_link(BlockHeight::from_raw(3)),
+            Arc::new(Vec::new()),
+        )
         .await
         .expect("the next block ingests");
     assert_eq!(
@@ -480,7 +500,7 @@ async fn a_view_behind_a_reorg_is_reported_stale_and_recovers_on_the_rescan() {
                 _ => seeded_tx_leaves(fork, height, 0),
             };
             handle
-                .ingest(BlockHeight::from_raw(height), txs)
+                .ingest(test_block_link(BlockHeight::from_raw(height)), txs)
                 .await
                 .expect("a seeded block ingests");
         }

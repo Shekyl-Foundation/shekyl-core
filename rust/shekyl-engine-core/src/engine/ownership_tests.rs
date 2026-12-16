@@ -16,6 +16,7 @@ use shekyl_types::BlockCount;
 use super::*;
 use crate::engine::test_support::{
     funding_record, non_staker_engine, seeded_commitment, seeded_output_key, seeded_tx_leaves,
+    test_block_hash_at, test_block_link,
 };
 use crate::engine::SoloSigner;
 
@@ -62,7 +63,7 @@ async fn ingest(tree: &CurveTreeHandle, from: u64, to: u64, carrying: u64) {
             0
         };
         tree.ingest(
-            BlockHeight::from_raw(height),
+            test_block_link(BlockHeight::from_raw(height)),
             seeded_tx_leaves(CHAIN, height, n),
         )
         .await
@@ -252,12 +253,33 @@ fn detection(fork: u8, index: u64) -> DetectedTransfer {
     }
 }
 
-/// Ingest `1..END` through the tip, then read each header root. A root
-/// read during the ingest would ask the tree about its own tip, and each
-/// height's leaves are kept so the header and the body agree.
-pub(super) async fn scan_result_with<F>(leaves_at: F, detected: Vec<DetectedTransfer>) -> ScanResult
+/// The hash of `fork`'s block at `height`. Genesis is every fork's, and
+/// [`CHAIN`]'s blocks are the test daemon's chain ([`test_block_hash_at`]),
+/// the one the tree is ingested on outside these results. Above genesis, a
+/// fork's blocks are its own.
+pub(super) fn fork_hash(fork: u8, height: u64) -> shekyl_types::BlockHash {
+    let base = test_block_hash_at(height);
+    if fork == CHAIN || height == 0 {
+        return base;
+    }
+    let mut bytes = *base.as_bytes();
+    let last = bytes.last_mut().expect("a hash has bytes");
+    *last ^= fork;
+    shekyl_types::BlockHash::from_bytes(bytes)
+}
+
+/// A scan result over `1..end`, the block at each height being
+/// `block_at(height)`: the fork that mined it and its leaves. Ingested
+/// through the tip on a shadow tree, then each header root read below the
+/// tip, so the header and the body agree. A root read during the ingest
+/// would ask the tree about its own tip.
+pub(super) async fn scan_result_over<F>(
+    end: u64,
+    block_at: F,
+    detected: Vec<DetectedTransfer>,
+) -> ScanResult
 where
-    F: Fn(u64) -> std::sync::Arc<Vec<crate::scan::OwnedTxLeaves>>,
+    F: Fn(u64) -> (u8, std::sync::Arc<Vec<crate::scan::OwnedTxLeaves>>),
 {
     let dir = tempfile::tempdir().expect("tempdir");
     let shadow = CurveTreeHandle::spawn(
@@ -265,24 +287,32 @@ where
             .expect("open the shadow tree"),
     );
     shadow
-        .ingest(BlockHeight::ZERO, genesis_leaves())
+        .ingest(test_block_link(BlockHeight::ZERO), genesis_leaves())
         .await
         .expect("the genesis ingests");
 
     let mut carried = Vec::new();
-    for height in 1..END {
+    let mut previous = fork_hash(CHAIN, 0);
+    for height in 1..end {
         let at = BlockHeight::from_raw(height);
-        let leaves = leaves_at(height);
+        let (fork, leaves) = block_at(height);
+        let hash = fork_hash(fork, height);
+        let link = crate::engine::curve_tree_actor::BlockLink {
+            height: at,
+            hash,
+            previous: Some(previous),
+        };
         shadow
-            .ingest(at, std::sync::Arc::clone(&leaves))
+            .ingest(link, std::sync::Arc::clone(&leaves))
             .await
             .expect("a seeded block ingests");
-        carried.push((at, leaves));
+        carried.push((at, hash, leaves));
+        previous = hash;
     }
 
-    let mut result = ScanResult::empty_at(BlockHeight::from_raw(1), None);
-    result.processed_height_range = BlockHeight::from_raw(1)..BlockHeight::from_raw(END);
-    for (at, leaves) in carried {
+    let mut result = ScanResult::empty_at(BlockHeight::from_raw(1), Some(fork_hash(CHAIN, 0)));
+    result.processed_height_range = BlockHeight::from_raw(1)..BlockHeight::from_raw(end);
+    for (at, hash, leaves) in carried {
         let (root, _) = shadow
             .reference_root_and_depth(at)
             .await
@@ -290,21 +320,29 @@ where
         result
             .block_curve_tree_roots
             .push((at, shekyl_types::CurveTreeRoot::from_bytes(root)));
+        result.block_hashes.push((at, hash));
         result.block_leaves.push((at, (*leaves).clone()));
     }
     result.new_transfers = detected;
     result
 }
 
-/// The genesis block's hash in these fixtures.
-const GENESIS_HASH: shekyl_types::BlockHash = shekyl_types::BlockHash::from_bytes([0x00; 32]);
+/// A scan result over `1..END` on [`CHAIN`], the block at each height
+/// carrying `leaves_at(height)`.
+pub(super) async fn scan_result_with<F>(leaves_at: F, detected: Vec<DetectedTransfer>) -> ScanResult
+where
+    F: Fn(u64) -> std::sync::Arc<Vec<crate::scan::OwnedTxLeaves>>,
+{
+    scan_result_over(END, |height| (CHAIN, leaves_at(height)), detected).await
+}
 
 /// Blocks 1 and 2 each carry one full leaf chunk; the rest are empty.
 async fn scan_result(fork: u8, detected: &[u64]) -> ScanResult {
-    scan_result_with(
+    scan_result_over(
+        END,
         |height| {
             let n = if height <= 2 { PER_BLOCK } else { 0 };
-            seeded_tx_leaves(fork, height, n)
+            (fork, seeded_tx_leaves(fork, height, n))
         },
         detected
             .iter()
@@ -329,7 +367,7 @@ pub(super) async fn engine_at_genesis(seed: u8) -> (tempfile::TempDir, Engine<So
     let (tmp, engine) = non_staker_engine(seed);
     engine
         .curve_tree
-        .ingest(BlockHeight::ZERO, genesis_leaves())
+        .ingest(test_block_link(BlockHeight::ZERO), genesis_leaves())
         .await
         .expect("the genesis ingests");
     (tmp, engine)
@@ -439,7 +477,7 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
     let mut merged = ScanResult::empty_at(BlockHeight::ZERO, None);
     merged.processed_height_range = BlockHeight::ZERO..BlockHeight::from_raw(2);
     merged.block_hashes = vec![
-        (BlockHeight::ZERO, GENESIS_HASH),
+        (BlockHeight::ZERO, fork_hash(CHAIN, 0)),
         (
             BlockHeight::from_raw(1),
             shekyl_types::BlockHash::from_bytes([0x11; 32]),
@@ -549,7 +587,7 @@ async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
     let mut merged = ScanResult::empty_at(BlockHeight::ZERO, None);
     merged.processed_height_range = BlockHeight::ZERO..BlockHeight::from_raw(2);
     merged.block_hashes = vec![
-        (BlockHeight::ZERO, GENESIS_HASH),
+        (BlockHeight::ZERO, fork_hash(CHAIN, 0)),
         (
             BlockHeight::from_raw(1),
             shekyl_types::BlockHash::from_bytes([0x11; 32]),
@@ -635,16 +673,16 @@ async fn a_reorged_result_registers_against_the_chain_it_keeps() {
 }
 
 /// A rescan from genesis rebuilds a tree that still holds the chain the
-/// wallet left: the rewind to block 0 rolls the tree back to genesis, which
-/// every chain shares, and the rescan re-supplies the rest. This is the
-/// reorg below a birthday anchor's record, where the tree holds blocks the
-/// wallet never recorded hashes for.
+/// wallet left. This is the reorg below a birthday anchor's record, where
+/// the tree holds blocks the wallet never recorded hashes for: the scan names
+/// every block from genesis, the reconcile walks the tree's hashes down to
+/// genesis, which every chain shares, and rolls back to it; the rescan
+/// re-supplies the rest. No rollback is special to a rewind to genesis.
 ///
-/// Red edit: a rewind to genesis rolls nothing back (the tree's `keep` is
-/// skipped for a fork of 0) and leaves the tree to the overlap reconcile.
-/// The two chains share a root until block 1's outputs drain, so the
-/// reconcile keeps the old chain's pending leaves, and the ingest fails
-/// with `RootMismatch` once they drain.
+/// Red edit: the reconcile compares roots instead of hashes. The two chains
+/// share a root until block 1's outputs drain, so the reconcile keeps the
+/// old chain's pending leaves, and the ingest fails with `RootMismatch` once
+/// they drain.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rescan_from_genesis_rebuilds_the_tree_from_where_it_left_the_chain() {
     let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(6)).await;
@@ -662,6 +700,10 @@ async fn a_rescan_from_genesis_rebuilds_the_tree_from_where_it_left_the_chain() 
 
     let mut rescan = scan_result(OTHER_CHAIN, &[5]).await;
     rescan.processed_height_range.start = BlockHeight::ZERO;
+    rescan.parent_hash = None;
+    rescan
+        .block_hashes
+        .insert(0, (BlockHeight::ZERO, fork_hash(OTHER_CHAIN, 0)));
     rescan
         .block_leaves
         .insert(0, (BlockHeight::ZERO, (*genesis_leaves()).clone()));
@@ -694,6 +736,158 @@ async fn a_rescan_from_genesis_rebuilds_the_tree_from_where_it_left_the_chain() 
         root,
         rescan_root.to_bytes(),
         "the tree is the new chain's at the tip"
+    );
+}
+
+/// The tip the pending-region fixture's first chain reaches.
+const PENDING_TIP: u64 = 12;
+/// The first height the pending-region fixture's chain replaces. Its block
+/// carries outputs, which are still pending at [`PENDING_TIP`].
+const PENDING_FORK: u64 = PENDING_TIP - 3;
+/// One past the rescan's last height: far enough past [`PENDING_FORK`] that
+/// the replaced outputs drain inside the scan.
+const PENDING_RESCAN_END: u64 = PENDING_FORK + shekyl_curve_tree::SPENDABLE_AGE_BLOCKS + 3;
+
+/// The pending-region fixture's block at `height`: [`CHAIN`]'s below
+/// `fork_from`, `fork`'s from there up. Blocks 1, 2 and [`PENDING_FORK`]
+/// carry one leaf chunk each, mined by whichever chain holds the height.
+fn pending_region_block(
+    fork: u8,
+    fork_from: u64,
+    height: u64,
+) -> (u8, std::sync::Arc<Vec<crate::scan::OwnedTxLeaves>>) {
+    let miner = if height < fork_from { CHAIN } else { fork };
+    let n = if height <= 2 || height == PENDING_FORK {
+        PER_BLOCK
+    } else {
+        0
+    };
+    (miner, seeded_tx_leaves(miner, height, n))
+}
+
+/// A rescan after a reorg inside the tree's pending region. The tree holds
+/// chain A to `h`; the chain is replaced from `h - 3` with different
+/// outputs, which have not drained at `h`; the ledger was cleared, so the
+/// rescan scans from block 1 with no rewind. The two chains' roots agree at
+/// `h`, since a root commits only to drained leaves, and the hashes do not.
+/// The reconcile walks the hashes down to `h - 4`, the fork's parent, and
+/// rolls the tree back to it; the ingest stays green after the replaced
+/// outputs drain.
+///
+/// Red edit: the reconcile compares roots instead of hashes. The roots agree
+/// at `h`, the tree keeps chain A's pending leaves, and the ingest fails with
+/// `RootMismatch` once they drain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rescan_after_a_reorg_in_the_pending_region_rolls_the_tree_back_to_the_fork() {
+    let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(8)).await;
+    let mut first = scan_result_over(
+        PENDING_TIP + 1,
+        |height| pending_region_block(CHAIN, PENDING_TIP + 1, height),
+        Vec::new(),
+    )
+    .await;
+    engine
+        .ingest_scan_result_into_curve_tree(&mut first)
+        .await
+        .expect("chain A ingests");
+
+    let mut rescan = scan_result_over(
+        PENDING_RESCAN_END,
+        |height| pending_region_block(OTHER_CHAIN, PENDING_FORK, height),
+        Vec::new(),
+    )
+    .await;
+    let at_tip = |result: &ScanResult| {
+        result
+            .block_curve_tree_roots
+            .iter()
+            .find(|(height, _)| *height == BlockHeight::from_raw(PENDING_TIP))
+            .map(|(_, root)| *root)
+            .expect("the result reaches the first chain's tip")
+    };
+    assert_eq!(
+        at_tip(&first),
+        at_tip(&rescan),
+        "the subject: the replaced outputs are pending, so the roots cannot tell the chains apart"
+    );
+    let (_, rescan_root) = *rescan
+        .block_curve_tree_roots
+        .last()
+        .expect("the rescan has roots");
+
+    engine
+        .ingest_scan_result_into_curve_tree(&mut rescan)
+        .await
+        .expect("the tree rolls back to the fork's parent and ingests the new chain");
+
+    let tip = BlockHeight::from_raw(PENDING_RESCAN_END - 1);
+    let (root, _) = engine
+        .curve_tree
+        .reference_root_and_depth(tip)
+        .await
+        .expect("the tree holds the rescan's tip");
+    assert_eq!(
+        root,
+        rescan_root.to_bytes(),
+        "the tree is the new chain's after its outputs drained"
+    );
+    for (height, fork) in [(PENDING_FORK - 1, CHAIN), (PENDING_FORK, OTHER_CHAIN)] {
+        assert_eq!(
+            engine
+                .curve_tree
+                .block_hash_at(BlockHeight::from_raw(height))
+                .await
+                .expect("the tree records the height"),
+            fork_hash(fork, height),
+            "the tree's block at {height}"
+        );
+    }
+}
+
+/// A rescan with the tree ahead and nothing reorged keeps the tree. The
+/// rescan's last block is the tree's, so the reconcile leaves the tree as it
+/// is, blocks above the scan included, and the loop ingests nothing: the
+/// tree's backfill is not thrown away.
+///
+/// Red edit: the reconcile rolls the tree back to the scan's last block
+/// whenever the tree is ahead of it (the rejected alternative, a rescan
+/// rolling the tree back to its start). The tree's tip is then the scan's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rescan_with_the_tree_ahead_and_no_reorg_keeps_the_tree() {
+    let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(9)).await;
+    let mut first = scan_result(CHAIN, &[]).await;
+    engine
+        .ingest_scan_result_into_curve_tree(&mut first)
+        .await
+        .expect("the chain ingests");
+    let tip = BlockHeight::from_raw(END - 1);
+
+    let rescan_end = END / 2;
+    let mut rescan = scan_result_over(
+        rescan_end,
+        |height| {
+            let n = if height <= 2 { PER_BLOCK } else { 0 };
+            (CHAIN, seeded_tx_leaves(CHAIN, height, n))
+        },
+        Vec::new(),
+    )
+    .await;
+    assert!(
+        BlockHeight::from_raw(rescan_end) <= tip,
+        "the subject: the tree is ahead of the rescan"
+    );
+    engine
+        .ingest_scan_result_into_curve_tree(&mut rescan)
+        .await
+        .expect("the rescan ingests");
+    assert_eq!(
+        engine
+            .curve_tree
+            .ingested_tip_height()
+            .await
+            .expect("a live actor"),
+        Some(tip),
+        "the tree keeps every block it held"
     );
 }
 
@@ -772,22 +966,12 @@ async fn refreshed_wallet(
                 &mut state.ledger.ledger,
                 crate::engine::scan_floor::AnchorBlock::new(
                     BlockHeight::ZERO,
-                    GENESIS_HASH,
+                    fork_hash(CHAIN, 0),
                     shekyl_types::BlockHash::NULL,
                 ),
             )
             .expect("an empty ledger anchors at genesis");
         }
-        result.parent_hash = Some(GENESIS_HASH);
-        result.block_hashes = (1..END)
-            .map(|h| {
-                let byte = u8::try_from(h).expect("a fixture height fits a byte");
-                (
-                    BlockHeight::from_raw(h),
-                    shekyl_types::BlockHash::from_bytes([byte; 32]),
-                )
-            })
-            .collect();
         engine.apply_scan_result(result).expect("the result merges");
     }
     let stray = block_two_output(7);

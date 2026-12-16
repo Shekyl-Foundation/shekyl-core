@@ -74,8 +74,8 @@ use shekyl_crypto_pq::TxKey;
 use shekyl_ct_balance::verify_ct_balance;
 use shekyl_curve_io::CompressedPoint;
 use shekyl_curve_tree::{
-    AssembleInput, BlockHash, BlockHeight, BlockLeaves, CurveTreeClient, Gindex, RawOutput,
-    ReferenceBlock, TargetKind, TxLeafInputs,
+    AssembleInput, BlockHash, BlockHeight, CurveTreeClient, Gindex, RawOutput, ReferenceBlock,
+    TargetKind, TxLeafInputs,
 };
 use shekyl_fcmp::proof::{self, KeyImage, ShekylFcmpProof};
 use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
@@ -296,10 +296,7 @@ fn spend_from_real_tree(spent_index: u64, shape: ChunkShape) {
             outputs: outputs.as_slice(),
         }];
         client
-            .ingest_block(BlockLeaves {
-                height: BlockHeight::from_raw(height),
-                txs: &txs,
-            })
+            .ingest_block(common::fixture_chain_block(height, &txs))
             .expect("ingest block");
     }
 

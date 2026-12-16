@@ -2240,6 +2240,9 @@ fn from_curve_tree_ingest_fault(fault: CurveTreeIngestFault) -> WalletRpcError {
         CurveTreeIngestFault::RootMismatch | CurveTreeIngestFault::BackfillBlockUndecodable => {
             WalletRpcError::DaemonProtocolViolation
         }
+        // The daemon's chain moved during the backfill: the chain is moving,
+        // not the daemon lying, and a later refresh follows it.
+        CurveTreeIngestFault::ChainMoved => WalletRpcError::ChainUnstable,
         // Contract and arithmetic faults a resume reproduces: bugs.
         CurveTreeIngestFault::ClientRejected
         | CurveTreeIngestFault::TipHeightOverflow

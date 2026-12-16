@@ -429,6 +429,35 @@ pub fn test_block_hash_at(height: u64) -> BlockHash {
     BlockHash::from_bytes(h)
 }
 
+/// The test chain's block at `height` as the curve tree ingests it: its
+/// [`test_block_hash_at`] hash, naming the block below as its parent.
+pub(crate) fn test_block_link(
+    height: shekyl_types::BlockHeight,
+) -> crate::engine::curve_tree_actor::BlockLink {
+    crate::engine::curve_tree_actor::BlockLink {
+        height,
+        hash: test_block_hash_at(height.to_raw()),
+        previous: height
+            .checked_sub_count(shekyl_types::BlockCount::ONE)
+            .map(|below| test_block_hash_at(below.to_raw())),
+    }
+}
+
+/// `txs` as the test chain's block at `height`, for a test that drives a
+/// [`shekyl_curve_tree::CurveTreeClient`] directly.
+pub(crate) fn test_block_leaves<'a>(
+    height: shekyl_types::BlockHeight,
+    txs: &'a [shekyl_curve_tree::TxLeafInputs<'a>],
+) -> shekyl_curve_tree::BlockLeaves<'a> {
+    let link = test_block_link(height);
+    shekyl_curve_tree::BlockLeaves {
+        height,
+        hash: link.hash,
+        previous: link.previous,
+        txs,
+    }
+}
+
 /// How far above its chain count a syncing test daemon places
 /// `target_height`, so the reply looks like a real syncing daemon's. No
 /// reader decides on it; the flag is what makes the double "syncing". It is

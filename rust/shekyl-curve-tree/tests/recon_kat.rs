@@ -21,14 +21,16 @@
 //! *parse* (scanner `Extra`) is the decode boundary (CT-3) and its
 //! adversarial parity is a Tier-B obligation (`CT2_DRAIN_ORDER.md` §3.1).
 
+mod chain;
+
 use serde_json::Value;
 use shekyl_curve_tree::recon::{
     assemble_leaf_stream, collect_block_leaves, extract_leaf_commitments, root_from_scalars,
     TxOutputs,
 };
 use shekyl_curve_tree::{
-    BlockHash, BlockHeight, BlockLeaves, CommitmentBytes, CurveTreeClient, CurveTreeRoot,
-    OneTimePubkey, OutputIdentity, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
+    BlockHash, BlockHeight, CommitmentBytes, CurveTreeClient, CurveTreeRoot, OneTimePubkey,
+    OutputIdentity, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
 };
 use shekyl_fcmp::tree::selene_hash_init;
 
@@ -297,10 +299,7 @@ fn ingest_client_block(client: &mut CurveTreeClient, blk: &ClientBlock) {
         outputs: &blk.outputs,
     }];
     client
-        .ingest_block(BlockLeaves {
-            height: BlockHeight::from_raw(blk.height),
-            txs: &txs,
-        })
+        .ingest_block(chain::chain_block(BlockHeight::from_raw(blk.height), &txs))
         .unwrap();
 }
 
@@ -330,10 +329,7 @@ fn client_reconstructs_consensus_root_at_every_height() {
                 outputs: &blk.outputs,
             }];
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(blk.height),
-                    txs: &txs,
-                })
+                .ingest_block(chain::chain_block(BlockHeight::from_raw(blk.height), &txs))
                 .unwrap();
             let reference = ReferenceBlock {
                 height: BlockHeight::from_raw(blk.height),
@@ -408,10 +404,7 @@ fn client_path_matches_recon_path() {
                 outputs: &blk.outputs,
             }];
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(blk.height),
-                    txs: &txs,
-                })
+                .ingest_block(chain::chain_block(BlockHeight::from_raw(blk.height), &txs))
                 .unwrap();
             assert_eq!(
                 client

@@ -1740,7 +1740,7 @@ fn chain_paying_the_hybrid_wallet(
 ) -> (Vec<shekyl_scanner::ScannableBlock>, u64) {
     use crate::engine::curve_tree_decode::decode_block_leaves;
     use crate::engine::test_support::make_synthetic_block;
-    use shekyl_curve_tree::{BlockLeaves, CurveTreeClient, TxLeafInputs};
+    use shekyl_curve_tree::{CurveTreeClient, TxLeafInputs};
 
     let mut shadow = CurveTreeClient::new();
     let mut chain = Vec::with_capacity(usize::try_from(n).expect("small"));
@@ -1771,10 +1771,10 @@ fn chain_paying_the_hybrid_wallet(
             })
             .collect();
         shadow
-            .ingest_block(BlockLeaves {
-                height: shekyl_curve_tree::BlockHeight::from_raw(h),
-                txs: &inputs,
-            })
+            .ingest_block(crate::engine::test_support::test_block_leaves(
+                shekyl_curve_tree::BlockHeight::from_raw(h),
+                &inputs,
+            ))
             .expect("the shadow tree ingests");
         block.block.header.curve_tree_root = shadow
             .root_at(shekyl_curve_tree::BlockHeight::from_raw(h))

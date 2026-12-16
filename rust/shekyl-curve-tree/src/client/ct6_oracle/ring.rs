@@ -12,8 +12,8 @@
 //! of the answers: the segment tier is the landed CT-1 composition and the
 //! snapshot tier is the ring.
 
-use super::super::test_fixtures::{ingest_outputs_at, raw_outputs_at};
-use super::super::{BlockLeaves, CurveTreeClient, TxLeafInputs};
+use super::super::test_fixtures::{chain_block, ingest_outputs_at, raw_outputs_at};
+use super::super::{CurveTreeClient, TxLeafInputs};
 use super::{
     examine_tier_readings, ingest_through, layer_step_leaf_count, lock_count, outputs_of,
     scheduled_outputs, stepped_depths, tip_when_last_creation_drains, varying_tip, HeightAnswers,
@@ -404,10 +404,7 @@ fn an_in_horizon_rollback_restores_the_fork_heights_snapshot() {
     if outs.is_empty() {
         let txs: Vec<TxLeafInputs<'_>> = Vec::new();
         client
-            .ingest_block(BlockLeaves {
-                height: next,
-                txs: &txs,
-            })
+            .ingest_block(chain_block(next, &txs))
             .expect("replay forward");
     } else {
         ingest_outputs_at(&mut client, next.to_raw(), &outs);
@@ -434,7 +431,7 @@ fn a_rollback_and_replay_reproduces_the_uninterrupted_chain() {
         if outs.is_empty() {
             let txs: Vec<TxLeafInputs<'_>> = Vec::new();
             rolled
-                .ingest_block(BlockLeaves { height, txs: &txs })
+                .ingest_block(chain_block(height, &txs))
                 .expect("replay forward");
         } else {
             ingest_outputs_at(&mut rolled, height.to_raw(), &outs);
@@ -637,10 +634,7 @@ fn resume_folds_the_drained_prefix_when_the_ring_has_no_row_at_the_tip() {
     let next = tip + BlockCount::ONE;
     let txs: Vec<TxLeafInputs<'_>> = Vec::new();
     resumed
-        .ingest_block(BlockLeaves {
-            height: next,
-            txs: &txs,
-        })
+        .ingest_block(chain_block(next, &txs))
         .expect("ingest after resume");
     assert!(
         resumed

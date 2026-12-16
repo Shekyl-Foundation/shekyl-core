@@ -335,6 +335,10 @@ impl Spender {
         self.client
             .ingest_block(BlockLeaves {
                 height: shekyl_curve_tree::BlockHeight::from_raw(height),
+                hash: mined.hash(),
+                // Blocks arrive consecutively from genesis, so the last one
+                // pushed is this block's parent.
+                previous: self.hashes.last().copied(),
                 txs: &inputs,
             })
             .expect("the wallet-side tree ingests a mined block");

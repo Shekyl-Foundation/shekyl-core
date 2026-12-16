@@ -14,14 +14,14 @@ use redb::backends::InMemoryBackend;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 
 use crate::segment::{
-    leaves_per_segment, segment_freeze_eligible, SegmentId, LEAF_BYTES,
+    leaves_per_segment, segment_freeze_eligible, SegmentId, FINALITY_DEPTH_BLOCKS, LEAF_BYTES,
     SEGMENT_FREEZE_REORG_MARGIN_BLOCKS,
 };
 use crate::store::ops::{
     full_build_root, mixed_composition_root, recompute_segment_r_k, MixedRootError,
 };
 use crate::types::{
-    BlockHeight, BlockHeightKey, Gindex, GindexKey, LeafEntry, TargetKind, TreePosition,
+    BlockHash, BlockHeight, BlockHeightKey, Gindex, GindexKey, LeafEntry, TargetKind, TreePosition,
     TreePositionKey,
 };
 use shekyl_fcmp::tree::{hash_grow_selene, selene_hash_init, SCALARS_PER_LEAF};
@@ -104,6 +104,19 @@ const PENDING_TABLE: TableDefinition<GindexKey, &[u8; 320]> = TableDefinition::n
 // replaces a check only per direction.
 const FRONTIER_SNAPSHOTS_TABLE: TableDefinition<BlockHeightKey, &[u8]> =
     TableDefinition::new("frontier_snapshots");
+// The chain the tree was built from: the hash of each block ingested, keyed
+// by its height, for the heights a wallet may still rewind to. A root commits
+// only to drained leaves, so two chains share a root until their differing
+// outputs drain; a hash names the block. The engine's overlap reconcile reads
+// these rows to find where the tree left the chain it is asked to follow.
+//
+// Written by `append_block_with_snapshot` in the block's own transaction, and
+// bounded there to `[h - W, h]` (`write_block_hash_in_txn`), so the deepest
+// rewind the wallet accepts still finds the block it keeps. Truncated above
+// the new tip by every rollback, in the rollback's transaction, so no
+// committed store holds a hash for a height it has rolled back past.
+const BLOCK_HASHES_TABLE: TableDefinition<BlockHeightKey, &[u8; 32]> =
+    TableDefinition::new("block_hashes");
 // `META_TABLE` is a heterogeneous `&str`-keyed counter store; its `u64`
 // values convert to `BlockHeight`/counts at the API boundary. This is the
 // one legitimate raw-`u64` value site in the store.
@@ -176,7 +189,15 @@ const META_PRUNE_DISABLED: &str = "prune_disabled";
 /// store is a cache either way, so the bump buys the absence of migration
 /// code rather than compatibility: after the resync the table starts empty
 /// and refills as blocks arrive.
-const SCHEMA_VERSION: u64 = 7;
+///
+/// **8 adds [`BLOCK_HASHES_TABLE`]**, the chain the tree was built from, and
+/// makes each ingest check its parent against it. A ≤7 store has no such
+/// rows, so its first ingest would refuse on a parent the store never
+/// recorded; and a ≤7 writer can roll back without truncating the table,
+/// leaving a hash for a block the tree no longer holds, which the overlap
+/// reconcile would read as agreement. Refused at open and re-synced, as for
+/// 6 and 7; pre-genesis there is no migration (rule 15).
+const SCHEMA_VERSION: u64 = 8;
 
 /// The CT-3a layout version: same byte layout as [`SCHEMA_VERSION`] 3 but
 /// without the maintained-pending-table contract. Test-only — production
@@ -190,6 +211,16 @@ const IMPLICIT_SCHEMA_VERSION: u64 = 1;
 
 /// Peak memory bound when truncating large leaf ranges during reorg.
 const TRUNCATE_DELETE_BATCH: usize = 256;
+
+/// What a production ingest records for its block beside the leaf deltas
+/// ([`LeafStore::append_block_with_snapshot`]).
+#[derive(Clone, Copy, Debug)]
+pub struct BlockRecord<'a> {
+    /// The ingested block's hash, for the tree's own record of its chain.
+    pub hash: BlockHash,
+    /// The frontier after the block, for the snapshot ring.
+    pub frontier_snapshot: &'a [u8],
+}
 
 /// On-disk record for a frozen segment (`CT1_ROUND1_PINS.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -847,6 +878,7 @@ impl LeafStore {
         txn.open_table(PINNED_SEGMENTS_TABLE)?;
         txn.open_table(PENDING_TABLE)?;
         txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
+        txn.open_table(BLOCK_HASHES_TABLE)?;
         txn.open_table(CAPTURED_CHUNKS_TABLE)?;
         {
             let mut meta = txn.open_table(META_TABLE)?;
@@ -885,6 +917,8 @@ impl LeafStore {
         // The ring is derived from the leaves being wiped here; a surviving
         // row would answer a height the rebuilt chain has not reached.
         txn.delete_table(FRONTIER_SNAPSHOTS_TABLE)?;
+        // So are the hashes: the rebuilt tree records its own chain.
+        txn.delete_table(BLOCK_HASHES_TABLE)?;
         txn.delete_table(META_TABLE)?;
         txn.commit()?;
         self.held_mut()?.clear();
@@ -1192,11 +1226,11 @@ impl LeafStore {
         )
     }
 
-    /// [`Self::append_block_deltas`] plus one frontier snapshot, in the same
-    /// transaction.
+    /// [`Self::append_block_deltas`] plus the block's record — its hash and
+    /// one frontier snapshot — in the same transaction.
     ///
-    /// `frontier_snapshot` is required. The height this method commits is a
-    /// height the ring covers. Callers that populate only the segment tier
+    /// `record` is required. The height this method commits is a height the
+    /// ring and the hash table cover. Callers that populate only the segment tier
     /// — the verify-edge baseline, the segment-freeze tests — stay on
     /// [`Self::append_block_deltas`], which cannot write a ring row.
     ///
@@ -1217,7 +1251,7 @@ impl LeafStore {
         pending_added: &[LeafEntry],
         pending_removed: &[Gindex],
         tip_height: BlockHeight,
-        frontier_snapshot: &[u8],
+        record: BlockRecord<'_>,
         captures: &[(TreePosition, Vec<CapturedChunk>)],
     ) -> Result<(), StoreError> {
         self.write_block_deltas(
@@ -1225,7 +1259,7 @@ impl LeafStore {
             pending_added,
             pending_removed,
             tip_height,
-            Some(frontier_snapshot),
+            Some(record),
             captures,
         )
     }
@@ -1233,16 +1267,16 @@ impl LeafStore {
     /// Shared body of [`Self::append_block_deltas`] and
     /// [`Self::append_block_with_snapshot`].
     ///
-    /// `frontier_snapshot` is `Some` only on the snapshot method, whose
-    /// argument is required. The leaf and pending writes are one
-    /// implementation so the two doors cannot drift.
+    /// `record` is `Some` only on the snapshot method, whose argument is
+    /// required. The leaf and pending writes are one implementation so the
+    /// two doors cannot drift.
     fn write_block_deltas(
         &self,
         drained: &[LeafEntry],
         pending_added: &[LeafEntry],
         pending_removed: &[Gindex],
         tip_height: BlockHeight,
-        frontier_snapshot: Option<&[u8]>,
+        record: Option<BlockRecord<'_>>,
         captures: &[(TreePosition, Vec<CapturedChunk>)],
     ) -> Result<(), StoreError> {
         let txn = self.db.begin_write()?;
@@ -1304,7 +1338,7 @@ impl LeafStore {
         // below the tip would land under the retention floor and still widen
         // the span. Checked before anything is written, so the refusal leaves
         // the store untouched.
-        if frontier_snapshot.is_some() && tip_height.to_raw() < sync_tip {
+        if record.is_some() && tip_height.to_raw() < sync_tip {
             return Err(StoreError::SnapshotBelowSyncTip {
                 tip: tip_height.to_raw(),
                 sync_tip,
@@ -1323,8 +1357,9 @@ impl LeafStore {
         for (end_leaf, chunks) in captures {
             merge_captured_chunks(&txn, *end_leaf, chunks)?;
         }
-        if let Some(bytes) = frontier_snapshot {
-            Self::write_frontier_snapshot_in_txn(&txn, tip_height, bytes)?;
+        if let Some(record) = record {
+            Self::write_frontier_snapshot_in_txn(&txn, tip_height, record.frontier_snapshot)?;
+            Self::write_block_hash_in_txn(&txn, tip_height, record.hash)?;
         }
         let next_freeze_seg = Self::maybe_freeze_segments_in_txn(&txn, effective_tip, leaf_count)?;
         {
@@ -1380,6 +1415,46 @@ impl LeafStore {
             |_, _| false,
         )?;
         Ok(())
+    }
+
+    /// Record `height`'s block hash and drop the hashes below `[h - W, h]`,
+    /// inside the caller's transaction.
+    ///
+    /// The run is closed at the bottom for the reason the ring's is: a rewind
+    /// of the full finality depth `W` keeps the block at `h - W`, and the
+    /// overlap reconcile confirms that rewind by finding the block it keeps.
+    /// A range delete, not a point delete, for the ring's reason too: after a
+    /// rollback the tip re-advances over heights this call overwrites.
+    fn write_block_hash_in_txn(
+        txn: &redb::WriteTransaction,
+        height: BlockHeight,
+        hash: BlockHash,
+    ) -> Result<(), StoreError> {
+        let mut hashes = txn.open_table(BLOCK_HASHES_TABLE)?;
+        hashes.insert(BlockHeightKey::from(height), hash.as_bytes())?;
+        let Some(first_covered) = height.to_raw().checked_sub(FINALITY_DEPTH_BLOCKS) else {
+            return Ok(());
+        };
+        hashes.retain_in(
+            ..BlockHeightKey::from(BlockHeight::from_raw(first_covered)),
+            |_, _| false,
+        )?;
+        Ok(())
+    }
+
+    /// The hash of the block the tree ingested at `height`, while `height` is
+    /// within the finality depth of the tip.
+    ///
+    /// `None` is "not recorded": above the tip, more than `W` below it, or a
+    /// store that has ingested nothing. A caller that needs the hash decides
+    /// by height which of those it is before reading, because each means
+    /// something different to it.
+    pub fn block_hash_at(&self, height: BlockHeight) -> Result<Option<BlockHash>, StoreError> {
+        let txn = self.read_txn("block_hash_at")?;
+        let hashes = txn.open_table(BLOCK_HASHES_TABLE)?;
+        Ok(hashes
+            .get(BlockHeightKey::from(height))?
+            .map(|v| BlockHash::from_bytes(*v.value())))
     }
 
     /// The frontier snapshot the ring holds for `height`, if the ring covers
@@ -1676,6 +1751,9 @@ impl LeafStore {
             // longer place on a chain.
             let mut ring = txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
             ring.retain(|_, _| false)?;
+            // The hashes go for the same reason: no height is on a chain now.
+            let mut hashes = txn.open_table(BLOCK_HASHES_TABLE)?;
+            hashes.retain(|_, _| false)?;
         }
         txn.commit()?;
         self.held_mut()?.truncate_from(pos.to_raw());
@@ -1789,6 +1867,16 @@ impl LeafStore {
             let mut ring = txn.open_table(FRONTIER_SNAPSHOTS_TABLE)?;
             let above = BlockHeightKey::from(new_tip);
             ring.retain_in(
+                (
+                    core::ops::Bound::Excluded(above),
+                    core::ops::Bound::Unbounded,
+                ),
+                |_, _| false,
+            )?;
+            // So does every hash above it: those blocks are no longer the
+            // tree's chain, and a surviving one would read as agreement.
+            let mut hashes = txn.open_table(BLOCK_HASHES_TABLE)?;
+            hashes.retain_in(
                 (
                     core::ops::Bound::Excluded(above),
                     core::ops::Bound::Unbounded,
@@ -3299,12 +3387,90 @@ mod tests {
         assert_eq!(store.sync_tip_height().unwrap(), BlockHeight::from_raw(70));
     }
 
+    /// The hash the record test commits at `height`: distinct per height.
+    fn recorded_hash(height: u64) -> BlockHash {
+        let mut bytes = [0x5A; 32];
+        bytes[..8].copy_from_slice(&height.to_le_bytes());
+        BlockHash::from_bytes(bytes)
+    }
+
+    /// Commit empty blocks `from..=to`, each with its hash.
+    fn commit_hashed_blocks(store: &LeafStore, from: u64, to: u64) {
+        for height in from..=to {
+            store
+                .append_block_with_snapshot(
+                    &[],
+                    &[],
+                    &[],
+                    BlockHeight::from_raw(height),
+                    BlockRecord {
+                        hash: recorded_hash(height),
+                        frontier_snapshot: b"a frontier's bytes",
+                    },
+                    &[],
+                )
+                .expect("an empty block commits");
+        }
+    }
+
+    /// The block-hash record covers `[h - W, h]`: the block the deepest
+    /// rewind the wallet accepts keeps is recorded, the one below it is not.
+    /// A rollback drops every hash above the block it keeps in the same
+    /// transaction, and a clear drops them all. A hash surviving either would
+    /// read as agreement with a chain the tree no longer holds.
+    #[test]
+    fn the_block_hash_record_keeps_w_and_follows_the_tree_back() {
+        let store = LeafStore::open_ephemeral().unwrap();
+        let tip = FINALITY_DEPTH_BLOCKS + 5;
+        commit_hashed_blocks(&store, 0, tip);
+        let floor = tip - FINALITY_DEPTH_BLOCKS;
+        for (height, recorded) in [(tip, true), (floor, true), (floor - 1, false)] {
+            assert_eq!(
+                store.block_hash_at(BlockHeight::from_raw(height)).unwrap(),
+                recorded.then(|| recorded_hash(height)),
+                "height {height}"
+            );
+        }
+
+        let keep = tip - 3;
+        store.rollback_to_fork(BlockHeight::from_raw(keep)).unwrap();
+        assert_eq!(
+            store.block_hash_at(BlockHeight::from_raw(keep)).unwrap(),
+            Some(recorded_hash(keep)),
+            "the kept block stays recorded"
+        );
+        assert_eq!(
+            store
+                .block_hash_at(BlockHeight::from_raw(keep + 1))
+                .unwrap(),
+            None,
+            "the rolled-back block is gone"
+        );
+
+        store.clear().unwrap();
+        assert_eq!(
+            store.block_hash_at(BlockHeight::from_raw(keep)).unwrap(),
+            None,
+            "a cleared store records no chain"
+        );
+    }
+
     #[test]
     fn a_snapshot_below_the_sync_tip_is_refused_and_leaves_the_ring_alone() {
         let store = LeafStore::open_ephemeral().unwrap();
         let snapshot = b"a frontier's bytes".as_slice();
         store
-            .append_block_with_snapshot(&[], &[], &[], BlockHeight::from_raw(100), snapshot, &[])
+            .append_block_with_snapshot(
+                &[],
+                &[],
+                &[],
+                BlockHeight::from_raw(100),
+                BlockRecord {
+                    hash: BlockHash::from_bytes([0x5A; 32]),
+                    frontier_snapshot: snapshot,
+                },
+                &[],
+            )
             .unwrap();
         assert_eq!(
             store.frontier_snapshot_span().unwrap(),
@@ -3316,7 +3482,17 @@ mod tests {
         // call would otherwise succeed and insert a row at height 90 —
         // widening the span downward past what the ring's own bound placed.
         let err = store
-            .append_block_with_snapshot(&[], &[], &[], BlockHeight::from_raw(90), snapshot, &[])
+            .append_block_with_snapshot(
+                &[],
+                &[],
+                &[],
+                BlockHeight::from_raw(90),
+                BlockRecord {
+                    hash: BlockHash::from_bytes([0x5A; 32]),
+                    frontier_snapshot: snapshot,
+                },
+                &[],
+            )
             .expect_err("a snapshot below the sync tip is a caller bug");
         assert!(
             matches!(

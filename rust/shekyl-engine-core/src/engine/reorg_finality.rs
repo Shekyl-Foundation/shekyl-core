@@ -10,10 +10,10 @@
 //! when the walk passes `W` or the hash record ends while a deeper fork
 //! is still possible. [`rollback_past_finality`] is the ingest backstop,
 //! the same comparison against the **tree** tip. A scan that overlaps a
-//! tree without naming a rewind — a rescan, which clears the ledger and
-//! not the file — uses that same backstop ([`overlap_disagreed`]): a
-//! shared root that matches is this chain, and one that does not walks
-//! down until a keep inside `W` or a refusal.
+//! tree — a reorg, or a rescan, which clears the ledger and not the file —
+//! uses that same backstop ([`overlap_disagreed`]): a block hash the tree
+//! recorded that matches the scan's is this chain, and one that does not
+//! walks down until a keep inside `W` or a refusal.
 //!
 //! The two tips are different subjects. The tree is acknowledged before
 //! the ledger commits, a rescan clears the ledger and not the tree, and

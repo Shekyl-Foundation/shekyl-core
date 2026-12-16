@@ -342,6 +342,12 @@ pub enum CurveTreeIngestFault {
     /// commit to. A rebuild re-derives the same root.
     #[error("curve-tree root mismatch vs header")]
     RootMismatch,
+    /// A backfill block the daemon served does not build on the block the
+    /// tree holds below it: the daemon's chain moved between two fetches. A
+    /// rebuild resumes the same tree and refuses the same block; the next
+    /// refresh scans the moved chain, whose reorg the scan finds.
+    #[error("the chain moved under the curve-tree backfill")]
+    ChainMoved,
     /// A backfill block the daemon served did not decode into leaves.
     #[error("backfill block decode failed")]
     BackfillBlockUndecodable,
@@ -423,6 +429,7 @@ mod tests {
             (F::RebuildFailed, false),
             (F::RootMismatch, false),
             (F::BackfillBlockUndecodable, false),
+            (F::ChainMoved, false),
             (F::ClientRejected, false),
             (F::TipHeightOverflow, false),
             (F::BackfillHeightOverflow, false),

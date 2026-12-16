@@ -33,8 +33,36 @@ use std::collections::HashMap;
 
 use super::{BlockLeaves, CurveTreeClient, RawOutput, TxLeafInputs};
 use crate::types::{
-    BlockHeight, CommitmentBytes, LeafEntry, OneTimePubkey, OutputIdentity, TargetKind,
+    BlockHash, BlockHeight, CommitmentBytes, LeafEntry, OneTimePubkey, OutputIdentity, TargetKind,
 };
+
+/// The byte the fixture chain's hashes are filled with above the height, so
+/// no fixture hash is `BlockHash::NULL`.
+const CHAIN_HASH_FILL: u8 = 0xC7;
+
+/// The fixture chain's block hash at `height`.
+///
+/// Distinct per height, and a pure function of it like the leaf generators,
+/// so a rollback that replays the same heights rebuilds the same chain. A
+/// test that needs a second chain names its own hashes.
+pub(crate) fn chain_hash(height: BlockHeight) -> BlockHash {
+    let mut bytes = [CHAIN_HASH_FILL; 32];
+    bytes[..8].copy_from_slice(&height.to_raw().to_le_bytes());
+    BlockHash::from_bytes(bytes)
+}
+
+/// `txs` as the fixture chain's block at `height`, naming the fixture
+/// chain's block below it as its parent.
+pub(crate) fn chain_block<'a>(height: BlockHeight, txs: &'a [TxLeafInputs<'a>]) -> BlockLeaves<'a> {
+    BlockLeaves {
+        height,
+        hash: chain_hash(height),
+        previous: height
+            .checked_sub_count(shekyl_types::BlockCount::ONE)
+            .map(chain_hash),
+        txs,
+    }
+}
 
 /// Which of an output's three published points a seed is for.
 #[derive(Clone, Copy)]
@@ -150,10 +178,7 @@ pub(crate) fn ingest_outputs_at(client: &mut CurveTreeClient, height: u64, outpu
     let blob = leaf_blob_at(height, outputs.len());
     let txs = coinbase_block(outputs, &blob);
     client
-        .ingest_block(BlockLeaves {
-            height: BlockHeight::from_raw(height),
-            txs: &txs,
-        })
+        .ingest_block(chain_block(BlockHeight::from_raw(height), &txs))
         .unwrap();
 }
 
@@ -312,10 +337,7 @@ mod tests {
             let blob = uniform_leaf_blob(outputs.len());
             let txs = coinbase_block(&outputs, &blob);
             client
-                .ingest_block(BlockLeaves {
-                    height: BlockHeight::from_raw(height),
-                    txs: &txs,
-                })
+                .ingest_block(chain_block(BlockHeight::from_raw(height), &txs))
                 .unwrap();
         }
         assert_eq!(client.entries.len(), 6);
