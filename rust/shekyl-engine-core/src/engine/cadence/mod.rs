@@ -49,6 +49,7 @@ mod outcomes;
 mod release;
 mod serving;
 mod submit;
+mod sync;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -64,15 +65,18 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::pscan::cadence::{FixedRateSchedule, ScanSchedule};
+use super::scan_floor::ScanStartFloorProvider;
 use super::signer::EngineSignerKind;
 use super::stake_engine::serving::{ServingHandle, ServingPosture, ServingStatus};
 use super::submit_lifecycle::WatchdogHost;
-use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
-use super::Engine;
+use super::sync::SyncPort;
+use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
+use super::{Engine, LocalLedger};
 
 use self::body_store::BodyStoreLeg;
 use self::serving::ServingLivenessLeg;
 use self::submit::SubmitLifecycleLeg;
+use self::sync::SyncLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
 pub(crate) use self::claim::EpochClaimLeg;
@@ -402,8 +406,9 @@ where
 /// `serving` slot is leg 2's, and `alarms` is leg 3's (the driver-shared
 /// board). Every leg reads the chain through the engine's own daemon
 /// (RT-W12).
-pub(crate) fn production_legs<S, D, L, E, R, P>(
-    engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
+pub(crate) fn production_legs<S, D, E, R, P>(
+    engine: WeakEngine<S, D, LocalLedger, E, R, P, WalletFile>,
+    sync: &SyncPort,
     tor_file: &crate::TorFile,
     serving: &ServingSlot,
     alarms: &Arc<OperatorAlarms>,
@@ -412,13 +417,16 @@ pub(crate) fn production_legs<S, D, L, E, R, P>(
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
-    L: LedgerEngine,
     E: EconomicsEngine,
-    R: RefreshEngine,
+    R: RefreshEngine + ScanStartFloorProvider,
     P: PendingTxEngine + WatchdogHost,
-    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
+    Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync + 'static,
 {
     vec![
+        // First: the tick hands the runner the new tip before any other leg
+        // fires. Its scan runs on its own runner, so the legs after it never
+        // wait on a catch-up (§3 leg 7).
+        Box::new(SyncLeg::new(Weak::clone(&engine), sync.clone())),
         Box::new(SubmitLifecycleLeg {
             engine: Weak::clone(&engine),
         }),
@@ -464,7 +472,7 @@ pub(crate) fn release_leg<S, D, L, E, R, P>(
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
-    L: LedgerEngine,
+    L: super::traits::LedgerEngine,
     E: EconomicsEngine,
     R: RefreshEngine,
     P: PendingTxEngine,
@@ -485,13 +493,12 @@ pub(crate) fn production_schedule() -> FixedRateSchedule {
 // `pub` `Engine` (see the `#[allow(private_bounds)]` on the struct itself); every
 // engine impl that restates them carries the same allow.
 #[allow(private_bounds)]
-impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
+impl<S, D, E, R, P> Engine<S, D, LocalLedger, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
-    L: LedgerEngine,
     E: EconomicsEngine,
-    R: RefreshEngine,
+    R: RefreshEngine + ScanStartFloorProvider,
     P: PendingTxEngine + WatchdogHost,
     Self: Send + Sync + 'static,
 {
@@ -526,8 +533,9 @@ where
              called from within a tokio runtime (ENGINE_CADENCE_DRIVER.md §1)",
         ));
         let alarms = self.operator_alarms();
+        let sync = self.scanner.port().clone();
         let shared = Arc::new(RwLock::new(self));
-        let handle = Self::spawn_cadence(&shared, alarms, tor_file);
+        let handle = Self::spawn_cadence(&shared, alarms, &sync, tor_file);
         (shared, handle)
     }
 
@@ -551,8 +559,11 @@ where
         self_arc: &Arc<RwLock<Self>>,
         tor_file: &crate::TorFile,
     ) -> CadenceHandle {
-        let alarms = self_arc.read().await.operator_alarms();
-        Self::spawn_cadence(self_arc, alarms, tor_file)
+        let (alarms, sync) = {
+            let engine = self_arc.read().await;
+            (engine.operator_alarms(), engine.scanner.port().clone())
+        };
+        Self::spawn_cadence(self_arc, alarms, &sync, tor_file)
     }
 
     /// The one spawn behind [`into_shared`](Self::into_shared) and
@@ -561,12 +572,14 @@ where
     fn spawn_cadence(
         self_arc: &Arc<RwLock<Self>>,
         alarms: Arc<OperatorAlarms>,
+        sync: &SyncPort,
         tor_file: &crate::TorFile,
     ) -> CadenceHandle {
         let serving = ServingSlot::default();
         let shard_alarms = ShardAlarms::default();
         let legs = production_legs(
             Arc::downgrade(self_arc),
+            sync,
             tor_file,
             &serving,
             &alarms,

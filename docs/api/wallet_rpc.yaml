@@ -778,7 +778,22 @@ info:
   # -29016 CURVE_TREE_STORE_UNUSABLE with the new data.cause "other_chain";
   # one that finds the daemon's chain moved while the tree followed it
   # answers -29210 CHAIN_UNSTABLE. api_version stays 1.
-  version: 0.40.0
+  # 0.41.0 (follows 0.40.0): the cadence driver's sync leg is the wallet's
+  # only scanner (ENGINE_CADENCE_DRIVER.md §3 leg 7). Each registry row
+  # carries gate: AT_TIP or gate: NONE. An AT_TIP method answers from chain
+  # state and first catches up to the node's tip: it waits on the leg when
+  # the wallet is at most the wait bound behind, and otherwise refuses
+  # -29228 WALLET_BEHIND with data {wallet_height, node_height,
+  # blocks_behind}. A node still synchronizing refuses -29229 NODE_SYNCING
+  # (no data); an unreachable node refuses -29201. refresh is a request to
+  # the leg and returns once the wallet reaches the node's tip as of the
+  # request; rescan_blockchain asks the leg to stop at its next chunk
+  # boundary, reset, and rescan. Both refuse at once on an unreachable
+  # (-29201) or syncing (-29229) node. A server stop ends a waiting call
+  # with -29204 REFRESH_CANCELLED. -29200 REFRESH_IN_PROGRESS is retired,
+  # never reused: with one scanner there is no second refresh to refuse.
+  # api_version stays 1.
+  version: 0.41.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -813,54 +828,60 @@ servers:
 # the name is called (-32601), held equal to the server's table by
 # shekyl-wallet-contract's rejected.rs test. The header keeps the full
 # rationale and the reopening clause.
+# A SPECIFIED row also carries `gate`: AT_TIP for a method that answers from
+# chain state and first meets the catch-up gate (it can answer -29228
+# WALLET_BEHIND, -29229 NODE_SYNCING, -29201 DAEMON_UNREACHABLE and -29204
+# REFRESH_CANCELLED before its own work starts), NONE for every other
+# method (ENGINE_CADENCE_DRIVER.md §3 leg 7). The server's method table
+# (shekyl-wallet-rpc method.rs) is held equal to this column by its test.
 x-shekyl-method-registry:
-  create_wallet: { status: SPECIFIED }
-  restore_wallet: { status: SPECIFIED }
-  open_wallet: { status: SPECIFIED }
-  close_wallet: { status: SPECIFIED }
-  change_password: { status: SPECIFIED }
-  get_balance: { status: SPECIFIED }
-  get_primary_address: { status: SPECIFIED }
-  build_pending_tx: { status: SPECIFIED }
-  submit_pending_tx: { status: SPECIFIED }
-  discard_pending_tx: { status: SPECIFIED }
-  abandon_tx: { status: SPECIFIED }
-  tx_alarm: { status: SPECIFIED }
-  tx_resend: { status: SPECIFIED }
-  set_tx_note: { status: SPECIFIED }
-  get_tx_note: { status: SPECIFIED }
-  get_transfers: { status: SPECIFIED }
-  get_transfer_by_id: { status: SPECIFIED }
-  get_wallet_info: { status: SPECIFIED }
-  refresh: { status: SPECIFIED }
-  rescan_blockchain: { status: SPECIFIED }
-  get_height: { status: SPECIFIED }
-  get_version: { status: SPECIFIED }
-  stake: { status: SPECIFIED }
-  create_payment_request: { status: SPECIFIED }
-  list_payment_requests: { status: SPECIFIED }
-  make_uri: { status: SPECIFIED }
-  parse_uri: { status: SPECIFIED }
-  estimate_tx_size_and_weight: { status: SPECIFIED }
-  get_default_fee_priority: { status: SPECIFIED }
-  get_staked_balance: { status: SPECIFIED }
-  get_staked_outputs: { status: SPECIFIED }
-  staking_info: { status: SPECIFIED }
-  shard_alarm: { status: SPECIFIED }
-  operator_alarm: { status: SPECIFIED }
-  operator_alarm_acknowledge: { status: SPECIFIED }
-  get_drain_balance: { status: SPECIFIED }
-  drain: { status: SPECIFIED }
-  unstake: { status: SPECIFIED }
-  collect_unstaked: { status: SPECIFIED }
-  acknowledge_staking_outcome: { status: SPECIFIED }
-  get_tx_proof: { status: SPECIFIED }
-  check_tx_proof: { status: SPECIFIED }
-  get_reserve_proof: { status: SPECIFIED }
-  check_reserve_proof: { status: SPECIFIED }
-  sign_message: { status: SPECIFIED }
-  verify_message: { status: SPECIFIED }
-  get_shard_view: { status: SPECIFIED }
+  create_wallet: { status: SPECIFIED, gate: NONE }
+  restore_wallet: { status: SPECIFIED, gate: NONE }
+  open_wallet: { status: SPECIFIED, gate: NONE }
+  close_wallet: { status: SPECIFIED, gate: NONE }
+  change_password: { status: SPECIFIED, gate: NONE }
+  get_balance: { status: SPECIFIED, gate: AT_TIP }
+  get_primary_address: { status: SPECIFIED, gate: NONE }
+  build_pending_tx: { status: SPECIFIED, gate: AT_TIP }
+  submit_pending_tx: { status: SPECIFIED, gate: NONE }
+  discard_pending_tx: { status: SPECIFIED, gate: NONE }
+  abandon_tx: { status: SPECIFIED, gate: NONE }
+  tx_alarm: { status: SPECIFIED, gate: NONE }
+  tx_resend: { status: SPECIFIED, gate: NONE }
+  set_tx_note: { status: SPECIFIED, gate: NONE }
+  get_tx_note: { status: SPECIFIED, gate: NONE }
+  get_transfers: { status: SPECIFIED, gate: AT_TIP }
+  get_transfer_by_id: { status: SPECIFIED, gate: AT_TIP }
+  get_wallet_info: { status: SPECIFIED, gate: NONE }
+  refresh: { status: SPECIFIED, gate: NONE }
+  rescan_blockchain: { status: SPECIFIED, gate: NONE }
+  get_height: { status: SPECIFIED, gate: NONE }
+  get_version: { status: SPECIFIED, gate: NONE }
+  stake: { status: SPECIFIED, gate: AT_TIP }
+  create_payment_request: { status: SPECIFIED, gate: NONE }
+  list_payment_requests: { status: SPECIFIED, gate: NONE }
+  make_uri: { status: SPECIFIED, gate: NONE }
+  parse_uri: { status: SPECIFIED, gate: NONE }
+  estimate_tx_size_and_weight: { status: SPECIFIED, gate: NONE }
+  get_default_fee_priority: { status: SPECIFIED, gate: NONE }
+  get_staked_balance: { status: SPECIFIED, gate: AT_TIP }
+  get_staked_outputs: { status: SPECIFIED, gate: AT_TIP }
+  staking_info: { status: SPECIFIED, gate: AT_TIP }
+  shard_alarm: { status: SPECIFIED, gate: NONE }
+  operator_alarm: { status: SPECIFIED, gate: NONE }
+  operator_alarm_acknowledge: { status: SPECIFIED, gate: NONE }
+  get_drain_balance: { status: SPECIFIED, gate: AT_TIP }
+  drain: { status: SPECIFIED, gate: AT_TIP }
+  unstake: { status: SPECIFIED, gate: AT_TIP }
+  collect_unstaked: { status: SPECIFIED, gate: AT_TIP }
+  acknowledge_staking_outcome: { status: SPECIFIED, gate: NONE }
+  get_tx_proof: { status: SPECIFIED, gate: AT_TIP }
+  check_tx_proof: { status: SPECIFIED, gate: NONE }
+  get_reserve_proof: { status: SPECIFIED, gate: AT_TIP }
+  check_reserve_proof: { status: SPECIFIED, gate: NONE }
+  sign_message: { status: SPECIFIED, gate: NONE }
+  verify_message: { status: SPECIFIED, gate: NONE }
+  get_shard_view: { status: SPECIFIED, gate: NONE }
   match_transfer_to_request: { status: REJECTED, reason: "attribution is automatic: get_transfers carries it (wallet_rpc.yaml, REJECTED 2026-09-07)" }
   claim: { status: REJECTED, reason: "emission claims run inside the wallet's staking; there is no manual claim (wallet_rpc.yaml, REJECTED 2026-08-26)" }
   claim_rewards: { status: REJECTED, reason: "emission claims run inside the wallet's staking; there is no manual claim (wallet_rpc.yaml, REJECTED 2026-09-07)" }
@@ -1125,7 +1146,10 @@ components:
         - -29132   # SAVE_RENAME_UNCONFIRMED
         - -29133   # SAVE_INTERNAL_FAULT
         - -29134   # SAVE_ON_NETWORK_DRIVE
-        - -29200   # REFRESH_IN_PROGRESS
+        # -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused
+        # a refresh or rescan while another scan ran. The sync leg is the
+        # wallet's only scanner and a refresh is a request to it, so there
+        # is no second scan to refuse (contract 0.41.0).
         - -29201   # DAEMON_UNREACHABLE
         - -29202   # RESCAN_BLOCKED
         - -29203   # RESCAN_INCOMPLETE
@@ -1153,6 +1177,8 @@ components:
         - -29225   # CHANNEL_BUDGET
         - -29226   # CHANNEL_REVOKED
         - -29227   # CHANNEL_RUNTIME_GONE
+        - -29228   # WALLET_BEHIND
+        - -29229   # NODE_SYNCING
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
         - -29302   # PROOF_NO_PROVABLE_OUTPUTS
@@ -1621,7 +1647,8 @@ components:
                                           wallet sent nothing — move the
                                           wallet to a local drive and
                                           submit again, or discard
-          -29200 REFRESH_IN_PROGRESS      refresh: single-flight violation
+          -29200 REFRESH_IN_PROGRESS      RETIRED (0.41.0), never reused:
+                                          the sync leg is the only scanner
           -29201 DAEMON_UNREACHABLE       refresh/rescan/proofs/build: the
                                           daemon did not answer — check it
                                           is running and its address, then
@@ -1666,9 +1693,13 @@ components:
                                           distinct from -32603 so
                                           durability-branching clients do
                                           not miss non-Io producer failures
-          -29204 REFRESH_CANCELLED        refresh: cancelled before it
-                                          completed (the wallet is closing);
-                                          nothing partial was applied — retry
+          -29204 REFRESH_CANCELLED        refresh, rescan_blockchain and any
+                                          gate: AT_TIP method: the wait on
+                                          the sync leg ended because the
+                                          wallet is closing or the server is
+                                          stopping. Every chunk the leg
+                                          finished is saved and kept; the
+                                          next open resumes from it — retry
                                           once the wallet is open
           -29205 DAEMON_VERSION_MISMATCH  any daemon operation: the daemon
                                           speaks another RPC version (VC-4
@@ -1771,6 +1802,8 @@ components:
           -29225 CHANNEL_BUDGET  The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
           -29226 CHANNEL_REVOKED  The node revoked this client's enrollment. Enroll it again with: shekyl-cli [--network <network>] rpc client add <fingerprint> wallet. data: {"fingerprint"}
           -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
+          -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the node than it waits for, and is catching up. Ask again when it has; get_height shows its progress. data: {"wallet_height", "node_height", "blocks_behind"}
+          -29229 NODE_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the node is still synchronizing, so the wallet has no tip to catch up to. Ask again when the node has synchronized. Nothing was read or changed.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address
@@ -3536,7 +3569,12 @@ components:
     # ── Refresh / rescan ─────────────────────────────────────────────
     RefreshParams:
       type: object
-      description: No parameters. Single-flight; a concurrent call errors -29200.
+      description: >
+        No parameters. A request to the sync leg, the wallet's only scanner:
+        returns once the wallet reaches the node's tip as of the request,
+        whether this call's pass or one already running got it there.
+        Refuses at once on an unreachable (-29201) or synchronizing (-29229)
+        node. A server stop ends the wait with -29204.
 
     RefreshResult:
       type: object
@@ -3568,8 +3606,10 @@ components:
         user-authored records (retained tx keys, notes, payment-request rows,
         address book) and durable staking bond records survive.
 
-        Shares the refresh single-flight slot (-29200). Refuses before
-        touching the wallet when the daemon is unreachable (-29201) or when
+        A request to the sync leg, the wallet's only scanner: the leg stops
+        its pass at the next chunk boundary, resets, and rescans. Refuses
+        before touching the wallet when the daemon is unreachable (-29201)
+        or still synchronizing (-29229), or when
         outstanding pending-tx reservations (consumer-held or in-flight)
         hold spend records a replay cannot rebuild (-29202; unconfirmed
         submitted transactions no longer refuse — the send journal carries

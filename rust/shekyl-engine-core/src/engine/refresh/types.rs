@@ -185,14 +185,11 @@ pub(crate) fn derive_snapshot_id(snapshot: &LedgerSnapshot) -> SnapshotId {
     SnapshotId(out)
 }
 
-/// Configuration for [`crate::engine::Engine::refresh`].
+/// Configuration for a refresh pass.
 ///
-/// The retry budget is the only knob today; future settings (per-call
-/// height ceiling, custom cancellation token, progress hook) live on
-/// [`crate::engine::RefreshHandle`]'s upcoming branch-2 surface, not
-/// here. Keeping this struct `#[non_exhaustive]` reserves the right
-/// to add fields without breaking callers that built it
-/// field-by-field.
+/// The retry budget is the only public knob. The pass's target is the
+/// sync leg's to set (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the leg is the
+/// only scanner, so no embedder names one.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RefreshOptions {
@@ -208,11 +205,19 @@ pub struct RefreshOptions {
     /// pathological livelock surfaces in bounded wall-clock instead of
     /// hanging the call indefinitely.
     pub max_retries: u32,
+
+    /// The chain count the pass scans to, at least, chunk by chunk.
+    /// `None`: the node's height when the pass starts. The sync leg sets
+    /// it to the tip its requests wait for.
+    pub(crate) target: Option<ChainCount>,
 }
 
 impl Default for RefreshOptions {
     fn default() -> Self {
-        Self { max_retries: 8 }
+        Self {
+            max_retries: 8,
+            target: None,
+        }
     }
 }
 
@@ -271,6 +276,31 @@ pub struct RefreshSummary {
 /// reorgs landing while the new chain is being scanned are surfaced as
 /// [`RefreshError::ConcurrentMutation`](crate::engine::error::RefreshError::ConcurrentMutation) on the next merge attempt and
 /// the retry loop pulls a fresh snapshot.
+impl RefreshSummary {
+    /// Fold the next chunk of the same pass into this summary: the range
+    /// runs from this chunk's start to the next one's end, the counts add,
+    /// and a reorg is the deepest either chunk met, since a fork below an
+    /// earlier one is the one that rewound the most.
+    pub(crate) fn absorb(&mut self, next: Self) {
+        self.processed_height_range.end = next.processed_height_range.end;
+        if next.processed_height_range.start < self.processed_height_range.start {
+            self.processed_height_range.start = next.processed_height_range.start;
+        }
+        self.blocks_processed = self.blocks_processed.saturating_add(next.blocks_processed);
+        self.transfers_detected = self
+            .transfers_detected
+            .saturating_add(next.transfers_detected);
+        self.key_images_observed = self
+            .key_images_observed
+            .saturating_add(next.key_images_observed);
+        self.reorg = match (self.reorg.take(), next.reorg) {
+            (Some(a), Some(b)) => Some(if b.fork_height < a.fork_height { b } else { a }),
+            (a, b) => a.or(b),
+        };
+        self.merge_attempts = self.merge_attempts.saturating_add(next.merge_attempts);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RefreshReorgEvent {
@@ -538,7 +568,10 @@ mod merge_retry_tests {
 
     #[test]
     fn zero_retries_exhausts_on_the_first_race() {
-        let opts = RefreshOptions { max_retries: 0 };
+        let opts = RefreshOptions {
+            max_retries: 0,
+            target: None,
+        };
         let retry = MergeRetry::new(&opts);
         assert_eq!(retry.attempt(), 1);
         assert!(retry.after_race().is_none());
@@ -546,7 +579,10 @@ mod merge_retry_tests {
 
     #[test]
     fn eight_retries_allow_nine_attempts() {
-        let opts = RefreshOptions { max_retries: 8 };
+        let opts = RefreshOptions {
+            max_retries: 8,
+            target: None,
+        };
         let mut retry = MergeRetry::new(&opts);
         for expected in 1..=8 {
             assert_eq!(retry.attempt(), expected);

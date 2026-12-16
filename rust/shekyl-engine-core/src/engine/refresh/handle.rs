@@ -69,6 +69,12 @@ pub struct RefreshHandle {
     /// long as the producer holds its clone.
     cancel_token: CancellationToken,
 
+    /// Asks the pass to end at its next chunk boundary, keeping what it
+    /// scanned: the sync leg fires it when a rescan is waiting
+    /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 7). Not a cancel: the pass
+    /// completes with the chunks it merged.
+    boundary: CancellationToken,
+
     /// Receive-end of the watch channel the producer publishes
     /// per-batch progress on. Cloned out of the handle by
     /// [`progress()`](Self::progress); the original lives here so
@@ -121,6 +127,17 @@ impl RefreshHandle {
     /// can continue to observe `progress()` and await `join()`.
     pub fn cancel(&self) {
         self.cancel_token.cancel();
+    }
+
+    /// The pass's cancel token, for a caller that must cancel while it
+    /// awaits [`Self::join`], which consumes the handle.
+    pub(crate) fn canceller(&self) -> CancellationToken {
+        self.cancel_token.clone()
+    }
+
+    /// The pass's chunk-boundary stop, for the same reason.
+    pub(crate) fn boundary_stop(&self) -> CancellationToken {
+        self.boundary.clone()
     }
 
     /// Non-blocking check whether the producer task has completed.
@@ -184,6 +201,7 @@ impl RefreshHandle {
     pub(crate) fn from_parts(
         completion_rx: tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>,
         cancel_token: CancellationToken,
+        boundary: CancellationToken,
         progress_rx: tokio::sync::watch::Receiver<RefreshProgress>,
         producer_join: tokio::task::JoinHandle<()>,
         opts: RefreshOptions,
@@ -191,6 +209,7 @@ impl RefreshHandle {
         Self {
             completion_rx: Some(completion_rx),
             cancel_token,
+            boundary,
             progress_rx,
             producer_join,
             opts,
@@ -231,6 +250,7 @@ impl RefreshHandle {
         Self::from_parts(
             completion_rx,
             cancel_token,
+            CancellationToken::new(),
             progress_rx,
             producer_join,
             opts,

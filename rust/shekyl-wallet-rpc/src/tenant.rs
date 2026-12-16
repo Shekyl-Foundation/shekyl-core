@@ -8,7 +8,7 @@
 //! Phase 4b: single-tenant process holds at most one open
 //! [`Engine`]. The Engine is stored behind
 //! `Arc<RwLock<_>>` so long-running work (`refresh` via
-//! [`Engine::start_refresh`]) does not hold the process-level tenant
+//! [`Engine::refresh_to_tip`]) does not hold the process-level tenant
 //! mutex, and so concurrent read RPCs can share the Engine under a
 //! read lock. The send lifecycle (`build_pending_tx` / `submit_pending_tx`
 //! / `discard_pending_tx`) also runs under the read lock: slow work
@@ -342,6 +342,23 @@ pub(crate) async fn require_open_engine(
     state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)
 }
 
+/// Run `wait`, a request's wait on the sync leg, until it ends or the server
+/// starts stopping, whichever is first; the stop ends it as
+/// [`WalletRpcError::RefreshCancelled`].
+pub(crate) async fn until_stopping<T, E>(
+    tenants: &tokio::sync::Mutex<TenantState>,
+    wait: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, WalletRpcError>
+where
+    WalletRpcError: From<E>,
+{
+    let mut stopping = tenants.lock().await.stopping.subscribe();
+    tokio::select! {
+        outcome = wait => outcome.map_err(WalletRpcError::from),
+        _ = stopping.wait_for(|stopping| *stopping) => Err(WalletRpcError::RefreshCancelled),
+    }
+}
+
 /// The daemon every wallet on this server connects to (`RPC_CHANNEL.md`
 /// RT-15): "this computer" when no `daemon-endpoint` is given, otherwise
 /// the address named and its proxy, which travel as one value.
@@ -364,6 +381,12 @@ pub struct TenantState {
     pub tor_file: shekyl_engine_core::TorFile,
     /// The single tenant (Phase 4b).
     pub tenant: Tenant,
+    /// Set once the server starts its graceful shutdown. A request waiting
+    /// on the sync leg (`refresh`, `rescan_blockchain`, a call the catch-up
+    /// gate holds) ends on it with `-29204 REFRESH_CANCELLED`, so the
+    /// shutdown, which waits for in-flight requests, is not held open by a
+    /// wait that only the wallet's close would end.
+    pub stopping: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 impl TenantState {
@@ -386,6 +409,7 @@ impl TenantState {
             daemon,
             tor_file,
             tenant: Tenant::new(),
+            stopping: std::sync::Arc::new(tokio::sync::watch::Sender::new(false)),
         }
     }
 }

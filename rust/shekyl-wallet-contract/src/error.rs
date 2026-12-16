@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use shekyl_engine_core::engine::error::{
     FeeEstimatorError, FinalityBreach, FinalityStop, RetryableRejectCause, TerminalErrorKind,
 };
+use shekyl_engine_core::engine::sync::{RescanFailure, TipRefusal};
 use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::{
     CompleteTreeFillError, CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError,
@@ -294,8 +295,11 @@ wallet_rpc_error_codes! {
     /// to survive a power cut, so nothing was sent; the reservation is kept
     /// (Rick, 2026-11-19).
     SaveOnNetworkDrive = -29134 => "SAVE_ON_NETWORK_DRIVE",
-    /// Refresh: single-flight violation.
-    RefreshInProgress = -29200 => "REFRESH_IN_PROGRESS",
+    // -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused a
+    // refresh while another scan ran. The sync leg is the wallet's only
+    // scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7, ruled 2026-12-16): a
+    // refresh or rescan is a request to it and waits its turn, so there is
+    // no second scanner to refuse.
     /// Refresh / rescan / proofs / build: the daemon did not answer.
     ///
     /// For `rescan_blockchain` only the **preflight** refusal uses this code
@@ -370,6 +374,15 @@ wallet_rpc_error_codes! {
     ChannelRevoked = -29226 => "CHANNEL_REVOKED",
     /// This program's connection to the node has stopped working and cannot be opened again. Restart the program.
     ChannelRuntimeGone = -29227 => "CHANNEL_RUNTIME_GONE",
+    /// A call that answers from chain state: the wallet is further behind
+    /// the node's tip than the wait bound, so it refuses rather than block
+    /// on the catch-up. The wallet is already catching up; ask again
+    /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
+    WalletBehind = -29228 => "WALLET_BEHIND",
+    /// A call that answers from chain state, a refresh or a rescan: the
+    /// node says it is still synchronizing, so the wallet cannot name the
+    /// chain's tip and does not act on the height it reports.
+    NodeSyncing = -29229 => "NODE_SYNCING",
     /// `check_*`: proof string failed decode / framing / size caps.
     ProofMalformed = -29300 => "PROOF_MALFORMED",
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
@@ -751,9 +764,25 @@ pub enum WalletRpcError {
         "the daemon did not answer — check that it is running and its address is right, then retry"
     )]
     DaemonUnreachable,
-    /// Refresh already in flight (single-flight).
-    #[error("refresh already running")]
-    RefreshInProgress,
+    /// `-29228`: further behind the node than the wait bound.
+    #[error(
+        "syncing: {blocks_behind} blocks behind — the wallet is catching up with the node; \
+         ask again when it has"
+    )]
+    WalletBehind {
+        /// The chain count the wallet has scanned through.
+        wallet_height: u64,
+        /// The node's chain count.
+        node_height: u64,
+        /// Blocks the wallet has still to scan.
+        blocks_behind: u64,
+    },
+    /// `-29229`: the node is still synchronizing.
+    #[error(
+        "the node is still synchronizing, so the wallet cannot answer at the chain's tip — \
+         retry once the node has caught up"
+    )]
+    NodeSyncing,
     /// Rescan refused: outstanding pending-tx reservations (consumer-held
     /// or in-flight) hold in-memory output locks into transfer rows the
     /// reset would destroy. Transient and client-resolvable — submit or
@@ -1597,7 +1626,8 @@ impl WalletRpcError {
             Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
-            Self::RefreshInProgress => WalletRpcErrorCode::RefreshInProgress,
+            Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
+            Self::NodeSyncing => WalletRpcErrorCode::NodeSyncing,
             Self::RescanBlocked { .. } => WalletRpcErrorCode::RescanBlocked,
             Self::RescanIncomplete => WalletRpcErrorCode::RescanIncomplete,
             Self::RefreshCancelled => WalletRpcErrorCode::RefreshCancelled,
@@ -1798,6 +1828,15 @@ impl WalletRpcError {
             Self::OutputNotYetSpendable { wait_blocks } => {
                 Some(json!({ "wait_blocks": wait_blocks }))
             }
+            Self::WalletBehind {
+                wallet_height,
+                node_height,
+                blocks_behind,
+            } => Some(json!({
+                "wallet_height": wallet_height,
+                "node_height": node_height,
+                "blocks_behind": blocks_behind,
+            })),
             Self::SignerFailed { fault } => Some(json!({ "fault": fault })),
             Self::SaveDurabilityUnconfirmed { file_system, .. } => {
                 Some(json!({ "file_system": file_system }))
@@ -1882,9 +1921,12 @@ impl WalletRpcError {
     /// [`RefreshError`] variant fails to compile here until its durability
     /// claim is named.
     ///
-    /// For a server or embedder that reports a rescan's join-path result.
-    pub fn from_rescan_scan_failure(err: RefreshError) -> Self {
-        match &err {
+    /// For a server or embedder that reports a rescan's result after its
+    /// reset ([`RescanFailure::AfterReset`]); by reference because the sync
+    /// leg reports one rescan to every request it took.
+    #[must_use]
+    pub fn from_rescan_failure_after_reset(err: &RefreshError) -> Self {
+        match err {
             // Start-only refusals — unreachable on the join path. Preserve
             // their codes if they appear rather than inventing a third story.
             // And a tree built on another chain, which finishing the rescan
@@ -1895,7 +1937,7 @@ impl WalletRpcError {
             | RefreshError::RescanPersist(_)
             | RefreshError::CurveTreeIngest {
                 fault: CurveTreeIngestFault::OtherChain,
-            } => err.into(),
+            } => Self::from_refresh_failure(err),
 
             // The other producer failures after a durable reset share one wire
             // code so durability-branching clients cannot miss a subclass.
@@ -1945,7 +1987,7 @@ impl From<OpenError> for WalletRpcError {
                 wallet: wallet.to_string(),
                 expected: expected.to_string(),
             },
-            OpenError::Io(io) => from_io_error(io),
+            OpenError::Io(io) => from_io_error(&io),
             OpenError::Key(e) => from_key_error(&e),
             OpenError::Persistence(e) => e.into(),
             // The grade was logged where the check ran. The wire carries the
@@ -1960,14 +2002,26 @@ impl From<OpenError> for WalletRpcError {
 
 impl From<RefreshError> for WalletRpcError {
     fn from(err: RefreshError) -> Self {
+        Self::from_refresh_failure(&err)
+    }
+}
+
+impl WalletRpcError {
+    /// A refresh's failure, by reference: the sync leg reports one pass to
+    /// every request it took, so the error is shared, not owned.
+    #[must_use]
+    pub fn from_refresh_failure(err: &RefreshError) -> Self {
         match err {
-            RefreshError::AlreadyRunning => Self::RefreshInProgress,
-            // A concurrent refresh merged first; the remedy is the
-            // single-flight one — retry.
-            RefreshError::ConcurrentMutation { expected, result } => {
-                tracing::info!(%expected, %result, "refresh lost a concurrent merge");
-                Self::RefreshInProgress
-            }
+            // The sync leg is the only scanner, so a second claim of its slot
+            // is an embedder's defect, not a state a client can remedy
+            // (`-29200` is retired).
+            RefreshError::AlreadyRunning => internal_detail("refresh", "a second scanner"),
+            // The merge lost its race with another writer every time its
+            // budget allowed: a livelock, reported rather than retried.
+            RefreshError::ConcurrentMutation { expected, result } => internal_detail(
+                "refresh",
+                format!("merge retries exhausted (expected {expected}, result {result})"),
+            ),
             // A state conflict, not a malformed request: `rescan_blockchain`
             // takes an empty params object, so the params were by definition
             // correct. `-32602` here would tell an automated client its
@@ -1985,7 +2039,7 @@ impl From<RefreshError> for WalletRpcError {
             RefreshError::Io(io) => from_io_error(io),
             RefreshError::Cancelled => Self::RefreshCancelled,
             RefreshError::ReorgStorm => Self::ChainUnstable,
-            RefreshError::CurveTreeIngest { fault } => from_curve_tree_ingest_fault(fault),
+            RefreshError::CurveTreeIngest { fault } => from_curve_tree_ingest_fault(*fault),
             // Producer bugs (decision log, 2026-04-26), not states a client
             // can remedy.
             RefreshError::MalformedScanResult { reason } => {
@@ -1996,7 +2050,47 @@ impl From<RefreshError> for WalletRpcError {
             }
             // The remedy is the whole point of the error, so it does not go
             // through `internal_detail` (that keeps its detail server-side).
-            RefreshError::ReorgDeeperThanFinality { stop } => resync_required(stop, false),
+            RefreshError::ReorgDeeperThanFinality { stop } => resync_required(*stop, false),
+        }
+    }
+}
+
+impl From<TipRefusal> for WalletRpcError {
+    /// One code per remedy (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
+    fn from(refusal: TipRefusal) -> Self {
+        match refusal {
+            // The node read's own fault: an unreachable node is `-29201`,
+            // one this wallet refuses keeps its identity code.
+            TipRefusal::Node(io) => from_io_error(&io),
+            TipRefusal::NodeSyncing => Self::NodeSyncing,
+            TipRefusal::Behind {
+                wallet_height,
+                node_height,
+                blocks_behind,
+            } => Self::WalletBehind {
+                wallet_height: wallet_height.to_raw(),
+                node_height: node_height.to_raw(),
+                blocks_behind: blocks_behind.to_raw(),
+            },
+            TipRefusal::Pass(err) => Self::from_refresh_failure(&err),
+            // The wallet is closing or its host is stopping: the wait ended
+            // without the pass.
+            TipRefusal::Stopped => Self::RefreshCancelled,
+            TipRefusal::NotFollowing => {
+                internal_detail("sync", "the engine was shared without its cadence driver")
+            }
+        }
+    }
+}
+
+impl From<RescanFailure> for WalletRpcError {
+    /// The durability claim decides the code: refusals before the reset say
+    /// the wallet is untouched, failures after it say history is empty.
+    fn from(failure: RescanFailure) -> Self {
+        match failure {
+            RescanFailure::Refused(refusal) => refusal.into(),
+            RescanFailure::RefusedAtReset(err) => Self::from_refresh_failure(&err),
+            RescanFailure::AfterReset(err) => Self::from_rescan_failure_after_reset(&err),
         }
     }
 }
@@ -2105,7 +2199,7 @@ impl From<SendError> for WalletRpcError {
             SendError::InvalidRecipient { .. } => Self::InvalidRecipient,
             SendError::Fee(e) => e.into(),
             SendError::InsufficientFunds { .. } => Self::InsufficientFunds,
-            SendError::Io(io) => from_io_error(io),
+            SendError::Io(io) => from_io_error(&io),
             SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
             // No spend-key material in scope: the session's signer is gone,
@@ -2399,12 +2493,12 @@ fn daemon_version_message(wallet_version: u32, daemon_version: Option<u32>) -> S
 /// An [`IoError`] by its typed cause. Every arm carries what it means for
 /// the remedy, classified where it was raised, so the same failure answers
 /// the same code whichever operation met it.
-fn from_io_error(io: IoError) -> WalletRpcError {
+fn from_io_error(io: &IoError) -> WalletRpcError {
     match io {
-        IoError::WalletFile(e) => from_wallet_file_error(&e),
-        IoError::CurveTreeStore { fault, detail } => from_store_open_fault(fault, &detail),
+        IoError::WalletFile(e) => from_wallet_file_error(e),
+        IoError::CurveTreeStore { fault, detail } => from_store_open_fault(*fault, detail),
         IoError::PStore { detail } => internal_detail("p-store", detail),
-        IoError::Daemon { fault, detail } => from_daemon_fault(fault, &detail),
+        IoError::Daemon { fault, detail } => from_daemon_fault(*fault, detail),
         // Only this wallet's own view material reaches here as a scanner
         // failure (a daemon's malformed block is a `Daemon` protocol fault):
         // a bug, not a state a client can remedy.
@@ -3122,7 +3216,7 @@ impl From<PendingTxError> for WalletRpcError {
             PendingTxError::DiscardBlockedPendingDaemonAck { .. }
             | PendingTxError::Io(IoError::Daemon { .. }) => Self::SubmitAmbiguous,
             PendingTxError::SubmitAlreadyPending { .. } => Self::SubmitAlreadyPending,
-            PendingTxError::Io(io) => from_io_error(io),
+            PendingTxError::Io(io) => from_io_error(&io),
             // `PendingTxError` is `#[non_exhaustive]` (Phase 0a); every variant
             // is named above, so inside one workspace build this is unreachable.
             other => internal_detail("pending-tx variant unmapped at the RPC boundary", other),
@@ -3298,10 +3392,74 @@ mod tests {
         assert!(!err.message().contains("/tmp"), "{}", err.message());
     }
 
+    /// A second claim of the scanner's slot is a defect, not a client's
+    /// state: `-29200` is retired, so it reaches the wire as internal.
     #[test]
-    fn maps_refresh_already_running() {
+    fn a_second_scanner_is_internal() {
         let err: WalletRpcError = RefreshError::AlreadyRunning.into();
-        assert_eq!(err.code(), WalletRpcErrorCode::RefreshInProgress);
+        assert_eq!(err.code(), WalletRpcErrorCode::InternalError);
+        assert!(
+            !WalletRpcErrorCode::ALL
+                .iter()
+                .any(|code| code.as_i32() == -29200),
+            "-29200 is retired and must not come back"
+        );
+    }
+
+    /// Each refusal of the catch-up gate reaches its own code
+    /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
+    #[test]
+    fn the_catch_up_gate_refusals_keep_their_codes() {
+        use shekyl_types::{BlockCount, ChainCount};
+        let behind: WalletRpcError = TipRefusal::Behind {
+            wallet_height: ChainCount::from_raw(90),
+            node_height: ChainCount::from_raw(100),
+            blocks_behind: BlockCount::from_raw(10),
+        }
+        .into();
+        assert_eq!(behind.code(), WalletRpcErrorCode::WalletBehind);
+        assert_eq!(behind.code().as_i32(), -29228);
+        assert_eq!(
+            behind.data(),
+            Some(json!({"wallet_height": 90, "node_height": 100, "blocks_behind": 10}))
+        );
+        assert!(
+            behind.message().starts_with("syncing: 10 blocks behind"),
+            "{}",
+            behind.message()
+        );
+
+        let syncing: WalletRpcError = TipRefusal::NodeSyncing.into();
+        assert_eq!(syncing.code(), WalletRpcErrorCode::NodeSyncing);
+        assert_eq!(syncing.code().as_i32(), -29229);
+        assert_eq!(syncing.data(), None);
+
+        let unreachable: WalletRpcError = TipRefusal::Node(std::sync::Arc::new(IoError::Daemon {
+            fault: DaemonFault::Unreachable,
+            detail: "connection refused".into(),
+        }))
+        .into();
+        assert_eq!(unreachable.code(), WalletRpcErrorCode::DaemonUnreachable);
+
+        let stopped: WalletRpcError = TipRefusal::Stopped.into();
+        assert_eq!(stopped.code(), WalletRpcErrorCode::RefreshCancelled);
+    }
+
+    /// A rescan's durability claim survives the leg: refused before the
+    /// reset is untouched, failed after it is incomplete.
+    #[test]
+    fn a_rescan_failure_keeps_its_durability_code() {
+        let before: WalletRpcError =
+            RescanFailure::RefusedAtReset(std::sync::Arc::new(RefreshError::RescanBlocked {
+                reservations: 1,
+            }))
+            .into();
+        assert_eq!(before.code(), WalletRpcErrorCode::RescanBlocked);
+        let node: WalletRpcError = RescanFailure::Refused(TipRefusal::NodeSyncing).into();
+        assert_eq!(node.code(), WalletRpcErrorCode::NodeSyncing);
+        let after: WalletRpcError =
+            RescanFailure::AfterReset(std::sync::Arc::new(RefreshError::Cancelled)).into();
+        assert_eq!(after.code(), WalletRpcErrorCode::RescanIncomplete);
     }
 
     #[test]
@@ -3318,10 +3476,11 @@ mod tests {
     /// that code's rescan contract is "wallet untouched" (preflight only).
     #[test]
     fn post_reset_daemon_io_is_rescan_incomplete_not_unreachable() {
-        let err = WalletRpcError::from_rescan_scan_failure(RefreshError::Io(IoError::Daemon {
-            fault: DaemonFault::Unreachable,
-            detail: "/tmp/wallet.keys connection refused".into(),
-        }));
+        let err =
+            WalletRpcError::from_rescan_failure_after_reset(&RefreshError::Io(IoError::Daemon {
+                fault: DaemonFault::Unreachable,
+                detail: "/tmp/wallet.keys connection refused".into(),
+            }));
         assert_eq!(err.code(), WalletRpcErrorCode::RescanIncomplete);
         assert!(
             !err.message().contains("/tmp"),
@@ -3519,9 +3678,11 @@ mod tests {
     /// one. The depth here is only what the record reached.
     #[test]
     fn during_a_rescan_the_tree_still_has_to_be_removed() {
-        let err = WalletRpcError::from_rescan_scan_failure(RefreshError::ReorgDeeperThanFinality {
-            stop: finality_stop(40, FinalityBreach::RecordEnded),
-        });
+        let err = WalletRpcError::from_rescan_failure_after_reset(
+            &RefreshError::ReorgDeeperThanFinality {
+                stop: finality_stop(40, FinalityBreach::RecordEnded),
+            },
+        );
         assert_eq!(err.code(), WalletRpcErrorCode::ResyncRequired);
         let message = err.to_string();
         assert!(message.contains(".curvetree"), "{message}");
@@ -3569,7 +3730,7 @@ mod tests {
             }),
         ];
         for err in cases {
-            let mapped = WalletRpcError::from_rescan_scan_failure(err);
+            let mapped = WalletRpcError::from_rescan_failure_after_reset(&err);
             assert_eq!(
                 mapped.code(),
                 WalletRpcErrorCode::RescanIncomplete,
@@ -4971,7 +5132,7 @@ mod tests {
                 ("open", OpenError::Io(io(fault)).into()),
                 ("refresh", RefreshError::Io(io(fault)).into()),
                 ("build", SendError::Io(io(fault)).into()),
-                ("storage", from_io_error(io(fault))),
+                ("storage", from_io_error(&io(fault))),
             ];
             for (path, err) in paths {
                 assert_eq!(err.code(), code, "{path}: {fault:?}");
@@ -5131,7 +5292,7 @@ mod tests {
         };
         for err in [
             WalletRpcError::from(fault()),
-            WalletRpcError::from_rescan_scan_failure(fault()),
+            WalletRpcError::from_rescan_failure_after_reset(&fault()),
         ] {
             assert_eq!(err.code(), WalletRpcErrorCode::CurveTreeStoreUnusable);
             assert_eq!(err.data(), Some(json!({ "cause": "other_chain" })));
@@ -5147,7 +5308,7 @@ mod tests {
     fn a_reorg_storm_is_not_an_outage() {
         let err: WalletRpcError = RefreshError::ReorgStorm.into();
         assert_eq!(err.code(), WalletRpcErrorCode::ChainUnstable);
-        let err = WalletRpcError::from_rescan_scan_failure(RefreshError::ReorgStorm);
+        let err = WalletRpcError::from_rescan_failure_after_reset(&RefreshError::ReorgStorm);
         assert_eq!(err.code(), WalletRpcErrorCode::RescanIncomplete);
     }
 

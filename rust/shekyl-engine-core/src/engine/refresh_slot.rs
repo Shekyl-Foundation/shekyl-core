@@ -5,12 +5,15 @@
 
 //! [`RefreshSlot`]: the per-engine single-flight primitive.
 //!
-//! Carved out of `engine/refresh.rs` when a second entry point grew:
-//! `Engine::start_refresh` and `Engine::start_rescan` (`engine/rescan.rs`)
-//! claim the *same* slot, which is what makes "a rescan and a refresh can
-//! never run concurrently" a structural fact rather than a convention two
-//! modules each remember. A concurrency primitive shared by two workflows
-//! belongs to neither of them.
+//! Carved out of `engine/refresh.rs` when a second entry point grew. The
+//! cadence driver's sync leg is the wallet's only scanner
+//! (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): each pass claims this slot once
+//! through `Engine::start_refresh`, and a rescan runs inside the leg
+//! between passes, so "a rescan and a refresh never run concurrently" is
+//! a structural fact. The slot stays as the backstop: a second scanner
+//! that claimed it would meet `RefreshError::AlreadyRunning`, which the
+//! wire reports as internal (`-29200` is retired). A concurrency primitive
+//! shared by two workflows belongs to neither of them.
 //!
 //! The slot is deliberately independent of the engine's cross-cutting
 //! `RwLock`: it is its own `Arc<AtomicBool>`, so claiming it needs only a
@@ -54,9 +57,8 @@ impl OpenTaskSlots {
     }
 }
 
-/// Per-engine single-flight slot shared by
-/// [`Engine::start_refresh`](super::Engine::start_refresh) and
-/// [`Engine::start_rescan`](super::Engine::start_rescan).
+/// Per-engine single-flight slot: claimed once per pass of the sync leg
+/// through [`Engine::start_refresh`](super::Engine::start_refresh).
 ///
 /// Cloneable; the slot itself is reference-counted, so cloning a
 /// `RefreshSlot` produces another handle to the same underlying

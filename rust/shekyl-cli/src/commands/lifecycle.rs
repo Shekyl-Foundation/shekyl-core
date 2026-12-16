@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use super::{read_password, require_closed, require_open};
 use crate::reply::Replies;
 use crate::rpc_client::{params, RpcError, RpcSession};
+use shekyl_wallet_rpc::WalletRpcErrorCode;
 
 /// Why a wallet is not made where its one-time seed backup cannot be
 /// shown, and the command that makes one from files, as this run's
@@ -265,7 +266,9 @@ fn chosen_restore_height(
 
 pub(crate) fn show_restored(restored: &super::scripted::RestoredWallet) {
     crate::out_line!("Restored wallet: {}", restored.name);
-    crate::out_line!("Run \"wallet refresh\" to scan the chain for your funds.");
+    crate::out_line!(
+        "The wallet is scanning the chain for your funds; \"status\" shows how far it has got."
+    );
 }
 
 /// Read an `i64` counter out of a scan result, defaulting to `0`.
@@ -294,7 +297,7 @@ fn print_scan_result(headline: &str, val: &Value) {
 pub fn cmd_refresh(rpc: &RpcSession, presentation: &Presentation) -> CommandResult {
     require_open(rpc)?;
     presentation.say("Refreshing...");
-    match rpc.call("refresh", json!({})) {
+    match rpc.call_on_the_leg("refresh", json!({}), "Refreshing") {
         Ok(val) => Ok(val),
         Err(e) => Err(rpc.report("Refresh failed", &e)),
     }
@@ -309,12 +312,25 @@ pub(crate) fn show_refresh(val: &Value) {
 
 /// `rescan_blockchain` error codes that are refusals raised **before** the
 /// wallet's scan state is reset (`docs/api/wallet_rpc.yaml`): wallet not
-/// open, refresh in progress, daemon unreachable (the rescan preflights it —
-/// `-29201` on this method means untouched; mid-scan daemon failure is
-/// `-29203`), and rescan blocked by in-flight transactions. Anything else
-/// — including `-29203 RESCAN_INCOMPLETE` — arrives after the reset is
-/// durable, and the user needs to be told that.
-const RESCAN_PRE_RESET_REFUSALS: [i64; 4] = [-29001, -29200, -29201, -29202];
+/// open, the node unreachable or still synchronizing (the request reads
+/// the node's tip before it reaches the sync leg — `-29201` on this method
+/// means untouched; a mid-scan daemon failure is `-29203`), and rescan
+/// blocked by in-flight transactions. Anything else — including `-29203
+/// RESCAN_INCOMPLETE` — arrives after the reset is durable, and the user
+/// needs to be told that.
+const RESCAN_PRE_RESET_REFUSALS: [WalletRpcErrorCode; 4] = [
+    WalletRpcErrorCode::WalletNotOpen,
+    WalletRpcErrorCode::DaemonUnreachable,
+    WalletRpcErrorCode::RescanBlocked,
+    WalletRpcErrorCode::NodeSyncing,
+];
+
+/// Whether a `rescan_blockchain` refusal came before the reset.
+fn refused_before_reset(code: i64) -> bool {
+    RESCAN_PRE_RESET_REFUSALS
+        .iter()
+        .any(|refusal| i64::from(refusal.as_i32()) == code)
+}
 
 /// Full rescan from the wallet's scan floor (`rescan_blockchain`).
 ///
@@ -336,7 +352,7 @@ pub fn cmd_rescan(rpc: &RpcSession, presentation: &Presentation, hard: bool) -> 
     presentation.say("Rebuilding your transaction history from the chain. This can take a while.");
     presentation
         .say("Your transaction keys, notes, payment requests and staking records are kept.");
-    match rpc.call("rescan_blockchain", json!({})) {
+    match rpc.call_on_the_leg("rescan_blockchain", json!({}), "Rescanning") {
         Ok(val) => Ok(val),
         Err(e) => {
             let mut reported = rpc.report("Rescan failed", &e);
@@ -345,7 +361,7 @@ pub fn cmd_rescan(rpc: &RpcSession, presentation: &Presentation, hard: bool) -> 
             // differ — say which one this was rather than averaging them
             // into a hedge.
             let follow = match &e {
-                RpcError::Rpc { code, .. } if RESCAN_PRE_RESET_REFUSALS.contains(code) => {
+                RpcError::Rpc { code, .. } if refused_before_reset(*code) => {
                     "Nothing was changed — your wallet is exactly as it was."
                 }
                 RpcError::Rpc { .. } => {
@@ -423,7 +439,10 @@ fn status_lines(val: &Value) -> Vec<String> {
             lines.push(format!("Daemon block:    {}", block(daemon, "nothing yet")));
             lines.push(match crate::status::classify(true, Some(daemon), wallet) {
                 crate::status::SyncView::Behind(n) => {
-                    format!("Behind by {} — run \"refresh\".", crate::status::blocks(n))
+                    format!(
+                        "Behind by {} — the wallet is catching up.",
+                        crate::status::blocks(n)
+                    )
                 }
                 _ => "Synced.".to_owned(),
             });
@@ -431,9 +450,9 @@ fn status_lines(val: &Value) -> Vec<String> {
         None => {
             lines.push("Daemon block:    unavailable (daemon unreachable).".to_owned());
             lines.push(match val.get("daemon_down_hint").and_then(|v| v.as_str()) {
-                Some(hint) => format!("{hint} Then run \"refresh\"."),
-                None => "Showing the wallet's block only — start/sync your node, then \
-                         \"refresh\"."
+                Some(hint) => format!("{hint} The wallet catches up once the node answers."),
+                None => "Showing the wallet's block only — start/sync your node; the wallet \
+                         catches up once it answers."
                     .to_owned(),
             });
         }
@@ -525,7 +544,10 @@ mod tests {
         }));
         assert_eq!(unscanned[0], "Synced to block: nothing scanned yet");
         assert_eq!(unscanned[1], "Daemon block:    2");
-        assert_eq!(unscanned[2], "Behind by 3 blocks — run \"refresh\".");
+        assert_eq!(
+            unscanned[2],
+            "Behind by 3 blocks — the wallet is catching up."
+        );
     }
 
     use super::*;

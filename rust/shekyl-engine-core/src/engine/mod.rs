@@ -50,9 +50,12 @@
 //! - **A god-object `Engine` with hundreds of public members.** Every
 //!   [`Engine`] member's mutability and locking discipline is explicit;
 //!   the type is *composition*, not *inheritance*. Staking product API is [`Engine::stake`] / [`stake_facade::StakeFacade`].
-//! - **Background-sync as a wallet-internal feature.** Refresh is
-//!   `tokio::spawn`'d by the caller; cancellation is RAII via
-//!   `RefreshHandle` (lands in a follow-up commit).
+//! - **A scanner per caller.** The cadence driver's sync leg is the
+//!   wallet's only scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): it runs
+//!   with the cadence the embedder starts, follows each new node tip, and
+//!   a caller's refresh or rescan is a request to it
+//!   ([`sync::SyncPort`]); a chain-state answer catches up first
+//!   ([`Engine::answer_at_tip`]).
 //!
 //! # Cross-cutting locks honored
 //!
@@ -378,6 +381,7 @@ mod regtest_e2e;
 pub(crate) mod reorg_finality;
 // Full-wallet rescan: reset scan-derived ledger state (Phase 4c).
 pub(crate) mod rescan;
+// The wallet follows the chain: requests to the sync leg, and the gate.
 #[cfg(test)]
 mod retire_walk;
 pub(crate) mod scan_floor;
@@ -388,6 +392,7 @@ mod selector_replay;
 pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
+pub mod sync;
 // PR 2b/2c-2a (`docs/design/ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): the
 // archival staking actor that owns the pre-derived archival personas `P` (the
 // Model D derive-forward set), not the seed. Landed inert — exercised by tests
@@ -778,20 +783,18 @@ pub struct Engine<
     /// capability byte at open/create.
     capability: Capability,
 
-    /// Single-flight slot for [`Engine::start_refresh`]. Held by the
-    /// engine for the lifetime of the open wallet; claimed (and
-    /// guarded) by the producer task `run_refresh_task` for the
-    /// duration of one refresh. A racing `start_refresh` finds the
-    /// flag set and returns
-    /// [`RefreshError::AlreadyRunning`].
+    /// The wallet's one scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the
+    /// single-flight slot a scan holds, and the port through which a
+    /// refresh, a rescan and the catch-up gate ask the sync leg for one.
     ///
-    /// Independent of the cross-cutting RwLock around `Engine<S>`:
-    /// the slot is its own `Arc<AtomicBool>` so the slot-claim path
-    /// only needs a brief shared read of the engine to clone the
-    /// flag, not a write borrow. The producer task holds a
-    /// [`SlotGuard`](refresh::SlotGuard) that releases the flag on
-    /// task exit (RAII).
-    refresh_slot: refresh::RefreshSlot,
+    /// Independent of the cross-cutting RwLock around `Engine<S>`: the slot
+    /// is its own `Arc<AtomicBool>` and the port its own shared state, so a
+    /// claim or a request needs only a brief shared read of the engine to
+    /// clone them. The producer task holds a
+    /// [`SlotGuard`](refresh::SlotGuard) that releases the flag on task exit
+    /// (RAII); a racing claim finds it set and returns
+    /// [`RefreshError::AlreadyRunning`], which only a second scanner meets.
+    scanner: sync::Scanner,
 
     /// Single-flight slots for the embedder-held open-span tasks (P-scan +
     /// serving). One field so a third task does not spend a `FIELDS_CEILING`
@@ -986,7 +989,7 @@ impl<
             .field("daemon", &self.daemon)
             .field("network", &self.network)
             .field("capability", &self.capability)
-            .field("refresh_running", &self.refresh_slot.is_claimed())
+            .field("refresh_running", &self.scanner.is_claimed())
             .field("pscan_running", &self.open_slots.pscan.is_claimed())
             .field("serving", &self.open_slots.serving)
             .field("refresh", &"<redacted: RefreshEngine>")
@@ -1182,7 +1185,7 @@ impl<
             daemon,
             network,
             capability,
-            refresh_slot,
+            scanner,
             open_slots,
             operator_alarms,
             pending_gate,
@@ -1203,7 +1206,7 @@ impl<
             daemon,
             network,
             capability,
-            refresh_slot,
+            scanner,
             open_slots,
             operator_alarms,
             pending_gate,
@@ -1239,7 +1242,7 @@ impl<
             daemon,
             network,
             capability,
-            refresh_slot,
+            scanner,
             open_slots,
             operator_alarms,
             pending_gate,
@@ -1260,7 +1263,7 @@ impl<
             daemon,
             network,
             capability,
-            refresh_slot,
+            scanner,
             open_slots,
             operator_alarms,
             pending_gate,

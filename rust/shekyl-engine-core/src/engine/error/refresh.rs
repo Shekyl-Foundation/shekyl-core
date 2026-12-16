@@ -286,7 +286,8 @@ pub enum RefreshError {
         stop: FinalityStop,
     },
 
-    /// [`Engine::start_rescan`](crate::engine::Engine::start_rescan) refused: a
+    /// The rescan ([`Engine::rescan_from_floor`](crate::engine::Engine::rescan_from_floor))
+    /// refused before its reset: a
     /// pending-tx **reservation** (consumer-held or in-flight) is anchored
     /// to transfer rows the reset clears — its in-memory output locks are
     /// indices into the very rows the wipe destroys, and no send-journal
@@ -310,12 +311,11 @@ pub enum RefreshError {
     },
 
     /// Rescan emptied scan-derived state in memory but failed to persist the
-    /// reset before the scan producer started. Unlike the other
-    /// `start_rescan` refusals this one is *past* the point of no return:
-    /// the in-memory ledger is already reset while the durable copy may
-    /// still hold the pre-rescan tip. Retry `start_rescan` once the
-    /// persistence fault clears; do not treat the wallet as authoritative
-    /// until a rescan completes.
+    /// reset before the scan started. Unlike the rescan's other refusals
+    /// this one is *past* the point of no return: the in-memory ledger is
+    /// already reset while the durable copy may still hold the pre-rescan
+    /// tip. Rescan again once the persistence fault clears; do not treat
+    /// the wallet as authoritative until a rescan completes.
     #[error("rescan reset persistence failed: {0}")]
     RescanPersist(String),
 }

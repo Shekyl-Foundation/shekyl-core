@@ -156,6 +156,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
     engine_arc: std::sync::Arc<tokio::sync::RwLock<Engine<S, D, LocalLedger, E, R, P>>>,
     opts: RefreshOptions,
     cancel: CancellationToken,
+    boundary: CancellationToken,
     progress: tokio::sync::watch::Sender<RefreshProgress>,
     completion: tokio::sync::oneshot::Sender<Result<RefreshSummary, RefreshError>>,
     _slot_guard: SlotGuard,
@@ -196,6 +197,25 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
             return;
         }
     }
+
+    // The pass scans chunk by chunk until the wallet holds `target`
+    // (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the sync leg's tip, or the
+    // node's height now. Each chunk merges and is saved before the next,
+    // so a pass that stops keeps every chunk it finished.
+    let target = match opts.target {
+        Some(target) => target,
+        None => {
+            let daemon = engine_arc.read().await.daemon().clone();
+            match daemon.get_height().await {
+                Ok(count) => count,
+                Err(e) => {
+                    _ = completion.send(Err(RefreshError::Io(e.into())));
+                    return;
+                }
+            }
+        }
+    };
+    let mut pass: Option<RefreshSummary> = None;
 
     // Producer-side observability sink. `TracingDiagnosticSink` is the
     // V3.0 canonical projection per `engine/diagnostics/sink.rs` F9: each
@@ -466,8 +486,29 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                     pending_incoming_atomic_units,
                     rebuilding_membership: false,
                 });
-                _ = completion.send(Ok(summary));
-                return;
+                let reached = {
+                    let g = engine_arc.read().await;
+                    save_chunk(&g);
+                    crate::engine::sync::scanned_count(g.ledger.synced_height()) >= target
+                };
+                // A chunk that scanned nothing and rewound nothing ends the
+                // pass short of its target: the node's chain is shorter than
+                // the target now, and another chunk would scan nothing again.
+                let advanced = summary.blocks_processed > 0 || summary.reorg.is_some();
+                let so_far = match pass.take() {
+                    Some(mut so_far) => {
+                        so_far.absorb(summary);
+                        so_far
+                    }
+                    None => summary,
+                };
+                if reached || !advanced || boundary.is_cancelled() {
+                    _ = completion.send(Ok(so_far));
+                    return;
+                }
+                pass = Some(so_far);
+                retry = MergeRetry::new(&opts);
+                continue;
             }
             Err(RefreshError::ConcurrentMutation { expected, result }) => {
                 debug!(
@@ -508,5 +549,33 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                 return;
             }
         }
+    }
+}
+
+/// Save the wallet after a chunk merged.
+///
+/// A failure is logged, not returned: what a chunk adds is re-derivable
+/// from the chain, so it stays in memory and the next save (the next
+/// chunk's, or the close's, which reports its own failure) writes it.
+fn save_chunk<S, D, E, R, P>(engine: &Engine<S, D, LocalLedger, E, R, P>)
+where
+    S: EngineSignerKind,
+    D: DaemonEngine,
+    E: crate::engine::traits::EconomicsEngine,
+    R: RefreshEngine,
+    P: crate::engine::traits::PendingTxEngine,
+{
+    let ledger = engine.ledger.read();
+    if let Err(e) = crate::engine::lifecycle::drive_persistence(
+        crate::engine::traits::PersistenceEngine::save_state(
+            &engine.persistence,
+            engine.state_wrap_key(),
+            &ledger.ledger,
+        ),
+    ) {
+        tracing::warn!(
+            error = %e,
+            "a scanned chunk was not saved; it stays in memory and the next save writes it"
+        );
     }
 }

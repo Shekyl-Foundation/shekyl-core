@@ -85,7 +85,7 @@ impl<
     /// `tokio::spawn` boundary into the producer task. The bound is
     /// surfaced here at the API rather than at the spawn site so
     /// violations show up at a callable signature.
-    pub async fn start_refresh(
+    pub(crate) async fn start_refresh(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
         opts: RefreshOptions,
     ) -> Result<RefreshHandle, RefreshError>
@@ -110,7 +110,7 @@ impl<
         // accurate baseline rather than a misleading `height: 0`.
         let (slot, synced_height) = {
             let engine = self_arc.read().await;
-            (engine.refresh_slot.clone(), engine.ledger.synced_height())
+            (engine.scanner.slot(), engine.ledger.synced_height())
         };
         let slot_guard = slot.try_claim().ok_or(RefreshError::AlreadyRunning)?;
 
@@ -124,12 +124,12 @@ impl<
 
     /// Spawn the refresh producer task and assemble its [`RefreshHandle`].
     ///
-    /// Shared by [`Self::start_refresh`] and
-    /// [`Engine::start_rescan`](Self::start_rescan): both run the **same**
-    /// producer over the **same** single-flight slot, so the tail of the two
-    /// entry points is one implementation rather than two that drift. Only
-    /// the state each hands the producer differs — rescan empties the
-    /// scan-derived ledger first (see `engine/rescan.rs`).
+    /// Shared by [`Self::start_refresh`] and the test-only `start_rescan`:
+    /// both run the **same** producer over the **same** single-flight slot,
+    /// so the tail of the two entry points is one implementation rather
+    /// than two that drift. Only the state each hands the producer differs
+    /// — rescan empties the scan-derived ledger first (see
+    /// `engine/rescan.rs`).
     ///
     /// Takes the already-claimed [`SlotGuard`] by value: the guard moves into
     /// the spawned task and releases the slot when the task winds down, so a
@@ -173,6 +173,7 @@ impl<
         let cancel_token = CancellationToken::new();
 
         let task_cancel = cancel_token.clone();
+        let boundary = CancellationToken::new();
         // `self_arc` and `progress_tx` both move into the task. The producer
         // is the sole progress `Sender`; the handle keeps only a `Receiver`,
         // so when the task exits its `Sender` drops and downstream
@@ -184,6 +185,7 @@ impl<
             self_arc,
             opts.clone(),
             task_cancel,
+            boundary.clone(),
             progress_tx,
             completion_tx,
             slot_guard,
@@ -192,6 +194,7 @@ impl<
         RefreshHandle::from_parts(
             completion_rx,
             cancel_token,
+            boundary,
             progress_rx,
             producer_join,
             opts,

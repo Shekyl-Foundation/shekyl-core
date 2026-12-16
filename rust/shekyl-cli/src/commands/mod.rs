@@ -658,6 +658,12 @@ pub fn run(
                 present_failure(&presentation, "refused", refusal(message))
             }
         };
+        // A stop ended a wait on the wallet's sync leg: the self-hosted
+        // server is closing the wallet, and the session ends with the stop's
+        // status once it has, in every mode.
+        if rpc.stopped() {
+            rpc.end_after_stop();
+        }
         if !ok && !presentation.interactive() {
             crate::rpc_client::exit_if_output_closed(rpc.shutdown());
             std::process::exit(exit_status);

@@ -92,6 +92,7 @@ use shekyl_engine_state::{LedgerBlock, LedgerIndexes, WalletLedger};
 
 use super::error::RefreshError;
 use super::local_ledger::LocalLedger;
+#[cfg(test)]
 use super::refresh::{RefreshHandle, RefreshOptions};
 use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
@@ -103,7 +104,8 @@ use crate::attribution::rewind_matched_payment_requests_after_reorg;
 /// Leaves key material, restore height, retained tx keys, payment-request
 /// invoices, and staking records intact (see the module docs for the
 /// provenance rule that draws the line). Callers must persist before
-/// scanning; [`Engine::start_rescan`] is the only production caller.
+/// scanning; [`Engine::reset_for_rescan`], which the sync leg runs, is the
+/// only production caller.
 pub(crate) fn reset_scan_derived_state(wallet: &mut WalletLedger, indexes: &mut LedgerIndexes) {
     // Total reconstruction, not a field-by-field clear. `LedgerBlock` is
     // entirely scan-derived, so "reset" is "a fresh one at the current block
@@ -137,12 +139,14 @@ impl<
 {
     /// Full rescan from the wallet's scan floor.
     ///
-    /// Named Engine API for OpenAPI `rescan_blockchain` (Phase 4c /
-    /// FOLLOWUPS Phase 4b rescan item). Empties scan-derived ledger state
-    /// (see [`reset_scan_derived_state`] for the preserve/clear line),
-    /// persists the reset, then runs the same producer as
-    /// [`Engine::start_refresh`](Self::start_refresh) under the shared
-    /// `refresh_slot` (`AlreadyRunning` → RPC `-29200`).
+    /// The rescan as one call, for this module's tests: the slot claim,
+    /// [`Self::reset_for_rescan`] and the producer. In production the sync
+    /// leg runs the same reset and the same producer between two chunks of
+    /// a pass (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), reached through
+    /// [`Engine::rescan_from_floor`](Self::rescan_from_floor). Empties
+    /// scan-derived ledger state (see [`reset_scan_derived_state`] for the
+    /// preserve/clear line), persists the reset, then runs the same
+    /// producer as [`Engine::start_refresh`](Self::start_refresh).
     ///
     /// # Where the replay starts
     ///
@@ -195,7 +199,8 @@ impl<
     /// A scan that fails *after* the reset leaves the wallet emptied and
     /// re-runnable; the RPC and CLI surfaces say so rather than reporting a
     /// bare I/O error over a wallet whose history just went to zero.
-    pub async fn start_rescan(
+    #[cfg(test)]
+    pub(crate) async fn start_rescan(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
         opts: RefreshOptions,
     ) -> Result<RefreshHandle, RefreshError>
@@ -204,9 +209,42 @@ impl<
         Self: Send + Sync,
     {
         // 1. Single-flight, over the same slot `start_refresh` claims.
-        let slot = self_arc.read().await.refresh_slot.clone();
+        let slot = self_arc.read().await.scanner.slot();
         let slot_guard = slot.try_claim().ok_or(RefreshError::AlreadyRunning)?;
 
+        // 2–3. Everything that can refuse, then the durable reset.
+        let synced_height = Self::reset_for_rescan(&self_arc).await?;
+
+        Ok(Self::spawn_refresh_producer(
+            self_arc,
+            opts,
+            slot_guard,
+            synced_height,
+        ))
+    }
+
+    /// The rescan's refusals and its durable reset: the sync leg runs it
+    /// between two chunks of a pass (`ENGINE_CADENCE_DRIVER.md` §3 leg 7)
+    /// and then rescans, so it claims no slot of its own.
+    ///
+    /// Returns the ledger's synced height after the reset, the seed of the
+    /// pass's progress channel.
+    ///
+    /// # Errors
+    ///
+    /// - [`RefreshError::Io`] — the daemon preflight failed; nothing reset.
+    /// - [`RefreshError::RescanBlocked`] — outstanding pending-tx
+    ///   reservations whose output locks a chain replay cannot rebuild;
+    ///   nothing reset.
+    /// - [`RefreshError::RescanPersist`] — the durable save of the reset
+    ///   failed, after the in-memory reset.
+    pub(crate) async fn reset_for_rescan(
+        self_arc: &std::sync::Arc<tokio::sync::RwLock<Self>>,
+    ) -> Result<Option<shekyl_types::BlockHeight>, RefreshError>
+    where
+        S: EngineSignerKind + Send + Sync + 'static,
+        Self: Send + Sync,
+    {
         // 2. Daemon preflight — the last refusal that costs the user nothing.
         //    Clone-then-drop so the read guard never spans daemon I/O.
         {
@@ -257,13 +295,7 @@ impl<
             }
             engine.ledger.synced_height()
         };
-
-        Ok(Self::spawn_refresh_producer(
-            self_arc,
-            opts,
-            slot_guard,
-            synced_height,
-        ))
+        Ok(synced_height)
     }
 }
 
@@ -600,7 +632,7 @@ mod start_rescan_integration_tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             tokio::task::yield_now().await;
-            if !arc.read().await.refresh_slot.is_claimed() {
+            if !arc.read().await.scanner.is_claimed() {
                 return;
             }
             assert!(
@@ -636,7 +668,7 @@ mod start_rescan_integration_tests {
             "a refused rescan must not reset the ledger"
         );
         assert!(
-            !engine.refresh_slot.is_claimed(),
+            !engine.scanner.is_claimed(),
             "a refused rescan must release the single-flight slot"
         );
     }
@@ -680,7 +712,7 @@ mod start_rescan_integration_tests {
             "the rescan proceeded: scan-derived state was reset"
         );
         assert!(
-            !engine.refresh_slot.is_claimed(),
+            !engine.scanner.is_claimed(),
             "a blocked rescan must release the single-flight slot"
         );
     }
@@ -718,7 +750,7 @@ mod start_rescan_integration_tests {
             "a blocked rescan must not reset the ledger"
         );
         assert!(
-            !engine.refresh_slot.is_claimed(),
+            !engine.scanner.is_claimed(),
             "a blocked rescan must release the single-flight slot"
         );
     }

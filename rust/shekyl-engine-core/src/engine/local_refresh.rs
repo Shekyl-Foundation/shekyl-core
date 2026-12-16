@@ -597,7 +597,15 @@ impl RefreshEngine for LocalRefresh {
             let scan_start = snapshot
                 .next_scan_height()
                 .ok_or(LocalRefreshError::Internal)?;
-            let scan_end = chain_tip.next_height();
+            // One chunk of the pass (`ENGINE_CADENCE_DRIVER.md` §3 leg 7):
+            // the orchestrator merges and saves it before asking for the
+            // next, so the scan never runs further than a chunk ahead of
+            // what the wallet has saved.
+            let scan_end = scan_start
+                .checked_add(crate::engine::sync::SCAN_CHUNK_BLOCKS)
+                .map_or(chain_tip.next_height(), |chunk_end| {
+                    chunk_end.min(chain_tip.next_height())
+                });
             if !chain_tip.has_block(scan_start) {
                 let parent_hash = parent_hash_for_start(&snapshot, scan_start);
                 return Ok(ScanResult::empty_at(scan_start, parent_hash));
