@@ -547,14 +547,29 @@ Section "Add to PATH" SecPath
   PathAlreadyPresent:
 SectionEnd
 
+; The shortcuts in the Start Menu of the context current at the call.
+; "Shekyl CLI Wallet.lnk" is an earlier installer's, made when the archive
+; shipped no shekyl-cli.exe, under the name it was created with; the wallet
+; is a console program, run from a terminal (the PATH section).
+!macro DeleteShortcuts
+  Delete "$SMPROGRAMS\Shekyl\Shekyl Daemon.lnk"
+  Delete "$SMPROGRAMS\Shekyl\Shekyl CLI Wallet.lnk"
+  Delete "$SMPROGRAMS\Shekyl\Uninstall.lnk"
+  RMDir "$SMPROGRAMS\Shekyl"
+!macroend
+
+; The shortcuts go in the Start Menu every account sees. The account that
+; approves the elevation can be another administrator, whose own Start Menu
+; the person installing never sees. An earlier installer put them in the
+; elevated account's own menu; installing over it removes them there.
 Section "Start Menu Shortcuts" SecShortcuts
+  SetShellVarContext current
+  !insertmacro DeleteShortcuts
+  SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\Shekyl"
   CreateShortCut "$SMPROGRAMS\Shekyl\Shekyl Daemon.lnk" "$INSTDIR\shekyld.exe"
   CreateShortCut "$SMPROGRAMS\Shekyl\Uninstall.lnk" "$INSTDIR\uninstall.exe"
-  ; An earlier installer made a shortcut to shekyl-cli.exe when the archive
-  ; shipped none; installing over it removes that dead shortcut. The wallet
-  ; is a console program, run from a terminal (the PATH section).
-  Delete "$SMPROGRAMS\Shekyl\Shekyl CLI Wallet.lnk"
+  SetShellVarContext current
 SectionEnd
 
 ; The node as the network's Windows service, through `shekyl-cli service
@@ -771,12 +786,12 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
-  Delete "$SMPROGRAMS\Shekyl\Shekyl Daemon.lnk"
-  ; The earlier installer's wallet shortcut, under the name it was created
-  ; with (its uninstaller deleted "Shekyl Wallet CLI.lnk", which never existed).
-  Delete "$SMPROGRAMS\Shekyl\Shekyl CLI Wallet.lnk"
-  Delete "$SMPROGRAMS\Shekyl\Uninstall.lnk"
-  RMDir "$SMPROGRAMS\Shekyl"
+  ; The shortcuts every account sees, and an earlier installer's in the
+  ; elevated account's own Start Menu.
+  SetShellVarContext all
+  !insertmacro DeleteShortcuts
+  SetShellVarContext current
+  !insertmacro DeleteShortcuts
 
   ; Remove $INSTDIR from system PATH (handles ";dir", "dir;", and lone "dir")
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"

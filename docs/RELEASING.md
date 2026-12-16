@@ -250,7 +250,8 @@ The NSIS installer:
   backstop for a fail-fast a program cannot route itself (USER_GUIDE.md,
   "Crash dumps")
 - Optionally adds to system PATH
-- Creates Start Menu shortcuts for the daemon and the uninstaller
+- Creates Start Menu shortcuts for the daemon and the uninstaller, in the
+  Start Menu every account sees
 - Registers a standard Windows uninstaller
 - Optionally runs the node as a Windows service (`shekyl-cli service
   daemon install`, RT-W14): for the network picked, with the wallet key
