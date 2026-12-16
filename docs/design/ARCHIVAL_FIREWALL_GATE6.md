@@ -2566,6 +2566,16 @@ trigger is catastrophic, `16→1.01`."
   (`V3_WALLET_DECISION_LOG.md` 2026-09-20), and whether the overlap's timing re-links them is
   F-D4 §15.4 item 3's re-evaluation shape (re-run the §2.1 population audit for the minted
   event, observer pre-registered). Carried in [`FOLLOWUPS.md`](../FOLLOWUPS.md).
+- **UPDATE 2026-12-16 — the timing leg RULED (Rick); the size leg is open.** Since the single
+  stake entry a restake is an `unstake` of persona A and a new `stake` that makes persona B.
+  A's `Release` waits out its cooldown, and B's bond post waits for its gather
+  ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D11) and its own delay draw (BD-Q2), so
+  the gap between the two public events is never consistent, and timing does not re-link the
+  two personas. The default draw is random and picks a different shard set; a list the user
+  names again is the user's choice. **Not answered by that ruling:** a restake that commits
+  the same storage bonds the same number of shards, and a bond's total grows with its shard
+  count, so A's `Release` and B's post can match by size whatever the gap. Whether that match
+  re-links them in a thin population is what the FOLLOWUPS row now carries.
 
 ### 12.6 F-D4 — a-priori exit window (activation FIRED with F-D3, 2026-07-15)
 

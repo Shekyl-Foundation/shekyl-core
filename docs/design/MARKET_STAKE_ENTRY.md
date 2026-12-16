@@ -1,7 +1,8 @@
 # Market stake entry: users pick their own shards and `stake` bonds them
 
 **Status:** OPEN — SL-D9 **RULED** 2026-12-12 and SL-D10…SL-D19
-**RULED** 2026-12-13 (Rick); the build has not started. The maintainer opened this round
+**RULED** 2026-12-13 (Rick); the persona's fee tier and the cut's wipe
+**RULED** 2026-12-16 (§4, after SL-D19); the build has not started. The maintainer opened this round
 on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
 (`-29505`). Target alpha.14; alpha.13 does not wait for it. No code is
 built for it.
@@ -26,7 +27,8 @@ Alpha.14 is the cut where a user picks shards and stakes on them.
 Alpha.13 runs the complete-tree posture on the Foundation's seeds from
 the start of its chain, so every shard that chain forms is kept there.
 Alpha.14's selection is tested against the shards the seeds have kept,
-and the alpha.13 chain carries into alpha.14.
+before the cut. The alpha.14 cut wipes the testnet (ruled 2026-12-16,
+§4).
 
 Today `stake { amount, posture }` posts one posture, the complete tree. A
 complete tree is outside the reward market and its epoch claim pays
@@ -463,8 +465,8 @@ the bond it returns.** Consensus changes:
 - `CEN-H22`: the claim's balance, with the fee coming from the mint;
 - `CEN-H21`: a release with no spends.
 
-All three are wipe-free, because the alpha.13 chain has no claims and no
-releases.
+None of the three meets an alpha.13 transaction: the alpha.14 cut wipes
+the testnet (ruled 2026-12-16, below).
 
 **A claim's public reward amounts are bound to the mint in sum, not each
 one.** This is the invariant that holds, and no rule is added for it:
@@ -562,15 +564,19 @@ hand:
 shape enforcement, and the same-coin check.
 
 **The testnet run** is in two parts, because SL-D13 changes consensus
-and alpha.13 nodes refuse the new claim and release shapes.
+and alpha.13 nodes refuse the new claim and release shapes. The cut
+between them wipes the testnet (ruled 2026-12-16, below).
 
 - **Before the cut, on the alpha.13 chain,** a development build runs
   the list, the gather, the funding, the post, serving and settlement.
   The fetch from the seeds can only be exercised there once that chain is
-  two epochs old.
-- **After the alpha.14 cut,** which upgrades every node with no wipe
-  because the alpha.13 chain has no claims or releases: paid claims of
-  the fixed shape, the release and the exit drain.
+  two epochs old. That build's daemon keeps alpha.13's claim and release
+  rules: with SL-D13's it would refuse the first alpha.13 release on the
+  chain and leave the testnet.
+- **After the alpha.14 cut,** on the alpha.14 testnet from its new
+  genesis: paid claims of the fixed shape, the release and the exit
+  drain. A release there is admitted no earlier than the cooldown's end,
+  two epochs after the persona last served.
 
 **Cleanup.** `FixtureStake::MarketBond` is deleted once the real path
 serves its claim (rule 15).
@@ -631,6 +637,35 @@ together with SL-D13's retired codes.
   asked, are read at the build against SWR-Q3
   ([`STAKING_WALLET_RESTART.md`](STAKING_WALLET_RESTART.md) §2).
 
+### RULED 2026-12-16 (Rick) — every persona transaction pays the standard tier
+
+- The bond post, the claim, the release and the exit drain pay the
+  standard tier's rate on their own weight, not the economy floor's
+  (`p_lane_floor_fee`, `engine/p_lane_fee.rs`). They are sent by the
+  wallet with nobody watching, so a miner must never skip one and they
+  must never back up.
+- It also removes what marked the exit drain by its fee: an ordinary
+  send defaults to the standard tier, and the drain paid the economy
+  floor. The drain is still recognisable by its shape, four inputs (two
+  after a full slash). That links nothing: its recipient is a stealth
+  address, and the Principal's later spend of that output is hidden by
+  the membership proof.
+- Two things follow at the build. SL-D13 sends a claim only when its
+  reward covers its fee, so the higher tier makes a small reward wait
+  longer; and SL-D10's disclosure quotes the post fee at this tier.
+
+### RULED 2026-12-16 (Rick) — the alpha.14 cut wipes the testnet
+
+- SL-D13's release rule refuses an alpha.13 release, which carries an
+  ordinary spend (§3.11), and anyone staking on alpha.13 can post one
+  from the end of the first cooldown. Bond sizing may also change any
+  floor, the complete tree's included.
+- So the alpha.13 chain does not carry over. Alpha.14's seeds run
+  complete trees from its new genesis, as alpha.13's did.
+- This replaces the round's first position, that the three consensus
+  changes were wipe-free because the alpha.13 chain held no claims and
+  no releases.
+
 ### Codes retired by this round
 
 Each is retired at the build and its number is never reused.
@@ -680,12 +715,9 @@ One line each, with the reason the ruling gave.
 - **The claim's and the release's rules do change** (SL-D13): where each
   takes its fee, and the fixed shapes. They are the round's only
   consensus changes.
-- **The alpha.13 chain carries into alpha.14** (§1). Nothing here
-  changes a persisted chain format. The claim's and the release's
-  changes bind nothing that chain holds, because it has no claims and no
-  releases. The bond post's fixed shape does bind the seeds' posts: they
-  pass because today's post already issues two outputs (§3.11), and the
-  chain replay at the build is what proves it.
+- **The alpha.14 cut wipes the testnet** (ruled 2026-12-16, §4), so the
+  claim's and the release's changes bind no earlier transaction. Nothing
+  here changes a persisted chain format.
 - **No shards added to a live bond.** A bond is immutable for its life
   ([`V3_STAKER_ARCHIVAL.md`](../V3_STAKER_ARCHIVAL.md)).
 - **The GUI wallet** passes its picker's selection to `stake`, shows the

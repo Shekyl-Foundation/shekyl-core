@@ -8,8 +8,9 @@ a startup option ([`SINGLE_STAKE_ENTRY.md`](SINGLE_STAKE_ENTRY.md)
 SV-Q1). Built on Linux: `shekyl-wallet-rpc`'s `wallet-file` and
 `wallet-password-file` open one wallet at start, and the per-user unit
 `contrib/packaging/linux/shekyl-wallet-rpc@.service` runs it (§2.1). The
-macOS launchd agent and the Windows per-user task are not built; the one
-FOLLOWUPS row names what is left.
+macOS launchd agent and the Windows per-user task are not built and are
+due at the alpha.14 cut (ruled 2026-12-16, SWR-Q1); the one FOLLOWUPS
+row names what is left.
 
 **Ground:** `shekyl-core` `feat/single-stake-entry` at `3c4cdfc28b`.
 Every `file:line` below was read at that commit.
@@ -73,6 +74,9 @@ never was. A launch staked; it did not reopen the stake it had made.
   never a system service: SWR-F3 stands. Only the Linux unit ships for
   alpha.13, because the Foundation's seeds run Linux; the launchd agent
   and the Windows per-user task follow.
+
+  **RULED (Rick, 2026-12-16).** Both are a goal of the alpha.14 cut:
+  staking ships on every platform the wallet does.
 - **SWR-Q2 — where an unattended open gets its password.** The candidates
   are a mode-checked `wallet-password-file` (the IG-Q24 shape the CLI
   already has), the operating system's per-user key store, or an open
