@@ -9,22 +9,22 @@
 use std::path::Path;
 
 use shekyl_rpc_types::operator::{Command, NAME};
-use shekyl_wallet_rpc::Network;
 
 use crate::outcome::{failed, CommandResult, Presentation};
 use serde_json::{json, Value};
 
 use super::{read_password, require_closed, require_open};
+use crate::reply::Replies;
 use crate::rpc_client::{params, RpcError, RpcSession};
 
 /// Why a wallet is not made where its one-time seed backup cannot be
-/// shown, and the whole line that makes one from files on `network`: the
-/// script that reads it has no session to give words to (IG-Q87).
-fn seed_file_hint(network: Network) -> String {
+/// shown, and the command that makes one from files, as this run's
+/// `replies` name it (IG-Q87).
+fn seed_file_hint(replies: &Replies) -> String {
     format!(
         "Refusing to create a wallet whose one-time seed backup cannot be shown here.\n\
          For a script or for JSON output, use:\n  {}",
-        Command::WalletCreateFromFiles { name: NAME }.invocation(network)
+        replies.command(Command::WalletCreateFromFiles { name: NAME })
     )
 }
 
@@ -43,11 +43,11 @@ pub fn create_wallet(
     source: Option<&super::scripted::PasswordSource>,
     filename: &str,
     mnemonic_file: Option<&Path>,
-    network: Network,
+    replies: &Replies,
 ) -> CommandResult<super::scripted::CreatedWallet> {
     match mnemonic_file {
         Some(path) => super::scripted::run_create(rpc, presentation, source, filename, path),
-        None => create_on_screen(rpc, presentation, source, filename, network),
+        None => create_on_screen(rpc, presentation, source, filename, replies),
     }
 }
 
@@ -56,7 +56,7 @@ fn create_on_screen(
     presentation: &Presentation,
     source: Option<&super::scripted::PasswordSource>,
     filename: &str,
-    network: Network,
+    replies: &Replies,
 ) -> CommandResult<super::scripted::CreatedWallet> {
     require_closed(rpc)?;
     // Gate the one-time seed display BEFORE creating anything. The server never
@@ -64,10 +64,10 @@ fn create_on_screen(
     // safely show would be permanently unrecoverable. Refuse and create nothing.
     // The file command is the deliberate path: `--mnemonic-file`.
     if !presentation.shows_seed_on_stdout() {
-        return failed(seed_file_hint(network));
+        return failed(seed_file_hint(replies));
     }
     if let Err(e) = crate::display::preflight_secret_display() {
-        return failed(format!("{e}\n{}", seed_file_hint(network)));
+        return failed(format!("{e}\n{}", seed_file_hint(replies)));
     }
     let password = super::scripted::new_wallet_password(presentation, source)?;
 
@@ -183,7 +183,7 @@ pub fn restore_wallet(
     filename: &str,
     mnemonic_file: Option<&Path>,
     restore_height: Option<u64>,
-    network: Network,
+    replies: &Replies,
 ) -> CommandResult<super::scripted::RestoredWallet> {
     require_closed(rpc)?;
     // The file first: a refused file costs no password prompt. The prompt
@@ -195,7 +195,7 @@ pub fn restore_wallet(
             if !presentation.shows_seed_on_stdout() {
                 return failed(format!(
                     "wallet restore here cannot ask for the seed. Use: {}",
-                    Command::WalletRestoreFromFiles { name: NAME }.invocation(network)
+                    replies.command(Command::WalletRestoreFromFiles { name: NAME })
                 ));
             }
             // Asked for without echo, so the words reach no line, history or
@@ -476,17 +476,31 @@ pub(crate) fn show_password(_val: &Value) {
 
 #[cfg(test)]
 mod tests {
+    use crate::reply::{Replies, RunTarget};
     use shekyl_rpc_types::operator::{Command, NAME};
     use shekyl_wallet_rpc::Network;
 
-    /// The hint a script reads names the whole line on its network: a
-    /// script has no session to give words to, and the CLI's default is
-    /// mainnet. Red edit: print the words alone, and a testnet script's
-    /// hint makes a mainnet wallet.
+    /// The hint names the command as the run's replies do: words in a
+    /// session or a script, which run on the session's network, and a
+    /// one-shot's whole line on its own network. Red edit: render
+    /// `invocation(Mainnet)` here, and a testnet one-shot's hint makes a
+    /// mainnet wallet.
     #[test]
-    fn the_seed_file_hint_is_a_whole_line_on_its_network() {
+    fn the_seed_file_hint_names_the_command_as_the_run_replies() {
+        let words = super::seed_file_hint(&Replies::Words);
+        assert!(
+            words.ends_with(&format!(
+                "\n  {}",
+                Command::WalletCreateFromFiles { name: NAME }.words()
+            )),
+            "{words}"
+        );
         for network in Network::ALL {
-            let hint = super::seed_file_hint(network);
+            let one = Replies::for_source(
+                &crate::commands::CommandSource::One(vec!["wallet".to_owned()]),
+                RunTarget::on(network),
+            );
+            let hint = super::seed_file_hint(&one);
             assert!(
                 hint.ends_with(&Command::WalletCreateFromFiles { name: NAME }.invocation(network)),
                 "{hint}"
@@ -518,7 +532,12 @@ mod tests {
 
     #[test]
     fn the_daemon_down_hint_rides_only_a_null_daemon_height() {
-        let hint = Some("Start the testnet daemon with: shekyld --network testnet");
+        let line = format!(
+            "Start the testnet daemon with: {}",
+            shekyl_daemon_config::command::DaemonCommand::Start
+                .line(shekyl_wallet_rpc::Network::Testnet)
+        );
+        let hint = Some(line.as_str());
         let mut up = json!({ "wallet_height": 1557, "daemon_height": 1557 });
         attach_daemon_down_hint(&mut up, hint);
         assert!(up.get("daemon_down_hint").is_none(), "{up}");

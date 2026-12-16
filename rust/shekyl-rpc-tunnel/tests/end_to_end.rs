@@ -315,6 +315,7 @@ fn enroll_dial_call_revoke_and_a_refused_call_after() {
             bundle_file: bundle_file.clone(),
         }),
         key_file: Some(dir.path().join("admin.key")),
+        replies: shekyl_cli::reply::Replies::Words,
     };
     let admin = enroll::run(&cli, &Enroll::KeyCreate).expect("rpc key create");
     owner

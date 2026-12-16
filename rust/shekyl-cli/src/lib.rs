@@ -19,6 +19,7 @@ pub mod grammar;
 mod node_leg;
 pub mod out;
 pub mod outcome;
+pub mod reply;
 pub mod resolve;
 pub mod rpc_client;
 pub mod service;

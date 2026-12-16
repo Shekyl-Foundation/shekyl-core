@@ -2,11 +2,10 @@
 # daemon the packaged unit runs (`systemctl enable --now shekyld@mainnet`).
 #
 # Before every start the unit checks this file as the daemon's
-# account, with the command line it starts with (its ExecStartPre):
-#   shekyld --service --network mainnet \
-#     --log-file /var/log/shekyl/mainnet/shekyld.log --config-verify
-# The unit sets log-file on that command line, and a flag on the
-# command line wins over the same key here. The data directory is
+# account: its ExecStartPre runs the daemon with the unit's own
+# command line and config-verify. The unit sets log-file to
+# /var/log/shekyl/mainnet/shekyld.log on that command line, and a flag on
+# the command line wins over the same key here. The data directory is
 # the daemon's default, /var/lib/shekyl/mainnet. The file is read at
 # start; a runtime option changes while the daemon runs with
 #   shekyl-cli option set <name> <value>

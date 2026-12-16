@@ -11,6 +11,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Wallet-daemon RPC wire-contract types: the SubmitVerdict/RejectCause submit contract (docs/design/DAEMON_SUBMIT_VERDICT.md §2), single Rust definition consumed by shekyl-daemon-rpc and shekyl-rpc-client"
+autobins = false
 
 [dependencies]
 serde = { workspace = true }
@@ -68,3 +69,11 @@ shekyl-wire = { path = "../shekyl-wire" }
 
 [lints]
 workspace = true
+
+# The stand-in the Windows shell test runs in place of `shekyl-cli`. Not a
+# shipped program: `cargo test` builds it, and the test is the only caller.
+[[bin]]
+name = "windows-shell-echo"
+path = "src/bin/windows_shell_echo.rs"
+test = false
+doc = false
