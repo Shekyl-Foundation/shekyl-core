@@ -1046,8 +1046,10 @@ FunctionEnd
 ; data directory is deleted with it only when the operator says so; a
 ; silent uninstall keeps it. The uninstaller asks for every data directory
 ; there, a service's or one an earlier uninstall kept: some of its files
-; only the service's account may open, so once shekyl-cli.exe is gone an
-; administrator cannot delete them without first taking ownership.
+; only the service's account may open, and an administrator's takeown and
+; icacls do not free them (a Windows host, 2026-12-16), so a kept
+; directory is deleted later by `service daemon remove --data`, which
+; needs no service installed.
 !macro RemoveService net
   StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
   Call un.ServiceState
@@ -1062,10 +1064,16 @@ FunctionEnd
   StrCpy $R0 "$APPDATA\shekyl\${net}"
   SetShellVarContext current
   StrCpy $3 ""
+  !if "${net}" == "mainnet"
+    !define KEPT_DATA_REMOVE "shekyl-cli service daemon remove --data"
+  !else
+    !define KEPT_DATA_REMOVE "shekyl-cli --network ${net} service daemon remove --data"
+  !endif
   ${If} ${FileExists} "$R0"
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the node's ${net} data in $R0 as well?$\r$\n$\r$\nIt holds the chain the node downloaded and the node's own keys, not your wallets. Kept, a later install uses it again. Once Shekyl is uninstalled, an administrator can delete it only after taking ownership of it." /SD IDNO IDNO +2
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the node's ${net} data in $R0 as well?$\r$\n$\r$\nIt holds the chain the node downloaded and the node's own keys, not your wallets. Kept, a later install uses it again. To delete it later, install Shekyl and run, as an administrator: ${KEPT_DATA_REMOVE}" /SD IDNO IDNO +2
     StrCpy $3 " --data"
   ${EndIf}
+  !undef KEPT_DATA_REMOVE
   ; $4: 1 when the network's rendezvous key is there (EnumRegKey sets the
   ; error flag for a key that is not).
   ClearErrors
