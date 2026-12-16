@@ -124,11 +124,10 @@ pub fn packaged_toml(table: &Table, network: Network) -> String {
          # daemon the packaged unit runs (`systemctl enable --now shekyld@{n}`).\n\
          #\n\
          # Before every start the unit checks this file as the daemon's\n\
-         # account, with the command line it starts with (its ExecStartPre):\n\
-         #   shekyld --service --network {n} \\\n\
-         #     --log-file /var/log/shekyl/{n}/shekyld.log --config-verify\n\
-         # The unit sets log-file on that command line, and a flag on the\n\
-         # command line wins over the same key here. The data directory is\n\
+         # account: its ExecStartPre runs the daemon with the unit's own\n\
+         # command line and config-verify. The unit sets log-file to\n\
+         # /var/log/shekyl/{n}/shekyld.log on that command line, and a flag on\n\
+         # the command line wins over the same key here. The data directory is\n\
          # the daemon's default, /var/lib/shekyl/{n}. The file is read at\n\
          # start; a runtime option changes while the daemon runs with\n\
          #   {option_set}\n\

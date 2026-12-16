@@ -593,7 +593,7 @@ fn a_late_start_fault_keeps_its_refusal_status() {
         held: dir.join("rpc-channel.bundle"),
         live: dir.join("rpc-channel.bundle"),
     };
-    let end = StartEnd::Stderr;
+    let end = StartEnd::STDERR;
     assert_eq!(
         end.rpc_fault(StartFault::HeldOpen(held), dir, "the RPC did not start"),
         EXIT_REFUSED

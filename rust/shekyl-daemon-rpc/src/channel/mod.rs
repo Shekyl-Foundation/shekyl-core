@@ -151,6 +151,8 @@ impl Admitted {
 pub struct Channel {
     pub(crate) key: StaticKeypair,
     pub(crate) network_id: NetworkId,
+    /// The network, which the console key's reset line names.
+    pub(crate) network: shekyl_network::Network,
     pub(crate) store: Store,
     pub(crate) sessions: Arc<Sessions>,
     pub(crate) budget: HandshakeBudget,
@@ -203,7 +205,7 @@ impl Channel {
         // finishes a commit the last process did not rename, and only then
         // makes a key when the service has none (§5).
         if setup.service {
-            match console::reconcile(dir, &store)? {
+            match console::reconcile(dir, &store, setup.network)? {
                 console::Reconcile::Consistent => {}
                 console::Reconcile::Placed => tracing::info!(
                     target: "global",
@@ -233,6 +235,7 @@ impl Channel {
         Ok(Arc::new(Self {
             key,
             network_id: setup.network.network_id(),
+            network: setup.network,
             store,
             sessions: Arc::new(Sessions::default()),
             budget: HandshakeBudget::new(Instant::now()),
@@ -378,7 +381,10 @@ impl Channel {
         if self.store.console().map_err(store_fault)?.as_ref() == Some(fingerprint) {
             return Err(refused(
                 codes::CONSOLE,
-                "this is the console key, which is not an enrollment; `shekyld --rpc-console-key-reset` replaces it",
+                &format!(
+                    "this is the console key, which is not an enrollment; to replace it, {}",
+                    shekyl_daemon_config::command::console_key_reset(self.network)
+                ),
                 fingerprint,
             ));
         }

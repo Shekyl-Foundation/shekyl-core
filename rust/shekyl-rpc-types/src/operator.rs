@@ -20,10 +20,17 @@
 //!   mainnet, as the reader would, and names every other network:
 //!   `shekyl-cli rpc key create`, `shekyl-cli --network testnet rpc key
 //!   create`.
-//! - [`Command::words`] is the command's words alone, for a reply to the
-//!   reader's own run: the run's options already chose the network and the
-//!   target, and the reader gives these words with those options (in a
-//!   session, at its prompt).
+//! - [`Command::words`] is the command's words alone, for a reply in an
+//!   interactive session or a script: the run's options already chose the
+//!   network and the target, and the reader gives these words at the
+//!   session's prompt or in the script.
+//! - [`Command::invocation_for`] is a whole line for a reply to a one-shot,
+//!   whose reader types a new command line: the program, this run's
+//!   [`RunTarget`] (its resolved network, wallet, wallet server, daemon and
+//!   password file, each left out where it is the default), then the
+//!   command. The target and the quoting of its values are [`RunTarget`]'s.
+//!   The run's argv is never echoed, and no other
+//!   option is carried, `--yes` included (IG-Q87).
 //!
 //! `scripts/ci/check_operator_commands.py` refuses command text written
 //! anywhere else in the Rust tree, and refuses this module in the daemon
@@ -32,7 +39,14 @@
 
 use shekyl_rpc_grants::{GrantSet, Preset};
 
+use crate::run_target::word;
 use crate::Network;
+
+pub use crate::run_target::{
+    DaemonPlace, PasswordPlace, RunTarget, WalletPlace, WalletServer, CONFIG_FILE,
+    DAEMON_BUNDLE_FILE, DAEMON_ENDPOINT, DAEMON_SOCKS, RPC_KEY_FILE, RUN_TARGET_OPTIONS,
+    WALLET_DIR, WALLET_FILE, WALLET_PASSWORD_FILE, WALLET_RPC_ENDPOINT, WALLET_RPC_SOCKET_FILE,
+};
 
 /// The program every printed command is typed to.
 pub const PROGRAM: &str = "shekyl-cli";
@@ -131,15 +145,13 @@ pub enum Command<'a> {
 }
 
 impl Command<'_> {
-    /// The options a whole line puts before the command, beyond the
-    /// network.
-    fn options(&self) -> &'static str {
-        match self {
-            Self::WalletCreateFromFiles { .. } | Self::WalletRestoreFromFiles { .. } => {
-                "--wallet-password-file <path>"
-            }
-            _ => "",
-        }
+    /// Whether the command's whole line needs a password file: its words
+    /// read the seed from a file, so the password cannot be asked for.
+    fn needs_password_file(&self) -> bool {
+        matches!(
+            self,
+            Self::WalletCreateFromFiles { .. } | Self::WalletRestoreFromFiles { .. }
+        )
     }
 
     /// The command's words: its path and its arguments.
@@ -186,20 +198,31 @@ impl Command<'_> {
         }
     }
 
-    /// The whole line on `network`: `shekyl-cli`, `--network <network>`
-    /// unless `network` is [`DEFAULT_NETWORK`], the command's options, then
-    /// its words.
+    /// The whole line on `network`, for a reader with no run in hand:
+    /// `shekyl-cli`, `--network <network>` unless `network` is
+    /// [`DEFAULT_NETWORK`], the command's options, then its words.
     #[must_use]
     pub fn invocation(&self, network: Network) -> String {
+        self.invocation_for(&RunTarget::on(network))
+    }
+
+    /// The whole line that reaches `target`, for a one-shot's reply: the
+    /// program, the target's options, a password file's placeholder when
+    /// the command needs one and the target names none, then the words.
+    #[must_use]
+    pub fn invocation_for(&self, target: &RunTarget) -> String {
         let mut line = PROGRAM.to_owned();
-        if network != DEFAULT_NETWORK {
-            line.push_str(" --network ");
-            line.push_str(network.name());
-        }
-        let options = self.options();
-        if !options.is_empty() {
+        for (name, value) in target.options() {
+            line.push_str(" --");
+            line.push_str(name);
             line.push(' ');
-            line.push_str(options);
+            line.push_str(&word(&value));
+        }
+        if self.needs_password_file() && target.password.is_none() {
+            line.push_str(" --");
+            line.push_str(WALLET_PASSWORD_FILE);
+            line.push(' ');
+            line.push_str(PATH);
         }
         line.push(' ');
         line.push_str(&self.words());
@@ -269,6 +292,8 @@ pub const VARIANTS: usize = 14;
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     /// The one place the spelling is pinned: every other test reads the
@@ -325,6 +350,93 @@ mod tests {
             .map(shekyl_rpc_grants::Grant::name)
             .collect();
         assert_eq!(named, table);
+    }
+
+    /// A one-shot's line carries the run's target, each value its own
+    /// option, in one order, then the command; a target that is every
+    /// default is the reader's line with no run in hand. Red edit: render
+    /// the password placeholder whatever the target, and the create line
+    /// names the password file twice.
+    #[test]
+    fn a_one_shots_line_carries_its_target_and_nothing_else() {
+        assert_eq!(
+            Command::TxAlarm.invocation_for(&RunTarget::on(Network::Testnet)),
+            Command::TxAlarm.invocation(Network::Testnet)
+        );
+        let target = RunTarget {
+            network: Network::Stagenet,
+            config_file: Some(PathBuf::from("/w/cli.toml")),
+            wallet: Some(WalletPlace::File(PathBuf::from("/w/alice.wallet"))),
+            wallet_server: None,
+            daemon: DaemonPlace {
+                endpoint: Some("203.0.113.7:13029".to_owned()),
+                socks: Some("127.0.0.1:9050".to_owned()),
+                bundle_file: Some(PathBuf::from("/w/node.bundle")),
+                key_file: Some(PathBuf::from("/w/rpc.key")),
+            },
+            password: Some(PasswordPlace::File(PathBuf::from("/w/password"))),
+        };
+        assert_eq!(
+            Command::TxResend { txid: TXID }.invocation_for(&target),
+            "shekyl-cli --network stagenet --config-file /w/cli.toml --wallet-file \
+             /w/alice.wallet --daemon-endpoint 203.0.113.7:13029 --daemon-socks 127.0.0.1:9050 --daemon-bundle-file \
+             /w/node.bundle --rpc-key-file /w/rpc.key --wallet-password-file /w/password tx \
+             resend <txid>"
+        );
+        // A folder's trailing separator is not printed: a quoted word that
+        // ends in a backslash reads differently in each Windows shell.
+        let (folder, printed) = if cfg!(windows) {
+            (
+                r"C:\my wallets\",
+                r#"--wallet-dir "C:\my wallets" tx alarm"#,
+            )
+        } else {
+            ("/my wallets/", "--wallet-dir '/my wallets' tx alarm")
+        };
+        let in_folder = RunTarget {
+            wallet: Some(WalletPlace::Dir(PathBuf::from(folder))),
+            ..RunTarget::on(DEFAULT_NETWORK)
+        };
+        assert!(
+            Command::TxAlarm
+                .invocation_for(&in_folder)
+                .ends_with(printed),
+            "{}",
+            Command::TxAlarm.invocation_for(&in_folder)
+        );
+        let create = Command::WalletCreateFromFiles { name: NAME }.invocation_for(&target);
+        assert_eq!(
+            create.matches("--wallet-password-file").count(),
+            1,
+            "{create}"
+        );
+        assert!(
+            create.contains("--wallet-password-file /w/password"),
+            "{create}"
+        );
+
+        let every = RunTarget {
+            network: Network::Testnet,
+            config_file: Some(PathBuf::from("/w/cli.toml")),
+            wallet: Some(WalletPlace::Dir(PathBuf::from("/w"))),
+            wallet_server: Some(WalletServer::Endpoint("127.0.0.1:29500".to_owned())),
+            daemon: target.daemon.clone(),
+            password: Some(PasswordPlace::Stdin("stdin".to_owned())),
+        };
+        for command in Command::every() {
+            let line = command.invocation_for(&every);
+            let given: Vec<&str> = line
+                .split(' ')
+                .filter_map(|token| token.strip_prefix("--"))
+                .collect();
+            for name in given {
+                assert!(
+                    RUN_TARGET_OPTIONS.contains(&name)
+                        || ["mnemonic-file", "ceiling"].contains(&name),
+                    "{name} in {line}"
+                );
+            }
+        }
     }
 
     /// Every variant is listed once in [`Command::every`].

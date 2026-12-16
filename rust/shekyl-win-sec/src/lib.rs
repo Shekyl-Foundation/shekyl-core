@@ -103,6 +103,9 @@ pub mod dacl;
 pub mod known_folder;
 /// An exclusive file lock on an open handle.
 pub mod lock;
+/// A closure run as this account restricted to one SID, for tests.
+#[cfg(all(windows, feature = "test-utils"))]
+pub mod restricted;
 #[cfg(windows)]
 pub mod system_dir;
 

@@ -176,7 +176,6 @@ pub fn run_restore(
     name: &str,
     mnemonic_file: &Path,
     restore_height: Option<u64>,
-    network: shekyl_wallet_rpc::Network,
 ) -> CommandResult<RestoredWallet> {
     super::lifecycle::restore_wallet(
         rpc,
@@ -185,7 +184,9 @@ pub fn run_restore(
         name,
         Some(mnemonic_file),
         restore_height,
-        network,
+        // A restore from a file never asks for the seed, so it names no
+        // command: the replies are never read.
+        &crate::reply::Replies::Words,
     )
 }
 

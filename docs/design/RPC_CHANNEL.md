@@ -1304,7 +1304,7 @@ internals); the log may be specific.
 | An instance name that breaks the naming rule (§7.1) | (Daemon, at start) "An instance name is 1 to 16 lower-case letters, digits or hyphens, starting with a letter or digit." For `default`: "'default' names the default instance and cannot be an instance name." Refuses to start | Same line |
 | Unix: the daemon's socket or its directory disappears while it runs (the session ended, or something removed it) | Clients: "No Shekyl node is running on this computer for NETWORK." — accurate, because the daemon has stopped | "local socket PATH is gone (REASON); shutting down" then a clean shutdown |
 | Starting a daemon while one is already running for this user and network | (Daemon, at start) "A Shekyl node is already running for you on NETWORK. To run a second one beside it, give it a name." Refuses to start | Same line, with the existing node's start time |
-| Service mode: the console key file is missing, unreadable by this user, or damaged | "This command needs the node's console key, which is missing or cannot be read. Run it as an administrator; if the key is lost, stop the node and reset it (§5)." Never falls back to another leg | — (the daemon is not contacted) |
+| Service mode: the console key file is missing, unreadable by this user, or damaged | "This command needs the node's console key, which is missing or cannot be read. Run it as an administrator; if the key is lost, stop the node's service, then, as the account shekyl (on Windows, as an administrator), run: shekyld --service --network NETWORK --rpc-console-key-reset." (`--network` left out on mainnet; §5.) Never falls back to another leg | — (the daemon is not contacted) |
 | A listener answers at the rendezvous and **fails the peer check** (wrong owner, wrong integrity level) | "Something other than your Shekyl node is answering at its local address. Not connecting." Hard stop; no retry, no other leg | — (the daemon is not the party answering) |
 | Windows: the daemon runs for this user in **another logon session** (the pipe admits its own session only) | "Your Shekyl node is running in another sign-in session and can only be reached from there." Known from the rendezvous before dialling | — |
 | Target "this computer" is a service, and this client is not enrolled | As the channel's not-enrolled row: "The node answered but has not enrolled this client. Enroll it on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "refused unenrolled client FINGERPRINT from IP" |
@@ -1374,7 +1374,40 @@ R0 RT-7 stands: generated material only, never typed from memory.
 - **Recovering a lost console key** (service mode). Enrollment
   runs only over the channel, so an operator who loses the console key and
   holds no other admin-ceiling key has no way back in through it. The way
-  back is offline and local: an administrator runs `shekyld --rpc-console-key-reset` (a command-line-only switch that does this and exits, `INPUT_GRAMMAR.md` IG-Q88), which
+  back is offline and local: with the service stopped, its account runs
+  `shekyld --service --network <network> --rpc-console-key-reset`, with
+  `--network` left out on mainnet (a command-line-only switch that does this
+  and exits, `INPUT_GRAMMAR.md` IG-Q88). On Linux, FreeBSD and macOS that
+  is the account `shekyl`, the network data directory's owner; on Windows,
+  an elevated administrator. Any other account, root included, is refused
+  (`config.console-key-reset.account`). On Windows the service's files are
+  its own virtual account's, which an administrator cannot open, so the
+  service manager runs the reset in the network's service (Rick,
+  2026-12-15). The run at the console takes `--service`, `--network` and the
+  switch and nothing else (`config.value.conflict`), is refused unelevated,
+  and starts `shekyld-<network>` with `--rpc-console-key-reset` as its one
+  start argument; a running or starting service refuses that start
+  (`service.not-stopped`). Start arguments have their own grammar: none is
+  the node, exactly the reset switch is the reset, and anything else is
+  refused (`config.service.start-argument`); the network, data folder and
+  log file come only from the service's registered command line. The
+  service runs the reset as its own account, refused for any other
+  (`config.console-key-reset.account`), and reports a clean stop whatever
+  the reset's end, so its failure actions never start the node. It writes
+  the reset's exit status and lines to a result record,
+  `console-key-reset.result` in the network's folder, a console file the
+  service's account owns and Administrators may read. The run at the
+  console waits as the installer waits, for as long as checkpoints arrive,
+  then reads the record, checks that its owner is the network's service
+  account, prints the reset's own code and words, removes the record and
+  exits with the reset's status. Two console runs for one network never
+  overlap: each holds `console-key-reset.lock` in the network's folder from
+  removing an earlier record to removing its own, and a second is refused.
+  A start that fails, a stop with no record, a record that is refused, or
+  a reset already running at another console is
+  `config.console-key-reset.service`. Only
+  Administrators and SYSTEM may start the service: the installer reads its
+  access list back and refuses another starter. The reset
   generates a new console key, replaces the old console enrollment with it,
   and writes the new private half under the same ACL. **It takes the data
   home's exclusive lock — the same lock the daemon takes at start and
@@ -3069,6 +3102,22 @@ The check runs again after RT-W14, when that row goes.
   pipe either (WP-D6).
 - **Running the daemon as SYSTEM or root.** Any parser defect becomes a
   whole-machine compromise (RT-16).
+- **Modify, not full control, for a service on its network's folder, and
+  a configuration the service cannot write — REJECTED 2026-12-15 (Rick).**
+  The Modify ruling was never applied. Both defend against a compromised
+  daemon. Code running as the service's account already holds the chain
+  store, the node's keys and the enrollment store, all worth more than its
+  configuration file, so neither adds a defense worth what it costs the
+  design. The threat the folders answer is other accounts: other users,
+  and other networks' services. A network's folder answers it, because it
+  admits only its own service, Administrators and SYSTEM. So
+  `network_dir_sddl` keeps full control for the service, and a Windows
+  service's configuration file sits in its network's folder and takes that
+  folder's access list (`INPUT_GRAMMAR.md`, the `config-file` row).
+  **Reopen (rule 21):** something the service's account must not change is
+  to be kept in its network's folder, or the node's keys or stores leave
+  the service's account. The decision authority re-rules in this section;
+  no symbol is minted until then.
 - **An `anonymity` grant** holding the stem tallies and unrelayed pool
   entries, for measurement tooling. A grant can be put in a ceiling and
   used from another machine; no remote job needs this data, and it is what

@@ -59,6 +59,14 @@ pub enum Code {
     FileMissing,
     /// A file exists and cannot be opened or read.
     FileUnreadable,
+    /// A Windows service's configuration file in its network's folder is
+    /// refused to the service: a file moved in keeps the access list it
+    /// had, where a copied one takes the folder's (Rick, 2026-12-15).
+    FileServiceUnreadable,
+    /// A Windows service's configuration file is at the path it had
+    /// before it moved into the network's folder: it is not read there
+    /// (Rick, 2026-12-15).
+    FileOldPath,
     /// A file, or a directory above it, can be written outside the
     /// permitted principals.
     FilePermissions,
@@ -117,6 +125,18 @@ pub enum Code {
     /// daemon's account's, writable by its group or by others, or the daemon
     /// runs as root (`RPC_CHANNEL.md` §7.1).
     ServiceRendezvous,
+    /// The console key's reset runs as the wrong account: on Unix any
+    /// account but the owner of the network's data directory, root included;
+    /// on Windows an unelevated run (IG-Q88).
+    ConsoleKeyResetAccount,
+    /// On Windows the console key's reset could not run its service: none
+    /// is installed for the network, it is not stopped, or its run did not
+    /// end with a result (IG-Q88).
+    ConsoleKeyResetService,
+    /// A Windows service start gave arguments other than the reset switch,
+    /// alone: the service's own command line names everything else
+    /// (IG-Q88).
+    ServiceStartArgument,
     /// A run-as-me daemon has no per-user session directory and was named
     /// no socket directory (`RPC_CHANNEL.md` §7.1).
     SocketDirNone,
@@ -209,6 +229,8 @@ impl Code {
             Self::DevNetwork => "config.dev.network",
             Self::FileMissing => "config.file.missing",
             Self::FileUnreadable => "config.file.unreadable",
+            Self::FileServiceUnreadable => "config.file.service-unreadable",
+            Self::FileOldPath => "config.file.old-path",
             Self::FilePermissions => "config.file.permissions",
             Self::FileSecretReadable => "config.file.secret-readable",
             Self::FileSyntax => "config.file.syntax",
@@ -229,6 +251,9 @@ impl Code {
             Self::ServiceNoManager => "config.service.no-manager",
             Self::ServiceRoot => "config.service.root",
             Self::ServiceRendezvous => "config.service.rendezvous",
+            Self::ConsoleKeyResetAccount => "config.console-key-reset.account",
+            Self::ConsoleKeyResetService => "config.console-key-reset.service",
+            Self::ServiceStartArgument => "config.service.start-argument",
             Self::SocketDirNone => "config.socket-dir.none",
             Self::SocketDirUnusable => "config.socket-dir.unusable",
             Self::SocketPathLong => "config.socket-dir.path-long",
@@ -423,6 +448,21 @@ impl Diagnostic {
             Code::FileUnreadable => {
                 format!("{} cannot be read: {}", p("path"), p("error"))
             }
+            Code::FileServiceUnreadable => format!(
+                "the node's service cannot read {}: {}. A file moved into {} keeps the access \
+                 list it had, which does not admit the service; copy the file in instead of \
+                 moving it, so it takes the folder's",
+                p("path"),
+                p("error"),
+                p("folder")
+            ),
+            Code::FileOldPath => format!(
+                "{} is not read: the service's configuration file is {}. Copy it there, rather \
+                 than moving it, so it takes that folder's access list, then delete {}",
+                p("path"),
+                p("new"),
+                p("path")
+            ),
             Code::FilePermissions | Code::DataDirAncestorWritable => format!(
                 "{} can be written by {}, who is not permitted to change this {}; restrict it to {}",
                 p("path"),
@@ -509,6 +549,20 @@ impl Diagnostic {
             Code::ServiceRoot => format!(
                 "the service root {} cannot be used: {}; the installer creates it with the right owner and access",
                 p("path"),
+                p("found")
+            ),
+            Code::ConsoleKeyResetAccount => format!(
+                "`{opt}` cannot run as this account: {}; {}",
+                p("found"),
+                p("account")
+            ),
+            Code::ConsoleKeyResetService => {
+                format!("`{opt}` did not run in the node's service: {}", p("found"))
+            }
+            Code::ServiceStartArgument => format!(
+                "the service was started with {}; a start takes no argument but \
+                 `--rpc-console-key-reset`, and the service's own command line names \
+                 everything else",
                 p("found")
             ),
             Code::ServiceRendezvous => format!(
@@ -705,6 +759,8 @@ mod tests {
             Code::DevNetwork,
             Code::FileMissing,
             Code::FileUnreadable,
+            Code::FileServiceUnreadable,
+            Code::FileOldPath,
             Code::FilePermissions,
             Code::FileSecretReadable,
             Code::FileSyntax,
@@ -725,6 +781,9 @@ mod tests {
             Code::ServiceNoManager,
             Code::ServiceRoot,
             Code::ServiceRendezvous,
+            Code::ConsoleKeyResetAccount,
+            Code::ConsoleKeyResetService,
+            Code::ServiceStartArgument,
             Code::SocketDirNone,
             Code::SocketDirUnusable,
             Code::SocketPathLong,

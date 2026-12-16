@@ -14,14 +14,18 @@
 
 #![deny(unsafe_code)]
 
+mod console_reset;
 pub mod help;
 pub mod levers;
 pub mod network;
 pub mod notify;
 pub mod options;
+#[cfg(any(windows, test))]
+mod reset_record;
 pub mod run;
 mod service;
 pub mod side_by_side;
+mod start_end;
 pub mod stop;
 pub mod tor;
 pub mod verify;
@@ -45,7 +49,7 @@ const PROGRAM: &str = "shekyld";
 pub fn main(args: &[std::ffi::OsString]) -> i32 {
     if let Err(e) = shekyl_process::start(PROGRAM) {
         // Before an argument is read: no log file is named yet.
-        return run::StartEnd::Stderr.fail(format!("process hardening {e}; not starting"));
+        return run::StartEnd::STDERR.fail(format!("process hardening {e}; not starting"));
     }
     run::main(args, &shekyl_process::platform::current())
 }

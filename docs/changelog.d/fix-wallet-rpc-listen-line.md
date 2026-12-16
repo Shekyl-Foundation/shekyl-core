@@ -1,0 +1,1 @@
+- **The wallet server's startup line names only the listener it binds.** With `rpc-socket-file` set, the effective-configuration line still printed `rpc-listen=127.0.0.1:29500 (default)`, though only the socket was served, so an operator would read a TCP port as open. `rpc-listen`'s default is now derived: `127.0.0.1:29500` only when no socket file is set.

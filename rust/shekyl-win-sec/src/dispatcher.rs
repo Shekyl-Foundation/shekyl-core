@@ -39,13 +39,18 @@
 //!   service-specific code. Nothing runs after it but the dispatcher's
 //!   return.
 //!
+//! - **Start arguments:** the body is handed the arguments the start
+//!   gave after the service's name, read within bounds
+//!   ([`StartArguments`]). The program judges them; they are never its
+//!   command line, which is the one the service was registered with.
+//!
 //! The service is registered `SERVICE_WIN32_OWN_PROCESS`, so the table's
 //! one entry needs no name, and the handler is registered under whatever
 //! name the service manager passes the service's main function.
 
 #![cfg(windows)]
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::io;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -110,9 +115,32 @@ const fn accepted_in(state: u32) -> u32 {
     }
 }
 
+/// The most arguments a start may pass after the service's name and still
+/// be read: more is [`StartArguments::Over`]. No Shekyl service takes
+/// more than one.
+pub const START_ARGUMENTS_MAX: usize = 4;
+
+/// The longest start argument read, in UTF-16 units: a longer one is
+/// [`StartArguments::Over`].
+pub const START_ARGUMENT_UNITS_MAX: usize = 256;
+
+/// The arguments this start was given after the service's name
+/// (`StartServiceW`'s), which the service manager passes the service's
+/// main function. Whoever may start the service chose them, so they are
+/// read within bounds and judged by the program, never taken as its
+/// command line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartArguments {
+    /// Each argument, as given; empty for a start that gave none.
+    Given(Vec<OsString>),
+    /// More than [`START_ARGUMENTS_MAX`] arguments, one longer than
+    /// [`START_ARGUMENT_UNITS_MAX`], or a null one.
+    Over,
+}
+
 /// The program's body: it runs on the service manager's thread, reports on
 /// `Status`, and returns the process's exit status.
-type Body = Box<dyn FnOnce(&'static Status) -> i32 + Send>;
+type Body = Box<dyn FnOnce(&'static Status, StartArguments) -> i32 + Send>;
 
 /// What [`dispatch`] hands the service's main function and its handler.
 struct Dispatch {
@@ -145,7 +173,8 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
     DISPATCH.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Run `body` as this process's service, under the service manager. Blocks
+/// Run `body` as this process's service, under the service manager, with
+/// the arguments the start gave after the service's name. Blocks
 /// until the body has returned and its stop is reported; returns the body's
 /// exit status. The start is reported, with `start_hint`, before the body
 /// runs: the service manager's own report, made before the process
@@ -164,7 +193,7 @@ fn dispatch_state() -> std::sync::MutexGuard<'static, Option<Dispatch>> {
 /// or the handler's registration. Either way the body has not run.
 #[allow(unsafe_code)]
 pub fn dispatch(
-    body: impl FnOnce(&'static Status) -> i32 + Send + 'static,
+    body: impl FnOnce(&'static Status, StartArguments) -> i32 + Send + 'static,
     on_control: fn(Control) -> bool,
     start_hint: Duration,
     stop_hint: Duration,
@@ -253,14 +282,61 @@ unsafe extern "system" fn service_main(argc: u32, argv: *mut PWSTR) {
     let Some((body, start_hint)) = taken else {
         return;
     };
+    // SAFETY: the service manager passes `argc` valid string pointers, or
+    // a null vector when the start gave no arguments.
+    let arguments = unsafe { start_arguments(argc, argv) };
     // The service's first report, before anything of the body runs.
     drop(status.starting(start_hint));
-    let exit = body(status);
+    let exit = body(status, arguments);
     if let Some(state) = dispatch_state().as_mut() {
         state.exit = Some(exit);
     }
     // Last: the service manager may end the process once it reads this.
     drop(status.stopped(exit));
+}
+
+/// The arguments after `argv[0]`, the service's name: each read up to
+/// [`START_ARGUMENT_UNITS_MAX`] units, at most [`START_ARGUMENTS_MAX`] of
+/// them.
+///
+/// # Safety
+///
+/// `argv` is null, or points at `argc` pointers, each null or at a
+/// NUL-terminated UTF-16 string, as the service manager passes them.
+#[allow(unsafe_code)]
+unsafe fn start_arguments(argc: u32, argv: *mut PWSTR) -> StartArguments {
+    use std::os::windows::ffi::OsStringExt;
+
+    let Ok(count) = usize::try_from(argc) else {
+        return StartArguments::Over;
+    };
+    if argv.is_null() || count <= 1 {
+        return StartArguments::Given(Vec::new());
+    }
+    if count - 1 > START_ARGUMENTS_MAX {
+        return StartArguments::Over;
+    }
+    let mut given = Vec::with_capacity(count - 1);
+    for index in 1..count {
+        // SAFETY: `index < argc`, and `argv` holds `argc` pointers.
+        let argument = unsafe { *argv.add(index) };
+        if argument.is_null() {
+            return StartArguments::Over;
+        }
+        let mut len = 0;
+        // SAFETY: the string is NUL-terminated, and the read stops at its
+        // NUL or one unit past the bound, whichever comes first.
+        while len <= START_ARGUMENT_UNITS_MAX && unsafe { *argument.add(len) } != 0 {
+            len += 1;
+        }
+        if len > START_ARGUMENT_UNITS_MAX {
+            return StartArguments::Over;
+        }
+        // SAFETY: the `len` units before the NUL were just read.
+        let units = unsafe { std::slice::from_raw_parts(argument, len) };
+        given.push(OsString::from_wide(units));
+    }
+    StartArguments::Given(given)
 }
 
 /// The control handler, on the dispatcher's thread.
