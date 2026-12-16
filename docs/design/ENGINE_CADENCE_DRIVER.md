@@ -791,15 +791,25 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 - Wrap-point test: `into_shared` spawns the driver; dropping the
   handle cancels the task; engine close is not blocked by the driver
   (`Weak` upgrade failure exits the loop).
-- Leg 7, each with its red edit: a non-staker server follows new tips
-  with no client call; a one-shot send on a stale wallet catches up and
-  succeeds; a node that is syncing refuses chain-state calls as
-  node-syncing (red: the tip taken from the reported height); one block
-  past the bound refuses with both heights and N, and at the bound the
-  call catches up and answers (red: the bound off by one); a client
-  refresh during a leg pass returns at the tip without `-29200` (red: a
-  second refresher restored); a close during a long catch-up keeps
-  every finished chunk.
+- Leg 7, against a real engine and a test daemon that can hold a block
+  fetch at a chosen height (`cadence/sync_leg_tests.rs`), each with its
+  red edit:
+  `a_syncing_daemon_refuses_every_chain_state_call_as_syncing` (red: the
+  tip taken from the reported height);
+  `the_bound_waits_at_four_behind_and_refuses_at_five` — at the bound the
+  call catches up and answers, one past it refuses with both heights and
+  N (red: the bound off by one either way);
+  `a_refresh_during_a_pass_returns_at_the_tip` (red: a second refresher
+  restored); `a_close_mid_pass_keeps_every_finished_chunk` (red: the
+  per-chunk save dropped); and `the_progress_read_answers_during_a_pass`.
+  Over HTTP against the service (`shekyl-wallet-rpc`
+  `tests/http_catch_up_gate.rs`): a service held behind refuses the gated
+  methods with `-29228` and its data while `get_height` answers, and a
+  syncing daemon refuses them, `refresh` and `rescan_blockchain` with
+  `-29229`. Live on regtest (`regtest_e2e_wallet_follow.rs`): a service
+  for a wallet that has not staked follows new tips with no client call,
+  and a one-shot `send` on a wallet 25 blocks behind catches up and
+  sends.
 - Live-daemon rows land in the phase6-ci workstream, not here.
 
 ## 8. Implementation checklist (one PR, ordered commits)
