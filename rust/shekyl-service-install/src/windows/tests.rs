@@ -259,21 +259,27 @@ fn a_foreign_home_held_open_stops_the_install() {
     drop(held);
 }
 
-/// An executable a non-administrator can write is refused before anything
-/// is registered: this test's own binary sits in a build directory the
-/// account owns. Red edit: skip the file's check, and the install goes on.
+/// An executable a non-administrator can write is named, and the install
+/// goes on (Rick, 2026-12-16): this test's own binary sits in a build
+/// directory the account owns. Red edit: skip the file's check, and the
+/// report names nothing.
 #[test]
-fn an_executable_others_can_write_is_refused() {
+fn an_executable_others_can_write_is_named_and_the_install_goes_on() {
     let mut scratch = Scratch::new("path");
     scratch.plan.exe = std::env::current_exe().unwrap();
-    let refused = prepared(&scratch.plan).unwrap_err();
-    assert_eq!(refused.refusal.code(), "service.path", "{refused}");
-    assert!(!refused.undone, "{refused}");
+    let report = prepared(&scratch.plan).unwrap_or_else(|failed| panic!("{failed}"));
+    assert!(
+        report
+            .writable
+            .iter()
+            .any(|writable| writable.path == scratch.plan.exe && !writable.writers.is_empty()),
+        "{report:?}"
+    );
     assert!(Manager::to_install()
         .unwrap()
         .open(&scratch.plan.name)
         .unwrap()
-        .is_none());
+        .is_some());
 }
 
 /// A network subkey that already exists is someone else's: refused before

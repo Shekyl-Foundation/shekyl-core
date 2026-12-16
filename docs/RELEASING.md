@@ -250,6 +250,9 @@ The NSIS installer:
   backstop for a fail-fast a program cannot route itself (USER_GUIDE.md,
   "Crash dumps")
 - Optionally adds to system PATH
+- Warns once, before extracting anything, when the install folder is
+  outside Program Files, since other accounts may be able to write
+  there; the operator may go on, and a silent install logs it
 - Creates Start Menu shortcuts for the daemon and the uninstaller, in the
   Start Menu every account sees
 - Registers a standard Windows uninstaller

@@ -539,10 +539,6 @@ fn each_refusal_kind_has_its_own_code() {
         Refusal::NotWindows,
         Refusal::NotElevated,
         Refusal::NoExecutable(PathBuf::new()),
-        Refusal::Writable {
-            path: PathBuf::new(),
-            writers: Vec::new(),
-        },
         Refusal::Installed(String::new()),
         Refusal::NotInstalled(String::new()),
         Refusal::KeyExists(String::new()),
@@ -592,12 +588,19 @@ fn a_failed_install_says_what_it_left() {
         undone: true,
         report: Report {
             moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],
+            writable: vec![Writable {
+                path: PathBuf::from("bin"),
+                writers: vec!["S-1-5-11".to_owned()],
+            }],
         },
         ..before.clone()
     };
-    assert!(undone
-        .to_string()
-        .ends_with(" home was moved aside to home.untrusted-1. The install was undone."));
+    let text = undone.to_string();
+    assert!(
+        text.contains(" home was moved aside to home.untrusted-1. bin can be changed by S-1-5-11,"),
+        "{text}"
+    );
+    assert!(text.ends_with(" The install was undone."), "{text}");
 
     let left = Failed {
         undone: true,

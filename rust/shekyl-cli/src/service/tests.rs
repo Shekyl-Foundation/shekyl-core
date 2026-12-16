@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 use super::*;
+use shekyl_service_install::Writable;
 
 const ENROLLEE: &str = "aa00000000000000000000000000000000000000000000000000000000000001";
 
@@ -229,6 +230,7 @@ fn a_home_moved_aside_is_said_first() {
         None,
         Ok(Report {
             moved_aside: vec![(PathBuf::from("home"), PathBuf::from("home.untrusted-1"))],
+            ..Report::default()
         }),
         |_| Ok(Enrollment::Added),
     );
@@ -237,6 +239,34 @@ fn a_home_moved_aside_is_said_first() {
         said.starts_with("home was not the installer's and was moved aside to home.untrusted-1."),
         "{said}"
     );
+}
+
+/// An install from a folder others can write goes on, and says so before
+/// the rest; it is a success (Rick, 2026-12-16). Red edit: drop the
+/// report's paths from the words, and the operator is not told.
+#[test]
+fn an_install_others_can_write_into_goes_on_and_says_so_first() {
+    let ended = installed(
+        Network::Testnet,
+        &plan(),
+        &config_file(),
+        None,
+        Ok(Report {
+            writable: vec![Writable {
+                path: PathBuf::from(r"C:\Shekyl\shekyld.exe"),
+                writers: vec!["S-1-5-11".to_owned()],
+            }],
+            ..Report::default()
+        }),
+        |_| Ok(Enrollment::Added),
+    );
+    assert_eq!(ended.status, 0);
+    let said = ended.result.unwrap();
+    assert!(
+        said.starts_with(r"C:\Shekyl\shekyld.exe can be changed by S-1-5-11, so other accounts"),
+        "{said}"
+    );
+    assert!(said.contains("The node runs as the service"), "{said}");
 }
 
 /// A removal says whether the data went, and whether a service was

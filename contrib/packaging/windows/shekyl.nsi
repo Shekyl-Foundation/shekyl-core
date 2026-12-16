@@ -394,6 +394,43 @@ Function DirectoryPre
   !insertmacro ForEachNetwork SkipIfServiceInstalled
 FunctionEnd
 
+; A folder outside Program Files may be writable by other accounts, who
+; could then replace Shekyl's programs, including ones the installer and
+; uninstaller run as an administrator. The operator is warned once, before
+; anything is extracted, and may go on; a silent install goes on and logs
+; it (Rick, 2026-12-16). Program Files' own permissions let only
+; administrators write there.
+!define OUTSIDE_WARNING "Other accounts on this computer may be able to replace Shekyl's programs in $INSTDIR, including ones the installer and uninstaller run as an administrator. Only administrators can write in Program Files."
+Var OutsideWarned
+
+; $R0: 1 when $INSTDIR is outside both Program Files folders.
+Function OutsideProgramFiles
+  StrCpy $R0 1
+  ${ForEach} $R1 1 2 + 1
+    ${If} $R1 = 1
+      StrCpy $R2 "$PROGRAMFILES64\"
+    ${Else}
+      StrCpy $R2 "$PROGRAMFILES32\"
+    ${EndIf}
+    StrLen $R3 $R2
+    StrCpy $R4 "$INSTDIR\" $R3
+    ${If} $R4 == $R2
+      StrCpy $R0 0
+    ${EndIf}
+  ${Next}
+FunctionEnd
+
+Function DirectoryLeave
+  StrCpy $OutsideWarned 0
+  Call OutsideProgramFiles
+  ${If} $R0 = 1
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "${OUTSIDE_WARNING}$\r$\n$\r$\nInstall there anyway?" IDYES outside_chosen
+    Abort
+    outside_chosen:
+    StrCpy $OutsideWarned 1
+  ${EndIf}
+FunctionEnd
+
 ; A node service registered by another folder's shekyl-cli.exe runs that
 ; folder's shekyld.exe: an upgrade here would replace files the service
 ; does not run. The installer is refused before anything changes, silent
@@ -486,10 +523,10 @@ Function un.onInit
   SetRegView 64
 FunctionEnd
 
-; Shekyl's icon (shekyl-web's shekyl_icon_v2.svg, rendered at 16 to
-; 256 px) on the installer, the uninstaller, the
-; Start Menu shortcuts and the Apps entry. makensis reads it from this
-; script's folder, where it runs.
+; Shekyl's icon on the installer, the uninstaller, the Start Menu
+; shortcuts and the Apps entry: shekyl-web's shekyl_icon_v2.svg at 48 to
+; 256 px, and shekyl-icon-small.svg, its bolder small-size drawing, at 16
+; to 32 px. makensis reads it from this script's folder, where it runs.
 !define SHEKYL_ICON "shekyl.ico"
 !define MUI_ICON "${SHEKYL_ICON}"
 !define MUI_UNICON "${SHEKYL_ICON}"
@@ -500,6 +537,7 @@ FunctionEnd
 
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom ServicePage ServicePageLeave
@@ -517,6 +555,19 @@ ${UnStrRep}
 
 Section "Shekyl Core (required)" SecCore
   SectionIn RO
+  ; The folder's warning, when the directory page did not give it: a silent
+  ; install, or an upgrade, whose folder was chosen before.
+  Call OutsideProgramFiles
+  ${If} $R0 = 1
+    DetailPrint "${OUTSIDE_WARNING}"
+    ${If} $OutsideWarned <> 1
+      MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "${OUTSIDE_WARNING}$\r$\n$\r$\nInstall there anyway?" /SD IDYES IDYES outside_kept
+      DetailPrint "Nothing was installed."
+      SetErrorLevel 2
+      Abort
+      outside_kept:
+    ${EndIf}
+  ${EndIf}
   ; A running service holds shekyld.exe and Tor's binary open: each is
   ; stopped before anything is replaced, and started again at the end.
   !insertmacro ForEachNetwork StopForUpgrade

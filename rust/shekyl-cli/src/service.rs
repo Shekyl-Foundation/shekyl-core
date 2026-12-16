@@ -171,7 +171,8 @@ fn installed(
             }
         }
     };
-    let mut said = moved_aside(&report);
+    let mut said = writable(&report);
+    said.push_str(&moved_aside(&report));
     said.push_str(&format!(
         "The node runs as the service {}. Its settings file, when you make one, is {}: create \
          it there or copy one in, since a file moved in keeps its own access list, which the \
@@ -316,7 +317,18 @@ fn failure(code: &str, message: String) -> CommandFailed {
 }
 
 #[cfg(any(windows, test))]
-/// Each data home the install moved aside, said first.
+/// Each path the service runs from that others can write, said first: the
+/// install went on (Rick, 2026-12-16).
+fn writable(report: &Report) -> String {
+    report
+        .writable
+        .iter()
+        .map(|writable| format!("{writable} "))
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+/// Each data home the install moved aside.
 fn moved_aside(report: &Report) -> String {
     report
         .moved_aside

@@ -139,16 +139,17 @@ from an optional "Run the node as a service" section; it already runs
 elevated.
 
 On Windows, `install` does the following, in this order, refusing (never
-repairing) at each step:
+repairing) at each step but the second:
 
 1. **Refuses unless elevated.**
-2. **Refuses an install directory a non-administrator can write.**
-   `shekyld.exe`, `tor\tor.exe` and every directory above them must be
-   writable only by Administrators, SYSTEM and TrustedInstaller. The NSIS
-   directory page lets an operator choose a path such as `C:\Shekyl`,
-   which every user can write into; anyone who can replace the binary, or
-   plant a DLL beside it, then runs code as the service account, console
-   key included.
+2. **Names an install directory a non-administrator can write, and goes
+   on** (§8, 2026-12-16). `shekyld.exe`, `tor\tor.exe` and every
+   directory above them are read for writers besides Administrators,
+   SYSTEM and TrustedInstaller. Anyone who can replace the binary, or plant
+   a DLL beside it, runs code as the service account, console key
+   included. Each such path is named, with its writers, before the
+   install's other words; a link among them is refused. The NSIS installer
+   warns of a folder outside Program Files before it extracts anything.
 3. **Registers the service** (D3 names it):
    - its `ImagePath` **quoted**, with `--service --network <n>` and nothing
      else: a service takes the default data directory and log file;
@@ -452,7 +453,9 @@ service still runs.
 
 ## 4. Threats this design answers
 
-- **A writable install directory, or DLL planting:** D2 step 2.
+- **A writable install directory, or DLL planting:** warned of, not
+  refused (§8, 2026-12-16): D2 step 2, and the installer's warning for a
+  folder outside Program Files.
 - **An unquoted service path:** D2 step 3.
 - **A pre-created or pre-ACL'd data home:** creation with the descriptor,
   never adopting a path.
@@ -583,6 +586,15 @@ library; Tor runs as the service's child; the run-as-me home is per-user
 > (b) "Starting" is read from the service's own state, never inferred from a missing record. On Windows that's START_PENDING. On Unix, the presence socket sends one state byte (starting, running, stopping), read only after the uid check. An unknown byte is its own fault. Running with no record gets its own words: the service runs with its channel off.
 > (c) On Unix, EAGAIN on the presence connect counts as present. It is never a fault, never absent, and never stops the node. Connection refused or no file is absent. Only access denied and the wrong uid are faults. On Windows, only ERROR_ACCESS_DENIED is a fault. "Shutdown in progress" takes the normal stop path. Every error the watch can see gets its own code and words.
 > Each of these gets a test, including a test that fills the presence socket's queue.
+
+**A writable install folder (Rick, 2026-12-16), verbatim; one decision
+for the installer and `service daemon install`:**
+
+> no Program Files restriction, and no new CLI command. The default install folder stays under Program Files.
+>
+> If the operator picks a folder outside Program Files, the installer warns once before extracting: other accounts on this computer may be able to replace Shekyl's programs there, including ones the installer and uninstaller run as administrator. The operator can continue. A silent install continues and writes the warning to its log.
+>
+> This also covers the existing refusal of a writable install folder in shekyl-cli service daemon install (#1809). Under this rule it becomes the same warning.
 
 **A service refuses `data-dir` and `instance`** (Rick, 2026-12-11, in
 #1806).
