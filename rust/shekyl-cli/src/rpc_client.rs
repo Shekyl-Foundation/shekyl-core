@@ -812,20 +812,34 @@ fn exchange_over<P: Serialize>(
         .ok_or_else(|| RpcError::Transport("response missing 'result'".into()))
 }
 
+/// What the progress lines say when the wallet's progress cannot be read;
+/// the wait itself goes on.
+const PROGRESS_UNREAD: &str =
+    "progress cannot be read from the wallet server; still waiting for the wallet to catch up.";
+
 /// Say the wallet's progress on standard error until `done` closes: every
 /// [`PROGRESS_PERIOD`], `get_height` on a connection of its own, and a line
-/// when the wallet's or the node's block moved. A read that fails says
-/// nothing; the wait's own answer says what went wrong.
+/// when the wallet's or the node's block moved. The first time progress
+/// cannot be read, one line says so; the wait's own answer still says what
+/// went wrong.
 fn show_progress(dial: Dial, doing: &str, done: &Receiver<()>) {
     let Ok(transport) = dial.open() else {
+        crate::err_line!("{doing}: {PROGRESS_UNREAD}");
         return;
     };
     let mut shown = None;
+    let mut unread_said = false;
     let mut id = 0_u64;
     while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(PROGRESS_PERIOD) {
         id = id.wrapping_add(1);
         let Ok(heights) = exchange_over(&transport, id, "get_height", &json!({}), Wait::Bounded)
         else {
+            // Said once: the wait goes on, and its outcome is still the
+            // call's, but a user watching for progress learns why none comes.
+            if !unread_said {
+                unread_said = true;
+                crate::err_line!("{doing}: {PROGRESS_UNREAD}");
+            }
             continue;
         };
         let wallet = heights.get("wallet_height").and_then(Value::as_u64);
