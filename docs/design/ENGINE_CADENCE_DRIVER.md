@@ -807,10 +807,12 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
   methods with `-29228` and its data while `get_height` answers, and a
   syncing daemon refuses them, `refresh` and `rescan_blockchain` with
   `-29229`. Live on regtest (`regtest_e2e_wallet_follow.rs`): a service
-  for a wallet that has not staked follows new tips with no client call,
-  and a one-shot `send` on a wallet 25 blocks behind catches up and
-  sends.
-- Live-daemon rows land in the phase6-ci workstream, not here.
+  for a wallet that has not staked follows two new tips after reaching
+  the first, with no client call (red: the leg unregistered); and a
+  one-shot `send` on a wallet two chunks and more behind meets
+  `-29228`, catches up and sends (red: the CLI's retry after the
+  catch-up removed).
+- The other legs' live-daemon rows land in the phase6-ci workstream, not here.
 
 ## 8. Implementation checklist (one PR, ordered commits)
 

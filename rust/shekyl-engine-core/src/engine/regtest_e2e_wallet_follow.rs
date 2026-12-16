@@ -34,9 +34,15 @@ const SENT: u64 = 1_000_000_000;
 /// the cadence's poll period, then a pass, with margin.
 const FOLLOW_WITHIN: Duration = Duration::from_secs(300);
 
-/// How far behind the stale wallet is left: well past the wait bound, so
-/// the one-shot meets `-29228` and must catch up rather than wait.
-const LEFT_BEHIND: u64 = 25;
+/// How far behind the stale wallet is left: past two scan chunks, so the
+/// leg (which starts its first pass when the wallet opens) has merged no
+/// more than one chunk when `send` asks to build. The gate then sees a gap
+/// far wider than its wait bound, refuses with `-29228`, and the one-shot
+/// must catch up and ask again; without that retry the send fails.
+const LEFT_BEHIND: u64 = 2 * crate::engine::sync::SCAN_CHUNK_BLOCKS.to_raw() + 50;
+
+/// How many blocks each advance of the follower's chain mines.
+const ADVANCE: u64 = 12;
 
 /// The wallet's and the daemon's counts, as `get_height` reports them.
 fn heights(server: &WalletServer) -> (u64, Option<u64>) {
@@ -47,33 +53,42 @@ fn heights(server: &WalletServer) -> (u64, Option<u64>) {
     (wallet, reply["daemon_height"].as_u64())
 }
 
+/// Wait until the service's wallet has scanned to the daemon's chain
+/// count `count`, with no client call but the progress read.
+async fn follows_to(server: &WalletServer, count: u64) {
+    let deadline = Instant::now() + FOLLOW_WITHIN;
+    loop {
+        let (wallet, _) = heights(server);
+        if wallet >= count {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the service did not follow the daemon to {count} within \
+             {FOLLOW_WITHIN:?} (wallet at {wallet}); log tail:\n{}",
+            tail(&server.log_text())
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 /// A wallet that has not staked, open on a service, follows new tips with
 /// no client call: the service's sync leg scans each new tip on its own,
-/// and the progress read shows the wallet reach the daemon.
+/// and the progress read shows the wallet reach the daemon. The chain
+/// advances twice after the wallet first reaches the tip, so a leg that
+/// scanned only when the wallet opened cannot pass; the target is the
+/// daemon's own count, never the wallet's report of it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SHEKYLD_BIN and SHEKYL_WALLET_RPC_BIN; spawns a live daemon"]
 async fn a_non_staker_service_follows_new_tips_with_no_client_call() {
     let (daemon, dir, logs) = wallet_and_daemon(FOLLOWER, FOLLOWER_SEED).await;
     let server = WalletServer::spawn(dir.path(), &daemon, logs.path(), FOLLOWER);
     open(&server, FOLLOWER);
+    follows_to(&server, daemon.height().await).await;
 
-    daemon.generate_blocks(12).await;
-    let (_, daemon_count) = heights(&server);
-    let daemon_count = daemon_count.expect("the daemon answers");
-
-    let deadline = Instant::now() + FOLLOW_WITHIN;
-    loop {
-        let (wallet, _) = heights(&server);
-        if wallet >= daemon_count {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the service did not follow the daemon to {daemon_count} within \
-             {FOLLOW_WITHIN:?} (wallet at {wallet}); log tail:\n{}",
-            tail(&server.log_text())
-        );
-        tokio::time::sleep(Duration::from_secs(2)).await;
+    for _ in 0..2 {
+        daemon.generate_blocks(ADVANCE).await;
+        follows_to(&server, daemon.height().await).await;
     }
 }
 
@@ -118,8 +133,9 @@ fn one_shot(daemon: &RegtestDaemon, dir: &Path, wallet: &str, words: &[&str]) ->
 
 /// A one-shot `send` on a wallet left far behind the chain catches up and
 /// succeeds: the build meets `-29228`, the CLI catches up through the sync
-/// leg with its progress on standard error, asks again at the tip, and the
-/// send goes out.
+/// leg, asks again at the tip, and the send goes out. The verdict is the
+/// exit status; the progress lines on standard error are not, since they
+/// appear only once a catch-up outlasts the CLI's progress period.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and SHEKYL_CLI_BIN; spawns a live daemon"]
 async fn a_one_shot_send_on_a_stale_wallet_catches_up_and_succeeds() {
@@ -146,8 +162,4 @@ async fn a_one_shot_send_on_a_stale_wallet_catches_up_and_succeeds() {
         &["send", &amount, &address, "--yes"],
     );
     assert!(sent, "the one-shot send failed:\n{text}");
-    assert!(
-        text.contains("Catching up"),
-        "the one-shot caught up before it sent, and said so:\n{text}"
-    );
 }
