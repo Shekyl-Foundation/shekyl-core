@@ -382,7 +382,7 @@ wallet_rpc_error_codes! {
     /// A call that answers from chain state, a refresh or a rescan: the
     /// node says it is still synchronizing, so the wallet cannot name the
     /// chain's tip and does not act on the height it reports.
-    NodeSyncing = -29229 => "NODE_SYNCING",
+    DaemonSyncing = -29229 => "DAEMON_SYNCING",
     /// `check_*`: proof string failed decode / framing / size caps.
     ProofMalformed = -29300 => "PROOF_MALFORMED",
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
@@ -764,25 +764,25 @@ pub enum WalletRpcError {
         "the daemon did not answer — check that it is running and its address is right, then retry"
     )]
     DaemonUnreachable,
-    /// `-29228`: further behind the node than the wait bound.
+    /// `-29228`: further behind the daemon than the wait bound.
     #[error(
-        "syncing: {blocks_behind} blocks behind — the wallet is catching up with the node; \
+        "syncing: {blocks_behind} blocks behind — the wallet is catching up with the daemon; \
          ask again when it has"
     )]
     WalletBehind {
         /// The chain count the wallet has scanned through.
         wallet_height: u64,
-        /// The node's chain count.
-        node_height: u64,
+        /// The daemon's chain count.
+        daemon_height: u64,
         /// Blocks the wallet has still to scan.
         blocks_behind: u64,
     },
-    /// `-29229`: the node is still synchronizing.
+    /// `-29229`: the daemon is still synchronizing.
     #[error(
-        "the node is still synchronizing, so the wallet cannot answer at the chain's tip — \
-         retry once the node has caught up"
+        "the daemon is still synchronizing, so the wallet cannot answer at the chain's tip — \
+         retry once the daemon has caught up"
     )]
-    NodeSyncing,
+    DaemonSyncing,
     /// Rescan refused: outstanding pending-tx reservations (consumer-held
     /// or in-flight) hold in-memory output locks into transfer rows the
     /// reset would destroy. Transient and client-resolvable — submit or
@@ -1627,7 +1627,7 @@ impl WalletRpcError {
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
-            Self::NodeSyncing => WalletRpcErrorCode::NodeSyncing,
+            Self::DaemonSyncing => WalletRpcErrorCode::DaemonSyncing,
             Self::RescanBlocked { .. } => WalletRpcErrorCode::RescanBlocked,
             Self::RescanIncomplete => WalletRpcErrorCode::RescanIncomplete,
             Self::RefreshCancelled => WalletRpcErrorCode::RefreshCancelled,
@@ -1830,11 +1830,11 @@ impl WalletRpcError {
             }
             Self::WalletBehind {
                 wallet_height,
-                node_height,
+                daemon_height,
                 blocks_behind,
             } => Some(json!({
                 "wallet_height": wallet_height,
-                "node_height": node_height,
+                "daemon_height": daemon_height,
                 "blocks_behind": blocks_behind,
             })),
             Self::SignerFailed { fault } => Some(json!({ "fault": fault })),
@@ -2062,14 +2062,14 @@ impl From<TipRefusal> for WalletRpcError {
             // The node read's own fault: an unreachable node is `-29201`,
             // one this wallet refuses keeps its identity code.
             TipRefusal::Node(io) => from_io_error(&io),
-            TipRefusal::NodeSyncing => Self::NodeSyncing,
+            TipRefusal::NodeSyncing => Self::DaemonSyncing,
             TipRefusal::Behind {
                 wallet_height,
                 node_height,
                 blocks_behind,
             } => Self::WalletBehind {
                 wallet_height: wallet_height.to_raw(),
-                node_height: node_height.to_raw(),
+                daemon_height: node_height.to_raw(),
                 blocks_behind: blocks_behind.to_raw(),
             },
             TipRefusal::Pass(err) => Self::from_refresh_failure(&err),
@@ -3421,7 +3421,7 @@ mod tests {
         assert_eq!(behind.code().as_i32(), -29228);
         assert_eq!(
             behind.data(),
-            Some(json!({"wallet_height": 90, "node_height": 100, "blocks_behind": 10}))
+            Some(json!({"wallet_height": 90, "daemon_height": 100, "blocks_behind": 10}))
         );
         assert!(
             behind.message().starts_with("syncing: 10 blocks behind"),
@@ -3430,7 +3430,7 @@ mod tests {
         );
 
         let syncing: WalletRpcError = TipRefusal::NodeSyncing.into();
-        assert_eq!(syncing.code(), WalletRpcErrorCode::NodeSyncing);
+        assert_eq!(syncing.code(), WalletRpcErrorCode::DaemonSyncing);
         assert_eq!(syncing.code().as_i32(), -29229);
         assert_eq!(syncing.data(), None);
 
@@ -3456,7 +3456,7 @@ mod tests {
             .into();
         assert_eq!(before.code(), WalletRpcErrorCode::RescanBlocked);
         let node: WalletRpcError = RescanFailure::Refused(TipRefusal::NodeSyncing).into();
-        assert_eq!(node.code(), WalletRpcErrorCode::NodeSyncing);
+        assert_eq!(node.code(), WalletRpcErrorCode::DaemonSyncing);
         let after: WalletRpcError =
             RescanFailure::AfterReset(std::sync::Arc::new(RefreshError::Cancelled)).into();
         assert_eq!(after.code(), WalletRpcErrorCode::RescanIncomplete);
