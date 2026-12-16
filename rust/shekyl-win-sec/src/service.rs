@@ -24,7 +24,8 @@ use windows_sys::Win32::Foundation::{
     ERROR_INVALID_PARAMETER, ERROR_INVALID_SERVICE_CONTROL, ERROR_PROCESS_ABORTED,
     ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
     ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE,
-    ERROR_SHUTDOWN_IN_PROGRESS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_SERVICE_SPECIFIC_ERROR, ERROR_SHUTDOWN_IN_PROGRESS, HANDLE, NO_ERROR, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 use windows_sys::Win32::System::Services::{
@@ -129,8 +130,19 @@ const APPLICATION_CODE: u32 = 0x2000_0000;
 /// the hex form: 1 is a failure, 2 a refusal that the node's log file
 /// names, and 4 a refused wallet. The process's own exit status is
 /// unchanged.
-pub(crate) fn service_code(exit: i32) -> u32 {
+fn service_code(exit: i32) -> u32 {
     exit.cast_unsigned() | APPLICATION_CODE
+}
+
+/// The `dwWin32ExitCode` and `dwServiceSpecificExitCode` a service reports
+/// as it stops with the process's exit status `exit`: `NO_ERROR` for 0,
+/// otherwise `ERROR_SERVICE_SPECIFIC_ERROR` and its [`service_code`].
+pub(crate) fn stop_report(exit: i32) -> (u32, u32) {
+    if exit == 0 {
+        (NO_ERROR, 0)
+    } else {
+        (ERROR_SERVICE_SPECIFIC_ERROR, service_code(exit))
+    }
 }
 
 /// The process exit status a stopped service's code reports:
@@ -1168,14 +1180,18 @@ mod tests {
 
     /// A stopped service's code carries bit 29, so Windows shows the number
     /// and not a system message that shares it, and it reads back as the
-    /// process's exit status. Red edit: report the bare status, and 2 is
-    /// "The system cannot find the file specified." in Event Viewer.
+    /// process's exit status; a clean end reports no code. The dispatcher
+    /// reports what [`stop_report`] gives. Red edit: report the bare status,
+    /// and 2 is "The system cannot find the file specified." in Event
+    /// Viewer.
     #[test]
     fn a_stop_code_is_the_applications_and_reads_back_as_the_exit_status() {
-        assert_eq!(service_code(2), 0x2000_0002);
-        assert_eq!(service_code(2), 536_870_914);
+        assert_eq!(stop_report(0), (NO_ERROR, 0));
+        assert_eq!(stop_report(2), (ERROR_SERVICE_SPECIFIC_ERROR, 0x2000_0002));
+        assert_eq!(stop_report(2).1, 536_870_914);
         for exit in [1, 2, 4] {
-            let code = service_code(exit);
+            let (win32, code) = stop_report(exit);
+            assert_eq!(win32, ERROR_SERVICE_SPECIFIC_ERROR, "{exit}");
             assert_ne!(code & APPLICATION_CODE, 0, "{exit}");
             assert_eq!(exit_status_of(code), exit.cast_unsigned());
         }

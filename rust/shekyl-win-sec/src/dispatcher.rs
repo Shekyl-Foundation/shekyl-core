@@ -35,9 +35,9 @@
 //!   (`ERROR_BROKEN_PIPE`, measured on a Windows host). Every Shekyl
 //!   program is safe to kill; its next start repairs what a kill left.
 //! - **Stopped:** when the body returns, with its exit status: `NO_ERROR`
-//!   for 0, otherwise `ERROR_SERVICE_SPECIFIC_ERROR` with the status as the
-//!   service-specific code. Nothing runs after it but the dispatcher's
-//!   return.
+//!   for 0, otherwise `ERROR_SERVICE_SPECIFIC_ERROR` with the status, bit 29
+//!   set, as the service-specific code ([`crate::service::stop_report`]).
+//!   Nothing runs after it but the dispatcher's return.
 //!
 //! - **Start arguments:** the body is handed the arguments the start
 //!   gave after the service's name, read within bounds
@@ -57,8 +57,7 @@ use std::time::Duration;
 
 use windows_sys::core::PWSTR;
 use windows_sys::Win32::Foundation::{
-    ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT,
-    ERROR_SERVICE_SPECIFIC_ERROR, NO_ERROR,
+    ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT, NO_ERROR,
 };
 use windows_sys::Win32::System::Services::{
     RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
@@ -504,14 +503,7 @@ impl Status {
     fn stopped(&self, exit: i32) -> io::Result<()> {
         let mut reported = self.lock();
         *reported = (SERVICE_STOPPED, 0);
-        let (win32, specific) = if exit == 0 {
-            (NO_ERROR, 0)
-        } else {
-            (
-                ERROR_SERVICE_SPECIFIC_ERROR,
-                crate::service::service_code(exit),
-            )
-        };
+        let (win32, specific) = crate::service::stop_report(exit);
         self.report(SERVICE_STOPPED, 0, win32, specific, 0, Duration::ZERO)
     }
 
