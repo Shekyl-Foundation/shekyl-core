@@ -284,6 +284,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         // §"Cancellation discipline"). The orchestrator owns
         // checkpoints 1 (top-of-attempt, above) and the pre-merge
         // checkpoint (below).
+        let scan_started = std::time::Instant::now();
         let produced = refresh
             .produce_scan_result(
                 snapshot,
@@ -315,6 +316,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         };
 
         let summary = summarize(&result, retry.attempt_nz());
+        let scanned_in = scan_started.elapsed();
 
         // Pending-incoming ("you have received") display summary for this
         // attempt (CT-5 §3.2.1 D3). Detection is decoupled from
@@ -428,6 +430,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         // to the tree between its rollback and its first fold
         // (`engine/ownership.rs`). That read opens the persona's scan seal —
         // one small synchronous file read, the only I/O this guard spans.
+        let ingest_started = std::time::Instant::now();
         let (curve_tree, daemon, owned) = {
             let g = engine_arc.read().await;
             (
@@ -459,10 +462,13 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
             return;
         }
 
+        let ingested_in = ingest_started.elapsed();
+        let merge_started = std::time::Instant::now();
         let merge = {
             let g = engine_arc.read().await;
             g.apply_scan_result(result)
         };
+        let merged_in = merge_started.elapsed();
 
         match merge {
             Ok(()) => {
@@ -486,11 +492,24 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                     pending_incoming_atomic_units,
                     rebuilding_membership: false,
                 });
+                let save_started = std::time::Instant::now();
                 let reached = {
                     let g = engine_arc.read().await;
                     save_chunk(&g);
                     crate::engine::sync::scanned_count(g.ledger.synced_height()) >= target
                 };
+                // What a chunk costs, by stage: the figures the chunk size
+                // is set from (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), and an
+                // operator's progress line through a long catch-up.
+                tracing::info!(
+                    blocks = summary.blocks_processed,
+                    transfers = summary.transfers_detected,
+                    scan_ms = scanned_in.as_millis(),
+                    ingest_ms = ingested_in.as_millis(),
+                    merge_ms = merged_in.as_millis(),
+                    save_ms = save_started.elapsed().as_millis(),
+                    "a scanned chunk is saved",
+                );
                 // A chunk that scanned nothing and rewound nothing ends the
                 // pass short of its target: the node's chain is shorter than
                 // the target now, and another chunk would scan nothing again.
