@@ -22,16 +22,19 @@ Alpha.14 is complete when three gates pass:
 - **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc. Bond sizing is one of them; once it is ruled, its build joins the build table, so the Build gate covers it.
 - **Testnet:** the pre-cut market walk passes on the alpha.13 chain, including at least one shard fetched from a seed.
 
-The alpha.14 cut wipes the testnet (ruled 2026-12-16, `MARKET_STAKE_ENTRY.md` §4). SL-D13’s release rule refuses alpha.13’s releases on replay, and bond sizing may change any floor, so the alpha.13 chain does not carry over. Alpha.14’s seeds run complete trees from its new genesis, as alpha.13’s did.
+The alpha.14 cut wipes the testnet (ruled 2026-12-16, `MARKET_STAKE_ENTRY.md` §4). SL-D13’s release rule refuses alpha.13’s releases on replay, and ABS-D1 changes the complete-tree bond, so the alpha.13 chain does not carry over. Alpha.14’s seeds run complete trees from its new genesis, as alpha.13’s did.
 
 The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), on top of `SINGLE_STAKE_ENTRY.md` (SV-Q1…SV-Q6), `ARCHIVAL_SHARD_SELECTION_LIST.md` (SL-D1…SL-D8) and `ARCHIVAL_BOND_POST_DELAY.md` (BD-Q1…BD-Q5).
 
 ## Ruled and waiting to be built
 
-Twenty-four pieces of work are ruled and unbuilt. Three of them change consensus, and bond sizing may add a fourth. Each row was checked against `dev` at the ground: none is built, and no open pull request builds one.
+The table has 27 build items. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The three ABS-D1 rows were checked against `dev` at `fba5e34581`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
+| **Consensus:** add the 100 SKL complete-tree constant. Dispatch in `bond_floor_of` and the slash path, and use separate pair and support bounds for section bytes. Follow the reader inventory in the bond note. | ABS-D1 | Archival consensus lane | Tree constant ruled; final market price follows its own round |
+| Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees. Regenerate and verify the alpha.14 genesis from those amounts. | ABS-D1 | Genesis and release lane | Rick’s exact allocation per seed (110 SKL proposed) |
+| Make wallet `stake` market-only and give complete-tree posting its own explicit command. Quote and disclose the correct bond for each, and account for the actual principal. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
 | Default pick: random draw weighted by join scarcity over priced rows | SL-D9, SL-D17 | Wallet lane | `served_count` nullable |
 | `shard_coverage`: `served_count` is `null` when unpriced | SL-D17 | `shekyl-daemon-rpc` | Nothing |
@@ -64,7 +67,7 @@ Two alpha.13 bugs block staking. One fix has merged and one is owed:
 
 Two more items gate the cut from outside the market round:
 
-- **Bond sizing (ABS, `ARCHIVAL_BOND_SIZING.md`).** Reopened 2026-12-16 (Rick). The cut waits for the bond ruling and its build. The sim computes challenge traffic and sweeps organic fetches and serve time before the ruling (§9 of the bond note). Every floor can change at the wipe, including the complete-tree floor.
+- **Bond sizing (ABS, `ARCHIVAL_BOND_SIZING.md`).** Reopened 2026-12-16 (Rick). The cut waits for the bond ruling and its build. The sim computes challenge traffic and sweeps organic fetches and serve time before the ruling (§9 of the bond note). The tree bond was ruled separately at 100 SKL in ABS-D1. Its consensus, genesis and wallet builds are listed above.
 - **The embargo by transaction shape (`RV-Q1`, A6).** Not staking, but FOLLOWUPS marks it as blocking the alpha.14 cut on its own.
 
 The fee on each transaction's own weight (the P-lane fee ruling of 2026-11-23) has landed: `p_lane_floor_fee` prices every persona leg on its own weight. What still marks the exit drain is its tier, the economy floor, where an ordinary send defaults to standard; the unstaking row above removes that.
@@ -77,7 +80,7 @@ Four questions are still unruled, and staking is not complete until each one is.
 | --- | --- | --- | --- |
 | **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
 | **SWR-Q5: what a user is told when a staking wallet is closed** | Open; SWR-Q1…SWR-Q4 ruled | SL-D19 depends on which open can send a funding | `STAKING_WALLET_RESTART.md` |
-| **Bond sizing (`ABS-`)** | Open, Round 0; reopened 2026-12-16 | The bond a user is quoted, and the floor the seeds post at | `ARCHIVAL_BOND_SIZING.md` |
+| **Bond sizing (`ABS-`)** | Open, Round 0; reopened 2026-12-16 | The market bond a user is quoted and the exclusive bound for funding cover | `ARCHIVAL_BOND_SIZING.md` |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
 
 Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHIVAL_FIREWALL_GATE6.md` §12.5, and its FOLLOWUPS row is removed). A restake is an unstake of persona A and a new stake that makes persona B. A’s release waits out its cooldown, and B’s bond post waits for its gather and its own delay draw, so the gap between the two public events is never consistent. What could still link A and B is the shard set itself: the default draw is random and picks a different set, and a list the user names again is the user’s choice.
