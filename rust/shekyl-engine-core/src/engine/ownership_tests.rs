@@ -707,8 +707,11 @@ async fn refreshed_wallet(
             let mut state = engine.ledger.write();
             crate::engine::scan_floor::anchor_ledger_block(
                 &mut state.ledger.ledger,
-                BlockHeight::ZERO,
-                GENESIS_HASH,
+                crate::engine::scan_floor::AnchorBlock::new(
+                    BlockHeight::ZERO,
+                    GENESIS_HASH,
+                    shekyl_types::BlockHash::NULL,
+                ),
             )
             .expect("an empty ledger anchors at genesis");
         }

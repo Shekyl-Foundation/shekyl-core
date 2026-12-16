@@ -606,24 +606,6 @@ impl RefreshEngine for LocalRefresh {
             // Per-block scan loop with checkpoint-5 per-output
             // cancellation via Scanner::scan_with_cancel.
             let mut effective_start = scan_start;
-            let mut effective_parent_hash = parent_hash_for_start(&snapshot, scan_start);
-            if !scan_start.is_zero() && effective_parent_hash.is_none() {
-                // Boundary parent-hash fetch for a floored/birthday-anchored
-                // start: the snapshot's reorg window doesn't carry the hash
-                // one below `scan_start`. Route through the same retry /
-                // cancellation / diagnostic helper the per-block scan uses so
-                // a transient failure here is retried with backoff rather than
-                // terminating refresh as `Io` on the first error.
-                let parent = fetch_block_with_retry(
-                    daemon,
-                    scan_start.saturating_sub_count(BlockCount::ONE),
-                    &cancel,
-                    &mut emit_state,
-                    diagnostics,
-                )
-                .await?;
-                effective_parent_hash = Some(parent.block.hash());
-            }
             let mut block_hashes: Vec<(BlockHeight, BlockHash)> = Vec::new();
             let mut new_transfers: Vec<DetectedTransfer> = Vec::new();
             let mut spent_key_images: Vec<KeyImageObserved> = Vec::new();
@@ -664,8 +646,8 @@ impl RefreshEngine for LocalRefresh {
                 // consecutive single-height fetches — the intra-attempt
                 // straddle; each fetch is atomic, but atomic reads do not
                 // make the *sequence* coherent), else the persisted reorg
-                // window (a reorg that landed between attempts), else the
-                // explicitly fetched boundary parent of a floored start.
+                // window (a reorg that landed between attempts; a birthday
+                // anchor records its own parent there).
                 // The running-tail and window sources are disjoint by
                 // construction (tail heights are > `synced_height`, the
                 // window's are ≤ it).
@@ -693,11 +675,7 @@ impl RefreshEngine for LocalRefresh {
                         Some(&(prev_h, prev_hash)) if prev_h + BlockCount::ONE == h => {
                             Some(prev_hash)
                         }
-                        _ => parent_hash_for_start(&snapshot, h).or(if h == effective_start {
-                            effective_parent_hash
-                        } else {
-                            None
-                        }),
+                        _ => parent_hash_for_start(&snapshot, h),
                     };
                     if let Some(expected_parent) = expected_parent {
                         if expected_parent != scannable.block.header.previous {
@@ -745,7 +723,6 @@ impl RefreshEngine for LocalRefresh {
                                 );
                             }
                             effective_start = fork_height;
-                            effective_parent_hash = parent_hash_for_start(&snapshot, fork_height);
 
                             // Discard every block accumulated this attempt and
                             // restart from the fork. On the first reorg
@@ -971,7 +948,7 @@ impl RefreshEngine for LocalRefresh {
 
             Ok(ScanResult {
                 processed_height_range: effective_start..scan_end,
-                parent_hash: effective_parent_hash,
+                parent_hash: parent_hash_for_start(&snapshot, effective_start),
                 block_hashes,
                 new_transfers,
                 spent_key_images,

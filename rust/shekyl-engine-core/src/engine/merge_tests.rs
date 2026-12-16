@@ -53,8 +53,11 @@ fn genesis_scanned_state() -> (LedgerBlock, LedgerIndexes) {
     let (mut ledger, indexes) = empty_state();
     super::super::scan_floor::anchor_ledger_block(
         &mut ledger,
-        shekyl_types::BlockHeight::ZERO,
-        GENESIS_HASH,
+        super::super::scan_floor::AnchorBlock::new(
+            shekyl_types::BlockHeight::ZERO,
+            GENESIS_HASH,
+            BlockHash::NULL,
+        ),
     )
     .expect("an empty ledger anchors at genesis");
     (ledger, indexes)
@@ -66,8 +69,11 @@ fn apply_scan_result_accepts_birthday_anchored_start() {
     let parent = BlockHash::from_bytes([0x55; 32]);
     super::super::scan_floor::anchor_ledger_block(
         &mut ledger,
-        shekyl_types::BlockHeight::from_raw(999),
-        parent,
+        super::super::scan_floor::AnchorBlock::new(
+            shekyl_types::BlockHeight::from_raw(999),
+            parent,
+            BlockHash::from_bytes([0x44; 32]),
+        ),
     )
     .expect("anchor at birthday boundary");
 

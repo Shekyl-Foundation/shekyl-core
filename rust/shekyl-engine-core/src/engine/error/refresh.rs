@@ -257,7 +257,7 @@ pub enum RefreshError {
     /// no daemon/scanner bytes flow in, matching the discipline of
     /// [`Self::InternalInvariantViolation`]. Daemon transport failures
     /// during the genesis/birthday backfill fetch surface through
-    /// [`Self::Io`] (the established `fetch_block_hash_at` mapping), not
+    /// [`Self::Io`] (the established `fetch_anchor_block` mapping), not
     /// here; this variant covers the tree-feed-specific steps (backfill
     /// block decode, the actor ingest/rollback handshake).
     ///

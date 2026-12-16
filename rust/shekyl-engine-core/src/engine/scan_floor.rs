@@ -12,9 +12,9 @@
 //! requires `processed_height_range.start` to be the ledger's next scan
 //! height (genesis when nothing is scanned), so a floor above it is
 //! satisfied by **Shape A**: place the ledger's tip at `floor - 1` with
-//! the daemon's block hash at that height before the scan snapshot is
-//! taken. A floor of 1 anchors at genesis; only a floor of 0 scans
-//! genesis.
+//! the daemon's block hash at that height, and record the block below it,
+//! before the scan snapshot is taken. A floor of 1 anchors at genesis;
+//! only a floor of 0 scans genesis.
 
 use shekyl_engine_state::{BlockchainTip, LedgerBlock};
 
@@ -103,16 +103,55 @@ pub(crate) fn anchor_target(
     Some(before_floor.min(highest_block))
 }
 
-/// Advance an empty ledger's tip to `anchor` with `tip_hash`.
+/// The block a birthday anchor places the tip at, as the daemon serves it,
+/// and the block below it.
+///
+/// The anchor records both, so the reorg window holds the anchor's parent:
+/// a reorg that replaces the anchor block walks back to a recorded block
+/// that agrees, and the rescan from the anchor links to a parent the
+/// merge can check. Genesis has no parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AnchorBlock {
+    height: BlockHeight,
+    hash: BlockHash,
+    parent: Option<(BlockHeight, BlockHash)>,
+}
+
+impl AnchorBlock {
+    /// The block at `height` with hash `hash`, whose header names
+    /// `previous` as its parent. A genesis anchor ignores `previous`:
+    /// genesis has no parent.
+    pub(crate) fn new(height: BlockHeight, hash: BlockHash, previous: BlockHash) -> Self {
+        Self {
+            height,
+            hash,
+            parent: height
+                .checked_sub_count(BlockCount::ONE)
+                .map(|parent| (parent, previous)),
+        }
+    }
+
+    /// The reorg-window rows the anchor records, lowest first.
+    fn rows(self) -> impl Iterator<Item = (BlockHeight, BlockHash)> {
+        self.parent
+            .into_iter()
+            .chain(std::iter::once((self.height, self.hash)))
+    }
+
+    /// The lowest height the anchor records.
+    fn bottom(self) -> BlockHeight {
+        self.parent.map_or(self.height, |(height, _)| height)
+    }
+}
+
+/// Advance an empty ledger's tip to `anchor`.
 ///
 /// Used when jumping over a genesis→birthday prefix without ingesting
 /// intermediate blocks. Requires an empty transfer set; callers must
-/// not anchor across existing scanner state. `anchor` is the inclusive
-/// ordinal to write.
+/// not anchor across existing scanner state.
 pub(crate) fn anchor_ledger_block(
     ledger: &mut LedgerBlock,
-    anchor: BlockHeight,
-    tip_hash: BlockHash,
+    anchor: AnchorBlock,
 ) -> Result<(), RefreshError> {
     // The ledger already being past the anchor height is a satisfied
     // anchor with nothing to do. This must be checked *before* the
@@ -123,7 +162,7 @@ pub(crate) fn anchor_ledger_block(
     // must short-circuit to a no-op rather than reject the non-empty
     // transfer set.
     let current = ledger.height();
-    if current.is_some_and(|current| current > anchor) {
+    if current.is_some_and(|current| current > anchor.height) {
         return Ok(());
     }
 
@@ -133,43 +172,31 @@ pub(crate) fn anchor_ledger_block(
         });
     }
 
-    let anchored = Some(BlockchainTip::new(anchor, tip_hash));
-    if current == Some(anchor) {
-        // Fast path: the anchor already matches the daemon.
-        if ledger.tip == anchored && ledger.block_hash_at(anchor) == Some(&tip_hash) {
-            return Ok(());
-        }
-        // The transfer set is verified empty above, so the anchor carries
-        // no scanned outputs. A stored hash that disagrees with the daemon
-        // (a reorg at `anchor` since an earlier anchor) is therefore
-        // safe to overwrite with the freshly fetched hash. Treating it as
-        // an unrecoverable `ConcurrentMutation` instead would wedge every
-        // subsequent refresh at the merge gate, because the producer has no
-        // block below the anchor to rewind the stale hash against.
-        ledger.tip = anchored;
-        if let Some(entry) = ledger
+    if current == Some(anchor.height) {
+        // Re-anchoring at the tip's own height. The transfer set is
+        // verified empty above, so the anchor carries no scanned outputs:
+        // stored rows that disagree with the daemon (a reorg at the anchor
+        // since an earlier anchor) are safe to overwrite with the freshly
+        // fetched ones, and rows below the anchor's parent stay. Treating
+        // the disagreement as an unrecoverable `ConcurrentMutation` instead
+        // would wedge every subsequent refresh at the merge gate.
+        ledger
             .reorg_blocks
             .blocks
-            .iter_mut()
-            .find(|(h, _)| *h == anchor)
-        {
-            entry.1 = tip_hash;
-        } else {
-            ledger.reorg_blocks.blocks.push((anchor, tip_hash));
-        }
-        return Ok(());
+            .retain(|(height, _)| *height < anchor.bottom());
+    } else {
+        ledger.reorg_blocks.blocks.clear();
     }
-
-    ledger.tip = anchored;
-    ledger.reorg_blocks.blocks = vec![(anchor, tip_hash)];
+    ledger.reorg_blocks.blocks.extend(anchor.rows());
+    ledger.tip = Some(BlockchainTip::new(anchor.height, anchor.hash));
     Ok(())
 }
 
-/// Fetch the canonical block hash at `height` from the daemon.
-pub(crate) async fn fetch_block_hash_at<D: DaemonEngine>(
+/// Fetch the anchor block at `height` from the daemon.
+pub(crate) async fn fetch_anchor_block<D: DaemonEngine>(
     daemon: &D,
     height: BlockHeight,
-) -> Result<BlockHash, RefreshError> {
+) -> Result<AnchorBlock, RefreshError> {
     let number =
         usize::try_from(height.to_raw()).map_err(|_| RefreshError::MalformedScanResult {
             reason: "block height exceeds usize",
@@ -178,7 +205,11 @@ pub(crate) async fn fetch_block_hash_at<D: DaemonEngine>(
         .fetch_scannable_block(number)
         .await
         .map_err(|e| RefreshError::Io(e.into()))?;
-    Ok(block.block.hash())
+    Ok(AnchorBlock::new(
+        height,
+        block.block.hash(),
+        block.block.header.previous,
+    ))
 }
 
 /// The orchestrator's work before a refresh producer runs: confirm the
@@ -225,10 +256,10 @@ async fn ensure_birthday_anchor<D: DaemonEngine>(
         return Ok(());
     }
 
-    let tip_hash = fetch_block_hash_at(daemon, anchor).await?;
+    let anchor = fetch_anchor_block(daemon, anchor).await?;
 
     let mut guard = ledger.write();
-    anchor_ledger_block(&mut guard.ledger.ledger, anchor, tip_hash)
+    anchor_ledger_block(&mut guard.ledger.ledger, anchor)
 }
 
 #[cfg(test)]
@@ -305,19 +336,41 @@ mod tests {
         assert!(needs_birthday_anchor(Some(ordinal(0)), ordinal(1000)));
     }
 
+    fn anchor_at(height: u64, hash: u8) -> AnchorBlock {
+        AnchorBlock::new(
+            ordinal(height),
+            BlockHash::from_bytes([hash; 32]),
+            BlockHash::from_bytes([hash ^ 0xFF; 32]),
+        )
+    }
+
     #[test]
     fn anchor_ledger_block_sets_tip_and_reorg_window() {
         let mut ledger = LedgerBlock::empty();
-        anchor_ledger_block(&mut ledger, ordinal(999), BlockHash::from_bytes([0xAB; 32]))
-            .expect("anchor");
+        anchor_ledger_block(&mut ledger, anchor_at(999, 0xAB)).expect("anchor");
         assert_eq!(ledger.height(), Some(BlockHeight::from_raw(999)));
         assert_eq!(
             ledger.tip.map(|tip| tip.tip_hash),
             Some(BlockHash::from_bytes([0xAB; 32]))
         );
         assert_eq!(
-            ledger.block_hash_at(BlockHeight::from_raw(999)),
-            Some(&BlockHash::from_bytes([0xAB; 32]))
+            ledger.reorg_blocks.blocks,
+            vec![
+                (ordinal(998), BlockHash::from_bytes([0x54; 32])),
+                (ordinal(999), BlockHash::from_bytes([0xAB; 32])),
+            ],
+            "the window holds the anchor and the block below it, lowest first"
+        );
+    }
+
+    /// Genesis has no parent, so a genesis anchor records one row.
+    #[test]
+    fn a_genesis_anchor_records_genesis_alone() {
+        let mut ledger = LedgerBlock::empty();
+        anchor_ledger_block(&mut ledger, anchor_at(0, 0x0E)).expect("anchor");
+        assert_eq!(
+            ledger.reorg_blocks.blocks,
+            vec![(ordinal(0), BlockHash::from_bytes([0x0E; 32]))]
         );
     }
 
@@ -327,10 +380,8 @@ mod tests {
         // The transfer set is empty, so re-anchoring must overwrite the
         // stale hash rather than fail with `ConcurrentMutation`.
         let mut ledger = LedgerBlock::empty();
-        anchor_ledger_block(&mut ledger, ordinal(999), BlockHash::from_bytes([0xAB; 32]))
-            .expect("first anchor");
-        anchor_ledger_block(&mut ledger, ordinal(999), BlockHash::from_bytes([0xCD; 32]))
-            .expect("re-anchor overwrites");
+        anchor_ledger_block(&mut ledger, anchor_at(999, 0xAB)).expect("first anchor");
+        anchor_ledger_block(&mut ledger, anchor_at(999, 0xCD)).expect("re-anchor overwrites");
         assert_eq!(ledger.height(), Some(BlockHeight::from_raw(999)));
         assert_eq!(
             ledger.tip.map(|tip| tip.tip_hash),
@@ -340,15 +391,13 @@ mod tests {
             ledger.block_hash_at(BlockHeight::from_raw(999)),
             Some(&BlockHash::from_bytes([0xCD; 32]))
         );
-        // No duplicate reorg-window entry for the anchor height.
+        // No duplicate reorg-window entry: the parent row is replaced too.
         assert_eq!(
-            ledger
-                .reorg_blocks
-                .blocks
-                .iter()
-                .filter(|(h, _)| *h == BlockHeight::from_raw(999))
-                .count(),
-            1
+            ledger.reorg_blocks.blocks,
+            vec![
+                (ordinal(998), BlockHash::from_bytes([0x32; 32])),
+                (ordinal(999), BlockHash::from_bytes([0xCD; 32])),
+            ]
         );
     }
 }
