@@ -28,7 +28,7 @@ use shekyl_units::AtomicUnitsString;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
     DrainResult, DrainVerdictView, GetDrainBalanceResult, StakingRecordKind, UnstakeResult,
@@ -67,8 +67,10 @@ struct GetDrainBalanceParams {}
 pub(crate) async fn get_drain_balance(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: GetDrainBalanceParams = parse_optional_object(params, "get_drain_balance")?;
+    at_tip.reached().await?;
 
     let shared = require_open_engine(tenants).await?;
     let result = drain_balance_result(StakeFacade::drain_balance_aggregate(shared).await)?;
@@ -113,6 +115,7 @@ fn drain_balance_result(
 pub(crate) async fn drain(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: DrainParams = parse_required_object(params, "drain")?;
     let payment = p.amount.to_atomic_units();
@@ -130,6 +133,7 @@ pub(crate) async fn drain(
         ));
     }
 
+    at_tip.reached().await?;
     let shared = require_open_engine(tenants).await?;
     let outcome = StakeFacade::drain_to_principal(shared, payment).await?;
     let result = drain_result(&outcome);
@@ -216,8 +220,10 @@ struct ExitParams {}
 pub(crate) async fn unstake(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "unstake")?;
+    at_tip.reached().await?;
 
     let shared = {
         let state = tenants.lock().await;
@@ -239,8 +245,10 @@ pub(crate) async fn unstake(
 pub(crate) async fn collect_unstaked(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "collect_unstaked")?;
+    at_tip.reached().await?;
 
     let shared = require_open_engine(tenants).await?;
     let outcome = StakeFacade::collect_unstaked(shared).await?;

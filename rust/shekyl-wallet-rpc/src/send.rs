@@ -20,7 +20,7 @@ use shekyl_units::AtomicUnitsString;
 use crate::error::WalletRpcError;
 use crate::params::{parse_hex32, parse_required_object, parse_rid};
 use crate::project::{pending_tx_result, submit_pending_tx_result, tx_alarm_view};
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{AbandonTxResult, DiscardPendingTxResult, TransferState};
 
 /// One recipient in `build_pending_tx` params. `rid` is the contract's
@@ -71,6 +71,7 @@ struct TxResendParams {
 pub(crate) async fn build_pending_tx(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: BuildPendingTxParams = parse_required_object(params, "build_pending_tx")?;
     if p.recipients.is_empty() {
@@ -93,6 +94,7 @@ pub(crate) async fn build_pending_tx(
         priority: p.priority,
     };
 
+    at_tip.reached().await?;
     let shared = require_open_engine(tenants).await?;
     // W-B step 1: build runs under a *read* lock — the slow FCMP++
     // assembly lives inside `LocalPendingTx`'s interior mutability behind

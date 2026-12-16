@@ -342,6 +342,43 @@ pub(crate) async fn require_open_engine(
     state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)
 }
 
+/// The catch-up gate (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), handed by
+/// [`crate::handlers::dispatch`] to each method that answers from chain
+/// state. The method reads and checks its params first, so a malformed
+/// request is refused for its shape whatever the wallet's state, then
+/// passes the gate before it reads any tenant state. A handler given the
+/// gate that never passes it leaves the gate unused, which the workspace's
+/// lints refuse.
+pub(crate) enum AtTip<'a> {
+    /// The gate for a request on these tenants.
+    Gate(&'a tokio::sync::Mutex<TenantState>),
+    /// A unit test of a handler's own refusals, run with no daemon behind
+    /// it: the gate is not under test and passes.
+    #[cfg(test)]
+    NotUnderTest,
+}
+
+impl<'a> AtTip<'a> {
+    /// The gate for a request on `tenants`.
+    pub(crate) fn new(tenants: &'a tokio::sync::Mutex<TenantState>) -> Self {
+        Self::Gate(tenants)
+    }
+
+    /// Pass the gate: the open wallet answers at the daemon's tip, waiting
+    /// on the sync leg when it is within the bound. Otherwise the request is
+    /// refused as behind, or for the daemon (syncing, unreachable), or as
+    /// stopped once the server starts stopping.
+    pub(crate) async fn reached(self) -> Result<(), WalletRpcError> {
+        let tenants = match self {
+            Self::Gate(tenants) => tenants,
+            #[cfg(test)]
+            Self::NotUnderTest => return Ok(()),
+        };
+        let engine = require_open_engine(tenants).await?;
+        until_stopping(tenants, shekyl_engine_core::Engine::answer_at_tip(&engine)).await
+    }
+}
+
 /// Run `wait`, a request's wait on the sync leg, until it ends or the server
 /// starts stopping, whichever is first; the stop ends it as
 /// [`WalletRpcError::RefreshCancelled`].

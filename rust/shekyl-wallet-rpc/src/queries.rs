@@ -23,7 +23,7 @@ use crate::project::{
     outgoing_transfer_view, parse_lookup_id, transfer_state, transfer_view, TransferLookupId,
     LOOKUP_ID_GRAMMAR,
 };
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     capability_mode_str, GetHeightResult, GetPrimaryAddressResult, GetTransferByIdResult,
     GetTransfersResult, GetWalletInfoResult, ReceiveAttributionFilter, TransferDirection,
@@ -188,8 +188,10 @@ struct GetTransferByIdParams {
 pub(crate) async fn get_balance(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "get_balance")?;
+    at_tip.reached().await?;
     let engine = require_open_engine(tenants).await?;
     let engine = engine.read().await;
     // The engine owns the snapshot-then-read choreography and the
@@ -320,6 +322,7 @@ pub(crate) async fn get_wallet_info(
 pub(crate) async fn get_transfers(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let filters: GetTransfersParams = parse_optional_object(params, "get_transfers")?;
     let since = match filters.since_height {
@@ -329,6 +332,7 @@ pub(crate) async fn get_transfers(
         })?),
     };
 
+    at_tip.reached().await?;
     let engine = require_open_engine(tenants).await?;
     let engine = engine.read().await;
     let ledger = engine.ledger();
@@ -349,6 +353,7 @@ pub(crate) async fn get_transfers(
 pub(crate) async fn get_transfer_by_id(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: GetTransferByIdParams = parse_required_object(params, "get_transfer_by_id")?;
 
@@ -359,6 +364,7 @@ pub(crate) async fn get_transfer_by_id(
     let lookup = parse_lookup_id(&p.id)
         .ok_or_else(|| WalletRpcError::InvalidParams(LOOKUP_ID_GRAMMAR.to_owned()))?;
 
+    at_tip.reached().await?;
     let engine = require_open_engine(tenants).await?;
     let engine = engine.read().await;
     let ledger = engine.ledger();

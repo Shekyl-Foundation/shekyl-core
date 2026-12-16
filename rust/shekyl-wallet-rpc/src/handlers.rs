@@ -9,13 +9,12 @@
 
 use serde_json::Value;
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
-use shekyl_engine_core::Engine;
 
 use crate::error::WalletRpcError;
 use crate::fees;
 use crate::lifecycle;
 use crate::message_signing;
-use crate::method::{Gate, Method};
+use crate::method::Method;
 use crate::notes;
 use crate::proofs;
 use crate::queries;
@@ -25,16 +24,18 @@ use crate::shard_view;
 use crate::staking;
 use crate::staking_actions;
 use crate::sync;
-use crate::tenant::{require_open_engine, until_stopping, TenantState};
+use crate::tenant::{AtTip, TenantState};
 use crate::types::{GetVersionResult, API_VERSION};
 use crate::VERSION;
 
 /// Dispatch a validated JSON-RPC method call.
 ///
-/// A method that answers from chain state ([`Gate::AtTip`]) first meets the
-/// catch-up gate (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the wallet answers
-/// at the node's tip, waits on the sync leg when it is within the bound,
-/// and otherwise refuses as behind; a syncing or unreachable node refuses.
+/// A method that answers from chain state (the `gate: AT_TIP` rows of the
+/// contract's method registry, and [`Method`]'s table) is handed the
+/// catch-up gate, [`AtTip`] (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), which it
+/// passes once its params are read: the wallet answers at the node's tip,
+/// waits on the sync leg when it is within the bound, and otherwise refuses
+/// as behind; a syncing or unreachable node refuses.
 pub async fn dispatch(
     tenants: &tokio::sync::Mutex<TenantState>,
     method: &str,
@@ -52,10 +53,6 @@ pub async fn dispatch(
             },
         );
     };
-    if method.gate() == Gate::AtTip {
-        let engine = require_open_engine(tenants).await?;
-        until_stopping(tenants, Engine::answer_at_tip(&engine)).await?;
-    }
     // Single routing table: [`Method`] → leaf handler, with no catch-all,
     // so a method in the table without a handler does not compile.
     match method {
@@ -65,16 +62,20 @@ pub async fn dispatch(
         Method::OpenWallet => lifecycle::open_wallet(tenants, params).await,
         Method::CloseWallet => lifecycle::close_wallet(tenants, params).await,
         Method::ChangePassword => lifecycle::change_password(tenants, params).await,
-        Method::GetBalance => queries::get_balance(tenants, params).await,
+        Method::GetBalance => queries::get_balance(tenants, params, AtTip::new(tenants)).await,
         Method::GetPrimaryAddress => queries::get_primary_address(tenants, params).await,
         Method::GetWalletInfo => queries::get_wallet_info(tenants, params).await,
-        Method::GetTransfers => queries::get_transfers(tenants, params).await,
-        Method::GetTransferById => queries::get_transfer_by_id(tenants, params).await,
+        Method::GetTransfers => queries::get_transfers(tenants, params, AtTip::new(tenants)).await,
+        Method::GetTransferById => {
+            queries::get_transfer_by_id(tenants, params, AtTip::new(tenants)).await
+        }
         Method::GetHeight => queries::get_height(tenants, params).await,
         Method::Refresh => sync::refresh(tenants, params).await,
         Method::RescanBlockchain => sync::rescan_blockchain(tenants, params).await,
-        Method::BuildPendingTx => send::build_pending_tx(tenants, params).await,
-        Method::Stake => lifecycle::stake(tenants, params).await,
+        Method::BuildPendingTx => {
+            send::build_pending_tx(tenants, params, AtTip::new(tenants)).await
+        }
+        Method::Stake => lifecycle::stake(tenants, params, AtTip::new(tenants)).await,
         Method::SubmitPendingTx => send::submit_pending_tx(tenants, params).await,
         Method::DiscardPendingTx => send::discard_pending_tx(tenants, params).await,
         Method::AbandonTx => send::abandon_tx(tenants, params).await,
@@ -93,9 +94,13 @@ pub async fn dispatch(
         Method::GetDefaultFeePriority => fees::get_default_fee_priority(tenants, params).await,
         // WI-RPC-1 staking reads (authoritative pscan/pending aggregation —
         // never the `bonded_slots` hint).
-        Method::GetStakedBalance => staking::get_staked_balance(tenants, params).await,
-        Method::GetStakedOutputs => staking::get_staked_outputs(tenants, params).await,
-        Method::StakingInfo => staking::staking_info(tenants, params).await,
+        Method::GetStakedBalance => {
+            staking::get_staked_balance(tenants, params, AtTip::new(tenants)).await
+        }
+        Method::GetStakedOutputs => {
+            staking::get_staked_outputs(tenants, params, AtTip::new(tenants)).await
+        }
+        Method::StakingInfo => staking::staking_info(tenants, params, AtTip::new(tenants)).await,
         Method::ShardAlarm => staking::shard_alarm(tenants, params).await,
         // OA-1: the wallet's operator alarm board, and acknowledging a fault
         // whose condition cleared while its damage stands.
@@ -105,10 +110,14 @@ pub async fn dispatch(
         }
         // WI-RPC-5 archival principal staking actions + PR-C exit pair.
         // `unstake` / `collect_unstaked` shipped; the wire never names a slot.
-        Method::GetDrainBalance => staking_actions::get_drain_balance(tenants, params).await,
-        Method::Drain => staking_actions::drain(tenants, params).await,
-        Method::Unstake => staking_actions::unstake(tenants, params).await,
-        Method::CollectUnstaked => staking_actions::collect_unstaked(tenants, params).await,
+        Method::GetDrainBalance => {
+            staking_actions::get_drain_balance(tenants, params, AtTip::new(tenants)).await
+        }
+        Method::Drain => staking_actions::drain(tenants, params, AtTip::new(tenants)).await,
+        Method::Unstake => staking_actions::unstake(tenants, params, AtTip::new(tenants)).await,
+        Method::CollectUnstaked => {
+            staking_actions::collect_unstaked(tenants, params, AtTip::new(tenants)).await
+        }
         // WR-Q2: clear the active persona's last staking ending of a kind.
         Method::AcknowledgeStakingOutcome => {
             staking_actions::acknowledge_staking_outcome(tenants, params).await
@@ -116,9 +125,11 @@ pub async fn dispatch(
         // WI-RPC-3 proofs. The `get_*` pair requires an open wallet; the
         // `check_*` pair is WALLET-LESS by contract (a verifier checks
         // someone else's proof against the chain).
-        Method::GetTxProof => proofs::get_tx_proof(tenants, params).await,
+        Method::GetTxProof => proofs::get_tx_proof(tenants, params, AtTip::new(tenants)).await,
         Method::CheckTxProof => proofs::check_tx_proof(tenants, params).await,
-        Method::GetReserveProof => proofs::get_reserve_proof(tenants, params).await,
+        Method::GetReserveProof => {
+            proofs::get_reserve_proof(tenants, params, AtTip::new(tenants)).await
+        }
         Method::CheckReserveProof => proofs::check_reserve_proof(tenants, params).await,
         // PR-SM-2 message signing. `sign_message` requires the open
         // wallet; `verify_message` is SESSION-LESS by contract (SM-R-6) —

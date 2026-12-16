@@ -41,6 +41,7 @@ use tokio::sync::{watch, Notify, RwLock};
 use crate::engine::daemon::synced_chain_facts::fetch_synced_chain_facts;
 use crate::engine::error::{IoError, RefreshError};
 use crate::engine::refresh::{RefreshSlot, RefreshSummary};
+use crate::engine::scan_floor::ScanStartFloorProvider;
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
@@ -400,6 +401,16 @@ pub(crate) fn scanned_count(synced: Option<BlockHeight>) -> ChainCount {
     })
 }
 
+/// The wallet's place on the chain as the gate counts it: the blocks it
+/// has scanned, or its birthday floor while that is higher. The blocks
+/// below the floor hold nothing the wallet owns, so they count as accounted
+/// for without a scan; the leg's first pass anchors the tip at
+/// `floor - 1` (`scan_floor.rs`). A wallet restored with a birthday at the
+/// node's tip is at the tip the moment it opens, not a whole chain behind.
+pub(crate) fn wallet_position(synced: Option<BlockHeight>, floor: BlockHeight) -> ChainCount {
+    scanned_count(synced).max(ChainCount::from_next_height(floor))
+}
+
 /// The node's tip, read as every request here reads it: only from a node
 /// that says it is synchronized.
 async fn node_tip<D: DaemonEngine>(daemon: &D) -> Result<ChainCount, TipRefusal> {
@@ -458,10 +469,24 @@ where
         node_tip(&daemon).await.map_err(RescanFailure::Refused)?;
         port.request_rescan().await
     }
+}
 
+// `private_bounds`: as above.
+#[allow(private_bounds)]
+impl<S, D, E, R, P, F> Engine<S, D, LocalLedger, E, R, P, F>
+where
+    S: EngineSignerKind,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine + ScanStartFloorProvider,
+    P: PendingTxEngine,
+    F: PersistenceEngine,
+{
     /// The gate in front of every call that answers from chain state.
     ///
-    /// A wallet at the node's tip passes. One behind by no more than
+    /// The wallet's place is [`wallet_position`]: what it has scanned, or
+    /// its birthday floor until a scan passes it. A wallet at the node's tip
+    /// passes. One behind by no more than
     /// [`wait_bound`] waits on the leg to reach the tip, then passes, so
     /// whatever the call counts, it counts from the caught-up height. One
     /// further behind refuses as [`TipRefusal::Behind`].
@@ -476,7 +501,13 @@ where
             (engine.daemon.clone(), engine.scanner.port().clone())
         };
         let node_height = node_tip(&daemon).await?;
-        let wallet_height = scanned_count(self_arc.read().await.ledger.synced_height());
+        let wallet_height = {
+            let engine = self_arc.read().await;
+            wallet_position(
+                engine.ledger.synced_height(),
+                engine.refresh.scan_start_floor(),
+            )
+        };
         let blocks_behind = node_height.saturating_sub(wallet_height);
         if blocks_behind == BlockCount::ZERO {
             return Ok(());

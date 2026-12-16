@@ -34,7 +34,7 @@ use shekyl_wallet_contract::{
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, require_empty_object};
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AtomicUnitsString, GetStakedBalanceResult, GetStakedOutputsResult, InFlightEntry,
     StakedOutputView, StakingInfoResult, StakingOutcomeEntry,
@@ -52,8 +52,10 @@ struct GetStakedOutputsParams {
 pub(crate) async fn get_staked_balance(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "get_staked_balance")?;
+    at_tip.reached().await?;
     let view = read_view(tenants).await?;
     serde_json::to_value(balance_result(&view))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_staked_balance: {e}")))
@@ -62,8 +64,10 @@ pub(crate) async fn get_staked_balance(
 pub(crate) async fn get_staked_outputs(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: GetStakedOutputsParams = parse_optional_object(params, "get_staked_outputs")?;
+    at_tip.reached().await?;
     let view = read_view(tenants).await?;
     let result = GetStakedOutputsResult {
         staked_outputs: view.outputs.iter().map(staked_output_view).collect(),
@@ -94,8 +98,10 @@ pub(crate) async fn shard_alarm(
 pub(crate) async fn staking_info(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "staking_info")?;
+    at_tip.reached().await?;
     let (view, serving) = read_view_with_serving(tenants).await?;
     serde_json::to_value(staking_info_result(&view, serving))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize staking_info: {e}")))

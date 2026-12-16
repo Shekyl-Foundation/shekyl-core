@@ -11,7 +11,12 @@
 //! catch-all, so a method in the table with no handler does not compile
 //! either.
 
-/// Whether a method answers from chain state, and so meets the gate.
+/// Whether a method answers from chain state, and so meets the gate. The
+/// column states the contract; the handlers carry it, each gated one taking
+/// [`crate::tenant::AtTip`] from [`crate::handlers::dispatch`], and the
+/// service test `http_catch_up_gate` holds every `AT_TIP` row to a refusal
+/// while the wallet is behind.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gate {
     /// The method answers from the wallet's view of the chain: balance,
@@ -55,6 +60,7 @@ macro_rules! methods {
             }
 
             /// Whether the method meets the catch-up gate.
+            #[cfg(test)]
             pub(crate) const fn gate(self) -> Gate {
                 match self {
                     $(Self::$variant => Gate::$gate,)*

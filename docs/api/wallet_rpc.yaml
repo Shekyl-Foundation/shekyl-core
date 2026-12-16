@@ -792,9 +792,11 @@ info:
   # reset, and rescan. Both refuse at once on an unreachable (-29201) or
   # synchronizing (-29229) daemon. A server stop ends a waiting call with
   # -29204 REFRESH_CANCELLED. -29200 REFRESH_IN_PROGRESS is retired, never
-  # reused: with one scanner there is no second refresh to refuse. The
-  # gate runs before a method reads its parameters, so a gated call with
-  # bad parameters can answer a gate refusal first. api_version stays 1.
+  # reused: with one scanner there is no second refresh to refuse. A
+  # gated method reads and checks its parameters first, so a malformed call
+  # is refused -32602 whatever the wallet's state, and meets the gate after.
+  # The wallet's height at the gate counts its restore height: a wallet
+  # restored at the daemon's tip answers at once. api_version stays 1.
   version: 0.41.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the

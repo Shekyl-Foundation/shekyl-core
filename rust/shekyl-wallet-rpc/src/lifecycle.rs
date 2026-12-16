@@ -30,7 +30,9 @@ use zeroize::Zeroizing;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_required_object, require_empty_object};
-use crate::tenant::{require_open_engine, DaemonTarget, OpenTasks, SharedEngine, TenantState};
+use crate::tenant::{
+    require_open_engine, AtTip, DaemonTarget, OpenTasks, SharedEngine, TenantState,
+};
 use crate::types::{capability_mode_str, WalletHandle};
 
 /// Params for `create_wallet`.
@@ -783,6 +785,7 @@ enum StakePostureParam {
 pub(crate) async fn stake(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: StakeParams = parse_required_object(params, "stake")?;
     // Same password hand-off as create/open/change_password: consume the
@@ -805,6 +808,10 @@ pub(crate) async fn stake(
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
         }
     };
+
+    // The catch-up gate, after the terms: an unacknowledged request costs
+    // nothing, not even a wait on the sync leg.
+    at_tip.reached().await?;
 
     // Inspect the open tenant: the slot is always the engine's monotone
     // cursor (the user never names a slot, rule 81). The tenant lock is held
@@ -1138,7 +1145,7 @@ mod tests {
         close_wallet, create_wallet, open_wallet, restore_wallet, stake, take_and_close_tenant,
     };
     use crate::error::WalletRpcErrorCode;
-    use crate::tenant::TenantState;
+    use crate::tenant::{AtTip, TenantState};
 
     /// A stake amount for the tests that refuse before the amount is weighed.
     const STAKE: &str = "1000000000000";
@@ -1405,9 +1412,13 @@ mod tests {
         let tenants = tenants_in(dir.path());
 
         // Not open yet: WalletNotOpen.
-        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
-            .await
-            .expect_err("no wallet open");
+        let err = stake(
+            &tenants,
+            &json!({ "amount": STAKE, "password": "pw" }),
+            AtTip::new(&tenants),
+        )
+        .await
+        .expect_err("no wallet open");
         assert!(matches!(err, crate::error::WalletRpcError::WalletNotOpen));
 
         create_wallet(
@@ -1419,16 +1430,22 @@ mod tests {
         .expect("create");
 
         // Param shape: the amount and the password are required.
-        let err = stake(&tenants, &json!({})).await.expect_err("params");
+        let err = stake(&tenants, &json!({}), AtTip::new(&tenants))
+            .await
+            .expect_err("params");
         assert!(matches!(
             err,
             crate::error::WalletRpcError::InvalidParams(_)
         ));
 
         // The real call: intent dance + the W1-clean posture refusal.
-        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
-            .await
-            .expect_err("market staking has no shard assignment yet");
+        let err = stake(
+            &tenants,
+            &json!({ "amount": STAKE, "password": "pw" }),
+            AtTip::NotUnderTest,
+        )
+        .await
+        .expect_err("market staking has no shard assignment yet");
         assert!(
             matches!(err, crate::error::WalletRpcError::StakeNoShardsAvailable),
             "got {err:?}"
@@ -1449,9 +1466,13 @@ mod tests {
 
         // Retry: the continue path (actor resident + scan parked, no
         // reopen) — same clean outcome, still nothing durable.
-        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
-            .await
-            .expect_err("retry fails identically");
+        let err = stake(
+            &tenants,
+            &json!({ "amount": STAKE, "password": "pw" }),
+            AtTip::NotUnderTest,
+        )
+        .await
+        .expect_err("retry fails identically");
         assert!(matches!(
             err,
             crate::error::WalletRpcError::StakeNoShardsAvailable
@@ -1482,6 +1503,7 @@ mod tests {
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw", "posture": "support_complete_tree" }),
+            AtTip::NotUnderTest,
         )
         .await
         .expect_err("the foundation posture is unreachable without the acknowledgment");
@@ -1548,6 +1570,7 @@ mod tests {
                 "posture": "support_complete_tree",
                 "acknowledge_non_earning_unbounded": true
             }),
+            AtTip::NotUnderTest,
         )
         .await
         .expect_err("the unreachable daemon refuses pre-persist");
@@ -1592,12 +1615,17 @@ mod tests {
         let explicit = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw", "posture": "market" }),
+            AtTip::NotUnderTest,
         )
         .await
         .expect_err("market has no shard assignment yet");
-        let absent = stake(&tenants, &json!({ "amount": STAKE, "password": "pw" }))
-            .await
-            .expect_err("and neither does the default");
+        let absent = stake(
+            &tenants,
+            &json!({ "amount": STAKE, "password": "pw" }),
+            AtTip::NotUnderTest,
+        )
+        .await
+        .expect_err("and neither does the default");
         assert!(matches!(
             explicit,
             crate::error::WalletRpcError::StakeNoShardsAvailable
@@ -1829,9 +1857,13 @@ mod tests {
         .await
         .expect("create");
 
-        let err = stake(&tenants, &json!({ "amount": STAKE, "password": "wrong" }))
-            .await
-            .expect_err("wrong password refuses");
+        let err = stake(
+            &tenants,
+            &json!({ "amount": STAKE, "password": "wrong" }),
+            AtTip::NotUnderTest,
+        )
+        .await
+        .expect_err("wrong password refuses");
         assert!(
             matches!(err, crate::error::WalletRpcError::InvalidPassword),
             "got {err:?}"

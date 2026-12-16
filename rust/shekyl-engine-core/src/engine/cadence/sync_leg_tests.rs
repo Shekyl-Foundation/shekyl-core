@@ -61,10 +61,16 @@ struct Rig {
 
 impl Rig {
     async fn new(served: &[ScannableBlock]) -> Self {
+        Self::restored_at(served, 0).await
+    }
+
+    /// [`Self::new`] for a wallet restored with its birthday at `floor`.
+    async fn restored_at(served: &[ScannableBlock], floor: u32) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let creds = test_creds();
         let base = dir.path().join("wallet");
-        let params = EngineCreateParams::for_test_full(&base, &creds, &WALLET_SEED);
+        let mut params = EngineCreateParams::for_test_full(&base, &creds, &WALLET_SEED);
+        params.restore_height_hint = floor;
         let daemon = TestDaemon::with_seed_and_chain(DAEMON_SEED, served.to_vec());
         let engine = Engine::<SoloSigner>::create(params, dummy_daemon())
             .expect("create the wallet")
@@ -100,6 +106,21 @@ async fn within<T>(what: &str, wait: impl std::future::Future<Output = T>) -> T 
     tokio::time::timeout(WITHIN, wait)
         .await
         .unwrap_or_else(|_| panic!("{what} did not end within {WITHIN:?}"))
+}
+
+/// A wallet restored with its birthday at the daemon's tip owns nothing
+/// below it, so it is at the tip the moment it opens: it answers at once,
+/// before any pass has run, not refused as a whole chain behind. Red edit:
+/// count only the scanned blocks in `wallet_position`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wallet_restored_at_the_tip_answers_before_any_pass() {
+    const COUNT: u32 = 15;
+    let rig = Rig::restored_at(&linear_chain(COUNT.into()), COUNT).await;
+    assert_eq!(rig.wallet_count().await, 0, "nothing is scanned yet");
+
+    let gate = within("the gate", Engine::answer_at_tip(&rig.engine)).await;
+    assert!(gate.is_ok(), "{gate:?}");
+    assert_eq!(rig.wallet_count().await, 0, "the gate waited on no pass");
 }
 
 /// The gate takes its tip only from a daemon that says it is synchronized
