@@ -48,8 +48,9 @@
 //!    at attempt end).
 //! 4. **Cancellation checkpoint 3** (pre-scan) — observed before
 //!    the per-block scan loop begins.
-//! 5. **Per-block scan loop** — for each height in
-//!    `(snapshot.synced_height + 1)..tip`:
+//! 5. **Per-block scan loop** — for each height from
+//!    [`LedgerSnapshot::next_scan_height`] (genesis when nothing is
+//!    scanned) up to the tip:
 //!    - per-attempt [`EmitState`] resets per-block emission
 //!      counters at the block boundary;
 //!    - [`fetch_block_with_retry`] fetches the block;

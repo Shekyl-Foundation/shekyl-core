@@ -416,6 +416,77 @@ async fn intra_attempt_reorg_is_detected_and_rewound() {
     );
 }
 
+/// An intra-attempt reorg on a wallet that has scanned nothing restarts
+/// the attempt at genesis. With no persisted window there is no fork to
+/// walk and nothing for the merge to rewind: the divergence lies in the
+/// attempt's own blocks, so the result carries no rewind and the post-reorg
+/// chain from block 0, never a splice of the two.
+///
+/// Red edit: restart at the detection height instead of genesis (`h` for
+/// the no-tip arm's `scan_start` in `produce_scan_result`) and the rescan
+/// starts above the fork: the result is not the post-reorg chain from
+/// genesis.
+#[tokio::test(start_paused = true)]
+async fn intra_attempt_reorg_with_nothing_scanned_restarts_at_genesis() {
+    const TIP: u64 = 8;
+    const FORK: u64 = 3; // first divergent height
+    const TRIGGER: u64 = 4; // daemon reorgs right after serving this fetch
+
+    let blob = rederive_account(&PROPERTY_TEST_MASTER_SEED, Network::Regtest)
+        .expect("rederive_account against a regtest master seed");
+    let vm = ViewMaterial::try_from_keys(&blob)
+        .expect("ViewMaterial::try_from_keys against deterministic test blob");
+    let refresh = LocalRefresh::new(vm, shekyl_types::BlockHeight::ZERO);
+
+    let chain_a = linear_chain(TIP);
+    let tail_b = divergent_tail(&chain_a, FORK, TIP);
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
+    daemon.replace_chain_after_fetch(TRIGGER, FORK, tail_b.clone());
+
+    let sink = AssertionSink::new();
+    let (progress_tx, _progress_rx) = fresh_progress_channel();
+    let result = refresh
+        .produce_scan_result(
+            empty_snapshot(),
+            &daemon,
+            RefreshOptions::default(),
+            CancellationToken::new(),
+            progress_tx,
+            &sink,
+        )
+        .await
+        .expect("straddled scan from genesis completes");
+
+    assert_eq!(
+        result.reorg_rewind, None,
+        "nothing was persisted, so there is nothing to rewind"
+    );
+    assert_eq!(
+        result.processed_height_range,
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(TIP),
+        "the attempt covers the chain from genesis"
+    );
+    assert_eq!(result.parent_hash, None, "genesis has no parent");
+    let expected: Vec<(shekyl_types::BlockHeight, BlockHash)> = (0..FORK)
+        .map(|h| {
+            (
+                shekyl_types::BlockHeight::from_raw(h),
+                chain_a[usize::try_from(h).unwrap()].block.hash(),
+            )
+        })
+        .chain((FORK..TIP).map(|h| {
+            (
+                shekyl_types::BlockHeight::from_raw(h),
+                tail_b[usize::try_from(h - FORK).unwrap()].block.hash(),
+            )
+        }))
+        .collect();
+    assert_eq!(
+        result.block_hashes, expected,
+        "the result is the post-reorg chain from genesis, never a torn splice"
+    );
+}
+
 /// The seam case: an intra-attempt reorg whose fork sits at **exactly**
 /// `synced_height` — the boundary between the two expected-parent
 /// lookups (running tail owns heights > `synced_height`, the persisted
