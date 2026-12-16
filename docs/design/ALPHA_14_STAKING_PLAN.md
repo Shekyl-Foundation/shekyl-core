@@ -55,7 +55,7 @@ Twenty-four pieces of work are ruled and unbuilt. Three of them change consensus
 | Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | Staking service on Windows: the per-user scheduled task | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
-| Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake timing and their three FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
+| Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake closure and their FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
 
 Two alpha.13 bugs block staking. One fix has merged and one is owed:
 
@@ -71,16 +71,17 @@ The fee on each transaction's own weight (the P-lane fee ruling of 2026-11-23) h
 
 ## Open design rounds
 
-Four questions are still unruled, and staking is not complete until each one is. None of them changes consensus.
+Three questions are still unruled, and staking is not complete until each one is. None of them changes consensus.
 
 | Question | Where it stands | Why staking needs it | Owner |
 | --- | --- | --- | --- |
 | **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
 | **SWR-Q5: what a user is told when a staking wallet is closed** | Open; SWR-Q1…SWR-Q4 ruled | SL-D19 depends on which open can send a funding | `STAKING_WALLET_RESTART.md` |
-| **Restake size match** | Open; the timing leg ruled 2026-12-16 | A restake that commits the same storage bonds the same number of shards, so persona A’s release and persona B’s post can match by size | `ARCHIVAL_FIREWALL_GATE6.md` §12.5 (FOLLOWUPS) |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
 
-Restake timing is ruled (2026-12-16, `ARCHIVAL_FIREWALL_GATE6.md` §12.5), and the F-D4 row is narrowed to the size match above. A restake is an unstake of persona A and a new stake that makes persona B. A’s release waits out its cooldown, and B’s bond post waits for its gather and its own delay draw, so the gap between the two public events is never consistent. What could still link A and B is the shard set itself: the default draw is random and picks a different set, and a list the user names again is the user’s choice.
+Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHIVAL_FIREWALL_GATE6.md` §12.5, and its FOLLOWUPS row is removed). A restake is an unstake of persona A and a new stake that makes persona B. A’s release waits out its cooldown, and B’s bond post waits for its gather and its own delay draw, so the gap between the two public events is never consistent. What could still link A and B is the shard set itself: the default draw is random and picks a different set, and a list the user names again is the user’s choice.
+
+A size match is closed too: many bonds share a shard count, the most it could link is one persona to another and never to the Principal, and a user who wants no match can stake a different amount.
 
 A separate staking service holding only persona keys (Rick, 2026-12-14) is exploratory, has no identifier and is not part of alpha.14.
 
@@ -100,9 +101,7 @@ The earliest alpha.14 cut is late January 2027. Genesis was 2026-12-15, and an e
 
 A shard closes every 3,000,000 archival bytes, so a quiet chain closes few. Without a traffic source the pre-cut walk can find no old shard to fetch, and it slips by an epoch for each epoch that closed none.
 
-The development build that runs the pre-cut walk keeps alpha.13’s claim and release rules in its daemon. With SL-D13’s rules it would refuse the first alpha.13 release on the chain, the single-stake walk’s own or an outside staker’s, and leave the testnet. Whether the seeds need that build to serve the handoff’s fetch is read at the handoff’s build.
-
-The alpha.14 testnet needs its own traffic source from its genesis, for the same reason as alpha.13’s.
+The testnet is wiped whenever a test needs it. The one cost to weigh: the pre-cut walk needs shards two epochs old, so a wipe of the alpha.13 chain before that walk finishes restarts the 28-day wait. The alpha.14 testnet needs its own traffic source from its genesis.
 
 Three things gate the alpha.14 cut beyond the build: the local walk, the pre-cut market walk and the embargo derivation (FOLLOWUPS). If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
 
@@ -110,7 +109,38 @@ Three things gate the alpha.14 cut beyond the build: the local walk, the pre-cut
 
 All four tracks can start now; the cut waits for the last of them. SV-Q7 goes first among the design rounds, because every restake passes through it.
 
-*Diagram: Four tracks converge on the alpha.14 cut (alpha.14 staking work · four tracks, one cut)*
+```mermaid
+flowchart TB
+  subgraph design["Design rounds"]
+    direction LR
+    svq7["SV-Q7<br/>gap after A's onion drops"]
+    exitview["Exit readiness<br/>wire ruling for CEN-J16"]
+    swr["SWR-Q5<br/>what a closed wallet says"]
+  end
+  subgraph wallet["Wallet"]
+    direction LR
+    ways["Three ways in<br/>storage, amount or list"] --> gather["Gather, then fund<br/>cancel, unstake, one drain"] --> delayed["Delayed funding<br/>confirmed at next login"]
+  end
+  subgraph consensus["Consensus and daemon"]
+    direction LR
+    claim["Claim and release<br/>mint fee, fixed shapes"]
+    handoff["Shard handoff<br/>served_count may be null"]
+    fee["Standard fee tier<br/>every persona transaction"]
+  end
+  subgraph chain["Chain and sim"]
+    direction LR
+    measure["Seeds measure serving<br/>bytes per shard, per epoch"] --> abs["Bond sizing runs<br/>sim gaps, then pricing"]
+    age["Chain two epochs old<br/>about 28 days, then walk"]
+  end
+  swr --> delayed
+  handoff --> gather
+  cut[["Alpha.14 cut<br/>gates: local Chain L walk, pre-cut testnet walk, embargo derivation"]]
+  design --> cut
+  wallet --> cut
+  consensus --> cut
+  abs --> cut
+  age --> cut
+```
 
 Arrows mark real dependencies: the handoff feeds the gather, SWR-Q5 decides who sends a delayed funding, and the serving measurement feeds the bond-sizing runs. The other boxes have no dependency on each other and can run side by side.
 
