@@ -441,6 +441,13 @@ FunctionEnd
 ; (shekyl-service-install's `Plan::command_line`).
 !macro RefuseServiceElsewhere net
   StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+  ; The removal names its network, as the CLI's own commands do; without
+  ; it, the command is mainnet's service.
+  !if "${net}" == "mainnet"
+    StrCpy $R5 "shekyl-cli service daemon remove"
+  !else
+    StrCpy $R5 "shekyl-cli --network ${net} service daemon remove"
+  !endif
   Call ServiceState
   ${If} $SvcState > 0
     ReadRegStr $R1 HKLM "SYSTEM\CurrentControlSet\Services\$SvcName" "ImagePath"
@@ -448,7 +455,7 @@ FunctionEnd
     StrLen $R3 $R2
     StrCpy $R4 $R1 $R3
     ${If} $R4 != $R2
-      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName runs$\r$\n$\r$\n$R1$\r$\n$\r$\nand not the shekyld.exe in $INSTDIR, where this installer puts Shekyl, so nothing was changed. Remove that service with the shekyl-cli.exe beside its shekyld.exe (shekyl-cli service daemon remove), then run the installer again." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName runs$\r$\n$\r$\n$R1$\r$\n$\r$\nand not the shekyld.exe in $INSTDIR, where this installer puts Shekyl, so nothing was changed. Remove that service with the shekyl-cli.exe beside its shekyld.exe ($R5), then run the installer again." /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
