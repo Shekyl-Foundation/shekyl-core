@@ -397,9 +397,11 @@ FunctionEnd
 ; A folder outside Program Files may be writable by other accounts, who
 ; could then replace Shekyl's programs, including ones the installer and
 ; uninstaller run as an administrator. The operator is warned once, before
-; anything is extracted, and may go on; a silent install goes on and logs
-; it (Rick, 2026-12-16). Program Files' own permissions let only
-; administrators write there.
+; anything is extracted, and may go on; a silent install goes on. Either
+; writes the warning to ${SETUP_LOG} (Rick, 2026-12-16). Program Files' own
+; permissions let only administrators write there.
+; The install's warnings, in the install folder; the uninstaller deletes it.
+!define SETUP_LOG "setup.log"
 !define OUTSIDE_WARNING "Other accounts on this computer may be able to replace Shekyl's programs in $INSTDIR, including ones the installer and uninstaller run as an administrator. Only administrators can write in Program Files."
 Var OutsideWarned
 
@@ -550,8 +552,6 @@ Page custom ServicePage ServicePageLeave
 !insertmacro MUI_LANGUAGE "English"
 
 ${StrStr}
-${UnStrStr}
-${UnStrRep}
 
 Section "Shekyl Core (required)" SecCore
   SectionIn RO
@@ -567,6 +567,17 @@ Section "Shekyl Core (required)" SecCore
       Abort
       outside_kept:
     ${EndIf}
+    ; A silent install keeps no details: the warning is also written to
+    ; ${SETUP_LOG}, the log a scripted install reads.
+    CreateDirectory "$INSTDIR"
+    ClearErrors
+    FileOpen $R1 "$INSTDIR\${SETUP_LOG}" w
+    ${IfNot} ${Errors}
+      FileWrite $R1 "${OUTSIDE_WARNING}$\r$\n"
+      FileClose $R1
+    ${EndIf}
+  ${Else}
+    Delete "$INSTDIR\${SETUP_LOG}"
   ${EndIf}
   ; A running service holds shekyld.exe and Tor's binary open: each is
   ; stopped before anything is replaced, and started again at the end.
@@ -652,13 +663,171 @@ Section "Shekyl Core (required)" SecCore
   WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
 
+; The system PATH, read and written through the registry's own calls,
+; in buffers sized to the value. An NSIS string holds 1023 characters: a
+; longer PATH read into one comes back empty, and one near the limit is
+; cut when an entry is appended. Either was then written back as the
+; whole PATH, which wiped the machine's PATH on a Windows host. Here the
+; PATH is never held in an NSIS string. Its entries are split on `;` and
+; matched whole, ignoring case and one trailing backslash, and a PATH
+; that cannot be read is never written. The value keeps its type. A test
+; build may point PATH_ROOT and PATH_KEY at HKCU's copy.
+!ifndef PATH_ROOT
+  !define PATH_ROOT 0x80000002
+!endif
+!ifndef PATH_KEY
+  !define PATH_KEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+!endif
+!define KEY_QUERY_AND_SET 0x0003
+; HWND_BROADCAST and WM_SETTINGCHANGE are WinMessages.nsh's.
+!define SMTO_ABORTIFHUNG 0x0002
+!define PATH_REG_SZ 1
+!define PATH_REG_EXPAND_SZ 2
+Var PathKey
+Var PathType
+; The value, with room for an entry appended to it.
+Var PathBuf
+; The value's entries but $INSTDIR, joined by `;`.
+Var PathOut
+; How many entries are $INSTDIR.
+Var PathFound
+; Why the PATH was not read or written; empty when it was.
+Var PathWhy
+
+!macro PATH_FUNCTIONS un
+; Open the PATH, read it, and walk its entries into $PathFound and
+; $PathOut. Uses $R0-$R8. ${un}ClosePath releases what it took.
+Function ${un}ReadPath
+  StrCpy $PathWhy ""
+  StrCpy $PathKey 0
+  StrCpy $PathBuf 0
+  StrCpy $PathOut 0
+  StrCpy $PathFound 0
+  System::Call 'advapi32::RegOpenKeyExW(p ${PATH_ROOT}, w "${PATH_KEY}", i 0, i ${KEY_QUERY_AND_SET}, *p .R0) i .R1'
+  ${If} $R1 <> 0
+    StrCpy $PathWhy "Windows error $R1"
+    Return
+  ${EndIf}
+  StrCpy $PathKey $R0
+  System::Call 'advapi32::RegQueryValueExW(p $PathKey, w "Path", p 0, *i .R2, p 0, *i .R3) i .R1'
+  ${If} $R1 <> 0
+    StrCpy $PathWhy "Windows error $R1"
+    Return
+  ${EndIf}
+  ${If} $R2 <> ${PATH_REG_SZ}
+  ${AndIf} $R2 <> ${PATH_REG_EXPAND_SZ}
+    StrCpy $PathWhy "it is not a string (type $R2)"
+    Return
+  ${EndIf}
+  StrCpy $PathType $R2
+  ; The value's bytes, then room for ";$INSTDIR" and a terminator.
+  StrLen $R4 $INSTDIR
+  IntOp $R4 $R4 + 2
+  IntOp $R4 $R4 * 2
+  IntOp $R4 $R4 + $R3
+  System::Alloc $R4
+  Pop $PathBuf
+  System::Alloc $R4
+  Pop $PathOut
+  ${If} $PathBuf = 0
+  ${OrIf} $PathOut = 0
+    StrCpy $PathWhy "no memory for it"
+    Return
+  ${EndIf}
+  System::Call 'advapi32::RegQueryValueExW(p $PathKey, w "Path", p 0, *i .R2, p $PathBuf, *iR3R3) i .R1'
+  ${If} $R1 <> 0
+    StrCpy $PathWhy "Windows error $R1"
+    Return
+  ${ElseIf} $R2 <> $PathType
+    StrCpy $PathWhy "its type changed while it was read"
+    Return
+  ${EndIf}
+  ; $R1: the entry; $R2: the `;` after it, or 0; $R7: entries kept.
+  StrCpy $R1 $PathBuf
+  StrCpy $R7 0
+  ${Do}
+    System::Call 'shlwapi::StrChrW(p R1, i 59) p .R2'
+    ${If} $R2 P<> 0
+      System::Call '*$R2(&i2 0)'
+    ${EndIf}
+    System::Call 'kernel32::lstrcpynW(w .R6, p R1, i ${NSIS_MAX_STRLEN})'
+    StrCpy $R8 $R6 1 -1
+    ${If} $R8 == "\"
+      StrCpy $R6 $R6 -1
+    ${EndIf}
+    ${If} $R6 == $INSTDIR
+      IntOp $PathFound $PathFound + 1
+    ${Else}
+      ${If} $R7 > 0
+        System::Call 'kernel32::lstrcatW(p $PathOut, w ";")'
+      ${EndIf}
+      System::Call 'kernel32::lstrcatW(p $PathOut, p R1)'
+      IntOp $R7 $R7 + 1
+    ${EndIf}
+    ${If} $R2 P= 0
+      ${Break}
+    ${EndIf}
+    System::Call '*$R2(&i2 59)'
+    IntPtrOp $R1 $R2 + 2
+  ${Loop}
+FunctionEnd
+
+; Write the string at the pointer on the stack as the PATH, with its type,
+; and tell running programs the environment changed. $PathWhy says why
+; it was not written.
+Function ${un}WritePath
+  Exch $R0
+  System::Call 'kernel32::lstrlenW(p R0) i .R1'
+  IntOp $R1 $R1 + 1
+  IntOp $R1 $R1 * 2
+  System::Call 'advapi32::RegSetValueExW(p $PathKey, w "Path", i 0, i $PathType, p R0, i R1) i .R1'
+  ${If} $R1 <> 0
+    StrCpy $PathWhy "Windows error $R1"
+  ${Else}
+    System::Call 'user32::SendMessageTimeoutW(p ${HWND_BROADCAST}, i ${WM_SETTINGCHANGE}, p 0, w "Environment", i ${SMTO_ABORTIFHUNG}, i 5000, *p .R1)'
+  ${EndIf}
+  Pop $R0
+FunctionEnd
+
+Function ${un}ClosePath
+  ${If} $PathBuf <> 0
+    System::Free $PathBuf
+    StrCpy $PathBuf 0
+  ${EndIf}
+  ${If} $PathOut <> 0
+    System::Free $PathOut
+    StrCpy $PathOut 0
+  ${EndIf}
+  ${If} $PathKey <> 0
+    System::Call 'advapi32::RegCloseKey(p $PathKey)'
+    StrCpy $PathKey 0
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro PATH_FUNCTIONS ""
+!insertmacro PATH_FUNCTIONS "un."
+
 Section "Add to PATH" SecPath
-  ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
-  ${StrStr} $1 $0 $INSTDIR
-  StrCmp $1 "" 0 PathAlreadyPresent
-    StrCpy $0 "$0;$INSTDIR"
-    WriteRegExpandStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" "$0"
-  PathAlreadyPresent:
+  Call ReadPath
+  ${If} $PathWhy != ""
+    DetailPrint "The system PATH was not changed: it could not be read ($PathWhy)."
+  ${ElseIf} $PathFound > 0
+    DetailPrint "$INSTDIR is on the system PATH already."
+  ${Else}
+    System::Call 'kernel32::lstrlenW(p $PathBuf) i .R0'
+    ${If} $R0 > 0
+      System::Call 'kernel32::lstrcatW(p $PathBuf, w ";")'
+    ${EndIf}
+    System::Call 'kernel32::lstrcatW(p $PathBuf, w "$INSTDIR")'
+    Push $PathBuf
+    Call WritePath
+    ${If} $PathWhy != ""
+      DetailPrint "The system PATH was not changed: it could not be written ($PathWhy)."
+    ${Else}
+      DetailPrint "$INSTDIR was added to the system PATH."
+    ${EndIf}
+  ${EndIf}
+  Call ClosePath
 SectionEnd
 
 ; The shortcuts in the Start Menu of the context current at the call.
@@ -945,6 +1114,7 @@ Section "Uninstall"
   Delete "$INSTDIR\shekyl.ico"
   RMDir /r "$INSTDIR\tor"
   RMDir /r "$INSTDIR\tor-licenses"
+  Delete "$INSTDIR\${SETUP_LOG}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
@@ -955,15 +1125,20 @@ Section "Uninstall"
   SetShellVarContext current
   !insertmacro DeleteShortcuts
 
-  ; Remove $INSTDIR from system PATH (handles ";dir", "dir;", and lone "dir")
-  ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
-  ${UnStrStr} $1 $0 $INSTDIR
-  StrCmp $1 "" PathCleanDone
-    ${UnStrRep} $0 $0 ";$INSTDIR" ""
-    ${UnStrRep} $0 $0 "$INSTDIR;" ""
-    ${UnStrRep} $0 $0 "$INSTDIR" ""
-    WriteRegExpandStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" "$0"
-  PathCleanDone:
+  ; Each system PATH entry that is $INSTDIR, with its separator.
+  Call un.ReadPath
+  ${If} $PathWhy != ""
+    DetailPrint "The system PATH was not changed: it could not be read ($PathWhy). Remove $INSTDIR from it by hand."
+  ${ElseIf} $PathFound > 0
+    Push $PathOut
+    Call un.WritePath
+    ${If} $PathWhy != ""
+      DetailPrint "The system PATH was not changed: it could not be written ($PathWhy). Remove $INSTDIR from it by hand."
+    ${Else}
+      DetailPrint "$INSTDIR was removed from the system PATH."
+    ${EndIf}
+  ${EndIf}
+  Call un.ClosePath
 
   DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyld.exe"
   DeleteRegValue HKLM "SOFTWARE\Microsoft\Windows\Windows Error Reporting\ExcludedApplications" "shekyl-cli.exe"

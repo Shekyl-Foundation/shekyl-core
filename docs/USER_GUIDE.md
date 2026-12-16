@@ -413,7 +413,9 @@ upgrade stops each installed node service before it replaces a file, and
 starts again each one that was running. A folder outside Program Files is
 warned of before anything is installed, since other accounts may be able
 to replace Shekyl's programs there; `service daemon install` names such a
-folder the same way, and both go on. It refuses to run over a service
+folder the same way, and both go on; the installer writes the warning
+to `setup.log` in the install folder, which a silent install has no
+other place for. It refuses to run over a service
 another folder's `shekyl-cli` installed, which runs that folder's
 `shekyld.exe`; remove it with that `shekyl-cli` first. The uninstaller removes each one,
 and asks for each network's data directory under `%ProgramData%\shekyl`
