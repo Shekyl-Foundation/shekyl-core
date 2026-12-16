@@ -597,10 +597,13 @@ fn a_failed_install_says_what_it_left() {
     };
     let text = undone.to_string();
     assert!(
-        text.contains(" home was moved aside to home.untrusted-1. bin can be changed by S-1-5-11,"),
+        text.contains(&format!(
+            "\nhome was moved aside to home.untrusted-1.\n{WRITABLE_MEANS}\nbin can be changed \
+             by S-1-5-11.\n"
+        )),
         "{text}"
     );
-    assert!(text.ends_with(" The install was undone."), "{text}");
+    assert!(text.ends_with("\nThe install was undone."), "{text}");
 
     let left = Failed {
         undone: true,

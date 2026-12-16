@@ -405,7 +405,9 @@ and keeps its loopback RPC listeners. On Windows the installer's optional
 `shekyld-<network>` for the network you pick, under its own account, and
 lets in the wallet key whose fingerprint you give; it fills in your own
 key's when the installer runs as you, and the wallet shows it in Settings,
-under Daemon Connection. From an elevated PowerShell the same install is
+under Daemon Connection. What the install says, whether your key was let
+in and the command that lets it in if not, is in the installer's details,
+one line each; a box says how it ended. From an elevated PowerShell the same install is
 `shekyl-cli service daemon install --rpc-client-fingerprint <fingerprint>`
 (add `--network <network>` for any network but mainnet), and
 `shekyl-cli service daemon remove` takes it down, keeping its data. An

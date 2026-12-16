@@ -193,7 +193,7 @@ fn a_fingerprint_already_held_is_enrolled() {
 fn a_stopped_install_names_the_removal_on_its_network() {
     for network in Network::ALL {
         let remove = format!(
-            " Remove it with: {}",
+            "\nRemove it with: {}",
             Command::ServiceDaemonRemove.invocation(network)
         );
         let installed_already = Failed {
@@ -242,8 +242,9 @@ fn a_home_moved_aside_is_said_first() {
 }
 
 /// An install from a folder others can write goes on, and says so before
-/// the rest; it is a success (Rick, 2026-12-16). Red edit: drop the
-/// report's paths from the words, and the operator is not told.
+/// the rest, what that means once and then one path a line; it is a
+/// success (Rick, 2026-12-16). Red edit: drop the report's paths from the
+/// words, and the operator is not told.
 #[test]
 fn an_install_others_can_write_into_goes_on_and_says_so_first() {
     let ended = installed(
@@ -262,11 +263,17 @@ fn an_install_others_can_write_into_goes_on_and_says_so_first() {
     );
     assert_eq!(ended.status, 0);
     let said = ended.result.unwrap();
-    assert!(
-        said.starts_with(r"C:\Shekyl\shekyld.exe can be changed by S-1-5-11, so other accounts"),
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], WRITABLE_MEANS, "{said}");
+    assert_eq!(
+        lines[1], r"C:\Shekyl\shekyld.exe can be changed by S-1-5-11.",
         "{said}"
     );
-    assert!(said.contains("The node runs as the service"), "{said}");
+    assert!(
+        lines[2].starts_with("The node runs as the service"),
+        "{said}"
+    );
+    assert_eq!(lines.len(), 4, "one item a line: {said}");
 }
 
 /// A removal says whether the data went, and whether a service was

@@ -914,28 +914,33 @@ pub struct Failed {
     pub left: Vec<String>,
 }
 
+/// One item per line: an installer shows each line as it comes, and no
+/// line carries more than one path.
 impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.refusal)?;
         for (from, to) in &self.report.moved_aside {
             write!(
                 f,
-                " {} was moved aside to {}.",
+                "\n{} was moved aside to {}.",
                 from.display(),
                 to.display()
             )?;
         }
+        if !self.report.writable.is_empty() {
+            write!(f, "\n{WRITABLE_MEANS}")?;
+        }
         for writable in &self.report.writable {
-            write!(f, " {writable}")?;
+            write!(f, "\n{writable}")?;
         }
         if !self.left.is_empty() {
             write!(
                 f,
-                " The install could not undo {}; removing the service takes them away.",
+                "\nThe install could not undo {}; removing the service takes them away.",
                 self.left.join(", ")
             )
         } else if self.undone {
-            f.write_str(" The install was undone.")
+            f.write_str("\nThe install was undone.")
         } else {
             Ok(())
         }
@@ -968,13 +973,17 @@ pub struct Writable {
     pub writers: Vec<String>,
 }
 
+/// What a [`Writable`] means, said once before the paths it names.
+pub const WRITABLE_MEANS: &str = "Other accounts on this computer may be able to replace the \
+     programs the node's service runs, and run code as its account: each path below can be \
+     changed by the accounts named. Only administrators can write in Program Files.";
+
+/// The path and its writers; [`WRITABLE_MEANS`] says what that means.
 impl fmt::Display for Writable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} can be changed by {}, so other accounts on this computer may be able to \
-             replace the programs the node's service runs, and run code as its account. Only \
-             administrators can write in Program Files.",
+            "{} can be changed by {}.",
             self.path.display(),
             self.writers.join(", ")
         )

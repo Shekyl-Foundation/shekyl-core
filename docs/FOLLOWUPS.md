@@ -522,6 +522,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D3
   - Target: pre-genesis
 
+- **A writable install path names its writers by SID (`S-1-5-11`), not by account name.** `shekyl-win-sec` `foreign_writers` returns SID strings, and `shekyl-cli service daemon install` and the Windows installer's details show them as they are, where an operator reads "Authenticated Users" (`LookupAccountSidW`, localized). Raised by a Windows host's run of #1869. Falsify by an install to `C:\Shekyl` whose words name "Authenticated Users".
+  - Owner: [`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](design/RPC_CHANNEL_RT_W14_PREFLIGHT.md) D2 step 2
+  - Target: pre-genesis
+
 - **Phase 4c: no way to abandon an unconfirmed submitted transaction, so a never-mined tx can wedge `rescan`**
   - Target: pre-genesis
 

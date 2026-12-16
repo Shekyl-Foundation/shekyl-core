@@ -540,9 +540,12 @@ FunctionEnd
 !define MUI_ICON "${SHEKYL_ICON}"
 !define MUI_UNICON "${SHEKYL_ICON}"
 !define MUI_ABORTWARNING
-; The install's log stays up until the operator moves on: it holds each
-; service stopped and started again, and shekyl-cli's words.
+; The install's log stays up until the operator moves on, open: it holds
+; each service stopped and started again, and shekyl-cli's words, which the
+; boxes point to.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
+ShowInstDetails show
+ShowUninstDetails show
 
 !insertmacro MUI_PAGE_LICENSE "${LICENSE_FILE}"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
@@ -886,22 +889,23 @@ Section /o "Run the node as a service" SecService
     StrCpy $0 "$0 --rpc-client-fingerprint $Fingerprint"
   ${EndIf}
   DetailPrint "Installing the node as the service $SvcName"
-  nsExec::ExecToStack $0
+  ; Its words go to the details a line at a time: an NSIS string holds 1023
+  ; characters, and the words, one line for each path others can write,
+  ; can run past that. The box says how it ended and points to them.
+  nsExec::ExecToLog $0
   Pop $1
-  Pop $2
-  DetailPrint $2
   ; 0: the service runs, the fingerprint given enrolled; 3: it runs, but
   ; the fingerprint was not enrolled, and the words carry the command that
   ; enrolls it; anything else: nothing was installed (IG-Q123).
-  ; Its words are shown on success too: they name a data home found in
-  ; place and moved aside, which the operator must know of.
+  ; The box comes on success too: the words say whether a key was let in
+  ; and name a data home found in place and moved aside.
   ${If} $1 == "0"
-    MessageBox MB_OK|MB_ICONINFORMATION "$2" /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "The node runs as the service $SvcName.$\r$\n$\r$\nThe installer's details say whether your wallet's key was let in, and name anything else you need to know." /SD IDOK
     Return
   ${ElseIf} $1 == "3"
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The node runs as the service $SvcName, but your wallet's key was not let in:$\r$\n$\r$\n$2" /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The node runs as the service $SvcName, but your wallet's key was not let in.$\r$\n$\r$\nThe installer's details say why, and give the command that lets it in." /SD IDOK
   ${Else}
-    MessageBox MB_OK|MB_ICONSTOP "The node was not installed as a service:$\r$\n$\r$\n$2" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "The node was not installed as a service.$\r$\n$\r$\nThe installer's details say why." /SD IDOK
   ${EndIf}
   SetErrorLevel 2
 SectionEnd
@@ -1088,12 +1092,11 @@ FunctionEnd
     ${If} $3 != ""
       DetailPrint "Deleting the node's ${net} data"
     ${EndIf}
-    nsExec::ExecToStack "$0 service daemon remove$3"
+    ; Its words go to the details a line at a time, as the install's do.
+    nsExec::ExecToLog "$0 service daemon remove$3"
     Pop $1
-    Pop $2
-    DetailPrint $2
     ${If} $1 != "0"
-      MessageBox MB_OK|MB_ICONSTOP "The node's ${net} service or data was not removed, so nothing more was:$\r$\n$\r$\n$2" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The node's ${net} service or data was not removed, so nothing more was.$\r$\n$\r$\nThe uninstaller's details say why." /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
