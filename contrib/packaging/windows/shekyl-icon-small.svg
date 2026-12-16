@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Shekyl's icon at 16, 24 and 32 px: shekyl-web's shekyl_icon_v2.svg
+  drawn for small sizes, with the favicon's heavier barley mark in the
+  lighter brand gold and a gold rim, so it reads where Windows shows it
+  small (Explorer, the Start Menu). shekyl.ico holds this rendered at 16,
+  24 and 32 px, and shekyl_icon_v2.svg at 48, 64 and 256 px (PNG).
+-->
+<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="60%">
+      <stop offset="0%"   stop-color="#5B1FA2"/>
+      <stop offset="100%" stop-color="#2D0A5C"/>
+    </radialGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="url(#bg)"/>
+  <circle cx="16" cy="16" r="15.1" fill="none" stroke="#C8901C" stroke-width="1.2"/>
+  <line x1="16" y1="11" x2="16" y2="27" stroke="#EDB84A" stroke-width="2.2" stroke-linecap="round"/>
+  <polygon points="16,4.5 18.6,8.5 16,12.5 13.4,8.5" fill="#EDB84A"/>
+  <polygon points="16,11 16,14.8 22.5,12.6" fill="#EDB84A"/>
+  <polygon points="16,16 16,19.8 21.5,17.6" fill="#EDB84A"/>
+  <polygon points="16,20.5 16,23.8 20,22.1" fill="#EDB84A"/>
+  <polygon points="16,13.5 16,17.3 9.5,15.1" fill="#EDB84A"/>
+  <polygon points="16,18.5 16,22.3 10.5,20.1" fill="#EDB84A"/>
+  <polygon points="16,23 16,26.3 12.5,24.6" fill="#EDB84A"/>
+</svg>
