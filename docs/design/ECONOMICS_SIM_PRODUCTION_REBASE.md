@@ -6024,8 +6024,8 @@ abstract-purse control arm reproduces the existing L11 and L13 pins in
 
 Two consequences are recorded here so they are not discovered later.
 
-- When the coupling half lands, each L11–L19 section that reports a run
-  reports the new one, and cites the run it replaces by its commit.
+- Each L11–L19 section of the staking sim record reports the §6.5 run at
+  `4f0dbac745` and cites its predecessor by commit (verified 2026-12-16).
   `l11_l13_five_seed_pins` and `l11_l13_five_seed_production_pins` pin the
   five-seed L11/L13 vector on both reward arms, and the nightly
   `staking-sim-ignored` lane runs them.
@@ -6034,11 +6034,9 @@ Two consequences are recorded here so they are not discovered later.
   — keep their values and lose their derivation until the runs are
   repeated.
 
-It is a separate PR because it is a separate validation surface (rule 119).
-The coupling half is carried by the `FOLLOWUPS.md` row *EUP-3's coupling
-half: run the staking sim on the economy's purse*, and the retirement list's
-last two rows by *Delete the staking sim's last two retired mechanisms when
-their triggers fire*.
+The purse writer (#1724) and population reader (#1725) landed on 2026-12-08.
+The retirement list's last two rows remain in `FOLLOWUPS.md` under *Delete
+the staking sim's last two retired mechanisms when their triggers fire*.
 
 **Complete-tree floor, checked 2026-10-22.** `bond_floor_of` posts one
 `ARCHIVAL_BOND_FLOOR_ATOMIC` for `HoldingsKind::CompleteTree`, however
@@ -6371,6 +6369,18 @@ At the same reference point, a provider outage put up to 62.5% of deep shards an
 At the same reference capital and cost, B as built went from zero deep undercoverage at year 10 to complete deep undercoverage at year 30 in both zones. Inherited A-honest as-built R18 emission fractions were 0.999532 at year 1 and zero at year 135. The sample purses were 12,238.08 and 0.00039433 SKL per epoch. The R18 transfer run applies its hypothetical release throttle to those inputs.
 
 The close-height and lock-age correction changed all six inherited year-10 4/4 churn readings relative to `312f4d994f`. The flat four-epoch term still applies four epochs at every age.
+
+**When the measurements are taken (verified 2026-12-16).** In
+`scenarios.rs`, the coupled observer counts holders and samples coverage
+after portfolio selection and before voluntary exits. The reported
+`c_deep_u` averages those samples. The oldest-band maximum (`o_umx`) and
+the age-churn margin can miss a shortfall between an exit and the next
+epoch's portfolio selection. Bonded population and sole-source shard-epochs
+are measured after exits. For the four incidents, `coupled_domains.rs`
+starts with the final post-exit holdings and counts independent copies
+with the affected operators offline, before any recovery. The reported
+provider-outage shortfall therefore includes the immediate loss of copies.
+The windowed-extrema correction remains in [FOLLOWUPS](../FOLLOWUPS.md).
 
 **Block-limit integration.** After #1724 merged into `dev` at `32603ffcaa`, all twelve 135-year economy runs reproduced the 108-row writer table byte for byte with the 4,000,000-byte limit from #1781. This includes all 36 A-stuffed snapshots. The reader reproduced the 216 published JSON lines byte for byte on that base. Both five-seed abstract-purse controls passed.
 
