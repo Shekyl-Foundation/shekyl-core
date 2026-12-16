@@ -196,24 +196,6 @@ async fn roots_agree(
     Ok(got == expected.to_bytes())
 }
 
-/// Reject a reorg `fork_height` of 0 as a producer-contract violation.
-///
-/// `fork_height` is the *first divergent* height; genesis (height 0) is the
-/// universal common ancestor and can never be orphaned, so the honest producer
-/// never emits 0 (`find_fork_point` bottoms out at `Ok(1)`). A 0 reaching here
-/// is a malformed/hostile [`ScanResult`] (O5): left unchecked it silently
-/// rewinds the *entire* tree (`keep = fork_height - 1` underflowing to genesis)
-/// or wipes the whole ledger ([`LedgerIndexes::handle_reorg`](shekyl_engine_state::LedgerIndexes::handle_reorg) drops state
-/// at-and-above 0). Surface it loudly instead of absorbing it.
-pub(super) fn validate_reorg_fork_height(fork_height: BlockHeight) -> Result<(), RefreshError> {
-    if fork_height.is_zero() {
-        return Err(RefreshError::MalformedScanResult {
-            reason: "reorg fork_height of 0 would orphan genesis",
-        });
-    }
-    Ok(())
-}
-
 pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     curve_tree: &CurveTreeHandle,
     daemon: &D,
@@ -251,16 +233,20 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     }
 
     // Reorg: drop the orphaned suffix so the cursor-driven loop re-ingests
-    // the new fork. `fork_height` is the first divergent height (validated
-    // ≥ 1 below), so the last common height to keep is `fork_height - 1`.
-    // Only roll back when the tree holds blocks at or above the fork — a tree
-    // still climbing below it has nothing to drop (R3-Q6).
-    if let Some(rewind) = result.reorg_rewind.as_ref() {
-        // Well-formedness first: it is pure, and a fork of 0 must not
-        // spend a tip read. `keep` is the height retained — one definition,
-        // shared with the finality comparison below.
-        validate_reorg_fork_height(rewind.fork_height)?;
-        let keep = rewind.fork_height - BlockCount::ONE;
+    // the new fork. `fork_height` is the first divergent height, so the last
+    // common height to keep is the one below it. Only roll back when the tree
+    // holds blocks at or above the fork — a tree still climbing below it has
+    // nothing to drop (R3-Q6).
+    //
+    // A rewind to genesis (a fork below a birthday anchor's record, on a
+    // chain inside `W`) keeps nothing named: its roots start at genesis, so
+    // the overlap reconcile below finds where the tree leaves this chain and
+    // folds it back there, under the same finality bound.
+    if let Some(keep) = result
+        .reorg_rewind
+        .as_ref()
+        .and_then(|rewind| rewind.fork_height.checked_sub_count(BlockCount::ONE))
+    {
         if let Some(tip) = curve_tree
             .ingested_tip_height()
             .await
@@ -282,10 +268,10 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
         }
     }
 
-    // A rescan clears the ledger and scans the chain without a rewind. The
-    // tree file is still the previous one. A height both already hold has to
-    // agree, or the append loop below would treat an orphaned fork as caught
-    // up and leave it in place.
+    // A rescan from genesis — a rewind to block 0, or a rescan that cleared
+    // the ledger — scans the chain the tree file already holds. A height both
+    // already hold has to agree, or the append loop below would treat an
+    // orphaned fork as caught up and leave it in place.
     reconcile_overlapping_tree(curve_tree, &producer_roots, range_start, range_end).await?;
 
     // Ownership: after any rollback, before the first fold (`ownership.rs`).

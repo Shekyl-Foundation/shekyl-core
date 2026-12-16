@@ -101,9 +101,14 @@ impl ForkCursor {
     /// arrives here with that span is the same measured refusal. A gap
     /// still inside `W` on a chain taller than `W` is
     /// [`FinalityBreach::RecordEnded`]: the depth is the mismatches
-    /// actually seen, and a fork is not invented below the record. When
-    /// the whole chain is inside `W`, the rewind to the record's end is
-    /// repairable — nothing at that tip can be frozen.
+    /// actually seen, and a fork is not invented below the record.
+    ///
+    /// When the whole chain is inside `W`, nothing on it can be frozen, and
+    /// the walk restarts at genesis: the fork lies somewhere below the
+    /// record, so the rescan from block 0 checks every parent itself, at a
+    /// cost of at most `W` blocks. Only a birthday-anchored record ends
+    /// above genesis on such a chain, and the birthday is a fact about
+    /// time: scanning below it finds nothing and loses nothing.
     pub(crate) fn record_ended(self, missing_at: BlockHeight) -> Result<BlockHeight, FinalityStop> {
         let shallowest = self
             .tip
@@ -127,7 +132,7 @@ impl ForkCursor {
                 breach: FinalityBreach::RecordEnded,
             })
         } else {
-            Ok(missing_at.saturating_add(BlockCount::ONE))
+            Ok(BlockHeight::ZERO)
         }
     }
 
@@ -316,12 +321,12 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_inside_the_window_may_rewind_to_the_record_or_to_genesis() {
+    fn a_record_ending_on_a_chain_inside_the_window_restarts_at_genesis() {
         let tip = tip(4);
         let cursor = ForkCursor::at_tip(tip);
         assert_eq!(
             cursor.record_ended(tip).expect("no hash at a young tip"),
-            tip.saturating_add(BlockCount::ONE)
+            BlockHeight::ZERO
         );
         let mut cursor = ForkCursor::at_tip(tip);
         cursor.disagreed().unwrap();
@@ -329,7 +334,7 @@ mod tests {
         let missing_at = tip.saturating_sub_count(BlockCount::from_raw(2));
         assert_eq!(
             cursor.record_ended(missing_at).expect("young chain"),
-            missing_at.saturating_add(BlockCount::ONE)
+            BlockHeight::ZERO
         );
         assert_eq!(
             ForkCursor::at_tip(tip).reached_genesis(),

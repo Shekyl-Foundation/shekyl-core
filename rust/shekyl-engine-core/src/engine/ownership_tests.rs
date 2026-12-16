@@ -634,6 +634,65 @@ async fn a_reorged_result_registers_against_the_chain_it_keeps() {
     );
 }
 
+/// A rescan from genesis rebuilds a tree that still holds the chain the
+/// wallet left: the rewind to block 0 names no height to keep, and the
+/// rescan's roots, from genesis up, show where the tree leaves the new
+/// chain. This is the reorg below a birthday anchor's record, where the
+/// tree holds blocks the wallet never recorded hashes for.
+///
+/// Red edit: `reconcile_overlapping_tree` returns at once. The tree keeps
+/// the old chain, and its root at the tip is not the rescan's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rescan_from_genesis_rebuilds_the_tree_from_where_it_left_the_chain() {
+    let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(6)).await;
+    let (genesis_root, _) = engine
+        .curve_tree
+        .reference_root_and_depth(BlockHeight::ZERO)
+        .await
+        .expect("the tree holds genesis");
+    let mut old = scan_result(CHAIN, &[5]).await;
+    engine
+        .ingest_scan_result_into_curve_tree(&mut old)
+        .await
+        .expect("the old chain ingests");
+
+    let mut rescan = scan_result(OTHER_CHAIN, &[5]).await;
+    rescan.processed_height_range.start = BlockHeight::ZERO;
+    rescan
+        .block_leaves
+        .insert(0, (BlockHeight::ZERO, (*genesis_leaves()).clone()));
+    rescan.block_curve_tree_roots.insert(
+        0,
+        (
+            BlockHeight::ZERO,
+            shekyl_types::CurveTreeRoot::from_bytes(genesis_root),
+        ),
+    );
+    rescan.reorg_rewind = Some(crate::scan::ReorgRewind {
+        fork_height: BlockHeight::ZERO,
+    });
+    let tip = BlockHeight::from_raw(END - 1);
+    let (_, rescan_root) = *rescan
+        .block_curve_tree_roots
+        .last()
+        .expect("the rescan has roots");
+    engine
+        .ingest_scan_result_into_curve_tree(&mut rescan)
+        .await
+        .expect("the rescan folds the tree back and ingests the new chain");
+
+    let (root, _) = engine
+        .curve_tree
+        .reference_root_and_depth(tip)
+        .await
+        .expect("the tree holds the tip");
+    assert_eq!(
+        root,
+        rescan_root.to_bytes(),
+        "the tree is the new chain's at the tip"
+    );
+}
+
 /// A client rebuilt in place starts with an empty registry. The
 /// registration is inside the recovering ingest, so the retry re-offers
 /// the set to the rebuilt client before it folds anything.

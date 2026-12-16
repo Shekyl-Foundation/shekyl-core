@@ -252,7 +252,10 @@ pub struct KeyImageObserved {
 /// above `fork_height`, then applies the rest of the result against
 /// the rewound state. The scanner is responsible for choosing
 /// `fork_height` such that block hashes diverged at-and-above and
-/// agreed below.
+/// agreed below. A `fork_height` of 0 is a rescan from genesis: the
+/// scanner could not see where the chains part (the record ended at a
+/// birthday anchor on a chain inside finality), so the merge drops every
+/// scanned block and the result re-supplies the chain from block 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReorgRewind {
     /// Height at and above which the wallet's recorded chain
@@ -264,7 +267,7 @@ pub struct ReorgRewind {
 impl ScanResult {
     /// An empty result covering the half-open range `start..start`
     /// — applies as a no-op but still passes the start-height
-    /// invariant when `start == wallet.synced_height + 1`.
+    /// invariant when `start` is the wallet's next scan height.
     ///
     /// Useful in tests and as the "nothing-changed" return shape
     /// from a scanner pass that found the wallet already at tip.

@@ -670,6 +670,92 @@ async fn a_reorg_replacing_a_block_1_anchor_rescans_from_it() {
     );
 }
 
+/// A reorg that forks below a birthday anchor's record, on a chain still
+/// inside finality, rescans from genesis. The walk runs off the record (the
+/// anchor at block 10 and its parent at 9 both disagree, and nothing is
+/// recorded below), so it cannot see where the chains part; the rescan
+/// from block 0 checks every parent itself, and the merge drops every
+/// scanned block and takes the chain again. An output above the anchor that
+/// the new chain re-mines is kept, at its new height; one the new chain
+/// lacks is gone.
+///
+/// The synthetic blocks carry no output this wallet's scanner detects, so
+/// the test adds the scanner's detections to each result.
+///
+/// Red edit: `ForkCursor::record_ended` restarts at the record's end
+/// (`Ok(missing_at.saturating_add(BlockCount::ONE))`) and the merge refuses
+/// the rescan from block 9, whose parent nothing recorded, with
+/// `ConcurrentMutation`.
+#[tokio::test(start_paused = true)]
+async fn a_reorg_below_a_birthday_anchor_rescans_from_genesis() {
+    const ANCHOR: u64 = 10; // a birthday floor of 11
+    const FORK: u64 = 5; // below the anchor's recorded parent (9)
+    const TIP: u64 = 20; // chain A holds blocks 0..TIP, inside finality
+
+    let refresh = make_local_refresh();
+    let chain_a = linear_chain(TIP);
+    // Chain B is one block longer, so the daemon adopts it.
+    let tail_b = divergent_tail(&chain_a, FORK, TIP + 1);
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain_a.clone());
+    let mut ledger = ledger_at_anchor(&chain_a[usize::try_from(ANCHOR).unwrap()], ANCHOR);
+
+    // One output, as the scanner recovers it on either chain.
+    let survivor = || crate::engine::test_support::recovered_output(1, 100, 1_000);
+    let orphan = crate::engine::test_support::recovered_output(2, 101, 1_000);
+    let mut first = scan_once(&refresh, &ledger, &daemon).await;
+    first.new_transfers = vec![
+        DetectedTransfer {
+            block_height: shekyl_types::BlockHeight::from_raw(12),
+            output: survivor(),
+        },
+        DetectedTransfer {
+            block_height: shekyl_types::BlockHeight::from_raw(15),
+            output: orphan,
+        },
+    ];
+    merge(&mut ledger, first).expect("the scan above the anchor merges");
+    assert_eq!(ledger.transfers().len(), 2);
+
+    daemon.replace_chain_from(FORK, tail_b.clone());
+    let mut rescan = scan_once(&refresh, &ledger, &daemon).await;
+    assert_eq!(
+        rescan.reorg_rewind.map(|rewind| rewind.fork_height),
+        Some(shekyl_types::BlockHeight::ZERO),
+        "the walk ran off the anchor's record, so the rescan starts at genesis"
+    );
+    assert_eq!(
+        rescan.processed_height_range,
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(TIP + 1)
+    );
+    assert_eq!(rescan.parent_hash, None, "genesis has no parent");
+    rescan.new_transfers = vec![DetectedTransfer {
+        block_height: shekyl_types::BlockHeight::from_raw(13),
+        output: survivor(),
+    }];
+    merge(&mut ledger, rescan).expect("the rescan from genesis merges");
+
+    let kept: Vec<(u64, u64)> = ledger
+        .transfers()
+        .iter()
+        .map(|td| (td.block_height.to_raw(), td.global_output_index.to_raw()))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![(13, 100)],
+        "the re-mined output is kept at its new height; the orphaned one is gone"
+    );
+    assert_eq!(
+        ledger.block_hash_at(shekyl_types::BlockHeight::from_raw(FORK)),
+        Some(&tail_b[0].block.hash()),
+        "block 5 is chain B's"
+    );
+    assert_eq!(
+        ledger.tip.map(|tip| tip.tip_hash),
+        tail_b.last().map(|block| block.block.hash()),
+        "the ledger follows chain B to its tip"
+    );
+}
+
 /// **Two** reorgs within a single attempt, each landing between two
 /// consecutive fetches. The first is detected and rewound; then, during the
 /// post-rewind re-scan, a *second* reorg lands — and it too must be detected

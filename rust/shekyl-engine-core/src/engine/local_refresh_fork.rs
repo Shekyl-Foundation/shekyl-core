@@ -27,7 +27,11 @@ use crate::scan::ReorgRewind;
 /// tip and a clear-and-rescan stays sound on a later, shallower reorg. The
 /// fork is reported ([`RefreshDiagnostic::ReorgObserved`]) and rewound. A
 /// walk that cannot confirm a fork inside finality returns
-/// [`LocalRefreshError::PastFinality`] and emits no rewind.
+/// [`LocalRefreshError::PastFinality`] and emits no rewind. A walk that
+/// runs off a birthday anchor's record on a chain still inside finality
+/// restarts at genesis ([`ForkCursor::record_ended`]): the rewind to block
+/// 0 drops every scanned block, and the rescan checks each parent from
+/// genesis up.
 ///
 /// With nothing persisted the divergence lies in the attempt's own blocks:
 /// there is no window to walk and nothing for the merge to rewind, so the

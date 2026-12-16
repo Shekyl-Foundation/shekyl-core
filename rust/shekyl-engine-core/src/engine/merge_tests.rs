@@ -11,34 +11,13 @@
 //! workflow file, not its test suite (the
 //! `transfer/transfer_pending_tx_tests.rs` pattern).
 
-use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
-use shekyl_curve_primitives::Commitment;
-use shekyl_scanner::{LedgerBlock, LedgerIndexes, RecoveredWalletOutput, WalletOutput};
+use shekyl_scanner::{LedgerBlock, LedgerIndexes, RecoveredWalletOutput};
 
 use crate::engine::RefreshError;
 use crate::scan::{DetectedTransfer, KeyImageObserved, ReorgRewind, ScanResult};
 
 use super::{apply_scan_result_to_state, index_block_leaves};
-
-fn make_recovered_output(seed: u8, global_index: u64) -> RecoveredWalletOutput {
-    let mut bytes = [0u8; 32];
-    bytes[..8].copy_from_slice(&global_index.to_le_bytes());
-    bytes[8] = seed;
-    let scalar = Scalar::from_bytes_mod_order(bytes);
-    let key = &scalar * ED25519_BASEPOINT_TABLE;
-    let base = WalletOutput::new_for_test(
-        TxHash::from_bytes([seed; 32]),
-        0,
-        global_index,
-        key,
-        Scalar::ZERO,
-        Commitment {
-            mask: Scalar::ONE,
-            amount: 1_000,
-        },
-    );
-    RecoveredWalletOutput::new_for_test(base, 1_000)
-}
+use crate::engine::test_support::recovered_output;
 
 fn empty_state() -> (LedgerBlock, LedgerIndexes) {
     (LedgerBlock::empty(), LedgerIndexes::empty())
@@ -121,7 +100,7 @@ fn apply_ingests_genesis_into_a_ledger_with_nothing_scanned() {
         block_hashes: vec![(shekyl_types::BlockHeight::ZERO, GENESIS_HASH)],
         new_transfers: vec![DetectedTransfer {
             block_height: shekyl_types::BlockHeight::ZERO,
-            output: make_recovered_output(1, 0),
+            output: recovered_output(1, 0, 1_000),
         }],
         spent_key_images: Vec::new(),
         reorg_rewind: None,
@@ -357,7 +336,7 @@ fn apply_accepts_matching_parent_hash() {
 #[test]
 fn apply_ingests_detected_transfer_and_marks_spent() {
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let output = make_recovered_output(1, 100);
+    let output = recovered_output(1, 100, 1_000);
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
@@ -442,7 +421,7 @@ fn a_detection_and_its_ledger_row_name_one_pair() {
     let (mut ledger, mut indexes) = genesis_scanned_state();
     let detected = DetectedTransfer {
         block_height: shekyl_types::BlockHeight::from_raw(1),
-        output: make_recovered_output(7, 4_242),
+        output: recovered_output(7, 4_242, 1_000),
     };
     let from_detection = detected_output(&detected);
     let result = ScanResult {
@@ -503,15 +482,15 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
         new_transfers: vec![
             DetectedTransfer {
                 block_height: shekyl_types::BlockHeight::from_raw(1),
-                output: make_recovered_output(1, 100),
+                output: recovered_output(1, 100, 1_000),
             },
             DetectedTransfer {
                 block_height: shekyl_types::BlockHeight::from_raw(1),
-                output: make_recovered_output(2, 101),
+                output: recovered_output(2, 101, 1_000),
             },
             DetectedTransfer {
                 block_height: shekyl_types::BlockHeight::from_raw(2),
-                output: make_recovered_output(3, 102),
+                output: recovered_output(3, 102, 1_000),
             },
         ],
         spent_key_images: Vec::new(),
@@ -538,7 +517,7 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
         )],
         new_transfers: vec![DetectedTransfer {
             block_height: shekyl_types::BlockHeight::from_raw(3),
-            output: make_recovered_output(4, 103),
+            output: recovered_output(4, 103, 1_000),
         }],
         spent_key_images: Vec::new(),
         reorg_rewind: None,
@@ -578,7 +557,7 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
 fn apply_handles_reorg_rewind_before_per_height_events() {
     let (mut ledger, mut indexes) = genesis_scanned_state();
     // Build wallet up to height 5 with one output at height 3.
-    let output = make_recovered_output(2, 200);
+    let output = recovered_output(2, 200, 1_000);
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(6),
@@ -610,7 +589,7 @@ fn apply_handles_reorg_rewind_before_per_height_events() {
 
     // Reorg rewinds to fork_height = 3 (drops the height-3 output and
     // heights ≥ 3), then re-ingests heights 3..6 with new hashes.
-    let new_output = make_recovered_output(3, 201);
+    let new_output = recovered_output(3, 201, 1_000);
     let second = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(3)
             ..shekyl_types::BlockHeight::from_raw(6),
@@ -756,43 +735,6 @@ fn index_block_leaves_accepts_distinct_heights() {
 }
 
 #[test]
-fn apply_rejects_reorg_fork_height_zero_as_malformed() {
-    // `fork_height` is the first divergent height; genesis can never be
-    // orphaned, so the honest producer never emits 0. A malformed/hostile
-    // `ScanResult` with `fork_height == 0` must surface as
-    // `MalformedScanResult` rather than silently wiping the ledger via
-    // `handle_reorg(.., 0)` (O5 untrusted-`ScanResult` defense).
-    let (mut ledger, mut indexes) = empty_state();
-    let result = ScanResult {
-        processed_height_range: shekyl_types::BlockHeight::from_raw(0)
-            ..shekyl_types::BlockHeight::from_raw(1),
-        parent_hash: None,
-        block_hashes: vec![(
-            shekyl_types::BlockHeight::from_raw(0),
-            BlockHash::from_bytes([0x00; 32]),
-        )],
-        new_transfers: Vec::new(),
-        spent_key_images: Vec::new(),
-        reorg_rewind: Some(ReorgRewind {
-            fork_height: shekyl_types::BlockHeight::from_raw(0),
-        }),
-        block_leaves: Vec::new(),
-        block_curve_tree_roots: Vec::new(),
-        bond_sightings: Vec::new(),
-    };
-    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
-    match err {
-        RefreshError::MalformedScanResult { reason } => {
-            assert!(
-                reason.contains("fork_height"),
-                "expected fork_height reason, got {reason}",
-            );
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[test]
 fn apply_rejects_out_of_range_block_hash() {
     // Range [1..3) but a block_hashes entry is at height 5.
     let (mut ledger, mut indexes) = genesis_scanned_state();
@@ -825,7 +767,7 @@ fn apply_rejects_out_of_range_block_hash() {
 fn apply_rejects_out_of_range_transfer() {
     // Range [1..3) but a transfer claims height 7.
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let output = make_recovered_output(4, 400);
+    let output = recovered_output(4, 400, 1_000);
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
@@ -939,7 +881,7 @@ fn populate_engine_handle_fields_sets_both_fields_on_match() {
     // Seed the ledger via a real merge, then run the post-pass
     // against a residue map that matches the merged transfer.
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let output = make_recovered_output(0xAA, 7);
+    let output = recovered_output(0xAA, 7, 1_000);
     let tx_hash = output.wallet_output().transaction();
     let internal_idx = output.wallet_output().index_in_transaction();
 
@@ -1014,10 +956,10 @@ fn populate_engine_handle_fields_skips_unmatched_transfers() {
     // Two merged transfers; the residue map matches only one. The
     // unmatched transfer's engine-derived fields stay `None`.
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let matched = make_recovered_output(0x01, 1);
+    let matched = recovered_output(0x01, 1, 1_000);
     let matched_tx = matched.wallet_output().transaction();
     let matched_idx = matched.wallet_output().index_in_transaction();
-    let unmatched = make_recovered_output(0x02, 2);
+    let unmatched = recovered_output(0x02, 2, 1_000);
     let unmatched_tx = unmatched.wallet_output().transaction();
     let unmatched_idx = unmatched.wallet_output().index_in_transaction();
 
@@ -1086,7 +1028,7 @@ fn populate_engine_handle_fields_is_idempotent() {
     // A second invocation against an already-populated transfer
     // does not overwrite the existing fields.
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let output = make_recovered_output(0x33, 3);
+    let output = recovered_output(0x33, 3, 1_000);
     let tx_hash = output.wallet_output().transaction();
     let internal_idx = output.wallet_output().index_in_transaction();
     let result = ScanResult {
@@ -1165,10 +1107,10 @@ fn populate_engine_handle_fields_respects_partial_population() {
     // their value when the helper happens to also populate the
     // first.
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let output_a = make_recovered_output(0x55, 5);
+    let output_a = recovered_output(0x55, 5, 1_000);
     let tx_hash_a = output_a.wallet_output().transaction();
     let internal_idx_a = output_a.wallet_output().index_in_transaction();
-    let output_b = make_recovered_output(0x66, 6);
+    let output_b = recovered_output(0x66, 6, 1_000);
     let tx_hash_b = output_b.wallet_output().transaction();
     let internal_idx_b = output_b.wallet_output().index_in_transaction();
     let result = ScanResult {
@@ -1312,7 +1254,7 @@ fn populate_engine_handle_fields_respects_partial_population() {
 /// flagged: the original residue (key only the new transfer)
 /// admitted O(n) regressions silently; the second iteration
 /// (single hard-coded prior key) coupled the test to
-/// `make_recovered_output`'s internal shape; this third
+/// `recovered_output`'s internal shape; this third
 /// iteration reads keys from observed ledger state, decoupling
 /// the test from helper internals.
 #[test]
@@ -1324,7 +1266,7 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
     // residue map will be empty for the first merge so the
     // post-pass is a no-op.
     let prior_outputs: Vec<RecoveredWalletOutput> = (0..100)
-        .map(|i| make_recovered_output(0xA0, i + 100))
+        .map(|i| recovered_output(0xA0, i + 100, 1_000))
         .collect();
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
@@ -1361,7 +1303,7 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
     // Second merge: 1 new transfer at height 2. The returned
     // `inserted` Vec is `[100]`; the post-pass must visit only
     // index 100, not 0..100.
-    let new_output = make_recovered_output(0xB0, 200);
+    let new_output = recovered_output(0xB0, 200, 1_000);
     let new_tx = new_output.wallet_output().transaction();
     let new_idx = new_output.wallet_output().index_in_transaction();
     let second = ScanResult {
@@ -1396,7 +1338,7 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
     // Prior-key residue entries: read the ACTUAL prior
     // transfers' `(tx_hash, internal_output_index)` keys from
     // the ledger after the first merge, rather than relying
-    // on `make_recovered_output`'s internal shape (Copilot
+    // on `recovered_output`'s internal shape (Copilot
     // PR #37 review finding: the test would silently stop
     // validating O(k) if that helper changed its `tx_hash`
     // or `internal_output_index` defaults). Build the
@@ -1420,7 +1362,7 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
     // map carrying entries for every one of their
     // `(tx_hash, internal_output_index)` keys (built above
     // by reading observed ledger state, decoupling the test
-    // from `make_recovered_output`'s internal shape). Under
+    // from `recovered_output`'s internal shape). Under
     // an O(n) implementation, the helper would visit the
     // priors and the residue lookup would succeed for each,
     // populating their fields. Under O(k), the helper never
@@ -1454,7 +1396,7 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
 #[test]
 fn populate_engine_handle_fields_no_op_on_empty_residue() {
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let output = make_recovered_output(0x44, 4);
+    let output = recovered_output(0x44, 4, 1_000);
     let tx_hash = output.wallet_output().transaction();
     let internal_idx = output.wallet_output().index_in_transaction();
     let result = ScanResult {

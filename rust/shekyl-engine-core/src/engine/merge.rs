@@ -97,7 +97,7 @@ use crate::{
 
 #[path = "merge_tree_ingest.rs"]
 mod tree_ingest;
-use tree_ingest::{curve_tree_ingest_scan_result, validate_reorg_fork_height};
+use tree_ingest::curve_tree_ingest_scan_result;
 pub(super) use tree_ingest::{
     curve_tree_ingest_scan_result_with_recovery, index_block_leaves, map_curve_tree_handle_error,
 };
@@ -462,14 +462,6 @@ pub(crate) fn apply_scan_result_to_state(
         return Err(RefreshError::MalformedScanResult {
             reason: "bond_sightings must be taken by the engine seam before the ledger apply",
         });
-    }
-
-    // Fork-height well-formedness. A `fork_height` of 0 would have
-    // `handle_reorg` drop ledger/index state at-and-above genesis (a full
-    // wipe); reject it before it is used as `expected_start` or fed to the
-    // reorg below (O5 untrusted-`ScanResult` defense).
-    if let Some(rewind) = result.reorg_rewind.as_ref() {
-        validate_reorg_fork_height(rewind.fork_height)?;
     }
 
     // Start-height invariant. When `reorg_rewind` is present the

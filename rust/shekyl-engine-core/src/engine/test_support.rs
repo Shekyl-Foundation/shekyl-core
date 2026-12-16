@@ -939,6 +939,34 @@ impl DaemonEngine for TestDaemon {
     }
 }
 
+/// A recovered output for ledger fixtures: its key is derived from `seed`
+/// and `global_index`, its commitment opens to `amount`.
+pub(crate) fn recovered_output(
+    seed: u8,
+    global_index: u64,
+    amount: u64,
+) -> shekyl_scanner::RecoveredWalletOutput {
+    use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
+
+    let mut bytes = [0u8; 32];
+    bytes[..8].copy_from_slice(&global_index.to_le_bytes());
+    bytes[8] = seed;
+    let scalar = Scalar::from_bytes_mod_order(bytes);
+    let key = &scalar * ED25519_BASEPOINT_TABLE;
+    let base = shekyl_scanner::WalletOutput::new_for_test(
+        shekyl_types::TxHash::from_bytes([seed; 32]),
+        0,
+        global_index,
+        key,
+        Scalar::ZERO,
+        shekyl_curve_primitives::Commitment {
+            mask: Scalar::ONE,
+            amount,
+        },
+    );
+    shekyl_scanner::RecoveredWalletOutput::new_for_test(base, amount)
+}
+
 /// Build a minimal-valid `ScannableBlock` for `height` with the
 /// chosen `parent_hash`. The produced block has:
 ///
