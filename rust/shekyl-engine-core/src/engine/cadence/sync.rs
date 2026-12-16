@@ -214,6 +214,7 @@ where
     let Some(shared) = engine.upgrade() else {
         return PassEnd::Stopped;
     };
+    port.pass_started();
     let opts = RefreshOptions {
         target,
         ..RefreshOptions::default()

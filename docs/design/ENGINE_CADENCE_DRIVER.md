@@ -507,8 +507,25 @@ reaches through the same call:
 4. A wallet further behind refuses with a typed "syncing: N blocks
    behind", carrying its own height, the node's and N. The leg is
    already catching up; a client that wants to wait polls the wallet's
-   height (`get_height`) and asks again. The one-shot CLI does exactly
-   that, showing the count, and stops cleanly on an interrupt.
+   height (`get_height`) and asks again, or sends `refresh`, which waits
+   on the leg and answers its pass's own failure if the pass fails. The
+   one-shot CLI catches up through `refresh`, showing the count, and
+   stops cleanly on an interrupt.
+
+**The wallet's height is one number.** The gate counts the blocks the
+wallet has scanned, or its birthday floor while that is higher: the blocks
+below the floor hold nothing the wallet owns. Every height the wallet
+reports is that number (`Engine::wallet_position`): `get_height`,
+`get_wallet_info`, `refresh` and `rescan_blockchain`, and `-29228`'s
+data. A wallet restored at the node's tip is at the tip everywhere, the
+moment it opens.
+
+**A status read that does not wait.** `Engine::tip_position` is the
+gate's arithmetic without the wait, for an embedder's status line that
+polls: the wallet's height, the node's and the gap, and the leg's failure
+when its newest pass failed and no pass has started since. A wallet whose
+passes fail is then told apart from one catching up. The operator's log
+says when the leg starts failing and when it recovers, once each.
 
 **Progress is the wallet's height.** `get_height` reads the saved height
 and the node's without waiting on anything the leg holds during a chunk,
@@ -801,10 +818,16 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
   N (red: the bound off by one either way);
   `a_refresh_during_a_pass_returns_at_the_tip` (red: a second refresher
   restored); `a_close_mid_pass_keeps_every_finished_chunk` (red: the
-  per-chunk save dropped); and `the_progress_read_answers_during_a_pass`.
+  per-chunk save dropped); `the_progress_read_answers_during_a_pass`;
+  `a_wallet_restored_at_the_tip_answers_before_any_pass` (red: only the
+  scanned blocks counted); and
+  `a_failing_leg_shows_in_the_status_read_until_a_pass_runs` (red: the
+  failure reported while a pass runs).
   Over HTTP against the service (`shekyl-wallet-rpc`
   `tests/http_catch_up_gate.rs`): a service held behind refuses the gated
-  methods with `-29228` and its data while `get_height` answers, and a
+  methods with `-29228` and its data while `get_height` answers, a
+  wallet restored at the tip reports the tip in `get_height` before any
+  pass (`http_get_version.rs`; red: the scanned count reported), and a
   syncing daemon refuses them, `refresh` and `rescan_blockchain` with
   `-29229`. Live on regtest (`regtest_e2e_wallet_follow.rs`): a service
   for a wallet that has not staked follows two new tips after reaching

@@ -11,10 +11,10 @@ use shekyl_engine_core::PendingTx;
 use shekyl_engine_core::RefreshSummary;
 use shekyl_engine_core::{SubmitOutcome, SubmitReceipt};
 use shekyl_engine_state::{
-    DisputeReason, InFlightSpendLocks, LedgerBlock, OutputStanding, ReceiveAttribution, SendRecord,
-    SendState, TransferDetails,
+    DisputeReason, InFlightSpendLocks, OutputStanding, ReceiveAttribution, SendRecord, SendState,
+    TransferDetails,
 };
-use shekyl_types::TxHash;
+use shekyl_types::{ChainCount, TxHash};
 use shekyl_units::AtomicUnits;
 
 use crate::error::WalletRpcError;
@@ -244,16 +244,16 @@ pub fn outgoing_transfer_view(
 }
 
 /// The wallet's height on the wire: `wallet_height` (`get_height`,
-/// `get_wallet_info`) and `synced_height` (`refresh`,
-/// `rescan_blockchain`). It is [`LedgerBlock::synced_count`], a chain count
-/// like `daemon_height`, so a synced wallet reports its daemon's number.
-pub fn wallet_height(ledger: &LedgerBlock) -> Result<i64, WalletRpcError> {
-    ledger
-        .synced_count()
-        .and_then(|count| i64::try_from(count.to_raw()).ok())
-        .ok_or_else(|| {
-            WalletRpcError::InternalError("the wallet's synced tip names no chain count".into())
-        })
+/// `get_wallet_info`, and `-29228`'s data) and `synced_height` (`refresh`,
+/// `rescan_blockchain`). It is the engine's
+/// [`Engine::wallet_position`](shekyl_engine_core::Engine::wallet_position),
+/// the one number the catch-up gate counts: the blocks scanned, or the
+/// birthday floor while that is higher. A chain count like
+/// `daemon_height`, so a synced wallet reports its daemon's number.
+pub fn wallet_height(position: ChainCount) -> Result<i64, WalletRpcError> {
+    i64::try_from(position.to_raw()).map_err(|_| {
+        WalletRpcError::InternalError("the wallet's position names no wire height".into())
+    })
 }
 
 /// Project [`RefreshSummary`] + post-refresh [`wallet_height`] to OpenAPI.

@@ -22,7 +22,7 @@ use tokio::sync::RwLock;
 use super::SyncLeg;
 use crate::engine::cadence::CadenceLeg;
 use crate::engine::lifecycle::EngineCreateParams;
-use crate::engine::sync::{scanned_count, wait_bound, TipRefusal, SCAN_CHUNK_BLOCKS};
+use crate::engine::sync::{scanned_count, wait_bound, TipPosition, TipRefusal, SCAN_CHUNK_BLOCKS};
 use crate::engine::test_support::{dummy_daemon, make_synthetic_block, test_creds, TestDaemon};
 use crate::engine::{Engine, OpenedEngine, SoloSigner};
 
@@ -140,6 +140,63 @@ async fn a_syncing_daemon_refuses_every_chain_state_call_as_syncing() {
         "{refresh:?}"
     );
     assert_eq!(rig.wallet_count().await, 0, "nothing was scanned");
+}
+
+/// Poll [`Engine::tip_position`] until `until` holds of it.
+async fn position_until(
+    rig: &Rig,
+    what: &str,
+    until: impl Fn(&TipPosition) -> bool,
+) -> TipPosition {
+    within(what, async {
+        loop {
+            let position = Engine::tip_position(&rig.engine)
+                .await
+                .expect("the daemon names its tip");
+            if until(&position) {
+                return position;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+
+/// A leg whose passes fail says so to a read that does not wait: the
+/// status a GUI polls carries the newest pass's failure while no pass
+/// runs, and nothing while one does, so a wallet that is not gaining is
+/// told apart from one catching up. The gate still answers as behind, and
+/// a refresh, which waits on the leg, answers the failure itself. Red
+/// edit: report the failure whether or not a pass is running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_leg_shows_in_the_status_read_until_a_pass_runs() {
+    const COUNT: u64 = 20;
+    let mut rig = Rig::new(&linear_chain(COUNT)).await;
+    rig.daemon.set_block_returns_malformed(5);
+    rig.advance(COUNT).await;
+
+    let failed = position_until(&rig, "the failed pass", |p| p.leg_failure.is_some()).await;
+    assert_eq!(failed.node_height, ChainCount::from_raw(COUNT));
+    assert!(failed.blocks_behind > wait_bound(), "{failed:?}");
+    let gate = within("the gate", Engine::answer_at_tip(&rig.engine)).await;
+    assert!(matches!(gate, Err(TipRefusal::Behind { .. })), "{gate:?}");
+    let refresh = within("the refresh", Engine::refresh_to_tip(&rig.engine)).await;
+    assert!(matches!(refresh, Err(TipRefusal::Pass(_))), "{refresh:?}");
+
+    let hold = rig.daemon.hold_block_fetch_at(2);
+    rig.advance(COUNT).await;
+    within("the next pass reaching the hold", hold.reached()).await;
+    let running = Engine::tip_position(&rig.engine)
+        .await
+        .expect("the daemon names its tip");
+    assert!(
+        running.leg_failure.is_none(),
+        "a pass is running, so the leg is not failing yet: {running:?}"
+    );
+
+    hold.release();
+    position_until(&rig, "the next pass failing", |p| p.leg_failure.is_some()).await;
+    rig.stop_leg().await;
 }
 
 /// The bound, at both edges: four blocks behind, the call waits on the leg,

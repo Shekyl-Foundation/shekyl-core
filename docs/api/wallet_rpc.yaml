@@ -796,7 +796,12 @@ info:
   # gated method reads and checks its parameters first, so a malformed call
   # is refused -32602 whatever the wallet's state, and meets the gate after.
   # The wallet's height at the gate counts its restore height: a wallet
-  # restored at the daemon's tip answers at once. api_version stays 1.
+  # restored at the daemon's tip answers at once. get_height,
+  # get_wallet_info, refresh and rescan_blockchain report that same height,
+  # so a wallet restored at the tip reads as at the tip everywhere. A
+  # client that meets -29228 and wants to know why the wallet is not
+  # gaining calls refresh: it waits on the leg and answers the pass's own
+  # failure if the pass fails. api_version stays 1.
   version: 0.41.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -1806,7 +1811,7 @@ components:
           -29225 CHANNEL_BUDGET  The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
           -29226 CHANNEL_REVOKED  The node revoked this client's enrollment. Enroll it again with: shekyl-cli [--network <network>] rpc client add <fingerprint> wallet. data: {"fingerprint"}
           -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
-          -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the daemon than it waits for, and is catching up. Ask again when it has; get_height shows its progress. data: {"wallet_height", "daemon_height", "blocks_behind"}
+          -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the daemon than it waits for, and is catching up. Ask again when it has; get_height shows its progress, and refresh waits for it and answers the leg's failure if it fails. data: {"wallet_height", "daemon_height", "blocks_behind"}
           -29229 DAEMON_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the daemon is still synchronizing, so the wallet has no tip to catch up to. Ask again when the daemon has synchronized. Nothing was read or changed.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
@@ -3655,12 +3660,14 @@ components:
           type: integer
           format: int64
           description: >-
-            Blocks the wallet has scanned through, counted like
-            daemon_height: 0 before the first scan, the newest scanned
-            block's height plus one after it, so a synced wallet equals
+            The wallet's place on the chain, counted like daemon_height:
+            the blocks it has scanned through (the newest scanned block's
+            height plus one), or its restore height while that is higher,
+            since the blocks below it hold nothing the wallet owns. A
+            synced wallet, and one restored at the daemon's tip, equals
             daemon_height. Always present (local state). refresh's and
-            rescan_blockchain's synced_height, and get_wallet_info's
-            wallet_height, are this number.
+            rescan_blockchain's synced_height, get_wallet_info's
+            wallet_height, and -29228's wallet_height are this number.
         daemon_height:
           type: integer
           format: int64

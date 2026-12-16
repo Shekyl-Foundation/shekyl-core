@@ -116,6 +116,24 @@ pub enum RescanFailure {
     AfterReset(Arc<RefreshError>),
 }
 
+/// Where the wallet stands against the node's tip, read without waiting
+/// on the leg ([`Engine::tip_position`]): the gate's own arithmetic.
+#[derive(Debug, Clone)]
+pub struct TipPosition {
+    /// The wallet's place on the chain as the gate counts it: what it has
+    /// scanned, or its birthday floor while that is higher
+    /// ([`Engine::wallet_position`]).
+    pub wallet_height: ChainCount,
+    /// The node's tip, from a node that says it is synchronized.
+    pub node_height: ChainCount,
+    /// How many blocks the wallet has still to scan.
+    pub blocks_behind: BlockCount,
+    /// The leg's newest pass failed, and no pass is running now: the wallet
+    /// is not gaining on the node until one succeeds. `None` while a pass
+    /// runs, and after a pass that succeeded.
+    pub leg_failure: Option<Arc<RefreshError>>,
+}
+
 /// One pass's report, as its waiters read it.
 #[derive(Debug, Clone)]
 pub(crate) struct PassReport {
@@ -162,6 +180,11 @@ struct PortState {
     /// The newest rescan request not yet taken.
     rescan: Option<u64>,
     runner: Runner,
+    /// A pass is running: from its start to its report, or to the runner's
+    /// stop.
+    pass_running: bool,
+    /// The newest reported pass failed; cleared by one that succeeds.
+    failing: Option<Arc<RefreshError>>,
 }
 
 /// The shared state between requests and the sync leg's runner.
@@ -321,7 +344,11 @@ impl SyncPort {
     /// The runner has stopped: every waiter whose pass has not reported ends
     /// with [`TipRefusal::Stopped`].
     pub(crate) fn detach(&self) {
-        self.lock().runner = Runner::Stopped;
+        {
+            let mut state = self.lock();
+            state.runner = Runner::Stopped;
+            state.pass_running = false;
+        }
         self.reports.send_modify(|r| r.stopped = true);
     }
 
@@ -382,8 +409,49 @@ impl SyncPort {
         self.lock().rescan.is_some()
     }
 
+    /// A pass starts: until its report, the leg is working, whatever the
+    /// pass before it reported.
+    pub(crate) fn pass_started(&self) {
+        self.lock().pass_running = true;
+    }
+
+    /// Publish a pass's report to its waiters, and keep whether it failed
+    /// for the reads that do not wait ([`Self::leg_failure`]). The operator's
+    /// log hears when the leg starts failing and when it recovers, once
+    /// each, not once a poll.
     pub(crate) fn publish_pass(&self, report: PassReport) {
+        {
+            let mut state = self.lock();
+            state.pass_running = false;
+            match &report.outcome {
+                Err(error) => {
+                    if state.failing.is_none() {
+                        tracing::warn!(
+                            %error,
+                            "the wallet's sync pass failed; the wallet is not catching up \
+                             until a pass succeeds"
+                        );
+                    }
+                    state.failing = Some(Arc::clone(error));
+                }
+                Ok(_) => {
+                    if state.failing.take().is_some() {
+                        tracing::info!("the wallet's sync pass succeeded again");
+                    }
+                }
+            }
+        }
         self.reports.send_modify(|r| r.pass = Some(report));
+    }
+
+    /// The newest pass's failure, when no pass is running since it.
+    pub(crate) fn leg_failure(&self) -> Option<Arc<RefreshError>> {
+        let state = self.lock();
+        if state.pass_running {
+            None
+        } else {
+            state.failing.clone()
+        }
     }
 
     pub(crate) fn publish_rescan(&self, report: RescanReport) {
@@ -482,33 +550,58 @@ where
     P: PendingTxEngine,
     F: PersistenceEngine,
 {
+    /// The wallet's place on the chain as the gate counts it
+    /// ([`wallet_position`]): the blocks it has scanned, or its birthday
+    /// floor while that is higher. Every height this wallet reports (the
+    /// RPC's `wallet_height` and `synced_height`, and the gate's refusal)
+    /// is this one number.
+    pub fn wallet_position(&self) -> ChainCount {
+        wallet_position(self.ledger.synced_height(), self.refresh.scan_start_floor())
+    }
+
+    /// Where the wallet stands against the node's tip, without waiting on
+    /// the leg: the gate's arithmetic for a status line that polls.
+    ///
+    /// # Errors
+    ///
+    /// [`TipRefusal::Node`] or [`TipRefusal::NodeSyncing`] when the node
+    /// cannot name its tip; no other member.
+    pub async fn tip_position(self_arc: &Arc<RwLock<Self>>) -> Result<TipPosition, TipRefusal> {
+        let (daemon, port) = {
+            let engine = self_arc.read().await;
+            (engine.daemon.clone(), engine.scanner.port().clone())
+        };
+        let node_height = node_tip(&daemon).await?;
+        let wallet_height = self_arc.read().await.wallet_position();
+        Ok(TipPosition {
+            wallet_height,
+            node_height,
+            blocks_behind: node_height.saturating_sub(wallet_height),
+            leg_failure: port.leg_failure(),
+        })
+    }
+
     /// The gate in front of every call that answers from chain state.
     ///
-    /// The wallet's place is [`wallet_position`]: what it has scanned, or
-    /// its birthday floor until a scan passes it. A wallet at the node's tip
-    /// passes. One behind by no more than
-    /// [`wait_bound`] waits on the leg to reach the tip, then passes, so
-    /// whatever the call counts, it counts from the caught-up height. One
-    /// further behind refuses as [`TipRefusal::Behind`].
+    /// The wallet's place is [`Self::wallet_position`]. A wallet at the
+    /// node's tip passes. One behind by no more than [`wait_bound`] waits on
+    /// the leg to reach the tip, then passes, so whatever the call counts,
+    /// it counts from the caught-up height. One further behind refuses as
+    /// [`TipRefusal::Behind`]; a `refresh` then waits on the leg, and
+    /// answers its failure if its pass fails.
     ///
     /// # Errors
     ///
     /// [`TipRefusal::Behind`] past the bound, the node's refusals at once,
     /// and the leg's when a wait within the bound did not end at the tip.
     pub async fn answer_at_tip(self_arc: &Arc<RwLock<Self>>) -> Result<(), TipRefusal> {
-        let (daemon, port) = {
-            let engine = self_arc.read().await;
-            (engine.daemon.clone(), engine.scanner.port().clone())
-        };
-        let node_height = node_tip(&daemon).await?;
-        let wallet_height = {
-            let engine = self_arc.read().await;
-            wallet_position(
-                engine.ledger.synced_height(),
-                engine.refresh.scan_start_floor(),
-            )
-        };
-        let blocks_behind = node_height.saturating_sub(wallet_height);
+        let port = self_arc.read().await.scanner.port().clone();
+        let TipPosition {
+            wallet_height,
+            node_height,
+            blocks_behind,
+            ..
+        } = Self::tip_position(self_arc).await?;
         if blocks_behind == BlockCount::ZERO {
             return Ok(());
         }

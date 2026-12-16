@@ -458,8 +458,9 @@ async fn p10_spawn_in_process_serves_get_version_over_the_verified_pipe() {
     );
 }
 
-/// A new wallet at the daemon's tip answers the queries: zero legs, its
-/// address, no transfers, and the two `get_transfer_by_id` refusals. The
+/// A new wallet at the daemon's tip answers the queries: its height at the
+/// tip, zero legs, its address, no transfers, and the two
+/// `get_transfer_by_id` refusals. The
 /// wallet is restored at the tip of a daemon that serves no block, so the
 /// catch-up gate passes at once and the answers are the wallet's own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -514,6 +515,16 @@ async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
     )
     .await;
     assert!(restored.get("error").is_none(), "{}", restored["error"]);
+
+    // Restored at the tip, the wallet is at the tip before any pass has
+    // scanned a block: get_height says what the gate counts, the restore
+    // height, not the blocks scanned. Red edit: report the scanned count.
+    let height = rpc(
+        state.clone(),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "get_height", "params": {} }),
+    )
+    .await;
+    assert_eq!(height["result"]["wallet_height"], NODE_COUNT, "{height}");
 
     let bal = rpc(
         state.clone(),
