@@ -44,7 +44,7 @@ use shekyl_network::Network;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{install, remove, set_failure_policy};
+pub use windows::{install, remove, set_failure_policy, start_to_end};
 
 /// The privileges the service's token keeps, and no others (D2):
 /// traversing a directory it cannot list, which its data home's path needs.
@@ -181,6 +181,118 @@ fn grants_query_status(rights: &str) -> bool {
         .as_bytes()
         .chunks(2)
         .any(|pair| matches!(pair, b"LC" | b"GA" | b"GR"))
+}
+
+/// The accounts a service's DACL lets start it, or give themselves the
+/// right to: `SERVICE_START`, `GENERIC_EXECUTE` and `GENERIC_ALL`, and the
+/// rights that rewrite the descriptor or the service (`WRITE_DAC`,
+/// `WRITE_OWNER`, `SERVICE_CHANGE_CONFIG`, `GENERIC_WRITE`). A start runs
+/// the console key's reset when it says so (IG-Q88), so only
+/// Administrators and SYSTEM may (Rick, 2026-12-15). `dacl` is the OS's
+/// canonical SDDL of the DACL alone (`D:...`); each account is as the SDDL
+/// names it.
+///
+/// # Errors
+///
+/// An entry this judge cannot read: a deny entry, an entry of another
+/// type, or a right it does not know. It refuses rather than guess, so an
+/// access list it cannot read is never passed.
+pub fn who_may_start(dacl: &str) -> Result<Vec<String>, String> {
+    const SERVICE_CHANGE_CONFIG: u32 = 0x2;
+    const SERVICE_START: u32 = 0x10;
+    const WRITE_DAC: u32 = 0x4_0000;
+    const WRITE_OWNER: u32 = 0x8_0000;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const GENERIC_EXECUTE: u32 = 0x2000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const STARTS: u32 = SERVICE_CHANGE_CONFIG
+        | SERVICE_START
+        | WRITE_DAC
+        | WRITE_OWNER
+        | GENERIC_ALL
+        | GENERIC_EXECUTE
+        | GENERIC_WRITE;
+    let mut starters = Vec::new();
+    for ace in aces(dacl) {
+        let fields: Vec<&str> = ace.split(';').collect();
+        let [kind, _flags, rights, _object, _inherited, account] = fields[..] else {
+            return Err(format!("the entry ({ace}) is not one this check reads"));
+        };
+        if kind != "A" {
+            return Err(format!("the entry ({ace}) is not an allow entry"));
+        }
+        if rights_mask(rights)
+            .ok_or_else(|| format!("the entry ({ace}) names a right this check does not know"))?
+            & STARTS
+            != 0
+            && !starters.iter().any(|known| known == account)
+        {
+            starters.push(account.to_owned());
+        }
+    }
+    Ok(starters)
+}
+
+/// An SDDL rights field as its mask: a number, or two-letter rights.
+/// `None` for a right this build does not name.
+fn rights_mask(rights: &str) -> Option<u32> {
+    if let Some(hex) = rights
+        .strip_prefix("0x")
+        .or_else(|| rights.strip_prefix("0X"))
+    {
+        return u32::from_str_radix(hex, 16).ok();
+    }
+    if !rights.len().is_multiple_of(2) {
+        return None;
+    }
+    rights.as_bytes().chunks(2).try_fold(0, |mask, pair| {
+        let right = match pair {
+            b"CC" => 0x1,
+            b"DC" => 0x2,
+            b"LC" => 0x4,
+            b"SW" => 0x8,
+            b"RP" => 0x10,
+            b"WP" => 0x20,
+            b"DT" => 0x40,
+            b"LO" => 0x80,
+            b"CR" => 0x100,
+            b"SD" => 0x1_0000,
+            b"RC" => 0x2_0000,
+            b"WD" => 0x4_0000,
+            b"WO" => 0x8_0000,
+            b"GA" => 0x1000_0000,
+            b"GX" => 0x2000_0000,
+            b"GW" => 0x4000_0000,
+            b"GR" => 0x8000_0000,
+            b"FA" => 0x1F_01FF,
+            b"FR" => 0x12_0089,
+            b"FW" => 0x12_0116,
+            b"FX" => 0x12_00A0,
+            b"KA" => 0xF_003F,
+            b"KR" | b"KX" => 0x2_0019,
+            b"KW" => 0x2_0006,
+            _ => return None,
+        };
+        Some(mask | right)
+    })
+}
+
+/// The accounts besides Administrators and SYSTEM that [`who_may_start`]
+/// finds in `dacl`, each as the SDDL names it: empty when only those two
+/// may start the service.
+///
+/// # Errors
+///
+/// As [`who_may_start`].
+pub fn other_starters(dacl: &str) -> Result<Vec<String>, String> {
+    const ADMINISTRATORS: [&str; 2] = ["BA", "S-1-5-32-544"];
+    const SYSTEM: [&str; 2] = ["SY", "S-1-5-18"];
+    Ok(who_may_start(dacl)?
+        .into_iter()
+        .filter(|account| {
+            !ADMINISTRATORS.contains(&account.as_str()) && !SYSTEM.contains(&account.as_str())
+        })
+        .collect())
 }
 
 /// What one install or removal is about. [`Plan::daemon`] names the
@@ -365,6 +477,14 @@ pub enum Goal<'a> {
         /// How long a removal waits.
         within: Duration,
     },
+    /// `SERVICE_STOPPED`, for as long as a start that ends by itself
+    /// reports progress: the console key's reset, which the service runs
+    /// and then stops (IG-Q88). Running is not its end. A stall names
+    /// `log_dir`.
+    Ended {
+        /// The network's data directory.
+        log_dir: &'a Path,
+    },
 }
 
 /// Wait until the service reaches `goal`: read its state every `poll`,
@@ -408,21 +528,29 @@ pub fn wait(
         })?;
         match (goal, state) {
             (Goal::Running { .. }, ServiceState::Running)
-            | (Goal::Stopped { .. }, ServiceState::Stopped { .. }) => return Ok(()),
+            | (Goal::Stopped { .. } | Goal::Ended { .. }, ServiceState::Stopped { .. }) => {
+                return Ok(())
+            }
             (Goal::Running { log_dir }, ServiceState::Stopped { win32, specific }) => {
                 return Err(Refusal::Start {
                     end: StartEnd::Stopped { win32, specific },
                     log_dir: log_dir.to_path_buf(),
                 });
             }
+            (Goal::Ended { log_dir }, ServiceState::Running) => {
+                return Err(Refusal::Start {
+                    end: StartEnd::Ran,
+                    log_dir: log_dir.to_path_buf(),
+                });
+            }
             (
-                Goal::Running { .. } | Goal::Stopped { .. },
+                Goal::Running { .. } | Goal::Stopped { .. } | Goal::Ended { .. },
                 ServiceState::StartPending(_) | ServiceState::StopPending(_) | ServiceState::Other,
             )
             | (Goal::Stopped { .. }, ServiceState::Running) => {}
         }
         match goal {
-            Goal::Running { log_dir } => {
+            Goal::Running { log_dir } | Goal::Ended { log_dir } => {
                 let report = match state {
                     ServiceState::StartPending(at) => Some((false, at)),
                     ServiceState::StopPending(at) => Some((true, at)),
@@ -590,6 +718,9 @@ pub enum StartEnd {
         /// The hint.
         hint: Duration,
     },
+    /// It reported running, where the start was to end by itself
+    /// ([`Goal::Ended`]).
+    Ran,
 }
 
 /// Why an install or a removal stopped, each with its own code and the
@@ -631,6 +762,9 @@ pub enum Refusal {
     Installed(String),
     /// No service of that name is installed, and nothing of it is left.
     NotInstalled(String),
+    /// A start that runs to its own end found the service starting,
+    /// running or stopping.
+    NotStopped(String),
     /// A registry key this install would create already exists.
     KeyExists(String),
     /// A registry key this install relies on carries another descriptor.
@@ -677,6 +811,7 @@ impl Refusal {
             Self::Path { .. } | Self::Aside { .. } | Self::Writable { .. } => "service.path",
             Self::Installed(_) => "service.installed",
             Self::NotInstalled(_) => "service.not-installed",
+            Self::NotStopped(_) => "service.not-stopped",
             Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
             Self::Mismatch { .. } => "service.read-back",
             Self::Os { .. } => "service.os",
@@ -726,6 +861,11 @@ impl fmt::Display for Refusal {
                  first."
             ),
             Self::NotInstalled(name) => write!(f, "No service {name} is installed."),
+            Self::NotStopped(name) => write!(
+                f,
+                "The service {name} is starting, running or stopping. Stop it, wait until it \
+                 has stopped, then run this again."
+            ),
             Self::KeyExists(key) => write!(
                 f,
                 "HKEY_LOCAL_MACHINE\\{key} already exists, and an install never takes over \
@@ -756,6 +896,9 @@ impl fmt::Display for Refusal {
                         f,
                         "The node's start made no progress for {} s.",
                         hint.as_secs()
+                    )?,
+                    StartEnd::Ran => f.write_str(
+                        "The node started and ran, where this start was to end by itself.",
                     )?,
                 }
                 write!(f, " Its log file in {} says why.", log_dir.display())

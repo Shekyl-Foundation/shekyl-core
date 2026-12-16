@@ -48,6 +48,7 @@ use shekyl_rpc_types::wire::rpc::{codes, ClientCeiling, ClientFingerprint};
 use shekyl_wallet_rpc::Network;
 
 use crate::node_leg::NodeLeg;
+use crate::reply::Replies;
 use crate::resolve::Enroll;
 
 /// The authenticated endpoint used by the enrollment commands.
@@ -64,6 +65,8 @@ pub struct EnrollOptions {
     /// [`default_key_file`]'s, found only by a word that reads the key: a
     /// shell whose account has no home runs every other word.
     pub key_file: Option<PathBuf>,
+    /// How a reply names a command to this run (`crate::reply`).
+    pub replies: Replies,
 }
 
 impl EnrollOptions {
@@ -89,7 +92,7 @@ impl EnrollOptions {
 pub fn run(options: &EnrollOptions, word: &Enroll) -> Result<String, String> {
     match word {
         Enroll::KeyCreate => return key_create(&options.key_file()?),
-        Enroll::KeyShow => return key_show(&options.key_file()?),
+        Enroll::KeyShow => return key_show(&options.key_file()?, &options.replies),
         _ => {}
     }
     let leg = resolve_leg(options)?;
@@ -100,6 +103,7 @@ pub fn run(options: &EnrollOptions, word: &Enroll) -> Result<String, String> {
         } => {
             enrolling::<wire::RpcClientAdd>(
                 &leg,
+                &options.replies,
                 &ClientCeiling {
                     fingerprint: hash(fingerprint)?,
                     ceiling: ceiling.clone(),
@@ -121,6 +125,7 @@ pub fn run(options: &EnrollOptions, word: &Enroll) -> Result<String, String> {
         } => {
             enrolling::<wire::RpcClientSet>(
                 &leg,
+                &options.replies,
                 &ClientCeiling {
                     fingerprint: hash(fingerprint)?,
                     ceiling: ceiling.clone(),
@@ -184,7 +189,7 @@ fn resolve_leg(options: &EnrollOptions) -> Result<NodeLeg, String> {
     .map_err(|e| e.to_string())?
     {
         Held::Ready(target) => target,
-        Held::NoKey(path) => return Err(no_key_line(&path)),
+        Held::NoKey(path) => return Err(no_key_line(&path, &options.replies)),
     };
     ChannelDaemon::connect(&target, request, shekyl_rpc_transport::local::CALL_WITHIN)
         .map(NodeLeg::Channel)
@@ -198,22 +203,23 @@ fn key_create(path: &Path) -> Result<String, String> {
 }
 
 /// `rpc key show`: this client's fingerprint.
-fn key_show(path: &Path) -> Result<String, String> {
+fn key_show(path: &Path, replies: &Replies) -> Result<String, String> {
     read_client_key(path)?
         .map(|key| fingerprint_hex(key.public()))
-        .ok_or_else(|| no_key_line(path))
+        .ok_or_else(|| no_key_line(path, replies))
 }
 
 /// A word that reads this client's key found none at `path`. No word that
 /// reads the key makes one; only a wallet opening its channel does (D2),
 /// or [`Command::KeyCreate`]. The run's options chose the key's path, so
-/// the reply names the word, to give with those options.
-pub(crate) fn no_key_line(path: &Path) -> String {
+/// the reply names the command as `replies` do: its words, to give with
+/// those options, or a one-shot's whole line, which carries them.
+pub(crate) fn no_key_line(path: &Path, replies: &Replies) -> String {
     format!(
-        "this client has no key at {}; `{}`, with the same options, makes one and prints its \
-         fingerprint for the node's operator to enroll",
+        "this client has no key at {}; {} makes one and prints its fingerprint for the node's \
+         operator to enroll",
         path.display(),
-        Command::KeyCreate.words()
+        replies.subject(Command::KeyCreate)
     )
 }
 
@@ -232,23 +238,29 @@ struct Sibling<'a> {
 
 /// One enrollment call. A refusal with `sibling`'s code names the sibling
 /// word: the run's options chose the node (this computer's, or a remote
-/// one), so the reply names the word, to give with those options.
+/// one), so the reply names it as `replies` do.
 fn enrolling<M: RpcMethod>(
     leg: &NodeLeg,
+    replies: &Replies,
     request: &M::Request,
     sibling: Sibling<'_>,
 ) -> Result<M::Reply, String> {
     leg.call::<M>(request)
-        .map_err(|error| refused_with(&error.to_string(), error.refusal_code(), &sibling))
+        .map_err(|error| refused_with(&error.to_string(), error.refusal_code(), &sibling, replies))
 }
 
 /// A failed enrollment call's text: the daemon's refusal with `sibling`'s
 /// code goes on with the sibling word; any other failure is as it was.
-fn refused_with(text: &str, code: Option<&str>, sibling: &Sibling<'_>) -> String {
+fn refused_with(
+    text: &str,
+    code: Option<&str>,
+    sibling: &Sibling<'_>,
+    replies: &Replies,
+) -> String {
     if code == Some(sibling.refused) {
         format!(
-            "{text}. `{}`, with the same options, {}.",
-            sibling.command.words(),
+            "{text}. {} {}.",
+            replies.subject(sibling.command),
             sibling.does
         )
     } else {
@@ -276,7 +288,13 @@ mod tests {
             },
             does: "changes its ceiling",
         };
-        let said = refused_with("refused: already enrolled", Some(codes::ENROLLED), &set);
+        let words = &Replies::Words;
+        let said = refused_with(
+            "refused: already enrolled",
+            Some(codes::ENROLLED),
+            &set,
+            words,
+        );
         assert_eq!(
             said,
             format!(
@@ -285,10 +303,10 @@ mod tests {
             )
         );
         assert_eq!(
-            refused_with("refused: beyond", Some(codes::BEYOND_CALLER), &set),
+            refused_with("refused: beyond", Some(codes::BEYOND_CALLER), &set, words),
             "refused: beyond"
         );
-        assert_eq!(refused_with("timed out", None, &set), "timed out");
+        assert_eq!(refused_with("timed out", None, &set, words), "timed out");
 
         let add = Sibling {
             refused: codes::NOT_ENROLLED,
@@ -297,7 +315,12 @@ mod tests {
             },
             does: "enrolls it",
         };
-        let said = refused_with("refused: not enrolled", Some(codes::NOT_ENROLLED), &add);
+        let said = refused_with(
+            "refused: not enrolled",
+            Some(codes::NOT_ENROLLED),
+            &add,
+            words,
+        );
         assert!(said.ends_with(&format!(
             "`{}`, with the same options, enrolls it.",
             add.command.words()

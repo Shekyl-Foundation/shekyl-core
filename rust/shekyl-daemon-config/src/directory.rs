@@ -19,7 +19,7 @@ pub(crate) use shekyl_os_account::directory::{DirectoryFacts, DirectoryFault};
 pub(crate) use shekyl_os_account::OWNER_ONLY_DIR_MODE;
 
 /// The account a service refuses to run as.
-const ROOT_ACCOUNT: u32 = 0;
+pub(crate) const ROOT_ACCOUNT: u32 = 0;
 
 /// A service runs as an ordinary account.
 ///

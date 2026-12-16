@@ -465,7 +465,7 @@ impl Drop for SpawnedDaemon {
 /// the testnet genesis and nothing else. Ignored: CI does not build `shekyld` in the
 /// Rust lane. Run with `SHEKYLD_BIN` set and `--ignored`.
 #[test]
-#[ignore = "daemon pattern: needs SHEKYLD_BIN and spawns shekyld --network testnet offline"]
+#[ignore = "daemon pattern: needs SHEKYLD_BIN and spawns an offline testnet shekyld"]
 fn daemon_script_drives_balance_refresh_and_a_refused_send() {
     let bin = std::env::var_os("SHEKYLD_BIN").unwrap_or_else(|| {
         panic!(

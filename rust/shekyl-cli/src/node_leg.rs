@@ -41,11 +41,16 @@ use shekyl_rpc_transport::local::{
 use shekyl_rpc_transport::JsonRpcError;
 use shekyl_wallet_rpc::Network;
 
-/// §4.5's console-key failure, in its words.
-pub(crate) const CONSOLE_KEY_FAILURE: &str =
-    "This command needs the node's console key, which is missing \
-     or cannot be read. Run it as an administrator; if the key is lost, stop the node and reset it \
-     with shekyld --rpc-console-key-reset.";
+/// §4.5's console-key failure, in its words, on `network`: the reset is
+/// the daemon's owner's line, with the words that say to stop the service
+/// first and which account runs it.
+pub(crate) fn console_key_failure(network: Network) -> String {
+    format!(
+        "This command needs the node's console key, which is missing or cannot be read. Run it \
+         as an administrator; if the key is lost, {}.",
+        shekyl_daemon_config::command::console_key_reset(network)
+    )
+}
 
 /// The leg a word runs on.
 pub(crate) enum NodeLeg {
@@ -156,7 +161,7 @@ fn service_dir(
             ServingRecord::Parsed(_) | ServingRecord::ChannelOff,
         )) => root
             .map(|root| Some(paths::data_dir_default(&root, network)))
-            .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned()),
+            .ok_or_else(|| console_key_failure(network)),
         ThisComputer::Service(service) => {
             Err(service.owner_refusal(target.node_name()).to_string())
         }
@@ -175,12 +180,15 @@ pub(crate) fn console_leg(
     network: Network,
     request: GrantSet,
 ) -> Result<NodeLeg, String> {
-    let console = read_console_key(&dir.join(shekyl_rpc_rendezvous::CONSOLE_KEY_FILE))?;
-    let daemon = read_console_bytes(&dir.join(shekyl_rpc_rendezvous::CHANNEL_BUNDLE_FILE))
-        .ok()
-        .and_then(|bytes| bundle_from_bytes(&bytes))
-        .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned())?;
-    let leg = console_leg_of(&shekyl_rpc_rendezvous::console_leg_place(dir))?;
+    let console = read_console_key(&dir.join(shekyl_rpc_rendezvous::CONSOLE_KEY_FILE), network)?;
+    let daemon = read_console_bytes(
+        &dir.join(shekyl_rpc_rendezvous::CHANNEL_BUNDLE_FILE),
+        network,
+    )
+    .ok()
+    .and_then(|bytes| bundle_from_bytes(&bytes))
+    .ok_or_else(|| console_key_failure(network))?;
+    let leg = console_leg_of(&shekyl_rpc_rendezvous::console_leg_place(dir), network)?;
     let target = ChannelTarget::new(network, daemon, console, leg);
     ChannelDaemon::connect(&target, request, CALL_WITHIN)
         .map(NodeLeg::Channel)
@@ -192,34 +200,40 @@ pub(crate) fn console_leg(
     clippy::unnecessary_wraps,
     reason = "one signature with Windows, whose pipe's name is read from a file"
 )]
-fn console_leg_of(place: &Path) -> Result<Leg, String> {
+fn console_leg_of(place: &Path, _network: Network) -> Result<Leg, String> {
     Ok(Leg::Socket(place.to_path_buf()))
 }
 
 #[cfg(windows)]
-fn console_leg_of(place: &Path) -> Result<Leg, String> {
-    let name = read_console_bytes(place)
+fn console_leg_of(place: &Path, network: Network) -> Result<Leg, String> {
+    let name = read_console_bytes(place, network)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
-        .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned())?;
+        .ok_or_else(|| console_key_failure(network))?;
     Ok(Leg::Pipe(name))
 }
 
 /// A service's console file: the owning account, or an administrator of
 /// this machine. Anything else, including a file another account can read,
 /// is the console-key failure. The bytes are wiped on drop.
-fn read_console_bytes(path: &Path) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+fn read_console_bytes(
+    path: &Path,
+    network: Network,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
     shekyl_os_account::private_file::read_console(path)
         .ok()
         .flatten()
-        .ok_or_else(|| CONSOLE_KEY_FAILURE.to_owned())
+        .ok_or_else(|| console_key_failure(network))
 }
 
 /// The console key, read as [`read_console_bytes`].
-fn read_console_key(path: &Path) -> Result<shekyl_rpc_channel::handshake::StaticKeypair, String> {
-    let bytes = read_console_bytes(path)?;
+fn read_console_key(
+    path: &Path,
+    network: Network,
+) -> Result<shekyl_rpc_channel::handshake::StaticKeypair, String> {
+    let bytes = read_console_bytes(path, network)?;
     shekyl_rpc_channel::handshake::StaticKeypair::from_key_file(&bytes)
-        .map_err(|_| CONSOLE_KEY_FAILURE.to_owned())
+        .map_err(|_| console_key_failure(network))
 }
 
 #[cfg(test)]
@@ -282,8 +296,8 @@ mod tests {
             Ok(Some(paths::data_dir_default(&root, network)))
         );
         assert_eq!(
-            service_dir(&target, None, network).err().as_deref(),
-            Some(CONSOLE_KEY_FAILURE)
+            service_dir(&target, None, network).err(),
+            Some(console_key_failure(network))
         );
 
         std::fs::remove_file(&record_file).unwrap();
@@ -304,10 +318,11 @@ mod tests {
             let key = read_console_key(
                 &paths::data_dir_default(&root, network)
                     .join(shekyl_rpc_rendezvous::CONSOLE_KEY_FILE),
+                network,
             );
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
             assert_eq!(no_service, Ok(None));
-            assert_eq!(key.err().as_deref(), Some(CONSOLE_KEY_FAILURE));
+            assert_eq!(key.err(), Some(console_key_failure(network)));
         }
     }
 }

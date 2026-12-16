@@ -109,7 +109,7 @@ are:
 
 - **Linux:** `~/.shekyl/` (so mainnet's data is in `~/.shekyl/mainnet/`)
 - **macOS:** `~/.shekyl/`
-- **Windows:** `%LOCALAPPDATA%\Shekyl\` (the per-account root; a service install uses `%ProgramData%\shekyl\`)
+- **Windows:** `$env:LOCALAPPDATA\Shekyl\` (the per-account root; a service install uses `$env:ProgramData\shekyl\`). Windows paths and commands in this guide are written for PowerShell (Windows PowerShell 5.1 or PowerShell 7), the shell every line Shekyl prints on Windows is for; `cmd` is not supported.
 
 **The owner's socket (Linux and macOS).** A daemon you start yourself
 serves your own account on a private socket in your session directory:
@@ -335,7 +335,7 @@ whether `option_set` changes it while the daemon runs.
 |--------|------|---------|-------|---------|-------------|
 | `help` | switch | — | command line | no | Print the options and exit. |
 | `version` | switch | — | command line | no | Print the version and the operating system, and exit. |
-| `rpc-console-key-reset` | switch | — | command line | no | Replace a service's console key and exit without starting: takes the data directory's lock, writes the new key's private half, and touches no other enrollment. Service mode only; refused while the daemon runs. |
+| `rpc-console-key-reset` | switch | — | command line | no | Replace a service's console key and exit without starting: takes the data directory's lock, writes the new key's private half, and touches no other enrollment. Service mode only, with the service stopped, as the data directory's owner (elevated, on Windows); refused while the daemon runs. |
 | `config-verify` | switch | — | command line | no | Check the configuration as a start would and exit without starting: nothing is created, no lock is taken and no network is joined. Prints the account checked and the effective configuration; a refusal is start's own. |
 | `network` | `mainnet` / `testnet` / `stagenet` / `regtest` | `mainnet` | command line | no | The network to run: mainnet, testnet, stagenet or regtest. Chooses the configuration file. |
 | `service` | switch | — | command line | no | Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows only the service manager starts it: the installed service's command line carries it. |
@@ -426,7 +426,7 @@ policy: on a machine where
 `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps`
 is set (by Group Policy or by hand), Windows can still write a memory
 dump of one of *those* failures to that policy's folder (by default
-`%LOCALAPPDATA%\CrashDumps`). If you run the daemon on such a machine,
+`$env:LOCALAPPDATA\CrashDumps`). If you run the daemon on such a machine,
 treat that folder as you treat the data directory: a dump holds the
 process's memory, and while the daemon holds no wallet keys, it does
 hold its onion service's secret key, its peer list and its mining
@@ -470,7 +470,7 @@ guide writes such a command `shekyl-cli [--network <network>] ...`: drop
 the brackets' part on mainnet, and put the network's name in it otherwise.
 
 Wallet files live under `~/.shekyl/wallets/<network>/` by default
-(`%LOCALAPPDATA%\Shekyl\wallets\<network>\` on Windows), one directory
+(`$env:LOCALAPPDATA\Shekyl\wallets\<network>\` on Windows), one directory
 per network, so a testnet wallet can never shadow a mainnet one.
 `--wallet-dir <path>` overrides the directory. The shell keeps its command
 history beside them, in `~/.shekyl/shekyl-cli-history.txt`.
@@ -1139,7 +1139,7 @@ The full list is [`docs/generated/shekyl-wallet-rpc_options.md`](generated/sheky
 | Option | Description |
 |--------|-------------|
 | `--wallet-dir <path>` | Directory of wallet files; `create_wallet` / `open_wallet` work here |
-| `--rpc-listen <addr>` | A numeric `IP:PORT` (default `127.0.0.1:29500`; IPv6 as `[::1]:29500`; hostnames are not resolved). Wildcard addresses (`0.0.0.0`, `::`, `[::]`) are **refused**. Only loopback addresses are accepted |
+| `--rpc-listen <addr>` | A numeric `IP:PORT` (default `127.0.0.1:29500` unless `--rpc-socket-file` is given, which is listened on in its place; IPv6 as `[::1]:29500`; hostnames are not resolved). Wildcard addresses (`0.0.0.0`, `::`, `[::]`) are **refused**. Only loopback addresses are accepted |
 | `--rpc-socket-file <path>` | A Unix socket in place of `rpc-listen`. Its directory must be yours alone: it is made 0700 if missing, and one that group or others can enter is refused |
 | `rpc-username`, `rpc-password` | HTTP basic auth, set together in the configuration file only. Optional on local connections |
 | `--daemon-endpoint <ip:port or onion:port>` | Your node's RPC address. Unset, this computer's node on `--network`. A daemon that is not loopback is disclosed at startup, through a proxy or not (see "Connecting to a daemon" above) |

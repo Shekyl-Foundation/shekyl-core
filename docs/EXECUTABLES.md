@@ -53,7 +53,7 @@ file is TOML with the same names (see the example in `USER_GUIDE.md`).
 |--------|------|---------|-------|---------|-------------|
 | `help` | switch | — | command line | no | Print the options and exit. |
 | `version` | switch | — | command line | no | Print the version and the operating system, and exit. |
-| `rpc-console-key-reset` | switch | — | command line | no | Replace a service's console key and exit without starting: takes the data directory's lock, writes the new key's private half, and touches no other enrollment. Service mode only; refused while the daemon runs. |
+| `rpc-console-key-reset` | switch | — | command line | no | Replace a service's console key and exit without starting: takes the data directory's lock, writes the new key's private half, and touches no other enrollment. Service mode only, with the service stopped, as the data directory's owner (elevated, on Windows); refused while the daemon runs. |
 | `config-verify` | switch | — | command line | no | Check the configuration as a start would and exit without starting: nothing is created, no lock is taken and no network is joined. Prints the account checked and the effective configuration; a refusal is start's own. |
 | `network` | `mainnet` / `testnet` / `stagenet` / `regtest` | `mainnet` | command line | no | The network to run: mainnet, testnet, stagenet or regtest. Chooses the configuration file. |
 | `service` | switch | — | command line | no | Run as this machine's service instance, started by the service manager under the daemon's own account. Serves no owner socket. On Windows only the service manager starts it: the installed service's command line carries it. |
@@ -345,7 +345,7 @@ The full list, generated from the option table, is
 | Option | Description |
 |--------|-------------|
 | `--wallet-dir <dir>` | Directory of wallet files. Default: `wallets/<network>/` in the account's root |
-| `--rpc-listen <ip:port>` | Listen address (default `127.0.0.1:29500`; IPv6 as `[::1]:29500`). Hostnames are not resolved, and a wildcard is refused. Only loopback addresses are accepted |
+| `--rpc-listen <ip:port>` | Listen address (default `127.0.0.1:29500` unless `--rpc-socket-file` is given, which is listened on in its place; IPv6 as `[::1]:29500`). Hostnames are not resolved, and a wildcard is refused. Only loopback addresses are accepted |
 | `--rpc-socket-file <path>` | A Unix socket in place of `rpc-listen`, in a directory that is this account's alone (made 0700 if missing). Not on Windows |
 | `rpc-username`, `rpc-password` | HTTP basic authentication, both or neither, in the configuration file only |
 | `--daemon-endpoint <ip:port or onion:port>` | The daemon. Unset, this computer's node on `--network`; a node run as a service is refused with its view listener as the value to set (`-29214`) |

@@ -23,6 +23,7 @@
 //!   refuses the start. The reset command is the way back, and it installs
 //!   a new key through the same steps.
 
+use shekyl_daemon_config::command::console_key_reset;
 use std::path::{Path, PathBuf};
 
 use shekyl_rpc_channel::handshake::StaticKeypair;
@@ -123,7 +124,11 @@ pub(crate) fn install(
 ///
 /// [`ConsoleFault`]. A file and a cell that are not one key is
 /// [`ConsoleFault::Refuse`], and nothing is rewritten to make them agree.
-pub(crate) fn reconcile(dir: &Path, store: &Store) -> Result<Reconcile, ConsoleFault> {
+pub(crate) fn reconcile(
+    dir: &Path,
+    store: &Store,
+    network: shekyl_network::Network,
+) -> Result<Reconcile, ConsoleFault> {
     let live = dir.join(files::CONSOLE_KEY_FILE);
     let journal = private_file::staged_path(&live);
     let cell = store.console()?;
@@ -153,18 +158,20 @@ pub(crate) fn reconcile(dir: &Path, store: &Store) -> Result<Reconcile, ConsoleF
         Step::Refuse(Refusal::Journal) => Err(fault_of(journal_key.fault, &journal)),
         Step::Refuse(Refusal::Live) => Err(fault_of(live_key.fault, &live)),
         Step::Refuse(Refusal::Missing) => Err(ConsoleFault::Refuse(format!(
-            "{} is missing; `shekyld --rpc-console-key-reset` replaces it",
-            live.display()
+            "{} is missing; to replace it, {}",
+            live.display(),
+            console_key_reset(network)
         ))),
         Step::Refuse(Refusal::Mismatch) => Err(ConsoleFault::Refuse(format!(
-            "{} does not match the console key of record; `shekyld --rpc-console-key-reset` \
-             replaces it",
-            live.display()
+            "{} does not match the console key of record; to replace it, {}",
+            live.display(),
+            console_key_reset(network)
         ))),
         Step::Refuse(Refusal::Unrecorded) => Err(ConsoleFault::Refuse(format!(
-            "{} is present and the enrollment store has no console key; remove it, or replace \
-             the console key with `shekyld --rpc-console-key-reset`",
-            live.display()
+            "{} is present and the enrollment store has no console key; remove it, or, to \
+             replace the console key, {}",
+            live.display(),
+            console_key_reset(network)
         ))),
     }
 }
@@ -429,7 +436,10 @@ mod tests {
         std::fs::remove_file(&live).unwrap();
         files::write_private(&live, &other.to_key_file()).unwrap();
         files::write_private(&private_file::staged_path(&live), &record).unwrap();
-        assert_eq!(reconcile(dir.path(), &store).unwrap(), Reconcile::Placed);
+        assert_eq!(
+            reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap(),
+            Reconcile::Placed
+        );
         assert!(!private_file::staged_path(&live).exists());
         assert_eq!(
             fingerprint_of(&files::read_key(&live).unwrap().unwrap()),
@@ -439,14 +449,14 @@ mod tests {
         let stray = StaticKeypair::generate().unwrap();
         files::write_private(&private_file::staged_path(&live), &stray.to_key_file()).unwrap();
         assert_eq!(
-            reconcile(dir.path(), &store).unwrap(),
+            reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap(),
             Reconcile::Consistent
         );
         assert!(!private_file::staged_path(&live).exists());
 
         std::fs::remove_file(&live).unwrap();
         files::write_private(&live, &other.to_key_file()).unwrap();
-        let refused = reconcile(dir.path(), &store).unwrap_err();
+        let refused = reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap_err();
         assert!(refused.to_string().contains("does not match"), "{refused}");
         assert_eq!(store.console().unwrap(), Some(cell));
         assert_eq!(
@@ -466,13 +476,16 @@ mod tests {
         let live = dir.path().join(files::CONSOLE_KEY_FILE);
         let planted = StaticKeypair::generate().unwrap();
         files::write_private(&live, &planted.to_key_file()).unwrap();
-        let refused = reconcile(dir.path(), &store).unwrap_err();
+        let refused = reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap_err();
         assert!(refused.to_string().contains("no console key"), "{refused}");
         assert!(store.console().unwrap().is_none());
 
         std::fs::remove_file(&live).unwrap();
         files::write_private(&private_file::staged_path(&live), &planted.to_key_file()).unwrap();
-        assert_eq!(reconcile(dir.path(), &store).unwrap(), Reconcile::Absent);
+        assert_eq!(
+            reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap(),
+            Reconcile::Absent
+        );
         let installed = install(dir.path(), &store, None).unwrap();
         assert_ne!(
             fingerprint_of(&files::read_key(&installed).unwrap().unwrap()),

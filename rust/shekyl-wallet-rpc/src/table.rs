@@ -62,6 +62,11 @@ const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row
     }
 }
 
+/// The listen address a server takes when neither `rpc-listen` nor
+/// `rpc-socket-file` is set: a socket file is listened on in its place, so
+/// this default is derived, never resolved beside one.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:29500";
+
 /// Why a client names no socket of the daemon's.
 pub const NO_DAEMON_SOCKET: &str = "a client names \"this computer\" by its network alone, so it cannot name a wrong socket (RPC_CHANNEL.md RT-15; Rick, 2026-11-18): leave daemon-endpoint unset to reach this account's node";
 
@@ -74,7 +79,7 @@ const ROWS: &[Row] = &[
     row("wallet-dir", Kind::PATH, Default::Derived("this account's root and wallets/<network>"), Surface::Both, "The directory of wallet files."),
     row("wallet-file", Kind::PATH, Default::Unset, Surface::Both, "The wallet to open at start, as the absolute path of its <name>.wallet file. Its folder is the wallet directory. Set with wallet-password-file. A wallet or password file that is refused ends the start with status 4."),
     row("wallet-password-file", Kind::Path { keywords: &[PASSWORD_STDIN] }, Default::Unset, Surface::Both, "The password of wallet-file: a file only this account can read, or `stdin` for one line of standard input when it is not a terminal. Set with wallet-file."),
-    row("rpc-listen", Kind::Endpoint(EndpointRule::Any), Default::Value("127.0.0.1:29500"), Surface::Both, "A loopback IP address and port. For remote access, forward the local listener over your own encrypted transport."),
+    row("rpc-listen", Kind::Endpoint(EndpointRule::Any), Default::Derived("127.0.0.1:29500, unless rpc-socket-file is set"), Surface::Both, "A loopback IP address and port. For remote access, forward the local listener over your own encrypted transport."),
     row("rpc-socket-file", Kind::PATH, Default::Unset, Surface::Both, "A Unix socket to listen on in place of rpc-listen, in a directory only this account can enter. Not on Windows."),
     row("rpc-username", Kind::Secret, Default::Unset, Surface::File, "The HTTP basic user clients must give. Set with rpc-password, or neither."),
     row("rpc-password", Kind::Secret, Default::Unset, Surface::File, "The HTTP basic password clients must give. Set with rpc-username, or neither."),

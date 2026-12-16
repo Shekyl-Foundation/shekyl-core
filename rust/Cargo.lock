@@ -3313,6 +3313,7 @@ dependencies = [
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-runtime",
+ "shekyl-service-install",
  "shekyl-socks",
  "shekyl-spawn",
  "shekyl-timing-engine",

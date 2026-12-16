@@ -265,16 +265,7 @@ fn scripted_create_writes_seed_file_and_restore_round_trips() {
         "{clobbered:?}"
     );
 
-    run_restore(
-        &rpc,
-        &scripted,
-        Some(&source),
-        "rest",
-        &seed_out,
-        None,
-        Network::Stagenet,
-    )
-    .expect("scripted restore");
+    run_restore(&rpc, &scripted, Some(&source), "rest", &seed_out, None).expect("scripted restore");
 
     let rest_addr = rpc.call("get_primary_address", json!({})).expect("address")["address"]
         .as_str()

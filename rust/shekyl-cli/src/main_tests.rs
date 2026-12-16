@@ -185,7 +185,10 @@ fn direct(address: &str) -> DaemonTarget {
 fn the_daemon_down_hint_is_loopback_only_and_names_the_network() {
     let testnet = Network::Testnet;
     let hint = daemon_down_hint(testnet, &direct("127.0.0.1:12029")).expect("loopback gets a hint");
-    assert!(hint.contains("shekyld --network testnet"), "got {hint}");
+    assert!(
+        hint.contains(&shekyl_daemon_config::command::DaemonCommand::Start.line(testnet)),
+        "got {hint}"
+    );
     assert!(hint.contains("12029"), "got {hint}");
     assert!(daemon_down_hint(testnet, &direct("203.0.113.7:12029")).is_none());
     assert!(
@@ -225,11 +228,18 @@ fn the_daemon_down_hint_is_loopback_only_and_names_the_network() {
         },
     )
     .expect("this computer gets a hint");
-    assert!(here.contains("shekyld --network testnet"), "got {here}");
+    assert!(
+        here.contains(&shekyl_daemon_config::command::DaemonCommand::Start.line(testnet)),
+        "got {here}"
+    );
 
     let mainnet_hint =
         daemon_down_hint(Network::Mainnet, &direct("127.0.0.1:11029")).expect("hint");
-    assert!(mainnet_hint.contains("shekyld"), "got {mainnet_hint}");
+    assert!(
+        mainnet_hint
+            .contains(&shekyl_daemon_config::command::DaemonCommand::Start.line(Network::Mainnet)),
+        "got {mainnet_hint}"
+    );
     assert!(
         !mainnet_hint.contains("--"),
         "mainnet is flagless: {mainnet_hint}"

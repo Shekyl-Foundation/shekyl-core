@@ -38,7 +38,7 @@ pub enum DaemonError {
     ConnectionRefused {
         detail: String,
         /// Recovery copy naming the daemon invocation that would fix it
-        /// (`shekyld --network testnet`), filled by the client for this
+        /// (the daemon's owner's start line), filled by the client for this
         /// computer's node (CU-1; CLI_USABILITY.md §CU-5 F1). `None` for a
         /// remote daemon, where "start it" would mislead.
         hint: Option<String>,
@@ -61,8 +61,14 @@ pub enum DaemonError {
     /// and not a hint to start another daemon.
     Service(String),
     /// The node is reached over a channel, and this account holds no key
-    /// at this path. The client does not make one.
-    NoKey(std::path::PathBuf),
+    /// at this path. The client does not make one; `line` says how to,
+    /// as the run's replies name a command.
+    NoKey {
+        /// Where the key was looked for.
+        path: std::path::PathBuf,
+        /// The sentence that names the key's absence and its remedy.
+        line: String,
+    },
     /// The enrolled channel refused. The sentence is the fault's own.
     /// `hint` is the start-the-daemon line when this machine's node did
     /// not answer.
@@ -104,11 +110,7 @@ impl fmt::Display for DaemonError {
                 "The daemon has no method {method}: it is on another RPC version than this \
                  build; align the two."
             ),
-            Self::NoKey(path) => write!(
-                f,
-                "The node was not reached: {}",
-                crate::enroll::no_key_line(path)
-            ),
+            Self::NoKey { line, .. } => write!(f, "The node was not reached: {line}"),
             Self::Channel { fault, hint } => {
                 write!(f, "{fault}")?;
                 if let Some(hint) = hint {
@@ -143,6 +145,8 @@ pub struct DaemonClient {
     /// The network this shell is on. The handshake requires the daemon to
     /// report the same one.
     network: Network,
+    /// How a reply names a command to this run (`crate::reply`).
+    replies: crate::reply::Replies,
     connection: Mutex<Option<Arc<Connection>>>,
     /// The handshake, computed once and reused (RK-Q6) until the connection
     /// it was computed on is dropped. `version` does not consult it.
@@ -179,9 +183,24 @@ impl DaemonClient {
             label,
             down_hint,
             network,
+            replies: crate::reply::Replies::Words,
             connection: Mutex::new(None),
             identity: Mutex::new(None),
         }
+    }
+
+    /// This client, its replies named as `replies` name a command: a
+    /// one-shot's whole line, or words (the default).
+    #[must_use]
+    pub fn replying(mut self, replies: crate::reply::Replies) -> Self {
+        self.replies = replies;
+        self
+    }
+
+    /// The absence of this client's key at `path`, as a fault.
+    fn no_key(&self, path: std::path::PathBuf) -> DaemonError {
+        let line = crate::enroll::no_key_line(&path, &self.replies);
+        DaemonError::NoKey { path, line }
     }
 
     /// The network this client handshakes against.
@@ -216,7 +235,7 @@ impl DaemonClient {
             .map_err(|fault| self.resolve_error(fault))?;
         let resolved = match held {
             Held::Ready(resolved) => resolved,
-            Held::NoKey(path) => return Err(DaemonError::NoKey(path)),
+            Held::NoKey(path) => return Err(self.no_key(path)),
         };
         match resolved {
             ResolvedDaemon::Channel(target) => Ok(Connection::Channel(
@@ -280,7 +299,7 @@ impl DaemonClient {
             .map_err(|fault| self.resolve_error(fault))?;
         match held {
             None => Ok(None),
-            Some(Held::NoKey(path)) => Err(DaemonError::NoKey(path)),
+            Some(Held::NoKey(path)) => Err(self.no_key(path)),
             Some(Held::Ready(target)) => ChannelDaemon::connect_enrolled(&target, DAEMON_TIMEOUT)
                 .map(|channel| Some(Connection::Channel(channel)))
                 .map_err(|fault| self.channel_error(fault)),
@@ -682,7 +701,7 @@ mod tests {
         }));
         let no_key = shell.found_service(&local).err();
         assert!(
-            matches!(&no_key, Some(DaemonError::NoKey(path)) if *path == key_file),
+            matches!(&no_key, Some(DaemonError::NoKey { path, .. }) if *path == key_file),
             "{no_key:?}"
         );
         assert!(!key_file.exists(), "the shell never makes a key");
@@ -740,7 +759,10 @@ mod tests {
                 network: super::Network::Testnet,
                 key_file: None,
             },
-            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            Some(format!(
+                "Start the testnet daemon with: {}",
+                shekyl_daemon_config::command::DaemonCommand::Start.line(super::Network::Testnet)
+            )),
             super::Network::Testnet,
         );
         let service = client.owner_fault(LocalFault::Service {
@@ -774,7 +796,10 @@ mod tests {
                 network: super::Network::Testnet,
                 key_file: None,
             },
-            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            Some(format!(
+                "Start the testnet daemon with: {}",
+                shekyl_daemon_config::command::DaemonCommand::Start.line(super::Network::Testnet)
+            )),
             super::Network::Testnet,
         );
         let enrolled = client.channel_error(ChannelFault::NotEnrolled {
@@ -849,7 +874,10 @@ mod tests {
                 },
                 key_file: None,
             },
-            Some("Start the testnet daemon with: shekyld --network testnet".into()),
+            Some(format!(
+                "Start the testnet daemon with: {}",
+                shekyl_daemon_config::command::DaemonCommand::Start.line(super::Network::Testnet)
+            )),
             super::Network::Testnet,
         );
         let proxied_down = proxied.channel_error(ChannelFault::Unreachable {

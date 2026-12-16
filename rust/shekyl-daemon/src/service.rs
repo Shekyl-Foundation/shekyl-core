@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! Who started the daemon, and what it is told as the start and the stop go
-//! (RT-W14, `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D1).
+//! (RT-W14, `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D1). The console key's reset
+//! is [`crate::console_reset`], not a second job of this module.
 //!
 //! A console, a wallet, systemd or launchd starts the daemon and is told
 //! nothing beyond its output and its exit. On Windows, `service` answers the
@@ -57,6 +58,9 @@ pub(crate) struct Starter {
     /// Unix service manager: there is nothing to report to.
     #[cfg(windows)]
     status: Option<&'static shekyl_win_sec::dispatcher::Status>,
+    /// Where a run's lines are kept for whoever asked for it elsewhere: a
+    /// console key's reset the service manager runs. `None` otherwise.
+    transcript: Option<crate::run::Transcript>,
 }
 
 impl Starter {
@@ -68,6 +72,7 @@ impl Starter {
             inherited,
             #[cfg(windows)]
             status: None,
+            transcript: None,
         }
     }
 
@@ -78,7 +83,28 @@ impl Starter {
         Self {
             inherited: Inherited::under_service_manager(),
             status: Some(status),
+            transcript: None,
         }
+    }
+
+    /// The console key's reset, run by the service manager in the
+    /// network's service for an administrator (IG-Q88): its lines are kept
+    /// in `transcript` for the result record.
+    #[cfg(windows)]
+    pub(crate) fn service_reset(
+        status: &'static shekyl_win_sec::dispatcher::Status,
+        transcript: crate::run::Transcript,
+    ) -> Self {
+        Self {
+            transcript: Some(transcript),
+            ..Self::service_manager(status)
+        }
+    }
+
+    /// Where this run's lines are kept as well, when someone else reads
+    /// them.
+    pub(crate) fn transcript(&self) -> Option<crate::run::Transcript> {
+        self.transcript.clone()
     }
 
     /// The stops this start takes.
@@ -229,17 +255,35 @@ pub(crate) fn answers_the_service_manager(args: &[std::ffi::OsString]) -> bool {
 #[cfg(windows)]
 pub(crate) fn serve(args: &[std::ffi::OsString], platform: &Platform) -> i32 {
     use shekyl_options::{Code, Diagnostic, Source};
-    use shekyl_win_sec::dispatcher::{dispatch, Control, DispatchFault};
+    use shekyl_win_sec::dispatcher::{dispatch, Control, DispatchFault, StartArguments};
 
     let owned_args = args.to_vec();
     let owned_platform = platform.clone();
-    let body = move |status: &'static shekyl_win_sec::dispatcher::Status| {
-        crate::run::sequence(
-            &owned_args,
-            &owned_platform,
-            shekyl_daemon_config::load,
-            &Starter::service_manager(status),
-        )
+    let body = move |status: &'static shekyl_win_sec::dispatcher::Status,
+                     arguments: StartArguments| {
+        let given = match &arguments {
+            StartArguments::Given(given) => Some(given.as_slice()),
+            StartArguments::Over => None,
+        };
+        match crate::console_reset::read_start_arguments(given) {
+            Ok(crate::console_reset::ServiceStart::Node) => crate::run::sequence(
+                &owned_args,
+                &owned_platform,
+                shekyl_daemon_config::load,
+                &Starter::service_manager(status),
+            ),
+            Ok(crate::console_reset::ServiceStart::ConsoleKeyReset) => {
+                crate::console_reset::reset_in_service(&owned_args, &owned_platform, status);
+                0
+            }
+            // Refused where the service's refusals go, and a clean stop:
+            // the failure actions start nothing nobody asked for.
+            Err(refusal) => {
+                crate::console_reset::early_end(&owned_args, &owned_platform, status)
+                    .refuse(&[refusal]);
+                0
+            }
+        }
     };
     // A stop before the node armed its stops (they are armed once its
     // store is open) is taken by nothing, and the dispatcher ends the
@@ -253,9 +297,9 @@ pub(crate) fn serve(args: &[std::ffi::OsString], platform: &Platform) -> i32 {
     };
     match dispatch(body, on_control, START_STEP_HINT, STOP_STEP_HINT) {
         Ok(status) => status,
-        Err(DispatchFault::NotUnderManager) => crate::run::StartEnd::Stderr
+        Err(DispatchFault::NotUnderManager) => crate::run::StartEnd::STDERR
             .refuse(&[Diagnostic::new(Code::ServiceNoManager, Source::Cli).option("service")]),
-        Err(DispatchFault::Os(e)) => crate::run::StartEnd::Stderr
+        Err(DispatchFault::Os(e)) => crate::run::StartEnd::STDERR
             .fail(format!("the service manager did not run the node: {e}")),
     }
 }
