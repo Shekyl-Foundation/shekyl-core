@@ -3016,6 +3016,14 @@ sync does). Rendezvous is the slowest configuration Tor has. The consequence for
   on the `L2–L6` curve; everything else in transport selection is downstream of it and does
   not change the sim. See ledger item L16.
 
+## Market coverage sampling for bond sizing
+
+**Predictions, 2026-12-16, before the sampling check.** At the same epoch and seed, voluntary exits can only remove committed or serving copies. I expect the mean of post-exit deep shortfalls to equal or exceed the historical pre-exit mean. An immediate forced exit of all market holders should expose a complete deep shortfall and zero bonded actors even if entrants restore seats within that epoch. The windowed peaks should include that instant. The historical L11/L13 midpoint control and the post-exit incident function should reproduce at the same inputs. These are sampling checks on fixed traffic and purses. The bond sweep follows their verification.
+
+**Sampling check, 2026-12-16.** The one-epoch withdrawal test starts with covered oldest market shards and ends with every deep market shard under target after all holders exit. The complete-cohort shock test sees a 100% serving shortfall and zero bonded actors at the instant of the shock. Re-entry within the same epoch brings the endpoint below 10%. These cases confirm the two directional predictions. Ordinary epoch means use one end-of-epoch observation. Peaks and troughs include the paid portfolio, voluntary exits and any shock or aftershock before re-entry. The reward paid and the feedback to the next epoch still use the portfolio that earned the reward.
+
+The selected A-honest, gross, as-built baseline cells used the committed purse (`f4d77928ba59`), year 10, 32 floors and cost 1/16, in the inherited and N = 90 zones. All twelve seed/start reads settled. Their mean deep market shortfall and oldest-band maximum were zero both before and after the correction. All twelve incident outputs reproduced the archived results. The two five-seed L11/L13 controls reproduce the historical midpoint vectors. The published December 8 matrix remains a dated run on the old sampler.
+
 ## EUP-3 check half — the sim against the staking code built so far (2026-11-08)
 
 The check half of the cycle (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §6):
