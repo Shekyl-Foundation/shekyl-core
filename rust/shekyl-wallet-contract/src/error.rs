@@ -1887,9 +1887,15 @@ impl WalletRpcError {
         match &err {
             // Start-only refusals — unreachable on the join path. Preserve
             // their codes if they appear rather than inventing a third story.
+            // And a tree built on another chain, which finishing the rescan
+            // does not repair either: the store's own code, whose remedy is
+            // to delete it.
             RefreshError::AlreadyRunning
             | RefreshError::RescanBlocked { .. }
-            | RefreshError::RescanPersist(_) => err.into(),
+            | RefreshError::RescanPersist(_)
+            | RefreshError::CurveTreeIngest {
+                fault: CurveTreeIngestFault::OtherChain,
+            } => err.into(),
 
             // The other producer failures after a durable reset share one wire
             // code so durability-branching clients cannot miss a subclass.
@@ -2240,9 +2246,14 @@ fn from_curve_tree_ingest_fault(fault: CurveTreeIngestFault) -> WalletRpcError {
         CurveTreeIngestFault::RootMismatch | CurveTreeIngestFault::BackfillBlockUndecodable => {
             WalletRpcError::DaemonProtocolViolation
         }
-        // The daemon's chain moved during the backfill: the chain is moving,
-        // not the daemon lying, and a later refresh follows it.
+        // The daemon's chain moved while the tree followed it: the chain is
+        // moving, not the daemon lying, and a later refresh follows it.
         CurveTreeIngestFault::ChainMoved => WalletRpcError::ChainUnstable,
+        // The tree's genesis is not the chain's: the store is unusable for
+        // this chain, and the remedy is the store's, delete and reopen.
+        CurveTreeIngestFault::OtherChain => WalletRpcError::CurveTreeStoreUnusable {
+            cause: CurveTreeStoreCause::OtherChain,
+        },
         // Contract and arithmetic faults a resume reproduces: bugs.
         CurveTreeIngestFault::ClientRejected
         | CurveTreeIngestFault::TipHeightOverflow
@@ -2760,7 +2771,7 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
 }
 
 /// Why the curve-tree store cannot be used (`-29016`'s `data.cause`). The
-/// remedy is the same for both — delete the store and reopen — so they share
+/// remedy is the same for each — delete the store and reopen — so they share
 /// a code; the message says which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurveTreeStoreCause {
@@ -2768,6 +2779,9 @@ pub enum CurveTreeStoreCause {
     Corrupt,
     /// The store was written by a version this build cannot read.
     Unsupported,
+    /// The store was built on another chain: its genesis is not the
+    /// daemon's.
+    OtherChain,
 }
 
 impl CurveTreeStoreCause {
@@ -2776,6 +2790,7 @@ impl CurveTreeStoreCause {
         match self {
             Self::Corrupt => "corrupt",
             Self::Unsupported => "unsupported",
+            Self::OtherChain => "other_chain",
         }
     }
 }
@@ -2786,6 +2801,7 @@ fn curve_tree_store_message(cause: CurveTreeStoreCause) -> String {
     let what = match cause {
         CurveTreeStoreCause::Corrupt => "is damaged",
         CurveTreeStoreCause::Unsupported => "was written by a version this build cannot read",
+        CurveTreeStoreCause::OtherChain => "was built on another chain than the daemon's",
     };
     format!(
         "the wallet's membership data (the .curvetree file beside it) {what} — delete that \
@@ -5094,12 +5110,34 @@ mod tests {
             (F::RebuildFailed, C::CurveTreeUnavailable),
             (F::RootMismatch, C::DaemonProtocolViolation),
             (F::BackfillBlockUndecodable, C::DaemonProtocolViolation),
+            (F::ChainMoved, C::ChainUnstable),
+            (F::OtherChain, C::CurveTreeStoreUnusable),
             (F::ClientRejected, C::InternalError),
             (F::TipHeightOverflow, C::InternalError),
             (F::BackfillHeightOverflow, C::InternalError),
         ] {
             let err: WalletRpcError = RefreshError::CurveTreeIngest { fault }.into();
             assert_eq!(err.code(), code, "{fault:?}");
+        }
+    }
+
+    /// A tree built on another chain is the store's failure, with the
+    /// store's remedy, during a refresh and after a rescan's reset alike: a
+    /// finished rescan would meet the same tree.
+    #[test]
+    fn a_tree_on_another_chain_is_an_unusable_store_before_and_after_a_reset() {
+        let fault = || RefreshError::CurveTreeIngest {
+            fault: CurveTreeIngestFault::OtherChain,
+        };
+        for err in [
+            WalletRpcError::from(fault()),
+            WalletRpcError::from_rescan_scan_failure(fault()),
+        ] {
+            assert_eq!(err.code(), WalletRpcErrorCode::CurveTreeStoreUnusable);
+            assert_eq!(err.data(), Some(json!({ "cause": "other_chain" })));
+            let message = err.message();
+            assert!(message.contains("another chain"), "{message}");
+            assert!(!message.contains("seed"), "{message}");
         }
     }
 

@@ -773,7 +773,11 @@ info:
   # rescan under way) refuses -29110 WALLET_NOT_SYNCED, the stake and send
   # paths' code for the same state: the withdrawal records the height it
   # was written at, and there is none yet. Nothing is written; let the
-  # wallet sync, then unstake again. api_version stays 1.
+  # wallet sync, then unstake again. A refresh or rescan whose curve tree
+  # was built on another chain (its genesis is not the daemon's) answers
+  # -29016 CURVE_TREE_STORE_UNUSABLE with the new data.cause "other_chain";
+  # one that finds the daemon's chain moved while the tree followed it
+  # answers -29210 CHAIN_UNSTABLE. api_version stays 1.
   version: 0.40.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -1290,11 +1294,15 @@ components:
                                           it). Close
                                           and reopen the wallet; a store that
                                           cannot be used is then -29016
-          -29016 CURVE_TREE_STORE_UNUSABLE open: the wallet's curve-tree store
-                                          (the .curvetree file beside it) is
-                                          damaged or was written by a version
-                                          this build cannot read (data:
-                                          {"cause": "corrupt" | "unsupported"}).
+          -29016 CURVE_TREE_STORE_UNUSABLE open, refresh, rescan: the
+                                          wallet's curve-tree store (the
+                                          .curvetree file beside it) is
+                                          damaged, was written by a version
+                                          this build cannot read, or was
+                                          built on another chain than the
+                                          daemon's (data: {"cause":
+                                          "corrupt" | "unsupported" |
+                                          "other_chain"}).
                                           It holds no keys and no balance:
                                           delete it and open again — the wallet
                                           rebuilds it from the chain, and
@@ -1704,8 +1712,9 @@ components:
                                           in the server log
           -29210 CHAIN_UNSTABLE           refresh: the chain kept
                                           reorganizing past the per-attempt
-                                          rewind budget; nothing was merged —
-                                          retry once it settles. After a
+                                          rewind budget, or moved while the
+                                          curve tree followed it; nothing was
+                                          merged — retry once it settles. After a
                                           durable rescan reset the same cause
                                           is -29203
           -29211 RESYNC_REQUIRED          refresh or rescan: a rollback would

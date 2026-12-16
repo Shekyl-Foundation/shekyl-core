@@ -68,17 +68,25 @@
 //!
 //! [`CurveTreeActor`](super::curve_tree_actor) owns a **chain-global**
 //! anonymity-set store built from public on-chain material only — no wallet
-//! secret ever enters it, and no wallet event invalidates it. A rescan that
-//! finds the same roots leaves the file where it is: rolling a matching tree
-//! back would discard a structure the wallet did not author and force a full
-//! genesis-onward re-ingest for no gain. Reorgs — the event that does
-//! invalidate a suffix — are compared at ingest. A shared root that matches
-//! leaves the file where it is. One that does not is the same finality
-//! comparison as a rewind: inside `W` it folds, and
-//! past `W` it refuses with the file untouched. Deleting `.curvetree`
-//! before this reset is what lets the empty store rebuild. The producer
-//! walk reads the ledger's hash record before that ingest, so a refresh
-//! that still holds the old record refuses even after the file is gone.
+//! secret ever enters it, and no wallet event invalidates it. A rescan clears
+//! the ledger and leaves the file where it is: rolling back a tree that is
+//! still on the chain would discard a structure the wallet did not author and
+//! force a genesis-onward re-ingest for no gain.
+//!
+//! Whether it is still on the chain is decided at the rescan's first ingest,
+//! by block hash. The tree records the hash of each block it holds inside
+//! `W`, and the reconcile compares them with the chain's: the scan's hashes,
+//! then below the scan the daemon's blocks, each of which must hash to the
+//! parent the block above it names. A tree that agrees is kept and nothing
+//! is re-ingested. One that disagrees is a reorg — the event that does
+//! invalidate a suffix — and the same finality comparison as a rewind:
+//! inside `W` the tree rolls back to the last block both chains share and
+//! the backfill re-supplies the rest; past `W` it refuses with the file
+//! untouched. A tree whose genesis is not the chain's was built on another
+//! chain and refuses as an unusable store. In either refusal, deleting
+//! `.curvetree` is what lets an empty store rebuild. The producer walk reads
+//! the ledger's hash record before that ingest, so a refresh that still
+//! holds the old record refuses even after the file is gone.
 
 use shekyl_engine_state::{LedgerBlock, LedgerIndexes, WalletLedger};
 

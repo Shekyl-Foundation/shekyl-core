@@ -342,12 +342,18 @@ pub enum CurveTreeIngestFault {
     /// commit to. A rebuild re-derives the same root.
     #[error("curve-tree root mismatch vs header")]
     RootMismatch,
-    /// A backfill block the daemon served does not build on the block the
-    /// tree holds below it: the daemon's chain moved between two fetches. A
-    /// rebuild resumes the same tree and refuses the same block; the next
-    /// refresh scans the moved chain, whose reorg the scan finds.
-    #[error("the chain moved under the curve-tree backfill")]
+    /// The daemon's chain moved while the tree followed it: a backfill block
+    /// does not build on the block the tree holds below it, or a block the
+    /// reconcile's walk below the scan fetched is not the one the chain above
+    /// it names. A rebuild resumes the same tree and refuses the same block;
+    /// the next refresh scans the moved chain, whose reorg the scan finds.
+    #[error("the chain moved under the curve tree")]
     ChainMoved,
+    /// The tree's genesis block is not the daemon's: the tree was built on
+    /// another chain. Every block it holds is on that chain, so there is
+    /// nothing to keep; the store has to be deleted and rebuilt.
+    #[error("the curve tree was built on another chain")]
+    OtherChain,
     /// A backfill block the daemon served did not decode into leaves.
     #[error("backfill block decode failed")]
     BackfillBlockUndecodable,
@@ -358,7 +364,8 @@ pub enum CurveTreeIngestFault {
     /// The ingested tip's successor height overflowed.
     #[error("ingested tip height overflow")]
     TipHeightOverflow,
-    /// A backfill height did not fit `usize`.
+    /// A height the tree fetches from the daemon below the scan (the
+    /// backfill, or the reconcile's walk) did not fit `usize`.
     #[error("backfill height exceeds usize")]
     BackfillHeightOverflow,
 }
@@ -430,6 +437,7 @@ mod tests {
             (F::RootMismatch, false),
             (F::BackfillBlockUndecodable, false),
             (F::ChainMoved, false),
+            (F::OtherChain, false),
             (F::ClientRejected, false),
             (F::TipHeightOverflow, false),
             (F::BackfillHeightOverflow, false),

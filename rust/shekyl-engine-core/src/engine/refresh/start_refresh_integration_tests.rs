@@ -1934,3 +1934,104 @@ async fn refresh_registers_a_found_output_before_the_fold_reaches_it() {
         "and captured by the fold, so the spend-time sync owes nothing"
     );
 }
+
+/// A rescan after a reorg that forked below the birthday walks the daemon's
+/// blocks down to the fork.
+///
+/// The wallet's birthday is block 10, so its first refresh backfills blocks
+/// 0..=9 into the tree from the daemon and scans 10..=15. The chain then
+/// reorganizes from block 6 and the wallet rescans. The rescan anchors at
+/// the new chain's block 9 and scans from 10, so the scan's hashes disagree
+/// with the tree at every height it names, its parent at 9 included. The
+/// reconcile continues below the scan through the daemon's blocks 9, 8, 7
+/// and 6, each hashing to the parent the block above named, finds the tree
+/// agreeing at 5 and rolls it back there; the backfill then supplies 6..=9
+/// from the new chain, and the merge succeeds.
+///
+/// Red edit: the reconcile's walk stops at the scan's parent instead of
+/// fetching the daemon's blocks below it, and the rescan fails with
+/// `ReorgDeeperThanFinality` though the fork is 10 blocks deep.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rescan_after_a_reorg_below_the_birthday_walks_the_daemon_to_the_fork() {
+    const BIRTHDAY: u64 = 10;
+    const TIP: u64 = 15;
+    const FORK: u64 = 6;
+
+    let chain_a = linear_chain(TIP + 1);
+    let mock =
+        TestDaemon::with_seed_and_chain(derive_seed(&[0x7c; 32], ROLE_DAEMON), chain_a.clone());
+    let (arc, _tmp) = make_hybrid_engine_arc(mock);
+    let arc = {
+        let engine = Arc::into_inner(arc)
+            .expect("arc has one strong reference at this point")
+            .into_inner();
+        let refresh = LocalRefresh::new(
+            hybrid_engine_view_material(),
+            shekyl_types::BlockHeight::from_raw(BIRTHDAY),
+        );
+        Arc::new(RwLock::new(engine.replace_refresh(refresh)))
+    };
+    let tree_hash = |arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>, height: u64| {
+        let arc = arc.clone();
+        async move {
+            arc.read()
+                .await
+                .curve_tree
+                .block_hash_at(shekyl_curve_tree::BlockHeight::from_raw(height))
+                .await
+                .expect("the tree records the hash of a block inside W")
+        }
+    };
+
+    Engine::start_refresh(arc.clone(), RefreshOptions::default())
+        .await
+        .expect("the first refresh starts")
+        .join()
+        .await
+        .expect("the first refresh backfills below the birthday and scans to the tip");
+    assert_eq!(
+        arc.read()
+            .await
+            .curve_tree
+            .ingested_tip_height()
+            .await
+            .expect("cursor read"),
+        Some(shekyl_curve_tree::BlockHeight::from_raw(TIP)),
+    );
+    assert_eq!(tree_hash(&arc, FORK).await, chain_a[6].block.hash());
+
+    // Chain B is one block longer, so the daemon adopts it.
+    let chain_b = forked_chain(&chain_a, FORK, TIP + 2);
+    let fork_index = usize::try_from(FORK).expect("test height fits in usize");
+    arc.read()
+        .await
+        .daemon()
+        .replace_chain_from(FORK, chain_b[fork_index..].to_vec());
+
+    Engine::start_rescan(arc.clone(), RefreshOptions::default())
+        .await
+        .expect("the rescan starts")
+        .join()
+        .await
+        .expect("the tree rolls back to the fork's parent and the rescan merges");
+
+    assert_eq!(
+        tree_hash(&arc, FORK - 1).await,
+        chain_a[fork_index - 1].block.hash(),
+        "the tree kept block 5, the last block the chains share"
+    );
+    for height in FORK..=TIP + 1 {
+        let index = usize::try_from(height).expect("test height fits in usize");
+        assert_eq!(
+            tree_hash(&arc, height).await,
+            chain_b[index].block.hash(),
+            "the tree holds chain B's block {height}, the backfill's below the birthday"
+        );
+    }
+    let g = arc.read().await;
+    assert_eq!(
+        g.ledger.synced_height(),
+        Some(shekyl_types::BlockHeight::from_raw(TIP + 1)),
+        "the merge followed chain B to its tip"
+    );
+}

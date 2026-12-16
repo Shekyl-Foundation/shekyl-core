@@ -20,7 +20,7 @@ use crate::{
         curve_tree_actor::{BlockLink, CurveTreeHandle, CurveTreeHandleError},
         curve_tree_decode,
         ownership::{curve_tree_offer, OwnedSet},
-        reorg_finality::{overlap_disagreed, overlap_record_ended, rollback_past_finality},
+        reorg_finality::{overlap_disagreed, rollback_past_finality},
         traits::DaemonEngine,
         CurveTreeIngestFault, RefreshError,
     },
@@ -216,15 +216,23 @@ impl ClaimedChain {
 /// height means the same block, and by the tree's parent check the same
 /// chain below it. Agreement at the highest height both hold leaves the tree
 /// as it is, including anything it holds above the scan. A disagreement walks
-/// down the scan's hashes: the first height that agrees is the fork's parent,
-/// and the tree rolls back to it, inside `W`. Past `W`, or a scan that runs
-/// out of hashes first, refuses and does not modify the tree.
+/// down: through the scan's hashes, then below the scan through the daemon's
+/// blocks, each of which must hash to the parent the block above it names
+/// ([`daemon_parent`]). The first height that agrees is the fork's parent,
+/// and the tree rolls back to it; the ingest loop's backfill then supplies
+/// the blocks from there to the scan's start, each through the tree's parent
+/// check. The walk is bounded by `W`: past it the reconcile refuses with
+/// [`RefreshError::ReorgDeeperThanFinality`] and does not modify the tree,
+/// and that is the only reason it gives that refusal. A tree whose genesis
+/// disagrees inside `W` was built on another chain
+/// ([`CurveTreeIngestFault::OtherChain`]).
 ///
 /// A height more than `W` below the tree's tip is final on the tree, which
 /// keeps no hash for it: the scan is behind a tree it cannot reorg, and the
 /// loop ingests nothing until the scan comes within `W` of the tip.
-async fn reconcile_overlapping_tree(
+async fn reconcile_overlapping_tree<D: DaemonEngine>(
     curve_tree: &CurveTreeHandle,
+    daemon: &D,
     claimed: &ClaimedChain,
     range_start: BlockHeight,
 ) -> Result<(), RefreshError> {
@@ -246,17 +254,22 @@ async fn reconcile_overlapping_tree(
     if rollback_past_finality(tip, height).is_some() {
         return Ok(());
     }
-    if hashes_agree(curve_tree, height, claimed.at(height)?).await? {
+    let mut expected = claimed.at(height)?;
+    if hashes_agree(curve_tree, height, expected).await? {
         return Ok(());
     }
     loop {
-        let parent = overlap_disagreed(tip, height)
-            .map_err(|stop| RefreshError::ReorgDeeperThanFinality { stop })?;
-        if parent < bottom {
-            let stop = overlap_record_ended(tip, height);
-            return Err(RefreshError::ReorgDeeperThanFinality { stop });
-        }
-        if hashes_agree(curve_tree, parent, claimed.at(parent)?).await? {
+        let Some(parent) = overlap_disagreed(tip, height)
+            .map_err(|stop| RefreshError::ReorgDeeperThanFinality { stop })?
+        else {
+            return Err(CurveTreeIngestFault::OtherChain.into());
+        };
+        let named = if parent >= bottom {
+            claimed.at(parent)?
+        } else {
+            daemon_parent(daemon, height, expected).await?
+        };
+        if hashes_agree(curve_tree, parent, named).await? {
             curve_tree
                 .rollback_to_fork(parent)
                 .await
@@ -264,7 +277,30 @@ async fn reconcile_overlapping_tree(
             return Ok(());
         }
         height = parent;
+        expected = named;
     }
+}
+
+/// Below the scan, the daemon's chain names the parent: its block at
+/// `height` must be the block the walk expects there (the scan's parent, or
+/// the parent the block above named), and its header names the block below.
+/// A block that is not the expected one means the daemon's chain moved since
+/// the scan read it.
+async fn daemon_parent<D: DaemonEngine>(
+    daemon: &D,
+    height: BlockHeight,
+    expected: BlockHash,
+) -> Result<BlockHash, RefreshError> {
+    let number = usize::try_from(height.to_raw())
+        .map_err(|_| CurveTreeIngestFault::BackfillHeightOverflow)?;
+    let block = daemon
+        .fetch_scannable_block(number)
+        .await
+        .map_err(|e| RefreshError::Io(e.into()))?;
+    if block.block.hash() != expected {
+        return Err(CurveTreeIngestFault::ChainMoved.into());
+    }
+    Ok(block.block.header.previous)
 }
 
 /// Whether the tree's block at `height` is the scan's.
@@ -349,7 +385,7 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     // rescan that cleared the ledger, or a tree that is ahead. A height both
     // hold has to be the same block, or the append loop below would treat an
     // orphaned fork as caught up and leave it in place.
-    reconcile_overlapping_tree(curve_tree, &claimed, range_start).await?;
+    reconcile_overlapping_tree(curve_tree, daemon, &claimed, range_start).await?;
 
     // Ownership: after any rollback, before the first fold (`ownership.rs`).
     // Returned, because what it cost is the only evidence of when it ran.
