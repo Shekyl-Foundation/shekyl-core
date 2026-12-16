@@ -557,22 +557,26 @@ impl RpcSession {
     /// unchanged — `Value` implements `Serialize`.
     ///
     /// A method that answers from chain state can find the wallet further
-    /// behind the node than the server waits for (`-29228 WALLET_BEHIND`).
-    /// The call then catches up ([`RpcSession::call_on_the_leg`] with
-    /// `refresh`, its progress on standard error) and asks again, so a
-    /// command on a stale wallet answers at the tip. A refusal of the
-    /// catch-up itself (the node unreachable or still synchronizing, a
-    /// stop) is the call's answer.
+    /// behind the daemon than the server waits for (`-29228
+    /// WALLET_BEHIND`). The call then catches up
+    /// ([`RpcSession::call_on_the_leg`] with `refresh`, its progress on
+    /// standard error) and asks again, so a command on a stale wallet
+    /// answers at the tip. A refusal of the catch-up itself (the daemon
+    /// unreachable or still synchronizing, a stop) is the call's answer,
+    /// and so is a refusal whose gap a catch-up did not shrink: the wallet
+    /// is not gaining on the daemon, and asking again would never end.
     pub fn call<P: Serialize>(&self, method: &str, params: P) -> Result<Value, RpcError> {
+        let mut gap_before = None;
         loop {
-            match self.exchange(method, &params, Wait::Bounded) {
-                Err(RpcError::Rpc { code, .. })
-                    if code == wire(WalletRpcErrorCode::WalletBehind) =>
-                {
-                    self.call_on_the_leg("refresh", json!({}), "Catching up")?;
-                }
-                outcome => return outcome,
+            let outcome = self.exchange(method, &params, Wait::Bounded);
+            let Some(gap) = blocks_behind(&outcome) else {
+                return outcome;
+            };
+            if gap_before.is_some_and(|before| gap >= before) {
+                return outcome;
             }
+            gap_before = Some(gap);
+            self.call_on_the_leg("refresh", json!({}), "Catching up")?;
         }
     }
 
@@ -834,12 +838,31 @@ fn show_progress(dial: Dial, doing: &str, done: &Receiver<()>) {
     }
 }
 
-/// One progress line: the block the wallet has reached, and the node's.
+/// The gap a `-29228 WALLET_BEHIND` refusal names, when `outcome` is one.
+/// A refusal without its `data` counts as the widest gap, so the catch-up
+/// runs once and a second such refusal ends the call.
+fn blocks_behind(outcome: &Result<Value, RpcError>) -> Option<u64> {
+    match outcome {
+        Err(RpcError::Rpc { code, data, .. })
+            if *code == wire(WalletRpcErrorCode::WalletBehind) =>
+        {
+            Some(
+                data.as_ref()
+                    .and_then(|data| data.get("blocks_behind"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(u64::MAX),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// One progress line: the block the wallet has reached, and the daemon's.
 fn progress_line(doing: &str, wallet: Option<u64>, node: Option<u64>) -> String {
     let wallet = crate::display::block_of_count_text(wallet.unwrap_or(0), "nothing scanned yet");
     match node {
         Some(node) => format!(
-            "{doing}: synced to block {wallet}; the node is at block {}.",
+            "{doing}: synced to block {wallet}; the daemon is at block {}.",
             crate::display::block_of_count_text(node, "nothing yet")
         ),
         None => format!("{doing}: synced to block {wallet}."),

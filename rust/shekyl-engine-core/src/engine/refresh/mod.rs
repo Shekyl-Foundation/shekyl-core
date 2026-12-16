@@ -49,6 +49,8 @@
 
 mod driver;
 mod handle;
+#[cfg(test)]
+mod sync_driver;
 mod task;
 mod types;
 

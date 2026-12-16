@@ -518,11 +518,15 @@ the progress read.
 **On the wire** (`wallet_rpc.yaml`, a minor bump):
 
 - `-29228 WALLET_BEHIND`, "syncing: N blocks behind", with `data`
-  `{wallet_height, node_height, blocks_behind}`, each a chain count, the
-  unit `get_height` reports.
-- `-29229 NODE_SYNCING`: the node says it is not synchronized, so the
-  wallet cannot name the tip. No `data`: a syncing node's height is not
-  a value the wallet acts on.
+  `{wallet_height, daemon_height, blocks_behind}`, each a chain count,
+  the unit and the names `get_height` reports. The wallet RPC names the
+  node `daemon` (`DAEMON_UNREACHABLE`, `daemon_height`), and one thing has
+  one name (`INPUT_GRAMMAR.md` IG-5, §16.7).
+- `-29229 DAEMON_SYNCING`: the daemon says it is not synchronized, so the
+  wallet cannot name the tip. No `data`: a syncing daemon's height is not
+  a value the wallet acts on. `-29305 PROOF_DAEMON_SYNCING` and
+  `-29543 STAKE_DAEMON_SYNCING` stay their methods' own: each answers a
+  later read inside its method, which the gate does not replace.
 - `-29200 REFRESH_IN_PROGRESS` stays in the catalogue as RETIRED, with
   its reason, and is never reused.
 

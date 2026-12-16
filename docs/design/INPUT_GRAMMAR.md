@@ -831,6 +831,17 @@ A wallet scans from genesis, and a wallet with nothing scanned has no tip (Rick,
 
 `unstake` gains the refusal `-29110 WALLET_NOT_SYNCED`, the stake and send paths' code for the same state: nothing is written; let the wallet sync, then unstake again. No name changes.
 
+### 16.7 The wallet RPC's catch-up refusals
+
+The cadence driver's sync leg is the wallet's only scanner, and a method that answers from chain state first catches up to the daemon's tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7; Rick, 2026-12-15 and 2026-12-16). Wallet RPC 0.41.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| every method the registry marks `gate: AT_TIP` | — | refusal `-29228 WALLET_BEHIND` | the wallet is further behind the daemon than it waits for; `data`: `wallet_height`, `daemon_height` (counts, `get_height`'s names), `blocks_behind` (a count of blocks) |
+| the same, `refresh`, `rescan_blockchain` | — | refusal `-29229 DAEMON_SYNCING` | the daemon is still synchronizing; no `data` |
+
+The wallet RPC names the node `daemon` (`DAEMON_UNREACHABLE`, `daemon_height`), so the new names take it, not `node` (IG-5). `-29200 REFRESH_IN_PROGRESS` is retired and never reused: there is no second scan to refuse.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), 47 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.

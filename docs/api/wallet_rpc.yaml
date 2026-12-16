@@ -781,18 +781,20 @@ info:
   # 0.41.0 (follows 0.40.0): the cadence driver's sync leg is the wallet's
   # only scanner (ENGINE_CADENCE_DRIVER.md §3 leg 7). Each registry row
   # carries gate: AT_TIP or gate: NONE. An AT_TIP method answers from chain
-  # state and first catches up to the node's tip: it waits on the leg when
-  # the wallet is at most the wait bound behind, and otherwise refuses
-  # -29228 WALLET_BEHIND with data {wallet_height, node_height,
-  # blocks_behind}. A node still synchronizing refuses -29229 NODE_SYNCING
-  # (no data); an unreachable node refuses -29201. refresh is a request to
-  # the leg and returns once the wallet reaches the node's tip as of the
-  # request; rescan_blockchain asks the leg to stop at its next chunk
-  # boundary, reset, and rescan. Both refuse at once on an unreachable
-  # (-29201) or syncing (-29229) node. A server stop ends a waiting call
-  # with -29204 REFRESH_CANCELLED. -29200 REFRESH_IN_PROGRESS is retired,
-  # never reused: with one scanner there is no second refresh to refuse.
-  # api_version stays 1.
+  # state and first catches up to the daemon's tip: it waits on the leg
+  # when the wallet is at most the wait bound behind, and otherwise
+  # refuses -29228 WALLET_BEHIND with data {wallet_height, daemon_height,
+  # blocks_behind}, get_height's names (INPUT_GRAMMAR.md §16.7). A daemon
+  # still synchronizing refuses -29229 DAEMON_SYNCING (no data); an
+  # unreachable one refuses -29201. refresh is a request to the leg and
+  # returns once the wallet reaches the daemon's tip as of the request;
+  # rescan_blockchain asks the leg to stop at its next chunk boundary,
+  # reset, and rescan. Both refuse at once on an unreachable (-29201) or
+  # synchronizing (-29229) daemon. A server stop ends a waiting call with
+  # -29204 REFRESH_CANCELLED. -29200 REFRESH_IN_PROGRESS is retired, never
+  # reused: with one scanner there is no second refresh to refuse. The
+  # gate runs before a method reads its parameters, so a gated call with
+  # bad parameters can answer a gate refusal first. api_version stays 1.
   version: 0.41.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -830,7 +832,7 @@ servers:
 # rationale and the reopening clause.
 # A SPECIFIED row also carries `gate`: AT_TIP for a method that answers from
 # chain state and first meets the catch-up gate (it can answer -29228
-# WALLET_BEHIND, -29229 NODE_SYNCING, -29201 DAEMON_UNREACHABLE and -29204
+# WALLET_BEHIND, -29229 DAEMON_SYNCING, -29201 DAEMON_UNREACHABLE and -29204
 # REFRESH_CANCELLED before its own work starts), NONE for every other
 # method (ENGINE_CADENCE_DRIVER.md §3 leg 7). The server's method table
 # (shekyl-wallet-rpc method.rs) is held equal to this column by its test.
@@ -1178,7 +1180,7 @@ components:
         - -29226   # CHANNEL_REVOKED
         - -29227   # CHANNEL_RUNTIME_GONE
         - -29228   # WALLET_BEHIND
-        - -29229   # NODE_SYNCING
+        - -29229   # DAEMON_SYNCING
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
         - -29302   # PROOF_NO_PROVABLE_OUTPUTS
@@ -1802,8 +1804,8 @@ components:
           -29225 CHANNEL_BUDGET  The call exceeded its time limit. The node may still be working. Check its status before repeating a submission.
           -29226 CHANNEL_REVOKED  The node revoked this client's enrollment. Enroll it again with: shekyl-cli [--network <network>] rpc client add <fingerprint> wallet. data: {"fingerprint"}
           -29227 CHANNEL_RUNTIME_GONE  This program's connection to the node has stopped working and cannot be opened again. Restart the program.
-          -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the node than it waits for, and is catching up. Ask again when it has; get_height shows its progress. data: {"wallet_height", "node_height", "blocks_behind"}
-          -29229 NODE_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the node is still synchronizing, so the wallet has no tip to catch up to. Ask again when the node has synchronized. Nothing was read or changed.
+          -29228 WALLET_BEHIND  any gate: AT_TIP method: the wallet is further behind the daemon than it waits for, and is catching up. Ask again when it has; get_height shows its progress. data: {"wallet_height", "daemon_height", "blocks_behind"}
+          -29229 DAEMON_SYNCING  any gate: AT_TIP method, refresh and rescan_blockchain: the daemon is still synchronizing, so the wallet has no tip to catch up to. Ask again when the daemon has synchronized. Nothing was read or changed.
           -29214 DAEMON_IS_A_SERVICE      any daemon operation: this
                                           computer's node runs as a
                                           service. data: {"view": address

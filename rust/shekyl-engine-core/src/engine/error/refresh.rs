@@ -263,7 +263,7 @@ pub enum RefreshError {
     ///
     /// Whether rebuilding the client in place can heal it is a property of
     /// the fault ([`CurveTreeIngestFault::recoverable_by_rebuild`]), read by
-    /// [`Engine::ingest_scan_result_with_recovery`](crate::engine::Engine::ingest_scan_result_with_recovery)
+    /// the refresh producer's ingest (`curve_tree_ingest_scan_result_with_recovery`)
     /// to decide whether to rebuild and retry once. The bounded retry budget
     /// and escalation for a deterministically-corrupt store (O3-sub) is CT-5d.
     #[error("curve-tree ingest failed: {fault}")]

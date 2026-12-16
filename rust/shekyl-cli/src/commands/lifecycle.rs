@@ -322,7 +322,7 @@ const RESCAN_PRE_RESET_REFUSALS: [WalletRpcErrorCode; 4] = [
     WalletRpcErrorCode::WalletNotOpen,
     WalletRpcErrorCode::DaemonUnreachable,
     WalletRpcErrorCode::RescanBlocked,
-    WalletRpcErrorCode::NodeSyncing,
+    WalletRpcErrorCode::DaemonSyncing,
 ];
 
 /// Whether a `rescan_blockchain` refusal came before the reset.

@@ -403,7 +403,10 @@ impl<
     /// This is the curve-tree ingest entry point the refresh path calls; the
     /// inner [`ingest_scan_result_into_curve_tree`](Self::ingest_scan_result_into_curve_tree)
     /// stays `pub(crate)` for the tests that drive the bare ingest/rollback
-    /// pre-pass.
+    /// pre-pass. Test-only: production's one caller was the synchronous
+    /// `Engine::refresh`, which is test-only since the sync leg became the
+    /// wallet's only scanner; the producer task calls the free function.
+    #[cfg(test)]
     pub(crate) async fn ingest_scan_result_with_recovery(
         &self,
         result: &mut ScanResult,
