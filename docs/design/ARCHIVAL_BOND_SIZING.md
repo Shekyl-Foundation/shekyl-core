@@ -1,6 +1,6 @@
 # Archival bond sizing: Round 0 note for investigation
 
-**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). No change is proposed yet. The right bond depends on what stakers are paid; §9 is the run, and the five gaps there come first. Nothing here is built. The alpha.14 cut wipes the testnet, so any floor may change, the complete tree's included. Read against `dev` at `27a832cf81`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
+**Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). No change is proposed yet. The right bond depends on what stakers are paid; §9 is the run, and its sampling correction and model inputs come first. Nothing here is built. The alpha.14 cut wipes the testnet, so any floor may change, the complete tree's included. Read against `dev` at `27a832cf81`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
 
 **Identifier family:** `ABS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. No `ABS-` identifier is minted yet.
 
@@ -56,7 +56,7 @@ Year 1 is derived from the emission and the archive's growth rate, not read from
 
 Two readings follow.
 
-1. **Early, capital does not bind.** A seat repays its bond in weeks. Extra seats are limited only by the cost of answering draws and posting the bond. This is Rick's "pretty good for a 1 SKL investment".
+1. **Early, the assumed 100-seat example repays the bond in weeks.** The coupled population found capital binding at year 1. At zero operating cost in the inherited zone, one, ten and 32 floors bought 0.333, 3.333 and 5.183–5.683 market holders per shard (§6.5 of the economics rebase). This is Rick's "pretty good for a 1 SKL investment".
 2. **Late, the same bond is heavy.** The number of holders a shard can support falls from thousands to two or three as built. A flat bond lets replication follow the purse down.
 
 ## 6. Candidate shapes
@@ -75,28 +75,39 @@ Two readings follow.
 - **Age, not holder count, as any explicit rarity term.** Holder counts can be moved by seating personas. Age cannot.
 - **No per-persona base.** Personas are free and rotation is the designed path, so a base charge taxes small holders and rotation.
 - **The reference must be consensus state.** The budget and `Σwork` of a closed epoch both are. A large holder can move `Σwork` a little; measure how much.
-- **A larger bond scales the loss from a provider-level outage,** which slashes every shard an operator holds at once.
+- **A larger bond raises collateral exposed to a correlated loss.** In the coupled year-10 reference run the three-day provider outage impaired coverage but caused zero slashable pairs. The twelve-epoch bad upgrade produced 10–76. Report lost service separately from collateral actually slashed.
 - **Capital-poor, storage-rich archivists.** Any rise in the bond excludes some of them. The design names this bind.
 - **Bond amounts are public scalars.** An indexed amount is computable from the posting epoch and the shard, so it reveals nothing the holdings do not.
 
-## 8. Open, not yet read
+## 8. Readings at the reopening, 2026-12-16
 
-1. What bounds the number of bonded pairs when seats are cheap? The selection-list note says the challenge math is sized near 324,000 drawable pairs. At 0.42 GB a day the archive passes 50,000 shards in year 1.
-2. What happens to pairs that cannot be issued 3 draws in an epoch because blocks are full of draws? They settle as not observed. Whether they are then paid needs reading.
-3. The cost of serving one seat for one epoch, in bytes sent and fees. This is the real limit on extra seats today.
-4. Whether `bond_duration(age)` is live in production or awaiting deletion (gate-4 §4.4 lists it as "delete-or-keep, not ruled").
-5. Whether the staking sim's coupling half, on the economy's real purse, already reports a seat's return on its bond.
+- **Capacity.** The 324,000-pair case is a calibration point. The production count rule reads drawable market pairs, visible shortfall, horizon and fractional carry. At 324,000 pairs and 10,000 blocks per epoch the cap is 292 economy draws per bundle and the section budget is 584. Actual counts depend on demand for draws and bundle filing. Capital bounds what can be bonded. The shipped count types also enforce the representable bondable maximum. Use `section_byte_bound` with the pair count and a stated support-roster size for the ceiling outside block weight. Report actual encoded section bytes separately.
+- **Credit.** Zero issued draws leaves no row. One or two settle NonObservation. Both skip the failure window and earn zero for that pair in that epoch. With at least three, two passes among the three selected at settlement give Served and eligibility for pay (settlement writer SO-D11a).
+- **Release and returns.** The coupled run used the shipped two-epoch release cooldown. The age-dependent minimum term was a named comparison. Its year-by-year returns, before on-chain fees, are recorded in economics rebase §6.5.
 
 ## 9. The investigation (reopened 2026-12-16)
 
-The staking sim has five gaps to close before the runs (Rick, 2026-12-12):
+The bond series precedes EUP-4 and its ruling and build gate alpha.14. First correct the coverage sampling at voluntary exit and at the instant of a shock, before re-entry. Every coverage figure in this series counts market holders only.
 
-1. **A per-shard bond indexed to pay.** The sim prices one flat bond; the candidate shapes in §6 need a bond per shard that follows what the shard pays.
-2. **A derivation target for `k`.** Whatever multiplies the index needs a target it is derived from, not a picked number.
-3. **The wallet's default pick as an actor policy.** The sim's stakers must pick shards the way `MARKET_STAKE_ENTRY.md` SL-D9 does: a random draw weighted by join scarcity over priced rows.
-4. **Draw capacity at scale.** §8 item 2: pairs that cannot be issued their draws in an epoch.
-5. **A measured serving cost.** §8 item 3, read on the alpha.13 seeds (the plan's serving-cost run).
+| Input | What the run compares or reports |
+| --- | --- |
+| Bond per shard | Shipped flat floor (default), `k` epochs of the **whole shard’s** last closed payout fixed at post, and the greater of the two. Keep actor capital in SKL across shapes. Show any zero-price bootstrap explicitly. |
+| Coverage target for `k` | **Proposed for Rick, before the run.** On baseline traffic at years 1, 10 and 30, in both zones and both starts, require the post-exit mean fraction of deep market shards below target to be less than 5% for every seed. Require settled, uncensored reads. Print all qualifying multiples or an empty range. Treat indeterminate reads separately. Coverage bounds the candidates for the assurance ruling. |
+| Entry | Model the ruled SL-D9/D10/D17 automatic draw over priced final rows, weighted by scarcity at bonded count plus one. Fill offered storage or the affordable amount, subject to consensus admission. Retain value-ranking for an operator who names a list. Measure how extra bonded personas affect the default pick and independent copies. |
+| Draws and sections | Report settled pairs, draws per block, section bytes and the ceiling in §8. Support has its own stream and byte cost. A market seat buys service on one shard under each shape. The current one-floor complete-tree bond covers the entire final archive, contributes to durability and earns no market pay. Under either indexed market shape its floor is a separate decision for Rick. Compare the capital and pay forgone by a voluntary complete-tree operator without adding that operator to market coverage. |
+| Serving | Compute challenge demand as below. Sweep organic demand and elapsed serving time. The December 16 ruling supersedes the proposed pre-cut counter and seed measurement. |
+| Persona transactions | Use the named alpha.14 design arm for the Standard fee on the post, claim, release and exit drain, at each transaction’s own weight and snapshot rate. Claims pay out of the mint, releases out of returned collateral. Accumulate claimable rewards, apply the claim fee test and expire rewards at the claim-window floor. Report fees, delayed and expired rewards, net pay by persona size and operator concentration. |
+| Incident exposure | Use physical copies per operator and operators per provider. Report independent-copy deficits, unavailable seats and collateral lost under each event. |
 
+For each shape and snapshot report market holders per shard by age band, deep undercoverage, annual net return per SKL of posted bond, share of circulating supply locked, and the covered cost points with the status of the next tested point. The year-10 reference covered 1/8 of the purse on all six reads. At 1/4 five were undercovered and one was unsettled.
+
+### Serving cost and post-cut prediction, 2026-12-16
+
+Three is the number selected for settlement. Every actual shard response consumes service, including responses to other draws. The support schedule assigns ten draw slots per complete tree per epoch and charges zero support draws to market personas. `draw_count` and the bundle admission rule determine economy draws issued. At 324,000 pairs the historical honest-lag control with zero dropout and a 30-block filing margin averaged 3.61 issued draws per pair, about 10.83 MB per pair per epoch for one complete 3 MB response each (economics rebase §5.18). The coupled run charged three. Its 9 MB allowance understates that control. Use the issued counts for each scenario, and distinguish retries, failed transfers and unfiled work.
+
+Proposed sensitivity grid: 0, 1, 3 and 10 organic whole-shard fetches per held shard per epoch, crossed with 1, 10 and 60 seconds per completed serve. These illustrative loads span quiet operation through organic traffic greater than the challenge load. They imply 3, 0.3 and 0.05 MB/s per transfer respectively. Report payload bytes, service-seconds and monetary cost with explicit unit prices. Seconds alone do not identify an SKL cost.
+
+**Prediction before the alpha.14 market test.** For a continuously observed persona, if every issued draw yields one complete response in the same accounting interval, with no retries, other challenge traffic or organic fetches, the increase in `ServeCounterReader::served_count` equals its economy draws. Adding one organic fetch per held shard for an epoch adds one complete response per held shard. Sample at both epoch boundaries, align draw heights with filing and transfer boundaries, and account for session restarts. Report the signed difference as the organic estimate. Retries, successful reads for draws left unfiled, failed draws and cross-boundary completions confound attribution. If continuity is lost, mark the interval incomplete. The existing counter measures completed responses. Convert complete shard payloads to bytes using shard length and keep wire overhead separate.
 
 The [gate-7 dense-shards arm](STAKER_ARCHIVAL_SIM.md#gate-7-on-the-byte-fold--results-2026-12-03) stays deleted with `blocks_per_shard` (Rick, 2026-12-07). Its successor in `ABS-` asks whether the lock result holds when a different shard size changes the bond per byte.
 
@@ -112,4 +123,4 @@ This is the mapping §5 questions. It was recorded in the retired identity-set d
 4. **Formula.** `ARCHIVAL_BOND_FLOOR = bond_rate* × COIN = 750,000,000` atomic, 0.75 SKL per shard. A `CompleteTree` record posts one bond at this floor.
 5. **Emitted as** `archival_bond_floor_atomic` in `config/consensus_constants.json`.
 
-**Reopen if** a survey of real storage and capital shifts the reference profile, the sim's endowment model moves, or `COIN` changes. §5's finding, that the scale was never set against the purse, is the open question this note parks.
+**Reopen if** a survey of real storage and capital shifts the reference profile, the sim's endowment model moves, or `COIN` changes. §5's finding, that the scale was never set against the purse, is the question reopened for alpha.14.

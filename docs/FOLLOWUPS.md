@@ -242,7 +242,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `HF-` — [`HASHRATE_FLOOR_EMISSION.md`](design/HASHRATE_FLOOR_EMISSION.md)
   - Target: pre-genesis (trigger: EUP-4 and the J, G, F and I rulings are done)
 
-- **Archival bond sizing is unruled, and the alpha.14 cut waits for it (reopened 2026-12-16, Rick).** The per-shard bond is a flat 0.75 SKL, mapped from the staking sim's dimensionless `bond_rate*` and never set against what the chain pays stakers: early a seat repays it in weeks, late the purse supports a few holders a shard (Rick, 2026-11-22). Nothing is built and no `ABS-` identifier is minted. The sim's five gaps come first (the note's §9). Falsify by: Rick's ruling on the bond's shape, recorded in the note, and its build merged.
+- **Archival bond sizing is unruled, and the alpha.14 cut waits for it (reopened 2026-12-16, Rick).** The per-shard bond is a flat 0.75 SKL, mapped from the staking sim's dimensionless `bond_rate*` and never set against what the chain pays stakers: early a seat repays it in weeks, late the purse supports a few holders a shard (Rick, 2026-11-22). Nothing is built and no `ABS-` identifier is minted. The sampling correction and model inputs in §9 precede the sweep. Challenge cost is computed, and market personas check the serving prediction after the cut. Falsify by: Rick's ruling on the bond's shape, recorded in the note, and its build merged.
   - Owner: `ABS-` — [`ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)
   - Target: pre-genesis (due: before the alpha.14 cut)
 
