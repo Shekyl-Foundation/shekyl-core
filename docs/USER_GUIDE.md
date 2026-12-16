@@ -420,6 +420,19 @@ only after taking ownership of it; while Shekyl is installed,
 reads nothing from stdin; its commands are `shekyl-cli` words (see
 [Commands](#commands)).
 
+**A Windows service that stops at its start**
+
+When the node's Windows service stops at its start, the System log has a
+7024 event: "terminated with the following service-specific error:
+%%536870914". `sc queryex shekyld-<network>` shows
+`SERVICE_EXIT_CODE 536870914 (0x20000002)`. That number is the node's own
+code with bit 29 set, marking it as the application's, so Windows shows no
+message of its own for it. The node's code is the number less 536870912
+(`0x20000000`), the low digits of the hex form: 1 is a failure, 2 a
+refusal, and 4 a refused wallet. The reason is in the node's log file,
+`shekyld-<network>.log` in its network's data directory. The node writes
+nothing to the Event Log.
+
 **Crash dumps**
 
 `shekyld` hardens itself before it reads an argument: on every Unix it
