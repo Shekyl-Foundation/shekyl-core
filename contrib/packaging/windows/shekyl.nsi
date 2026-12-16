@@ -431,7 +431,8 @@ Function un.onInit
   SetRegView 64
 FunctionEnd
 
-; Shekyl's icon (the GUI wallet's) on the installer, the uninstaller, the
+; Shekyl's icon (shekyl-web's shekyl_icon_v2.svg, rendered at 16 to
+; 256 px) on the installer, the uninstaller, the
 ; Start Menu shortcuts and the Apps entry. makensis reads it from this
 ; script's folder, where it runs.
 !define SHEKYL_ICON "shekyl.ico"
