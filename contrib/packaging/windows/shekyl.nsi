@@ -62,6 +62,7 @@
 !define SERVICE_CONTROL_STOP 1
 !define SERVICE_STOPPED 1
 !define SERVICE_START_PENDING 2
+!define SERVICE_STOP_PENDING 3
 !define SERVICE_RUNNING 4
 !define ERROR_SERVICE_ALREADY_RUNNING 1056
 !define ERROR_SERVICE_DOES_NOT_EXIST 1060
@@ -144,9 +145,11 @@ FunctionEnd
 !insertmacro SERVICE_FUNCTIONS "un."
 
 ; Stop $SvcName and wait, up to STOP_WITHIN_MS, for it to be stopped. A
-; stop already under way is waited for. The process is never ended: a node
-; that does not stop in time keeps its binary, and the upgrade replaces
-; nothing.
+; service still starting can refuse the stop
+; (ERROR_SERVICE_CANNOT_ACCEPT_CTRL): it is sent again at each read until
+; it is taken, within the same time. A stop already under way is waited
+; for. The process is never ended: a node that does not stop in time keeps
+; its binary, and the upgrade replaces nothing.
 Function StopService
   StrCpy $SvcOk 0
   StrCpy $SvcWhy "Windows error"
@@ -161,33 +164,40 @@ Function StopService
   ${If} $R1 P= 0
     StrCpy $SvcWhy "Windows error $SvcError"
   ${Else}
-    System::Call '*(i, i, i, i, i, i, i) p .R2'
-    System::Call 'advapi32::ControlService(p R1, i ${SERVICE_CONTROL_STOP}, p R2) i .R3 ?e'
-    Pop $SvcError
-    System::Free $R2
-    ${If} $R3 = 0
-    ${AndIf} $SvcError <> ${ERROR_SERVICE_NOT_ACTIVE}
-    ${AndIf} $SvcError <> ${ERROR_SERVICE_CANNOT_ACCEPT_CTRL}
-      StrCpy $SvcWhy "Windows error $SvcError"
-    ${Else}
-      StrCpy $R4 0
-      ${Do}
-        Push $R1
-        Call ReadStatus
-        ${If} $SvcState = ${SERVICE_STOPPED}
-          StrCpy $SvcOk 1
-          ${Break}
-        ${ElseIf} $SvcState = -1
+    ; $R4: milliseconds waited; $R6: 1 once the stop was taken.
+    StrCpy $R4 0
+    StrCpy $R6 0
+    ${Do}
+      Push $R1
+      Call ReadStatus
+      ${If} $SvcState = ${SERVICE_STOPPED}
+        StrCpy $SvcOk 1
+        ${Break}
+      ${ElseIf} $SvcState = -1
+        StrCpy $SvcWhy "Windows error $SvcError"
+        ${Break}
+      ${EndIf}
+      ${If} $R6 = 0
+      ${AndIf} $SvcState <> ${SERVICE_STOP_PENDING}
+        System::Call '*(i, i, i, i, i, i, i) p .R2'
+        System::Call 'advapi32::ControlService(p R1, i ${SERVICE_CONTROL_STOP}, p R2) i .R3 ?e'
+        Pop $SvcError
+        System::Free $R2
+        ${If} $R3 <> 0
+        ${OrIf} $SvcError = ${ERROR_SERVICE_NOT_ACTIVE}
+          StrCpy $R6 1
+        ${ElseIf} $SvcError <> ${ERROR_SERVICE_CANNOT_ACCEPT_CTRL}
           StrCpy $SvcWhy "Windows error $SvcError"
           ${Break}
-        ${ElseIf} $R4 >= ${STOP_WITHIN_MS}
-          StrCpy $SvcWhy "it did not stop within two minutes"
-          ${Break}
         ${EndIf}
-        Sleep ${POLL_MS}
-        IntOp $R4 $R4 + ${POLL_MS}
-      ${Loop}
-    ${EndIf}
+      ${EndIf}
+      ${If} $R4 >= ${STOP_WITHIN_MS}
+        StrCpy $SvcWhy "it did not stop within two minutes"
+        ${Break}
+      ${EndIf}
+      Sleep ${POLL_MS}
+      IntOp $R4 $R4 + ${POLL_MS}
+    ${Loop}
     System::Call 'advapi32::CloseServiceHandle(p R1)'
   ${EndIf}
   System::Call 'advapi32::CloseServiceHandle(p R0)'
@@ -258,8 +268,10 @@ FunctionEnd
   Var WasRunning_${net}
 !macroend
 !insertmacro ForEachNetwork DeclareWasRunning
-; 1 once this install stopped a service.
-Var StoppedAny
+; 1 when a node service is installed: its process can hold the node's
+; files after it reports SERVICE_STOPPED, whether this run stopped it or
+; the operator did just before.
+Var ServiceAny
 
 ; Whether `file` opens for writing, into $R1 (left 1 when it does or
 ; is not there).
@@ -275,9 +287,11 @@ Var StoppedAny
   ${EndIf}
 !macroend
 
-; Wait, up to END_WITHIN_MS, until the binaries the upgrade replaces open
-; for writing: a stopped service's process can hold them a moment longer.
-Function WaitReleased
+; Wait, up to END_WITHIN_MS, until the node's binaries open for writing: a
+; stopped service's process can hold them a moment longer. An upgrade
+; waits before it replaces them, an uninstall before it deletes them.
+!macro RELEASE_FUNCTION un
+Function ${un}WaitReleased
   StrCpy $SvcOk 0
   StrCpy $R4 0
   ${Do}
@@ -288,13 +302,15 @@ Function WaitReleased
       StrCpy $SvcOk 1
       ${Break}
     ${ElseIf} $R4 >= ${END_WITHIN_MS}
-      StrCpy $SvcWhy "its process still held the node's files 30 seconds after it stopped"
       ${Break}
     ${EndIf}
     Sleep ${POLL_MS}
     IntOp $R4 $R4 + ${POLL_MS}
   ${Loop}
 FunctionEnd
+!macroend
+!insertmacro RELEASE_FUNCTION ""
+!insertmacro RELEASE_FUNCTION "un."
 
 !macro StopForUpgrade net
   StrCpy $WasRunning_${net} 0
@@ -304,17 +320,18 @@ FunctionEnd
     StrCpy $SvcWhy "its state could not be read (Windows error $SvcError)"
     Call AbortUpgrade
   ${ElseIf} $SvcState <> 0
-  ${AndIf} $SvcState <> ${SERVICE_STOPPED}
-    ${If} $SvcState = ${SERVICE_RUNNING}
-    ${OrIf} $SvcState = ${SERVICE_START_PENDING}
-      StrCpy $WasRunning_${net} 1
+    StrCpy $ServiceAny 1
+    ${If} $SvcState <> ${SERVICE_STOPPED}
+      ${If} $SvcState = ${SERVICE_RUNNING}
+      ${OrIf} $SvcState = ${SERVICE_START_PENDING}
+        StrCpy $WasRunning_${net} 1
+      ${EndIf}
+      DetailPrint "Stopping the service $SvcName"
+      Call StopService
+      ${If} $SvcOk <> 1
+        Call AbortUpgrade
+      ${EndIf}
     ${EndIf}
-    DetailPrint "Stopping the service $SvcName"
-    Call StopService
-    ${If} $SvcOk <> 1
-      Call AbortUpgrade
-    ${EndIf}
-    StrCpy $StoppedAny 1
   ${EndIf}
 !macroend
 
@@ -325,7 +342,10 @@ FunctionEnd
     DetailPrint "Starting the service $SvcName"
     Call StartService
     ${If} $SvcOk <> 1
-      ReadEnvStr $R0 ProgramData
+      ; The data home as the node finds it: the ProgramData known folder.
+      SetShellVarContext all
+      StrCpy $R0 $APPDATA
+      SetShellVarContext current
       DetailPrint "The service $SvcName did not start again: $SvcWhy."
       MessageBox MB_OK|MB_ICONEXCLAMATION "The service $SvcName did not start again: $SvcWhy.$\r$\n$\r$\nIts log, in $R0\shekyl\${net}, says why." /SD IDOK
       SetErrorLevel 2
@@ -337,14 +357,26 @@ Function StartServicesAfterUpgrade
   !insertmacro ForEachNetwork StartAfterUpgrade
 FunctionEnd
 
-; A service that could not be stopped: nothing is replaced, the services
-; this upgrade stopped run again, and the install ends.
-Function AbortUpgrade
-  DetailPrint "The service $SvcName could not be stopped: $SvcWhy."
-  MessageBox MB_OK|MB_ICONSTOP "The installer could not stop the service $SvcName: $SvcWhy.$\r$\n$\r$\nNothing was replaced. Stop the service, then run the installer again." /SD IDOK
+; An upgrade that replaces nothing: the services it stopped run again, and
+; the install ends.
+Function EndUpgrade
   Call StartServicesAfterUpgrade
   SetErrorLevel 2
   Abort
+FunctionEnd
+
+; A service that could not be stopped.
+Function AbortUpgrade
+  DetailPrint "The service $SvcName could not be stopped: $SvcWhy."
+  MessageBox MB_OK|MB_ICONSTOP "The installer could not stop the service $SvcName: $SvcWhy.$\r$\n$\r$\nNothing was replaced. Stop the service, then run the installer again." /SD IDOK
+  Call EndUpgrade
+FunctionEnd
+
+; A stopped service's process that still held the node's files.
+Function AbortHeld
+  DetailPrint "The node's files were still held 30 seconds after its service stopped."
+  MessageBox MB_OK|MB_ICONSTOP "The node's files were still held 30 seconds after its service stopped.$\r$\n$\r$\nNothing was replaced. Run the installer again." /SD IDOK
+  Call EndUpgrade
 FunctionEnd
 
 ; While a node service is installed, its registration names the installed
@@ -361,6 +393,28 @@ FunctionEnd
 Function DirectoryPre
   !insertmacro ForEachNetwork SkipIfServiceInstalled
 FunctionEnd
+
+; A node service registered by another folder's shekyl-cli.exe runs that
+; folder's shekyld.exe: an upgrade here would replace files the service
+; does not run. The installer is refused before anything changes, silent
+; or not; the service is removed by the shekyl-cli.exe it was installed
+; with. The registration is `"<folder>\shekyld.exe" --service ...`
+; (shekyl-service-install's `Plan::command_line`).
+!macro RefuseServiceElsewhere net
+  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+  Call ServiceState
+  ${If} $SvcState > 0
+    ReadRegStr $R1 HKLM "SYSTEM\CurrentControlSet\Services\$SvcName" "ImagePath"
+    StrCpy $R2 '"$INSTDIR\shekyld.exe" '
+    StrLen $R3 $R2
+    StrCpy $R4 $R1 $R3
+    ${If} $R4 != $R2
+      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName runs$\r$\n$\r$\n$R1$\r$\n$\r$\nand not the shekyld.exe in $INSTDIR, where this installer puts Shekyl, so nothing was changed. Remove that service with the shekyl-cli.exe beside its shekyld.exe (shekyl-cli service daemon remove), then run the installer again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 ; The "Run the node as a service" page (RT-W14 D4): the network the service
 ; runs, and the fingerprint of the wallet key it lets in, never a key. It is
@@ -417,6 +471,7 @@ Function .onInit
   ReadRegStr $0 HKLM "${SHEKYL_KEY}" "InstallDir"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
+  !insertmacro ForEachNetwork RefuseServiceElsewhere
   StrCpy $ServiceNetwork "mainnet"
   Call ReadOwnAccount
 FunctionEnd
@@ -465,10 +520,10 @@ Section "Shekyl Core (required)" SecCore
   ; A running service holds shekyld.exe and Tor's binary open: each is
   ; stopped before anything is replaced, and started again at the end.
   !insertmacro ForEachNetwork StopForUpgrade
-  ${If} $StoppedAny = 1
+  ${If} $ServiceAny = 1
     Call WaitReleased
     ${If} $SvcOk <> 1
-      Call AbortUpgrade
+      Call AbortHeld
     ${EndIf}
   ${EndIf}
   SetOutPath "$INSTDIR"
@@ -755,6 +810,8 @@ FunctionEnd
 ; Each installed node service is removed first, by the shekyl-cli.exe it
 ; was installed with. One that is not removed stops the uninstall: a
 ; service left registered would point at a deleted binary. A network's
+; rendezvous key left without its service (an install undone part way) is
+; removed the same way, so the next install does not meet it. A network's
 ; data directory is deleted with it only when the operator says so; a
 ; silent uninstall keeps it. The uninstaller asks for every data directory
 ; there, a service's or one an earlier uninstall kept: some of its files
@@ -768,21 +825,38 @@ FunctionEnd
     SetErrorLevel 2
     Abort
   ${EndIf}
-  ReadEnvStr $R0 ProgramData
+  ; The data home as the node and shekyl-cli find it: the ProgramData
+  ; known folder.
+  SetShellVarContext all
+  StrCpy $R0 "$APPDATA\shekyl\${net}"
+  SetShellVarContext current
   StrCpy $3 ""
-  ${If} ${FileExists} "$R0\shekyl\${net}"
-    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the node's ${net} data in $R0\shekyl\${net} as well?$\r$\n$\r$\nIt holds the chain the node downloaded and the node's own keys, not your wallets. Kept, a later install uses it again. Once Shekyl is uninstalled, an administrator can delete it only after taking ownership of it." /SD IDNO IDNO +2
+  ${If} ${FileExists} "$R0"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the node's ${net} data in $R0 as well?$\r$\n$\r$\nIt holds the chain the node downloaded and the node's own keys, not your wallets. Kept, a later install uses it again. Once Shekyl is uninstalled, an administrator can delete it only after taking ownership of it." /SD IDNO IDNO +2
     StrCpy $3 " --data"
+  ${EndIf}
+  ; $4: 1 when the network's rendezvous key is there (EnumRegKey sets the
+  ; error flag for a key that is not).
+  ClearErrors
+  EnumRegKey $4 HKLM "${RENDEZVOUS_KEY}\${net}" 0
+  ${If} ${Errors}
+    StrCpy $4 0
+  ${Else}
+    StrCpy $4 1
   ${EndIf}
   ${If} $SvcState <> 0
   ${OrIf} $3 != ""
+  ${OrIf} $4 = 1
     !if "${net}" == "mainnet"
       StrCpy $0 '"$INSTDIR\shekyl-cli.exe"'
     !else
       StrCpy $0 '"$INSTDIR\shekyl-cli.exe" --network ${net}'
     !endif
     ${If} $SvcState <> 0
+      StrCpy $ServiceAny 1
       DetailPrint "Removing the service $SvcName"
+    ${ElseIf} $4 = 1
+      DetailPrint "Removing the service $SvcName's registry key"
     ${EndIf}
     ${If} $3 != ""
       DetailPrint "Deleting the node's ${net} data"
@@ -801,6 +875,17 @@ FunctionEnd
 
 Section "Uninstall"
   !insertmacro ForEachNetwork RemoveService
+  ; A removed service's process can hold the node's files a moment after it
+  ; reports stopped; nothing is deleted until they are free, so a failed
+  ; wait leaves shekyl-cli.exe and the uninstaller to run again.
+  ${If} $ServiceAny = 1
+    Call un.WaitReleased
+    ${If} $SvcOk <> 1
+      MessageBox MB_OK|MB_ICONSTOP "The node's files were still held 30 seconds after its service stopped, so nothing more was removed. Run the uninstaller again." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
   Delete "$INSTDIR\shekyld.exe"
   Delete "$INSTDIR\shekyl-cli.exe"
   Delete "$INSTDIR\shekyl-wallet-rpc.exe"

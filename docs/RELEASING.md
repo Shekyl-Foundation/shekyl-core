@@ -259,7 +259,8 @@ The NSIS installer:
   the person logged in
 - On an upgrade, stops each installed node service before replacing a
   file, and starts again each one that was running; refuses to replace
-  anything when a service does not stop within two minutes
+  anything when a service does not stop within two minutes, and refuses
+  to run over a service that runs another folder's `shekyld.exe`
 - On uninstall, removes each installed node service first, and asks for
   each network's data directory whether to delete it too (kept unless
   told to, and on a silent uninstall); then only its own `InstallDir`

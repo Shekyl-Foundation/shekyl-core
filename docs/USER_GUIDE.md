@@ -410,7 +410,9 @@ under Daemon Connection. From an elevated PowerShell the same install is
 (add `--network <network>` for any network but mainnet), and
 `shekyl-cli service daemon remove` takes it down, keeping its data. An
 upgrade stops each installed node service before it replaces a file, and
-starts again each one that was running; the uninstaller removes each one,
+starts again each one that was running. It refuses to run over a service
+another folder's `shekyl-cli` installed, which runs that folder's
+`shekyld.exe`; remove it with that `shekyl-cli` first. The uninstaller removes each one,
 and asks for each network's data directory under `%ProgramData%\shekyl`
 whether to delete it too. It keeps it unless told to, and always on a
 silent uninstall. Some of its files only the service's account may open,
