@@ -29,7 +29,7 @@ use shekyl_daemon_config::exit::EXIT_FAILED;
 use shekyl_rpc_types::operator::{Ceiling, Command, FINGERPRINT};
 use shekyl_service_install::Refusal;
 #[cfg(any(windows, test))]
-use shekyl_service_install::{Failed, Plan, Released, Report, STOP_WITHIN};
+use shekyl_service_install::{Failed, Plan, Released, Report, STOP_WITHIN, WRITABLE_MEANS};
 use shekyl_wallet_rpc::Network;
 
 use crate::outcome::{CommandFailed, CommandResult, LOCAL_REFUSAL};
@@ -171,8 +171,11 @@ fn installed(
             }
         }
     };
-    let mut said = moved_aside(&report);
-    said.push_str(&format!(
+    // One item per line: an installer shows each line as it comes, never
+    // the whole answer in one string.
+    let mut lines = writable(&report);
+    lines.extend(moved_aside(&report));
+    lines.push(format!(
         "The node runs as the service {}. Its settings file, when you make one, is {}: create \
          it there or copy one in, since a file moved in keeps its own access list, which the \
          service cannot read.",
@@ -182,8 +185,8 @@ fn installed(
     let Some(fingerprint) = fingerprint else {
         // The wallet's account and the administrator have no invocation of
         // this one in hand: each line is whole, its network named.
-        said.push_str(&format!(
-            " No one was enrolled. A wallet shows its fingerprint with `{}`, run as the \
+        lines.push(format!(
+            "No one was enrolled. A wallet shows its fingerprint with `{}`, run as the \
              wallet's account (`{}` makes the key if it has none); enroll it here, as an \
              administrator, with: {}",
             Command::KeyShow.invocation(network),
@@ -194,16 +197,16 @@ fn installed(
             .invocation(network)
         ));
         return Ended {
-            result: Ok(said),
+            result: Ok(lines.join("\n")),
             status: 0,
         };
     };
     match enroll(fingerprint) {
         Ok(enrollment) => {
-            said.push_str(&match enrollment {
-                Enrollment::Added => format!(" {fingerprint} is enrolled as a wallet."),
+            lines.push(match enrollment {
+                Enrollment::Added => format!("{fingerprint} is enrolled as a wallet."),
                 Enrollment::Held => format!(
-                    " {fingerprint} was already enrolled; its ceiling is as it was. Change it, \
+                    "{fingerprint} was already enrolled; its ceiling is as it was. Change it, \
                      as an administrator, with: {}",
                     Command::ClientSet {
                         fingerprint,
@@ -213,18 +216,18 @@ fn installed(
                 ),
             });
             Ended {
-                result: Ok(said),
+                result: Ok(lines.join("\n")),
                 status: 0,
             }
         }
         Err(error) => {
-            said.push_str(&format!(
-                " Enrolling {fingerprint} failed: {error}. Enroll it, as an administrator, \
+            lines.push(format!(
+                "Enrolling {fingerprint} failed: {error}. Enroll it, as an administrator, \
                  with: {}",
                 Command::ClientAdd { fingerprint }.invocation(network)
             ));
             Ended {
-                result: Err(failure("service.enroll", said)),
+                result: Err(failure("service.enroll", lines.join("\n"))),
                 status: EXIT_NOT_ENROLLED,
             }
         }
@@ -259,11 +262,22 @@ fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -
                     plan.data_dir.display()
                 )
             };
-            Ended {
-                result: Ok(format!(
-                    "The service {} and its registry key were removed.{process} {data}",
+            // With no service registered, a removal deletes what one left:
+            // its registry key, and its data when asked.
+            let service = if released.is_some() {
+                format!(
+                    "The service {} and its registry key were removed.",
                     plan.name
-                )),
+                )
+            } else {
+                format!(
+                    "No service {} was registered; its registry key, if one was left, was \
+                     removed.",
+                    plan.name
+                )
+            };
+            Ended {
+                result: Ok(format!("{service}{process} {data}")),
                 status: 0,
             }
         }
@@ -280,7 +294,7 @@ fn stopped(network: Network, failed: &Failed) -> String {
     let mut said = failed.to_string();
     if matches!(failed.refusal, Refusal::Installed(_)) || !failed.left.is_empty() {
         said.push_str(&format!(
-            " Remove it with: {}",
+            "\nRemove it with: {}",
             Command::ServiceDaemonRemove.invocation(network)
         ));
     }
@@ -305,14 +319,26 @@ fn failure(code: &str, message: String) -> CommandFailed {
 }
 
 #[cfg(any(windows, test))]
-/// Each data home the install moved aside, said first.
-fn moved_aside(report: &Report) -> String {
+/// Each path the service runs from that others can write, said first, after
+/// what that means: the install went on (Rick, 2026-12-16).
+fn writable(report: &Report) -> Vec<String> {
+    if report.writable.is_empty() {
+        return Vec::new();
+    }
+    std::iter::once(WRITABLE_MEANS.to_owned())
+        .chain(report.writable.iter().map(ToString::to_string))
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+/// Each data home the install moved aside.
+fn moved_aside(report: &Report) -> Vec<String> {
     report
         .moved_aside
         .iter()
         .map(|(from, to)| {
             format!(
-                "{} was not the installer's and was moved aside to {}. ",
+                "{} was not the installer's and was moved aside to {}.",
                 from.display(),
                 to.display()
             )

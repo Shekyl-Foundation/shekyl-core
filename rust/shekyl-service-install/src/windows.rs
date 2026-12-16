@@ -22,8 +22,8 @@ use shekyl_win_sec::service::{
 use crate::{
     aside, network_dir_sddl, network_key_sddl, os, other_starters, parent_key_sddl, release,
     root_sddl, wait, with_status_for_all, Controls, Failed, Goal, Judged, Pending, Plan, Refusal,
-    Released, Report, ServiceState, StopAnswer, FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL,
-    PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
+    Released, Report, ServiceState, StopAnswer, Writable, FAILURE_ON_ERROR_STOP, FAILURE_RESET,
+    POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -70,7 +70,7 @@ fn undoing(
 /// each read back; everything but the start.
 fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(), Refusal> {
     require_elevated()?;
-    check_install_path(plan)?;
+    check_install_path(plan, report)?;
     let command_line = plan.command_line()?;
     let manager = Manager::to_install().map_err(os("opening the service manager"))?;
     if manager
@@ -587,9 +587,10 @@ fn require_elevated() -> Result<(), Refusal> {
     }
 }
 
-/// The executable, Tor's when it is there, and every directory above them
-/// may be written by the platform alone (D2 step 2).
-fn check_install_path(plan: &Plan) -> Result<(), Refusal> {
+/// The executable, Tor's when it is there, and every directory above them:
+/// each that others can write is named in the report, and the install goes
+/// on (D2 step 2; Rick, 2026-12-16). A link among them is refused.
+fn check_install_path(plan: &Plan, report: &mut Report) -> Result<(), Refusal> {
     if path_kind(&plan.exe).map_err(os("reading the install directory"))? != PathKind::File {
         return Err(Refusal::NoExecutable(plan.exe.clone()));
     }
@@ -613,7 +614,7 @@ fn check_install_path(plan: &Plan) -> Result<(), Refusal> {
             error: e.to_string(),
         })?;
         if !writers.is_empty() {
-            return Err(Refusal::Writable { path, writers });
+            report.writable.push(Writable { path, writers });
         }
     }
     Ok(())
