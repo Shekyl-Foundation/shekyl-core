@@ -431,8 +431,12 @@ Function un.onInit
   SetRegView 64
 FunctionEnd
 
-!define MUI_ICON "${NSISDIR}\Contrib\Graphics\Icons\modern-install.ico"
-!define MUI_UNICON "${NSISDIR}\Contrib\Graphics\Icons\modern-uninstall.ico"
+; Shekyl's icon (the GUI wallet's) on the installer, the uninstaller, the
+; Start Menu shortcuts and the Apps entry. makensis reads it from this
+; script's folder, where it runs.
+!define SHEKYL_ICON "shekyl.ico"
+!define MUI_ICON "${SHEKYL_ICON}"
+!define MUI_UNICON "${SHEKYL_ICON}"
 !define MUI_ABORTWARNING
 ; The install's log stays up until the operator moves on: it holds each
 ; service stopped and started again, and shekyl-cli's words.
@@ -479,6 +483,7 @@ Section "Shekyl Core (required)" SecCore
   ; settings path: it reads %LOCALAPPDATA%\Shekyl\shekyld-<network>.toml,
   ; and no file there means the defaults. This is the reference to copy from.
   File "${EXAMPLE_TOML}"
+  File "${SHEKYL_ICON}"
 
   ; The pinned Tor, where the daemon looks for it on Windows: `tor\` beside
   ; shekyld.exe (shekyl-tor-control-client, BESIDE_TOR_DIR). The default
@@ -497,6 +502,8 @@ Section "Shekyl Core (required)" SecCore
   WriteRegStr HKLM "${SHEKYL_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl" \
     "DisplayName" "Shekyl ${VERSION}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl" \
+    "DisplayIcon" "$INSTDIR\shekyl.ico"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl" \
     "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shekyl" \
@@ -567,7 +574,7 @@ Section "Start Menu Shortcuts" SecShortcuts
   !insertmacro DeleteShortcuts
   SetShellVarContext all
   CreateDirectory "$SMPROGRAMS\Shekyl"
-  CreateShortCut "$SMPROGRAMS\Shekyl\Shekyl Daemon.lnk" "$INSTDIR\shekyld.exe"
+  CreateShortCut "$SMPROGRAMS\Shekyl\Shekyl Daemon.lnk" "$INSTDIR\shekyld.exe" "" "$INSTDIR\shekyl.ico"
   CreateShortCut "$SMPROGRAMS\Shekyl\Uninstall.lnk" "$INSTDIR\uninstall.exe"
   SetShellVarContext current
 SectionEnd
@@ -798,6 +805,7 @@ Section "Uninstall"
   Delete "$INSTDIR\shekyl-wallet-rpc.exe"
   Delete "$INSTDIR\shekyl-rpc-tunnel.exe"
   Delete "$INSTDIR\shekyld.example.toml"
+  Delete "$INSTDIR\shekyl.ico"
   RMDir /r "$INSTDIR\tor"
   RMDir /r "$INSTDIR\tor-licenses"
   Delete "$INSTDIR\uninstall.exe"
