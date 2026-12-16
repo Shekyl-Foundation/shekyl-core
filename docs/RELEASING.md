@@ -260,9 +260,10 @@ The NSIS installer:
 - On an upgrade, stops each installed node service before replacing a
   file, and starts again each one that was running; refuses to replace
   anything when a service does not stop within two minutes
-- On uninstall, removes each installed node service first (keeping its
-  data), then only its own `InstallDir` value and the `Shekyl` keys left
-  empty
+- On uninstall, removes each installed node service first, and asks for
+  each network's data directory whether to delete it too (kept unless
+  told to, and on a silent uninstall); then only its own `InstallDir`
+  value and the `Shekyl` keys left empty
 
 ## Gitian Deterministic Builds
 

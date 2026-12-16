@@ -745,9 +745,13 @@ FunctionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Each installed node service is removed first, by the shekyl-cli.exe it
-; was installed with, keeping its data directory and keys. One that is not
-; removed stops the uninstall: a service left registered would point at a
-; deleted binary.
+; was installed with. One that is not removed stops the uninstall: a
+; service left registered would point at a deleted binary. A network's
+; data directory is deleted with it only when the operator says so; a
+; silent uninstall keeps it. The uninstaller asks for every data directory
+; there, a service's or one an earlier uninstall kept: some of its files
+; only the service's account may open, so once shekyl-cli.exe is gone an
+; administrator cannot delete them without first taking ownership.
 !macro RemoveService net
   StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
   Call un.ServiceState
@@ -755,19 +759,32 @@ FunctionEnd
     MessageBox MB_OK|MB_ICONSTOP "The uninstaller could not read whether the service $SvcName is installed (Windows error $SvcError). Nothing more was removed." /SD IDOK
     SetErrorLevel 2
     Abort
-  ${ElseIf} $SvcState <> 0
+  ${EndIf}
+  ReadEnvStr $R0 ProgramData
+  StrCpy $3 ""
+  ${If} ${FileExists} "$R0\shekyl\${net}"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the node's ${net} data in $R0\shekyl\${net} as well?$\r$\n$\r$\nIt holds the chain the node downloaded and the node's own keys, not your wallets. Kept, a later install uses it again. Once Shekyl is uninstalled, an administrator can delete it only after taking ownership of it." /SD IDNO IDNO +2
+    StrCpy $3 " --data"
+  ${EndIf}
+  ${If} $SvcState <> 0
+  ${OrIf} $3 != ""
     !if "${net}" == "mainnet"
       StrCpy $0 '"$INSTDIR\shekyl-cli.exe"'
     !else
       StrCpy $0 '"$INSTDIR\shekyl-cli.exe" --network ${net}'
     !endif
-    DetailPrint "Removing the service $SvcName"
-    nsExec::ExecToStack "$0 service daemon remove"
+    ${If} $SvcState <> 0
+      DetailPrint "Removing the service $SvcName"
+    ${EndIf}
+    ${If} $3 != ""
+      DetailPrint "Deleting the node's ${net} data"
+    ${EndIf}
+    nsExec::ExecToStack "$0 service daemon remove$3"
     Pop $1
     Pop $2
     DetailPrint $2
     ${If} $1 != "0"
-      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName was not removed, so nothing more was:$\r$\n$\r$\n$2" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The node's ${net} service or data was not removed, so nothing more was:$\r$\n$\r$\n$2" /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}

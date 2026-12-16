@@ -259,11 +259,22 @@ fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -
                     plan.data_dir.display()
                 )
             };
-            Ended {
-                result: Ok(format!(
-                    "The service {} and its registry key were removed.{process} {data}",
+            // With no service registered, a removal deletes what one left:
+            // its registry key, and its data when asked.
+            let service = if released.is_some() {
+                format!(
+                    "The service {} and its registry key were removed.",
                     plan.name
-                )),
+                )
+            } else {
+                format!(
+                    "No service {} was registered; its registry key, if one was left, was \
+                     removed.",
+                    plan.name
+                )
+            };
+            Ended {
+                result: Ok(format!("{service}{process} {data}")),
                 status: 0,
             }
         }

@@ -411,7 +411,12 @@ under Daemon Connection. From an elevated PowerShell the same install is
 `shekyl-cli service daemon remove` takes it down, keeping its data. An
 upgrade stops each installed node service before it replaces a file, and
 starts again each one that was running; the uninstaller removes each one,
-keeping its data directory. The daemon has no console and
+and asks for each network's data directory under `%ProgramData%\shekyl`
+whether to delete it too. It keeps it unless told to, and always on a
+silent uninstall. Some of its files only the service's account may open,
+so once Shekyl is uninstalled an administrator can delete a kept directory
+only after taking ownership of it; while Shekyl is installed,
+`shekyl-cli service daemon remove --data` deletes it. The daemon has no console and
 reads nothing from stdin; its commands are `shekyl-cli` words (see
 [Commands](#commands)).
 

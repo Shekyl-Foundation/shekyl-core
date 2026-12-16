@@ -239,7 +239,10 @@ fn a_home_moved_aside_is_said_first() {
     );
 }
 
-/// A removal says whether the data went; a refusal exits with its code.
+/// A removal says whether the data went, and whether a service was
+/// registered: the uninstaller deletes a data directory an earlier
+/// uninstall kept, with no service left. A refusal exits with its code.
+/// Red edit: say a service was removed when none was registered.
 #[test]
 fn a_removal_says_whether_the_data_went() {
     let kept = removed(&plan(), false, Ok(Some(Released::Stopped)))
@@ -251,6 +254,13 @@ fn a_removal_says_whether_the_data_went() {
         .result
         .unwrap();
     assert!(gone.contains("went too"), "{gone}");
+    assert!(gone.starts_with("The service shekyld-testnet "), "{gone}");
+    let leftover = removed(&plan(), true, Ok(None)).result.unwrap();
+    assert!(
+        leftover.starts_with("No service shekyld-testnet was registered;"),
+        "{leftover}"
+    );
+    assert!(leftover.contains("went too"), "{leftover}");
     let refused = removed(
         &plan(),
         false,
