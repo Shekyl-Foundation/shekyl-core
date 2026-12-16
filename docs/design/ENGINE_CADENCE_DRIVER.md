@@ -453,14 +453,18 @@ thing that scans. Every other route to a scan is a request to it:
   The first observation after open counts as an advance (§2), so a
   wallet closed for months starts catching up on its first tick.
 - **A client `refresh`** returns once the wallet reaches the node's tip
-  as it stood when the request arrived. It never refuses because a scan
+  as it stood when the request arrived. That tip is read as the gate
+  reads it (below), so a refresh against a syncing node refuses at once
+  as node-syncing and one against an unreachable node as `-29201`; it
+  never waits for a tip it cannot name. It never refuses because a scan
   is running: `-29200 REFRESH_IN_PROGRESS` is retired, because it was
   the second scanner's refusal and there is no second scanner.
 - **`rescan_blockchain`** asks the leg to stop at its next chunk
   boundary; the leg then resets the scan-derived ledger and scans from
   the start, and the request returns when the rescan reaches the tip.
-  The pre-reset refusals stand (daemon unreachable, in-flight sends a
-  replay cannot rebuild), raised before anything is reset.
+  The pre-reset refusals stand and gain the node-syncing one (node
+  unreachable, node syncing, in-flight sends a replay cannot rebuild),
+  all raised before anything is reset.
 - **A chain-state call within the bound** (below) waits on the leg.
 
 **First in the order.** Leg 7 is registered ahead of leg 1, so each tick
@@ -505,6 +509,54 @@ reaches through the same call:
    already catching up; a client that wants to wait polls the wallet's
    height (`get_height`) and asks again. The one-shot CLI does exactly
    that, showing the count, and stops cleanly on an interrupt.
+
+**Progress is the wallet's height.** `get_height` reads the saved height
+and the node's without waiting on anything the leg holds during a chunk,
+so it answers while a pass runs; it never meets the gate, because it is
+the progress read.
+
+**On the wire** (`wallet_rpc.yaml`, a minor bump):
+
+- `-29228 WALLET_BEHIND`, "syncing: N blocks behind", with `data`
+  `{wallet_height, node_height, blocks_behind}`, each a chain count, the
+  unit `get_height` reports.
+- `-29229 NODE_SYNCING`: the node says it is not synchronized, so the
+  wallet cannot name the tip. No `data`: a syncing node's height is not
+  a value the wallet acts on.
+- `-29200 REFRESH_IN_PROGRESS` stays in the catalogue as RETIRED, with
+  its reason, and is never reused.
+
+The gated methods, each listing both refusals and `-29201` among its
+errors: `get_balance`, `get_transfers`, `get_transfer_by_id`,
+`build_pending_tx`, `stake`, `get_staked_balance`, `get_staked_outputs`,
+`staking_info`, `get_drain_balance`, `drain`, `unstake`,
+`collect_unstaked`, `get_tx_proof` and `get_reserve_proof`. Every other
+method is ungated, and the server's dispatch classifies each method
+exhaustively, so a new method cannot go unclassified. Among the ungated:
+`get_height` and `get_wallet_info` (status reads), `refresh` and
+`rescan_blockchain` (requests to the leg, which meet the node's refusals
+themselves), `submit_pending_tx`, `tx_resend` and `abandon_tx` (they act
+on a send already built), the wallet-less checks, which read the node
+directly, and `estimate_tx_size_and_weight`, which estimates from counts.
+
+**The CLI.** Progress goes to stderr, so stdout keeps one result, and one
+envelope in `--json` mode.
+
+- A gated command refused as `WALLET_BEHIND` shows the count going down,
+  polling `get_height`, and asks again once the wallet is within the
+  bound. A refusal of another kind while it waits (node unreachable,
+  node syncing) ends the wait with that refusal; it does not poll on.
+- `wallet refresh` and `wallet rescan` send the request with no fixed
+  read timeout, because the scan is bounded by the chain, not a hang,
+  and show the same progress by polling `get_height` on a second
+  connection until the request returns.
+- An interrupt during the wait is the hosted server's first stop. A
+  request waiting on the leg (`refresh`, `rescan_blockchain`, a gated
+  call within the bound) ends on the stop with `-29204
+  REFRESH_CANCELLED` rather than holding the server's graceful shutdown
+  open; the wallet then closes with every finished chunk saved, the
+  server says so, and the process exits with the stop status (130). A
+  second interrupt exits at once, as before.
 
 **The bound** is computed, not chosen: the leg's poll period over the
 block target (`daa_target_seconds`) is the expected number of blocks a
