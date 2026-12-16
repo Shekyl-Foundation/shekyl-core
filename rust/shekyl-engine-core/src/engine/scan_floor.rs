@@ -9,10 +9,12 @@
 //! Per `docs/WALLET_SETTINGS.md` §2 / §3 and
 //! `docs/design/REFRESH_DESIGN_LANDSCAPE.md` §7, the producer must not
 //! scan blocks below the effective birthday floor. The merge gate
-//! requires `processed_height_range.start == synced_height + 1`, so a
-//! floor above `synced_height + 1` is satisfied by **Shape A**: advance
-//! `ledger.synced_height` to `floor - 1` with the daemon parent hash at
-//! that height before the scan snapshot is taken.
+//! requires `processed_height_range.start` to be the ledger's next scan
+//! height (genesis when nothing is scanned), so a floor above it is
+//! satisfied by **Shape A**: place the ledger's tip at `floor - 1` with
+//! the daemon's block hash at that height before the scan snapshot is
+//! taken. A floor of 1 anchors at genesis; only a floor of 0 scans
+//! genesis.
 
 use shekyl_engine_state::{BlockchainTip, LedgerBlock};
 
@@ -44,7 +46,8 @@ impl ScanStartFloorProvider for LocalRefresh {
 /// The floor is the maximum of the three ordinals. [`BlockHeight::ZERO`]
 /// is the bottom of the order, so an override left at genesis does not
 /// raise the floor. When every input is genesis the floor is genesis
-/// and refresh scans from `synced_height + 1` only.
+/// and refresh scans from the ledger's next scan height (genesis for a
+/// ledger with nothing scanned).
 pub(crate) fn effective_scan_floor(
     persisted_restore: BlockHeight,
     skip_to_height: BlockHeight,
@@ -58,11 +61,19 @@ pub(crate) fn effective_scan_floor(
 /// Whether the ledger must be anchored before scanning so the merge gate
 /// sees the next ordinal equal the scan floor.
 ///
-/// Both arguments are inclusive ordinals. The gap is
-/// `floor > synced + 1`. A genesis floor is below every such successor,
-/// so it never anchors.
-pub(crate) fn needs_birthday_anchor(synced: BlockHeight, scan_start_floor: BlockHeight) -> bool {
-    scan_start_floor > synced.saturating_add(BlockCount::ONE)
+/// `synced` is the ledger's inclusive tip, `None` when nothing is
+/// scanned; the floor is an inclusive ordinal. The gap is a floor above
+/// the next scan height: above genesis for a ledger with nothing scanned,
+/// above `synced + 1` otherwise. A genesis floor is never above it, so it
+/// never anchors.
+pub(crate) fn needs_birthday_anchor(
+    synced: Option<BlockHeight>,
+    scan_start_floor: BlockHeight,
+) -> bool {
+    match synced {
+        None => !scan_start_floor.is_zero(),
+        Some(synced) => scan_start_floor > synced.saturating_add(BlockCount::ONE),
+    }
 }
 
 /// Block height to anchor at, given the floor and the daemon's current
@@ -79,7 +90,7 @@ pub(crate) fn needs_birthday_anchor(synced: BlockHeight, scan_start_floor: Block
 /// Returns `None` when the daemon has no blocks, in which case there is
 /// nothing to anchor against and refresh is a clean no-op. Callers must
 /// only invoke this when [`needs_birthday_anchor`] holds, so the floor is
-/// at least two ordinals above the inclusive tip and `floor - 1` exists.
+/// above the next scan height and `floor - 1` exists.
 ///
 /// `daemon_height` is a chain count. The highest block it holds is
 /// [`ChainCount::tip`].
@@ -112,7 +123,7 @@ pub(crate) fn anchor_ledger_block(
     // must short-circuit to a no-op rather than reject the non-empty
     // transfer set.
     let current = ledger.height();
-    if current > anchor {
+    if current.is_some_and(|current| current > anchor) {
         return Ok(());
     }
 
@@ -122,10 +133,10 @@ pub(crate) fn anchor_ledger_block(
         });
     }
 
-    if current == anchor {
+    let anchored = Some(BlockchainTip::new(anchor, tip_hash));
+    if current == Some(anchor) {
         // Fast path: the anchor already matches the daemon.
-        if ledger.tip.tip_hash == Some(tip_hash) && ledger.block_hash_at(anchor) == Some(&tip_hash)
-        {
+        if ledger.tip == anchored && ledger.block_hash_at(anchor) == Some(&tip_hash) {
             return Ok(());
         }
         // The transfer set is verified empty above, so the anchor carries
@@ -135,7 +146,7 @@ pub(crate) fn anchor_ledger_block(
         // an unrecoverable `ConcurrentMutation` instead would wedge every
         // subsequent refresh at the merge gate, because the producer has no
         // block below the anchor to rewind the stale hash against.
-        ledger.tip.tip_hash = Some(tip_hash);
+        ledger.tip = anchored;
         if let Some(entry) = ledger
             .reorg_blocks
             .blocks
@@ -149,7 +160,7 @@ pub(crate) fn anchor_ledger_block(
         return Ok(());
     }
 
-    ledger.tip = BlockchainTip::new(anchor, tip_hash);
+    ledger.tip = anchored;
     ledger.reorg_blocks.blocks = vec![(anchor, tip_hash)];
     Ok(())
 }
@@ -189,8 +200,8 @@ pub(crate) async fn prepare_refresh<D: DaemonEngine>(
     ensure_birthday_anchor(ledger, daemon, scan_start_floor).await
 }
 
-/// If the wallet's scan floor is above `synced_height + 1`, anchor the
-/// ledger at `floor - 1` using the daemon's block hash.
+/// If the wallet's scan floor is above the ledger's next scan height,
+/// anchor the ledger at `floor - 1` using the daemon's block hash.
 async fn ensure_birthday_anchor<D: DaemonEngine>(
     ledger: &LocalLedger,
     daemon: &D,
@@ -210,7 +221,7 @@ async fn ensure_birthday_anchor<D: DaemonEngine>(
     let Some(anchor) = anchor_target(scan_start_floor, daemon_height) else {
         return Ok(());
     };
-    if synced >= anchor {
+    if synced.is_some_and(|synced| synced >= anchor) {
         return Ok(());
     }
 
@@ -281,10 +292,17 @@ mod tests {
 
     #[test]
     fn needs_anchor_only_when_floor_above_incremental() {
-        assert!(!needs_birthday_anchor(ordinal(0), ordinal(0)));
-        assert!(!needs_birthday_anchor(ordinal(0), ordinal(1)));
-        assert!(!needs_birthday_anchor(ordinal(999), ordinal(1000)));
-        assert!(needs_birthday_anchor(ordinal(0), ordinal(1000)));
+        // Nothing scanned: the next block is genesis. A genesis floor
+        // scans it; any higher floor anchors below the floor, a floor of
+        // 1 at genesis itself.
+        assert!(!needs_birthday_anchor(None, ordinal(0)));
+        assert!(needs_birthday_anchor(None, ordinal(1)));
+        assert!(needs_birthday_anchor(None, ordinal(1000)));
+        // Scanned through a tip: the next block is the one after it.
+        assert!(!needs_birthday_anchor(Some(ordinal(0)), ordinal(0)));
+        assert!(!needs_birthday_anchor(Some(ordinal(0)), ordinal(1)));
+        assert!(!needs_birthday_anchor(Some(ordinal(999)), ordinal(1000)));
+        assert!(needs_birthday_anchor(Some(ordinal(0)), ordinal(1000)));
     }
 
     #[test]
@@ -292,8 +310,11 @@ mod tests {
         let mut ledger = LedgerBlock::empty();
         anchor_ledger_block(&mut ledger, ordinal(999), BlockHash::from_bytes([0xAB; 32]))
             .expect("anchor");
-        assert_eq!(ledger.height(), BlockHeight::from_raw(999));
-        assert_eq!(ledger.tip.tip_hash, Some(BlockHash::from_bytes([0xAB; 32])));
+        assert_eq!(ledger.height(), Some(BlockHeight::from_raw(999)));
+        assert_eq!(
+            ledger.tip.map(|tip| tip.tip_hash),
+            Some(BlockHash::from_bytes([0xAB; 32]))
+        );
         assert_eq!(
             ledger.block_hash_at(BlockHeight::from_raw(999)),
             Some(&BlockHash::from_bytes([0xAB; 32]))
@@ -310,8 +331,11 @@ mod tests {
             .expect("first anchor");
         anchor_ledger_block(&mut ledger, ordinal(999), BlockHash::from_bytes([0xCD; 32]))
             .expect("re-anchor overwrites");
-        assert_eq!(ledger.height(), BlockHeight::from_raw(999));
-        assert_eq!(ledger.tip.tip_hash, Some(BlockHash::from_bytes([0xCD; 32])));
+        assert_eq!(ledger.height(), Some(BlockHeight::from_raw(999)));
+        assert_eq!(
+            ledger.tip.map(|tip| tip.tip_hash),
+            Some(BlockHash::from_bytes([0xCD; 32]))
+        );
         assert_eq!(
             ledger.block_hash_at(BlockHeight::from_raw(999)),
             Some(&BlockHash::from_bytes([0xCD; 32]))

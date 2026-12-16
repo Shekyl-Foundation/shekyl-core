@@ -160,7 +160,24 @@ impl BalanceSummary {
             outgoing: AtomicUnits::ZERO,
             unspendable,
         };
+        summary.add_in_flight(journal, &scanned);
+        summary
+    }
 
+    /// The balance of a wallet that has scanned nothing. It holds no
+    /// outputs, so only `journal`'s in-flight sends count, and there is no
+    /// tip to classify against.
+    #[must_use]
+    pub fn unscanned(journal: &SendJournalBlock) -> Self {
+        let mut summary = Self::default();
+        summary.add_in_flight(journal, &BTreeSet::new());
+        summary
+    }
+
+    /// Add each in-flight send's outgoing and change, unless a scan has
+    /// spent one of its inputs (`scanned`), from which point its change is
+    /// an ordinary row.
+    fn add_in_flight(&mut self, journal: &SendJournalBlock, scanned: &BTreeSet<u64>) {
         for (_, row) in journal.in_flight() {
             if row
                 .inputs
@@ -172,11 +189,9 @@ impl BalanceSummary {
             let outgoing = row
                 .outgoing_amount()
                 .expect("a recorded send's recipients and fee fit u64 (corrupted state)");
-            summary.outgoing = accumulate(summary.outgoing, AtomicUnits::from_raw(outgoing));
-            summary.incoming =
-                accumulate(summary.incoming, AtomicUnits::from_raw(row.change_amount));
+            self.outgoing = accumulate(self.outgoing, AtomicUnits::from_raw(outgoing));
+            self.incoming = accumulate(self.incoming, AtomicUnits::from_raw(row.change_amount));
         }
-        summary
     }
 }
 

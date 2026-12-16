@@ -296,6 +296,11 @@ shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"]
 # (no silently-skipped `required-features` lane).
 shekyl-engine-core = { path = ".", features = ["test-helpers"] }
 shekyl-scanner = { path = "../shekyl-scanner", features = ["test-utils"] }
+# The genesis-scan walks (`regtest_e2e_genesis.rs`) spend regtest's genesis
+# outputs as regtest wallet 1, with the fixture's own seeds and amount
+# (`REGTEST_GENESIS_SEEDS`, `REGTEST_GENESIS_AMOUNT_ATOMIC`) rather than a
+# restated copy.
+shekyl-genesis-tool = { path = "../shekyl-genesis-tool" }
 # `BoundTx::whole` / `BoundTx::modify` for the unit tests' fixture bodies
 # (TEST_ONLY, check_test_only_features.py). Dev edge only: the
 # `test-helpers` lib surface binds through the scanner's `bound` instead.

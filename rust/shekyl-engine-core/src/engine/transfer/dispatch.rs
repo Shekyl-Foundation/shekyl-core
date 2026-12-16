@@ -41,6 +41,16 @@ pub(super) struct DispatchFacts {
     pub(super) reference_height: shekyl_curve_tree::BlockHeight,
 }
 
+/// Why [`LocalPendingTx::save_dispatch`] recorded nothing that may leave.
+enum DispatchSaveRefusal {
+    /// The ledger has no tip to record the dispatch at: a rollback past
+    /// every kept block took the chain the bytes were built on.
+    NothingScanned,
+    /// The record was written but its save was not confirmed
+    /// ([`commit_dispatch`]).
+    NotSaved(super::super::error::PersistenceError),
+}
+
 #[allow(private_bounds)]
 impl<S, O, F, FS, TS, L> LocalPendingTx<S, O, F, FS, TS, L>
 where
@@ -95,6 +105,15 @@ where
             reference_height,
         } = dispatch;
         let saved = self.ledger.with_wallet_ledger_mut(|wallet| {
+            // The tip at dispatch is read under the write guard the save
+            // holds. A wallet that holds a reservation has scanned the
+            // blocks its inputs are in, and a rescan refuses while any
+            // reservation is held, so only a rollback past every kept
+            // block leaves none: the chain the bytes were built on is gone
+            // from the wallet's view, and nothing is recorded or sent.
+            let Some(dispatched_at) = wallet.ledger.height() else {
+                return Err(DispatchSaveRefusal::NothingScanned);
+            };
             // The input set is resolved here, under the write guard the
             // save holds, so the row records the transfers the lock names.
             let inputs = selected
@@ -119,9 +138,13 @@ where
                     recipients,
                     inputs,
                     tx_bytes,
-                    reference_height,
+                    heights: shekyl_engine_state::DispatchHeights {
+                        dispatched_at,
+                        reference: reference_height,
+                    },
                 },
             )
+            .map_err(DispatchSaveRefusal::NotSaved)
         });
 
         let mut state = self
@@ -137,20 +160,30 @@ where
                 );
                 Ok(durable)
             }
-            Err(source) => {
+            Err(refusal) => {
                 // Nothing left the wallet: the reservation goes back to
                 // `consumer_held` with its output locks, as before the flip.
                 if let Some(flight) = state.in_flight.remove(&id) {
                     state.consumer_held.insert(id, flight.entry);
                 }
-                emit_pending_tx_diagnostic(
-                    self.sink.as_ref(),
-                    PendingTxDiagnostic::SubmitNotSaved { reservation_id: id },
-                );
-                Err(SubmitError::DispatchNotSaved {
-                    reservation_id: id,
-                    source,
-                })
+                match refusal {
+                    DispatchSaveRefusal::NotSaved(source) => {
+                        emit_pending_tx_diagnostic(
+                            self.sink.as_ref(),
+                            PendingTxDiagnostic::SubmitNotSaved { reservation_id: id },
+                        );
+                        Err(SubmitError::DispatchNotSaved {
+                            reservation_id: id,
+                            source,
+                        })
+                    }
+                    // Nothing was recorded or saved: the wallet is
+                    // resyncing, and the reservation is kept for a retry
+                    // once it has scanned a block again.
+                    DispatchSaveRefusal::NothingScanned => {
+                        Err(SubmitError::ReanchorUnavailable { reservation_id: id })
+                    }
+                }
             }
         }
     }
@@ -189,8 +222,11 @@ where
     pub(crate) fn prune_settled_send_bytes(&self) {
         let margin = self.ledger.send_end_rule().max_reorg_depth.to_raw();
         self.ledger.with_wallet_ledger_mut(|wallet| {
-            let synced = wallet.ledger.height();
-            wallet.send_journal.prune_settled_tx_bytes(synced, margin);
+            // With nothing scanned no confirmation has a depth, so every
+            // row keeps its bytes until the next scan.
+            if let Some(synced) = wallet.ledger.height() {
+                wallet.send_journal.prune_settled_tx_bytes(synced, margin);
+            }
         });
     }
 

@@ -39,7 +39,10 @@ use shekyl_crypto_pq::key_image::KeyImage;
 use tracing::warn;
 use zeroize::Zeroize;
 
-use crate::{ledger_block::LedgerBlock, transfer::TransferDetails};
+use crate::{
+    ledger_block::{BlockchainTip, LedgerBlock},
+    transfer::TransferDetails,
+};
 use shekyl_types::{BlockHash, BlockHeight};
 
 /// Runtime-only state derived from chain replay. None of these fields
@@ -150,8 +153,7 @@ impl LedgerIndexes {
         }
         let end = ledger.transfers.len();
 
-        ledger.tip.synced_height = block_height;
-        ledger.tip.tip_hash = Some(block_hash);
+        ledger.tip = Some(BlockchainTip::new(block_height, block_hash));
         ledger.reorg_blocks.blocks.push((block_height, block_hash));
 
         debug_assert!(
@@ -309,16 +311,14 @@ impl LedgerIndexes {
 
         ledger.reorg_blocks.blocks.retain(|(h, _)| *h < fork_height);
 
-        match ledger.reorg_blocks.blocks.last() {
-            Some(&(h, hash)) => {
-                ledger.tip.synced_height = h;
-                ledger.tip.tip_hash = Some(hash);
-            }
-            None => {
-                ledger.tip.synced_height = BlockHeight::ZERO;
-                ledger.tip.tip_hash = None;
-            }
-        }
+        // The tip falls back to the newest block the window keeps; a
+        // rollback past every kept block leaves nothing scanned, so the
+        // next scan starts at genesis.
+        ledger.tip = ledger
+            .reorg_blocks
+            .blocks
+            .last()
+            .map(|&(height, hash)| BlockchainTip::new(height, hash));
 
         self.key_images.clear();
         self.pub_keys.clear();
@@ -541,7 +541,10 @@ mod tests {
         ];
         let ledger = LedgerBlock::new(
             transfers,
-            BlockchainTip::new(BlockHeight::from_raw(120), BlockHash::from_bytes([0; 32])),
+            Some(BlockchainTip::new(
+                BlockHeight::from_raw(120),
+                BlockHash::from_bytes([0; 32]),
+            )),
             ReorgBlocks::default(),
         );
         let indexes = LedgerIndexes::rebuild_from_ledger(&ledger);
@@ -574,8 +577,13 @@ mod tests {
             vec![mk_transfer(1, 100, Some(ki(0xAA)))],
         );
         assert_eq!(inserted, 0..1);
-        assert_eq!(ledger.tip.synced_height, BlockHeight::from_raw(100));
-        assert_eq!(ledger.tip.tip_hash, Some(BlockHash::from_bytes([0xCC; 32])));
+        assert_eq!(
+            ledger.tip,
+            Some(BlockchainTip::new(
+                BlockHeight::from_raw(100),
+                BlockHash::from_bytes([0xCC; 32])
+            ))
+        );
         assert_eq!(ledger.transfers.len(), 1);
         assert_eq!(indexes.key_images.get(&ki(0xAA)).copied(), Some(0));
         indexes.check_invariants(&ledger).expect("after ingest");
@@ -694,10 +702,84 @@ mod tests {
 
         indexes.handle_reorg(&mut ledger, BlockHeight::from_raw(200));
         assert_eq!(ledger.transfers.len(), 1);
-        assert_eq!(ledger.tip.synced_height, BlockHeight::from_raw(100));
-        assert_eq!(ledger.tip.tip_hash, Some(BlockHash::from_bytes([0xAA; 32])));
+        assert_eq!(
+            ledger.tip,
+            Some(BlockchainTip::new(
+                BlockHeight::from_raw(100),
+                BlockHash::from_bytes([0xAA; 32])
+            ))
+        );
         assert!(indexes.key_images.contains_key(&ki(0x10)));
         assert!(!indexes.key_images.contains_key(&ki(0x20)));
+    }
+
+    /// A rollback past block 1 rescans block 0. Here block 1 is the oldest
+    /// block the window keeps, so the rollback keeps none: nothing is
+    /// scanned, and the next scan starts at genesis, so genesis's outputs
+    /// are read again.
+    ///
+    /// Red edit: let a rollback that keeps no block fall back to a tip at
+    /// height 0 (the old "nothing kept" tip) and the next scan starts at
+    /// block 1: genesis is never rescanned.
+    #[test]
+    fn a_rollback_past_block_one_rescans_block_zero() {
+        let mut ledger = LedgerBlock::empty();
+        let mut indexes = LedgerIndexes::empty();
+        for height in 1..=3u8 {
+            indexes.ingest_block(
+                &mut ledger,
+                BlockHeight::from_raw(u64::from(height)),
+                BlockHash::from_bytes([height; 32]),
+                vec![],
+            );
+        }
+        assert_eq!(ledger.next_scan_height(), Some(BlockHeight::from_raw(4)));
+
+        indexes.handle_reorg(&mut ledger, BlockHeight::from_raw(1));
+
+        assert_eq!(
+            ledger.tip, None,
+            "a rollback that keeps no block leaves nothing scanned"
+        );
+        assert_eq!(
+            ledger.next_scan_height(),
+            Some(BlockHeight::ZERO),
+            "the next scan starts at genesis"
+        );
+    }
+
+    /// A rollback past block 1 keeps a scanned genesis: genesis cannot be
+    /// orphaned, so the tip falls back to it and the next scan starts at
+    /// block 1, genesis's outputs kept.
+    #[test]
+    fn a_rollback_past_block_one_keeps_a_scanned_genesis() {
+        let mut ledger = LedgerBlock::empty();
+        let mut indexes = LedgerIndexes::empty();
+        indexes.ingest_block(
+            &mut ledger,
+            BlockHeight::ZERO,
+            BlockHash::from_bytes([0x0E; 32]),
+            vec![mk_transfer(1, 0, Some(ki(0x10)))],
+        );
+        indexes.ingest_block(
+            &mut ledger,
+            BlockHeight::from_raw(1),
+            BlockHash::from_bytes([0x01; 32]),
+            vec![mk_transfer(2, 1, Some(ki(0x20)))],
+        );
+
+        indexes.handle_reorg(&mut ledger, BlockHeight::from_raw(1));
+
+        assert_eq!(
+            ledger.tip,
+            Some(BlockchainTip::new(
+                BlockHeight::ZERO,
+                BlockHash::from_bytes([0x0E; 32])
+            ))
+        );
+        assert_eq!(ledger.next_scan_height(), Some(BlockHeight::from_raw(1)));
+        assert_eq!(ledger.transfers.len(), 1, "genesis's output is kept");
+        assert!(indexes.key_images.contains_key(&ki(0x10)));
     }
 
     #[test]

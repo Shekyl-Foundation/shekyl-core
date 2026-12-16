@@ -1958,8 +1958,8 @@ impl From<RefreshError> for WalletRpcError {
             RefreshError::AlreadyRunning => Self::RefreshInProgress,
             // A concurrent refresh merged first; the remedy is the
             // single-flight one — retry.
-            RefreshError::ConcurrentMutation { wallet, result } => {
-                tracing::info!(%wallet, %result, "refresh lost a concurrent merge");
+            RefreshError::ConcurrentMutation { expected, result } => {
+                tracing::info!(%expected, %result, "refresh lost a concurrent merge");
                 Self::RefreshInProgress
             }
             // A state conflict, not a malformed request: `rescan_blockchain`
@@ -2868,8 +2868,8 @@ impl From<DrainToPrincipalError> for WalletRpcError {
 }
 
 impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
-    /// The `unstake` code table: `-29513..-29516` and the save's own codes,
-    /// every arm named — no engine refusal falls through to `-32603`. The
+    /// The `unstake` code table: `-29513..-29516`, the shared not-synced
+    /// `-29110` and the save's own codes, every arm named — no engine refusal falls through to `-32603`. The
     /// call sends nothing (`SINGLE_STAKE_ENTRY.md` SV-Q5), so it has no
     /// readiness, funding, transport or fate codes (`-29517..-29522`,
     /// retired).
@@ -2880,6 +2880,9 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
+            // A withdrawal waits for the wallet's first scanned block: the
+            // shared not-synced refusal, the stake and send paths' code.
+            E::NotSynced => Self::WalletNotSynced,
             // The stop's save was not confirmed: the persona was not
             // stopped and still serves. The save's cause answers (Rick,
             // 2026-11-19).
@@ -3533,7 +3536,7 @@ mod tests {
                 reason: "test malformed",
             },
             RefreshError::ConcurrentMutation {
-                wallet: shekyl_types::BlockHeight::from_raw(1),
+                expected: shekyl_types::BlockHeight::from_raw(1),
                 result: shekyl_types::BlockHeight::from_raw(2),
             },
             RefreshError::InternalInvariantViolation {
@@ -3901,6 +3904,7 @@ mod tests {
             (E::NothingStaked.into(), -29514),
             (E::BondConfirming.into(), -29515),
             (E::ExitInProgress.into(), -29516),
+            (E::NotSynced.into(), -29110),
         ];
         for (err, code) in &cases {
             assert_eq!(err.code().as_i32(), *code, "{err}");

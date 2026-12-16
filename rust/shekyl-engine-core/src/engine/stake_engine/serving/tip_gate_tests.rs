@@ -52,7 +52,7 @@ fn rig() -> Rig {
             feed,
             wakes: wakes_rx,
             owes: owes.clone(),
-            synced_height: Arc::new(synced_height),
+            synced_height: Arc::new(|| Some(synced_height())),
         },
         Arc::clone(&alarms),
         cancel.clone(),

@@ -340,11 +340,10 @@ mod tests {
             _diagnostics: &dyn DiagnosticSink,
         ) -> impl std::future::Future<Output = Result<ScanResult, Self::Error>> + Send {
             async move {
-                let start = snapshot.synced_height.to_raw().saturating_add(1);
-                Ok(ScanResult::empty_at(
-                    shekyl_types::BlockHeight::from_raw(start),
-                    None,
-                ))
+                let start = snapshot
+                    .next_scan_height()
+                    .expect("a test ledger's tip is below the last height");
+                Ok(ScanResult::empty_at(start, None))
             }
         }
     }
@@ -368,7 +367,7 @@ mod tests {
         let snapshot = LedgerSnapshot::from_ledger(&LedgerBlock::empty());
         let cancel = CancellationToken::new();
         let (progress, _rx) = watch::channel(RefreshProgress::phase_only(
-            shekyl_types::BlockHeight::from_raw(0),
+            None,
             0,
             0,
             RefreshPhase::Scanning,

@@ -340,8 +340,10 @@ pub enum SubmitError {
     /// CT-5d (§3 / §3b): the proof needs re-anchoring but the re-anchor could not
     /// complete right now. Either the curve tree cannot yet anchor a fresh
     /// reference — still resyncing (e.g. post-reorg) or lagging the chain tip too
-    /// far to anchor a submittable reference (§3b) — or a transient build/sign
-    /// step failed (fee-snapshot fetch, signer, or an internal re-anchor error).
+    /// far to anchor a submittable reference (§3b), or a rollback past every
+    /// block the wallet kept left it nothing scanned to record the dispatch
+    /// at — or a transient build/sign step failed (fee-snapshot fetch,
+    /// signer, or an internal re-anchor error).
     /// In all cases the reservation is preserved (`consumer_held`); the consumer
     /// retries (or discards).
     #[error(

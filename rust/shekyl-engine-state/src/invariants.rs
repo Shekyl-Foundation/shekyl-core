@@ -157,7 +157,15 @@ fn check_tip_not_below_transfer(ledger: &LedgerBlock) -> Result<(), WalletLedger
         // No transfers — nothing to bound the tip by.
         return Ok(());
     };
-    let tip = ledger.tip.synced_height;
+    let Some(tip) = ledger.height() else {
+        return Err(invariant_error(
+            INV_TIP_NOT_BELOW_TRANSFER,
+            format!(
+                "the ledger has no tip but holds a transfer at block {max_block_height}; \
+                 a transfer is only recorded by scanning its block"
+            ),
+        ));
+    };
     if tip < max_block_height {
         return Err(invariant_error(
             INV_TIP_NOT_BELOW_TRANSFER,
@@ -293,7 +301,12 @@ fn check_reorg_trail_monotonic(ledger: &LedgerBlock) -> Result<(), WalletLedgerE
     // Last entry must not exceed the tip — the rolling window is
     // always a *suffix* of the scanned range.
     let last = prev.expect("non-empty blocks must have set prev");
-    let tip = ledger.tip.synced_height;
+    let Some(tip) = ledger.height() else {
+        return Err(invariant_error(
+            INV_REORG_TRAIL_MONOTONIC,
+            format!("reorg_blocks holds block {last} but the ledger has no tip"),
+        ));
+    };
     if last > tip {
         return Err(invariant_error(
             INV_REORG_TRAIL_MONOTONIC,

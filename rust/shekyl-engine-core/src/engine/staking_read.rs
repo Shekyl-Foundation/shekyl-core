@@ -179,8 +179,9 @@ pub struct StakingLedgerSnapshot {
     /// ([`StakingReadView::recovery_pending_reopen`]).
     pub recovery_pending_reopen: bool,
     /// The wallet ledger's synced tip, inclusive: the clock `in_flight`'s
-    /// `Expired` is judged by (WR-Q1).
-    pub ledger_tip: BlockHeight,
+    /// `Expired` is judged by (WR-Q1). `None` before the first block is
+    /// scanned.
+    pub ledger_tip: Option<BlockHeight>,
 }
 
 /// Why the staking read view could not be produced. Fail-closed by design:

@@ -72,7 +72,10 @@ fn populated_consistent_bundle_passes() {
     let transfers = vec![mk_transfer(1, 10), mk_transfer(2, 15), mk_transfer(3, 20)];
     let ledger = LedgerBlock::new(
         transfers,
-        BlockchainTip::new(BlockHeight::from_raw(30), BlockHash::from_bytes([0xAA; 32])),
+        Some(BlockchainTip::new(
+            BlockHeight::from_raw(30),
+            BlockHash::from_bytes([0xAA; 32]),
+        )),
         ReorgBlocks {
             blocks: vec![
                 (BlockHeight::from_raw(28), BlockHash::from_bytes([1; 32])),
@@ -96,10 +99,10 @@ fn tip_below_transfer_height_is_refused() {
     let transfers = vec![mk_transfer(1, 1_000)];
     let ledger = LedgerBlock::new(
         transfers,
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(500),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -253,7 +256,10 @@ fn tx_key_referenced_by_spending_tx_hash_is_accepted() {
     spent_row.spending_tx_hash = Some(shekyl_types::TxHash::from_bytes(txid));
     let ledger = LedgerBlock::new(
         vec![spent_row],
-        BlockchainTip::new(BlockHeight::from_raw(30), BlockHash::from_bytes([0xAA; 32])),
+        Some(BlockchainTip::new(
+            BlockHeight::from_raw(30),
+            BlockHash::from_bytes([0xAA; 32]),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -285,7 +291,10 @@ fn tx_key_referenced_by_dispatched_journal_row_is_accepted() {
     let tx_meta = TxMetaBlock::new(tx_keys, BTreeMap::new());
     let ledger = LedgerBlock::new(
         vec![mk_transfer(0x11, 10)],
-        BlockchainTip::new(BlockHeight::from_raw(30), BlockHash::from_bytes([0xAA; 32])),
+        Some(BlockchainTip::new(
+            BlockHeight::from_raw(30),
+            BlockHash::from_bytes([0xAA; 32]),
+        )),
         ReorgBlocks::default(),
     );
     let mut w = WalletLedger::new(
@@ -323,10 +332,10 @@ fn tx_key_referenced_by_dispatched_journal_row_is_accepted() {
 fn reorg_trail_out_of_order_is_refused() {
     let ledger = LedgerBlock::new(
         Vec::new(),
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks {
             blocks: vec![
                 (BlockHeight::from_raw(10), BlockHash::from_bytes([1; 32])),
@@ -348,10 +357,10 @@ fn reorg_trail_out_of_order_is_refused() {
 fn reorg_trail_duplicate_height_is_refused() {
     let ledger = LedgerBlock::new(
         Vec::new(),
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks {
             blocks: vec![
                 (BlockHeight::from_raw(10), BlockHash::from_bytes([1; 32])),
@@ -373,7 +382,10 @@ fn reorg_trail_duplicate_height_is_refused() {
 fn reorg_trail_above_tip_is_refused() {
     let ledger = LedgerBlock::new(
         Vec::new(),
-        BlockchainTip::new(BlockHeight::from_raw(10), BlockHash::from_bytes([0xAA; 32])),
+        Some(BlockchainTip::new(
+            BlockHeight::from_raw(10),
+            BlockHash::from_bytes([0xAA; 32]),
+        )),
         ReorgBlocks {
             blocks: vec![(BlockHeight::from_raw(11), BlockHash::from_bytes([1; 32]))],
         },
@@ -399,10 +411,10 @@ fn spent_in_flight_without_height_is_allowed() {
     t.key_image = Some(KeyImage::from_canonical_bytes([1; 32]));
     let ledger = LedgerBlock::new(
         vec![t],
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -428,10 +440,10 @@ fn spent_in_flight_without_key_image_is_refused() {
     t.key_image = None;
     let ledger = LedgerBlock::new(
         vec![t],
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -455,10 +467,10 @@ fn spent_without_key_image_is_refused() {
     t.key_image = None;
     let ledger = LedgerBlock::new(
         vec![t],
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -481,10 +493,10 @@ fn not_spent_with_spent_height_is_refused() {
     t.spent_height = Some(shekyl_types::BlockHeight::from_raw(20));
     let ledger = LedgerBlock::new(
         vec![t],
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -512,10 +524,10 @@ fn duplicate_key_image_is_refused() {
     t2.key_image = Some(KeyImage::from_canonical_bytes([0xCC; 32]));
     let ledger = LedgerBlock::new(
         vec![t1, t2],
-        BlockchainTip::new(
+        Some(BlockchainTip::new(
             BlockHeight::from_raw(100),
             BlockHash::from_bytes([0xAA; 32]),
-        ),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(
@@ -631,7 +643,10 @@ fn preflight_save_returns_typed_error_without_panicking() {
     let transfers = vec![mk_transfer(1, 100)];
     let ledger = LedgerBlock::new(
         transfers,
-        BlockchainTip::new(BlockHeight::from_raw(50), BlockHash::from_bytes([0; 32])),
+        Some(BlockchainTip::new(
+            BlockHeight::from_raw(50),
+            BlockHash::from_bytes([0; 32]),
+        )),
         ReorgBlocks::default(),
     );
     let w = WalletLedger::new(

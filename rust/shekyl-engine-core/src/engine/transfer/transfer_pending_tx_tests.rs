@@ -949,7 +949,8 @@ async fn refresh_registration_reconciles_once_then_is_held_and_spends_from_captu
     // The spend path: assembly through the actor over exactly these inputs,
     // from their captures. The handler registers nothing and has no rebuild
     // to fall back to (`CA-7`).
-    let height = ledger.synced_height() - shekyl_curve_tree::REF_ANCHOR_AGE;
+    let height =
+        ledger.synced_height().expect("the wallet has scanned") - shekyl_curve_tree::REF_ANCHOR_AGE;
     let (root, _) = tree
         .reference_root_and_depth(height)
         .await
@@ -1668,6 +1669,56 @@ async fn submit_reanchor_unavailable_when_tree_too_far_behind() {
         1,
         "reservation preserved on clean fail"
     );
+}
+
+/// A rollback past every block the wallet kept leaves it nothing scanned,
+/// and with it the chain the reservation's bytes were built on: the submit
+/// sends nothing and writes no dispatch record, refuses
+/// `ReanchorUnavailable`, and keeps the reservation for a retry once the
+/// wallet has scanned again. Three checks hold this. The staleness
+/// decision reads a missing tip as stale, and a reference block gone from
+/// the window as orphaned; either sends the submit to the re-anchor, which
+/// refuses. The dispatch save reads the tip again under the guard it
+/// records under, for a rollback that lands between the two.
+///
+/// Red edit: read a missing tip as fresh in the staleness decision
+/// (`is_some_and` for its `is_none_or`) and every reference as present
+/// (`reference_orphaned` returns `false`), and the save's own check still
+/// refuses; record the dispatch at genesis when there is no tip as well
+/// (`unwrap_or(BlockHeight::ZERO)` for the save's `let ... else`) and the
+/// bytes leave.
+#[tokio::test]
+async fn a_submit_with_nothing_scanned_sends_nothing_and_keeps_the_reservation() {
+    let (ledger, _tree_dir, tree) = funded_ledger_and_tree(&[(1, 50_000)], 1, 20).await;
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+
+    // A rollback past the kept window: no tip and no window, the outputs
+    // below the fork still held.
+    {
+        let mut guard = ledger.write();
+        guard.ledger.ledger.tip = None;
+        guard.ledger.ledger.reorg_blocks.blocks.clear();
+    }
+
+    let err = pending
+        .submit(built.id, built.content_gen, &NoSaveCommit)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, SubmitError::ReanchorUnavailable { reservation_id } if reservation_id == built.id),
+        "nothing scanned must refuse as ReanchorUnavailable, got {err:?}"
+    );
+    assert_eq!(pending.outstanding(), 1, "the reservation is kept");
+    ledger.with_wallet_ledger(|wallet| {
+        assert!(
+            wallet.send_journal.rows.is_empty(),
+            "no dispatch record was written"
+        );
+    });
 }
 
 /// **A reservation discarded while its submit re-anchors is never reported
@@ -3093,7 +3144,9 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         .expect("derive spend secrets for funding output");
 
     // ── Reference selection — mirror the engine `build` path ─────────
-    let synced = ledger.with_ledger_block(LedgerBlock::height);
+    let synced = ledger
+        .with_ledger_block(LedgerBlock::height)
+        .expect("the wallet has scanned");
     let rh = select_reference_height(synced).expect("reference height resolves");
     let (curve_tree_root, ref_depth) = tree
         .reference_root_and_depth(rh)
@@ -5056,7 +5109,9 @@ async fn balance_and_selection(
     let fresh = tree.spend_readiness().await.expect("a live tree answers");
     let gate = TreeSpendGate::Enforced(Arc::clone(&fresh));
     let partition = ledger.with_wallet_ledger(|wallet| {
-        let horizon = shekyl_engine_state::SpendHorizon::at_tip(wallet.ledger.height());
+        let horizon = shekyl_engine_state::SpendHorizon::at_tip(
+            wallet.ledger.height().expect("the wallet has scanned"),
+        );
         super::candidates::CandidatePartition::of(wallet, horizon, &gate, &HashSet::new())
     });
     (balance, partition, fresh)

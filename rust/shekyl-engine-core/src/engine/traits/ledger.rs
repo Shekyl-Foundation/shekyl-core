@@ -160,7 +160,8 @@ pub(crate) trait LedgerEngine: Send + Sync + 'static {
     /// of implementor.
     type Error: Into<LedgerError>;
 
-    /// Highest block height the wallet has fully ingested.
+    /// Highest block height the wallet has fully ingested, or `None`
+    /// before the first block (genesis included) is scanned.
     /// Equivalent to [`LedgerBlock::height()`].
     ///
     /// # Cancellation
@@ -179,8 +180,8 @@ pub(crate) trait LedgerEngine: Send + Sync + 'static {
     /// The Stage 1 implementor `LocalLedger` panics on
     /// [`RwLock`] poisoning (the inner `expect("LocalLedger lock
     /// poisoned")` in `LocalLedger::read`). The synchronous
-    /// infallible return type of this method (`BlockHeight`, no
-    /// [`Result`]) is deliberate per §2.2's Round-3 disposition
+    /// infallible return type of this method (`Option<BlockHeight>`,
+    /// no [`Result`]) is deliberate per §2.2's Round-3 disposition
     /// — poisoning indicates a deeper invariant violation upstream
     /// (a panic while a write guard was held) rather than a
     /// recoverable error worth threading through every call site.
@@ -189,11 +190,11 @@ pub(crate) trait LedgerEngine: Send + Sync + 'static {
     /// through the supervisor's restart mechanism per §5.1's
     /// `RuntimeFailure` discipline; the trait surface is unchanged
     /// at that point, so callers continue to treat this method as
-    /// "panics on actor-level failure, returns a `BlockHeight` otherwise."
+    /// "panics on actor-level failure, returns the tip otherwise."
     ///
     /// [`LedgerBlock::height()`]: shekyl_engine_state::LedgerBlock::height
     /// [`RwLock`]: std::sync::RwLock
-    fn synced_height(&self) -> BlockHeight;
+    fn synced_height(&self) -> Option<BlockHeight>;
 
     /// Snapshot the reorg-detection window the producer needs for
     /// parent-hash compares and the fork-point walk.

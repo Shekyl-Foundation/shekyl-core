@@ -483,7 +483,7 @@ fn a_funding_send_is_unfunded_only_once_it_can_no_longer_land() {
                 },
                 1_000
             )),
-            BlockHeight::from_raw(ends_at + 50),
+            Some(BlockHeight::from_raw(ends_at + 50)),
             END_RULE,
             true,
         ),
@@ -496,7 +496,7 @@ fn a_funding_send_is_unfunded_only_once_it_can_no_longer_land() {
         assert_eq!(
             FundingFate::of(
                 Some(&row),
-                BlockHeight::from_raw(ends_at - 1),
+                Some(BlockHeight::from_raw(ends_at - 1)),
                 END_RULE,
                 true
             ),
@@ -504,18 +504,28 @@ fn a_funding_send_is_unfunded_only_once_it_can_no_longer_land() {
             "{state:?} before its end is final may still land"
         );
         assert_eq!(
-            FundingFate::of(Some(&row), BlockHeight::from_raw(ends_at), END_RULE, true),
+            FundingFate::of(
+                Some(&row),
+                Some(BlockHeight::from_raw(ends_at)),
+                END_RULE,
+                true
+            ),
             FundingFate::Unfunded,
             "{state:?} past its final end can no longer land"
         );
+        assert_eq!(
+            FundingFate::of(Some(&row), None, END_RULE, true),
+            FundingFate::Pending,
+            "{state:?} with nothing scanned has no final end"
+        );
     }
     assert_eq!(
-        FundingFate::of(None, SYNCED, END_RULE, false),
+        FundingFate::of(None, Some(SYNCED), END_RULE, false),
         FundingFate::Pending,
         "a missing row during a first stake may still be saved"
     );
     assert_eq!(
-        FundingFate::of(None, SYNCED, END_RULE, true),
+        FundingFate::of(None, Some(SYNCED), END_RULE, true),
         FundingFate::Unfunded
     );
 }

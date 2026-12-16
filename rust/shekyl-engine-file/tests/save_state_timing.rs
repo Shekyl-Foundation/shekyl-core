@@ -29,8 +29,8 @@ use shekyl_crypto_pq::wallet_envelope::{
 use shekyl_curve_primitives::Commitment;
 use shekyl_engine_file::{CreateParams, WalletFile};
 use shekyl_engine_state::{
-    BlockchainTip, JournalPayee, JournalRecipient, LedgerBlock, ReorgBlocks, SendInputRef,
-    TransferDetails, WalletLedger, SPENDABLE_AGE,
+    BlockchainTip, DispatchHeights, JournalPayee, JournalRecipient, LedgerBlock, ReorgBlocks,
+    SendInputRef, TransferDetails, WalletLedger, SPENDABLE_AGE,
 };
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
@@ -96,13 +96,20 @@ fn large_ledger() -> WalletLedger {
             })
             .collect(),
     };
-    wallet.ledger = LedgerBlock::new((0..TRANSFERS as u64).map(transfer).collect(), tip, reorg);
+    wallet.ledger = LedgerBlock::new(
+        (0..TRANSFERS as u64).map(transfer).collect(),
+        Some(tip),
+        reorg,
+    );
     for n in 0..HELD_SENDS as u64 {
         let mut txid = [0x5Eu8; 32];
         txid[..8].copy_from_slice(&n.to_le_bytes());
         wallet.record_dispatched_send(
             txid,
-            shekyl_types::BlockHeight::from_raw(0),
+            DispatchHeights {
+                dispatched_at: tip.synced_height,
+                reference: BlockHeight::ZERO,
+            },
             1_000,
             vec![JournalRecipient {
                 payee: JournalPayee::Address("shekyl1x".into()),

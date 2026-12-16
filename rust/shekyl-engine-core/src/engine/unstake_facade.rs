@@ -177,6 +177,12 @@ pub enum UnstakeError {
          with collect_unstaked once the exit confirms"
     )]
     ExitInProgress,
+    /// A planned stake's withdrawal records the height it was written at,
+    /// and the wallet has scanned no block yet (a rescan under way). A
+    /// readiness state with its own remedy: let the wallet sync, then
+    /// unstake again. Nothing was written.
+    #[error("the wallet has not synced a block yet")]
+    NotSynced,
     /// A save of the staking records was not confirmed on disk, so nothing
     /// was sent (Rick, 2026-11-19). For a stop (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q5), the persona was not stopped and still serves; unstaking again

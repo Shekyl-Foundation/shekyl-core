@@ -574,32 +574,34 @@ impl RefreshEngine for LocalRefresh {
 
             let mut scanner = self.build_scanner()?;
 
-            // Scan from the snapshot's `synced_height + 1`. The birthday
-            // floor skip is realized entirely by the orchestrator's pre-scan
-            // anchor (`scan_floor::ensure_birthday_anchor`), which advances
-            // `synced_height` to the floor boundary — clamped to the daemon's
+            // Scan from the snapshot's next scan height: genesis when
+            // nothing is scanned, otherwise the block after the tip. The
+            // birthday floor skip is realized entirely by the orchestrator's
+            // pre-scan anchor (`scan_floor::ensure_birthday_anchor`), which
+            // places the tip at the floor boundary — clamped to the daemon's
             // highest block — before this snapshot is taken. Deriving the
-            // start from the anchored `synced_height` rather than re-applying
-            // the floor against a freshly fetched tip keeps the start
-            // gate-consistent (`start == synced_height + 1`) by construction:
+            // start from the anchored tip rather than re-applying the floor
+            // against a freshly fetched tip keeps the start gate-consistent
+            // (the merge expects the same next scan height) by construction:
             // a re-derivation could disagree with the anchored height if the
             // daemon advanced between the anchor's height read and this one,
-            // breaking the merge gate. Caught up: `has_block` rejects the next ordinal.
-            let scan_start = snapshot.synced_height.saturating_add(BlockCount::ONE);
+            // breaking the merge gate. Caught up: `has_block` rejects the next
+            // ordinal. A tip at the last representable height has no next
+            // block, which no daemon chain reaches.
+            let scan_start = snapshot
+                .next_scan_height()
+                .ok_or(LocalRefreshError::Internal)?;
             let scan_end = chain_tip.next_height();
             if !chain_tip.has_block(scan_start) {
                 let parent_hash = parent_hash_for_start(&snapshot, scan_start);
                 return Ok(ScanResult::empty_at(scan_start, parent_hash));
             }
 
-            // Linkage starts above height 1; its parent is not a stored block hash.
-            let block_one = BlockHeight::ZERO.saturating_add(BlockCount::ONE);
-
             // Per-block scan loop with checkpoint-5 per-output
             // cancellation via Scanner::scan_with_cancel.
             let mut effective_start = scan_start;
             let mut effective_parent_hash = parent_hash_for_start(&snapshot, scan_start);
-            if scan_start > block_one && effective_parent_hash.is_none() {
+            if !scan_start.is_zero() && effective_parent_hash.is_none() {
                 // Boundary parent-hash fetch for a floored/birthday-anchored
                 // start: the snapshot's reorg window doesn't carry the hash
                 // one below `scan_start`. Route through the same retry /
@@ -679,7 +681,8 @@ impl RefreshEngine for LocalRefresh {
                 // check vouched for, which the bond watch's monotone
                 // sighting adoption cannot survive (a stale fork sighting
                 // would pass O5 and burn cursor slots permanently).
-                if h > block_one {
+                // Genesis is the one block with no parent to link to.
+                if !h.is_zero() {
                     let expected_parent = match block_hashes.last() {
                         Some(&(prev_h, prev_hash)) if prev_h + BlockCount::ONE == h => {
                             Some(prev_hash)
@@ -719,26 +722,38 @@ impl RefreshEngine for LocalRefresh {
                             // A walk that cannot confirm a fork inside
                             // finality returns `PastFinality` and emits no
                             // rewind.
-                            let fork_height = find_fork_point(
-                                daemon,
-                                &snapshot,
-                                snapshot.synced_height,
-                                &cancel,
-                                &mut emit_state,
-                                diagnostics,
-                            )
-                            .await?;
-                            let depth = u32::try_from(h.saturating_sub(fork_height).to_raw())
-                                .unwrap_or(u32::MAX);
-                            emit_state.try_emit(
-                                diagnostics,
-                                RefreshDiagnostic::ReorgObserved { fork_height, depth },
-                            );
-
-                            // The latest fork wins: it is the current
-                            // divergence-from-window, so it is the correct
-                            // merge rewind target even after earlier reorgs.
-                            reorg_rewind = Some(ReorgRewind { fork_height });
+                            //
+                            // With nothing persisted the divergence lies in
+                            // this attempt's own blocks: there is no window to
+                            // walk and nothing for the merge to rewind, so the
+                            // attempt restarts at genesis with no rewind.
+                            let fork_height = match snapshot.synced_height {
+                                Some(synced) => {
+                                    let fork_height = find_fork_point(
+                                        daemon,
+                                        &snapshot,
+                                        synced,
+                                        &cancel,
+                                        &mut emit_state,
+                                        diagnostics,
+                                    )
+                                    .await?;
+                                    let depth =
+                                        u32::try_from(h.saturating_sub(fork_height).to_raw())
+                                            .unwrap_or(u32::MAX);
+                                    emit_state.try_emit(
+                                        diagnostics,
+                                        RefreshDiagnostic::ReorgObserved { fork_height, depth },
+                                    );
+                                    // The latest fork wins: it is the current
+                                    // divergence-from-window, so it is the
+                                    // correct merge rewind target even after
+                                    // earlier reorgs.
+                                    reorg_rewind = Some(ReorgRewind { fork_height });
+                                    fork_height
+                                }
+                                None => scan_start,
+                            };
                             reorg_rewinds += 1;
                             if reorg_rewinds == MAX_REORG_REWINDS_PER_ATTEMPT {
                                 warn!(
@@ -964,7 +979,7 @@ impl RefreshEngine for LocalRefresh {
                 // `ScanResult` (see `run_refresh_task`), so the streaming
                 // per-block frame carries the zeroed display fields.
                 _ = progress.send(RefreshProgress::phase_only(
-                    h,
+                    Some(h),
                     block_hashes.len() as u64,
                     scan_end.saturating_sub(scan_start).to_raw(),
                     RefreshPhase::Scanning,
@@ -988,14 +1003,14 @@ impl RefreshEngine for LocalRefresh {
     }
 }
 
-/// Parent hash of a scan that starts at `start`.
+/// Parent hash of a scan that starts at `start`: the hash the snapshot
+/// recorded one block below it.
 ///
-/// `None` for genesis and for height 1: that parent is the genesis
-/// previous-hash, which the snapshot does not store as a block hash.
+/// `None` for genesis, which has no parent, and for a parent outside the
+/// snapshot's window. Genesis is scanned like any other block, so a start
+/// at height 1 reads genesis's recorded hash.
 fn parent_hash_for_start(snapshot: &LedgerSnapshot, start: BlockHeight) -> Option<BlockHash> {
-    let parent = start
-        .checked_sub_count(BlockCount::ONE)
-        .filter(|height| !height.is_zero())?;
+    let parent = start.checked_sub_count(BlockCount::ONE)?;
     snapshot.block_hash_at(parent)
 }
 

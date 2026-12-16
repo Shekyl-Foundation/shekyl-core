@@ -141,16 +141,20 @@ fn drain<T>(queue: &Mutex<Vec<T>>) -> T {
 /// to the wallet's snapshot. Applies as a no-op merge and
 /// terminates the loop with `Ok(_)`.
 fn empty_result_for(snapshot: &LedgerSnapshot) -> ScanResult {
-    let start = snapshot.synced_height.to_raw().saturating_add(1);
-    let parent_hash = snapshot.block_hash_at(snapshot.synced_height);
-    ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(start), parent_hash)
+    let start = snapshot
+        .next_scan_height()
+        .expect("a test ledger's tip is below the last height");
+    let parent_hash = snapshot
+        .synced_height
+        .and_then(|tip| snapshot.block_hash_at(tip));
+    ScanResult::empty_at(start, parent_hash)
 }
 
 /// A scan result that the merge will reject as
 /// [`RefreshError::ConcurrentMutation`] because its start height
 /// disagrees with the wallet's synced_height. The merge gate
 /// fires the start-height check before parent-hash, so an
-/// arbitrary `bad_start != synced_height + 1` is sufficient.
+/// arbitrary `bad_start` other than the next scan height is sufficient.
 fn stale_snapshot_result(bad_start: u64) -> ScanResult {
     ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(bad_start), None)
 }
@@ -162,18 +166,21 @@ fn stale_snapshot_result(bad_start: u64) -> ScanResult {
 /// before any other invariant, so this fires the malformed
 /// path deterministically.
 fn malformed_result_for(snapshot: &LedgerSnapshot) -> ScanResult {
-    let start = snapshot.synced_height.to_raw().saturating_add(1);
+    let start = snapshot
+        .next_scan_height()
+        .expect("a test ledger's tip is below the last height");
     let mut result = ScanResult::empty_at(
-        shekyl_types::BlockHeight::from_raw(start),
-        snapshot.block_hash_at(snapshot.synced_height),
+        start,
+        snapshot
+            .synced_height
+            .and_then(|tip| snapshot.block_hash_at(tip)),
     );
     // Empty range + non-empty block_hashes is the
     // contract-violation shape `apply_scan_result_to_state`
     // gates against in its early-return branch.
-    result.block_hashes.push((
-        shekyl_types::BlockHeight::from_raw(start),
-        BlockHash::from_bytes([0xAB; 32]),
-    ));
+    result
+        .block_hashes
+        .push((start, BlockHash::from_bytes([0xAB; 32])));
     result
 }
 
@@ -265,11 +272,11 @@ fn retry_budget_exhausted_returns_last_concurrent_mutation() {
 
     assert_eq!(*observed_attempts.borrow(), vec![1, 2, 3]);
     match err {
-        RefreshError::ConcurrentMutation { wallet, result } => {
+        RefreshError::ConcurrentMutation { expected, result } => {
             assert_eq!(
-                wallet,
+                expected,
                 shekyl_types::BlockHeight::ZERO,
-                "fresh wallet's synced_height"
+                "a fresh wallet's next block is genesis"
             );
             assert_eq!(
                 result,
@@ -405,15 +412,13 @@ fn snapshot_is_refreshed_between_retries() {
     let fix = make_wallet();
     let opts = RefreshOptions { max_retries: 4 };
 
-    let snapshots_seen: RefCell<Vec<u64>> = RefCell::new(Vec::new());
+    let snapshots_seen: RefCell<Vec<Option<shekyl_types::BlockHeight>>> = RefCell::new(Vec::new());
     let attempt_counter: RefCell<u32> = RefCell::new(0);
 
     let summary = fix
         .wallet
         .refresh_with(&opts, |attempt, snapshot| {
-            snapshots_seen
-                .borrow_mut()
-                .push(snapshot.synced_height.to_raw());
+            snapshots_seen.borrow_mut().push(snapshot.synced_height);
             *attempt_counter.borrow_mut() = attempt;
             if attempt == 1 {
                 // Force a ConcurrentMutation by emitting a
@@ -425,10 +430,10 @@ fn snapshot_is_refreshed_between_retries() {
         })
         .expect("second attempt merges cleanly");
 
-    // Both attempts sampled `synced_height = 0` (the wallet
-    // never advanced — empty merge is a no-op) but the
-    // snapshot was re-taken: two entries, both observed.
-    assert_eq!(*snapshots_seen.borrow(), vec![0, 0]);
+    // Both attempts sampled nothing scanned (the wallet never
+    // advanced — empty merge is a no-op) but the snapshot was
+    // re-taken: two entries, both observed.
+    assert_eq!(*snapshots_seen.borrow(), vec![None, None]);
     assert_eq!(summary.merge_attempts, 2);
 }
 
@@ -562,11 +567,11 @@ fn ledger_snapshot_is_independent_of_transfer_count() {
             ),
         ],
     };
-    let ledger = LedgerBlock::new(Vec::new(), tip, reorg_blocks);
+    let ledger = LedgerBlock::new(Vec::new(), Some(tip), reorg_blocks);
     let snap = LedgerSnapshot::from_ledger(&ledger);
     assert_eq!(
         snap.synced_height,
-        shekyl_types::BlockHeight::from_raw(1234)
+        Some(shekyl_types::BlockHeight::from_raw(1234))
     );
     assert_eq!(snap.reorg_blocks.blocks.len(), 2);
     assert_eq!(
@@ -591,7 +596,7 @@ fn snapshot_from_parts(
     blocks: Vec<(shekyl_types::BlockHeight, shekyl_types::BlockHash)>,
 ) -> LedgerSnapshot {
     LedgerSnapshot {
-        synced_height: BlockHeight::from_raw(synced_height),
+        synced_height: Some(BlockHeight::from_raw(synced_height)),
         reorg_blocks: ReorgBlocks { blocks },
     }
 }
@@ -680,9 +685,9 @@ fn derive_snapshot_id_deterministic() {
 
 /// The cSHAKE customization is load-bearing, and the canonical preimage
 /// encoding is pinned by an **independent** byte-by-byte reconstruction:
-/// the expected input is built here from the documented layout (LE u64
-/// `synced_height` ‖ LE u64 window length ‖ per-entry LE u64 height ‖
-/// 32-byte hash), never taken from `super::snapshot_id_preimage` — an
+/// the expected input is built here from the documented layout (tip tag ‖
+/// LE u64 `synced_height` ‖ LE u64 window length ‖ per-entry LE u64 height
+/// ‖ 32-byte hash), never taken from `super::snapshot_id_preimage` — an
 /// expected value computed from the code under test would go green on any
 /// encoding change, and a framing-ambiguous re-encoding would silently
 /// defeat the submit-time staleness check this digest exists to serve.
@@ -703,7 +708,7 @@ fn derive_snapshot_id_domain_separated() {
     );
 
     // Independent oracle for the documented canonical encoding.
-    let mut expected_preimage = Vec::new();
+    let mut expected_preimage = vec![1u8];
     expected_preimage.extend_from_slice(&7u64.to_le_bytes());
     expected_preimage.extend_from_slice(&2u64.to_le_bytes());
     expected_preimage.extend_from_slice(&6u64.to_le_bytes());
@@ -715,7 +720,7 @@ fn derive_snapshot_id_domain_separated() {
         super::snapshot_id_preimage(&snap),
         expected_preimage,
         "snapshot_id_preimage must produce the documented canonical encoding; \
-         an encoding change mints shekyl/snapshot-id-v2, it does not edit v1"
+         an encoding change mints shekyl/snapshot-id-v3, it does not edit v2"
     );
 
     let production = super::SNAPSHOT_ID_CUSTOMIZATION;
@@ -736,6 +741,29 @@ fn derive_snapshot_id_domain_separated() {
         id.as_bytes()[..],
         factual[..16],
         "derive_snapshot_id must apply the documented cSHAKE encoding verbatim"
+    );
+}
+
+/// A ledger with nothing scanned and one that has scanned genesis derive
+/// distinct ids even over the same (empty) window: the tip tag separates
+/// "no tip" from a tip at height 0. The expected bytes for the unscanned
+/// snapshot are built from the documented layout.
+#[test]
+fn derive_snapshot_id_separates_nothing_scanned_from_genesis() {
+    let unscanned = LedgerSnapshot {
+        synced_height: None,
+        reorg_blocks: ReorgBlocks { blocks: Vec::new() },
+    };
+    let at_genesis = snapshot_from_parts(0, Vec::new());
+
+    let mut expected_unscanned = vec![0u8];
+    expected_unscanned.extend_from_slice(&0u64.to_le_bytes());
+    assert_eq!(super::snapshot_id_preimage(&unscanned), expected_unscanned);
+
+    assert_ne!(
+        derive_snapshot_id(&unscanned),
+        derive_snapshot_id(&at_genesis),
+        "nothing scanned and a scanned genesis must derive distinct ids"
     );
 }
 

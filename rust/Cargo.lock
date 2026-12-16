@@ -3619,6 +3619,7 @@ dependencies = [
  "shekyl-engine-state",
  "shekyl-fcmp",
  "shekyl-fcmp-proofs",
+ "shekyl-genesis-tool",
  "shekyl-harness-wallet",
  "shekyl-helioselene",
  "shekyl-levin",

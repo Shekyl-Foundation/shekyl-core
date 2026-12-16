@@ -99,19 +99,22 @@ impl fmt::Display for FinalityStop {
 /// path that ever mutates the scan-result slice of `WalletLedger`.
 #[derive(Debug, thiserror::Error)]
 pub enum RefreshError {
-    /// `apply_scan_result.start_height` did not match the wallet's
-    /// current `synced_height`. The caller (likely a polling RPC client
-    /// that issued `refresh` while another `refresh` was in flight)
+    /// The scan result does not continue the wallet's scanned chain: it
+    /// starts somewhere other than the wallet's next block, or against a
+    /// parent the wallet did not record. The caller (likely a polling RPC
+    /// client that issued `refresh` while another `refresh` was in flight)
     /// should retry.
     ///
     /// This is the type-layer enforcement of the Phase 1 lock
     /// "additive-only, scoped, snapshot-consistency-checked merge."
     #[error(
-        "concurrent mutation: wallet synced_height = {wallet}, scan result start_height = {result}; retry"
+        "concurrent mutation: a scan result starting at {result} does not continue the wallet's chain (its next block is {expected}); retry"
     )]
     ConcurrentMutation {
-        /// `wallet.synced_height` observed at merge time.
-        wallet: BlockHeight,
+        /// The block the wallet's ledger expected the result to start at,
+        /// observed at merge time: its next scan height, or the fork
+        /// height a rewind names. Always defined, genesis included.
+        expected: BlockHeight,
         /// `result.start_height` in the value passed to
         /// `apply_scan_result`.
         result: BlockHeight,

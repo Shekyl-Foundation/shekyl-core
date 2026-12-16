@@ -250,7 +250,7 @@ fn site_fed(
 ) -> ServingSite {
     ServingSite {
         store_fs_path,
-        synced_height: Arc::new(|| shekyl_types::BlockHeight::ZERO),
+        synced_height: Arc::new(|| Some(shekyl_types::BlockHeight::ZERO)),
         admission,
         tip_feed,
     }

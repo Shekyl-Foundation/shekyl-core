@@ -307,10 +307,13 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         let pending_incoming_atomic_units = result.new_transfers.iter().fold(0u64, |acc, dt| {
             acc.saturating_add(dt.output.amount().to_raw())
         });
+        // The last block the result scanned, or the ledger's own tip when
+        // it scanned nothing (`None` before any block; `None` orders below
+        // every height).
         let merge_height = summary
             .processed_height_range
             .end
-            .saturating_sub_count(shekyl_types::BlockCount::ONE)
+            .checked_sub_count(shekyl_types::BlockCount::ONE)
             .max(current_synced);
 
         // Pre-merge cancel checkpoint. The producer returned a valid
@@ -466,11 +469,11 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                 _ = completion.send(Ok(summary));
                 return;
             }
-            Err(RefreshError::ConcurrentMutation { wallet, result }) => {
+            Err(RefreshError::ConcurrentMutation { expected, result }) => {
                 debug!(
                     attempt,
                     max_retries = opts.max_retries,
-                    wallet = wallet.to_raw(),
+                    expected = expected.to_raw(),
                     result = result.to_raw(),
                     "run_refresh_task: snapshot race, retrying with fresh snapshot",
                 );
@@ -495,7 +498,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                         // the terminal error. `MergeRetry` makes a
                         // fall-through-with-no-race unrepresentable.
                         _ = completion
-                            .send(Err(RefreshError::ConcurrentMutation { wallet, result }));
+                            .send(Err(RefreshError::ConcurrentMutation { expected, result }));
                         return;
                     }
                 }

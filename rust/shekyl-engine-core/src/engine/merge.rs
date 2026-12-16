@@ -24,9 +24,10 @@
 //!    produced against a wallet snapshot that no longer matches the
 //!    current `Engine<S>` state. Two checks fire:
 //!
-//!    - `processed_height_range.start == self.synced_height() + 1`
+//!    - `processed_height_range.start` is the ledger's next scan height
+//!      (genesis when nothing is scanned)
 //!    - `parent_hash == self.ledger.ledger.block_hash_at(start - 1)`
-//!      (or `None` matching `start == 1` for genesis)
+//!      (or `None` matching `start == 0`: genesis has no parent)
 //!
 //!    The two checks together cover both racing-mutation and
 //!    silent-reorg gaps; see
@@ -131,8 +132,9 @@ impl<
     > Engine<S, D, LocalLedger, E, R, P>
 {
     /// Current scanned-chain height: the highest block height the
-    /// wallet's persisted ledger has fully ingested. `0` for a
-    /// freshly-created wallet that has never refreshed.
+    /// wallet's persisted ledger has fully ingested. `None` for a
+    /// freshly-created wallet that has never refreshed; `Some(0)` once
+    /// it has scanned genesis.
     ///
     /// Delegates to [`LedgerEngine::synced_height`] on the
     /// implementor field; the implementor manages its own guard
@@ -140,17 +142,17 @@ impl<
     ///
     /// ```
     /// fn assert_ordinal(engine: &shekyl_engine_core::Engine<shekyl_engine_core::SoloSigner>) {
-    ///     let _: shekyl_types::BlockHeight = engine.synced_height();
+    ///     let _: Option<shekyl_types::BlockHeight> = engine.synced_height();
     /// }
     /// ```
     /// ```compile_fail
     /// // HEIGHT_SEMANTICS.md C9: wallet-ledger tip is ordinal, not a count.
     /// fn needs_count(_: shekyl_types::ChainCount) {}
     /// fn check(engine: &shekyl_engine_core::Engine<shekyl_engine_core::SoloSigner>) {
-    ///     needs_count(engine.synced_height());
+    ///     needs_count(engine.synced_height().unwrap());
     /// }
     /// ```
-    pub fn synced_height(&self) -> BlockHeight {
+    pub fn synced_height(&self) -> Option<BlockHeight> {
         self.ledger.synced_height()
     }
 
@@ -451,8 +453,6 @@ pub(crate) fn apply_scan_result_to_state(
     indexes: &mut LedgerIndexes,
     result: ScanResult,
 ) -> Result<Vec<usize>, RefreshError> {
-    let synced = ledger.height();
-
     // Bond sightings mutate the STAKING block, which this LedgerBlock-scoped
     // body cannot reach — the caller (`Engine::apply_scan_result`) validates
     // and takes them first. A populated field here means a direct caller
@@ -474,15 +474,22 @@ pub(crate) fn apply_scan_result_to_state(
 
     // Start-height invariant. When `reorg_rewind` is present the
     // result is replayed from the fork height, so the expected start
-    // is `fork_height` rather than `synced + 1`. Without rewind the
-    // result must continue exactly where the wallet left off.
-    let expected_start = match result.reorg_rewind {
+    // is `fork_height` rather than the ledger's next scan height.
+    // Without rewind the result must continue exactly where the wallet
+    // left off: genesis when nothing is scanned.
+    let expected = match result.reorg_rewind {
         Some(rewind) => rewind.fork_height,
-        None => synced.saturating_add(BlockCount::ONE),
+        // A tip at the last representable height has no next block, so
+        // no result continues it; no chain reaches that height.
+        None => ledger
+            .next_scan_height()
+            .ok_or(RefreshError::InternalInvariantViolation {
+                context: "the ledger's tip is the last representable height",
+            })?,
     };
-    if result.processed_height_range.start != expected_start {
+    if result.processed_height_range.start != expected {
         return Err(RefreshError::ConcurrentMutation {
-            wallet: synced,
+            expected,
             result: result.processed_height_range.start,
         });
     }
@@ -490,10 +497,11 @@ pub(crate) fn apply_scan_result_to_state(
     // Parent-hash invariant. Heights `< fork_height` survive a
     // reorg rewind unchanged, so this check applies in both branches:
     // the wallet's recorded `block_hash_at(start - 1)` must match the
-    // result's claim. (For `start == 1`, both sides must be `None`.)
+    // result's claim. Genesis has no parent, so for `start == 0` both
+    // sides must be `None`.
     let start = result.processed_height_range.start;
-    if start.to_raw() > 1 {
-        let stored = ledger.block_hash_at(start - BlockCount::ONE).copied();
+    if let Some(parent) = start.checked_sub_count(BlockCount::ONE) {
+        let stored = ledger.block_hash_at(parent).copied();
         match (stored, result.parent_hash) {
             (Some(stored_hash), Some(claimed_hash)) if stored_hash == claimed_hash => {}
             // Stored / claimed disagree, or one side is `None` and the
@@ -503,17 +511,17 @@ pub(crate) fn apply_scan_result_to_state(
             // current wallet no longer matches.
             _ => {
                 return Err(RefreshError::ConcurrentMutation {
-                    wallet: synced,
+                    expected,
                     result: start,
                 });
             }
         }
     } else if result.parent_hash.is_some() {
-        // start == 1 means the scanner ran from genesis; the wallet
-        // has nothing recorded at height 0, so a `Some` parent_hash
-        // here is itself a snapshot-disagreement signal.
+        // start == 0 means the scanner ran from genesis, which has no
+        // parent, so a `Some` parent_hash here is itself a
+        // snapshot-disagreement signal.
         return Err(RefreshError::ConcurrentMutation {
-            wallet: synced,
+            expected,
             result: start,
         });
     }

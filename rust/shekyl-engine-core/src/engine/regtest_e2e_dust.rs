@@ -56,7 +56,11 @@ fn fee_of(rate: &FeeRate, n_in: usize, n_out: usize, layers: ProofLayers) -> u64
 async fn spend_layers(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> ProofLayers {
     let (reference, tree) = {
         let engine = arc.read().await;
-        let tip = engine.ledger().ledger.height();
+        let tip = engine
+            .ledger()
+            .ledger
+            .height()
+            .expect("the wallet has scanned the chain");
         let reference = shekyl_engine_state::SpendHorizon::at_tip(tip).reference();
         (reference, engine.curve_tree.clone())
     };

@@ -767,7 +767,14 @@ info:
   # has not synced a block yet refuses -29110 WALLET_NOT_SYNCED, the
   # send path's code for the same state, where it answered -32603.
   # api_version stays 1.
-  version: 0.39.0
+  # 0.40.0 (follows 0.39.0): a wallet scans from genesis, and a wallet with
+  # nothing scanned has no tip (INPUT_GRAMMAR.md §16.6). unstake that would
+  # withdraw a planned stake while the wallet has scanned no block (a
+  # rescan under way) refuses -29110 WALLET_NOT_SYNCED, the stake and send
+  # paths' code for the same state: the withdrawal records the height it
+  # was written at, and there is none yet. Nothing is written; let the
+  # wallet sync, then unstake again. api_version stays 1.
+  version: 0.40.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1400,8 +1407,9 @@ components:
                                           the only place the operator learns
                                           the daemon quoted an absurd rate.
                                           Nothing durable is written (W1)
-          -29110 WALLET_NOT_SYNCED        build: the wallet has not synced a
-                                          block yet — refresh, then retry
+          -29110 WALLET_NOT_SYNCED        build, stake, unstake: the wallet
+                                          has not synced a block yet —
+                                          refresh, then retry
           -29111 SPEND_UNAVAILABLE_REBUILDING build: the funds exist but wait on
                                           the membership-data rebuild (CT-5
                                           §3.2.1); retry when it finishes.
@@ -4403,7 +4411,10 @@ components:
         yet sent is withdrawn instead (verdict WITHDRAWN): nothing is
         posted, the stake's outcome is `withdrawn`, and its funds return to
         the principal balance by a drain the wallet sends; a stake already
-        signed is not withdrawn and answers -29515.
+        signed is not withdrawn and answers -29515. A withdrawal while the
+        wallet has scanned no block yet (a rescan under way) refuses -29110
+        WALLET_NOT_SYNCED: nothing is written; let the wallet sync, then
+        unstake again.
       oneOf:
         - type: object
           required: [verdict, onion_down]

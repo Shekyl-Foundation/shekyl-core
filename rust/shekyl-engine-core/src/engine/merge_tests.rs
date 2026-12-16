@@ -44,6 +44,22 @@ fn empty_state() -> (LedgerBlock, LedgerIndexes) {
     (LedgerBlock::empty(), LedgerIndexes::empty())
 }
 
+/// The genesis block hash the fixtures below record.
+const GENESIS_HASH: BlockHash = BlockHash::from_bytes([0x0E; 32]);
+
+/// A ledger that has scanned genesis and nothing else: the state a scan
+/// continuing at block 1 merges into, its parent genesis's recorded hash.
+fn genesis_scanned_state() -> (LedgerBlock, LedgerIndexes) {
+    let (mut ledger, indexes) = empty_state();
+    super::super::scan_floor::anchor_ledger_block(
+        &mut ledger,
+        shekyl_types::BlockHeight::ZERO,
+        GENESIS_HASH,
+    )
+    .expect("an empty ledger anchors at genesis");
+    (ledger, indexes)
+}
+
 #[test]
 fn apply_scan_result_accepts_birthday_anchored_start() {
     let (mut ledger, mut indexes) = empty_state();
@@ -71,15 +87,70 @@ fn apply_scan_result_accepts_birthday_anchored_start() {
         bond_sightings: Vec::new(),
     };
     apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("birthday merge");
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(1000));
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(1000))
+    );
 }
 
+/// A ledger with nothing scanned continues at genesis, which has no
+/// parent: an empty result there merges and leaves nothing scanned.
 #[test]
-fn apply_empty_at_start_one_succeeds() {
+fn apply_empty_at_genesis_succeeds() {
+    let (mut ledger, mut indexes) = empty_state();
+    let result = ScanResult::empty_at(shekyl_types::BlockHeight::ZERO, None);
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("empty result merges");
+    assert_eq!(ledger.height(), None);
+}
+
+/// A ledger with nothing scanned ingests genesis: the first block a
+/// fresh wallet scans is block 0, and its tip is then genesis.
+#[test]
+fn apply_ingests_genesis_into_a_ledger_with_nothing_scanned() {
+    let (mut ledger, mut indexes) = empty_state();
+    let result = ScanResult {
+        processed_height_range: shekyl_types::BlockHeight::ZERO
+            ..shekyl_types::BlockHeight::from_raw(1),
+        parent_hash: None,
+        block_hashes: vec![(shekyl_types::BlockHeight::ZERO, GENESIS_HASH)],
+        new_transfers: vec![DetectedTransfer {
+            block_height: shekyl_types::BlockHeight::ZERO,
+            output: make_recovered_output(1, 0),
+        }],
+        spent_key_images: Vec::new(),
+        reorg_rewind: None,
+        block_leaves: Vec::new(),
+        block_curve_tree_roots: Vec::new(),
+        bond_sightings: Vec::new(),
+    };
+    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("genesis merges");
+    assert_eq!(ledger.height(), Some(shekyl_types::BlockHeight::ZERO));
+    assert_eq!(
+        ledger.block_hash_at(shekyl_types::BlockHeight::ZERO),
+        Some(&GENESIS_HASH)
+    );
+    assert_eq!(
+        ledger.transfers().len(),
+        1,
+        "genesis's output is the wallet's"
+    );
+}
+
+/// A ledger with nothing scanned refuses a result that skips genesis:
+/// the start it expects is block 0, and a result at block 1 would leave
+/// genesis's outputs unscanned.
+#[test]
+fn apply_rejects_a_result_that_skips_genesis() {
     let (mut ledger, mut indexes) = empty_state();
     let result = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(1), None);
-    apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("empty result merges");
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(0));
+    let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
+    match err {
+        RefreshError::ConcurrentMutation { expected, result } => {
+            assert_eq!(expected, shekyl_types::BlockHeight::ZERO);
+            assert_eq!(result, shekyl_types::BlockHeight::from_raw(1));
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }
 
 /// A `ScanResult` reaching the LedgerBlock-scoped body with sightings
@@ -89,8 +160,9 @@ fn apply_empty_at_start_one_succeeds() {
 /// cover the seam's own validate/adopt behavior (engine-level tests).
 #[test]
 fn apply_refuses_a_result_with_attached_bond_sightings() {
-    let (mut ledger, mut indexes) = empty_state();
-    let mut result = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(1), None);
+    let (mut ledger, mut indexes) = genesis_scanned_state();
+    let mut result =
+        ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(1), Some(GENESIS_HASH));
     result.processed_height_range =
         shekyl_types::BlockHeight::from_raw(1)..shekyl_types::BlockHeight::from_raw(2);
     result.block_hashes = vec![(
@@ -110,7 +182,7 @@ fn apply_refuses_a_result_with_attached_bond_sightings() {
     );
     assert_eq!(
         ledger.height(),
-        shekyl_types::BlockHeight::from_raw(0),
+        Some(shekyl_types::BlockHeight::from_raw(0)),
         "refusal must not advance the tip"
     );
 }
@@ -121,8 +193,8 @@ fn apply_rejects_wrong_start_height() {
     let result = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(5), None);
     let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
     match err {
-        RefreshError::ConcurrentMutation { wallet, result } => {
-            assert_eq!(wallet, shekyl_types::BlockHeight::from_raw(0));
+        RefreshError::ConcurrentMutation { expected, result } => {
+            assert_eq!(expected, shekyl_types::BlockHeight::ZERO);
             assert_eq!(result, shekyl_types::BlockHeight::from_raw(5));
         }
         other => panic!("unexpected error: {other:?}"),
@@ -131,9 +203,11 @@ fn apply_rejects_wrong_start_height() {
 
 #[test]
 fn apply_rejects_some_parent_hash_at_genesis() {
+    // Genesis has no parent, so a result starting there that names one
+    // disagrees with every snapshot.
     let (mut ledger, mut indexes) = empty_state();
     let result = ScanResult::empty_at(
-        shekyl_types::BlockHeight::from_raw(1),
+        shekyl_types::BlockHeight::ZERO,
         Some(BlockHash::from_bytes([0xAA; 32])),
     );
     let err = apply_scan_result_to_state(&mut ledger, &mut indexes, result).unwrap_err();
@@ -142,11 +216,11 @@ fn apply_rejects_some_parent_hash_at_genesis() {
 
 #[test]
 fn apply_advances_synced_height_for_blocks_without_events() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(4),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -169,7 +243,10 @@ fn apply_advances_synced_height_for_blocks_without_events() {
         bond_sightings: Vec::new(),
     };
     apply_scan_result_to_state(&mut ledger, &mut indexes, result).expect("merge ok");
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(3));
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(3))
+    );
     assert_eq!(
         ledger.block_hash_at(shekyl_types::BlockHeight::from_raw(1)),
         Some(&BlockHash::from_bytes([0x11; 32]))
@@ -186,11 +263,11 @@ fn apply_advances_synced_height_for_blocks_without_events() {
 
 #[test]
 fn apply_detects_parent_hash_mismatch() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -224,18 +301,18 @@ fn apply_detects_parent_hash_mismatch() {
     assert!(matches!(err, RefreshError::ConcurrentMutation { .. }));
     assert_eq!(
         ledger.height(),
-        shekyl_types::BlockHeight::from_raw(1),
+        Some(shekyl_types::BlockHeight::from_raw(1)),
         "ledger unchanged on rejection"
     );
 }
 
 #[test]
 fn apply_accepts_matching_parent_hash() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -265,17 +342,20 @@ fn apply_accepts_matching_parent_hash() {
         bond_sightings: Vec::new(),
     };
     apply_scan_result_to_state(&mut ledger, &mut indexes, second).expect("second merge ok");
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(2));
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(2))
+    );
 }
 
 #[test]
 fn apply_ingests_detected_transfer_and_marks_spent() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let output = make_recovered_output(1, 100);
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -353,7 +433,7 @@ fn apply_ingests_detected_transfer_and_marks_spent() {
 fn a_detection_and_its_ledger_row_name_one_pair() {
     use crate::engine::ownership::{detected_output, owned_output};
 
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let detected = DetectedTransfer {
         block_height: shekyl_types::BlockHeight::from_raw(1),
         output: make_recovered_output(7, 4_242),
@@ -362,7 +442,7 @@ fn a_detection_and_its_ledger_row_name_one_pair() {
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -395,7 +475,7 @@ fn a_detection_and_its_ledger_row_name_one_pair() {
 /// full ledger in O(n).
 #[test]
 fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
 
     // First merge: 3 new transfers across two heights (2 at h=1,
     // 1 at h=2). Returned Vec must be the 3 freshly appended
@@ -403,7 +483,7 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -490,13 +570,13 @@ fn apply_scan_result_to_state_returns_indices_of_new_transfers() {
 
 #[test]
 fn apply_handles_reorg_rewind_before_per_height_events() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     // Build wallet up to height 5 with one output at height 3.
     let output = make_recovered_output(2, 200);
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(6),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: (1u64..6)
             .map(|h| {
                 (
@@ -516,7 +596,10 @@ fn apply_handles_reorg_rewind_before_per_height_events() {
         bond_sightings: Vec::new(),
     };
     apply_scan_result_to_state(&mut ledger, &mut indexes, first).expect("first ok");
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(5));
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(5))
+    );
     assert_eq!(ledger.transfers().len(), 1);
 
     // Reorg rewinds to fork_height = 3 (drops the height-3 output and
@@ -553,7 +636,10 @@ fn apply_handles_reorg_rewind_before_per_height_events() {
         bond_sightings: Vec::new(),
     };
     apply_scan_result_to_state(&mut ledger, &mut indexes, second).expect("reorg ok");
-    assert_eq!(ledger.height(), shekyl_types::BlockHeight::from_raw(5));
+    assert_eq!(
+        ledger.height(),
+        Some(shekyl_types::BlockHeight::from_raw(5))
+    );
     assert_eq!(ledger.transfers().len(), 1);
     assert_eq!(
         ledger.transfers()[0].block_height,
@@ -572,11 +658,11 @@ fn apply_handles_reorg_rewind_before_per_height_events() {
 #[test]
 fn apply_rejects_short_block_hashes_as_malformed() {
     // Range [1..3) demands two entries; only one supplied.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -596,11 +682,11 @@ fn apply_rejects_short_block_hashes_as_malformed() {
 fn apply_rejects_duplicate_block_hash_height() {
     // Two entries at the same height; second `BTreeMap::insert`
     // would silently overwrite without the duplicate check.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -703,11 +789,11 @@ fn apply_rejects_reorg_fork_height_zero_as_malformed() {
 #[test]
 fn apply_rejects_out_of_range_block_hash() {
     // Range [1..3) but a block_hashes entry is at height 5.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -732,12 +818,12 @@ fn apply_rejects_out_of_range_block_hash() {
 #[test]
 fn apply_rejects_out_of_range_transfer() {
     // Range [1..3) but a transfer claims height 7.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let output = make_recovered_output(4, 400);
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -765,11 +851,11 @@ fn apply_rejects_out_of_range_transfer() {
 #[test]
 fn apply_rejects_out_of_range_key_image() {
     // Range [1..3) but a key image claims height 9.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(3),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![
             (
                 shekyl_types::BlockHeight::from_raw(1),
@@ -799,11 +885,11 @@ fn apply_rejects_out_of_range_key_image() {
 fn apply_rejects_events_against_empty_range() {
     // start == end but events are present — producer contract
     // says an empty range carries no events.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(1),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -846,7 +932,7 @@ fn ciphertext_for_seed(seed: u8) -> HybridCiphertext {
 fn populate_engine_handle_fields_sets_both_fields_on_match() {
     // Seed the ledger via a real merge, then run the post-pass
     // against a residue map that matches the merged transfer.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let output = make_recovered_output(0xAA, 7);
     let tx_hash = output.wallet_output().transaction();
     let internal_idx = output.wallet_output().index_in_transaction();
@@ -854,7 +940,7 @@ fn populate_engine_handle_fields_sets_both_fields_on_match() {
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -921,7 +1007,7 @@ fn populate_engine_handle_fields_sets_both_fields_on_match() {
 fn populate_engine_handle_fields_skips_unmatched_transfers() {
     // Two merged transfers; the residue map matches only one. The
     // unmatched transfer's engine-derived fields stay `None`.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let matched = make_recovered_output(0x01, 1);
     let matched_tx = matched.wallet_output().transaction();
     let matched_idx = matched.wallet_output().index_in_transaction();
@@ -932,7 +1018,7 @@ fn populate_engine_handle_fields_skips_unmatched_transfers() {
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -993,14 +1079,14 @@ fn populate_engine_handle_fields_skips_unmatched_transfers() {
 fn populate_engine_handle_fields_is_idempotent() {
     // A second invocation against an already-populated transfer
     // does not overwrite the existing fields.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let output = make_recovered_output(0x33, 3);
     let tx_hash = output.wallet_output().transaction();
     let internal_idx = output.wallet_output().index_in_transaction();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -1072,7 +1158,7 @@ fn populate_engine_handle_fields_respects_partial_population() {
     // field would see the other field's write silently clobber
     // their value when the helper happens to also populate the
     // first.
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let output_a = make_recovered_output(0x55, 5);
     let tx_hash_a = output_a.wallet_output().transaction();
     let internal_idx_a = output_a.wallet_output().index_in_transaction();
@@ -1082,7 +1168,7 @@ fn populate_engine_handle_fields_respects_partial_population() {
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -1225,7 +1311,7 @@ fn populate_engine_handle_fields_respects_partial_population() {
 /// the test from helper internals.
 #[test]
 fn populate_engine_handle_fields_visits_only_inserted_indices() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
 
     // Pre-populate: 100 transfers across a single height. Their
     // `output_handle` fields stay `None` after the merge — the
@@ -1237,7 +1323,7 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
     let first = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),
@@ -1361,14 +1447,14 @@ fn populate_engine_handle_fields_visits_only_inserted_indices() {
 
 #[test]
 fn populate_engine_handle_fields_no_op_on_empty_residue() {
-    let (mut ledger, mut indexes) = empty_state();
+    let (mut ledger, mut indexes) = genesis_scanned_state();
     let output = make_recovered_output(0x44, 4);
     let tx_hash = output.wallet_output().transaction();
     let internal_idx = output.wallet_output().index_in_transaction();
     let result = ScanResult {
         processed_height_range: shekyl_types::BlockHeight::from_raw(1)
             ..shekyl_types::BlockHeight::from_raw(2),
-        parent_hash: None,
+        parent_hash: Some(GENESIS_HASH),
         block_hashes: vec![(
             shekyl_types::BlockHeight::from_raw(1),
             BlockHash::from_bytes([0x11; 32]),

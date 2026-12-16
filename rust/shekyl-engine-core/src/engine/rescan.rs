@@ -273,13 +273,10 @@ mod tests {
 
     use super::reset_scan_derived_state;
 
-    /// Tip state after a reset — always the unscanned bootstrap tip, with
-    /// nothing scan-derived left behind.
+    /// Tip state after a reset — nothing scanned, so the next scan starts
+    /// at genesis, with nothing scan-derived left behind.
     fn assert_unscanned(ledger: &shekyl_engine_state::LedgerBlock) {
-        assert!(
-            ledger.tip.is_unscanned(),
-            "rescan reset must leave an unscanned tip"
-        );
+        assert_eq!(ledger.tip, None, "rescan reset must leave nothing scanned");
         assert!(ledger.transfers.is_empty());
         assert!(ledger.reorg_blocks.is_empty());
     }
@@ -318,10 +315,10 @@ mod tests {
         wallet.sync_state.pending_tx_hashes.push([9u8; 32]);
 
         wallet.ledger.transfers.push(sample_transfer(1));
-        wallet.ledger.tip = BlockchainTip::new(
+        wallet.ledger.tip = Some(BlockchainTip::new(
             BlockHeight::from_raw(50),
             shekyl_types::BlockHash::from_bytes([1u8; 32]),
-        );
+        ));
         wallet.ledger.reorg_blocks = ReorgBlocks {
             blocks: vec![(
                 shekyl_types::BlockHeight::from_raw(40),
@@ -463,10 +460,10 @@ mod tests {
     #[test]
     fn reset_expires_payment_request_past_its_expiry() {
         let mut wallet = WalletLedger::empty();
-        wallet.ledger.tip = BlockchainTip::new(
+        wallet.ledger.tip = Some(BlockchainTip::new(
             BlockHeight::from_raw(500),
             shekyl_types::BlockHash::from_bytes([8u8; 32]),
-        );
+        ));
         wallet.bookkeeping.payment_requests.push(PaymentRequest {
             id: PaymentRequestId(0x00_00_00_00_00_07),
             label: LocalLabel::from_str("stale invoice"),
@@ -572,10 +569,10 @@ mod start_rescan_integration_tests {
     {
         let engine = arc.write().await;
         let mut guard = engine.ledger.write();
-        guard.ledger.ledger.tip = BlockchainTip::new(
+        guard.ledger.ledger.tip = Some(BlockchainTip::new(
             shekyl_types::BlockHeight::from_raw(500),
             shekyl_types::BlockHash::from_bytes([0xAB; 32]),
-        );
+        ));
         500
     }
 
@@ -623,8 +620,11 @@ mod start_rescan_integration_tests {
 
         let engine = arc.read().await;
         assert_eq!(
-            engine.ledger.synced_height().to_raw(),
-            seeded,
+            engine
+                .ledger
+                .synced_height()
+                .map(shekyl_types::BlockHeight::to_raw),
+            Some(seeded),
             "a refused rescan must not reset the ledger"
         );
         assert!(
@@ -664,8 +664,11 @@ mod start_rescan_integration_tests {
 
         let engine = arc.read().await;
         assert_ne!(
-            engine.ledger.synced_height().to_raw(),
-            seeded,
+            engine
+                .ledger
+                .synced_height()
+                .map(shekyl_types::BlockHeight::to_raw),
+            Some(seeded),
             "the rescan proceeded: scan-derived state was reset"
         );
         assert!(
@@ -699,8 +702,11 @@ mod start_rescan_integration_tests {
 
         let engine = arc.read().await;
         assert_eq!(
-            engine.ledger.synced_height().to_raw(),
-            seeded,
+            engine
+                .ledger
+                .synced_height()
+                .map(shekyl_types::BlockHeight::to_raw),
+            Some(seeded),
             "a blocked rescan must not reset the ledger"
         );
         assert!(
@@ -753,7 +759,7 @@ mod start_rescan_integration_tests {
         let synced_before = arc.read().await.ledger.synced_height();
         assert_eq!(
             synced_before,
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
             "synthetic chain syncs to its tip"
         );
 

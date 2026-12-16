@@ -101,10 +101,17 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 /// - Version `14` adds the multisig receive refusals to
 ///   [`crate::transfer::UnspendableReason`]. Each refusal keeps its own
 ///   variant. A version-13 block is refused; pre-genesis does not migrate it.
-/// - Version `15` (this version) removes `TransferDetails::frozen`: the
+/// - Version `15` removes `TransferDetails::frozen`: the
 ///   wallet has no user-set hold on outputs (`V3_WALLET_DECISION_LOG.md`,
 ///   2026-11-15). A version-14 block is refused; pre-genesis does not
 ///   migrate it.
+/// - Version `16` (this version) makes [`LedgerBlock::tip`] an `Option`:
+///   a wallet that has scanned nothing has no tip, and a tip always holds
+///   a height and the hash of the block at it. Height 0 named both
+///   "nothing scanned" and "block 0 scanned", so a fresh wallet started
+///   its scan at block 1 and never saw the genesis allocations (rule 43).
+///   A version-15 block is refused; pre-genesis does not migrate it, and
+///   the wallet is restored from its seed.
 ///
 /// Any field addition / removal / renaming inside the block, or any
 /// transitive change in a nested type's serialized shape, bumps this;
@@ -112,39 +119,32 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 /// the `.cursor/rules/15-deletion-and-debt.mdc` "no in-Shekyl
 /// migration code" rule (Shekyl is pre-genesis; `rm -rf ~/.shekyl` is
 /// the migration path).
-pub const LEDGER_BLOCK_VERSION: u32 = 15;
+pub const LEDGER_BLOCK_VERSION: u32 = 16;
 
-/// Pointer to the most recently scanned block — "where the wallet is"
-/// on the chain.
+/// The most recently scanned block — "where the wallet is" on the
+/// chain. A wallet that has scanned nothing has no tip
+/// (`Option<BlockchainTip>` is `None`), so a tip always names a block.
 ///
 /// The scanner advances this every block, whether the block contained
 /// wallet-relevant outputs or not. On reload, it is cross-checked
 /// against `reorg_blocks.last()` for consistency (a mismatch indicates
 /// disk corruption, not a reorg, and is handled by the orchestrator).
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
 pub struct BlockchainTip {
     /// Highest block height the scanner has processed — the newest
     /// ingested block's own height (an inclusive ordinal), not a count.
     pub synced_height: BlockHeight,
-    /// Block hash at `synced_height`. `None` on a fresh wallet that
-    /// has never ingested a block (the Rust wallet's bootstrap state
-    /// — `synced_height = 0` and no tip hash is known yet).
-    pub tip_hash: Option<BlockHash>,
+    /// Hash of the block at `synced_height`.
+    pub tip_hash: BlockHash,
 }
 
 impl BlockchainTip {
-    /// Construct a tip from a height + hash. Use
-    /// [`BlockchainTip::default`] for the unscanned state.
-    pub fn new(synced_height: BlockHeight, tip_hash: BlockHash) -> Self {
+    /// The tip at `synced_height`, whose block hashes to `tip_hash`.
+    pub const fn new(synced_height: BlockHeight, tip_hash: BlockHash) -> Self {
         Self {
             synced_height,
-            tip_hash: Some(tip_hash),
+            tip_hash,
         }
-    }
-
-    /// `true` when the wallet has never scanned any block.
-    pub fn is_unscanned(&self) -> bool {
-        self.synced_height.is_zero() && self.tip_hash.is_none()
     }
 }
 
@@ -215,8 +215,8 @@ pub struct LedgerBlock {
     /// construct a `LedgerBlock` by moving transfers in.
     pub transfers: Vec<TransferDetails>,
 
-    /// Current scan pointer.
-    pub tip: BlockchainTip,
+    /// Current scan pointer. `None` until the first block is scanned.
+    pub tip: Option<BlockchainTip>,
 
     /// Rolling `(height, hash)` window used for reorg detection. The
     /// refresh trims it with [`ReorgBlocks::retain_recent`] after a
@@ -245,6 +245,7 @@ impl ScanDerived for u32 {} // block_version
 impl ScanDerived for Vec<TransferDetails> {}
 impl ScanDerived for TransferDetails {}
 impl ScanDerived for BlockchainTip {}
+impl ScanDerived for Option<BlockchainTip> {}
 impl ScanDerived for ReorgBlocks {}
 
 /// Compile-time C7 enforcement: one line per [`LedgerBlock`] field, in
@@ -254,7 +255,7 @@ const _LEDGER_BLOCK_HOLDS_ONLY_SCAN_DERIVED_TYPES: () = {
     const fn assert_scan_derived<T: ScanDerived>() {}
     assert_scan_derived::<u32>(); // block_version
     assert_scan_derived::<Vec<TransferDetails>>(); // transfers
-    assert_scan_derived::<BlockchainTip>(); // tip
+    assert_scan_derived::<Option<BlockchainTip>>(); // tip
     assert_scan_derived::<ReorgBlocks>(); // reorg_blocks
 };
 
@@ -264,7 +265,7 @@ impl LedgerBlock {
         Self {
             block_version: LEDGER_BLOCK_VERSION,
             transfers: Vec::new(),
-            tip: BlockchainTip::default(),
+            tip: None,
             reorg_blocks: ReorgBlocks::default(),
         }
     }
@@ -275,7 +276,7 @@ impl LedgerBlock {
     /// serialization (see commit 2h's orchestrator for the pattern).
     pub fn new(
         transfers: Vec<TransferDetails>,
-        tip: BlockchainTip,
+        tip: Option<BlockchainTip>,
         reorg_blocks: ReorgBlocks,
     ) -> Self {
         Self {
@@ -316,7 +317,8 @@ impl LedgerBlock {
 
     /// The current synced **tip height** (== `tip.synced_height`) — the
     /// newest ingested block's own height (an inclusive ordinal, set
-    /// alongside that block's `tip_hash`), NOT a block count.
+    /// alongside that block's `tip_hash`), NOT a block count. `None` when
+    /// the wallet has scanned nothing, never a height that reads as genesis.
     ///
     /// Contrast the `P`-scan cursor's same-named `synced_height`, which
     /// is an **exclusive-end ordinal** (C6 `next_height`: last verified
@@ -329,26 +331,31 @@ impl LedgerBlock {
     /// ```compile_fail
     /// // HEIGHT_SEMANTICS.md C9: ledger tip is ordinal, not a count.
     /// fn needs_count(_: shekyl_types::ChainCount) {}
-    /// needs_count(shekyl_engine_state::LedgerBlock::empty().height());
+    /// needs_count(shekyl_engine_state::LedgerBlock::empty().height().unwrap());
     /// ```
-    pub fn height(&self) -> BlockHeight {
-        self.tip.synced_height
+    pub fn height(&self) -> Option<BlockHeight> {
+        self.tip.map(|tip| tip.synced_height)
     }
 
     /// The chain count this wallet is synced through: `0` when it has
     /// never scanned a block, otherwise the newest ingested block's height
     /// plus one. The same quantity as the daemon's block count (its
     /// `chain_height` reply plus one, `shekyl_rpc_client::Rpc::get_height`),
-    /// so the two compare directly; [`Self::height`] does not (a synced wallet
-    /// reads one behind, and an unscanned one reads as having scanned
-    /// genesis). `None` only for a tip at `u64::MAX`, which no chain can
-    /// reach and only a corrupt file can hold.
+    /// so the two compare directly. `None` only for a tip at `u64::MAX`,
+    /// which no chain can reach and only a corrupt file can hold.
     pub fn synced_count(&self) -> Option<ChainCount> {
-        if self.tip.is_unscanned() {
-            Some(ChainCount::ZERO)
-        } else {
-            ChainCount::with_tip(self.tip.synced_height)
+        match self.tip {
+            None => Some(ChainCount::ZERO),
+            Some(tip) => ChainCount::with_tip(tip.synced_height),
         }
+    }
+
+    /// The height of the next block to scan: genesis for a wallet that
+    /// has scanned nothing, otherwise the block after the tip. The one
+    /// derivation every scan start reads. `None` only for a tip at
+    /// `u64::MAX`, which only a corrupt file can hold.
+    pub fn next_scan_height(&self) -> Option<BlockHeight> {
+        self.synced_count().map(ChainCount::next_height)
     }
 
     /// All tracked transfers as a slice.
@@ -477,29 +484,30 @@ mod tests {
 
     #[test]
     fn synced_count_is_the_daemon_count_of_the_scanned_chain() {
-        let at = |tip: BlockchainTip| LedgerBlock::new(Vec::new(), tip, ReorgBlocks::default());
+        let at =
+            |tip: Option<BlockchainTip>| LedgerBlock::new(Vec::new(), tip, ReorgBlocks::default());
         assert_eq!(LedgerBlock::empty().synced_count(), Some(ChainCount::ZERO));
         assert_eq!(
-            at(BlockchainTip::new(
+            at(Some(BlockchainTip::new(
                 BlockHeight::from_raw(0),
                 BlockHash::from_bytes([7; 32])
-            ))
+            )))
             .synced_count(),
             Some(ChainCount::from_raw(1)),
         );
         assert_eq!(
-            at(BlockchainTip::new(
+            at(Some(BlockchainTip::new(
                 BlockHeight::from_raw(1556),
                 BlockHash::from_bytes([7; 32])
-            ))
+            )))
             .synced_count(),
             Some(ChainCount::from_raw(1557)),
         );
         assert_eq!(
-            at(BlockchainTip::new(
+            at(Some(BlockchainTip::new(
                 BlockHeight::from_raw(u64::MAX),
                 BlockHash::from_bytes([7; 32])
-            ))
+            )))
             .synced_count(),
             None,
         );
@@ -555,7 +563,7 @@ mod tests {
         let back = LedgerBlock::from_postcard_bytes(&bytes).expect("deserialize");
         assert_eq!(back.block_version, LEDGER_BLOCK_VERSION);
         assert!(back.transfers.is_empty());
-        assert_eq!(back.tip, BlockchainTip::default());
+        assert_eq!(back.tip, None);
         assert_eq!(
             back.reorg_blocks.blocks,
             Vec::<(BlockHeight, BlockHash)>::new()
@@ -564,10 +572,10 @@ mod tests {
 
     #[test]
     fn populated_block_is_byte_stable() {
-        let tip = BlockchainTip::new(
+        let tip = Some(BlockchainTip::new(
             BlockHeight::from_raw(500),
             BlockHash::from_bytes([0xAA; 32]),
-        );
+        ));
         let reorg = ReorgBlocks {
             blocks: vec![
                 (
@@ -586,7 +594,7 @@ mod tests {
         };
         let transfers = vec![sample_transfer(1), sample_transfer(2), sample_transfer(3)];
 
-        let block = LedgerBlock::new(transfers, tip.clone(), reorg.clone());
+        let block = LedgerBlock::new(transfers, tip, reorg.clone());
         let bytes1 = block.to_postcard_bytes().expect("serialize1");
         let round = LedgerBlock::from_postcard_bytes(&bytes1).expect("deserialize");
         assert_eq!(round.block_version, LEDGER_BLOCK_VERSION);
@@ -602,7 +610,10 @@ mod tests {
         let transfers = vec![sample_transfer(7), sample_transfer(8)];
         let block = LedgerBlock::new(
             transfers,
-            BlockchainTip::new(BlockHeight::from_raw(10), BlockHash::from_bytes([1u8; 32])),
+            Some(BlockchainTip::new(
+                BlockHeight::from_raw(10),
+                BlockHash::from_bytes([1u8; 32]),
+            )),
             ReorgBlocks::default(),
         );
 
@@ -714,7 +725,10 @@ mod tests {
     fn truncated_postcard_input_is_refused() {
         let b = LedgerBlock::new(
             vec![sample_transfer(1)],
-            BlockchainTip::new(BlockHeight::from_raw(7), BlockHash::from_bytes([7; 32])),
+            Some(BlockchainTip::new(
+                BlockHeight::from_raw(7),
+                BlockHash::from_bytes([7; 32]),
+            )),
             ReorgBlocks {
                 blocks: vec![(BlockHeight::from_raw(7), BlockHash::from_bytes([7; 32]))],
             },
@@ -727,13 +741,24 @@ mod tests {
         ));
     }
 
+    /// A wallet that has scanned nothing has no tip and starts at genesis;
+    /// one that has scanned genesis has a tip at 0 and starts at block 1.
+    /// Height 0 no longer stands for both (rule 43).
     #[test]
-    fn tip_unscanned_predicate() {
-        assert!(BlockchainTip::default().is_unscanned());
-        assert!(
-            !BlockchainTip::new(BlockHeight::from_raw(1), BlockHash::from_bytes([0; 32]))
-                .is_unscanned()
+    fn nothing_scanned_starts_at_genesis_and_a_scanned_genesis_does_not() {
+        let fresh = LedgerBlock::empty();
+        assert_eq!(fresh.height(), None);
+        assert_eq!(fresh.next_scan_height(), Some(BlockHeight::ZERO));
+        let genesis = LedgerBlock::new(
+            Vec::new(),
+            Some(BlockchainTip::new(
+                BlockHeight::ZERO,
+                BlockHash::from_bytes([0; 32]),
+            )),
+            ReorgBlocks::default(),
         );
+        assert_eq!(genesis.height(), Some(BlockHeight::ZERO));
+        assert_eq!(genesis.next_scan_height(), Some(BlockHeight::from_raw(1)));
     }
 
     proptest! {
@@ -742,28 +767,25 @@ mod tests {
         // `TransferDetails` payload.
         #[test]
         fn tip_and_reorg_window_round_trip(
-            synced in any::<u64>(),
-            tip_hash in any::<Option<[u8; 32]>>(),
+            tip in any::<Option<(u64, [u8; 32])>>(),
             reorg in proptest::collection::vec((any::<u64>(), any::<[u8; 32]>()), 0..16),
         ) {
-            let tip_hash = tip_hash.map(BlockHash::from_bytes);
+            let tip = tip.map(|(h, hash)| {
+                BlockchainTip::new(BlockHeight::from_raw(h), BlockHash::from_bytes(hash))
+            });
             let reorg: Vec<(BlockHeight, BlockHash)> = reorg
                 .into_iter()
                 .map(|(h, hash)| (BlockHeight::from_raw(h), BlockHash::from_bytes(hash)))
                 .collect();
             let block = LedgerBlock::new(
                 Vec::new(),
-                BlockchainTip {
-                    synced_height: BlockHeight::from_raw(synced),
-                    tip_hash,
-                },
+                tip,
                 ReorgBlocks { blocks: reorg.clone() },
             );
             let bytes = block.to_postcard_bytes().expect("serialize");
             let back = LedgerBlock::from_postcard_bytes(&bytes).expect("deserialize");
             prop_assert_eq!(back.block_version, LEDGER_BLOCK_VERSION);
-            prop_assert_eq!(back.tip.synced_height, BlockHeight::from_raw(synced));
-            prop_assert_eq!(back.tip.tip_hash, tip_hash);
+            prop_assert_eq!(back.tip, tip);
             prop_assert_eq!(back.reorg_blocks.blocks, reorg);
             prop_assert!(back.transfers.is_empty());
         }
@@ -775,17 +797,15 @@ mod tests {
         #[test]
         fn byte_stability_under_transfers(
             n in 0u8..4,
-            synced in any::<u64>(),
-            tip_hash in any::<Option<[u8; 32]>>(),
+            tip in any::<Option<(u64, [u8; 32])>>(),
         ) {
-            let tip_hash = tip_hash.map(BlockHash::from_bytes);
+            let tip = tip.map(|(h, hash)| {
+                BlockchainTip::new(BlockHeight::from_raw(h), BlockHash::from_bytes(hash))
+            });
             let transfers = (0..n).map(sample_transfer).collect();
             let block = LedgerBlock::new(
                 transfers,
-                BlockchainTip {
-                    synced_height: BlockHeight::from_raw(synced),
-                    tip_hash,
-                },
+                tip,
                 ReorgBlocks::default(),
             );
             let bytes1 = block.to_postcard_bytes().expect("serialize1");

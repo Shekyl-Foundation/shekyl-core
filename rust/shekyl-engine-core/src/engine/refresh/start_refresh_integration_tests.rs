@@ -374,15 +374,16 @@ impl<R: RefreshEngine> RefreshEngine for StaleThenRealRefresh<R> {
     ) -> impl std::future::Future<Output = Result<ScanResult, Self::Error>> + Send {
         // First call: emit a stale empty result so the real merge
         // rejects it with `ConcurrentMutation` (the start-height
-        // invariant fails: `start = synced + 2 != synced + 1`).
+        // invariant fails: the start is one past the next scan height).
         // The Mutex-free `AtomicUsize` toggle is popped before the
         // future is constructed, so nothing is held across the
         // `.await`.
         let stale = (self.calls.fetch_add(1, Ordering::SeqCst) == 0).then(|| {
             ScanResult::empty_at(
-                shekyl_types::BlockHeight::from_raw(
-                    snapshot.synced_height.to_raw().saturating_add(2),
-                ),
+                snapshot
+                    .next_scan_height()
+                    .expect("a test ledger's tip is below the last height")
+                    .saturating_add(shekyl_types::BlockCount::ONE),
                 None,
             )
         });
@@ -438,7 +439,7 @@ impl<R: RefreshEngine> RefreshEngine for StaleThenRealRefresh<R> {
 /// seed lives in the body alone and the test name stays
 /// descriptive.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hybrid_linear_scan_5_blocks_advances_synced_height() {
+async fn hybrid_linear_scan_6_blocks_advances_synced_height() {
     const MASTER_SEED: [u8; 32] = [
         0x5a, 0x1e, 0x71, 0x70, 0x71, 0x01, 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe, 0x00,
         0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
@@ -452,14 +453,14 @@ async fn hybrid_linear_scan_5_blocks_advances_synced_height() {
     let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Sanity-check the pre-refresh invariant: the wallet starts
-    // at height 0; if it didn't, the post-refresh assertion
+    // with nothing scanned; if it didn't, the post-refresh assertion
     // below would carry a confounded claim.
     {
         let g = arc.read().await;
         assert_eq!(
             g.synced_height(),
-            shekyl_types::BlockHeight::from_raw(0),
-            "fresh hybrid engine starts at synced_height 0"
+            None,
+            "fresh hybrid engine starts with nothing scanned"
         );
     }
 
@@ -473,9 +474,9 @@ async fn hybrid_linear_scan_5_blocks_advances_synced_height() {
         .expect("hybrid refresh against a 6-block TestDaemon chain joins successfully");
     assert_eq!(
         summary.processed_height_range,
-        shekyl_types::BlockHeight::from_raw(1)..shekyl_types::BlockHeight::from_raw(6)
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(6)
     );
-    assert_eq!(summary.blocks_processed, 5);
+    assert_eq!(summary.blocks_processed, 6);
 
     // Merge has run by the time `join().await` returned; the
     // engine's persisted view of the chain matches the daemon.
@@ -483,7 +484,7 @@ async fn hybrid_linear_scan_5_blocks_advances_synced_height() {
         let g = arc.read().await;
         assert_eq!(
             g.synced_height(),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
             "post-refresh synced_height matches the producer's range upper bound"
         );
     }
@@ -510,7 +511,7 @@ async fn hybrid_linear_scan_5_blocks_advances_synced_height() {
 /// CT-5a §3.2 (R1-Q2) forward-path KAT: a hybrid refresh feeds the
 /// curve tree the full genesis-anchored range ahead of the ledger
 /// merge (ack-before-commit, O2). Where
-/// [`hybrid_linear_scan_5_blocks_advances_synced_height`] asserts the
+/// [`hybrid_linear_scan_6_blocks_advances_synced_height`] asserts the
 /// *ledger* tip, this asserts the *tree* cursor: a fresh wallet whose
 /// producer range is `1..6` must leave the tree's
 /// [`CurveTreeHandle::ingested_tip_height`] at `Some(BlockHeight::from_raw(5))`
@@ -561,7 +562,7 @@ async fn hybrid_refresh_feeds_curve_tree_from_genesis() {
         .expect("hybrid refresh against a 6-block TestDaemon chain joins successfully");
     assert_eq!(
         summary.processed_height_range,
-        shekyl_types::BlockHeight::from_raw(1)..shekyl_types::BlockHeight::from_raw(6)
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(6)
     );
 
     // Post-refresh: the tree cursor covers genesis-through-tip. The
@@ -571,7 +572,7 @@ async fn hybrid_refresh_feeds_curve_tree_from_genesis() {
         let g = arc.read().await;
         assert_eq!(
             g.synced_height(),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
             "post-refresh ledger tip matches the producer range upper bound"
         );
         let tip = g
@@ -612,23 +613,37 @@ fn membership_rebuilding_predicate() {
     use super::membership_rebuilding;
     use shekyl_curve_tree::BlockHeight;
 
-    // Fresh wallet from genesis: tree fresh, ledger at 0 — both at
-    // the floor, nothing to rebuild.
+    // Fresh wallet from genesis: tree fresh, nothing scanned —
+    // nothing to rebuild.
     assert!(
-        !membership_rebuilding(None, shekyl_types::BlockHeight::ZERO),
+        !membership_rebuilding(None, None),
         "a fresh-from-genesis wallet is not rebuilding"
+    );
+    // Genesis scanned and ingested together: tree and ledger at 0.
+    assert!(
+        !membership_rebuilding(
+            Some(BlockHeight::ZERO),
+            Some(shekyl_types::BlockHeight::ZERO)
+        ),
+        "a wallet whose tree ingested genesis with its ledger is not rebuilding"
+    );
+    // A ledger that scanned genesis with a tree that ingested nothing
+    // holds a block the tree has not: the rebuild window.
+    assert!(
+        membership_rebuilding(None, Some(shekyl_types::BlockHeight::ZERO)),
+        "a scanned genesis with a fresh tree is rebuilding"
     );
     // Adopting wallet: ledger loaded at 5, tree freshly wiped — the
     // backfill is the rebuild window.
     assert!(
-        membership_rebuilding(None, shekyl_types::BlockHeight::from_raw(5)),
+        membership_rebuilding(None, Some(shekyl_types::BlockHeight::from_raw(5))),
         "an adopting wallet with a fresh tree and a non-zero ledger is rebuilding"
     );
     // Partially-rebuilt tree still behind the ledger.
     assert!(
         membership_rebuilding(
             Some(BlockHeight::from_raw(3)),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
         ),
         "a tree cursor below the ledger tip is rebuilding"
     );
@@ -636,7 +651,7 @@ fn membership_rebuilding_predicate() {
     assert!(
         !membership_rebuilding(
             Some(BlockHeight::from_raw(5)),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
         ),
         "a tree caught up to the ledger is not rebuilding"
     );
@@ -645,7 +660,7 @@ fn membership_rebuilding_predicate() {
     assert!(
         !membership_rebuilding(
             Some(BlockHeight::from_raw(7)),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
         ),
         "a tree ahead of the ledger is not rebuilding"
     );
@@ -1102,8 +1117,8 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
         let g = arc.read().await;
         assert_eq!(
             g.ledger.synced_height(),
-            shekyl_types::BlockHeight::from_raw(0),
-            "fresh hybrid engine starts at LocalLedger synced_height 0"
+            None,
+            "fresh hybrid engine starts with nothing scanned in LocalLedger"
         );
     }
 
@@ -1121,9 +1136,9 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
     );
     assert_eq!(
         summary.processed_height_range,
-        shekyl_types::BlockHeight::from_raw(1)..shekyl_types::BlockHeight::from_raw(6)
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(6)
     );
-    assert_eq!(summary.blocks_processed, 5);
+    assert_eq!(summary.blocks_processed, 6);
 
     // Post-merge state is authoritative: the canonical merge body
     // ran on attempt 2 and advanced the inner `LocalLedger`'s
@@ -1132,7 +1147,7 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
         let g = arc.read().await;
         assert_eq!(
             g.synced_height(),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
             "post-retry LocalLedger synced_height matches the producer's range upper bound"
         );
     }
@@ -1277,8 +1292,8 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
         let g = arc.read().await;
         assert_eq!(
             g.ledger.synced_height(),
-            shekyl_types::BlockHeight::from_raw(0),
-            "fresh hybrid engine starts at LocalLedger synced_height 0"
+            None,
+            "fresh hybrid engine starts with nothing scanned in LocalLedger"
         );
     }
 
@@ -1298,9 +1313,9 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     );
     assert_eq!(
         summary.processed_height_range,
-        shekyl_types::BlockHeight::from_raw(1)..shekyl_types::BlockHeight::from_raw(6)
+        shekyl_types::BlockHeight::ZERO..shekyl_types::BlockHeight::from_raw(6)
     );
-    assert_eq!(summary.blocks_processed, 5);
+    assert_eq!(summary.blocks_processed, 6);
 
     // Post-merge state is authoritative: the inner `LocalLedger`
     // synced_height matches the producer's range upper bound after
@@ -1309,7 +1324,7 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
         let g = arc.read().await;
         assert_eq!(
             g.synced_height(),
-            shekyl_types::BlockHeight::from_raw(5),
+            Some(shekyl_types::BlockHeight::from_raw(5)),
             "post-retry LocalLedger synced_height matches the producer's range upper bound"
         );
     }

@@ -295,7 +295,7 @@ const _: fn() = || {
     // RefreshError: Send + Sync is required for the oneshot
     // payload to cross the spawn boundary. Trivially holds —
     // every variant carries primitive types or owned strings; the
-    // `ConcurrentMutation` variant's `wallet: u64, result: u64`
+    // `ConcurrentMutation` variant's `expected` and `result` heights
     // does not bleed engine state into the error.
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<RefreshError>();

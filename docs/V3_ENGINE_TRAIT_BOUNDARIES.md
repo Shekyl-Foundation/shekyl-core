@@ -4326,7 +4326,7 @@ Today's test coverage:
   via the `#[cfg(test)] pub(crate) Engine::replace_daemon` helper
   that swaps the daemon component on a real-engine fixture
   post-construction. The first hybrid test under
-  `start_refresh_integration_tests::hybrid_linear_scan_5_blocks_advances_synced_height`
+  `start_refresh_integration_tests::hybrid_linear_scan_6_blocks_advances_synced_height`
   exercises this path end-to-end.
 `MockKey` and `MockPersistence` in particular let tests skip the
 `AllKeysBlob` rederivation cost and the file-open advisory-lock

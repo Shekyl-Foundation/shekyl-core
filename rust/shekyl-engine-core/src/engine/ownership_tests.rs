@@ -296,6 +296,9 @@ where
     result
 }
 
+/// The genesis block's hash in these fixtures.
+const GENESIS_HASH: shekyl_types::BlockHash = shekyl_types::BlockHash::from_bytes([0x00; 32]);
+
 /// Blocks 1 and 2 each carry one full leaf chunk; the rest are empty.
 async fn scan_result(fork: u8, detected: &[u64]) -> ScanResult {
     scan_result_with(
@@ -433,12 +436,15 @@ async fn a_ledger_row_the_result_supersedes_is_not_offered_from_the_ledger() {
     let (_tmp, engine) = non_staker_engine(SEED_MULT.wrapping_add(6));
     let detected = detection(CHAIN, 5);
     let pair = detected_output(&detected);
-    let mut merged = ScanResult::empty_at(BlockHeight::from_raw(1), None);
-    merged.processed_height_range = BlockHeight::from_raw(1)..BlockHeight::from_raw(2);
-    merged.block_hashes = vec![(
-        BlockHeight::from_raw(1),
-        shekyl_types::BlockHash::from_bytes([0x11; 32]),
-    )];
+    let mut merged = ScanResult::empty_at(BlockHeight::ZERO, None);
+    merged.processed_height_range = BlockHeight::ZERO..BlockHeight::from_raw(2);
+    merged.block_hashes = vec![
+        (BlockHeight::ZERO, GENESIS_HASH),
+        (
+            BlockHeight::from_raw(1),
+            shekyl_types::BlockHash::from_bytes([0x11; 32]),
+        ),
+    ];
     merged.new_transfers = vec![detected];
     engine.apply_scan_result(merged).expect("the row merges");
 
@@ -540,12 +546,15 @@ async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
     let (_tmp, engine) = non_staker_engine(SEED_MULT.wrapping_add(7));
     let detected = detection(CHAIN, 5);
     let pair = detected_output(&detected);
-    let mut merged = ScanResult::empty_at(BlockHeight::from_raw(1), None);
-    merged.processed_height_range = BlockHeight::from_raw(1)..BlockHeight::from_raw(2);
-    merged.block_hashes = vec![(
-        BlockHeight::from_raw(1),
-        shekyl_types::BlockHash::from_bytes([0x11; 32]),
-    )];
+    let mut merged = ScanResult::empty_at(BlockHeight::ZERO, None);
+    merged.processed_height_range = BlockHeight::ZERO..BlockHeight::from_raw(2);
+    merged.block_hashes = vec![
+        (BlockHeight::ZERO, GENESIS_HASH),
+        (
+            BlockHeight::from_raw(1),
+            shekyl_types::BlockHash::from_bytes([0x11; 32]),
+        ),
+    ];
     merged.new_transfers = vec![detected];
     engine.apply_scan_result(merged).expect("the row merges");
 
@@ -553,7 +562,10 @@ async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
     let spent_at = BlockHeight::from_raw(2);
     let loaded_at = |synced: u64| {
         let mut state = engine.ledger.write();
-        state.ledger.ledger.tip.synced_height = BlockHeight::from_raw(synced);
+        state.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+            BlockHeight::from_raw(synced),
+            shekyl_types::BlockHash::from_bytes([0x7E; 32]),
+        ));
         let td = state.ledger.ledger.transfer_mut(0).expect("the merged row");
         td.spent = true;
         td.spent_height = Some(spent_at);
@@ -689,6 +701,18 @@ async fn refreshed_wallet(
         .await
         .expect("the scan result ingests");
     if saved {
+        // The tree holds genesis, and so has the ledger scanned it: the
+        // result continues from block 1 with genesis as its parent.
+        {
+            let mut state = engine.ledger.write();
+            crate::engine::scan_floor::anchor_ledger_block(
+                &mut state.ledger.ledger,
+                BlockHeight::ZERO,
+                GENESIS_HASH,
+            )
+            .expect("an empty ledger anchors at genesis");
+        }
+        result.parent_hash = Some(GENESIS_HASH);
         result.block_hashes = (1..END)
             .map(|h| {
                 let byte = u8::try_from(h).expect("a fixture height fits a byte");

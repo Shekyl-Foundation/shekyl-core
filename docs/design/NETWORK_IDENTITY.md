@@ -315,7 +315,7 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 | shekyl/archival-receipt-scheme-v1 | `rust/shekyl-crypto-pq/src/signature.rs` | serve receipt over the same transcript | A | includes `block_hash(anchor_height)` |
 | shekyl/archival-witness-carrier-scheme-v1 | `rust/shekyl-crypto-pq/src/signature.rs` | superseded | B | callers only inside `#[cfg(test)]` |
 | shekyl/archival-witness-bundle-scheme-v1 | `rust/shekyl-crypto-pq/src/signature.rs` | witness signature over the bundle commitment | B | the key is fresh per block and committed in h's 0x0C |
-| shekyl/snapshot-id-v1 | `rust/shekyl-engine-core/src/engine/refresh/types.rs` | wallet reservation-staleness digest | A | includes block hashes |
+| shekyl/snapshot-id-v2 | `rust/shekyl-engine-core/src/engine/refresh/types.rs` | wallet reservation-staleness digest | A | includes block hashes |
 | shekyl/chain-digest/v0 | `rust/shekyl-chain-store/src/digest_v0.rs` | outer logical-state digest | A | includes the chain component and the curve root |
 | shekyl/chain-digest/v0/chain | `rust/shekyl-chain-store/src/digest_v0.rs` | height-ordered block hashes | A | digest_v0.rs |
 | shekyl/chain-digest/v0/spent-elem | `rust/shekyl-chain-store/src/digest_v0.rs` | per-key-image XOR leaf | B | local oracle, nested in the outer digest |

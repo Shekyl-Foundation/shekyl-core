@@ -876,7 +876,11 @@ where
             let ingested = covered_through.ok_or(ReanchorError::ReferenceResyncing {
                 detail: "curve tree has not ingested any block yet",
             })?;
-            let chain_tip = self.ledger.with_ledger_block(LedgerBlock::height);
+            let chain_tip = self.ledger.with_ledger_block(LedgerBlock::height).ok_or(
+                ReanchorError::ReferenceResyncing {
+                    detail: "wallet has not scanned any block yet",
+                },
+            )?;
             // Two-sided ingested-tip gate (§3b, F-C) — the shared
             // [`two_sided_reference_height`] definition (also the emission
             // claim orchestrator's): the lower arm anchors at or below the
@@ -1067,16 +1071,21 @@ where
             // Authoritative staleness re-derivation at commit (the lock₂ TOCTOU,
             // §3a/§5): the fresh reference must still be canonical and not itself
             // already due for re-anchor. All sync ledger reads (F-J).
-            let current_tip = self.ledger.with_ledger_block(LedgerBlock::height);
             let reference_ordinal = reference_height;
             let still_canonical =
                 self.ledger_block_hash(reference_ordinal) == Some(reference.block_hash);
-            if !still_canonical || should_reanchor(current_tip, reference_height) {
+            // A rollback past every kept block during the prover run leaves
+            // no tip: the reference is gone with it.
+            let current_tip = self
+                .ledger
+                .with_ledger_block(LedgerBlock::height)
+                .filter(|&tip| still_canonical && !should_reanchor(tip, reference_height));
+            let Some(current_tip) = current_tip else {
                 last_resync = Some(ReanchorError::ReferenceResyncing {
                     detail: "reference re-staled during the prover run",
                 });
                 continue;
-            }
+            };
             let Some(current_tip_hash) = self.ledger_block_hash(current_tip) else {
                 return Err(ReanchorError::Failed(SendError::BuildInvariant {
                     reason: "current tip block hash missing from ledger",
@@ -1184,9 +1193,13 @@ where
         };
 
         // Staleness decision — ledger reads only, no pending-tx lock held (F-J).
-        let current_tip = self.ledger.with_ledger_block(LedgerBlock::height);
-        let stale =
-            should_reanchor(current_tip, reference.height) || self.reference_orphaned(&reference);
+        // No tip (a rollback past every kept block) leaves the reference
+        // orphaned with the rest of the scanned chain.
+        let stale = self
+            .ledger
+            .with_ledger_block(LedgerBlock::height)
+            .is_none_or(|tip| should_reanchor(tip, reference.height))
+            || self.reference_orphaned(&reference);
 
         // --- re-anchor if stale (three-phase, lock-free prover) ---
         if stale {
