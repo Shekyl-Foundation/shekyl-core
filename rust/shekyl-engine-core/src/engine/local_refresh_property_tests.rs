@@ -422,10 +422,10 @@ async fn intra_attempt_reorg_is_detected_and_rewound() {
 /// attempt's own blocks, so the result carries no rewind and the post-reorg
 /// chain from block 0, never a splice of the two.
 ///
-/// Red edit: restart at the detection height instead of genesis (`h` for
-/// the no-tip arm's `scan_start` in `produce_scan_result`) and the rescan
-/// starts above the fork: the result is not the post-reorg chain from
-/// genesis.
+/// Red edit: restart at the detection height instead of genesis
+/// (`detected` for the no-tip arm's `scan_start` in
+/// `fork::restart_after_divergence`) and the rescan starts above the fork:
+/// the result is not the post-reorg chain from genesis.
 #[tokio::test(start_paused = true)]
 async fn intra_attempt_reorg_with_nothing_scanned_restarts_at_genesis() {
     const TIP: u64 = 8;

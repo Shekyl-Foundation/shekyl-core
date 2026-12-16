@@ -1675,16 +1675,15 @@ async fn submit_reanchor_unavailable_when_tree_too_far_behind() {
 /// and with it the chain the reservation's bytes were built on: the submit
 /// sends nothing and writes no dispatch record, refuses
 /// `ReanchorUnavailable`, and keeps the reservation for a retry once the
-/// wallet has scanned again. Three checks hold this. The staleness
-/// decision reads a missing tip as stale, and a reference block gone from
-/// the window as orphaned; either sends the submit to the re-anchor, which
+/// wallet has scanned again. Two checks hold this. The staleness decision
+/// finds no fresh tip for the reference (there is no tip, and its block is
+/// gone from the window), so the submit goes to the re-anchor, which
 /// refuses. The dispatch save reads the tip again under the guard it
 /// records under, for a rollback that lands between the two.
 ///
-/// Red edit: read a missing tip as fresh in the staleness decision
-/// (`is_some_and` for its `is_none_or`) and every reference as present
-/// (`reference_orphaned` returns `false`), and the save's own check still
-/// refuses; record the dispatch at genesis when there is no tip as well
+/// Red edit: let the staleness decision call every reference fresh
+/// (`let stale = false;`) and the save's own check still refuses; record
+/// the dispatch at genesis when there is no tip as well
 /// (`unwrap_or(BlockHeight::ZERO)` for the save's `let ... else`) and the
 /// bytes leave.
 #[tokio::test]

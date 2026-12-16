@@ -235,14 +235,19 @@ where
         state.current_snapshot = derive_snapshot_id(&self.ledger.snapshot());
     }
 
-    /// CT-5d (`docs/design/CT5D_REANCHOR.md` §5): is `reference` no longer
-    /// canonical? A stateless point query — the canonical block at the reference
-    /// height is no longer the one the proof was anchored against (a reorg
-    /// replaced it). One sync `with_ledger_block` read (F-J); handles arbitrarily
-    /// many intervening reorgs for free, since it compares against the *current*
-    /// canonical hash, not a retained fork history.
-    pub(super) fn reference_orphaned(&self, reference: &ReferenceBlock) -> bool {
-        self.ledger_block_hash(reference.height) != Some(reference.block_hash)
+    /// CT-5d (`docs/design/CT5D_REANCHOR.md` §5): the wallet's tip, while
+    /// `reference` still anchors a submittable proof; `None` once it is stale.
+    /// Stale is any of: no tip (a rollback past every kept block took the
+    /// reference with the rest of the scanned chain), a reference due for
+    /// re-anchor at this tip ([`should_reanchor`]), or an orphaned one — the
+    /// canonical block at its height is no longer the one the proof was
+    /// anchored against. Sync ledger reads only (F-J); comparing against the
+    /// *current* canonical hash handles any number of intervening reorgs
+    /// without a retained fork history.
+    pub(super) fn fresh_tip_for(&self, reference: &ReferenceBlock) -> Option<BlockHeight> {
+        let tip = self.ledger.with_ledger_block(LedgerBlock::height)?;
+        let canonical = self.ledger_block_hash(reference.height) == Some(reference.block_hash);
+        (canonical && !should_reanchor(tip, reference.height)).then_some(tip)
     }
 
     /// Hash at an inclusive ordinal, if the reorg window still holds it.
@@ -1071,16 +1076,7 @@ where
             // Authoritative staleness re-derivation at commit (the lock₂ TOCTOU,
             // §3a/§5): the fresh reference must still be canonical and not itself
             // already due for re-anchor. All sync ledger reads (F-J).
-            let reference_ordinal = reference_height;
-            let still_canonical =
-                self.ledger_block_hash(reference_ordinal) == Some(reference.block_hash);
-            // A rollback past every kept block during the prover run leaves
-            // no tip: the reference is gone with it.
-            let current_tip = self
-                .ledger
-                .with_ledger_block(LedgerBlock::height)
-                .filter(|&tip| still_canonical && !should_reanchor(tip, reference_height));
-            let Some(current_tip) = current_tip else {
+            let Some(current_tip) = self.fresh_tip_for(&reference) else {
                 last_resync = Some(ReanchorError::ReferenceResyncing {
                     detail: "reference re-staled during the prover run",
                 });
@@ -1193,13 +1189,7 @@ where
         };
 
         // Staleness decision — ledger reads only, no pending-tx lock held (F-J).
-        // No tip (a rollback past every kept block) leaves the reference
-        // orphaned with the rest of the scanned chain.
-        let stale = self
-            .ledger
-            .with_ledger_block(LedgerBlock::height)
-            .is_none_or(|tip| should_reanchor(tip, reference.height))
-            || self.reference_orphaned(&reference);
+        let stale = self.fresh_tip_for(&reference).is_none();
 
         // --- re-anchor if stale (three-phase, lock-free prover) ---
         if stale {

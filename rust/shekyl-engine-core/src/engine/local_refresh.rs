@@ -56,7 +56,8 @@
 //!    - [`fetch_block_with_retry`] fetches the block;
 //!    - reorg-detection compares the daemon's
 //!      `block.header.previous` against `snapshot.block_hash_at`;
-//!      on mismatch [`find_fork_point`] walks back to the fork.
+//!      on mismatch [`fork::restart_after_divergence`] walks back to the
+//!      fork.
 //!      A fork inside finality rewinds the accumulators and emits
 //!      [`RefreshDiagnostic::ReorgObserved`]; a walk that passes
 //!      finality returns [`LocalRefreshError::PastFinality`] and
@@ -388,8 +389,12 @@ impl LocalRefresh {
 // `RpcError` classification for the diagnostic stream.
 #[path = "local_refresh_error.rs"]
 mod producer_error;
-use super::reorg_finality::ForkCursor;
 use producer_error::classify_rpc_error;
+
+// Where an attempt restarts after a divergence: the walk back to the fork
+// and the rewind it owes the merge.
+#[path = "local_refresh_fork.rs"]
+mod fork;
 pub(crate) use producer_error::LocalRefreshError;
 
 // ============================================================================
@@ -626,7 +631,7 @@ impl RefreshEngine for LocalRefresh {
             let mut sighted_slots: std::collections::BTreeSet<u32> =
                 std::collections::BTreeSet::new();
             // The rewind target carried out to the merge (the *latest* fork, which
-            // is always the correct one — `find_fork_point` re-measures divergence
+            // is always the correct one — `fork::find_fork_point` re-measures divergence
             // from the fixed persisted window each call). `reorg_rewinds` bounds how
             // many times detection may re-fire this attempt (termination).
             let mut reorg_rewind: Option<ReorgRewind> = None;
@@ -714,47 +719,22 @@ impl RefreshEngine for LocalRefresh {
                                 "LocalRefresh: chain reorg detected at parent of {h}, walking fork point",
                             );
 
-                            // Anchor at `synced_height`, not `h - 1`. The fork
-                            // is where the daemon diverges from the persisted
-                            // window, independent of the detection height, so
-                            // every successful `fork_height` is
-                            // `<= synced_height + 1` and the clear-and-rescan
-                            // below stays sound on a later, shallower reorg.
-                            // A walk that cannot confirm a fork inside
-                            // finality returns `PastFinality` and emits no
-                            // rewind.
-                            //
-                            // With nothing persisted the divergence lies in
-                            // this attempt's own blocks: there is no window to
-                            // walk and nothing for the merge to rewind, so the
-                            // attempt restarts at genesis with no rewind.
-                            let fork_height = match snapshot.synced_height {
-                                Some(synced) => {
-                                    let fork_height = find_fork_point(
-                                        daemon,
-                                        &snapshot,
-                                        synced,
-                                        &cancel,
-                                        &mut emit_state,
-                                        diagnostics,
-                                    )
-                                    .await?;
-                                    let depth =
-                                        u32::try_from(h.saturating_sub(fork_height).to_raw())
-                                            .unwrap_or(u32::MAX);
-                                    emit_state.try_emit(
-                                        diagnostics,
-                                        RefreshDiagnostic::ReorgObserved { fork_height, depth },
-                                    );
-                                    // The latest fork wins: it is the current
-                                    // divergence-from-window, so it is the
-                                    // correct merge rewind target even after
-                                    // earlier reorgs.
-                                    reorg_rewind = Some(ReorgRewind { fork_height });
-                                    fork_height
-                                }
-                                None => scan_start,
-                            };
+                            // The fork is where the daemon diverges from the
+                            // persisted window (`fork::restart_after_divergence`).
+                            // The latest fork wins: it is the current
+                            // divergence-from-window, so it is the correct merge
+                            // rewind target even after earlier reorgs.
+                            let (fork_height, rewind) = fork::restart_after_divergence(
+                                daemon,
+                                &snapshot,
+                                scan_start,
+                                h,
+                                &cancel,
+                                &mut emit_state,
+                                diagnostics,
+                            )
+                            .await?;
+                            reorg_rewind = rewind.or(reorg_rewind);
                             reorg_rewinds += 1;
                             if reorg_rewinds == MAX_REORG_REWINDS_PER_ATTEMPT {
                                 warn!(
@@ -1027,50 +1007,6 @@ fn parent_hash_for_start(snapshot: &LedgerSnapshot, start: BlockHeight) -> Optio
 /// adversarial telemetry warrants.
 const fn scanner_error_to_malformed_kind(_err: &ScanError) -> MalformedKind {
     MalformedKind::InvalidBlockStructure
-}
-
-/// Walk backwards from `from_height` until a stored hash matches the
-/// daemon, or [`ForkCursor`] refuses the walk.
-///
-/// A match returns the first divergent height. A missing hash is not a
-/// match. Cancellation is honoured between fetches. `emit_state` /
-/// `diagnostics` thread through to [`fetch_block_with_retry`].
-async fn find_fork_point<R: DaemonEngine>(
-    rpc: &R,
-    snapshot: &LedgerSnapshot,
-    from_height: BlockHeight,
-    cancel: &CancellationToken,
-    emit_state: &mut EmitState,
-    diagnostics: &dyn DiagnosticSink,
-) -> Result<BlockHeight, LocalRefreshError> {
-    let mut cursor = ForkCursor::at_tip(from_height);
-    let mut height = from_height;
-    loop {
-        if cancel.is_cancelled() {
-            return Err(LocalRefreshError::Cancelled);
-        }
-        if height.is_zero() {
-            return Ok(cursor.reached_genesis());
-        }
-        let Some(stored) = snapshot.block_hash_at(height) else {
-            return cursor
-                .record_ended(height)
-                .map_err(LocalRefreshError::PastFinality);
-        };
-        let daemon_block =
-            fetch_block_with_retry(rpc, height, cancel, emit_state, diagnostics).await?;
-        if daemon_block.block.hash() == stored {
-            return Ok(cursor.agreed(height));
-        }
-        debug!(
-            height = height.to_raw(),
-            "LocalRefresh::find_fork_point: hash mismatch, walking back"
-        );
-        cursor
-            .disagreed()
-            .map_err(LocalRefreshError::PastFinality)?;
-        height = height.saturating_sub_count(BlockCount::ONE);
-    }
 }
 
 /// Fetch a block at `height` with exponential backoff on

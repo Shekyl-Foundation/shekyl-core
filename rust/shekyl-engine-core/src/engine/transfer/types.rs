@@ -162,8 +162,8 @@ pub(crate) struct ConsumerHeldEntry {
     /// rebuild, not just to submit `tx_bytes` (§3).
     pub request: TxRequest,
     /// CT-5d: the reference block this proof is anchored to. The submit
-    /// pre-flight reads it for `should_reanchor` (age) and `reference_orphaned`
-    /// (point query) (§5).
+    /// pre-flight's freshness check reads its age (`should_reanchor`) and its
+    /// block's hash (a point query) (§5).
     pub reference: ReferenceBlock,
     /// CT-5d: consumer-visible content generation. Advances only when a
     /// re-anchor changes the realized content (`fingerprint`), never on a proof

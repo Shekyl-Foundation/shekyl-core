@@ -177,8 +177,9 @@ LedgerIndexes)` is taken under a brief read borrow, the long-running
 against the snapshot without holding any wallet borrow, and the
 resulting [`ScanResult`](../rust/shekyl-engine-core/src/scan.rs) is
 merged back into the wallet under `&mut self` via
-`apply_scan_result_to_state`. Reorg detection (parent-hash compare,
-`find_fork_point` walk) lives inside `produce_scan_result`; the
+`apply_scan_result_to_state`. Reorg detection (the parent-hash compare,
+then the fork walk in `local_refresh_fork.rs`) runs inside
+`produce_scan_result`; the
 ledger-mutating rewind-then-apply runs atomically inside the merge.
 
 The standalone `shekyl-scanner::sync::run_sync_loop` driver and its
