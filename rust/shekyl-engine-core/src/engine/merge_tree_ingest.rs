@@ -239,14 +239,17 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     // nothing to drop (R3-Q6).
     //
     // A rewind to genesis (a fork below a birthday anchor's record, on a
-    // chain inside `W`) keeps nothing named: its roots start at genesis, so
-    // the overlap reconcile below finds where the tree leaves this chain and
-    // folds it back there, under the same finality bound.
-    if let Some(keep) = result
-        .reorg_rewind
-        .as_ref()
-        .and_then(|rewind| rewind.fork_height.checked_sub_count(BlockCount::ONE))
-    {
+    // chain inside `W`) keeps genesis itself: the daemon's identity pins it,
+    // so every chain shares it, and the rescan re-supplies every block above
+    // it. The overlap reconcile below cannot stand in for this rollback: a
+    // root commits only to drained leaves, so two chains share a root until
+    // their differing outputs drain, and a match there would keep the old
+    // chain's pending leaves.
+    if let Some(rewind) = result.reorg_rewind.as_ref() {
+        let keep = rewind
+            .fork_height
+            .checked_sub_count(BlockCount::ONE)
+            .unwrap_or(BlockHeight::ZERO);
         if let Some(tip) = curve_tree
             .ingested_tip_height()
             .await
@@ -268,10 +271,10 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
         }
     }
 
-    // A rescan from genesis — a rewind to block 0, or a rescan that cleared
-    // the ledger — scans the chain the tree file already holds. A height both
-    // already hold has to agree, or the append loop below would treat an
-    // orphaned fork as caught up and leave it in place.
+    // A rescan clears the ledger and scans the chain without a rewind. The
+    // tree file is still the previous one. A height both already hold has to
+    // agree, or the append loop below would treat an orphaned fork as caught
+    // up and leave it in place.
     reconcile_overlapping_tree(curve_tree, &producer_roots, range_start, range_end).await?;
 
     // Ownership: after any rollback, before the first fold (`ownership.rs`).

@@ -635,26 +635,30 @@ async fn a_reorged_result_registers_against_the_chain_it_keeps() {
 }
 
 /// A rescan from genesis rebuilds a tree that still holds the chain the
-/// wallet left: the rewind to block 0 names no height to keep, and the
-/// rescan's roots, from genesis up, show where the tree leaves the new
-/// chain. This is the reorg below a birthday anchor's record, where the
-/// tree holds blocks the wallet never recorded hashes for.
+/// wallet left: the rewind to block 0 rolls the tree back to genesis, which
+/// every chain shares, and the rescan re-supplies the rest. This is the
+/// reorg below a birthday anchor's record, where the tree holds blocks the
+/// wallet never recorded hashes for.
 ///
-/// Red edit: `reconcile_overlapping_tree` returns at once. The tree keeps
-/// the old chain, and its root at the tip is not the rescan's.
+/// Red edit: a rewind to genesis rolls nothing back (the tree's `keep` is
+/// skipped for a fork of 0) and leaves the tree to the overlap reconcile.
+/// The two chains share a root until block 1's outputs drain, so the
+/// reconcile keeps the old chain's pending leaves, and the ingest fails
+/// with `RootMismatch` once they drain.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rescan_from_genesis_rebuilds_the_tree_from_where_it_left_the_chain() {
     let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(6)).await;
-    let (genesis_root, _) = engine
-        .curve_tree
-        .reference_root_and_depth(BlockHeight::ZERO)
-        .await
-        .expect("the tree holds genesis");
     let mut old = scan_result(CHAIN, &[5]).await;
     engine
         .ingest_scan_result_into_curve_tree(&mut old)
         .await
         .expect("the old chain ingests");
+    // Read below the tip, as the fixtures read every header root.
+    let (genesis_root, _) = engine
+        .curve_tree
+        .reference_root_and_depth(BlockHeight::ZERO)
+        .await
+        .expect("the tree holds genesis");
 
     let mut rescan = scan_result(OTHER_CHAIN, &[5]).await;
     rescan.processed_height_range.start = BlockHeight::ZERO;
