@@ -614,42 +614,6 @@ async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
     .await;
     assert_eq!(missing_send["error"]["code"], -29400, "{missing_send}");
 
-    // Unreachable daemon → get_height still succeeds, returning the local
-    // wallet height with daemon_height=null (an offline/syncing node must not
-    // hide the wallet's own status).
-    let height = rpc(
-        state.clone(),
-        json!({
-            "jsonrpc": "2.0",
-            "id": 8,
-            "method": "get_height",
-            "params": {}
-        }),
-    )
-    .await;
-    assert!(height.get("error").is_none(), "{height}");
-    assert!(
-        height["result"]["wallet_height"].is_i64(),
-        "wallet_height present: {height}"
-    );
-    assert!(
-        height["result"]["daemon_height"].is_null(),
-        "daemon_height null when daemon unreachable: {height}"
-    );
-
-    // Unreachable daemon → -29201 for refresh.
-    let refreshed = rpc(
-        state.clone(),
-        json!({
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "refresh",
-            "params": {}
-        }),
-    )
-    .await;
-    assert_eq!(refreshed["error"]["code"], -29201);
-
     // Discard unknown id is idempotent success (no open funds needed).
     let discarded = rpc(
         state.clone(),
@@ -679,12 +643,72 @@ async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
     .await;
     assert!(build.get("error").is_some(), "{build}");
     let code = build["error"]["code"].as_i64().unwrap();
-    // Unreachable daemon → fee estimation fails (-29102); bad address
+    // The node serves no fee estimate (-29102); a bad address
     // may also surface as -29100 / invalid params / internal.
     assert!(
         code == -29100 || code == -29101 || code == -29102 || code == -32602 || code == -32603,
         "unexpected build error code {code}: {build}"
     );
+}
+
+/// A wallet whose daemon cannot be reached still says its own height, with
+/// the daemon's as null, and a refresh refuses at once with `-29201`
+/// rather than waiting on a node that is not there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreachable_daemon_leaves_get_height_and_refuses_refresh() {
+    let dir = TempDir::new().expect("tempdir");
+    let state = lifecycle_state(&dir);
+    let created = rpc(
+        state.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "create_wallet",
+            "params": { "name": "u", "password": "pw" }
+        }),
+    )
+    .await;
+    assert!(
+        created.get("error").is_none(),
+        "{:?}",
+        redact_create_wallet_response(&created)
+    );
+
+    // get_height still succeeds, returning the local wallet height with
+    // daemon_height=null (an offline node must not hide the wallet's own
+    // status).
+    let height = rpc(
+        state.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "get_height",
+            "params": {}
+        }),
+    )
+    .await;
+    assert!(height.get("error").is_none(), "{height}");
+    assert!(
+        height["result"]["wallet_height"].is_i64(),
+        "wallet_height present: {height}"
+    );
+    assert!(
+        height["result"]["daemon_height"].is_null(),
+        "daemon_height null when daemon unreachable: {height}"
+    );
+
+    // Unreachable daemon → -29201 for refresh.
+    let refreshed = rpc(
+        state,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "refresh",
+            "params": {}
+        }),
+    )
+    .await;
+    assert_eq!(refreshed["error"]["code"], -29201);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
