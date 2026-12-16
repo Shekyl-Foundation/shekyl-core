@@ -1,0 +1,295 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Leg 7 over a [`TestDaemon`]: the real runner, the real chunked pass, and
+//! the requests a client makes (`ENGINE_CADENCE_DRIVER.md` §3 leg 7, §7).
+//!
+//! A pass in flight is a fetch parked by [`TestDaemon::hold_block_fetch_at`],
+//! so "during a pass" is a state the test sees begin, never a race it hopes
+//! to win.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use shekyl_crypto_pq::account::SEED_BYTES;
+use shekyl_scanner::ScannableBlock;
+use shekyl_types::{BlockCount, BlockHash, ChainCount};
+use tempfile::TempDir;
+use tokio::sync::RwLock;
+
+use super::SyncLeg;
+use crate::engine::cadence::CadenceLeg;
+use crate::engine::lifecycle::EngineCreateParams;
+use crate::engine::sync::{scanned_count, wait_bound, TipRefusal, SCAN_CHUNK_BLOCKS};
+use crate::engine::test_support::{dummy_daemon, make_synthetic_block, test_creds, TestDaemon};
+use crate::engine::{Engine, OpenedEngine, SoloSigner};
+
+type Hybrid = Engine<SoloSigner, TestDaemon>;
+
+/// Every wait here ends well inside this, or the test fails rather than
+/// hanging the suite.
+const WITHIN: Duration = Duration::from_secs(60);
+
+/// Long enough for a request that would end at once to have ended.
+const SETTLE: Duration = Duration::from_millis(200);
+
+const DAEMON_SEED: [u8; 32] = [0x5c; 32];
+
+const WALLET_SEED: [u8; SEED_BYTES] = [0x3d; SEED_BYTES];
+
+/// Blocks at heights `0..n`, each on the one below.
+fn linear_chain(n: u64) -> Vec<ScannableBlock> {
+    let mut chain = Vec::new();
+    let mut parent = BlockHash::NULL;
+    for height in 0..n {
+        let block = make_synthetic_block(height, parent);
+        parent = block.block.hash();
+        chain.push(block);
+    }
+    chain
+}
+
+/// A wallet over a daemon serving `served`, and the sync leg following it.
+struct Rig {
+    engine: Arc<RwLock<Hybrid>>,
+    daemon: TestDaemon,
+    leg: Option<SyncLeg>,
+    dir: TempDir,
+}
+
+impl Rig {
+    async fn new(served: &[ScannableBlock]) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let creds = test_creds();
+        let base = dir.path().join("wallet");
+        let params = EngineCreateParams::for_test_full(&base, &creds, &WALLET_SEED);
+        let daemon = TestDaemon::with_seed_and_chain(DAEMON_SEED, served.to_vec());
+        let engine = Engine::<SoloSigner>::create(params, dummy_daemon())
+            .expect("create the wallet")
+            .replace_daemon(daemon.clone());
+        let engine = Arc::new(RwLock::new(engine));
+        let port = engine.read().await.scanner.port().clone();
+        let leg = SyncLeg::new(Arc::downgrade(&engine), port);
+        Self {
+            engine,
+            daemon,
+            leg: Some(leg),
+            dir,
+        }
+    }
+
+    /// The driver's poll found the daemon at `tip`.
+    async fn advance(&mut self, tip: u64) {
+        self.leg.as_mut().expect("the leg runs").fire(tip).await;
+    }
+
+    async fn wallet_count(&self) -> u64 {
+        scanned_count(self.engine.read().await.synced_height()).to_raw()
+    }
+
+    /// Stop the leg as a close does: its pass cancelled, the runner gone.
+    async fn stop_leg(&mut self) {
+        let leg = self.leg.take().expect("the leg runs");
+        Box::new(leg).teardown().await;
+    }
+}
+
+async fn within<T>(what: &str, wait: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(WITHIN, wait)
+        .await
+        .unwrap_or_else(|_| panic!("{what} did not end within {WITHIN:?}"))
+}
+
+/// The gate takes its tip only from a daemon that says it is synchronized
+/// (WSS-Q14): a syncing daemon's height is not a tip, so every chain-state
+/// call and every refresh refuses as syncing, whatever height it reports.
+/// Red edit: take the tip from the daemon's raw reported height.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_syncing_daemon_refuses_every_chain_state_call_as_syncing() {
+    let rig = Rig::new(&linear_chain(6)).await;
+    rig.daemon.set_daemon_syncing(true);
+
+    let gate = within("the gate", Engine::answer_at_tip(&rig.engine)).await;
+    assert!(matches!(gate, Err(TipRefusal::NodeSyncing)), "{gate:?}");
+    let refresh = within("the refresh", Engine::refresh_to_tip(&rig.engine)).await;
+    assert!(
+        matches!(refresh, Err(TipRefusal::NodeSyncing)),
+        "{refresh:?}"
+    );
+    assert_eq!(rig.wallet_count().await, 0, "nothing was scanned");
+}
+
+/// The bound, at both edges: four blocks behind, the call waits on the leg,
+/// catches up and answers; five behind, it refuses with the wallet's count,
+/// the daemon's and the gap. Literal counts, so an off-by-one on either
+/// side of the comparison turns this red. Red edit: hard-code the bound off
+/// by one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bound_waits_at_four_behind_and_refuses_at_five() {
+    assert_eq!(
+        wait_bound(),
+        BlockCount::from_raw(4),
+        "the counts below are the bound's today; re-derive them with it"
+    );
+    let chain = linear_chain(15);
+    let mut rig = Rig::new(&chain[..6]).await;
+    rig.advance(6).await;
+    within("the first catch-up", Engine::refresh_to_tip(&rig.engine))
+        .await
+        .expect("the wallet reaches the daemon's tip");
+    assert_eq!(rig.wallet_count().await, 6);
+
+    for block in &chain[6..10] {
+        rig.daemon.push_block(block.clone());
+    }
+    within("the gate at the bound", Engine::answer_at_tip(&rig.engine))
+        .await
+        .expect("four behind: the call catches up and answers");
+    assert_eq!(
+        rig.wallet_count().await,
+        10,
+        "the call answered from the caught-up height"
+    );
+
+    for block in &chain[10..15] {
+        rig.daemon.push_block(block.clone());
+    }
+    let refused = within(
+        "the gate past the bound",
+        Engine::answer_at_tip(&rig.engine),
+    )
+    .await;
+    match refused {
+        Err(TipRefusal::Behind {
+            wallet_height,
+            node_height,
+            blocks_behind,
+        }) => {
+            assert_eq!(wallet_height, ChainCount::from_raw(10));
+            assert_eq!(node_height, ChainCount::from_raw(15));
+            assert_eq!(blocks_behind, BlockCount::from_raw(5));
+        }
+        other => panic!("five behind must refuse as behind: {other:?}"),
+    }
+    rig.stop_leg().await;
+}
+
+/// One scanner: a client's refresh while the leg's pass is in flight is a
+/// request to the leg, and returns at the daemon's tip once the pass gets
+/// there. It never meets a second scanner's refusal (the slot the pass
+/// holds). Red edit: restore a second refresher (the client's refresh
+/// claims the slot itself).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refresh_during_a_pass_returns_at_the_tip() {
+    let mut rig = Rig::new(&linear_chain(20)).await;
+    let hold = rig.daemon.hold_block_fetch_at(10);
+    rig.advance(20).await;
+    within("the pass reaching the hold", hold.reached()).await;
+    assert!(
+        rig.engine.read().await.scanner.is_claimed(),
+        "the leg's pass is in flight"
+    );
+
+    let client = tokio::spawn({
+        let engine = Arc::clone(&rig.engine);
+        async move { Engine::refresh_to_tip(&engine).await }
+    });
+    tokio::time::sleep(SETTLE).await;
+    assert!(
+        !client.is_finished(),
+        "the refresh waits on the leg's pass, not on a scan of its own"
+    );
+
+    hold.release();
+    let summary = within("the refresh", client)
+        .await
+        .expect("the client task")
+        .expect("the refresh returns at the tip");
+    assert!(summary.blocks_processed > 0, "{summary:?}");
+    assert_eq!(rig.wallet_count().await, 20);
+    rig.stop_leg().await;
+}
+
+/// The progress read never waits on the leg: while a pass is in flight the
+/// engine still lends the read `get_height` takes, and the wallet's count
+/// and the daemon's height both answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_progress_read_answers_during_a_pass() {
+    let mut rig = Rig::new(&linear_chain(20)).await;
+    let hold = rig.daemon.hold_block_fetch_at(10);
+    rig.advance(20).await;
+    within("the pass reaching the hold", hold.reached()).await;
+
+    let read = tokio::time::timeout(Duration::from_secs(5), async {
+        let engine = rig.engine.read().await;
+        let wallet = scanned_count(engine.synced_height());
+        let daemon = shekyl_rpc_client::Rpc::get_height(&engine.daemon).await;
+        (wallet, daemon)
+    })
+    .await
+    .expect("the progress read does not wait on the pass");
+    assert!(read.0 < ChainCount::from_raw(20), "the pass has not ended");
+    assert_eq!(read.1.expect("the daemon's height").to_raw(), 20);
+
+    hold.release();
+    rig.stop_leg().await;
+}
+
+/// A close during a long catch-up keeps every chunk the pass finished: each
+/// chunk is merged and saved before the next is fetched, so a wallet ended
+/// mid-pass, with nothing saved at its end, reopens at least one chunk in.
+/// Red edit: drop the save after each chunk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_close_mid_pass_keeps_every_finished_chunk() {
+    let chunk = SCAN_CHUNK_BLOCKS.to_raw();
+    let held_at = chunk + chunk / 2;
+    let mut rig = Rig::new(&linear_chain(2 * chunk + 20)).await;
+    let hold = rig.daemon.hold_block_fetch_at(held_at);
+    rig.advance(2 * chunk + 20).await;
+    within("the pass reaching the second chunk", hold.reached()).await;
+
+    // The close's first step: the leg stops, cancelling the pass. The
+    // parked fetch is let go so the cancelled pass can wind down.
+    let stopping = tokio::spawn(async move {
+        rig.stop_leg().await;
+        rig
+    });
+    tokio::time::sleep(SETTLE).await;
+    hold.release();
+    let rig = within("the leg stopping", stopping)
+        .await
+        .expect("the stop");
+
+    // End the wallet with nothing saved at its end, as a kill after the
+    // chunk's save does, and open it again from its file.
+    let Rig { engine, dir, .. } = rig;
+    let engine = Arc::try_unwrap(engine)
+        .unwrap_or_else(|_| panic!("the stopped leg holds no engine"))
+        .into_inner();
+    let network = engine.network();
+    engine.release().await;
+    let opened = Engine::<SoloSigner>::open_full(
+        &dir.path().join("wallet"),
+        &test_creds(),
+        network,
+        dummy_daemon(),
+        shekyl_engine_file::SafetyOverrides::none(),
+    )
+    .expect("the wallet reopens");
+    let reopened = match opened {
+        OpenedEngine::Loaded(engine) => engine,
+        OpenedEngine::Restored { wallet, .. } => wallet,
+    };
+    let kept = scanned_count(reopened.synced_height()).to_raw();
+    assert!(
+        kept >= chunk,
+        "the first chunk was saved before the second was fetched: kept {kept} of {chunk}"
+    );
+    assert!(
+        kept <= held_at,
+        "nothing past the parked fetch was scanned: kept {kept}"
+    );
+    reopened.release().await;
+}

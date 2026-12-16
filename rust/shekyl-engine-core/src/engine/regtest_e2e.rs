@@ -8827,6 +8827,9 @@ mod channel_identity;
 #[path = "regtest_e2e_balance.rs"]
 mod balance;
 
+#[path = "regtest_e2e_wallet_follow.rs"]
+mod wallet_follow;
+
 #[path = "regtest_e2e_shard.rs"]
 mod shard;
 

@@ -321,6 +321,9 @@ struct State {
     /// height is (re-)served, exercising multi-reorg-per-attempt
     /// detection.
     reorgs_after_fetch: VecDeque<(u64, u64, Vec<ScannableBlock>)>,
+    /// A fetch parked until the test releases it ([`FetchHold`]): the
+    /// height it parks at, and the hold.
+    fetch_hold: Option<(u64, FetchHold)>,
 
     /// Tx-hash set keyed by the byte-derived hash. `submit_transaction`
     /// inserts on first sight (returning `Submitted`) and observes
@@ -381,6 +384,7 @@ impl State {
             block_errors: HashMap::new(),
             malformed_at: HashSet::new(),
             reorgs_after_fetch: VecDeque::new(),
+            fetch_hold: None,
             submitted_hashes: HashSet::new(),
             submit_errors: VecDeque::new(),
             submit_verdicts: VecDeque::new(),
@@ -390,6 +394,35 @@ impl State {
             health: default_health(),
             rng: ChaCha20Rng::from_seed(seed),
         }
+    }
+}
+
+/// A block fetch parked by [`TestDaemon::hold_block_fetch_at`].
+#[derive(Clone)]
+pub(crate) struct FetchHold {
+    /// Signalled when a fetch reaches the hold; kept until awaited.
+    reached: Arc<tokio::sync::Notify>,
+    /// Closed when the hold is released, so every parked and later fetch
+    /// passes.
+    released: Arc<tokio::sync::Semaphore>,
+}
+
+impl FetchHold {
+    /// Wait until a fetch has parked at the hold.
+    pub(crate) async fn reached(&self) {
+        self.reached.notified().await;
+    }
+
+    /// Let every parked and later fetch through.
+    pub(crate) fn release(&self) {
+        self.released.close();
+    }
+
+    async fn park(&self) {
+        self.reached.notify_one();
+        // Closing is the release: an acquire on a closed semaphore returns
+        // at once, for this fetch and every later one.
+        let _released = self.released.acquire().await;
     }
 }
 
@@ -629,6 +662,22 @@ impl TestDaemon {
             .daemon_height_cap = Some(cap);
     }
 
+    /// Park every fetch of the block at `height` until the returned hold is
+    /// released: a scan in flight that a test can see has started and
+    /// holds as long as it needs. The test releases the hold before the
+    /// scan's end is awaited, or the scan never ends.
+    pub(crate) fn hold_block_fetch_at(&self, height: u64) -> FetchHold {
+        let hold = FetchHold {
+            reached: Arc::new(tokio::sync::Notify::new()),
+            released: Arc::new(tokio::sync::Semaphore::new(0)),
+        };
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .fetch_hold = Some((height, hold.clone()));
+        hold
+    }
+
     /// Answer `daemon_status` as a daemon that is still synchronizing.
     ///
     /// The lever every `WSS-Q14` refusal bite pulls: with this set, the
@@ -855,6 +904,16 @@ impl DaemonEngine for TestDaemon {
         let state = self.state.clone();
         async move {
             let height = number as u64;
+            let hold = state
+                .lock()
+                .expect("TestDaemon state poisoned")
+                .fetch_hold
+                .as_ref()
+                .filter(|(at, _)| *at == height)
+                .map(|(_, hold)| hold.clone());
+            if let Some(hold) = hold {
+                hold.park().await;
+            }
             let mut state = state.lock().expect("TestDaemon state poisoned");
 
             if state.malformed_at.contains(&height) {

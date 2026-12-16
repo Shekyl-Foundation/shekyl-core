@@ -336,3 +336,7 @@ where
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sync_leg_tests.rs"]
+mod tests;
