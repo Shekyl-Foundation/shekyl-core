@@ -8,10 +8,10 @@
 //!
 //! The service is held behind: its daemon passes the identity handshake and
 //! answers `daemon_status`, and refuses every block, so the sync leg cannot
-//! advance. A method that answers from chain state then refuses with the
-//! gap, and a daemon that says it is still synchronizing refuses every
-//! chain-state call, refresh and rescan as syncing. The progress read
-//! answers either way.
+//! advance. Every method the contract marks `gate: AT_TIP` then refuses
+//! with the gap, a daemon that says it is still synchronizing refuses every
+//! chain-state call, refresh and rescan as syncing, and an unreachable one
+//! refuses as unreachable. The progress read answers throughout.
 
 use std::sync::Arc;
 
@@ -21,14 +21,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
-use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
-use shekyl_rpc_types::kinds::{Height, Integer};
-use shekyl_rpc_types::method::RpcMethod;
-use shekyl_rpc_types::nullable::Nullable;
-use shekyl_rpc_types::wire;
-use shekyl_rpc_types::{
-    genesis_hash_for, HashHex, CONSENSUS_CONSTANTS_DIGEST_HASH, CORE_RPC_VERSION,
-};
+use shekyl_rpc_transport::fake_owner::{ChainState, FakeOwner};
 use shekyl_wallet_rpc::auth::AuthConfig;
 use shekyl_wallet_rpc::server::{build_router, AppState};
 use shekyl_wallet_rpc::tenant::TenantState;
@@ -42,77 +35,10 @@ const SERVED: Network = Network::Stagenet;
 /// wallet that has scanned nothing.
 const DAEMON_COUNT: u64 = 30;
 
-fn version_reply() -> String {
-    let reply = wire::chain::Version {
-        version: Integer(u64::from(CORE_RPC_VERSION)),
-        tagged: false,
-        height: Height(0),
-        target_height: Nullable(None),
-        consensus_digest: CONSENSUS_CONSTANTS_DIGEST_HASH,
-        network: SERVED,
-        genesis: HashHex::from_bytes(genesis_hash_for(SERVED)),
-    };
-    json!({"jsonrpc": "2.0", "id": "0", "result": reply}).to_string()
-}
-
-/// `daemon_status` at [`DAEMON_COUNT`], synchronized or still syncing.
-fn status_reply(synchronized: bool) -> String {
-    let newest = DAEMON_COUNT - 1;
-    let mut status = json!({
-        "height": newest,
-        "hash": "b1".repeat(32),
-        "target_height": if synchronized { Value::Null } else { json!(newest + 10_000) },
-        "synchronized": synchronized,
-        "syncing": !synchronized,
-        "offline": false,
-        "degraded": false,
-        "peered": true,
-        "writer": {"live": null},
-        "protocol_version": 3,
-        "difficulty": "0x1",
-        "difficulty_cumulative": format!("{DAEMON_COUNT:#x}"),
-        "block_spacing": 120,
-        "tx_count": 0,
-        "block_weight_max": 600_000,
-        "block_weight_median": 300_000,
-        "time_adjusted": 1_700_000_000_u64,
-        "emission": "0",
-        "emission_multiplier": 1_000_000,
-        "burn": 0,
-        "burn_total": "0",
-        "stake_share": 0,
-        "txpool_count": 0,
-        "grant": ["health", "chain"],
-    });
-    status["hiding"] = json!(false);
-    json!({"jsonrpc": "2.0", "id": 0, "result": status}).to_string()
-}
-
-/// A daemon that answers the handshake and `daemon_status`, and refuses
-/// everything else, blocks included: the leg cannot scan.
-fn held_daemon(synchronized: bool) -> FakeOwner {
-    let version = version_reply();
-    let status = status_reply(synchronized);
-    let refused = json!({"jsonrpc": "2.0", "id": 0, "error": {
-        "code": -32601, "message": "not served by this fake"
-    }})
-    .to_string();
-    let asks = |name: &str| format!("\"method\":\"{name}\"");
-    let (version_call, status_call) = (
-        asks(<wire::Version as RpcMethod>::NAME),
-        asks(<wire::DaemonStatus as RpcMethod>::NAME),
-    );
-    FakeOwner::serve(SERVED, move |request| {
-        let request = String::from_utf8_lossy(&request.body);
-        let reply = if request.contains(&version_call) {
-            &version
-        } else if request.contains(&status_call) {
-            &status
-        } else {
-            &refused
-        };
-        fake_owner::ok_json(reply.as_bytes())
-    })
+/// A daemon holding [`DAEMON_COUNT`] blocks, synchronized or still
+/// syncing, that serves no block: the leg cannot scan.
+fn held_daemon(state: ChainState) -> FakeOwner {
+    FakeOwner::holding(SERVED, DAEMON_COUNT, state)
 }
 
 fn state(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
@@ -177,7 +103,7 @@ async fn opened(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_service_held_behind_refuses_with_the_gap() {
     let dir = TempDir::new().expect("tempdir");
-    let node = held_daemon(true);
+    let node = held_daemon(ChainState::Synchronized);
     let state = opened(&dir, &node).await;
 
     for method in ["get_balance", "get_transfers", "staking_info"] {
@@ -213,7 +139,7 @@ async fn a_service_held_behind_refuses_with_the_gap() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_syncing_daemon_refuses_chain_state_refresh_and_rescan() {
     let dir = TempDir::new().expect("tempdir");
-    let node = held_daemon(false);
+    let node = held_daemon(ChainState::Syncing);
     let state = opened(&dir, &node).await;
 
     for method in ["get_balance", "refresh", "rescan_blockchain"] {
@@ -222,4 +148,83 @@ async fn a_syncing_daemon_refuses_chain_state_refresh_and_rescan() {
         assert_eq!(error["code"], -29229, "{method}: {reply}");
         assert!(error.get("data").is_none(), "{method}: {reply}");
     }
+}
+
+/// Valid params for each method the contract marks `gate: AT_TIP`, so the
+/// call gets past its own params check to the gate. A gated row with no
+/// entry here fails the test rather than going unchecked.
+fn gated_call(method: &str, address: &str) -> Option<Value> {
+    let hash = "de".repeat(32);
+    Some(match method {
+        "get_balance" | "get_transfers" | "get_staked_balance" | "get_staked_outputs"
+        | "staking_info" | "get_drain_balance" | "unstake" | "collect_unstaked"
+        | "get_reserve_proof" => json!({}),
+        "get_transfer_by_id" => json!({ "id": format!("{hash}:0") }),
+        "build_pending_tx" => json!({
+            "recipients": [{ "address": address, "amount": "1" }],
+            "priority": "standard",
+        }),
+        "stake" => json!({ "amount": "1", "password": "pw" }),
+        "drain" => json!({ "amount": "5" }),
+        "get_tx_proof" => json!({ "txid": hash, "address": address }),
+        _ => return None,
+    })
+}
+
+/// The methods the contract's method registry marks `gate: AT_TIP`.
+fn contract_gated_methods() -> Vec<String> {
+    let contract = include_str!("../../../docs/api/wallet_rpc.yaml");
+    let start = contract
+        .find("\nx-shekyl-method-registry:\n")
+        .expect("the contract declares its method registry");
+    let gated: Vec<String> = contract[start + 1..]
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .filter_map(|line| {
+            let (name, row) = line.trim().split_once(": ")?;
+            (row == "{ status: SPECIFIED, gate: AT_TIP }").then(|| name.to_owned())
+        })
+        .collect();
+    assert!(gated.len() > 10, "the parse found the registry: {gated:?}");
+    gated
+}
+
+/// Every method the contract gates is gated on the wire: each, called with
+/// valid params on a service held behind, refuses with the gap. This holds
+/// the handlers to the contract's column, the half a table test cannot see.
+/// Red edit: drop a gated handler's `at_tip.reached()`; its method answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_gated_method_refuses_while_the_wallet_is_behind() {
+    let dir = TempDir::new().expect("tempdir");
+    let node = held_daemon(ChainState::Synchronized);
+    let state = opened(&dir, &node).await;
+    let address = rpc(state.clone(), "get_primary_address", json!({})).await;
+    let address = address["result"]["address"]
+        .as_str()
+        .expect("the wallet's address")
+        .to_owned();
+
+    for method in contract_gated_methods() {
+        let params = gated_call(&method, &address)
+            .unwrap_or_else(|| panic!("{method}: no valid params here for a gated method"));
+        let reply = rpc(state.clone(), &method, params).await;
+        assert_eq!(reply["error"]["code"], -29228, "{method}: {reply}");
+    }
+}
+
+/// An unreachable daemon has no tip: a chain-state call refuses as
+/// unreachable (`-29201`), and what the wallet holds itself still answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreachable_daemon_refuses_chain_state_calls() {
+    let dir = TempDir::new().expect("tempdir");
+    let node = FakeOwner::absent(SERVED);
+    let state = opened(&dir, &node).await;
+
+    for method in ["get_balance", "get_transfers", "staking_info"] {
+        let reply = rpc(state.clone(), method, json!({})).await;
+        assert_eq!(reply["error"]["code"], -29201, "{method}: {reply}");
+    }
+    let address = rpc(state, "get_primary_address", json!({})).await;
+    assert!(address.get("error").is_none(), "{address}");
 }

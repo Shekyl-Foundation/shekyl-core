@@ -559,6 +559,12 @@ ARMED_TOR=(
 #     device (FLOOR_RUN_SHEET.md §10); its times mean something there and
 #     nowhere else, and on a CI runner it would spend minutes of every
 #     run's cores for a figure no one reads.
+#   sync_floor::sync_floor_chunk_costs — what a sync chunk costs by stage,
+#     and what a save writes, for a small and a large wallet
+#     (ENGINE_CADENCE_DRIVER.md §3 leg 7; Rick, 2026-12-16). The chunk
+#     size's measurement, run by hand on the floor device in a release
+#     build; not a pass/fail proposition, and its times mean nothing on a
+#     CI runner.
 DECIDED_DARK=(
   # The `spend-depth3` corpus's generator, the one its manifest names: it
   # mines about 750 blocks to a three-layer tree and spends over it, and
@@ -573,6 +579,7 @@ DECIDED_DARK=(
   engine::regtest_e2e::generate_ct2_tier_b_fixture
   engine::regtest_e2e::rt_p5::rt_p5_dry_run
   engine::regtest_e2e::rt_p5::rt_p5_registered_run
+  engine::regtest_e2e::sync_floor::sync_floor_chunk_costs
 )
 
 # The acceptance lane's walks: over live Tor, hours long, run by hand (the

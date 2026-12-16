@@ -48,11 +48,22 @@ fn test_state(auth: AuthConfig) -> Arc<AppState> {
 }
 
 fn lifecycle_state(dir: &TempDir) -> Arc<AppState> {
+    lifecycle_state_on(
+        dir,
+        &shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet),
+    )
+}
+
+/// A service on `node`.
+fn lifecycle_state_on(
+    dir: &TempDir,
+    node: &shekyl_rpc_transport::fake_owner::FakeOwner,
+) -> Arc<AppState> {
     Arc::new(AppState {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            node.daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
@@ -447,10 +458,20 @@ async fn p10_spawn_in_process_serves_get_version_over_the_verified_pipe() {
     );
 }
 
+/// A new wallet at the daemon's tip answers the queries: zero legs, its
+/// address, no transfers, and the two `get_transfer_by_id` refusals. The
+/// wallet is restored at the tip of a daemon that serves no block, so the
+/// catch-up gate passes at once and the answers are the wallet's own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queries_balance_address_transfers_after_create() {
+async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
+    const NODE_COUNT: u64 = 30;
     let dir = TempDir::new().expect("tempdir");
-    let state = lifecycle_state(&dir);
+    let node = shekyl_rpc_transport::fake_owner::FakeOwner::holding(
+        Network::Stagenet,
+        NODE_COUNT,
+        shekyl_rpc_transport::fake_owner::ChainState::Synchronized,
+    );
+    let state = lifecycle_state_on(&dir, &node);
 
     let created = rpc(
         state.clone(),
@@ -458,7 +479,7 @@ async fn queries_balance_address_transfers_after_create() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "create_wallet",
-            "params": { "name": "q", "password": "pw" }
+            "params": { "name": "q-seed", "password": "pw" }
         }),
     )
     .await;
@@ -467,6 +488,32 @@ async fn queries_balance_address_transfers_after_create() {
         "{:?}",
         redact_create_wallet_response(&created)
     );
+    let mnemonic = created["result"]["mnemonic"]
+        .as_str()
+        .expect("a stagenet create returns its mnemonic")
+        .to_owned();
+    let closed = rpc(
+        state.clone(),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "close_wallet", "params": {} }),
+    )
+    .await;
+    assert!(closed.get("error").is_none(), "{closed}");
+    let restored = rpc(
+        state.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "restore_wallet",
+            "params": {
+                "name": "q",
+                "password": "pw",
+                "mnemonic": mnemonic,
+                "restore_height": NODE_COUNT,
+            }
+        }),
+    )
+    .await;
+    assert!(restored.get("error").is_none(), "{}", restored["error"]);
 
     let bal = rpc(
         state.clone(),
@@ -999,15 +1046,17 @@ async fn close_wallet_racing_inflight_clone_does_not_evict() {
     .await;
     assert_eq!(closed["error"]["code"], -29020, "{closed}");
 
-    // ...but the wallet must remain open and operable (not evicted).
-    let bal = rpc(
+    // ...but the wallet must remain open and operable (not evicted). The
+    // probe is a read of the wallet's own: a chain-state read would meet
+    // the catch-up gate, and this service has no node.
+    let probe = rpc(
         state.clone(),
-        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_balance", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_primary_address", "params": {} }),
     )
     .await;
     assert!(
-        bal.get("error").is_none(),
-        "wallet was evicted by a failed close: {bal}"
+        probe.get("error").is_none(),
+        "wallet was evicted by a failed close: {probe}"
     );
 
     // Once the in-flight clone drops, close succeeds cleanly.
@@ -1084,12 +1133,14 @@ async fn open_during_inflight_close_is_refused_busy() {
         .await
         .tenant
         .restore_open(name, shared, pscan);
-    let bal = rpc(
+    // The probe is a read of the wallet's own: a chain-state read would
+    // meet the catch-up gate, and this service has no node.
+    let probe = rpc(
         state.clone(),
-        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_balance", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_primary_address", "params": {} }),
     )
     .await;
-    assert!(bal.get("error").is_none(), "restore failed: {bal}");
+    assert!(probe.get("error").is_none(), "restore failed: {probe}");
 }
 
 /// The browser boundary: a `text/plain` POST — what a web page can make a
