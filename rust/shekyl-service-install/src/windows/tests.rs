@@ -259,20 +259,25 @@ fn a_foreign_home_held_open_stops_the_install() {
     drop(held);
 }
 
-/// An executable a non-administrator can write is named, and the install
+/// An executable a non-administrator can replace is named, and the install
 /// goes on (Rick, 2026-12-16): this test's own binary sits in a build
-/// directory the account owns. Red edit: skip the file's check, and the
-/// report names nothing.
+/// directory the account owns. Which of the binary and the folders above
+/// it others can write depends on the host (a CI runner's binary is not,
+/// its folders are), so the report must name at least one, and only those.
+/// Red edit: push nothing to `report.writable`, and the report names
+/// nothing.
 #[test]
 fn an_executable_others_can_write_is_named_and_the_install_goes_on() {
     let mut scratch = Scratch::new("path");
     scratch.plan.exe = std::env::current_exe().unwrap();
     let report = prepared(&scratch.plan).unwrap_or_else(|failed| panic!("{failed}"));
+    let exe = &scratch.plan.exe;
+    assert!(!report.writable.is_empty(), "{report:?}");
     assert!(
         report
             .writable
             .iter()
-            .any(|writable| writable.path == scratch.plan.exe && !writable.writers.is_empty()),
+            .all(|writable| exe.starts_with(&writable.path) && !writable.writers.is_empty()),
         "{report:?}"
     );
     assert!(Manager::to_install()
