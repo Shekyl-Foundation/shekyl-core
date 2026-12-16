@@ -154,7 +154,9 @@ async fn a_one_shot_send_on_a_stale_wallet_catches_up_and_succeeds() {
 
     daemon.generate_blocks(LEFT_BEHIND).await;
 
-    let amount = SENT.to_string();
+    // The CLI reads a send's amount in SKL, so the atomic count goes in as
+    // SKL text; the raw count would ask for a billion times as much.
+    let amount = shekyl_units::AtomicUnits::from_raw(SENT).to_skl_string();
     let (sent, text) = one_shot(
         &daemon,
         dir.path(),
