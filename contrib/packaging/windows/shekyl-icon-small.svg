@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Shekyl's icon at 16, 24 and 32 px: shekyl-web's shekyl_icon_v2.svg
-  drawn for small sizes, with the favicon's heavier barley mark in the
-  lighter brand gold and a gold rim, so it reads where Windows shows it
-  small (Explorer, the Start Menu). shekyl.ico holds this rendered at 16,
-  24 and 32 px, and shekyl_icon_v2.svg at 48, 64 and 256 px (PNG).
+  Shekyl's icon at 16 to 32 px: shekyl-web's shekyl_icon_v2.svg drawn
+  for small sizes, with the favicon's heavier barley mark in the lighter
+  brand gold and a gold rim, so it reads where Windows shows it small
+  (Explorer, the Start Menu). shekyl.ico holds this rendered at 16, 20,
+  24 and 32 px, and shekyl_icon_v2.svg at 40, 48, 64 and 256 px (PNG);
+  20 and 40 are what Windows asks for at 125% scaling.
 -->
 <svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
   <defs>

@@ -524,7 +524,7 @@ Function un.onInit
 FunctionEnd
 
 ; Shekyl's icon on the installer, the uninstaller, the Start Menu
-; shortcuts and the Apps entry: shekyl-web's shekyl_icon_v2.svg at 48 to
+; shortcuts and the Apps entry: shekyl-web's shekyl_icon_v2.svg at 40 to
 ; 256 px, and shekyl-icon-small.svg, its bolder small-size drawing, at 16
 ; to 32 px. makensis reads it from this script's folder, where it runs.
 !define SHEKYL_ICON "shekyl.ico"
