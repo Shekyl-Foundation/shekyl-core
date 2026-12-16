@@ -307,6 +307,16 @@ pub fn check_console_labelled(path: &Path) -> Result<(), RendezvousError> {
     require_no_read_up(&read)
 }
 
+/// The owner of `path`, as its descriptor names it: a record another
+/// account wrote is judged on whose it is, which [`check_console_labelled`]
+/// does not ask.
+///
+/// # Errors
+/// The descriptor could not be read, or names no owner.
+pub fn owner_of(path: &Path) -> Result<crate::SidString, RendezvousError> {
+    SecurityRead::of(path)?.owner()
+}
+
 /// The policy bits of the mandatory label on `path`, or `None` when it
 /// carries none. The rendezvous objects assert
 /// `SYSTEM_MANDATORY_LABEL_NO_READ_UP` among them.

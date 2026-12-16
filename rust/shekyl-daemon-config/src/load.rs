@@ -150,7 +150,22 @@ fn config_file(
     default_file: DefaultFile,
 ) -> Result<(ChosenFile, Option<ConfigFile>), Diagnostic> {
     let choice = choose_file(cli, platform)?;
-    let opened = open_chosen(&choice, default_file, file::open)?;
+    let (network, mode) = choosers(cli);
+    let old = paths::config_file_old(platform, mode, network)?;
+    let opened = open_chosen(&choice, default_file, |path, named| match &old {
+        // A Windows service's default: refused while a file sits at the
+        // path it had before it moved into the network's folder.
+        Some(old) if !named => {
+            // Only a path that is not there is absent: one the service
+            // cannot even read the attributes of is a file there too.
+            match std::fs::symlink_metadata(old) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err(paths::config_file_old_refusal(old, path)),
+            }
+            file::open_service_default(path)
+        }
+        _ => file::open(path, named),
+    })?;
     Ok((choice, opened))
 }
 

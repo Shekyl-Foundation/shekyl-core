@@ -66,6 +66,10 @@ tracing = "0.1"
 # same crate; Linux has no such variable to set.
 [target.'cfg(windows)'.dependencies]
 shekyl-win-sec = { path = "../shekyl-win-sec" }
+# The console key's reset at an administrator's console: the network's
+# service, started with the reset as its one start argument and waited on
+# to its stop (IG-Q88).
+shekyl-service-install = { path = "../shekyl-service-install" }
 
 [dev-dependencies]
 # A test's data directory, where the daemon's real check passes it.

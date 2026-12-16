@@ -22,9 +22,9 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION,
     ERROR_INVALID_PARAMETER, ERROR_INVALID_SERVICE_CONTROL, ERROR_PROCESS_ABORTED,
-    ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS,
-    ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE, ERROR_SHUTDOWN_IN_PROGRESS, HANDLE,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE,
+    ERROR_SHUTDOWN_IN_PROGRESS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 use windows_sys::Win32::System::Services::{
@@ -138,6 +138,27 @@ pub(crate) fn service_code(exit: i32) -> u32 {
 fn exit_status_of(specific: u32) -> u32 {
     specific & !APPLICATION_CODE
 }
+
+/// Why [`Service::start_with`] did not start the service.
+#[derive(Debug)]
+pub enum StartFault {
+    /// `ERROR_SERVICE_ALREADY_RUNNING`: it is starting, running or
+    /// stopping.
+    AlreadyRunning,
+    /// Any other failure.
+    Os(io::Error),
+}
+
+impl std::fmt::Display for StartFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyRunning => f.write_str("the service is not stopped"),
+            Self::Os(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for StartFault {}
 
 /// A service's state, as `QueryServiceStatusEx` reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -815,6 +836,33 @@ impl Service {
         let ok = unsafe { StartServiceW(self.0 .0, 0, std::ptr::null()) };
         if ok == 0 {
             return Err(os_error(last_error()));
+        }
+        Ok(())
+    }
+
+    /// Ask the service manager to start the service, passing `arguments`
+    /// after the service's name to its main function
+    /// ([`crate::dispatcher::StartArguments`]).
+    ///
+    /// # Errors
+    ///
+    /// [`StartFault::AlreadyRunning`] when the service is not stopped, or
+    /// the OS error.
+    #[allow(unsafe_code)]
+    pub fn start_with(&self, arguments: &[&str]) -> Result<(), StartFault> {
+        let wides: Vec<Vec<u16>> = arguments.iter().map(|argument| wide(argument)).collect();
+        let pointers: Vec<*const u16> = wides.iter().map(Vec::as_ptr).collect();
+        let count = u32::try_from(pointers.len())
+            .map_err(|_| StartFault::Os(io::Error::other("too many start arguments")))?;
+        // SAFETY: `pointers` holds `count` NUL-terminated strings, which
+        // `wides` keeps alive through the call; the handle is open with
+        // `SERVICE_START`.
+        let ok = unsafe { StartServiceW(self.0 .0, count, pointers.as_ptr()) };
+        if ok == 0 {
+            return Err(match last_error() {
+                ERROR_SERVICE_ALREADY_RUNNING => StartFault::AlreadyRunning,
+                code => StartFault::Os(os_error(code)),
+            });
         }
         Ok(())
     }
