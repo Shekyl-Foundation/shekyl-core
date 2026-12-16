@@ -57,7 +57,7 @@ use crate::engine::diagnostics::DiagnosticSink;
 use crate::engine::fault_injecting_refresh::FaultInjecting as FaultInjectingRefresh;
 use crate::engine::lifecycle::EngineCreateParams;
 use crate::engine::local_refresh::LocalRefresh;
-use crate::engine::test_support::{derive_seed, TestDaemon, ROLE_DAEMON};
+use crate::engine::test_support::{derive_seed, test_block_hash_at, TestDaemon, ROLE_DAEMON};
 use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
 use crate::engine::view_material::ViewMaterial;
 use crate::engine::{
@@ -309,6 +309,48 @@ fn linear_chain(n: u64) -> Vec<shekyl_scanner::ScannableBlock> {
     chain
 }
 
+/// `base` below `fork_h`, then blocks `fork_h..len` built on it with a
+/// different nonce, so every hash from `fork_h` up differs from `base`'s.
+fn forked_chain(
+    base: &[shekyl_scanner::ScannableBlock],
+    fork_h: u64,
+    len: u64,
+) -> Vec<shekyl_scanner::ScannableBlock> {
+    use crate::engine::test_support::make_synthetic_block;
+    let kept = usize::try_from(fork_h).expect("test fork height fits in usize");
+    let mut chain = base[..kept].to_vec();
+    for h in fork_h..len {
+        let parent = chain.last().expect("a fork keeps genesis").block.hash();
+        let mut block = make_synthetic_block(h, parent);
+        block.block.header.nonce = 1;
+        chain.push(block);
+    }
+    chain
+}
+
+/// Stamp `result` with the chain claim a producer reading `chain` makes:
+/// the hash of the block below its range (none from genesis) and the hash
+/// of every block in it.
+fn claim_chain(result: &mut ScanResult, chain: &[shekyl_scanner::ScannableBlock]) {
+    let hash_at = |h: u64| {
+        chain[usize::try_from(h).expect("test height fits in usize")]
+            .block
+            .hash()
+    };
+    let (start, end) = (
+        result.processed_height_range.start.to_raw(),
+        result.processed_height_range.end.to_raw(),
+    );
+    result.parent_hash = start.checked_sub(1).map(hash_at);
+    result.block_hashes = (start..end)
+        .map(|h| (shekyl_types::BlockHeight::from_raw(h), hash_at(h)))
+        .collect();
+}
+
+/// The parent a stale result names. The merge refuses the result on its
+/// start height before it reads the parent, so any hash serves.
+const STALE_PARENT: BlockHash = BlockHash::from_bytes([0x5a; 32]);
+
 /// Test-only [`RefreshEngine`] wrapper that forces exactly one
 /// merge-time [`RefreshError::ConcurrentMutation`] retry, then
 /// delegates to the wrapped production producer.
@@ -384,7 +426,7 @@ impl<R: RefreshEngine> RefreshEngine for StaleThenRealRefresh<R> {
                     .next_scan_height()
                     .expect("a test ledger's tip is below the last height")
                     .saturating_add(shekyl_types::BlockCount::ONE),
-                None,
+                Some(STALE_PARENT),
             )
         });
         async move {
@@ -747,10 +789,10 @@ async fn hybrid_refresh_from_genesis_surfaces_not_rebuilding() {
 /// dropped and the cursor (not a stale counter) drove the resume.
 ///
 /// Drives [`Engine::ingest_scan_result_into_curve_tree`] directly with
-/// hand-built [`ScanResult`]s — the pre-pass reads only
-/// `reorg_rewind` / `processed_height_range` / `block_leaves` (and the
-/// daemon for the genesis backfill), so the merge-invariant fields stay
-/// at their `empty_at` defaults. Leaves are empty (synthetic blocks are
+/// hand-built [`ScanResult`]s — the pre-pass reads `reorg_rewind` /
+/// `processed_height_range` / `block_leaves`, the chain claim
+/// ([`claim_chain`]: `parent_hash` / `block_hashes`) and the daemon for the
+/// genesis backfill. Leaves are empty (synthetic blocks are
 /// empty-leaf); the non-coinbase sub-birthday-sibling completeness KAT
 /// remains Tier-B-gated to CT-5c.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -763,7 +805,8 @@ async fn ingest_pre_pass_reorg_rolls_back_and_resumes_from_cursor() {
     let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
     // chain[0] = genesis, backfilled by the pre-pass; chain[1..=5] are
     // the producer-range heights of the forward feed.
-    let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
+    let chain = linear_chain(6);
+    let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain.clone());
     let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Forward feed: range 1..6, empty leaves; genesis backfilled from
@@ -784,6 +827,7 @@ async fn ingest_pre_pass_reorg_rolls_back_and_resumes_from_cursor() {
             )
         })
         .collect();
+    claim_chain(&mut forward, &chain);
     {
         let g = arc.read().await;
         g.ingest_scan_result_into_curve_tree(&mut forward)
@@ -817,6 +861,7 @@ async fn ingest_pre_pass_reorg_rolls_back_and_resumes_from_cursor() {
             )
         })
         .collect();
+    claim_chain(&mut reorg, &forked_chain(&chain, 3, 5));
     {
         let g = arc.read().await;
         g.ingest_scan_result_into_curve_tree(&mut reorg)
@@ -857,8 +902,10 @@ async fn ingest_pre_pass_rebuilds_a_poisoned_client_in_place() {
     ];
     let daemon_seed = derive_seed(&MASTER_SEED, ROLE_DAEMON);
     // chain[0] = genesis (backfilled by the pre-pass); chain[1..=5] are the
-    // first forward feed's producer-range heights.
-    let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
+    // first forward feed's producer-range heights. The daemon serves those
+    // six; chain[6..=7] are the second feed's, supplied as leaves.
+    let chain = linear_chain(8);
+    let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain[..6].to_vec());
     let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // First forward feed: range 1..6, empty leaves; genesis backfilled.
@@ -879,6 +926,7 @@ async fn ingest_pre_pass_rebuilds_a_poisoned_client_in_place() {
             )
         })
         .collect();
+    claim_chain(&mut forward, &chain);
     {
         let g = arc.read().await;
         g.ingest_scan_result_with_recovery(&mut forward)
@@ -931,6 +979,7 @@ async fn ingest_pre_pass_rebuilds_a_poisoned_client_in_place() {
             )
         })
         .collect();
+    claim_chain(&mut forward2, &chain);
     {
         let g = arc.read().await;
         g.ingest_scan_result_with_recovery(&mut forward2)
@@ -1001,7 +1050,8 @@ async fn ingest_rejects_header_root_mismatch() {
     // returning `Err` means the ledger merge never runs (O2: the ledger
     // never advances past tree state the wallet cannot reproduce).
     let daemon_seed = derive_seed(&[0x3c; 32], ROLE_DAEMON);
-    let mock = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
+    let chain = linear_chain(6);
+    let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain.clone());
     let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
     // Genesis (height 0) backfills from the TestDaemon (honest sentinel
@@ -1015,6 +1065,7 @@ async fn ingest_rejects_header_root_mismatch() {
         shekyl_types::BlockHeight::from_raw(1),
         CurveTreeRoot::from_bytes([0xAB; 32]),
     )];
+    claim_chain(&mut bad, &chain);
 
     let g = arc.read().await;
     let err = g
@@ -1474,9 +1525,10 @@ fn ct2_tier_a_u64(key: &str) -> u64 {
 /// Build a `ScanResult` that drives a genesis-anchored forward ingest of
 /// `blocks`: producer range `0..tip+1`, every height's leaves materialized
 /// so the cursor-driven merge never falls to the daemon backfill. Only the
-/// fields `ingest_scan_result_into_curve_tree` reads
-/// (`processed_height_range` / `block_leaves` / `reorg_rewind`) are set; the
-/// merge-invariant fields stay at their `empty_at` defaults.
+/// fields `ingest_scan_result_into_curve_tree` reads are set: the range, the
+/// leaves, the header roots and the chain claim. The fixture carries no
+/// block hashes, so each height takes the test chain's
+/// [`test_block_hash_at`]; it starts at genesis, so it names no parent.
 fn ct2_forward_scan_result(blocks: &[Ct2FixtureBlock]) -> ScanResult {
     let end = blocks.last().expect("non-empty chain").height + 1;
     let mut r = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(0), None);
@@ -1498,7 +1550,26 @@ fn ct2_forward_scan_result(blocks: &[Ct2FixtureBlock]) -> ScanResult {
         .iter()
         .map(|b| (shekyl_types::BlockHeight::from_raw(b.height), b.root))
         .collect();
+    r.block_hashes = blocks
+        .iter()
+        .map(|b| {
+            (
+                shekyl_types::BlockHeight::from_raw(b.height),
+                test_block_hash_at(b.height),
+            )
+        })
+        .collect();
     r
+}
+
+/// A `reorg_deep` block's hash above the fork: the test chain's hash at
+/// that height with its last byte flipped, so it names a different block.
+fn ct2_reorg_hash(height: u64) -> BlockHash {
+    let mut bytes = test_block_hash_at(height).to_bytes();
+    if let Some(last) = bytes.last_mut() {
+        *last ^= 0xff;
+    }
+    BlockHash::from_bytes(bytes)
 }
 
 /// CT-5a commit-6 DoD (forward): the engine ingest path reconstructs the
@@ -1622,7 +1693,10 @@ async fn engine_ingest_reorg_matches_ct2_tier_a_oracle_at_every_height() {
     //    divergent suffix `fork+1 ..= deep_tip` from the reorg leaves. No
     //    backfill (range start == fork+1 == cursor+1 after rollback).
     let deep_end = deep.last().unwrap().height + 1;
-    let mut reorg = ScanResult::empty_at(shekyl_types::BlockHeight::from_raw(fork + 1), None);
+    let mut reorg = ScanResult::empty_at(
+        shekyl_types::BlockHeight::from_raw(fork + 1),
+        Some(test_block_hash_at(fork)),
+    );
     reorg.processed_height_range = shekyl_types::BlockHeight::from_raw(fork + 1)
         ..shekyl_types::BlockHeight::from_raw(deep_end);
     reorg.reorg_rewind = Some(crate::scan::ReorgRewind {
@@ -1642,6 +1716,16 @@ async fn engine_ingest_reorg_matches_ct2_tier_a_oracle_at_every_height() {
         .iter()
         .filter(|b| b.height > fork)
         .map(|b| (shekyl_types::BlockHeight::from_raw(b.height), b.root))
+        .collect();
+    reorg.block_hashes = deep
+        .iter()
+        .filter(|b| b.height > fork)
+        .map(|b| {
+            (
+                shekyl_types::BlockHeight::from_raw(b.height),
+                ct2_reorg_hash(b.height),
+            )
+        })
         .collect();
     g.ingest_scan_result_into_curve_tree(&mut reorg)
         .await

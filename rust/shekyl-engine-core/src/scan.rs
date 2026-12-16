@@ -118,11 +118,11 @@ pub struct OwnedTxLeaves {
 /// `apply_scan_result` rejects with
 /// [`crate::engine::RefreshError::ConcurrentMutation`] when:
 ///
-/// - [`Self::processed_height_range`]`.start`
-///   ≠ `wallet.synced_height + 1`, or
+/// - [`Self::processed_height_range`]`.start` is not the ledger's next
+///   scan height (block 0 when nothing is scanned), or
 /// - [`Self::parent_hash`] does not agree with the wallet's stored
 ///   block hash at `start - 1` (must be `Some(h)` matching, except
-///   when `start == 1`, where it must be `None`).
+///   when `start` is genesis, where it must be `None`).
 ///
 /// See `docs/V3_WALLET_DECISION_LOG.md`
 /// (`Engine::apply_scan_result invariants`, 2026-04-26) for the
@@ -133,7 +133,7 @@ pub struct ScanResult {
     pub processed_height_range: Range<BlockHeight>,
 
     /// Block hash of `processed_height_range.start - 1`, or `None`
-    /// when `start == 1` (the genesis case). The merge checks this
+    /// when `start` is genesis, which has no parent. The merge checks this
     /// against the wallet's recorded chain at `start - 1`; a
     /// mismatch indicates the wallet's chain shifted under the
     /// scanner between snapshot and merge.

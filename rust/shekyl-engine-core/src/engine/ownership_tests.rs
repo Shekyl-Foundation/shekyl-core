@@ -110,7 +110,7 @@ async fn a_persona_funding_output_is_registered_by_the_refresh_not_by_its_spend(
     let first = engine
         .ingest_scan_result_into_curve_tree(&mut ScanResult::empty_at(
             BlockHeight::from_raw(28),
-            None,
+            Some(test_block_hash_at(27)),
         ))
         .await
         .expect("a refresh with nothing new ingests");
