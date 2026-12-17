@@ -38,8 +38,9 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
+
+mod sync_wait;
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -57,10 +58,6 @@ use zeroize::Zeroizing;
 /// out-of-scope process (`WINDOWS_WALLET_SUPPORT.md` §8.1).
 #[cfg(unix)]
 const UDS_IO_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// How often a wait on the wallet's sync leg reads its progress
-/// (`get_height`, on a connection of its own).
-const PROGRESS_PERIOD: Duration = Duration::from_secs(2);
 
 /// A wire code as the CLI holds codes.
 fn wire(code: WalletRpcErrorCode) -> i64 {
@@ -569,7 +566,7 @@ impl RpcSession {
         let mut gap_before = None;
         loop {
             let outcome = self.exchange(method, &params, Wait::Bounded);
-            let Some(gap) = blocks_behind(&outcome) else {
+            let Some(gap) = sync_wait::blocks_behind(&outcome) else {
                 return outcome;
             };
             if gap_before.is_some_and(|before| gap >= before) {
@@ -582,7 +579,7 @@ impl RpcSession {
 
     /// A call that waits on the wallet's sync leg (`refresh`,
     /// `rescan_blockchain`): no read timeout, and while it waits a second
-    /// connection reads `get_height` every [`PROGRESS_PERIOD`] and says the
+    /// connection reads `get_height` every [`sync_wait::PROGRESS_PERIOD`] and says the
     /// wallet's progress on standard error, prefixed with `doing`. Standard
     /// output keeps the one result.
     pub fn call_on_the_leg<P: Serialize>(
@@ -594,7 +591,7 @@ impl RpcSession {
         let dial = self.dial();
         let (done, waiting) = std::sync::mpsc::channel::<()>();
         std::thread::scope(|scope| {
-            scope.spawn(move || show_progress(dial, doing, &waiting));
+            scope.spawn(move || sync_wait::show_progress(dial, doing, &waiting));
             let outcome = self.exchange(method, &params, Wait::OnTheLeg);
             drop(done);
             outcome
@@ -663,7 +660,7 @@ impl RpcSession {
     ///
     /// A wait that the user's own stop ended is not a failure to explain:
     /// the server's `-29204` text speaks to a wallet closing under a
-    /// client, so this session says [`STOPPED_AT_REQUEST`] instead, keeping
+    /// client, so this session says [`sync_wait::STOPPED_AT_REQUEST`] instead, keeping
     /// the code for a script.
     #[must_use = "reporting an RPC error fails the command"]
     pub fn report(&self, context: &str, err: &RpcError) -> crate::outcome::CommandFailed {
@@ -674,7 +671,7 @@ impl RpcSession {
         };
         crate::outcome::CommandFailed {
             code,
-            message: failure_text(self.stopped(), context, err),
+            message: sync_wait::failure_text(self.stopped(), context, err),
             data,
         }
     }
@@ -815,94 +812,6 @@ fn exchange_over<P: Serialize>(
         .get("result")
         .cloned()
         .ok_or_else(|| RpcError::Transport("response missing 'result'".into()))
-}
-
-/// What a wait on the wallet's sync leg says when the user's own stop
-/// (Ctrl-C, a stop signal) ended it: nothing failed, and nothing the
-/// wallet scanned is lost.
-const STOPPED_AT_REQUEST: &str = "Stopped at your request. The wallet is closing and saved; it \
-     keeps every block it finished scanning, and the next refresh continues from there.";
-
-/// The line a failed call reports: `context` and the server's text, or
-/// [`STOPPED_AT_REQUEST`] when the session's own stop ended a wait on the
-/// leg (`stopped`, and the server's `-29204`).
-fn failure_text(stopped: bool, context: &str, err: &RpcError) -> String {
-    if stopped && err.code() == Some(wire(WalletRpcErrorCode::RefreshCancelled)) {
-        STOPPED_AT_REQUEST.to_owned()
-    } else {
-        format!("{context}: {err}")
-    }
-}
-
-/// What the progress lines say when the wallet's progress cannot be read;
-/// the wait itself goes on.
-const PROGRESS_UNREAD: &str =
-    "progress cannot be read from the wallet server; still waiting for the wallet to catch up.";
-
-/// Say the wallet's progress on standard error until `done` closes: every
-/// [`PROGRESS_PERIOD`], `get_height` on a connection of its own, and a line
-/// when the wallet's or the node's block moved. The first time progress
-/// cannot be read, one line says so; the wait's own answer still says what
-/// went wrong.
-fn show_progress(dial: Dial, doing: &str, done: &Receiver<()>) {
-    let Ok(transport) = dial.open() else {
-        crate::err_line!("{doing}: {PROGRESS_UNREAD}");
-        return;
-    };
-    let mut shown = None;
-    let mut unread_said = false;
-    let mut id = 0_u64;
-    while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(PROGRESS_PERIOD) {
-        id = id.wrapping_add(1);
-        let Ok(heights) = exchange_over(&transport, id, "get_height", &json!({}), Wait::Bounded)
-        else {
-            // Said once: the wait goes on, and its outcome is still the
-            // call's, but a user watching for progress learns why none comes.
-            if !unread_said {
-                unread_said = true;
-                crate::err_line!("{doing}: {PROGRESS_UNREAD}");
-            }
-            continue;
-        };
-        let wallet = heights.get("wallet_height").and_then(Value::as_u64);
-        let node = heights.get("daemon_height").and_then(Value::as_u64);
-        if shown == Some((wallet, node)) {
-            continue;
-        }
-        shown = Some((wallet, node));
-        crate::err_line!("{}", progress_line(doing, wallet, node));
-    }
-}
-
-/// The gap a `-29228 WALLET_BEHIND` refusal names, when `outcome` is one.
-/// A refusal without its `data` counts as the widest gap, so the catch-up
-/// runs once and a second such refusal ends the call.
-fn blocks_behind(outcome: &Result<Value, RpcError>) -> Option<u64> {
-    match outcome {
-        Err(RpcError::Rpc { code, data, .. })
-            if *code == wire(WalletRpcErrorCode::WalletBehind) =>
-        {
-            Some(
-                data.as_ref()
-                    .and_then(|data| data.get("blocks_behind"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(u64::MAX),
-            )
-        }
-        _ => None,
-    }
-}
-
-/// One progress line: the block the wallet has reached, and the daemon's.
-fn progress_line(doing: &str, wallet: Option<u64>, node: Option<u64>) -> String {
-    let wallet = crate::display::block_of_count_text(wallet.unwrap_or(0), "nothing scanned yet");
-    match node {
-        Some(node) => format!(
-            "{doing}: synced to block {wallet}; the daemon is at block {}.",
-            crate::display::block_of_count_text(node, "nothing yet")
-        ),
-        None => format!("{doing}: synced to block {wallet}."),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1075,11 +984,11 @@ mod tests {
             message: "the refresh was cancelled before it completed".into(),
             data: None,
         };
-        let stopped = failure_text(true, "Refresh failed", &cancelled);
-        assert_eq!(stopped, STOPPED_AT_REQUEST);
+        let stopped = sync_wait::failure_text(true, "Refresh failed", &cancelled);
+        assert_eq!(stopped, sync_wait::STOPPED_AT_REQUEST);
         assert!(!stopped.contains("failed"), "{stopped}");
 
-        let closed_under = failure_text(false, "Refresh failed", &cancelled);
+        let closed_under = sync_wait::failure_text(false, "Refresh failed", &cancelled);
         assert!(closed_under.starts_with("Refresh failed: the refresh was cancelled"));
 
         let unreachable = RpcError::Rpc {
@@ -1087,8 +996,10 @@ mod tests {
             message: "the daemon did not answer".into(),
             data: None,
         };
-        assert!(failure_text(true, "Refresh failed", &unreachable)
-            .starts_with("Refresh failed: the daemon did not answer"));
+        assert!(
+            sync_wait::failure_text(true, "Refresh failed", &unreachable)
+                .starts_with("Refresh failed: the daemon did not answer")
+        );
     }
 
     /// The line claims a save only when the close succeeded. Red edit: one
