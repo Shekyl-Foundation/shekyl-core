@@ -43,6 +43,7 @@ const fn row(
     }
 }
 
+const ACCOUNT: Kind = Kind::Account;
 const CEILING_WORD: Kind = Kind::OneOf(CeilingWord::WORDS);
 
 const ROWS: &[Row] = &[
@@ -51,15 +52,18 @@ const ROWS: &[Row] = &[
     row("rpc-key-create", Kind::Switch, Default::Unset, Surface::Cli, "Make this tunnel's key at rpc-key-file, readable by this account alone, print its fingerprint for the node's operator to enroll, and exit. Refused if a key is there."),
     row("rpc-key-show", Kind::Switch, Default::Unset, Surface::Cli, "Print this tunnel's fingerprint and exit."),
     row("network", Kind::OneOf(NETWORKS), Default::Value("mainnet"), Surface::Cli, "The node's network: mainnet, testnet, stagenet or regtest. Chooses the configuration file."),
-    row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-rpc-tunnel-<network>.toml"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),
+    row("service", Kind::Switch, Default::Unset, Surface::Cli, "Run as this computer's tunnel service: the key, the configuration and the log are in the service's own directory. Windows only, where the service manager alone starts it: the installed service's command line carries it."),
+    row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-rpc-tunnel-<network>.toml; with service, the service's directory"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),
     row("daemon-endpoint", Kind::PeerEndpoint(PeerRule::Any), Default::Unset, Surface::Both, "The node's channel listener: an IP address and a port, or an onion and a port (reached through daemon-socks). Required."),
     row("daemon-socks", Kind::Endpoint(EndpointRule::Any), Default::Unset, Surface::Both, "A SOCKS5 proxy to reach the node through; the proxy resolves its name. Required for an onion."),
     row("daemon-bundle-file", Kind::PATH, Default::Unset, Surface::Both, "The node's public bundle, the file the node's operator exports for this network. Required."),
-    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-shekyl-rpc-tunnel-<network>.key"), Surface::Both, "This tunnel's channel key, readable by this account alone (make it with rpc-key-create)."),
+    row("rpc-key-file", Kind::PATH, Default::Derived("this account's root and rpc-shekyl-rpc-tunnel-<network>.key; with service, the service's directory"), Surface::Both, "This tunnel's channel key, readable by this account alone (make it with rpc-key-create)."),
     row("rpc-grant", Kind::List(&CEILING_WORD), Default::Value("view"), Surface::Both, "The grants the tunnel's sessions ask for, as grant and preset words, the option repeated. The node clamps it to this tunnel's ceiling; the tunnel reports what it received."),
-    row("listen", Kind::Endpoint(EndpointRule::Loopback), Default::Unset, Surface::Both, "The local listener consumers reach the node through: a loopback address and a port, never a wildcard (RT-14). Required unless listen-socket-file is set."),
+    row("listen", Kind::Endpoint(EndpointRule::Loopback), Default::Unset, Surface::Both, "The local listener consumers reach the node through: a loopback address and a port, never a wildcard (RT-14). One of listen, listen-socket-file and listen-pipe is required."),
     row("listen-socket-file", Kind::PATH, Default::Unset, Surface::Both, "A socket for local consumers, in a directory only this account can enter, in place of listen. Not on Windows."),
-    row("log-file", Kind::PATH, Default::Derived("this account's root, logs/shekyl-rpc-tunnel-<network>.log"), Surface::Both, "The log file."),
+    row("listen-pipe", Kind::Switch, Default::Unset, Surface::Both, "A named pipe for the accounts listen-pipe-account lists, \\\\.\\pipe\\shekyl-rpc-tunnel-<network>, in place of listen. Windows refuses any other account, and any other computer, when it opens the pipe. Windows only."),
+    row("listen-pipe-account", Kind::List(&ACCOUNT), Default::Unset, Surface::Both, "An account that may open the pipe, by its whole name: COMPUTER\\user, DOMAIN\\user or NT SERVICE\\name; the option repeated. A group's name admits its members. Required with listen-pipe."),
+    row("log-file", Kind::PATH, Default::Derived("this account's root, logs/shekyl-rpc-tunnel-<network>.log; with service, shekyl-rpc-tunnel-<network>.log in the service's directory"), Surface::Both, "The log file."),
     row("log-level", LEVEL, Default::Value("warn"), Surface::Both, "The log level: error, warn, info, debug or trace."),
     row("log-category", LOG_CATEGORY, Default::Value("none"), Surface::Both, "A log level for one subsystem, as subsystem=level; `none` is no overrides."),
     row("log-size-max", BYTES, Default::Value("1GiB"), Surface::Both, "The disk the log may use, live file and archives together."),

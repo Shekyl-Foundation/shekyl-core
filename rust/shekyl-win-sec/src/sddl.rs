@@ -80,6 +80,10 @@ use crate::MEDIUM_INTEGRITY_SACL;
 /// same user write the rendezvous; `NWNR` refuses it both.
 const RENDEZVOUS_LABEL: &str = "NWNR";
 
+/// What a pipe's client needs and nothing more: `FILE_GENERIC_READ` and
+/// `FILE_GENERIC_WRITE` without `FILE_CREATE_PIPE_INSTANCE` (0x4).
+const PIPE_CLIENT: &str = "0x12019b";
+
 /// Why a descriptor could not be built.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SddlError {
@@ -216,6 +220,28 @@ impl OwnerOnlyDescriptor {
     pub fn console_pipe(owner: &SidString) -> Result<Self, SddlError> {
         let sddl = format!(
             "O:{o}G:{o}D:P(A;;GA;;;{o})(A;;GA;;;BA){sacl}",
+            o = owner.as_str(),
+            sacl = MEDIUM_INTEGRITY_SACL
+        );
+        Self::from_sddl(&sddl)
+    }
+
+    /// A pipe the accounts in `clients` may open and no other
+    /// (`INPUT_GRAMMAR.md` IG-Q125): owned by `owner`, which has full access
+    /// and alone may create an instance; protected; Medium label, as every
+    /// pipe here.
+    ///
+    /// A client's grant is [`PIPE_CLIENT`], never a generic right:
+    /// `GENERIC_WRITE` on a pipe carries `FILE_CREATE_PIPE_INSTANCE`, with
+    /// which a listed account could serve the pipe's name beside its owner
+    /// and take another client's connection.
+    pub fn listed_pipe(owner: &SidString, clients: &[SidString]) -> Result<Self, SddlError> {
+        let grants: String = clients
+            .iter()
+            .map(|client| format!("(A;;{PIPE_CLIENT};;;{})", client.as_str()))
+            .collect();
+        let sddl = format!(
+            "O:{o}G:{o}D:P(A;;GA;;;{o}){grants}{sacl}",
             o = owner.as_str(),
             sacl = MEDIUM_INTEGRITY_SACL
         );

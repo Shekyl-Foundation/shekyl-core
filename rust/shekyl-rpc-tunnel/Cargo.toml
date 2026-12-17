@@ -39,7 +39,15 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tracing = "0.1"
 
+# The tunnel as a Windows service (RT-W14 D7): the service manager's
+# dispatcher, the pipe its listed accounts open, and what its installer and
+# it agree on (the directory, the key's start, the fingerprint's file).
+[target.'cfg(windows)'.dependencies]
+shekyl-win-sec = { path = "../shekyl-win-sec" }
+shekyl-service-install = { path = "../shekyl-service-install" }
+
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 # The audit that holds `log-category`'s keys to what `shekyl-rpc-tunnel` logs under.
 shekyl-logging = { path = "../shekyl-logging", features = ["audit"] }
 # A test's data directory, where the daemon's real check passes it.

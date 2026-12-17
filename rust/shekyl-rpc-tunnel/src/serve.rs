@@ -7,9 +7,11 @@
 //! reaches in plaintext, and a pool of channel sessions to the node.
 //!
 //! - **The listener is local.** A loopback address (RT-14: never a
-//!   wildcard; the table's endpoint rule refuses any other), or a socket in
-//!   a directory only this account can enter. A socket another tunnel
-//!   answers on is not taken over.
+//!   wildcard; the table's endpoint rule refuses any other), a socket in
+//!   a directory only this account can enter, or on Windows a named pipe
+//!   that only the accounts listed can open. A socket another tunnel
+//!   answers on is not taken over, nor is a pipe's name another process
+//!   holds.
 //! - **A request is carried whole.** The tunnel reads a consumer's request
 //!   to its end, at most a submission's cap, and sends it on a pooled
 //!   session as one complete body; a `tx_submit` goes padded, on a session
@@ -39,7 +41,7 @@ use shekyl_rpc_transport::channel::{ChannelFault, ChannelTarget, Pool};
 use shekyl_rpc_types::endpoint::{browser_boundary, BrowserRefusal, HostRule, JSON_MEDIA_TYPE};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{watch, Semaphore};
-use tokio::time::{sleep, Sleep};
+use tokio::time::{sleep, sleep_until, Instant, Sleep};
 
 use crate::config::{Config, Listen};
 use shekyl_process::stop::{FirstStop, Inherited, Stops};
@@ -57,7 +59,8 @@ fn names(set: GrantSet) -> String {
 /// Serve until a stop signal, or until the node revokes this tunnel.
 ///
 /// `say` carries the lines the operator reads (the grants connected with,
-/// the listener bound); the binary's `main` prints them.
+/// the listener bound); the binary's `main` prints them. `listening` is
+/// called once consumers can connect: a service then reports it runs.
 ///
 /// # Errors
 ///
@@ -68,6 +71,7 @@ pub async fn run(
     inherited: Inherited,
     key: shekyl_rpc_channel::handshake::StaticKeypair,
     say: fn(&str),
+    listening: impl FnOnce(),
 ) -> Result<(), String> {
     let fingerprint = shekyl_rpc_transport::channel::fingerprint_hex(key.public());
     let target = ChannelTarget::new(
@@ -104,15 +108,16 @@ pub async fn run(
     let result = match &config.listen {
         Listen::Tcp(addr) => {
             listen_check(*addr)?;
-            let listener = tokio::net::TcpListener::bind(addr)
+            let mut listener = tokio::net::TcpListener::bind(addr)
                 .await
                 .map_err(|e| format!("the listener {addr} could not be bound: {e}"))?;
             say(&format!(
                 "Listening on {}.",
                 listener.local_addr().map_or(*addr, |bound| bound)
             ));
+            listening();
             accept_loop(
-                || async { listener.accept().await.map(|(io, _)| io) },
+                &mut listener,
                 Reach::Loopback,
                 &pool,
                 &local,
@@ -124,10 +129,11 @@ pub async fn run(
         }
         #[cfg(unix)]
         Listen::Socket(path) => {
-            let listener = bind_socket(path)?;
+            let mut listener = bind_socket(path)?;
             say(&format!("Listening on {}.", path.display()));
+            listening();
             let served = accept_loop(
-                || async { listener.accept().await.map(|(io, _)| io) },
+                &mut listener,
                 Reach::ThisAccount,
                 &pool,
                 &local,
@@ -138,6 +144,22 @@ pub async fn run(
             .await;
             drop(std::fs::remove_file(path));
             served
+        }
+        #[cfg(windows)]
+        Listen::Pipe { name, accounts } => {
+            let mut listener = bind_pipe(name, accounts)?;
+            say(&format!("Listening on {name}."));
+            listening();
+            accept_loop(
+                &mut listener,
+                Reach::ListedAccounts,
+                &pool,
+                &local,
+                &mut stops,
+                ended_tx,
+                ended_rx,
+            )
+            .await
         }
     };
     result
@@ -155,31 +177,81 @@ enum Reach {
     /// reaches it, and no boundary is kept.
     #[cfg(unix)]
     ThisAccount,
+    /// A pipe Windows opens only for the accounts listed: no web page
+    /// reaches it, since no browser opens a pipe for one, and no boundary
+    /// is kept.
+    #[cfg(windows)]
+    ListedAccounts,
 }
 
-async fn accept_loop<F, Fut, S>(
-    mut accept: F,
+/// What the accept loop takes connections from.
+///
+/// `accept` is cancel-safe: the loop drops a wait whenever another of its
+/// events comes first, and a connection must not go with it.
+trait Listener {
+    type Io: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+
+    fn accept(&mut self) -> impl Future<Output = io::Result<Self::Io>> + Send;
+}
+
+impl Listener for tokio::net::TcpListener {
+    type Io = tokio::net::TcpStream;
+
+    async fn accept(&mut self) -> io::Result<Self::Io> {
+        tokio::net::TcpListener::accept(self)
+            .await
+            .map(|(io, _)| io)
+    }
+}
+
+#[cfg(unix)]
+impl Listener for tokio::net::UnixListener {
+    type Io = tokio::net::UnixStream;
+
+    async fn accept(&mut self) -> io::Result<Self::Io> {
+        tokio::net::UnixListener::accept(self)
+            .await
+            .map(|(io, _)| io)
+    }
+}
+
+#[cfg(windows)]
+impl Listener for shekyl_win_sec::ListedPipeListener {
+    type Io = tokio::net::windows::named_pipe::NamedPipeServer;
+
+    async fn accept(&mut self) -> io::Result<Self::Io> {
+        shekyl_win_sec::ListedPipeListener::accept(self).await
+    }
+}
+
+/// How long the loop waits before it accepts again once an accept has
+/// failed twice running. One failure is a connection that went away, and
+/// costs the next one nothing; a listener that keeps failing (no file
+/// descriptor left, no memory for a pipe) is tried again at this pace, and
+/// does not fill the log or a core.
+const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
+
+async fn accept_loop<L: Listener>(
+    listener: &mut L,
     reach: Reach,
     pool: &Arc<Pool>,
     local: &Arc<Semaphore>,
     stops: &mut Stops,
     ended_tx: watch::Sender<Option<ChannelFault>>,
     mut ended_rx: watch::Receiver<Option<ChannelFault>>,
-) -> Result<(), String>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = std::io::Result<S>>,
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
-{
+) -> Result<(), String> {
     let ended_tx = Arc::new(ended_tx);
     let mut serving = tokio::task::JoinSet::new();
+    let mut failures: u32 = 0;
+    let mut again = Instant::now();
     let ended = loop {
         // The place first, then the connection: while every place is held,
         // nothing is accepted. Both waits are cancel-safe, so another arm
         // that completes drops a place taken here with no connection lost.
         let placed = async {
             let place = Arc::clone(local).acquire_owned().await;
-            (place, accept().await)
+            sleep_until(again).await;
+            (place, listener.accept().await)
         };
         tokio::select! {
             (place, accepted) = placed => {
@@ -188,9 +260,16 @@ where
                     break Err("the tunnel's local places were closed".to_owned());
                 };
                 let io = match accepted {
-                    Ok(io) => io,
+                    Ok(io) => {
+                        failures = 0;
+                        io
+                    }
                     Err(error) => {
                         tracing::warn!("the tunnel's listener: {error}");
+                        failures = failures.saturating_add(1);
+                        if failures > 1 {
+                            again = Instant::now() + ACCEPT_AGAIN;
+                        }
                         continue;
                     }
                 };
@@ -355,6 +434,38 @@ fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener, Strin
             },
         )),
     }
+}
+
+/// The pipe `name`, open to `accounts`, each said in the log with the SID
+/// its name resolved to: what Windows compares a client with.
+#[cfg(windows)]
+fn bind_pipe(
+    name: &str,
+    accounts: &[crate::config::PipeAccount],
+) -> Result<shekyl_win_sec::ListedPipeListener, String> {
+    use shekyl_win_sec::PipeBindError;
+    for account in accounts {
+        tracing::info!(
+            target: "global",
+            "{name} admits {} ({})",
+            account.name,
+            account.sid.as_str()
+        );
+    }
+    let sids: Vec<_> = accounts.iter().map(|account| account.sid.clone()).collect();
+    shekyl_win_sec::ListedPipeListener::bind(name.to_owned(), &sids).map_err(|why| match why {
+        PipeBindError::Create(error) if error.kind() == io::ErrorKind::PermissionDenied => format!(
+            "the pipe {name} is already held by another process: another tunnel to this \
+             network's node runs on this computer, or another program has taken the name"
+        ),
+        PipeBindError::Create(error) => format!("the pipe {name} could not be made: {error}"),
+        PipeBindError::Sid(error) => {
+            format!("the pipe {name} could not be made: this account cannot be read: {error}")
+        }
+        PipeBindError::Descriptor(error) => {
+            format!("the pipe {name} could not be made: {error}")
+        }
+    })
 }
 
 /// A local consumer's connection: one request, its headers read within
@@ -730,7 +841,7 @@ mod tests {
             })
         };
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let mut listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("the tunnel's port");
         let tunnel = listener.local_addr().expect("its address");
@@ -740,7 +851,7 @@ mod tests {
         let (ended_tx, ended_rx) = watch::channel(None::<ChannelFault>);
         let serving = tokio::spawn(async move {
             accept_loop(
-                || async { listener.accept().await.map(|(io, _)| io) },
+                &mut listener,
                 Reach::Loopback,
                 &pool,
                 &local,
@@ -806,6 +917,49 @@ mod tests {
         serving.abort();
         standing.abort();
         held.lock().expect("the held list").clear();
+    }
+
+    /// A listener whose every accept fails, counting them.
+    struct Failing(Arc<std::sync::atomic::AtomicU32>);
+
+    impl Listener for Failing {
+        type Io = tokio::io::DuplexStream;
+
+        async fn accept(&mut self) -> io::Result<Self::Io> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(io::Error::other("no connection"))
+        }
+    }
+
+    /// **A listener that keeps failing is tried again, at a pace.** The
+    /// first failure costs no wait; every one after it waits
+    /// `ACCEPT_AGAIN`, so ten paces hold about ten tries, not a busy core's
+    /// millions. Red edit: drop the wait before the accept.
+    #[tokio::test(start_paused = true)]
+    async fn a_listener_that_keeps_failing_is_tried_at_a_pace() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let tries = Arc::new(AtomicU32::new(0));
+        let mut listener = Failing(Arc::clone(&tries));
+        let pool = pool_at("127.0.0.1:1".parse().expect("an address"));
+        let local = Arc::new(Semaphore::new(SESSIONS_PER_CLIENT));
+        let mut stops = Stops::arm(Inherited::none()).expect("the stop signals");
+        let (ended_tx, ended_rx) = watch::channel(None::<ChannelFault>);
+        let ended = tokio::time::timeout(
+            ACCEPT_AGAIN * 10 + ACCEPT_AGAIN / 2,
+            accept_loop(
+                &mut listener,
+                Reach::Loopback,
+                &pool,
+                &local,
+                &mut stops,
+                ended_tx,
+                ended_rx,
+            ),
+        )
+        .await;
+        assert!(ended.is_err(), "a failing listener does not end the tunnel");
+        let tries = tries.load(Ordering::SeqCst);
+        assert!((10..=13).contains(&tries), "{tries} tries in ten paces");
     }
 
     /// A socket only this account can enter keeps no boundary: no browser

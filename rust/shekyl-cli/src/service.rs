@@ -3,9 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The service words (`INPUT_GRAMMAR.md` IG-Q123): install this computer's
-//! node as a Windows service, and remove it (`RPC_CHANNEL_RT_W14_PREFLIGHT.md`
-//! D2, D4). The steps and their refusals are `shekyl-service-install`'s;
+//! The service words (`INPUT_GRAMMAR.md` IG-Q123, IG-Q125): install this
+//! computer's node, or its RPC tunnel, as a Windows service, and remove it
+//! (`RPC_CHANNEL_RT_W14_PREFLIGHT.md` D2, D4, D7). The steps and their refusals are `shekyl-service-install`'s;
 //! this module names the plan, enrolls the fingerprint it is given, and
 //! says how the word ended.
 //!
@@ -13,7 +13,7 @@
 //! and an install has no use for a wallet server, the account's data root
 //! or a probe of a daemon. In a shell it runs as any other word does.
 //!
-//! An install either ends with the service running, or is undone. Once the
+//! A node's install either ends with the service running, or is undone. Once the
 //! service runs, the fingerprint given is enrolled with the `wallet` preset
 //! over the service's console pipe, and only there: never through another
 //! leg. A failed enrollment leaves the service running, exits with
@@ -22,11 +22,17 @@
 //! kept data directory finds it, is enrolled: the install says so and
 //! leaves its ceiling as it was, which an operator may have set. With no
 //! fingerprint, no one is enrolled, and the install says how to enroll one.
+//!
+//! The tunnel's install ends with its key made and the service stopped: it
+//! has no node to reach until an operator enrolls the fingerprint and writes
+//! its configuration, and the install says each step that is left.
 
 use serde_json::json;
 use shekyl_daemon_config::exit::EXIT_FAILED;
 #[cfg(any(windows, test))]
 use shekyl_rpc_types::operator::{Ceiling, Command, FINGERPRINT};
+#[cfg(windows)]
+use shekyl_service_install::tunnel;
 use shekyl_service_install::Refusal;
 #[cfg(any(windows, test))]
 use shekyl_service_install::{Failed, Plan, Released, Report, STOP_WITHIN, WRITABLE_MEANS};
@@ -64,7 +70,11 @@ pub struct Ended {
 #[cfg(windows)]
 #[must_use]
 pub fn run(network: Network, word: &Service) -> Ended {
-    let (plan, config_file) = match plan(network) {
+    let planned = match word {
+        Service::DaemonInstall { .. } | Service::DaemonRemove { .. } => plan(network),
+        Service::TunnelInstall | Service::TunnelRemove { .. } => tunnel_plan(network),
+    };
+    let (plan, config_file) = match planned {
         Ok(planned) => planned,
         Err(refusal) => return refused(&refusal),
     };
@@ -80,11 +90,20 @@ pub fn run(network: Network, word: &Service) -> Ended {
         Service::DaemonRemove { data } => {
             removed(&plan, *data, shekyl_service_install::remove(&plan, *data))
         }
+        Service::TunnelInstall => tunnel_installed(
+            network,
+            &plan,
+            &config_file,
+            shekyl_service_install::install_tunnel(&plan),
+        ),
+        Service::TunnelRemove { data } => {
+            tunnel_removed(&plan, *data, shekyl_service_install::remove(&plan, *data))
+        }
     }
 }
 
 /// Run one service word: off Windows, the platform's package runs the node
-/// as a service.
+/// and the tunnel as services.
 #[cfg(not(windows))]
 #[must_use]
 pub fn run(_network: Network, _word: &Service) -> Ended {
@@ -119,6 +138,32 @@ fn plan(network: Network) -> Result<(Plan, std::path::PathBuf), Refusal> {
         })?;
     Ok((
         Plan::daemon(network, exe.with_file_name("shekyld.exe"), root, data_dir),
+        config_file,
+    ))
+}
+
+/// The tunnel's service, for the node of `network`:
+/// `shekyl-rpc-tunnel.exe` beside this program, and its directory; and its
+/// configuration file's default path, in that directory.
+#[cfg(windows)]
+fn tunnel_plan(network: Network) -> Result<(Plan, std::path::PathBuf), Refusal> {
+    let exe = std::env::current_exe().map_err(|error| Refusal::Os {
+        step: "finding this program",
+        error: error.to_string(),
+    })?;
+    let home = shekyl_process::platform::current()
+        .service_parent
+        .ok_or_else(|| Refusal::Os {
+            step: "finding the tunnel's directory",
+            error: "Windows reported no ProgramData folder".to_owned(),
+        })?
+        .join(tunnel::HOME);
+    let config_file = home.join(shekyl_daemon_config::table_file_name(
+        tunnel::SERVICE,
+        network,
+    ));
+    Ok((
+        Plan::tunnel(network, exe.with_file_name(tunnel::PROGRAM), home),
         config_file,
     ))
 }
@@ -166,7 +211,10 @@ fn installed(
         Ok(report) => report,
         Err(failed) => {
             return Ended {
-                result: Err(failure(failed.refusal.code(), stopped(network, &failed))),
+                result: Err(failure(
+                    failed.refusal.code(),
+                    stopped(network, &failed, Command::ServiceDaemonRemove),
+                )),
                 status: EXIT_FAILED,
             }
         }
@@ -286,17 +334,107 @@ fn removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -
 }
 
 #[cfg(any(windows, test))]
+/// How the tunnel's install ended: `install` is its result, the key's
+/// fingerprint with it. The service is stopped, and what is left is the
+/// operator's: each step is a line of its own, whole, since some are run on
+/// the node's computer.
+fn tunnel_installed(
+    network: Network,
+    plan: &Plan,
+    config_file: &std::path::Path,
+    install: Result<(Report, String), Box<Failed>>,
+) -> Ended {
+    let (report, fingerprint) = match install {
+        Ok(installed) => installed,
+        Err(failed) => {
+            return Ended {
+                result: Err(failure(
+                    failed.refusal.code(),
+                    stopped(network, &failed, Command::ServiceTunnelRemove),
+                )),
+                status: EXIT_FAILED,
+            }
+        }
+    };
+    let mut lines = writable(&report);
+    lines.extend(moved_aside(&report));
+    lines.push(format!(
+        "The tunnel is installed as the service {}, and is stopped until it is set up. Its \
+         fingerprint is {fingerprint}.",
+        plan.name
+    ));
+    lines.push(format!(
+        "1. On the node, enroll it for the grants its programs need: {}",
+        Command::ClientAddFor {
+            fingerprint: &fingerprint,
+            ceiling: Ceiling::Chosen
+        }
+        .invocation(network)
+    ));
+    lines.push(format!(
+        "2. Save what `{}` prints on the node as a file in {}.",
+        Command::BundleShow.invocation(network),
+        plan.data_dir.display()
+    ));
+    lines.push(format!(
+        "3. Write its settings in {}: daemon-endpoint, daemon-bundle-file, listen-pipe = true \
+         and listen-pipe-account. Create each file there or copy it in, since a file moved in \
+         keeps its own access list, which the service cannot read.",
+        config_file.display()
+    ));
+    lines.push(format!(
+        "4. Start it, from an elevated PowerShell: Start-Service {}",
+        plan.name
+    ));
+    Ended {
+        result: Ok(lines.join("\n")),
+        status: 0,
+    }
+}
+
+#[cfg(any(windows, test))]
+/// How the tunnel's removal ended. Its enrollment is the node's, and stays
+/// there until the node's operator revokes it.
+fn tunnel_removed(plan: &Plan, data: bool, remove: Result<Option<Released>, Refusal>) -> Ended {
+    match remove {
+        Ok(released) => {
+            let service = match released {
+                None => format!("No service {} was registered.", plan.name),
+                Some(Released::Stopped) => format!("The service {} was removed.", plan.name),
+                Some(Released::Ended) => format!(
+                    "The service {} was removed. It did not stop within {} seconds, and its \
+                     process was ended.",
+                    plan.name,
+                    STOP_WITHIN.as_secs()
+                ),
+            };
+            let home = plan.data_dir.display();
+            let data = if data {
+                format!(
+                    "Its directory {home} went too, with its key: revoke its enrollment on the \
+                     node."
+                )
+            } else {
+                format!("Its directory {home}, with its key and settings, was kept.")
+            };
+            Ended {
+                result: Ok(format!("{service} {data}")),
+                status: 0,
+            }
+        }
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+#[cfg(any(windows, test))]
 /// What an install that stopped says. A service it left in place, or one
 /// already installed, is removed before an install runs again: the line
 /// that removes it is whole, its network named, since the removal is a run
 /// of its own (IG-Q87).
-fn stopped(network: Network, failed: &Failed) -> String {
+fn stopped(network: Network, failed: &Failed, remove: Command<'_>) -> String {
     let mut said = failed.to_string();
     if matches!(failed.refusal, Refusal::Installed(_)) || !failed.left.is_empty() {
-        said.push_str(&format!(
-            "\nRemove it with: {}",
-            Command::ServiceDaemonRemove.invocation(network)
-        ));
+        said.push_str(&format!("\nRemove it with: {}", remove.invocation(network)));
     }
     said
 }
