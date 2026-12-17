@@ -45,9 +45,8 @@
 //!   parameters: with `R = 3` and a latency of `1..=3`, the latest honest
 //!   inclusion is `h + 473` and the zone starts at `h + 498`. A deeper
 //!   reorg or a longer latency reaches it.
-//! - **The section budget is not modelled.** A filed bundle is included
-//!   after its latency whatever else is waiting. Inclusion is never refused
-//!   for lack of room, so a backlog near the budget is unexamined.
+//! - **The historical grid omits the section budget.** The separate
+//!   `--draw-capacity` run packs arrivals before updating visible counts.
 //! - **Common random numbers.** The same seeds drive dropout, lag, latency
 //!   and the loss roll in every cell. That makes differences between cells
 //!   sharp. The cells are therefore not independent samples, and they all
@@ -154,7 +153,7 @@ pub enum Fate {
     /// Admitted in block `at`, with `h < at ≤ h + W₂`. Its draws are
     /// visible to every block above `at`.
     Admitted { at: u64 },
-    /// The producer dropped out.
+    /// The producer dropped out, or had no targets in the capacity run.
     NeverFiled,
     /// Included after `h + W₂`: refused.
     Late,
@@ -369,7 +368,15 @@ pub fn run_epoch_observed(
     seed: u64,
     observe: &mut dyn FnMut(&BlockTrace<'_>),
 ) -> ProductionRun {
-    run_epochs_observed(1, pairs, dropout_permille, timing, seed, observe)
+    run_epochs_observed(1, pairs, dropout_permille, timing, seed, None, observe)
+}
+
+pub(crate) fn run_packed_epoch(
+    pairs: u32,
+    seed: u64,
+    sections: &mut crate::draw_capacity::Sections,
+) -> ProductionRun {
+    run_epochs_observed(1, pairs, 0, bar_timing(), seed, Some(sections), &mut |_| {})
 }
 
 /// [`run_epoch_observed`] across `epochs` settlement epochs.
@@ -383,12 +390,16 @@ fn run_epochs_observed(
     dropout_permille: u32,
     timing: Timing,
     seed: u64,
+    mut sections: Option<&mut crate::draw_capacity::Sections>,
     observe: &mut dyn FnMut(&BlockTrace<'_>),
 ) -> ProductionRun {
     assert!(epochs >= 1, "a run covers at least one epoch");
     let seb = SETTLEMENT_EPOCH_BLOCKS;
     let w2 = CHALLENGE_RESPONSE_BLOCKS;
-    assert!(pairs > 0, "a settlement epoch needs at least one pair");
+    assert!(
+        pairs > 0 || sections.is_some(),
+        "a settlement epoch needs at least one pair"
+    );
     assert!(dropout_permille <= 1000, "dropout is a share of blocks");
     assert!(
         timing.reorg_permille <= 1000,
@@ -438,7 +449,33 @@ fn run_epochs_observed(
         };
         // Bundles admitted in block `h − 1` are visible from `h`.
         if h > 0 {
-            for &block in &std::mem::take(&mut landing[(h - 1) as usize]) {
+            let mut arriving = std::mem::take(&mut landing[(h - 1) as usize]);
+            if let Some(packer) = &mut sections {
+                arriving.sort_unstable();
+                packer.begin_block();
+                arriving.retain(|&block| {
+                    let i = block as usize;
+                    let count = draws[i].len() as u32;
+                    if packer.try_add(block, count) {
+                        return true;
+                    }
+                    // At h we see the section from h - 1. A deferred bundle
+                    // still counts in flight until admission or window expiry.
+                    if h <= u64::from(block) + w2 {
+                        landing[h as usize].push(block);
+                        fates[i] = Fate::Admitted { at: h };
+                    } else {
+                        let old = fates[i].slot();
+                        fates[i] = Fate::Late;
+                        run.blocks_by_fate[old] -= 1;
+                        run.blocks_by_fate[Fate::Late.slot()] += 1;
+                        run.drawn_by_fate[old] -= u64::from(count);
+                        run.drawn_by_fate[Fate::Late.slot()] += u64::from(count);
+                    }
+                    false
+                });
+            }
+            for block in arriving {
                 let block_draws = &draws[block as usize];
                 if (block as u64) >= epoch_open {
                     visible.issue(block_draws);
@@ -505,7 +542,16 @@ fn run_epochs_observed(
             run.last_attempt_draws += u64::from(selected.attempts == DRAW_ATTEMPTS);
         }
 
-        let block_fate = fate(h, dropout_permille, &timing, rolls);
+        // SCS-P33: the producer files nothing without either kind of draw.
+        let block_fate = if count == 0
+            && sections
+                .as_ref()
+                .is_some_and(|s| !s.has_support(h as usize))
+        {
+            Fate::NeverFiled
+        } else {
+            fate(h, dropout_permille, &timing, rolls)
+        };
         if let Fate::Admitted { at } = block_fate {
             assert!(
                 h < at && at <= h + w2,
@@ -1061,7 +1107,7 @@ mod tests {
         let timing = Timing::bundle(0, Lag::Honest, 0);
         let (_one, first) = traced(D, 300, timing, 7);
         let mut second = Vec::new();
-        run_epochs_observed(2, D, 300, timing, 7, &mut |b| {
+        run_epochs_observed(2, D, 300, timing, 7, None, &mut |b| {
             second.push((b.h, b.shortfall, b.in_flight, b.carry_in, b.draws.len()));
         });
         assert_eq!(second.len() as u64, 2 * SEB);
@@ -1103,7 +1149,7 @@ mod tests {
     fn a_late_admission_from_the_epoch_before_does_not_shrink_the_new_shortfall() {
         let timing = Timing::bundle(0, Lag::Honest, 0);
         let mut rows = Vec::new();
-        run_epochs_observed(2, D, 0, timing, 11, &mut |b| {
+        run_epochs_observed(2, D, 0, timing, 11, None, &mut |b| {
             rows.push((b.h, b.shortfall, b.fate, b.draws.to_vec()));
         });
         // Only a block within `W₂` of the open can still be admitted after

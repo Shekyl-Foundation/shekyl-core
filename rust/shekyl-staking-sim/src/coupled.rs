@@ -131,6 +131,14 @@ impl Snapshot {
     }
 }
 
+/// A populated but unsampled band makes the network projection unknown.
+fn project_by_band(means: [Option<f64>; 3], counts: [u64; 3]) -> [Option<f64>; 3] {
+    std::array::from_fn(|i| match counts[i] {
+        0 => Some(0.),
+        n => means[i].map(|m| m * n as f64),
+    })
+}
+
 #[derive(Deserialize)]
 struct Series {
     economy: String,
@@ -373,6 +381,8 @@ struct Read {
     c_deep_u: f64,
     o_umx: f64,
     holders: [Option<f64>; 3],
+    /// Post-exit market pairs at network scale for `--draw-capacity`.
+    projected_market_pairs: Option<u64>,
     gross_yearly_return: Option<f64>,
     net_yearly_return: Option<f64>,
     bond_supply_fraction: Option<f64>,
@@ -468,20 +478,17 @@ fn population(
     let holders = std::array::from_fn(|i| {
         (o.samples[i] > 0).then(|| o.copies[i] as f64 / o.samples[i] as f64)
     });
-    let locked: Option<f64> = holders
-        .iter()
-        .zip(y.closed_shards_by_age)
-        .enumerate()
-        .map(|(b, (h, n))| {
-            if n == 0 {
-                Some(0.)
-            } else if shape != MarketBond::Flat {
-                (o.samples[b] > 0).then(|| o.collateral_by_band[b] / o.samples[b] as f64 * n as f64)
-            } else {
-                h.map(|m| m * n as f64 * BOND_FLOOR)
-            }
-        })
-        .sum();
+    let pairs = project_by_band(holders, y.closed_shards_by_age);
+    let projected_pairs: Option<f64> = pairs.into_iter().sum();
+    let collateral = if shape == MarketBond::Flat {
+        pairs.map(|count| count.map(|n| n * BOND_FLOOR))
+    } else {
+        let per_shard = std::array::from_fn(|b| {
+            (o.samples[b] > 0).then(|| o.collateral_by_band[b] / o.samples[b] as f64)
+        });
+        project_by_band(per_shard, y.closed_shards_by_age)
+    };
+    let locked: Option<f64> = collateral.into_iter().sum();
     let epochs_per_year = table().blocks_per_year as f64 / table().epoch_blocks as f64;
     let paid_collateral = if shape == MarketBond::Flat {
         o.posted as f64 * BOND_FLOOR
@@ -519,6 +526,7 @@ fn population(
         c_deep_u: r.committed_deep_under,
         o_umx: r.oldest_under_max,
         holders,
+        projected_market_pairs: projected_pairs.map(|n| n.round() as u64),
         gross_yearly_return: gross,
         net_yearly_return: net,
         bond_supply_fraction: locked.map(|v| v / y.supply()),
@@ -880,6 +888,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unsampled_band_is_zero_only_when_the_archive_has_no_shards_in_it() {
+        let means = [Some(2.5), None, Some(5.)];
+        assert_eq!(
+            project_by_band(means, [3, 0, 1]),
+            [Some(7.5), Some(0.), Some(5.)]
+        );
+        assert_eq!(
+            project_by_band(means, [3, 1, 1])
+                .into_iter()
+                .sum::<Option<f64>>(),
+            None
+        );
+    }
+
+    #[test]
     fn selected_cell_reports_the_requested_capital_cost_and_paired_seeds() {
         let args = ["A-honest", "inherited", "as-built", "1", "2", "0"].map(String::from);
         let json: serde_json::Value =
@@ -895,6 +918,15 @@ mod tests {
         assert_eq!(reads.len(), 2 * SEEDS.len());
         for read in reads {
             assert_eq!(read.get("new_posts"), Some(&serde_json::Value::Null));
+            let young = json["snapshot"]["closed_shards_by_age"][0]
+                .as_u64()
+                .unwrap();
+            assert_eq!(json["snapshot"]["closed_shards"], young);
+            let mean = read["holders"][0].as_f64().unwrap();
+            assert_eq!(
+                read["projected_market_pairs"],
+                (mean * young as f64).round() as u64
+            );
         }
         for (pair, seed) in reads.chunks_exact(2).zip(SEEDS) {
             assert_eq!(pair[0]["seed"], seed);

@@ -5989,6 +5989,30 @@ Each of these three rows lies within about 5 % of a regime edge in zone size.
 
 **Regenerated 2026-12-08** under `SHEKYL_PINNED_REGEN_DECISION="2026-12-08 §5.40: the maximum block weight (block_weight_max_bytes)"`: `stage2::tests::regen_stage2_narration_fixtures`, `esr10::tests::regen_esr10_narration_fixtures` and `eup4::tests::regen_eup4_narration_fixtures`, the slices the narration pin runs. Sustained growth at y20 carries 264.3 of 1 597.8 and ends at a long-term median of 3 990 K: under B40-1's 4 000 K ceiling, and below its 300 to 380 carried band. The jg-grid nightly slice did not move. The full grids named above, the baseline record, the growth trace and the economies nightly slice stay unregenerated.
 
+### 5.41 Draw demand and section capacity, 2026-12-17
+
+**Predictions before the run.** Reuse §5.18's honest filing with a 30-block margin, zero dropout and no reorg, drawing from a single epoch. With 324,000 market pairs and 100 complete trees I expect about 3.61 issued draws per market pair, some retries for space, a charge budget of 584 and a peak below the production ceiling of 5,247,545 bytes for references and bodies. The support roster should add 1,000 issued support draws without moving market issuance. At year 10 the inherited A-honest flat reference (as built, 32 floors, cost 1/16) should project more pairs than this control and raise mean section bytes. Even with all passes I expect some market pairs to receive fewer than three draws.
+
+**Method.** The coupled reader adds `projected_market_pairs` to each read. Multiply post-exit mean market holders in each age band by that band's real closed shard count and round the total once. An unsampled populated band leaves it unknown. Carry the seed, settlement and ceiling flags with the estimate. Only use settled, uncensored estimates for comparisons. This approximates a fixed drawable population. It does not reconstruct each pair's eligibility history.
+
+Run `shekyl-economics-sim --draw-capacity MARKET_PAIRS SUPPORT_TREES SEED`. The instrument takes counts that fit its 32-bit simulator and the production bondable bounds. These are explicit inputs, with no fixed 324,000-pair network limit. Each draw uses the production count and selection functions. The support stream uses production slots on a separate synthetic roster with closed history available. Blocks with no targets file nothing. Starting with §5.18's lag and latency, pack whole references oldest first under the production charge budget. Skip a reference that cannot fit and try it again until its response window closes. Only inclusion makes a draw visible to the next block. The historical grid retains its original unconstrained timing.
+
+This is the single-epoch case of the template walk. The tail drains without competition from adjacent epochs. The all-pass case measures encoded references plus the bodies their bitmaps require, outside transaction weight. It excludes transport framing, signing and verification time. Divide the epoch total including the drained tail by the source epoch's 10,000 blocks for mean bytes. The peak is one inclusion block. The bound is the production worst case for the input sizes, not a traffic forecast.
+
+**Settlement.** `market.issued_hist` counts pairs issued zero, one, two and at least three draws. Zero yields no row. One or two yield `NonObservation`, no serve credit or pay, and no miss in the failure window. `unpaid_reads` counts those draws. At three or more the chain selects three to judge. Two passes suffice. Extra draws still cost service. Support draws consume section bytes but never pay a market holder.
+
+**Control results.** At 324,000 pairs and 100 support trees, seeds 1 through 8 averaged 3.61048 issued per pair. Each source block drew 116.98 on average and at most 172. A section admitted up to 584 market draws. There were 102–129 deferrals per run and no expiries. Mean bytes per source block ranged from 166,780 to 166,905. The largest section was 831,812 bytes against a 5,247,545-byte bound. All 1,000 support slots were issued. Removing the roster on seed 1 left the full market trace summary unchanged and reduced total bytes by 1,397,940. The control predictions held. Even with every bundle included, 1,285–1,451 pairs were short, leaving 2,309–2,593 unpaid reads.
+
+**Coupled results.** From `2ca44dfcb8` with these instruments, run `shekyl-staking-sim --coupled A-honest inherited as-built 10 32 0.0625` (rolling value-ranked control). Sample purse 300.102692 SKL per epoch, digest prefix `f4d77928ba59`. Both starts settled below the ceiling with the same projected market population in each seed. Feed each distinct pair count and its seed to the capacity run with six support trees. All 60 support draws were issued in each run.
+
+| Seed | Market pairs | Mean draws per source block | Peak issued per section / charge budget | Pairs below three | Mean bytes per source block | Peak bytes / bound |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1592594996 | 1,202,955 | 434.37 | 2,165 / 2,166 | 5,011 | 610,157 | 3,037,869 / 4,831,202 |
+| 286331153 | 1,191,462 | 430.19 | 2,146 / 2,146 | 5,113 | 604,307 | 3,011,323 / 4,803,259 |
+| 572662306 | 1,306,394 | 471.52 | 2,351 / 2,352 | 5,754 | 662,050 | 3,297,734 / 5,091,067 |
+
+The population, mean-byte and short-pair predictions held. Every market draw was issued. Pairs below three still accounted for 8,998–10,307 unpaid reads per epoch. The shorter support roster explains why the byte ceiling can fall while market load rises. The results measure demand for the current encoding. They do not establish a sustainable link rate, derive the block-weight limit or predict the effect of changing fees and serving costs on the population.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
