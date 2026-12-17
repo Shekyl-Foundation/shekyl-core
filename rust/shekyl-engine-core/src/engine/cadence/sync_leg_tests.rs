@@ -442,3 +442,50 @@ async fn a_close_mid_pass_keeps_every_finished_chunk() {
     );
     reopened.release().await;
 }
+
+/// A rescan asked for during a long catch-up does not wait for its end: the
+/// pass stops before its next chunk, and the rescan resets and scans. Held
+/// in the third chunk, the only scan that can get there is the rescan's
+/// own, so the request is no longer waiting. Red edit: never read
+/// `rescan_asked` between chunks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rescan_during_a_pass_runs_before_its_next_chunk() {
+    let chunk = SCAN_CHUNK_BLOCKS.to_raw();
+    let count = 3 * chunk;
+    let mut rig = Rig::new(&linear_chain(count)).await;
+    let port = rig.engine.read().await.scanner.port().clone();
+    let first = rig.daemon.hold_block_fetch_at(chunk / 2);
+    rig.advance(count).await;
+    within("the pass reaching its first chunk", first.reached()).await;
+
+    let rescan = tokio::spawn({
+        let engine = Arc::clone(&rig.engine);
+        async move { Engine::rescan_from_floor(&engine).await }
+    });
+    within("the rescan being asked for", async {
+        while !port.rescan_asked() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    let third = rig.daemon.hold_block_fetch_at(2 * chunk + chunk / 2);
+    first.release();
+    within("a scan reaching the third chunk", third.reached()).await;
+    assert!(
+        !port.rescan_asked(),
+        "the pass ran on into its third chunk with a rescan waiting"
+    );
+
+    third.release();
+    let summary = within("the rescan", rescan)
+        .await
+        .expect("the rescan task")
+        .expect("the rescan ends at the tip");
+    assert_eq!(
+        summary.blocks_processed, count,
+        "the rescan reports its own scan: {summary:?}"
+    );
+    assert_eq!(rig.wallet_count().await, count);
+    rig.stop_leg().await;
+}
