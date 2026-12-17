@@ -24,14 +24,11 @@ The bond to hold an archival shard is small next to what a seat earns, and a sla
 | `r_market` counts only holders with serve credit. A bond that does not serve earns nothing and dilutes nobody. | `consensus_state.rs::as_of_e_served_work`; test `bonded_without_serve_credit_not_in_r_market` |
 | The operator's selection list ranks shards by the bonded count and shows the served count beside it. | `shard_coverage.rs`; `ARCHIVAL_SHARD_SELECTION_LIST.md` SL-D4, SL-D5 |
 
-## 3. The phantom, withdrawn
+## 3. A non-serving bond can divert entry
 
-Claude first framed the exposure as a "phantom": someone who bonds a shard and serves nothing. Rick asked what the point of that would be. On reading the code, there is none.
+**Superseded 2026-12-17.** The earlier dismissal of the “phantom” considered only payment. A bond that never serves earns no reward and contributes no served work to dilute honest pay.
 
-- It earns nothing and takes nothing from honest holders, because payment is on served work.
-- Its one effect is on the selection list's hint, and SL-D5 already ruled on that: bonding without serving degrades the hint and enriches anyone who reads the served column. The attack defeats itself as long as payment stays on the serve gate.
-
-The phantom is not the adversary to size the bond against.
+Entry uses a different count. SL-D5 lets an operator compare bonded and served holders. The SL-D9 wallet draws on bonded holders alone, so an idle bond lowers the probability of new stake reaching that shard. Section 9 measures this diversion and tests a wallet-side alternative. Admission and reward eligibility stay unchanged.
 
 ## 4. What the bond is for, in the design's words
 
