@@ -6370,21 +6370,17 @@ At the same reference capital and cost, B as built went from zero deep undercove
 
 The close-height and lock-age correction changed all six inherited year-10 4/4 churn readings relative to `312f4d994f`. The flat four-epoch term still applies four epochs at every age.
 
-**When the measurements are taken (verified 2026-12-16).** In
-`scenarios.rs`, the coupled observer counts holders and samples coverage
-after portfolio selection and before voluntary exits. The reported
-`c_deep_u` averages those samples. The oldest-band maximum (`o_umx`) and
-the age-churn margin can miss a shortfall between an exit and the next
-epoch's portfolio selection. Bonded population and sole-source shard-epochs
-are measured after exits. For the four incidents, `coupled_domains.rs`
-starts with the final post-exit holdings and counts independent copies
-with the affected operators offline, before any recovery. The reported
-provider-outage shortfall therefore includes the immediate loss of copies.
-The windowed-extrema correction remains in [FOLLOWUPS](../FOLLOWUPS.md).
+**Sampling in the archived December 8 run.** Its `c_deep_u` was the mean
+of pre-exit deep undercoverage. Its oldest-band peaks could miss a gap
+between an exit and re-entry. The four incident forks already started from
+the final post-exit holdings and counted independent copies immediately
+after the event. The corrected reader samples market holdings after exits
+and includes the shock instant in coverage extrema. The dated predictions
+and comparison are in [the staking sim record](STAKER_ARCHIVAL_SIM.md#market-coverage-sampling-for-bond-sizing).
 
 **Block-limit integration.** After #1724 merged into `dev` at `32603ffcaa`, all twelve 135-year economy runs reproduced the 108-row writer table byte for byte with the 4,000,000-byte limit from #1781. This includes all 36 A-stuffed snapshots. The reader reproduced the 216 published JSON lines byte for byte on that base. Both five-seed abstract-purse controls passed.
 
-**Reproduction and experiments.** From the Rust workspace, the no-argument reader and `--coupled` run the fixed production matrix. Selecting a row runs the same sampler, settlement and paired seeds. Supply a custom floor count and optionally a single cost fraction. Omitting the cost fraction keeps all eleven costs. The full 216-line JSONL SHA-256 is `ccfb70c74495168d49372b7be55b48e3ece4e16027723269911b7692d5461440`.
+**Reproduction and experiments.** Use the merged reader at `75182c5152` to reproduce the archived December 8 digest. From the Rust workspace, the no-argument reader and `--coupled` run the fixed production matrix. Selecting a row runs the same sampler, settlement and paired seeds. Supply a custom floor count and optionally a single cost fraction. Omitting the cost fraction keeps all eleven costs. The full 216-line JSONL SHA-256 is `ccfb70c74495168d49372b7be55b48e3ece4e16027723269911b7692d5461440`.
 
 ```sh
 cargo build --locked --release -p shekyl-staking-sim

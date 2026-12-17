@@ -238,13 +238,22 @@ impl<'a> Observer<'a> {
             s.consensus_age_milli = Some(self.y.reward_age(s.age, clock.epoch_blocks));
         }
     }
-    pub(crate) fn observe(&mut self, ep: usize, cfg: &SimConfig, world: &World, eval: &RewardEval) {
+    pub(crate) fn observe(
+        &mut self,
+        ep: usize,
+        cfg: &SimConfig,
+        world: &World,
+        eval: &RewardEval,
+        end_counts: &[usize],
+    ) {
         if ep + cfg.churn_window < cfg.epochs {
             return;
         }
 
         self.rewards += eval.rewards.iter().sum::<f64>();
-        for (s, &n) in world.shards.iter().zip(&eval.r) {
+        self.at_ceiling |= eval.r.contains(&world.actors.len());
+        self.posted += eval.r.iter().sum::<usize>();
+        for (s, &n) in world.shards.iter().zip(end_counts) {
             let depth = (s.age * self.by_depth.len() as f64) as usize;
             self.depth_samples[depth] += 1;
             self.by_depth[depth] +=
@@ -252,7 +261,6 @@ impl<'a> Observer<'a> {
             let b = self.y.band(s.age);
             self.samples[b] += 1;
             self.copies[b] += n;
-            self.posted += n;
             self.at_ceiling |= n == world.actors.len();
         }
     }
@@ -424,7 +432,7 @@ fn population(
                 .iter()
                 .sum::<f64>()
                 / c.churn_window as f64,
-        bond_capital_deployed_fraction: o.posted as f64
+        bond_capital_deployed_fraction: o.copies.iter().sum::<usize>() as f64
             / ((c.churn_window * c.n_actors) as f64 * capital as f64),
         domains: o.domains,
     }
@@ -593,6 +601,7 @@ struct Report<'a> {
     zone: &'a str,
     emission_share_arm: &'a str,
     snapshot: &'a Snapshot,
+    coverage_population: &'static str,
     real_purse: f64,
     sample_purse: f64,
     deep_under_coverage_bar: f64,
@@ -609,6 +618,7 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64]) -> String {
         zone: &s.zone,
         emission_share_arm: &s.emission_share_arm,
         snapshot: y,
+        coverage_population: "market holders only",
         real_purse: y.purse(),
         sample_purse: y.per_shard() * baseline().n_shard as f64,
         deep_under_coverage_bar: COVERED_BAR,

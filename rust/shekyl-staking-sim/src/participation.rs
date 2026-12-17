@@ -219,7 +219,7 @@ pub fn process_exits(
     reservation_mult: f64,
     flow_cost_fiat: bool,
     token_price: f64,
-) {
+) -> usize {
     let n = world.actors.len();
     let mut to_exit: Vec<usize> = Vec::new();
     for a in 0..n {
@@ -248,10 +248,12 @@ pub fn process_exits(
             world.below_streak[a] = 0;
         }
     }
+    let count = to_exit.len();
     for a in to_exit {
         let bond = committed_bond_capital(world, a, ap);
         world.release_exit(a, bond, ap.exit_cooldown_epochs);
     }
+    count
 }
 
 /// Count of currently-active actors holding at least one deep shard with a posted bond

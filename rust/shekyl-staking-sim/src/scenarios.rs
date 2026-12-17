@@ -10,9 +10,7 @@
 use crate::agent::{run_epoch, AgentParams, BondScope, CarryShape};
 use crate::audit::{challenge_needed, deterrence_threshold, read_prob};
 use crate::fingerprint::{force_deep_portfolio, Ta1Metrics, Ta1Recorder, SEB_DEFAULT};
-use crate::metrics::{
-    churn_rate, coverage, coverage_with_r, CoverageMetrics, TargetParams, N_BANDS,
-};
+use crate::metrics::{churn_rate, coverage, CoverageMetrics, TargetParams, N_BANDS};
 use crate::model::{
     r_target, Actor, Shard, World, AGE_WEIGHT, BOND_FLOOR, RELEASE_COOLDOWN_EPOCHS,
 };
@@ -392,6 +390,7 @@ pub struct ScenarioResult {
     pub cap: f64,
     pub n_actors: usize,
     pub whale: bool,
+    /// The paid portfolio of the final epoch, before voluntary exits.
     pub final_metrics: CoverageMetrics,
     pub churn: f64,
     /// Churn rate restricted to the deepest age band (L9: the duration knob's target).
@@ -406,6 +405,11 @@ pub struct ScenarioResult {
     /// age-scaled duration is direct necessity. At surplus this is ≈0 by construction
     /// (slack backfills), so it only discriminates at the lean equilibrium.
     pub oldest_under_max: f64,
+    /// Mid-epoch observations retained for the two historical L11/L13 controls.
+    #[cfg(test)]
+    pub pre_exit_oldest_under_max: f64,
+    #[cfg(test)]
+    pub pre_exit_deep_under: f64,
     /// Variance of oldest-band `frac_under` over the churn window (oscillation amplitude).
     pub oldest_under_var: f64,
     /// **Serving** (retrieval-coverage) deep under-target fraction, windowed mean — the
@@ -599,9 +603,10 @@ pub struct ScenarioResult {
     /// Max single-actor share, peak over the churn window (conservative spread read).
     pub max_actor_share_window: f64,
     pub claims: SubClaims,
-    /// Compact time series for the four headline quantities (per epoch).
+    /// Coverage at epoch end. Each epoch contributes one observation to the mean.
     pub series_frac_under: Vec<f64>,
     pub series_deep_frac_under: Vec<f64>,
+    /// Concentration and portfolio changes at the paid portfolio.
     pub series_gini_actor: Vec<f64>,
     pub series_changes: Vec<usize>,
     /// T-A1 F1 fingerprint metrics when `ta1_model` is enabled.
@@ -857,6 +862,94 @@ fn retrieval_uptime(cfg: &SimConfig) -> f64 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MarketSample {
+    all_under: f64,
+    deep_under: f64,
+    serving_deep_under: f64,
+    oldest_under: f64,
+    serving_oldest_under: f64,
+    deep_oldest_serving_under: f64,
+    oldest_min: usize,
+    oldest_serving_min: usize,
+    bonded: usize,
+    largest_actor_share: f64,
+    freeze_harm_co: f64,
+}
+
+impl MarketSample {
+    fn capture(
+        world: &World,
+        cfg: &SimConfig,
+        ap: &AgentParams,
+        committed: &[usize],
+        serving: &[usize],
+    ) -> Self {
+        let mut all_under = 0;
+        let mut deep = 0;
+        let mut deep_under = 0;
+        let mut serving_deep_under = 0;
+        let mut oldest = 0;
+        let mut oldest_under = 0;
+        let mut serving_oldest_under = 0;
+        let mut oldest_deep = 0;
+        let mut deep_oldest_serving_under = 0;
+        let mut oldest_min = None;
+        let mut oldest_serving_min = None;
+        let oldest_lo = (N_BANDS - 1) as f64 / N_BANDS as f64;
+        for ((shard, &held), &seated) in world.shards.iter().zip(committed).zip(serving) {
+            let target = r_target(shard.age, cfg.r_target_hot, cfg.r_target_deep);
+            let under = usize::from(held < target);
+            let serving_under = usize::from(seated < target);
+            all_under += under;
+            if shard.age >= oldest_lo {
+                oldest += 1;
+                oldest_under += under;
+                serving_oldest_under += serving_under;
+            }
+            if shard.is_deep(cfg.deep_threshold) {
+                deep += 1;
+                deep_under += under;
+                serving_deep_under += serving_under;
+                if shard.age >= oldest_lo {
+                    oldest_deep += 1;
+                    deep_oldest_serving_under += serving_under;
+                    oldest_min = Some(held.min(oldest_min.unwrap_or(held)));
+                    oldest_serving_min = Some(seated.min(oldest_serving_min.unwrap_or(seated)));
+                }
+            }
+        }
+        let fraction = |part: usize, total: usize| part as f64 / total.max(1) as f64;
+        let total: usize = committed.iter().sum();
+        let largest = (0..world.actors.len())
+            .map(|a| world.actor_shard_count(a))
+            .max()
+            .unwrap_or(0);
+        let frozen: f64 = (0..world.actors.len())
+            .filter(|&a| world.active[a])
+            .map(|a| world.frozen_capital(a))
+            .sum();
+        let serving_deep_under = fraction(serving_deep_under, deep);
+        Self {
+            all_under: fraction(all_under, world.shards.len()),
+            deep_under: fraction(deep_under, deep),
+            serving_deep_under,
+            oldest_under: fraction(oldest_under, oldest),
+            serving_oldest_under: fraction(serving_oldest_under, oldest),
+            deep_oldest_serving_under: fraction(deep_oldest_serving_under, oldest_deep),
+            oldest_min: oldest_min.unwrap_or(0),
+            oldest_serving_min: oldest_serving_min.unwrap_or(0),
+            bonded: bonded_active_count(world, ap),
+            largest_actor_share: fraction(largest, total),
+            freeze_harm_co: if frozen > 1e-9 {
+                serving_deep_under
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
 pub fn run_sim(cfg: &SimConfig) -> ScenarioResult {
     run_observed(cfg, None)
 }
@@ -925,6 +1018,13 @@ pub(crate) fn run_observed(
     // Oldest-band coverage oscillation (L9 necessity): the per-epoch under-target fraction
     // of the deepest band. Abandonment (above) is benign if this stays at 0.
     let mut series_old_under = Vec::with_capacity(cfg.epochs);
+    let mut series_oldest_peak = Vec::with_capacity(cfg.epochs);
+    #[cfg(test)]
+    let mut pre_exit_deep = Vec::with_capacity(cfg.epochs);
+    #[cfg(test)]
+    let mut pre_exit_oldest = Vec::with_capacity(cfg.epochs);
+    let mut series_bonded_trough = Vec::with_capacity(cfg.epochs);
+    let mut bonded_active_peak = 0usize;
     // L10 serving (retrieval-coverage) view: deep under-target and oldest-band under per
     // epoch, computed against seated replicas only (`serving_replication`). Identical to
     // the committed series when `fetch_latency == 0`.
@@ -1082,6 +1182,7 @@ pub(crate) fn run_observed(
         // active set.
         let shock_now = cfg.shock_at > 0
             && (ep == cfg.shock_at || (cfg.aftershock_at > 0 && ep == cfg.aftershock_at));
+        let mut at_shock = None;
         if shock_now {
             tok_price *= cfg.shock_price_mult;
             rho_shock = cfg.shock_rho_mult;
@@ -1151,6 +1252,13 @@ pub(crate) fn run_observed(
                 || cfg.shock_exit_top_deep > 0.0
             {
                 let sr = world.serving_replication();
+                at_shock = Some(MarketSample::capture(
+                    &world,
+                    cfg,
+                    &ap,
+                    &world.replication(),
+                    &sr,
+                ));
                 let ev = ext_scan.scan(&world, &sr, cfg);
                 deep_extinct_total += ev.market;
                 shock_deep_extinct += ev.market;
@@ -1227,35 +1335,18 @@ pub(crate) fn run_observed(
             price
         };
         last_metrics = coverage(&world, &last_eval, &tp);
-        if let Some(o) = observer.as_deref_mut() {
-            o.observe(ep, cfg, &world, &last_eval);
+        #[cfg(test)]
+        {
+            pre_exit_deep.push(last_metrics.deep_frac_under_target);
+            pre_exit_oldest.push(last_metrics.bands.last().map_or(0.0, |b| b.frac_under));
         }
-
-        series_frac_under.push(last_metrics.frac_under_target);
-        series_deep_frac_under.push(last_metrics.deep_frac_under_target);
         series_gini_actor.push(last_metrics.gini_actor);
-        series_max_actor_share.push(last_metrics.max_actor_share);
         series_changes.push(changes);
-        series_old_under.push(
-            last_metrics
-                .bands
-                .last()
-                .map(|b| b.frac_under)
-                .unwrap_or(0.0),
-        );
 
         // L10 serving view: recompute coverage against seated replicas only. Free of
         // extra simulation cost (just a second pass over holdings/inflight).
         let serving_r = world.serving_replication();
-        let serving_metrics = coverage_with_r(&world, &serving_r, &last_eval.pseudonyms, &tp);
-        series_serving_deep_under.push(serving_metrics.deep_frac_under_target);
-        series_serving_old_under.push(
-            serving_metrics
-                .bands
-                .last()
-                .map(|b| b.frac_under)
-                .unwrap_or(0.0),
-        );
+        let before_exit = MarketSample::capture(&world, cfg, &ap, &last_eval.r, &serving_r);
 
         // L18 release-cooldown freeze diagnostics + oldest-band +1-margin read. Computed
         // over the mid-epoch serving view (`serving_r`); the freeze metrics are exactly 0
@@ -1277,33 +1368,15 @@ pub(crate) fn run_observed(
                 0.0
             });
 
-            let any_frozen = frozen_total > 1e-9;
-            let oldest_lo_now = (N_BANDS - 1) as f64 / N_BANDS as f64;
-            let committed_r = world.replication();
             let mut deep_n = 0usize;
-            let mut harm_co = 0usize;
             let mut harm_causal = 0usize;
-            let mut oldest_min_serving = i64::MAX;
-            let mut oldest_min_committed = i64::MAX;
-            #[allow(clippy::needless_range_loop)]
-            for s in 0..world.shards.len() {
-                let age = world.shards[s].age;
-                if age < cfg.deep_threshold {
+            for (s, (shard, &seated)) in world.shards.iter().zip(&serving_r).enumerate() {
+                if !shard.is_deep(cfg.deep_threshold) {
                     continue;
                 }
                 deep_n += 1;
-                let tgt = r_target(age, cfg.r_target_hot, cfg.r_target_deep);
-                let under = (serving_r[s] as i64) < tgt as i64;
-                if age >= oldest_lo_now {
-                    oldest_min_serving = oldest_min_serving.min(serving_r[s] as i64);
-                    oldest_min_committed = oldest_min_committed.min(committed_r[s] as i64);
-                }
-                if !under {
+                if seated >= r_target(shard.age, cfg.r_target_hot, cfg.r_target_deep) {
                     continue;
-                }
-                // Co-occurrence (upper bound): any system-wide freeze present.
-                if any_frozen {
-                    harm_co += 1;
                 }
                 // Causal (lower bound): a willing-and-able archiver the freeze blocks —
                 // active, holds ≥ one floor of frozen capital, has spare storage, and is
@@ -1318,18 +1391,7 @@ pub(crate) fn run_observed(
                 }
             }
             let dn = deep_n.max(1) as f64;
-            series_freeze_harm_co.push(harm_co as f64 / dn);
             series_freeze_harm_causal.push(harm_causal as f64 / dn);
-            series_oldest_min_serving_r.push(if oldest_min_serving == i64::MAX {
-                0
-            } else {
-                oldest_min_serving
-            });
-            series_oldest_min_committed_r.push(if oldest_min_committed == i64::MAX {
-                0
-            } else {
-                oldest_min_committed
-            });
         }
 
         // swan-2 / W1: per-epoch wipe-out scan — a deep shard whose serving market
@@ -1406,44 +1468,6 @@ pub(crate) fn run_observed(
             series_dur_avail_deep.push(1.0);
         }
 
-        // L12 bootstrap deep coverage: serving deep under-target, computed inline over
-        // deep shards to avoid a third full coverage pass. The oldest band (top
-        // 1/N_BANDS of the age range) is resolved separately to test whether the
-        // residual concentrates in the irreplaceable tail (P3 / L13#2).
-        let oldest_lo = (N_BANDS - 1) as f64 / N_BANDS as f64;
-        let mut deep_n = 0usize;
-        let mut deep_under = 0usize;
-        let mut old_n = 0usize;
-        let mut old_under = 0usize;
-        #[allow(clippy::needless_range_loop)]
-        for s in 0..world.shards.len() {
-            let age = world.shards[s].age;
-            if age >= cfg.deep_threshold {
-                deep_n += 1;
-                let tgt = r_target(age, cfg.r_target_hot, cfg.r_target_deep);
-                let under = serving_r[s] < tgt;
-                if under {
-                    deep_under += 1;
-                }
-                if age >= oldest_lo {
-                    old_n += 1;
-                    if under {
-                        old_under += 1;
-                    }
-                }
-            }
-        }
-        series_boot_deep_under.push(if deep_n > 0 {
-            deep_under as f64 / deep_n as f64
-        } else {
-            0.0
-        });
-        series_boot_oldest_under.push(if old_n > 0 {
-            old_under as f64 / old_n as f64
-        } else {
-            0.0
-        });
-
         // L11 exit: active actors whose realized APR sits below their reservation (or
         // who hold no bond) for `patience` consecutive epochs leave and drop their
         // holdings. Realized rewards come from the just-computed `last_eval`. Inert when
@@ -1454,8 +1478,9 @@ pub(crate) fn run_observed(
         // End-of-epoch serving view: refreshed after exits when endogenous (the only
         // path that changes holdings between here and epoch end), otherwise the
         // mid-epoch view is still current.
+        let mut exit_count = 0;
         let serving_end = if cfg.endogenous {
-            process_exits(
+            exit_count = process_exits(
                 &mut world,
                 &last_eval,
                 &ap,
@@ -1493,10 +1518,52 @@ pub(crate) fn run_observed(
         sole_source_shard_epochs += ss_open_now;
         sole_source_max_window = sole_source_max_window.max(ss_max_now);
         series_active.push(world.active.iter().filter(|&&x| x).count());
-        let bonded = bonded_active_count(&world, &ap);
-        series_bonded_active.push(bonded);
+        // Count each epoch once for means. Extrema include the instant a shock
+        // removes holders, the serving portfolio, and what voluntary exits leave.
+        let end_counts = (exit_count > 0).then(|| world.replication());
+        let end = end_counts.as_ref().map_or(before_exit, |counts| {
+            MarketSample::capture(&world, cfg, &ap, counts, &serving_end)
+        });
+        let shock = at_shock.unwrap_or(before_exit);
+        let high =
+            |read: fn(MarketSample) -> f64| read(shock).max(read(before_exit)).max(read(end));
+        series_frac_under.push(end.all_under);
+        series_deep_frac_under.push(end.deep_under);
+        series_serving_deep_under.push(end.serving_deep_under);
+        series_old_under.push(end.oldest_under);
+        series_oldest_peak.push(high(|s| s.oldest_under));
+        series_serving_old_under.push(high(|s| s.serving_oldest_under));
+        series_boot_deep_under.push(high(|s| s.serving_deep_under));
+        series_boot_oldest_under.push(high(|s| s.deep_oldest_serving_under));
+        series_max_actor_share.push(high(|s| s.largest_actor_share));
+        series_freeze_harm_co.push(high(|s| s.freeze_harm_co));
+        series_oldest_min_committed_r.push(
+            shock
+                .oldest_min
+                .min(before_exit.oldest_min)
+                .min(end.oldest_min),
+        );
+        series_oldest_min_serving_r.push(
+            shock
+                .oldest_serving_min
+                .min(before_exit.oldest_serving_min)
+                .min(end.oldest_serving_min),
+        );
+        series_bonded_active.push(end.bonded);
+        series_bonded_trough.push(shock.bonded.min(before_exit.bonded).min(end.bonded));
+        bonded_active_peak = bonded_active_peak
+            .max(shock.bonded)
+            .max(before_exit.bonded)
+            .max(end.bonded);
         if let Some(o) = observer.as_deref_mut() {
-            o.end_epoch(ep, cfg, bonded, &world);
+            o.observe(
+                ep,
+                cfg,
+                &world,
+                &last_eval,
+                end_counts.as_deref().unwrap_or(&last_eval.r),
+            );
+            o.end_epoch(ep, cfg, end.bonded, &world);
         }
 
         // L13: record the realized purse and refresh the feedback signal. The signal is an
@@ -1507,7 +1574,7 @@ pub(crate) fn run_observed(
         // rate-limited entry and hysteretic exit — lets the population bleed back down and
         // oscillate; the EMA holds the response across the few epochs entry needs to
         // rebuild. λ=0.25 ⇒ ~4-epoch trust horizon. Drives next epoch's servo + coupling.
-        signal = 0.75 * signal + 0.25 * serving_metrics.deep_frac_under_target;
+        signal = 0.75 * signal + 0.25 * before_exit.serving_deep_under;
         series_fee_budget.push(rp.budget);
 
         if let Some(ref mut rec) = ta1 {
@@ -1540,7 +1607,10 @@ pub(crate) fn run_observed(
     // under-target fraction. This is the L9 *necessity* metric (abandonment turning into
     // coverage gaps), distinct from the abandonment rate above.
     let ou_window = &series_old_under[series_old_under.len() - w..];
-    let oldest_under_max = ou_window.iter().copied().fold(0.0_f64, f64::max);
+    let oldest_under_max = series_oldest_peak[oc_start..]
+        .iter()
+        .copied()
+        .fold(0.0_f64, f64::max);
     let oldest_under_var = if w > 0 {
         let mean = ou_window.iter().sum::<f64>() / w as f64;
         ou_window.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / w as f64
@@ -1723,7 +1793,7 @@ pub(crate) fn run_observed(
         .iter()
         .copied()
         .fold(0.0_f64, f64::max);
-    let bonded_active_peak = series_bonded_active.iter().copied().max().unwrap_or(0) as f64;
+    let bonded_active_peak = bonded_active_peak as f64;
     // L13 fee-era aggregates. `fee_budget_end` is the realized purse averaged over the
     // steady read window — how far the subsidy decayed and how much the adaptive servo
     // topped it up (≈`budget_ceiling` ⇒ the fee market is saturated). A windowed mean, not
@@ -1739,7 +1809,7 @@ pub(crate) fn run_observed(
         cfg.budget
     };
     let half = series_serving_deep_under.len() / 2;
-    let fee_deep_under_peak = series_serving_deep_under[half..]
+    let fee_deep_under_peak = series_boot_deep_under[half..]
         .iter()
         .copied()
         .fold(0.0_f64, f64::max);
@@ -1751,14 +1821,19 @@ pub(crate) fn run_observed(
     let (shock_deep_under_peak, shock_recovery_epochs, shock_bonded_trough) =
         if cfg.shock_at > 0 && cfg.shock_at < series_serving_deep_under.len() {
             let post = &series_serving_deep_under[cfg.shock_at..];
-            let peak = post.iter().copied().fold(0.0_f64, f64::max);
-            let last_breach = post.iter().rposition(|&v| v >= 0.10);
+            let peak = series_boot_deep_under[cfg.shock_at..]
+                .iter()
+                .copied()
+                .fold(0.0_f64, f64::max);
+            let last_breach = series_boot_deep_under[cfg.shock_at..]
+                .iter()
+                .rposition(|&v| v >= 0.10);
             let recovery = match last_breach {
                 None => 0.0,
-                Some(i) if i + 1 == post.len() => -1.0,
+                Some(_) if post.last().is_some_and(|&v| v >= 0.10) => -1.0,
                 Some(i) => (i + 1) as f64,
             };
-            let trough = series_bonded_active[cfg.shock_at..]
+            let trough = series_bonded_trough[cfg.shock_at..]
                 .iter()
                 .copied()
                 .min()
@@ -1831,6 +1906,13 @@ pub(crate) fn run_observed(
         churn,
         oldest_churn,
         oldest_under_max,
+        #[cfg(test)]
+        pre_exit_oldest_under_max: pre_exit_oldest[oc_start..]
+            .iter()
+            .copied()
+            .fold(0.0, f64::max),
+        #[cfg(test)]
+        pre_exit_deep_under: pre_exit_deep[oc_start..].iter().sum::<f64>() / w.max(1) as f64,
         oldest_under_var,
         serving_deep_under,
         serving_oldest_under_max,
