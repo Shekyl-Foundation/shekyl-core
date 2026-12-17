@@ -15,6 +15,7 @@
 //! goes to its log file too.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 
 use shekyl_daemon_config::Platform;
@@ -35,6 +36,12 @@ pub const EXIT_OK: u8 = 0;
 pub const EXIT_FAILED: u8 = 1;
 /// The exit status of a run whose configuration was refused.
 pub const EXIT_REFUSED: u8 = 2;
+
+/// One line on a standard stream. A stream that takes no more, closed or
+/// never there, ends nothing: what a run does is not undone by who reads it.
+fn tell(stream: &mut dyn Write, line: &str) {
+    drop(writeln!(stream, "{line}"));
+}
 
 /// Who started this run: the stops it takes, where it says why it did not
 /// start, and whom it tells that it runs.
@@ -86,7 +93,7 @@ impl Starter {
     /// Why this run ends, before its logger runs.
     fn say(&self, lines: &[String]) {
         for line in lines {
-            eprintln!("{line}");
+            tell(&mut std::io::stderr(), line);
         }
         if let Some(log) = &self.log {
             // A log that cannot be opened is left unwritten: there is
@@ -121,39 +128,40 @@ pub fn sequence(args: Vec<OsString>, platform: &Platform, starter: &Starter) -> 
     };
     match action {
         Action::Help => {
-            print!(
-                "{}",
-                shekyl_options::help(
-                    &TABLE,
-                    PROGRAM,
-                    shekyl_version::RELEASE_NAME,
-                    shekyl_version::VERSION_FULL,
-                    "Serves a node's RPC to this host's consumers over the RPC channel.",
-                )
+            let help = shekyl_options::help(
+                &TABLE,
+                PROGRAM,
+                shekyl_version::RELEASE_NAME,
+                shekyl_version::VERSION_FULL,
+                "Serves a node's RPC to this host's consumers over the RPC channel.",
             );
+            tell(&mut std::io::stdout(), help.trim_end());
             EXIT_OK
         }
         Action::Version => {
-            println!(
-                "Shekyl '{}' (v{}, protocol {})\nOS: {} {}",
-                shekyl_version::RELEASE_NAME,
-                shekyl_version::VERSION_FULL,
-                shekyl_version::PROTOCOL_VERSION,
-                std::env::consts::OS,
-                std::env::consts::ARCH
+            tell(
+                &mut std::io::stdout(),
+                &format!(
+                    "Shekyl '{}' (v{}, protocol {})\nOS: {} {}",
+                    shekyl_version::RELEASE_NAME,
+                    shekyl_version::VERSION_FULL,
+                    shekyl_version::PROTOCOL_VERSION,
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                ),
             );
             EXIT_OK
         }
         Action::KeyCreate(path) => match create_client_key(&path) {
             Ok(key) => {
-                println!("{}", fingerprint_hex(key.public()));
+                tell(&mut std::io::stdout(), &fingerprint_hex(key.public()));
                 EXIT_OK
             }
             Err(why) => starter.fail(why),
         },
         Action::KeyShow(path) => match read_client_key(&path) {
             Ok(Some(key)) => {
-                println!("{}", fingerprint_hex(key.public()));
+                tell(&mut std::io::stdout(), &fingerprint_hex(key.public()));
                 EXIT_OK
             }
             Ok(None) => starter.fail(format!(
@@ -193,13 +201,13 @@ fn run(config: Config, starter: &Starter) -> u8 {
         Err(error) => return starter.fail(format!("the runtime could not start: {error}")),
     };
     if let Some(line) = starter.inherited.line(PROGRAM) {
-        eprintln!("{PROGRAM}: {line}");
+        tell(&mut std::io::stderr(), &format!("{PROGRAM}: {line}"));
     }
     match runtime.block_on(serve::run(
         config,
         starter.inherited,
         key,
-        |line| println!("{line}"),
+        |line| tell(&mut std::io::stdout(), line),
         || starter.running(),
     )) {
         Ok(()) => EXIT_OK,
@@ -208,7 +216,7 @@ fn run(config: Config, starter: &Starter) -> u8 {
             // an operator reading the log after a restart finds the
             // revocation there, at the default level.
             tracing::error!(target: "global", "{why}");
-            eprintln!("{why}");
+            tell(&mut std::io::stderr(), &why);
             EXIT_FAILED
         }
     }
