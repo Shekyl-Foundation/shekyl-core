@@ -57,6 +57,13 @@ impl MarketBond {
     }
 }
 
+/// The index is quoted to one atomic unit. Compare budgets at that same
+/// precision after adding the model's SKL-valued posts and escrows.
+pub(crate) fn can_fund(available: f64, required: f64) -> bool {
+    let scale = ATOMIC_UNITS_PER_SKL as f64;
+    (available * scale).round() >= (required * scale).round()
+}
+
 #[derive(Clone)]
 pub(crate) struct IndexedBonds {
     pub(crate) shape: MarketBond,
@@ -100,6 +107,8 @@ mod tests {
 
     #[test]
     fn quotes_use_whole_shard_payout_and_explicit_zero_price_policy() {
+        assert!(can_fund(0.3, 0.1 + 0.2));
+        assert!(!can_fund(0., 1. / ATOMIC_UNITS_PER_SKL as f64));
         let unit = ATOMIC_UNITS_PER_SKL;
         let indexed = MarketBond::parse("--bond=indexed:0.5", 5 * unit).unwrap();
         let floored = MarketBond::parse("--bond=floor-plus-index:0.5", 5 * unit).unwrap();
@@ -139,6 +148,14 @@ mod tests {
         ));
         let ap = baseline().agent_params();
         let mut rng = SplitMix64::new(1);
+        world.indexed_bonds.as_mut().unwrap().payout_atomic[0] = 1;
+        assert!(!world.freeze_blocks_recoverage(0, BOND_FLOOR));
+        world.cooling[0].push((1. / ATOMIC_UNITS_PER_SKL as f64, 2));
+        assert!(world.freeze_blocks_recoverage(0, BOND_FLOOR));
+        world.indexed_bonds.as_mut().unwrap().payout_atomic[0] = 2;
+        assert!(!world.freeze_blocks_recoverage(0, BOND_FLOOR));
+        world.cooling[0].clear();
+        world.indexed_bonds.as_mut().unwrap().payout_atomic[0] = 0;
         world.active[1] = false;
         run_epoch(&mut world, 100., &ap, 0., &mut rng);
         assert_eq!(world.replication(), [0]);

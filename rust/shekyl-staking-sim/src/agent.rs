@@ -325,8 +325,16 @@ fn best_response(
         // regime) draws from the remaining budget. Skip shards whose bond would overrun it;
         // keep scanning (a cheaper deep shard may fit).
         let charges_bond = bonds && bonded && !precharged[s];
-        if charges_bond && used_bond + bond > capital {
-            continue;
+        if charges_bond {
+            let required = used_bond + bond;
+            let affordable = if world.indexed_bonds.is_some() {
+                crate::market_bond::can_fund(capital, required)
+            } else {
+                required <= capital
+            };
+            if !affordable {
+                continue;
+            }
         }
         // Acquisition-rate bound (L10): a *fresh* deep fetch (not already held) consumes
         // one of the epoch's fetch slots. Held-through deep shards re-selected here are

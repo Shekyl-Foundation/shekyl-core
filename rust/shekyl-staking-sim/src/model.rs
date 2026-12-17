@@ -405,27 +405,23 @@ impl World {
     /// reads are the co-occurrence upper bound and the structural `oldest_min_committed`
     /// floor, which *are* complementary detectors.
     pub fn freeze_blocks_recoverage(&self, s: usize, bond_rate: f64) -> bool {
-        // A zero (or absent) bond floor is not "one floor of frozen capital": with
-        // `bond_rate <= 0` no release-cooldown escrow is ever pushed (`best_response` only
-        // escrows on a *bonded* actor's voluntary deep drop), so `frozen_capital` is
-        // identically 0 and the willing-and-able-but-frozen state cannot exist. Without this
-        // guard the `frozen_capital(a) + 1e-9 >= bond_rate` conjunct would be trivially true
-        // at `bond_rate <= 0` (any non-negative frozen total clears a non-positive floor),
-        // reporting spurious causal freeze-harm in the released arms where no freeze occurs.
-        let bond_rate = match &self.indexed_bonds {
-            Some(market) => match market.quote(s) {
-                Some(price) => price,
-                None => return false,
-            },
-            None => bond_rate,
+        let required = match &self.indexed_bonds {
+            Some(market) => market.quote(s),
+            None => (bond_rate > 0.).then_some(bond_rate),
         };
-        if bond_rate <= 0.0 {
+        let Some(required) = required else {
             return false;
-        }
+        };
         (0..self.actors.len()).any(|a| {
+            let frozen = self.frozen_capital(a);
+            let sufficient = if self.indexed_bonds.is_some() {
+                crate::market_bond::can_fund(frozen, required)
+            } else {
+                frozen + 1e-9 >= required
+            };
             self.active[a]
                 && !self.holdings[a][s]
-                && self.frozen_capital(a) + 1e-9 >= bond_rate
+                && sufficient
                 && self.actor_shard_count(a) < self.actors[a].storage_capacity
         })
     }
