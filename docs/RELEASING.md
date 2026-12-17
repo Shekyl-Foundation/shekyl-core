@@ -261,13 +261,15 @@ The NSIS installer:
   daemon install`, RT-W14): for the network picked, with the wallet key
   whose fingerprint is given, filled in only when the installer runs as
   the person logged in
-- On an upgrade, stops each installed node service before replacing a
-  file, and starts again each one that was running; refuses to replace
-  anything when a service does not stop within two minutes, and refuses
-  to run over a service that runs another folder's `shekyld.exe`
-- On uninstall, removes each installed node service first, and asks for
-  each network's data directory whether to delete it too (kept unless
-  told to, and on a silent uninstall); then only its own `InstallDir`
+- On an upgrade, stops each installed node service and the tunnel's
+  service before replacing a file, and starts again each one that was
+  running; refuses to replace anything when a service does not stop within
+  two minutes, and refuses to run over a service that runs another
+  folder's program
+- On uninstall, removes each installed node service and the tunnel's
+  first, and asks for each network's data directory, and the tunnel's,
+  whether to delete it too (kept unless told to, and on a silent
+  uninstall); then only its own `InstallDir`
   value and the `Shekyl` keys left empty
 
 ## Gitian Deterministic Builds
