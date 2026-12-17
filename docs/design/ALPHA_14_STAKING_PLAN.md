@@ -154,3 +154,4 @@ What runs after the cut, on the alpha.14 testnet from its new genesis: paid clai
 - `docs/FOLLOWUPS.md`: the exit readiness view, the single-stake walk's tail, the terminal bond rejection, the drain's fee, persona rotation, the embargo
 - `rust/shekyl-engine-core/src/engine/p_lane_fee.rs`
 - shekyl-core `dev` at `2a3c211b68`, read 2026-12-16
+
