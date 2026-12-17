@@ -728,6 +728,16 @@ impl TestDaemon {
             .insert(height);
     }
 
+    /// Serve the block at `height` again, after
+    /// [`Self::set_block_returns_malformed`].
+    pub(crate) fn heal_block(&self, height: u64) {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .malformed_at
+            .remove(&height);
+    }
+
     /// Number of blocks in the canonical chain. With the real-daemon
     /// convention `chain[h] = block at height h`, this equals the
     /// `get_height` count: tip-block height + 1.

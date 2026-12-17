@@ -243,19 +243,18 @@ async fn a_failing_leg_past_the_bound_answers_its_failure_through_a_retry() {
 /// catch-up is one pass of many chunks, so a daemon that failed one pass
 /// and came back would otherwise have every call answer the old failure
 /// until the whole catch-up ended, hours later. The first chunk the next
-/// pass merges ends the failure. Red edit: drop `chunk_merged`, so only a
-/// whole pass's success does.
+/// pass merges ends the failure. The bad block is served until it is
+/// healed, because a pass retries one bad answer itself. Red edit: drop
+/// `chunk_merged`, so only a whole pass's success does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_leg_that_merges_a_chunk_after_a_failure_is_behind_again() {
     let chunk = SCAN_CHUNK_BLOCKS.to_raw();
     let count = 2 * chunk + 20;
     let mut rig = Rig::new(&linear_chain(count)).await;
-    rig.daemon.inject_block_fetch_failure(
-        5,
-        shekyl_rpc_client::RpcError::InvalidNode("one bad answer".to_owned()),
-    );
+    rig.daemon.set_block_returns_malformed(5);
     rig.advance(count).await;
     position_until(&rig, "the failed pass", |p| p.leg_failure.is_some()).await;
+    rig.daemon.heal_block(5);
 
     let hold = rig.daemon.hold_block_fetch_at(chunk + chunk / 2);
     rig.advance(count).await;
