@@ -1291,6 +1291,11 @@ internals); the log may be specific.
 | The check finds something wrong at the service's place (a denied check, another account at its place, a state this build does not know) | Yes — presence | Client, each with what was found: "This computer's Shekyl service node could not be checked: access was denied. Not connecting.", "Something other than this computer's Shekyl service node is at its place. Not connecting.", or "This computer's Shekyl service node says a state this build does not know. Not connecting." A run-as-me daemon at start refuses (`config.service.presence.denied`, `.owner`, `.state`) | A run-as-me daemon already running stops, and its exit fails: "CODE: WHAT: FOUND; the daemon stops" |
 | Session closed by revocation (§5) | Yes | "The node revoked this client's enrollment. Enroll it again on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "revoked FINGERPRINT; closed N open sessions" |
 
+`shekyl-rpc-tunnel` is enrolled for the grants its programs need, never as
+a wallet, so its two enrollment lines (not enrolled, revoked) name the
+grants its sessions ask for: `rpc client add FINGERPRINT --ceiling GRANT`,
+one `--ceiling` each.
+
 **The local leg and target resolution (RT-15).**
 
 | Failure | Client says | Daemon log says |

@@ -39,6 +39,7 @@ use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_stream::WRITE_STALL;
 use shekyl_rpc_transport::channel::{ChannelFault, ChannelTarget, Pool};
 use shekyl_rpc_types::endpoint::{browser_boundary, BrowserRefusal, HostRule, JSON_MEDIA_TYPE};
+use shekyl_rpc_types::operator::{Ceiling, Command};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{watch, Semaphore};
 use tokio::time::{sleep, sleep_until, Instant, Sleep};
@@ -53,6 +54,36 @@ fn names(set: GrantSet) -> String {
         "nothing".to_owned()
     } else {
         names.join(", ")
+    }
+}
+
+/// Why the channel failed, in the words this tunnel's operator acts on. The
+/// shared sentences enroll a wallet, so the two that name a command name
+/// this tunnel's: the grants its sessions ask for (`rpc-grant`), no more.
+fn said(fault: &ChannelFault, asks: GrantSet) -> String {
+    let enroll = |network: shekyl_daemon_config::Network, fingerprint: &[u8; 32]| {
+        Command::ClientAddFor {
+            fingerprint: &hex::encode(fingerprint),
+            ceiling: Ceiling::Grants(asks),
+        }
+        .invocation(network)
+    };
+    match fault {
+        ChannelFault::NotEnrolled {
+            network,
+            fingerprint,
+        } => format!(
+            "Enroll this tunnel on the node with: {}",
+            enroll(*network, fingerprint)
+        ),
+        ChannelFault::Revoked {
+            network,
+            fingerprint,
+        } => format!(
+            "The node revoked this tunnel's enrollment. Enroll it again with: {}",
+            enroll(*network, fingerprint)
+        ),
+        other => other.to_string(),
     }
 }
 
@@ -81,7 +112,10 @@ pub async fn run(
         config.leg.clone(),
     );
     let pool = Pool::new(tokio::runtime::Handle::current(), target, config.request);
-    let (ceiling, granted) = pool.open_kept().await.map_err(|fault| fault.to_string())?;
+    let (ceiling, granted) = pool
+        .open_kept()
+        .await
+        .map_err(|fault| said(&fault, config.request))?;
     tracing::info!(
         target: "global",
         "connected to {} as {fingerprint} with {}; this client is enrolled for at most {}",
@@ -282,7 +316,7 @@ async fn accept_loop<L: Listener>(
             }
             ended = ended_rx.wait_for(Option::is_some) => {
                 let fault = ended.ok().and_then(|value| value.clone());
-                break Err(fault.map_or_else(String::new, |fault| fault.to_string()));
+                break Err(fault.map_or_else(String::new, |fault| said(&fault, pool.request())));
             }
             // `Replaced` does not complete: this tunnel armed once, and a
             // later arm is not a stop. The accept loop still ends on revocation.
@@ -384,7 +418,10 @@ async fn forward(
             if pool.stopped().is_some() {
                 ended.send_replace(Some(fault.clone()));
             }
-            Ok(answer(StatusCode::BAD_GATEWAY, &fault.to_string()))
+            Ok(answer(
+                StatusCode::BAD_GATEWAY,
+                &said(&fault, pool.request()),
+            ))
         }
     }
 }
@@ -657,6 +694,47 @@ mod tests {
             .await
             .expect("the serve task")
             .expect("the connection ends cleanly after its one answer");
+    }
+
+    /// A tunnel the node does not hold is told to enroll for the grants it
+    /// asks for, never as a wallet, which may submit and more. Red edit: say
+    /// the shared sentence.
+    #[test]
+    fn an_enrollment_named_to_the_operator_is_the_tunnels_own() {
+        let network = shekyl_daemon_config::Network::Testnet;
+        let fingerprint = [0x2a; 32];
+        let asks = GrantSet::of(&[
+            shekyl_rpc_grants::Grant::Chain,
+            shekyl_rpc_grants::Grant::Pool,
+        ]);
+        let command = format!(
+            "shekyl-cli --network testnet rpc client add {} --ceiling chain --ceiling pool",
+            "2a".repeat(32)
+        );
+        assert_eq!(
+            super::said(
+                &ChannelFault::NotEnrolled {
+                    network,
+                    fingerprint
+                },
+                asks
+            ),
+            format!("Enroll this tunnel on the node with: {command}")
+        );
+        assert_eq!(
+            super::said(
+                &ChannelFault::Revoked {
+                    network,
+                    fingerprint
+                },
+                asks
+            ),
+            format!("The node revoked this tunnel's enrollment. Enroll it again with: {command}")
+        );
+        assert_eq!(
+            super::said(&ChannelFault::Busy, asks),
+            ChannelFault::Busy.to_string()
+        );
     }
 
     /// A pool to a node at `at`, where nothing but a TCP port waits.

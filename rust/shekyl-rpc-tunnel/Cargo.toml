@@ -38,6 +38,8 @@ hyper = { version = "1", default-features = false, features = ["http1", "server"
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tracing = "0.1"
+# A fingerprint as the enrollment command prints it.
+hex = "0.4"
 
 # The tunnel as a Windows service (RT-W14 D7): the service manager's
 # dispatcher, the pipe its listed accounts open, and what its installer and

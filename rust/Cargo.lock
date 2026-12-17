@@ -4661,6 +4661,7 @@ dependencies = [
 name = "shekyl-rpc-tunnel"
 version = "3.1.0"
 dependencies = [
+ "hex",
  "http-body-util",
  "hyper",
  "hyper-util",

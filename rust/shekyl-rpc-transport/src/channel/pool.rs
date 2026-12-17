@@ -592,6 +592,12 @@ impl Pool {
         &self.target
     }
 
+    /// The grants this pool's sessions ask for.
+    #[must_use]
+    pub fn request(&self) -> GrantSet {
+        self.request
+    }
+
     /// How many of the pool's permits are free: connections it may still
     /// open. For a test that a place has come back.
     #[cfg(any(test, feature = "test-override"))]
