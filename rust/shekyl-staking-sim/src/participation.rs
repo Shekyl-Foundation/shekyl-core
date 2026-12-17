@@ -49,6 +49,9 @@ pub struct ParticipationParams {
 /// yield: capital actually at stake, not the actor's whole endowment (undeployed
 /// capital is free to pursue the alternative, so it is not "lost to staking").
 pub(crate) fn committed_bond_capital(world: &World, a: usize, ap: &AgentParams) -> f64 {
+    if let Some(bonds) = &world.indexed_bonds {
+        return bonds.posted[a].iter().sum();
+    }
     if ap.bond_rate <= 0.0 {
         return 0.0;
     }
