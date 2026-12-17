@@ -433,7 +433,7 @@ impl SyncPort {
     }
 
     /// Publish a pass's report to its waiters, and keep whether it failed
-    /// for the reads that do not wait ([`Self::leg_failure`]). The operator's
+    /// for the reads that do not wait ([`Self::fault`]). The operator's
     /// log hears when the leg starts failing and when it recovers, once
     /// each, not once a poll.
     ///

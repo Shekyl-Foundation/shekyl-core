@@ -491,6 +491,13 @@ there is no time budget. The save's share grows with the wallet's
 transfers; a wallet of tens of thousands would reopen the choice. A close
 during a long catch-up keeps every finished chunk.
 
+The leg seals a chunk under the engine's read lock and writes it after
+letting go, so a send does not wait on the disk behind a scan. A send's
+record can then be saved between a chunk's seal and its write. The wallet
+file numbers its seals and refuses one older than the one on disk
+(`SealedStateFile::write`), so the record a broadcast rests on is never
+replaced by the state before it.
+
 **Close.** The leg's teardown stops the runner at the next checkpoint and
 waits until it has dropped the engine, so `CadenceHandle::shutdown` then
 `Arc::try_unwrap → close` still works, and a close during a long

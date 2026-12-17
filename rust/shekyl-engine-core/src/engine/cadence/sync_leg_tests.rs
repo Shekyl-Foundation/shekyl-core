@@ -202,8 +202,8 @@ async fn a_failing_leg_shows_in_the_status_read_until_a_pass_runs() {
 /// daemon that serves a block the scan refuses on every pass never lets the
 /// wallet gain. The answer is the same while a retry runs, so a caller
 /// never sees the failure and "behind" take turns. Red edits: answer
-/// `Behind` whatever the leg's state; read `leg_failure` in the gate, which
-/// hides the failure while a retry runs.
+/// `Behind` whatever the leg's state; drop a fault with `pass_in_flight` in
+/// the gate, which hides the failure while a retry runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failing_leg_past_the_bound_answers_its_failure_through_a_retry() {
     const COUNT: u64 = 20;

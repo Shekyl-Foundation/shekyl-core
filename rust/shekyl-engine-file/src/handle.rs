@@ -29,8 +29,14 @@
 //!
 //! # Thread safety
 //!
-//! A handle is **not** `Sync` for `save_state` — auto-save is serialized
-//! by the caller. Concurrent reads of the cached `OpenedKeysFile`
+//! Saves of `.wallet` may come from any thread, and the newest state wins.
+//! Each seal is numbered while the caller still borrows the ledger it
+//! reads, one lock is held across each whole replace of the file, and a
+//! seal older than the one on disk is not written
+//! ([`StateWrite::Superseded`]). So a seal whose write was put off
+//! ([`WalletFile::seal_ledger`]) cannot undo a save made since: a send's
+//! record, saved before its bytes are broadcast, stays on disk.
+//! Concurrent reads of the cached `OpenedKeysFile`
 //! metadata are safe (all fields are immutable bytes). Two handles
 //! against the same wallet pair cannot coexist in the same process by
 //! construction: the keys-file lock will refuse the second `acquire`.
@@ -52,7 +58,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use zeroize::{Zeroize, Zeroizing};
 
 use shekyl_address::Network;
@@ -232,6 +238,65 @@ struct WalletFileState {
     /// inode, rotation replaces the inode, so the lock on the staged file
     /// is swapped in with the cache update, in one critical section.
     lock: KeysFileLock,
+    /// How many seals of `.wallet` this handle has numbered.
+    seals: u64,
+    /// The number of the seal `.wallet` holds; zero until this handle
+    /// replaces the file.
+    on_disk: u64,
+}
+
+impl WalletFileState {
+    /// Seal `ledger` under the next number. The caller's borrow of the
+    /// ledger is what makes the numbers follow the ledger's changes: no
+    /// change lands between reading it and numbering it.
+    fn seal(
+        &mut self,
+        wrap_key_region_2: &[u8; FILE_KEK_BYTES],
+        ledger: &WalletLedger,
+    ) -> Result<NumberedSeal, WalletFileError> {
+        ledger.preflight_save()?;
+        let body = ledger.to_postcard_bytes()?;
+        let framed = encode_payload(PayloadKind::WalletLedgerPostcard, &body)?;
+        let bytes = seal_state_file_with_wrap_key_region_2(
+            wrap_key_region_2,
+            &self.keys_file_bytes,
+            &framed,
+        )?;
+        Ok(self.number(bytes))
+    }
+
+    /// Give sealed bytes the next number.
+    fn number(&mut self, bytes: Vec<u8>) -> NumberedSeal {
+        self.seals += 1;
+        NumberedSeal {
+            number: self.seals,
+            bytes,
+        }
+    }
+
+    /// Replace `path` with `seal`. `&mut self` is the handle's lock, held
+    /// across the whole replace: every write of one target stages under one
+    /// name, so two at once could rename a half-written file into place.
+    ///
+    /// An error left the file as it was, so the number on disk moves only
+    /// when the rename landed, confirmed durable or not.
+    fn replace(&mut self, path: &Path, seal: &NumberedSeal) -> Result<Durability, WalletFileError> {
+        let durability = atomic_write_file(path, &seal.bytes)?;
+        self.on_disk = seal.number;
+        Ok(durability)
+    }
+}
+
+/// `.wallet`'s next bytes, and their place in the order the handle sealed.
+struct NumberedSeal {
+    number: u64,
+    bytes: Vec<u8>,
+}
+
+/// Lock a handle's state. Poisoned means a save or a rotation panicked
+/// part-way, and the handle cannot say what is on disk.
+fn lock_state(state: &Mutex<WalletFileState>) -> MutexGuard<'_, WalletFileState> {
+    state.lock().expect("wallet file mutex poisoned")
 }
 
 /// `Debug` is hand-rolled to redact the cached keys-file bytes so the
@@ -248,7 +313,7 @@ pub struct WalletFile {
     /// D-A4) — a sibling seal beside `pscan_path` with a different writer
     /// (the bond-assemble path), so each sealed file stays single-writer.
     pending_path: PathBuf,
-    state: Mutex<WalletFileState>,
+    state: Arc<Mutex<WalletFileState>>,
     opened_keys: Zeroizing<OpenedKeysFileOwned>,
     /// Decoded once at open/create time so the public `network()` and
     /// `capability()` accessors can be infallible.
@@ -314,15 +379,37 @@ impl zeroize::Zeroize for OpenedKeysFileOwned {
 ///
 /// [`WalletFile::seal_ledger`] builds it. [`Self::write`] is the disk I/O,
 /// and it borrows nothing the caller still holds.
+///
+/// It shares the handle's state, the keys-file lock included, so the wallet
+/// cannot be opened again while this is unwritten: a write that outlived
+/// its handle would otherwise replace what the next one saved.
 pub struct SealedStateFile {
     path: PathBuf,
-    bytes: Vec<u8>,
+    seal: NumberedSeal,
+    state: Arc<Mutex<WalletFileState>>,
+}
+
+/// What [`SealedStateFile::write`] did.
+#[derive(Debug)]
+pub enum StateWrite {
+    /// The state file now holds this seal.
+    Written(Durability),
+    /// The state file already holds a later seal of the same ledger, which
+    /// has everything this one had. Nothing was written.
+    Superseded,
 }
 
 impl SealedStateFile {
-    /// Atomically replace the state file with these bytes.
-    pub fn write(self) -> Result<Durability, WalletFileError> {
-        atomic_write_file(&self.path, &self.bytes)
+    /// Atomically replace the state file with these bytes, unless it holds
+    /// a later seal.
+    pub fn write(self) -> Result<StateWrite, WalletFileError> {
+        let mut state = lock_state(&self.state);
+        if self.seal.number < state.on_disk {
+            return Ok(StateWrite::Superseded);
+        }
+        state
+            .replace(&self.path, &self.seal)
+            .map(StateWrite::Written)
     }
 }
 
@@ -389,10 +476,12 @@ impl WalletFile {
             state_path,
             pscan_path,
             pending_path,
-            state: Mutex::new(WalletFileState {
+            state: Arc::new(Mutex::new(WalletFileState {
                 keys_file_bytes: Zeroizing::new(keys_bytes),
                 lock,
-            }),
+                seals: 0,
+                on_disk: 0,
+            })),
             opened_keys: Zeroizing::new(OpenedKeysFileOwned(opened)),
             network,
             capability,
@@ -520,10 +609,12 @@ impl WalletFile {
             state_path,
             pscan_path,
             pending_path,
-            state: Mutex::new(WalletFileState {
+            state: Arc::new(Mutex::new(WalletFileState {
                 keys_file_bytes: keys_bytes,
                 lock,
-            }),
+                seals: 0,
+                on_disk: 0,
+            })),
             opened_keys: Zeroizing::new(OpenedKeysFileOwned(opened)),
             network,
             capability,
@@ -581,33 +672,31 @@ impl WalletFile {
         wrap_key_region_2: &[u8; FILE_KEK_BYTES],
         ledger: &WalletLedger,
     ) -> Result<Durability, WalletFileError> {
-        self.seal_ledger(wrap_key_region_2, ledger)?.write()
+        // Sealed and written under one hold of the lock, so no later seal
+        // can reach the disk between the two: the durability returned is
+        // this ledger's own.
+        let mut state = lock_state(&self.state);
+        let seal = state.seal(wrap_key_region_2, ledger)?;
+        state.replace(&self.state_path, &seal)
     }
 
     /// Seal `ledger` into the bytes [`SealedStateFile::write`] puts on disk.
     ///
     /// The seal reads the ledger and the keys-file cache. The write does
-    /// not, so a caller can drop those locks before the disk I/O. [`Self::save_state`]
-    /// is the two steps together, for a caller that already holds what it needs.
+    /// not, so a caller can drop those locks before the disk I/O. A save made
+    /// in between is kept: the write then finds it on disk and does nothing
+    /// ([`StateWrite::Superseded`]). [`Self::save_state`] is the two steps
+    /// together, for a caller that must know its own ledger reached the disk.
     pub fn seal_ledger(
         &self,
         wrap_key_region_2: &[u8; FILE_KEK_BYTES],
         ledger: &WalletLedger,
     ) -> Result<SealedStateFile, WalletFileError> {
-        ledger.preflight_save()?;
-        let body = ledger.to_postcard_bytes()?;
-        let framed = encode_payload(PayloadKind::WalletLedgerPostcard, &body)?;
-        let keys_file_bytes = self
-            .state
-            .lock()
-            .expect("wallet file mutex poisoned")
-            .keys_file_bytes
-            .clone();
-        let bytes =
-            seal_state_file_with_wrap_key_region_2(wrap_key_region_2, &keys_file_bytes, &framed)?;
+        let seal = lock_state(&self.state).seal(wrap_key_region_2, ledger)?;
         Ok(SealedStateFile {
             path: self.state_path.clone(),
-            bytes,
+            seal,
+            state: Arc::clone(&self.state),
         })
     }
 
@@ -875,13 +964,12 @@ impl WalletFile {
         ledger.preflight_save()?;
         let body = ledger.to_postcard_bytes()?;
         let framed = encode_payload(PayloadKind::WalletLedgerPostcard, &body)?;
-        let keys_file_bytes = self
-            .state
-            .lock()
-            .expect("wallet file mutex poisoned")
-            .keys_file_bytes
-            .clone();
-        let state_bytes = seal_state_file(password, &keys_file_bytes, &framed)?;
+        // Held to the end of the move. It takes the next number, so a seal
+        // made before the move finds itself superseded and does not bring
+        // the old path's state file back.
+        let mut state = lock_state(&self.state);
+        let bytes = seal_state_file(password, &state.keys_file_bytes, &framed)?;
+        let seal = state.number(bytes);
 
         // Step 4: rename keys file. Atomic within a filesystem; the
         // advisory lock survives the rename (per-OFD on POSIX, per-
@@ -911,7 +999,7 @@ impl WalletFile {
         }
 
         // Step 5: write new state file atomically.
-        atomic_write_file(&new_state_path, &state_bytes)?;
+        state.replace(&new_state_path, &seal)?;
 
         // Step 6: best-effort cleanup of stranded old state file.
         match std::fs::remove_file(&self.state_path) {
@@ -1359,6 +1447,167 @@ mod tests {
             WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none()).expect("open");
         let ledger_back = outcome.into_ledger();
         assert_eq!(ledger_back.format_version, ledger.format_version);
+    }
+
+    /// A ledger that differs from [`WalletLedger::empty`] by one stopped
+    /// slot, to tell two saves apart on disk.
+    fn ledger_with_stopped_slot(slot: u32) -> WalletLedger {
+        let mut ledger = WalletLedger::empty();
+        ledger.staking.stopped_slots.insert(slot);
+        ledger
+    }
+
+    fn reopened_ledger(base: &Path) -> WalletLedger {
+        let (_, outcome) =
+            WalletFile::open(base, b"pw", TEST_NETWORK, SafetyOverrides::none()).expect("open");
+        assert!(!outcome.is_lost(), "the state file is there");
+        outcome.into_ledger()
+    }
+
+    /// A chunk is sealed, a send saves its record and broadcasts, then the
+    /// chunk's write runs: the send's record stays on disk. Red edit: drop
+    /// the number check in `SealedStateFile::write`.
+    #[test]
+    fn a_seal_written_after_a_later_save_does_not_undo_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let older = WalletLedger::empty();
+        let newer = ledger_with_stopped_slot(7);
+
+        let handle =
+            WalletFile::create(&make_params(&fx, &base, b"pw", &older, &cap)).expect("create");
+        let wk = *handle.session_wrap_key_region_2();
+        let sealed = handle.seal_ledger(&wk, &older).expect("seal the chunk");
+        handle.save_state(&wk, &newer).expect("save the send");
+        let late = sealed.write().expect("the chunk's write");
+        assert!(matches!(late, StateWrite::Superseded), "{late:?}");
+        drop(handle);
+
+        assert_eq!(
+            reopened_ledger(&base).staking.stopped_slots,
+            newer.staking.stopped_slots,
+            "the later save is what the next open reads"
+        );
+    }
+
+    /// A seal nothing has overtaken is written, and so is one sealed after
+    /// another save. Red edit: refuse every seal in `SealedStateFile::write`.
+    #[test]
+    fn a_seal_that_is_still_the_newest_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let older = WalletLedger::empty();
+        let newer = ledger_with_stopped_slot(7);
+
+        let handle =
+            WalletFile::create(&make_params(&fx, &base, b"pw", &older, &cap)).expect("create");
+        let wk = *handle.session_wrap_key_region_2();
+        handle.save_state(&wk, &older).expect("an earlier save");
+        let sealed = handle.seal_ledger(&wk, &newer).expect("seal");
+        let written = sealed.write().expect("write");
+        assert!(matches!(written, StateWrite::Written(_)), "{written:?}");
+        drop(handle);
+
+        assert_eq!(
+            reopened_ledger(&base).staking.stopped_slots,
+            newer.staking.stopped_slots
+        );
+    }
+
+    /// A save that failed left the older file in place, so it overtakes
+    /// nothing: a seal made before it is still written. Red edit: move
+    /// `on_disk` before the write in `WalletFileState::replace`.
+    #[test]
+    fn a_failed_save_does_not_supersede_an_earlier_seal() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let kept = ledger_with_stopped_slot(7);
+
+        let handle = WalletFile::create(&make_params(
+            &fx,
+            &base,
+            b"pw",
+            &WalletLedger::empty(),
+            &cap,
+        ))
+        .expect("create");
+        let wk = *handle.session_wrap_key_region_2();
+        let sealed = handle.seal_ledger(&wk, &kept).expect("seal");
+        // A directory where the staged file goes: the save cannot stage.
+        let staged = shekyl_os_account::private_file::staged_path(handle.state_path());
+        std::fs::create_dir(&staged).expect("block the staged file");
+        handle
+            .save_state(&wk, &ledger_with_stopped_slot(8))
+            .expect_err("the save cannot stage its file");
+        std::fs::remove_dir(&staged).expect("unblock the staged file");
+        let written = sealed.write().expect("write");
+        assert!(matches!(written, StateWrite::Written(_)), "{written:?}");
+        drop(handle);
+
+        assert_eq!(
+            reopened_ledger(&base).staking.stopped_slots,
+            kept.staking.stopped_slots
+        );
+    }
+
+    /// A seal made before the wallet moved does not bring the old path's
+    /// state file back. Red edit: write `save_as`'s state file without
+    /// `WalletFileState::replace`.
+    #[test]
+    fn a_seal_made_before_save_as_is_not_written_at_the_old_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let moved = dir.path().join("y.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let older = WalletLedger::empty();
+        let newer = ledger_with_stopped_slot(7);
+
+        let mut handle =
+            WalletFile::create(&make_params(&fx, &base, b"pw", &older, &cap)).expect("create");
+        let wk = *handle.session_wrap_key_region_2();
+        let sealed = handle.seal_ledger(&wk, &older).expect("seal");
+        handle.save_as(&moved, b"pw", &newer).expect("move");
+        let late = sealed.write().expect("the late write");
+        assert!(matches!(late, StateWrite::Superseded), "{late:?}");
+        assert!(!state_path_from(&base).exists(), "nothing at the old path");
+        drop(handle);
+
+        assert_eq!(
+            reopened_ledger(&moved).staking.stopped_slots,
+            newer.staking.stopped_slots
+        );
+    }
+
+    /// The wallet cannot be opened again while a seal of it is unwritten:
+    /// the next handle numbers its own seals, so it could not refuse this
+    /// one. Red edit: drop the shared state from `SealedStateFile`.
+    #[test]
+    fn an_unwritten_seal_keeps_the_wallet_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+
+        let handle =
+            WalletFile::create(&make_params(&fx, &base, b"pw", &ledger, &cap)).expect("create");
+        let wk = *handle.session_wrap_key_region_2();
+        let sealed = handle.seal_ledger(&wk, &ledger).expect("seal");
+        drop(handle);
+        let refused = WalletFile::open(&base, b"pw", TEST_NETWORK, SafetyOverrides::none());
+        assert!(
+            matches!(refused, Err(WalletFileError::AlreadyLocked { .. })),
+            "the unwritten seal holds the keys-file lock"
+        );
+        sealed.write().expect("write");
+        reopened_ledger(&base);
     }
 
     #[test]

@@ -33,7 +33,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use shekyl_engine_file::WalletFile;
+use shekyl_engine_file::{StateWrite, WalletFile};
 use shekyl_operator_alarm::WatchedRows;
 use shekyl_types::ChainCount;
 use tokio::task::JoinHandle;
@@ -206,7 +206,7 @@ async fn run<S, D, E, R, P>(
 /// before the next chunk. A rescan's own pass is not interruptible; a
 /// second rescan asked for during it runs after it.
 ///
-/// Each chunk is one [`Engine::start_refresh`] held under the pass's single
+/// Each chunk is one [`Engine::spawn_refresh_producer`] held under the pass's single
 /// claim of the scan slot. The chunk merges, then this saves it, and only
 /// then does the next chunk start. A stop or a rescan does not cut a chunk
 /// that has already merged: that chunk is saved.
@@ -329,7 +329,7 @@ where
     P: PendingTxEngine,
 {
     let saved = save_scanned_chunk(shared).await;
-    log_saved_chunk(&chunk, saved);
+    log_chunk(&chunk, &saved);
     let advanced = chunk.summary.blocks_processed > 0 || chunk.summary.reorg.is_some();
     if advanced {
         port.chunk_merged();
@@ -337,19 +337,25 @@ where
     (chunk.summary, advanced)
 }
 
+/// What became of a merged chunk's save.
+enum ChunkSave {
+    /// This save wrote it, in this long.
+    Written(std::time::Duration),
+    /// A save made after this one was sealed is already on disk, and holds
+    /// the chunk with whatever that save added.
+    Superseded,
+    /// Not on disk, for this reason. What a chunk adds is re-derivable from
+    /// the chain, so it stays in memory and the next save (the next chunk's,
+    /// or the close's, which reports its own failure) writes it.
+    Failed(String),
+}
+
 /// Save the chunk that just merged, without holding the engine lock across
 /// the disk write. The seal reads the ledger and the keys-file cache; the
-/// write borrows neither.
-///
-/// A failure is logged, not returned: what a chunk adds is re-derivable
-/// from the chain, so it stays in memory and the next save (the next
-/// chunk's, or the close's, which reports its own failure) writes it.
-///
-/// The returned duration is the write. `None` means the seal or the write
-/// failed and the line should not claim a save time.
-async fn save_scanned_chunk<S, D, E, R, P>(
-    shared: &SharedPass<S, D, E, R, P>,
-) -> Option<std::time::Duration>
+/// write borrows neither, so a send may save its record while this one is
+/// on its way to the disk. The wallet file keeps the later of the two
+/// ([`StateWrite::Superseded`]).
+async fn save_scanned_chunk<S, D, E, R, P>(shared: &SharedPass<S, D, E, R, P>) -> ChunkSave
 where
     S: EngineSignerKind,
     D: DaemonEngine,
@@ -360,53 +366,60 @@ where
     let sealed = {
         let engine = shared.read().await;
         let ledger = engine.ledger.read();
-        match engine
+        engine
             .persistence
             .seal_ledger(engine.state_wrap_key().as_bytes(), &ledger.ledger)
-        {
-            Ok(sealed) => sealed,
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    "a scanned chunk was not saved; it stays in memory and the next save writes it"
-                );
-                return None;
-            }
-        }
+    };
+    let sealed = match sealed {
+        Ok(sealed) => sealed,
+        Err(error) => return ChunkSave::Failed(error.to_string()),
     };
     let started = Instant::now();
-    let written = tokio::task::spawn_blocking(move || sealed.write()).await;
-    match written {
-        Ok(Ok(_)) => Some(started.elapsed()),
-        Ok(Err(error)) => {
-            tracing::warn!(
-                %error,
-                "a scanned chunk was not saved; it stays in memory and the next save writes it"
-            );
-            None
-        }
-        Err(_) => {
-            tracing::warn!(
-                "a scanned chunk was not saved; the write panicked, and the next save writes it"
-            );
-            None
-        }
+    match tokio::task::spawn_blocking(move || sealed.write()).await {
+        Ok(Ok(StateWrite::Written(_))) => ChunkSave::Written(started.elapsed()),
+        Ok(Ok(StateWrite::Superseded)) => ChunkSave::Superseded,
+        Ok(Err(error)) => ChunkSave::Failed(error.to_string()),
+        Err(error) => ChunkSave::Failed(error.to_string()),
     }
 }
 
-/// The line the floor measurement reads: one chunk's four stage times.
-/// `save` is `None` when the write failed; the line still says the chunk
-/// merged, and names the save as not done.
-fn log_saved_chunk(chunk: &ScannedChunk, save: Option<std::time::Duration>) {
-    tracing::info!(
-        blocks = chunk.summary.blocks_processed,
-        transfers = chunk.summary.transfers_detected,
-        scan_ms = chunk.scan.as_millis(),
-        ingest_ms = chunk.ingest.as_millis(),
-        merge_ms = chunk.merge.as_millis(),
-        save_ms = save.map_or(0, |save| save.as_millis()),
-        "a scanned chunk is saved",
-    );
+/// One line a chunk, with its stage times. The floor measurement reads
+/// "a scanned chunk is saved", so only a chunk this leg wrote says that and
+/// carries a save time.
+fn log_chunk(chunk: &ScannedChunk, save: &ChunkSave) {
+    let blocks = chunk.summary.blocks_processed;
+    let transfers = chunk.summary.transfers_detected;
+    let scan_ms = chunk.scan.as_millis();
+    let ingest_ms = chunk.ingest.as_millis();
+    let merge_ms = chunk.merge.as_millis();
+    match save {
+        ChunkSave::Written(took) => tracing::info!(
+            blocks,
+            transfers,
+            scan_ms,
+            ingest_ms,
+            merge_ms,
+            save_ms = took.as_millis(),
+            "a scanned chunk is saved",
+        ),
+        ChunkSave::Superseded => tracing::info!(
+            blocks,
+            transfers,
+            scan_ms,
+            ingest_ms,
+            merge_ms,
+            "a scanned chunk is on disk in a later save",
+        ),
+        ChunkSave::Failed(error) => tracing::warn!(
+            blocks,
+            transfers,
+            scan_ms,
+            ingest_ms,
+            merge_ms,
+            %error,
+            "a scanned chunk was not saved; it stays in memory and the next save writes it",
+        ),
+    }
 }
 
 /// Run a rescan: the reset with its refusals, then a pass from the floor.
