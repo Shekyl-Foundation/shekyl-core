@@ -85,6 +85,7 @@ pub struct Actor {
 /// The simulated world: shards, actors, and per-actor holdings (sets of shard ids).
 #[derive(Clone)]
 pub struct World {
+    pub(crate) indexed_bonds: Option<crate::market_bond::IndexedBonds>,
     pub shards: Vec<Shard>,
     pub actors: Vec<Actor>,
     /// `holdings[a]` = set of shard ids actor `a` currently retains.
@@ -161,6 +162,7 @@ impl World {
         let cooling = vec![Vec::new(); n_actor];
         let releasing = vec![Vec::new(); n_actor];
         Self {
+            indexed_bonds: None,
             shards,
             actors,
             holdings,
@@ -220,6 +222,9 @@ impl World {
     /// refuses a `Release` (R6), and duration deters *voluntary drop while staying*,
     /// not *capital flight*.
     pub fn deactivate(&mut self, a: usize) {
+        if let Some(bonds) = &mut self.indexed_bonds {
+            bonds.posted[a].fill(0.);
+        }
         self.active[a] = false;
         self.below_streak[a] = 0;
         for h in self.holdings[a].iter_mut() {
@@ -250,6 +255,12 @@ impl World {
     /// `!bootstrap`).
     pub fn append_shard(&mut self, age: f64) {
         self.shards.push(Shard::new(age));
+        if let Some(bonds) = &mut self.indexed_bonds {
+            bonds.payout_atomic.push(0);
+            for row in &mut bonds.posted {
+                row.push(0.);
+            }
+        }
         for a in 0..self.actors.len() {
             self.holdings[a].push(false);
             self.locks[a].push(0);
@@ -276,6 +287,12 @@ impl World {
             if shard.age >= 1.0 {
                 // Retire + recycle the slot as a new shard.
                 shard.age = 0.0;
+                if let Some(bonds) = &mut self.indexed_bonds {
+                    bonds.payout_atomic[s] = 0;
+                    for row in &mut bonds.posted {
+                        row[s] = 0.;
+                    }
+                }
                 for a in 0..self.actors.len() {
                     self.holdings[a][s] = false;
                     self.locks[a][s] = 0;
@@ -395,6 +412,13 @@ impl World {
         // guard the `frozen_capital(a) + 1e-9 >= bond_rate` conjunct would be trivially true
         // at `bond_rate <= 0` (any non-negative frozen total clears a non-positive floor),
         // reporting spurious causal freeze-harm in the released arms where no freeze occurs.
+        let bond_rate = match &self.indexed_bonds {
+            Some(market) => match market.quote(s) {
+                Some(price) => price,
+                None => return false,
+            },
+            None => bond_rate,
+        };
         if bond_rate <= 0.0 {
             return false;
         }

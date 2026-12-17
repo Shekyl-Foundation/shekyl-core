@@ -29,6 +29,8 @@ pub(super) struct Stress {
     oldest_under_during_event: f64,
     affected_held_pairs: usize,
     recoverable_slashable_pairs: Option<usize>,
+    affected_collateral_skl: f64,
+    recoverable_slashable_collateral_skl: Option<f64>,
     lost_replicas: usize,
     copies_needed_to_hold_target_at_peak: usize,
     replacement_copies_needed: usize,
@@ -164,7 +166,8 @@ fn recovery(
             }
         }
         run_epoch(&mut w, price, &ap, cfg.age_weight, &mut rng);
-        let eval = evaluate(&w, &rp, price);
+        let mut eval = evaluate(&w, &rp, price);
+        eval.close_market_prices(&mut w);
         price = super::entry_price(&w, &rp, &eval);
         process_exits(&mut w, &eval, &ap, &pp, 0., 1., false, 1.);
         if copies(&w, group, offline)
@@ -215,14 +218,22 @@ pub(super) fn measure(
                 let mut challenges = SplitMix64::new(incidents.next_u64());
                 let mut pairs = 0;
                 let mut slashes = 0;
+                let mut affected_collateral_skl = 0.;
+                let mut slashable_collateral_skl = 0.;
                 for (a, holdings) in w.holdings.iter().enumerate() {
                     if !offline[a / personas] {
                         continue;
                     }
-                    for _ in holdings.iter().filter(|&&held| held) {
+                    for (s, _) in holdings.iter().enumerate().filter(|(_, held)| **held) {
+                        let bond = w
+                            .indexed_bonds
+                            .as_ref()
+                            .map_or(cfg.bond_rate, |b| b.posted[a][s]);
+                        affected_collateral_skl += bond;
                         pairs += 1;
                         if duration.is_some_and(|d| slashable(d, start, &mut challenges)) {
                             slashes += 1;
+                            slashable_collateral_skl += bond;
                         }
                     }
                 }
@@ -261,6 +272,9 @@ pub(super) fn measure(
                     deep_under_during_event: under(w, &after, cfg.deep_threshold, cfg),
                     oldest_under_during_event: under(w, &after, 1. - 1. / N_BANDS as f64, cfg),
                     affected_held_pairs: pairs,
+                    affected_collateral_skl,
+                    recoverable_slashable_collateral_skl: duration
+                        .map(|_| slashable_collateral_skl),
                     recoverable_slashable_pairs: duration.map(|_| slashes),
                     lost_replicas: before.iter().zip(&after).map(|(a, b)| a - b).sum(),
                     copies_needed_to_hold_target_at_peak: peak,

@@ -194,12 +194,20 @@ fn best_response(
     let bonded = ap.bond_rate > 0.0;
     let was_held = world.holdings[actor].clone();
 
-    let bond_cost = |age: f64| -> f64 {
-        if bonded {
+    let bond_cost = |s: usize| -> Option<f64> {
+        if let Some(bonds) = &world.indexed_bonds {
+            return if was_held[s] {
+                Some(bonds.posted[actor][s])
+            } else {
+                bonds.quote(s)
+            };
+        }
+        let age = world.shards[s].age;
+        Some(if bonded {
             bond_age(age, ap.bond_rate, ap.bond_age_scale, ap.deep_threshold)
         } else {
             0.0
-        }
+        })
     };
 
     // L18 faithful-freeze pre-charge (Copilot PR#148 findings #4/#5). Under a release
@@ -246,7 +254,7 @@ fn best_response(
     let mut used_bond = 0.0f64;
     for s in 0..n_shard {
         if precharged[s] {
-            used_bond += bond_cost(world.shards[s].age);
+            used_bond += bond_cost(s).expect("held bond has a posting price");
         }
     }
     for s in 0..n_shard {
@@ -266,11 +274,11 @@ fn best_response(
         let held = world.holdings[actor][s];
         // If already held, R already counts me; else adding me makes R+1.
         let r_eff = if held { r[s].max(1) } else { r[s] + 1 };
-        let age = world.shards[s].age;
+        let Some(bond) = bond_cost(s) else { continue };
         let deep = world.shards[s].is_deep(ap.deep_threshold);
         let bonds = ap.bonds(&world.shards[s]);
         let value = shard_value(ap.reward_arm, price, r_eff, &world.shards[s], age_weight);
-        let mut cost = ap.storage_unit_cost + ap.carry.per_shard(bonds, bond_cost(age));
+        let mut cost = ap.storage_unit_cost + ap.carry.per_shard(bonds, bond);
         // Anticipatory lock cost: acquiring a deep shard commits storage for its
         // (age-scaled) duration, foregone if value later drops. Charged only on a
         // *fresh* acquisition (not already held), proportional to the horizon — so
@@ -293,7 +301,7 @@ fn best_response(
         } else {
             0.0
         };
-        ranked.push((s, value - cost + dodge_bonus, deep, bonds, bond_cost(age)));
+        ranked.push((s, value - cost + dodge_bonus, deep, bonds, bond));
     }
     // Highest net first.
     ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -382,8 +390,7 @@ fn best_response(
     }
 
     // L18 release-cooldown escrow: a *voluntary* drop of a bonded (deep) shard freezes a
-    // **flat** `ARCHIVAL_BOND_FLOOR` (modeled as `bond_rate`, per gate-4 §8.1 — per-shard
-    // capital is depth-flat) for `release_cooldown_epochs` epochs, anchored at the drop epoch
+    // shipped flat floor (or the original indexed post in the bond experiment) for `release_cooldown_epochs` epochs, anchored at the drop epoch
     // ≡ last-served epoch (the sim is serve-until-drop: a held seated shard always serves, and
     // a locked shard serves until its lock clears, so a voluntary drop's last-served epoch is
     // the drop epoch). The drop epoch is already the FIRST frozen epoch — the shard was
@@ -401,11 +408,24 @@ fn best_response(
     if ap.release_cooldown_epochs > 0 && bonded {
         for s in 0..n_shard {
             if was_held[s] && !new_held[s] && ap.bonds(&world.shards[s]) {
-                world.cooling[actor].push((ap.bond_rate, ap.release_cooldown_epochs));
+                let returned = world
+                    .indexed_bonds
+                    .as_ref()
+                    .map_or(ap.bond_rate, |b| b.posted[actor][s]);
+                world.cooling[actor].push((returned, ap.release_cooldown_epochs));
             }
         }
     }
 
+    if let Some(bonds) = &mut world.indexed_bonds {
+        for (s, &held) in new_held.iter().enumerate() {
+            if held && !was_held[s] {
+                bonds.posted[actor][s] = bonds.quote(s).expect("selected a priced shard");
+            } else if !held {
+                bonds.posted[actor][s] = 0.;
+            }
+        }
+    }
     world.holdings[actor] = new_held;
 }
 

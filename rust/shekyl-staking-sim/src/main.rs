@@ -37,6 +37,7 @@ mod failure_confirmation;
 mod fingerprint;
 mod gf7_seal;
 mod gf7_timeline;
+mod market_bond;
 mod metrics;
 mod model;
 mod participation;

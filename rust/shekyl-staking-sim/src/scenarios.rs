@@ -1005,6 +1005,7 @@ pub(crate) fn run_observed(
     let mut series_changes = Vec::with_capacity(cfg.epochs);
 
     let mut last_eval = evaluate(&world, &rp, price);
+    last_eval.close_market_prices(&mut world);
     if observer.is_some() {
         price = crate::coupled::entry_price(&world, &rp, &last_eval);
     }
@@ -1326,6 +1327,10 @@ pub(crate) fn run_observed(
         series_old_held.push(old_held);
 
         last_eval = evaluate(&world, &rp, price);
+        last_eval.close_market_prices(&mut world);
+        if let Some(o) = observer.as_deref_mut() {
+            o.observe_paid_collateral(ep, cfg, &world);
+        }
         reward_dust_atomic_max = reward_dust_atomic_max.max(last_eval.dust_atomic);
         price = if observer.is_some() && last_eval.price == 0.0 {
             crate::coupled::entry_price(&world, &rp, &last_eval)
