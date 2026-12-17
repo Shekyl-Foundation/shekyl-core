@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 
 use shekyl_engine_state::{LedgerBlock, ReorgBlocks};
-use shekyl_types::{BlockHash, BlockHeight, ChainCount};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
 use crate::engine::pending::SnapshotId;
 use crate::scan::ScanResult;
@@ -185,11 +185,11 @@ pub(crate) fn derive_snapshot_id(snapshot: &LedgerSnapshot) -> SnapshotId {
     SnapshotId(out)
 }
 
-/// Configuration for a refresh pass.
+/// Configuration for one produce-and-merge.
 ///
-/// The retry budget is the only public knob. The pass's target is the
-/// sync leg's to set (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the leg is the
-/// only scanner, so no embedder names one.
+/// The retry budget is the only public knob. How far one produce scans is
+/// the sync leg's to set (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the leg is
+/// the only scanner, so no embedder names a chunk.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RefreshOptions {
@@ -206,17 +206,44 @@ pub struct RefreshOptions {
     /// hanging the call indefinitely.
     pub max_retries: u32,
 
-    /// The chain count the pass scans to, at least, chunk by chunk.
-    /// `None`: the node's height when the pass starts. The sync leg sets
-    /// it to the tip its requests wait for.
-    pub(crate) target: Option<ChainCount>,
+    /// The most blocks this produce scans. `None` scans to the node's tip.
+    /// The sync leg sets one chunk and runs another produce after it saves.
+    pub(crate) chunk: Option<BlockCount>,
 }
 
 impl Default for RefreshOptions {
     fn default() -> Self {
         Self {
             max_retries: 8,
-            target: None,
+            chunk: None,
+        }
+    }
+}
+
+/// One produce-and-merge, and what its three stages cost.
+///
+/// The sync leg adds the save and logs the four times as one line. A caller
+/// of [`Engine::start_refresh`](crate::engine::Engine::start_refresh) sees
+/// only [`RefreshSummary`].
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedChunk {
+    /// What the produce scanned and the merge committed.
+    pub summary: RefreshSummary,
+    /// The produce, from the snapshot to the result.
+    pub scan: std::time::Duration,
+    /// Curve-tree ingest of that result.
+    pub ingest: std::time::Duration,
+    /// The ledger merge.
+    pub merge: std::time::Duration,
+}
+
+impl From<RefreshSummary> for ScannedChunk {
+    fn from(summary: RefreshSummary) -> Self {
+        Self {
+            summary,
+            scan: std::time::Duration::ZERO,
+            ingest: std::time::Duration::ZERO,
+            merge: std::time::Duration::ZERO,
         }
     }
 }
@@ -570,7 +597,7 @@ mod merge_retry_tests {
     fn zero_retries_exhausts_on_the_first_race() {
         let opts = RefreshOptions {
             max_retries: 0,
-            target: None,
+            ..RefreshOptions::default()
         };
         let retry = MergeRetry::new(&opts);
         assert_eq!(retry.attempt(), 1);
@@ -581,7 +608,7 @@ mod merge_retry_tests {
     fn eight_retries_allow_nine_attempts() {
         let opts = RefreshOptions {
             max_retries: 8,
-            target: None,
+            ..RefreshOptions::default()
         };
         let mut retry = MergeRetry::new(&opts);
         for expected in 1..=8 {

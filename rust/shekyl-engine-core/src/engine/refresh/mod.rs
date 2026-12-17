@@ -10,8 +10,10 @@
 //!
 //! - `types` — snapshot, options, summary, progress, merge-retry budget
 //! - `handle` — [`RefreshHandle`]
-//! - `task` — the spawned producer (`run_refresh_task`)
-//! - `driver` — [`crate::engine::Engine::refresh`] / [`crate::engine::Engine::start_refresh`]
+//! - `task` — one produce and one merge (`run_refresh_task`)
+//! - `driver` — [`crate::engine::Engine::start_refresh`]. The synchronous
+//!   [`Engine::refresh`](crate::engine::Engine::refresh) is test-only
+//!   (`sync_driver.rs`). A pass of chunks is the sync leg.
 //!
 //! Per C5 of `docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md` §7.X, the
 //! producer body lives in `LocalRefresh::produce_scan_result` (the
@@ -59,6 +61,8 @@ pub use types::{
     LedgerSnapshot, RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent,
     RefreshSummary,
 };
+
+pub(crate) use types::ScannedChunk;
 
 pub(crate) use types::{derive_snapshot_id, membership_rebuilding, summarize, MergeRetry};
 

@@ -8,7 +8,7 @@
 
 use tokio_util::sync::CancellationToken;
 
-use super::{RefreshOptions, RefreshProgress, RefreshSummary};
+use super::{RefreshOptions, RefreshProgress, RefreshSummary, ScannedChunk};
 use crate::engine::error::RefreshError;
 
 /// RAII handle to a refresh task spawned by
@@ -60,7 +60,7 @@ pub struct RefreshHandle {
     /// `join()` consumes it (handle is also consumed at that point,
     /// so this isn't really observable post-`join`, but the option
     /// shape keeps the field's lifetime story explicit).
-    completion_rx: Option<tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>>,
+    completion_rx: Option<tokio::sync::oneshot::Receiver<Result<ScannedChunk, RefreshError>>>,
 
     /// Cancel token shared with the producer task. `cancel()` and
     /// `Drop` both fire it. The token is internally `Arc`'d so
@@ -68,12 +68,6 @@ pub struct RefreshHandle {
     /// producer's observation; the token's `Arc` stays alive as
     /// long as the producer holds its clone.
     cancel_token: CancellationToken,
-
-    /// Asks the pass to end at its next chunk boundary, keeping what it
-    /// scanned: the sync leg fires it when a rescan is waiting
-    /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 7). Not a cancel: the pass
-    /// completes with the chunks it merged.
-    boundary: CancellationToken,
 
     /// Receive-end of the watch channel the producer publishes
     /// per-batch progress on. Cloned out of the handle by
@@ -129,15 +123,10 @@ impl RefreshHandle {
         self.cancel_token.cancel();
     }
 
-    /// The pass's cancel token, for a caller that must cancel while it
+    /// The chunk's cancel token, for a caller that must cancel while it
     /// awaits [`Self::join`], which consumes the handle.
     pub(crate) fn canceller(&self) -> CancellationToken {
         self.cancel_token.clone()
-    }
-
-    /// The pass's chunk-boundary stop, for the same reason.
-    pub(crate) fn boundary_stop(&self) -> CancellationToken {
-        self.boundary.clone()
     }
 
     /// Non-blocking check whether the producer task has completed.
@@ -168,7 +157,13 @@ impl RefreshHandle {
     /// [`RefreshError::InternalInvariantViolation`] with a static
     /// context pointing at the panic site so audit reads a typed
     /// contract failure rather than a silent loss.
-    pub async fn join(mut self) -> Result<RefreshSummary, RefreshError> {
+    pub async fn join(self) -> Result<RefreshSummary, RefreshError> {
+        self.finish().await.map(|chunk| chunk.summary)
+    }
+
+    /// [`Self::join`], keeping what the produce, the ingest and the merge cost.
+    /// The sync leg logs those beside the save.
+    pub(crate) async fn finish(mut self) -> Result<ScannedChunk, RefreshError> {
         let rx = self
             .completion_rx
             .take()
@@ -199,9 +194,8 @@ impl RefreshHandle {
     /// out of a type that implements [`Drop`] — a non-optional field
     /// cannot be moved out.
     pub(crate) fn from_parts(
-        completion_rx: tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>,
+        completion_rx: tokio::sync::oneshot::Receiver<Result<ScannedChunk, RefreshError>>,
         cancel_token: CancellationToken,
-        boundary: CancellationToken,
         progress_rx: tokio::sync::watch::Receiver<RefreshProgress>,
         producer_join: tokio::task::JoinHandle<()>,
         opts: RefreshOptions,
@@ -209,7 +203,6 @@ impl RefreshHandle {
         Self {
             completion_rx: Some(completion_rx),
             cancel_token,
-            boundary,
             progress_rx,
             producer_join,
             opts,
@@ -241,7 +234,7 @@ impl RefreshHandle {
     /// commit 6 that go through the real `start_refresh`.
     #[cfg(test)]
     pub(crate) fn for_test(
-        completion_rx: tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>,
+        completion_rx: tokio::sync::oneshot::Receiver<Result<ScannedChunk, RefreshError>>,
         cancel_token: CancellationToken,
         progress_rx: tokio::sync::watch::Receiver<RefreshProgress>,
         producer_join: tokio::task::JoinHandle<()>,
@@ -250,7 +243,6 @@ impl RefreshHandle {
         Self::from_parts(
             completion_rx,
             cancel_token,
-            CancellationToken::new(),
             progress_rx,
             producer_join,
             opts,

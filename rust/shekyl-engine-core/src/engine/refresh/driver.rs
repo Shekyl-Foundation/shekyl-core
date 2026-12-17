@@ -10,13 +10,18 @@
 //! `view_secret`; FOLLOWUPS P1). The synchronous `refresh` /
 //! `refresh_with` are test-only, in `sync_driver.rs`.
 
+use std::sync::Arc;
+
 use tokio_util::sync::CancellationToken;
 
 use super::{RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, SlotGuard};
+#[cfg(test)]
 use crate::engine::error::RefreshError;
 use crate::engine::local_ledger::LocalLedger;
 use crate::engine::signer::EngineSignerKind;
-use crate::engine::traits::{DaemonEngine, LedgerEngine, RefreshEngine};
+#[cfg(test)]
+use crate::engine::traits::LedgerEngine;
+use crate::engine::traits::{DaemonEngine, RefreshEngine};
 use crate::engine::Engine;
 
 // `D: DaemonEngine` private-bound: see the rationale on the
@@ -25,7 +30,7 @@ use crate::engine::Engine;
 // ([`super::task::run_refresh_task`]) and the sync
 // [`Engine::apply_scan_result`] merge need the M3b engine post-pass
 // under the merge guard (FOLLOWUPS P1). The snapshot read still
-// dispatches through [`LedgerEngine`]; the merge cannot — the trait
+// dispatches through [`crate::engine::traits::LedgerEngine`]; the merge cannot — the trait
 // implementor has no `view_secret`.
 #[allow(private_bounds)]
 impl<
@@ -81,6 +86,10 @@ impl<
     /// `tokio::spawn` boundary into the producer task. The bound is
     /// surfaced here at the API rather than at the spawn site so
     /// violations show up at a callable signature.
+    /// One produce to the node's tip, for tests that scan without the sync
+    /// leg. Production scans through the leg, which claims the slot for the
+    /// whole pass and calls [`Self::spawn_refresh_producer`] once a chunk.
+    #[cfg(test)]
     pub(crate) async fn start_refresh(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
         opts: RefreshOptions,
@@ -113,7 +122,7 @@ impl<
         Ok(Self::spawn_refresh_producer(
             self_arc,
             opts,
-            slot_guard,
+            Arc::new(slot_guard),
             synced_height,
         ))
     }
@@ -140,7 +149,7 @@ impl<
     pub(crate) fn spawn_refresh_producer(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
         opts: RefreshOptions,
-        slot_guard: SlotGuard,
+        slot_guard: Arc<SlotGuard>,
         synced_height: Option<shekyl_types::BlockHeight>,
     ) -> RefreshHandle
     where
@@ -169,7 +178,6 @@ impl<
         let cancel_token = CancellationToken::new();
 
         let task_cancel = cancel_token.clone();
-        let boundary = CancellationToken::new();
         // `self_arc` and `progress_tx` both move into the task. The producer
         // is the sole progress `Sender`; the handle keeps only a `Receiver`,
         // so when the task exits its `Sender` drops and downstream
@@ -181,7 +189,6 @@ impl<
             self_arc,
             opts.clone(),
             task_cancel,
-            boundary.clone(),
             progress_tx,
             completion_tx,
             slot_guard,
@@ -190,7 +197,6 @@ impl<
         RefreshHandle::from_parts(
             completion_rx,
             cancel_token,
-            boundary,
             progress_rx,
             producer_join,
             opts,

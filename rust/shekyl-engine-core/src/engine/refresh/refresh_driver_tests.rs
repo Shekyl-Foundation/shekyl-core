@@ -224,7 +224,7 @@ fn concurrent_mutation_retry_succeeds_after_two_races() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 8,
-        target: None,
+        ..RefreshOptions::default()
     };
 
     // `drain` pops from the back; storing attempts in reverse
@@ -259,7 +259,7 @@ fn retry_budget_exhausted_returns_last_concurrent_mutation() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 2,
-        target: None,
+        ..RefreshOptions::default()
     };
 
     let observed_attempts: RefCell<Vec<u32>> = RefCell::new(Vec::new());
@@ -305,7 +305,7 @@ fn malformed_scan_result_is_not_retried() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 8,
-        target: None,
+        ..RefreshOptions::default()
     };
 
     let observed_attempts: RefCell<u32> = RefCell::new(0);
@@ -336,7 +336,7 @@ fn producer_io_error_propagates_immediately() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 8,
-        target: None,
+        ..RefreshOptions::default()
     };
 
     let observed_attempts: RefCell<u32> = RefCell::new(0);
@@ -388,7 +388,7 @@ fn max_retries_zero_runs_exactly_one_attempt() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 0,
-        target: None,
+        ..RefreshOptions::default()
     };
 
     let observed_attempts: RefCell<u32> = RefCell::new(0);
@@ -427,7 +427,7 @@ fn snapshot_is_refreshed_between_retries() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 4,
-        target: None,
+        ..RefreshOptions::default()
     };
 
     let snapshots_seen: RefCell<Vec<Option<shekyl_types::BlockHeight>>> = RefCell::new(Vec::new());
@@ -468,7 +468,7 @@ fn production_refresh_against_unreachable_daemon_returns_io_daemon() {
     let fix = make_wallet();
     let opts = RefreshOptions {
         max_retries: 0,
-        target: None,
+        ..RefreshOptions::default()
     };
     // Same runtime that built the daemon's RPC client; running on
     // a different runtime would hang because hyper's connection

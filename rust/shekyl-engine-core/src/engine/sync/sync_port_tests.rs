@@ -204,21 +204,18 @@ async fn the_pass_target_is_the_highest_tip_waited_for() {
 }
 
 #[tokio::test]
-async fn a_rescan_request_wakes_a_pass_in_flight_and_ends_with_its_report() {
+async fn a_rescan_request_waits_until_the_pass_takes_it() {
     let port = SyncPort::default();
     port.attach();
-    let watching = tokio::spawn({
-        let port = port.clone();
-        async move { port.rescan_waiting().await }
-    });
     let waiter = tokio::spawn({
         let port = port.clone();
         async move { port.request_rescan().await }
     });
-    tokio::time::timeout(Duration::from_secs(5), watching)
-        .await
-        .expect("a pass in flight hears the rescan")
-        .expect("watcher");
+    tokio::time::sleep(SETTLE).await;
+    assert!(
+        port.rescan_asked(),
+        "the pass sees the rescan between chunks"
+    );
     let work = port.take_work();
     assert!(work.rescan);
     assert!(!port.rescan_asked(), "taking the work takes the rescan");

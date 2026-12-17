@@ -216,8 +216,6 @@ pub(crate) struct SyncPort {
     state: Arc<Mutex<PortState>>,
     /// Wakes the runner between passes.
     wake: Arc<Notify>,
-    /// Wakes a pass in flight when a rescan is asked for.
-    rescan_wake: Arc<Notify>,
     reports: Arc<watch::Sender<Reports>>,
 }
 
@@ -226,10 +224,23 @@ impl Default for SyncPort {
         Self {
             state: Arc::default(),
             wake: Arc::default(),
-            rescan_wake: Arc::default(),
             reports: Arc::new(watch::Sender::new(Reports::default())),
         }
     }
+}
+
+/// Why the leg is not gaining on the node.
+///
+/// One value, so a reader cannot pick up the error and forget whether a
+/// pass is in flight. The two readings are [`LegFault::error`] kept or
+/// dropped on [`LegFault::pass_in_flight`].
+#[derive(Debug, Clone)]
+pub(crate) struct LegFault {
+    /// The newest pass's failure. A chunk that moved the wallet clears it.
+    pub(crate) error: Arc<RefreshError>,
+    /// A pass is in flight. The gate still reports [`Self::error`]. A status
+    /// read does not, until the pass ends.
+    pub(crate) pass_in_flight: bool,
 }
 
 /// The wallet's one scanner: the slot a scan holds while it runs, and the
@@ -338,7 +349,6 @@ impl SyncPort {
             state.issued
         };
         self.wake.notify_one();
-        self.rescan_wake.notify_one();
         loop {
             {
                 let seen = reports.borrow_and_update();
@@ -393,22 +403,6 @@ impl SyncPort {
     /// it ran left work waiting.
     pub(crate) fn wake_runner(&self) {
         self.wake.notify_one();
-    }
-
-    /// Resolve once a rescan is waiting, for a pass to stop at its next
-    /// chunk boundary.
-    pub(crate) async fn rescan_waiting(&self) {
-        loop {
-            let notified = self.rescan_wake.notified();
-            tokio::pin!(notified);
-            // Registered before the check, so a request between the check
-            // and the wait still wakes it.
-            notified.as_mut().enable();
-            if self.rescan_asked() {
-                return;
-            }
-            notified.await;
-        }
     }
 
     /// Take the work waiting: every request issued so far, the tip the pass
@@ -486,21 +480,16 @@ impl SyncPort {
         self.lock().recovered();
     }
 
-    /// Why the wallet is not gaining on the node: the newest pass's failure,
-    /// while nothing has merged since it, whether or not a retry is running.
-    /// The gate's read ([`Engine::answer_at_tip`]).
-    pub(crate) fn failing(&self) -> Option<Arc<RefreshError>> {
-        self.lock().failing.clone()
-    }
-
-    /// The newest pass's failure, when no pass is running since it.
-    pub(crate) fn leg_failure(&self) -> Option<Arc<RefreshError>> {
+    /// Why the wallet is not gaining on the node, and whether a pass is in
+    /// flight. The gate reports the error either way. A status read reports
+    /// it only while no pass is in flight: a retry hides it until the pass
+    /// ends, and a merged chunk clears it.
+    pub(crate) fn fault(&self) -> Option<LegFault> {
         let state = self.lock();
-        if state.pass_running {
-            None
-        } else {
-            state.failing.clone()
-        }
+        state.failing.as_ref().map(|error| LegFault {
+            error: Arc::clone(error),
+            pass_in_flight: state.pass_running,
+        })
     }
 
     pub(crate) fn publish_rescan(&self, report: RescanReport) {
@@ -642,7 +631,10 @@ where
             wallet_height,
             node_height,
             blocks_behind: node_height.saturating_sub(wallet_height),
-            leg_failure: port.leg_failure(),
+            leg_failure: port
+                .fault()
+                .filter(|fault| !fault.pass_in_flight)
+                .map(|fault| fault.error),
         })
     }
 
@@ -672,8 +664,8 @@ where
             return Ok(());
         }
         if blocks_behind > wait_bound() {
-            if let Some(failure) = port.failing() {
-                return Err(TipRefusal::Pass(failure));
+            if let Some(fault) = port.fault() {
+                return Err(TipRefusal::Pass(fault.error));
             }
             return Err(TipRefusal::Behind {
                 wallet_height,

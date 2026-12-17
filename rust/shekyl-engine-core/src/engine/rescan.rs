@@ -218,7 +218,7 @@ impl<
         Ok(Self::spawn_refresh_producer(
             self_arc,
             opts,
-            slot_guard,
+            std::sync::Arc::new(slot_guard),
             synced_height,
         ))
     }

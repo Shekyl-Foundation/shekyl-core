@@ -13,11 +13,12 @@
 //! [`SyncPort`] and returns.
 //!
 //! The runner wakes for a chain advance, a client's refresh or the gate's
-//! wait (a pass to a tip), or a rescan. A pass scans chunk by chunk, each
-//! merged and saved before the next (`refresh/task.rs`); requests that
-//! arrive while it runs fold into the next pass. A rescan asked for during
-//! a pass stops it at its next chunk boundary, keeping what it scanned,
-//! and runs next: the reset, then a pass from the wallet's floor.
+//! wait (a pass to a tip), or a rescan. A pass scans chunk by chunk. Each
+//! chunk is one produce and one merge (`refresh/task.rs`); this leg saves
+//! it before the next. Requests that arrive while it runs fold into the
+//! next pass. A rescan asked for during a pass stops it before the next
+//! chunk, keeping what it scanned, and runs next: the reset, then a pass
+//! from the wallet's floor.
 //!
 //! Closing stops the runner: the leg's teardown cancels the pass in flight
 //! and waits until the runner has dropped the engine, so the embedder's
@@ -30,6 +31,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
 use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::WatchedRows;
@@ -39,12 +41,19 @@ use tokio_util::sync::CancellationToken;
 
 use super::{CadenceLeg, WeakEngine};
 use crate::engine::error::RefreshError;
-use crate::engine::refresh::{RefreshOptions, RefreshSummary};
+use crate::engine::refresh::{RefreshOptions, RefreshSummary, ScannedChunk};
 use crate::engine::scan_floor::ScanStartFloorProvider;
 use crate::engine::signer::EngineSignerKind;
-use crate::engine::sync::{PassReport, RescanFailure, RescanReport, SyncPort, Work};
+use crate::engine::sync::{
+    scanned_count, PassReport, RescanFailure, RescanReport, SyncPort, Work, SCAN_CHUNK_BLOCKS,
+};
+use crate::engine::traits::ledger::LedgerEngine;
 use crate::engine::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use crate::engine::{Engine, LocalLedger};
+
+/// The engine the sync leg follows, shared the way a pass holds it.
+type SharedPass<S, D, E, R, P> =
+    Arc<tokio::sync::RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>;
 
 /// The sync leg: the port it serves, and its runner.
 pub(crate) struct SyncLeg {
@@ -193,9 +202,14 @@ async fn run<S, D, E, R, P>(
 }
 
 /// One pass to `target` (the node's height when the pass starts, for
-/// `None`). `interruptible`: a rescan asked for during the pass stops it at
-/// its next chunk boundary. A rescan's own pass is not interruptible; a
+/// `None`). `interruptible`: a rescan asked for during the pass stops it
+/// before the next chunk. A rescan's own pass is not interruptible; a
 /// second rescan asked for during it runs after it.
+///
+/// Each chunk is one [`Engine::start_refresh`] held under the pass's single
+/// claim of the scan slot. The chunk merges, then this saves it, and only
+/// then does the next chunk start. A stop or a rescan does not cut a chunk
+/// that has already merged: that chunk is saved.
 async fn pass<S, D, E, R, P>(
     engine: &WeakEngine<S, D, LocalLedger, E, R, P, WalletFile>,
     port: &SyncPort,
@@ -214,45 +228,185 @@ where
     let Some(shared) = engine.upgrade() else {
         return PassEnd::Stopped;
     };
+    let slot = {
+        let engine = shared.read().await;
+        engine.scanner.slot().try_claim()
+    };
+    let Some(slot) = slot else {
+        return PassEnd::Done(Err(Arc::new(RefreshError::AlreadyRunning)));
+    };
+    // One claim for the whole pass. Each chunk's task holds a clone, and
+    // this one outlives the last chunk, so nothing else scans between them.
+    let slot = Arc::new(slot);
     port.pass_started();
+    let target = match target {
+        Some(target) => target,
+        None => {
+            let daemon = shared.read().await.daemon.clone();
+            match daemon.get_height().await {
+                Ok(count) => count,
+                Err(e) => return PassEnd::Done(Err(Arc::new(RefreshError::Io(e.into())))),
+            }
+        }
+    };
     let opts = RefreshOptions {
-        target,
+        chunk: Some(SCAN_CHUNK_BLOCKS),
         ..RefreshOptions::default()
     };
-    let handle = match Engine::start_refresh(shared, opts).await {
-        Ok(handle) => handle,
-        Err(e) => return PassEnd::Done(Err(Arc::new(e))),
-    };
-    let cancel = handle.canceller();
-    let boundary = handle.boundary_stop();
-    let join = handle.join();
-    tokio::pin!(join);
-    let rescan_asked = port.rescan_waiting();
-    tokio::pin!(rescan_asked);
-    let mut watching_rescan = interruptible;
+    let mut so_far: Option<RefreshSummary> = None;
     loop {
-        tokio::select! {
+        if stop.is_cancelled() {
+            return PassEnd::Stopped;
+        }
+        let synced_height = shared.read().await.ledger.synced_height();
+        let handle = Engine::spawn_refresh_producer(
+            Arc::clone(&shared),
+            opts.clone(),
+            Arc::clone(&slot),
+            synced_height,
+        );
+        let cancel = handle.canceller();
+        let join = handle.finish();
+        tokio::pin!(join);
+        let (outcome, stopping) = tokio::select! {
             biased;
             () = stop.cancelled() => {
                 cancel.cancel();
-                // The pass ends at its next checkpoint; the chunks it
-                // finished are already saved.
-                let _ended = (&mut join).await;
-                return PassEnd::Stopped;
+                ((&mut join).await, true)
             }
-            outcome = &mut join => {
-                return match outcome {
-                    Ok(summary) if boundary.is_cancelled() => PassEnd::Interrupted(summary),
-                    Err(RefreshError::Cancelled) if stop.is_cancelled() => PassEnd::Stopped,
-                    other => PassEnd::Done(other.map_err(Arc::new)),
-                };
+            outcome = &mut join => (outcome, stop.is_cancelled()),
+        };
+        // A stop ends the pass. A chunk that already merged is saved first:
+        // the merge is durable in memory, and the close keeps it.
+        if stopping {
+            if let Ok(chunk) = outcome {
+                commit_chunk(&shared, port, chunk).await;
             }
-            () = &mut rescan_asked, if watching_rescan => {
-                boundary.cancel();
-                watching_rescan = false;
+            return PassEnd::Stopped;
+        }
+        let chunk = match outcome {
+            Ok(chunk) => chunk,
+            Err(error) => return PassEnd::Done(Err(Arc::new(error))),
+        };
+        let (summary, advanced) = commit_chunk(&shared, port, chunk).await;
+        let summary = match so_far.take() {
+            Some(mut earlier) => {
+                earlier.absorb(summary);
+                earlier
+            }
+            None => summary,
+        };
+        // A rescan asked for during this chunk wins over reaching the tip:
+        // the rescan's own pass is what serves the requests this one took.
+        if interruptible && port.rescan_asked() {
+            return PassEnd::Interrupted(summary);
+        }
+        let reached = {
+            let engine = shared.read().await;
+            scanned_count(engine.ledger.synced_height()) >= target
+        };
+        // A chunk that scanned nothing and rewound nothing ends the pass
+        // short of its target: the node's chain is shorter than the target
+        // now, and another chunk would scan nothing again.
+        if reached || !advanced {
+            return PassEnd::Done(Ok(summary));
+        }
+        so_far = Some(summary);
+    }
+}
+
+/// Save a merged chunk and tell the port when it moved the wallet.
+async fn commit_chunk<S, D, E, R, P>(
+    shared: &SharedPass<S, D, E, R, P>,
+    port: &SyncPort,
+    chunk: ScannedChunk,
+) -> (RefreshSummary, bool)
+where
+    S: EngineSignerKind,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+{
+    let saved = save_scanned_chunk(shared).await;
+    log_saved_chunk(&chunk, saved);
+    let advanced = chunk.summary.blocks_processed > 0 || chunk.summary.reorg.is_some();
+    if advanced {
+        port.chunk_merged();
+    }
+    (chunk.summary, advanced)
+}
+
+/// Save the chunk that just merged, without holding the engine lock across
+/// the disk write. The seal reads the ledger and the keys-file cache; the
+/// write borrows neither.
+///
+/// A failure is logged, not returned: what a chunk adds is re-derivable
+/// from the chain, so it stays in memory and the next save (the next
+/// chunk's, or the close's, which reports its own failure) writes it.
+///
+/// The returned duration is the write. `None` means the seal or the write
+/// failed and the line should not claim a save time.
+async fn save_scanned_chunk<S, D, E, R, P>(
+    shared: &SharedPass<S, D, E, R, P>,
+) -> Option<std::time::Duration>
+where
+    S: EngineSignerKind,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+{
+    let sealed = {
+        let engine = shared.read().await;
+        let ledger = engine.ledger.read();
+        match engine
+            .persistence
+            .seal_ledger(engine.state_wrap_key().as_bytes(), &ledger.ledger)
+        {
+            Ok(sealed) => sealed,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "a scanned chunk was not saved; it stays in memory and the next save writes it"
+                );
+                return None;
             }
         }
+    };
+    let started = Instant::now();
+    let written = tokio::task::spawn_blocking(move || sealed.write()).await;
+    match written {
+        Ok(Ok(_)) => Some(started.elapsed()),
+        Ok(Err(error)) => {
+            tracing::warn!(
+                %error,
+                "a scanned chunk was not saved; it stays in memory and the next save writes it"
+            );
+            None
+        }
+        Err(_) => {
+            tracing::warn!(
+                "a scanned chunk was not saved; the write panicked, and the next save writes it"
+            );
+            None
+        }
     }
+}
+
+/// The line the floor measurement reads: one chunk's four stage times.
+/// `save` is `None` when the write failed; the line still says the chunk
+/// merged, and names the save as not done.
+fn log_saved_chunk(chunk: &ScannedChunk, save: Option<std::time::Duration>) {
+    tracing::info!(
+        blocks = chunk.summary.blocks_processed,
+        transfers = chunk.summary.transfers_detected,
+        scan_ms = chunk.scan.as_millis(),
+        ingest_ms = chunk.ingest.as_millis(),
+        merge_ms = chunk.merge.as_millis(),
+        save_ms = save.map_or(0, |save| save.as_millis()),
+        "a scanned chunk is saved",
+    );
 }
 
 /// Run a rescan: the reset with its refusals, then a pass from the floor.

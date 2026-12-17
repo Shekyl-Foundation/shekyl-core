@@ -44,7 +44,7 @@ const CATCH_UP_WITHIN: Duration = Duration::from_secs(4 * 60 * 60);
 /// file's size.
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
 
-/// The service's line for a saved chunk (`refresh/task.rs`).
+/// The service's line for a saved chunk (`cadence/sync.rs`).
 const CHUNK_LINE: &str = "a scanned chunk is saved";
 
 /// One chunk's stage times, in milliseconds, from the service's line.

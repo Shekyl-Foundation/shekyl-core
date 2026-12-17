@@ -310,6 +310,22 @@ impl zeroize::Zeroize for OpenedKeysFileOwned {
     }
 }
 
+/// A ledger sealed for `.wallet`, not yet written.
+///
+/// [`WalletFile::seal_ledger`] builds it. [`Self::write`] is the disk I/O,
+/// and it borrows nothing the caller still holds.
+pub struct SealedStateFile {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+impl SealedStateFile {
+    /// Atomically replace the state file with these bytes.
+    pub fn write(self) -> Result<Durability, WalletFileError> {
+        atomic_write_file(&self.path, &self.bytes)
+    }
+}
+
 impl WalletFile {
     /// Create a fresh wallet pair on disk.
     ///
@@ -565,6 +581,19 @@ impl WalletFile {
         wrap_key_region_2: &[u8; FILE_KEK_BYTES],
         ledger: &WalletLedger,
     ) -> Result<Durability, WalletFileError> {
+        self.seal_ledger(wrap_key_region_2, ledger)?.write()
+    }
+
+    /// Seal `ledger` into the bytes [`SealedStateFile::write`] puts on disk.
+    ///
+    /// The seal reads the ledger and the keys-file cache. The write does
+    /// not, so a caller can drop those locks before the disk I/O. [`Self::save_state`]
+    /// is the two steps together, for a caller that already holds what it needs.
+    pub fn seal_ledger(
+        &self,
+        wrap_key_region_2: &[u8; FILE_KEK_BYTES],
+        ledger: &WalletLedger,
+    ) -> Result<SealedStateFile, WalletFileError> {
         ledger.preflight_save()?;
         let body = ledger.to_postcard_bytes()?;
         let framed = encode_payload(PayloadKind::WalletLedgerPostcard, &body)?;
@@ -574,9 +603,12 @@ impl WalletFile {
             .expect("wallet file mutex poisoned")
             .keys_file_bytes
             .clone();
-        let state_bytes =
+        let bytes =
             seal_state_file_with_wrap_key_region_2(wrap_key_region_2, &keys_file_bytes, &framed)?;
-        atomic_write_file(&self.state_path, &state_bytes)
+        Ok(SealedStateFile {
+            path: self.state_path.clone(),
+            bytes,
+        })
     }
 
     /// Seal and atomically write `P`'s scan state to the `P`-isolated
