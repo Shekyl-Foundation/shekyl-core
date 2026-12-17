@@ -85,6 +85,8 @@ pub struct Actor {
 /// The simulated world: shards, actors, and per-actor holdings (sets of shard ids).
 #[derive(Clone)]
 pub struct World {
+    pub(crate) wallet: Option<crate::market_entry::Wallet>,
+    pub(crate) indexed_bonds: Option<crate::market_bond::IndexedBonds>,
     pub shards: Vec<Shard>,
     pub actors: Vec<Actor>,
     /// `holdings[a]` = set of shard ids actor `a` currently retains.
@@ -161,6 +163,8 @@ impl World {
         let cooling = vec![Vec::new(); n_actor];
         let releasing = vec![Vec::new(); n_actor];
         Self {
+            wallet: None,
+            indexed_bonds: None,
             shards,
             actors,
             holdings,
@@ -220,6 +224,9 @@ impl World {
     /// refuses a `Release` (R6), and duration deters *voluntary drop while staying*,
     /// not *capital flight*.
     pub fn deactivate(&mut self, a: usize) {
+        if let Some(bonds) = &mut self.indexed_bonds {
+            bonds.posted[a].fill(0.);
+        }
         self.active[a] = false;
         self.below_streak[a] = 0;
         for h in self.holdings[a].iter_mut() {
@@ -250,6 +257,15 @@ impl World {
     /// `!bootstrap`).
     pub fn append_shard(&mut self, age: f64) {
         self.shards.push(Shard::new(age));
+        if let Some(wallet) = &mut self.wallet {
+            wallet.served.push(None);
+        }
+        if let Some(bonds) = &mut self.indexed_bonds {
+            bonds.payout_atomic.push(0);
+            for row in &mut bonds.posted {
+                row.push(0.);
+            }
+        }
         for a in 0..self.actors.len() {
             self.holdings[a].push(false);
             self.locks[a].push(0);
@@ -276,6 +292,15 @@ impl World {
             if shard.age >= 1.0 {
                 // Retire + recycle the slot as a new shard.
                 shard.age = 0.0;
+                if let Some(wallet) = &mut self.wallet {
+                    wallet.served[s] = None;
+                }
+                if let Some(bonds) = &mut self.indexed_bonds {
+                    bonds.payout_atomic[s] = 0;
+                    for row in &mut bonds.posted {
+                        row[s] = 0.;
+                    }
+                }
                 for a in 0..self.actors.len() {
                     self.holdings[a][s] = false;
                     self.locks[a][s] = 0;
@@ -388,20 +413,23 @@ impl World {
     /// reads are the co-occurrence upper bound and the structural `oldest_min_committed`
     /// floor, which *are* complementary detectors.
     pub fn freeze_blocks_recoverage(&self, s: usize, bond_rate: f64) -> bool {
-        // A zero (or absent) bond floor is not "one floor of frozen capital": with
-        // `bond_rate <= 0` no release-cooldown escrow is ever pushed (`best_response` only
-        // escrows on a *bonded* actor's voluntary deep drop), so `frozen_capital` is
-        // identically 0 and the willing-and-able-but-frozen state cannot exist. Without this
-        // guard the `frozen_capital(a) + 1e-9 >= bond_rate` conjunct would be trivially true
-        // at `bond_rate <= 0` (any non-negative frozen total clears a non-positive floor),
-        // reporting spurious causal freeze-harm in the released arms where no freeze occurs.
-        if bond_rate <= 0.0 {
+        let required = match &self.indexed_bonds {
+            Some(market) => market.quote(s),
+            None => (bond_rate > 0.).then_some(bond_rate),
+        };
+        let Some(required) = required else {
             return false;
-        }
+        };
         (0..self.actors.len()).any(|a| {
+            let frozen = self.frozen_capital(a);
+            let sufficient = if self.indexed_bonds.is_some() {
+                crate::market_bond::can_fund(frozen, required)
+            } else {
+                frozen + 1e-9 >= required
+            };
             self.active[a]
                 && !self.holdings[a][s]
-                && self.frozen_capital(a) + 1e-9 >= bond_rate
+                && sufficient
                 && self.actor_shard_count(a) < self.actors[a].storage_capacity
         })
     }

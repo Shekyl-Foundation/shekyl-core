@@ -29,6 +29,8 @@ pub(super) struct Stress {
     oldest_under_during_event: f64,
     affected_held_pairs: usize,
     recoverable_slashable_pairs: Option<usize>,
+    affected_collateral_skl: f64,
+    recoverable_slashable_collateral_skl: Option<f64>,
     lost_replicas: usize,
     copies_needed_to_hold_target_at_peak: usize,
     replacement_copies_needed: usize,
@@ -164,7 +166,8 @@ fn recovery(
             }
         }
         run_epoch(&mut w, price, &ap, cfg.age_weight, &mut rng);
-        let eval = evaluate(&w, &rp, price);
+        let mut eval = evaluate(&w, &rp, price);
+        eval.close_market_prices(&mut w);
         price = super::entry_price(&w, &rp, &eval);
         process_exits(&mut w, &eval, &ap, &pp, 0., 1., false, 1.);
         if copies(&w, group, offline)
@@ -215,14 +218,22 @@ pub(super) fn measure(
                 let mut challenges = SplitMix64::new(incidents.next_u64());
                 let mut pairs = 0;
                 let mut slashes = 0;
+                let mut affected_collateral_skl = 0.;
+                let mut slashable_collateral_skl = 0.;
                 for (a, holdings) in w.holdings.iter().enumerate() {
                     if !offline[a / personas] {
                         continue;
                     }
-                    for _ in holdings.iter().filter(|&&held| held) {
+                    for (s, _) in holdings.iter().enumerate().filter(|(_, held)| **held) {
+                        let bond = w
+                            .indexed_bonds
+                            .as_ref()
+                            .map_or(cfg.bond_rate, |b| b.posted[a][s]);
+                        affected_collateral_skl += bond;
                         pairs += 1;
                         if duration.is_some_and(|d| slashable(d, start, &mut challenges)) {
                             slashes += 1;
+                            slashable_collateral_skl += bond;
                         }
                     }
                 }
@@ -261,6 +272,9 @@ pub(super) fn measure(
                     deep_under_during_event: under(w, &after, cfg.deep_threshold, cfg),
                     oldest_under_during_event: under(w, &after, 1. - 1. / N_BANDS as f64, cfg),
                     affected_held_pairs: pairs,
+                    affected_collateral_skl,
+                    recoverable_slashable_collateral_skl: duration
+                        .map(|_| slashable_collateral_skl),
                     recoverable_slashable_pairs: duration.map(|_| slashes),
                     lost_replicas: before.iter().zip(&after).map(|(a, b)| a - b).sum(),
                     copies_needed_to_hold_target_at_peak: peak,
@@ -296,6 +310,41 @@ mod tests {
         assert_eq!(copies(&w, 1, &[false; 4]), [4]);
         assert_eq!(copies(&w, 2, &[false; 2]), [2]);
         assert_eq!(copies(&w, 2, &[true, false]), [1]);
+    }
+
+    #[test]
+    fn extra_bonded_personas_move_draws_without_adding_independent_copies() {
+        use crate::market_entry::{post_wallet_bonds, Wallet};
+        let actor = Actor {
+            capital: 1.,
+            storage_capacity: 1,
+            is_whale: false,
+            reservation: 0.,
+        };
+        let mut w = World::new(vec![Shard::new(0.); 2], vec![actor; 9]);
+        w.holdings[0][0] = true;
+        w.holdings[4][1] = true;
+        for (personas, expected) in [(1, 0.5), (4, 2. / 7.)] {
+            for a in 1..personas {
+                w.holdings[a][0] = true;
+                w.inflight[a][0] = 1;
+            }
+            assert_eq!(copies(&w, 4, &[false; 3]), [1, 1]);
+            assert_eq!(w.serving_replication(), [1, 1]);
+            w.wallet = Some(Wallet::new(vec![Some(1); 2], Some(17)));
+            let ap = crate::scenarios::baseline().agent_params();
+            let mut first = 0;
+            for _ in 0..20_000 {
+                assert_eq!(post_wallet_bonds(&mut w, &[8], 1., &ap), 1);
+                first += usize::from(w.holdings[8][0]);
+                w.holdings[8].fill(false);
+            }
+            let observed = first as f64 / 20_000.;
+            assert!(
+                (observed - expected).abs() < 0.015,
+                "{personas} personas, share {observed}"
+            );
+        }
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub struct ParticipationParams {
 /// yield: capital actually at stake, not the actor's whole endowment (undeployed
 /// capital is free to pursue the alternative, so it is not "lost to staking").
 pub(crate) fn committed_bond_capital(world: &World, a: usize, ap: &AgentParams) -> f64 {
+    if let Some(bonds) = &world.indexed_bonds {
+        return bonds.posted[a].iter().sum();
+    }
     if ap.bond_rate <= 0.0 {
         return 0.0;
     }
@@ -219,7 +222,7 @@ pub fn process_exits(
     reservation_mult: f64,
     flow_cost_fiat: bool,
     token_price: f64,
-) {
+) -> usize {
     let n = world.actors.len();
     let mut to_exit: Vec<usize> = Vec::new();
     for a in 0..n {
@@ -248,10 +251,12 @@ pub fn process_exits(
             world.below_streak[a] = 0;
         }
     }
+    let count = to_exit.len();
     for a in to_exit {
         let bond = committed_bond_capital(world, a, ap);
         world.release_exit(a, bond, ap.exit_cooldown_epochs);
     }
+    count
 }
 
 /// Count of currently-active actors holding at least one deep shard with a posted bond

@@ -135,10 +135,14 @@ pub fn shard_value(
                 shard.reward_age_milli(),
                 age_weight_milli(age_weight),
             );
-            price * micro as f64 / WORK_MICRO_SCALE as f64
+            value_from_micro(price, micro)
         }
         RewardArm::RegisteredPlateau => price * (1.0 / r_eff as f64) * g_age(shard.age, age_weight),
     }
+}
+
+pub(crate) fn value_from_micro(price: f64, micro: u64) -> f64 {
+    price * micro as f64 / WORK_MICRO_SCALE as f64
 }
 
 /// Raw (uncapped) work for one actor, given current replication counts. The economic
@@ -243,6 +247,10 @@ fn split_decision(raw_work: f64, price: f64, p: &RewardParams) -> (f64, usize, f
 /// reward distribution is an iteration-3 servo-supply-safety concern, not a coverage
 /// input, so it is not surfaced here.)
 pub struct RewardEval {
+    /// Whole-shard attribution of the actually credited persona rewards, in atomic units.
+    /// Computed only when the coupled experiment reads these prices at the next post.
+    pub(crate) shard_payout_atomic: Option<Vec<u64>>,
+    wallet_served: Option<Vec<usize>>,
     pub r: Vec<usize>,
     pub pseudonyms: Vec<usize>,
     pub price: f64,
@@ -254,6 +262,28 @@ pub struct RewardEval {
     /// Atomic units of the purse `reward_share_floor` left unminted this epoch
     /// (production arm; `0` on the registered arm).
     pub dust_atomic: u64,
+}
+
+impl RewardEval {
+    pub(crate) fn close_market_prices(&mut self, world: &mut World) {
+        if let Some(wallet) = &mut world.wallet {
+            let served = self
+                .wallet_served
+                .take()
+                .expect("wallet uses production settlement");
+            for (row, count) in wallet.served.iter_mut().zip(served) {
+                if let Some(last) = row {
+                    *last = count;
+                }
+            }
+        }
+        if let Some(bonds) = &mut world.indexed_bonds {
+            bonds.payout_atomic = self
+                .shard_payout_atomic
+                .take()
+                .expect("indexed market uses production rewards");
+        }
+    }
 }
 
 /// Evaluate rewards for the whole world. `price_hint` seeds the split decision
@@ -276,34 +306,63 @@ fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
     let weight_milli = age_weight_milli(p.age_weight);
     let n = world.actors.len();
 
-    let work_milli: Vec<u64> = (0..n)
-        .map(|a| {
-            let micro = world.holdings[a]
-                .iter()
-                .enumerate()
-                .filter(|&(s, &held)| held && world.inflight[a][s] == 0)
-                .map(|(s, _)| {
-                    shard_work_micro(
-                        seated[s] as u64,
-                        world.shards[s].reward_age_milli(),
-                        weight_milli,
-                        true,
-                    )
-                })
-                .fold(0u64, u64::saturating_add);
-            work_milli_from_micro(micro)
+    let seat_work: Vec<_> = world
+        .shards
+        .iter()
+        .zip(&seated)
+        .map(|(shard, &holders)| {
+            shard_work_micro(holders as u64, shard.reward_age_milli(), weight_milli, true)
         })
+        .collect();
+    let earning_shards = |a: usize| {
+        world.holdings[a]
+            .iter()
+            .zip(&world.inflight[a])
+            .enumerate()
+            .filter(|(_, (&held, &delay))| held && delay == 0)
+            .map(|(s, _)| (s, seat_work[s]))
+    };
+    let raw_work: Vec<u64> = (0..n)
+        .map(|a| {
+            earning_shards(a)
+                .map(|(_, work)| work)
+                .fold(0u64, u64::saturating_add)
+        })
+        .collect();
+    let work_milli: Vec<u64> = raw_work
+        .iter()
+        .copied()
+        .map(work_milli_from_micro)
         .collect();
     let member = &world.active;
     let sigma = sigma_work_milli(&work_milli, member);
     let budget = purse_atomic(p.budget);
 
+    let mut shard_payout_atomic = world
+        .indexed_bonds
+        .as_ref()
+        .map(|_| vec![0; world.shards.len()]);
     let mut paid = 0u64;
     let rewards = (0..n)
         .map(|a| {
             let credited = credited_work_milli(work_milli[a], member[a]);
             let atomic = reward_share_floor(budget, credited, sigma);
             paid = paid.saturating_add(atomic);
+            if atomic > 0 {
+                if let Some(payout) = &mut shard_payout_atomic {
+                    // Consensus pays a persona. Attribute that exact amount in proportion
+                    // to its contributing micro-work. Differences of cumulative floors
+                    // allocate the final atomic unit once, in stable shard order.
+                    let mut cumulative = 0u64;
+                    let mut allocated = 0u64;
+                    for (s, work) in earning_shards(a) {
+                        cumulative = cumulative.saturating_add(work);
+                        let through = reward_share_floor(atomic, cumulative, raw_work[a]);
+                        payout[s] += through - allocated;
+                        allocated = through;
+                    }
+                }
+            }
             atomic as f64 / ATOMIC_PER_UNIT
         })
         .collect();
@@ -318,6 +377,8 @@ fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
         pseudonyms: vec![1; n],
         price,
         rewards,
+        shard_payout_atomic,
+        wallet_served: world.wallet.as_ref().map(|_| seated),
         dust_atomic: budget.saturating_sub(paid),
     }
 }
@@ -356,6 +417,8 @@ fn evaluate_registered(world: &World, p: &RewardParams, price_hint: f64) -> Rewa
         pseudonyms,
         price,
         rewards,
+        shard_payout_atomic: None,
+        wallet_served: None,
         dust_atomic: 0,
     }
 }
@@ -461,6 +524,49 @@ mod tests {
             curve_impl: CurveImpl::Integer,
             arm: RewardArm::Production,
         }
+    }
+
+    #[test]
+    fn entry_reads_the_closed_serving_set_even_after_exits() {
+        let mut w = world(vec![vec![true, true, false]], &[0.; 3]);
+        w.inflight[0][1] = 1;
+        w.wallet = Some(crate::market_entry::Wallet::new(
+            vec![Some(0), Some(0), None],
+            Some(1),
+        ));
+        let mut eval = evaluate(&w, &production(1.), 0.);
+        eval.close_market_prices(&mut w);
+        w.deactivate(0);
+        assert_eq!(w.replication(), [0; 3]);
+        assert_eq!(w.wallet.unwrap().served, [Some(1), Some(0), None]);
+    }
+
+    #[test]
+    fn closed_shard_prices_conserve_paid_rewards_and_exclude_unserved_work() {
+        use crate::market_bond::{IndexedBonds, MarketBond};
+        let mut w = world(
+            vec![vec![true, true, true], vec![true, false, false]],
+            &[0.; 3],
+        );
+        w.inflight[0][2] = 1;
+        w.indexed_bonds = Some(IndexedBonds::from_incumbents(
+            MarketBond::Indexed { epochs: 1. },
+            &w.holdings,
+            3,
+        ));
+        // Work ratio 3:1 across personas. Of the first persona's three units,
+        // one belongs to the shared shard and two to the single-holder shard.
+        let p = production(13. / ATOMIC_PER_UNIT);
+        let mut eval = evaluate(&w, &p, 0.);
+        assert_eq!(eval.dust_atomic, 1);
+        eval.close_market_prices(&mut w);
+        let market = w.indexed_bonds.as_ref().unwrap();
+        assert_eq!(market.payout_atomic, [6, 6, 0]);
+        assert_eq!(
+            market.payout_atomic.iter().sum::<u64>() + eval.dust_atomic,
+            13
+        );
+        assert_eq!(market.posted[0], [crate::model::BOND_FLOOR; 3]);
     }
 
     /// The production arm pays `reward_share_floor` per member and leaves the

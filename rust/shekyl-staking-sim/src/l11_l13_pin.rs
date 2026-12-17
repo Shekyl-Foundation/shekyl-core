@@ -17,7 +17,7 @@
 //! that seed and four others, on the population model as of the check.
 //! The bits are exact: the sim is a function of its seed.
 //!
-//! `c_deep_u` is `committed_deep_under`. The June prose called that
+//! The historical coverage pins read the pre-exit sample at which they were recorded. The June prose called that
 //! figure `deep_und`.
 
 use crate::reward::RewardArm;
@@ -230,12 +230,12 @@ fn check_vector(arm: RewardArm, bits: &[[[u64; 3]; 11]; 5]) {
                 "{arm:?} {name} seed {seed:#x} bondA"
             );
             assert_eq!(
-                result.committed_deep_under.to_bits(),
+                result.pre_exit_deep_under.to_bits(),
                 c_deep_u,
                 "{arm:?} {name} seed {seed:#x} cDeepU"
             );
             assert_eq!(
-                result.oldest_under_max.to_bits(),
+                result.pre_exit_oldest_under_max.to_bits(),
                 o_umx,
                 "{arm:?} {name} seed {seed:#x} oUmx"
             );

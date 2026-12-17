@@ -423,9 +423,11 @@ another folder's `shekyl-cli` installed, which runs that folder's
 and asks for each network's data directory under `%ProgramData%\shekyl`
 whether to delete it too. It keeps it unless told to, and always on a
 silent uninstall. Some of its files only the service's account may open,
-so once Shekyl is uninstalled an administrator can delete a kept directory
-only after taking ownership of it; while Shekyl is installed,
-`shekyl-cli service daemon remove --data` deletes it. The daemon has no console and
+and taking ownership of them does not let an administrator delete them. To
+delete a kept directory later, install Shekyl and run
+`shekyl-cli service daemon remove --data` from an elevated PowerShell (add
+`--network <network>` for any network but mainnet); it deletes the
+directory whether or not a service is installed. The daemon has no console and
 reads nothing from stdin; its commands are `shekyl-cli` words (see
 [Commands](#commands)).
 

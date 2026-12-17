@@ -7,13 +7,15 @@
 //! through the same epoch loop as the abstract-purse pin tests.
 use crate::agent::CarryShape;
 use crate::budget_throttle::COVERED_BAR;
+use crate::market_bond::{IndexedBonds, MarketBond};
+use crate::market_entry::{EntryPolicy, Wallet};
 use crate::model::{World, BOND_FLOOR};
 use crate::reward::RewardEval;
 use crate::rng::SplitMix64;
 use crate::scenarios::{baseline, run_observed, SimConfig, BASELINE_CAPITAL_CARRY_RATE};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shekyl_archival_retention::{archival_params, shard_age_milli};
+use shekyl_archival_retention::{archival_params, shard_age_milli, ARCHIVAL_REORG_DEPTH_BLOCKS};
 use shekyl_types::{archival::COUNTED_DRAWS, BlockHeight, SHARD_LENGTH};
 use std::sync::OnceLock;
 
@@ -37,6 +39,12 @@ const COSTS: [f64; 11] = [
 ];
 const CAPITAL: [usize; 3] = [1, 10, 32];
 const SEEDS: [u64; 3] = [0x5EED_1234, 0x1111_1111, 0x2222_2222];
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Market {
+    bond: MarketBond,
+    entry: EntryPolicy,
+}
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Snapshot {
@@ -66,10 +74,38 @@ impl Snapshot {
     fn emis_frac(&self) -> f64 {
         self.emission_skl_per_epoch / self.purse()
     }
-    fn reward_age(&self, depth: f64, epoch_blocks: u64) -> u64 {
+    fn epoch_aging(&self, entry: EntryPolicy) -> f64 {
+        match entry {
+            EntryPolicy::ValueRanked => self.closures_per_epoch / self.closed_shards as f64,
+            // A fixed list would silently shrink each time a sampled slot rotated.
+            EntryPolicy::NamedList | EntryPolicy::Wallet => 0.,
+        }
+    }
+
+    fn ordinal(&self, depth: f64) -> u64 {
         // Depth zero selects the newest shard. Counts include the closing block.
-        let from_newest = (depth * self.closed_shards as f64) as u64;
-        let ordinal = self.closed_shards - 1 - from_newest;
+        self.closed_shards - 1 - (depth * self.closed_shards as f64) as u64
+    }
+
+    /// Join with the reward close as parent. The preceding block ran the
+    /// pricing pass on its own parent. Count only closure buckets provably
+    /// final by that pass, including the year-end cap used by the writer.
+    fn priced_shards(&self, year_end: u64) -> u64 {
+        let schedule = archival_params().schedule();
+        if self.reward_close_height <= schedule.slash_deadline_height(0) {
+            return 0;
+        }
+        let pass = self.reward_close_height - 1;
+        let latest_close = pass - 1 - ARCHIVAL_REORG_DEPTH_BLOCKS;
+        if year_end <= latest_close {
+            return self.closed_shards;
+        }
+        let epochs = (self.reward_close_height - latest_close).div_ceil(schedule.blocks().get());
+        self.closed_at_least_epochs_ago[epochs as usize]
+    }
+
+    fn reward_age(&self, depth: f64, epoch_blocks: u64) -> u64 {
+        let ordinal = self.ordinal(depth);
         let boundaries = self
             .closed_at_least_epochs_ago
             .partition_point(|&closed| closed > ordinal);
@@ -175,6 +211,10 @@ pub(crate) fn entry_price(
 // proportional calendar-band sampling as fractional new shards arrive.
 pub(crate) struct Observer<'a> {
     y: &'a Snapshot,
+    market: Market,
+    new_posts: Option<usize>,
+    paid_collateral: f64,
+    collateral_by_band: [f64; 3],
     offset: f64,
     copies: [usize; 3],
     samples: [usize; 3],
@@ -189,9 +229,13 @@ pub(crate) struct Observer<'a> {
     depth_samples: [usize; 5],
 }
 impl<'a> Observer<'a> {
-    fn new(y: &'a Snapshot, diagnostic: bool) -> Self {
+    fn new(y: &'a Snapshot, diagnostic: bool, market: Market) -> Self {
         Self {
             y,
+            market,
+            new_posts: None,
+            paid_collateral: 0.,
+            collateral_by_band: [0.; 3],
             offset: 0.,
             copies: [0; 3],
             samples: [0; 3],
@@ -209,6 +253,18 @@ impl<'a> Observer<'a> {
     pub(crate) fn initialize(&mut self, world: &mut World, cfg: &SimConfig, rng: &mut SplitMix64) {
         self.offset = rng.unit();
         self.restore_sample_depth(world, cfg, 0);
+        if self.market.entry != EntryPolicy::ValueRanked {
+            let priced = self
+                .y
+                .priced_shards(self.y.year * table().blocks_per_year - 1);
+            let served = world
+                .shards
+                .iter()
+                .map(|s| (self.y.ordinal(s.age) < priced).then_some(0))
+                .collect();
+            let draw_seed = (self.market.entry == EntryPolicy::Wallet).then_some(cfg.seed);
+            world.wallet = Some(Wallet::new(served, draw_seed));
+        }
         // Consume identical draws on both starts. Incumbents have feasible
         // live portfolios and a residual lock before the first response.
         let mut slots: Vec<_> = (0..cfg.n_shard).collect();
@@ -219,7 +275,13 @@ impl<'a> Observer<'a> {
                 .storage_capacity
                 .min((actor.capital / BOND_FLOOR).floor() as usize);
             if world.active[a] {
-                for &s in slots.iter().take(n) {
+                let eligible = slots.iter().copied().filter(|&s| {
+                    world
+                        .wallet
+                        .as_ref()
+                        .is_none_or(|wallet| wallet.served[s].is_some())
+                });
+                for s in eligible.take(n) {
                     world.holdings[a][s] = true;
                     if cfg.bond_dur_base > 0. && world.shards[s].is_deep(cfg.deep_threshold) {
                         world.locks[a][s] =
@@ -228,7 +290,23 @@ impl<'a> Observer<'a> {
                 }
             }
         }
+        if self.market.bond != MarketBond::Flat {
+            world.indexed_bonds = Some(IndexedBonds::from_incumbents(
+                self.market.bond,
+                &world.holdings,
+                cfg.n_shard,
+            ));
+        }
     }
+
+    pub(crate) fn observe_paid_collateral(&mut self, ep: usize, cfg: &SimConfig, world: &World) {
+        if ep + cfg.churn_window >= cfg.epochs {
+            if let Some(bonds) = &world.indexed_bonds {
+                self.paid_collateral += bonds.posted.iter().flatten().sum::<f64>();
+            }
+        }
+    }
+
     pub(crate) fn restore_sample_depth(&self, world: &mut World, cfg: &SimConfig, epoch: usize) {
         let clock = table();
         for (i, s) in world.shards.iter_mut().enumerate() {
@@ -238,21 +316,32 @@ impl<'a> Observer<'a> {
             s.consensus_age_milli = Some(self.y.reward_age(s.age, clock.epoch_blocks));
         }
     }
-    pub(crate) fn observe(&mut self, ep: usize, cfg: &SimConfig, world: &World, eval: &RewardEval) {
+    pub(crate) fn observe(
+        &mut self,
+        ep: usize,
+        cfg: &SimConfig,
+        world: &World,
+        eval: &RewardEval,
+        end_counts: &[usize],
+    ) {
         if ep + cfg.churn_window < cfg.epochs {
             return;
         }
 
         self.rewards += eval.rewards.iter().sum::<f64>();
-        for (s, &n) in world.shards.iter().zip(&eval.r) {
+        self.at_ceiling |= eval.r.contains(&world.actors.len());
+        self.posted += eval.r.iter().sum::<usize>();
+        for (idx, (s, &n)) in world.shards.iter().zip(end_counts).enumerate() {
             let depth = (s.age * self.by_depth.len() as f64) as usize;
             self.depth_samples[depth] += 1;
             self.by_depth[depth] +=
                 usize::from(n < crate::model::r_target(s.age, cfg.r_target_hot, cfg.r_target_deep));
             let b = self.y.band(s.age);
+            if let Some(bonds) = &world.indexed_bonds {
+                self.collateral_by_band[b] += bonds.posted.iter().map(|row| row[idx]).sum::<f64>();
+            }
             self.samples[b] += 1;
             self.copies[b] += n;
-            self.posted += n;
             self.at_ceiling |= n == world.actors.len();
         }
     }
@@ -261,6 +350,9 @@ impl<'a> Observer<'a> {
             self.last_bonded += bonded;
         } else if ep + 2 * cfg.churn_window >= cfg.epochs {
             self.prev_bonded += bonded;
+        }
+        if ep + 1 == cfg.epochs {
+            self.new_posts = world.wallet.as_ref().map(|wallet| wallet.new_posts);
         }
         if ep + 1 == cfg.epochs && self.diagnostic {
             let epoch_days = 365.0 * table().epoch_blocks as f64 / table().blocks_per_year as f64;
@@ -273,6 +365,8 @@ impl<'a> Observer<'a> {
 struct Read {
     seed: u64,
     start_full: bool,
+    /// Fixed-list posts since initialization. The rolling policy has no post events.
+    new_posts: Option<usize>,
     settled: bool,
     ceiling: bool,
     bonded_actors: f64,
@@ -318,7 +412,9 @@ fn population(
     seed: u64,
     full: bool,
     calibration: Calibration,
+    market: Market,
 ) -> Read {
+    let shape = market.bond;
     let mut c = baseline();
     c.seed = seed;
     c.dynamic = true;
@@ -328,7 +424,7 @@ fn population(
     c.init_active_frac = if full { 1. } else { 0. };
     c.reservation_lo = 0.02;
     c.reservation_hi = 0.02;
-    c.epoch_aging = y.closures_per_epoch / y.closed_shards as f64;
+    c.epoch_aging = y.epoch_aging(market.entry);
     c.budget = y.per_shard() * c.n_shard as f64;
     c.bond_rate = BOND_FLOOR;
     c.capital_rich_capital = capital as f64 * BOND_FLOOR;
@@ -367,7 +463,7 @@ fn population(
     c.transport_model = diagnostic;
     // The paid-egress production sweep uses immediate serving. The transport
     // sensitivity below runs the same population with a two-epoch fetch.
-    let mut o = Observer::new(y, diagnostic && calibration == Calibration::Shipped);
+    let mut o = Observer::new(y, diagnostic && calibration == Calibration::Shipped, market);
     let r = run_observed(&c, Some(&mut o));
     let holders = std::array::from_fn(|i| {
         (o.samples[i] > 0).then(|| o.copies[i] as f64 / o.samples[i] as f64)
@@ -375,17 +471,38 @@ fn population(
     let locked: Option<f64> = holders
         .iter()
         .zip(y.closed_shards_by_age)
-        .map(|(h, n)| {
+        .enumerate()
+        .map(|(b, (h, n))| {
             if n == 0 {
                 Some(0.)
+            } else if shape != MarketBond::Flat {
+                (o.samples[b] > 0).then(|| o.collateral_by_band[b] / o.samples[b] as f64 * n as f64)
             } else {
                 h.map(|m| m * n as f64 * BOND_FLOOR)
             }
         })
         .sum();
     let epochs_per_year = table().blocks_per_year as f64 / table().epoch_blocks as f64;
-    let gross =
-        (o.posted > 0).then(|| epochs_per_year * o.rewards / (o.posted as f64 * BOND_FLOOR));
+    let paid_collateral = if shape == MarketBond::Flat {
+        o.posted as f64 * BOND_FLOOR
+    } else {
+        o.paid_collateral
+    };
+    let gross = (paid_collateral > 0.).then(|| epochs_per_year * o.rewards / paid_collateral);
+    let net = gross.map(|annual| {
+        let operating_rate = if shape == MarketBond::Flat {
+            total / BOND_FLOOR
+        } else {
+            total * o.posted as f64 / paid_collateral
+        };
+        annual - epochs_per_year * (operating_rate + BASELINE_CAPITAL_CARRY_RATE)
+    });
+    let capital_epochs = (c.churn_window * c.n_actors) as f64 * capital as f64;
+    let deployed_fraction = if shape == MarketBond::Flat {
+        o.copies.iter().sum::<usize>() as f64 / capital_epochs
+    } else {
+        o.collateral_by_band.iter().sum::<f64>() / (capital_epochs * BOND_FLOOR)
+    };
     let previous =
         &r.series_deep_frac_under[c.epochs - 2 * c.churn_window..c.epochs - c.churn_window];
     let drift =
@@ -393,6 +510,7 @@ fn population(
     Read {
         seed,
         start_full: full,
+        new_posts: o.new_posts,
         settled: !o.at_ceiling
             && drift <= 0.02
             && o.prev_bonded.abs_diff(o.last_bonded) <= 2 * c.churn_window,
@@ -402,8 +520,7 @@ fn population(
         o_umx: r.oldest_under_max,
         holders,
         gross_yearly_return: gross,
-        net_yearly_return: gross
-            .map(|g| g - epochs_per_year * (total / BOND_FLOOR + BASELINE_CAPITAL_CARRY_RATE)),
+        net_yearly_return: net,
         bond_supply_fraction: locked.map(|v| v / y.supply()),
         initial_deep_under: r.series_deep_frac_under[0],
         oldest_min_committed: r.oldest_min_committed_r,
@@ -424,8 +541,7 @@ fn population(
                 .iter()
                 .sum::<f64>()
                 / c.churn_window as f64,
-        bond_capital_deployed_fraction: o.posted as f64
-            / ((c.churn_window * c.n_actors) as f64 * capital as f64),
+        bond_capital_deployed_fraction: deployed_fraction,
         domains: o.domains,
     }
 }
@@ -483,14 +599,15 @@ impl Read {
     }
 }
 
-fn sweep(y: &Snapshot, k: usize, fractions: &[f64]) -> CapitalRead {
+fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRead {
     let costs: Vec<_> = fractions
         .iter()
         .map(|&f| {
             let reads: Vec<_> = SEEDS
                 .into_iter()
                 .flat_map(|s| {
-                    [false, true].map(|full| population(y, k, f, s, full, Calibration::Shipped))
+                    [false, true]
+                        .map(|full| population(y, k, f, s, full, Calibration::Shipped, market))
                 })
                 .collect();
             let paired_coverage_splits = reads
@@ -561,7 +678,7 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64]) -> CapitalRead {
         floors: k,
         represented_skl,
         represented_supply_fraction: represented_skl / y.supply(),
-        comparisons: if k == 32 && fractions.contains(&(1. / 16.)) {
+        comparisons: if market == Market::default() && k == 32 && fractions.contains(&(1. / 16.)) {
             [
                 Calibration::AbstractPurse,
                 Calibration::FlatAgeWeight,
@@ -574,7 +691,8 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64]) -> CapitalRead {
             .filter(|cal| !matches!(cal, Calibration::AbstractPurse) || y.year == 10)
             .flat_map(|cal| {
                 SEEDS.into_iter().flat_map(move |seed| {
-                    [false, true].map(|full| (cal, population(y, k, 1. / 16., seed, full, cal)))
+                    [false, true]
+                        .map(|full| (cal, population(y, k, 1. / 16., seed, full, cal, market)))
                 })
             })
             .collect()
@@ -593,6 +711,13 @@ struct Report<'a> {
     zone: &'a str,
     emission_share_arm: &'a str,
     snapshot: &'a Snapshot,
+    market_bond: MarketBond,
+    entry_policy: EntryPolicy,
+    verified_priced_shards: u64,
+    sample_turnover_per_epoch: f64,
+    empty_start_quote_skl: Option<f64>,
+    incumbent_bond_skl: f64,
+    coverage_population: &'static str,
     real_purse: f64,
     sample_purse: f64,
     deep_under_coverage_bar: f64,
@@ -601,14 +726,21 @@ struct Report<'a> {
     capital: CapitalRead,
 }
 
-fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64]) -> String {
-    let capital = sweep(y, k, fractions);
+fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> String {
+    let capital = sweep(y, k, fractions, market);
     let row = Report {
         digest: DIGEST.split_whitespace().next().unwrap(),
         economy: &s.economy,
         zone: &s.zone,
         emission_share_arm: &s.emission_share_arm,
         snapshot: y,
+        market_bond: market.bond,
+        entry_policy: market.entry,
+        sample_turnover_per_epoch: y.epoch_aging(market.entry),
+        verified_priced_shards: y.priced_shards(y.year * table().blocks_per_year - 1),
+        empty_start_quote_skl: market.bond.quote(0),
+        incumbent_bond_skl: BOND_FLOOR,
+        coverage_population: "market holders only",
         real_purse: y.purse(),
         sample_purse: y.per_shard() * baseline().n_shard as f64,
         deep_under_coverage_bar: COVERED_BAR,
@@ -620,7 +752,7 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64]) -> String {
 }
 
 pub(crate) const CELL_USAGE: &str =
-    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION]";
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet]";
 
 pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
@@ -642,6 +774,31 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
         .iter()
         .find(|y| y.year == year)
         .ok_or_else(|| format!("year {year} is absent from the purse table"))?;
+    let (extra, options) = match extra {
+        [cost, rest @ ..] if !cost.starts_with("--") => (std::slice::from_ref(cost), rest),
+        _ => (&[][..], extra),
+    };
+    let mut bond = None;
+    let mut entry = None;
+    for arg in options {
+        if arg.starts_with("--bond=") && bond.is_none() {
+            let purse = crate::reward::purse_atomic(y.per_shard() * baseline().n_shard as f64);
+            bond = Some(MarketBond::parse(arg, purse)?);
+        } else if entry.is_none() {
+            entry = Some(match arg.as_str() {
+                "--entry=wallet" => EntryPolicy::Wallet,
+                "--entry=named-list" => EntryPolicy::NamedList,
+                "--entry=value-ranked" => EntryPolicy::ValueRanked,
+                _ => return Err(CELL_USAGE.into()),
+            });
+        } else {
+            return Err(CELL_USAGE.into());
+        }
+    }
+    let market = Market {
+        bond: bond.unwrap_or_default(),
+        entry: entry.unwrap_or_default(),
+    };
     let fraction;
     let costs = match extra {
         [] => COSTS.as_slice(),
@@ -657,7 +814,7 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
         }
         _ => return Err(CELL_USAGE.into()),
     };
-    Ok(report_row(s, y, floors.get() as usize, costs))
+    Ok(report_row(s, y, floors.get() as usize, costs, market))
 }
 
 pub(crate) fn report() -> impl Iterator<Item = String> {
@@ -681,7 +838,7 @@ pub(crate) fn report() -> impl Iterator<Item = String> {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&(s, y, k)) = jobs.get(i) else { break };
                 rows[i]
-                    .set(report_row(s, y, k, &COSTS))
+                    .set(report_row(s, y, k, &COSTS, Market::default()))
                     .expect("one output per work item");
             });
         }
@@ -727,12 +884,18 @@ mod tests {
         let args = ["A-honest", "inherited", "as-built", "1", "2", "0"].map(String::from);
         let json: serde_json::Value =
             serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+        assert_eq!(json["market_bond"]["shape"], "flat");
+        assert_eq!(json["entry_policy"], "value_ranked");
+        assert_eq!(json["empty_start_quote_skl"], BOND_FLOOR);
         assert_eq!(json["capital"]["floors"], 2);
         let costs = json["capital"]["costs"].as_array().unwrap();
         assert_eq!(costs.len(), 1);
         assert_eq!(costs[0]["skl"], 0.);
         let reads = costs[0]["reads"].as_array().unwrap();
         assert_eq!(reads.len(), 2 * SEEDS.len());
+        for read in reads {
+            assert_eq!(read.get("new_posts"), Some(&serde_json::Value::Null));
+        }
         for (pair, seed) in reads.chunks_exact(2).zip(SEEDS) {
             assert_eq!(pair[0]["seed"], seed);
             assert_eq!(pair[1]["seed"], seed);
@@ -744,6 +907,56 @@ mod tests {
             invalid[index] = value.into();
             assert!(selected_report(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn selected_wallet_cell_prices_zero_server_rows_and_rejects_ambiguous_options() {
+        let mut args = [
+            "A-honest",
+            "inherited",
+            "as-built",
+            "10",
+            "2",
+            "0",
+            "--entry=wallet",
+            "--bond=flat",
+        ]
+        .map(String::from);
+        let json: serde_json::Value =
+            serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+        assert_eq!(json["entry_policy"], "wallet");
+        assert_eq!(json["sample_turnover_per_epoch"], 0.);
+        assert_eq!(
+            json["verified_priced_shards"],
+            json["snapshot"]["closed_shards"]
+        );
+        let reads = json["capital"]["costs"][0]["reads"].as_array().unwrap();
+        assert_eq!(reads.len(), 2 * SEEDS.len());
+        assert!(reads
+            .iter()
+            .all(|read| read["bonded_actors"].as_f64().unwrap() > 0.));
+        for pair in reads.chunks_exact(2) {
+            assert_eq!(pair[0]["new_posts"], baseline().n_actors);
+            assert_eq!(pair[1]["new_posts"], 0);
+        }
+        for invalid in [
+            "--entry=wallet",
+            "--entry=other",
+            "--entry=value-ranked",
+            "1",
+        ] {
+            args[7] = invalid.into();
+            assert!(selected_report(&args).is_err());
+        }
+    }
+
+    #[test]
+    fn pricing_requires_finality_at_the_parent_of_the_pass() {
+        let y = &table().series[0].snapshots[0];
+        let latest = y.reward_close_height - 2 - ARCHIVAL_REORG_DEPTH_BLOCKS;
+        assert_eq!(y.priced_shards(latest), y.closed_shards);
+        assert!(y.closed_at_least_epochs_ago[1] < y.closed_shards);
+        assert_eq!(y.priced_shards(latest + 1), y.closed_at_least_epochs_ago[1]);
     }
 
     #[test]

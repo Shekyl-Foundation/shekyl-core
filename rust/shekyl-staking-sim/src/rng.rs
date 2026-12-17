@@ -33,6 +33,7 @@ const STAFFORD_MIX_1: u64 = 0xBF58_476D_1CE4_E5B9;
 const STAFFORD_MIX_2: u64 = 0x94D0_49BB_1331_11EB;
 
 /// SplitMix64 over a `u64` state.
+#[derive(Clone)]
 pub(crate) struct SplitMix64(u64);
 
 impl SplitMix64 {
