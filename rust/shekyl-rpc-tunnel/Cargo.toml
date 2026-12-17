@@ -64,14 +64,20 @@ tempfile = "3"
 serde_json = { workspace = true }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-address = { path = "../shekyl-address" }
-# The end-to-end test (tests/end_to_end.rs): a real daemon in a child of
-# the test binary, as shekyl-daemon's own tests run one; the owner's calls
-# that enroll the administrator; the CLI's enrollment words, as a library;
-# the spawn lock every launcher takes.
+# The owner's record beside the node's data: the driver and the end-to-end
+# test both read it.
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
+
+# The end-to-end test (tests/end_to_end.rs), which is Unix-only: a real
+# daemon in a child of the test binary, as shekyl-daemon's own tests run
+# one; the owner's calls that enroll the administrator; the CLI's
+# enrollment words, as a library; the spawn lock every launcher takes.
+# Scoped to it, so the Windows job's tunnel tests do not build the daemon
+# and the wallet.
+[target.'cfg(unix)'.dev-dependencies]
 shekyl-daemon = { path = "../shekyl-daemon" }
 shekyl-cli = { path = "../shekyl-cli" }
 shekyl-spawn = { path = "../shekyl-spawn" }
-shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 
 # RT-P10's driver: its forwarder's bookkeeping has unit tests.
