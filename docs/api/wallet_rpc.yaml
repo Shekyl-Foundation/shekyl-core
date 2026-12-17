@@ -3669,6 +3669,7 @@ components:
             the blocks it has scanned through (the newest scanned block's
             height plus one), or its restore height while that is higher,
             since the blocks below it hold nothing the wallet owns. A
+            rescan starts it again from the restore height, not from 0. A
             synced wallet, and one restored at the daemon's tip, equals
             daemon_height. Always present (local state). refresh's and
             rescan_blockchain's synced_height, get_wallet_info's
