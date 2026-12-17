@@ -85,6 +85,7 @@ pub struct Actor {
 /// The simulated world: shards, actors, and per-actor holdings (sets of shard ids).
 #[derive(Clone)]
 pub struct World {
+    pub(crate) wallet: Option<crate::market_entry::Wallet>,
     pub(crate) indexed_bonds: Option<crate::market_bond::IndexedBonds>,
     pub shards: Vec<Shard>,
     pub actors: Vec<Actor>,
@@ -162,6 +163,7 @@ impl World {
         let cooling = vec![Vec::new(); n_actor];
         let releasing = vec![Vec::new(); n_actor];
         Self {
+            wallet: None,
             indexed_bonds: None,
             shards,
             actors,
@@ -255,6 +257,9 @@ impl World {
     /// `!bootstrap`).
     pub fn append_shard(&mut self, age: f64) {
         self.shards.push(Shard::new(age));
+        if let Some(wallet) = &mut self.wallet {
+            wallet.served.push(None);
+        }
         if let Some(bonds) = &mut self.indexed_bonds {
             bonds.payout_atomic.push(0);
             for row in &mut bonds.posted {
@@ -287,6 +292,9 @@ impl World {
             if shard.age >= 1.0 {
                 // Retire + recycle the slot as a new shard.
                 shard.age = 0.0;
+                if let Some(wallet) = &mut self.wallet {
+                    wallet.served[s] = None;
+                }
                 if let Some(bonds) = &mut self.indexed_bonds {
                     bonds.payout_atomic[s] = 0;
                     for row in &mut bonds.posted {
