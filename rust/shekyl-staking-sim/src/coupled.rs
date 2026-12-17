@@ -365,7 +365,7 @@ impl<'a> Observer<'a> {
 struct Read {
     seed: u64,
     start_full: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Fixed-list posts since initialization. The rolling policy has no post events.
     new_posts: Option<usize>,
     settled: bool,
     ceiling: bool,
@@ -893,6 +893,9 @@ mod tests {
         assert_eq!(costs[0]["skl"], 0.);
         let reads = costs[0]["reads"].as_array().unwrap();
         assert_eq!(reads.len(), 2 * SEEDS.len());
+        for read in reads {
+            assert_eq!(read.get("new_posts"), Some(&serde_json::Value::Null));
+        }
         for (pair, seed) in reads.chunks_exact(2).zip(SEEDS) {
             assert_eq!(pair[0]["seed"], seed);
             assert_eq!(pair[1]["seed"], seed);
