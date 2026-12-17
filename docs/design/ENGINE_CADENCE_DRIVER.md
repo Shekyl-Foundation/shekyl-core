@@ -508,13 +508,29 @@ reaches through the same call:
 3. A wallet behind by no more than the bound waits on the leg to reach
    the tip, then answers, so every wait count it reports is measured
    from the caught-up height.
-4. A wallet further behind refuses with a typed "syncing: N blocks
-   behind", carrying its own height, the node's and N. The leg is
+4. A wallet further behind, and gaining, refuses with a typed "syncing: N
+   blocks behind", carrying its own height, the node's and N. The leg is
    already catching up; a client that wants to wait polls the wallet's
    height (`get_height`) and asks again, or sends `refresh`, which waits
-   on the leg and answers its pass's own failure if the pass fails. The
-   one-shot CLI catches up through `refresh`, showing the count, and
-   stops cleanly on an interrupt.
+   on the leg. The one-shot CLI catches up through `refresh`, showing the
+   count, and stops cleanly on an interrupt.
+5. A wallet further behind whose leg is failing answers the failure, with
+   the code `refresh` gives it: "behind" promises that waiting helps, and
+   here it does not (Rick, 2026-12-17). The leg is failing from a failed
+   pass until a chunk merges, and a retry in flight does not change that, so
+   the answer does not alternate. A merged chunk ends it, not the pass's
+   end: a long catch-up is one pass, and a node that failed once and came
+   back would otherwise read as failing for hours while the wallet gained.
+
+**A new wallet starts near the node's tip.** Nothing can be paid to an
+address before it exists, so a created wallet's restore height is the
+node's height at the creation less the finality window `W`
+(`FINALITY_DEPTH_BLOCKS`), and genesis below that (`creation_floor`; Rick,
+2026-12-17). `W` covers a reorg that mines an early payment again lower
+down, and costs at most `W` blocks of scanning. The height is a lower bound
+and never the tip, so a syncing node serves and `WSS-Q14` is not engaged; a
+node that does not answer gives genesis. Every path that creates a wallet
+calls the one function, and a restore never does.
 
 **The wallet's height is one number.** The gate counts the blocks the
 wallet has scanned, or its birthday floor while that is higher: the blocks
@@ -826,21 +842,31 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
   red: the answering pass's summary alone); `a_close_mid_pass_keeps_every_finished_chunk` (red: the
   per-chunk save dropped); `the_progress_read_answers_during_a_pass`;
   `a_wallet_restored_at_the_tip_answers_before_any_pass` (red: only the
-  scanned blocks counted); and
+  scanned blocks counted);
   `a_failing_leg_shows_in_the_status_read_until_a_pass_runs` (red: the
-  failure reported while a pass runs).
+  failure reported while a pass runs);
+  `a_failing_leg_past_the_bound_answers_its_failure_through_a_retry` (red:
+  "behind" whatever the leg's state, or the status read's failure, which a
+  retry hides); and `a_leg_that_merges_a_chunk_after_a_failure_is_behind_again`
+  (red: the failure kept until a whole pass succeeds).
   Over HTTP against the service (`shekyl-wallet-rpc`
   `tests/http_catch_up_gate.rs`): a service held behind refuses the gated
   methods with `-29228` and its data while `get_height` answers, a
   wallet restored at the tip reports the tip in `get_height` before any
-  pass (`http_get_version.rs`; red: the scanned count reported), and a
-  syncing daemon refuses them, `refresh` and `rescan_blockchain` with
-  `-29229`. Live on regtest (`regtest_e2e_wallet_follow.rs`): a service
+  pass (`http_get_version.rs`; red: the scanned count reported), a service
+  whose scans fail answers `refresh`'s own code (red: "behind" whatever the
+  leg's state), a created wallet starts the window below the daemon and
+  says so (red: a restore height of 0), and a syncing daemon refuses them,
+  `refresh` and `rescan_blockchain` with `-29229`. Live on regtest (`regtest_e2e_wallet_follow.rs`): a service
   for a wallet that has not staked follows two new tips after reaching
   the first, with no client call (red: the leg unregistered); and a
   one-shot `send` on a wallet two chunks and more behind meets
   `-29228`, catches up and sends (red: the CLI's retry after the
-  catch-up removed).
+  catch-up removed). On Chain L (`regtest_e2e_genesis.rs`): a wallet
+  created past the window finds the next block's payment (red: created at
+  the node's height plus one). In the Tor lane, the walk of a stake's due
+  asks for no refresh from the due until the post goes out (red: the leg
+  scans only when asked).
 - The other legs' live-daemon rows land in the phase6-ci workstream, not here.
 
 ## 8. Implementation checklist (one PR, ordered commits)

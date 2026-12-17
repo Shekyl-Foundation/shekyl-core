@@ -445,6 +445,10 @@ ARMED_SLOW=(
   #   at 1 200, priced by the pass at 899, joined at 900 where the forge's
   #   first compact join did, and served.
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+  #   At the same cut: a wallet created there starts a finality window below
+  #   the chain and finds the payment of the next block. It shares the
+  #   market walk's snapshot (CHAIN_L_WALKS) and mines one block.
+  engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
   # RT-W12 acceptance 3: a wallet server holding another real node's
   # bundle, two daemons and two wallet servers. Every PR already runs the
   # wallet server's side against stand-in responders
@@ -702,10 +706,12 @@ CHAIN_L_WALKS=(
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree_on_chain_l
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+  engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
 )
 CHAIN_L_SNAPSHOTS=(
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
+  chain_l::the_body_fill_market_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
 )
 

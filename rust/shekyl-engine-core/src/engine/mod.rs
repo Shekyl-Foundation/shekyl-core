@@ -486,6 +486,7 @@ pub use local_ledger::LocalLedger;
 pub use local_pending_tx::LocalPendingTx;
 pub use local_refresh::LocalRefresh;
 pub use network::Network;
+pub use scan_floor::creation_floor;
 pub use tx_counts::{InputCount, OutputCount};
 // Re-exported so binary-layer consumers of [`Engine::primary_address`]
 // can name the return type without a direct `shekyl-address` dependency,

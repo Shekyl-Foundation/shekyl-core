@@ -19,8 +19,9 @@ use shekyl_crypto_pq::account::SEED_BYTES;
 use shekyl_crypto_pq::bip39::{entropy_from_mnemonic, mnemonic_from_entropy};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::{
-    CapabilityInput, Credentials, DaemonClient, DaemonExpectation, Engine, EngineCreateParams,
-    Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade, StakePosture, TorFile,
+    creation_floor, CapabilityInput, Credentials, DaemonClient, DaemonExpectation, Engine,
+    EngineCreateParams, Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade,
+    StakePosture, TorFile,
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
@@ -112,9 +113,15 @@ pub(crate) async fn create_wallet(
     // Move password into Zeroizing before any slow work so the serde
     // String is consumed (no residual plaintext copy beside the wipeable vec).
     let password = Zeroizing::new(p.password.into_bytes());
-    let created = make_daemon(&tokio::runtime::Handle::current(), &daemon, network)
-        .and_then(|daemon| create_wallet_engine(&base, network, daemon, &password, kdf));
-    let (engine, backup) = match created {
+    let created = match make_daemon(&tokio::runtime::Handle::current(), &daemon, network) {
+        Ok(daemon) => {
+            let restore_height = creation_floor(&daemon).await;
+            create_wallet_engine(&base, network, daemon, &password, restore_height, kdf)
+                .map(|(engine, backup)| (engine, backup, restore_height))
+        }
+        Err(e) => Err(e),
+    };
+    let (engine, backup, restore_height) = match created {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -135,7 +142,7 @@ pub(crate) async fn create_wallet(
     };
     tenants.lock().await.tenant.set_open(p.name, shared, tasks);
 
-    let mut result = json!({ "wallet": handle });
+    let mut result = json!({ "wallet": handle, "restore_height": restore_height });
     // Move the String out (leave empty behind for Zeroizing to wipe): no
     // intermediate twin of the seed-backup material in memory. zeroize 1.x
     // has no into_inner; mem::take is the house pattern.
@@ -151,6 +158,7 @@ fn create_wallet_engine(
     network: Network,
     daemon: DaemonClient,
     password: &[u8],
+    restore_height: u32,
     kdf: KdfParams,
 ) -> Result<(Engine<SoloSigner>, SeedBackup), WalletRpcError> {
     let creds = Credentials::password_only(password);
@@ -168,7 +176,7 @@ fn create_wallet_engine(
         network,
         capability: CapabilityInput::Full { seed: &seed },
         creation_timestamp,
-        restore_height_hint: 0,
+        restore_height_hint: restore_height,
         kdf,
         overrides: SafetyOverrides::none(),
     };

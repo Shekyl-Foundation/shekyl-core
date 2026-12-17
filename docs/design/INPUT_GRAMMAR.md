@@ -839,6 +839,8 @@ The cadence driver's sync leg is the wallet's only scanner, and a method that an
 |---|---|---|---|
 | every method the registry marks `gate: AT_TIP` | — | refusal `-29228 WALLET_BEHIND` | the wallet is further behind the daemon than it waits for; `data`: `wallet_height`, `daemon_height` (counts, `get_height`'s names), `blocks_behind` (a count of blocks) |
 | the same, `refresh`, `rescan_blockchain` | — | refusal `-29229 DAEMON_SYNCING` | the daemon is still synchronizing; no `data` |
+| every method the registry marks `gate: AT_TIP` | — | a failing scan's own refusal | past the bound with the wallet's scans failing: the code `refresh` gives the same failure, in place of `-29228`. No new name |
+| `create_wallet` | reply `restore_height` (height) | new | where the new wallet's scan starts; `restore_wallet`'s parameter and `get_wallet_info`'s field have the same name and unit |
 
 The wallet RPC names the node `daemon` (`DAEMON_UNREACHABLE`, `daemon_height`), so the new names take it, not `node` (IG-5). `-29200 REFRESH_IN_PROGRESS` is retired and never reused: there is no second scan to refuse.
 

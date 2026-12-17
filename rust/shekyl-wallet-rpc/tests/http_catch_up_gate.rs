@@ -7,9 +7,11 @@
 //! wallet RPC 0.41.0).
 //!
 //! The service is held behind: its daemon passes the identity handshake and
-//! answers `daemon_status`, and refuses every block, so the sync leg cannot
-//! advance. Every method the contract marks `gate: AT_TIP` then refuses
-//! with the gap, a daemon that says it is still synchronizing refuses every
+//! answers `daemon_status`, and holds every block read open, so the sync
+//! leg's pass neither ends nor fails. Every method the contract marks
+//! `gate: AT_TIP` then refuses with the gap. A daemon that refuses every
+//! block instead fails the leg's passes, and the same methods answer that
+//! failure. A daemon that says it is still synchronizing refuses every
 //! chain-state call, refresh and rescan as syncing, and an unreachable one
 //! refuses as unreachable. The progress read answers throughout.
 
@@ -35,10 +37,10 @@ const SERVED: Network = Network::Stagenet;
 /// wallet that has scanned nothing.
 const DAEMON_COUNT: u64 = 30;
 
-/// A daemon holding [`DAEMON_COUNT`] blocks, synchronized or still
-/// syncing, that serves no block: the leg cannot scan.
-fn held_daemon(state: ChainState) -> FakeOwner {
-    FakeOwner::holding(SERVED, DAEMON_COUNT, state)
+/// A synchronized daemon holding [`DAEMON_COUNT`] blocks whose block reads
+/// never return: the leg's pass stays in flight.
+fn stalling_daemon() -> FakeOwner {
+    FakeOwner::stalling(SERVED, DAEMON_COUNT)
 }
 
 fn state(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
@@ -103,7 +105,7 @@ async fn opened(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_service_held_behind_refuses_with_the_gap() {
     let dir = TempDir::new().expect("tempdir");
-    let node = held_daemon(ChainState::Synchronized);
+    let node = stalling_daemon();
     let state = opened(&dir, &node).await;
 
     for method in ["get_balance", "get_transfers", "staking_info"] {
@@ -134,12 +136,82 @@ async fn a_service_held_behind_refuses_with_the_gap() {
     assert_eq!(height["result"]["wallet_height"], 0, "{height}");
 }
 
+/// A service whose scans fail answers a chain-state call with the failure,
+/// `refresh`'s own code for it, and not as behind: the wallet is not
+/// gaining, so waiting does not help. The progress read still answers. Red
+/// edit: answer `Behind` in the gate whatever the leg's state.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_whose_scans_fail_answers_the_failure() {
+    let dir = TempDir::new().expect("tempdir");
+    let node = FakeOwner::holding(SERVED, DAEMON_COUNT, ChainState::Synchronized);
+    let state = opened(&dir, &node).await;
+
+    // The refresh waits on a pass, so from its reply on one has failed.
+    let refresh = rpc(state.clone(), "refresh", json!({})).await;
+    let failure = refresh["error"]["code"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the pass fails: {refresh}"));
+    assert_ne!(failure, -29228, "{refresh}");
+    for method in ["get_balance", "get_transfers", "staking_info"] {
+        let reply = rpc(state.clone(), method, json!({})).await;
+        assert_eq!(reply["error"]["code"], failure, "{method}: {reply}");
+    }
+    let height = rpc(state, "get_height", json!({})).await;
+    assert_eq!(height["result"]["daemon_height"], DAEMON_COUNT, "{height}");
+}
+
+/// `create_wallet` starts a new wallet a finality window below the daemon's
+/// height, says so in its reply, and keeps it; a chain shorter than the
+/// window, or no daemon, starts it at genesis. A daemon still synchronizing
+/// serves: its height is a lower bound here, never the tip. Red edit:
+/// create with a restore height of 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_created_wallet_starts_a_finality_window_below_the_daemon() {
+    const PAST_WINDOW: u64 = 30;
+    let long = shekyl_curve_tree::FINALITY_DEPTH_BLOCKS + PAST_WINDOW;
+    for (what, node, floor) in [
+        (
+            "a synchronized daemon",
+            FakeOwner::holding(SERVED, long, ChainState::Synchronized),
+            PAST_WINDOW,
+        ),
+        (
+            "a syncing daemon",
+            FakeOwner::holding(SERVED, long, ChainState::Syncing),
+            PAST_WINDOW,
+        ),
+        (
+            "a short chain",
+            FakeOwner::holding(SERVED, DAEMON_COUNT, ChainState::Synchronized),
+            0,
+        ),
+        ("no daemon", FakeOwner::absent(SERVED), 0),
+    ] {
+        let dir = TempDir::new().expect("tempdir");
+        let state = state(&dir, &node);
+        let created = rpc(
+            state.clone(),
+            "create_wallet",
+            json!({ "name": "new", "password": "pw" }),
+        )
+        .await;
+        assert!(
+            created.get("error").is_none(),
+            "{what}: {}",
+            created["error"]
+        );
+        assert_eq!(created["result"]["restore_height"], floor, "{what}");
+        let info = rpc(state, "get_wallet_info", json!({})).await;
+        assert_eq!(info["result"]["restore_height"], floor, "{what}: {info}");
+    }
+}
+
 /// A daemon still synchronizing has no tip: every chain-state call, refresh
 /// and rescan refuses as syncing, with no data, and nothing is reset.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_syncing_daemon_refuses_chain_state_refresh_and_rescan() {
     let dir = TempDir::new().expect("tempdir");
-    let node = held_daemon(ChainState::Syncing);
+    let node = FakeOwner::holding(SERVED, DAEMON_COUNT, ChainState::Syncing);
     let state = opened(&dir, &node).await;
 
     for method in ["get_balance", "refresh", "rescan_blockchain"] {
@@ -197,7 +269,7 @@ fn contract_gated_methods() -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_gated_method_refuses_while_the_wallet_is_behind() {
     let dir = TempDir::new().expect("tempdir");
-    let node = held_daemon(ChainState::Synchronized);
+    let node = stalling_daemon();
     let state = opened(&dir, &node).await;
     let address = rpc(state.clone(), "get_primary_address", json!({})).await;
     let address = address["result"]["address"]

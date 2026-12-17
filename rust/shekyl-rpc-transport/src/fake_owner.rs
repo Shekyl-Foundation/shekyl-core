@@ -72,6 +72,8 @@ pub type Handler = dyn Fn(&Request) -> Vec<u8> + Send + Sync;
 pub struct FakeOwner {
     target: LocalTarget,
     _dir: tempfile::TempDir,
+    /// Held calls wait for this to close ([`Self::stalling`]).
+    _release: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl FakeOwner {
@@ -88,14 +90,18 @@ impl FakeOwner {
         let (dir, target) = place(network);
         let rendezvous = target.path().expect("a test target names its rendezvous");
         serve_at(rendezvous, Arc::new(handler));
-        Self { target, _dir: dir }
+        Self {
+            target,
+            _dir: dir,
+            _release: None,
+        }
     }
 
     /// A node of `network` holding a chain of `count` blocks, in `state`.
-    /// It answers the identity handshake (`version`) and `daemon_status`,
-    /// and refuses every other call, blocks included, so nothing can scan
-    /// here: a wallet restored at `count` is at the node's tip, and one
-    /// behind it stays behind.
+    /// It answers the identity handshake (`version`), `daemon_status` and
+    /// `chain_height`, and refuses every other call, blocks included, so
+    /// every scan here fails: a wallet restored at `count` is at the node's
+    /// tip, and one behind it stays behind, its scans failing.
     ///
     /// # Panics
     ///
@@ -103,26 +109,66 @@ impl FakeOwner {
     /// be bound: a test setup fault.
     #[must_use]
     pub fn holding(network: Network, count: u64, state: ChainState) -> Self {
+        let refused = serde_json::json!({"jsonrpc": "2.0", "id": "0", "error": {
+            "code": -32601, "message": "not served by this stand-in"
+        }})
+        .to_string();
+        Self::with_chain(network, count, state, move || ok_json(refused.as_bytes()))
+    }
+
+    /// [`Self::holding`] for a synchronized node that holds every other call
+    /// open instead of refusing it, until the node is dropped: a scan here
+    /// starts and neither moves on nor fails, so a wallet behind this node
+    /// is one whose catch-up is in flight.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::holding`].
+    #[must_use]
+    pub fn stalling(network: Network, count: u64) -> Self {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let mut node = Self::with_chain(network, count, ChainState::Synchronized, move || {
+            // Nothing is ever sent: the wait ends when the node drops its
+            // sender. The call then closes unanswered.
+            let held = held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _dropped = held.recv();
+            Vec::new()
+        });
+        node._release = Some(release);
+        node
+    }
+
+    /// A node of `network` with a chain of `count` blocks in `state`, which
+    /// answers every call it does not serve with `other`.
+    fn with_chain(
+        network: Network,
+        count: u64,
+        state: ChainState,
+        other: impl Fn() -> Vec<u8> + Send + Sync + 'static,
+    ) -> Self {
         let newest = count
             .checked_sub(1)
             .expect("a chain holds genesis at least");
         let version = Self::version_reply(network, newest);
         let status = status_reply(newest, state);
-        let refused = serde_json::json!({"jsonrpc": "2.0", "id": "0", "error": {
-            "code": -32601, "message": "not served by this stand-in"
-        }})
-        .to_string();
+        let height = height_reply(newest);
         let asks = |name: &str| format!("\"method\":\"{name}\"");
         let version_call = asks(<wire::Version as RpcMethod>::NAME);
         let status_call = asks(<wire::DaemonStatus as RpcMethod>::NAME);
+        let height_call = asks(<wire::ChainHeight as RpcMethod>::NAME);
         Self::serve(network, move |request| {
             let body = String::from_utf8_lossy(&request.body);
             let reply = if body.contains(&version_call) {
                 &version
             } else if body.contains(&status_call) {
                 &status
+            } else if body.contains(&height_call) {
+                &height
             } else {
-                &refused
+                return other();
             };
             ok_json(reply.as_bytes())
         })
@@ -148,7 +194,11 @@ impl FakeOwner {
     #[must_use]
     pub fn absent(network: Network) -> Self {
         let (dir, target) = place(network);
-        Self { target, _dir: dir }
+        Self {
+            target,
+            _dir: dir,
+            _release: None,
+        }
     }
 
     /// The owner leg's target.
@@ -221,6 +271,13 @@ fn status_reply(newest: u64, state: ChainState) -> String {
         "grant": ["health", "chain"],
     });
     serde_json::json!({"jsonrpc": "2.0", "id": "0", "result": status}).to_string()
+}
+
+/// `chain_height` from a node whose newest block is `newest`.
+fn height_reply(newest: u64) -> String {
+    let tip =
+        serde_json::json!({"height": newest, "hash": "b1".repeat(32), "writer": {"live": null}});
+    serde_json::json!({"jsonrpc": "2.0", "id": "0", "result": tip}).to_string()
 }
 
 /// A private directory, short enough for the socket path limit (104 bytes

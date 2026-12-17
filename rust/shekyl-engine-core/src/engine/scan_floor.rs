@@ -18,9 +18,12 @@
 
 use shekyl_engine_state::{BlockchainTip, LedgerBlock};
 
+use shekyl_rpc_client::Rpc;
+
 use super::error::RefreshError;
 use super::local_ledger::LocalLedger;
 use super::local_refresh::LocalRefresh;
+use super::reorg_finality::finality_depth;
 use super::traits::ledger::LedgerEngine;
 use super::traits::DaemonEngine;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
@@ -34,6 +37,41 @@ pub(crate) trait ScanStartFloorProvider {
 impl ScanStartFloorProvider for LocalRefresh {
     fn scan_start_floor(&self) -> BlockHeight {
         LocalRefresh::scan_start_floor(self)
+    }
+}
+
+/// The restore height a new wallet is created with
+/// ([`EngineCreateParams::restore_height_hint`](super::EngineCreateParams)):
+/// the node's height now, less the finality window `W`, and genesis below
+/// that. Every path that creates a wallet reads it here; a restore never
+/// does, because a restored wallet has a past.
+///
+/// Nothing can be paid to an address before it exists, so a new wallet has
+/// nothing to find in the blocks below. `W` covers a reorg that mines an
+/// early payment again at a lower height than the one read here: no reorg
+/// this wallet follows is deeper. It costs at most `W` blocks of scanning.
+///
+/// The height is used as a lower bound and never as the tip, so a node that
+/// is still synchronizing serves: what it holds is below the real tip
+/// (`WSS-Q14` forbids acting on its height as the tip, which this does not).
+/// A node that does not answer, or names a height the wallet file cannot
+/// hold, gives genesis: correct, and only slower to scan. Creating keys
+/// needs no chain, so this never refuses.
+///
+/// The caller reads it before it makes the wallet's keys.
+pub async fn creation_floor<D: Rpc>(daemon: &D) -> u32 {
+    match daemon.get_height().await {
+        Ok(count) => {
+            let floor = count.next_height().saturating_sub_count(finality_depth());
+            u32::try_from(floor.to_raw()).unwrap_or(0)
+        }
+        Err(error) => {
+            tracing::info!(
+                %error,
+                "the node's height could not be read; the new wallet scans from genesis"
+            );
+            0
+        }
     }
 }
 
@@ -304,6 +342,47 @@ mod tests {
             effective_scan_floor(ordinal(0), ordinal(0), ordinal(0)),
             ordinal(0)
         );
+    }
+
+    /// A new wallet's floor is the daemon's height less `W`, and genesis
+    /// below `W`, whether or not the daemon says it is synchronized. One that
+    /// does not answer gives genesis, and so does a height the wallet file
+    /// cannot hold. Red edit: return the daemon's height itself.
+    #[tokio::test]
+    async fn a_new_wallet_starts_a_finality_window_below_the_daemons_height() {
+        use crate::engine::test_support::{make_synthetic_block, TestDaemon};
+
+        let window = finality_depth().to_raw();
+        // The floor reads the chain's length alone, so one block stands for
+        // every height.
+        let daemon = TestDaemon::with_seed_and_chain(
+            [0x2a; 32],
+            vec![
+                make_synthetic_block(0, BlockHash::NULL);
+                usize::try_from(window + 30).expect("the chain fits")
+            ],
+        );
+        assert_eq!(creation_floor(&daemon).await, 30);
+        daemon.set_daemon_syncing(true);
+        assert_eq!(
+            creation_floor(&daemon).await,
+            30,
+            "a lower bound, not a tip"
+        );
+        daemon.set_daemon_syncing(false);
+
+        for below in [window, window - 1, 1] {
+            daemon.set_daemon_height(below);
+            assert_eq!(creation_floor(&daemon).await, 0, "a chain of {below}");
+        }
+        daemon.set_daemon_height(window + 1);
+        assert_eq!(creation_floor(&daemon).await, 1);
+
+        daemon.set_height_error_for_next_n_calls(
+            1,
+            &shekyl_rpc_client::RpcError::ConnectionError("no daemon".to_owned()),
+        );
+        assert_eq!(creation_floor(&daemon).await, 0, "no daemon to read");
     }
 
     #[test]
