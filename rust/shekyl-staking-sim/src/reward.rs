@@ -135,10 +135,14 @@ pub fn shard_value(
                 shard.reward_age_milli(),
                 age_weight_milli(age_weight),
             );
-            price * micro as f64 / WORK_MICRO_SCALE as f64
+            value_from_micro(price, micro)
         }
         RewardArm::RegisteredPlateau => price * (1.0 / r_eff as f64) * g_age(shard.age, age_weight),
     }
+}
+
+pub(crate) fn value_from_micro(price: f64, micro: u64) -> f64 {
+    price * micro as f64 / WORK_MICRO_SCALE as f64
 }
 
 /// Raw (uncapped) work for one actor, given current replication counts. The economic
@@ -246,6 +250,7 @@ pub struct RewardEval {
     /// Whole-shard attribution of the actually credited persona rewards, in atomic units.
     /// Computed only when the coupled experiment reads these prices at the next post.
     pub(crate) shard_payout_atomic: Option<Vec<u64>>,
+    wallet_served: Option<Vec<usize>>,
     pub r: Vec<usize>,
     pub pseudonyms: Vec<usize>,
     pub price: f64,
@@ -261,6 +266,17 @@ pub struct RewardEval {
 
 impl RewardEval {
     pub(crate) fn close_market_prices(&mut self, world: &mut World) {
+        if let Some(wallet) = &mut world.wallet {
+            let served = self
+                .wallet_served
+                .take()
+                .expect("wallet uses production settlement");
+            for (row, count) in wallet.served.iter_mut().zip(served) {
+                if let Some(last) = row {
+                    *last = count;
+                }
+            }
+        }
         if let Some(bonds) = &mut world.indexed_bonds {
             bonds.payout_atomic = self
                 .shard_payout_atomic
@@ -362,6 +378,7 @@ fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
         price,
         rewards,
         shard_payout_atomic,
+        wallet_served: world.wallet.as_ref().map(|_| seated),
         dust_atomic: budget.saturating_sub(paid),
     }
 }
@@ -401,6 +418,7 @@ fn evaluate_registered(world: &World, p: &RewardParams, price_hint: f64) -> Rewa
         price,
         rewards,
         shard_payout_atomic: None,
+        wallet_served: None,
         dust_atomic: 0,
     }
 }
@@ -506,6 +524,21 @@ mod tests {
             curve_impl: CurveImpl::Integer,
             arm: RewardArm::Production,
         }
+    }
+
+    #[test]
+    fn entry_reads_the_closed_serving_set_even_after_exits() {
+        let mut w = world(vec![vec![true, true, false]], &[0.; 3]);
+        w.inflight[0][1] = 1;
+        w.wallet = Some(crate::market_entry::Wallet::new(
+            vec![Some(0), Some(0), None],
+            Some(1),
+        ));
+        let mut eval = evaluate(&w, &production(1.), 0.);
+        eval.close_market_prices(&mut w);
+        w.deactivate(0);
+        assert_eq!(w.replication(), [0; 3]);
+        assert_eq!(w.wallet.unwrap().served, [Some(1), Some(0), None]);
     }
 
     #[test]

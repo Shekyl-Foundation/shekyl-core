@@ -313,6 +313,41 @@ mod tests {
     }
 
     #[test]
+    fn extra_bonded_personas_move_draws_without_adding_independent_copies() {
+        use crate::market_entry::{post_wallet_bonds, Wallet};
+        let actor = Actor {
+            capital: 1.,
+            storage_capacity: 1,
+            is_whale: false,
+            reservation: 0.,
+        };
+        let mut w = World::new(vec![Shard::new(0.); 2], vec![actor; 9]);
+        w.holdings[0][0] = true;
+        w.holdings[4][1] = true;
+        for (personas, expected) in [(1, 0.5), (4, 2. / 7.)] {
+            for a in 1..personas {
+                w.holdings[a][0] = true;
+                w.inflight[a][0] = 1;
+            }
+            assert_eq!(copies(&w, 4, &[false; 3]), [1, 1]);
+            assert_eq!(w.serving_replication(), [1, 1]);
+            w.wallet = Some(Wallet::new(vec![Some(1); 2], Some(17)));
+            let ap = crate::scenarios::baseline().agent_params();
+            let mut first = 0;
+            for _ in 0..20_000 {
+                assert_eq!(post_wallet_bonds(&mut w, &[8], 1., &ap), 1);
+                first += usize::from(w.holdings[8][0]);
+                w.holdings[8].fill(false);
+            }
+            let observed = first as f64 / 20_000.;
+            assert!(
+                (observed - expected).abs() < 0.015,
+                "{personas} personas, share {observed}"
+            );
+        }
+    }
+
+    #[test]
     fn recoverable_outages_can_reach_the_shipped_failure_window() {
         let mut rng = SplitMix64::new(1);
         assert!(!slashable(0.25, 0., &mut rng));

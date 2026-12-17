@@ -446,8 +446,6 @@ pub fn run_epoch(
     age_weight: f64,
     rng: &mut SplitMix64,
 ) -> usize {
-    let before: Vec<Vec<bool>> = world.holdings.clone();
-
     // Only *active* actors best-respond (L11 endogenous participation). Inactive actors
     // hold nothing and earn nothing — they are potential entrants the free-entry layer
     // may admit. With the default all-active world (every pre-L11 scenario), this is the
@@ -456,6 +454,10 @@ pub fn run_epoch(
         .filter(|&a| world.active[a])
         .collect();
     rng.shuffle(&mut order);
+    if world.wallet.is_some() {
+        return crate::market_entry::post_wallet_bonds(world, &order, price, ap);
+    }
+    let before = world.holdings.clone();
     // Foundation re-seed budget (swan-4): shared across the epoch's best-responses,
     // against the epoch-start serving view. Inert (`None`) when `reseed_rate == 0`.
     let serving0 = if ap.reseed_rate > 0 {
