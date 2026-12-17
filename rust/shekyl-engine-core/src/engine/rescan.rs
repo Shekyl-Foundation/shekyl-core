@@ -281,6 +281,9 @@ impl<
                 }
                 reset_scan_derived_state(&mut state.ledger, &mut state.indexes);
             }
+            // Under the engine's write guard, so a call that passed the
+            // catch-up gate before it sees it when it reads (`TipPass`).
+            engine.scanner.port().reset_done();
             {
                 let ledger_guard = engine.ledger.read();
                 if let Err(e) = super::lifecycle::drive_persistence(

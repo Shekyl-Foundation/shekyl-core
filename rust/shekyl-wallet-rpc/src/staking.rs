@@ -21,6 +21,8 @@
 //! once, for this server and the desktop wallet alike; [`map_balance_view`] is
 //! the only balance-side mapping left here.
 
+use std::sync::Arc;
+
 use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::{
@@ -34,7 +36,7 @@ use shekyl_wallet_contract::{
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, require_empty_object};
-use crate::tenant::{require_open_engine, AtTip, TenantState};
+use crate::tenant::{AtTip, Gated, TenantState};
 use crate::types::{
     AtomicUnitsString, GetStakedBalanceResult, GetStakedOutputsResult, InFlightEntry,
     StakedOutputView, StakingInfoResult, StakingOutcomeEntry,
@@ -50,25 +52,21 @@ struct GetStakedOutputsParams {
 }
 
 pub(crate) async fn get_staked_balance(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "get_staked_balance")?;
-    at_tip.reached().await?;
-    let view = read_view(tenants).await?;
+    let view = read_view(&at_tip.reached().await?).await?;
     serde_json::to_value(balance_result(&view))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_staked_balance: {e}")))
 }
 
 pub(crate) async fn get_staked_outputs(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: GetStakedOutputsParams = parse_optional_object(params, "get_staked_outputs")?;
-    at_tip.reached().await?;
-    let view = read_view(tenants).await?;
+    let view = read_view(&at_tip.reached().await?).await?;
     let result = GetStakedOutputsResult {
         staked_outputs: view.outputs.iter().map(staked_output_view).collect(),
     };
@@ -101,8 +99,8 @@ pub(crate) async fn staking_info(
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "staking_info")?;
-    at_tip.reached().await?;
-    let (view, serving) = read_view_with_serving(tenants).await?;
+    let gated = at_tip.reached().await?;
+    let (view, serving) = read_view_with_serving(tenants, &gated).await?;
     serde_json::to_value(staking_info_result(&view, serving))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize staking_info: {e}")))
 }
@@ -166,11 +164,8 @@ pub(crate) fn map_balance_view(e: shekyl_engine_core::BalanceViewError) -> Walle
 }
 
 /// Acquire the engine read guard and compute the authoritative view.
-async fn read_view(
-    tenants: &tokio::sync::Mutex<TenantState>,
-) -> Result<StakingReadView, WalletRpcError> {
-    let shared = require_open_engine(tenants).await?;
-    let engine = shared.read().await;
+async fn read_view(gated: &Gated) -> Result<StakingReadView, WalletRpcError> {
+    let engine = gated.read().await?;
     read_view_under_guard(&engine)
 }
 
@@ -184,13 +179,18 @@ async fn read_view(
 /// cannot pair one lifecycle's posture with another's count.
 async fn read_view_with_serving(
     tenants: &tokio::sync::Mutex<TenantState>,
+    gated: &Gated,
 ) -> Result<(StakingReadView, Option<ServingStatus>), WalletRpcError> {
-    let (shared, serving) = {
+    let serving = {
         let state = tenants.lock().await;
-        let shared = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
-        (shared, state.tenant.serving_status())
+        // The lifecycle is the tenant's: read it only while the tenant
+        // still holds the wallet the gate checked.
+        match state.tenant.engine() {
+            Some(open) if Arc::ptr_eq(&open, gated.engine()) => state.tenant.serving_status(),
+            _ => return Err(WalletRpcError::WalletNotOpen),
+        }
     };
-    let engine = shared.read().await;
+    let engine = gated.read().await?;
     Ok((read_view_under_guard(&engine)?, serving))
 }
 

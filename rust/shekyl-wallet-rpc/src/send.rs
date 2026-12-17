@@ -94,8 +94,11 @@ pub(crate) async fn build_pending_tx(
         priority: p.priority,
     };
 
-    at_tip.reached().await?;
-    let shared = require_open_engine(tenants).await?;
+    // The recipients are the request's own: refused for their shape before
+    // the gate, whatever the wallet's state.
+    let network = tenants.lock().await.network;
+    request.check_recipients(network)?;
+    let gated = at_tip.reached().await?;
     // W-B step 1: build runs under a *read* lock — the slow FCMP++
     // assembly lives inside `LocalPendingTx`'s interior mutability behind
     // an engine-owned permit of one (network observable unchanged:
@@ -110,7 +113,7 @@ pub(crate) async fn build_pending_tx(
     // under the state lock at the commit boundary
     // (`revalidate_selected_inputs`) and refuses rather than hand back a
     // `PendingTx` the merge already invalidated.
-    let engine = shared.read().await;
+    let engine = gated.read().await?;
     let pending = engine.build_pending_tx(&request).await?;
     let result = pending_tx_result(&pending);
     serde_json::to_value(result)

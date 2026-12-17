@@ -22,7 +22,9 @@ use tokio::sync::RwLock;
 use super::SyncLeg;
 use crate::engine::cadence::CadenceLeg;
 use crate::engine::lifecycle::EngineCreateParams;
-use crate::engine::sync::{scanned_count, wait_bound, TipPosition, TipRefusal, SCAN_CHUNK_BLOCKS};
+use crate::engine::sync::{
+    scanned_count, wait_bound, TipPass, TipPosition, TipRefusal, SCAN_CHUNK_BLOCKS,
+};
 use crate::engine::test_support::{dummy_daemon, make_synthetic_block, test_creds, TestDaemon};
 use crate::engine::{Engine, OpenedEngine, SoloSigner};
 
@@ -213,7 +215,7 @@ async fn a_failing_leg_past_the_bound_answers_its_failure_through_a_retry() {
     let failed = position_until(&rig, "the failed pass", |p| p.leg_failure.is_some()).await;
     let failure = failed.leg_failure.expect("the failure").to_string();
 
-    let answered = |what: &str, gate: Result<(), TipRefusal>| match gate {
+    let answered = |what: &str, gate: Result<TipPass, TipRefusal>| match gate {
         Err(TipRefusal::Pass(error)) => assert_eq!(error.to_string(), failure, "{what}"),
         other => panic!("{what}: the gate answers the leg's failure: {other:?}"),
     };
@@ -289,7 +291,7 @@ async fn the_bound_waits_at_four_behind_and_refuses_at_five() {
     for block in &chain[6..10] {
         rig.daemon.push_block(block.clone());
     }
-    within("the gate at the bound", Engine::answer_at_tip(&rig.engine))
+    let _pass = within("the gate at the bound", Engine::answer_at_tip(&rig.engine))
         .await
         .expect("four behind: the call catches up and answers");
     assert_eq!(
@@ -487,5 +489,62 @@ async fn a_rescan_during_a_pass_runs_before_its_next_chunk() {
         "the rescan reports its own scan: {summary:?}"
     );
     assert_eq!(rig.wallet_count().await, count);
+    rig.stop_leg().await;
+}
+
+/// A call that passed the gate and then met a rescan's reset does not
+/// answer from the emptied ledger: checked again where it reads, the pass
+/// refuses as behind until the rescan is back at the tip it passed at. A
+/// pass with no reset since holds. Red edit: answer `Ok` in `TipPass::check`
+/// whatever the resets.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() {
+    const COUNT: u64 = 20;
+    let mut rig = Rig::new(&linear_chain(COUNT)).await;
+    rig.advance(COUNT).await;
+    within("the wallet reaching the tip", async {
+        while rig.wallet_count().await < COUNT {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let pass = within("the gate", Engine::answer_at_tip(&rig.engine))
+        .await
+        .expect("at the tip, the gate passes");
+    assert!(
+        pass.check(&*rig.engine.read().await).is_ok(),
+        "no reset since the gate"
+    );
+
+    Engine::reset_for_rescan(&rig.engine)
+        .await
+        .expect("the reset");
+    match pass.check(&*rig.engine.read().await) {
+        Err(TipRefusal::Behind {
+            wallet_height,
+            node_height,
+            ..
+        }) => {
+            assert_eq!(
+                wallet_height,
+                ChainCount::from_raw(0),
+                "the reset emptied it"
+            );
+            assert_eq!(node_height, pass.tip(), "behind the tip the gate passed at");
+        }
+        other => panic!("a reset after the gate refuses the read: {other:?}"),
+    }
+
+    rig.advance(COUNT).await;
+    within("the scan back to the tip", async {
+        while rig.wallet_count().await < COUNT {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        pass.check(&*rig.engine.read().await).is_ok(),
+        "back at the tip the gate passed at"
+    );
     rig.stop_leg().await;
 }

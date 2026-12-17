@@ -98,6 +98,64 @@ async fn a_request_during_a_pass_reports_both_passes() {
     assert_eq!(alone.blocks_processed, 5, "no pass overlapped it");
 }
 
+/// A request issued after a pass reported, and before the next took it,
+/// waited through the next pass alone: the pass before is not its count.
+/// Red edit: fold the earlier pass into every request the report covers.
+#[tokio::test]
+async fn a_request_after_a_pass_reported_counts_only_the_next() {
+    let port = SyncPort::default();
+    port.attach();
+    let ask = |target: u64| {
+        let port = port.clone();
+        tokio::spawn(async move { port.request_pass(ChainCount::from_raw(target)).await })
+    };
+    let running = port.take_work();
+    let during = ask(100);
+    tokio::time::sleep(SETTLE).await;
+    port.publish_pass(PassReport {
+        covers: running.covers,
+        outcome: Ok(summary(100)),
+    });
+    let after = ask(100);
+    tokio::time::sleep(SETTLE).await;
+    let next = port.take_work();
+    port.publish_pass(PassReport {
+        covers: next.covers,
+        outcome: Ok(summary(0)),
+    });
+    let during = during.await.expect("waiter").expect("pass");
+    assert_eq!(
+        during.blocks_processed, 100,
+        "it waited through both passes"
+    );
+    let after = after.await.expect("waiter").expect("pass");
+    assert_eq!(
+        after.blocks_processed, 0,
+        "it waited through the next pass alone"
+    );
+}
+
+/// A rescan's pass scans at least to the node's tip when the rescan was
+/// asked for, not only to the last tip the driver saw: the reply says the
+/// wallet is at the tip, so it must be. Red edit: leave the rescan's
+/// target out of `wanted`.
+#[tokio::test]
+async fn a_rescan_scans_to_the_tip_it_was_asked_at() {
+    let port = SyncPort::default();
+    port.attach();
+    port.advance(ChainCount::from_raw(1000));
+    let waiter = tokio::spawn({
+        let port = port.clone();
+        async move { port.request_rescan(ChainCount::from_raw(1004)).await }
+    });
+    tokio::time::sleep(SETTLE).await;
+    let work = port.take_work();
+    assert!(work.rescan);
+    assert_eq!(work.target, Some(ChainCount::from_raw(1004)));
+    port.detach();
+    let _stopped = waiter.await.expect("waiter");
+}
+
 /// A report of a pass that started before the request does not end it:
 /// that pass's tip may be older than the one the request waits for.
 #[tokio::test]
@@ -172,7 +230,7 @@ async fn a_stopped_runner_ends_every_wait() {
     });
     let rescan = tokio::spawn({
         let port = port.clone();
-        async move { port.request_rescan().await }
+        async move { port.request_rescan(ChainCount::from_raw(1)).await }
     });
     tokio::time::sleep(SETTLE).await;
     port.detach();
@@ -209,7 +267,7 @@ async fn a_rescan_request_waits_until_the_pass_takes_it() {
     port.attach();
     let waiter = tokio::spawn({
         let port = port.clone();
-        async move { port.request_rescan().await }
+        async move { port.request_rescan(ChainCount::from_raw(1)).await }
     });
     tokio::time::sleep(SETTLE).await;
     assert!(

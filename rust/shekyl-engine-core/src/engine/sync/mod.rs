@@ -141,6 +141,72 @@ pub struct TipPosition {
     pub leg_failure: Option<Arc<RefreshError>>,
 }
 
+/// A passed gate ([`Engine::answer_at_tip`]): the tip the wallet answered
+/// at, held by the call until it has read what it answers from.
+///
+/// A rescan can start after the gate passed and before the call reads the
+/// ledger, and its reset empties what the call reads. The call checks the
+/// pass again under the engine guard it reads with
+/// ([`TipPass::check`]); a reset takes the engine's write guard, so
+/// none can land between that check and the read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "a passed gate is checked again where the call reads"]
+pub struct TipPass {
+    /// The node's tip the wallet was at, or was brought to.
+    tip: ChainCount,
+    /// Rescan resets before the gate looked.
+    resets: u64,
+}
+
+impl TipPass {
+    /// The node's tip the wallet answered at.
+    pub fn tip(&self) -> ChainCount {
+        self.tip
+    }
+
+    /// Check this pass again under the guard of the engine it was taken on,
+    /// the guard the call reads with. A rescan reset since the gate passed empties the ledger, and
+    /// until the rescan has scanned back to the tip the gate passed at, the
+    /// call refuses as [`TipRefusal::Behind`] rather than answer from it.
+    /// With no reset since, the gate holds as it passed.
+    ///
+    /// # Errors
+    ///
+    /// [`TipRefusal::Behind`] when a reset landed after the gate looked and
+    /// the rescan has not reached the gate's tip.
+    // `private_bounds`: the engine traits are `pub(crate)` behind the `pub`
+    // `Engine`, as on every engine impl in this module.
+    #[allow(private_bounds)]
+    pub fn check<S, D, E, R, P, F>(
+        &self,
+        engine: &Engine<S, D, LocalLedger, E, R, P, F>,
+    ) -> Result<(), TipRefusal>
+    where
+        S: EngineSignerKind,
+        D: DaemonEngine,
+        E: EconomicsEngine,
+        R: RefreshEngine + ScanStartFloorProvider,
+        P: PendingTxEngine,
+        F: PersistenceEngine,
+    {
+        if engine.scanner.port().resets() == self.resets {
+            return Ok(());
+        }
+        let wallet_height = wallet_position(
+            engine.ledger.synced_height(),
+            engine.refresh.scan_start_floor(),
+        );
+        if wallet_height >= self.tip {
+            return Ok(());
+        }
+        Err(TipRefusal::Behind {
+            wallet_height,
+            node_height: self.tip,
+            blocks_behind: self.tip.saturating_sub(wallet_height),
+        })
+    }
+}
+
 /// One pass's report, as its waiters read it.
 #[derive(Debug, Clone)]
 pub(crate) struct PassReport {
@@ -157,10 +223,36 @@ pub(crate) struct RescanReport {
     pub(crate) outcome: Result<RefreshSummary, RescanFailure>,
 }
 
+/// A pass's report as it is published: the pass's own outcome, and the
+/// pass before it for the requests that waited through that one too.
+#[derive(Debug, Clone)]
+struct PublishedPass {
+    report: PassReport,
+    /// The pass before this one, and the newest request issued while it
+    /// ran. A request numbered up to that waited through both passes; one
+    /// issued after it waited through this pass alone.
+    earlier: Option<(u64, RefreshSummary)>,
+}
+
+impl PublishedPass {
+    /// What the request numbered `seq` waited through.
+    fn outcome_for(&self, seq: u64) -> Result<RefreshSummary, Arc<RefreshError>> {
+        let own = self.report.outcome.clone()?;
+        Ok(match &self.earlier {
+            Some((issued_during, earlier)) if seq <= *issued_during => {
+                let mut both = earlier.clone();
+                both.absorb(own);
+                both
+            }
+            _ => own,
+        })
+    }
+}
+
 /// What the runner has published.
 #[derive(Debug, Clone, Default)]
 struct Reports {
-    pass: Option<PassReport>,
+    pass: Option<PublishedPass>,
     rescan: Option<RescanReport>,
     /// The runner has stopped. A waiter whose pass has not reported ends.
     stopped: bool,
@@ -195,10 +287,13 @@ struct PortState {
     /// starts does not clear it, so a retry that meets the same fault reads
     /// the same throughout.
     failing: Option<Arc<RefreshError>>,
-    /// What the newest pass did, kept while a request issued during it
-    /// still waits: the next pass answers that request, and its report
-    /// folds this in.
-    overlapped: Option<RefreshSummary>,
+    /// What the newest pass did, and the newest request issued while it
+    /// ran, kept while such a request still waits: the next pass answers
+    /// it, and folds this in for it alone.
+    overlapped: Option<(u64, RefreshSummary)>,
+    /// Rescan resets so far. A gate that passed before one no longer holds
+    /// ([`TipPass`]).
+    resets: u64,
 }
 
 impl PortState {
@@ -318,8 +413,8 @@ impl SyncPort {
         loop {
             {
                 let seen = reports.borrow_and_update();
-                if let Some(pass) = seen.pass.as_ref().filter(|p| p.covers >= seq) {
-                    return pass.outcome.clone().map_err(TipRefusal::Pass);
+                if let Some(pass) = seen.pass.as_ref().filter(|p| p.report.covers >= seq) {
+                    return pass.outcome_for(seq).map_err(TipRefusal::Pass);
                 }
                 if seen.stopped {
                     return Err(TipRefusal::Stopped);
@@ -333,7 +428,12 @@ impl SyncPort {
 
     /// Ask the leg for a rescan, and wait for the report of the rescan that
     /// took the request.
-    pub(crate) async fn request_rescan(&self) -> Result<RefreshSummary, RescanFailure> {
+    /// The rescan's pass scans to `target` at least: the node's tip when the
+    /// rescan was asked for.
+    pub(crate) async fn request_rescan(
+        &self,
+        target: ChainCount,
+    ) -> Result<RefreshSummary, RescanFailure> {
         let mut reports = self.reports.subscribe();
         let seq = {
             let mut state = self.lock();
@@ -346,6 +446,7 @@ impl SyncPort {
             }
             state.issued = state.issued.saturating_add(1);
             state.rescan = Some(state.issued);
+            state.wanted = Some(state.wanted.map_or(target, |w| w.max(target)));
             state.issued
         };
         self.wake.notify_one();
@@ -442,20 +543,15 @@ impl SyncPort {
     /// is both, so the next report folds this pass's summary into its own:
     /// the counts a refresh reports are the blocks scanned while it waited,
     /// and a reorg this pass found is not lost.
-    pub(crate) fn publish_pass(&self, mut report: PassReport) {
-        {
+    pub(crate) fn publish_pass(&self, report: PassReport) {
+        let earlier = {
             let mut state = self.lock();
             state.pass_running = false;
-            let overlapped = state.overlapped.take();
-            if let Ok(own) = &mut report.outcome {
-                if state.issued > report.covers {
-                    state.overlapped = Some(own.clone());
-                }
-                if let Some(mut earlier) = overlapped {
-                    earlier.absorb(own.clone());
-                    *own = earlier;
-                }
-            }
+            let earlier = state.overlapped.take();
+            state.overlapped = match &report.outcome {
+                Ok(own) if state.issued > report.covers => Some((state.issued, own.clone())),
+                _ => None,
+            };
             match &report.outcome {
                 Err(error) => {
                     if state.failing.is_none() {
@@ -469,8 +565,10 @@ impl SyncPort {
                 }
                 Ok(_) => state.recovered(),
             }
-        }
-        self.reports.send_modify(|r| r.pass = Some(report));
+            earlier
+        };
+        self.reports
+            .send_modify(|r| r.pass = Some(PublishedPass { report, earlier }));
     }
 
     /// A pass merged a chunk that moved the wallet on. A long catch-up is one
@@ -499,6 +597,16 @@ impl SyncPort {
             self.lock().overlapped = None;
         }
         self.reports.send_modify(|r| r.rescan = Some(report));
+    }
+
+    /// The scan-derived ledger was just emptied for a rescan.
+    pub(crate) fn reset_done(&self) {
+        let mut state = self.lock();
+        state.resets = state.resets.saturating_add(1);
+    }
+
+    fn resets(&self) -> u64 {
+        self.lock().resets
     }
 }
 
@@ -577,8 +685,8 @@ where
             let engine = self_arc.read().await;
             (engine.daemon.clone(), engine.scanner.port().clone())
         };
-        node_tip(&daemon).await.map_err(RescanFailure::Refused)?;
-        port.request_rescan().await
+        let tip = node_tip(&daemon).await.map_err(RescanFailure::Refused)?;
+        port.request_rescan(tip).await
     }
 }
 
@@ -652,16 +760,23 @@ where
     /// [`TipRefusal::Behind`] or [`TipRefusal::Pass`] past the bound, the
     /// node's refusals at once, and the leg's when a wait within the bound
     /// did not end at the tip.
-    pub async fn answer_at_tip(self_arc: &Arc<RwLock<Self>>) -> Result<(), TipRefusal> {
+    pub async fn answer_at_tip(self_arc: &Arc<RwLock<Self>>) -> Result<TipPass, TipRefusal> {
         let port = self_arc.read().await.scanner.port().clone();
+        // Counted before the wallet's place is read: a reset after this,
+        // during a wait or after it, is one the call's own check sees.
+        let resets = port.resets();
         let TipPosition {
             wallet_height,
             node_height,
             blocks_behind,
             ..
         } = Self::tip_position(self_arc).await?;
+        let pass = TipPass {
+            tip: node_height,
+            resets,
+        };
         if blocks_behind == BlockCount::ZERO {
-            return Ok(());
+            return Ok(pass);
         }
         if blocks_behind > wait_bound() {
             if let Some(fault) = port.fault() {
@@ -673,7 +788,7 @@ where
                 blocks_behind,
             });
         }
-        port.request_pass(node_height).await.map(drop)
+        port.request_pass(node_height).await.map(|_| pass)
     }
 }
 

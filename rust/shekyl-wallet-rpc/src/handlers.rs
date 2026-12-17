@@ -62,13 +62,11 @@ pub async fn dispatch(
         Method::OpenWallet => lifecycle::open_wallet(tenants, params).await,
         Method::CloseWallet => lifecycle::close_wallet(tenants, params).await,
         Method::ChangePassword => lifecycle::change_password(tenants, params).await,
-        Method::GetBalance => queries::get_balance(tenants, params, AtTip::new(tenants)).await,
+        Method::GetBalance => queries::get_balance(params, AtTip::new(tenants)).await,
         Method::GetPrimaryAddress => queries::get_primary_address(tenants, params).await,
         Method::GetWalletInfo => queries::get_wallet_info(tenants, params).await,
-        Method::GetTransfers => queries::get_transfers(tenants, params, AtTip::new(tenants)).await,
-        Method::GetTransferById => {
-            queries::get_transfer_by_id(tenants, params, AtTip::new(tenants)).await
-        }
+        Method::GetTransfers => queries::get_transfers(params, AtTip::new(tenants)).await,
+        Method::GetTransferById => queries::get_transfer_by_id(params, AtTip::new(tenants)).await,
         Method::GetHeight => queries::get_height(tenants, params).await,
         Method::Refresh => sync::refresh(tenants, params).await,
         Method::RescanBlockchain => sync::rescan_blockchain(tenants, params).await,
@@ -94,12 +92,8 @@ pub async fn dispatch(
         Method::GetDefaultFeePriority => fees::get_default_fee_priority(tenants, params).await,
         // WI-RPC-1 staking reads (authoritative pscan/pending aggregation —
         // never the `bonded_slots` hint).
-        Method::GetStakedBalance => {
-            staking::get_staked_balance(tenants, params, AtTip::new(tenants)).await
-        }
-        Method::GetStakedOutputs => {
-            staking::get_staked_outputs(tenants, params, AtTip::new(tenants)).await
-        }
+        Method::GetStakedBalance => staking::get_staked_balance(params, AtTip::new(tenants)).await,
+        Method::GetStakedOutputs => staking::get_staked_outputs(params, AtTip::new(tenants)).await,
         Method::StakingInfo => staking::staking_info(tenants, params, AtTip::new(tenants)).await,
         Method::ShardAlarm => staking::shard_alarm(tenants, params).await,
         // OA-1: the wallet's operator alarm board, and acknowledging a fault
@@ -111,12 +105,12 @@ pub async fn dispatch(
         // WI-RPC-5 archival principal staking actions + PR-C exit pair.
         // `unstake` / `collect_unstaked` shipped; the wire never names a slot.
         Method::GetDrainBalance => {
-            staking_actions::get_drain_balance(tenants, params, AtTip::new(tenants)).await
+            staking_actions::get_drain_balance(params, AtTip::new(tenants)).await
         }
-        Method::Drain => staking_actions::drain(tenants, params, AtTip::new(tenants)).await,
-        Method::Unstake => staking_actions::unstake(tenants, params, AtTip::new(tenants)).await,
+        Method::Drain => staking_actions::drain(params, AtTip::new(tenants)).await,
+        Method::Unstake => staking_actions::unstake(params, AtTip::new(tenants)).await,
         Method::CollectUnstaked => {
-            staking_actions::collect_unstaked(tenants, params, AtTip::new(tenants)).await
+            staking_actions::collect_unstaked(params, AtTip::new(tenants)).await
         }
         // WR-Q2: clear the active persona's last staking ending of a kind.
         Method::AcknowledgeStakingOutcome => {
@@ -127,9 +121,7 @@ pub async fn dispatch(
         // someone else's proof against the chain).
         Method::GetTxProof => proofs::get_tx_proof(tenants, params, AtTip::new(tenants)).await,
         Method::CheckTxProof => proofs::check_tx_proof(tenants, params).await,
-        Method::GetReserveProof => {
-            proofs::get_reserve_proof(tenants, params, AtTip::new(tenants)).await
-        }
+        Method::GetReserveProof => proofs::get_reserve_proof(params, AtTip::new(tenants)).await,
         Method::CheckReserveProof => proofs::check_reserve_proof(tenants, params).await,
         // PR-SM-2 message signing. `sign_message` requires the open
         // wallet; `verify_message` is SESSION-LESS by contract (SM-R-6) —

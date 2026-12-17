@@ -186,14 +186,12 @@ struct GetTransferByIdParams {
 }
 
 pub(crate) async fn get_balance(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "get_balance")?;
-    at_tip.reached().await?;
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
     // The engine owns the snapshot-then-read choreography and the
     // degrade/loud split (`StakeFacade::balance_snapshot_with`): an unreadable
     // staking seal degrades to absent staking fields, a corrupt total fails
@@ -320,7 +318,6 @@ pub(crate) async fn get_wallet_info(
 }
 
 pub(crate) async fn get_transfers(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
@@ -332,9 +329,8 @@ pub(crate) async fn get_transfers(
         })?),
     };
 
-    at_tip.reached().await?;
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
     let ledger = engine.ledger();
 
     let transfers = collect_transfers(
@@ -351,7 +347,6 @@ pub(crate) async fn get_transfers(
 }
 
 pub(crate) async fn get_transfer_by_id(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
@@ -364,9 +359,8 @@ pub(crate) async fn get_transfer_by_id(
     let lookup = parse_lookup_id(&p.id)
         .ok_or_else(|| WalletRpcError::InvalidParams(LOOKUP_ID_GRAMMAR.to_owned()))?;
 
-    at_tip.reached().await?;
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
     let ledger = engine.ledger();
 
     let transfer = match lookup {

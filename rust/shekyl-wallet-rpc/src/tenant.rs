@@ -346,16 +346,54 @@ pub(crate) async fn require_open_engine(
 /// [`crate::handlers::dispatch`] to each method that answers from chain
 /// state. The method reads and checks its params first, so a malformed
 /// request is refused for its shape whatever the wallet's state, then
-/// passes the gate before it reads any tenant state. A handler given the
-/// gate that never passes it leaves the gate unused, which the workspace's
-/// lints refuse.
+/// passes the gate and answers from the wallet the gate checked
+/// ([`Gated`]). A handler given the gate that never passes it leaves the
+/// gate unused, which the workspace's lints refuse.
 pub(crate) enum AtTip<'a> {
     /// The gate for a request on these tenants.
     Gate(&'a tokio::sync::Mutex<TenantState>),
     /// A unit test of a handler's own refusals, run with no daemon behind
-    /// it: the gate is not under test and passes.
+    /// it: the gate is not under test, and hands over the open wallet
+    /// unchecked.
     #[cfg(test)]
-    NotUnderTest,
+    NotUnderTest(&'a tokio::sync::Mutex<TenantState>),
+}
+
+/// A passed gate: the wallet it checked, and the pass to check again where
+/// the call reads.
+///
+/// The call answers from this engine, never from the tenant slot again: a
+/// close and an open between the gate and the read would otherwise hand it
+/// a wallet the gate never checked. Holding it also keeps that wallet open
+/// until the call ends, as any request in flight does.
+pub(crate) struct Gated {
+    engine: SharedEngine,
+    pass: Option<shekyl_engine_core::engine::sync::TipPass>,
+}
+
+impl Gated {
+    /// The wallet the gate checked, for a call that hands it on.
+    pub(crate) fn engine(&self) -> &SharedEngine {
+        &self.engine
+    }
+
+    /// [`Self::engine`], owned.
+    pub(crate) fn into_engine(self) -> SharedEngine {
+        self.engine
+    }
+
+    /// The engine's read guard, with the gate checked again under it: a
+    /// rescan reset since the gate passed refuses as behind, and none can
+    /// land while the guard is held.
+    pub(crate) async fn read(
+        &self,
+    ) -> Result<tokio::sync::RwLockReadGuard<'_, Engine<SoloSigner>>, WalletRpcError> {
+        let engine = self.engine.read().await;
+        if let Some(pass) = &self.pass {
+            pass.check(&engine)?;
+        }
+        Ok(engine)
+    }
 }
 
 impl<'a> AtTip<'a> {
@@ -368,14 +406,24 @@ impl<'a> AtTip<'a> {
     /// on the sync leg when it is within the bound. Otherwise the request is
     /// refused as behind, or for the daemon (syncing, unreachable), or as
     /// stopped once the server starts stopping.
-    pub(crate) async fn reached(self) -> Result<(), WalletRpcError> {
+    pub(crate) async fn reached(self) -> Result<Gated, WalletRpcError> {
         let tenants = match self {
             Self::Gate(tenants) => tenants,
             #[cfg(test)]
-            Self::NotUnderTest => return Ok(()),
+            Self::NotUnderTest(tenants) => {
+                return Ok(Gated {
+                    engine: require_open_engine(tenants).await?,
+                    pass: None,
+                })
+            }
         };
         let engine = require_open_engine(tenants).await?;
-        until_stopping(tenants, shekyl_engine_core::Engine::answer_at_tip(&engine)).await
+        let pass =
+            until_stopping(tenants, shekyl_engine_core::Engine::answer_at_tip(&engine)).await?;
+        Ok(Gated {
+            engine,
+            pass: Some(pass),
+        })
     }
 }
 

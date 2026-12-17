@@ -461,7 +461,9 @@ thing that scans. Every other route to a scan is a request to it:
   the second scanner's refusal and there is no second scanner.
 - **`rescan_blockchain`** asks the leg to stop at its next chunk
   boundary; the leg then resets the scan-derived ledger and scans from
-  the start, and the request returns when the rescan reaches the tip.
+  the start, and the request returns when the rescan reaches the tip:
+  the node's tip when the rescan was asked for, read with the request,
+  and not only the last tip the driver saw.
   The pre-reset refusals stand and gain the node-syncing one (node
   unreachable, node syncing, in-flight sends a replay cannot rebuild),
   all raised before anything is reset.
@@ -528,6 +530,15 @@ reaches through the same call:
    the answer does not alternate. A merged chunk ends it, not the pass's
    end: a long catch-up is one pass, and a node that failed once and came
    back would otherwise read as failing for hours while the wallet gained.
+
+The call answers from the wallet the gate checked, not from whatever the
+server holds open by the time it reads, and checks the pass again under
+the engine guard it reads with (`TipPass::check`). A
+rescan's reset takes the engine's write guard, so it lands before that
+check or after the read, never between: a reset since the gate refuses
+the call as behind until the rescan is back at the gate's tip. A call's
+own parameters, a recipient or a proof's address among them, are checked
+before the gate, so a bad request is refused for itself in any state.
 
 **A new wallet starts near the node's tip.** Nothing can be paid to an
 address before it exists, so a created wallet's restore height is the

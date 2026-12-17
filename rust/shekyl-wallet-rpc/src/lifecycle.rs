@@ -819,7 +819,7 @@ pub(crate) async fn stake(
 
     // The catch-up gate, after the terms: an unacknowledged request costs
     // nothing, not even a wait on the sync leg.
-    at_tip.reached().await?;
+    let gated = at_tip.reached().await?;
 
     // Inspect the open tenant: the slot is always the engine's monotone
     // cursor (the user never names a slot, rule 81). The tenant lock is held
@@ -839,6 +839,11 @@ pub(crate) async fn stake(
     let (shared, name, has_scan) = {
         let state = tenants.lock().await;
         let shared = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
+        // The wallet the gate checked, or none: a close and an open since
+        // the gate would otherwise stake from a wallet it never checked.
+        if !std::sync::Arc::ptr_eq(&shared, gated.engine()) {
+            return Err(WalletRpcError::WalletNotOpen);
+        }
         let name = state
             .tenant
             .open_name()
@@ -846,6 +851,8 @@ pub(crate) async fn stake(
             .to_owned();
         (shared, name, state.tenant.has_pscan())
     };
+    // Released before the reopen below, which must hold the only handle.
+    drop(gated);
     let (needs_intent_open, slot) = {
         let g = shared.read().await;
         // No capability gate: every wallet is FULL (rule 23); the
@@ -1450,7 +1457,7 @@ mod tests {
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("market staking has no shard assignment yet");
@@ -1477,7 +1484,7 @@ mod tests {
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("retry fails identically");
@@ -1511,7 +1518,7 @@ mod tests {
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw", "posture": "support_complete_tree" }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("the foundation posture is unreachable without the acknowledgment");
@@ -1578,7 +1585,7 @@ mod tests {
                 "posture": "support_complete_tree",
                 "acknowledge_non_earning_unbounded": true
             }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("the unreachable daemon refuses pre-persist");
@@ -1623,14 +1630,14 @@ mod tests {
         let explicit = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw", "posture": "market" }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("market has no shard assignment yet");
         let absent = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("and neither does the default");
@@ -1868,7 +1875,7 @@ mod tests {
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "wrong" }),
-            AtTip::NotUnderTest,
+            AtTip::NotUnderTest(&tenants),
         )
         .await
         .expect_err("wrong password refuses");

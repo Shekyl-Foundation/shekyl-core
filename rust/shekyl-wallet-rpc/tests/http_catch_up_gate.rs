@@ -285,6 +285,23 @@ async fn every_gated_method_refuses_while_the_wallet_is_behind() {
     }
 }
 
+/// An address that cannot be paid or proved to is the request's own fault,
+/// refused as one whatever the wallet's state: on a service held behind,
+/// a send or a proof to it answers `-29100`, not the gap. Red edit: check
+/// the address after the gate in `build_pending_tx` or `get_tx_proof`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bad_address_is_refused_before_the_gate() {
+    let dir = TempDir::new().expect("tempdir");
+    let node = stalling_daemon();
+    let state = opened(&dir, &node).await;
+
+    for method in ["build_pending_tx", "get_tx_proof"] {
+        let params = gated_call(method, "not-an-address").expect("a gated method");
+        let reply = rpc(state.clone(), method, params).await;
+        assert_eq!(reply["error"]["code"], -29100, "{method}: {reply}");
+    }
+}
+
 /// An unreachable daemon has no tip: a chain-state call refuses as
 /// unreachable (`-29201`), and what the wallet holds itself still answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
