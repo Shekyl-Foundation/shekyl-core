@@ -44,6 +44,10 @@ impl<
     /// Spawn an async refresh task and return a [`RefreshHandle`]
     /// for observing and controlling it.
     ///
+    /// One produce to the node's tip, for tests that scan without the sync
+    /// leg. Production scans through the leg, which claims the slot for the
+    /// whole pass and calls [`Self::spawn_refresh_producer`] once a chunk.
+    ///
     /// The handle exposes a [`tokio::sync::watch`] receiver for
     /// progress updates, an `async fn join` future for the terminal
     /// `Result<RefreshSummary, RefreshError>`, an explicit
@@ -86,9 +90,6 @@ impl<
     /// `tokio::spawn` boundary into the producer task. The bound is
     /// surfaced here at the API rather than at the spawn site so
     /// violations show up at a callable signature.
-    /// One produce to the node's tip, for tests that scan without the sync
-    /// leg. Production scans through the leg, which claims the slot for the
-    /// whole pass and calls [`Self::spawn_refresh_producer`] once a chunk.
     #[cfg(test)]
     pub(crate) async fn start_refresh(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
@@ -129,16 +130,17 @@ impl<
 
     /// Spawn the refresh producer task and assemble its [`RefreshHandle`].
     ///
-    /// Shared by [`Self::start_refresh`] and the test-only `start_rescan`:
-    /// both run the **same** producer over the **same** single-flight slot,
-    /// so the tail of the two entry points is one implementation rather
-    /// than two that drift. Only the state each hands the producer differs
+    /// The sync leg calls it once a chunk; the test-only `start_refresh` and
+    /// `start_rescan` call it too. All run the **same** producer over the
+    /// **same** single-flight slot, so they are one implementation rather
+    /// than three that drift. Only the state each hands the producer differs
     /// — rescan empties the scan-derived ledger first (see
     /// `engine/rescan.rs`).
     ///
-    /// Takes the already-claimed [`SlotGuard`] by value: the guard moves into
-    /// the spawned task and releases the slot when the task winds down, so a
-    /// caller cannot claim the slot and then forget to spawn.
+    /// Takes the already-claimed [`SlotGuard`], shared: the task holds it until
+    /// it winds down, and the slot is free when the last holder drops it. The
+    /// sync leg keeps its own clone for the whole pass, so nothing else scans
+    /// between two chunks.
     ///
     /// `synced_height` seeds the progress watch channel with the wallet
     /// baseline that [`RefreshProgress::height`]'s contract promises ("on

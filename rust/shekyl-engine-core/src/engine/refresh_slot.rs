@@ -8,7 +8,7 @@
 //! Carved out of `engine/refresh.rs` when a second entry point grew. The
 //! cadence driver's sync leg is the wallet's only scanner
 //! (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): each pass claims this slot once
-//! through `Engine::start_refresh`, and a rescan runs inside the leg
+//! and holds it across its chunks, and a rescan runs inside the leg
 //! between passes, so "a rescan and a refresh never run concurrently" is
 //! a structural fact. The slot stays as the backstop: a second scanner
 //! that claimed it would meet `RefreshError::AlreadyRunning`, which the
@@ -58,7 +58,7 @@ impl OpenTaskSlots {
 }
 
 /// Per-engine single-flight slot: claimed once per pass of the sync leg
-/// through [`Engine::start_refresh`](super::Engine::start_refresh).
+/// (`cadence/sync.rs`) and held across its chunks.
 ///
 /// Cloneable; the slot itself is reference-counted, so cloning a
 /// `RefreshSlot` produces another handle to the same underlying
@@ -111,12 +111,11 @@ impl RefreshSlot {
 /// RAII guard for the [`RefreshSlot`] flag. Held by the producer
 /// task; dropping it releases the flag.
 ///
-/// Deliberately not `Clone`: the guard's whole purpose is to
-/// uniquely own the claim, so cloning it would defeat single-
-/// flight enforcement. The producer task receives the guard from
-/// [`Engine::start_refresh`](crate::engine::Engine::start_refresh) and holds it through `run_refresh_task`'s
-/// full lifetime; the `Drop` releases the slot whether the task
-/// returned successfully, errored, or was cancelled.
+/// Deliberately not `Clone`: one guard is one claim, and its `Drop`
+/// releases the slot. The sync leg shares its guard in an `Arc` with the
+/// producer task of each chunk, so the slot is released once, when the pass
+/// and its last task are done, whether they succeeded, errored or were
+/// cancelled.
 #[derive(Debug)]
 pub(crate) struct SlotGuard {
     flag: std::sync::Arc<std::sync::atomic::AtomicBool>,

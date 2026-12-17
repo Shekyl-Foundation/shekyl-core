@@ -12,7 +12,7 @@ use super::{RefreshOptions, RefreshProgress, RefreshSummary, ScannedChunk};
 use crate::engine::error::RefreshError;
 
 /// RAII handle to a refresh task spawned by
-/// [`crate::engine::Engine::start_refresh`].
+/// [`crate::engine::Engine::spawn_refresh_producer`].
 ///
 /// Cancellation is RAII: dropping the handle fires the
 /// cancel token; the producer observes it at the next batch
@@ -279,7 +279,7 @@ impl Drop for RefreshHandle {
     /// The wind-down between `cancel.cancel()` and task exit is
     /// bounded by the longest-running operation in the task (one
     /// block fetch's RPC timeout, ~30 s worst case). During this
-    /// window, a racing [`crate::engine::Engine::start_refresh`] returns
+    /// window, a racing claim of the slot reads
     /// [`RefreshError::AlreadyRunning`] because the producer's
     /// [`crate::engine::refresh_slot::SlotGuard`] is still held. Callers that want to spawn a
     /// new refresh immediately after dropping a handle should hold

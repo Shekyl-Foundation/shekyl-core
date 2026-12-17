@@ -222,9 +222,9 @@ impl Default for RefreshOptions {
 
 /// One produce-and-merge, and what its three stages cost.
 ///
-/// The sync leg adds the save and logs the four times as one line. A caller
-/// of [`Engine::start_refresh`](crate::engine::Engine::start_refresh) sees
-/// only [`RefreshSummary`].
+/// The sync leg adds the save and logs the four times as one line.
+/// [`RefreshHandle::join`](super::RefreshHandle::join) gives only the
+/// [`RefreshSummary`].
 #[derive(Debug, Clone)]
 pub(crate) struct ScannedChunk {
     /// What the produce scanned and the merge committed.

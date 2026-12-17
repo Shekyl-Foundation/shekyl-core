@@ -3,7 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Async producer task spawned by [`crate::engine::Engine::start_refresh`].
+//! Async producer task spawned by
+//! [`crate::engine::Engine::spawn_refresh_producer`].
 
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
@@ -36,7 +37,7 @@ fn complete_cancelled(
 
 /// Producer task entry point.
 ///
-/// Spawned by [`Engine::start_refresh`]. One produce and one merge:
+/// Spawned by [`Engine::spawn_refresh_producer`]. One produce and one merge:
 /// snapshot, scan (without holding the engine lock), merge, retry on
 /// `ConcurrentMutation` until `opts.max_retries` is reached, and publish
 /// that one chunk on `completion`. A pass of many chunks is the sync
@@ -49,7 +50,7 @@ fn complete_cancelled(
 ///   across the network-bound scan, then re-acquires the write
 ///   lock for the merge. Stage 4 replaces this with actor message
 ///   passing.
-/// - `opts`: the same `RefreshOptions` `start_refresh` was called
+/// - `opts`: the same `RefreshOptions` the spawn was called
 ///   with. Carries `max_retries` for the snapshot-race retry
 ///   budget.
 /// - `cancel`: cooperative cancel token; observed at every batch
@@ -65,16 +66,16 @@ fn complete_cancelled(
 ///   the slot stays claimed for the **full lifetime** of this
 ///   function, including post-`completion.send(...)` wind-down.
 ///   When the function returns (success, error, or cancellation),
-///   the guard drops and releases the engine's `RefreshSlot` flag.
-///   This is the mechanism that ensures single-flight semantics:
-///   the slot stays claimed until the task exits, so a racing
-///   `start_refresh` returns `AlreadyRunning` even during cancel-
-///   then-cleanup wind-down. The `_` prefix is the standard Rust
+///   its share of the guard drops; the last one releases the engine's
+///   `RefreshSlot` flag. This is the mechanism that ensures
+///   single-flight semantics: the slot stays claimed until the task
+///   exits, so a racing claim reads `AlreadyRunning` even during
+///   cancel-then-cleanup wind-down. The `_` prefix is the standard Rust
 ///   idiom for "RAII guard, intentionally unused in the function
 ///   body but held for `Drop` semantics."
 ///
 /// Drive the asynchronous snapshot–scan–merge–retry loop on behalf of
-/// [`Engine::start_refresh`].
+/// [`Engine::spawn_refresh_producer`].
 ///
 /// # Locking topology
 ///
@@ -96,13 +97,14 @@ fn complete_cancelled(
 /// # `_slot_guard`
 ///
 /// The [`SlotGuard`] returned by [`RefreshSlot::try_claim`](crate::engine::refresh_slot::RefreshSlot::try_claim) in
-/// [`Engine::start_refresh`] is moved into this task and held by name
-/// for the task's entire body. Its [`Drop`] impl flips the
+/// the spawning caller is shared with this task and held by name
+/// for the task's entire body. Its [`Drop`] impl, run by the last
+/// holder (the sync leg keeps one for its whole pass), flips the
 /// `refresh_slot` flag back to `false`, releasing single-flight
 /// exclusion. Releasing on task exit (rather than on
 /// [`RefreshHandle::drop`](crate::engine::refresh::RefreshHandle::drop)) is what guarantees a fresh
-/// [`Engine::start_refresh`] cannot observe `AlreadyRunning` after a
-/// cancelled handle is dropped but before the producer task has
+/// refresh cannot claim the slot after a cancelled handle is dropped
+/// but before the producer task has
 /// actually noticed the cancellation and unwound — which would race
 /// the task against the next refresh on the same engine. The
 /// underscore prefix is a deliberate signal that the binding is held

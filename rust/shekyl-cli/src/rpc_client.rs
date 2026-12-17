@@ -38,6 +38,7 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::time::Duration;
 
 mod sync_wait;
