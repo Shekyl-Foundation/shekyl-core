@@ -4050,10 +4050,12 @@ components:
           nullable: true
           description: >
             What this wallet's serving host is currently obligated to
-            serve. **`null` means no host is running** — a non-staker, a
-            staker still inside its launch standoff, or a wallet whose
-            serving path failed — and renders as "not serving" rather than
-            as either posture. Required: "no host" is an answer (rule 43).
+            serve. **`null` means it is obligated to serve nothing**: no
+            host is running (a non-staker, a staker still inside its launch
+            standoff, or a wallet whose serving path failed), or a host is
+            running for a persona whose bond is not mined yet. It renders as
+            "not serving" rather than as either posture. Required: "nothing"
+            is an answer (rule 43).
 
             Values defined at this contract version: `market`,
             `support_complete_tree`.

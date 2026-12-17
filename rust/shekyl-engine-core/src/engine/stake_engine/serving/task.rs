@@ -136,8 +136,9 @@ impl ServingConfig {
 /// single match site p-host exposes — so a second derivation cannot
 /// disagree with the serving side.
 ///
-/// Absent (`None` on the handle) means no host is running, which renders
-/// as "not serving" rather than as either posture.
+/// Absent (`None` on the handle) means no host is running, or the persona it
+/// runs for has no connected bond yet. Either way nothing is owed, which
+/// renders as "not serving" rather than as either posture.
 ///
 /// **Do not reconstruct this from the store's prune-disabled flag.** That
 /// flag is one-way and survives Release (Q-5's named residue), so a former
@@ -161,7 +162,8 @@ pub enum ServingPosture {
 /// land between the fields.
 ///
 /// `posture` is `None` while the lifecycle is parked but has not published
-/// an obligation: the launch standoff, a failed start, teardown. The count
+/// an obligation: the launch standoff, a failed start, a bond not mined yet,
+/// teardown. The count
 /// is a reading whenever the lifecycle exists, and zero means every live
 /// serving thread was lowered. Absence of this value is the only "no
 /// lifecycle" answer, and it is the same absence the wire uses for both
@@ -694,9 +696,9 @@ async fn run_serving_task<P>(
 /// Returns, from the same witness, whether the persona owes reads now: whether
 /// its obligation is non-empty
 /// ([`ServeSet::is_empty`](shekyl_p_host::ServeSet::is_empty)). A persona with
-/// no bond record reports an empty list, and a complete tree over a store
-/// that has frozen nothing reports an empty prefix; neither owes reads, so a
-/// sleep under it costs nothing and is not told.
+/// no bond record owes nothing, and a complete tree over a store that has
+/// frozen nothing reports an empty prefix; neither owes reads, so a sleep
+/// under it costs nothing and is not told.
 #[must_use = "what the persona owes is the tip watch's"]
 fn publish_posture<P>(
     serving_posture: &watch::Sender<Option<ServingPosture>>,
@@ -707,10 +709,11 @@ where
 {
     let pinned = host.pinned_serve_set();
     let posture = match pinned.serve_set().obligation() {
-        ServeObligation::ShardList(_) => ServingPosture::Market,
-        ServeObligation::CompleteTreePrefix { .. } => ServingPosture::SupportCompleteTree,
+        ServeObligation::NoBond => None,
+        ServeObligation::ShardList(_) => Some(ServingPosture::Market),
+        ServeObligation::CompleteTreePrefix { .. } => Some(ServingPosture::SupportCompleteTree),
     };
-    let _sent = serving_posture.send(Some(posture));
+    let _sent = serving_posture.send(posture);
     !pinned.serve_set().is_empty()
 }
 

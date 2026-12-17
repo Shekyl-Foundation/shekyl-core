@@ -28,8 +28,9 @@ use crate::engine::stake_engine::serving::lane::{LaneClaim, ServingLane};
 const BEYOND_THIS_SUITE: Duration = Duration::from_secs(60 * 60);
 
 /// A pinner over a real (empty) store. An empty serve-set is a legitimate
-/// production state — a released persona reports exactly this — so the
-/// lifecycle can be driven end to end without fabricating segments.
+/// production state — a market bond whose record holds no shard reports
+/// exactly this — so the lifecycle can be driven end to end without
+/// fabricating segments.
 struct EmptySetPinner {
     store: Arc<LeafStore>,
     fail: bool,
@@ -582,6 +583,63 @@ async fn the_posture_snapshot_tracks_the_host_and_clears_on_shutdown() {
          value would have `staking_info` report a posture for a host \
          that has stopped"
     );
+}
+
+/// **A persona has no posture until its bond is mined, and then it has the
+/// bond's.** Over the production pinner: a host can be up before the bond it
+/// will serve is connected, and while it is, the persona is obligated to
+/// serve nothing. It read `market` until a complete-tree bond confirmed.
+/// Red edit: report a persona with no record as an empty shard list.
+#[tokio::test]
+async fn a_persona_has_no_posture_until_its_bond_is_mined() {
+    use crate::engine::stake_engine::serve_set_source::{tests as source, EngineServeSetPinner};
+    const CADENCE: Duration = Duration::from_millis(10);
+
+    let dir = tempfile::tempdir().expect("tmp");
+    let (_store, curve_tree) = source::handle();
+    let daemon = source::ReplacedDaemon::new(source::daemon(1, None));
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        EngineServeSetPinner::new(curve_tree, daemon.clone(), [7; 32], source::test_bodies()),
+        Arc::clone(&alarms),
+        ServingConfig {
+            refresh_cadence: CADENCE,
+            ..immediate()
+        },
+        site(store_path()),
+        claim(),
+    );
+    assert!(host_is_up(&alarms).await, "the host never came up");
+    for _ in 0..10 {
+        assert_eq!(
+            handle.posture(),
+            None,
+            "a persona with no bond is obligated to serve nothing"
+        );
+        tokio::time::sleep(CADENCE).await;
+    }
+
+    daemon.replace(source::daemon_of_kind(
+        1,
+        Some(Vec::new()),
+        shekyl_archival_retention::HoldingsKind::CompleteTree,
+    ));
+    let mut published = None;
+    for _ in 0..200 {
+        published = handle.posture();
+        if published.is_some() {
+            break;
+        }
+        tokio::time::sleep(CADENCE).await;
+    }
+    assert_eq!(
+        published,
+        Some(ServingPosture::SupportCompleteTree),
+        "the mined bond's posture, with no market reading before it"
+    );
+    handle.shutdown().await;
 }
 
 /// **Shutdown does not wait on a wedged refresh.** The refresh is an actor
