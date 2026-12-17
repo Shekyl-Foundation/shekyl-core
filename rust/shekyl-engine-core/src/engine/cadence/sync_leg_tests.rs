@@ -165,9 +165,9 @@ async fn position_until(
 /// A leg whose passes fail says so to a read that does not wait: the
 /// status a GUI polls carries the newest pass's failure while no pass
 /// runs, and nothing while one does, so a wallet that is not gaining is
-/// told apart from one catching up. The gate still answers as behind, and
-/// a refresh, which waits on the leg, answers the failure itself. Red
-/// edit: report the failure whether or not a pass is running.
+/// told apart from one catching up. A refresh, which waits on the leg,
+/// answers the failure itself. Red edit: report the failure whether or not
+/// a pass is running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failing_leg_shows_in_the_status_read_until_a_pass_runs() {
     const COUNT: u64 = 20;
@@ -178,8 +178,6 @@ async fn a_failing_leg_shows_in_the_status_read_until_a_pass_runs() {
     let failed = position_until(&rig, "the failed pass", |p| p.leg_failure.is_some()).await;
     assert_eq!(failed.node_height, ChainCount::from_raw(COUNT));
     assert!(failed.blocks_behind > wait_bound(), "{failed:?}");
-    let gate = within("the gate", Engine::answer_at_tip(&rig.engine)).await;
-    assert!(matches!(gate, Err(TipRefusal::Behind { .. })), "{gate:?}");
     let refresh = within("the refresh", Engine::refresh_to_tip(&rig.engine)).await;
     assert!(matches!(refresh, Err(TipRefusal::Pass(_))), "{refresh:?}");
 
@@ -196,6 +194,76 @@ async fn a_failing_leg_shows_in_the_status_read_until_a_pass_runs() {
 
     hold.release();
     position_until(&rig, "the next pass failing", |p| p.leg_failure.is_some()).await;
+    rig.stop_leg().await;
+}
+
+/// Past the bound with the leg failing, a chain-state call answers the
+/// leg's own failure: "behind" would promise that waiting helps, and a
+/// daemon that serves a block the scan refuses on every pass never lets the
+/// wallet gain. The answer is the same while a retry runs, so a caller
+/// never sees the failure and "behind" take turns. Red edits: answer
+/// `Behind` whatever the leg's state; read `leg_failure` in the gate, which
+/// hides the failure while a retry runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_leg_past_the_bound_answers_its_failure_through_a_retry() {
+    const COUNT: u64 = 20;
+    let mut rig = Rig::new(&linear_chain(COUNT)).await;
+    rig.daemon.set_block_returns_malformed(5);
+    rig.advance(COUNT).await;
+    let failed = position_until(&rig, "the failed pass", |p| p.leg_failure.is_some()).await;
+    let failure = failed.leg_failure.expect("the failure").to_string();
+
+    let answered = |what: &str, gate: Result<(), TipRefusal>| match gate {
+        Err(TipRefusal::Pass(error)) => assert_eq!(error.to_string(), failure, "{what}"),
+        other => panic!("{what}: the gate answers the leg's failure: {other:?}"),
+    };
+    answered(
+        "after the failed pass",
+        within("the gate", Engine::answer_at_tip(&rig.engine)).await,
+    );
+
+    let hold = rig.daemon.hold_block_fetch_at(2);
+    rig.advance(COUNT).await;
+    within("the retry reaching the hold", hold.reached()).await;
+    answered(
+        "while the retry runs",
+        within("the gate", Engine::answer_at_tip(&rig.engine)).await,
+    );
+
+    hold.release();
+    position_until(&rig, "the retry failing", |p| p.leg_failure.is_some()).await;
+    answered(
+        "after the retry",
+        within("the gate", Engine::answer_at_tip(&rig.engine)).await,
+    );
+    rig.stop_leg().await;
+}
+
+/// A leg that failed and is now gaining is behind, not failing. A long
+/// catch-up is one pass of many chunks, so a daemon that failed one pass
+/// and came back would otherwise have every call answer the old failure
+/// until the whole catch-up ended, hours later. The first chunk the next
+/// pass merges ends the failure. Red edit: drop `chunk_merged`, so only a
+/// whole pass's success does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_leg_that_merges_a_chunk_after_a_failure_is_behind_again() {
+    let chunk = SCAN_CHUNK_BLOCKS.to_raw();
+    let count = 2 * chunk + 20;
+    let mut rig = Rig::new(&linear_chain(count)).await;
+    rig.daemon.inject_block_fetch_failure(
+        5,
+        shekyl_rpc_client::RpcError::InvalidNode("one bad answer".to_owned()),
+    );
+    rig.advance(count).await;
+    position_until(&rig, "the failed pass", |p| p.leg_failure.is_some()).await;
+
+    let hold = rig.daemon.hold_block_fetch_at(chunk + chunk / 2);
+    rig.advance(count).await;
+    within("the next pass reaching its second chunk", hold.reached()).await;
+    let gate = within("the gate", Engine::answer_at_tip(&rig.engine)).await;
+    assert!(matches!(gate, Err(TipRefusal::Behind { .. })), "{gate:?}");
+
+    hold.release();
     rig.stop_leg().await;
 }
 

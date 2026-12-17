@@ -514,6 +514,9 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                 // pass short of its target: the node's chain is shorter than
                 // the target now, and another chunk would scan nothing again.
                 let advanced = summary.blocks_processed > 0 || summary.reorg.is_some();
+                if advanced {
+                    engine_arc.read().await.scanner.port().chunk_merged();
+                }
                 let so_far = match pass.take() {
                     Some(mut so_far) => {
                         so_far.absorb(summary);

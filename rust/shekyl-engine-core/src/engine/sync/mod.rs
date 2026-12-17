@@ -84,7 +84,7 @@ pub enum TipRefusal {
     /// acts on.
     NodeSyncing,
     /// The wallet is further behind the node's tip than the bound
-    /// ([`wait_bound`]). The leg is already catching up; the caller can
+    /// ([`wait_bound`]), and gaining: the leg is catching up. The caller can
     /// poll the wallet's height and ask again.
     Behind {
         /// The chain count the wallet has scanned through.
@@ -94,7 +94,9 @@ pub enum TipRefusal {
         /// How many blocks the wallet has still to scan.
         blocks_behind: BlockCount,
     },
-    /// The pass the call waited on failed.
+    /// The pass the call waited on failed, or the wallet is past the bound
+    /// and its scans are failing: it is not gaining on the node, so "behind"
+    /// would promise that waiting helps.
     Pass(Arc<RefreshError>),
     /// The leg stopped before the pass the call waited on ended: the wallet
     /// is closing, or its host is stopping.
@@ -188,12 +190,24 @@ struct PortState {
     /// A pass is running: from its start to its report, or to the runner's
     /// stop.
     pass_running: bool,
-    /// The newest reported pass failed; cleared by one that succeeds.
+    /// The newest reported pass failed, and no chunk has merged since: the
+    /// wallet has gained nothing on the node since the failure. A pass that
+    /// starts does not clear it, so a retry that meets the same fault reads
+    /// the same throughout.
     failing: Option<Arc<RefreshError>>,
     /// What the newest pass did, kept while a request issued during it
     /// still waits: the next pass answers that request, and its report
     /// folds this in.
     overlapped: Option<RefreshSummary>,
+}
+
+impl PortState {
+    /// The wallet is gaining again: the failure before this is over.
+    fn recovered(&mut self) {
+        if self.failing.take().is_some() {
+            tracing::info!("the wallet's sync leg is catching up again");
+        }
+    }
 }
 
 /// The shared state between requests and the sync leg's runner.
@@ -454,19 +468,29 @@ impl SyncPort {
                         tracing::warn!(
                             %error,
                             "the wallet's sync pass failed; the wallet is not catching up \
-                             until a pass succeeds"
+                             until a scan succeeds"
                         );
                     }
                     state.failing = Some(Arc::clone(error));
                 }
-                Ok(_) => {
-                    if state.failing.take().is_some() {
-                        tracing::info!("the wallet's sync pass succeeded again");
-                    }
-                }
+                Ok(_) => state.recovered(),
             }
         }
         self.reports.send_modify(|r| r.pass = Some(report));
+    }
+
+    /// A pass merged a chunk that moved the wallet on. A long catch-up is one
+    /// pass of many chunks, so the failure before it ends here and not at the
+    /// pass's end, which can be hours away: the wallet is gaining again.
+    pub(crate) fn chunk_merged(&self) {
+        self.lock().recovered();
+    }
+
+    /// Why the wallet is not gaining on the node: the newest pass's failure,
+    /// while nothing has merged since it, whether or not a retry is running.
+    /// The gate's read ([`Engine::answer_at_tip`]).
+    pub(crate) fn failing(&self) -> Option<Arc<RefreshError>> {
+        self.lock().failing.clone()
     }
 
     /// The newest pass's failure, when no pass is running since it.
@@ -628,13 +652,14 @@ where
     /// node's tip passes. One behind by no more than [`wait_bound`] waits on
     /// the leg to reach the tip, then passes, so whatever the call counts,
     /// it counts from the caught-up height. One further behind refuses as
-    /// [`TipRefusal::Behind`]; a `refresh` then waits on the leg, and
-    /// answers its failure if its pass fails.
+    /// [`TipRefusal::Behind`] while the leg is gaining on the node, and with
+    /// the leg's own failure ([`TipRefusal::Pass`]) while it is not.
     ///
     /// # Errors
     ///
-    /// [`TipRefusal::Behind`] past the bound, the node's refusals at once,
-    /// and the leg's when a wait within the bound did not end at the tip.
+    /// [`TipRefusal::Behind`] or [`TipRefusal::Pass`] past the bound, the
+    /// node's refusals at once, and the leg's when a wait within the bound
+    /// did not end at the tip.
     pub async fn answer_at_tip(self_arc: &Arc<RwLock<Self>>) -> Result<(), TipRefusal> {
         let port = self_arc.read().await.scanner.port().clone();
         let TipPosition {
@@ -647,6 +672,9 @@ where
             return Ok(());
         }
         if blocks_behind > wait_bound() {
+            if let Some(failure) = port.failing() {
+                return Err(TipRefusal::Pass(failure));
+            }
             return Err(TipRefusal::Behind {
                 wallet_height,
                 node_height,

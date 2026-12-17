@@ -5145,6 +5145,7 @@ dependencies = [
  "shekyl-address",
  "shekyl-crypto-pq",
  "shekyl-curve-primitives",
+ "shekyl-curve-tree",
  "shekyl-daemon-config",
  "shekyl-engine-core",
  "shekyl-engine-file",
