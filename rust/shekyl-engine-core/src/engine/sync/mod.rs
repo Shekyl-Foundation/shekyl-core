@@ -551,12 +551,17 @@ where
     F: PersistenceEngine,
 {
     /// The wallet's place on the chain as the gate counts it
-    /// ([`wallet_position`]): the blocks it has scanned, or its birthday
-    /// floor while that is higher. Every height this wallet reports (the
-    /// RPC's `wallet_height` and `synced_height`, and the gate's refusal)
-    /// is this one number.
-    pub fn wallet_position(&self) -> ChainCount {
-        wallet_position(self.ledger.synced_height(), self.refresh.scan_start_floor())
+    /// ([`wallet_position`]), for `ledger`: the blocks it has scanned, or
+    /// the wallet's birthday floor while that is higher. Every height this
+    /// wallet reports (the RPC's `wallet_height` and `synced_height`, and
+    /// the gate's refusal) is this one number.
+    ///
+    /// The caller passes the ledger it holds, so a reply that also reads
+    /// the balance takes both from one ledger guard: a chunk's merge
+    /// commits under the engine's read guard, so holding that guard alone
+    /// does not keep the two reads together.
+    pub fn wallet_position(&self, ledger: &shekyl_engine_state::LedgerBlock) -> ChainCount {
+        wallet_position(ledger.height(), self.refresh.scan_start_floor())
     }
 
     /// Where the wallet stands against the node's tip, without waiting on
@@ -572,7 +577,13 @@ where
             (engine.daemon.clone(), engine.scanner.port().clone())
         };
         let node_height = node_tip(&daemon).await?;
-        let wallet_height = self_arc.read().await.wallet_position();
+        let wallet_height = {
+            let engine = self_arc.read().await;
+            wallet_position(
+                engine.ledger.synced_height(),
+                engine.refresh.scan_start_floor(),
+            )
+        };
         Ok(TipPosition {
             wallet_height,
             node_height,
@@ -583,7 +594,7 @@ where
 
     /// The gate in front of every call that answers from chain state.
     ///
-    /// The wallet's place is [`Self::wallet_position`]. A wallet at the
+    /// The wallet's place is [`wallet_position`]. A wallet at the
     /// node's tip passes. One behind by no more than [`wait_bound`] waits on
     /// the leg to reach the tip, then passes, so whatever the call counts,
     /// it counts from the caught-up height. One further behind refuses as

@@ -257,14 +257,15 @@ pub(crate) async fn get_wallet_info(
         // stay coherent with the balance summary under ONE ledger guard.
         let snapshot = tokio::task::block_in_place(|| {
             engine.stake().balance_snapshot_with(|wallet| {
-                i64::try_from(wallet.sync_state.restore_from_height.to_raw()).unwrap_or(i64::MAX)
+                let position = engine.wallet_position(&wallet.ledger);
+                let restore_height = i64::try_from(wallet.sync_state.restore_from_height.to_raw())
+                    .unwrap_or(i64::MAX);
+                (position, restore_height)
             })
         })
         .map_err(crate::staking::map_balance_view)?;
-        let restore_height = snapshot.extra;
-        // Read under the same engine guard as the snapshot: no merge lands
-        // between the two.
-        let wallet_height = crate::project::wallet_height(engine.wallet_position())?;
+        let (position, restore_height) = snapshot.extra;
+        let wallet_height = crate::project::wallet_height(position)?;
         let staking_view = snapshot.staking;
 
         let address = engine
@@ -405,7 +406,8 @@ pub(crate) async fn get_height(
     let shared = require_open_engine(tenants).await?;
     let (wallet_height, daemon) = {
         let engine = shared.read().await;
-        let wallet_height = crate::project::wallet_height(engine.wallet_position())?;
+        let wallet_height =
+            crate::project::wallet_height(engine.wallet_position(&engine.ledger().ledger))?;
         (wallet_height, engine.daemon().clone())
     };
 
