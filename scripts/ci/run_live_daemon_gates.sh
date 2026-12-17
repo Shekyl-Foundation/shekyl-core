@@ -524,6 +524,11 @@ ARMED_EMBARGO=(
 #     five minutes more (15 min) no host starts and the start row reads held;
 #     the peer returns and the onion comes up only then. That adds the
 #     15 min watch, one standoff draw (0-10 min) and one publication.
+#     At the due the walk mines one block and asks the wallet for nothing,
+#     so only the sync leg can bring it on to sign. Green at the replayed
+#     draw 12 in 2 296 s, local debug build (2026-12-17). Red with
+#     `SyncLeg::fire` no longer advancing the leg: the wallet stays one
+#     block behind the tip for the 180 s the walk waits.
 #   tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads — a
 #     restart of the persona's Tor does nothing to the tip
 #     (SINGLE_STAKE_ENTRY.md §4.4): a persona serves on the pinned Tor with
