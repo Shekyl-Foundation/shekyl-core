@@ -59,12 +59,19 @@ fn names(set: GrantSet) -> String {
 
 /// Why the channel failed, in the words this tunnel's operator acts on. The
 /// shared sentences enroll a wallet, so the two that name a command name
-/// this tunnel's: the grants its sessions ask for (`rpc-grant`), no more.
+/// this tunnel's: the grants its sessions ask for (`rpc-grant`), no more. A
+/// tunnel that asks for none leaves the choice to the reader, since an
+/// enrollment names at least one.
 fn said(fault: &ChannelFault, asks: GrantSet) -> String {
+    let ceiling = if asks == GrantSet::EMPTY {
+        Ceiling::Chosen
+    } else {
+        Ceiling::Grants(asks)
+    };
     let enroll = |network: shekyl_daemon_config::Network, fingerprint: &[u8; 32]| {
         Command::ClientAddFor {
             fingerprint: &hex::encode(fingerprint),
-            ceiling: Ceiling::Grants(asks),
+            ceiling,
         }
         .invocation(network)
     };
@@ -731,6 +738,14 @@ mod tests {
             ),
             format!("The node revoked this tunnel's enrollment. Enroll it again with: {command}")
         );
+        assert!(super::said(
+            &ChannelFault::NotEnrolled {
+                network,
+                fingerprint
+            },
+            GrantSet::EMPTY
+        )
+        .ends_with(" --ceiling <grant>..."));
         assert_eq!(
             super::said(&ChannelFault::Busy, asks),
             ChannelFault::Busy.to_string()
