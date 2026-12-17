@@ -93,8 +93,8 @@ never was. A launch staked; it did not reopen the stake it had made.
   host the password file is in effect the key, so three things bound it:
   - The password file belongs to the wallet's account, never to the
     daemon's `shekyl` account, so a compromised daemon cannot read it.
-  - A host's staking wallet holds its bond and its fees and nothing
-    else, which is SWR-Q3's deadline applied from the start.
+  - What it guards is testnet coins, which have no value: SWR-Q3's
+    downgrade is due before mainnet genesis.
   - A file that is missing, readable by another account or wrong, or a
     wallet that cannot be opened, refuses the start with its own exit
     status, so SWR-Q4's start limit makes it a visible failure.
@@ -107,9 +107,9 @@ never was. A launch staked; it did not reopen the stake it had made.
   **RULED (Rick, 2026-12-11; confirmed 2026-12-12).** The Foundation's
   seeds open the full wallet for alpha.13. After alpha.13 this round
   designs a downgrade, so a staking wallet that stays open can drop its
-  spend key from memory. The deadline for that downgrade is the
-  reopening criterion: before any host's wallet holds more than its
-  bond, and before mainnet. The question that shapes the design is the
+  spend key from memory. The downgrade is due before mainnet genesis,
+  and testnet releases are exempt whatever their wallets hold (Rick,
+  2026-12-17). The question that shapes the design is the
   minimum the downgraded wallet still needs to sign. It has to keep
   serving, claiming, posting the bond its `stake` planned, and draining.
   If any of those needs the Principal's spend authority, there are two
