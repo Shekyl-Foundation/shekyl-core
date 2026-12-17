@@ -714,10 +714,12 @@ mod tests {
             shekyl_rpc_grants::Grant::Chain,
             shekyl_rpc_grants::Grant::Pool,
         ]);
-        let command = format!(
-            "shekyl-cli --network testnet rpc client add {} --ceiling chain --ceiling pool",
-            "2a".repeat(32)
-        );
+        let command = Command::ClientAddFor {
+            fingerprint: &"2a".repeat(32),
+            ceiling: Ceiling::Grants(asks),
+        }
+        .invocation(network);
+        assert!(command.ends_with(" --ceiling chain --ceiling pool"));
         assert_eq!(
             super::said(
                 &ChannelFault::NotEnrolled {
