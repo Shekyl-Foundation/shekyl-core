@@ -908,8 +908,10 @@ pub fn archival_claim_show(
     })
 }
 
-/// `shard_coverage`: the shards a join can hold, ranked by join scarcity
-/// (`order_shard_coverage`, SL-D4). Before the first settlement pass the
+/// `shard_coverage`: the final shards, ranked by join scarcity
+/// (`order_shard_coverage`, SL-D4), and beside them the closed shards that
+/// are not final, which nobody can hold yet. A shard no pass has priced has
+/// no served count (`null`, SL-D17). Before the first settlement pass the
 /// budget and the work are `null` and so is every expected profit.
 ///
 /// # Errors
@@ -938,10 +940,19 @@ pub fn shard_coverage(read: &dyn ChainReadFacts) -> Result<archival::Coverage, R
             .map(|row| archival::CoverageShard {
                 id: Integer(row.shard_id),
                 bonded_count: Count(row.bonded_count),
-                served_count: Count(row.served_count),
+                served_count: row.served_count.map(Count).into(),
                 freeze_height: Height(row.freeze_height),
                 scarcity: Micro(row.join_scarcity_micro),
                 profit: estimated.then(|| amount(row.expected_profit_atomic)).into(),
+            })
+            .collect(),
+        unfinal: coverage
+            .unfinal
+            .iter()
+            .map(|row| archival::UnfinalShard {
+                id: Integer(row.shard.to_raw()),
+                closing_height: Height(row.closed_at.to_raw()),
+                final_height: Height(row.final_from.to_raw()),
             })
             .collect(),
     })

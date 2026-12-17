@@ -17,10 +17,16 @@
 //!   keyed on the hash of the block that closed it; a reorg past that
 //!   height changes the hash and the entry is dropped and re-fetched.
 //!   A refusal is not cached: it is true of this attempt, not of the shard;
-//! - **the refusals** — an open shard is a typed answer, never a fetch
-//!   ([`ViewRefusal::Open`]); a shard nobody could serve is a typed answer
-//!   with the attempts behind it ([`ViewRefusal::Unavailable`]), never an
-//!   empty picture (`SV-D2`: the skeleton alone is not a view).
+//! - **the refusals** — an open shard ([`ViewRefusal::Open`]), a closed one
+//!   that is not final ([`ViewRefusal::Unfinal`]) and a final one nobody is
+//!   bonded to ([`ViewRefusal::Unheld`]) are typed answers, never a fetch; a
+//!   shard no holder served is a typed answer with the attempts behind it
+//!   ([`ViewRefusal::Unavailable`]), never an empty picture (`SV-D2`: the
+//!   skeleton alone is not a view);
+//! - **the log** — each attempt of a fetch that failed, with the persona it
+//!   dialled (`SF-D12`). The refusal's reader on the wire gets the outcomes
+//!   and never the persona (`SV-D5`), so this is where an operator reads
+//!   who failed.
 //!
 //! Two callers of one shard share one flight. The leader publishes the
 //! outcome, view or refusal, and every waiter takes that outcome. When
@@ -48,10 +54,10 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use shekyl_p_fetch::DiscardTxs;
-use shekyl_types::{ArchivalLength, BlockHash, ShardId, ShardView};
+use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, ShardId, ShardView};
 use tokio::sync::{watch, Semaphore};
 
-use crate::facts::{FactsFault, HolderSource, ShardFacts, ShardStanding};
+use crate::facts::{FactsFault, HolderSource, ShardFacts, ShardFinality, ShardStanding};
 use crate::read::{Attempt, FetchScheduler, NeedBudget, Read, ReadFailure};
 
 /// The scheduler fills [`ShardView`] (`shekyl-types`) from one read: the
@@ -106,9 +112,23 @@ pub enum ViewRefusal {
         open_shard: ShardId,
         remaining_to_close: Option<ArchivalLength>,
     },
-    /// The shard is closed and no holder served it this time: nobody is
-    /// bonded, or every drawn holder failed. The attempts are the
-    /// observability (`SF-D12`); the viewer says "could not be retrieved".
+    /// The shard is closed and not final: the chain can still undo the
+    /// block that closed it, so no holder owes its body. Nothing was
+    /// dialled, and no permit or lane slot was taken.
+    #[error("shard {shard_id:?} closed at {closing_height:?} and is not final")]
+    Unfinal {
+        shard_id: ShardId,
+        closing_height: BlockHeight,
+        finality: ShardFinality,
+    },
+    /// The shard is final and no persona is bonded to it. Nothing was
+    /// dialled.
+    #[error("nobody holds shard {shard_id:?}")]
+    Unheld { shard_id: ShardId },
+    /// The shard is final, and every holder the budget allowed was tried
+    /// and failed. Never empty. The attempts name their personas, so they
+    /// are for the log (`SF-D12`); what crosses the wire is each one's
+    /// outcome (`SV-D5`).
     #[error("shard {shard_id:?} could not be retrieved")]
     Unavailable {
         shard_id: ShardId,
@@ -281,6 +301,16 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
                 if let Some(view) = self.cached(shard_id, closed.close.hash) {
                     return Ok(view);
                 }
+                // Before the permit, the slot and the dial: no holder owes
+                // the body yet, so a fetch could only spend a walk of the
+                // holders to learn what this snapshot already says.
+                if !closed.finality.is_final() {
+                    return Err(ViewRefusal::Unfinal {
+                        shard_id,
+                        closing_height: closed.close.height,
+                        finality: closed.finality,
+                    });
+                }
             }
             ShardStanding::Open {
                 open_shard,
@@ -310,13 +340,11 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         {
             Ok(read) => read,
             Err(ReadFailure::Exhausted { attempts }) => {
+                log_attempts(shard_id, &attempts);
                 return Err(ViewRefusal::Unavailable { shard_id, attempts });
             }
-            Err(ReadFailure::NoHolders { .. }) => {
-                return Err(ViewRefusal::Unavailable {
-                    shard_id,
-                    attempts: Vec::new(),
-                });
+            Err(ReadFailure::NoHolders { shard_id }) => {
+                return Err(ViewRefusal::Unheld { shard_id });
             }
             Err(ReadFailure::Open {
                 shard_id,
@@ -375,6 +403,21 @@ fn owned_view(shared: &SharedView) -> Result<ShardView, ViewRefusal> {
     match shared.as_ref() {
         Ok(view) => Ok(*view),
         Err(refusal) => Err(refusal.clone()),
+    }
+}
+
+/// One line for each attempt of a view's failed fetch, in dial order: the
+/// persona and the error as the client typed it.
+fn log_attempts(shard_id: ShardId, attempts: &[Attempt]) {
+    for (index, attempt) in attempts.iter().enumerate() {
+        tracing::info!(
+            shard = shard_id.to_raw(),
+            attempt = index + 1,
+            of = attempts.len(),
+            holder = %attempt.holder,
+            error = %attempt.error,
+            "shard view: an attempt failed"
+        );
     }
 }
 

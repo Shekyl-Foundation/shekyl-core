@@ -38,7 +38,7 @@ The table has 28 build items. Three concern claim and release consensus rules. A
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
 | Default pick: random draw weighted by join scarcity over priced rows | SL-D9, SL-D17 | Wallet lane | `served_count` nullable |
-| `shard_coverage`: `served_count` is `null` when unpriced | SL-D17 | `shekyl-daemon-rpc` | Nothing |
+| `shard_coverage`: `served_count` is `null` when unpriced. Built in daemon RPC 4.18 | SL-D17 | `shekyl-daemon-rpc` | Nothing |
 | Gather then fund: an unfunded plan, background gather, funding when every shard is held | SL-D11 | Wallet lane | The handoff; the wallet sync leg (below) |
 | `cancel` before funding is signed and recorded, `unstake` after | SL-D11 | Wallet lane | Gather then fund |
 | Fetch handoff: one daemon method naming a shard ID | SL-D18, WSS-Q9 | `shekyl-daemon-rpc` and wallet lane (`WALLET_SIDE_STORE.md` §6.5.4) | Nothing |

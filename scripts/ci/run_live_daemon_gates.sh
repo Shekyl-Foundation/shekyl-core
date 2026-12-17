@@ -337,7 +337,7 @@ ARMED=(
 #     (10 579 B of archival good apiece, sixteen a block) close the shard,
 #     `reorg_cap` blocks make it final, the wallet's P-scan covers the
 #     fill ahead of the retention prune, and the chain is mined through
-#     the pass that prices it — the daemon's `get_archival_shard_coverage`
+#     the pass that prices it — the daemon's `shard_coverage`
 #     is the exit, never arithmetic. That fill is most of each walk's
 #     time (the box's block pace, 1–3 s, sets the rest), and why they are
 #     here rather than per-PR. Observed red on the flip binary 2026-10-29

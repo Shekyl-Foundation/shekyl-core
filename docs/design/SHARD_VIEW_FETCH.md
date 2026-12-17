@@ -189,9 +189,36 @@ chain data* ruling).
 open_shard, remaining_to_close }` carries how many archival bytes the open
 shard still needs when that is the shard asked for (`None` for an id past
 it); the RPC answers it as `RefusedByMethod`, `shard.open`.
-A closed shard no drawn holder served is `RefusedByMethod`, `shard.unavailable`,
-with the attempt count; the per-attempt errors are the daemon's log
-(`SF-D12`), not the wire's. The cache key is the close block's hash alone —
+A closed shard is refused in one of three states, each `RefusedByMethod` on
+its own code (Rick, 2026-12-17; `ShardRefusal` in
+`rust/shekyl-rpc-types/src/shard_refusal.rs` is the one spelling of all of
+them, and `SL-D18`'s handoff takes the same codes):
+
+| Code | State | Parameters |
+|---|---|---|
+| `shard.unfinal` | closed, and the chain can still undo the block that closed it, so no holder owes the body. Answered from the skeleton before the permit, the lane slot and the dial | `id`, `closing_height`, `final_height`, `height` (the tip) |
+| `shard.unheld` | final, and no bonded persona holds it. Nobody is dialled | `id` |
+| `shard.unavailable` | final, holders were tried, none served it | `id`, `holders`, `attempts`, `outcomes` |
+
+`final_height` is the closing height plus the reorg cap in force, the
+operand CEN-J15 admits a join by. `holders` is how many holders were tried
+and `attempts` how many attempts that took: a redial is another attempt on
+the same holder. `outcomes` is one word for each attempt, in dial order,
+joined by commas: `timeout`, `unreachable`, `cut-short`, `tor-down` (this
+node's own), `missing` (404), `refused` (400), `faulted` (503), `unsigned`,
+`malformed`, `bad-countersignature`, `mismatch` (the body is not the `R_k`
+the chain records). The message says the same in plain words.
+
+**Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
+The persona's id, its onion address and the time of an attempt never cross.
+A named persona's history of being online, collected by repeated calls
+through any public view route, can be correlated over time with the
+Principal behind it. One residual stands: when a shard has a single holder,
+the bond records say who that is, so an outcome for that shard is an outcome
+for that persona. The records also publish its endpoint, and whoever reads
+them can dial it, so the outcome tells that reader nothing a dial would not.
+
+The cache key is the close block's hash alone —
 `close_height` is a function of the shard under one chain, so the pair adds
 nothing the hash does not already distinguish. **A viewer's key is
 `(shard_id, shard_hash)`** (amended 2026-10-09 on review): the close block's
@@ -343,7 +370,7 @@ branch.
 | 2b | the scheduler: `shekyl-archival-fetch-sched` as a real `fetch()` scheduler (holder draw `SF-D10`, `MAX_INFLIGHT = 8`, `SF-D6` outcomes), the view caller folding `SV-D1`/`SV-D4`, the `SV-D5` cache | this round | 2a |
 | 2c | the serve read: `StoreShardProvider` over a `BodyStoreReader` streams the tx-range frame. The writer is `StakeEngine`'s (`WSS-Q1`(a)). Fill (`WSS-Q4`) is not written, so an empty store answers 404 until fill. Erase (`WSS-Q8`) runs when the pin-release gate clears a shard. The reader decrypted (`WSS-Q13` unmet) until 2026-11-02, when the reads moved to the store's owning actor (#1261) | the wallet lane (`WSS-`) | fill `WSS-Q4`, erase `WSS-Q8` |
 | 3 | the method natively in `shekyl-daemon-rpc` (`shard_fetch` since 4.0); C++ deleted (`SV-D3`); `close_height` on the wire — **landed 2026-10-08** over the interim refusing facts (deleted 2026-11-12); the `ViewDesk` adapter in `rust/shekyl-node` — **landed 2026-11-12** (#1344, `SV-D9` lifted) | this round | 2b |
-| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
+| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
 
 **What a viewer shows today.** A daemon with a Tor fetches the view, so a
 viewer shows the picture or one of the states below. A daemon with Tor off

@@ -18,24 +18,29 @@ use std::sync::Arc;
 
 use shekyl_archival_fetch_sched::{
     BlockSpan, ClosedShard, ExpectedShard, FactsFault, FetchTarget, Holder, HolderSource,
-    ServingEndpoint, ShardClose, ShardFacts, ShardStanding,
+    ServingEndpoint, ShardClose, ShardFacts, ShardFinality, ShardStanding,
 };
-use shekyl_chain_rules::AtHeight;
+use shekyl_chain_rules::{final_from, AtHeight};
 use shekyl_chain_store::store::{ChainStore, ErrorClass, ReadSnapshot, ShardFold, StoreError};
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_types::archival::Holdings;
-use shekyl_types::{BlockHash, BlockHeight, ShardId};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, ShardId};
+
+use crate::ChainRules;
 
 /// The skeleton, read from a chain-store snapshot per call.
 pub struct StoreShardFacts {
     store: Arc<ChainStore>,
+    /// Whose reorg cap says when a closed shard is final.
+    rules: ChainRules,
 }
 
 impl StoreShardFacts {
-    /// Facts over `store`. Each read opens its own snapshot.
+    /// Facts over `store`, under `rules`, the rules its chain is judged by.
+    /// Each read opens its own snapshot.
     #[must_use]
-    pub fn new(store: Arc<ChainStore>) -> Self {
-        Self { store }
+    pub fn new(store: Arc<ChainStore>, rules: ChainRules) -> Self {
+        Self { store, rules }
     }
 
     fn snapshot(&self) -> Result<ReadSnapshot<'_>, FactsFault> {
@@ -45,12 +50,7 @@ impl StoreShardFacts {
 
 impl ShardFacts for StoreShardFacts {
     fn tip_height(&self) -> Result<BlockHeight, FactsFault> {
-        Ok(self
-            .snapshot()?
-            .tip()
-            .map_err(|e| store_fault(&e))?
-            .recorded
-            .map_or(BlockHeight::ZERO, |tip| tip.height))
+        tip_of(&self.snapshot()?)
     }
 
     fn block_hash_at(&self, height: BlockHeight) -> Result<Option<BlockHash>, FactsFault> {
@@ -66,8 +66,25 @@ impl ShardFacts for StoreShardFacts {
 
     fn shard(&self, shard_id: ShardId) -> Result<ShardStanding, FactsFault> {
         let snap = self.snapshot()?;
-        standing(snap.shard_fold(shard_id).map_err(|e| store_fault(&e))?)
+        let tip = tip_of(&snap)?;
+        let connecting = BlockHeight::from_raw(tip.to_raw().saturating_add(1));
+        // The cap a block connecting on this tip is judged under: the one
+        // `shard_coverage` lists final shards by.
+        let reorg_cap = self.rules.in_force(connecting).reorg_cap();
+        standing(
+            snap.shard_fold(shard_id).map_err(|e| store_fault(&e))?,
+            tip,
+            reorg_cap,
+        )
     }
+}
+
+fn tip_of(snap: &ReadSnapshot<'_>) -> Result<BlockHeight, FactsFault> {
+    Ok(snap
+        .tip()
+        .map_err(|e| store_fault(&e))?
+        .recorded
+        .map_or(BlockHeight::ZERO, |tip| tip.height))
 }
 
 /// Tip bond holdings. Drawn holders list the shard. A complete tree is
@@ -134,7 +151,11 @@ fn holds_drawn(holdings: &Holdings, shard_id: ShardId) -> bool {
     }
 }
 
-fn standing(fold: ShardFold) -> Result<ShardStanding, FactsFault> {
+fn standing(
+    fold: ShardFold,
+    tip: BlockHeight,
+    reorg_cap: BlockCount,
+) -> Result<ShardStanding, FactsFault> {
     match fold {
         ShardFold::Open {
             open_shard,
@@ -159,6 +180,11 @@ fn standing(fold: ShardFold) -> Result<ShardStanding, FactsFault> {
                 close: ShardClose {
                     height: rows.last,
                     hash: rows.close_hash,
+                },
+                finality: ShardFinality {
+                    final_height: final_from(rows.last, reorg_cap)
+                        .ok_or(FactsFault::Inconsistent)?,
+                    tip,
                 },
             })))
         }
@@ -198,7 +224,7 @@ mod tests {
             .expect("create empty store"),
         );
         EmptyStore {
-            facts: StoreShardFacts::new(Arc::clone(&store)),
+            facts: StoreShardFacts::new(Arc::clone(&store), crate::scenario::RULES),
             holders: StoreHolderSource::new(store),
             _path: path,
         }

@@ -196,7 +196,7 @@ impl Producing {
     ) -> Self {
         let store = scenario.store();
         let scheduler = Arc::new(FetchScheduler::new(
-            Arc::new(StoreShardFacts::new(Arc::clone(&store))),
+            Arc::new(StoreShardFacts::new(Arc::clone(&store), rules)),
             Arc::new(StoreHolderSource::new(Arc::clone(&store))),
             client,
         ));

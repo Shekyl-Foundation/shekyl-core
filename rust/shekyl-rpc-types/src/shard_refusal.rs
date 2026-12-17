@@ -1,0 +1,508 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Why a daemon did not hand over a closed shard, as the wire says it.
+//!
+//! One vocabulary for every method that asks the daemon to fetch a shard's
+//! body from a holder: the shard view answers with it (`SHARD_VIEW_FETCH.md`
+//! `SV-D5`), and the handoff of `SL-D18` takes the same codes. The daemon
+//! builds a [`ShardRefusal`] and sends its [`ShardRefusal::diagnostic`]; a
+//! client reads the diagnostic back with [`ShardRefusal::read`]. Neither
+//! side spells a code or a parameter name of its own.
+//!
+//! **What a failed fetch may say.** How many holders were tried, how many
+//! attempts that took, and how each attempt ended, in dial order. Never who:
+//! a persona's id, its onion address and the time of an attempt stay in the
+//! daemon's log. A named persona's history of being online, collected by
+//! asking again and again through any view route, can be correlated with
+//! the person behind it. [`FetchFailed`] holds no field one could travel in,
+//! and an [`AttemptOutcome`] carries no text from the failure it names.
+
+use crate::errors::Diagnostic;
+use crate::kinds::Height;
+
+/// The dotted codes (`INPUT_GRAMMAR.md` IG-Q86).
+pub mod codes {
+    /// The shard is still filling, or lies past the tip.
+    pub const OPEN: &str = "shard.open";
+    /// The shard is closed and the chain can still undo the block that
+    /// closed it. No holder owes its body yet.
+    pub const UNFINAL: &str = "shard.unfinal";
+    /// The shard is final and no bonded persona holds it.
+    pub const UNHELD: &str = "shard.unheld";
+    /// The shard is final, holders were tried, and none of them served it.
+    pub const UNAVAILABLE: &str = "shard.unavailable";
+    /// This node runs with Tor off and has no client to fetch a shard
+    /// through (IG-Q90).
+    pub const TOR_OFF: &str = "shard.tor-off";
+}
+
+/// How one attempt to fetch a shard from one holder ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttemptOutcome {
+    /// The holder, or the way to it, did not answer in time.
+    Timeout,
+    /// Tor could not connect to the holder.
+    Unreachable,
+    /// The connection ended before the whole reply arrived.
+    CutShort,
+    /// This node's own Tor was not running, so nothing was sent. It says
+    /// nothing about the holder.
+    TorDown,
+    /// The holder answered that it does not have the shard (404).
+    Missing,
+    /// The holder refused the request as invalid (400).
+    Refused,
+    /// The holder answered that it cannot serve right now (503).
+    Faulted,
+    /// The holder sent the shard and declined to sign for it.
+    Unsigned,
+    /// The reply was not in the form the protocol rules.
+    Malformed,
+    /// The signature on the reply does not verify under the holder's key.
+    BadCountersignature,
+    /// The signed reply holds other bytes than the chain records for the
+    /// shard.
+    Mismatch,
+}
+
+impl AttemptOutcome {
+    /// Every outcome.
+    pub const ALL: [Self; 11] = [
+        Self::Timeout,
+        Self::Unreachable,
+        Self::CutShort,
+        Self::TorDown,
+        Self::Missing,
+        Self::Refused,
+        Self::Faulted,
+        Self::Unsigned,
+        Self::Malformed,
+        Self::BadCountersignature,
+        Self::Mismatch,
+    ];
+
+    /// The word on the wire.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::Unreachable => "unreachable",
+            Self::CutShort => "cut-short",
+            Self::TorDown => "tor-down",
+            Self::Missing => "missing",
+            Self::Refused => "refused",
+            Self::Faulted => "faulted",
+            Self::Unsigned => "unsigned",
+            Self::Malformed => "malformed",
+            Self::BadCountersignature => "bad-countersignature",
+            Self::Mismatch => "mismatch",
+        }
+    }
+
+    /// The outcome a wire word names, if it names one.
+    #[must_use]
+    pub fn of_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|outcome| outcome.word() == word)
+    }
+
+    /// What happened, in words a person reads.
+    const fn phrase(self) -> &'static str {
+        match self {
+            Self::Timeout => "no answer in time",
+            Self::Unreachable => "could not be reached",
+            Self::CutShort => "the connection was cut",
+            Self::TorDown => "this node's Tor was not running",
+            Self::Missing => "did not have the shard",
+            Self::Refused => "refused the request",
+            Self::Faulted => "had a fault of its own",
+            Self::Unsigned => "would not sign for the shard",
+            Self::Malformed => "sent a reply that could not be read",
+            Self::BadCountersignature => "sent a signature that did not verify",
+            Self::Mismatch => "sent data that does not match the chain",
+        }
+    }
+}
+
+/// A fetch that tried holders and got no shard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FetchFailed {
+    holders: usize,
+    outcomes: Vec<AttemptOutcome>,
+}
+
+impl FetchFailed {
+    /// `holders` distinct holders, tried in the attempts `outcomes` lists in
+    /// dial order. A holder dialled again is one holder and two attempts.
+    ///
+    /// `None` when the two contradict: a fetch that failed tried somebody,
+    /// and every holder tried took an attempt.
+    #[must_use]
+    pub fn new(holders: usize, outcomes: Vec<AttemptOutcome>) -> Option<Self> {
+        (1..=outcomes.len())
+            .contains(&holders)
+            .then_some(Self { holders, outcomes })
+    }
+
+    /// How many holders were tried.
+    #[must_use]
+    pub const fn holders(&self) -> usize {
+        self.holders
+    }
+
+    /// How many attempts that took: a redial of one holder is another.
+    #[must_use]
+    pub fn attempts(&self) -> usize {
+        self.outcomes.len()
+    }
+
+    /// How each attempt ended, in dial order.
+    #[must_use]
+    pub fn outcomes(&self) -> &[AttemptOutcome] {
+        &self.outcomes
+    }
+
+    /// The one line a person reads: both numbers, then each attempt in dial
+    /// order.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let count =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let ends = self
+            .outcomes
+            .iter()
+            .map(|outcome| outcome.phrase())
+            .collect::<Vec<_>>()
+            .join("; ");
+        format!(
+            "{} tried in {}: {ends}",
+            count(self.holders, "holder", "holders"),
+            count(self.attempts(), "attempt", "attempts"),
+        )
+    }
+}
+
+/// Why a shard was not handed over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShardRefusal {
+    /// The shard is still filling, or lies past the tip. `remaining` is how
+    /// many archival bytes the open shard still needs when `id` *is* the
+    /// open shard; `None` for an id beyond it.
+    Open {
+        id: u64,
+        open: u64,
+        remaining: Option<u64>,
+    },
+    /// The shard closed at `closing_height`, is final from `final_height`,
+    /// and the chain stands at `height`, below it. Nothing was dialled.
+    Unfinal {
+        id: u64,
+        closing_height: Height,
+        final_height: Height,
+        height: Height,
+    },
+    /// The shard is final and nobody is bonded to it. Nothing was dialled.
+    Unheld { id: u64 },
+    /// The shard is final, and no holder tried served it this time.
+    Unavailable { id: u64, failed: FetchFailed },
+    /// This node runs with Tor off.
+    TorOff,
+}
+
+/// The separator of the `outcomes` parameter. No outcome word holds one.
+const OUTCOME_SEPARATOR: &str = ",";
+
+impl ShardRefusal {
+    /// The dotted code.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Open { .. } => codes::OPEN,
+            Self::Unfinal { .. } => codes::UNFINAL,
+            Self::Unheld { .. } => codes::UNHELD,
+            Self::Unavailable { .. } => codes::UNAVAILABLE,
+            Self::TorOff => codes::TOR_OFF,
+        }
+    }
+
+    /// The sentence a person reads.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Open {
+                id,
+                remaining: Some(remaining),
+                ..
+            } => format!("shard {id} is still filling: {remaining} archival bytes to close"),
+            Self::Open {
+                id,
+                open,
+                remaining: None,
+            } => format!("shard {id} does not exist yet: shard {open} is the one filling"),
+            Self::Unfinal {
+                id,
+                closing_height,
+                final_height,
+                height,
+            } => format!(
+                "shard {id} closed at block {} and becomes final at block {}; the chain is at \
+                 block {}",
+                closing_height.0, final_height.0, height.0
+            ),
+            Self::Unheld { id } => format!("shard {id} is final and nobody holds it yet"),
+            Self::Unavailable { id, failed } => {
+                format!("shard {id} could not be fetched: {}", failed.summary())
+            }
+            Self::TorOff => {
+                "this node runs with Tor off and has no client to fetch a shard through".to_owned()
+            }
+        }
+    }
+
+    /// The diagnostic the daemon sends.
+    #[must_use]
+    pub fn diagnostic(&self) -> Diagnostic {
+        let diagnostic = Diagnostic::new(self.code(), self.message());
+        match self {
+            Self::Open {
+                id,
+                open,
+                remaining,
+            } => {
+                let diagnostic = diagnostic
+                    .param("id", id.to_string())
+                    .param("open", open.to_string());
+                match remaining {
+                    Some(remaining) => diagnostic.param("remaining", remaining.to_string()),
+                    None => diagnostic,
+                }
+            }
+            Self::Unfinal {
+                id,
+                closing_height,
+                final_height,
+                height,
+            } => diagnostic
+                .param("id", id.to_string())
+                .param("closing_height", closing_height.0.to_string())
+                .param("final_height", final_height.0.to_string())
+                .param("height", height.0.to_string()),
+            Self::Unheld { id } => diagnostic.param("id", id.to_string()),
+            Self::Unavailable { id, failed } => diagnostic
+                .param("id", id.to_string())
+                .param("holders", failed.holders().to_string())
+                .param("attempts", failed.attempts().to_string())
+                .param(
+                    "outcomes",
+                    failed
+                        .outcomes()
+                        .iter()
+                        .map(|outcome| outcome.word())
+                        .collect::<Vec<_>>()
+                        .join(OUTCOME_SEPARATOR),
+                ),
+            Self::TorOff => diagnostic,
+        }
+    }
+
+    /// The refusal a daemon's diagnostic carries. `None` when its code is
+    /// not one of [`codes`], or its parameters are not the ones that code
+    /// carries: the daemon broke the contract, and no state is guessed.
+    #[must_use]
+    pub fn read(diagnostic: &Diagnostic) -> Option<Self> {
+        let text = |name: &str| diagnostic.parameter.get(name).map(String::as_str);
+        let number = |name: &str| text(name)?.parse::<u64>().ok();
+        let count = |name: &str| text(name)?.parse::<usize>().ok();
+        match diagnostic.code.as_str() {
+            codes::OPEN => Some(Self::Open {
+                id: number("id")?,
+                open: number("open")?,
+                remaining: match text("remaining") {
+                    Some(_) => Some(number("remaining")?),
+                    None => None,
+                },
+            }),
+            codes::UNFINAL => Some(Self::Unfinal {
+                id: number("id")?,
+                closing_height: Height(number("closing_height")?),
+                final_height: Height(number("final_height")?),
+                height: Height(number("height")?),
+            }),
+            codes::UNHELD => Some(Self::Unheld { id: number("id")? }),
+            codes::UNAVAILABLE => {
+                let outcomes = text("outcomes")?
+                    .split(OUTCOME_SEPARATOR)
+                    .map(AttemptOutcome::of_word)
+                    .collect::<Option<Vec<_>>>()?;
+                if count("attempts")? != outcomes.len() {
+                    return None;
+                }
+                Some(Self::Unavailable {
+                    id: number("id")?,
+                    failed: FetchFailed::new(count("holders")?, outcomes)?,
+                })
+            }
+            codes::TOR_OFF => Some(Self::TorOff),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failed() -> FetchFailed {
+        FetchFailed::new(
+            2,
+            vec![
+                AttemptOutcome::Timeout,
+                AttemptOutcome::Timeout,
+                AttemptOutcome::Missing,
+            ],
+        )
+        .expect("two holders, three attempts")
+    }
+
+    fn every_refusal() -> Vec<ShardRefusal> {
+        vec![
+            ShardRefusal::Open {
+                id: 4,
+                open: 4,
+                remaining: Some(10),
+            },
+            ShardRefusal::Open {
+                id: 9,
+                open: 4,
+                remaining: None,
+            },
+            ShardRefusal::Unfinal {
+                id: 0,
+                closing_height: Height(868),
+                final_height: Height(1_588),
+                height: Height(947),
+            },
+            ShardRefusal::Unheld { id: 3 },
+            ShardRefusal::Unavailable {
+                id: 3,
+                failed: failed(),
+            },
+            ShardRefusal::TorOff,
+        ]
+    }
+
+    /// What the daemon sends is what a client reads, for every refusal.
+    /// Red edit: drop a parameter, or fold two codes.
+    #[test]
+    fn every_refusal_reads_back_from_its_diagnostic() {
+        for refusal in every_refusal() {
+            let sent = refusal.diagnostic();
+            assert_eq!(sent.code, refusal.code());
+            assert_eq!(ShardRefusal::read(&sent), Some(refusal));
+        }
+    }
+
+    /// The wire form, by hand.
+    #[test]
+    fn a_failed_fetch_says_how_many_holders_how_many_attempts_and_how_each_ended() {
+        let sent = ShardRefusal::Unavailable {
+            id: 3,
+            failed: failed(),
+        }
+        .diagnostic();
+        assert_eq!(
+            serde_json::to_value(sent).unwrap(),
+            serde_json::json!({
+                "code": "shard.unavailable",
+                "parameter": {
+                    "id": "3",
+                    "holders": "2",
+                    "attempts": "3",
+                    "outcomes": "timeout,timeout,missing",
+                },
+                "message": "shard 3 could not be fetched: 2 holders tried in 3 attempts: no \
+                            answer in time; no answer in time; did not have the shard",
+            })
+        );
+    }
+
+    #[test]
+    fn an_unfinal_names_all_three_heights() {
+        let sent = ShardRefusal::Unfinal {
+            id: 0,
+            closing_height: Height(868),
+            final_height: Height(1_588),
+            height: Height(947),
+        }
+        .diagnostic();
+        assert_eq!(
+            serde_json::to_value(sent).unwrap(),
+            serde_json::json!({
+                "code": "shard.unfinal",
+                "parameter": {
+                    "id": "0",
+                    "closing_height": "868",
+                    "final_height": "1588",
+                    "height": "947",
+                },
+                "message": "shard 0 closed at block 868 and becomes final at block 1588; the \
+                            chain is at block 947",
+            })
+        );
+    }
+
+    #[test]
+    fn each_word_names_one_outcome_and_fits_the_list() {
+        let mut words = std::collections::BTreeSet::new();
+        for outcome in AttemptOutcome::ALL {
+            assert!(words.insert(outcome.word()), "{outcome:?} shares a word");
+            assert_eq!(AttemptOutcome::of_word(outcome.word()), Some(outcome));
+            assert!(!outcome.word().contains(OUTCOME_SEPARATOR), "{outcome:?}");
+        }
+        assert_eq!(AttemptOutcome::of_word("asleep"), None);
+    }
+
+    /// A reply whose numbers contradict its list, or that names an outcome
+    /// this build does not know, is refused rather than shown in part.
+    #[test]
+    fn a_refusal_that_contradicts_itself_is_not_read() {
+        let sent = ShardRefusal::Unavailable {
+            id: 3,
+            failed: failed(),
+        }
+        .diagnostic();
+        for (name, value) in [
+            ("attempts", "4"),
+            ("holders", "4"),
+            ("holders", "0"),
+            ("outcomes", "timeout,timeout,asleep"),
+            ("outcomes", ""),
+            ("id", "-3"),
+        ] {
+            let edited = sent.clone().param(name, value);
+            assert_eq!(ShardRefusal::read(&edited), None, "{name}={value}");
+        }
+        assert_eq!(
+            ShardRefusal::read(&Diagnostic::new("shard.unfinal", "no heights")),
+            None
+        );
+        assert_eq!(
+            ShardRefusal::read(&Diagnostic::new("block.missing", "another subject")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_failed_fetch_tried_somebody() {
+        assert_eq!(FetchFailed::new(0, Vec::new()), None);
+        assert_eq!(FetchFailed::new(1, Vec::new()), None);
+        assert_eq!(FetchFailed::new(2, vec![AttemptOutcome::Refused]), None);
+        let one = FetchFailed::new(1, vec![AttemptOutcome::Refused]).unwrap();
+        assert_eq!(
+            one.summary(),
+            "1 holder tried in 1 attempt: refused the request"
+        );
+    }
+}

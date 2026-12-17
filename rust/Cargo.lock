@@ -2735,6 +2735,7 @@ dependencies = [
  "shekyl-wire",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -4088,6 +4089,7 @@ dependencies = [
  "hex",
  "redb",
  "rustix",
+ "serde_json",
  "shekyl-address",
  "shekyl-archival-fetch-sched",
  "shekyl-block-template",

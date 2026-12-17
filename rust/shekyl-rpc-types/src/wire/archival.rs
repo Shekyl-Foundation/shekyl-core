@@ -113,11 +113,26 @@ crate::wire_object! {
     pub struct CoverageShard {
         pub id: Integer,
         pub bonded_count: Count,
-        pub served_count: Count,
+        /// The holders the last settlement pass counted serving. `null` when
+        /// no pass has priced the shard, and no join to it is admitted yet;
+        /// `0` is a priced shard nobody served.
+        pub served_count: Nullable<Count>,
         pub freeze_height: Height,
         pub scarcity: Micro,
         /// `null` when not estimated.
         pub profit: Nullable<Amount>,
+    }
+}
+
+crate::wire_object! {
+    /// A shard that is closed and not final: the chain can still undo the
+    /// block that closed it, so no bond can name it and nobody holds it.
+    ["shard"]
+    pub struct UnfinalShard {
+        pub id: Integer,
+        pub closing_height: Height,
+        /// The first height the shard is final as of.
+        pub final_height: Height,
     }
 }
 
@@ -134,6 +149,9 @@ crate::wire_object! {
         /// `null` before the first settlement pass.
         pub work: Nullable<Milli>,
         pub shard: Vec<CoverageShard>,
+        /// The closed shards `shard` leaves out, oldest first. With it the
+        /// reply names every closed shard.
+        pub unfinal: Vec<UnfinalShard>,
     }
 }
 

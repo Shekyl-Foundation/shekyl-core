@@ -12,11 +12,15 @@
 //! adapter lives where the store and the scheduler meet; the RPC crate may
 //! not reach the fetch client (`check_p_fetch_dep_cut.py`).
 
+use std::collections::BTreeSet;
+
 use shekyl_archival_fetch_sched::{
-    FactsFault, HolderSource, ShardFacts, ViewCaller, ViewDesk, ViewRefusal,
+    FactsFault, FetchError, HolderSource, ShardFacts, Stall, ViewCaller, ViewDesk, ViewRefusal,
 };
 use shekyl_daemon_rpc::shard_view::{ShardViewFacts, ShardViewFuture, ShardViewRefusal};
-use shekyl_types::ShardId;
+use shekyl_rpc_types::kinds::Height;
+use shekyl_rpc_types::shard_refusal::{AttemptOutcome, FetchFailed, ShardRefusal};
+use shekyl_types::{ArchivalLength, ShardId};
 
 use shekyl_daemon_rpc::chain_facts::FactsFault as RpcFactsFault;
 
@@ -48,26 +52,82 @@ where
     }
 }
 
+/// The desk's refusal as the RPC answers it. The personas an attempt
+/// dialled stop here: [`ShardViewRefusal`] has no field for one, and the
+/// desk has already logged them (`SF-D12`, `SV-D5`).
 fn into_refusal(refusal: ViewRefusal) -> ShardViewRefusal {
-    match refusal {
+    let refusal = match refusal {
         ViewRefusal::Open {
             shard_id,
             open_shard,
             remaining_to_close,
-        } => ShardViewRefusal::Open {
-            shard_id,
-            open_shard,
-            remaining_to_close,
+        } => ShardRefusal::Open {
+            id: shard_id.to_raw(),
+            open: open_shard.to_raw(),
+            remaining: remaining_to_close.map(ArchivalLength::to_raw),
         },
-        ViewRefusal::Unavailable { shard_id, attempts } => ShardViewRefusal::Unavailable {
+        ViewRefusal::Unfinal {
             shard_id,
-            attempts: attempts.len(),
+            closing_height,
+            finality,
+        } => ShardRefusal::Unfinal {
+            id: shard_id.to_raw(),
+            closing_height: Height(closing_height.to_raw()),
+            final_height: Height(finality.final_height.to_raw()),
+            height: Height(finality.tip.to_raw()),
         },
-        ViewRefusal::Local(shekyl_archival_fetch_sched::ReadFailure::Facts(fault)) => {
-            ShardViewRefusal::Fault(rpc_fault(fault))
+        ViewRefusal::Unheld { shard_id } => ShardRefusal::Unheld {
+            id: shard_id.to_raw(),
+        },
+        ViewRefusal::Unavailable { shard_id, attempts } => {
+            let holders: BTreeSet<_> = attempts.iter().map(|attempt| attempt.holder).collect();
+            let outcomes = attempts
+                .iter()
+                .map(|attempt| outcome_of(&attempt.error))
+                .collect();
+            let Some(failed) = FetchFailed::new(holders.len(), outcomes) else {
+                tracing::error!(
+                    shard = shard_id.to_raw(),
+                    "a shard view failed without an attempt"
+                );
+                return ShardViewRefusal::Fault(RpcFactsFault::Internal);
+            };
+            ShardRefusal::Unavailable {
+                id: shard_id.to_raw(),
+                failed,
+            }
         }
-        ViewRefusal::Local(_) => ShardViewRefusal::Fault(RpcFactsFault::Internal),
-        ViewRefusal::Busy { shard_id } => ShardViewRefusal::Busy { shard_id },
+        ViewRefusal::Local(shekyl_archival_fetch_sched::ReadFailure::Facts(fault)) => {
+            return ShardViewRefusal::Fault(rpc_fault(fault));
+        }
+        ViewRefusal::Local(_) => return ShardViewRefusal::Fault(RpcFactsFault::Internal),
+        ViewRefusal::Busy { shard_id } => return ShardViewRefusal::Busy { shard_id },
+    };
+    ShardViewRefusal::Shard(refusal)
+}
+
+/// The wire's word for how an attempt ended. Every failure the client types
+/// is named here, so a new one does not compile until it has an outcome.
+/// The text inside an error is dropped: a dial's can name the onion.
+fn outcome_of(error: &FetchError) -> AttemptOutcome {
+    match error {
+        FetchError::Stall(stall) => match stall {
+            Stall::DialTimeout | Stall::HeadTimeout | Stall::BodyTimeout | Stall::NoClose => {
+                AttemptOutcome::Timeout
+            }
+            Stall::Dial(_) => AttemptOutcome::Unreachable,
+            Stall::ClosedBeforeHead | Stall::Truncated { .. } | Stall::Io(_) => {
+                AttemptOutcome::CutShort
+            }
+            Stall::NoRoute => AttemptOutcome::TorDown,
+        },
+        FetchError::Miss => AttemptOutcome::Missing,
+        FetchError::Rejected => AttemptOutcome::Refused,
+        FetchError::Unavailable => AttemptOutcome::Faulted,
+        FetchError::Unsigned => AttemptOutcome::Unsigned,
+        FetchError::Malformed(_) => AttemptOutcome::Malformed,
+        FetchError::BadCountersignature => AttemptOutcome::BadCountersignature,
+        FetchError::ContentRefused(_) => AttemptOutcome::Mismatch,
     }
 }
 
@@ -82,13 +142,91 @@ fn rpc_fault(fault: FactsFault) -> RpcFactsFault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_archival_fetch_sched::{Attempt, ShardFinality};
     use shekyl_chain_ingest::shard_facts::{StoreHolderSource, StoreShardFacts};
     use shekyl_daemon_rpc::shard_view::ShardViewFacts;
+    use shekyl_types::{BlockHeight, PCanonicalId};
 
     #[test]
     fn desk_view_facts_is_the_sv_d9_implementor() {
         fn assert_impl<T: ShardViewFacts>() {}
         assert_impl::<DeskViewFacts<StoreShardFacts, StoreHolderSource>>();
+    }
+
+    /// A failed fetch crosses as two counts and the outcomes in dial order:
+    /// a redial is one more attempt and the same holder. Who was dialled
+    /// does not cross, in any spelling, even when the dial's own error
+    /// names the onion. Red edit: put an error's text on the wire, or count
+    /// attempts as holders.
+    #[test]
+    fn a_failed_fetch_crosses_without_the_personas_it_dialled() {
+        let onion = "shekylpersonaaddressaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaad.onion";
+        let attempt = |tag: u8, error| Attempt {
+            holder: PCanonicalId::from_bytes([tag; 32]),
+            error,
+        };
+        let first = PCanonicalId::from_bytes([0xa1; 32]);
+        let refusal = into_refusal(ViewRefusal::Unavailable {
+            shard_id: ShardId::from_raw(3),
+            attempts: vec![
+                attempt(0xa1, FetchError::Stall(Stall::DialTimeout)),
+                attempt(
+                    0xa1,
+                    FetchError::Stall(Stall::Dial(format!("host unreachable: {onion}:80"))),
+                ),
+                attempt(0xb2, FetchError::Miss),
+            ],
+        });
+        let ShardViewRefusal::Shard(refusal) = refusal else {
+            panic!("{refusal:?}");
+        };
+        let sent = serde_json::to_string(&refusal.diagnostic()).expect("a diagnostic");
+        assert!(
+            sent.contains(r#""holders":"2""#) && sent.contains(r#""attempts":"3""#),
+            "{sent}"
+        );
+        assert!(
+            sent.contains(r#""outcomes":"timeout,unreachable,missing""#),
+            "{sent}"
+        );
+        for secret in [onion, "onion", &first.to_string(), "a1a1", "b2b2"] {
+            assert!(!sent.contains(secret), "{secret} crossed: {sent}");
+        }
+    }
+
+    /// The three states a closed shard can be refused in stay three.
+    #[test]
+    fn unfinal_unheld_and_failed_are_told_apart() {
+        let shard_id = ShardId::from_raw(0);
+        assert_eq!(
+            into_refusal(ViewRefusal::Unfinal {
+                shard_id,
+                closing_height: BlockHeight::from_raw(868),
+                finality: ShardFinality {
+                    final_height: BlockHeight::from_raw(1_588),
+                    tip: BlockHeight::from_raw(947),
+                },
+            }),
+            ShardViewRefusal::Shard(ShardRefusal::Unfinal {
+                id: 0,
+                closing_height: Height(868),
+                final_height: Height(1_588),
+                height: Height(947),
+            })
+        );
+        assert_eq!(
+            into_refusal(ViewRefusal::Unheld { shard_id }),
+            ShardViewRefusal::Shard(ShardRefusal::Unheld { id: 0 })
+        );
+        // A failure with no attempt behind it is this daemon's defect, not
+        // a fact about the shard.
+        assert_eq!(
+            into_refusal(ViewRefusal::Unavailable {
+                shard_id,
+                attempts: Vec::new(),
+            }),
+            ShardViewRefusal::Fault(RpcFactsFault::Internal)
+        );
     }
 
     /// The desk's refusal for a bounded caller's second flight is the
