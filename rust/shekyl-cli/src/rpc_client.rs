@@ -660,6 +660,11 @@ impl RpcSession {
     /// shows `error.data` when the printer runs in human mode. The returned
     /// value is what the caller puts in `Err`, so a script stops. Dropping
     /// it is a warning.
+    ///
+    /// A wait that the user's own stop ended is not a failure to explain:
+    /// the server's `-29204` text speaks to a wallet closing under a
+    /// client, so this session says [`STOPPED_AT_REQUEST`] instead, keeping
+    /// the code for a script.
     #[must_use = "reporting an RPC error fails the command"]
     pub fn report(&self, context: &str, err: &RpcError) -> crate::outcome::CommandFailed {
         let code = err.code().unwrap_or(crate::outcome::TRANSPORT);
@@ -669,7 +674,7 @@ impl RpcSession {
         };
         crate::outcome::CommandFailed {
             code,
-            message: format!("{context}: {err}"),
+            message: failure_text(self.stopped(), context, err),
             data,
         }
     }
@@ -810,6 +815,23 @@ fn exchange_over<P: Serialize>(
         .get("result")
         .cloned()
         .ok_or_else(|| RpcError::Transport("response missing 'result'".into()))
+}
+
+/// What a wait on the wallet's sync leg says when the user's own stop
+/// (Ctrl-C, a stop signal) ended it: nothing failed, and nothing the
+/// wallet scanned is lost.
+const STOPPED_AT_REQUEST: &str = "Stopped at your request. The wallet is closing and saved; it \
+     keeps every block it finished scanning, and the next refresh continues from there.";
+
+/// The line a failed call reports: `context` and the server's text, or
+/// [`STOPPED_AT_REQUEST`] when the session's own stop ended a wait on the
+/// leg (`stopped`, and the server's `-29204`).
+fn failure_text(stopped: bool, context: &str, err: &RpcError) -> String {
+    if stopped && err.code() == Some(wire(WalletRpcErrorCode::RefreshCancelled)) {
+        STOPPED_AT_REQUEST.to_owned()
+    } else {
+        format!("{context}: {err}")
+    }
 }
 
 /// What the progress lines say when the wallet's progress cannot be read;
@@ -1040,6 +1062,34 @@ pub fn is_supported_rpc_url(rpc_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wait the user's own stop ended says it stopped at their request
+    /// and kept what it scanned; the server's `-29204` text, written for a
+    /// wallet closing under a client, is not shown for it. Any other
+    /// failure, and `-29204` without a stop, keeps the context and the
+    /// server's words. Red edit: report every failure as `context: err`.
+    #[test]
+    fn a_wait_the_user_stopped_reads_as_stopped_not_failed() {
+        let cancelled = RpcError::Rpc {
+            code: wire(WalletRpcErrorCode::RefreshCancelled),
+            message: "the refresh was cancelled before it completed".into(),
+            data: None,
+        };
+        let stopped = failure_text(true, "Refresh failed", &cancelled);
+        assert_eq!(stopped, STOPPED_AT_REQUEST);
+        assert!(!stopped.contains("failed"), "{stopped}");
+
+        let closed_under = failure_text(false, "Refresh failed", &cancelled);
+        assert!(closed_under.starts_with("Refresh failed: the refresh was cancelled"));
+
+        let unreachable = RpcError::Rpc {
+            code: wire(WalletRpcErrorCode::DaemonUnreachable),
+            message: "the daemon did not answer".into(),
+            data: None,
+        };
+        assert!(failure_text(true, "Refresh failed", &unreachable)
+            .starts_with("Refresh failed: the daemon did not answer"));
+    }
 
     /// The line claims a save only when the close succeeded. Red edit: one
     /// sentence for every [`WalletClose`].
