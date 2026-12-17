@@ -377,9 +377,15 @@ impl Gated {
         &self.engine
     }
 
-    /// [`Self::engine`], owned.
-    pub(crate) fn into_engine(self) -> SharedEngine {
-        self.engine
+    /// The gate checked again, then the engine for a call that hands it to
+    /// a facade, which takes its own guards. A reset between this check and
+    /// the facade's first guard is not refused: the window is the hand-off
+    /// alone, where [`Self::read`] has none. A read through a facade closes
+    /// it by checking again after it reads ([`Self::read`]): a reset after
+    /// the gate shows there, and one after the read changes nothing read.
+    pub(crate) async fn checked(&self) -> Result<SharedEngine, WalletRpcError> {
+        drop(self.read().await?);
+        Ok(Arc::clone(&self.engine))
     }
 
     /// The engine's read guard, with the gate checked again under it: a

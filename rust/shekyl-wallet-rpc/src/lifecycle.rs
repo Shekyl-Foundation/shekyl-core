@@ -820,6 +820,8 @@ pub(crate) async fn stake(
     // The catch-up gate, after the terms: an unacknowledged request costs
     // nothing, not even a wait on the sync leg.
     let gated = at_tip.reached().await?;
+    // Checked again before the stake reads the slot below.
+    drop(gated.read().await?);
 
     // Inspect the open tenant: the slot is always the engine's monotone
     // cursor (the user never names a slot, rule 81). The tenant lock is held

@@ -69,8 +69,12 @@ pub(crate) async fn get_drain_balance(
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: GetDrainBalanceParams = parse_optional_object(params, "get_drain_balance")?;
-    let shared = at_tip.reached().await?.into_engine();
-    let result = drain_balance_result(StakeFacade::drain_balance_aggregate(shared).await)?;
+    let gated = at_tip.reached().await?;
+    let aggregate = StakeFacade::drain_balance_aggregate(gated.engine().clone()).await;
+    // Checked after the read: a rescan reset since the gate would have
+    // emptied what the facade summed.
+    drop(gated.read().await?);
+    let result = drain_balance_result(aggregate)?;
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_drain_balance: {e}")))
 }
@@ -126,7 +130,7 @@ pub(crate) async fn drain(params: &Value, at_tip: AtTip<'_>) -> Result<Value, Wa
         ));
     }
 
-    let shared = at_tip.reached().await?.into_engine();
+    let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::drain_to_principal(shared, payment).await?;
     let result = drain_result(&outcome);
     serde_json::to_value(result)
@@ -211,7 +215,7 @@ struct ExitParams {}
 /// stops on call.
 pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "unstake")?;
-    let shared = at_tip.reached().await?.into_engine();
+    let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::unstake(shared).await?;
     let result = match outcome {
         UnstakeOutcome::Stopped { onion_down } => UnstakeResult::Stopped { onion_down },
@@ -230,7 +234,7 @@ pub(crate) async fn collect_unstaked(
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "collect_unstaked")?;
-    let shared = at_tip.reached().await?.into_engine();
+    let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::collect_unstaked(shared).await?;
     let result = match outcome {
         CollectOutcome::Swept {
