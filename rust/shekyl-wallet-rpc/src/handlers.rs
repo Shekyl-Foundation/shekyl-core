@@ -377,12 +377,23 @@ mod tests {
 
     #[tokio::test]
     async fn get_tx_proof_without_open_wallet_is_wallet_not_open() {
-        // Params parse before the wallet gate, so supply valid ones.
+        // Params, the address among them, are checked before the wallet
+        // gate, so supply valid ones: a full address on the tenants'
+        // network.
+        let address = shekyl_address::ShekylAddress::new(
+            Network::Stagenet,
+            [0xAA; 32],
+            [0xBB; 32],
+            [0xEE; 48],
+            vec![0xCC; 1184],
+        )
+        .encode()
+        .expect("encode");
         let tenants = test_tenants();
         let err = dispatch(
             &tenants,
             "get_tx_proof",
-            &json!({ "txid": "ab".repeat(32), "address": "x" }),
+            &json!({ "txid": "ab".repeat(32), "address": address }),
             KdfParams::default(),
         )
         .await
