@@ -211,6 +211,9 @@ the chain records). The message says the same in plain words.
 
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
 The persona's id, its onion address and the time of an attempt never cross.
+The log line for each attempt is written at `info` under the `archival`
+subsystem, and the base level is `warn`, so an operator turns it on with
+`log-category = { archival = "info" }`, without a restart.
 A named persona's history of being online, collected by repeated calls
 through any public view route, can be correlated over time with the
 Principal behind it. One residual stands: when a shard has a single holder,
