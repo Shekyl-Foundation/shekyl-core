@@ -708,6 +708,9 @@ fn the_installer_names_the_services_and_keys_this_crate_does() {
         define("DAEMON_SERVICE_PREFIX"),
         shekyl_rpc_rendezvous::DAEMON_SERVICE_PREFIX
     );
+    assert_eq!(define("TUNNEL_SERVICE"), tunnel::SERVICE);
+    assert_eq!(define("TUNNEL_PROGRAM"), tunnel::PROGRAM);
+    assert_eq!(define("TUNNEL_HOME"), tunnel::HOME);
     assert_eq!(define("SHEKYL_KEY"), SHEKYL_KEY);
     assert_eq!(
         define("RENDEZVOUS_KEY"),

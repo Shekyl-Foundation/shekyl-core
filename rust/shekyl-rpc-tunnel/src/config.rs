@@ -120,6 +120,20 @@ where
     if given("service") {
         return load_service(cli, platform, key_create, key_show);
     }
+    if key_create || key_show {
+        // The command line's path is the one a configuration file cannot
+        // change, so none is read: an installer makes the key before there
+        // is one.
+        let named = cli.given.iter().find(|g| g.row.name == "rpc-key-file");
+        if let Some(Value::Path(path)) = named.map(|g| &g.value) {
+            let path = path.clone();
+            return Ok(if key_create {
+                Action::KeyCreate(path)
+            } else {
+                Action::KeyShow(path)
+            });
+        }
+    }
     let loaded = load_table(&TABLE, BINARY, cli, platform)?;
     let (network, resolved) = (loaded.network, loaded.resolved);
     // The account's root is read only for a default path, so an account

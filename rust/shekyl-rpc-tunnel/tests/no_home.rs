@@ -120,6 +120,24 @@ fn with_no_home_the_given_paths_make_a_key_and_a_run() {
         Ok(_) => panic!("rpc-key-create was not a key creation"),
         Err(faults) => panic!("rpc-key-create with no home was refused: {faults:?}"),
     }
+    // An installer makes the key before there is a configuration file, so a
+    // named key file is enough. Red edit: read the configuration first, and
+    // the account's missing root refuses both.
+    for switch in ["--rpc-key-create", "--rpc-key-show"] {
+        let alone = load(
+            args(&[
+                switch,
+                "--rpc-key-file",
+                key.to_str().expect("a UTF-8 path"),
+            ]),
+            &no_home(),
+        );
+        match alone {
+            Ok(Action::KeyCreate(got) | Action::KeyShow(got)) => assert_eq!(got, key),
+            Ok(_) => panic!("{switch} did something else"),
+            Err(faults) => panic!("{switch} with no configuration was refused: {faults:?}"),
+        }
+    }
     let bundle = bundle_file(dir.path());
     let run = load(
         args(&[
