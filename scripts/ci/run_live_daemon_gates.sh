@@ -362,6 +362,16 @@ ARMED=(
 #     discard removed from `first_stake`'s `persist_bond_record` arm: one
 #     reservation still held.
 ARMED_SLOW=(
+  # The wallet's sync leg (ENGINE_CADENCE_DRIVER.md §3 leg 7), on a real
+  # daemon, service and CLI. The follower: a service for a wallet that has
+  # not staked follows two new tips with no client call. Red with the leg
+  # unregistered (2026-12-16): "the service did not follow the daemon to 1
+  # within 300s (wallet at 0)". The send: a one-shot `send` on a wallet 250
+  # blocks behind catches up and sends. Red with the CLI's retry after the
+  # catch-up removed (2026-12-16): "syncing: 250 blocks behind", -29228.
+  # Green 2026-12-16: the send in 994 s, nearly all of it mining.
+  engine::regtest_e2e::wallet_follow::a_non_staker_service_follows_new_tips_with_no_client_call
+  engine::regtest_e2e::wallet_follow::a_one_shot_send_on_a_stale_wallet_catches_up_and_succeeds
   # The send path's change floor (2026-12-09). A separate miner funds the
   # two wallets, and each build is priced at that wallet's spend-reference
   # layer count. The floor is one input's marginal fee at the rung the send
