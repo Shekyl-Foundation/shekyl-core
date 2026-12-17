@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn extra_bonded_personas_move_draws_without_adding_independent_copies() {
-        use crate::market_entry::{post_wallet_bonds, Wallet};
+        use crate::market_entry::{post_wallet_bonds, EntryPolicy, Timing, Wallet};
         let actor = Actor {
             capital: 1.,
             storage_capacity: 1,
@@ -331,7 +331,12 @@ mod tests {
             }
             assert_eq!(copies(&w, 4, &[false; 3]), [1, 1]);
             assert_eq!(w.serving_replication(), [1, 1]);
-            w.wallet = Some(Wallet::new(vec![Some(1); 2], Some(17)));
+            w.wallet = Some(Wallet::new(
+                vec![Some(1); 2],
+                EntryPolicy::Wallet,
+                Timing::Sequential,
+                17,
+            ));
             let ap = crate::scenarios::baseline().agent_params();
             let mut first = 0;
             for _ in 0..20_000 {

@@ -37,7 +37,7 @@ The phantom is not the adversary to size the bond against.
 
 `V3_STAKER_ARCHIVAL.md` calls the per-shard bond the keystone: it is the Sybil cost. One operator can run many personas, and personas cannot be linked, so the design makes capital the scarce input for a seat. Gate-4 §1.3 says the same: the bond makes each counted replica cost something, to protect `r_market`.
 
-The seat that matters is therefore one that does serve. An operator with one physical copy of a shard can seat several personas on it. Each answers its draws, each counts in `r_market`, and each takes a share. The bond is the only price on the extra seats. The design's own text says the rate must be "high enough for Sybil-deterrence" and "not a knob set by eye".
+**Superseded as a sizing criterion, 2026-12-17.** Earlier analysis priced extra serving personas over one physical copy. Rick excluded that case from the bond criteria. Each persona answering its draws does serve. Report correlated loss by operator and provider. The threat for this round is a bond that steers new entrants away without serving.
 
 ## 5. The finding: the bond was never set against the real purse
 
@@ -114,12 +114,12 @@ The bond series precedes EUP-4 and its ruling and build gate alpha.14. The sampl
 | Input | What the run compares or reports |
 | --- | --- |
 | Bond per shard | Shipped flat floor (default), `k` epochs of the **whole shard’s** last closed payout fixed at post, and the greater of the two. Keep actor capital in SKL across shapes. Show any zero-price bootstrap explicitly. |
-| Coverage target for `k` | Apply ABS-D2 separately to each indexed shape. Keep the shipped flat bond as the control. |
-| Entry | Model the ruled SL-D9/D10/D17 automatic draw over priced final rows, weighted by scarcity at bonded count plus one. Fill offered storage or the affordable amount, subject to consensus admission. Retain value-ranking for an operator who names a list. Measure how extra bonded personas affect the default pick and independent copies. |
+| Coverage limit for `k` | ABS-D2 bounds the viable range. Compare accessibility and masking separately. Keep the shipped flat bond as the control. |
+| Entry | Model the ruled SL-D9/D10/D17 automatic draw over priced final rows, weighted by scarcity at bonded count plus one. Fill offered storage or the affordable amount, subject to consensus admission. Retain value-ranking for an operator who names a list. Measure how a non-serving bond diverts honest stake. |
 | Draws and sections | Report settled pairs, draws per block, section bytes and the ceiling in §8. Support has its own stream and byte cost. A market seat buys service on one shard under each shape. State the support-roster size used for the section bound. Report all coverage as market holders only. |
 | Serving | Compute challenge demand as below. Sweep organic demand and elapsed serving time. The December 16 ruling supersedes the proposed pre-cut counter and seed measurement. |
 | Persona transactions | Use the named alpha.14 design arm for the Standard fee on the post, claim, release and exit drain, at each transaction’s own weight and snapshot rate. Claims pay out of the mint, releases out of returned collateral. Accumulate claimable rewards, apply the claim fee test and expire rewards at the claim-window floor. Report fees, delayed and expired rewards, net pay by persona size and operator concentration. |
-| Incident exposure | Use physical copies per operator and operators per provider. Report independent-copy deficits, unavailable seats and collateral lost under each event. |
+| Incident exposure | Report unavailable seats and collateral lost under operator and provider failures. Copy counts remain incident diagnostics only. |
 
 For each shape and snapshot report market holders per shard by age band, deep undercoverage, annual net return per SKL of posted bond, share of circulating supply locked, and the covered cost points with the status of the next tested point. The year-10 reference covered 1/8 of the purse on all six reads. At 1/4 five were undercovered and one was unsettled.
 
@@ -128,6 +128,18 @@ For each shape and snapshot report market holders per shard by age band, deep un
 Rick accepted this criterion for the first sweep. For each shape and tested multiple `k`, report all 36 baseline traffic readings across years 1, 10 and 30, the inherited and N = 90 zones, empty and full starts, and three seeds. For each reading, average the fraction of deep shards below their bonded market-holder target after exits over the observation window. A multiple qualifies only if **every reading is settled, uncensored and strictly below 5%**.
 
 List every qualifying multiple, including an empty set. Identify the readings at or above 5% and report missing, unsettled or censored readings separately as indeterminate. Show how the results vary by year and start. For example, an empty start can expose a lack of initial prices even when a full start sustains coverage. Use those differences to reconsider the bond structure and the interim criterion before choosing a shape or multiple.
+
+### Bond criteria and entry controls, 2026-12-17
+
+Rick superseded ABS-D2 as a sole selection rule. Keep its 36 readings as an upper bound on collateral. Do not grade shared physical copies as an attack. Report operator and provider outages separately.
+
+- **Accessibility, ruled 2026-12-17.** Size personas by bond capital. Fund the small persona for ten floors plus fees and cover. For each bond shape, floor arm and entry policy, report time to recover all costs and annual return per SKL by capital size at years 1, 10 and 30 in both zones. Include Standard post, claim, release and exit-drain fees, storage, serving and capital carry. Account for claims waiting to cover fees and rewards expiring at the claim window. State the modelled life and print `never` if recovery takes longer. Compare each persona with its own costs. There is no fixed threshold or comparison against a larger staker to pass. A loss at every size is an economy finding for EUP. This supersedes the proposed one-shard year-10 test.
+- **Masking need.** Compare how much honest stake a non-serving bond diverts under SL-D9 and under a draw counting the last served holders plus posts visible since that close. Use the same admission rule for both. Keep the alternative in the simulator pending a ruling.
+- **Genesis.** The flat floor and floor plus index can open the market. The pure index has no positive starting quote without a bootstrap rule. Report this as a design constraint before grading any runs. A zero payout can also prevent re-entry on an individual shard. Retain the pure index as a diagnostic. Test an adaptive floor driven by trailing on-chain payout before selecting a price. Falling payout would lower that floor until its minimum binds.
+
+**Predictions before the entry runs, 2026-12-17.** At the year-10 inherited A-honest flat reference (32 floors, 1/16 cost), simultaneous requests will increase deep market undercoverage for named lists relative to sequential entry. The wallet will beat simultaneous best-first entry. Squaring join scarcity should improve sequential wallet coverage but increase overlap in a concurrent cohort. With two equal shards and one server each, one extra idle bond on the first should move its share from 1/2 to 2/5. Both operands should see that effect on posting. After the first close the served-plus-new share should recover to 1/2 while the bonded share stays at 2/5.
+
+**Starts for the sweep.** Supersede the random full start below for fixed-list policies. Initialize through the tested policy with all actors applying before the first close. Record admitted initial posts separately from later posts. An unfilled initialization must be visible. Retain random incumbents as a diagnostic. Keep the rolling value-ranked control unchanged.
 
 ### Market-bond implementation control, 2026-12-16
 
@@ -155,6 +167,27 @@ Both entry policies use the reward close as the parent height. The previous bloc
 | Full | 0 | 44.2%, 50.0%, 39.2% | 44.2%, 50.0%, 39.2% |
 
 The full starts retained their original random portfolios throughout. Their coverage measures the initial allocation. Only the empty starts exercised the two entry rules in this control. The gap appeared at the shipped flat price, before varying the bond or charging persona fees.
+
+### Entry timing results, 2026-12-17
+
+**Scope.** The immediate visibility and random incumbents above are historical controls. On the coupled reader based on `2ca44dfcb8`, repeat the year-10 inherited A-honest as-built flat control at 32 floors and 1/16 cost. The sample purse was 300.102692 SKL per epoch, digest prefix `f4d77928ba59`. The old wallet control with `--full-start=random` reproduced every shared field.
+
+**Timing.** Under SL-D11 a request fixes its list. `--timing=sequential` exposes each post before the next request. `concurrent` puts each epoch's requests on the same tip. `staggered` spaces requests evenly over one entry window. Both delayed arms call the production gap draw on its current 0–600 block window and expose each post on the tip after its due. The experiment isolates visibility within one pricing epoch. It assumes gathering and funding are ready, with no funding delay, admission wait, inclusion backlog or reorg. It retains the coupled model's immediate service and close. Production settlement lag and an entrant's first eligible service epoch matter when testing the alternative against real draws.
+
+**Full starts.** Fixed-list policies now default to `--full-start=policy`. All 80 actors applied before the initial close and all 80 posted on each full start below. Empty starts admitted up to six actors each epoch. The rolling control retains its original initialization. The table gives the range over three seeds of the percentage of deep shards below their post-exit bonded market-holder target.
+
+| Policy | Sequential empty / full | Concurrent empty / full | Staggered empty / full |
+| --- | --- | --- | --- |
+| Named list | 0 / 0 | 3.3–23.3 / 81.7 censored | 0 / 8.3–26.7 |
+| Wallet | 15.8–23.3 / 8.3–18.3 | 16.7–25.8 / 20.0–29.2 | 15.0–23.3 / 22.5–33.3 |
+| Wallet squared | 5.8–13.3 / 5.8–11.7 | 8.3–17.5 / 10.8–17.5 | 7.5–14.2 / 25.0–28.3 |
+| Served plus new | 15.8–23.3 / 8.3–18.3 | 16.7–25.8 / 20.0–29.2 | 15.0–23.3 / 22.5–33.3 |
+
+**Grades.** The named-list timing prediction held. All three full concurrent named-list readings hit the actor ceiling. These are indeterminate for ABS-D2. The other 69 readings settled uncensored. The wallet advantage prediction was too broad. In concurrent empty starts the named list had lower undercoverage in every paired seed. The raw full-start gap went the other way with censoring. Squaring improved sequential coverage and increased concurrent overlap as predicted. Counting each common shard once per unordered pair of founding holders, overlap rose from 3,515, 3,472 and 4,203 to 4,280, 3,916 and 4,888. The same measure for concurrent named lists was 40,036, 39,592 and 44,572. The named-list model uses the same deterministic tie order for every operator.
+
+**Masking control.** In `idle_bond_stops_steering_served_plus_new_only_after_the_close`, one extra bond chose one of two equally served shards and provided no service. With one server per shard and 20,000 one-seat trials, the honest wallet followed that bond 40.12% of the time before close and 40.44% after. Served plus new gave 40.12% and 50.09%. Both predictions held within 1.5 percentage points. Squared weighting gave 30.30% and 30.89%. It amplified masking even as it improved sequential coverage. The served-plus-new arm changes only the pick. Admission still uses the last served counts. These controls do not change SL-D9.
+
+**Earned pay.** At `2ca44dfcb8`, `apply_slash` burns one floor and opens a bad interval from the slash epoch. `good_through` evaluates membership at the cited epoch and `claimant_reward_share` uses that epoch's credits. A later slash does not retroactively cancel earlier eligible unclaimed pay. Claims still need the current holdings descriptor, a bond record and an open claim window. Adding retrospective forfeiture would require a consensus ruling.
 
 ### Serving cost and post-cut prediction, 2026-12-16
 
