@@ -101,14 +101,28 @@ async fn a_listed_account_opens_the_pipe_and_no_other_does() {
         .expect("the server writes");
     server.flush().await.expect("flushed");
     drop(server);
-    let mut answer = Vec::new();
-    match client.read_to_end(&mut answer) {
-        Ok(_) => {}
-        // A pipe whose server closed ends with this in place of an end of
-        // file, once its bytes are read.
-        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
-        Err(error) => panic!("the client's read: {error}"),
-    }
+    // On a thread of its own: the server's end closes once this runtime has
+    // seen its cancelled read end, so a read that blocked the runtime would
+    // wait for a close it was itself holding up. A plain thread, since the
+    // runtime's end would wait for one of its own.
+    let (tell, told) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut answer = Vec::new();
+        let read = match client.read_to_end(&mut answer) {
+            Ok(_) => Ok(answer),
+            // A pipe whose server closed ends with this in place of an end
+            // of file, once its bytes are read.
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(answer),
+            Err(error) => Err(error),
+        };
+        // Nobody listens once the test has failed by its own deadline.
+        drop(tell.send(read));
+    });
+    let answer = tokio::time::timeout(STEP, told)
+        .await
+        .expect("the server's close ends the client's read")
+        .expect("the client's thread")
+        .expect("the client's read");
     assert_eq!(answer, b"answer");
 }
 
