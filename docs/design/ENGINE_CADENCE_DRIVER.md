@@ -481,11 +481,15 @@ leg is gated on the sync.
 
 **Chunks.** A pass scans in chunks and merges and saves the wallet after
 each, so a pass that stops keeps every finished chunk, and the wallet's
-own height moves as it goes, which is the progress a client reads. A
-chunk ends at whichever comes first of a block count and a time budget;
-the values are set from the measurement on the Pi 4 floor device (rule
-176) of merge time, save time and bytes written for a small and a large
-wallet, recorded in the PR that built the leg.
+saved height moves as it goes: that is the progress a client sees. A
+chunk is `SCAN_CHUNK_BLOCKS` (100) blocks. The save rewrites the whole
+state file, so its cost was measured on the floor device
+(`docs/benchmarks/wallet_sync_chunk_pi4_rust_20261216T212725Z.txt`): a full
+chunk takes 2.0 to 3.3 s, and the save is 2.4 % of the pass for a wallet
+of 3 000 transfers. It does not dominate, so a block count serves and
+there is no time budget. The save's share grows with the wallet's
+transfers; a wallet of tens of thousands would reopen the choice. A close
+during a long catch-up keeps every finished chunk.
 
 **Close.** The leg's teardown stops the runner at the next checkpoint and
 waits until it has dropped the engine, so `CadenceHandle::shutdown` then
@@ -817,7 +821,9 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
   call catches up and answers, one past it refuses with both heights and
   N (red: the bound off by one either way);
   `a_refresh_during_a_pass_returns_at_the_tip` (red: a second refresher
-  restored); `a_close_mid_pass_keeps_every_finished_chunk` (red: the
+  restored), whose summary counts the pass it waited through as well as
+  the one that answered it (`a_request_during_a_pass_reports_both_passes`;
+  red: the answering pass's summary alone); `a_close_mid_pass_keeps_every_finished_chunk` (red: the
   per-chunk save dropped); `the_progress_read_answers_during_a_pass`;
   `a_wallet_restored_at_the_tip_answers_before_any_pass` (red: only the
   scanned blocks counted); and

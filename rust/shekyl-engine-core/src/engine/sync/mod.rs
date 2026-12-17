@@ -56,12 +56,17 @@ pub use self::bound::wait_bound;
 /// **Rationale.** A chunk is the unit a stopped pass keeps and the step
 /// the wallet's height moves by, so it trades the merge and save each
 /// chunk costs against the scan a stop throws away and the stretch a
-/// progress read goes without moving. Set from the floor measurement
-/// (rule 176) recorded in the PR that built the leg.
+/// progress read goes without moving. Checked on the floor device (rule
+/// 176): `docs/benchmarks/wallet_sync_chunk_pi4_rust_20261216T212725Z.txt`.
+/// A full chunk takes 2.0 to 3.3 s there, and the save is 2.4 % of the pass
+/// for a wallet of 3 000 transfers, so a block count serves and no time
+/// budget is needed.
 ///
 /// **Bounds.** Small enough that a stop on the Pi 4 floor throws away
 /// seconds of scanning, not minutes; large enough that the merge and save
-/// stay a small share of a pass.
+/// stay a small share of a pass. The save rewrites the whole state file, so
+/// its share grows with the wallet's transfers: the capture's limits say
+/// where that would reopen this.
 pub(crate) const SCAN_CHUNK_BLOCKS: BlockCount = BlockCount::from_raw(100);
 
 /// Why a call that answers from chain state did not answer, or why a
@@ -185,6 +190,10 @@ struct PortState {
     pass_running: bool,
     /// The newest reported pass failed; cleared by one that succeeds.
     failing: Option<Arc<RefreshError>>,
+    /// What the newest pass did, kept while a request issued during it
+    /// still waits: the next pass answers that request, and its report
+    /// folds this in.
+    overlapped: Option<RefreshSummary>,
 }
 
 /// The shared state between requests and the sync leg's runner.
@@ -419,10 +428,26 @@ impl SyncPort {
     /// for the reads that do not wait ([`Self::leg_failure`]). The operator's
     /// log hears when the leg starts failing and when it recovers, once
     /// each, not once a poll.
-    pub(crate) fn publish_pass(&self, report: PassReport) {
+    ///
+    /// A request issued while this pass ran is answered by the next one,
+    /// which may find nothing left to scan. What the request waited through
+    /// is both, so the next report folds this pass's summary into its own:
+    /// the counts a refresh reports are the blocks scanned while it waited,
+    /// and a reorg this pass found is not lost.
+    pub(crate) fn publish_pass(&self, mut report: PassReport) {
         {
             let mut state = self.lock();
             state.pass_running = false;
+            let overlapped = state.overlapped.take();
+            if let Ok(own) = &mut report.outcome {
+                if state.issued > report.covers {
+                    state.overlapped = Some(own.clone());
+                }
+                if let Some(mut earlier) = overlapped {
+                    earlier.absorb(own.clone());
+                    *own = earlier;
+                }
+            }
             match &report.outcome {
                 Err(error) => {
                     if state.failing.is_none() {
@@ -455,6 +480,11 @@ impl SyncPort {
     }
 
     pub(crate) fn publish_rescan(&self, report: RescanReport) {
+        // Past the reset, the rescan's pass scans again what an earlier
+        // pass did: folding the two would count those blocks twice.
+        if matches!(report.outcome, Ok(_) | Err(RescanFailure::AfterReset(_))) {
+            self.lock().overlapped = None;
+        }
         self.reports.send_modify(|r| r.rescan = Some(report));
     }
 }

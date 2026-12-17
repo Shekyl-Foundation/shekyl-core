@@ -283,12 +283,13 @@ async fn a_refresh_during_a_pass_returns_at_the_tip() {
     hold.release();
     // The request came after the pass took its work, so the pass after it
     // answers it; that pass finds the wallet at the tip and scans nothing.
-    // What the client is promised is the tip as of its request, not which
-    // pass got it there.
-    within("the refresh", client)
+    // What the client is promised is the tip as of its request, and a
+    // summary of both passes it waited through.
+    let summary = within("the refresh", client)
         .await
         .expect("the client task")
         .expect("the refresh returns at the tip");
+    assert_eq!(summary.blocks_processed, 20, "{summary:?}");
     assert_eq!(rig.wallet_count().await, 20);
     rig.stop_leg().await;
 }

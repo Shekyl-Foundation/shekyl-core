@@ -3593,9 +3593,14 @@ components:
         blocks_processed:
           type: integer
           format: int64
+          description: >-
+            Blocks scanned by the passes this call waited through: the one
+            already running when it arrived, if any, and the one that
+            answered it. 0 when the wallet was already at the tip.
         transfers_detected:
           type: integer
           format: int64
+          description: Transfers those passes found.
         synced_height:
           type: integer
           format: int64

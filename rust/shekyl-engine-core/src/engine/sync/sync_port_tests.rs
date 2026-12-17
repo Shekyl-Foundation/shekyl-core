@@ -60,6 +60,44 @@ async fn a_request_ends_with_the_report_of_the_pass_that_took_it() {
     assert_eq!(reached.expect("pass").blocks_processed, 7);
 }
 
+/// A refresh that arrives while a pass runs is answered by the next pass,
+/// and reports what both scanned: a catch-up the request waited through is
+/// not reported as nothing done. A request that overlapped no pass counts
+/// its own alone. Red edit: publish the answering pass's summary as it is.
+#[tokio::test]
+async fn a_request_during_a_pass_reports_both_passes() {
+    let port = SyncPort::default();
+    port.attach();
+    let ask = |target: u64| {
+        let port = port.clone();
+        tokio::spawn(async move { port.request_pass(ChainCount::from_raw(target)).await })
+    };
+    let running = port.take_work();
+    let during = ask(3000);
+    tokio::time::sleep(SETTLE).await;
+    port.publish_pass(PassReport {
+        covers: running.covers,
+        outcome: Ok(summary(3000)),
+    });
+    let next = port.take_work();
+    port.publish_pass(PassReport {
+        covers: next.covers,
+        outcome: Ok(summary(0)),
+    });
+    let during = during.await.expect("waiter").expect("pass");
+    assert_eq!(during.blocks_processed, 3000, "the pass it waited through");
+
+    let alone = ask(3005);
+    tokio::time::sleep(SETTLE).await;
+    let work = port.take_work();
+    port.publish_pass(PassReport {
+        covers: work.covers,
+        outcome: Ok(summary(5)),
+    });
+    let alone = alone.await.expect("waiter").expect("pass");
+    assert_eq!(alone.blocks_processed, 5, "no pass overlapped it");
+}
+
 /// A report of a pass that started before the request does not end it:
 /// that pass's tip may be older than the one the request waits for.
 #[tokio::test]
@@ -92,7 +130,8 @@ async fn a_report_of_an_earlier_pass_does_not_end_a_later_request() {
             .expect("waiter")
             .expect("pass")
             .blocks_processed,
-        9
+        10,
+        "the later pass's nine, and the one it waited through"
     );
 }
 
