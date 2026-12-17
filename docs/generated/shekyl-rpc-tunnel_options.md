@@ -4,6 +4,7 @@
 | `version` | switch | — | command line | no | Print the version and the operating system, and exit. |
 | `rpc-key-create` | switch | — | command line | no | Make this tunnel's key at rpc-key-file, readable by this account alone, print its fingerprint for the node's operator to enroll, and exit. Refused if a key is there. |
 | `rpc-key-show` | switch | — | command line | no | Print this tunnel's fingerprint and exit. |
+| `config-verify` | switch | — | command line | no | Check the configuration and the key as a start would, print the effective configuration, and exit. Creates nothing, binds nothing and connects to nothing. Not with service, which checks them at each start. |
 | `network` | `mainnet` / `testnet` / `stagenet` / `regtest` | `mainnet` | command line | no | The node's network: mainnet, testnet, stagenet or regtest. Chooses the configuration file. |
 | `service` | switch | — | command line | no | Run as this computer's tunnel service: the key, the configuration and the log are in the service's own directory. Windows only, where the service manager alone starts it: the installed service's command line carries it. |
 | `config-file` | absolute path | this account's root and shekyl-rpc-tunnel-\<network>.toml; with service, the service's directory | command line | no | The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused. |

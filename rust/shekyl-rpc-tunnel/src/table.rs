@@ -51,6 +51,7 @@ const ROWS: &[Row] = &[
     row("version", Kind::Switch, Default::Unset, Surface::Cli, "Print the version and the operating system, and exit."),
     row("rpc-key-create", Kind::Switch, Default::Unset, Surface::Cli, "Make this tunnel's key at rpc-key-file, readable by this account alone, print its fingerprint for the node's operator to enroll, and exit. Refused if a key is there."),
     row("rpc-key-show", Kind::Switch, Default::Unset, Surface::Cli, "Print this tunnel's fingerprint and exit."),
+    row("config-verify", Kind::Switch, Default::Unset, Surface::Cli, "Check the configuration and the key as a start would, print the effective configuration, and exit. Creates nothing, binds nothing and connects to nothing. Not with service, which checks them at each start."),
     row("network", Kind::OneOf(NETWORKS), Default::Value("mainnet"), Surface::Cli, "The node's network: mainnet, testnet, stagenet or regtest. Chooses the configuration file."),
     row("service", Kind::Switch, Default::Unset, Surface::Cli, "Run as this computer's tunnel service: the key, the configuration and the log are in the service's own directory. Windows only, where the service manager alone starts it: the installed service's command line carries it."),
     row("config-file", Kind::PATH, Default::Derived("this account's root and shekyl-rpc-tunnel-<network>.toml; with service, the service's directory"), Surface::Cli, "The configuration file. A missing file at the default path means the defaults; a missing file at a named path is refused."),

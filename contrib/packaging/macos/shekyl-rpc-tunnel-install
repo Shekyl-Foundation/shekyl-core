@@ -25,8 +25,8 @@
 # service on a computer; a run that names another network moves it there.
 #
 # The new copy is staged beside the installed one and run there, as the
-# service's account, to read the key, while the installed service keeps
-# running. Only then is the service stopped, its copy and plist replaced and
+# service's account, to read the key and check the settings, while the
+# installed service keeps running. Only then is the service stopped, its copy and plist replaced and
 # the service started again; a start that fails puts back what the run
 # found. One run at a time, the node's installer included.
 #
@@ -152,10 +152,20 @@ EOF
 	exit 0
 fi
 
-# The account reads the settings, and only root writes them: a file it
-# cannot read would be a service that fails and starts again for ever.
+# The account reads the settings: a file it cannot read would be a service
+# that fails and starts again for ever.
 sudo -u "$ACCOUNT" -g "$ACCOUNT" test -r "$settings" ||
 	die "the account $ACCOUNT cannot read $settings; nothing of the service changed. Give it: sudo chown root:$ACCOUNT $settings && sudo chmod 0640 $settings"
+
+# The staged copy reads the settings, the node's bundle and the key, as the
+# account and with the arguments the plist names, so a refusal is read now
+# and changes nothing: an upgrade keeps the tunnel that runs. Whether the
+# node answers is not asked; a start tries that again until it does.
+if ! (cd / && sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyl-rpc-tunnel" --network "$network" \
+	--config-file "$settings" --rpc-key-file "$key" \
+	--log-file /var/log/shekyl-tunnel/shekyl-rpc-tunnel.log --config-verify); then
+	die "the tunnel refused its settings (above); nothing of the service changed. Fix $settings and run this again"
+fi
 
 swap_in
 echo "$PROGRAM: $label started, for the node of $network. Its fingerprint is $fingerprint."

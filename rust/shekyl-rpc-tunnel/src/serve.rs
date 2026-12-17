@@ -45,6 +45,8 @@ use tokio::sync::{watch, Semaphore};
 use tokio::time::{sleep, sleep_until, Instant, Sleep};
 
 use crate::config::{Config, Listen};
+#[cfg(windows)]
+use crate::table::TABLE;
 use shekyl_process::stop::{FirstStop, Inherited, Stops};
 
 /// A grant set, as `rpc client list` names one.
@@ -480,8 +482,9 @@ fn bind_socket(path: &std::path::Path) -> Result<tokio::net::UnixListener, Strin
     }
 }
 
-/// The pipe `name`, open to `accounts`, each said in the log with the SID
-/// its name resolved to: what Windows compares a client with.
+/// The pipe `name`, open to `accounts`, each announced with the SID its
+/// name resolved to, which is what Windows compares a client with: a
+/// required line (IG-Q125), on standard error and in the log at any level.
 #[cfg(windows)]
 fn bind_pipe(
     name: &str,
@@ -489,12 +492,8 @@ fn bind_pipe(
 ) -> Result<shekyl_win_sec::ListedPipeListener, String> {
     use shekyl_win_sec::PipeBindError;
     for account in accounts {
-        tracing::info!(
-            target: "global",
-            "{name} admits {} ({})",
-            account.name,
-            account.sid.as_str()
-        );
+        let line = format!("{name} admits {} ({})", account.name, account.sid.as_str());
+        shekyl_logging::announce(&format!("{}: {line}", TABLE.binary), &line);
     }
     let sids: Vec<_> = accounts.iter().map(|account| account.sid.clone()).collect();
     shekyl_win_sec::ListedPipeListener::bind(name.to_owned(), &sids).map_err(|why| match why {
@@ -1069,6 +1068,60 @@ mod tests {
         let pool = pool_at(nothing);
         let (status, body) = through(&pool, Reach::ThisAccount, "text/plain", "evil.example").await;
         assert_eq!(status, StatusCode::BAD_GATEWAY.as_u16(), "{body}");
+    }
+
+    /// **The log names each account's SID at the default level** (IG-Q125):
+    /// it is what Windows compares a caller with, and what a renamed
+    /// account's refusal is explained by. Red edit: say it at `info`, and
+    /// the default, `warn`, drops it.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_log_names_each_pipe_account_at_the_default_level() {
+        use crate::config::{load, Action, Listen};
+        let home = tempfile::tempdir().expect("a directory");
+        let log = home.path().join("t.log");
+        let bundle = home.path().join("node.bundle");
+        let key = shekyl_rpc_channel::handshake::StaticKeypair::generate().expect("a key");
+        let mut bytes = key.public().x25519().to_vec();
+        bytes.extend_from_slice(key.public().mlkem_ek());
+        std::fs::write(&bundle, shekyl_rpc_transport::channel::bundle_text(&bytes))
+            .expect("written");
+        let platform = shekyl_daemon_config::Platform {
+            home: Some(home.path().to_path_buf()),
+            ..Default::default()
+        };
+        let line = [
+            "--daemon-endpoint",
+            "203.0.113.5:29501",
+            "--daemon-bundle-file",
+            bundle.to_str().expect("a UTF-8 path"),
+            "--log-file",
+            log.to_str().expect("a UTF-8 path"),
+            "--listen-pipe",
+            "--listen-pipe-account",
+            r"NT AUTHORITY\SYSTEM",
+        ];
+        let Ok(Action::Run(config)) = load(line.map(std::ffi::OsString::from), &platform) else {
+            panic!("a whole configuration");
+        };
+        let Listen::Pipe { accounts, .. } = &config.listen else {
+            panic!("a pipe");
+        };
+        // The one test of this crate that starts the process's logger.
+        let _guard = shekyl_logging::init(shekyl_logging::Config {
+            file_sink: Some(config.logging.file_sink()),
+            directive: config.logging.directive(),
+        })
+        .expect("the log starts");
+        let name = format!(r"\\.\pipe\shekyl-tunnel-test-{}", std::process::id());
+        let _listener = bind_pipe(&name, accounts).expect("bound");
+        let flushed = shekyl_logging::flush(shekyl_logging::FLUSH_WITHIN);
+        assert_eq!(flushed, shekyl_logging::Flushed::Done);
+        let said = std::fs::read_to_string(&log).expect("the log");
+        assert!(
+            said.contains(&format!(r"{name} admits NT AUTHORITY\SYSTEM (S-1-5-18)")),
+            "{said}"
+        );
     }
 
     /// **The tunnel's socket is never bound in a directory others can

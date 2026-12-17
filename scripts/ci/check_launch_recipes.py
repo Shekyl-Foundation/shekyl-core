@@ -1075,6 +1075,11 @@ def check_macos_tunnel(
         errors.append(f"{supervise_rel}: does not run the shekyl-rpc-tunnel beside it with the plist's arguments")
     errors.extend(mac_supervisor(supervise_rel, supervise_text, unit, "the tunnel unit"))
 
+    verify_line = (
+        r'^if ! \(cd / && sudo -u "\$ACCOUNT" -g "\$ACCOUNT" "\$stage/shekyl-rpc-tunnel" --network "\$network" \\\n'
+        r'\t--config-file "\$settings" --rpc-key-file "\$key" \\\n'
+        r"\t--log-file (\S+) --config-verify\); then$"
+    )
     key_line = r'^fingerprint="\$\(cd / && sudo -u "\$ACCOUNT" -g "\$ACCOUNT" "\$stage/shekyl-rpc-tunnel" "\$word" --rpc-key-file "\$key"\)" \|\|$'
     errors.extend(
         mac_installer(
@@ -1084,9 +1089,16 @@ def check_macos_tunnel(
             "org.shekyl.rpc-tunnel.plist",
             MACOS_TUNNEL_LABEL,
             ("shekyl-rpc-tunnel", "shekyl-rpc-tunnel-supervise"),
-            key_line,
+            verify_line,
         )
     )
+    if not in_order(installer_text, key_line, r"^swap_in$"):
+        errors.append(f"{installer_rel}: does not make or read the key as the tunnel's account before the swap")
+    verified = re.search(verify_line, installer_text, flags=re.M)
+    if verified is not None and verified.group(1) != values.get("log-file"):
+        errors.append(
+            f"{installer_rel}: checks the settings with --log-file {verified.group(1)}, not the plist's {values.get('log-file')}"
+        )
     if assignment(installer_text, "home") != MACOS_TUNNEL_HOME:
         errors.append(f"{installer_rel}: home is not {MACOS_TUNNEL_HOME}, the directory the plist names")
     if SERVICE_ACCOUNT not in (assignment(installer_text, "NEVER_IN") or "").split():
@@ -1879,7 +1891,7 @@ def selftest() -> int:
             ("a tunnel plist listening off loopback is named", 4, "<string>--network</string>", "<string>--listen</string>\n\t\t<string>192.0.2.7:1</string>\n\t\t<string>--network</string>", ["is not a loopback address"]),
             ("a tunnel plist that names no configuration file is named", 4, "\t\t<string>--config-file</string>\n\t\t<string>/etc/shekyl-tunnel/shekyl-rpc-tunnel.toml</string>\n", "", ["names no --config-file"]),
             ("a tunnel plist whose key the installer does not make is named", 4, "/var/db/shekyl-tunnel/rpc-shekyl-rpc-tunnel.key", "/var/db/shekyl-tunnel/other.key", ["key= is not /var/db/shekyl-tunnel/other.key"]),
-            ("a tunnel plist whose log is outside its directory is named", 4, "/var/log/shekyl-tunnel/shekyl-rpc-tunnel.log", "/var/log/other/shekyl-rpc-tunnel.log", ["/var/log/other, the directory of --log-file"]),
+            ("a tunnel plist whose log is outside its directory is named", 4, "/var/log/shekyl-tunnel/shekyl-rpc-tunnel.log", "/var/log/other/shekyl-rpc-tunnel.log", ["not the plist's /var/log/other/shekyl-rpc-tunnel.log", "/var/log/other, the directory of --log-file"]),
             ("a tunnel plist that runs the tunnel directly is named", 4, "shekyl-rpc-tunnel-supervise</string>", "shekyl-rpc-tunnel</string>", ["does not run /bin/sh /usr/local/libexec/shekyl-tunnel/shekyl-rpc-tunnel-supervise"]),
             ("a tunnel supervisor that runs another tunnel is named", 5, 'tunnel="$(dirname "$0")/shekyl-rpc-tunnel"', "tunnel=/usr/local/bin/shekyl-rpc-tunnel", ["does not run the shekyl-rpc-tunnel beside it"]),
             ("a tunnel supervisor restart delay off its unit is named", 5, "restart_seconds=30", "restart_seconds=5", ["restart_seconds is 5, not the tunnel unit's RestartSec=30"]),
@@ -1891,7 +1903,9 @@ def selftest() -> int:
             ("a tunnel settings directory the account owns is named", 6, "make_dir root _shekyl-tunnel 0750 /etc/shekyl-tunnel", "make_dir _shekyl-tunnel _shekyl-tunnel 0750 /etc/shekyl-tunnel", ["the directory of --config-file, is not made root:_shekyl-tunnel 0750"]),
             ("a tunnel installer that installs a service with no settings is named", 6, "\texit 0\n", "\t:\n", ["installs the service before its settings file is there"]),
             ("a tunnel installer that does not ask whether the account reads the settings is named", 6, 'test -r "$settings" ||', "true ||", ["installs the service before its settings file is there"]),
-            ("a tunnel installer that makes the key as root is named", 6, 'sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyl-rpc-tunnel"', '"$stage/shekyl-rpc-tunnel"', ["before it stops the service and writes the plist"]),
+            ("a tunnel installer that makes the key as root is named", 6, 'sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyl-rpc-tunnel"', '"$stage/shekyl-rpc-tunnel"', ["does not make or read the key as the tunnel's account"]),
+            ("a tunnel installer that does not check the settings is named", 6, " --config-verify); then", "); then", ["does not check the staged copy"]),
+            ("a tunnel installer that checks another log is named", 6, "--log-file /var/log/shekyl-tunnel/shekyl-rpc-tunnel.log", "--log-file /tmp/t.log", ["checks the settings with --log-file /tmp/t.log"]),
             ("a tunnel installer that stops the service before the key is named", 6, "# The key is the account's, made by the account", "stop_job || die x\n# The key is the account's, made by the account", ["before it stops the service and writes the plist"]),
             ("a tunnel installer that does not take the lock is named", 6, "\nbegin_run\n", "\n", ["does not call begin_run"]),
             ("a tunnel installer that installs its copy elsewhere is named", 6, "home=/usr/local/libexec/shekyl-tunnel", "home=/usr/local/libexec/tunnel", ["home is not /usr/local/libexec/shekyl-tunnel"]),

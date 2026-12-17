@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use shekyl_daemon_config::announce::effective_configuration;
 use shekyl_daemon_config::Network;
 use shekyl_daemon_config::{load_table, paths, Logging, Platform, Resolved, RunMode};
 use shekyl_options::{read_cli, Code, Diagnostic, Source, Value};
@@ -33,6 +34,9 @@ pub enum Action {
     KeyCreate(PathBuf),
     /// `rpc-key-show`: print the fingerprint of the key at this path.
     KeyShow(PathBuf),
+    /// `config-verify` (IG-Q63): this configuration loaded; say so, with
+    /// its effective-configuration line, once its key is read too.
+    Verify(Box<Config>, String),
     /// Serve.
     Run(Box<Config>),
 }
@@ -117,8 +121,9 @@ where
     }
     let key_create = given("rpc-key-create");
     let key_show = given("rpc-key-show");
+    let verify = given("config-verify");
     if given("service") {
-        return load_service(cli, platform, key_create, key_show);
+        return load_service(cli, platform);
     }
     if key_create || key_show {
         // The command line's path is the one a configuration file cannot
@@ -148,9 +153,14 @@ where
     if key_show {
         return Ok(Action::KeyShow(key_file));
     }
+    let effective = effective_configuration(&TABLE, &resolved, &loaded.config_file);
     let log_file = |root: PathBuf| root.join("logs").join(log_file_name(network));
-    build(&resolved, network, &root, key_file, &log_file)
-        .map(|config| Action::Run(Box::new(config)))
+    let config = Box::new(build(&resolved, network, &root, key_file, &log_file)?);
+    Ok(if verify {
+        Action::Verify(config, effective)
+    } else {
+        Action::Run(config)
+    })
 }
 
 /// The name this program's files are under.
@@ -179,8 +189,6 @@ fn key_file(
 fn load_service(
     _cli: shekyl_options::Cli,
     _platform: &Platform,
-    _key_create: bool,
-    _key_show: bool,
 ) -> Result<Action, Vec<Diagnostic>> {
     Err(vec![
         Diagnostic::new(Code::ServicePlatform, Source::Cli).option("service")
@@ -188,36 +196,41 @@ fn load_service(
 }
 
 /// The tunnel's service on Windows: every default is in the service's
-/// directory. The key switches are refused beside it. The key is the
-/// service account's, which makes it when the install starts the service
-/// for that ([`service_key`]), and its fingerprint is in a file an
-/// administrator reads.
+/// directory. The switches that act and end are refused beside it, since
+/// each reads a file that is the service account's, and whoever types one is
+/// another account: the key, which the service makes when the install
+/// starts it for that ([`service_key`]), with its fingerprint in a file an
+/// administrator reads; and the configuration, which the service checks at
+/// each start.
 #[cfg(windows)]
-fn load_service(
-    cli: shekyl_options::Cli,
-    platform: &Platform,
-    key_create: bool,
-    key_show: bool,
-) -> Result<Action, Vec<Diagnostic>> {
+fn load_service(cli: shekyl_options::Cli, platform: &Platform) -> Result<Action, Vec<Diagnostic>> {
     use shekyl_daemon_config::load_service_table;
     let home = service_home(platform)?;
-    if key_create || key_show {
-        let network = shekyl_daemon_config::resolve::chosen_network(&cli);
+    let network = shekyl_daemon_config::resolve::chosen_network(&cli);
+    let given = |name: &&str| cli.given.iter().any(|g| g.row.name == *name);
+    let refused = |name: &str, instead: String| {
+        vec![Diagnostic::new(Code::ValueConflict, Source::Cli)
+            .option(name)
+            .param("conflict", format!("`service` is given: {instead}"))]
+    };
+    if let Some(name) = ["rpc-key-create", "rpc-key-show"].iter().find(|n| given(n)) {
         let file = shekyl_service_install::tunnel::fingerprint_file(&home, network);
-        return Err(vec![Diagnostic::new(Code::ValueConflict, Source::Cli)
-            .option(if key_create {
-                "rpc-key-create"
-            } else {
-                "rpc-key-show"
-            })
-            .param(
-                "conflict",
-                format!(
-                    "`service` is given: installing the service made its key, whose \
-                     fingerprint is in {}",
-                    file.display()
-                ),
-            )]);
+        return Err(refused(
+            name,
+            format!(
+                "installing the service made its key, whose fingerprint is in {}",
+                file.display()
+            ),
+        ));
+    }
+    if given(&"config-verify") {
+        return Err(refused(
+            "config-verify",
+            format!(
+                "the service checks its configuration at each start, and says a refusal in {}",
+                home.join(log_file_name(network)).display()
+            ),
+        ));
     }
     let loaded = load_service_table(&TABLE, BINARY, cli, &home)?;
     let (network, resolved) = (loaded.network, loaded.resolved);
@@ -283,8 +296,18 @@ where
     Some(service_home(platform).ok()?.join(log_file_name(network)))
 }
 
-/// Whether a command line answers the service manager: `service`, and not
-/// `help` or `version`, which print and end at a console.
+/// The switches that print and end at a console.
+#[cfg(windows)]
+const ENDS_AT_A_CONSOLE: [&str; 5] = [
+    "help",
+    "version",
+    "rpc-key-create",
+    "rpc-key-show",
+    "config-verify",
+];
+
+/// Whether a command line answers the service manager: `service`, and none
+/// of [`ENDS_AT_A_CONSOLE`].
 #[cfg(windows)]
 #[must_use]
 pub fn answers_the_service_manager<I>(args: I) -> bool
@@ -293,10 +316,7 @@ where
 {
     read_cli(&TABLE, args).is_ok_and(|cli| {
         let given = |name: &str| cli.given.iter().any(|g| g.row.name == name);
-        given("service")
-            && !["help", "version", "rpc-key-create", "rpc-key-show"]
-                .into_iter()
-                .any(given)
+        given("service") && !ENDS_AT_A_CONSOLE.into_iter().any(given)
     })
 }
 
@@ -804,6 +824,7 @@ mod tests {
             &["--network", "testnet"][..],
             &["--service", "--help"],
             &["--service", "--rpc-key-show"],
+            &["--service", "--config-verify"],
         ] {
             assert!(!answers_the_service_manager(args(console)), "{console:?}");
         }
@@ -851,6 +872,39 @@ mod tests {
             load(args(&["--rpc-key-show"]), &platform(home.path())),
             Ok(Action::KeyShow(_))
         ));
+    }
+
+    /// `config-verify` refuses what a start's load refuses, and is never a
+    /// run. Red edit: answer it before `build`, and a configuration with no
+    /// node is verified.
+    #[test]
+    fn config_verify_is_the_load_a_start_takes() {
+        let home = tempfile::tempdir().unwrap();
+        let bundle = bundle_file(home.path());
+        let whole = [
+            "--daemon-endpoint",
+            "203.0.113.5:29501",
+            "--daemon-bundle-file",
+            bundle.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:29600",
+            "--config-verify",
+        ];
+        let Ok(Action::Verify(_, effective)) = load(args(&whole), &platform(home.path())) else {
+            panic!("a whole configuration is verified");
+        };
+        assert!(
+            effective.starts_with("effective configuration: ")
+                && effective.contains("listen=127.0.0.1:29600 (cli)"),
+            "{effective}"
+        );
+        let Err(faults) = load(args(&["--config-verify"]), &platform(home.path())) else {
+            panic!("a configuration with no node was verified");
+        };
+        let Err(start) = load(args(&[]), &platform(home.path())) else {
+            panic!("a start with no node was taken");
+        };
+        assert_eq!(codes(&faults), codes(&start));
     }
 
     /// An unknown grant refuses the whole set. A list that also names

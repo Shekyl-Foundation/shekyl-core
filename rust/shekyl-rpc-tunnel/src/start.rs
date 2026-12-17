@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use shekyl_daemon_config::Platform;
 use shekyl_options::Diagnostic;
 use shekyl_process::stop::Inherited;
+use shekyl_rpc_channel::handshake::StaticKeypair;
 use shekyl_rpc_transport::channel::{create_client_key, fingerprint_hex, read_client_key};
 
 use crate::config::{self, Action, Config};
@@ -170,20 +171,34 @@ pub fn sequence(args: Vec<OsString>, platform: &Platform, starter: &Starter) -> 
             )),
             Err(why) => starter.fail(why),
         },
+        Action::Verify(config, effective) => match start_key(&config) {
+            Ok(_) => {
+                tell(
+                    &mut std::io::stdout(),
+                    &format!("{PROGRAM}: configuration verified\n{PROGRAM}: {effective}"),
+                );
+                EXIT_OK
+            }
+            Err(why) => starter.fail(why),
+        },
         Action::Run(config) => run(*config, starter),
     }
 }
 
+/// The key a start serves with. `config-verify` reads it as a start does.
+fn start_key(config: &Config) -> Result<StaticKeypair, String> {
+    read_client_key(&config.key_file)?.ok_or_else(|| {
+        format!(
+            "this tunnel has no key at {}; make one with --rpc-key-create, then enroll its \
+             fingerprint on the node",
+            config.key_file.display()
+        )
+    })
+}
+
 fn run(config: Config, starter: &Starter) -> u8 {
-    let key = match read_client_key(&config.key_file) {
-        Ok(Some(key)) => key,
-        Ok(None) => {
-            return starter.fail(format!(
-                "this tunnel has no key at {}; make one with --rpc-key-create, then enroll its \
-                 fingerprint on the node",
-                config.key_file.display()
-            ))
-        }
+    let key = match start_key(&config) {
+        Ok(key) => key,
         Err(why) => return starter.fail(why),
     };
     let _guard = match shekyl_logging::init(shekyl_logging::Config {

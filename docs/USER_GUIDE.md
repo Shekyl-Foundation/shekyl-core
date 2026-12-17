@@ -1331,8 +1331,10 @@ and its key, prints the fingerprint and the steps left, and installs no
 service yet. Enroll the fingerprint on the node, put the node's bundle and
 the settings file `shekyl-rpc-tunnel.toml` in `/etc/shekyl-tunnel` with the
 commands it prints, and run it again: it installs the service
-`org.shekyl.rpc-tunnel` and starts it. Its log is in
-`/var/log/shekyl-tunnel`, where `launchd.log` holds a refused start's
+`org.shekyl.rpc-tunnel` and starts it. Settings the tunnel refuses are
+named there and then, and the installed service is left as it was. Its log
+is in
+`/var/log/shekyl-tunnel`, where `launchd.log` holds a failed start's
 reason; a failed tunnel is started again every 30 seconds. To upgrade, run
 the new archive's `shekyl-rpc-tunnel-install`.
 

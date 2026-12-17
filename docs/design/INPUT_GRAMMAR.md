@@ -1763,6 +1763,7 @@ its parent, as `shekyld`'s `rpc-listen` gives it `rpc`.
 |---|---|---|---|---|
 | `help`, `version` | switch | | CLI | K |
 | `rpc-key-create`, `rpc-key-show` | switch | | CLI | IG-Q109: each acts on `rpc-key-file` and exits |
+| `config-verify` | switch | | CLI | IG-Q63: the checks a start makes, its key among them, then the effective configuration; creates, binds and connects to nothing. Not with `service`, which checks them at each start |
 | `network` | one-of | `mainnet` | CLI | the daemon's row; chooses the file |
 | `service` | switch | off | CLI | IG-Q125; Windows only: the service manager's start of the installed service, whose defaults are all in `%ProgramData%\shekyl-tunnel` |
 | `config-file` | path | the account root + `shekyl-rpc-tunnel-<network>.toml`; a service's directory | CLI | IG-13 |
