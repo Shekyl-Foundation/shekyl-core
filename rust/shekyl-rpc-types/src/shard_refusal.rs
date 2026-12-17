@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unfinal_names_all_three_heights() {
+    fn an_unfinal_shard_names_all_three_heights() {
         let sent = ShardRefusal::Unfinal {
             id: 0,
             closing_height: Height(868),

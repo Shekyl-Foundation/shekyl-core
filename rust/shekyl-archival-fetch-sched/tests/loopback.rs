@@ -770,7 +770,7 @@ async fn the_view_refuses_a_shard_below_its_final_height_and_dials_nobody() {
 /// The not-final refusal takes neither the bounded permit nor a lane slot:
 /// it answers while both are out.
 #[tokio::test]
-async fn an_unfinal_is_refused_while_the_permit_and_the_lane_are_out() {
+async fn an_unfinal_shard_is_refused_while_the_permit_and_the_lane_are_out() {
     let mut g = gated(0, None).await;
     let other = ShardId::from_raw(FIXTURE_SHARD_ID - 1);
     let young = ShardId::from_raw(FIXTURE_SHARD_ID - 2);
