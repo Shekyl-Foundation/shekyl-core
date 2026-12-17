@@ -532,6 +532,13 @@ and never the tip, so a syncing node serves and `WSS-Q14` is not engaged; a
 node that does not answer gives genesis. Every path that creates a wallet
 calls the one function, and a restore never does.
 
+This trusts the wallet's own node for one height. A node that names one far
+above the chain leaves a floor the wallet keeps, and every payment mined
+below it is skipped. The wallet counts the floor in its height, so it reads
+as synced, and a rescan starts from the same floor. The way out is to restore
+from the seed with a lower height. The create reply reports the floor, so a
+height far above the chain's can be seen there.
+
 **The wallet's height is one number.** The gate counts the blocks the
 wallet has scanned, or its birthday floor while that is higher: the blocks
 below the floor hold nothing the wallet owns. Every height the wallet

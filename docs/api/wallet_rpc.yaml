@@ -844,7 +844,8 @@ servers:
 # chain state and first meets the catch-up gate (it can answer -29228
 # WALLET_BEHIND, -29229 DAEMON_SYNCING, -29201 DAEMON_UNREACHABLE, -29204
 # REFRESH_CANCELLED, or a failing scan's own code, refresh's for the same
-# failure, before its own work starts), NONE for every other method (ENGINE_CADENCE_DRIVER.md §3 leg 7). The server's method table
+# failure, before its own work starts), NONE for every other method
+# (ENGINE_CADENCE_DRIVER.md §3 leg 7). The server's method table
 # (shekyl-wallet-rpc method.rs) is held equal to this column by its test.
 x-shekyl-method-registry:
   create_wallet: { status: SPECIFIED, gate: NONE }
