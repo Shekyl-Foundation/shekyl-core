@@ -528,6 +528,14 @@ Everything below that Rick has not ruled is **PROPOSED**, for the reason
 4. **The operational columns** (**PROPOSED**; each graded only once Rick
    ratifies it, at the worst sustained block an attacker can hold, and with
    no threshold its source does not give):
+   - **Market challenge traffic, added 2026-12-17.** For each candidate
+     zone and maximum block weight, include the settlement lane's
+     [SCS-P44 comparison](ARCHIVAL_SERVE_CREDIT_SPEC.md) alongside
+     transaction traffic. Size the link and verification load for a
+     block carrying both. Separate retained references, transient body
+     writes and any bytes committed to the shard partition. Use the
+     population for each zone. Scaling by the zone ratio alone misses
+     changes in holders, service costs and credit.
    - **Writes, PB-R2** (≤ 1 GB a day, `DAEMON_REDB_STORE.md` §1.3a.4).
      The row is defined at the design load and is graded there. Beside
      it the sweep prints the daily bytes at each scenario's steady state
