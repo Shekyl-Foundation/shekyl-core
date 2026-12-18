@@ -221,15 +221,34 @@ const _: () =
 /// Separator between segments.
 pub const SEGMENT_SEPARATOR: char = '/';
 
-/// The longest full address on any network, in characters: the three
-/// segments and their two separators. A request that carries an address
-/// budgets this much for it.
-pub const MAX_ADDRESS_LEN: usize =
-    bech32m_char_len(CLASSICAL_BOUND_SEGMENT_LEN, MAX_CLASSICAL_HRP_LEN)
+/// The length of `network`'s full addresses, in characters: the three
+/// segments under that network's prefixes and their two separators.
+const fn address_len(network: Network) -> usize {
+    let prefixes = network.prefixes();
+    bech32m_char_len(CLASSICAL_BOUND_SEGMENT_LEN, prefixes.classical.len())
         + SEGMENT_SEPARATOR.len_utf8()
-        + bech32m_char_len(PQC_SPLIT, MAX_PQC_HRP_LEN)
+        + bech32m_char_len(PQC_SPLIT, prefixes.pqc_a.len())
         + SEGMENT_SEPARATOR.len_utf8()
-        + bech32m_char_len(PQC_PAYLOAD_LEN - PQC_SPLIT, MAX_PQC_HRP_LEN);
+        + bech32m_char_len(PQC_PAYLOAD_LEN - PQC_SPLIT, prefixes.pqc_b.len())
+}
+
+/// The longest of [`address_len`] over every network.
+const fn longest_address_len() -> usize {
+    let mut longest = 0;
+    let mut i = 0;
+    while i < Network::ALL.len() {
+        let len = address_len(Network::ALL[i]);
+        if len > longest {
+            longest = len;
+        }
+        i += 1;
+    }
+    longest
+}
+
+/// The longest full address on any network, in characters. A request that
+/// carries an address budgets this much for it.
+pub const MAX_ADDRESS_LEN: usize = longest_address_len();
 
 /// A display address is the classical segment alone.
 pub(crate) const DISPLAY_SEGMENT_COUNT: usize = 1;
