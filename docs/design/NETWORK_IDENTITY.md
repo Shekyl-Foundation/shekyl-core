@@ -305,8 +305,8 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 | shekyl/msg-sign-v1 | `rust/shekyl-crypto-pq/src/message_signing.rs` | the message-signing preimage | A | the preimage carries the network id (NI-F2, layout version 2) |
 | shekyl/msg-hash-v1 | `rust/shekyl-crypto-pq/src/message_signing.rs` | pre-hash of the message | B | only used inside the msg-sign preimage |
 | shekyl/msg-sig-ck-v1 | `rust/shekyl-crypto-pq/src/message_signing.rs` | 4-byte armor checksum | B | not a security check |
-| shekyl/tx-proof-ck-v1 | `rust/shekyl-engine-core/src/engine/proofs.rs` | 4-byte armor checksum of a tx proof | B | not a security check; the proof inside carries the network id (NI-R15) |
-| shekyl/reserve-proof-ck-v1 | `rust/shekyl-engine-core/src/engine/proofs.rs` | 4-byte armor checksum of a reserve proof | B | not a security check; the proof inside carries the network id (NI-R15) |
+| shekyl/tx-proof-ck-v1 | `rust/shekyl-engine-core/src/engine/proofs_caps.rs` | 4-byte armor checksum of a tx proof | B | not a security check; the proof inside carries the network id (NI-R15) |
+| shekyl/reserve-proof-ck-v1 | `rust/shekyl-engine-core/src/engine/proofs_caps.rs` | 4-byte armor checksum of a reserve proof | B | not a security check; the proof inside carries the network id (NI-R15) |
 | shekyl/pqc-auth-tx-v1 | `rust/shekyl-crypto-pq/src/signature.rs` | hybrid spend auth over `signed_hash` | A | signs `signed_hash`, whose input starts with the network id (NI-Q4) |
 | shekyl/pqc-auth-tx-multisig-v1 | `rust/shekyl-crypto-pq/src/signature.rs` | multisig participant auth over the same payload | A | signs the same `signed_hash` |
 | shekyl/fcmp-spend-signing-v1 | `rust/shekyl-wire/src/transaction/signing_preimage.rs` | the hash every hybrid spend signature is over | A | X starts with the network id (NI-Q4) |

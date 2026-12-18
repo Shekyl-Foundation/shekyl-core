@@ -226,9 +226,12 @@ mod tests {
     #[test]
     fn the_writer_stops_where_the_reader_stops() {
         let hrp = "shekylblob";
+        // Every byte is at least one and a half characters, so a writer
+        // that never stops is caught by this bound.
         let mut len = 0;
         while encode_blob(hrp, &vec![0xab; len + 1]).is_ok() {
             len += 1;
+            assert!(len <= MAX_BECH32M_LEN, "the writer wrote past the limit");
         }
         let longest = encode_blob(hrp, &vec![0xab; len]).unwrap();
         assert!(longest.len() <= MAX_BECH32M_LEN);

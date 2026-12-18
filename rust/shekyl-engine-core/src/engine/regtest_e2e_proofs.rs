@@ -81,6 +81,25 @@ async fn a_reserve_proof_with_many_outputs_round_trips_over_rpc_and_through_file
         let proof = made["proof"]
             .as_str()
             .unwrap_or_else(|| panic!("a proof: {made}"));
+        let checked = server
+            .call(
+                "check_reserve_proof",
+                json!({"address": address, "proof": proof, "message": MESSAGE}),
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "a proof of {} outputs ({} characters) is refused: {e:?}",
+                    made["output_count"],
+                    proof.len()
+                )
+            });
+        assert_eq!(
+            checked["valid"],
+            json!(true),
+            "the proof verifies: {checked}"
+        );
+        assert_eq!(checked["output_count"], made["output_count"]);
+        assert_eq!(checked["total"], made["total"]);
         assert!(
             proof.starts_with(RESERVE_PROOF_PREFIX),
             "the proof is armored: {}",
@@ -92,17 +111,6 @@ async fn a_reserve_proof_with_many_outputs_round_trips_over_rpc_and_through_file
             made["output_count"],
             proof.len()
         );
-        let checked = server.ok(
-            "check_reserve_proof",
-            json!({"address": address, "proof": proof, "message": MESSAGE}),
-        );
-        assert_eq!(
-            checked["valid"],
-            json!(true),
-            "the proof verifies: {checked}"
-        );
-        assert_eq!(checked["output_count"], made["output_count"]);
-        assert_eq!(checked["total"], made["total"]);
         server.ok("close_wallet", json!({}));
         address
     };

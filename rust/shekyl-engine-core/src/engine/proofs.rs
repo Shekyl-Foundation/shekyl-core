@@ -57,7 +57,7 @@
 //! The largest proof must fit the request that carries it to a verifier
 //! (`crate::wallet_rpc_limits`). [`MAX_RESERVE_PROOF_LOCATORS`] is the most
 //! outputs whose `check_reserve_proof` request, with the longest address
-//! and the longest message, fits [`WALLET_RPC_BODY_LIMIT`];
+//! and the longest message, fits [`WALLET_RPC_BODY_LIMIT`](crate::wallet_rpc_limits::WALLET_RPC_BODY_LIMIT);
 //! [`MAX_DECODED_PROOF_BYTES`] is that proof's payload; a tx proof's cap
 //! comes from the most outputs a transaction has. Each fit is a
 //! compile-time assertion. The armor's length ceiling is enforced before
@@ -75,12 +75,10 @@ use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
 use shekyl_encoding::armor::{Armor, ArmorError};
 use shekyl_proofs::error::ProofError;
-use shekyl_proofs::reserve_proof::{
-    reserve_proof_size, verify_reserve_proof, ReserveOnChainOutput,
-};
+use shekyl_proofs::reserve_proof::{verify_reserve_proof, ReserveOnChainOutput};
 use shekyl_proofs::tx_proof::{
-    generate_outbound_proof_with_secrets, inbound_proof_size, outbound_proof_size,
-    verify_inbound_proof, verify_outbound_proof, OnChainOutput,
+    generate_outbound_proof_with_secrets, verify_inbound_proof, verify_outbound_proof,
+    OnChainOutput,
 };
 use shekyl_rpc_client::{Rpc, RpcError};
 use shekyl_types::TxHash;
@@ -98,129 +96,18 @@ use super::proofs_chain_facts::{
 use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
-use crate::wallet_rpc_limits::{json_request_len, JSON_ESCAPE_MAX, WALLET_RPC_BODY_LIMIT};
-use shekyl_address::MAX_ADDRESS_LEN;
 use shekyl_rpc_types::wire::chain::Spent;
-use shekyl_wire::transaction::MAX_OUTPUTS;
 
-// ── Wire-framing constants (contract "Proofs" section) ──────────────
-
-/// Direction byte for an OUTBOUND tx proof (prover = sender).
-const DIRECTION_OUTBOUND: u8 = 0x01;
-/// Direction byte for an INBOUND tx proof (prover = recipient).
-const DIRECTION_INBOUND: u8 = 0x02;
-
-/// One reserve-proof locator on the wire: `txid[32] ‖ vout_index[u32 LE]`.
-const LOCATOR_BYTES: usize = 32 + 4;
-
-/// The reserve payload's leading locator count, `u32` LE.
-const LOCATOR_COUNT_BYTES: usize = core::mem::size_of::<u32>();
-
-/// The tx-proof payload's leading direction byte.
-const DIRECTION_BYTES: usize = 1;
-
-/// The longest message a proof binds, in bytes of UTF-8. A verifier's
-/// request carries it beside the proof, so it is part of the budget.
-pub const MAX_PROOF_MESSAGE_BYTES: usize = 1024;
-
-/// A tx proof's string prefix: the kind and its armor version.
-pub const TX_PROOF_PREFIX: &str = "shekyltxproof1.";
-/// A reserve proof's string prefix: the kind and its armor version.
-pub const RESERVE_PROOF_PREFIX: &str = "shekylreserveproof1.";
-
-/// The tx proof's armor checksum domain. A checksum, not a security
-/// check: the proof is that.
-pub const TX_PROOF_CHECKSUM_DOMAIN: &[u8] = b"shekyl/tx-proof-ck-v1";
-/// The reserve proof's armor checksum domain.
-pub const RESERVE_PROOF_CHECKSUM_DOMAIN: &[u8] = b"shekyl/reserve-proof-ck-v1";
-
-/// The payload of a reserve proof disclosing `outputs` outputs.
-const fn reserve_payload_len(outputs: usize) -> usize {
-    LOCATOR_COUNT_BYTES + outputs * LOCATOR_BYTES + reserve_proof_size(outputs)
-}
-
-/// The length of a reserve proof string of `outputs` outputs.
-const fn reserve_proof_len(outputs: usize) -> usize {
-    RESERVE_PROOF_PREFIX.len()
-        + shekyl_encoding::armor::base64url_len(
-            reserve_payload_len(outputs) + shekyl_encoding::armor::CHECKSUM_LEN,
-        )
-}
-
-/// The size of a `check_reserve_proof` request carrying a reserve proof of
-/// `outputs` outputs, the longest address and the longest message.
-const fn check_reserve_request_len(outputs: usize) -> usize {
-    json_request_len(
-        "check_reserve_proof",
-        &[
-            ("address", MAX_ADDRESS_LEN),
-            ("proof", reserve_proof_len(outputs)),
-            ("message", MAX_PROOF_MESSAGE_BYTES * JSON_ESCAPE_MAX),
-        ],
-    )
-}
-
-/// The most outputs whose `check_reserve_proof` request fits
-/// [`WALLET_RPC_BODY_LIMIT`].
-const fn reserve_outputs_that_fit() -> usize {
-    let mut outputs = 0;
-    while check_reserve_request_len(outputs + 1) <= WALLET_RPC_BODY_LIMIT {
-        outputs += 1;
-    }
-    outputs
-}
-
-/// The most outputs a reserve proof discloses: the most whose verifier's
-/// request fits the wallet RPC's request limit. Enforced by the generator
-/// (it never emits more) and by the verifier **before any daemon fetch**.
-pub const MAX_RESERVE_PROOF_LOCATORS: usize = reserve_outputs_that_fit();
-
-/// The largest reserve-proof payload, in bytes: that of
-/// [`MAX_RESERVE_PROOF_LOCATORS`] outputs.
-pub const MAX_DECODED_PROOF_BYTES: usize = reserve_payload_len(MAX_RESERVE_PROOF_LOCATORS);
-
-/// The largest tx-proof payload, in bytes: a direction byte and the
-/// longer of the two proofs over a transaction's most outputs.
-pub const MAX_TX_PROOF_BYTES: usize = DIRECTION_BYTES
-    + if outbound_proof_size(MAX_OUTPUTS) > inbound_proof_size(MAX_OUTPUTS) {
-        outbound_proof_size(MAX_OUTPUTS)
-    } else {
-        inbound_proof_size(MAX_OUTPUTS)
-    };
-
-/// The tx proof's armor.
-const TX_PROOF_ARMOR: Armor = Armor::new(
-    TX_PROOF_PREFIX,
-    TX_PROOF_CHECKSUM_DOMAIN,
-    MAX_TX_PROOF_BYTES,
-);
-/// The reserve proof's armor.
-pub(crate) const RESERVE_PROOF_ARMOR: Armor = Armor::new(
-    RESERVE_PROOF_PREFIX,
-    RESERVE_PROOF_CHECKSUM_DOMAIN,
-    MAX_DECODED_PROOF_BYTES,
-);
-
-// The cap fits, and one more output does not: the cap is the limit's,
-// not a number beside it.
-const _: () =
-    assert!(check_reserve_request_len(MAX_RESERVE_PROOF_LOCATORS) <= WALLET_RPC_BODY_LIMIT);
-const _: () =
-    assert!(check_reserve_request_len(MAX_RESERVE_PROOF_LOCATORS + 1) > WALLET_RPC_BODY_LIMIT);
-const _: () =
-    assert!(reserve_proof_len(MAX_RESERVE_PROOF_LOCATORS) == RESERVE_PROOF_ARMOR.max_armored_len());
-// The largest tx proof's request fits too.
-const _: () = assert!(
-    json_request_len(
-        "check_tx_proof",
-        &[
-            ("txid", 2 * 32),
-            ("address", MAX_ADDRESS_LEN),
-            ("proof", TX_PROOF_ARMOR.max_armored_len()),
-            ("message", MAX_PROOF_MESSAGE_BYTES * JSON_ESCAPE_MAX),
-        ],
-    ) <= WALLET_RPC_BODY_LIMIT
-);
+pub(crate) use super::proofs_caps::RESERVE_PROOF_ARMOR;
+use super::proofs_caps::{
+    DIRECTION_BYTES, DIRECTION_INBOUND, DIRECTION_OUTBOUND, LOCATOR_BYTES, LOCATOR_COUNT_BYTES,
+    LOCATOR_TXID_BYTES, LOCATOR_VOUT_BYTES, TX_PROOF_ARMOR,
+};
+pub use super::proofs_caps::{
+    MAX_DECODED_PROOF_BYTES, MAX_PROOF_MESSAGE_BYTES, MAX_RESERVE_PROOF_LOCATORS,
+    MAX_TX_PROOF_BYTES, RESERVE_PROOF_CHECKSUM_DOMAIN, RESERVE_PROOF_PREFIX,
+    TX_PROOF_CHECKSUM_DOMAIN, TX_PROOF_PREFIX,
+};
 
 // ── Errors ───────────────────────────────────────────────────────────
 
@@ -787,7 +674,9 @@ pub(crate) async fn get_reserve_proof<D: Rpc>(
 
     // Locator section, in the exact per-output order of the proof
     // entries (the verifier's fetch order is the positional map).
-    let mut payload = Vec::with_capacity(4 + selected.len() * LOCATOR_BYTES + proof_bytes.len());
+    let mut payload = Vec::with_capacity(
+        LOCATOR_COUNT_BYTES + selected.len() * LOCATOR_BYTES + proof_bytes.len(),
+    );
     let count = u32::try_from(selected.len())
         .expect("selection is capped at MAX_RESERVE_PROOF_LOCATORS, which fits u32");
     payload.extend_from_slice(&count.to_le_bytes());
@@ -1175,12 +1064,13 @@ type ReserveLocator = ([u8; 32], u32);
 /// locator-count cap **before any daemon fetch**, and return the
 /// locators plus the trailing `shekyl-proofs` wire blob.
 fn parse_reserve_locators(payload: &[u8]) -> Result<(Vec<ReserveLocator>, &[u8]), ProofsError> {
-    if payload.len() < 4 {
+    let Some((count, rest)) = payload.split_first_chunk::<LOCATOR_COUNT_BYTES>() else {
         return Err(ProofsError::Malformed(
             "reserve payload too short for the locator count".into(),
         ));
-    }
-    let count = u32::from_le_bytes(payload[..4].try_into().expect("4-byte slice")) as usize;
+    };
+    // A count past usize is past the cap as well.
+    let count = usize::try_from(u32::from_le_bytes(*count)).unwrap_or(usize::MAX);
     if count == 0 {
         return Err(ProofsError::Malformed(
             "reserve proof discloses zero outputs".into(),
@@ -1191,23 +1081,22 @@ fn parse_reserve_locators(payload: &[u8]) -> Result<(Vec<ReserveLocator>, &[u8])
             "locator count {count} exceeds the {MAX_RESERVE_PROOF_LOCATORS} cap"
         )));
     }
-    let locator_section = count * LOCATOR_BYTES;
-    let Some(proof_bytes) = payload.get(4 + locator_section..) else {
+    // At most the cap's worth of locators, so the product is small.
+    let Some((section, proof_bytes)) = rest.split_at_checked(count * LOCATOR_BYTES) else {
         return Err(ProofsError::Malformed(
             "reserve payload too short for its locator section".into(),
         ));
     };
-    let mut locators = Vec::with_capacity(count);
-    for i in 0..count {
-        let off = 4 + i * LOCATOR_BYTES;
-        let txid: [u8; 32] = payload[off..off + 32].try_into().expect("32-byte slice");
-        let vout = u32::from_le_bytes(
-            payload[off + 32..off + 36]
-                .try_into()
-                .expect("4-byte slice"),
-        );
-        locators.push((txid, vout));
-    }
+    let locators = section
+        .chunks_exact(LOCATOR_BYTES)
+        .map(|locator| {
+            let (txid, vout) = locator
+                .split_first_chunk::<LOCATOR_TXID_BYTES>()
+                .expect("a locator holds a txid");
+            let vout: [u8; LOCATOR_VOUT_BYTES] = vout.try_into().expect("and then a vout");
+            (*txid, u32::from_le_bytes(vout))
+        })
+        .collect();
     Ok((locators, proof_bytes))
 }
 
