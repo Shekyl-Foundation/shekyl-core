@@ -7,12 +7,11 @@
 //! PR-3; CB-2's Engine half).
 //!
 //! The `StakeEngine`'s [`AssembleEmissionClaim`] handler is deliberately
-//! operand-driven: it receives the claim source, the designated backing, the
-//! swept fee inputs, and the assembled membership paths as one sealed
+//! operand-driven: it receives the claim source, the persona's two coins
+//! and their membership paths as one sealed
 //! [`ClaimOperands`](super::backing_set::ClaimOperands) — mintable only
 //! through the designation-event seal (`backing_set.rs`), so the item-6
-//! same-tip check and the Q11 exclusion fire at the mint, not in the
-//! handler. This module is the production preparer — the single pipeline
+//! same-tip check fires at the mint, not in the handler. This module is the production preparer — the single pipeline
 //! that gathers those operands from their authoritative sources and hands
 //! them to the actor:
 //!
@@ -29,37 +28,38 @@
 //!    [`REF_ANCHOR_AGE`](shekyl_curve_tree::REF_ANCHOR_AGE) behind
 //!    `min(chain tip, ingested tip)`, refuse a
 //!    reference already past the re-anchor threshold.
-//! 3. **Designate** ([`BackingSet::from_spendable`] → `designate_backing`) —
-//!    the sole backing exit, the claimant slot's records only, anchored at
-//!    the gather **tip** (`source.chain_height − 1`) so the handler's
-//!    same-tip check holds by construction.
-//! 4. **Fee-sweep** ([`DesignatedBacking::fee_sweep`](crate::engine::backing_set::DesignatedBacking::fee_sweep)) — the Q11-excluding
-//!    sole fee entry, over the same provable record set; consumes the
-//!    designation and the source into the sealed
-//!    [`SweptFeeInputs`](super::backing_set::SweptFeeInputs) witness.
-//! 5. **Assemble paths** ([`CurveTreeHandle::assemble_tx`]) — every membership
-//!    path (backing + fees) against ONE reference snapshot, zipped into the
-//!    witness ([`SweptFeeInputs::with_paths`](super::backing_set::SweptFeeInputs::with_paths),
+//! 3. **Designate** ([`BackingSet::of_persona`] → `designate_pair`) — the
+//!    persona's two coins (`MARKET_STAKE_ENTRY.md` SL-D13), the claimant
+//!    slot's rung-1/rung-2 records only, anchored at the gather **tip**
+//!    (`source.chain_height − 1`) and provable at the reference height.
+//! 4. **Seal** ([`DesignatedPair::seal`](crate::engine::backing_set::DesignatedPair::seal))
+//!    — consumes the designation and the source into the sealed
+//!    [`ClaimInputs`](super::backing_set::ClaimInputs) witness; the item-6
+//!    same-tip check fires here, once.
+//! 5. **Assemble paths** ([`CurveTreeHandle::assemble_tx`]) — both membership
+//!    paths against ONE reference snapshot, zipped into the witness
+//!    ([`ClaimInputs::with_paths`](super::backing_set::ClaimInputs::with_paths),
 //!    the sole `ClaimOperands` mint).
 //! 6. **Hand off** ([`StakeEngineHandle::assemble_emission_claim`]) — signing
 //!    stays inside the actor (CB-2); the reply is returned to the caller
 //!    unbroadcast (CB-3: dispatch is the `claim_dispatch` seam, driven by
 //!    the cadence epoch-claim leg — not this builder).
 //!
-//! ## Provability pre-filter
+//! ## Provability
 //!
-//! The designation/sweep spendability anchor is the gather **tip** (the
-//! daemon reports `chain_height`, a block count; the tip is
-//! `chain_height − 1`), but a membership proof exists only for outputs
-//! already **drained into the tree at the reference height** — which sits
+//! The designation anchor is the gather **tip** (the daemon reports
+//! `chain_height`, a block count; the tip is `chain_height − 1`), but a
+//! membership proof exists only for outputs already **drained into the
+//! tree at the reference height** — which sits
 //! [`REF_ANCHOR_AGE`](shekyl_curve_tree::REF_ANCHOR_AGE) blocks behind that
-//! tip ([`select_reference_height`](shekyl_curve_tree::reference::select_reference_height)). Records not yet in the tree at the
-//! reference ([`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference)
-//! is false: `spendable_height >= reference_height`) are spendable
-//! but not yet provable — selecting one would assemble a claim the daemon
-//! rejects. The pipeline therefore pre-filters the record set to the provable
-//! subset before designation and sweep, the same drained-at-reference rule
-//! the transfer fixture pins (`funded_ledger_and_tree`:
+//! tip ([`select_reference_height`](shekyl_curve_tree::reference::select_reference_height)).
+//! The pair is designated over every one of the persona's coins, and only
+//! then checked to be in the tree at the reference
+//! ([`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference)):
+//! a pair paid too recently refuses by name
+//! ([`ClaimPairError::NotYetProvable`]),
+//! the same drained-at-reference rule the transfer fixture pins
+//! (`funded_ledger_and_tree`:
 //! `owned_block + SPENDABLE_AGE <= synced - REF_ANCHOR_AGE`).
 //!
 //! ## The SP-R0 witness
@@ -67,14 +67,14 @@
 //! [`SpentRecordsDurablyPruned`]'s precondition is **discharged** (SP-R0
 //! arm #1, 2026-07-18): `arm1_watch_pruning_live` is its sole production
 //! constructor. The orchestrator still takes the witness by reference and
-//! threads it to the sweep — the type stays load-bearing (any future build
+//! threads it to the designation — the type stays load-bearing (any future build
 //! that conditions the watch/prune must confront it) — but it is **no longer
 //! a compile block**: production-caller sequencing is the #332
 //! staker-activation entry's responsibility. Tests mint via `for_test()`.
 
 use std::collections::BTreeSet;
 
-use super::backing_set::{BackingSet, ClaimFundingError, InsufficientBacking};
+use super::backing_set::{BackingSet, ClaimFundingError, ClaimPairError};
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
@@ -94,6 +94,7 @@ use super::stake_engine::{
 };
 use super::traits::FeeEstimates;
 use super::tx_fee_model::InputCount;
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_generators::SpendLayers;
 use shekyl_curve_tree::{
     two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
@@ -127,12 +128,13 @@ pub(crate) enum ClaimOrchestrationError {
     /// header window does not cover the anchor yet. Resync and retry.
     #[error("no block hash at reference height {height}")]
     MissingBlockHash { height: u64 },
-    /// No backing-eligible output exists at the gather tip.
+    /// The persona's two coins could not be designated (none yet, one in
+    /// flight, not two, or not yet provable — see [`ClaimPairError`]'s
+    /// arms).
     #[error(transparent)]
-    NoBackingEligible(#[from] InsufficientBacking),
-    /// The designation-event seal refused to mint (a stale anchor, no fee
-    /// input at all, a genuine shortfall, or a path-count mismatch — see
-    /// [`ClaimFundingError`]'s arms).
+    Pair(#[from] ClaimPairError),
+    /// The designation-event seal refused to mint (a stale anchor or a
+    /// path-count mismatch — see [`ClaimFundingError`]'s arms).
     #[error(transparent)]
     Funding(#[from] ClaimFundingError),
     /// The actor refused or failed the assembly itself.
@@ -174,7 +176,8 @@ pub(crate) struct ClaimAssemblyContext<'a> {
     pub stake: &'a StakeEngineHandle,
     /// The curve-tree actor — reference root and membership paths.
     pub tree: &'a CurveTreeHandle,
-    /// SP-R0 sequencing witness, threaded to the sweep (see module docs).
+    /// SP-R0 sequencing witness, threaded to the designation (see module
+    /// docs).
     pub pruning_landed: &'a SpentRecordsDurablyPruned,
     /// The persona's persisted funding records (`PScanState::funding_outputs`).
     pub funding_records: &'a [PFundingOutputRecord],
@@ -191,7 +194,7 @@ pub(crate) struct ClaimAssemblyContext<'a> {
 /// The last **confirmed** sweep height for `persona`: the highest bond-post
 /// match carrying its canonical id, or height 0 when none is recorded (a
 /// persona that never posted sweeps from genesis). Feeds
-/// [`BackingSet::from_spendable`]'s legal-tranche boundary.
+/// [`BackingSet::of_persona`]'s legal-tranche boundary.
 fn last_confirmed_sweep_height(posts: &[BondPostRecord], persona: &PCanonicalId) -> BlockHeight {
     posts
         .iter()
@@ -232,44 +235,27 @@ fn claim_reference_height(
     Ok((tip, reference_height))
 }
 
-/// The provability pre-filter (module docs): the subset of `records` already
-/// drained into the curve tree at `reference_height`, by the tree's drain
-/// rule ([`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference):
-/// a record maturing at the reference height itself is not in it yet).
-/// Borrows: the designation and the sweep clone only what they select.
-fn provable_records(
-    records: &[PFundingOutputRecord],
-    reference_height: BlockHeight,
-) -> Vec<&PFundingOutputRecord> {
-    records
-        .iter()
-        .filter(|r| shekyl_curve_tree::in_tree_at_reference(r.spendable_height, reference_height))
-        .collect()
-}
-
 /// Run the full claim pipeline (module docs, steps 1–6) and return the
 /// actor's reply — the signed, wire-encoded claim plus its public facts —
 /// **unbroadcast** (CB-3).
 ///
 /// The claim pays the `P`-lane floor rate on its own weight (the P-lane fee
-/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4). The kept epochs, the
-/// emission input they complete into, and the eligible fee-spend count are
-/// known before any membership path is assembled. The claim is priced on
-/// that shape, swept once at that fee, and proved once. The stake engine
-/// re-derives the same shape, refuses a swept fee that is not the claim's
-/// own ([`EmissionClaimError::FeeNotTheClaimsOwn`]), and refuses a built
+/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4), from its mint
+/// (`MARKET_STAKE_ENTRY.md` SL-D13). The kept epochs and the emission input
+/// they complete into are known before any membership path is assembled,
+/// and the spends are always the persona's two coins. The value gate reads
+/// the claim's own fee, so a claim whose reward does not exceed it is
+/// refused ([`EmissionClaimError::ValueDeferred`]) before any path is
+/// assembled. The stake engine prices the same shape and refuses a built
 /// weight that is not the prediction
-/// ([`EmissionClaimError::WeightMispredicted`]). The value gate reads the
-/// claim's own fee, so a claim whose reward does not cover it is refused
-/// ([`EmissionClaimError::ValueDeferred`]) before any path is assembled.
+/// ([`EmissionClaimError::WeightMispredicted`]).
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (the orchestrator has no ledger access of its own; the engine owns
 /// the header window). `handle` is the operation-scoped slot capability; its
-/// slot also names the sweep's record filter.
+/// slot also names the designation's record filter.
 ///
 /// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
-/// [`EmissionClaimError::FeeNotTheClaimsOwn`]: super::emission_claim::EmissionClaimError::FeeNotTheClaimsOwn
 /// [`EmissionClaimError::WeightMispredicted`]: super::emission_claim::EmissionClaimError::WeightMispredicted
 pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     rpc: &R,
@@ -358,19 +344,15 @@ async fn anchor_claim<R: WalletChainReader>(
     //    derivation.
     let (gather_tip, reference_height) = claim_reference_height(source.chain_height, ingested)?;
 
-    // 3, refused early. A persona with no backing-eligible output is refused
-    // here, before any tree or ledger read, as it always was; each build
-    // designates its own (the designation moves into the build's seal).
+    // 3, refused early. A persona without its two coins is refused here,
+    // before any tree or ledger read; each build designates its own (the
+    // designation moves into the build's seal).
     let last_sweep = last_confirmed_sweep_height(ctx.bond_posts, &ctx.p_canonical_id);
-    BackingSet::from_spendable(
-        provable_records(ctx.funding_records, reference_height)
-            .iter()
-            .copied(),
-        p_slot,
-        gather_tip,
-        last_sweep,
-    )
-    .designate_backing()?;
+    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip, last_sweep).designate_pair(
+        ctx.pruning_landed,
+        ctx.reserved,
+        reference_height,
+    )?;
 
     // 5 (the snapshot). One reference, every membership path against it;
     // its depth prices the claim.
@@ -398,59 +380,41 @@ async fn anchor_claim<R: WalletChainReader>(
     })
 }
 
-/// Steps 3–6: size the claim, price its own fee from that shape and the
-/// eligible fee-spend count, sweep once at that fee, assemble every
-/// membership path, and hand the sealed operands to the actor.
+/// Steps 3–6: designate the persona's two coins, size the claim, price
+/// its own fee from that shape, assemble both membership paths, and hand
+/// the sealed operands to the actor.
 async fn build_claim(
     anchored: &AnchoredClaim,
     handle: PersonaHandle,
     ctx: &ClaimAssemblyContext<'_>,
     estimates: ValidatedFeeEstimates,
 ) -> Result<AssembledEmissionClaim, ClaimOrchestrationError> {
-    // Provability pre-filter (module docs): only outputs drained into the
-    // tree at the reference height can carry a membership proof.
-    let provable = provable_records(ctx.funding_records, anchored.reference.height);
-
-    // 3. Designate the backing — the claimant slot's records only, anchored
-    //    at the gather tip — so the handler's same-tip operand holds by
-    //    construction (`backing_set.rs` stores ONE height).
-    let backing = BackingSet::from_spendable(
-        provable.iter().copied(),
+    // 3. Designate the pair — the claimant slot's coins only, anchored at
+    //    the gather tip, provable at the reference — so the handler's
+    //    same-tip operand holds by construction (`backing_set.rs` stores
+    //    ONE height).
+    let pair = BackingSet::of_persona(
+        ctx.funding_records,
         handle.p_slot(),
         anchored.gather_tip,
         anchored.last_sweep,
     )
-    .designate_backing()?;
-
-    // How many fee spends fit beside the claims vin at the reference depth,
-    // so the sweep refuses a set the weight limit will not carry.
-    let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
-        super::emission_budget::emission_fee_spend_limit(anchored.layers),
-    )
-    .expect("a beside vin occupies one slot of the input cap");
+    .designate_pair(ctx.pruning_landed, ctx.reserved, anchored.reference.height)?;
 
     // The claim's shape, before any path exists. The emission input's length
-    // and the loud total come from the kept epochs. The fee-spend count is
-    // the eligible set beside the backing: the sweep takes every one of them.
+    // and the mint come from the kept epochs; the spends are the pair.
     let layers = anchored.layers.as_proof();
     let derived =
         derive_claimable_epochs(&anchored.source).map_err(ClaimOrchestrationError::Shape)?;
     let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)
         .map_err(ClaimOrchestrationError::Shape)?;
     let input_len = emission_input_len(&claims, layers).map_err(ClaimOrchestrationError::Shape)?;
-    let n_fee_inputs = backing.fee_spend_count(
-        ctx.pruning_landed,
-        provable.iter().copied(),
-        handle.p_slot(),
-        ctx.reserved,
-        funding_limit,
-    )?;
     let fee = PLaneShape::new(
         PLaneLeg::Claim {
             emission_len: input_len,
             total_reward: claims.total_reward,
         },
-        InputCount::clamped(n_fee_inputs),
+        InputCount::clamped(PERSONA_SPENDS),
         layers,
     )
     .price(estimates)
@@ -460,22 +424,13 @@ async fn build_claim(
     // the shape it derives, so a direct message cannot skip it.
     hold_below_own_fee(&derived, &claims, fee.to_raw()).map_err(ClaimOrchestrationError::Shape)?;
 
-    // 4. Fee sweep through the designated backing (the Q11-excluding sole
-    //    fee entry), over the same provable set and spendability anchor —
-    //    the designation-event seal's mint: the source and the backing move
-    //    into the [`SweptFeeInputs`] witness together, and the item-6
-    //    same-tip check fires here, once. One sweep, at the claim's own fee.
-    let swept = backing.fee_sweep(
-        anchored.source.clone(),
-        ctx.pruning_landed,
-        provable.iter().copied(),
-        handle.p_slot(),
-        ctx.reserved,
-        super::backing_set::ClaimFee { fee, funding_limit },
-    )?;
+    // 4. The designation-event seal's mint: the source and the pair move
+    //    into the [`ClaimInputs`] witness together, and the item-6
+    //    same-tip check fires here, once.
+    let inputs = pair.seal(anchored.source.clone())?;
 
-    // 5. Every membership path against the one reference.
-    let assemble_inputs: Vec<AssembleInput> = swept
+    // 5. Both membership paths against the one reference.
+    let assemble_inputs: Vec<AssembleInput> = inputs
         .path_records()
         .map(crate::engine::ownership::p_assemble_input)
         .collect();
@@ -497,7 +452,7 @@ async fn build_claim(
         .paths()
         .map(|(_, path)| membership_path_from(path))
         .collect();
-    let operands = swept.with_paths(membership_paths)?;
+    let operands = inputs.with_paths(membership_paths)?;
 
     // 6. Hand the sealed operands to the actor (CB-2: derivation, proving,
     //    and signing stay inside it) and return the reply unbroadcast.
@@ -534,7 +489,7 @@ async fn build_claim(
 /// and the reference height every membership path in it was proved against.
 /// The seam seals that height on the pending record, whose end date it sets
 /// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). It is the backing path's
-/// reference too, so a claim that sweeps no fee inputs still has one.
+/// reference, and its other coin's.
 #[derive(Debug)]
 pub(crate) struct OrchestratedClaim {
     /// The actor's assembled, unbroadcast reply.

@@ -638,8 +638,9 @@ fn size_bound_defers_youngest_then_refuses() {
 }
 
 /// The §4 value gate at its exact boundary (`ENGINE_CADENCE_DRIVER.md`
-/// §4): a reward equal to the claim's own fee assembles; one atomic unit
-/// under, the whole set is held (`ValueDeferred` carries every
+/// §4): a reward one atomic unit above the claim's own fee assembles; a
+/// reward equal to it, which would leave a zero public reward output
+/// (CEN-J24), holds the whole set (`ValueDeferred` carries every
 /// `(epoch, reward)` pair, the reward and the fee). Same derived set + same
 /// fee ⇒ same verdict both calls — the inclusion decision is
 /// policy-deterministic (uniform across wallets), which is the §4
@@ -651,18 +652,19 @@ fn value_gate_holds_whole_set_below_its_own_fee() {
     let total: u64 = derived.claimable.iter().map(|c| c.reward).sum();
     assert!(total > 0, "fixture must carry non-zero rewards");
 
-    // At the fee: assembles (the fee is a minimum, not exceeded-by).
-    let at = assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, total).expect("at the fee");
-    assert_eq!(at.total_reward, total);
+    // One above the fee: assembles.
+    let above =
+        assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, total - 1).expect("above the fee");
+    assert_eq!(above.total_reward, total);
 
-    // One under: the whole set is held, pairs, reward and fee carried.
+    // At the fee: the whole set is held, pairs, reward and fee carried.
     let expected_pairs: Vec<(u64, u64)> = derived
         .claimable
         .iter()
         .map(|c| (c.settlement_epoch, c.reward))
         .collect();
     for _ in 0..2 {
-        match assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, total + 1) {
+        match assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, total) {
             Err(EmissionClaimError::ValueDeferred {
                 value_deferred,
                 total_reward,
@@ -670,7 +672,7 @@ fn value_gate_holds_whole_set_below_its_own_fee() {
             }) => {
                 assert_eq!(value_deferred, expected_pairs);
                 assert_eq!(total_reward, total);
-                assert_eq!(fee, total + 1);
+                assert_eq!(fee, total);
             }
             other => panic!("expected ValueDeferred, got {other:?}"),
         }
@@ -712,7 +714,7 @@ fn value_gate_judges_the_kept_set_after_sizing() {
     );
 
     // A fee the full set covers but the kept set does not: held, whole.
-    match assemble_claims(&derived, two, kept.total_reward + 1) {
+    match assemble_claims(&derived, two, kept.total_reward) {
         Err(EmissionClaimError::ValueDeferred {
             value_deferred,
             total_reward,
@@ -720,11 +722,11 @@ fn value_gate_judges_the_kept_set_after_sizing() {
         }) => {
             assert_eq!(value_deferred.len(), 3, "every candidate holds");
             assert_eq!(total_reward, kept.total_reward);
-            assert_eq!(fee, kept.total_reward + 1);
+            assert_eq!(fee, kept.total_reward);
         }
         other => panic!("expected ValueDeferred on the kept set, got {other:?}"),
     }
-    assert!(assemble_claims(&derived, two, kept.total_reward).is_ok());
+    assert!(assemble_claims(&derived, two, kept.total_reward - 1).is_ok());
 
     // Sizing first: no epoch fits, whatever the fee.
     assert!(matches!(

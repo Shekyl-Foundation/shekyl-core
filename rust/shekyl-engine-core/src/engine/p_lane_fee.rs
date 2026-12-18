@@ -110,11 +110,12 @@ pub(crate) enum PLaneLeg {
     },
     /// The emission claim beside its emission input of `emission_len` wire
     /// bytes ([`emission_input_len`](super::emission_claim::emission_input_len)),
-    /// minting `total_reward` on its loud vout beside its change.
+    /// minting `total_reward`: its loud vout pays the mint less the fee,
+    /// beside its change (`MARKET_STAKE_ENTRY.md` SL-D13).
     Claim {
         /// The emission input's wire length.
         emission_len: usize,
-        /// The amount the loud vout mints, written as a varint.
+        /// The mint; the loud vout writes it less the fee as a varint.
         total_reward: u64,
     },
 }
@@ -139,13 +140,13 @@ impl PLaneLeg {
     /// The leg's output count. A bond post and an exit split their value
     /// across the consensus minimum
     /// ([`split_across_minimum_outputs`](super::stake_engine::split_across_minimum_outputs));
-    /// a claim adds its loud vout to that change
-    /// ([`CLAIM_OUTPUTS`](super::emission_claim::CLAIM_OUTPUTS)).
+    /// a claim issues its loud vout and its change
+    /// ([`PERSONA_OUTPUTS`](shekyl_archival_retention::persona_shape::PERSONA_OUTPUTS)).
     pub(crate) fn outputs(self) -> OutputCount {
         OutputCount::clamped(match self {
             Self::Drain => shekyl_tx_weight::NonCoinbaseOutputs::FEWEST.get(),
             Self::BondPost { .. } | Self::Exit { .. } => shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS,
-            Self::Claim { .. } => super::emission_claim::CLAIM_OUTPUTS,
+            Self::Claim { .. } => shekyl_archival_retention::persona_shape::PERSONA_OUTPUTS,
         })
     }
 }
@@ -198,11 +199,15 @@ impl PLaneShape {
             ),
             PLaneLeg::BondPost { join_market_len } => Some(beside(join_market_len)),
             PLaneLeg::Exit { release_len } => Some(beside(release_len)),
+            // The loud vout writes the mint less the fee. A reward that
+            // does not exceed its fee is held by the value gate and never
+            // built, so its weight need only exist: it is read at zero.
             PLaneLeg::Claim {
                 emission_len,
                 total_reward,
             } => Some(
-                beside(emission_len) + shekyl_wire::varint::varint_len(total_reward)
+                beside(emission_len)
+                    + shekyl_wire::varint::varint_len(total_reward.saturating_sub(fee))
                     - shekyl_wire::varint::varint_len(0),
             ),
         }
@@ -344,14 +349,30 @@ pub(crate) fn join_market_input_len(
         .ok_or_else(|| BondAssemblyError::build("bond-post input", "does not encode"))
 }
 
+/// The cheapest bond a persona posts: a one-shard market bond, one bond
+/// floor (a CompleteTree bond is the tree bond, `MARKET_STAKE_ENTRY.md`
+/// ABS-D1). No shard request sizes it — shard assignment is its own
+/// unruled round — so its one shard is the widest id there is, and its
+/// input weighs at least what any one-shard post's does.
+///
+/// # Errors
+///
+/// [`BondAssemblyError`] if one shard is not a shard set (it always is).
+pub(crate) fn cheapest_bond() -> Result<HoldingsDescriptor, BondAssemblyError> {
+    let shard_ids = ShardSet::new(vec![u64::MAX])
+        .map_err(|e| BondAssemblyError::build("cheapest bond", format!("{e:?}")))?;
+    Ok(HoldingsDescriptor {
+        kind: HoldingsKind::ShardSetCompact,
+        shard_ids,
+    })
+}
+
 /// What a stake must carry for its persona to bond at all
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7, ruled 2026-11-27 and 2026-11-28): the
 /// cheapest bond, its post's fee and the exit's fee, both at today's rate on
 /// their own weight at `layers`.
 ///
-/// - **The cheapest bond** is one bond floor: a CompleteTree bond and a
-///   one-shard market bond both post it, and the CompleteTree input, which
-///   carries no shard ids, is the lighter of the two.
+/// - **The cheapest bond** is [`cheapest_bond`]: one bond floor.
 /// - **The post** spends the one output the stake's funding creates.
 /// - **The exit** is a `Release` of that bond. It sweeps every eligible `P`
 ///   record, and after the post those are the post's outputs, all change to
@@ -371,10 +392,7 @@ pub(crate) fn stake_requirement(
     estimates: ValidatedFeeEstimates,
     layers: ProofLayers,
 ) -> Result<AtomicUnits, BondPostFeeError> {
-    let cheapest = HoldingsDescriptor {
-        kind: HoldingsKind::CompleteTree,
-        shard_ids: ShardSet::empty(),
-    };
+    let cheapest = cheapest_bond().map_err(BondPostFeeError::Holdings)?;
     let bond = bond_floor(&cheapest, shekyl_archival_retention::archival_params());
     let post_leg = PLaneLeg::bond_post(&cheapest).map_err(BondPostFeeError::Holdings)?;
     let post = PLaneShape::new(post_leg, InputCount::clamped(1), layers)

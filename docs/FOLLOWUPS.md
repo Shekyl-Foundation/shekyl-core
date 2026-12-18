@@ -471,7 +471,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1 — EUP-5 G (FL-R13's round)
   - Target: pre-genesis
 
-- **Q11 zero-fee-input emission claim has no settlement evidence** (destitute mint-pays-fee; named blocker: accrual has no claim-match set).
   - Target: pre-genesis
 
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).

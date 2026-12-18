@@ -87,8 +87,10 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
 /// post splits its change across the consensus minimum of outputs
 /// (`AssembleBond`'s `amounts`), and the exit sweeps every eligible record,
 /// so the exit spends that many funding inputs. Bites against a term being
-/// dropped, the post being priced over a heavier bond, or the exit being
-/// priced over one funding input (Bugbot, #1570).
+/// dropped, the post being priced over a bond lighter than some one-shard
+/// post (a CompleteTree bond is the tree bond since ABS-D1, no longer the
+/// cheapest), or the exit being priced over one funding input (Bugbot,
+/// #1570).
 #[test]
 fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
     use super::{stake_requirement, PLaneLeg, PLaneShape};
@@ -96,14 +98,20 @@ fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
 
     let estimates = estimates(27_306);
     let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
-    let cheapest = HoldingsDescriptor {
-        kind: HoldingsKind::CompleteTree,
-        shard_ids: ShardSet::empty(),
-    };
+    let cheapest = super::cheapest_bond().expect("the cheapest bond");
     let one_shard = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![70_000]).expect("a shard set"),
     };
+    let tree = HoldingsDescriptor {
+        kind: HoldingsKind::CompleteTree,
+        shard_ids: ShardSet::empty(),
+    };
+    assert!(
+        shekyl_archival_retention::bond_floor(&tree, shekyl_archival_retention::archival_params())
+            > floor,
+        "a CompleteTree bond is the tree bond, dearer than one floor (ABS-D1)"
+    );
     let one = InputCount::clamped(1);
     let post_change = InputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
     let fee = |leg: PLaneLeg, funding: InputCount, layers: ProofLayers| {
@@ -129,12 +137,12 @@ fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
             "the exit over the post's change costs more than over one input at depth {depth}"
         );
         assert!(
-            post <= fee(
+            post >= fee(
                 PLaneLeg::bond_post(&one_shard).expect("a one-shard bond posts"),
                 one,
                 layers
             ),
-            "the CompleteTree post is the cheapest at depth {depth}"
+            "the widest-shard post bounds every one-shard post at depth {depth}"
         );
         if let Some(shallower) = previous {
             assert!(

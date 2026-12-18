@@ -1382,7 +1382,7 @@ mod emission_claim_assembly {
     use crate::engine::bond_assembly::SpentRecordsDurablyPruned;
     use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
     use crate::engine::emission_claim::test_fixtures::{snapshot, source_with};
-    use crate::engine::emission_claim::{derive_claimable_epochs, size_claims, EmissionClaimError};
+    use crate::engine::emission_claim::{derive_claimable_epochs, size_claims};
     use crate::engine::emission_source::EmissionClaimSource;
     use crate::engine::fee_policy::ValidatedFeeEstimates;
     use crate::engine::stake_engine::helpers::derive_spend_parts;
@@ -1399,31 +1399,31 @@ mod emission_claim_assembly {
         source_with(10, vec![], vec![snapshot(4), snapshot(5)])
     }
 
-    /// The differential's shape, built once for both tests here: two real
-    /// P-paid outputs in ONE leaf chunk — the backing (rung-2 lineage) and
-    /// the fee spend (rung 3) — under one depth-consistent single-path
-    /// synthetic tree shared by both proofs, plus the fee and the
-    /// claimable source. [`Self::operands`] seals it the only way there
-    /// is; the byte-identity test reads the same records through the
-    /// driver's seam instead.
+    /// The differential's shape, built once for both tests here: the
+    /// persona's two coins (`MARKET_STAKE_ENTRY.md` SL-D13) — two real
+    /// P-paid outputs of one post, rung 2, in ONE leaf chunk — under one
+    /// depth-consistent single-path synthetic tree shared by both proofs,
+    /// plus the claimable source. The backing is the later output (gindex
+    /// 22). [`Self::operands`] seals it the only way there is; the
+    /// byte-identity test reads the same records through the driver's seam
+    /// instead.
     struct DifferentialShape {
         keys: ArchivalPKeys,
         source: EmissionClaimSource,
         backing_record: PFundingOutputRecord,
-        fee_record: PFundingOutputRecord,
+        other_record: PFundingOutputRecord,
         path: WidePath,
         tree_ctx: TreeContext,
-        fee: u64,
     }
 
     impl DifferentialShape {
         fn build() -> Self {
             let keys = derive_bundle(0);
+            let (other_record, other_leaf) =
+                constructed_record(&keys, 11, 5, 90_000, 0, MintLineageOutput::BondPostChange);
             let (backing_record, backing_leaf) =
-                constructed_record(&keys, 11, 5, 750_000, 0, MintLineageOutput::BondPostChange);
-            let (fee_record, fee_leaf) =
-                constructed_record(&keys, 22, 6, 90_000, 1, MintLineageOutput::ExternalTransfer);
-            let leaf_chunk = vec![backing_leaf, fee_leaf];
+                constructed_record(&keys, 22, 5, 750_000, 1, MintLineageOutput::BondPostChange);
+            let leaf_chunk = vec![other_leaf, backing_leaf];
             // Depth 2 — the wire encoder's spendable minimum (`fcmp_layers >=
             // 2`); the synthetic single-path tree is depth-consistent at any
             // depth.
@@ -1433,14 +1433,13 @@ mod emission_claim_assembly {
                 keys,
                 source: claimable_source(),
                 backing_record,
-                fee_record,
+                other_record,
                 path,
                 tree_ctx: TreeContext {
                     reference_block: BlockHash::from_bytes([7u8; 32]),
                     tree_root,
                     tree_depth: depth,
                 },
-                fee: 10_000,
             }
         }
 
@@ -1456,71 +1455,27 @@ mod emission_claim_assembly {
             .expect("a monotone band")
         }
 
-        /// Learn the claim's own fee from the actor's refusal of a swept fee
-        /// that is not that own fee. Nothing is proved on that send
-        /// ([`EmissionClaimError::FeeNotTheClaimsOwn`]). Production prices
-        /// the fee before it sweeps, so it does not take this round trip.
-        async fn priced(mut self, handle: &StakeEngineHandle) -> Self {
-            let h = handle
-                .mint_handle(PSlot::from_raw(0))
-                .await
-                .expect("slot 0 held");
-            match handle
-                .assemble_emission_claim(AssembleEmissionClaim {
-                    handle: h,
-                    operands: self.operands(),
-                    tree_ctx: self.tree_ctx.clone(),
-                    estimates: Self::estimates(),
-                    tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
-                })
-                .await
-            {
-                Err(StakeEngineError::EmissionClaim(EmissionClaimError::FeeNotTheClaimsOwn {
-                    swept,
-                    own,
-                })) => {
-                    assert_eq!(swept, self.fee, "the refusal names the swept fee");
-                    self.fee = own;
-                }
-                other => panic!("the first send is refused with the claim's own fee: {other:?}"),
-            }
-            self
-        }
-
         /// Mint the sealed operands through the ONLY route there is:
-        /// designate the backing at the source's tip, sweep the fee inputs
-        /// against it (the Q11 exclusion and the item-6 same-tip check
-        /// fire in the mint, exercised by the `backing_set.rs` KATs), then
-        /// zip the assembled paths in. Both leaves share the single
-        /// synthetic path, so every witness record gets the same path
-        /// data.
+        /// designate the pair at the source's tip, seal it with the source
+        /// (the item-6 same-tip check fires in the mint, exercised by the
+        /// `backing_set.rs` KATs), then zip the assembled paths in. Both
+        /// leaves share the single synthetic path, so each coin gets the
+        /// same path data.
         fn operands(&self) -> ClaimOperands {
-            let tip = self.source.chain_height.to_raw() - 1;
-            let records = [self.backing_record.clone(), self.fee_record.clone()];
-            let swept = BackingSet::from_spendable(
-                std::slice::from_ref(&self.backing_record),
-                PSlot::from_raw(0),
-                BlockHeight::from_raw(tip),
-                BlockHeight::from_raw(0),
-            )
-            .designate_backing()
-            .expect("the rung-2 record designates")
-            .fee_sweep(
-                self.source.clone(),
-                &SpentRecordsDurablyPruned::for_test(),
-                &records,
-                PSlot::from_raw(0),
-                &Default::default(),
-                crate::engine::backing_set::ClaimFee {
-                    fee: AtomicUnits::from_raw(self.fee),
-                    funding_limit: crate::engine::bond_assembly::FundingSpendLimit::CAP,
-                },
-            )
-            .expect("the fee sweep mints the sealed witness");
-            let paths: Vec<WidePath> = swept.path_records().map(|_| self.path.clone()).collect();
-            swept
-                .with_paths(paths)
-                .expect("one path per witness record")
+            let tip = BlockHeight::from_raw(self.source.chain_height.to_raw() - 1);
+            let records = [self.other_record.clone(), self.backing_record.clone()];
+            let inputs =
+                BackingSet::of_persona(&records, PSlot::from_raw(0), tip, BlockHeight::from_raw(0))
+                    .designate_pair(
+                        &SpentRecordsDurablyPruned::for_test(),
+                        &Default::default(),
+                        tip,
+                    )
+                    .expect("the two rung-2 coins are the pair")
+                    .seal(self.source.clone())
+                    .expect("one tip");
+            let paths: Vec<WidePath> = inputs.path_records().map(|_| self.path.clone()).collect();
+            inputs.with_paths(paths).expect("one path per coin")
         }
 
         /// One record as the driver's seam sees it: the tx-builder
@@ -1534,8 +1489,8 @@ mod emission_claim_assembly {
     }
 
     /// The end-to-end daemon-side differential. Assembly runs over a
-    /// depth-consistent synthetic tree with two REAL P-paid outputs
-    /// (backing + fee spend); every check below then re-derives the
+    /// depth-consistent synthetic tree with the persona's two REAL P-paid
+    /// coins, both spent, the backing proved; every check below then re-derives the
     /// daemon's operands from the produced BYTES:
     ///
     /// 1. **Index pin** — `classify_archival_tx` finds the emission vin
@@ -1552,7 +1507,8 @@ mod emission_claim_assembly {
     ///    carries the same key.
     /// 4. **Reward-commit rule** — non-zero WIRE amounts in vout order,
     ///    commitments from the tx's outPk (never the builder's copy),
-    ///    exactly one loud vout carrying `total_reward`.
+    ///    exactly one loud vout carrying `total_reward` less the fee
+    ///    (SL-D13: the claim pays its fee from the mint).
     /// 5. **Claims leg** — `self_check_claims` (the landed economics
     ///    verifier) over the parsed vin and the paired source.
     #[tokio::test(flavor = "multi_thread")]
@@ -1562,25 +1518,21 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build().priced(&handle).await;
+        let shape = DifferentialShape::build();
         let DifferentialShape {
             keys,
             source,
             tree_ctx,
-            fee,
             ..
         } = &shape;
-        let backing_gindex = shape.backing_record.gindex;
         let (tree_root, depth) = (tree_ctx.tree_root, tree_ctx.tree_depth);
-        let fee = *fee;
 
         let reply = handle
             .assemble_emission_claim(AssembleEmissionClaim {
                 handle: h,
                 operands: shape.operands(),
                 tree_ctx: tree_ctx.clone(),
-                // Priced at the lowest rate, the fee settled on the claim's
-                // own by `priced`.
+                // Priced at the lowest rate, on the claim's own weight.
                 estimates: DifferentialShape::estimates(),
                 tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
             })
@@ -1590,10 +1542,16 @@ mod emission_claim_assembly {
         assert!(reply.total_reward > 0, "fixture epochs carry a real reward");
         assert_eq!(reply.claimed_epochs, vec![4, 5]);
         assert!(reply.size_deferred.is_empty());
-        // Q11 surface: only the fee spend is reserved — the backing is
-        // consumed as backing, never as a fee input.
-        assert_eq!(reply.fee_gindexes, vec![GlobalOutputIndex::from_raw(22)]);
-        assert!(!reply.fee_gindexes.contains(&backing_gindex));
+        // The reservation is the persona's two coins, the backing included.
+        let mut spent = reply.spent_gindexes.clone();
+        spent.sort_unstable();
+        assert_eq!(
+            spent,
+            vec![
+                GlobalOutputIndex::from_raw(11),
+                GlobalOutputIndex::from_raw(22)
+            ]
+        );
 
         // ── Everything below recomputes from the wire BYTES. ──────────
         let mut cursor: &[u8] = reply.bound_tx.bytes();
@@ -1614,7 +1572,7 @@ mod emission_claim_assembly {
             .iter()
             .filter(|i| matches!(i, Input::ToKey { .. }))
             .count();
-        assert_eq!(to_key_count, 1, "one fee spend");
+        assert_eq!(to_key_count, 2, "the persona's two coins");
         let emission_index = tx
             .prefix
             .inputs
@@ -1659,7 +1617,8 @@ mod emission_claim_assembly {
         else {
             panic!("emission claim is an Fcmp ct");
         };
-        assert_eq!(*wire_fee, fee);
+        let fee = *wire_fee;
+        assert!(fee > 0, "the claim pays a fee");
         assert_eq!(pqc_auths.len(), tx.prefix.inputs.len());
         assert_eq!(
             pqc_auths[emission_index].hybrid_public_key, vin.p_pubkey,
@@ -1680,7 +1639,11 @@ mod emission_claim_assembly {
             })
             .collect();
         assert_eq!(reward_commits.len(), 1, "exactly one loud vout");
-        assert_eq!(reward_commits[0].amount_plain, reply.total_reward);
+        assert_eq!(
+            reward_commits[0].amount_plain,
+            reply.total_reward - fee,
+            "the loud vout pays the mint less the fee"
+        );
         let vout_reward_sum: u64 = reward_commits.iter().map(|c| c.amount_plain).sum();
 
         // (2) The erase rule: tx_signable is framed over the prefix with the
@@ -1713,7 +1676,7 @@ mod emission_claim_assembly {
             .expect("backing leg verifies against the erase-rule message");
         emission_vin_verify_auth(&vin, &reward_commits, &tx_signable, &net)
             .expect("both auth legs verify against the erase-rule message");
-        self_check_claims(source, &vin, vout_reward_sum, 0)
+        self_check_claims(source, &vin, vout_reward_sum, fee)
             .expect("claims leg verifies against the paired source");
     }
 
@@ -1723,7 +1686,7 @@ mod emission_claim_assembly {
     ///
     /// Each is a fresh draw inside a prover: the membership-only proof and
     /// its rerandomized `C~`; the two hybrid auths and every `pqc_auths`
-    /// signature (ML-DSA-65 signs hedged); the Bulletproof+; the fee
+    /// signature (ML-DSA-65 signs hedged); the Bulletproof+; the two
     /// spends' FCMP and their pseudo-outs. Nothing else in the transaction
     /// is drawn: the tx key is fixed by the test, and everything downstream
     /// of it (output keys, KEM ciphertexts, leaf entries, masks and so the
@@ -1731,6 +1694,15 @@ mod emission_claim_assembly {
     struct Normalized {
         tx: Transaction,
         vin: ArchivalRewardEmissionVin,
+    }
+
+    /// The fee a claim's bytes pay.
+    fn wire_fee(bytes: &[u8]) -> u64 {
+        let tx = Transaction::from_bytes(bytes).expect("the claim parses");
+        let Ct::Fcmp { fee, .. } = tx.ct else {
+            panic!("an emission claim is a full Fcmp ct");
+        };
+        fee
     }
 
     fn normalized(bytes: &[u8]) -> Normalized {
@@ -1796,7 +1768,7 @@ mod emission_claim_assembly {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let shape = DifferentialShape::build().priced(&handle).await;
+        let shape = DifferentialShape::build();
         // One key, pinned, so the two assemblies share it.
         const TX_KEY: [u8; 32] = [0x5cu8; 32];
 
@@ -1815,7 +1787,8 @@ mod emission_claim_assembly {
         // The driver's claim over the same records, the same terms the
         // handler derived (the claims leg is the handler's own
         // `derive_claimable_epochs` → `size_claims`; the driver
-        // takes the terms as given), the same fee, tree and key.
+        // takes the terms as given), the fee the handler priced, the same
+        // tree and key.
         let derived = derive_claimable_epochs(&shape.source).expect("epochs 4 and 5 derive");
         let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)
             .expect("the differential's claims assemble");
@@ -1824,14 +1797,14 @@ mod emission_claim_assembly {
             &shape.keys,
             &shekyl_crypto_pq::TxKey::seeded(TX_KEY),
             shape.spend_input(&shape.backing_record),
-            shape.spend_input(&shape.fee_record),
+            shape.spend_input(&shape.other_record),
             ClaimTerms {
                 holdings: claims.holdings,
                 settlement_epochs: claims.settlement_epochs,
                 work_claim: claims.work_claim,
                 reward_amount_plain: claims.reward_amount_plain,
             },
-            shape.fee,
+            wire_fee(reply.bound_tx.bytes()),
             // The id the actor under test was spawned with (`test_fixtures`).
             &shekyl_network::HARNESS_NETWORK_ID,
             &shape.tree_ctx,
@@ -1899,7 +1872,7 @@ mod emission_claim_assembly {
             &shape.source,
             &drivers.vin,
             drivers.reward_commits[0].amount_plain,
-            0,
+            wire_fee(&drivers.bytes),
         )
         .expect("the driver's claims leg verifies against the paired source");
         full.validate()
@@ -2338,7 +2311,7 @@ mod drain_assembly_shape {
 mod bond_post_weight {
     use super::*;
 
-    use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
+    use shekyl_archival_retention::HoldingsDescriptor;
     use shekyl_engine_state::pscan_state::MintLineageOutput;
 
     use crate::engine::bond_assembly::BondAssemblyError;
@@ -2352,13 +2325,10 @@ mod bond_post_weight {
     const BOND_FUNDING_INPUTS: usize = 2;
     const BOND_FUNDING_DEPTH: u8 = 2;
 
-    /// The cheapest bond: a CompleteTree bond, whose input carries no shard
-    /// ids.
-    fn complete_tree() -> HoldingsDescriptor {
-        HoldingsDescriptor {
-            kind: HoldingsKind::CompleteTree,
-            shard_ids: ShardSet::empty(),
-        }
+    /// The cheapest bond: a one-shard market bond at one bond floor
+    /// (ABS-D1 made a CompleteTree bond the tree bond).
+    fn cheapest() -> HoldingsDescriptor {
+        crate::engine::p_lane_fee::cheapest_bond().expect("the cheapest bond")
     }
 
     /// [`BOND_FUNDING_INPUTS`] REAL funding inputs of persona 0, in one
@@ -2404,7 +2374,7 @@ mod bond_post_weight {
         let fee = AtomicUnits::from_raw(10_000);
         let (funding, tree_ctx) = bond_funding(1_000_000);
         let layers = shekyl_tx_weight::ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth");
-        let leg = PLaneLeg::bond_post(&complete_tree()).expect("the cheapest bond posts");
+        let leg = PLaneLeg::bond_post(&cheapest()).expect("the cheapest bond posts");
         let post_over = |inputs: usize| {
             PLaneShape::new(leg, shekyl_tx_weight::InputCount::clamped(inputs), layers)
         };
@@ -2413,7 +2383,7 @@ mod bond_post_weight {
             .assemble_bond(
                 h,
                 PersistedBondTicket::__test_only_forge(PSlot::from_raw(0)),
-                FilledHoldings::__test_only_forge(complete_tree()),
+                FilledHoldings::__test_only_forge(cheapest()),
                 funding,
                 tree_ctx,
                 PricedShape::at_fee(lighter, fee),

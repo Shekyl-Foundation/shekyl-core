@@ -807,7 +807,7 @@ fn driver_with_reservations() -> (TestDriver, std::sync::Arc<MemStore>) {
             PendingEmissionClaim {
                 persona: persona(1),
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -989,7 +989,7 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
             PendingEmissionClaim {
                 persona: p,
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -1120,7 +1120,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
             PendingEmissionClaim {
                 persona: p,
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,

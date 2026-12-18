@@ -1508,7 +1508,7 @@
                     }
                   },
                   {
-                    "name": "fee_gindexes",
+                    "name": "spent_gindexes",
                     "ty": {
                       "name": "Vec<T>",
                       "ty": {
