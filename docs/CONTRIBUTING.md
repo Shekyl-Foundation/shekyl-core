@@ -120,7 +120,7 @@ remove contributors who repeatedly disrupt the project or ignore its process.
 Shekyl is free software under the BSD 3-Clause License; the full text is in
 [`LICENSE`](../LICENSE). It is provided without any warranty. All contributions
 are made under this license. There is no copyright-assignment process;
-contributors retain copyright in their own patches, owned collectively by the project's contributors.
+contributors retain copyright in their own patches.
 
 Copyright (c) 2024-2026, The Shekyl Foundation
 
