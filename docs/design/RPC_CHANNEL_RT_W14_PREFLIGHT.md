@@ -232,7 +232,12 @@ each network gets its own (ruled 2026-12-10):
   writable only by its own network's account, Administrators and SYSTEM.
   The daemon checks its own subkey; `RendezvousKey::check`'s rule is
   unchanged, applied per subkey. No installer amends an existing key's
-  DACL.
+  DACL. An install keeps an existing `Rendezvous` key whose owner,
+  protection and entries are the installer's, whatever its auto-inherit
+  flag and the order of its allow entries, and refuses any other, naming
+  the subkeys that deleting it would take: each of those networks' services
+  is then removed and installed again, since the daemon never creates its
+  subkey (Rick, 2026-12-18).
 
 On Linux and macOS one `shekyl` account runs every network, so the same
 cross-network reach exists there. Splitting the Unix accounts is not in
