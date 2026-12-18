@@ -3,14 +3,17 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Async producer task spawned by [`crate::engine::Engine::start_refresh`].
+//! Async producer task spawned by
+//! [`crate::engine::Engine::spawn_refresh_producer`].
 
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+use std::sync::Arc;
+
 use super::{
     membership_rebuilding, summarize, MergeRetry, RefreshOptions, RefreshPhase, RefreshProgress,
-    RefreshSummary, SlotGuard,
+    ScannedChunk, SlotGuard,
 };
 use crate::engine::diagnostics::TracingDiagnosticSink;
 use crate::engine::error::RefreshError;
@@ -24,7 +27,7 @@ use crate::engine::Engine;
 /// between sites.
 fn complete_cancelled(
     progress: &tokio::sync::watch::Sender<RefreshProgress>,
-    completion: tokio::sync::oneshot::Sender<Result<RefreshSummary, RefreshError>>,
+    completion: tokio::sync::oneshot::Sender<Result<ScannedChunk, RefreshError>>,
 ) {
     let mut terminal = *progress.borrow();
     terminal.phase = RefreshPhase::Cancelled;
@@ -34,11 +37,11 @@ fn complete_cancelled(
 
 /// Producer task entry point.
 ///
-/// Spawned by [`Engine::start_refresh`]. Drives the snapshot-merge
-/// loop end-to-end: fetch tip, snapshot, scan (without holding the
-/// engine lock), merge under write lock, retry on
-/// `ConcurrentMutation` until `opts.max_retries` is reached, and
-/// publish a terminal result on `completion`.
+/// Spawned by [`Engine::spawn_refresh_producer`]. One produce and one merge:
+/// snapshot, scan (without holding the engine lock), merge, retry on
+/// `ConcurrentMutation` until `opts.max_retries` is reached, and publish
+/// that one chunk on `completion`. A pass of many chunks is the sync
+/// leg's (`engine/cadence/sync.rs`), which saves between them.
 ///
 /// ## Parameters
 ///
@@ -47,7 +50,7 @@ fn complete_cancelled(
 ///   across the network-bound scan, then re-acquires the write
 ///   lock for the merge. Stage 4 replaces this with actor message
 ///   passing.
-/// - `opts`: the same `RefreshOptions` `start_refresh` was called
+/// - `opts`: the same `RefreshOptions` the spawn was called
 ///   with. Carries `max_retries` for the snapshot-race retry
 ///   budget.
 /// - `cancel`: cooperative cancel token; observed at every batch
@@ -63,16 +66,16 @@ fn complete_cancelled(
 ///   the slot stays claimed for the **full lifetime** of this
 ///   function, including post-`completion.send(...)` wind-down.
 ///   When the function returns (success, error, or cancellation),
-///   the guard drops and releases the engine's `RefreshSlot` flag.
-///   This is the mechanism that ensures single-flight semantics:
-///   the slot stays claimed until the task exits, so a racing
-///   `start_refresh` returns `AlreadyRunning` even during cancel-
-///   then-cleanup wind-down. The `_` prefix is the standard Rust
+///   its share of the guard drops; the last one releases the engine's
+///   `RefreshSlot` flag. This is the mechanism that ensures
+///   single-flight semantics: the slot stays claimed until the task
+///   exits, so a racing claim reads `AlreadyRunning` even during
+///   cancel-then-cleanup wind-down. The `_` prefix is the standard Rust
 ///   idiom for "RAII guard, intentionally unused in the function
 ///   body but held for `Drop` semantics."
 ///
 /// Drive the asynchronous snapshot–scan–merge–retry loop on behalf of
-/// [`Engine::start_refresh`].
+/// [`Engine::spawn_refresh_producer`].
 ///
 /// # Locking topology
 ///
@@ -94,13 +97,14 @@ fn complete_cancelled(
 /// # `_slot_guard`
 ///
 /// The [`SlotGuard`] returned by [`RefreshSlot::try_claim`](crate::engine::refresh_slot::RefreshSlot::try_claim) in
-/// [`Engine::start_refresh`] is moved into this task and held by name
-/// for the task's entire body. Its [`Drop`] impl flips the
+/// the spawning caller is shared with this task and held by name
+/// for the task's entire body. Its [`Drop`] impl, run by the last
+/// holder (the sync leg keeps one for its whole pass), flips the
 /// `refresh_slot` flag back to `false`, releasing single-flight
 /// exclusion. Releasing on task exit (rather than on
 /// [`RefreshHandle::drop`](crate::engine::refresh::RefreshHandle::drop)) is what guarantees a fresh
-/// [`Engine::start_refresh`] cannot observe `AlreadyRunning` after a
-/// cancelled handle is dropped but before the producer task has
+/// refresh cannot claim the slot after a cancelled handle is dropped
+/// but before the producer task has
 /// actually noticed the cancellation and unwound — which would race
 /// the task against the next refresh on the same engine. The
 /// underscore prefix is a deliberate signal that the binding is held
@@ -157,8 +161,8 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
     opts: RefreshOptions,
     cancel: CancellationToken,
     progress: tokio::sync::watch::Sender<RefreshProgress>,
-    completion: tokio::sync::oneshot::Sender<Result<RefreshSummary, RefreshError>>,
-    _slot_guard: SlotGuard,
+    completion: tokio::sync::oneshot::Sender<Result<ScannedChunk, RefreshError>>,
+    _slot_guard: Arc<SlotGuard>,
 ) where
     S: EngineSignerKind + Send + Sync + 'static,
     E: crate::engine::traits::EconomicsEngine,
@@ -264,6 +268,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         // §"Cancellation discipline"). The orchestrator owns
         // checkpoints 1 (top-of-attempt, above) and the pre-merge
         // checkpoint (below).
+        let scan_started = std::time::Instant::now();
         let produced = refresh
             .produce_scan_result(
                 snapshot,
@@ -295,6 +300,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         };
 
         let summary = summarize(&result, retry.attempt_nz());
+        let scanned_in = scan_started.elapsed();
 
         // Pending-incoming ("you have received") display summary for this
         // attempt (CT-5 §3.2.1 D3). Detection is decoupled from
@@ -408,6 +414,7 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
         // to the tree between its rollback and its first fold
         // (`engine/ownership.rs`). That read opens the persona's scan seal —
         // one small synchronous file read, the only I/O this guard spans.
+        let ingest_started = std::time::Instant::now();
         let (curve_tree, daemon, owned) = {
             let g = engine_arc.read().await;
             (
@@ -439,10 +446,13 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
             return;
         }
 
+        let ingested_in = ingest_started.elapsed();
+        let merge_started = std::time::Instant::now();
         let merge = {
             let g = engine_arc.read().await;
             g.apply_scan_result(result)
         };
+        let merged_in = merge_started.elapsed();
 
         match merge {
             Ok(()) => {
@@ -466,7 +476,14 @@ pub(crate) async fn run_refresh_task<S, D: DaemonEngine, E, R, P>(
                     pending_incoming_atomic_units,
                     rebuilding_membership: false,
                 });
-                _ = completion.send(Ok(summary));
+                // One produce, one merge. The sync leg saves, decides whether
+                // another chunk runs, and logs the four stage times together.
+                _ = completion.send(Ok(ScannedChunk {
+                    summary,
+                    scan: scanned_in,
+                    ingest: ingested_in,
+                    merge: merged_in,
+                }));
                 return;
             }
             Err(RefreshError::ConcurrentMutation { expected, result }) => {

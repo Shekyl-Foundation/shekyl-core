@@ -54,6 +54,7 @@ async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
     let alarms = Arc::new(OperatorAlarms::new());
     let legs = production_legs(
         Arc::downgrade(&arc),
+        &arc.read().await.scanner.port().clone(),
         &crate::TorFile::discover(),
         &slot,
         &alarms,
@@ -145,6 +146,7 @@ async fn serving_liveness_leg_follows_the_serving_slot_between_ticks() {
     let alarms = Arc::new(OperatorAlarms::new());
     let legs = production_legs(
         Arc::downgrade(&arc),
+        &arc.read().await.scanner.port().clone(),
         &crate::TorFile::discover(),
         &slot,
         &alarms,
@@ -228,6 +230,7 @@ async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
     let alarms = Arc::new(OperatorAlarms::new());
     let legs = production_legs(
         Arc::downgrade(&arc),
+        &arc.read().await.scanner.port().clone(),
         &crate::TorFile::discover(),
         &slot,
         &alarms,
@@ -301,6 +304,7 @@ async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_en
     let alarms = Arc::new(OperatorAlarms::new());
     let legs = production_legs(
         Arc::downgrade(&arc),
+        &arc.read().await.scanner.port().clone(),
         &crate::TorFile::discover(),
         &slot,
         &alarms,
@@ -373,6 +377,7 @@ async fn serving_liveness_leg_ends_a_stopped_persona_still_on_the_slot() {
     let alarms = Arc::new(OperatorAlarms::new());
     let legs = production_legs(
         Arc::downgrade(&arc),
+        &arc.read().await.scanner.port().clone(),
         &crate::TorFile::discover(),
         &slot,
         &alarms,

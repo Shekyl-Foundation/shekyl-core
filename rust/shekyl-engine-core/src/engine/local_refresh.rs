@@ -540,7 +540,7 @@ impl RefreshEngine for LocalRefresh {
         &self,
         snapshot: LedgerSnapshot,
         daemon: &D,
-        _opts: RefreshOptions,
+        opts: RefreshOptions,
         cancel: CancellationToken,
         progress: watch::Sender<RefreshProgress>,
         diagnostics: &dyn DiagnosticSink,
@@ -597,7 +597,17 @@ impl RefreshEngine for LocalRefresh {
             let scan_start = snapshot
                 .next_scan_height()
                 .ok_or(LocalRefreshError::Internal)?;
-            let scan_end = chain_tip.next_height();
+            // `chunk` is the most this produce scans. The sync leg sets one
+            // chunk and saves before the next produce, so a scan never runs
+            // further than a chunk ahead of what the wallet has saved.
+            // `None` scans to the node's tip: one produce, the caller's.
+            let tip = chain_tip.next_height();
+            let scan_end = match opts.chunk {
+                Some(chunk) => scan_start
+                    .checked_add(chunk)
+                    .map_or(tip, |chunk_end| chunk_end.min(tip)),
+                None => tip,
+            };
             if !chain_tip.has_block(scan_start) {
                 let parent_hash = parent_hash_for_start(&snapshot, scan_start);
                 return Ok(ScanResult::empty_at(scan_start, parent_hash));

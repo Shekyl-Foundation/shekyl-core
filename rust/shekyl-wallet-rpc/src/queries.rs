@@ -23,7 +23,7 @@ use crate::project::{
     outgoing_transfer_view, parse_lookup_id, transfer_state, transfer_view, TransferLookupId,
     LOOKUP_ID_GRAMMAR,
 };
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     capability_mode_str, GetHeightResult, GetPrimaryAddressResult, GetTransferByIdResult,
     GetTransfersResult, GetWalletInfoResult, ReceiveAttributionFilter, TransferDirection,
@@ -186,12 +186,12 @@ struct GetTransferByIdParams {
 }
 
 pub(crate) async fn get_balance(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "get_balance")?;
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
     // The engine owns the snapshot-then-read choreography and the
     // degrade/loud split (`StakeFacade::balance_snapshot_with`): an unreadable
     // staking seal degrades to absent staking fields, a corrupt total fails
@@ -255,15 +255,15 @@ pub(crate) async fn get_wallet_info(
         // stay coherent with the balance summary under ONE ledger guard.
         let snapshot = tokio::task::block_in_place(|| {
             engine.stake().balance_snapshot_with(|wallet| {
-                let wallet_height = crate::project::wallet_height(&wallet.ledger);
+                let position = engine.wallet_position(&wallet.ledger);
                 let restore_height = i64::try_from(wallet.sync_state.restore_from_height.to_raw())
                     .unwrap_or(i64::MAX);
-                (wallet_height, restore_height)
+                (position, restore_height)
             })
         })
         .map_err(crate::staking::map_balance_view)?;
-        let (wallet_height, restore_height) = snapshot.extra;
-        let wallet_height = wallet_height?;
+        let (position, restore_height) = snapshot.extra;
+        let wallet_height = crate::project::wallet_height(position)?;
         let staking_view = snapshot.staking;
 
         let address = engine
@@ -318,8 +318,8 @@ pub(crate) async fn get_wallet_info(
 }
 
 pub(crate) async fn get_transfers(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let filters: GetTransfersParams = parse_optional_object(params, "get_transfers")?;
     let since = match filters.since_height {
@@ -329,8 +329,8 @@ pub(crate) async fn get_transfers(
         })?),
     };
 
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
     let ledger = engine.ledger();
 
     let transfers = collect_transfers(
@@ -347,8 +347,8 @@ pub(crate) async fn get_transfers(
 }
 
 pub(crate) async fn get_transfer_by_id(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: GetTransferByIdParams = parse_required_object(params, "get_transfer_by_id")?;
 
@@ -359,8 +359,8 @@ pub(crate) async fn get_transfer_by_id(
     let lookup = parse_lookup_id(&p.id)
         .ok_or_else(|| WalletRpcError::InvalidParams(LOOKUP_ID_GRAMMAR.to_owned()))?;
 
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
     let ledger = engine.ledger();
 
     let transfer = match lookup {
@@ -400,7 +400,8 @@ pub(crate) async fn get_height(
     let shared = require_open_engine(tenants).await?;
     let (wallet_height, daemon) = {
         let engine = shared.read().await;
-        let wallet_height = crate::project::wallet_height(&engine.ledger().ledger)?;
+        let wallet_height =
+            crate::project::wallet_height(engine.wallet_position(&engine.ledger().ledger))?;
         (wallet_height, engine.daemon().clone())
     };
 

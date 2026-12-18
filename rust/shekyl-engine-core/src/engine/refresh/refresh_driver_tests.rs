@@ -222,7 +222,10 @@ fn smoke_single_attempt_returns_summary() {
 #[test]
 fn concurrent_mutation_retry_succeeds_after_two_races() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 8 };
+    let opts = RefreshOptions {
+        max_retries: 8,
+        ..RefreshOptions::default()
+    };
 
     // `drain` pops from the back; storing attempts in reverse
     // order lets attempt 1 surface first. Vec layout: index 0 =
@@ -254,7 +257,10 @@ fn concurrent_mutation_retry_succeeds_after_two_races() {
 #[test]
 fn retry_budget_exhausted_returns_last_concurrent_mutation() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 2 };
+    let opts = RefreshOptions {
+        max_retries: 2,
+        ..RefreshOptions::default()
+    };
 
     let observed_attempts: RefCell<Vec<u32>> = RefCell::new(Vec::new());
     let err = fix
@@ -297,7 +303,10 @@ fn retry_budget_exhausted_returns_last_concurrent_mutation() {
 #[test]
 fn malformed_scan_result_is_not_retried() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 8 };
+    let opts = RefreshOptions {
+        max_retries: 8,
+        ..RefreshOptions::default()
+    };
 
     let observed_attempts: RefCell<u32> = RefCell::new(0);
     let err = fix
@@ -325,7 +334,10 @@ fn malformed_scan_result_is_not_retried() {
 #[test]
 fn producer_io_error_propagates_immediately() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 8 };
+    let opts = RefreshOptions {
+        max_retries: 8,
+        ..RefreshOptions::default()
+    };
 
     let observed_attempts: RefCell<u32> = RefCell::new(0);
     let err = fix
@@ -374,7 +386,10 @@ fn producer_cancelled_propagates() {
 #[test]
 fn max_retries_zero_runs_exactly_one_attempt() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 0 };
+    let opts = RefreshOptions {
+        max_retries: 0,
+        ..RefreshOptions::default()
+    };
 
     let observed_attempts: RefCell<u32> = RefCell::new(0);
     let err = fix
@@ -410,7 +425,10 @@ fn max_retries_zero_runs_exactly_one_attempt() {
 #[test]
 fn snapshot_is_refreshed_between_retries() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 4 };
+    let opts = RefreshOptions {
+        max_retries: 4,
+        ..RefreshOptions::default()
+    };
 
     let snapshots_seen: RefCell<Vec<Option<shekyl_types::BlockHeight>>> = RefCell::new(Vec::new());
     let attempt_counter: RefCell<u32> = RefCell::new(0);
@@ -448,7 +466,10 @@ fn snapshot_is_refreshed_between_retries() {
 #[test]
 fn production_refresh_against_unreachable_daemon_returns_io_daemon() {
     let fix = make_wallet();
-    let opts = RefreshOptions { max_retries: 0 };
+    let opts = RefreshOptions {
+        max_retries: 0,
+        ..RefreshOptions::default()
+    };
     // Same runtime that built the daemon's RPC client; running on
     // a different runtime would hang because hyper's connection
     // pool tasks live on the constructing runtime.

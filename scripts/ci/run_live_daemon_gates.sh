@@ -362,6 +362,16 @@ ARMED=(
 #     discard removed from `first_stake`'s `persist_bond_record` arm: one
 #     reservation still held.
 ARMED_SLOW=(
+  # The wallet's sync leg (ENGINE_CADENCE_DRIVER.md §3 leg 7), on a real
+  # daemon, service and CLI. The follower: a service for a wallet that has
+  # not staked follows two new tips with no client call. Red with the leg
+  # unregistered (2026-12-16): "the service did not follow the daemon to 1
+  # within 300s (wallet at 0)". The send: a one-shot `send` on a wallet 250
+  # blocks behind catches up and sends. Red with the CLI's retry after the
+  # catch-up removed (2026-12-16): "syncing: 250 blocks behind", -29228.
+  # Green 2026-12-16: the send in 994 s, nearly all of it mining.
+  engine::regtest_e2e::wallet_follow::a_non_staker_service_follows_new_tips_with_no_client_call
+  engine::regtest_e2e::wallet_follow::a_one_shot_send_on_a_stale_wallet_catches_up_and_succeeds
   # The send path's change floor (2026-12-09). A separate miner funds the
   # two wallets, and each build is priced at that wallet's spend-reference
   # layer count. The floor is one input's marginal fee at the rung the send
@@ -435,6 +445,10 @@ ARMED_SLOW=(
   #   at 1 200, priced by the pass at 899, joined at 900 where the forge's
   #   first compact join did, and served.
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+  #   At the same cut: a wallet created there starts a finality window below
+  #   the chain and finds the payment of the next block. It shares the
+  #   market walk's snapshot (CHAIN_L_WALKS) and mines one block.
+  engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
   # RT-W12 acceptance 3: a wallet server holding another real node's
   # bundle, two daemons and two wallet servers. Every PR already runs the
   # wallet server's side against stand-in responders
@@ -510,6 +524,11 @@ ARMED_EMBARGO=(
 #     five minutes more (15 min) no host starts and the start row reads held;
 #     the peer returns and the onion comes up only then. That adds the
 #     15 min watch, one standoff draw (0-10 min) and one publication.
+#     At the due the walk mines one block and asks the wallet for nothing,
+#     so only the sync leg can bring it on to sign. Green at the replayed
+#     draw 12 in 2 296 s, local debug build (2026-12-17). Red with
+#     `SyncLeg::fire` no longer advancing the leg: the wallet stays one
+#     block behind the tip for the 180 s the walk waits.
 #   tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads — a
 #     restart of the persona's Tor does nothing to the tip
 #     (SINGLE_STAKE_ENTRY.md §4.4): a persona serves on the pinned Tor with
@@ -559,6 +578,12 @@ ARMED_TOR=(
 #     device (FLOOR_RUN_SHEET.md §10); its times mean something there and
 #     nowhere else, and on a CI runner it would spend minutes of every
 #     run's cores for a figure no one reads.
+#   sync_floor::sync_floor_chunk_costs — what a sync chunk costs by stage,
+#     and what a save writes, for a small and a large wallet
+#     (ENGINE_CADENCE_DRIVER.md §3 leg 7; Rick, 2026-12-16). The chunk
+#     size's measurement, run by hand on the floor device in a release
+#     build; not a pass/fail proposition, and its times mean nothing on a
+#     CI runner.
 DECIDED_DARK=(
   # The `spend-depth3` corpus's generator, the one its manifest names: it
   # mines about 750 blocks to a three-layer tree and spends over it, and
@@ -573,6 +598,7 @@ DECIDED_DARK=(
   engine::regtest_e2e::generate_ct2_tier_b_fixture
   engine::regtest_e2e::rt_p5::rt_p5_dry_run
   engine::regtest_e2e::rt_p5::rt_p5_registered_run
+  engine::regtest_e2e::sync_floor::sync_floor_chunk_costs
 )
 
 # The acceptance lane's walks: over live Tor, hours long, run by hand (the
@@ -685,10 +711,12 @@ CHAIN_L_WALKS=(
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree_on_chain_l
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+  engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
 )
 CHAIN_L_SNAPSHOTS=(
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
+  chain_l::the_body_fill_market_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
 )
 

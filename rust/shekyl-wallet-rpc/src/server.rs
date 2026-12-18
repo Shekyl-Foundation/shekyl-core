@@ -470,17 +470,12 @@ impl ArmedServer {
     }
 }
 
-/// The status a host that ends on its stop exits with once the wallet is
-/// closed: 128 plus `SIGINT`, the status a shell gives a program its
-/// interrupt ended.
-const EXIT_STOPPED: i32 = 130;
-
 /// What the watcher does once the wallet is closed.
 #[derive(Clone, Copy)]
 enum AfterClose {
     /// Nothing: the host's own serve call returns.
     Return,
-    /// End the process with [`EXIT_STOPPED`]. For a host whose main thread
+    /// End the process with [`shekyl_process::stop::EXIT_STOPPED`]. For a host whose main thread
     /// is not waiting on the server (`shekyl-cli`).
     Exit,
 }
@@ -506,7 +501,7 @@ fn watch_stops(mut stops: Stops, state: Arc<AppState>, after: AfterClose) {
         state.shutdown.notify_one();
         if let AfterClose::Exit = after {
             state.closed.notified().await;
-            std::process::exit(EXIT_STOPPED);
+            std::process::exit(shekyl_process::stop::EXIT_STOPPED);
         }
     });
 }
@@ -520,7 +515,10 @@ async fn serve_then_close(
     app: Router,
     state: Arc<AppState>,
 ) -> std::io::Result<()> {
-    let served = bound.serve(app, Arc::clone(&state.shutdown)).await;
+    let stopping = Arc::clone(&state.tenants.lock().await.stopping);
+    let served = bound
+        .serve(app, Arc::clone(&state.shutdown), stopping)
+        .await;
     crate::lifecycle::close_for_shutdown(&state.tenants).await;
     state.closed.notify_one();
     served
@@ -603,10 +601,18 @@ impl BoundListener {
         Ok(())
     }
 
-    /// Serve `app` until `shutdown` fires.
-    async fn serve(self, app: Router, shutdown: Arc<Notify>) -> std::io::Result<()> {
+    /// Serve `app` until `shutdown` fires. `stopping` is set as the graceful
+    /// shutdown begins, so a request waiting on the sync leg ends and the
+    /// shutdown's wait for in-flight requests ends with it.
+    async fn serve(
+        self,
+        app: Router,
+        shutdown: Arc<Notify>,
+        stopping: Arc<tokio::sync::watch::Sender<bool>>,
+    ) -> std::io::Result<()> {
         let graceful = async move {
             shutdown.notified().await;
+            stopping.send_replace(true);
         };
         match self {
             Self::Tcp(listener) => {
