@@ -611,11 +611,27 @@ shape, and the acceptance stands.
   spend.
 - **Reason 2's premise no longer holds, and the acceptance does not rest
   on it.** Reason 2 said consensus cannot tell which spend is the backed
-  coin. Today it can: the backing's `backing_pubkey` is the backed
-  output's own post-quantum key (`rust/shekyl-chain-ingest/src/emission_assembly.rs:623` derives it
-  per output, and the stake-side authorisation signs under it), and the
-  ordinary spend of that output signs under the same key in its
-  `PqcAuth`. Inside a claim the backed coin's spend is therefore visible.
+  coin. Today it can. The backing's `backing_pubkey` is the backed
+  output's own post-quantum key, and a spend's `PqcAuth` carries the
+  spent output's key the same way, so the two are equal for the backed
+  coin:
+  - one derivation gives both: the wallet's `derive_spend_parts`
+    (`rust/shekyl-engine-core/src/engine/stake_engine/helpers.rs:148–178`,
+    the key at `:171`, `derive_pqc_public_key` over the output's shared
+    secret and its index) yields the backing key
+    (`rust/shekyl-engine-core/src/engine/stake_engine/claim.rs:323–325`)
+    and every spend's auth key (`claim.rs:453–456`); the forge's claim
+    derives the backing key the same way
+    (`rust/shekyl-chain-ingest/src/emission_assembly.rs:622–624`);
+  - consensus binds each to its output: a spend's auth key enters CEN-I15's
+    verify as `PqcKeyScalar::from_pqc_auth`
+    (`rust/shekyl-chain-rules/src/rules/tx_against.rs:532`), whose circuit
+    opens the spent leaf's commitment to that key (`PL-D3`), and the
+    membership-only proof does the same for `backing_pubkey`;
+  - both are published in cleartext (`FCMP_SPEND_LINKABILITY.md`, the
+    property table's row 5 and the membership-only paragraph).
+
+  Inside a claim the backed coin's spend is therefore visible.
   It links nothing new: the claim names `P`, the backed coin is `P`'s own
   reward or change, and the shape is the same in every claim. No rule
   keeps the backing out of the spends, because SL-D13 requires it to be
