@@ -1752,7 +1752,7 @@ branch (`blockchain.cpp:3801-4110`). The semantic battery is already Rust
 | EV4 | CT semantics: canonical Bp+ layout; balance `Σ pseudoOuts + total_reward = Σ out_masks + fee` (mint rides the debit slot); Bp+ verify | `verCtSemanticsEmission` → `verArchivalCtBalanceAndRange` | **C** — native `verify_bond_post_ct_balance` with `BondTerm::Debit(total_reward)` + the shared Bp+ leg |
 | E1 | Vin `canonical_bytes` parse → (`P_canonical_id`, claimed epochs, `1..=MAX`) | `blockchain.cpp:3812` → `shekyl_archival_emission_vin_extract` (deleted, `DEL-008`) | **C** — native `emission_wire` decode; Phase A pre-parses for the probe key (parse failure → `Malformed`) |
 | E2 | Emission slot's `pqc_auths` pubkey derives the vin's `P_canonical_id` | `:3830-3845` | **A** — structural cross-field (BP2/BP5 analogue, same canonical-id function); `Malformed` |
-| E3 | Reference block exists + age window — **required even with zero fee inputs** (the backing proof verifies against this root) | `:3865-3886` | engine Phase C — Emission joins the spending-shape reference arm (`ReferenceNotFound` / `ReferenceTooRecent` / `StaleRoot`) |
+| E3 | Reference block exists + age window — the backing proof and the spends verify against this root | `:3865-3886` | engine Phase C — Emission joins the spending-shape reference arm (`ReferenceNotFound` / `ReferenceTooRecent` / `StaleRoot`) |
 | E4 | `curve_trees_tree_depth ∈ [1, current]` | `:3890` | engine Phase C (row-K10 shape) → `StaleRoot` |
 | E5 | Signable hash = prefix hash **with the emission vin removed** (F-C1c) | `:3907-3919` | **C** — native recompute over the parsed wire tx; feeds E10 |
 | E6 | Claimant bond record facts: present, `join_settlement_epoch`, holdings kind + held shards, `claimed_settlement_epochs` | `:3922-3924` | **B fact + D re-check** — a record consumed/extended during C is a claim-slot race: vin-epoch ∩ record-claimed ≠ ∅ **or** record gone → `DoubleSpendConflict`; the commit re-derives (P, epochs) from the reparsed blob, so no expected-state input is needed |
@@ -1760,7 +1760,7 @@ branch (`blockchain.cpp:3801-4110`). The semantic battery is already Rust
 | E8 | Claims battery (steps 1–5: window, join bound, per-vin + record dedup, share recompute, reward arithmetic vs budget + `vout_reward_sum`) | `shekyl_emission_vin_verify` step 1–5 | **C** — native `emission_vin_verify_claims`; violations → `Malformed`, record-dedup overlap → `DoubleSpendConflict` (E6's classification) |
 | E9 | Membership-only backing proof vs the reference root | same call, step 6 | **C** — native `emission_vin_verify_backing`; `Malformed` (root drift classes → `StaleRoot` via the shared error mapping) |
 | E10 | Dual hybrid auths — Auth-B (backing key, leaf-bound) + Auth-P (claim key) over the reward-commit set + E5's signable hash | same call, step 8 | **C** — native `emission_vin_verify_auth`; `Malformed` |
-| E11 | Fee-input FCMP++ over the `ToKey` subset; `n_fee == 0 ⇒ fcmp_proof` **empty**, `n_fee > 0 ⇒` non-empty | `:4046-4108` | **C** — the shared funding-subset K12 leg (bond-arm shape), **skipped when `n_fee == 0`** exactly as the oracle skips it; the empty/non-empty coupling is an engine Phase-A static (wire `validate()` does not pin it). The Q11 zero-fee form is representable (prunable present with empty proof + empty pseudo-outs; a prunable-LESS ct cannot carry outputs) and admitted; the wallet builds it **only on the destitute branch** — `P`-space pool below the exit-fee reserve (`V3_WALLET_DECISION_LOG.md` "P-lane fees", 2026-07-19) — and otherwise refuses (`ClaimFeeInputsRequired`) |
+| E11 | FCMP++ over the `ToKey` subset, the claim's two spends (`MARKET_STAKE_ENTRY.md` SL-D13) | `:4046-4108` | **C** — the shared funding-subset K12 leg (bond-arm shape). The claim is spending-shaped in Phase A: an empty proof refuses there, and `CEN-H22` refuses any count but two, so the old zero-spend form (the fee out of the mint, no spends) is refused |
 | E12 | Whole-tx PQC auth battery (every slot, emission slot included) | `verify_transaction_pqc_auth` | **C** — shared `verify_pqc_auths` (K13) |
 | E13 | Block-level per-(P, E) cross-tx dedup | `emission_block_claims_unique` (block path); `fill_block_template` dedup | **out of submit scope** — same pool-level scope-honesty posture as §8.7.1's bond note; block validation arbitrates |
 
@@ -1830,7 +1830,7 @@ A duplicate held unshown, offered by a caller who may not know it, walks step
 | E6 | J25. At the second reading a claimed epoch or a gone record is `DoubleSpendConflict` (`moved` 3c; `chain_row` J25 with the conflict) | `DoubleSpendConflict` |
 | E7 | J23 (no budget or no `Σwork`); an expired epoch is J25 | `ConsensusRule("CEN-J23")`, terminal as `Malformed` is (§2.5): J23 is not one of the rows `chain_row` splits, where E7's text says `Malformed` |
 | E8, E9, E10 | J25 (claims, backing proof, both auths) | `Malformed`; a record-dedup overlap is E6's |
-| E11 | J26 over the `ToKey` subset; the empty-proof coupling is H22's shape in step 1 | `Malformed`, or the reference's cause |
+| E11 | J26 over the two spends; Phase A's empty-proof static, and H22's count in step 1 | `Malformed`, or the reference's cause |
 | E12 | I17/I18 in step 1 | `Malformed` |
 | E13 | Out of submit scope: block-level G9, and one claim per `(P, E)` at template selection | — |
 

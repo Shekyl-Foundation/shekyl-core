@@ -104,7 +104,9 @@ const TREE_OUTPUTS: usize = SELENE_CHUNK_WIDTH + 2;
 /// the accept/reject outcome for a fixed valid witness.
 const RNG_SEED: u64 = 0x5375_626d_6974_3031; // "Submit01"
 
-const INPUT_AMOUNT: u64 = 10_000_000_000;
+/// The fixtures' one input: 200 SKL, so the CompleteTree bond fixture
+/// (the tree bond, 100 SKL since `MARKET_STAKE_ENTRY.md` ABS-D1) is covered.
+const INPUT_AMOUNT: u64 = 200 * shekyl_units::ATOMIC_UNITS_PER_SKL;
 /// The fee: above what the relay floor (CEN-M3) charges these fixtures at
 /// the harness chain's penalty-free median, as an honest wallet's fee is,
 /// so the door's policy step admits the valid spend and bond post, and every
