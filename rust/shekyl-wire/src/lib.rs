@@ -69,11 +69,11 @@ pub(crate) const READ_LEN_CAP: usize = 1_000_000;
 pub use block::{
     identity_of_pow_blob, BlobOffsets, Block, BlockHeader, PowBlob, MIN_POW_BLOB_SIZE,
 };
-pub use sync_body::{BlockBody, BoundTx, SkeletonTx, TxBinding, TxBody};
+pub use sync_body::{BlockBody, BoundBody, BoundTx, SkeletonTx, SpendOperands, TxBody};
 pub use transaction::{
     carries_archival_good, empty_region_prunable_hash, fcmp_base_hash, is_join_market_post_kind,
     pqc_auth_hash_of, prunable_hash_of, tx_signable, BondPost, BondPostKind, BpPlus, Ct, CtBase,
     FullTransaction, Holdings, Input, Output, PqcAuth, PqcSigningPreimage, Prunable, PrunedError,
-    Transaction, TxPrefix, TxSegments, TxidParts, FCMP_SPEND_SIGNING, MIN_PRUNED_SEGMENT,
-    TX_SIGNABLE,
+    Transaction, TxBodyKind, TxPrefix, TxSegments, TxidParts, FCMP_SPEND_SIGNING,
+    MIN_PRUNED_SEGMENT, TX_SIGNABLE,
 };

@@ -61,12 +61,14 @@
 //! This is the single ingestion gate; it replaces the scattered ad-hoc checks
 //! (the standalone `unlock_time` reject, etc.) that accumulated here.
 //!
-//! On top of the validator, [`bind_served`] rejects a coinbase-shaped tx among
-//! a block's `tx` or a `tx_list` reply ([`shekyl_wire::Transaction::is_coinbase`])
-//! — a scan reads the coinbase from the block's bytes, never as a non-miner
-//! tx. A proof is the one reader that asks for a coinbase by its id (a
-//! reserve locator may name one). [`bind_proof_tx`] parses that body once
-//! and binds a coinbase by its own bytes, a spend by the served operands.
+//! A block's `tx` and a `tx_list` reply bind through [`bind_served`] to
+//! [`BoundTx`], the listed-transaction type no coinbase reaches
+//! ([`shekyl_wire::BoundBody::into_listed`]): a scan reads the coinbase from
+//! the block's bytes, never as a non-miner tx. A proof is the one reader
+//! that asks for a coinbase by its id (a reserve locator may name one).
+//! [`bind_proof_tx`] parses that body once and binds it by its own kind
+//! ([`shekyl_wire::Transaction::body_kind`]): a coinbase by its own bytes,
+//! any other body by the served operands.
 //! [`bind_block_txs`] guards the framing:
 //! reordered or miscounted transactions, and an `archived` slot where a
 //! skeleton was asked for. The size bounds are `MAX_BLOCK_BLOB_SIZE` /
@@ -85,7 +87,7 @@ use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, BlockTx};
 use shekyl_rpc_types::wire::shared::{OrArchived, Selector};
 use shekyl_scanner::ScannableBlock;
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash, TxHash};
-use shekyl_wire::{Block, BoundTx, SkeletonTx, TxBinding};
+use shekyl_wire::{Block, BoundBody, BoundTx, SkeletonTx, SpendOperands};
 
 /// The daemon's cap on `tx_list` for a caller that is not the host
 /// (`bound.tx`); the proofs workflow's batched locator-tx fetch asks in
@@ -170,23 +172,17 @@ fn parse_block_blob(bytes: &[u8], expected_number: usize) -> Result<Block, RpcEr
 /// the three served operands and refuses anything but `expected`. The
 /// body it returns is then held to the pruned-safe context-free validator
 /// (`validate()`'s prunable-coupled branch cannot run without the prunable
-/// region — see [`shekyl_wire::Transaction::validate_context_free_pruned`])
-/// and refused if coinbase-shaped: a block's `tx` and `tx_list` carry only
-/// NON-miner txs — the coinbase is embedded in the block's bytes and parsed
-/// there — so a coinbase here is the daemon serving something it never
-/// should, and a misplaced coinbase (with its cleartext `gen` reward
-/// output) must never be fed to the scanner.
+/// region — see [`shekyl_wire::Transaction::validate_context_free_pruned`]).
+/// A block's `tx` and `tx_list` carry only NON-miner txs — the coinbase is
+/// embedded in the block's bytes and parsed there — so the binding returns
+/// [`BoundTx`], which a coinbase cannot become: one served here, or a body
+/// of no kind, does not bind, and a misplaced coinbase (with its cleartext
+/// `gen` reward output) never reaches the scanner.
 fn bind_skeleton(skeleton: &SkeletonTx, expected: TxHash) -> Result<BoundTx, RpcError> {
     let bound = skeleton
         .bind(expected)
         .map_err(|fault| unbound(expected, fault))?;
-    // A scan reads the coinbase from the block's bytes, never as a listed
-    // transaction. [`TxBinding::Spend`] already refuses a `Null` coinbase;
-    // this catches a coinbase shape the spend mixer accepted.
-    accept_pruned(&bound, expected)?;
-    if bound.tx().is_coinbase() {
-        return Err(RpcError::InvalidTransaction(expected.to_bytes()));
-    }
+    accept_pruned(bound.tx(), expected)?;
     Ok(bound)
 }
 
@@ -208,10 +204,8 @@ fn unbound(expected: TxHash, fault: impl std::fmt::Display) -> RpcError {
     ))
 }
 
-fn accept_pruned(bound: &BoundTx, expected: TxHash) -> Result<(), RpcError> {
-    bound
-        .tx()
-        .validate_context_free_pruned()
+fn accept_pruned(tx: &shekyl_wire::Transaction, expected: TxHash) -> Result<(), RpcError> {
+    tx.validate_context_free_pruned()
         .map_err(|_| RpcError::InvalidTransaction(expected.to_bytes()))
 }
 
@@ -260,6 +254,20 @@ impl<'a> Served<'a> {
     }
 }
 
+impl Served<'_> {
+    /// The txid's three operands as served.
+    fn operands(&self) -> SpendOperands {
+        SpendOperands {
+            prunable_hash: PrunableHash::from_bytes(self.prunable_hash.to_bytes()),
+            pqc_auth_hash: self
+                .pqc_auth_hash
+                .0
+                .map(|hash| PqcAuthHash::from_bytes(hash.to_bytes())),
+            archival_len: ArchivalLength::from_raw(self.archival_size.0),
+        }
+    }
+}
+
 impl<'a> TryFrom<&'a BlockTx> for Served<'a> {
     type Error = RpcError;
     fn try_from(tx: &'a BlockTx) -> Result<Self, RpcError> {
@@ -291,39 +299,19 @@ impl<'a> TryFrom<&'a wire::tx::TxEntry> for Served<'a> {
 /// outputs), and a daemon serves one under `tx_list` like any other
 /// transaction.
 ///
-/// The body is parsed once. A coinbase binds by its own bytes
-/// ([`TxBinding::Coinbase`]); a spend binds by mixing the same parse with
-/// the served operands ([`TxBinding::Spend`]). The block path does not
-/// take this function: there the coinbase rides in the block's bytes, and
-/// [`bind_served`] refuses one listed beside it.
-pub(crate) fn bind_proof_tx(expected: TxHash, served: &Served<'_>) -> Result<BoundTx, RpcError> {
+/// The body is parsed once and bound by its own kind
+/// ([`BoundBody::bind`]): a coinbase by its own bytes, whatever operands
+/// were served beside it; any other body by mixing the same parse with
+/// them. The block path does not take this function: there the coinbase
+/// rides in the block's bytes, and [`bind_served`] binds to [`BoundTx`],
+/// which no coinbase reaches.
+pub(crate) fn bind_proof_tx(expected: TxHash, served: &Served<'_>) -> Result<BoundBody, RpcError> {
     same_label(expected, served)?;
     let tx = shekyl_wire::Transaction::from_pruned_bytes(&served.body.0)
         .map_err(|fault| unbound(expected, fault))?;
-    let coinbase = tx.is_coinbase();
-    let how = if coinbase {
-        TxBinding::Coinbase
-    } else {
-        TxBinding::Spend {
-            prunable_hash: PrunableHash::from_bytes(served.prunable_hash.to_bytes()),
-            pqc_auth_hash: served
-                .pqc_auth_hash
-                .0
-                .map(|hash| PqcAuthHash::from_bytes(hash.to_bytes())),
-            archival_len: ArchivalLength::from_raw(served.archival_size.0),
-        }
-    };
-    let bound = BoundTx::bind(tx, expected, how).map_err(|fault| {
-        if coinbase {
-            RpcError::InvalidNode(format!(
-                "daemon served a coinbase that does not bind to {}: {fault}",
-                hex::encode(expected.to_bytes())
-            ))
-        } else {
-            unbound(expected, fault)
-        }
-    })?;
-    accept_pruned(&bound, expected)?;
+    let bound = BoundBody::bind(tx, expected, served.operands())
+        .map_err(|fault| unbound(expected, fault))?;
+    accept_pruned(bound.tx(), expected)?;
     Ok(bound)
 }
 
@@ -353,14 +341,12 @@ pub(crate) fn bind_served(expected: TxHash, served: &Served<'_>) -> Result<Bound
     // keccak preimage, not a substitution. An arity the prefix needs and
     // was not given hashes to another identity and is refused the same
     // way; one the prefix cannot carry is refused outright.
+    let operands = served.operands();
     let skeleton = SkeletonTx {
         unprunable: served.body.0.clone(),
-        prunable_hash: PrunableHash::from_bytes(served.prunable_hash.to_bytes()),
-        pqc_auth_hash: served
-            .pqc_auth_hash
-            .0
-            .map(|hash| PqcAuthHash::from_bytes(hash.to_bytes())),
-        archival_len: ArchivalLength::from_raw(served.archival_size.0),
+        prunable_hash: operands.prunable_hash,
+        pqc_auth_hash: operands.pqc_auth_hash,
+        archival_len: operands.archival_len,
     };
     bind_skeleton(&skeleton, expected)
 }

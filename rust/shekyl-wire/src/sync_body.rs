@@ -21,7 +21,7 @@ use std::io;
 use shekyl_crypto_hash::keccak256;
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash, TxHash};
 
-use crate::transaction::{Ct, Transaction, TxidParts};
+use crate::transaction::{Ct, Transaction, TxBodyKind, TxidParts};
 
 /// A transaction in a synced block body.
 #[derive(Clone, PartialEq, Eq)]
@@ -74,8 +74,10 @@ impl SkeletonTx {
         )
     }
 
-    /// Bind this skeleton to `txid`: parse the unprunable bytes once and
-    /// bind that body as a [`TxBinding::Spend`].
+    /// Bind this skeleton to `txid` as a listed transaction: parse the
+    /// unprunable bytes once, bind that body with these operands
+    /// ([`BoundBody::bind`]), and refuse a coinbase
+    /// ([`BoundBody::into_listed`]).
     ///
     /// The supplier chose the bytes and the three operands alike, and gains
     /// nothing by it: to answer `txid` with another body it would have to
@@ -84,26 +86,29 @@ impl SkeletonTx {
     ///
     /// # Errors
     ///
-    /// [`Self::txid`]'s, and a mismatch between the mixed identity and
-    /// `txid`.
+    /// The bytes do not parse as a pruned segment, the body is a mixed
+    /// shape or a coinbase, a supplied `pqc_auth_hash` does not belong to
+    /// its prefix, or the mixed identity is not `txid`.
     pub fn bind(&self, txid: TxHash) -> io::Result<BoundTx> {
         let tx = Transaction::from_pruned_bytes(&self.unprunable)?;
-        BoundTx::bind(
-            tx,
-            txid,
-            TxBinding::Spend {
-                prunable_hash: self.prunable_hash,
-                pqc_auth_hash: self.pqc_auth_hash,
-                archival_len: self.archival_len,
-            },
-        )
+        BoundBody::bind(tx, txid, self.operands())?.into_listed()
+    }
+
+    /// The three operands served beside the bytes.
+    #[must_use]
+    pub fn operands(&self) -> SpendOperands {
+        SpendOperands {
+            prunable_hash: self.prunable_hash,
+            pqc_auth_hash: self.pqc_auth_hash,
+            archival_len: self.archival_len,
+        }
     }
 }
 
 /// The txid a spend's parsed body and its supplied operands mix to.
 ///
 /// A coinbase (`Null`) is not a spend: its identity is its own bytes, and
-/// [`BoundTx::bind`] with [`TxBinding::Coinbase`] is how it is bound. A
+/// [`BoundBody::bind`] binds one by them. A
 /// `pqc_auth_hash` the prefix cannot carry is refused (`SB-Q2`): the mixer
 /// would drop it and hash to a real identity. The other direction, a
 /// carrying prefix supplied `None`, needs no check here: the mix reaches
@@ -127,42 +132,144 @@ fn spend_txid(
     Ok(tx.hash_with_supplied_components(pqc_auth_hash, prunable_hash, archival_len))
 }
 
-/// Which identity a parsed body is bound under.
-///
-/// A coinbase's txid is its own bytes. A spend's txid mixes the body with
-/// the three operands the prune discarded. The two are different
-/// questions, so a caller names which one it is holding.
+/// The three txid operands a daemon serves beside a pruned body: what the
+/// prune discarded and the identity still mixes (`SB-Q2`). A spend's
+/// identity is its body mixed with these. A coinbase's is its own bytes,
+/// so operands served beside one are not part of its identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TxBinding {
-    /// The body's own hash. Operands served beside a coinbase are not
-    /// part of its identity.
-    Coinbase,
-    /// The body mixed with these supplied operands.
-    Spend {
-        prunable_hash: PrunableHash,
-        pqc_auth_hash: Option<PqcAuthHash>,
-        archival_len: ArchivalLength,
-    },
+pub struct SpendOperands {
+    /// The prunable region's digest.
+    pub prunable_hash: PrunableHash,
+    /// The authentication hash, when the prefix carries one.
+    pub pqc_auth_hash: Option<PqcAuthHash>,
+    /// The archival length of the accepted transaction.
+    pub archival_len: ArchivalLength,
 }
 
-/// A transaction body bound to its txid.
+/// A transaction body bound to its txid, of either kind
+/// ([`TxBodyKind`]).
 ///
-/// Constructed by [`Self::bind`]: the body was parsed once, and
-/// [`TxBinding`] says which identity that parse is checked against. A
-/// consumer that takes this type, not a bare [`Transaction`], is therefore
-/// reading a body whose identity was **recomputed**, never one whose
-/// identity was a label beside it. A pruned body's own
-/// [`Transaction::hash`] is an identity no spend has, which is why the
-/// txid rides here instead of being asked of the body (`SB-Q2`;
-/// `GENESIS_TX_WIRE_FORMAT.md` §11). A coinbase is the exception that
-/// proves it: its txid is that hash, and [`TxBinding::Coinbase`] is the
-/// only way to bind one.
+/// Constructed by [`Self::bind`]: the body was parsed once, and its kind
+/// decided which identity that parse is checked against. A consumer that
+/// takes this type, not a bare [`Transaction`], reads a body whose
+/// identity was **recomputed**, never one whose identity was a label
+/// beside it. A pruned spend's own [`Transaction::hash`] is an identity no
+/// spend has, which is why the txid rides here instead of being asked of
+/// the body (`SB-Q2`; `GENESIS_TX_WIRE_FORMAT.md` §11). A coinbase's txid
+/// is that hash.
 ///
-/// The body is readable through [`Self::tx`] and never writable: a
-/// mutation would unbind it. [`Self::into_tx`] gives the body up and the
-/// binding with it. There is no [`Deref`](std::ops::Deref). A pruned
-/// body's [`Transaction::hash`] is not a spend's identity, and a deref
-/// would let a caller ask for it.
+/// A reader that names a transaction by id takes this: a reserve proof's
+/// locator may name a coinbase. A block's listed transactions take
+/// [`BoundTx`], which no coinbase reaches.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BoundBody {
+    tx: Transaction,
+    kind: TxBodyKind,
+    parts: TxidParts,
+}
+
+impl BoundBody {
+    /// Bind a parsed body to `txid` by its own kind: a coinbase hashes
+    /// its own bytes and ignores `served`; any other body mixes them.
+    ///
+    /// One parse serves every reader: a caller that holds the
+    /// [`Transaction`] passes it here, so the body is not read twice.
+    ///
+    /// # Errors
+    ///
+    /// The body is a mixed shape ([`Transaction::body_kind`]), a supplied
+    /// `pqc_auth_hash` does not belong to its prefix, or its identity is
+    /// not `txid`.
+    pub fn bind(tx: Transaction, txid: TxHash, served: SpendOperands) -> io::Result<Self> {
+        let kind = tx.body_kind()?;
+        let parts = match kind {
+            TxBodyKind::Coinbase => {
+                let parts = tx.txid_parts();
+                if parts.hash != txid {
+                    return Err(io::Error::other(format!(
+                        "shekyl-wire: the coinbase's bytes hash to {}, not {txid}",
+                        parts.hash
+                    )));
+                }
+                parts
+            }
+            TxBodyKind::Fcmp => {
+                let mixed = spend_txid(
+                    &tx,
+                    served.prunable_hash,
+                    served.pqc_auth_hash,
+                    served.archival_len,
+                )?;
+                if mixed != txid {
+                    return Err(io::Error::other(format!(
+                        "shekyl-wire: the skeleton's bytes and operands hash to {mixed}, not {txid}"
+                    )));
+                }
+                TxidParts {
+                    hash: txid,
+                    pqc_auth_hash: served.pqc_auth_hash,
+                    prunable_hash: served.prunable_hash,
+                    archival_len: served.archival_len,
+                }
+            }
+        };
+        Ok(Self { tx, kind, parts })
+    }
+
+    /// Which kind the body is.
+    #[must_use]
+    pub fn kind(&self) -> TxBodyKind {
+        self.kind
+    }
+
+    /// The bound body.
+    #[must_use]
+    pub fn tx(&self) -> &Transaction {
+        &self.tx
+    }
+
+    /// The identity the body was bound to.
+    #[must_use]
+    pub fn txid(&self) -> TxHash {
+        self.parts.hash
+    }
+
+    /// The body, unbound.
+    #[must_use]
+    pub fn into_tx(self) -> Transaction {
+        self.tx
+    }
+
+    /// The bound body as a listed transaction, for a reader where a
+    /// coinbase cannot appear.
+    ///
+    /// # Errors
+    ///
+    /// The body is a coinbase: in a block it rides in the block's own
+    /// bytes, never beside them.
+    pub fn into_listed(self) -> io::Result<BoundTx> {
+        match self.kind {
+            TxBodyKind::Fcmp => Ok(BoundTx {
+                tx: self.tx,
+                parts: self.parts,
+            }),
+            TxBodyKind::Coinbase => Err(io::Error::other(
+                "shekyl-wire: a coinbase is not a listed transaction",
+            )),
+        }
+    }
+}
+
+/// A block's listed (non-miner) transaction bound to its txid: a
+/// [`BoundBody`] whose kind is [`TxBodyKind::Fcmp`], so no coinbase
+/// reaches a reader that takes this.
+///
+/// Constructed by [`BoundBody::into_listed`] (and [`SkeletonTx::bind`],
+/// which goes through it). The body is readable through [`Self::tx`] and
+/// never writable: a mutation would unbind it. [`Self::into_tx`] gives the
+/// body up and the binding with it. There is no
+/// [`Deref`](std::ops::Deref): a pruned body's [`Transaction::hash`] is not
+/// a spend's identity, and a deref would let a caller ask for it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BoundTx {
     tx: Transaction,
@@ -173,78 +280,6 @@ pub struct BoundTx {
 }
 
 impl BoundTx {
-    /// Bind a body that has already been parsed, under `how`.
-    ///
-    /// One parse serves every reader. [`SkeletonTx::bind`] and
-    /// [`Self::coinbase`] parse their bytes and call this; a caller that
-    /// already holds the [`Transaction`] calls it directly, so the body
-    /// is not read twice.
-    ///
-    /// # Errors
-    ///
-    /// [`TxBinding::Coinbase`] when the body is not a coinbase, or its own
-    /// hash is not `txid`. [`TxBinding::Spend`] when the body is a coinbase,
-    /// a supplied `pqc_auth_hash` does not belong to its prefix, or the
-    /// mixed identity is not `txid`.
-    pub fn bind(tx: Transaction, txid: TxHash, how: TxBinding) -> io::Result<Self> {
-        let parts = match how {
-            TxBinding::Coinbase => {
-                if !tx.is_coinbase() {
-                    return Err(io::Error::other(
-                        "shekyl-wire: not a coinbase; a spend binds as a skeleton",
-                    ));
-                }
-                let parts = tx.txid_parts();
-                if parts.hash != txid {
-                    return Err(io::Error::other(format!(
-                        "shekyl-wire: the coinbase's bytes hash to {}, not {txid}",
-                        parts.hash
-                    )));
-                }
-                parts
-            }
-            TxBinding::Spend {
-                prunable_hash,
-                pqc_auth_hash,
-                archival_len,
-            } => {
-                let mixed = spend_txid(&tx, prunable_hash, pqc_auth_hash, archival_len)?;
-                if mixed != txid {
-                    return Err(io::Error::other(format!(
-                        "shekyl-wire: the skeleton's bytes and operands hash to {mixed}, not {txid}"
-                    )));
-                }
-                TxidParts {
-                    hash: txid,
-                    pqc_auth_hash,
-                    prunable_hash,
-                    archival_len,
-                }
-            }
-        };
-        Ok(Self { tx, parts })
-    }
-
-    /// A coinbase as a daemon serves it outside its block (a `tx_list`
-    /// entry a reserve proof's locator named), bound to `txid` by its own
-    /// bytes.
-    ///
-    /// A coinbase has no prunable region, no authentication hash and no
-    /// archival length in its identity: its txid is
-    /// `H(prefix) · H(base) · null_hash`, all of it in the segment served.
-    /// So unlike a [`SkeletonTx`], nothing the supplier names beside the
-    /// bytes enters the identity, and the binding is the body's own hash.
-    /// To substitute a body the supplier would need a keccak preimage.
-    ///
-    /// # Errors
-    ///
-    /// The segment does not read as a transaction, it is not a coinbase
-    /// (a spend binds as a [`SkeletonTx`]), or it hashes to another txid.
-    pub fn coinbase(segment: &[u8], txid: TxHash) -> io::Result<Self> {
-        let tx = Transaction::from_pruned_bytes(segment)?;
-        Self::bind(tx, txid, TxBinding::Coinbase)
-    }
-
     /// The bound body.
     #[must_use]
     pub fn tx(&self) -> &Transaction {
@@ -274,7 +309,8 @@ impl BoundTx {
         self.tx
     }
 
-    /// A whole body in hand, bound to the identity it hashes to itself.
+    /// A whole listed body in hand, bound to the identity it hashes to
+    /// itself.
     ///
     /// For fixtures only: a test that builds a [`Transaction`] has the whole
     /// body and its [`Transaction::hash`] is its identity. Production code
@@ -282,9 +318,18 @@ impl BoundTx {
     /// skeleton, and a body parsed from a pruned segment hashes to an
     /// identity no transaction has, so this constructor is gated out of
     /// every production build.
+    ///
+    /// # Panics
+    ///
+    /// The fixture is not a listed body ([`TxBodyKind::Fcmp`]): a
+    /// coinbase or a mixed shape is a fixture bug.
     #[cfg(feature = "test-fixtures")]
     #[must_use]
     pub fn whole(tx: Transaction) -> Self {
+        assert!(
+            matches!(tx.body_kind(), Ok(TxBodyKind::Fcmp)),
+            "a listed fixture must be a non-coinbase body"
+        );
         let parts = tx.txid_parts();
         Self { tx, parts }
     }
