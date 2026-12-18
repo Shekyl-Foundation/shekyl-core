@@ -174,7 +174,9 @@
 1	shekyl/output-handle-v1	rust/shekyl-crypto-pq/src/handle.rs	OUTPUT_HANDLE_CUSTOMIZATION	shekyl-live	input:TxId	16	plain		
 1	shekyl/receive-label-hash-v1	rust/shekyl-crypto-pq/src/label.rs	RECEIVE_LABEL_DISPLAY_HASH_CUSTOMIZATION	shekyl-live	local:display-only	32	plain		
 1	shekyl/msg-sign-v2	rust/shekyl-crypto-pq/src/message_signing.rs	MSG_SIGN	shekyl-live	id	64	signed		the message-signing preimage: frame(this domain, network_id, [u64_le(mode), classical_segment, message]) (WALLET_MESSAGE_SIGNING.md SM-R-3; the signing envelope §2.1; NETWORK_IDENTITY.md NI-F2); replaces -v1, whose input was version ‖ id ‖ mode ‖ segment ‖ the message pre-hashed under shekyl/msg-hash-v1 (retired with it)
-1	shekyl/msg-sig-ck-v1	rust/shekyl-crypto-pq/src/message_signing.rs	MSG_SIG_CHECKSUM_DOMAIN	shekyl-live	local:checksum	4	plain		
+1	shekyl/msg-sig-ck-v1	rust/shekyl-crypto-pq/src/message_signing.rs	MSG_SIG_CHECKSUM_DOMAIN	shekyl-live	local:checksum	4	plain		the message signature's armor checksum: cSHAKE256(this domain, payload)[..4] (shekyl-encoding armor.rs; WALLET_MESSAGE_SIGNING.md)
+1	shekyl/tx-proof-ck-v1	rust/shekyl-engine-core/src/engine/proofs_caps.rs	TX_PROOF_CHECKSUM_DOMAIN	shekyl-live	local:checksum	4	plain		the tx proof's armor checksum: cSHAKE256(this domain, payload)[..4] (shekyl-encoding armor.rs); a typing check, not a security one; its own domain so a proof of one kind never checks as another
+1	shekyl/reserve-proof-ck-v1	rust/shekyl-engine-core/src/engine/proofs_caps.rs	RESERVE_PROOF_CHECKSUM_DOMAIN	shekyl-live	local:checksum	4	plain		the reserve proof's armor checksum, as the tx proof's row
 1	shekyl/pqc-auth-tx-v1	rust/shekyl-crypto-pq/src/signature.rs	SCHEME_DOMAIN_PQC_AUTH_TX	shekyl-live	input:SigningPayloadHash	64	auth		
 1	shekyl/pqc-auth-tx-multisig-v1	rust/shekyl-crypto-pq/src/signature.rs	SCHEME_DOMAIN_PQC_AUTH_TX_MULTISIG	shekyl-live	input:SigningPayloadHash	64	auth		
 1	shekyl/multisig-envelope-scheme-v1	rust/shekyl-crypto-pq/src/signature.rs	SCHEME_DOMAIN_MULTISIG_ENVELOPE	shekyl-live	input:Framed64	64	auth		

@@ -401,6 +401,10 @@ wallet_rpc_error_codes! {
     /// daemon mid-sync is indistinguishable from a forged proof. Retryable
     /// once the daemon catches up.
     ProofDaemonSyncing = -29305 => "PROOF_DAEMON_SYNCING",
+    /// Proofs: the proof string is of the kind checked, but its checksum
+    /// does not match: a character changed on its way here. Copy the
+    /// proof again from its source.
+    ProofDamaged = -29306 => "PROOF_DAMAGED",
     /// `get_transfer_by_id`: no match.
     UnknownTransferId = -29400 => "UNKNOWN_TRANSFER_ID",
     // -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
@@ -1201,11 +1205,12 @@ pub enum WalletRpcError {
         /// Projected [`TransferState`](crate::TransferState) of the refusing row.
         state: crate::TransferState,
     },
-    /// `check_*`: proof string failed Bech32m decode, carried the wrong
-    /// HRP, its wire framing did not parse, or it exceeds the section's
-    /// size caps. The client message is deliberately stable and
-    /// detail-free — the framing detail can echo client-controlled bytes
-    /// (the HRP) and is logged server-side at the mapping site instead.
+    /// `check_*`: the string is not a proof of the kind checked (another
+    /// kind's prefix or none, longer than the cap, not canonical
+    /// base64url), or its wire framing did not parse. The client message
+    /// is deliberately stable and detail-free — the framing detail can
+    /// echo client-controlled values and is logged server-side at the
+    /// mapping site instead.
     #[error("proof string malformed")]
     ProofMalformed,
     /// `get_tx_proof` OUTBOUND: this wallet holds no retained per-tx
@@ -1227,6 +1232,11 @@ pub enum WalletRpcError {
     /// Proofs: verification was asked of a daemon that is not synchronized.
     #[error("daemon is syncing; retry proof verification once it has caught up")]
     ProofDaemonSyncing,
+    /// Proofs: the proof's checksum does not match; the copy is damaged.
+    #[error(
+        "the proof is damaged: a character changed on its way here; copy it again from its source"
+    )]
+    ProofDamaged,
     /// `get_transfer_by_id`: no match.
     #[error("unknown transfer id")]
     UnknownTransferId,
@@ -1722,6 +1732,7 @@ impl WalletRpcError {
             Self::ProofTxNotFound => WalletRpcErrorCode::ProofTxNotFound,
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
             Self::ProofDaemonSyncing => WalletRpcErrorCode::ProofDaemonSyncing,
+            Self::ProofDamaged => WalletRpcErrorCode::ProofDamaged,
             Self::UnknownTransferId => WalletRpcErrorCode::UnknownTransferId,
             Self::StakeInFlight => WalletRpcErrorCode::StakeInFlight,
             Self::StakeRecordMoved => WalletRpcErrorCode::StakeRecordMoved,

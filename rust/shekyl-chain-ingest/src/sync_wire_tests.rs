@@ -12,8 +12,9 @@
 
 use std::io::Cursor;
 
+use shekyl_types::TxHash;
 use shekyl_wire::transaction::Ct;
-use shekyl_wire::{PowBlob, SkeletonTx};
+use shekyl_wire::{BoundBody, PowBlob, SkeletonTx, Transaction, TxBodyKind};
 
 use crate::corpus::CorpusSource;
 use crate::source::{IngestEvent, Source};
@@ -76,6 +77,7 @@ fn every_captured_pow_blob_is_the_block_hash() {
 #[test]
 fn every_captured_skeleton_txid_is_the_transaction_hash() {
     let mut spends = 0u64;
+    let mut coinbases = 0u64;
     each_captured_block(|shape, candidate| {
         // A null transaction is the coinbase, which rides in the block, and
         // `SkeletonTx` refuses one: it has no prunable region and no
@@ -109,6 +111,11 @@ fn every_captured_skeleton_txid_is_the_transaction_hash() {
                 .txid()
                 .unwrap_or_else(|e| panic!("{shape}: skeleton does not read: {e}"));
             assert_eq!(got, tx.hash(), "{shape}: skeleton txid");
+            assert_eq!(
+                tx.body_kind().ok(),
+                Some(TxBodyKind::Fcmp),
+                "{shape}: a listed transaction's kind"
+            );
             spends += 1;
         }
         let coinbase = &candidate.block.miner_transaction;
@@ -124,7 +131,34 @@ fn every_captured_skeleton_txid_is_the_transaction_hash() {
             skeleton.txid().is_err(),
             "{shape}: the coinbase is not a skeleton"
         );
+        // Its kind is read from its bytes, and it binds by that kind: by its
+        // own bytes, to its own hash, and to no other id; never as a
+        // listed transaction.
+        let parsed = || {
+            Transaction::from_pruned_bytes(&skeleton.unprunable)
+                .unwrap_or_else(|e| panic!("{shape}: the coinbase does not parse: {e}"))
+        };
+        assert_eq!(
+            parsed().body_kind().ok(),
+            Some(TxBodyKind::Coinbase),
+            "{shape}: the miner transaction's kind"
+        );
+        let bound = BoundBody::bind(parsed(), coinbase.hash(), skeleton.operands())
+            .unwrap_or_else(|e| panic!("{shape}: the coinbase does not bind: {e}"));
+        assert_eq!(bound.txid(), coinbase.hash(), "{shape}: coinbase txid");
+        assert!(
+            bound.into_listed().is_err(),
+            "{shape}: a coinbase is not a listed transaction"
+        );
+        let mut other = coinbase.hash().to_bytes();
+        other[0] ^= 0x01;
+        assert!(
+            BoundBody::bind(parsed(), TxHash::from_bytes(other), skeleton.operands()).is_err(),
+            "{shape}: a coinbase binds to its own id alone"
+        );
+        coinbases += 1;
     });
+    assert!(coinbases > 0, "the captured chains contain no coinbase");
     assert!(
         spends > 0,
         "the captured chains contain no non-coinbase transaction"

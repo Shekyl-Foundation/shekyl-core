@@ -5,11 +5,19 @@
 
 #![deny(unsafe_code)]
 
-//! General-purpose Bech32m blob encoding for Shekyl.
+//! Shekyl's two string codecs, neither of which knows addresses,
+//! networks or proof types:
 //!
-//! This crate provides a thin, domain-agnostic wrapper around Bech32m
-//! encoding/decoding for arbitrary binary data with arbitrary HRPs.
-//! It has no knowledge of addresses, networks, or proof types.
+//! - Bech32m, for short strings a person may read or type: an address
+//!   segment, a fingerprint. [`encode_blob`] and [`decode_blob`].
+//! - The [`armor`], for long strings a program writes and a person only
+//!   copies: a message signature, a payment or reserve proof.
+//!
+//! Bech32m's checksum is proven to detect errors only up to
+//! [`MAX_BECH32M_LEN`] characters. [`decode_blob`] refuses a longer
+//! string by its length, before it reads the checksum, and
+//! [`encode_blob`] refuses to write one; both say
+//! [`EncodingError::TooLong`]. A longer string is armored.
 //!
 //! # One string per blob
 //!
@@ -47,13 +55,14 @@
 
 use bech32::primitives::decode::{CheckedHrpstring, CheckedHrpstringError};
 use bech32::primitives::hrp::Error as HrpError;
-use bech32::{Bech32m, ByteIterExt, Fe32IterExt, Hrp};
+use bech32::{Bech32m, ByteIterExt, Checksum as _, Fe32IterExt, Hrp};
 
-/// HRP for transaction proof encoding.
-pub const HRP_TX_PROOF: &str = "shekyltxproof";
+pub mod armor;
 
-/// HRP for reserve proof encoding.
-pub const HRP_RESERVE_PROOF: &str = "shekylreserveproof";
+/// The longest Bech32m string, HRP and separator included, whose
+/// checksum is proven to detect errors, and the longest the decoder
+/// reads.
+pub const MAX_BECH32M_LEN: usize = Bech32m::CODE_LENGTH;
 
 /// Errors that can occur during Bech32m encoding or decoding.
 #[derive(Debug, thiserror::Error)]
@@ -82,6 +91,12 @@ pub enum EncodingError {
     /// (non-zero padding bits, for one).
     #[error("not the canonical bech32m encoding of its contents")]
     NotCanonical,
+
+    /// A string longer than [`MAX_BECH32M_LEN`]: [`encode_blob`] was asked
+    /// to write one, or [`decode_blob`] was given one. Such data is armored
+    /// ([`armor`]), or split into segments the way an address is.
+    #[error("a {len}-character bech32m string is longer than the {max} its checksum covers")]
+    TooLong { len: usize, max: usize },
 }
 
 /// The library's decode refusal as this crate names it. The `bech32`
@@ -122,13 +137,22 @@ fn encode(hrp: &Hrp, data: &[u8]) -> String {
 /// # Errors
 ///
 /// Returns [`EncodingError::InvalidHrp`] if `hrp` is not a valid Bech32m
-/// human-readable part.
+/// human-readable part, and [`EncodingError::TooLong`] if the string
+/// would be longer than [`MAX_BECH32M_LEN`]: a string [`decode_blob`]
+/// would refuse is never written.
 pub fn encode_blob(hrp: &str, data: &[u8]) -> Result<String, EncodingError> {
     let parsed_hrp = Hrp::parse(hrp).map_err(|e| EncodingError::InvalidHrp {
         hrp: hrp.to_string(),
         reason: hrp_reason(&e),
     })?;
-    Ok(encode(&parsed_hrp, data))
+    let encoded = encode(&parsed_hrp, data);
+    if encoded.len() > MAX_BECH32M_LEN {
+        return Err(EncodingError::TooLong {
+            len: encoded.len(),
+            max: MAX_BECH32M_LEN,
+        });
+    }
+    Ok(encoded)
 }
 
 /// Decode a Bech32m string, returning the HRP and payload bytes.
@@ -138,12 +162,21 @@ pub fn encode_blob(hrp: &str, data: &[u8]) -> Result<String, EncodingError> {
 ///
 /// # Errors
 ///
-/// [`EncodingError::Malformed`] or [`EncodingError::Checksum`] if the
-/// string is not Bech32m in any case,
+/// [`EncodingError::TooLong`] past [`MAX_BECH32M_LEN`] characters, before
+/// anything else is read; [`EncodingError::Malformed`] or
+/// [`EncodingError::Checksum`] if the string is not Bech32m in any case,
 /// [`EncodingError::NotCanonical`] if it decodes to bytes that encode to
 /// a different string, and [`EncodingError::NotLowercase`] if it is the
 /// canonical string but for an uppercase letter.
 pub fn decode_blob(encoded: &str) -> Result<(String, Vec<u8>), EncodingError> {
+    // The library fails a longer string on its checksum, which would call
+    // an over-long string damaged; it is named for its length instead.
+    if encoded.len() > MAX_BECH32M_LEN {
+        return Err(EncodingError::TooLong {
+            len: encoded.len(),
+            max: MAX_BECH32M_LEN,
+        });
+    }
     // Read the lowercase spelling first, so a string that is no Bech32m in
     // any case is named for that, and only a valid string written in
     // another case is named for its case.
@@ -197,16 +230,37 @@ mod tests {
         assert_eq!(decoded, data);
     }
 
+    /// The longest string the writer writes, the reader reads; one more
+    /// byte is refused by the writer, not left for the reader to refuse.
     #[test]
-    fn roundtrip_proof_hrps() {
-        let data = vec![0xab; 64];
-        for hrp in [HRP_TX_PROOF, HRP_RESERVE_PROOF] {
-            let encoded = encode_blob(hrp, &data).unwrap();
-            assert!(encoded.starts_with(hrp));
-            let (decoded_hrp, decoded_data) = decode_blob(&encoded).unwrap();
-            assert_eq!(decoded_hrp, hrp);
-            assert_eq!(decoded_data, data);
+    fn the_writer_stops_where_the_reader_stops() {
+        let hrp = "shekylblob";
+        // Every byte is at least one and a half characters, so a writer
+        // that never stops is caught by this bound.
+        let mut len = 0;
+        while encode_blob(hrp, &vec![0xab; len + 1]).is_ok() {
+            len += 1;
+            assert!(len <= MAX_BECH32M_LEN, "the writer wrote past the limit");
         }
+        let longest = encode_blob(hrp, &vec![0xab; len]).unwrap();
+        assert!(longest.len() <= MAX_BECH32M_LEN);
+        let (decoded_hrp, decoded) = decode_blob(&longest).unwrap();
+        assert_eq!(decoded_hrp, hrp);
+        assert_eq!(decoded, vec![0xab; len]);
+        let Err(EncodingError::TooLong { len: over, max }) = encode_blob(hrp, &vec![0xab; len + 1])
+        else {
+            panic!("one more byte must be refused as too long");
+        };
+        assert!(over > MAX_BECH32M_LEN);
+        assert_eq!(max, MAX_BECH32M_LEN);
+        // The reader refuses that string too, and by its length: the
+        // library alone would fail it on its checksum.
+        let unrefused = encode(&Hrp::parse(hrp).unwrap(), &vec![0xab; len + 1]);
+        let Err(EncodingError::TooLong { len: read, max }) = decode_blob(&unrefused) else {
+            panic!("the reader must refuse a string past the limit by its length");
+        };
+        assert_eq!(read, unrefused.len());
+        assert_eq!(max, MAX_BECH32M_LEN);
     }
 
     #[test]

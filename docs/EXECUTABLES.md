@@ -284,10 +284,10 @@ A still-syncing daemon refuses `mine start` until it is caught up.
 
 | Command | Description |
 |---------|-------------|
-| `prove payment <txid> <address> [message...]` | Prove a payment (open wallet required) |
-| `check payment <txid> <address> <proof> [message...]` | Verify a payment proof (no wallet needed) |
-| `prove reserve [amount] [message...]` | Prove unspent reserve (FULL wallet) |
-| `check reserve <address> <proof> [message...]` | Verify a reserve proof (no wallet needed) |
+| `prove payment <txid> <address> <path> [message...]` | Prove a payment into a new file at `<path>`, readable by this account alone (open wallet required) |
+| `check payment <txid> <address> <path> [message...]` | Verify the payment proof in `<path>` (no wallet needed) |
+| `prove reserve [amount] <path> [message...]` | Prove unspent reserve into a new file at `<path>` (FULL wallet) |
+| `check reserve <address> <path> [message...]` | Verify the reserve proof in `<path>` (no wallet needed) |
 | `sign <message...>` | Sign a message as this wallet's address |
 | `verify <address> <signature> <message...>` | Check a message signature (no wallet needed) |
 

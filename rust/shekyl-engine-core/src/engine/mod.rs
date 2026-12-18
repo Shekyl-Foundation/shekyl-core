@@ -367,7 +367,9 @@ pub(crate) mod pending_post_gate;
 // [`key_actor::KeyActor`]'s inbound-tx-proof and reserve-proof messages.
 pub(crate) mod proof_bridge;
 pub mod proofs;
+mod proofs_caps;
 pub(crate) mod proofs_chain_facts;
+mod proofs_text;
 pub(crate) mod pscan;
 pub mod refresh;
 // Per-engine single-flight slot shared by `start_refresh` / `start_rescan`.
