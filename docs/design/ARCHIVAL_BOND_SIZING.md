@@ -126,6 +126,27 @@ Rick accepted this criterion for the first sweep. For each shape and tested mult
 
 List every qualifying multiple, including an empty set. Identify the readings at or above 5% and report missing, unsettled or censored readings separately as indeterminate. Show how the results vary by year and start. For example, an empty start can expose a lack of initial prices even when a full start sustains coverage. Use those differences to reconsider the bond structure and the interim criterion before choosing a shape or multiple.
 
+**UPDATE 2026-12-17, ruled by Rick.** The policy-built full start in
+which all 80 actors plan on one tip is an **ungraded stress**. Publish
+it with the same coverage, overlap, settlement and ceiling flags. It
+cannot reject a multiple or supply a passing baseline reading. Keep
+the full start in the 36 baseline readings. This exception applies
+only to the concurrent full start. Predeclare the baseline timing before
+the sweep. The proposed baseline uses staggered publication for both
+starts, with sequential visibility as a control.
+
+**Open input to SL-D9.** [The shortfall-first experiment](https://github.com/Shekyl-Foundation/shekyl-core/pull/1892)
+uses the original simulator's `model::r_target` curve, three hot to six
+deep, rounded linearly by relative depth. This is the same target used
+to score coverage. The result cannot validate that target. Before
+shipping a target-based wallet, define what funded deep history must
+deliver and derive the curve from a retrieval objective, or obtain an
+explicit ruling. Check the proposed curve against observed availability
+under operator and provider outages and report sensitivity to the
+endpoints. Keep bonded market holders as the ABS-D2 measure. Feed the
+resulting pair populations to the settlement lane's
+[SCS-P44 comparison](ARCHIVAL_SERVE_CREDIT_SPEC.md).
+
 ### Bond criteria and entry controls, 2026-12-17
 
 Rick superseded ABS-D2 as a sole selection rule. Keep its 36 readings as an upper bound on collateral. Do not grade shared physical copies as an attack. Report operator and provider outages separately.

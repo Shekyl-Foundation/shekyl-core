@@ -764,6 +764,10 @@ producer's node broadcast block `h` with no origin protection
 
 ### 7.6 Retention and sync
 
+**Implementation gap, 2026-12-17.** The shard placement below is the
+SCS-P38 ruling. At `bcad90afc4`, the store folds only transaction
+lengths. See §13.10 for the implications for retention and draw demand.
+
 - **The prunable part is archival content in the shard domain.** `SHT-Q1`
   defines the domain by "carries prunable data", so bundles join it.
   **Its place in the domain** (`SCS-P38`, ruled 2026-10-12): after the
@@ -1780,6 +1784,79 @@ with its reopening criterion in the row.
 | `SCS-P43` | §9.6 says the verifier decodes a persona's receipt key once per bundle. In the tree a scheme-3 public key holds bytes and its FN-DSA half is decoded on every verification, so every receipt pays a decode; and `DrawableEpoch::new` decodes each persona's key once to check it and discards the result | **DEFERRED (rule 21).** Reopen when `BA-T33`'s floor run shows receipt verification is a material share of block connect time. Measure first: the decoded key's size per persona against the resident cost on the floor device. If built, the decoded form can live inside `FnDsaHybridPublicKey`, in private fields, so each key is decoded once where `DrawableEpoch::new` already decodes it to check it; `DrawableEpoch::receipt_key`'s signature, and `SO-D12`'s increment 2, are unaffected. §9.6 states what the tree does until then |
 
 ---
+
+### 13.10 SCS-P44 — What unit should the market challenge, and what limits its traffic?
+
+**OPEN, 2026-12-17. Owner: the settlement lane (SO-D12).** The current
+unit is the persona–shard pair. Keep it as the control. Decide how to
+bound the cost of proving service as the archive grows, while retaining
+evidence for the shards that earn pay. The section is outside transaction
+weight. Its charge budget limits one section relative to the drawable
+population. It gives no fixed bandwidth allowance across populations.
+
+**Why this matters.** [The capacity experiment](https://github.com/Shekyl-Foundation/shekyl-core/pull/1893)
+at `5c0d105e58` projects 1,191,462–1,306,394 market pairs in the
+year-10 inherited A-honest control, as built, 32 floors per actor,
+cost 1/16, six support trees. Each of three distinct populations issued
+about 3.61 draws per pair per epoch. Sections averaged 604–662 kB per
+source block, about twice the 300 kB penalty-free zone, and peaked at
+3.01–3.30 MB per inclusion block. The 4 MB transaction weight limit
+does not cap those bytes. These are all-pass sizes for a single epoch
+with a drained tail, before persona fees and revised serving costs.
+
+| Encoded payload | Per day at 720 blocks | Current main-chain store at `bcad90afc4` |
+| --- | --- | --- |
+| References | 96.6–100.4 kB | The section row remains in the chain skeleton. |
+| Bodies | 435.0–476.6 MB | A main-chain block releases its bodies past the undo horizon. A queue entry or alternative block can still hold one. |
+
+This counts one copy of the encoded bytes, before relay fanout and
+framing. The 1 GB/day PB-R2 budget measures daemon writes at design
+load. A temporary body still costs writes. Measure actual writes through
+connect, queue changes and pruning before charging that budget. The
+inherited transaction series and these payloads alone cannot grade it.
+
+**Reconcile retention first.** In `shekyl-chain-store`,
+`store/connect.rs` folds the miner and ordinary transactions into
+`cumulative_archival_len`. `store/bundle_holders.rs` sweeps unheld
+bodies separately. The sim's `burden.rs` also uses transaction bytes.
+SCS-P22 and SCS-P38 instead put each body's length into the partition
+after its block's transactions. Resolve this discrepancy with the store
+and shard lanes. If the ruling stands, include bodies in connect, undo,
+shard reads and backfill, and feed their bytes into the next epoch's
+shard and pair counts in the sim. More shards can create more draws and
+therefore more archival bytes. If the domain changes, record what can
+recover or verify old receipts after pruning and amend both rulings.
+Do not infer permanent growth from the wire total.
+
+**Comparison requested.** Alongside the pair control, test a fixed
+number of draws per market persona per epoch. Each draw selects a held
+shard unpredictably from that persona's committed holdings. The
+[support stream](ARCHIVAL_SUPPORT_DRAW.md) supplies a scheduling
+example. Its trees earn no market pay. For equal draws per unit the
+market draw count falls by the mean portfolio size, while the witness,
+reference and support costs need separate accounting.
+
+For a persona missing one shard out of ten, three independent uniform
+checks with replacement touch the gap with probability 27.1%. If all
+other reads pass, only 2.8% of triples miss at least twice. These are
+illustrations conditional on three issued checks, before the failure
+window. A single persona result cannot establish which untested shards
+were served. Specify credit, scarcity, missed epochs and slash scope
+for untested shards, including the incentives to split or combine
+portfolios and to omit a targeted old shard. Test selective withholding
+alongside outages. Preserve the distinction between no observation and
+a failed observation.
+
+**Evidence for a ruling.** Measure both zones at years 1, 10 and 30
+with fee- and cost-adjusted populations, paired starts and sizes. Include
+the busiest admissible section, overlap between epochs, support carry
+and failed responses. Report scheduled, issued, counted and unpaid reads,
+coverage by age, time to detect omissions, pay, section bytes, peak link
+demand, verification time, retained bytes and writes separately. Compare
+against a design that keeps pair-level evidence with a bounded traffic
+budget. Show who waits or loses pay when it binds. Return the chosen
+envelope to the [zone and maximum block weight derivations](ECONOMY_UMBRELLA_PLAN.md)
+before fixing either. Neither persona sampling nor a new cap is ruled.
 
 ## 14. Defects found while grounding
 
