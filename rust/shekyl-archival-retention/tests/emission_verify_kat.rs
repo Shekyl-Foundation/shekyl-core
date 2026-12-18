@@ -256,6 +256,76 @@ fn claims_accept_minimal_valid_emission() {
     assert_eq!(verdict.total_reward, fx.honest_claim().1);
 }
 
+/// A claim after the claimant's own release (SL-D13 build condition 1: the
+/// remaining claims, then the release, and a claim owed after the release
+/// spends the release's two outputs). The release folds the record through
+/// [`release_connect`]: holdings to the empty compact set, the clean
+/// zero-length close `[E_release, E_release)` appended. A claim for a
+/// pre-release epoch `E` then carries the record's **current** holdings —
+/// the empty set — and passes steps 2–5: step 2 compares the vin with the
+/// record as it is now, and steps 4–5 recompute `E`'s work from the frozen
+/// gather, whose bond row is the join epoch and the interval log, never the
+/// holdings. The zero-length close at `E + 1` leaves `E` a member epoch,
+/// so `Σwork(E)` and the reward are what they were before the release. A
+/// claim still carrying the pre-release holdings is refused on step 2. The
+/// empty set is representable on the wire.
+#[test]
+fn a_claim_after_the_claimants_release_verifies() {
+    use shekyl_archival_retention::bond_wire::{
+        encode_holdings_descriptor, read_holdings_descriptor,
+    };
+    use shekyl_archival_retention::{archival_params, bond_floor::bond_floor_of, release_connect};
+
+    let before = Fixture::new(E);
+    let (_, reward) = before.honest_claim();
+    let pre_release = holdings();
+    let bonded = bond_floor_of(
+        pre_release.kind,
+        pre_release.shard_ids.len(),
+        archival_params(),
+    );
+    let released = release_connect(
+        bonded,
+        pre_release.kind,
+        pre_release.shard_ids.len(),
+        0,
+        bonded,
+        E + 1,
+    )
+    .expect("the release connects");
+    assert!(released.post_holdings.shard_ids.is_empty());
+
+    // The gather after the release: the claimant's interval log carries the
+    // clean close; nothing else in `E`'s rows moved.
+    let log: &'static [_] = Box::leak(Box::new([released.interval_close]));
+    let mut after = Fixture::new(E);
+    after.bonds[EMISSION_KAT_SHAPE.claimant_bond_idx].bad_intervals = log;
+    assert_eq!(after.persisted_sigma(), before.persisted_sigma());
+
+    let mut vin = honest_vin(&after);
+    vin.holdings = released.post_holdings.clone();
+    let mut ctx = Ctx::accepting(&after);
+    ctx.height = epoch_close_height(E + 1).expect("close") + 1;
+    ctx.bond_holdings = released.post_holdings.clone();
+    let claims = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&after)])
+        .expect("a claim after the release verifies");
+    assert_eq!(claims.epochs_to_commit(), &[E]);
+    assert_eq!(claims.total_reward(), reward);
+
+    vin.holdings = pre_release;
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&after)]).unwrap_err();
+    assert!(
+        matches!(err, EmissionVerifyError::HoldingsMismatch),
+        "the pre-release holdings: {err}"
+    );
+
+    let bytes = encode_holdings_descriptor(&released.post_holdings).expect("encodes");
+    assert_eq!(
+        read_holdings_descriptor(&mut bytes.as_slice()).expect("decodes"),
+        released.post_holdings
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Step 1 — finalization + claim-age boundaries (F-E1)
 // ---------------------------------------------------------------------------
