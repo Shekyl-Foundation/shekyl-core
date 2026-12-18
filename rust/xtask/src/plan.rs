@@ -29,7 +29,7 @@ pub struct Plan {
 
 /// Where `{version_full}`, `{release_name}` and `{is_release}` come from.
 ///
-/// A bool cannot stand in for a version the plan has not read: [`Shown`]
+/// A bool cannot stand in for a version the plan has not read: [`VersionFill::Shown`]
 /// leaves the three placeholders as written.
 #[derive(Debug, Default)]
 pub enum VersionFill {

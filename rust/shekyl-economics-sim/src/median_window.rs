@@ -15,7 +15,7 @@
 //! afford a 100 000-row selection per block, so [`RollingMedian`] keeps each
 //! window split into a lower and an upper half as blocks arrive and leave,
 //! and hands the middle pair to the validator's own
-//! [`even_pair_median`](shekyl_chain_rules::even_pair_median) — the
+//! [`shekyl_chain_rules::even_pair_median`] — the
 //! even-count rule stays production's — and the result to [`medians_from`]
 //! for the composition. The tests hold the per-block result equal to
 //! [`shekyl_chain_rules::medians_over`] over the same window, and the

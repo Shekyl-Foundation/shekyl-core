@@ -456,19 +456,20 @@ jobs:
       - name: "WP: probe sheet and probe suite agree"
         run: python3 scripts/ci/check_probe_registry.py
 
-      - name: rustdoc -D warnings (every lib crate, private items included)
+      - name: rustdoc -D warnings (every library and binary, private items included)
         working-directory: rust
         # Every doc link must resolve. The docs are written for maintainers,
         # so private items are documented and a doc may link to one; the only
         # rustdoc lint allowed is `rustdoc::private_intra_doc_links`. A link to
         # a renamed, deleted or test-only item is a claim about the code that
-        # nothing checks, and it fails here. Every workspace lib crate is
-        # documented except the ones `scripts/ci/check_rustdoc.py` excludes by
-        # name, each with its reason (`shekyl-win-sec` is `cfg(windows)`; the
+        # nothing checks, and it fails here. Every workspace library and
+        # binary is documented, a binary that shares its library's name or
+        # needs features on its own, except the crates
+        # `scripts/ci/check_rustdoc.py` excludes by name, each with its reason (`shekyl-win-sec` is `cfg(windows)`; the
         # Windows job in build.yml runs this gate on it), so a new crate is
         # gated the day it lands. The selftest holds the policy: a missing name
-        # fails in a public doc and in a private one, and a link to a private
-        # item passes.
+        # fails in a public doc, a private one and a binary's, and a link to a
+        # private item passes.
         run: |
           python3 ../scripts/ci/check_rustdoc.py --selftest
           python3 ../scripts/ci/check_rustdoc.py
