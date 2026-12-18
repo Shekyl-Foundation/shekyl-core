@@ -5,7 +5,7 @@
 ## Scope
 
 This note is for operators and wallet integrators rolling out `TransactionV3`
-on Shekyl NG.
+on Shekyl.
 
 ## Activation
 

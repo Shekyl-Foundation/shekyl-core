@@ -170,7 +170,7 @@ that computes nothing (#640):
 
 Given the mismatch above, the original chain effectively entered minimum-subsidy behavior immediately.
 
-For Shekyl NG, constants are generated from `config/economics_params.json` and included via generated headers referenced by `src/cryptonote_config.h`.
+In Shekyl, these constants are generated from `config/economics_params.json` by the build scripts of `shekyl-economics`, `shekyl-units` and `shekyl-rpc-types`.
 
 Archival economic parameters (staker emission share and its yearly decay, staker
 fee-pool share, and the archival reward-budget curve inputs) are read from the same
