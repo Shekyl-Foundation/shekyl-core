@@ -1048,10 +1048,11 @@ fn proof_path(raw: &str) -> Option<std::path::PathBuf> {
 }
 
 /// A proof command's refusal when the word in the path's place is not an
-/// absolute path.
-fn not_a_path(id: CommandId, raw: &str) -> ResolvedCommand {
+/// absolute path. The word is not repeated: the likeliest wrong word is a
+/// proof pasted in the old place, and a proof is never printed.
+fn not_a_path(id: CommandId) -> ResolvedCommand {
     diag(format!(
-        "{}: the proof file must be an absolute path, got {raw:?}",
+        "{}: the proof file must be an absolute path; a proof is never given on the command line",
         usage(id)
     ))
 }
@@ -1065,7 +1066,7 @@ fn parse_prove_payment(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
         return diag(usage(id));
     };
     let Some(path) = proof_path(raw_path) else {
-        return not_a_path(id, raw_path);
+        return not_a_path(id);
     };
     ResolvedCommand::GetTxProof {
         txid: (*txid).to_string(),
@@ -1103,7 +1104,7 @@ fn parse_prove_reserve(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
         return diag(usage(id));
     };
     let Some(path) = proof_path(raw_path) else {
-        return not_a_path(id, raw_path);
+        return not_a_path(id);
     };
     ResolvedCommand::GetReserveProof {
         amount: Some(amount),
@@ -1121,7 +1122,7 @@ fn parse_check_payment(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
         return diag(usage(id));
     };
     let Some(path) = proof_path(raw_path) else {
-        return not_a_path(id, raw_path);
+        return not_a_path(id);
     };
     ResolvedCommand::CheckTxProof {
         txid: (*txid).to_string(),
@@ -1140,7 +1141,7 @@ fn parse_check_reserve(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
         return diag(usage(id));
     };
     let Some(path) = proof_path(raw_path) else {
-        return not_a_path(id, raw_path);
+        return not_a_path(id);
     };
     ResolvedCommand::CheckReserveProof {
         address: (*address).to_string(),
@@ -1258,6 +1259,23 @@ mod tests {
                 "{refused}: {:?}",
                 parse(&refused)
             );
+        }
+        // A proof pasted where the file goes, as the old syntax took it,
+        // is refused without being printed back.
+        let pasted = format!("shekylreserveproof1.{}", "A".repeat(64));
+        for line in [
+            format!("check reserve addr {pasted} audit"),
+            format!("check payment {txid} addr {pasted}"),
+        ] {
+            match parse(&line) {
+                ResolvedCommand::Diagnostic { message } => {
+                    assert!(
+                        !message.contains(&pasted),
+                        "the refusal printed the proof: {message}"
+                    );
+                }
+                other => panic!("{line}: {other:?}"),
+            }
         }
     }
 
