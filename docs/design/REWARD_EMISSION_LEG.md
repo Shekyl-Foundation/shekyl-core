@@ -773,16 +773,20 @@ voiding pre-slash honest epochs (example and verifier rule in
 
 Apply in order; fail-fast:
 
-1. **Structural** — tx type, vin counts, epoch list monotone unique, `|epochs| ≤ 15`.
+1. **Structural** — tx type, vin counts, epoch list monotone unique, `|epochs| ≤ 15`;
+   exactly two spends and two outputs, exactly one of them public
+   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13, `CEN-H22`).
 2. **Bond posture** — record **exists** (join-Market already done); holdings match;
    `E ≥ E_join + 1` for all claimed epochs.
 3. **Dedup** — for each `E`, `claimed_settlement_epochs.check_and_set(E)` (atomic with
    block connect).
 4. **Archival work** — recompute `work_P(E)` from state; compare to `work_claim`.
-5. **Economics** — recompute three-channel `reward_P(E)` (§4); compare to `reward_amount_plain` and vout sum.
+5. **Economics** — recompute three-channel `reward_P(E)` (§4); compare to `reward_amount_plain`,
+   and require the rewards' sum to equal the public vout plus the fee (the claim pays
+   its fee from the mint, SL-D13).
 6. **Membership-only backing** — §7.2.
-7. **FCMP++ balance** — ordinary RCT balance equation including mint; fee inputs use
-   standard key-image path.
+7. **FCMP++ balance** — ordinary RCT balance equation including mint; the two spends
+   (the persona's pair, the backing among them) use the standard key-image path.
 
 (There is **no admission-threshold step**: gate 7 closed bonds-only — §7.4, §10.2.)
 

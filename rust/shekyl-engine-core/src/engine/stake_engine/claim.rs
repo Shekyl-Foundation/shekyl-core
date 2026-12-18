@@ -206,7 +206,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // holds `mint == public reward + fee`; its balance `Σ pseudoOuts +
         // mint·H = Σ out_masks + fee·H` then holds with the pair's value
         // on both sides. The value gate above refused a reward that does
-        // not exceed the fee, so the public reward is non-zero (`CEN-J24`'s
+        // not exceed the fee, so the public reward is non-zero (`CEN-H22`'s
         // one loud output).
         let fee = own.fee().to_raw();
         let public_reward = total_reward

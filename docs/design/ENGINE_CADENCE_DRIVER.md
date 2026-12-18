@@ -693,24 +693,25 @@ caller chose.
 
 ### The floor and the window
 
-- **Value gate:** the claim's reward covers **its own fee at the current
-  rate** (ruled 2026-11-28). The fee is the `P`-lane floor rate on the
+- **Value gate:** the claim's reward exceeds **its own fee at the current
+  rate** (ruled 2026-11-28; strict since SL-D13, whose claim pays the fee
+  from the mint, so a reward equal to the fee would leave a zero public
+  output, which `CEN-H22` refuses). The fee is the `P`-lane floor rate on the
   claim's own weight, priced from the claim's shape before anything is
   proved, so each claim is proved once (Rick, 2026-11-28). The
   orchestrator sizes the kept epochs, reads the emission input they
-  complete into, counts the eligible fee spends (the sweep takes every
-  one of them), and prices the claim's shape (`PLaneShape` over
-  `PLaneLeg::Claim`) before any membership path is assembled. It sweeps
-  once at that fee. The stake engine derives the same shape and refuses
-  a swept fee that is not the claim's own (`FeeNotTheClaimsOwn`, a caller
-  defect; nothing is proved and nothing is retried). After building, the
+  complete into, designates the persona's pair (its two spends,
+  `MARKET_STAKE_ENTRY.md` SL-D13), and prices the claim's shape
+  (`PLaneShape` over `PLaneLeg::Claim`, two spends and two outputs) before
+  any membership path is assembled. The stake engine pays that fee from
+  the mint. After building, the
   priced shape confirms the claim weighs what its fee paid for and
   refuses by name if it does not (`WeightMispredicted`). The drain, the
   bond post and the exit carry the same priced shape to their builds.
   The exit is the same contract: one price at the eligible count, one
   proof, and a weight that is not the prediction is refused rather than
   rebuilt. A claim at the gate
-  nets zero or more. The live fee is chain state, so every wallet reaches
+  nets more than zero. The live fee is chain state, so every wallet reaches
   the same decision — anti-fingerprint: a per-wallet knob or a config
   value partitions the anonymity set by fee policy. Not a per-wallet
   setting (rule 00 §2: privacy is never a setting).

@@ -27,7 +27,7 @@
 //!   a terminal drain sweep). The caller counts that set, prices it, and
 //!   sweeps once at the price. The fee does not choose a subset.
 
-use shekyl_archival_retention::{bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet};
+use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
 use shekyl_curve_tree::ReferenceBlock;
 use shekyl_rpc_client::tx_fee::try_fee_from_weight;
 use shekyl_units::AtomicUnits;
@@ -349,52 +349,33 @@ pub(crate) fn join_market_input_len(
         .ok_or_else(|| BondAssemblyError::build("bond-post input", "does not encode"))
 }
 
-/// The cheapest bond a persona posts: a one-shard market bond, one bond
-/// floor (a CompleteTree bond is the tree bond, `MARKET_STAKE_ENTRY.md`
-/// ABS-D1). No shard request sizes it — shard assignment is its own
-/// unruled round — so its one shard is the widest id there is, and its
-/// input weighs at least what any one-shard post's does.
-///
-/// # Errors
-///
-/// [`BondAssemblyError`] if one shard is not a shard set (it always is).
-pub(crate) fn cheapest_bond() -> Result<HoldingsDescriptor, BondAssemblyError> {
-    let shard_ids = ShardSet::new(vec![u64::MAX])
-        .map_err(|e| BondAssemblyError::build("cheapest bond", format!("{e:?}")))?;
-    Ok(HoldingsDescriptor {
-        kind: HoldingsKind::ShardSetCompact,
-        shard_ids,
-    })
-}
-
 /// What a stake must carry for its persona to bond at all
-/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7, ruled 2026-11-27 and 2026-11-28): the
-/// cheapest bond, its post's fee and the exit's fee, both at today's rate on
-/// their own weight at `layers`.
+/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7, ruled 2026-11-27 and 2026-11-28):
+/// the bond it will post, its post's fee and the exit's fee, both at
+/// today's rate on their own weight at `layers`.
 ///
-/// - **The cheapest bond** is [`cheapest_bond`]: one bond floor.
+/// - **The bond** is `holdings`' own (`bond_floor`): a market bond is one
+///   floor per shard, a CompleteTree bond the tree bond
+///   (`MARKET_STAKE_ENTRY.md` ABS-D1). Each posture is checked against its
+///   own collateral, never another's (`ALPHA_14_STAKING_PLAN.md`).
 /// - **The post** spends the one output the stake's funding creates.
-/// - **The exit** is a `Release` of that bond. It sweeps every eligible `P`
-///   record, and after the post those are the post's outputs, all change to
-///   `P`, so it spends as many funding inputs as the post has outputs.
-///
-/// Shard assignment is its own unruled round, so no shard request sizes
-/// this. A persona is funded once: when assignment exists, the requirement
-/// is the whole assigned set's.
+/// - **The exit** is a `Release` of that bond. It spends the persona's two
+///   coins, which after the post are the post's two outputs
+///   (`MARKET_STAKE_ENTRY.md` SL-D13).
 ///
 /// # Errors
 ///
 /// [`BondPostFeeError::Fee`] for the lane's fee functions' snapshot
 /// refusals, and `DaemonResponseInvalid` for a sum that does not fit in
 /// `u64`, as the fees answer it; [`BondPostFeeError::Holdings`] if the
-/// cheapest bond's input does not encode.
+/// bond's input does not encode.
 pub(crate) fn stake_requirement(
+    holdings: &HoldingsDescriptor,
     estimates: ValidatedFeeEstimates,
     layers: ProofLayers,
 ) -> Result<AtomicUnits, BondPostFeeError> {
-    let cheapest = cheapest_bond().map_err(BondPostFeeError::Holdings)?;
-    let bond = bond_floor(&cheapest, shekyl_archival_retention::archival_params());
-    let post_leg = PLaneLeg::bond_post(&cheapest).map_err(BondPostFeeError::Holdings)?;
+    let bond = bond_floor(holdings, shekyl_archival_retention::archival_params());
+    let post_leg = PLaneLeg::bond_post(holdings).map_err(BondPostFeeError::Holdings)?;
     let post = PLaneShape::new(post_leg, InputCount::clamped(1), layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;

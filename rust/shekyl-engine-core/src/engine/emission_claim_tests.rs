@@ -640,7 +640,7 @@ fn size_bound_defers_youngest_then_refuses() {
 /// The §4 value gate at its exact boundary (`ENGINE_CADENCE_DRIVER.md`
 /// §4): a reward one atomic unit above the claim's own fee assembles; a
 /// reward equal to it, which would leave a zero public reward output
-/// (CEN-J24), holds the whole set (`ValueDeferred` carries every
+/// (`CEN-H22` admits exactly one loud output), holds the whole set (`ValueDeferred` carries every
 /// `(epoch, reward)` pair, the reward and the fee). Same derived set + same
 /// fee ⇒ same verdict both calls — the inclusion decision is
 /// policy-deterministic (uniform across wallets), which is the §4

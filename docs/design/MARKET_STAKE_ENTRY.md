@@ -230,29 +230,32 @@ fill reads a shard only if the store lost its body after the gather.
 
 - **The claim** (`engine/cadence/claim.rs`,
   `engine/stake_engine/claim.rs`) is one path for both postures. It
-  carries the emission input and at least one ordinary fee spend; a claim
-  with none is refused before assembly (`ClaimFeeInputsRequired`,
-  `engine/backing_set.rs`). Its outputs are one public reward output
-  carrying the whole mint and two change outputs
-  (`engine/emission_claim.rs`). The fee comes from the fee spends.
+  spends the persona's pair, exactly two coins of its rewards and post
+  change, the later of them the backing (`BackingSet::designate_pair`,
+  `engine/backing_set.rs`). A persona without exactly two such coins is
+  refused before assembly (`ClaimPairError`), and a coin of any other
+  lineage, one sent to the persona's address included, never enters the
+  pair. Its outputs are one public reward output carrying the mint less
+  the fee, and one change output carrying the pair's sum. The fee comes
+  from the mint (`engine/emission_claim.rs`).
 - **Consensus on the claim.** `CEN-H22`
-  (`rust/shekyl-chain-rules/src/rules/tx.rs`) balances the claim with the
-  whole mint on the debit side, and
+  (`rust/shekyl-chain-rules/src/rules/tx.rs`) requires exactly two
+  spends and two outputs, exactly one of them public
+  (`rust/shekyl-archival-retention/src/persona_shape.rs`), and balances
+  the claim with the mint on the debit side.
   [`REWARD_EMISSION_LEG.md`](REWARD_EMISSION_LEG.md) §7.1 step 5 requires
-  the vin's rewards to equal the public reward outputs' sum
-  (`rust/shekyl-archival-retention/src/emission_verify.rs`). The shape
-  with no fee spends is admitted (`CEN-J26`), and no wallet path builds
-  one. Under these rules such a claim could pay a fee only by stating a
-  public amount that is not true (SL-D13).
+  the vin's rewards to equal the public reward output plus the fee
+  (`rust/shekyl-archival-retention/src/emission_verify.rs`).
 - **The release** (`engine/stake_engine/release.rs`) carries the bond
   vin and at least one ordinary funding spend. `CEN-H21` refuses a bond
   post of any kind with no spends (`rules/tx.rs`).
-- **The bond post issues two outputs today**, both change to the
-  persona's base address (`engine/stake_engine/bond_post_assemble.rs`;
-  `MIN_NON_COINBASE_OUTPUTS`, `rust/shekyl-wire/src/transaction.rs`).
-  `CEN-H21` does not read the output count. `CEN-I1` requires at least
+- **The bond post issues exactly two outputs**, both change to the
+  persona's base address (`engine/stake_engine/bond_post_assemble.rs`).
+  `CEN-H21` requires exactly two on a market or complete-tree post
+  (`PERSONA_OUTPUTS`, `rust/shekyl-archival-retention/src/persona_shape.rs`).
+  Reinstatement's output count is unchanged: `CEN-I1` requires at least
   two outputs of every transaction that is not a coinbase
-  (`rust/shekyl-chain-rules/src/rules/tx_inputs.rs`), a release included.
+  (`rust/shekyl-chain-rules/src/rules/tx_inputs.rs`).
 - **A fully slashed bond has no release.** `release_pre_cooldown_guards`
   refuses `NothingToRelease` when the bonded total is zero
   (`rust/shekyl-archival-retention/src/bond_post.rs`), and `CEN-J16` runs
@@ -652,7 +655,9 @@ gives 300 lines in 103 files. The pull request lists them under rule
 107's enumeration.
 
 **No working-capital reserve.** A claim is only sent when its reward
-covers its fee, so it never leaves the persona worse off.
+exceeds its fee, so it never leaves the persona worse off. A reward equal
+to its fee would leave a public reward output of zero, which `CEN-H22`
+refuses (exactly one loud output).
 
 **`staking_info` shows** the bonded shards (retrieved explicitly, never
 logged), the amount claimed and the persona's accumulated balance.

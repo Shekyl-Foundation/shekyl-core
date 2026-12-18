@@ -706,7 +706,7 @@ pub fn size_claims(
 /// All-or-nothing: one claim tx carries the kept set, and a claim that pays
 /// as much in fee as it claims is never made. **Strictly**: the claim pays
 /// its fee from the mint (`MARKET_STAKE_ENTRY.md` SL-D13), so a reward
-/// equal to the fee would leave a zero public output, which `CEN-J24`
+/// equal to the fee would leave a zero public output, which `CEN-H22`
 /// refuses (exactly one loud output). Deterministic by construction:
 /// the same derived set and fee produce the same decision on every wallet
 /// (the §4 uniformity claim — policy, not timing).

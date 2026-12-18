@@ -854,9 +854,15 @@ async fn a_wallet_with_no_synced_block_is_refused_as_not_synced() {
         high: FeeRate::new(66_666).expect("high"),
     })
     .expect("an honest snapshot");
-    let err = refuse_unbondable(&engine.curve_tree, estimates, AMOUNT)
-        .await
-        .expect_err("a fresh wallet has no tip to price against");
+    let err = refuse_unbondable(
+        &engine.curve_tree,
+        &super::planned_holdings(&shekyl_engine_state::PlannedPosture::SupportCompleteTree)
+            .expect("a tree posture"),
+        estimates,
+        AMOUNT,
+    )
+    .await
+    .expect_err("a fresh wallet has no tip to price against");
     assert!(matches!(err, StakeError::NotSynced), "got {err:?}");
 }
 
@@ -879,9 +885,15 @@ async fn a_tree_that_cannot_be_read_is_a_fault_not_an_unsynced_wallet() {
     })
     .expect("an honest snapshot");
     engine.curve_tree.kill_and_wait_for_test().await;
-    let err = refuse_unbondable(&engine.curve_tree, estimates, AMOUNT)
-        .await
-        .expect_err("a stopped tree cannot price a stake");
+    let err = refuse_unbondable(
+        &engine.curve_tree,
+        &super::planned_holdings(&shekyl_engine_state::PlannedPosture::SupportCompleteTree)
+            .expect("a tree posture"),
+        estimates,
+        AMOUNT,
+    )
+    .await
+    .expect_err("a stopped tree cannot price a stake");
     match err {
         StakeError::State(detail) => assert!(
             detail.contains("tip could not be read") && detail.contains("Unavailable"),

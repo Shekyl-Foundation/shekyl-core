@@ -461,11 +461,11 @@ the standard weight-priced floor fee; there is no fee-less class (gate-4
    (earnings accrue; the reserve releases at retirement; the destitute
    corner below). Destitute corner (pool below
    reserve): **SUPERSEDED 2026-12-13 by `SL-D13`**
-   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4). No relaxation
-   of the wallet's `ClaimFeeInputsRequired` refusal is built, and no
-   wallet path builds a claim with no fee inputs. `SL-D13` rules the fee
-   from the mint for every claim, the release's fee from the bond it
-   returns, and no reserve; the rest of this item is swept at that build.
+   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4). `SL-D13` rules
+   the fee from the mint for every claim, the release's fee from the bond
+   it returns, and no reserve. The claim is built that way: it spends the
+   persona's pair and nothing else, so no claim draws on this pool. The
+   rest of this item is swept with the release build.
 3. **No fee knob.** The fee is the canonical per-block floor at construction
    time — deterministic given (weight, floor params), no estimator
    multiplier, no user-visible control. A tunable fee on a `P`-attributed

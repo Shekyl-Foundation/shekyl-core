@@ -2325,10 +2325,13 @@ mod bond_post_weight {
     const BOND_FUNDING_INPUTS: usize = 2;
     const BOND_FUNDING_DEPTH: u8 = 2;
 
-    /// The cheapest bond: a one-shard market bond at one bond floor
-    /// (ABS-D1 made a CompleteTree bond the tree bond).
+    /// A one-shard market bond: one bond floor, which [`bond_funding`]
+    /// covers.
     fn cheapest() -> HoldingsDescriptor {
-        crate::engine::p_lane_fee::cheapest_bond().expect("the cheapest bond")
+        HoldingsDescriptor {
+            kind: shekyl_archival_retention::HoldingsKind::ShardSetCompact,
+            shard_ids: shekyl_archival_retention::ShardSet::new(vec![70_000]).expect("one shard"),
+        }
     }
 
     /// [`BOND_FUNDING_INPUTS`] REAL funding inputs of persona 0, in one
