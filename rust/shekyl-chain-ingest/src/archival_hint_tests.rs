@@ -24,7 +24,7 @@
 //! join inserted a record under `stranger`'s id carrying `signer`'s key; the
 //! Release emptied `bonded`'s record and paid the collateral to the signer.
 
-use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, ARCHIVAL_BOND_FLOOR_ATOMIC};
+use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, ARCHIVAL_TREE_BOND_ATOMIC};
 use shekyl_chain_rules::{CenRow, Locus, TxSlot};
 use shekyl_types::{BlockCount, BlockHeight, ChainCount};
 
@@ -51,7 +51,7 @@ async fn a_post_is_keyed_by_the_recompute_and_a_release_by_the_record_key() {
         ChainCount::from_raw(u64::try_from(chain.len()).expect("small")).next_height()
     };
     let (bonded, stranger, signer) = (Persona::at(21), Persona::at(22), Persona::at(23));
-    let total = ARCHIVAL_BOND_FLOOR_ATOMIC;
+    let total = ARCHIVAL_TREE_BOND_ATOMIC;
 
     // `bonded` joins.
     {

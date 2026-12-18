@@ -39,7 +39,8 @@ use crate::rules::tx_emission::J19;
 
 mod archival;
 pub use archival::{
-    claimant, emission_vin, emission_vin_for, join_market, persona, FixturePersona, BOND_FLOOR,
+    claimant, emission_vin, emission_vin_for, join_market, join_market_holding, persona,
+    FixturePersona, TREE_BOND,
 };
 
 /// The well-formed **transaction** shapes this module builds, as a

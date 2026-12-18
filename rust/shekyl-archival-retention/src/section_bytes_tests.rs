@@ -228,29 +228,45 @@ fn the_bound_never_falls_as_the_sizes_grow() {
     }
 }
 
-/// A count at the bondable maximum, `u64::MAX ÷ bond_floor_atomic`,
-/// constructs, and one above it is refused, for both counts.
+/// A count at its bondable maximum constructs, and one above it is
+/// refused: pairs at `u64::MAX ÷ bond_floor_atomic`, support members at
+/// `u64::MAX ÷ tree_bond_atomic` (ABS-D1), each held to its own.
 ///
 /// Red edit: compare with `>=` in `bonded`; the maximum itself is refused.
+/// Red edit: bound `SupportMembers::new` by `pairs_max`; a member count
+/// past the tree's maximum is then accepted.
 #[test]
 fn a_count_at_the_bondable_maximum_constructs_and_one_above_is_refused() {
-    let max = params().bondable_max();
-    assert_eq!(max, u64::MAX / params().params().bond_floor_atomic);
+    let pairs = params().pairs_max();
+    let members = params().support_max();
+    assert_eq!(pairs, u64::MAX / params().params().bond_floor_atomic);
+    assert_eq!(members, u64::MAX / params().params().tree_bond_atomic);
+    assert!(members < pairs);
     assert_eq!(
-        DrawablePairs::<Shipped>::new(max).map(DrawablePairs::get),
-        Ok(max)
+        DrawablePairs::<Shipped>::new(pairs).map(DrawablePairs::get),
+        Ok(pairs)
     );
     assert_eq!(
-        SupportMembers::<Shipped>::new(max).map(SupportMembers::get),
-        Ok(max)
+        SupportMembers::<Shipped>::new(members).map(SupportMembers::get),
+        Ok(members)
     );
-    let past = PastBondable {
-        count: max + 1,
-        max,
+    let past_pairs = PastBondable {
+        count: pairs + 1,
+        max: pairs,
     };
-    assert_eq!(DrawablePairs::<Shipped>::new(max + 1), Err(past));
-    assert_eq!(SupportMembers::<Shipped>::new(max + 1), Err(past));
-    assert_eq!(DrawableSizes::<Shipped>::new(0, max + 1), Err(past));
+    let past_members = PastBondable {
+        count: members + 1,
+        max: members,
+    };
+    assert_eq!(DrawablePairs::<Shipped>::new(pairs + 1), Err(past_pairs));
+    assert_eq!(
+        SupportMembers::<Shipped>::new(members + 1),
+        Err(past_members)
+    );
+    assert_eq!(
+        DrawableSizes::<Shipped>::new(0, members + 1),
+        Err(past_members)
+    );
 }
 
 /// The bound at the bondable maximum fits [`SECTION_BYTES_MAX`], at the shipped schedule
@@ -258,13 +274,12 @@ fn a_count_at_the_bondable_maximum_constructs_and_one_above_is_refused() {
 /// assertion beside the bound, read at run time, with both parts and their
 /// sum.
 ///
-/// Red edit: drop the floor from `ValidArchivalParams::bondable_max`
+/// Red edit: drop the floor from `ValidArchivalParams::pairs_max`
 /// (`u64::MAX`); the const assertion then stops the build, and this test
 /// panics in `narrow`.
 #[test]
 fn the_bound_at_the_bondable_maximum_fits_its_maximum() {
-    let max = params().bondable_max();
-    let widest = sizes(max, max);
+    let widest = sizes(params().pairs_max(), params().support_max());
     let one = SettlementEpochBlocks::new(1).expect("non-zero");
     for seb in [seb(), one] {
         let section = section_byte_bound(widest, seb);
@@ -293,9 +308,33 @@ fn validate_refuses_a_floor_that_overflows_the_bound() {
     };
     assert_eq!(
         ValidArchivalParams::new(low),
-        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge(2))
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge {
+            floor: 2,
+            tree_bond: ArchivalParams::SHIPPED.tree_bond_atomic,
+        })
     );
     assert!(ValidArchivalParams::new(ArchivalParams::SHIPPED).is_ok());
+}
+
+/// `validate` reads the support roster at the tree bond's own maximum: a
+/// tree bond of 2 at the shipped floor lets the roster's bytes pass the
+/// bound, and is refused naming both amounts (ABS-D1).
+///
+/// Red edit: take the members' maximum from the floor in
+/// `fits_at_bondable_max`; the tree bond of 2 is then accepted.
+#[test]
+fn validate_refuses_a_tree_bond_that_overflows_the_bound() {
+    let low = ArchivalParams {
+        tree_bond_atomic: 2,
+        ..ArchivalParams::SHIPPED
+    };
+    assert_eq!(
+        ValidArchivalParams::new(low),
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge {
+            floor: ArchivalParams::SHIPPED.bond_floor_atomic,
+            tree_bond: 2,
+        })
+    );
 }
 
 /// A set with a far lower floor than the shipped one, so a far larger
@@ -327,9 +366,10 @@ impl ParamSet for Lower {
 /// rather than `P::SET`; `narrow` then panics on these counts.
 #[test]
 fn the_bound_is_taken_under_the_set_the_sizes_carry() {
-    let max = Lower::SET.bondable_max();
-    assert!(max > Shipped::SET.bondable_max() * 1_000);
-    let widest = DrawableSizes::<Lower>::new(max, max).expect("at the maximum");
+    let max = Lower::SET.pairs_max();
+    assert!(max > Shipped::SET.pairs_max() * 1_000);
+    let widest =
+        DrawableSizes::<Lower>::new(max, Lower::SET.support_max()).expect("at the maximum");
     let one = SettlementEpochBlocks::new(1).expect("non-zero");
     let section = section_byte_bound(widest, one);
     assert!(
@@ -339,8 +379,9 @@ fn the_bound_is_taken_under_the_set_the_sizes_carry() {
 
 /// `validate` holds the bound to [`SECTION_BYTES_MAX`], a third of `u64`,
 /// not to `u64` itself: the framing crate's caps add the section's parts
-/// to fixed parts of their own, and need the rest. A floor of 100,000 at
-/// the shipped multiples gives a bound inside `u64` and past that third.
+/// to fixed parts of their own, and need the rest. A floor and a tree
+/// bond of 100,000 at the shipped multiples give a bound inside `u64` and
+/// past that third.
 ///
 /// Red edit: compare with `u64::MAX` in `fits_at_bondable_max`; this floor
 /// is then accepted.
@@ -357,10 +398,12 @@ fn validate_holds_the_bound_to_a_third_of_u64() {
     assert_eq!(
         ValidArchivalParams::new(ArchivalParams {
             bond_floor_atomic: floor,
+            tree_bond_atomic: floor,
             ..ArchivalParams::SHIPPED
         }),
-        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge(
-            floor
-        ))
+        Err(crate::params::ArchivalParamsError::SectionBoundTooLarge {
+            floor,
+            tree_bond: floor,
+        })
     );
 }
