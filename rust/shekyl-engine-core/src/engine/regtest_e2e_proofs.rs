@@ -88,9 +88,10 @@ async fn a_reserve_proof_with_many_outputs_round_trips_over_rpc_and_through_file
             )
             .unwrap_or_else(|e| {
                 panic!(
-                    "a proof of {} outputs ({} characters) is refused: {e:?}",
+                    "a proof of {} outputs ({} characters) is refused: {e:?}; log tail:\n{}",
                     made["output_count"],
-                    proof.len()
+                    proof.len(),
+                    tail(&server.log_text())
                 )
             });
         assert_eq!(
