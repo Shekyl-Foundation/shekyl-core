@@ -42,6 +42,7 @@ gui	failure	scripts/ci/check_unreached_advisories.py	a printed count, the Englis
 gui	failure	scripts/ci/check_vacated_rule_numbers.py	docstring and help prose, the English noun; the removed name was a local holding a stake build's result (#122, with #124)
 gui	failure	scripts/release/test_core_archive.py	a workflow run's conclusion `failure` in a fixture; the removed name was a local holding a stake build's result (#122, with #124)
 gui	failure	src/pages/Help.tsx	help prose, "single point of failure"; the removed name was a local holding a stake build's result (#122, with #124)
+gui	failure	src-tauri/src/at_tip.rs	the tip check's binding of a leg's refresh error, and prose; the removed name was a local holding a stake build's result (#122, with #124)
 gui	pending	src-tauri/src/multisig.rs	message prose, the English adjective; the removed name was a local holding the stake's built transaction (#122, with #124)
 gui	pending	src-tauri/src/send.rs	the send's own local, its built transaction; the removed name was a local holding the stake's built transaction (#122, with #124)
 gui	pending	src/components/staking/YourStakePanel.tsx	a stake's "pending" state and its label; the removed name was a local holding the stake's built transaction (#122, with #124)

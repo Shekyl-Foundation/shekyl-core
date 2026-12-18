@@ -6,8 +6,8 @@ on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the in
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
 #1823, with its NSIS section after WP-W5; step 3, side by side, in #1835; step 4,
 the tunnel on Windows and macOS, in #1888. Step 5, RT-W13 again and the stop under
-load, records the slice's acceptance in §5.1; it stays open for item 1's
-GUI half, which the GUI lane runs. The steps are in §6; each is its own pull request,
+load, records the slice's acceptance in §5.1, item 1's GUI half from the
+GUI lane's run. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -538,17 +538,29 @@ has shown. Every Windows run named here was elevated on a Windows host;
 step 5's ran on a release build of that commit, on regtest, with the
 pinned Tor beside the daemon.
 
-1. **Install: met for the CLI; the GUI is not run.** #1869's installer
+1. **Install: met.** #1869's installer
    runs `service daemon install --network testnet` and was run on two
    Windows hosts: the service ran as `NT SERVICE\shekyld-testnet`,
    delayed automatic, its command line quoted, and `rpc client list`
    showed the installing person's key. The descriptors were read back
    from outside on regtest (#1823, RT-P8 items 6 and 8); on testnet the
    install's own read-back holds them
-   (`an_install_makes_what_it_says_and_a_removal_takes_it_away`). No run
-   has shown the installing person's GUI reaching the service: every
-   client in these runs was `shekyl-cli`. That half is the GUI lane's
-   (Rick, 2026-12-18), and this pre-flight stays open until it is shown.
+   (`an_install_makes_what_it_says_and_a_removal_takes_it_away`).
+   - **The installing person's GUI** (the GUI lane, Rick 2026-12-18):
+     on a Windows host, release builds of core `dev` `957bf4f6a5` and
+     GUI `dev` `321aa30`, stagenet. A temporary local administrator, in
+     their own Remote Desktop session, made their key at medium
+     integrity, ran `service daemon install --network stagenet` elevated
+     with its fingerprint, and opened the GUI wallet unelevated. On
+     stagenet it showed the service's status. Its two connections went
+     to the channel's port, held by `shekyld` running as
+     `NT SERVICE\shekyld-stagenet`; it ran no stagenet node of its own,
+     and no remote node was set. `rpc client list` showed the person's
+     key with the wallet preset.
+   - Beyond opening the GUI, the person made their key, gave its
+     fingerprint to the install, and chose stagenet, since the GUI opens
+     on mainnet. Not run: the NSIS install into `Program Files` with the
+     GUI, a person not enrolled, and a service synced with peers.
 2. **Hostile paths: met, as amended.** The 2026-12-16 ruling (§8) makes a
    folder others can write a warning, not a refusal; #1869's runs and
    `an_executable_others_can_write_is_named_and_the_install_goes_on`
@@ -617,15 +629,17 @@ pinned Tor beside the daemon.
     merges with RT-W12's:
 
     ```bash
-    python3 -I scripts/deleted_name_sweep.py . HEAD scripts/deleted_name_sweep_judged.tsv core 3c8560a4ca ddda89621e c75146bedc b7abccc7fe 36ca02473f 258c82d3c2 ffa440c404
-    python3 -I scripts/deleted_name_sweep.py ../shekyl-gui-wallet HEAD scripts/deleted_name_sweep_judged.tsv gui d655090d5b 25c8d8164f ee39a91
+    python3 -I scripts/deleted_name_sweep.py . HEAD scripts/deleted_name_sweep_judged.tsv core 3c8560a4ca ddda89621e c75146bedc b7abccc7fe 36ca02473f 258c82d3c2 efb3080bb2 03ff164e4e 0af124077a ffa440c404
+    python3 -I scripts/deleted_name_sweep.py ../shekyl-gui-wallet HEAD scripts/deleted_name_sweep_judged.tsv gui d655090d5b 25c8d8164f ee39a91 f4692d4 4637c9d
     ```
 
-    The new merges are core #1806, #1823, #1835 and #1888 and the GUI's
-    #122; #1809 deleted no name. They yield, in order, 3, 9, 9 and 7 gone
-    names and 71 in the GUI's. Each reader path at core `bcad90afc4` and
-    GUI `32b81d7` is the same word, judged in the judgment file: 6 in
-    core and 29 in the GUI. One name came back by name:
+    The new merges are every one of RT-W14's: core #1806, #1823, #1835,
+    #1837, #1863, #1869 and #1888, and the GUI's #122, #126 and #128;
+    core #1809, #1867 and #1868 and GUI #119 deleted no name. They yield,
+    in order, 3, 9, 9, 2, 2, 9 and 7 gone names in core, and 71, 1 and 4
+    in the GUI. Each reader path at core `dev` `3c38ef31e1` and GUI `dev`
+    `321aa30` is the same word, judged in the judgment file: 6 in core
+    and 30 in the GUI. One name came back by name:
     `ServicePlatform` (`config.service.platform`), which #1823 deleted as
     the daemon's "not on Windows yet" and #1888 brought back for the
     tunnel's `service` switch off Windows. GUI #122 carried #124 with it,
