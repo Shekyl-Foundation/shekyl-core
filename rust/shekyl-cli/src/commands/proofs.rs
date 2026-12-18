@@ -34,7 +34,7 @@ use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 
 use serde_json::{json, Value};
-use shekyl_wallet_rpc::proofs::{MAX_RESERVE_PROOF_CHARS, MAX_TX_PROOF_CHARS};
+use shekyl_wallet_rpc::proofs::{ProofKind, ProofText};
 
 use super::{format_amount, format_amount_str, opt_amount, require_open};
 use crate::outcome::{failed, CommandResult};
@@ -104,21 +104,17 @@ fn discard(path: &Path) -> String {
     }
 }
 
-/// Read the proof in `path` without its whitespace, refusing one with more
-/// than `ceiling` characters. `ceiling` is that kind's armor length, the
-/// largest string of the kind: it is derived so the check request fits
-/// the wallet RPC's body limit with the longest address and the longest
-/// message beside it. The body limit is the socket's bound; a proof file
-/// is measured against the proof's own ceiling.
+/// Read the proof of `kind` in `path` through the one proof reader
+/// ([`ProofText`]): its whitespace dropped, its prefix checked, held to
+/// the largest proof of the kind. That ceiling is derived so the check
+/// request fits the wallet RPC's body limit with the longest address and
+/// the longest message beside it, counting the proof as the reader yields
+/// it, with no whitespace.
 ///
-/// A proof may arrive hard-wrapped, and the decoder reads it so. The
-/// request budget counts the proof unwrapped, and each line break would
-/// cost two bytes in the JSON request, so a wrapped proof near the
-/// largest would not reach the server. The whitespace is dropped as the
-/// file streams in, so what is held is bounded by the characters kept,
-/// not by the file's size. A proof holds no whitespace (a prefix and
-/// base64url), so dropping it all changes nothing the decoder reads.
-fn read_proof(path: &Path, ceiling: usize) -> Result<String, crate::outcome::CommandFailed> {
+/// A proof may arrive hard-wrapped. The file streams through the reader,
+/// so what is held is bounded by the characters kept, not by the file's
+/// size, and the string sent is the canonical one.
+fn read_proof(path: &Path, kind: ProofKind) -> Result<String, crate::outcome::CommandFailed> {
     let refuse = |why: String| {
         crate::outcome::refusal(format!(
             "cannot read the proof file {}: {why}",
@@ -127,7 +123,7 @@ fn read_proof(path: &Path, ceiling: usize) -> Result<String, crate::outcome::Com
     };
     let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
     let mut reader = std::io::BufReader::new(file);
-    let mut proof = Vec::new();
+    let mut text = ProofText::new(kind);
     loop {
         let chunk = match reader.fill_buf() {
             Ok(chunk) => chunk,
@@ -138,15 +134,10 @@ fn read_proof(path: &Path, ceiling: usize) -> Result<String, crate::outcome::Com
             break;
         }
         let read = chunk.len();
-        proof.extend(chunk.iter().copied().filter(|b| !b.is_ascii_whitespace()));
+        text.push(chunk).map_err(|e| refuse(e.to_string()))?;
         reader.consume(read);
-        if proof.len() > ceiling {
-            return Err(refuse(format!(
-                "it is larger than the largest proof this command checks ({ceiling} characters)"
-            )));
-        }
     }
-    String::from_utf8(proof).map_err(|_| refuse("it is not text".to_owned()))
+    text.finish().map_err(|e| refuse(e.to_string()))
 }
 
 // ── Generation (open wallet required) ────────────────────────────────
@@ -268,7 +259,7 @@ pub fn cmd_check_tx_proof(
     path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
-    let proof = read_proof(path, MAX_TX_PROOF_CHARS)?;
+    let proof = read_proof(path, ProofKind::Tx)?;
     let result = rpc.call(
         "check_tx_proof",
         json!({
@@ -311,7 +302,7 @@ pub fn cmd_check_reserve_proof(
     path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
-    let proof = read_proof(path, MAX_RESERVE_PROOF_CHARS)?;
+    let proof = read_proof(path, ProofKind::Reserve)?;
     let result = rpc.call(
         "check_reserve_proof",
         json!({
@@ -387,63 +378,150 @@ fn print_confirmations(val: &Value) {
 mod tests {
     use serde_json::json;
 
-    use super::{
-        describe_reserve_binding, read_proof, tx_proof_disclosure, MAX_RESERVE_PROOF_CHARS,
-        MAX_TX_PROOF_CHARS,
+    use shekyl_engine_core::engine::proofs::{RESERVE_PROOF_ARMOR, TX_PROOF_ARMOR};
+    use shekyl_wallet_rpc::proofs::{
+        ProofKind, ProofText, MAX_RESERVE_PROOF_CHARS, MAX_TX_PROOF_CHARS,
     };
 
-    /// The largest reserve proof hard-wrapped, as a mail client or an
-    /// editor would. The ceiling is the armor's, which is under the
-    /// wallet RPC's body limit, so the unwrapped string still fits the
-    /// request. One character more is refused. A payment proof's ceiling
-    /// is its own, and smaller.
+    use super::{describe_reserve_binding, read_proof, tx_proof_disclosure};
+
+    /// A file holding `text`, in a directory the test owns.
+    fn proof_file(dir: &tempfile::TempDir, name: &str, text: &str) -> std::path::PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).expect("the proof file");
+        path
+    }
+
+    /// `text` hard-wrapped every `line` characters, as a mail client or an
+    /// editor would.
+    fn wrapped(text: &str, line: usize) -> String {
+        let mut out = String::new();
+        for part in text.as_bytes().chunks(line) {
+            out.push_str(std::str::from_utf8(part).expect("ASCII"));
+            out.push_str("\r\n");
+        }
+        out
+    }
+
+    /// The largest reserve proof hard-wrapped. The ceiling is the armor's,
+    /// which is under the wallet RPC's body limit, so the unwrapped string
+    /// still fits the request. One character more is refused. A payment
+    /// proof's ceiling is its own, and smaller.
     #[test]
     fn a_wrapped_proof_at_the_armor_ceiling_is_read_unwrapped() {
-        const LINE: usize = 76;
         let ceiling = MAX_RESERVE_PROOF_CHARS;
         assert!(
             ceiling < shekyl_wallet_rpc::server::DEFAULT_BODY_LIMIT,
             "the largest proof has to leave room for the request around it"
         );
         assert!(MAX_TX_PROOF_CHARS < ceiling);
-
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let write_wrapped = |name: &str, chars: usize| {
-            let unwrapped = "A".repeat(chars);
-            let mut wrapped = String::new();
-            for line in unwrapped.as_bytes().chunks(LINE) {
-                wrapped.push_str(std::str::from_utf8(line).expect("ASCII"));
-                wrapped.push_str("\r\n");
-            }
-            let path = dir.path().join(name);
-            std::fs::write(&path, &wrapped).expect("the proof file");
-            (path, unwrapped, wrapped.len())
-        };
+        let of_length =
+            |prefix: &str, chars: usize| format!("{prefix}{}", "A".repeat(chars - prefix.len()));
 
-        let (path, unwrapped, file_len) = write_wrapped("at", ceiling);
+        let at = of_length(RESERVE_PROOF_ARMOR.prefix(), ceiling);
+        let file = wrapped(&at, 76);
         assert!(
-            file_len > ceiling,
+            file.len() > ceiling,
             "the wrapped file must exceed the armor ceiling"
         );
-        let read = read_proof(&path, ceiling).expect("a wrapped proof at the ceiling is read");
-        assert!(
-            read == unwrapped,
-            "the proof is read without its whitespace"
-        );
+        let read = read_proof(&proof_file(&dir, "at", &file), ProofKind::Reserve)
+            .expect("a wrapped proof at the ceiling is read");
+        assert!(read == at, "the proof is read without its whitespace");
 
-        let (path, _, _) = write_wrapped("over", ceiling + 1);
-        let refused = read_proof(&path, ceiling).expect_err("one character over is refused");
+        let over = of_length(RESERVE_PROOF_ARMOR.prefix(), ceiling + 1);
+        let refused = read_proof(
+            &proof_file(&dir, "over", &wrapped(&over, 76)),
+            ProofKind::Reserve,
+        )
+        .expect_err("one character over is refused");
         assert!(
             refused.message.contains(&format!("{ceiling} characters")),
             "{}",
             refused.message
         );
 
-        let tx_ceiling = MAX_TX_PROOF_CHARS;
-        let (path, _, _) = write_wrapped("tx", tx_ceiling + 1);
+        let tx_over = of_length(TX_PROOF_ARMOR.prefix(), MAX_TX_PROOF_CHARS + 1);
         assert!(
-            read_proof(&path, tx_ceiling).is_err(),
+            read_proof(&proof_file(&dir, "tx", &tx_over), ProofKind::Tx).is_err(),
             "a payment proof is held to its own ceiling"
+        );
+    }
+
+    /// The CLI's file reader and the server's decode read one whitespace
+    /// definition through one function: for every placement of every
+    /// space, the file reads as the string decodes, and what the file
+    /// yields decodes. A CRLF across the file buffer's edge reads as one
+    /// anywhere else does. Red edit: trim the file's text as `str::trim`
+    /// does before the reader sees it.
+    #[test]
+    fn the_file_reader_and_decode_agree_on_every_space() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let proof = TX_PROOF_ARMOR.encode(&[7u8; 200]).expect("a payment proof");
+        let at = TX_PROOF_ARMOR.prefix().len() + 50;
+        let (head, tail) = proof.split_at(at);
+        let spaces = [
+            " ", "\t", "\n", "\r\n", "\x0c", "\x0b", "\u{a0}", "\u{2003}", "\u{3000}", "\u{feff}",
+        ];
+        for space in spaces {
+            for (n, placed) in [
+                format!("{space}{proof}"),
+                format!("{proof}{space}"),
+                format!("{head}{space}{tail}"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                // What the server does with what the CLI sends, against
+                // what it does with the string itself.
+                let via_file =
+                    read_proof(&proof_file(&dir, &format!("p{n}"), &placed), ProofKind::Tx)
+                        .ok()
+                        .filter(|sent| TX_PROOF_ARMOR.decode(sent).is_ok());
+                let decoded = TX_PROOF_ARMOR.decode(&placed);
+                assert_eq!(via_file.is_some(), decoded.is_ok(), "{placed:?}");
+                assert_eq!(
+                    via_file.is_some(),
+                    space.bytes().all(|b| b.is_ascii_whitespace()),
+                    "ASCII whitespace is dropped, any other space refused: {placed:?}"
+                );
+                if let Some(sent) = via_file {
+                    assert_eq!(sent, proof, "{placed:?}");
+                }
+            }
+        }
+
+        // A reserve proof long enough to cross the reader's buffer, with a
+        // CRLF astride the buffer's edge.
+        let long = RESERVE_PROOF_ARMOR
+            .encode(&vec![9u8; 20_000])
+            .expect("a reserve proof");
+        let edge = 8 * 1024 - 1;
+        let astride = format!("{}\r\n{}", &long[..edge], &long[edge..]);
+        let read = read_proof(&proof_file(&dir, "edge", &astride), ProofKind::Reserve)
+            .expect("a CRLF across the buffer's edge is whitespace");
+        assert_eq!(read, long);
+        let mut one = ProofText::new(ProofKind::Reserve);
+        one.push(astride.as_bytes()).expect("one chunk");
+        assert_eq!(one.finish().expect("the canonical form"), long);
+    }
+
+    /// A proof of the other kind is refused by its prefix while the file
+    /// streams, with the words the server would give.
+    #[test]
+    fn a_file_of_the_other_kind_is_refused_by_its_prefix() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let reserve = RESERVE_PROOF_ARMOR
+            .encode(&[1, 2, 3])
+            .expect("a reserve proof");
+        let refused = read_proof(&proof_file(&dir, "r", &reserve), ProofKind::Tx)
+            .expect_err("a reserve proof is not a payment proof");
+        assert!(
+            refused
+                .message
+                .contains("this is a reserve proof, not a payment proof"),
+            "{}",
+            refused.message
         );
     }
 

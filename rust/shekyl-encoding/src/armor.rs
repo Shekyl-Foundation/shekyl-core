@@ -22,13 +22,22 @@
 //!   valid, and say so (rule 82).
 //!
 //! An [`Armor`] is a kind's prefix, checksum domain and largest payload.
-//! Its length ceiling, [`Armor::max_encoded_len`], is derived from the
-//! largest payload. [`Armor::decode`] enforces it on the string's
-//! characters before it allocates anything, so a long input cannot make
-//! the reader build a large buffer. ASCII whitespace anywhere after the
-//! prefix is skipped: mail and chat hard-wrap a long line, and the
-//! spacing is not part of what the checksum and the proof authenticate.
-//! A writer never emits whitespace.
+//! Its length ceiling, [`Armor::max_armored_len`], is derived from the
+//! largest payload.
+//!
+//! One reader takes armored text in: [`ArmorReader`]. It drops
+//! whitespace, checks the prefix, and counts the characters it keeps
+//! against the ceiling, chunk by chunk, so a file or a socket is read
+//! the same way as a pasted string and a long input is refused before
+//! the reader holds more than the ceiling. What it yields is the
+//! string's canonical form: the prefix and the base64url, no
+//! whitespace. Whitespace is [`is_armor_whitespace`], ASCII only: mail
+//! and chat hard-wrap a long line, and the spacing is not part of what
+//! the checksum and the proof authenticate. Any other character is
+//! kept, so a non-ASCII space is refused wherever it stands, as no
+//! character of the alphabet. A writer never emits whitespace, and a
+//! client sends the canonical form: it is what the request budgets
+//! count. [`Armor::decode`] reads through the same reader.
 //!
 //! Bech32m is the wrong codec for these strings. Its checksum is proven
 //! only up to 1023 characters, and [`crate::encode_blob`] refuses to
@@ -53,22 +62,32 @@ pub const fn base64url_capacity(chars: usize) -> usize {
     chars * 3 / 4
 }
 
-/// A refusal from [`Armor::decode`], [`Unarmored::payload`] or
-/// [`Armor::encode`]. Each kind maps these to its own words.
+/// Whether `byte` is whitespace in armored text: an ASCII space, tab,
+/// line feed, form feed or carriage return. The one definition every
+/// reader of an armored string uses ([`ArmorReader`]).
+#[must_use]
+pub const fn is_armor_whitespace(byte: u8) -> bool {
+    byte.is_ascii_whitespace()
+}
+
+/// A refusal from [`ArmorReader`], [`Armor::decode`],
+/// [`Unarmored::payload`] or [`Armor::encode`]. Each kind maps these to
+/// its own words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ArmorError {
     /// The string does not start with this kind's prefix.
     #[error("the string does not start with this kind's prefix")]
     MissingPrefix,
-    /// More characters after the prefix than the largest payload takes.
-    /// Refused before decoding.
+    /// More characters than the longest string of this kind. Refused
+    /// before decoding, and before the reader holds more than that.
     #[error("longer than the largest string of this kind")]
     OverCeiling,
     /// base64url with `=` padding: the armor is unpadded.
     #[error("padded base64url")]
     Padded,
     /// Not canonical unpadded base64url: a character outside the
-    /// alphabet, an impossible length, or non-zero trailing bits.
+    /// alphabet (a non-ASCII space among them), an impossible length,
+    /// or non-zero trailing bits.
     #[error("non-canonical base64url")]
     NonCanonical,
     /// Fewer decoded bytes than the checksum trailer.
@@ -151,14 +170,32 @@ impl Armor {
         Ok(out)
     }
 
-    /// Read `armored`: its prefix, its length, and its base64url. The
-    /// checksum is read by [`Unarmored::payload`], so a kind whose
-    /// strings have one fixed length can first ask whether the length
-    /// is its own.
+    /// A reader for text of this kind ([`ArmorReader`]).
+    #[must_use]
+    pub fn reader(&self) -> ArmorReader {
+        ArmorReader {
+            armor: *self,
+            kept: Vec::new(),
+            refused: None,
+        }
+    }
+
+    /// `armored` in its canonical form ([`ArmorReader`]), read in one
+    /// chunk.
     ///
-    /// Leading and trailing whitespace is trimmed, and ASCII whitespace
-    /// after the prefix is skipped. The ceiling counts the characters
-    /// that remain, before anything is allocated.
+    /// # Errors
+    ///
+    /// As [`ArmorReader::push`] and [`ArmorReader::finish`].
+    pub fn canonical(&self, armored: &str) -> Result<String, ArmorError> {
+        let mut reader = self.reader();
+        reader.push(armored.as_bytes())?;
+        reader.finish()
+    }
+
+    /// Read `armored`: its canonical form ([`Self::canonical`]), then its
+    /// base64url. The checksum is read by [`Unarmored::payload`], so a
+    /// kind whose strings have one fixed length can first ask whether
+    /// the length is its own.
     ///
     /// # Errors
     ///
@@ -166,22 +203,15 @@ impl Armor {
     /// [`ArmorError::Padded`] or [`ArmorError::NonCanonical`], in that
     /// order.
     pub fn decode(&self, armored: &str) -> Result<Unarmored, ArmorError> {
-        let raw = armored
-            .trim()
-            .strip_prefix(self.prefix)
-            .ok_or(ArmorError::MissingPrefix)?;
-        let chars = raw.bytes().filter(|b| !b.is_ascii_whitespace()).count();
-        if chars > self.max_encoded_len() {
-            return Err(ArmorError::OverCeiling);
-        }
-        let encoded: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let canonical = self.canonical(armored)?;
+        let encoded = &canonical[self.prefix.len()..];
         if encoded.contains('=') {
             // The decoder would refuse `=` as outside the alphabet; this
             // names the rule that was broken.
             return Err(ArmorError::Padded);
         }
         let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(&encoded)
+            .decode(encoded)
             .map_err(|_| ArmorError::NonCanonical)?;
         Ok(Unarmored {
             bytes,
@@ -194,6 +224,88 @@ impl Armor {
         let mut out = [0u8; CHECKSUM_LEN];
         out.copy_from_slice(&hash[..CHECKSUM_LEN]);
         out
+    }
+}
+
+/// Armored text read chunk by chunk into its canonical form.
+///
+/// Each [`Self::push`] drops whitespace ([`is_armor_whitespace`]) and
+/// keeps every other byte, checking the kind's prefix as soon as that
+/// many are kept and refusing the byte past [`Armor::max_armored_len`]
+/// before it is held. So the prefix is refused first, the length second,
+/// and the reader never holds more than the longest string of the kind,
+/// whatever the input's size or spacing. [`Self::finish`] yields the
+/// canonical string. A refusal is final: every later call returns it.
+#[derive(Debug)]
+pub struct ArmorReader {
+    armor: Armor,
+    kept: Vec<u8>,
+    refused: Option<ArmorError>,
+}
+
+impl ArmorReader {
+    /// Take the next chunk of text.
+    ///
+    /// # Errors
+    ///
+    /// [`ArmorError::MissingPrefix`] once the characters kept cannot
+    /// begin with the prefix, then [`ArmorError::OverCeiling`].
+    pub fn push(&mut self, chunk: &[u8]) -> Result<(), ArmorError> {
+        if let Some(refused) = self.refused {
+            return Err(refused);
+        }
+        let prefix = self.armor.prefix.as_bytes();
+        let ceiling = self.armor.max_armored_len();
+        for &byte in chunk {
+            if is_armor_whitespace(byte) {
+                continue;
+            }
+            if self.kept.len() >= ceiling {
+                return Err(self.refuse(ArmorError::OverCeiling));
+            }
+            if self.kept.len() == self.kept.capacity() {
+                // Grow by doubling, never past the ceiling.
+                let room = self.kept.capacity().max(64).min(ceiling - self.kept.len());
+                self.kept.reserve_exact(room);
+            }
+            self.kept.push(byte);
+            if self.kept.len() == prefix.len() && self.kept != prefix {
+                return Err(self.refuse(ArmorError::MissingPrefix));
+            }
+        }
+        Ok(())
+    }
+
+    /// The characters kept so far: whitespace dropped, at most the
+    /// ceiling. After a [`ArmorError::MissingPrefix`] from
+    /// [`Self::push`], the prefix-length start the kind refused, so a
+    /// caller can say which kind it is instead.
+    #[must_use]
+    pub fn head(&self) -> &[u8] {
+        &self.kept
+    }
+
+    /// The canonical string: the prefix and the base64url, no
+    /// whitespace.
+    ///
+    /// # Errors
+    ///
+    /// A refusal [`Self::push`] gave; [`ArmorError::MissingPrefix`] if
+    /// fewer characters than the prefix were read; or
+    /// [`ArmorError::NonCanonical`] if what was kept is not text.
+    pub fn finish(self) -> Result<String, ArmorError> {
+        if let Some(refused) = self.refused {
+            return Err(refused);
+        }
+        if self.kept.len() < self.armor.prefix.len() {
+            return Err(ArmorError::MissingPrefix);
+        }
+        String::from_utf8(self.kept).map_err(|_| ArmorError::NonCanonical)
+    }
+
+    fn refuse(&mut self, error: ArmorError) -> ArmorError {
+        self.refused = Some(error);
+        error
     }
 }
 
@@ -276,6 +388,89 @@ mod tests {
         assert_eq!(s.len() - KIND.prefix().len(), KIND.max_encoded_len() + 1);
         assert!(wide.decode(&s).unwrap().payload().is_ok());
         assert_eq!(KIND.decode(&s).unwrap_err(), ArmorError::OverCeiling);
+    }
+
+    /// One whitespace definition, wherever the text stands: ASCII
+    /// whitespace is dropped at either end and inside, a non-ASCII
+    /// space is refused at either end and inside. Red edit: trim the
+    /// input as `str::trim` does, and the ends read differently from
+    /// the inside.
+    #[test]
+    fn whitespace_is_one_definition_at_the_ends_and_inside() {
+        let s = KIND.encode(&[5u8; 40]).unwrap();
+        let at = KIND.prefix().len() + 10;
+        let (head, tail) = s.split_at(at);
+        for space in [" ", "\t", "\n", "\r\n", "\x0c"] {
+            for placed in [
+                format!("{space}{s}"),
+                format!("{s}{space}"),
+                format!("{head}{space}{tail}"),
+            ] {
+                assert_eq!(KIND.canonical(&placed).unwrap(), s, "{placed:?}");
+            }
+        }
+        for space in ["\u{a0}", "\u{2003}", "\u{3000}", "\u{feff}", "\x0b"] {
+            for placed in [
+                format!("{space}{s}"),
+                format!("{s}{space}"),
+                format!("{head}{space}{tail}"),
+            ] {
+                assert!(KIND.decode(&placed).is_err(), "{placed:?}");
+            }
+        }
+    }
+
+    /// The reader's verdict does not depend on where the chunks break:
+    /// one byte at a time reads as one chunk does.
+    #[test]
+    fn a_chunk_edge_changes_nothing() {
+        let s = KIND.encode(&[6u8; 100]).unwrap();
+        let wrapped: String = s
+            .as_bytes()
+            .chunks(7)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let mut reader = KIND.reader();
+        for byte in wrapped.as_bytes() {
+            reader.push(std::slice::from_ref(byte)).unwrap();
+        }
+        assert_eq!(reader.finish().unwrap(), s);
+    }
+
+    /// The prefix is refused as soon as the characters kept cannot
+    /// begin with it, before the length is counted; a refusal is final.
+    #[test]
+    fn the_prefix_is_refused_first_and_the_refusal_is_final() {
+        let other = Armor::new("shekylotherkind1.", b"shekyl/test-kind-ck-v1", 10_000);
+        let long = other.encode(&[1u8; 10_000]).unwrap();
+        let mut reader = KIND.reader();
+        assert_eq!(
+            reader.push(long.as_bytes()).unwrap_err(),
+            ArmorError::MissingPrefix
+        );
+        assert_eq!(reader.head().len(), KIND.prefix().len());
+        assert_eq!(reader.push(b"").unwrap_err(), ArmorError::MissingPrefix);
+        assert_eq!(reader.finish().unwrap_err(), ArmorError::MissingPrefix);
+        assert_eq!(
+            KIND.canonical(&KIND.prefix()[..5]).unwrap_err(),
+            ArmorError::MissingPrefix
+        );
+    }
+
+    /// The reader never holds more than the ceiling, however the input
+    /// is spaced.
+    #[test]
+    fn the_reader_holds_no_more_than_the_ceiling() {
+        let wide = Armor::new(KIND.prefix(), b"shekyl/test-kind-ck-v1", 10_000);
+        let long = wide.encode(&[3u8; 10_000]).unwrap();
+        let mut reader = KIND.reader();
+        assert_eq!(
+            reader.push(long.as_bytes()).unwrap_err(),
+            ArmorError::OverCeiling
+        );
+        assert_eq!(reader.head().len(), KIND.max_armored_len());
+        assert!(reader.kept.capacity() <= KIND.max_armored_len());
     }
 
     #[test]

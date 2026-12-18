@@ -38,6 +38,11 @@ pub const MAX_TX_PROOF_CHARS: usize = proofs::TX_PROOF_ARMOR.max_armored_len();
 /// The longest reserve-proof string, in characters: the reserve proof
 /// armor's ceiling, the largest proof the request budget admits.
 pub const MAX_RESERVE_PROOF_CHARS: usize = proofs::RESERVE_PROOF_ARMOR.max_armored_len();
+
+/// The one reader of a proof string a client sends: whitespace dropped,
+/// the kind's prefix checked, held to the ceilings above. A client reads
+/// a proof file through it and sends the canonical string it yields.
+pub use proofs::{ProofKind, ProofText};
 use shekyl_engine_core::Network;
 use shekyl_types::TxHash;
 

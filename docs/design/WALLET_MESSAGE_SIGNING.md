@@ -857,10 +857,11 @@ three amendments folded and the padding pinned.** Single-line
   armor is `shekyl-encoding`'s `armor.rs`: a prefix, a checksum domain
   and a largest payload select one framing, and the tx proof
   (`shekyltxproof1.`) and the reserve proof (`shekylreserveproof1.`)
-  use it under their own checksum domains. The ceiling counts the
-  characters of the string that are not whitespace, so a hard-wrapped
-  signature is held to the same 64 KB as an unwrapped one; the count
-  needs no allocation. The test vectors in `message_signing.rs` pin
+  use it under their own checksum domains. One reader takes armored
+  text in (`ArmorReader`): it drops ASCII whitespace anywhere, checks
+  the prefix, and counts what it keeps against the ceiling as the text
+  streams, so a hard-wrapped signature is held to the same 64 KB as an
+  unwrapped one and the reader never holds more than that. The test vectors in `message_signing.rs` pin
   the framing byte for byte.
 
 **SM-R-6 (rules SM-DQ-6) — API contract. RATIFIED 2026-08-08, with

@@ -19,6 +19,7 @@ use shekyl_types::{ArchivalLength, BlockHash, PrunableHash};
 use shekyl_wire::{Ct, Transaction};
 
 use shekyl_address::Network;
+use shekyl_encoding::armor::Armor;
 
 fn test_address() -> ShekylAddress {
     ShekylAddress::new(

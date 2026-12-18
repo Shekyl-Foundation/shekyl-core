@@ -4660,10 +4660,18 @@ components:
     # A proof string is armored (rust/shekyl-encoding `armor`, the
     # message signature's codec): <prefix><base64url(payload ‖ checksum)>,
     # base64url unpadded and canonical, the checksum the first 4 bytes of
-    # cSHAKE256 under the kind's registered domain. ASCII whitespace after
-    # the prefix is skipped, so a hard-wrapped proof checks; a generated
-    # proof is one line. Proofs are not Bech32m: its checksum covers only
-    # 1023 characters, and a reserve proof over a few outputs is longer.
+    # cSHAKE256 under the kind's registered domain. A generated proof is
+    # one line. The wire carries a proof in its canonical form: the prefix
+    # and the base64url, no whitespace. That is the string each kind's
+    # length ceiling counts, and so the string the request budget below
+    # fits. A client reading a proof a person handled (a file, a paste)
+    # takes it through the engine's proof reader (`ProofText`), which
+    # drops ASCII whitespace (space, tab, LF, FF, CR) anywhere, refuses
+    # any other character outside the alphabet, and yields that form. The
+    # server reads a string through the same reader, so a hard-wrapped
+    # proof that fits still checks. Proofs are not Bech32m: its checksum
+    # covers only 1023 characters, and a reserve proof over a few outputs
+    # is longer.
     #
     #   tx proof       prefix "shekyltxproof1."
     #                  checksum domain "shekyl/tx-proof-ck-v1"
@@ -5153,9 +5161,10 @@ components:
         signature:
           type: string
           description: >
-            The armored `shekylmsgsig1.` string. Decode tolerates
-            embedded whitespace (mail clients wrap 21.7 KB lines) but is
-            otherwise canonical-strict.
+            The armored `shekylmsgsig1.` string. Decode drops ASCII
+            whitespace anywhere (mail clients wrap 21.7 KB lines), the
+            armor's one whitespace rule, and is otherwise
+            canonical-strict.
 
     VerifyMessageResult:
       type: object

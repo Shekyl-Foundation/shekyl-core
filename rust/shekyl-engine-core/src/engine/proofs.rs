@@ -52,6 +52,11 @@
 //! prefix. A copy whose checksum does not match is [`ProofsError::Damaged`],
 //! told apart from a string that was never a proof.
 //!
+//! Every reader of a proof string, this module's checks, a client's file
+//! reader and the GUI's, reads it through [`ProofText`]: the armor's one
+//! reader ([`ArmorReader`]) with these refusals' words. The client sends
+//! what it yields, the canonical form the request budget counts.
+//!
 //! # Caps
 //!
 //! The largest proof must fit the request that carries it to a verifier
@@ -73,7 +78,7 @@ use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
-use shekyl_encoding::armor::{Armor, ArmorError};
+use shekyl_encoding::armor::ArmorError;
 use shekyl_proofs::error::ProofError;
 use shekyl_proofs::reserve_proof::{verify_reserve_proof, ReserveOnChainOutput};
 use shekyl_proofs::tx_proof::{
@@ -107,6 +112,8 @@ pub use super::proofs_caps::{
     MAX_TX_PROOF_BYTES, RESERVE_PROOF_ARMOR, RESERVE_PROOF_CHECKSUM_DOMAIN, RESERVE_PROOF_PREFIX,
     TX_PROOF_ARMOR, TX_PROOF_CHECKSUM_DOMAIN, TX_PROOF_PREFIX,
 };
+use super::proofs_text::decode_proof_payload;
+pub use super::proofs_text::{ProofKind, ProofText};
 
 // ── Errors ───────────────────────────────────────────────────────────
 
@@ -975,68 +982,6 @@ fn sealed_reserve_verdict(
 }
 
 // ── Framing helpers ──────────────────────────────────────────────────
-
-/// The two kinds of proof string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProofKind {
-    Tx,
-    Reserve,
-}
-
-impl ProofKind {
-    fn armor(self) -> Armor {
-        match self {
-            Self::Tx => TX_PROOF_ARMOR,
-            Self::Reserve => RESERVE_PROOF_ARMOR,
-        }
-    }
-
-    fn other(self) -> Self {
-        match self {
-            Self::Tx => Self::Reserve,
-            Self::Reserve => Self::Tx,
-        }
-    }
-
-    /// What the kind is called where a user reads it.
-    fn noun(self) -> &'static str {
-        match self {
-            Self::Tx => "payment proof",
-            Self::Reserve => "reserve proof",
-        }
-    }
-}
-
-/// Read a proof string of `kind`: its prefix, its length (before any
-/// decoding, against the kind's cap), its base64url and its checksum.
-fn decode_proof_payload(proof: &str, kind: ProofKind) -> Result<Vec<u8>, ProofsError> {
-    let armor = kind.armor();
-    let malformed = |why: String| ProofsError::Malformed(why);
-    let unarmored = armor.decode(proof).map_err(|e| match e {
-        ArmorError::MissingPrefix if proof.trim().starts_with(kind.other().armor().prefix()) => {
-            malformed(format!(
-                "this is a {}, not a {}",
-                kind.other().noun(),
-                kind.noun()
-            ))
-        }
-        ArmorError::MissingPrefix => malformed(format!(
-            "not a {}: it does not start with {}",
-            kind.noun(),
-            armor.prefix()
-        )),
-        ArmorError::OverCeiling => malformed(format!(
-            "longer than the largest {} ({} characters)",
-            kind.noun(),
-            armor.max_armored_len()
-        )),
-        other => malformed(format!("not a {}: {other}", kind.noun())),
-    })?;
-    unarmored.into_payload().map_err(|e| match e {
-        ArmorError::Damaged => ProofsError::Damaged,
-        other => malformed(format!("not a {}: {other}", kind.noun())),
-    })
-}
 
 /// Refuse a message longer than [`MAX_PROOF_MESSAGE_BYTES`]. Each of the
 /// four workflows calls it; a server checking its parameters before it
