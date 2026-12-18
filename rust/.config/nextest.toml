@@ -62,3 +62,13 @@ success-output = "immediate"
 [[profile.default.overrides]]
 filter = 'package(shekyl-hasher) & test(/^shell_tests::/)'
 test-group = 'hasher-shell'
+
+# The chain-sync flat-cost test compares wall time per header across
+# 5,000, 10,000 and 20,000 headers. Other tests running beside it slow the
+# larger sizes more than the smallest: with 32 copies on 16 cores, 3 runs
+# in 192 failed. It takes every slot, so nothing runs beside it, and runs
+# first, so no slot waits for a long test to finish. About 10 s.
+[[profile.default.overrides]]
+filter = 'package(shekyl-chain-sync) & test(=scaling_tests::owner_cost_per_header_is_flat_across_sizes)'
+threads-required = "num-test-threads"
+priority = 100

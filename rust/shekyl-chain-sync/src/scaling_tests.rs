@@ -39,9 +39,6 @@ const PER_RESPONSE: usize = 2_048;
 /// Headers connected per tip event, as body sync connects them.
 const PER_CONNECT: usize = 64;
 
-/// Times each size is timed; each keeps its fastest round.
-const ROUNDS: usize = 3;
-
 struct NoDraw;
 
 impl RelayRng for NoDraw {
@@ -299,31 +296,20 @@ pub(crate) fn sync_then_connect(count: usize) -> (Cost, Cost) {
 /// Reads per header may grow with the tree's depth (skip pointers make an
 /// ancestor lookup O(log n)), so 20,000 headers may cost up to 1.5 times
 /// what 5,000 do; a pass over `T` per event costs 4 times. Wall time per
-/// header is held to 2.5 times, still below the quadratic's 4. Red edits:
-/// a linear scan of the run in the branch view; rebuilding every skip
-/// pointer on connect.
+/// header is held to 2.5 times, below the quadratic's 4. Red edits: a
+/// linear scan of the run in the branch view (caught by the time); rebuilding
+/// every skip pointer on connect (caught by the reads).
 ///
-/// The sizes are timed [`ROUNDS`] times, interleaved, and each keeps its
-/// fastest round. Other work on the machine only adds time, and it comes
-/// and goes while the test runs: timed once each, in order, the smallest
-/// size can run on an idle machine and the larger ones on a loaded one,
-/// which reads as growth. The fastest rounds were each run with the least
-/// interference, and a cost that grows with the size grows in every round.
+/// The wall-time ratio holds only on a machine running nothing else: other
+/// tests beside it slow the larger sizes more than the smallest. nextest
+/// runs it first and alone (`rust/.config/nextest.toml`).
 #[test]
 fn owner_cost_per_header_is_flat_across_sizes() {
     let sizes = [5_000, 10_000, 20_000];
-    let mut costs: Vec<(Cost, Cost)> = sizes
+    let costs: Vec<(Cost, Cost)> = sizes
         .iter()
         .map(|count| sync_then_connect(*count))
         .collect();
-    for _ in 1..ROUNDS {
-        for (index, count) in sizes.iter().enumerate() {
-            let (headers, connect) = sync_then_connect(*count);
-            let best = &mut costs[index];
-            best.0.handle = best.0.handle.min(headers.handle);
-            best.1.handle = best.1.handle.min(connect.handle);
-        }
-    }
     for (phase, pick) in [("headers", 0usize), ("connect", 1)] {
         let of = |index: usize| {
             if pick == 0 {
