@@ -309,27 +309,19 @@ impl BoundTx {
         self.tx
     }
 
-    /// A whole listed body in hand, bound to the identity it hashes to
-    /// itself.
+    /// A whole body in hand, bound to the identity it hashes to itself.
     ///
     /// For fixtures only: a test that builds a [`Transaction`] has the whole
     /// body and its [`Transaction::hash`] is its identity. Production code
     /// never holds a whole non-coinbase body it did not bind through a
     /// skeleton, and a body parsed from a pruned segment hashes to an
     /// identity no transaction has, so this constructor is gated out of
-    /// every production build.
-    ///
-    /// # Panics
-    ///
-    /// The fixture is not a listed body ([`TxBodyKind::Fcmp`]): a
-    /// coinbase or a mixed shape is a fixture bug.
+    /// every production build. It takes any shape, so a scanner fixture can
+    /// list the synthetic bodies its test is about; the one production way
+    /// in is [`BoundBody::into_listed`], which refuses a coinbase.
     #[cfg(feature = "test-fixtures")]
     #[must_use]
     pub fn whole(tx: Transaction) -> Self {
-        assert!(
-            matches!(tx.body_kind(), Ok(TxBodyKind::Fcmp)),
-            "a listed fixture must be a non-coinbase body"
-        );
         let parts = tx.txid_parts();
         Self { tx, parts }
     }
