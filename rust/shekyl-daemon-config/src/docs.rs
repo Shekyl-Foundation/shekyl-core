@@ -217,6 +217,7 @@ fn kind_text(kind: &Kind) -> String {
         ),
         Kind::Origin => "web origin".to_owned(),
         Kind::Hash => "64 hexadecimal characters".to_owned(),
+        Kind::Account => "Windows account (`COMPUTER\\user`)".to_owned(),
         Kind::Name(rule) => format!("name ({})", rule.describe),
         Kind::List(item) => format!("list of {} (`none` for empty)", kind_text(item)),
         Kind::Map { value, .. } => format!("map to {}", kind_text(value)),
@@ -323,6 +324,8 @@ fn example_value(name: &str, kind: &Kind, default: &Default, network: Network) -
         ),
         Kind::Origin => "\"https://example.org\"".to_owned(),
         Kind::Hash => "\"<64 hex characters>\"".to_owned(),
+        // A literal string: a backslash in a basic one is an escape.
+        Kind::Account => "'COMPUTER\\user'".to_owned(),
         Kind::Name(_) => "\"<name>\"".to_owned(),
         Kind::List(item) => format!("[{}]", example_value(name, item, &Default::Unset, network)),
         Kind::Map { .. } => "{ }".to_owned(),

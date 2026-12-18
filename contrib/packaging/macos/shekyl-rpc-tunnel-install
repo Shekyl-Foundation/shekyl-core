@@ -1,0 +1,172 @@
+#!/bin/sh
+#
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# Install and start the Shekyl RPC tunnel as a macOS service
+# (RPC_CHANNEL.md §8; RPC_CHANNEL_RT_W14_PREFLIGHT.md D7). It serves a
+# node's RPC to this computer's programs, and reaches the node over the
+# channel as its own key. <network> is the node's:
+#
+#   sudo ./launchd/shekyl-rpc-tunnel-install mainnet   (or testnet, stagenet)
+#
+# Run it as root from the unpacked release archive, which holds
+# shekyl-rpc-tunnel at the top and this script, service-common,
+# shekyl-rpc-tunnel-supervise and org.shekyl.rpc-tunnel.plist in launchd/.
+#
+# It is run twice. The first run makes the account, the directories and the
+# tunnel's key, prints the key's fingerprint and the steps left (enroll the
+# key on the node, save the node's bundle, write the settings file), and
+# installs no service: one with no settings would fail and start again for
+# ever. Run again once the settings are there, it installs the tunnel and
+# starts it. An upgrade is the new archive's run. There is one tunnel
+# service on a computer; a run that names another network moves it there.
+#
+# The new copy is staged beside the installed one and run there, as the
+# service's account, to read the key and check the settings, while the
+# installed service keeps running. Only then is the service stopped, its copy and plist replaced and
+# the service started again; a start that fails puts back what the run
+# found. One run at a time, the node's installer included.
+#
+# The tunnel runs as the account _shekyl-tunnel, a hidden system account
+# with no login, no home and no administrator rights, never the daemon's
+# shekyl and never in its group: the tunnel is a consumer of a node, so it
+# cannot read a node's files on the same computer. An existing account or
+# group of that name that does not meet check_account()'s terms is refused
+# before anything changes.
+#
+# What it makes, each re-applied on every run:
+#
+#   /usr/local/libexec/shekyl-tunnel  shekyl-rpc-tunnel and
+#                                     shekyl-rpc-tunnel-supervise; root's
+#   /etc/shekyl-tunnel                the settings directory,
+#                                     root:_shekyl-tunnel 0750: the settings
+#                                     file shekyl-rpc-tunnel.toml and the
+#                                     node's bundle, each
+#                                     root:_shekyl-tunnel 0640, which the
+#                                     tunnel reads and cannot write
+#   /var/db/shekyl-tunnel             the tunnel's key: the account's alone
+#                                     (0700)
+#   /var/log/shekyl-tunnel            the tunnel's log, and launchd.log,
+#                                     what the supervisor and a refused
+#                                     start print
+#   /Library/LaunchDaemons/org.shekyl.rpc-tunnel.plist
+#                                     the service; launchd starts it at boot
+#
+# None of these is under a directory macOS empties at boot.
+#
+# Stop the service with `launchctl bootout system/org.shekyl.rpc-tunnel`; it
+# starts again at boot unless its plist is removed.
+set -eu
+
+PROGRAM=shekyl-rpc-tunnel-install
+ACCOUNT=_shekyl-tunnel
+ACCOUNT_NAME="Shekyl RPC tunnel"
+NEVER_IN=shekyl
+
+here="$(cd "$(dirname "$0")" && pwd)"
+if [ ! -e "$here/service-common" ]; then
+	echo "$PROGRAM: $here/service-common is missing; run this from the unpacked release archive" >&2
+	exit 1
+fi
+. "$here/service-common"
+
+[ "$(uname -s)" = Darwin ] || die "this installs a launchd service; run it on macOS"
+[ "$(id -u)" -eq 0 ] || die "run it as root: sudo $0 <network>"
+[ $# -eq 1 ] || die "name the node's network: sudo $0 <network>"
+network="$1"
+case "$network" in
+mainnet | testnet | stagenet) ;;
+*) die "$network is not a network this installs: mainnet, testnet or stagenet" ;;
+esac
+# The command a person types, as shekyl-cli's own lines spell it: mainnet
+# is its default, so --network is left out there and named on any other.
+cli_line="shekyl-cli"
+[ "$network" = mainnet ] || cli_line="shekyl-cli --network $network"
+
+archive="$(dirname "$here")"
+for f in "$archive/shekyl-rpc-tunnel" "$here/shekyl-rpc-tunnel-supervise" "$here/org.shekyl.rpc-tunnel.plist"; do
+	[ -e "$f" ] || die "$f is missing; run this from the unpacked release archive"
+done
+
+label=org.shekyl.rpc-tunnel
+plist="/Library/LaunchDaemons/$label.plist"
+home=/usr/local/libexec/shekyl-tunnel
+stage="$home.new"
+settings=/etc/shekyl-tunnel/shekyl-rpc-tunnel.toml
+bundle=/etc/shekyl-tunnel/node.bundle
+key=/var/db/shekyl-tunnel/rpc-shekyl-rpc-tunnel.key
+
+begin_run
+
+protected "$home"
+
+settle_account
+
+make_dir root _shekyl-tunnel 0750 /etc/shekyl-tunnel
+make_dir _shekyl-tunnel _shekyl-tunnel 0700 /var/db/shekyl-tunnel
+make_dir _shekyl-tunnel _shekyl-tunnel 0750 /var/log/shekyl-tunnel
+
+# The new copy, staged beside the installed one, all root's, with no access
+# control list and readable by every account, whoever unpacked the archive.
+install -d -o root -g wheel -m 0755 /usr/local/libexec
+staged=1
+rm -rf "$stage"
+install -d -o root -g wheel -m 0755 "$stage"
+install -m 0755 -o root -g wheel "$archive/shekyl-rpc-tunnel" "$stage/shekyl-rpc-tunnel"
+install -m 0755 -o root -g wheel "$here/shekyl-rpc-tunnel-supervise" "$stage/shekyl-rpc-tunnel-supervise"
+chown -R root:wheel "$stage"
+chmod -R -N "$stage"
+chmod -R u=rwX,go=rX "$stage"
+
+rendered="$(mktemp)"
+sed "s/@NETWORK@/$network/g" "$here/org.shekyl.rpc-tunnel.plist" >"$rendered"
+plutil -lint "$rendered" >/dev/null || die "the rendered plist does not parse: $(plutil -lint "$rendered")"
+
+# The key is the account's, made by the account: it is read only by the
+# account that owns it. A key already there is kept, and its enrollment with
+# it. A refusal here changes nothing of the installed service.
+if [ -e "$key" ]; then
+	word=--rpc-key-show
+else
+	word=--rpc-key-create
+fi
+fingerprint="$(cd / && sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyl-rpc-tunnel" "$word" --rpc-key-file "$key")" ||
+	die "the tunnel's key could not be made or read (above); nothing of the service changed"
+
+if [ ! -e "$settings" ]; then
+	[ ! -e "$plist" ] || die "$settings is missing, and the installed service needs it; nothing of the service changed"
+	cat <<EOF
+$PROGRAM: the tunnel's key is made. Its fingerprint is $fingerprint.
+1. On the node, enroll it for the grants its programs need:
+   $cli_line rpc client add $fingerprint --ceiling <grant>...
+2. Save what '$cli_line rpc bundle show' prints on the node as node.bundle, then here:
+   sudo install -m 0640 -o root -g $ACCOUNT node.bundle $bundle
+3. Write shekyl-rpc-tunnel.toml with daemon-endpoint, daemon-bundle-file = "$bundle"
+   and listen, a loopback address and port, then:
+   sudo install -m 0640 -o root -g $ACCOUNT shekyl-rpc-tunnel.toml $settings
+4. Run this again to install the service and start it: sudo $0 $network
+EOF
+	exit 0
+fi
+
+# The account reads the settings: a file it cannot read would be a service
+# that fails and starts again for ever.
+sudo -u "$ACCOUNT" -g "$ACCOUNT" test -r "$settings" ||
+	die "the account $ACCOUNT cannot read $settings; nothing of the service changed. Give it: sudo chown root:$ACCOUNT $settings && sudo chmod 0640 $settings"
+
+# The staged copy reads the settings, the node's bundle and the key, as the
+# account and with the arguments the plist names, so a refusal is read now
+# and changes nothing: an upgrade keeps the tunnel that runs. Whether the
+# node answers is not asked; a start tries that again until it does.
+if ! (cd / && sudo -u "$ACCOUNT" -g "$ACCOUNT" "$stage/shekyl-rpc-tunnel" --network "$network" \
+	--config-file "$settings" --rpc-key-file "$key" \
+	--log-file /var/log/shekyl-tunnel/shekyl-rpc-tunnel.log --config-verify); then
+	die "the tunnel refused its settings (above); nothing of the service changed. Fix $settings and run this again"
+fi
+
+swap_in
+echo "$PROGRAM: $label started, for the node of $network. Its fingerprint is $fingerprint."
+echo "$PROGRAM: its log is /var/log/shekyl-tunnel/shekyl-rpc-tunnel.log. A tunnel that cannot start says why in /var/log/shekyl-tunnel/launchd.log, and is tried again every 30 seconds."

@@ -4661,6 +4661,7 @@ dependencies = [
 name = "shekyl-rpc-tunnel"
 version = "3.1.0"
 dependencies = [
+ "hex",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -4681,8 +4682,10 @@ dependencies = [
  "shekyl-rpc-stream",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
+ "shekyl-service-install",
  "shekyl-spawn",
  "shekyl-version",
+ "shekyl-win-sec",
  "tempfile",
  "tokio",
  "tracing",

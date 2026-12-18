@@ -67,7 +67,7 @@ pub const PATH: &str = "<path>";
 /// The placeholder for an option's value the reader fills in.
 pub const VALUE: &str = "<value>";
 
-/// The ceiling a `rpc client set` names.
+/// The ceiling an enrollment names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ceiling {
     /// These grants, one `--ceiling` each, in the grant table's order.
@@ -83,6 +83,14 @@ pub enum Command<'a> {
     ClientAdd {
         /// The client's 64 hex digits, or [`FINGERPRINT`].
         fingerprint: &'a str,
+    },
+    /// `rpc client add <fingerprint> --ceiling <grant>...`: enroll a client
+    /// for the grants it needs.
+    ClientAddFor {
+        /// The client's 64 hex digits, or [`FINGERPRINT`].
+        fingerprint: &'a str,
+        /// The ceiling it gets.
+        ceiling: Ceiling,
     },
     /// `rpc client set <fingerprint> --ceiling <grant>...`: replace an
     /// enrolled client's ceiling.
@@ -101,6 +109,8 @@ pub enum Command<'a> {
     BundleShow,
     /// `service daemon remove`: remove the node's service.
     ServiceDaemonRemove,
+    /// `service tunnel remove`: remove the tunnel's service.
+    ServiceTunnelRemove,
     /// `option set <name> <value>`: change a running node's option.
     OptionSet {
         /// The option's name, or [`NAME`].
@@ -144,6 +154,19 @@ pub enum Command<'a> {
     },
 }
 
+impl Ceiling {
+    /// Its options: ` --ceiling <grant>`, one per grant.
+    fn options(self) -> String {
+        match self {
+            Self::Grants(grants) => grants
+                .iter()
+                .map(|grant| format!(" --ceiling {}", grant.name()))
+                .collect(),
+            Self::Chosen => " --ceiling <grant>...".to_owned(),
+        }
+    }
+}
+
 impl Command<'_> {
     /// Whether the command's whole line needs a password file: its words
     /// read the seed from a file, so the password cannot be asked for.
@@ -164,23 +187,16 @@ impl Command<'_> {
             Self::ClientSet {
                 fingerprint,
                 ceiling,
-            } => {
-                let mut words = format!("rpc client set {fingerprint}");
-                match ceiling {
-                    Ceiling::Grants(grants) => {
-                        for grant in grants.iter() {
-                            words.push_str(" --ceiling ");
-                            words.push_str(grant.name());
-                        }
-                    }
-                    Ceiling::Chosen => words.push_str(" --ceiling <grant>..."),
-                }
-                words
-            }
+            } => format!("rpc client set {fingerprint}{}", ceiling.options()),
+            Self::ClientAddFor {
+                fingerprint,
+                ceiling,
+            } => format!("rpc client add {fingerprint}{}", ceiling.options()),
             Self::KeyCreate => "rpc key create".to_owned(),
             Self::KeyShow => "rpc key show".to_owned(),
             Self::BundleShow => "rpc bundle show".to_owned(),
             Self::ServiceDaemonRemove => "service daemon remove".to_owned(),
+            Self::ServiceTunnelRemove => "service tunnel remove".to_owned(),
             Self::OptionSet { name, value } => format!("option set {name} {value}"),
             Self::WalletCreateFromFiles { name } => {
                 format!("wallet create {name} --mnemonic-file {PATH}")
@@ -233,7 +249,7 @@ impl Command<'_> {
     /// command: [`Self::variant_index`] has no wildcard, so a command added
     /// to the enum fails to compile until it is listed here too.
     #[must_use]
-    pub fn every() -> [Command<'static>; 15] {
+    pub fn every() -> [Command<'static>; 17] {
         [
             Command::ClientAdd {
                 fingerprint: FINGERPRINT,
@@ -246,6 +262,11 @@ impl Command<'_> {
             Command::KeyShow,
             Command::BundleShow,
             Command::ServiceDaemonRemove,
+            Command::ServiceTunnelRemove,
+            Command::ClientAddFor {
+                fingerprint: FINGERPRINT,
+                ceiling: Ceiling::Chosen,
+            },
             Command::OptionSet {
                 name: NAME,
                 value: VALUE,
@@ -283,12 +304,14 @@ impl Command<'_> {
             Self::TxAbandon { .. } => 11,
             Self::OperatorAlarmAcknowledge { .. } => 12,
             Self::OptionSet { .. } => 13,
+            Self::ServiceTunnelRemove => 14,
+            Self::ClientAddFor { .. } => 15,
         }
     }
 }
 
 /// The number of [`Command`] variants: [`Command::variant_index`]'s range.
-pub const VARIANTS: usize = 14;
+pub const VARIANTS: usize = 16;
 
 #[cfg(test)]
 mod tests {
@@ -329,6 +352,14 @@ mod tests {
             }
             .words(),
             "rpc client set <fingerprint> --ceiling <grant>..."
+        );
+        assert_eq!(
+            Command::ClientAddFor {
+                fingerprint: FINGERPRINT,
+                ceiling: Ceiling::Chosen
+            }
+            .words(),
+            "rpc client add <fingerprint> --ceiling <grant>..."
         );
         assert_eq!(
             Command::OperatorAlarmAcknowledge { incident: 2 }.words(),

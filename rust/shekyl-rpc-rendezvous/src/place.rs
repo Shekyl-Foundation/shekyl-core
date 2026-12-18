@@ -48,14 +48,13 @@ pub const CONSOLE_PIPE_PREFIX: &str = r"\\.\pipe\shekyl-console-";
 /// view lines are each present only when that listener is on.
 pub const SERVICE_RECORD_FORMAT: &str = "shekyl-service-rendezvous 2";
 
-/// The rendezvous directory's name inside a Windows data home: the
-/// account's (`Shekyl\rendezvous`, [`account_dir`]) and the service's
-/// (`%ProgramData%\shekyl\rendezvous`; Rick, 2026-11-14).
+/// The rendezvous directory's name inside an account's Windows data home
+/// (`Shekyl\rendezvous`, [`account_dir`]). A Windows service has no such
+/// directory: its record is a registry value ([`RENDEZVOUS_KEY`]).
 pub const RENDEZVOUS_DIR: &str = "rendezvous";
 
 /// The service's data home's name under the platform's service parent:
-/// `/var/lib/shekyl`, `/var/db/shekyl`, `%ProgramData%\shekyl`; on Windows
-/// the service's rendezvous directory is inside it. The launch-recipe gate
+/// `/var/lib/shekyl`, `/var/db/shekyl`, `%ProgramData%\shekyl`. The launch-recipe gate
 /// (`scripts/ci/check_launch_recipes.py`) reads this constant, so the
 /// packaged unit's `StateDirectory` and the FreeBSD script's prestart name
 /// the directory the daemon checks.

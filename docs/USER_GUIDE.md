@@ -1244,33 +1244,102 @@ holds its own key, which the node's operator enrolls for the grants the
 program needs (`shekyl-cli [--network <network>] rpc client add <fingerprint>
 --ceiling <grant>`, one `--ceiling` per grant). It
 carries each request to the node over the node's encrypted channel and
-listens on this computer for the programs it serves: on a loopback
-address and port (`listen`), or, on Linux, macOS and FreeBSD, on a socket
-in a directory only its account can enter (`listen-socket-file`). Its
-options are
+listens on this computer for the programs it serves, on one of:
+
+- a socket in a directory only its account can enter (`listen-socket-file`),
+  on Linux, macOS and FreeBSD;
+- a named pipe for the accounts you list (`listen-pipe` and
+  `listen-pipe-account`), on Windows;
+- a loopback address and port (`listen`), on every platform.
+
+Its options are
 [`docs/generated/shekyl-rpc-tunnel_options.md`](generated/shekyl-rpc-tunnel_options.md).
 
 Whatever reaches the tunnel's listener acts with the grants its key is
-enrolled for. On the loopback port the tunnel answers only requests whose
+enrolled for, so enroll it for the fewest its programs need. Every program
+on the computer, every user's included, can reach the loopback port. There
+the tunnel answers only requests whose
 `Content-Type` is `application/json` and that are addressed to its IP
 address or `localhost`, as the wallet RPC does, so a web page in your
 browser can neither drive the node through it nor read its answers. Where
-your program can use a socket, prefer it: only the tunnel's account can
-reach it.
+your program can use a socket or a pipe, prefer it.
 
-**Until the tunnel runs as a service on Windows and macOS (RT-W14):**
+The tunnel serves four connections at a time. A fifth is not closed: it
+waits for a place, for as long as the program's own timeout allows.
 
-- **Do not run the tunnel under the same account as a node.** On Windows
-  and macOS the tunnel runs as the user who starts it. Under the account
-  that runs a node, it can read that account's files, the node's console
-  key among them, so the grants you enrolled the tunnel for no longer limit
-  what a fault in it could do. Run it under another account, or on another
-  computer. On Linux and FreeBSD the shipped unit and rc.d script run it as
-  its own account, `shekyl-tunnel`.
-- **On Windows, the tunnel's port is open to every program on the
-  computer**, every user's included: there is no socket in its place on
-  Windows. Enroll the tunnel for the fewest grants its programs need, and
-  do not run it on a computer other people use.
+**Run it as a service.** Run by hand, the tunnel runs as you. Under the
+account that runs a node it could read that account's files, the node's
+console key among them, and the grants you enrolled it for would no longer
+limit what a fault in it could do. As a service it has an account of its
+own, which cannot read a node's files. The Linux packages and the FreeBSD
+archive carry the service's unit and script; Windows and macOS are below.
+
+**On Windows**, from an elevated PowerShell:
+
+```powershell
+shekyl-cli service tunnel install
+```
+
+Add `--network <network>` when the node is not on mainnet. It installs the
+service `shekyl-rpc-tunnel`, makes its key, and prints the key's
+fingerprint and the steps left:
+
+1. On the node, enroll the fingerprint for the grants its programs need.
+2. Save what `shekyl-cli rpc bundle show` prints on the node as a file in
+   `%ProgramData%\shekyl-tunnel`.
+3. Write the settings file the install names in that directory. This one
+   lets two accounts use a mainnet node:
+
+   ```toml
+   daemon-endpoint = "192.0.2.10:11029"
+   daemon-bundle-file = 'C:\ProgramData\shekyl-tunnel\node.bundle'
+   listen-pipe = true
+   listen-pipe-account = ['MINER-PC\alice', 'NT SERVICE\miner']
+   ```
+
+4. Start it: `Start-Service shekyl-rpc-tunnel`. It starts by itself after
+   a reboot from then on.
+
+Create both files in the directory or copy them there. A file moved in
+keeps its old access list, and the service cannot read it.
+
+A program on one of those accounts sends JSON-RPC over HTTP to
+`\\.\pipe\shekyl-rpc-tunnel-mainnet` (the name ends in the network).
+Windows refuses any other account, and any other computer, when it opens
+the pipe. Give each account its whole name; a group's name lets in its
+members. While four connections are open, opening the pipe fails with
+"all pipe instances are busy" (`ERROR_PIPE_BUSY`, 231): the program waits
+with `WaitNamedPipe` and opens it again, which many libraries' connect
+calls do for it.
+
+A tunnel that cannot start says why in `shekyl-rpc-tunnel-<network>.log`
+in the same directory. Windows starts it again twice, then leaves it
+stopped. `shekyl-cli service tunnel remove` removes the service and keeps
+its directory; with `--data` the directory goes too, with the key, so
+revoke its enrollment on the node. The installer stops the tunnel for an
+upgrade and starts it again if it was running, and the uninstaller removes
+it and asks whether to delete its directory.
+
+**On macOS**, from the unpacked release archive, with the node's network:
+
+```bash
+sudo ./launchd/shekyl-rpc-tunnel-install mainnet
+```
+
+The first run makes the hidden account `_shekyl-tunnel`, its directories
+and its key, prints the fingerprint and the steps left, and installs no
+service yet. Enroll the fingerprint on the node, put the node's bundle and
+the settings file `shekyl-rpc-tunnel.toml` in `/etc/shekyl-tunnel` with the
+commands it prints, and run it again: it installs the service
+`org.shekyl.rpc-tunnel` and starts it. Settings the tunnel refuses are
+named there and then, and the installed service is left as it was. Its log
+is in
+`/var/log/shekyl-tunnel`, where `launchd.log` holds a failed start's
+reason; a failed tunnel is started again every 30 seconds. To upgrade, run
+the new archive's `shekyl-rpc-tunnel-install`.
+
+The service's programs use a loopback port: its settings name `listen`. A
+socket would be in a directory only `_shekyl-tunnel` can enter.
 
 ---
 

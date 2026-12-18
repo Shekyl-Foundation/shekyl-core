@@ -91,6 +91,36 @@ if ($cargoExit -eq 0) {
     Add-Result 'P-1,2,3,5,6,7,8,9,14,15,16' 'FAIL' "cargo exited $cargoExit — see output above; the sheet names which decision each revisits"
 }
 
+# The RPC tunnel's pipe against Windows itself (RPC_CHANNEL_RT_W14_PREFLIGHT.md
+# D7, acceptance 8). It is no pre-registered probe: it runs here because the
+# step above has built this crate with `test-utils`, whose restricted tokens
+# are its clients, so this links one more test binary and compiles nothing
+# else. The file is `cfg`'d on that feature, so the count is read too: a run
+# of no tests is not a pass (rule 47).
+Write-Host ''
+Write-Host '-- the tunnel pipe: who may open it, and what a full one answers --'
+$pipeOut = [System.IO.Path]::GetTempFileName()
+Push-Location (Join-Path $repo 'rust')
+try {
+    cargo test --locked -p shekyl-win-sec --features test-utils --test listed_pipe *> $pipeOut
+    $pipeExit = $LASTEXITCODE
+} finally {
+    Pop-Location
+}
+Get-Content $pipeOut | Write-Host
+$pipePassed = 0
+foreach ($hit in @(Select-String -Path $pipeOut -Pattern 'test result: ok\. (\d+) passed')) {
+    $pipePassed += [int]$hit.Matches[0].Groups[1].Value
+}
+Remove-Item $pipeOut
+if ($pipeExit -ne 0) {
+    Add-Result 'tunnel-pipe' 'FAIL' "cargo exited $pipeExit — see output above"
+} elseif ($pipePassed -lt 3) {
+    Add-Result 'tunnel-pipe' 'FAIL' "$pipePassed tests passed; the floor is 3"
+} else {
+    Add-Result 'tunnel-pipe' 'PASS' "cargo test -p shekyl-win-sec --test listed_pipe ($pipePassed passed)"
+}
+
 # P-9's external half: the crate's own SID must match what the OS reports.
 # Done here rather than in the test because a unit test shelling out to verify
 # its own subject is circular.
