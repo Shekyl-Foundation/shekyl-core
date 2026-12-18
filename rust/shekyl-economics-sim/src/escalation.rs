@@ -45,7 +45,7 @@ use crate::engine::SimParams;
 pub const SHARE_SCALE: u64 = SCALE;
 
 /// The §6.1 floor: the run's `staker_pool_share`, read from the run's
-/// [`EconomicParams`], not restated, so the sim's floor is the chain's floor
+/// [`shekyl_economics::EconomicParams`], not restated, so the sim's floor is the chain's floor
 /// by construction, and a run that overrides the share moves it.
 #[must_use]
 pub fn floor_share(run: &SimParams) -> u64 {

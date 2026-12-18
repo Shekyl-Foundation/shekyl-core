@@ -73,7 +73,7 @@ pub struct Ta1Metrics {
     pub claims: Ta1Claims,
 }
 
-/// Per-actor serve-credit-bit timelines: `bits[actor][shard] = one bool per completed settlement epoch.
+/// Per-actor serve-credit-bit timelines: `bits[actor][shard]` = one bool per completed settlement epoch.
 pub struct Ta1Recorder {
     settlement_epoch_blocks: u64,
     blocks_per_sim_epoch: u64,

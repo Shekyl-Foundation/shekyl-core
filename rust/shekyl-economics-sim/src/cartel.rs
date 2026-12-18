@@ -286,7 +286,7 @@ pub fn reinstate_friction_skl(f: f64, downtime_epochs: f64, reward_per_epoch_skl
 /// would dilute earnings and raise the break-even `f`.
 ///
 /// The stage-2 report inlines [`expected_epochs_to_slash`] + [`cycle_net_from_epochs`]
-/// so a single DP fills both the E[epochs] and net columns. This one-shot form is
+/// so a single DP fills both the E\[epochs\] and net columns. This one-shot form is
 /// the stable unit API (tests, composition by future arms).
 #[must_use]
 // Binary package: unit tests are a separate crate, so a pub helper used only
