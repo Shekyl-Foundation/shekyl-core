@@ -170,6 +170,71 @@ fn aces(dacl: &str) -> impl Iterator<Item = &str> {
         .filter_map(|rest| rest.split_once(')').map(|(ace, _)| ace))
 }
 
+/// Whether the registry key descriptor `found` admits what `asked` does:
+/// the same owner, the same protection, and the same access entries, each
+/// entry's type, flags, rights and account exactly (Rick, 2026-12-18).
+/// Two things do not count, since neither changes who may do what. The
+/// auto-inherit flag (`AI`) records how the list was last written: a
+/// Windows host's rendezvous key carried it beside exactly the installer's
+/// entries. The order of the entries does not count while every entry
+/// allows, since an allow-only list grants what any of its entries grants;
+/// that key listed SYSTEM before Administrators. A list holding any other
+/// entry, a deny, is compared in order. Both are the OS's canonical SDDL
+/// of an owner and a DACL (`shekyl_win_sec::install`'s `key_sddl` and
+/// `canonical_sddl`); a descriptor this cannot read does not match.
+#[must_use]
+pub fn same_key_access(asked: &str, found: &str) -> bool {
+    let (Some(asked), Some(found)) = (KeyAccess::of(asked), KeyAccess::of(found)) else {
+        return false;
+    };
+    asked == found
+}
+
+/// What [`same_key_access`] compares.
+#[derive(Debug, PartialEq, Eq)]
+struct KeyAccess<'a> {
+    owner: &'a str,
+    /// The DACL's flags but `AI`, in one order.
+    flags: Vec<&'a str>,
+    /// In one order when every entry allows; as listed otherwise.
+    entries: Vec<&'a str>,
+}
+
+impl<'a> KeyAccess<'a> {
+    fn of(sddl: &'a str) -> Option<Self> {
+        // The DACL's flags run from its `D:` to its first entry; a `G:`
+        // part, which a key's read does not ask for, sits before the `D:`.
+        let header = sddl.split_once('(').map_or(sddl, |(header, _)| header);
+        let (head, dacl_flags) = header.rsplit_once("D:")?;
+        let owner = head.strip_prefix("O:")?;
+        let owner = owner.split_once("G:").map_or(owner, |(owner, _)| owner);
+        let mut flags = Vec::new();
+        let mut rest = dacl_flags;
+        while !rest.is_empty() {
+            let flag = ["NO_ACCESS_CONTROL", "AI", "AR", "P"]
+                .into_iter()
+                .find(|flag| rest.starts_with(flag))?;
+            rest = &rest[flag.len()..];
+            if flag != "AI" {
+                flags.push(flag);
+            }
+        }
+        flags.sort_unstable();
+        let mut entries: Vec<&str> = aces(&sddl[header.len()..]).collect();
+        if entries
+            .iter()
+            .all(|entry| entry.split(';').next() == Some("A"))
+        {
+            entries.sort_unstable();
+        }
+        Some(Self {
+            owner,
+            flags,
+            entries,
+        })
+    }
+}
+
 /// Whether an SDDL rights field grants `SERVICE_QUERY_STATUS` (`LC`, 0x4):
 /// two-letter rights, or a number.
 fn grants_query_status(rights: &str) -> bool {
@@ -763,6 +828,18 @@ pub enum StartEnd {
     Ran,
 }
 
+/// The subkeys of a refused registry key, which deleting it deletes: each
+/// another network's, whose node never creates its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Subkeys {
+    /// Their names, sorted; none is an empty list.
+    Listed(Vec<String>),
+    /// They could not be listed, since a key that is not the installer's
+    /// may not let an administrator list them: what the system said. The
+    /// refusal stands, and says that any it has go with it.
+    Unlisted(String),
+}
+
 /// Why an install or a removal stopped, each with its own code and the
 /// words a person acts on (rule 82).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -800,8 +877,14 @@ pub enum Refusal {
     NotStopped(String),
     /// A registry key this install would create already exists.
     KeyExists(String),
-    /// A registry key this install relies on carries another descriptor.
-    KeyDescriptor(String),
+    /// A registry key this install relies on admits what the installer's
+    /// descriptor does not ([`same_key_access`]).
+    KeyDescriptor {
+        /// The key.
+        key: String,
+        /// What deleting it would take with it.
+        subkeys: Subkeys,
+    },
     /// What the service manager or the file system holds is not what was
     /// asked for.
     Mismatch {
@@ -853,7 +936,7 @@ impl Refusal {
             Self::Installed(_) => "service.installed",
             Self::NotInstalled(_) => "service.not-installed",
             Self::NotStopped(_) => "service.not-stopped",
-            Self::KeyExists(_) | Self::KeyDescriptor(_) => "service.registry",
+            Self::KeyExists(_) | Self::KeyDescriptor { .. } => "service.registry",
             Self::Mismatch { .. } => "service.read-back",
             Self::Os { .. } => "service.os",
             Self::Start { .. } => "service.start",
@@ -906,11 +989,30 @@ impl fmt::Display for Refusal {
                 "HKEY_LOCAL_MACHINE\\{key} already exists, and an install never takes over \
                  a key it did not make. Delete it as an administrator, then install again."
             ),
-            Self::KeyDescriptor(key) => write!(
-                f,
-                "HKEY_LOCAL_MACHINE\\{key} has permissions an install did not give it. \
-                 Delete it as an administrator, then install again."
-            ),
+            Self::KeyDescriptor { key, subkeys } => {
+                write!(
+                    f,
+                    "HKEY_LOCAL_MACHINE\\{key} has permissions an install did not give it. \
+                     Delete it as an administrator, then install again."
+                )?;
+                match subkeys {
+                    Subkeys::Listed(names) if names.is_empty() => Ok(()),
+                    Subkeys::Listed(names) => write!(
+                        f,
+                        " Deleting it also deletes its subkeys {}. A node never creates its \
+                         subkey, so afterwards remove the service of each of those networks \
+                         and install it again.",
+                        names.join(", ")
+                    ),
+                    Subkeys::Unlisted(error) => write!(
+                        f,
+                        " Its subkeys could not be listed ({error}). Deleting it also \
+                         deletes any it has, each a network's; a node never creates its \
+                         subkey, so afterwards remove the service of each of those networks \
+                         and install it again."
+                    ),
+                }
+            }
             Self::Mismatch { what, asked, found } => {
                 write!(f, "{what} was read back as {found}, not {asked}.")
             }

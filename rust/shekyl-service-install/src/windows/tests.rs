@@ -320,6 +320,132 @@ fn an_existing_subkey_is_refused_before_anything_is_made() {
     assert!(key_exists(&node(plan).network_key()).unwrap());
 }
 
+/// A key a test made, deleted on drop. Declared after the test's
+/// [`Scratch`], it goes first: a key with a subkey cannot be deleted.
+struct Gone(String);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        drop(delete_key(&self.0));
+    }
+}
+
+/// A rendezvous key whose list carries the auto-inherit flag, with the
+/// installer's entries in another order, as a Windows host's did, is the
+/// installer's (Rick, 2026-12-18): the install goes on. A list given at
+/// the key's creation loses the flag, so the test writes the list again
+/// the way a permissions tool does, and reads the flag back. Red edit:
+/// compare the descriptors as strings in `check_keys`, and the key is
+/// refused.
+#[test]
+fn a_rendezvous_key_with_the_auto_inherit_flag_is_kept() {
+    let scratch = Scratch::new("inherit");
+    let plan = &scratch.plan;
+    let parts = node(plan);
+    create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
+    let reordered = "O:BAG:BAD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)";
+    create_key(&parts.rendezvous_key, reordered).unwrap();
+    shekyl_win_sec::install::rewrite_key_dacl(&parts.rendezvous_key, reordered).unwrap();
+    let found = key_sddl(&parts.rendezvous_key).unwrap();
+    assert!(
+        found.contains("D:PAI("),
+        "the key carries the flag: {found}"
+    );
+    assert_ne!(
+        found,
+        canonical_sddl(&parent_key_sddl()).unwrap(),
+        "the key is not the installer's string"
+    );
+    prepared(plan).unwrap_or_else(|failed| panic!("{failed}"));
+    assert!(key_exists(&parts.network_key()).unwrap());
+}
+
+/// A rendezvous key with an entry the installer did not give it is
+/// refused before anything is made, named with the subkeys its deletion
+/// would take, and left as it was. Red edit: drop the entries from
+/// `same_key_access`, and the install goes on.
+#[test]
+fn a_rendezvous_key_with_another_entry_is_refused_with_its_subkeys() {
+    let scratch = Scratch::new("entry");
+    let plan = &scratch.plan;
+    let parts = node(plan);
+    create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
+    create_key(
+        &parts.rendezvous_key,
+        &format!("{}(A;CI;KA;;;AU)", parent_key_sddl()),
+    )
+    .unwrap();
+    let other = format!(r"{}\other", parts.rendezvous_key);
+    create_key(&other, &parent_key_sddl()).unwrap();
+    let _other = Gone(other.clone());
+    let refused = prepared(plan).unwrap_err();
+    assert_eq!(
+        refused.refusal,
+        Refusal::KeyDescriptor {
+            key: parts.rendezvous_key.clone(),
+            subkeys: Subkeys::Listed(vec!["other".to_owned()]),
+        }
+    );
+    assert!(!refused.undone, "{refused}");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
+    assert!(key_exists(&other).unwrap());
+    assert!(!key_exists(&parts.network_key()).unwrap());
+}
+
+/// A key made with a list that gives no one any right: its owner,
+/// Administrators, may still write the list, so on drop it is given the
+/// installer's list and deleted. Declared after the test's [`Scratch`].
+struct Shut(String);
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        drop(shekyl_win_sec::install::rewrite_key_dacl(
+            &self.0,
+            &parent_key_sddl(),
+        ));
+        drop(delete_key(&self.0));
+    }
+}
+
+/// A rendezvous key whose subkeys an administrator may not list is still
+/// refused as a key the installer did not make, with its remedy, and says
+/// its subkeys could not be listed. Its owner may read its descriptor, but
+/// its list grants no one the right to list subkeys. Red edit: return the
+/// listing's error with `?` in `check_keys`, and the refusal is
+/// `service.os`.
+#[test]
+fn a_rendezvous_key_whose_subkeys_cannot_be_listed_is_still_refused() {
+    let scratch = Scratch::new("shut");
+    let plan = &scratch.plan;
+    let parts = node(plan);
+    create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
+    create_key(&parts.rendezvous_key, "O:BAG:BAD:P").unwrap();
+    let _shut = Shut(parts.rendezvous_key.clone());
+    assert!(
+        shekyl_win_sec::install::subkeys(&parts.rendezvous_key).is_err(),
+        "no one may list the key's subkeys"
+    );
+    let refused = prepared(plan).unwrap_err();
+    match &refused.refusal {
+        Refusal::KeyDescriptor {
+            key,
+            subkeys: Subkeys::Unlisted(_),
+        } => assert_eq!(key, &parts.rendezvous_key),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(refused.refusal.code(), "service.registry");
+    assert!(!refused.undone, "{refused}");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
+}
+
 /// A start that does not reach `SERVICE_RUNNING` undoes the install: no
 /// service is left to restart at every boot, and the subkey and the empty
 /// directories go. `cmd.exe` never answers the service manager, so its
