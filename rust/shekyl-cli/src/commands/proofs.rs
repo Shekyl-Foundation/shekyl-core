@@ -30,7 +30,7 @@
 //! with the human proof on stdout, and on stderr when stdout is the
 //! JSON transcript. They are not narration, so a script still prints them.
 
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -39,8 +39,8 @@ use super::{format_amount, format_amount_str, opt_amount, require_open};
 use crate::outcome::{failed, CommandResult};
 use crate::rpc_client::RpcSession;
 
-/// The largest proof file `check` reads: a larger one cannot reach the
-/// wallet server in one request.
+/// The most proof characters `check` sends, whitespace not counted: more
+/// cannot reach the wallet server in one request.
 const MAX_PROOF_FILE_BYTES: usize = shekyl_wallet_rpc::server::DEFAULT_BODY_LIMIT;
 
 /// Generate a proof into `path`. The file is created first, readable by
@@ -107,7 +107,16 @@ fn discard(path: &Path) -> String {
     }
 }
 
-/// Read the proof in `path`, refusing a file larger than any proof.
+/// Read the proof in `path` without its whitespace, refusing one with more
+/// characters than any proof.
+///
+/// A proof may arrive hard-wrapped, and the decoder reads it so. The
+/// request budget counts the proof unwrapped, and each line break would
+/// cost two bytes in the JSON request, so a wrapped proof near the
+/// largest would not reach the server. The whitespace is dropped as the
+/// file streams in, so what is held is bounded by the characters kept,
+/// not by the file's size. A proof holds no whitespace (a prefix and
+/// base64url), so dropping it all changes nothing the decoder reads.
 fn read_proof(path: &Path) -> Result<String, crate::outcome::CommandFailed> {
     let refuse = |why: String| {
         crate::outcome::refusal(format!(
@@ -116,17 +125,27 @@ fn read_proof(path: &Path) -> Result<String, crate::outcome::CommandFailed> {
         ))
     };
     let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
-    let limit = u64::try_from(MAX_PROOF_FILE_BYTES).unwrap_or(u64::MAX);
-    let mut text = String::new();
-    file.take(limit.saturating_add(1))
-        .read_to_string(&mut text)
-        .map_err(|e| refuse(e.to_string()))?;
-    if text.len() > MAX_PROOF_FILE_BYTES {
-        return Err(refuse(format!(
-            "it is larger than the largest proof ({MAX_PROOF_FILE_BYTES} bytes)"
-        )));
+    let mut reader = std::io::BufReader::new(file);
+    let mut proof = Vec::new();
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok(chunk) => chunk,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(refuse(e.to_string())),
+        };
+        if chunk.is_empty() {
+            break;
+        }
+        let read = chunk.len();
+        proof.extend(chunk.iter().copied().filter(|b| !b.is_ascii_whitespace()));
+        reader.consume(read);
+        if proof.len() > MAX_PROOF_FILE_BYTES {
+            return Err(refuse(format!(
+                "it is larger than the largest proof ({MAX_PROOF_FILE_BYTES} characters)"
+            )));
+        }
     }
-    Ok(text)
+    String::from_utf8(proof).map_err(|_| refuse("it is not text".to_owned()))
 }
 
 // ── Generation (open wallet required) ────────────────────────────────
@@ -367,7 +386,47 @@ fn print_confirmations(val: &Value) {
 mod tests {
     use serde_json::json;
 
-    use super::{describe_reserve_binding, tx_proof_disclosure};
+    use super::{describe_reserve_binding, read_proof, tx_proof_disclosure, MAX_PROOF_FILE_BYTES};
+
+    /// The largest proof hard-wrapped, as a mail client or an editor
+    /// would: one line break every 76 characters makes the file larger
+    /// than the request limit, yet `check` reads it back unwrapped, at
+    /// the limit. One character more is refused.
+    #[test]
+    fn a_wrapped_proof_at_the_limit_is_read_unwrapped() {
+        const LINE: usize = 76;
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let write_wrapped = |name: &str, chars: usize| {
+            let unwrapped = "A".repeat(chars);
+            let mut wrapped = String::new();
+            for line in unwrapped.as_bytes().chunks(LINE) {
+                wrapped.push_str(std::str::from_utf8(line).expect("ASCII"));
+                wrapped.push_str("\r\n");
+            }
+            let path = dir.path().join(name);
+            std::fs::write(&path, &wrapped).expect("the proof file");
+            (path, unwrapped, wrapped.len())
+        };
+
+        let (path, unwrapped, file_len) = write_wrapped("at", MAX_PROOF_FILE_BYTES);
+        assert!(
+            file_len > MAX_PROOF_FILE_BYTES,
+            "the wrapped file must exceed the limit"
+        );
+        let read = read_proof(&path).expect("a wrapped proof at the limit is read");
+        assert!(
+            read == unwrapped,
+            "the proof is read without its whitespace"
+        );
+
+        let (path, _, _) = write_wrapped("over", MAX_PROOF_FILE_BYTES + 1);
+        let refused = read_proof(&path).expect_err("one character over is refused");
+        assert!(
+            refused.message.contains("larger than the largest proof"),
+            "{}",
+            refused.message
+        );
+    }
 
     #[test]
     fn payment_proof_disclosure_follows_direction() {
