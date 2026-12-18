@@ -3,11 +3,13 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The shard view's RPC adapter (`SHARD_VIEW_FETCH.md` `SV-D9`).
+//! The shard view's RPC adapter (`SHARD_VIEW_FETCH.md` `SV-D9`), and the
+//! handoff's (`MARKET_STAKE_ENTRY.md` `SL-D18`).
 //!
 //! [`DeskViewFacts`] is the `ShardViewFacts` implementor a node with a Tor
 //! hands the RPC: a [`ViewDesk`] over the node's fetch scheduler and its
-//! store-backed facts, mapped onto the RPC refusal type. The scheduler is
+//! store-backed facts, mapped onto the RPC refusal type. `shard_fetch` asks
+//! it for a view and `shard_show` for a body; both refuse alike. The scheduler is
 //! the one the bundle producer reads through (`crate::producer`), so the
 //! adapter lives where the store and the scheduler meet; the RPC crate may
 //! not reach the fetch client (`check_p_fetch_dep_cut.py`).
@@ -17,7 +19,9 @@ use std::collections::BTreeSet;
 use shekyl_archival_fetch_sched::{
     FactsFault, FetchError, HolderSource, ShardFacts, Stall, ViewCaller, ViewDesk, ViewRefusal,
 };
-use shekyl_daemon_rpc::shard_view::{ShardViewFacts, ShardViewFuture, ShardViewRefusal};
+use shekyl_daemon_rpc::shard_view::{
+    ShardBodyFuture, ShardViewFacts, ShardViewFuture, ShardViewRefusal,
+};
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::shard_refusal::{AttemptOutcome, FetchFailed, ShardRefusal};
 use shekyl_types::{ArchivalLength, ShardId};
@@ -43,12 +47,23 @@ where
     H: HolderSource,
 {
     fn view(&self, shard_id: ShardId, bounded: bool) -> ShardViewFuture<'_> {
-        let caller = if bounded {
-            ViewCaller::Bounded
-        } else {
-            ViewCaller::Host
-        };
+        let caller = caller_of(bounded);
         Box::pin(async move { self.desk.view(shard_id, caller).await.map_err(into_refusal) })
+    }
+
+    fn body(&self, shard_id: ShardId, bounded: bool) -> ShardBodyFuture<'_> {
+        let caller = caller_of(bounded);
+        Box::pin(async move { self.desk.body(shard_id, caller).await.map_err(into_refusal) })
+    }
+}
+
+/// The desk's caller for an RPC caller: a bounded connection takes the
+/// bounded permit (IG-Q90), the host does not.
+const fn caller_of(bounded: bool) -> ViewCaller {
+    if bounded {
+        ViewCaller::Bounded
+    } else {
+        ViewCaller::Host
     }
 }
 
@@ -146,6 +161,26 @@ mod tests {
     use shekyl_chain_ingest::shard_facts::{StoreHolderSource, StoreShardFacts};
     use shekyl_daemon_rpc::shard_view::ShardViewFacts;
     use shekyl_types::{BlockHeight, PCanonicalId};
+
+    /// A `shard_show` caller waits for the daemon's whole fetch budget and
+    /// no less: every holder the budget allows, every fetch each may take,
+    /// each to its ceiling under the client's timeouts. The wait lives in
+    /// the RPC crate, which may not see these, so this holds the two equal.
+    /// Red edit: raise `VIEW_BUDGET`'s holders, or the client's body bound.
+    #[test]
+    fn a_handoff_caller_waits_out_the_whole_fetch_budget() {
+        use shekyl_bundle_producer::read::CHALLENGE_TIMEOUTS;
+        use shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT;
+        let budget = crate::producer::VIEW_BUDGET;
+        let fetches = u32::try_from(budget.holders.get())
+            .unwrap()
+            .checked_mul(budget.fetches_per_holder())
+            .unwrap();
+        assert_eq!(
+            CHALLENGE_TIMEOUTS.fetch_ceiling().checked_mul(fetches),
+            Some(SHARD_SHOW_WAIT)
+        );
+    }
 
     #[test]
     fn desk_view_facts_is_the_sv_d9_implementor() {

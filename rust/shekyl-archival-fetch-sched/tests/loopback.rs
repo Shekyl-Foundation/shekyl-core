@@ -767,6 +767,44 @@ async fn the_view_refuses_a_shard_below_its_final_height_and_dials_nobody() {
     assert_eq!(s.endpoint.served_count(), 1);
 }
 
+/// `shard_show`'s body (`SL-D18`) is the frame the holder served, byte for
+/// byte, and nothing is kept: a second call fetches again.
+#[tokio::test]
+async fn the_handoff_is_the_frame_the_holder_served_and_nothing_is_kept() {
+    let s = stack(FIXTURE_SHARD_ID, 2).await;
+    let desk = ViewDesk::new(Arc::clone(&s.scheduler), NeedBudget::DEFAULT);
+    for (call, caller) in [(1, ViewCaller::Host), (2, ViewCaller::Bounded)] {
+        let body = desk.body(SHARD, caller).await.expect("the holder serves");
+        assert_eq!(&body[..], &fixture_body()[..]);
+        assert_eq!(s.endpoint.served_count(), call);
+    }
+    assert_eq!(desk.cached_count(), 0, "a body is not a view");
+}
+
+/// The handoff refuses as the view does, before any dial: a shard that is
+/// not final, then one nobody holds.
+#[tokio::test]
+async fn the_handoff_refuses_unfinal_and_unheld_without_a_fetch() {
+    let s = stack(FIXTURE_SHARD_ID, 2).await;
+    let desk = ViewDesk::new(Arc::clone(&s.scheduler), NeedBudget::DEFAULT);
+    *s.facts.final_height.lock().unwrap() = OWN_HEIGHT + 1;
+    let err = desk.body(SHARD, ViewCaller::Host).await.unwrap_err();
+    assert!(
+        matches!(err, ViewRefusal::Unfinal { shard_id, .. } if shard_id == SHARD),
+        "{err:?}"
+    );
+    assert_eq!(s.holders.lookups.load(Ordering::SeqCst), 0);
+
+    *s.facts.final_height.lock().unwrap() = OWN_HEIGHT;
+    s.holders.clear();
+    let err = desk.body(SHARD, ViewCaller::Host).await.unwrap_err();
+    assert!(
+        matches!(err, ViewRefusal::Unheld { shard_id } if shard_id == SHARD),
+        "{err:?}"
+    );
+    assert_eq!(s.endpoint.served_count(), 0);
+}
+
 /// The not-final refusal takes neither the bounded permit nor a lane slot:
 /// it answers while both are out.
 #[tokio::test]

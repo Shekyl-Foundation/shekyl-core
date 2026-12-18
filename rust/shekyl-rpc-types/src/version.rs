@@ -184,7 +184,14 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// that are not final, and its `served_count` is `null` for a shard no
 /// settlement pass has priced (`SL-D17`), where it was `0`. A 4.17 reader
 /// does not know the two new codes and cannot read a `null` count.
-pub const CORE_RPC_VERSION_MINOR: u32 = 18;
+///
+/// 4.19: `shard_show` hands a closed, final shard's whole body to the
+/// caller (`MARKET_STAKE_ENTRY.md` `SL-D18`, `WALLET_SIDE_STORE.md`
+/// `WSS-Q9`). It names only the shard; the daemon picks the holder,
+/// fetches the shard as `shard_fetch` does and answers with the frame it
+/// verified. It refuses with `shard_fetch`'s codes. A 4.18 daemon does not
+/// serve the method.
+pub const CORE_RPC_VERSION_MINOR: u32 = 19;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -198,15 +205,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 18)` is `(4 << 16) | 18` = 262162. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 19)` is `(4 << 16) | 19` = 262163. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_162);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 18);
+        assert_eq!(CORE_RPC_VERSION, 262_163);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 19);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 18);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.18");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 19);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.19");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

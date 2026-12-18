@@ -7,7 +7,7 @@
 //!
 //! One vocabulary for every method that asks the daemon to fetch a shard's
 //! body from a holder: the shard view answers with it (`SHARD_VIEW_FETCH.md`
-//! `SV-D5`), and the handoff of `SL-D18` takes the same codes. The daemon
+//! `SV-D5`), and the handoff of `SL-D18`, `shard_show`, takes the same codes. The daemon
 //! builds a [`ShardRefusal`] and sends its [`ShardRefusal::diagnostic`]; a
 //! client reads the diagnostic back with [`ShardRefusal::read`]. Neither
 //! side spells a code or a parameter name of its own.
@@ -19,8 +19,24 @@
 //! disclosure). [`FetchFailed`] holds no field one could travel in, and an
 //! [`AttemptOutcome`] carries no text from the failure it names.
 
+use std::time::Duration;
+
 use crate::errors::Diagnostic;
 use crate::kinds::Height;
+
+/// How long a caller waits for `shard_show` (`SL-D18`): the daemon's whole
+/// fetch budget for one shard, so a caller never gives up on a fetch the
+/// daemon is still allowed to finish. Three holders, three fetches each
+/// (the first, one stall redial, one fresh anchor after a first 400), each
+/// at most 720 s (60 s to connect, 30 s to send the request, 30 s for the
+/// reply's head, 600 s for the body): 9 × 720 s = 108 minutes.
+///
+/// The figures are the fetch scheduler's `NeedBudget::DEFAULT` and the
+/// fetch client's `Timeouts::DEFAULT`, which this crate may not reach
+/// (`check_p_fetch_dep_cut.py`); `shekyl-node`, which sees all three,
+/// holds this value equal to their product. The wait for one of the view
+/// lane's slots comes before the budget and is not in it.
+pub const SHARD_SHOW_WAIT: Duration = Duration::from_secs(9 * 720);
 
 /// The dotted codes (`INPUT_GRAMMAR.md` IG-Q86).
 pub mod codes {

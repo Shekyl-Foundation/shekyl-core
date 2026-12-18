@@ -21,7 +21,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
-use shekyl_rpc_types::kinds::{Count, Duration, Height, Integer, Size};
+use shekyl_rpc_types::kinds::{Bytes, Count, Duration, Height, Integer, Size};
 use shekyl_rpc_types::shard_refusal::ShardRefusal;
 use shekyl_rpc_types::wire::archival;
 use shekyl_rpc_types::HashHex;
@@ -34,6 +34,10 @@ use crate::methods::RpcFault;
 /// return it without an `async-trait` dependency.
 pub type ShardViewFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ShardView, ShardViewRefusal>> + Send + 'a>>;
+
+/// The answer to one `shard_show`: the shard's frame, or why there is none.
+pub type ShardBodyFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<u8>, ShardViewRefusal>> + Send + 'a>>;
 
 /// Why no view was produced. Each arm is a state a viewer shows, never a
 /// blank (`SV-D5`, rule 82), under its own class and dotted code.
@@ -57,6 +61,11 @@ pub trait ShardViewFacts: Send + Sync {
     /// The view of `shard_id`, or why there is none. A `bounded` caller
     /// that would open a flight takes the one bounded permit (IG-Q90).
     fn view(&self, shard_id: ShardId, bounded: bool) -> ShardViewFuture<'_>;
+
+    /// The whole body of `shard_id`, as its frame, or why there is none
+    /// (`shard_show`, `SL-D18`). Read as a view is, under the same permit;
+    /// nothing is kept.
+    fn body(&self, shard_id: ShardId, bounded: bool) -> ShardBodyFuture<'_>;
 }
 
 /// A shard-view handle.
@@ -73,6 +82,12 @@ impl ShardViewFacts for TorOff {
             ShardRefusal::TorOff,
         ))))
     }
+
+    fn body(&self, _shard_id: ShardId, _bounded: bool) -> ShardBodyFuture<'_> {
+        Box::pin(std::future::ready(Err(ShardViewRefusal::Shard(
+            ShardRefusal::TorOff,
+        ))))
+    }
 }
 
 /// No node was supplied: every request is not ready, as every other
@@ -82,6 +97,12 @@ pub struct ShardViewAbsent;
 
 impl ShardViewFacts for ShardViewAbsent {
     fn view(&self, _shard_id: ShardId, _bounded: bool) -> ShardViewFuture<'_> {
+        Box::pin(std::future::ready(Err(ShardViewRefusal::Fault(
+            FactsFault::NotReady,
+        ))))
+    }
+
+    fn body(&self, _shard_id: ShardId, _bounded: bool) -> ShardBodyFuture<'_> {
         Box::pin(std::future::ready(Err(ShardViewRefusal::Fault(
             FactsFault::NotReady,
         ))))
@@ -121,6 +142,38 @@ pub async fn shard_fetch(
             );
             Err(RpcFault::Facts(FactsFault::Inconsistent))
         }
+        Err(refusal) => Err(refuse(&refusal)),
+    }
+}
+
+/// `shard_show` (`SL-D18`): one closed, final shard's whole body, read
+/// through `facts`, for a wallet whose own node has discarded it. The
+/// caller checks every byte against its own scan (`WSS-Q9`), so the frame
+/// is passed through as the facts source verified it.
+///
+/// # Errors
+///
+/// As [`shard_fetch`]: the refusal under its own code, the busy bound, or
+/// the facts fault. An empty frame is the facts source failing, not a
+/// shard: every frame carries at least its version byte.
+pub async fn shard_show(
+    facts: &dyn ShardViewFacts,
+    request: archival::ShardId,
+    bounded: bool,
+) -> Result<archival::ShardBody, RpcFault> {
+    let asked = ShardId::from_raw(request.id.0);
+    match facts.body(asked, bounded).await {
+        Ok(frame) if frame.is_empty() => {
+            tracing::error!(
+                shard = asked.to_raw(),
+                "the handoff answered an empty frame"
+            );
+            Err(RpcFault::Facts(FactsFault::Internal))
+        }
+        Ok(frame) => Ok(archival::ShardBody {
+            id: request.id,
+            body: Bytes(frame),
+        }),
         Err(refusal) => Err(refuse(&refusal)),
     }
 }
@@ -181,7 +234,17 @@ mod tests {
         fn view(&self, _shard_id: ShardId, _bounded: bool) -> ShardViewFuture<'_> {
             Box::pin(std::future::ready(self.0.clone()))
         }
+
+        /// The same answer for the body: a refusal is the view's, and a
+        /// view stands for the one-entry frame [`FRAME`].
+        fn body(&self, _shard_id: ShardId, _bounded: bool) -> ShardBodyFuture<'_> {
+            Box::pin(std::future::ready(self.0.clone().map(|_| FRAME.to_vec())))
+        }
     }
+
+    /// A frame of version 1 holding no transactions: the smallest a facts
+    /// source can answer.
+    const FRAME: [u8; 2] = [1, 0];
 
     fn view() -> ShardView {
         ShardView {
@@ -216,6 +279,18 @@ mod tests {
             );
             assert_eq!(
                 shard_fetch(&ShardViewAbsent, shard(3), bounded).await,
+                Err(RpcFault::Facts(FactsFault::NotReady))
+            );
+            let error = shard_show(&TorOff, shard(3), bounded)
+                .await
+                .unwrap_err()
+                .into_error();
+            assert_eq!(
+                (error.class, error.diagnostic.code.as_str()),
+                (ErrorClass::RefusedByMethod, codes::TOR_OFF)
+            );
+            assert_eq!(
+                shard_show(&ShardViewAbsent, shard(3), bounded).await,
                 Err(RpcFault::Facts(FactsFault::NotReady))
             );
         }
@@ -312,7 +387,13 @@ mod tests {
                 .into_error();
             assert_eq!(error.class, ErrorClass::RefusedByMethod, "{refusal:?}");
             assert_eq!(error.diagnostic.code, code, "{refusal:?}");
-            assert_eq!(ShardRefusal::read(&error.diagnostic), Some(refusal));
+            assert_eq!(ShardRefusal::read(&error.diagnostic), Some(refusal.clone()));
+            // `shard_show` refuses with the same codes (`SL-D18`).
+            let shown = shard_show(&facts, shard(3), true)
+                .await
+                .unwrap_err()
+                .into_error();
+            assert_eq!(shown, error, "{refusal:?}");
         }
         // The bounded permit's refusal is a bound, not the method's.
         let facts = Scripted(Err(ShardViewRefusal::Busy {
@@ -327,6 +408,38 @@ mod tests {
         assert_eq!(error.diagnostic.parameter["id"], "3");
         assert_eq!(error.diagnostic.parameter["bound"], "1");
         assert_eq!(error.diagnostic.parameter["asked"], "2");
+    }
+
+    /// The body crosses as the frame's bytes under the shard asked for.
+    #[tokio::test]
+    async fn a_body_is_the_frame_in_base64() {
+        let response = shard_show(&Scripted(Ok(view())), shard(3), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            json!({"id": 3, "body": "AQA="})
+        );
+    }
+
+    /// An empty frame is no frame at all: the facts source failed.
+    #[tokio::test]
+    async fn an_empty_body_is_the_daemons_fault() {
+        struct Empty;
+        impl ShardViewFacts for Empty {
+            fn view(&self, _shard_id: ShardId, _bounded: bool) -> ShardViewFuture<'_> {
+                Box::pin(std::future::ready(Err(ShardViewRefusal::Fault(
+                    FactsFault::NotReady,
+                ))))
+            }
+            fn body(&self, _shard_id: ShardId, _bounded: bool) -> ShardBodyFuture<'_> {
+                Box::pin(std::future::ready(Ok(Vec::new())))
+            }
+        }
+        assert_eq!(
+            shard_show(&Empty, shard(3), false).await.unwrap_err(),
+            RpcFault::Facts(FactsFault::Internal)
+        );
     }
 
     #[tokio::test]

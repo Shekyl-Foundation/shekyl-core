@@ -53,11 +53,14 @@ use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
-use shekyl_p_fetch::DiscardTxs;
+use shekyl_p_fetch::{DiscardTxs, TxSink, VerifiedTx};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, ShardId, ShardView};
+use shekyl_wire::shard_frame::{encode_frame, FrameTx};
 use tokio::sync::{watch, Semaphore};
 
-use crate::facts::{FactsFault, HolderSource, ShardFacts, ShardFinality, ShardStanding};
+use crate::facts::{
+    ClosedShard, FactsFault, HolderSource, ShardFacts, ShardFinality, ShardStanding,
+};
 use crate::read::{Attempt, FetchScheduler, NeedBudget, Read, ReadFailure};
 
 /// The scheduler fills [`ShardView`] (`shekyl-types`) from one read: the
@@ -296,30 +299,86 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         // snapshot and the view is assembled from that one, so a reorg
         // between here and the read costs at most a fetch the cache could
         // have answered — never a view with fields from two standings.
+        let closed = self.closed(shard_id)?;
+        if let Some(view) = self.cached(shard_id, closed.close.hash) {
+            return Ok(view);
+        }
+        refuse_unfinal(shard_id, &closed)?;
+        // A flight opens here, and only here: the cache missed.
+        let read = self
+            .fetch(shard_id, caller, Arc::new(DiscardTxs), Lane::View)
+            .await?;
+        let view = assemble(&read);
+        self.cache.lock().expect("view cache lock").insert(
+            shard_id,
+            Cached {
+                view,
+                close_hash: read.close.hash,
+            },
+        );
+        Ok(view)
+    }
+
+    /// Shard `shard_id`'s whole body, as its frame (`shard_show`, `SL-D18`):
+    /// read from a holder through the scheduler as a view is, under the
+    /// same refusals, the same bounded permit and the same lane, and kept
+    /// as it verifies instead of discarded.
+    ///
+    /// Nothing is cached and no flight is shared: a body is a shard's
+    /// length, and the caller writes it once and does not ask again. The
+    /// frame is the daemon's only copy, and it is dropped once it is
+    /// answered (`WSS-Q9`: the daemon retains nothing).
+    ///
+    /// # Errors
+    ///
+    /// [`ViewRefusal`], as [`Self::view`]: the shard is open or not final,
+    /// nobody holds it, no holder served it, the daemon could not form the
+    /// request, or (a bounded `caller` only) the bounded permit is out.
+    pub async fn body(
+        &self,
+        shard_id: ShardId,
+        caller: ViewCaller,
+    ) -> Result<Vec<u8>, ViewRefusal> {
+        let closed = self.closed(shard_id)?;
+        refuse_unfinal(shard_id, &closed)?;
+        let sink = Arc::new(CollectTxs::default());
+        let read = self
+            .fetch(
+                shard_id,
+                caller,
+                Arc::clone(&sink) as Arc<dyn TxSink>,
+                Lane::Handoff,
+            )
+            .await?;
+        sink.frame(read.shard.tx_count()).ok_or_else(|| {
+            tracing::error!(
+                shard = shard_id.to_raw(),
+                "the handoff's sink does not hold the shard the fetch verified"
+            );
+            local(FactsFault::Internal)
+        })
+    }
+
+    /// The shard's standing, refused unless it is closed.
+    fn closed(&self, shard_id: ShardId) -> Result<Box<ClosedShard>, ViewRefusal> {
         match self.scheduler.facts().shard(shard_id).map_err(local)? {
-            ShardStanding::Closed(closed) => {
-                if let Some(view) = self.cached(shard_id, closed.close.hash) {
-                    return Ok(view);
-                }
-                // Before the permit, the slot and the dial: no holder owes
-                // the body yet, so a fetch could only spend a walk of the
-                // holders to learn what this snapshot already says.
-                if !closed.finality.is_final() {
-                    return Err(ViewRefusal::Unfinal {
-                        shard_id,
-                        closing_height: closed.close.height,
-                        finality: closed.finality,
-                    });
-                }
-            }
+            ShardStanding::Closed(closed) => Ok(closed),
             ShardStanding::Open {
                 open_shard,
                 archival_through_tip,
-            } => {
-                return Err(open_refusal(shard_id, open_shard, archival_through_tip));
-            }
+            } => Err(open_refusal(shard_id, open_shard, archival_through_tip)),
         }
-        // A flight opens here, and only here: the cache missed.
+    }
+
+    /// Take the permit and a lane slot, then read the shard into `sink`.
+    /// Called once a closed, final shard has to be fetched.
+    async fn fetch(
+        &self,
+        shard_id: ShardId,
+        caller: ViewCaller,
+        sink: Arc<dyn TxSink>,
+        lane: Lane,
+    ) -> Result<Read, ViewRefusal> {
         let _permit = match caller {
             ViewCaller::Host => None,
             ViewCaller::Bounded => Some(
@@ -333,35 +392,20 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
             .acquire()
             .await
             .expect("the view lane is never closed");
-        let read = match self
-            .scheduler
-            .read(shard_id, Arc::new(DiscardTxs), self.budget)
-            .await
-        {
-            Ok(read) => read,
+        match self.scheduler.read(shard_id, sink, self.budget).await {
+            Ok(read) => Ok(read),
             Err(ReadFailure::Exhausted { attempts }) => {
-                log_attempts(shard_id, &attempts);
-                return Err(ViewRefusal::Unavailable { shard_id, attempts });
+                log_attempts(shard_id, lane, &attempts);
+                Err(ViewRefusal::Unavailable { shard_id, attempts })
             }
-            Err(ReadFailure::NoHolders { shard_id }) => {
-                return Err(ViewRefusal::Unheld { shard_id });
-            }
+            Err(ReadFailure::NoHolders { shard_id }) => Err(ViewRefusal::Unheld { shard_id }),
             Err(ReadFailure::Open {
                 shard_id,
                 open_shard,
                 archival_through_tip,
-            }) => return Err(open_refusal(shard_id, open_shard, archival_through_tip)),
-            Err(other) => return Err(ViewRefusal::Local(other)),
-        };
-        let view = assemble(&read);
-        self.cache.lock().expect("view cache lock").insert(
-            shard_id,
-            Cached {
-                view,
-                close_hash: read.close.hash,
-            },
-        );
-        Ok(view)
+            }) => Err(open_refusal(shard_id, open_shard, archival_through_tip)),
+            Err(other) => Err(ViewRefusal::Local(other)),
+        }
     }
 
     /// The cached view of `shard_id` if its close hash is still
@@ -406,18 +450,120 @@ fn owned_view(shared: &SharedView) -> Result<ShardView, ViewRefusal> {
     }
 }
 
-/// One line for each attempt of a view's failed fetch, in dial order: the
-/// persona and the error as the client typed it.
-fn log_attempts(shard_id: ShardId, attempts: &[Attempt]) {
+/// Which of the desk's two callers a fetch is for, as its log lines say.
+#[derive(Clone, Copy, Debug)]
+enum Lane {
+    /// `shard_fetch`: the view.
+    View,
+    /// `shard_show`: the body, handed to the caller.
+    Handoff,
+}
+
+impl Lane {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::View => "view",
+            Self::Handoff => "handoff",
+        }
+    }
+}
+
+/// One line for each attempt of a failed fetch, in dial order: the persona
+/// and the error as the client typed it.
+fn log_attempts(shard_id: ShardId, lane: Lane, attempts: &[Attempt]) {
     for (index, attempt) in attempts.iter().enumerate() {
         tracing::info!(
             shard = shard_id.to_raw(),
+            lane = lane.word(),
             attempt = index + 1,
             of = attempts.len(),
             holder = %attempt.holder,
             error = %attempt.error,
-            "shard view: an attempt failed"
+            "shard fetch: an attempt failed"
         );
+    }
+}
+
+/// Refuse a closed shard that is not final, before the permit, the slot and
+/// the dial: no holder owes the body yet, so a fetch could only spend a
+/// walk of the holders to learn what this standing already says.
+fn refuse_unfinal(shard_id: ShardId, closed: &ClosedShard) -> Result<(), ViewRefusal> {
+    if closed.finality.is_final() {
+        return Ok(());
+    }
+    Err(ViewRefusal::Unfinal {
+        shard_id,
+        closing_height: closed.close.height,
+        finality: closed.finality,
+    })
+}
+
+/// One verified transaction, as the frame carries it.
+#[derive(Debug)]
+struct FrameEntry {
+    pqc_auth_count: u64,
+    pqc_auths: Vec<u8>,
+    prunable: Vec<u8>,
+}
+
+/// The handoff's sink: keeps each transaction as it verifies, in chain
+/// order.
+///
+/// A failed attempt leaves a prefix here, and the next attempt streams the
+/// shard again from its first transaction, so an entry is placed at its own
+/// index and everything after it is dropped. An index past the end (a gap)
+/// spoils the body; [`Self::frame`] then refuses it.
+#[derive(Debug, Default)]
+struct CollectTxs {
+    entries: Mutex<Collected>,
+}
+
+#[derive(Debug, Default)]
+struct Collected {
+    entries: Vec<FrameEntry>,
+    gap: bool,
+}
+
+impl TxSink for CollectTxs {
+    fn accept(&self, tx: &VerifiedTx<'_>) {
+        let mut collected = self.entries.lock().expect("handoff sink lock");
+        match usize::try_from(tx.index) {
+            Ok(at) if at <= collected.entries.len() => {
+                if at == 0 {
+                    collected.gap = false;
+                }
+                collected.entries.truncate(at);
+                collected.entries.push(FrameEntry {
+                    pqc_auth_count: tx.pqc_auth_count,
+                    pqc_auths: tx.pqc_auths.to_vec(),
+                    prunable: tx.prunable.to_vec(),
+                });
+            }
+            _ => collected.gap = true,
+        }
+    }
+}
+
+impl CollectTxs {
+    /// The frame of the `tx_count` transactions kept, or `None` when the
+    /// sink does not hold exactly those.
+    fn frame(&self, tx_count: u64) -> Option<Vec<u8>> {
+        let collected = self.entries.lock().expect("handoff sink lock");
+        let held = u64::try_from(collected.entries.len()).ok()?;
+        if collected.gap || held != tx_count {
+            return None;
+        }
+        Some(encode_frame(
+            &collected
+                .entries
+                .iter()
+                .map(|entry| FrameTx {
+                    pqc_auth_count: entry.pqc_auth_count,
+                    pqc_auths: &entry.pqc_auths,
+                    prunable: &entry.prunable,
+                })
+                .collect::<Vec<_>>(),
+        ))
     }
 }
 
@@ -444,5 +590,75 @@ fn open_refusal(
         shard_id,
         open_shard,
         remaining_to_close,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shekyl_types::{ArchivalLength, PrunableHash, TxHash};
+    use shekyl_wire::TxidParts;
+
+    fn parts() -> TxidParts {
+        TxidParts {
+            hash: TxHash::from_bytes([1; 32]),
+            pqc_auth_hash: None,
+            prunable_hash: PrunableHash::from_bytes([2; 32]),
+            archival_len: ArchivalLength::from_raw(1),
+        }
+    }
+
+    fn give(sink: &CollectTxs, index: u64, prunable: &[u8]) {
+        sink.accept(&VerifiedTx {
+            index,
+            parts: &parts(),
+            pqc_auth_count: 0,
+            pqc_auths: &[],
+            prunable,
+        });
+    }
+
+    fn frame_of(prunables: &[&[u8]]) -> Vec<u8> {
+        encode_frame(
+            &prunables
+                .iter()
+                .map(|prunable| FrameTx {
+                    pqc_auth_count: 0,
+                    pqc_auths: &[],
+                    prunable,
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// A failed attempt leaves a prefix and the redial streams the shard
+    /// again from its first transaction: the frame is the redial's, whole.
+    /// Red edit: append in `accept` instead of placing at the index.
+    #[test]
+    fn a_redial_replaces_the_failed_attempts_prefix() {
+        let sink = CollectTxs::default();
+        give(&sink, 0, b"stale-a");
+        give(&sink, 1, b"stale-b");
+        give(&sink, 0, b"a");
+        give(&sink, 1, b"b");
+        give(&sink, 2, b"c");
+        assert_eq!(sink.frame(3), Some(frame_of(&[b"a", b"b", b"c"])));
+    }
+
+    /// A body the sink does not hold whole is refused, never framed short:
+    /// a count other than the verified one, or a gap in the indices.
+    #[test]
+    fn a_short_or_gapped_body_is_not_framed() {
+        let sink = CollectTxs::default();
+        give(&sink, 0, b"a");
+        assert_eq!(sink.frame(2), None);
+        give(&sink, 2, b"c");
+        assert_eq!(sink.frame(1), None, "a gap spoils the body");
+        give(&sink, 0, b"a");
+        assert_eq!(
+            sink.frame(1),
+            Some(frame_of(&[b"a"])),
+            "a redial from the start clears it"
+        );
     }
 }

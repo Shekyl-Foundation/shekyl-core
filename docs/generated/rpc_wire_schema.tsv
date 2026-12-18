@@ -257,6 +257,10 @@ shard_fetch	field	shard	output_count	chain	count
 shard_fetch	field	shard	coinbase_output_count	chain	count
 shard_fetch	field	shard	duration	chain	duration
 shard_fetch	field	shard	closing_height	chain	height
+shard_show	method		shard_show	chain	object (shard)
+shard_show	parameter	shard	id	chain	integer
+shard_show	field	shard	id	chain	integer
+shard_show	field	shard	body	chain	bytes
 daemon_status	method		daemon_status	health	object (daemon)
 daemon_status	field	daemon	height	health	height
 daemon_status	field	daemon	hash	health	hash
