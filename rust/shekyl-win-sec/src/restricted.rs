@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A closure run on this thread as an account restricted to one SID, for
-//! tests only: what that account may open is what the operating system's
+//! A closure run on this thread as an account restricted to one SID, or to
+//! a restricted service's SIDs, for tests only: what that account may open is what the operating system's
 //! own access check says, not a reading of a descriptor.
 //!
 //! The token is this process's, with `sid` as its one restricting SID. The
@@ -50,6 +50,12 @@ impl Drop for Sid {
     }
 }
 
+/// Everyone (`S-1-1-0`).
+const EVERYONE: &str = "S-1-1-0";
+
+/// `NT AUTHORITY\WRITE RESTRICTED` (`S-1-5-33`).
+const WRITE_RESTRICTED: &str = "S-1-5-33";
+
 /// Run `f` on this thread as this process's account restricted to `sid`
 /// (`S-1-5-80-...` for a service), then return to this process's own token.
 ///
@@ -57,16 +63,38 @@ impl Drop for Sid {
 ///
 /// `sid` is not a SID, or a token could not be made or set. The closure
 /// has not run.
-#[allow(unsafe_code)]
 pub fn as_restricted_to<R>(sid: &str, f: impl FnOnce() -> R) -> io::Result<R> {
-    let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
-    let mut raw: PSID = std::ptr::null_mut();
-    // SAFETY: `wide` is NUL-terminated and outlives the call; `raw` is a
-    // local the call fills.
-    if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &raw mut raw) } == 0 {
-        return Err(io::Error::last_os_error());
+    as_restricted_to_each(&[sid], f)
+}
+
+/// Run `f` as a restricted service SID type's token restricts its service:
+/// to `sid`, Everyone and `WRITE RESTRICTED`, the restricting SIDs such a
+/// service's token holds but its logon session's, which is made per sign-in
+/// and which no descriptor names. A descriptor that grants Everyone or
+/// `WRITE RESTRICTED` an access grants it to every such service, and this
+/// token shows that where [`as_restricted_to`] does not.
+///
+/// # Errors
+///
+/// As [`as_restricted_to`].
+pub fn as_restricted_service<R>(sid: &str, f: impl FnOnce() -> R) -> io::Result<R> {
+    as_restricted_to_each(&[sid, EVERYONE, WRITE_RESTRICTED], f)
+}
+
+/// Run `f` as this process's account restricted to each of `sids`.
+#[allow(unsafe_code)]
+fn as_restricted_to_each<R>(sids: &[&str], f: impl FnOnce() -> R) -> io::Result<R> {
+    let mut restricting = Vec::with_capacity(sids.len());
+    for sid in sids {
+        let wide: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut raw: PSID = std::ptr::null_mut();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; `raw` is a
+        // local the call fills.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &raw mut raw) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        restricting.push(Sid(raw));
     }
-    let restricting = Sid(raw);
     let mut process: HANDLE = std::ptr::null_mut();
     // SAFETY: the pseudo-handle needs no close; `process` is a local the
     // call fills, closed by `Owned`.
@@ -81,13 +109,18 @@ pub fn as_restricted_to<R>(sid: &str, f: impl FnOnce() -> R) -> io::Result<R> {
         return Err(io::Error::last_os_error());
     }
     let process = Owned(process);
-    let only = SID_AND_ATTRIBUTES {
-        Sid: restricting.0.cast::<c_void>(),
-        Attributes: 0,
-    };
+    let each: Vec<SID_AND_ATTRIBUTES> = restricting
+        .iter()
+        .map(|sid| SID_AND_ATTRIBUTES {
+            Sid: sid.0.cast::<c_void>(),
+            Attributes: 0,
+        })
+        .collect();
+    let count = u32::try_from(each.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many restricting SIDs"))?;
     let mut restricted: HANDLE = std::ptr::null_mut();
-    // SAFETY: one restricting SID, which `restricting` keeps alive through
-    // the call; nothing disabled and no privilege deleted.
+    // SAFETY: `count` restricting SIDs in `each`, which `restricting` keeps
+    // alive through the call; nothing disabled and no privilege deleted.
     if unsafe {
         CreateRestrictedToken(
             process.0,
@@ -96,8 +129,8 @@ pub fn as_restricted_to<R>(sid: &str, f: impl FnOnce() -> R) -> io::Result<R> {
             std::ptr::null(),
             0,
             std::ptr::null(),
-            1,
-            &raw const only,
+            count,
+            each.as_ptr(),
             &raw mut restricted,
         )
     } == 0
