@@ -13,7 +13,9 @@
 //! # Phase 4b / 4c
 //!
 //! Lifecycle, read queries, refresh, send lifecycle, WI-RPC-1/2a/3, and
-//! Phase 4c `rescan_blockchain` (Engine `start_rescan`).
+//! Phase 4c `rescan_blockchain`, both requests to the cadence driver's
+//! sync leg, the wallet's only scanner (`ENGINE_CADENCE_DRIVER.md` §3
+//! leg 7).
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
@@ -27,6 +29,7 @@ pub mod fees;
 pub mod handlers;
 pub mod lifecycle;
 pub mod message_signing;
+mod method;
 pub mod notes;
 pub mod open_at_start;
 pub mod operator_alarm;

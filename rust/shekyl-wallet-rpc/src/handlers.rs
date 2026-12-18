@@ -14,6 +14,7 @@ use crate::error::WalletRpcError;
 use crate::fees;
 use crate::lifecycle;
 use crate::message_signing;
+use crate::method::Method;
 use crate::notes;
 use crate::proofs;
 use crate::queries;
@@ -23,99 +24,113 @@ use crate::shard_view;
 use crate::staking;
 use crate::staking_actions;
 use crate::sync;
-use crate::tenant::TenantState;
+use crate::tenant::{AtTip, TenantState};
 use crate::types::{GetVersionResult, API_VERSION};
 use crate::VERSION;
 
 /// Dispatch a validated JSON-RPC method call.
+///
+/// A method that answers from chain state (the `gate: AT_TIP` rows of the
+/// contract's method registry, and [`Method`]'s table) is handed the
+/// catch-up gate, [`AtTip`] (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), which it
+/// passes once its params are read: the wallet answers at the node's tip,
+/// waits on the sync leg when it is within the bound, and otherwise refuses
+/// as behind; a syncing or unreachable node refuses.
 pub async fn dispatch(
     tenants: &tokio::sync::Mutex<TenantState>,
     method: &str,
     params: &Value,
     kdf: KdfParams,
 ) -> Result<Value, WalletRpcError> {
-    // Single routing table: method name → leaf handler. Keeping this the only
-    // place method names are matched avoids the drift a per-module second
-    // dispatch would invite (a new method silently 404ing on a missed arm).
+    let Some(method) = Method::parse(method) else {
+        return Err(
+            match shekyl_wallet_contract::rejected::rejected_method(method) {
+                Some(reason) => WalletRpcError::MethodRejected {
+                    method: method.to_owned(),
+                    reason,
+                },
+                None => WalletRpcError::MethodNotFound(method.to_owned()),
+            },
+        );
+    };
+    // Single routing table: [`Method`] → leaf handler, with no catch-all,
+    // so a method in the table without a handler does not compile.
     match method {
-        "get_version" => get_version(params),
-        "create_wallet" => lifecycle::create_wallet(tenants, params, kdf).await,
-        "restore_wallet" => lifecycle::restore_wallet(tenants, params, kdf).await,
-        "open_wallet" => lifecycle::open_wallet(tenants, params).await,
-        "close_wallet" => lifecycle::close_wallet(tenants, params).await,
-        "change_password" => lifecycle::change_password(tenants, params).await,
-        "get_balance" => queries::get_balance(tenants, params).await,
-        "get_primary_address" => queries::get_primary_address(tenants, params).await,
-        "get_wallet_info" => queries::get_wallet_info(tenants, params).await,
-        "get_transfers" => queries::get_transfers(tenants, params).await,
-        "get_transfer_by_id" => queries::get_transfer_by_id(tenants, params).await,
-        "get_height" => queries::get_height(tenants, params).await,
-        "refresh" => sync::refresh(tenants, params).await,
-        "rescan_blockchain" => sync::rescan_blockchain(tenants, params).await,
-        "build_pending_tx" => send::build_pending_tx(tenants, params).await,
-        "stake" => lifecycle::stake(tenants, params).await,
-        "submit_pending_tx" => send::submit_pending_tx(tenants, params).await,
-        "discard_pending_tx" => send::discard_pending_tx(tenants, params).await,
-        "abandon_tx" => send::abandon_tx(tenants, params).await,
-        "tx_alarm" => send::tx_alarm(tenants, params).await,
-        "tx_resend" => send::tx_resend(tenants, params).await,
-        "set_tx_note" => notes::set_tx_note(tenants, params).await,
-        "get_tx_note" => notes::get_tx_note(tenants, params).await,
+        Method::GetVersion => get_version(params),
+        Method::CreateWallet => lifecycle::create_wallet(tenants, params, kdf).await,
+        Method::RestoreWallet => lifecycle::restore_wallet(tenants, params, kdf).await,
+        Method::OpenWallet => lifecycle::open_wallet(tenants, params).await,
+        Method::CloseWallet => lifecycle::close_wallet(tenants, params).await,
+        Method::ChangePassword => lifecycle::change_password(tenants, params).await,
+        Method::GetBalance => queries::get_balance(params, AtTip::new(tenants)).await,
+        Method::GetPrimaryAddress => queries::get_primary_address(tenants, params).await,
+        Method::GetWalletInfo => queries::get_wallet_info(tenants, params).await,
+        Method::GetTransfers => queries::get_transfers(params, AtTip::new(tenants)).await,
+        Method::GetTransferById => queries::get_transfer_by_id(params, AtTip::new(tenants)).await,
+        Method::GetHeight => queries::get_height(tenants, params).await,
+        Method::Refresh => sync::refresh(tenants, params).await,
+        Method::RescanBlockchain => sync::rescan_blockchain(tenants, params).await,
+        Method::BuildPendingTx => {
+            send::build_pending_tx(tenants, params, AtTip::new(tenants)).await
+        }
+        Method::Stake => lifecycle::stake(tenants, params, AtTip::new(tenants)).await,
+        Method::SubmitPendingTx => send::submit_pending_tx(tenants, params).await,
+        Method::DiscardPendingTx => send::discard_pending_tx(tenants, params).await,
+        Method::AbandonTx => send::abandon_tx(tenants, params).await,
+        Method::TxAlarm => send::tx_alarm(tenants, params).await,
+        Method::TxResend => send::tx_resend(tenants, params).await,
+        Method::SetTxNote => notes::set_tx_note(tenants, params).await,
+        Method::GetTxNote => notes::get_tx_note(tenants, params).await,
         // WI-RPC-1 receiving (FA-8d projection; `rid` on the URI — no
         // subaddress/account model exists in Shekyl).
-        "create_payment_request" => receiving::create_payment_request(tenants, params).await,
-        "list_payment_requests" => receiving::list_payment_requests(tenants, params).await,
-        "make_uri" => receiving::make_uri(tenants, params).await,
-        "parse_uri" => receiving::parse_uri(tenants, params),
+        Method::CreatePaymentRequest => receiving::create_payment_request(tenants, params).await,
+        Method::ListPaymentRequests => receiving::list_payment_requests(tenants, params).await,
+        Method::MakeUri => receiving::make_uri(tenants, params).await,
+        Method::ParseUri => receiving::parse_uri(tenants, params),
         // WI-RPC-1 fees (projection of the one Phase-2a byte/fee model).
-        "estimate_tx_size_and_weight" => fees::estimate_tx_size_and_weight(tenants, params).await,
-        "get_default_fee_priority" => fees::get_default_fee_priority(tenants, params).await,
+        Method::EstimateTxSizeAndWeight => fees::estimate_tx_size_and_weight(tenants, params).await,
+        Method::GetDefaultFeePriority => fees::get_default_fee_priority(tenants, params).await,
         // WI-RPC-1 staking reads (authoritative pscan/pending aggregation —
         // never the `bonded_slots` hint).
-        "get_staked_balance" => staking::get_staked_balance(tenants, params).await,
-        "get_staked_outputs" => staking::get_staked_outputs(tenants, params).await,
-        "staking_info" => staking::staking_info(tenants, params).await,
-        "shard_alarm" => staking::shard_alarm(tenants, params).await,
+        Method::GetStakedBalance => staking::get_staked_balance(params, AtTip::new(tenants)).await,
+        Method::GetStakedOutputs => staking::get_staked_outputs(params, AtTip::new(tenants)).await,
+        Method::StakingInfo => staking::staking_info(tenants, params, AtTip::new(tenants)).await,
+        Method::ShardAlarm => staking::shard_alarm(tenants, params).await,
         // OA-1: the wallet's operator alarm board, and acknowledging a fault
         // whose condition cleared while its damage stands.
-        "operator_alarm" => crate::operator_alarm::operator_alarm(tenants, params).await,
-        "operator_alarm_acknowledge" => {
+        Method::OperatorAlarm => crate::operator_alarm::operator_alarm(tenants, params).await,
+        Method::OperatorAlarmAcknowledge => {
             crate::operator_alarm::operator_alarm_acknowledge(tenants, params).await
         }
         // WI-RPC-5 archival principal staking actions + PR-C exit pair.
         // `unstake` / `collect_unstaked` shipped; the wire never names a slot.
-        "get_drain_balance" => staking_actions::get_drain_balance(tenants, params).await,
-        "drain" => staking_actions::drain(tenants, params).await,
-        "unstake" => staking_actions::unstake(tenants, params).await,
-        "collect_unstaked" => staking_actions::collect_unstaked(tenants, params).await,
+        Method::GetDrainBalance => {
+            staking_actions::get_drain_balance(params, AtTip::new(tenants)).await
+        }
+        Method::Drain => staking_actions::drain(params, AtTip::new(tenants)).await,
+        Method::Unstake => staking_actions::unstake(params, AtTip::new(tenants)).await,
+        Method::CollectUnstaked => {
+            staking_actions::collect_unstaked(params, AtTip::new(tenants)).await
+        }
         // WR-Q2: clear the active persona's last staking ending of a kind.
-        "acknowledge_staking_outcome" => {
+        Method::AcknowledgeStakingOutcome => {
             staking_actions::acknowledge_staking_outcome(tenants, params).await
         }
         // WI-RPC-3 proofs. The `get_*` pair requires an open wallet; the
         // `check_*` pair is WALLET-LESS by contract (a verifier checks
         // someone else's proof against the chain).
-        "get_tx_proof" => proofs::get_tx_proof(tenants, params).await,
-        "check_tx_proof" => proofs::check_tx_proof(tenants, params).await,
-        "get_reserve_proof" => proofs::get_reserve_proof(tenants, params).await,
-        "check_reserve_proof" => proofs::check_reserve_proof(tenants, params).await,
+        Method::GetTxProof => proofs::get_tx_proof(tenants, params, AtTip::new(tenants)).await,
+        Method::CheckTxProof => proofs::check_tx_proof(tenants, params).await,
+        Method::GetReserveProof => proofs::get_reserve_proof(params, AtTip::new(tenants)).await,
+        Method::CheckReserveProof => proofs::check_reserve_proof(tenants, params).await,
         // PR-SM-2 message signing. `sign_message` requires the open
         // wallet; `verify_message` is SESSION-LESS by contract (SM-R-6) —
         // all its inputs are public and caller-supplied.
-        "sign_message" => message_signing::sign_message(tenants, params).await,
-        "verify_message" => message_signing::verify_message(tenants, params).await,
+        Method::SignMessage => message_signing::sign_message(tenants, params).await,
+        Method::VerifyMessage => message_signing::verify_message(tenants, params).await,
         // SV-D shard view: forwarded to the open wallet's daemon, which
         // fetches the shard body from a holder and answers the aggregate.
-        "get_shard_view" => shard_view::get_shard_view(tenants, params).await,
-        other => Err(
-            match shekyl_wallet_contract::rejected::rejected_method(other) {
-                Some(reason) => WalletRpcError::MethodRejected {
-                    method: other.to_owned(),
-                    reason,
-                },
-                None => WalletRpcError::MethodNotFound(other.to_owned()),
-            },
-        ),
+        Method::GetShardView => shard_view::get_shard_view(tenants, params).await,
     }
 }
 
@@ -362,12 +377,23 @@ mod tests {
 
     #[tokio::test]
     async fn get_tx_proof_without_open_wallet_is_wallet_not_open() {
-        // Params parse before the wallet gate, so supply valid ones.
+        // Params, the address among them, are checked before the wallet
+        // gate, so supply valid ones: a full address on the tenants'
+        // network.
+        let address = shekyl_address::ShekylAddress::new(
+            Network::Stagenet,
+            [0xAA; 32],
+            [0xBB; 32],
+            [0xEE; 48],
+            vec![0xCC; 1184],
+        )
+        .encode()
+        .expect("encode");
         let tenants = test_tenants();
         let err = dispatch(
             &tenants,
             "get_tx_proof",
-            &json!({ "txid": "ab".repeat(32), "address": "x" }),
+            &json!({ "txid": "ab".repeat(32), "address": address }),
             KdfParams::default(),
         )
         .await

@@ -36,11 +36,22 @@ fn test_kdf() -> KdfParams {
 }
 
 fn state(dir: &TempDir) -> Arc<AppState> {
+    state_on(
+        dir,
+        &shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet),
+    )
+}
+
+/// The daemon's chain for the tests whose wallet answers at its tip.
+const NODE_COUNT: u64 = 30;
+
+/// A service on `node`.
+fn state_on(dir: &TempDir, node: &shekyl_rpc_transport::fake_owner::FakeOwner) -> Arc<AppState> {
     Arc::new(AppState {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            node.daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
@@ -74,6 +85,43 @@ async fn create_wallet(state: &Arc<AppState>, name: &str) {
     )
     .await;
     assert!(created.get("error").is_none(), "create_wallet failed");
+}
+
+/// A new wallet named `name`, open, with nothing below its birthday at the
+/// daemon's tip, so the catch-up gate passes at once: restored at
+/// [`NODE_COUNT`] from the seed of a second wallet, created and closed.
+async fn wallet_at_the_tip(state: &Arc<AppState>, name: &str) {
+    let created = rpc(
+        state.clone(),
+        "create_wallet",
+        json!({ "name": format!("{name}-seed"), "password": "pw" }),
+    )
+    .await;
+    let mnemonic = created["result"]["mnemonic"]
+        .as_str()
+        .expect("a stagenet create returns its mnemonic")
+        .to_owned();
+    let closed = rpc(state.clone(), "close_wallet", json!({})).await;
+    assert!(
+        closed.get("error").is_none(),
+        "close_wallet failed: {closed}"
+    );
+    let restored = rpc(
+        state.clone(),
+        "restore_wallet",
+        json!({
+            "name": name,
+            "password": "pw",
+            "mnemonic": mnemonic,
+            "restore_height": NODE_COUNT,
+        }),
+    )
+    .await;
+    assert!(
+        restored.get("error").is_none(),
+        "restore_wallet failed: {}",
+        restored["error"]
+    );
 }
 
 /// One `rid` past the u48 wire ceiling (`2^48`).
@@ -324,14 +372,21 @@ async fn fee_estimate_shape_bounds_and_daemon_failure() {
 // Staking reads
 // ---------------------------------------------------------------------------
 
-/// A fresh non-staker wallet reads as all-zero staked balance, an empty
-/// staked-output list, staking disabled, and no P-scan frontier — and all
-/// three methods succeed offline (no daemon round-trip on the read path).
+/// A fresh non-staker wallet at the daemon's tip reads as all-zero staked
+/// balance, an empty staked-output list, staking disabled, and no P-scan
+/// frontier. The daemon serves no block: past the catch-up gate's tip read,
+/// the reads are the wallet's own. (With the daemon unreachable they refuse
+/// as chain-state calls do: `http_catch_up_gate.rs`.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn staking_reads_on_fresh_wallet_are_zero_and_offline() {
+async fn staking_reads_on_fresh_wallet_at_the_tip_are_zero() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
-    create_wallet(&state, "staker0").await;
+    let node = shekyl_rpc_transport::fake_owner::FakeOwner::holding(
+        Network::Stagenet,
+        NODE_COUNT,
+        shekyl_rpc_transport::fake_owner::ChainState::Synchronized,
+    );
+    let state = state_on(&dir, &node);
+    wallet_at_the_tip(&state, "staker0").await;
 
     let bal = rpc(state.clone(), "get_staked_balance", json!({})).await;
     assert!(bal.get("error").is_none(), "{bal}");

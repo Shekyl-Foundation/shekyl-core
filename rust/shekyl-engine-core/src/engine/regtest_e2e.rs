@@ -4582,6 +4582,40 @@ async fn refresh(arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>) {
         .expect("refresh joins");
 }
 
+/// [`refresh`] for a walk whose cadence runs: the request goes to the sync
+/// leg, as every client's does. The leg holds the wallet's one scan slot
+/// while a pass runs, so a walk that scanned for itself beside it would fail
+/// on a pass in flight, or fail the leg's.
+async fn refresh_through_the_leg(arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>) {
+    super::Engine::refresh_to_tip(arc)
+        .await
+        .expect("the sync leg reaches the tip");
+}
+
+/// Wait until the wallet stands at the node's tip, asking nothing of the
+/// sync leg: the position read neither scans nor wakes it, so only the
+/// leg's own tick can bring the wallet there.
+async fn await_the_leg_at_the_tip(arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>) {
+    /// Two of the cadence's poll periods, then the pass.
+    const FOLLOWS_WITHIN: Duration = super::cadence::DEFAULT_CADENCE_POLL.saturating_mul(3);
+    let asked = std::time::Instant::now();
+    loop {
+        let position = super::Engine::tip_position(arc)
+            .await
+            .expect("the node names its tip");
+        if position.blocks_behind == BlockCount::ZERO {
+            return;
+        }
+        assert!(
+            asked.elapsed() < FOLLOWS_WITHIN,
+            "the sync leg did not bring the wallet to the tip in {} s with no client asking: \
+             {position:?}",
+            FOLLOWS_WITHIN.as_secs()
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
 async fn spendable_balance(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
 ) -> shekyl_units::AtomicUnits {
@@ -5767,6 +5801,11 @@ async fn start_driving_pscan(
 /// signs it at its due block through the engine and sends it in the same
 /// tick, its first send carries reference age 6, and the bond lands and is
 /// matched by the wallet's own scan. Nothing in the path is scripted.
+///
+/// From the due until the post goes out, no client asks the wallet to
+/// refresh: the sync leg follows the chain by itself, which is what a
+/// wallet server left alone with a due stake depends on. Red edit: drop the
+/// `advance` from `SyncLeg::fire`, so the leg scans only when asked.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY; a plan signed at due by the real driver once its persona's onion is up on the public Tor network"]
 async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
@@ -5852,8 +5891,17 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
                  (height {height}, due {due:?})"
             );
             daemon.generate_blocks(4).await;
+            refresh_through_the_leg(&arc).await;
         } else {
             let now = std::time::Instant::now();
+            if at_due_since.is_none() {
+                // From the due on, nobody asks the wallet to refresh: the
+                // stakes of alpha.13's seeds came due on wallets no client
+                // refreshed, and waited there for hours. One more block
+                // leaves this wallet behind, and the leg alone brings it on.
+                daemon.generate_blocks(1).await;
+                await_the_leg_at_the_tip(&arc).await;
+            }
             let since = *at_due_since.get_or_insert(now);
             if onion_up_since.is_none()
                 && arc.read().await.open_slots.serving.onion_confirmed(p_slot)
@@ -5879,7 +5927,6 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
                 ),
             }
         }
-        refresh(&arc).await;
         tokio::time::sleep(Duration::from_millis(1_500)).await;
     };
     let due = due.expect("a sent plan had a due");
@@ -5929,7 +5976,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     let mut seen = (false, false, false);
     for _ in 0..60 {
         daemon.generate_blocks(2).await;
-        refresh(&arc).await;
+        refresh_through_the_leg(&arc).await;
         tokio::time::sleep(Duration::from_millis(1_000)).await;
         seen = load_pscan_state_for_engine(arc.clone())
             .await
@@ -8826,6 +8873,12 @@ mod channel_identity;
 
 #[path = "regtest_e2e_balance.rs"]
 mod balance;
+
+#[path = "regtest_e2e_wallet_follow.rs"]
+mod wallet_follow;
+
+#[path = "regtest_e2e_sync_floor.rs"]
+mod sync_floor;
 
 #[path = "regtest_e2e_shard.rs"]
 mod shard;

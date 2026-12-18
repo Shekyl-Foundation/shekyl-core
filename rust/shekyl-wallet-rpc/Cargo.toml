@@ -78,6 +78,8 @@ shekyl-tor-status = { path = "../shekyl-tor-status" }
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
+# The finality window a created wallet starts below (http_catch_up_gate.rs).
+shekyl-curve-tree = { path = "../shekyl-curve-tree" }
 # The audit that holds `log-category`'s keys to what `shekyl-wallet-rpc` logs under.
 shekyl-logging = { path = "../shekyl-logging", features = ["audit"] }
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }

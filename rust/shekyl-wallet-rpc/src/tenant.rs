@@ -8,7 +8,7 @@
 //! Phase 4b: single-tenant process holds at most one open
 //! [`Engine`]. The Engine is stored behind
 //! `Arc<RwLock<_>>` so long-running work (`refresh` via
-//! [`Engine::start_refresh`]) does not hold the process-level tenant
+//! [`Engine::refresh_to_tip`]) does not hold the process-level tenant
 //! mutex, and so concurrent read RPCs can share the Engine under a
 //! read lock. The send lifecycle (`build_pending_tx` / `submit_pending_tx`
 //! / `discard_pending_tx`) also runs under the read lock: slow work
@@ -342,6 +342,114 @@ pub(crate) async fn require_open_engine(
     state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)
 }
 
+/// The catch-up gate (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), handed by
+/// [`crate::handlers::dispatch`] to each method that answers from chain
+/// state. The method reads and checks its params first, so a malformed
+/// request is refused for its shape whatever the wallet's state, then
+/// passes the gate and answers from the wallet the gate checked
+/// ([`Gated`]). A handler given the gate that never passes it leaves the
+/// gate unused, which the workspace's lints refuse.
+pub(crate) enum AtTip<'a> {
+    /// The gate for a request on these tenants.
+    Gate(&'a tokio::sync::Mutex<TenantState>),
+    /// A unit test of a handler's own refusals, run with no daemon behind
+    /// it: the gate is not under test, and hands over the open wallet
+    /// unchecked.
+    #[cfg(test)]
+    NotUnderTest(&'a tokio::sync::Mutex<TenantState>),
+}
+
+/// A passed gate: the wallet it checked, and the pass to check again where
+/// the call reads.
+///
+/// The call answers from this engine, never from the tenant slot again: a
+/// close and an open between the gate and the read would otherwise hand it
+/// a wallet the gate never checked. Holding it also keeps that wallet open
+/// until the call ends, as any request in flight does.
+pub(crate) struct Gated {
+    engine: SharedEngine,
+    pass: Option<shekyl_engine_core::engine::sync::TipPass>,
+}
+
+impl Gated {
+    /// The wallet the gate checked, for a call that hands it on.
+    pub(crate) fn engine(&self) -> &SharedEngine {
+        &self.engine
+    }
+
+    /// The gate checked again, then the engine for a call that hands it to
+    /// a facade, which takes its own guards. A reset between this check and
+    /// the facade's first guard is not refused: the window is the hand-off
+    /// alone, where [`Self::read`] has none. A read through a facade closes
+    /// it by checking again after it reads ([`Self::read`]): a reset after
+    /// the gate shows there, and one after the read changes nothing read.
+    pub(crate) async fn checked(&self) -> Result<SharedEngine, WalletRpcError> {
+        drop(self.read().await?);
+        Ok(Arc::clone(&self.engine))
+    }
+
+    /// The engine's read guard, with the gate checked again under it: a
+    /// rescan reset since the gate passed refuses as behind, and none can
+    /// land while the guard is held.
+    pub(crate) async fn read(
+        &self,
+    ) -> Result<tokio::sync::RwLockReadGuard<'_, Engine<SoloSigner>>, WalletRpcError> {
+        let engine = self.engine.read().await;
+        if let Some(pass) = &self.pass {
+            pass.check(&engine)?;
+        }
+        Ok(engine)
+    }
+}
+
+impl<'a> AtTip<'a> {
+    /// The gate for a request on `tenants`.
+    pub(crate) fn new(tenants: &'a tokio::sync::Mutex<TenantState>) -> Self {
+        Self::Gate(tenants)
+    }
+
+    /// Pass the gate: the open wallet answers at the daemon's tip, waiting
+    /// on the sync leg when it is within the bound. Otherwise the request is
+    /// refused as behind, or for the daemon (syncing, unreachable), or as
+    /// stopped once the server starts stopping.
+    pub(crate) async fn reached(self) -> Result<Gated, WalletRpcError> {
+        let tenants = match self {
+            Self::Gate(tenants) => tenants,
+            #[cfg(test)]
+            Self::NotUnderTest(tenants) => {
+                return Ok(Gated {
+                    engine: require_open_engine(tenants).await?,
+                    pass: None,
+                })
+            }
+        };
+        let engine = require_open_engine(tenants).await?;
+        let pass =
+            until_stopping(tenants, shekyl_engine_core::Engine::answer_at_tip(&engine)).await?;
+        Ok(Gated {
+            engine,
+            pass: Some(pass),
+        })
+    }
+}
+
+/// Run `wait`, a request's wait on the sync leg, until it ends or the server
+/// starts stopping, whichever is first; the stop ends it as
+/// [`WalletRpcError::RefreshCancelled`].
+pub(crate) async fn until_stopping<T, E>(
+    tenants: &tokio::sync::Mutex<TenantState>,
+    wait: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, WalletRpcError>
+where
+    WalletRpcError: From<E>,
+{
+    let mut stopping = tenants.lock().await.stopping.subscribe();
+    tokio::select! {
+        outcome = wait => outcome.map_err(WalletRpcError::from),
+        _ = stopping.wait_for(|stopping| *stopping) => Err(WalletRpcError::RefreshCancelled),
+    }
+}
+
 /// The daemon every wallet on this server connects to (`RPC_CHANNEL.md`
 /// RT-15): "this computer" when no `daemon-endpoint` is given, otherwise
 /// the address named and its proxy, which travel as one value.
@@ -364,6 +472,12 @@ pub struct TenantState {
     pub tor_file: shekyl_engine_core::TorFile,
     /// The single tenant (Phase 4b).
     pub tenant: Tenant,
+    /// Set once the server starts its graceful shutdown. A request waiting
+    /// on the sync leg (`refresh`, `rescan_blockchain`, a call the catch-up
+    /// gate holds) ends on it with `-29204 REFRESH_CANCELLED`, so the
+    /// shutdown, which waits for in-flight requests, is not held open by a
+    /// wait that only the wallet's close would end.
+    pub stopping: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
 }
 
 impl TenantState {
@@ -386,6 +500,7 @@ impl TenantState {
             daemon,
             tor_file,
             tenant: Tenant::new(),
+            stopping: std::sync::Arc::new(tokio::sync::watch::Sender::new(false)),
         }
     }
 }

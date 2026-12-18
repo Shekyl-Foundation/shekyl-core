@@ -381,6 +381,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let legs: Vec<Box<dyn CadenceLeg>> = production_legs(
         dead,
+        &crate::engine::sync::SyncPort::default(),
         &crate::TorFile::discover(),
         &ServingSlot::default(),
         &Arc::new(OperatorAlarms::new()),
@@ -403,6 +404,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     handle.join.take().expect("join").await.expect("loop exit");
     let fired = log.lock().expect("log").clone();
     for leg in [
+        "sync",
         "submit-lifecycle",
         "serving-liveness",
         "terminal-reject",
@@ -418,8 +420,9 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     }
     // Fire order is the §3 retire-before-assemble registration order.
     assert_eq!(
-        fired[..7],
+        fired[..8],
         [
+            ("sync", 1),
             ("submit-lifecycle", 1),
             ("serving-liveness", 1),
             ("terminal-reject", 1),

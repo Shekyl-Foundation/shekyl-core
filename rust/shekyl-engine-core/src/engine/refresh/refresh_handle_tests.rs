@@ -29,7 +29,9 @@
 //! stay testable; the sibling file exists so the decomposition ratchet
 //! counts the workflow file, not its test suite (the
 //! `local_refresh_tests.rs` pattern).
-use super::{RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshSummary};
+use super::{
+    RefreshHandle, RefreshOptions, RefreshPhase, RefreshProgress, RefreshSummary, ScannedChunk,
+};
 use crate::engine::RefreshError;
 use tokio_util::sync::CancellationToken;
 
@@ -40,7 +42,7 @@ use tokio_util::sync::CancellationToken;
 /// signature within `clippy::type_complexity`'s threshold.
 type RefreshHandleFixture = (
     RefreshHandle,
-    tokio::sync::oneshot::Sender<Result<RefreshSummary, RefreshError>>,
+    tokio::sync::oneshot::Sender<Result<ScannedChunk, RefreshError>>,
     tokio::sync::watch::Sender<RefreshProgress>,
     CancellationToken,
     tokio::task::JoinHandle<()>,
@@ -88,7 +90,7 @@ fn finished_handle_with(
     opts: RefreshOptions,
 ) -> (
     RefreshHandle,
-    tokio::sync::oneshot::Sender<Result<RefreshSummary, RefreshError>>,
+    tokio::sync::oneshot::Sender<Result<ScannedChunk, RefreshError>>,
 ) {
     let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
     let (_progress_tx, progress_rx) = tokio::sync::watch::channel(RefreshProgress::initial());
@@ -182,7 +184,7 @@ async fn join_delivers_summary_from_completion_oneshot() {
         merge_attempts: 1,
     };
     completion
-        .send(Ok(summary.clone()))
+        .send(Ok(summary.clone().into()))
         .expect("oneshot receiver still alive on handle");
 
     let returned = handle.join().await.expect("Ok delivered");
@@ -251,7 +253,7 @@ async fn join_returns_after_the_producer_released_the_engine() {
 async fn join_maps_dropped_sender_to_internal_invariant_violation() {
     let engine = std::sync::Arc::new(());
     let (completion_tx, completion_rx) =
-        tokio::sync::oneshot::channel::<Result<RefreshSummary, RefreshError>>();
+        tokio::sync::oneshot::channel::<Result<ScannedChunk, RefreshError>>();
     let (_progress_tx, progress_rx) = tokio::sync::watch::channel(RefreshProgress::initial());
     let held = std::sync::Arc::clone(&engine);
     let producer = tokio::spawn(async move {

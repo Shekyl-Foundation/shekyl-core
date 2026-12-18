@@ -1,0 +1,1 @@
+- **`CONTRIBUTING.md` names the right licence.** It said the GNU General Public License v3; Shekyl is under the BSD 3-Clause License, as `LICENSE` has always said. The copyright line now matches `LICENSE` too.
