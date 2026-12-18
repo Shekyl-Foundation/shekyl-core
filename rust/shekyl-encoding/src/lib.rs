@@ -14,9 +14,10 @@
 //!   copies: a message signature, a payment or reserve proof.
 //!
 //! Bech32m's checksum is proven to detect errors only up to
-//! [`MAX_BECH32M_LEN`] characters, and the decoder refuses anything
-//! longer, so [`encode_blob`] refuses to write it
-//! ([`EncodingError::TooLong`]). A longer string is armored.
+//! [`MAX_BECH32M_LEN`] characters. [`decode_blob`] refuses a longer
+//! string by its length, before it reads the checksum, and
+//! [`encode_blob`] refuses to write one; both say
+//! [`EncodingError::TooLong`]. A longer string is armored.
 //!
 //! # One string per blob
 //!
@@ -91,10 +92,9 @@ pub enum EncodingError {
     #[error("not the canonical bech32m encoding of its contents")]
     NotCanonical,
 
-    /// [`encode_blob`] was asked for a string longer than
-    /// [`MAX_BECH32M_LEN`], which [`decode_blob`] would refuse. Such data
-    /// is armored ([`armor`]), or split into segments the way an address
-    /// is.
+    /// A string longer than [`MAX_BECH32M_LEN`]: [`encode_blob`] was asked
+    /// to write one, or [`decode_blob`] was given one. Such data is armored
+    /// ([`armor`]), or split into segments the way an address is.
     #[error("a {len}-character bech32m string is longer than the {max} its checksum covers")]
     TooLong { len: usize, max: usize },
 }
@@ -162,12 +162,21 @@ pub fn encode_blob(hrp: &str, data: &[u8]) -> Result<String, EncodingError> {
 ///
 /// # Errors
 ///
-/// [`EncodingError::Malformed`] or [`EncodingError::Checksum`] if the
-/// string is not Bech32m in any case,
+/// [`EncodingError::TooLong`] past [`MAX_BECH32M_LEN`] characters, before
+/// anything else is read; [`EncodingError::Malformed`] or
+/// [`EncodingError::Checksum`] if the string is not Bech32m in any case,
 /// [`EncodingError::NotCanonical`] if it decodes to bytes that encode to
 /// a different string, and [`EncodingError::NotLowercase`] if it is the
 /// canonical string but for an uppercase letter.
 pub fn decode_blob(encoded: &str) -> Result<(String, Vec<u8>), EncodingError> {
+    // The library fails a longer string on its checksum, which would call
+    // an over-long string damaged; it is named for its length instead.
+    if encoded.len() > MAX_BECH32M_LEN {
+        return Err(EncodingError::TooLong {
+            len: encoded.len(),
+            max: MAX_BECH32M_LEN,
+        });
+    }
     // Read the lowercase spelling first, so a string that is no Bech32m in
     // any case is named for that, and only a valid string written in
     // another case is named for its case.
@@ -244,13 +253,14 @@ mod tests {
         };
         assert!(over > MAX_BECH32M_LEN);
         assert_eq!(max, MAX_BECH32M_LEN);
-        // The reader refuses that string too: the limit is the
-        // library's, and the writer only mirrors it.
+        // The reader refuses that string too, and by its length: the
+        // library alone would fail it on its checksum.
         let unrefused = encode(&Hrp::parse(hrp).unwrap(), &vec![0xab; len + 1]);
-        assert!(matches!(
-            decode_blob(&unrefused),
-            Err(EncodingError::Malformed(_))
-        ));
+        let Err(EncodingError::TooLong { len: read, max }) = decode_blob(&unrefused) else {
+            panic!("the reader must refuse a string past the limit by its length");
+        };
+        assert_eq!(read, unrefused.len());
+        assert_eq!(max, MAX_BECH32M_LEN);
     }
 
     #[test]
