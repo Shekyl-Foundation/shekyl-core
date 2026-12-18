@@ -693,10 +693,10 @@ pub enum ShardRefillView {
     /// Refilled from the node, or found held by a later pass; held and
     /// verified.
     Refilled,
-    /// The node has discarded the shard's bodies, which come back only
-    /// through the node's recovery fetch; that does not exist yet, so the
-    /// shard cannot be refilled until it does.
-    Discarded,
+    /// The node had discarded the shard and no bonded persona holds it, so
+    /// its handoff has nobody to fetch it from (`shard.unheld`). Not
+    /// retried until someone holds it.
+    Unheld,
     /// Failed for another reason; the next pass retries.
     Failed,
 }

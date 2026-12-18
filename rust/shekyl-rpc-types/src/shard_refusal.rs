@@ -52,6 +52,9 @@ pub mod codes {
     /// This node runs with Tor off and has no client to fetch a shard
     /// through (IG-Q90).
     pub const TOR_OFF: &str = "shard.tor-off";
+    /// The bounded callers' one shard fetch is in flight (IG-Q90), under
+    /// class `OverResourceBound`: a bound, not one of the shard's states.
+    pub const BOUND: &str = "bound.shard";
 }
 
 /// How one attempt to fetch a shard from one holder ended.

@@ -19,20 +19,32 @@
 //! daemon's word: a reply that does not agree with the seal is a
 //! [`FillMismatch`], loud and nothing written.
 //!
+//! **A shard the node has discarded** answers `archived` to the whole-body
+//! read (`SB-Q2`). Its frame then comes from the node's handoff,
+//! `shard_show` (`MARKET_STAKE_ENTRY.md` `SL-D18`, `WALLET_SIDE_STORE.md`
+//! `WSS-Q9`): the node fetches it from a holder and hands the frame over.
+//! The walk runs first either way, from the node's skeleton, which it keeps
+//! after a discard. The handed frame is checked as a built one is: its rows
+//! digest is recomputed from its own bytes and must be the sealed one, so
+//! every byte is bound to the transactions' ids and neither the node nor
+//! the holder is trusted.
+//!
 //! The store never talks to the daemon (`R1`, `WSS-17`); this module is the
 //! one place that reads a daemon for it, on the persona's loopback
 //! transport.
 
 use shekyl_engine_state::pscan_cursor::ShardSpan;
-use shekyl_rpc_client::{wire, Rpc, RpcError};
+use shekyl_rpc_client::{wire, Refusal, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
+use shekyl_rpc_types::kinds::Integer;
+use shekyl_rpc_types::wire::archival::ShardId as ShardIdParam;
 use shekyl_rpc_types::wire::shared::{Slot, SlotState};
 use shekyl_rpc_types::wire::tx::TxListQuery;
 use shekyl_types::{
     ArchivalLength, BlockCount, BlockHash, BlockHeight, ShardId, ShardRowsDigest, TxHash,
 };
 use shekyl_wire::shard_frame::{
-    encode_frame, frame_rows_digest, rows_digest_step, rows_of_parts, FrameTx,
+    encode_frame, frame_len_ceiling, frame_rows_digest, rows_digest_step, rows_of_parts, FrameTx,
 };
 use shekyl_wire::{Ct, Transaction, TxSegments, TxidParts};
 
@@ -74,6 +86,12 @@ pub(crate) enum FillMismatch {
     /// rows digest or the member count.
     #[error("the frame built from the bodies does not match the persona scan's rows digest")]
     FrameDisagrees,
+    /// The frame the node handed over (`shard_show`) is not the shard the
+    /// persona scan sealed: another shard's, longer than the shard can be,
+    /// not a frame, or a frame whose rows digest or member count is not the
+    /// sealed one.
+    #[error("the shard the node handed over is not the one the persona scan verified")]
+    HandedFrame,
 }
 
 /// Why one shard's fill did not complete. Nothing was written for it.
@@ -87,12 +105,12 @@ pub(crate) enum ShardFillError {
         #[source]
         source: RpcError,
     },
-    /// The daemon has discarded the shard's bodies at its horizon
-    /// (`PDM-Q2`) and answers `archived` (`SB-Q2`). The bodies come back
-    /// only through the recovery fetch (`WSS-Q9`), which is not built, so
-    /// the shard cannot be filled from this read.
-    #[error("shard {shard}: the daemon has discarded this shard's bodies")]
-    Discarded { shard: ShardId },
+    /// The daemon has discarded the shard's bodies at its horizon, and its
+    /// handoff (`shard_show`) refused to fetch them: not final, held by
+    /// nobody, no holder served it, no Tor, or its one bounded fetch was
+    /// out. The refusal is the daemon's, typed by `ShardRefusal`.
+    #[error("shard {shard}: the node could not hand it over: {}", refusal.diagnostic.message)]
+    Handoff { shard: ShardId, refusal: Refusal },
     /// The daemon's reply is not the chain the persona scan verified.
     #[error("shard {shard}: {kind}")]
     Mismatch { shard: ShardId, kind: FillMismatch },
@@ -102,7 +120,9 @@ pub(crate) enum ShardFillError {
 }
 
 /// Fill `shard`, whose blocks are `span`, from the daemon behind `rpc` into
-/// `bodies`.
+/// `bodies`. A shard the daemon has discarded is read through `handoff`,
+/// the same daemon bounded for a whole fetch
+/// ([`SHARD_SHOW_WAIT`](shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT)).
 ///
 /// # Errors
 ///
@@ -110,12 +130,16 @@ pub(crate) enum ShardFillError {
 /// `Ok`.
 pub(crate) async fn fill_shard<R: Rpc>(
     rpc: &R,
+    handoff: &R,
     bodies: &BodyStoreHandle,
     shard: ShardId,
     span: ShardSpan,
 ) -> Result<(), ShardFillError> {
     let members = walk_span(rpc, shard, span).await?;
-    let frame = frame_members(rpc, shard, span, &members).await?;
+    let frame = match frame_members(rpc, shard, span, &members).await? {
+        Some(frame) => frame,
+        None => handed_frame(handoff, shard, span, &members).await?,
+    };
     bodies
         .put(shard, frame)
         .await
@@ -200,12 +224,13 @@ fn off_chain(shard: ShardId, height: BlockHeight) -> ShardFillError {
 
 /// Read each member's whole body, check it against its bound parts, and
 /// build the shard's frame; the frame's rows digest must be the sealed one.
+/// `None` when the daemon answers that it has discarded the shard's bodies.
 async fn frame_members<R: Rpc>(
     rpc: &R,
     shard: ShardId,
     span: ShardSpan,
     members: &[TxidParts],
-) -> Result<Vec<u8>, ShardFillError> {
+) -> Result<Option<Vec<u8>>, ShardFillError> {
     let mismatch = |kind| ShardFillError::Mismatch { shard, kind };
     // The walk's members against the seal before any body is asked for: the
     // ends are pinned, so a difference here is this build's, not the daemon's.
@@ -239,9 +264,7 @@ async fn frame_members<R: Rpc>(
             let txid = parts.hash;
             let entry = match slot {
                 Slot::Item(entry) => entry,
-                Slot::State(SlotState::Archived(_)) => {
-                    return Err(ShardFillError::Discarded { shard })
-                }
+                Slot::State(SlotState::Archived(_)) => return Ok(None),
                 Slot::State(SlotState::Missing(_)) => {
                     return Err(mismatch(FillMismatch::Missing { txid }))
                 }
@@ -276,13 +299,71 @@ async fn frame_members<R: Rpc>(
             })
             .collect::<Vec<_>>(),
     );
-    let digest =
-        frame_rows_digest(shard, &frame).map_err(|_| mismatch(FillMismatch::FrameDisagrees))?;
-    let count = u64::try_from(members.len()).map_err(|_| mismatch(FillMismatch::FrameDisagrees))?;
-    if digest.rows != span.closes.rows || digest.tx_count != count {
+    if !is_the_sealed_frame(shard, span, members, &frame) {
         return Err(mismatch(FillMismatch::FrameDisagrees));
     }
+    Ok(Some(frame))
+}
+
+/// The frame of `shard` from the daemon's handoff, checked as a built one
+/// is: no longer than `members` can frame to, and with the sealed rows
+/// digest and member count.
+///
+/// The transport has the whole reply in memory before this sees it (the
+/// channel collects a reply without a total, `MARKET_STAKE_ENTRY.md`
+/// §3.13). The length check comes before the frame is parsed; the parse
+/// itself is bounded by the bytes it reads.
+async fn handed_frame<R: Rpc>(
+    rpc: &R,
+    shard: ShardId,
+    span: ShardSpan,
+    members: &[TxidParts],
+) -> Result<Vec<u8>, ShardFillError> {
+    let mismatch = || ShardFillError::Mismatch {
+        shard,
+        kind: FillMismatch::HandedFrame,
+    };
+    let ceiling = members
+        .iter()
+        .try_fold(ArchivalLength::ZERO, |total, parts| {
+            total.checked_add(parts.archival_len)
+        })
+        .and_then(|total| frame_len_ceiling(u64::try_from(members.len()).ok()?, total))
+        .ok_or_else(|| ShardFillError::Mismatch {
+            shard,
+            kind: FillMismatch::FrameDisagrees,
+        })?;
+    let handed = rpc
+        .call_or_refusal::<wire::ShardShow>(ShardIdParam {
+            id: Integer(shard.to_raw()),
+        })
+        .await
+        .map_err(|source| ShardFillError::Daemon { shard, source })?
+        .map_err(|refusal| ShardFillError::Handoff { shard, refusal })?;
+    let frame = handed.body.0;
+    let within = u64::try_from(frame.len()).is_ok_and(|len| len <= ceiling);
+    if handed.id.0 != shard.to_raw()
+        || !within
+        || !is_the_sealed_frame(shard, span, members, &frame)
+    {
+        return Err(mismatch());
+    }
     Ok(frame)
+}
+
+/// Whether `frame` holds exactly `members` as the persona scan sealed them:
+/// its rows digest, recomputed from its own bytes, and its member count.
+fn is_the_sealed_frame(
+    shard: ShardId,
+    span: ShardSpan,
+    members: &[TxidParts],
+    frame: &[u8],
+) -> bool {
+    let Ok(digest) = frame_rows_digest(shard, frame) else {
+        return false;
+    };
+    u64::try_from(members.len())
+        .is_ok_and(|count| digest.rows == span.closes.rows && digest.tx_count == count)
 }
 
 /// How many authorizations a body's `pqc_auths` segment holds: the frame
@@ -295,3 +376,7 @@ fn pqc_auth_count(tx: &Transaction) -> u64 {
         _ => 0,
     }
 }
+
+#[cfg(test)]
+#[path = "fill_tests.rs"]
+mod tests;

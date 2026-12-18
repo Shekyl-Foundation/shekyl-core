@@ -15,6 +15,8 @@ use crate::engine::bond_plan::PlanAttempt;
 use crate::engine::holdings_fill::{CompleteTreeFillError, FillFailure, MarketFillError};
 use crate::engine::stake_engine::StakeEngineError;
 use shekyl_engine_state::PlanWait;
+use shekyl_rpc_types::kinds::Height;
+use shekyl_rpc_types::shard_refusal::{codes, AttemptOutcome, FetchFailed, ShardRefusal};
 
 fn attempt(block: DueBlock) -> PlanAttempt {
     block.into_attempt()
@@ -22,6 +24,92 @@ fn attempt(block: DueBlock) -> PlanAttempt {
 
 fn shard() -> ShardId {
     ShardId::from_raw(7)
+}
+
+/// The node refusing to hand a discarded shard over (`shard_show`), under
+/// `class` with `diagnostic`.
+fn handoff(
+    class: shekyl_rpc_client::ErrorClass,
+    diagnostic: shekyl_rpc_client::Diagnostic,
+) -> FillFailure {
+    FillFailure::Handoff {
+        shard: shard(),
+        refusal: shekyl_rpc_client::Refusal::new(class, diagnostic),
+    }
+}
+
+fn refused(refusal: &ShardRefusal) -> FillFailure {
+    handoff(
+        shekyl_rpc_client::ErrorClass::RefusedByMethod,
+        refusal.diagnostic(),
+    )
+}
+
+/// What the node's handoff refusals do to a plan (`SL-D11`): nobody holding
+/// the shard ends it; a failed fetch and no Tor are limited; a node that
+/// calls the shard not final or open when the scan found it final is the
+/// node disagreeing (§3.10); the busy bound is temporary; a refusal outside
+/// the method's own is the limited assembly failure. Red edit: map
+/// `shard.unavailable` to `Unbondable`.
+#[test]
+fn every_handoff_refusal_maps_as_sl_d11_rules() {
+    use shekyl_rpc_client::{Diagnostic, ErrorClass};
+    let cases: Vec<(FillFailure, PlanAttempt)> = vec![
+        (
+            refused(&ShardRefusal::Unheld { id: 7 }),
+            PlanAttempt::Unbondable,
+        ),
+        (
+            refused(&ShardRefusal::Unavailable {
+                id: 7,
+                failed: FetchFailed::new(1, vec![AttemptOutcome::Timeout]).unwrap(),
+            }),
+            PlanAttempt::Wait(PlanWait::ShardUnavailable),
+        ),
+        (
+            refused(&ShardRefusal::Unfinal {
+                id: 7,
+                closing_height: Height(10),
+                final_height: Height(730),
+                height: Height(700),
+            }),
+            PlanAttempt::Wait(PlanWait::NodeMismatch),
+        ),
+        (
+            refused(&ShardRefusal::Open {
+                id: 7,
+                open: 7,
+                remaining: Some(1),
+            }),
+            PlanAttempt::Wait(PlanWait::NodeMismatch),
+        ),
+        (
+            refused(&ShardRefusal::TorOff),
+            PlanAttempt::Wait(PlanWait::NodeTorOff),
+        ),
+        (
+            handoff(
+                ErrorClass::OverResourceBound,
+                Diagnostic::new(codes::BOUND, "one in flight"),
+            ),
+            PlanAttempt::Wait(PlanWait::ShardFetchBusy),
+        ),
+        (
+            handoff(
+                ErrorClass::RefusedByMethod,
+                Diagnostic::new("shard.elsewhere", "not this method's"),
+            ),
+            PlanAttempt::Wait(PlanWait::AssemblyFailed),
+        ),
+    ];
+    for (failure, expected) in cases {
+        let rendered = format!("{failure}");
+        assert_eq!(
+            attempt(DueBlock::from_fill(failure.into())),
+            expected,
+            "{rendered}"
+        );
+    }
 }
 
 /// The complete-tree fill, every arm.
@@ -37,7 +125,7 @@ fn every_fill_failure_maps_to_its_class() {
             PlanAttempt::Wait(PlanWait::WalletBehind),
         ),
         (
-            FillFailure::Discarded { shard: shard() }.into(),
+            refused(&ShardRefusal::Unheld { id: 7 }).into(),
             PlanAttempt::Unbondable,
         ),
         (
@@ -83,9 +171,10 @@ fn every_fill_failure_maps_to_its_class() {
     }
 }
 
-/// The classes the ruling asked for: only the discarded bodies end a plan at
-/// once; a node that disagrees with the scan, or a store that cannot write
-/// are limited; the rest never limit the wait.
+/// The classes the ruling asked for: only a shard nobody holds ends a plan
+/// at once; a node that disagrees with the scan, a store that cannot write,
+/// a failed fetch and a node without Tor are limited; the rest never limit
+/// the wait.
 #[test]
 fn only_limited_reasons_count_toward_the_maximum() {
     for (wait, limited) in [
@@ -97,6 +186,9 @@ fn only_limited_reasons_count_toward_the_maximum() {
         (PlanWait::StoreFailed, true),
         (PlanWait::AssemblyFailed, true),
         (PlanWait::PredecessorServing, false),
+        (PlanWait::ShardUnavailable, true),
+        (PlanWait::ShardFetchBusy, false),
+        (PlanWait::NodeTorOff, true),
     ] {
         assert_eq!(wait.is_limited(), limited, "{wait:?}");
     }
@@ -116,7 +208,7 @@ fn every_market_fill_failure_maps_to_its_class() {
             PlanAttempt::Wait(PlanWait::AssemblyFailed),
         ),
         (
-            MarketFillError::Fill(FillFailure::Discarded { shard: shard() }),
+            MarketFillError::Fill(refused(&ShardRefusal::Unheld { id: 7 })),
             PlanAttempt::Unbondable,
         ),
     ] {

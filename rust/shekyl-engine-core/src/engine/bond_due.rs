@@ -70,21 +70,51 @@ impl DueBlock {
         }
     }
 
-    /// The fill's failures (`holdings_fill`): a node that discarded the
-    /// bodies ends the plan; a node that disagrees with the scan, or a store
-    /// that cannot write are limited; the rest are temporary.
+    /// The fill's failures (`holdings_fill`): a node that disagrees with the
+    /// scan, or a store that cannot write are limited; the node's handoff
+    /// maps as [`Self::from_handoff`] says; the rest are temporary.
     pub(crate) fn from_fill(e: CompleteTreeFillError) -> Self {
         use super::holdings_fill::FillFailure;
         match e {
             CompleteTreeFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
             CompleteTreeFillError::Fill(f) => match f {
-                FillFailure::Discarded { .. } => Self::Unbondable,
+                FillFailure::Handoff { refusal, .. } => Self::from_handoff(&refusal),
                 FillFailure::DaemonSyncing => Self::Wait(PlanWait::NodeSyncing),
                 FillFailure::Daemon { .. } => Self::Wait(PlanWait::NodeUnreachable),
                 FillFailure::ScanStateUnreadable { .. } => Self::Wait(PlanWait::WalletBehind),
                 FillFailure::DaemonMismatch { .. } => Self::Wait(PlanWait::NodeMismatch),
                 FillFailure::StoreFailed { .. } => Self::Wait(PlanWait::StoreFailed),
             },
+        }
+    }
+
+    /// The node's refusal to hand over a shard it discarded (`shard_show`),
+    /// as `MARKET_STAKE_ENTRY.md` `SL-D11` rules each: a shard nobody holds
+    /// ends the plan (`Unbondable`); a failed fetch is a limited wait; a
+    /// shard the node calls not final, or open, when the persona scan found
+    /// it final is the node disagreeing with the scan (§3.10); no Tor is
+    /// limited; the node's one bounded fetch being out is temporary. A
+    /// refusal outside the method's own is the node breaking its contract,
+    /// logged and limited.
+    pub(crate) fn from_handoff(refusal: &shekyl_rpc_client::Refusal) -> Self {
+        use shekyl_rpc_client::ErrorClass;
+        use shekyl_rpc_types::shard_refusal::ShardRefusal;
+        match refusal.class {
+            ErrorClass::RefusedByMethod => match ShardRefusal::read(&refusal.diagnostic) {
+                Some(ShardRefusal::Unheld { .. }) => Self::Unbondable,
+                Some(ShardRefusal::Unavailable { .. }) => Self::Wait(PlanWait::ShardUnavailable),
+                Some(ShardRefusal::Unfinal { .. } | ShardRefusal::Open { .. }) => {
+                    Self::Wait(PlanWait::NodeMismatch)
+                }
+                Some(ShardRefusal::TorOff) => Self::Wait(PlanWait::NodeTorOff),
+                None => Self::assembly("shard handoff", &refusal.diagnostic.code),
+            },
+            ErrorClass::OverResourceBound
+                if refusal.diagnostic.code == shekyl_rpc_types::shard_refusal::codes::BOUND =>
+            {
+                Self::Wait(PlanWait::ShardFetchBusy)
+            }
+            _ => Self::assembly("shard handoff", &refusal.diagnostic.code),
         }
     }
 

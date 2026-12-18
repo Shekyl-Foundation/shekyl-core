@@ -356,7 +356,9 @@
 #   -29300..-29399           proofs (RESERVED range)
 #   -29400..-29499           transfers / history queries
 #   -29500..-29599           staking (-29501, -29503..-29506,
-#                            -29538..-29544 (the fill, WSS-Q4) and -29545 live on
+#                            -29538, -29540, -29542..-29544 (the fill,
+#                            WSS-Q4; -29539 and -29541 are retired)
+#                            and -29545 live on
 #                            `stake`, as does -29546;
 #                            -29507..-29511 live on `drain`
 #                            (WI-RPC-5); -29513..-29516 live on
@@ -791,7 +793,19 @@ info:
   # beside detail. A client that read -29535 as "try again later" for every
   # closed shard must read the two new codes. No refusal names a holder.
   # api_version stays 1.
-  version: 0.42.0
+  # 0.43.0: a CompleteTree bond's shard the wallet's node has discarded
+  # comes back through the node's handoff (the daemon's shard_show,
+  # SL-D18), which fetches it from a holder; the fill verifies it against
+  # the chain the wallet scanned before writing it. -29539
+  # STAKE_SHARD_DISCARDED is retired: stake now refuses a handoff the node
+  # cannot make with the shard codes get_shard_view uses for the same
+  # daemon answer — -29549 SHARD_NO_HOLDER, -29535 SHARD_UNAVAILABLE,
+  # -29536 SHARD_VIEW_NOT_OFFERED, -29537 SHARD_VIEW_BUSY — and a node
+  # calling a bond's shard open or not final answers -29540
+  # STAKE_DAEMON_MISMATCH. shard_alarm's refill value discarded becomes
+  # unheld (the node had discarded it and nobody holds it); the next pass
+  # asks again, as for failed. api_version stays 1.
+  version: 0.43.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1218,7 +1232,10 @@ components:
         - -29536   # SHARD_VIEW_NOT_OFFERED
         - -29537   # SHARD_VIEW_BUSY
         - -29538   # STAKE_SCAN_BEHIND
-        - -29539   # STAKE_SHARD_DISCARDED
+        # -29539 STAKE_SHARD_DISCARDED is RETIRED (never reuse): it refused a
+        # bond whose shard the node had discarded; the node's handoff
+        # (shard_show, SL-D18) now fetches it. Recorded so it is never
+        # reallocated.
         - -29540   # STAKE_DAEMON_MISMATCH
         # -29541 STAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
         # plaintext daemon address on another computer, and RT-W12 deleted
@@ -2098,8 +2115,9 @@ components:
                                           closed, so it has no view yet (the
                                           daemon's shard.open). A viewer
                                           shows "still open", not a picture
-          -29535 SHARD_UNAVAILABLE        get_shard_view: the shard is final,
-                                          holders were tried and none served
+          -29535 SHARD_UNAVAILABLE        get_shard_view, and stake for a
+                                          shard its node had discarded: the
+                                          shard is final, holders were tried and none served
                                           its body (the daemon's
                                           shard.unavailable). Transient —
                                           retry later. data is {shard_id,
@@ -2115,15 +2133,19 @@ components:
                                           unsigned, malformed,
                                           bad-countersignature, mismatch. No
                                           field names a holder
-          -29536 SHARD_VIEW_NOT_OFFERED   get_shard_view: this daemon does not
-                                          serve shard views. data.cause is
+          -29536 SHARD_VIEW_NOT_OFFERED   get_shard_view, and stake for a
+                                          shard its node had discarded: this
+                                          daemon does not fetch shards from
+                                          their holders. data.cause is
                                           "restricted" (the call is outside
                                           the wallet's grant there — point it
                                           at its own node) or "tor_off" (the
                                           daemon runs with Tor
                                           off and has no client to fetch a
                                           shard through). Not transient
-          -29537 SHARD_VIEW_BUSY          get_shard_view: the daemon fetches
+          -29537 SHARD_VIEW_BUSY          get_shard_view, and stake for a
+                                          shard its node had discarded: the
+                                          daemon fetches
                                           one shard at a time for bounded
                                           callers and was already fetching
                                           one (bound.shard); a view it
@@ -2137,15 +2159,12 @@ components:
                                           data.needed). The scan runs on its
                                           own; retry once it has caught up.
                                           Nothing was written
-          -29539 STAKE_SHARD_DISCARDED    stake: the node has discarded the
-                                          bodies of a shard the bond owes
-                                          (data.shard); they come back only
-                                          through the node's recovery fetch,
-                                          which does not exist yet, so the
-                                          bond cannot be posted until it
-                                          does. A CompleteTree server joining
-                                          after the first epochs meets this.
-                                          Nothing was written
+          -29539 (RETIRED — never reuse)  was STAKE_SHARD_DISCARDED. The
+                                          node's handoff (shard_show,
+                                          SL-D18) fetches a discarded shard
+                                          from a holder; its refusals take
+                                          the shard codes. Retired, not
+                                          freed
           -29540 STAKE_DAEMON_MISMATCH    stake: the node's reply for a
                                           shard the bond owes does not match
                                           the chain the persona scan
@@ -2198,7 +2217,9 @@ components:
                                           is {shard_id, close_height,
                                           final_height, current_height,
                                           detail}. Wait for final_height
-          -29549 SHARD_NO_HOLDER          get_shard_view: the shard is final
+          -29549 SHARD_NO_HOLDER          get_shard_view, and stake for a
+                                          shard its node had discarded: the
+                                          shard is final
                                           and no bonded persona holds it, so
                                           there is nobody to fetch it from
                                           (the daemon's shard.unheld). data
@@ -2943,15 +2964,17 @@ components:
             shard's.
         refill:
           type: string
-          enum: [pending, refilled, discarded, failed]
+          enum: [pending, refilled, unheld, failed]
           description: >
             pending: the refill has not finished. refilled: refilled from
-            the node and verified, or found held and verified by a later
-            pass. discarded: the node has discarded the
-            shard's bodies, which come back only through the node's
-            recovery fetch; that does not exist yet, so it cannot be
-            refilled until it does. failed: the refill failed for another
-            reason; the pass at the next chain advance retries it.
+            the node, or through the node's handoff from a holder when the
+            node had discarded it, and verified; or found held and verified
+            by a later pass. unheld: the node had discarded it and no
+            bonded persona holds it, so there is nobody to fetch it from.
+            failed: the refill failed for another reason (the node
+            unreachable, no holder served it, a reply that did not verify,
+            the store). The pass at the next chain advance retries both
+            unheld and failed.
 
     # ── Operator alarm board — OA-1 ─────────────────────────────────────
     # One board per open wallet (Engine::operator_alarms). Keyword spelling
