@@ -1455,7 +1455,7 @@ environment:
 - `log-category` sets a level for one subsystem, as `subsystem=level`.
   Each binary takes the subsystems it writes lines under. `shekyld` takes
   `daemon`, `p2p`, `sync`, `chain`, `txpool`, `relay`, `rpc`, `tor`,
-  `miner` and `notify`. A subsystem the binary writes nothing under, such
+  `miner`, `notify` and `archival`. A subsystem the binary writes nothing under, such
   as `wallet` on `shekyld`, is refused with the binary's name; any other
   word is refused too. Both refusals come when the configuration is read,
   and both list the keys the binary takes. For example, in

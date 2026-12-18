@@ -510,7 +510,7 @@ pub fn shard_body(
 ) -> std::sync::Arc<[u8]> {
     use shekyl_archival_fetch_sched::{ShardFacts as _, ShardStanding};
     use shekyl_wire::shard_frame::{encode_frame, FrameTx};
-    let facts = crate::shard_facts::StoreShardFacts::new(scenario.store());
+    let facts = crate::shard_facts::StoreShardFacts::new(scenario.store(), scenario.rules());
     let ShardStanding::Closed(closed) = facts.shard(shard).expect("the facts read") else {
         panic!("shard {shard:?} is closed");
     };

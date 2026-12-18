@@ -169,13 +169,15 @@ The first admissible block is computable from the close height and the
 schedule (`first_admissible_compact_join`,
 `rust/shekyl-chain-ingest/src/scenario_shard.rs`; a test helper today).
 
-### 3.6 The coverage reply cannot say whether a row is priced
+### 3.6 The coverage reply says whether a row is priced
 
 `shard_coverage` lists every final shard. `served_count` is `r_market` at
-the written epoch, and a shard with no row reads `0`
-(`rust/shekyl-daemon-rpc/src/store_read_facts.rs`). An unpriced shard and
-a priced shard nobody served are the same reply. That is an absence
-carried as a value (rule 43; SL-D17 makes the field nullable).
+the written epoch: `null` for a shard with no row, `0` for a priced shard
+nobody served (`rust/shekyl-daemon-rpc/src/store_read_facts.rs`, rule 43,
+SL-D17). The pass writes a row for every final shard, a zero one included,
+so a missing row is always an unpriced shard. A closed shard that is not
+final is not a row: the reply's `unfinal` list names it with the height it
+becomes final at.
 
 Whether the node still holds a shard's bodies is not in the reply and
 does not need to be: the fill asks the node, and an `archived` answer
@@ -283,8 +285,11 @@ fill reads a shard only if the store lost its body after the gather.
 - **The shard view is the nearest caller.** The daemon's `shard_fetch`
   reads a whole shard from a holder and answers a summary, never a body
   (`rust/shekyl-daemon-rpc/src/shard_view.rs`). Its refusals are typed:
-  the shard is open, no holder could be read (`shard.unavailable`), the
-  node runs no Tor (`shard.tor-off`), the desk is busy (`bound.shard`).
+  the shard is open (`shard.open`), closed and not final (`shard.unfinal`),
+  final and held by nobody (`shard.unheld`), tried and not served
+  (`shard.unavailable`, with the holders, the attempts and each attempt's
+  outcome), the node runs no Tor (`shard.tor-off`), the desk is busy
+  (`bound.shard`).
 - **No daemon method hands a discarded shard's bodies to the wallet.**
   That method is the handoff's daemon side. `check_p_fetch_dep_cut.py`
   keeps every RPC crate off the fetch client, so it is composed in the
@@ -601,10 +606,10 @@ together with SL-D13's retired codes.
 - Waiting for admissibility is a temporary reason with a known end, and
   does not count toward the plan's maximum.
 - The first-admissible calculation moves to `shekyl-archival-retention`.
-- `shard_coverage`'s `served_count` becomes required and nullable (a
-  daemon RPC contract change, §3.6, rule 43): null for an unpriced
-  shard, `0` for a priced shard nobody serves. The default draw takes
-  only rows where it is not null.
+- `shard_coverage`'s `served_count` is required and nullable (built in
+  daemon RPC 4.18, §3.6, rule 43): null for an unpriced shard, `0` for a
+  priced shard nobody serves. The default draw takes only rows where it
+  is not null.
 
 ### SL-D18 — RULED 2026-12-13 — the handoff
 
@@ -618,7 +623,11 @@ together with SL-D13's retired codes.
   checked by transaction id.
 - **Users.** Both postures and the reconcile's refill. This closes the
   FOLLOWUPS row about a complete tree that joins late, at the build.
-- **Failures** mean what SL-D11 says. `-29539` is retired.
+- **Failures** mean what SL-D11 says. `-29539` is retired. The method
+  refuses with the shard view's codes: `shard.unfinal`, `shard.unheld` and
+  `shard.unavailable` mean the same on both (`ShardRefusal`,
+  `rust/shekyl-rpc-types/src/shard_refusal.rs`; `SHARD_VIEW_FETCH.md`
+  SV-D5), and neither names a persona.
 
 ### SL-D19 — RULED 2026-12-13 — who sends the funding
 

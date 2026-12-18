@@ -51,13 +51,15 @@ pub enum Subsystem {
     Miner,
     /// The notify runner.
     Notify,
+    /// Fetching archival shards from the personas that hold them.
+    Archival,
     /// The wallet: its engine, files, scanner, transaction building and RPC.
     Wallet,
 }
 
 impl Subsystem {
     /// Every subsystem, in the order `log-category` lists them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Daemon,
         Self::P2p,
         Self::Sync,
@@ -68,6 +70,7 @@ impl Subsystem {
         Self::Tor,
         Self::Miner,
         Self::Notify,
+        Self::Archival,
         Self::Wallet,
     ];
 
@@ -85,6 +88,7 @@ impl Subsystem {
             Self::Tor => "tor",
             Self::Miner => "miner",
             Self::Notify => "notify",
+            Self::Archival => "archival",
             Self::Wallet => "wallet",
         }
     }
@@ -155,6 +159,7 @@ impl Subsystem {
                 "shekyl_pow_randomx",
             ],
             Self::Notify => &["notify"],
+            Self::Archival => &["shekyl_archival_fetch_sched"],
             Self::Wallet => &[
                 "shekyl_engine_core",
                 "shekyl_engine_file",

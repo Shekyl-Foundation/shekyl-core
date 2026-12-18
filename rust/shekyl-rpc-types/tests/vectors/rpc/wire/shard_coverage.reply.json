@@ -13,6 +13,21 @@
       "freeze_height": 640,
       "scarcity": 250000,
       "profit": "13000000000"
+    },
+    {
+      "id": 1,
+      "bonded_count": 0,
+      "served_count": null,
+      "freeze_height": 479,
+      "scarcity": 250000,
+      "profit": "13000000000"
+    }
+  ],
+  "unfinal": [
+    {
+      "id": 3,
+      "closing_height": 868,
+      "final_height": 1588
     }
   ]
 }

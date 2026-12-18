@@ -146,11 +146,11 @@ pub const fn log_category(binary: &'static str, taken: &'static [&'static str]) 
 }
 
 /// The subsystems `shekyld` logs under: those of its own code and of every
-/// workspace crate it depends on. `store` and `archival` are not among them
-/// (their crates log nothing), and `wallet` is the wallet binaries'. The
+/// workspace crate it depends on. `store` is not among them (its crates log
+/// nothing), and `wallet` is the wallet binaries'. The
 /// audit of the workspace's source holds this list to the code
 /// (`the_log_category_keys_are_what_shekyld_logs_under`).
-pub(crate) const LOG_SUBSYSTEMS: [Subsystem; 10] = [
+pub(crate) const LOG_SUBSYSTEMS: [Subsystem; 11] = [
     Subsystem::Daemon,
     Subsystem::P2p,
     Subsystem::Sync,
@@ -161,6 +161,7 @@ pub(crate) const LOG_SUBSYSTEMS: [Subsystem; 10] = [
     Subsystem::Tor,
     Subsystem::Miner,
     Subsystem::Notify,
+    Subsystem::Archival,
 ];
 const LOG_KEYS: [&str; LOG_SUBSYSTEMS.len()] = names(LOG_SUBSYSTEMS);
 const LOG_CATEGORY: Kind = log_category("shekyld", &LOG_KEYS);

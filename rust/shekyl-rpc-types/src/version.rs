@@ -173,7 +173,18 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// check is deleted at the chain rule and in the wallet with it. A 4.16
 /// reader of a 4.17 reply finds the key missing; this tree's wallet reads
 /// a 4.17 reply.
-pub const CORE_RPC_VERSION_MINOR: u32 = 17;
+///
+/// 4.18: a shard the node cannot hand over says which of three states it is
+/// in (`SHARD_VIEW_FETCH.md` `SV-D5`; Rick, 2026-12-17). `shard_fetch`
+/// refuses `shard.unfinal` for a closed shard that is not final, with its
+/// closing, final and current heights, and `shard.unheld` for a final one
+/// nobody is bonded to; `shard.unavailable` is now only a fetch that tried
+/// holders, and carries `holders`, `attempts` and each attempt's `outcomes`
+/// in dial order. `shard_coverage` gains `unfinal`, the closed shards
+/// that are not final, and its `served_count` is `null` for a shard no
+/// settlement pass has priced (`SL-D17`), where it was `0`. A 4.17 reader
+/// does not know the two new codes and cannot read a `null` count.
+pub const CORE_RPC_VERSION_MINOR: u32 = 18;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -187,15 +198,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 17)` is `(4 << 16) | 17` = 262161. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 18)` is `(4 << 16) | 18` = 262162. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_161);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 17);
+        assert_eq!(CORE_RPC_VERSION, 262_162);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 18);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 17);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.17");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 18);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.18");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

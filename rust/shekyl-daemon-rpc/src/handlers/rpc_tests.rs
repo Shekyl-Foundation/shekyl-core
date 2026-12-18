@@ -594,7 +594,7 @@ async fn one_refusal_per_class_through_dispatch() {
         refusal(&shard),
         Some((
             ErrorClass::RefusedByMethod.code(),
-            crate::shard_view::codes::TOR_OFF.to_owned(),
+            shekyl_rpc_types::shard_refusal::codes::TOR_OFF.to_owned(),
         )),
         "{shard}"
     );

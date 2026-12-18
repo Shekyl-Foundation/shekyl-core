@@ -937,7 +937,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 - Its bond element: `join_settlement_epoch` → `joined_epoch`; `bad_intervals_flat` (flattened pairs) → `failure`, a list of `{from, to}`, inclusive: the intervals the bond failed.
 - Its shard element: `shard_id` → `id`; `freeze_height` → `freeze_height`; `has_segment` → `segment` (switch). Its credit element: `bond_idx`, `shard_idx` → `bond`, `shard` (indices).
 
-**Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated).
+**Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated). A shard that no settlement pass has priced has `served_count` `null` (SL-D17). `unfinal` lists the closed shards that are not final, `{id, closing_height, final_height}`, oldest first: nobody can hold one, so they are not rows of `shard`.
 
 **Shard fetch** (`shard_fetch`): `shard_id` → `id` (parameter and field); `shard_hash` → `hash`; `archival_len` → `size` (bytes); `block_count`, `tx_count`, `output_count`, `coinbase_output_count` keep their names; `time_range_seconds` → `duration`; `closing_height` → `closing_height`.
 
@@ -1129,6 +1129,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | claimant | epoch | the claiming bond's index | |
 | segment | shard | the shard's segment is held | |
 | freeze | shard | the freeze height | |
+| final | shard | past the reorg cap: the block that closed the shard can no longer be undone | |
+| unfinal | coverage | closed and not final | |
 | frozen | coverage | frozen shards, with `count` | |
 | bonded | coverage, shard | bonded holders, with `count` | |
 | scarcity | coverage, shard | the join scarcity (micro, IG-Q54) | |
@@ -1190,7 +1192,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | from | block, failure, span | the first height | |
 | gray | peer | the gray peer list | |
 | hash | alt, auth, chain, claim, daemon, header, prunable, shard | a 32-byte hash that identifies what its parent names; under `auth`, the digest of the `pqc_auths` region | |
-| height | alt, claim, closing, connection, coverage, curve, daemon, freeze, header, mine, mined, pow, seed, session, sync, target, template, writer | a block height, an ordinal: the height of what its parent names (a tip, a target, a block) | |
+| height | alt, claim, closing, connection, coverage, curve, daemon, final, freeze, header, mine, mined, pow, seed, session, sync, target, template, writer | a block height, an ordinal: the height of what its parent names (a tip, a target, a block) | |
 | inbound | clearnet, connection, peer, tor | connections other nodes open to us | |
 | list | block, header, client | *verb* — print the entries; on the wire, a bounded list (RW-Q1) | block:verb, header:verb, client:verb |
 | local | connection, peer | endpoints not dialable on the public internet | |

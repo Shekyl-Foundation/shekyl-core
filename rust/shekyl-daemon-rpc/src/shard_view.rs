@@ -22,23 +22,13 @@ use std::pin::Pin;
 
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
 use shekyl_rpc_types::kinds::{Count, Duration, Height, Integer, Size};
+use shekyl_rpc_types::shard_refusal::ShardRefusal;
 use shekyl_rpc_types::wire::archival;
 use shekyl_rpc_types::HashHex;
-use shekyl_types::{ArchivalLength, ShardId, ShardView};
+use shekyl_types::{ShardId, ShardView};
 
 use crate::chain_facts::FactsFault;
 use crate::methods::RpcFault;
-
-/// The shard view's diagnostic codes (`INPUT_GRAMMAR.md` IG-Q86).
-pub mod codes {
-    /// The shard is still filling, or lies past the tip.
-    pub const OPEN: &str = "shard.open";
-    /// The shard is closed and no holder served it this time.
-    pub const UNAVAILABLE: &str = "shard.unavailable";
-    /// This node runs with Tor off and has no client to read a shard
-    /// through (IG-Q90).
-    pub const TOR_OFF: &str = "shard.tor-off";
-}
 
 /// The answer to one `shard_fetch`, boxed so a trait object can
 /// return it without an `async-trait` dependency.
@@ -46,26 +36,13 @@ pub type ShardViewFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ShardView, ShardViewRefusal>> + Send + 'a>>;
 
 /// Why no view was produced. Each arm is a state a viewer shows, never a
-/// blank (`SV-D5`, rule 82); each maps to its own class and dotted code in
-/// [`shard_fetch`].
+/// blank (`SV-D5`, rule 82), under its own class and dotted code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShardViewRefusal {
-    /// The shard is still filling, or lies past the tip. Nothing was
-    /// fetched. `remaining_to_close` is how many archival bytes the open
-    /// shard still needs when `shard_id` *is* the open shard; `None` for an
-    /// id beyond it.
-    Open {
-        shard_id: ShardId,
-        open_shard: ShardId,
-        remaining_to_close: Option<ArchivalLength>,
-    },
-    /// The shard is closed and no holder served it this time. `attempts`
-    /// is how many dials were made; what each one returned is the daemon's
-    /// log (`SF-D12`), not the wire's.
-    Unavailable { shard_id: ShardId, attempts: usize },
-    /// This node runs with Tor off: it has no client to read a shard
-    /// through.
-    TorOff,
+    /// The shard is not one this node can hand over now, and why. The
+    /// vocabulary is the wire crate's, shared by every method that fetches
+    /// a shard (`SL-D18`), and it has no field for who was dialled.
+    Shard(ShardRefusal),
     /// A bounded caller would open a flight while another bounded
     /// caller's holds the one permit (IG-Q90). Nothing was fetched or
     /// queued.
@@ -86,13 +63,15 @@ pub trait ShardViewFacts: Send + Sync {
 pub type ShardViewHandle = std::sync::Arc<dyn ShardViewFacts>;
 
 /// The facts of a node that runs with Tor off: every request is refused
-/// as [`ShardViewRefusal::TorOff`] (IG-Q90).
+/// as [`ShardRefusal::TorOff`] (IG-Q90).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TorOff;
 
 impl ShardViewFacts for TorOff {
     fn view(&self, _shard_id: ShardId, _bounded: bool) -> ShardViewFuture<'_> {
-        Box::pin(std::future::ready(Err(ShardViewRefusal::TorOff)))
+        Box::pin(std::future::ready(Err(ShardViewRefusal::Shard(
+            ShardRefusal::TorOff,
+        ))))
     }
 }
 
@@ -115,11 +94,9 @@ impl ShardViewFacts for ShardViewAbsent {
 ///
 /// # Errors
 ///
-/// - [`ShardViewRefusal::Open`] → `RefusedByMethod`, `shard.open`, with how
-///   far the open shard is from closing when that is the shard asked for;
-/// - [`ShardViewRefusal::Unavailable`] → `RefusedByMethod`,
-///   `shard.unavailable`;
-/// - [`ShardViewRefusal::TorOff`] → `RefusedByMethod`, `shard.tor-off`;
+/// - [`ShardViewRefusal::Shard`] → `RefusedByMethod`, under the refusal's
+///   own code: `shard.open`, `shard.unfinal`, `shard.unheld`,
+///   `shard.unavailable` or `shard.tor-off`;
 /// - [`ShardViewRefusal::Busy`] → `OverResourceBound`, `bound.shard`;
 /// - [`ShardViewRefusal::Fault`] → the facts fault, as every native method
 ///   reports one;
@@ -163,54 +140,11 @@ fn project(view: &ShardView) -> archival::ShardView {
 }
 
 fn refuse(refusal: &ShardViewRefusal) -> RpcFault {
-    let refused = |code: &str, message: String| {
-        RpcFault::Refused(RpcError::new(
-            ErrorClass::RefusedByMethod,
-            Diagnostic::new(code, message),
-        ))
-    };
     match refusal {
-        ShardViewRefusal::Open {
-            shard_id,
-            open_shard,
-            remaining_to_close,
-        } => {
-            let message = match remaining_to_close {
-                Some(remaining) => format!(
-                    "shard {} is still filling: {} archival bytes to close",
-                    shard_id.to_raw(),
-                    remaining.to_raw()
-                ),
-                None => format!(
-                    "shard {} does not exist yet: shard {} is the one filling",
-                    shard_id.to_raw(),
-                    open_shard.to_raw()
-                ),
-            };
-            let mut diagnostic = Diagnostic::new(codes::OPEN, message)
-                .param("id", shard_id.to_raw().to_string())
-                .param("open", open_shard.to_raw().to_string());
-            if let Some(remaining) = remaining_to_close {
-                diagnostic = diagnostic.param("remaining", remaining.to_raw().to_string());
-            }
-            RpcFault::Refused(RpcError::new(ErrorClass::RefusedByMethod, diagnostic))
-        }
-        ShardViewRefusal::Unavailable { shard_id, attempts } => RpcFault::Refused(RpcError::new(
+        ShardViewRefusal::Shard(refusal) => RpcFault::Refused(RpcError::new(
             ErrorClass::RefusedByMethod,
-            Diagnostic::new(
-                codes::UNAVAILABLE,
-                format!(
-                    "could not retrieve shard {} this time ({attempts} holder(s) tried)",
-                    shard_id.to_raw()
-                ),
-            )
-            .param("id", shard_id.to_raw().to_string())
-            .param("attempts", attempts.to_string()),
+            refusal.diagnostic(),
         )),
-        ShardViewRefusal::TorOff => refused(
-            codes::TOR_OFF,
-            "this node runs with Tor off and has no client to fetch a shard through".to_owned(),
-        ),
         ShardViewRefusal::Busy { shard_id } => RpcFault::Refused(RpcError::new(
             ErrorClass::OverResourceBound,
             Diagnostic::new(
@@ -235,8 +169,9 @@ mod tests {
     use super::*;
     use serde_json::json;
     use shekyl_rpc_types::errors::ErrorClass;
-    use shekyl_rpc_types::kinds::Integer;
-    use shekyl_types::{BlockCount, BlockHeight, ShardViewHash};
+    use shekyl_rpc_types::kinds::{Height, Integer};
+    use shekyl_rpc_types::shard_refusal::{codes, AttemptOutcome, FetchFailed};
+    use shekyl_types::{ArchivalLength, BlockCount, BlockHeight, ShardViewHash};
 
     /// A facts source scripted with one answer, so the method's mapping is
     /// tested against every arm without a scheduler behind it.
@@ -335,38 +270,49 @@ mod tests {
     async fn each_refusal_has_its_own_code() {
         let cases = [
             (
-                ShardViewRefusal::Open {
-                    shard_id: ShardId::from_raw(4),
-                    open_shard: ShardId::from_raw(4),
-                    remaining_to_close: Some(ArchivalLength::from_raw(10)),
+                ShardRefusal::Open {
+                    id: 4,
+                    open: 4,
+                    remaining: Some(10),
                 },
                 codes::OPEN,
             ),
             (
-                ShardViewRefusal::Open {
-                    shard_id: ShardId::from_raw(9),
-                    open_shard: ShardId::from_raw(4),
-                    remaining_to_close: None,
+                ShardRefusal::Open {
+                    id: 9,
+                    open: 4,
+                    remaining: None,
                 },
                 codes::OPEN,
             ),
             (
-                ShardViewRefusal::Unavailable {
-                    shard_id: ShardId::from_raw(3),
-                    attempts: 3,
+                ShardRefusal::Unfinal {
+                    id: 3,
+                    closing_height: Height(868),
+                    final_height: Height(1_588),
+                    height: Height(947),
+                },
+                codes::UNFINAL,
+            ),
+            (ShardRefusal::Unheld { id: 3 }, codes::UNHELD),
+            (
+                ShardRefusal::Unavailable {
+                    id: 3,
+                    failed: FetchFailed::new(1, vec![AttemptOutcome::Timeout]).unwrap(),
                 },
                 codes::UNAVAILABLE,
             ),
-            (ShardViewRefusal::TorOff, codes::TOR_OFF),
+            (ShardRefusal::TorOff, codes::TOR_OFF),
         ];
         for (refusal, code) in cases {
-            let facts = Scripted(Err(refusal.clone()));
+            let facts = Scripted(Err(ShardViewRefusal::Shard(refusal.clone())));
             let error = shard_fetch(&facts, shard(3), true)
                 .await
                 .unwrap_err()
                 .into_error();
             assert_eq!(error.class, ErrorClass::RefusedByMethod, "{refusal:?}");
             assert_eq!(error.diagnostic.code, code, "{refusal:?}");
+            assert_eq!(ShardRefusal::read(&error.diagnostic), Some(refusal));
         }
         // The bounded permit's refusal is a bound, not the method's.
         let facts = Scripted(Err(ShardViewRefusal::Busy {

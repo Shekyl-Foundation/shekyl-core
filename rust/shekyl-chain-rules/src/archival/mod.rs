@@ -133,7 +133,8 @@ pub use bundle::{
 };
 pub(crate) use close::{accrue, gather_epoch_snapshot, gather_universe, EpochSnapshot, ServedAt};
 pub use close::{
-    closed_and_final, final_close_height, shard_close, shard_close_height, ClosedUniverse,
+    closed_and_final, final_close_height, final_from, shard_close, shard_close_height,
+    ClosedUniverse,
 };
 pub(crate) use count::CountMemo;
 pub(crate) use count::L17;

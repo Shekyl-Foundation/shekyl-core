@@ -27,6 +27,8 @@ getrandom = "0.2"
 # sync for the view cache; rt + macros for spawning a view's fetch.
 tokio = { version = "1", default-features = false, features = ["sync", "rt"] }
 thiserror = { workspace = true }
+# A view's failed attempts, with the persona each one dialled (`SF-D12`).
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time", "net"] }

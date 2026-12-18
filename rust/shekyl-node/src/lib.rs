@@ -429,7 +429,7 @@ impl Node {
         let witness = Arc::new(shekyl_bundle_producer::WitnessRing::new(
             rules.trust().network_id(),
         ));
-        let scheduler = producer::scheduler(args.config, &store, Arc::clone(&network_slot));
+        let scheduler = producer::scheduler(args.config, &store, rules, Arc::clone(&network_slot));
         let producer = producer::seat(args.config, scheduler.as_ref(), &witness);
         let follow = Follow {
             job: Some(JobSeat {
