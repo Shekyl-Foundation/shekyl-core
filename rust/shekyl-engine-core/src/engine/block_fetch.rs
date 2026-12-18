@@ -63,8 +63,10 @@
 //!
 //! On top of the validator, [`bind_served`] rejects a coinbase-shaped tx among
 //! a block's `tx` or a `tx_list` reply ([`shekyl_wire::Transaction::is_coinbase`])
-//! — the coinbase is embedded in the block's bytes and parsed there, never
-//! served as a non-miner tx — and [`bind_block_txs`] guards the framing:
+//! — a scan reads the coinbase from the block's bytes, never as a non-miner
+//! tx. A proof is the one reader that asks for a coinbase by its id (a
+//! reserve locator may name one), and [`bind_proof_tx`] binds it by its own
+//! bytes. [`bind_block_txs`] guards the framing:
 //! reordered or miscounted transactions, and an `archived` slot where a
 //! skeleton was asked for. The size bounds are `MAX_BLOCK_BLOB_SIZE` /
 //! `MAX_TX_SIZE` in [`shekyl_wire::Block::from_bytes`] /
@@ -260,6 +262,38 @@ impl<'a> TryFrom<&'a wire::tx::TxEntry> for Served<'a> {
             tx.archival_size,
         )
     }
+}
+
+/// Bind a transaction a proof names to the txid it names. A proof's
+/// locator may name a coinbase (a miner's reserve is its coinbase
+/// outputs), and a daemon serves one under `tx_list` like any other
+/// transaction. A coinbase binds by its own bytes, which are its whole
+/// identity ([`BoundTx::coinbase`]); anything else binds as a skeleton
+/// ([`bind_served`]), which refuses a coinbase. A block's own transaction
+/// list never takes this path: there the coinbase rides in the block's
+/// bytes, and one listed beside it is refused.
+pub(crate) fn bind_proof_tx(expected: TxHash, served: &Served<'_>) -> Result<BoundTx, RpcError> {
+    let is_coinbase = shekyl_wire::Transaction::from_pruned_bytes(&served.body.0)
+        .is_ok_and(|tx| tx.is_coinbase());
+    if !is_coinbase {
+        return bind_served(expected, served);
+    }
+    if TxHash::from_bytes(served.id.to_bytes()) != expected {
+        return Err(RpcError::InvalidNode(
+            "daemon returned a transaction whose hash did not match the request".to_string(),
+        ));
+    }
+    let bound = BoundTx::coinbase(&served.body.0, expected).map_err(|fault| {
+        RpcError::InvalidNode(format!(
+            "daemon served a coinbase that does not bind to {}: {fault}",
+            hex::encode(expected.to_bytes())
+        ))
+    })?;
+    bound
+        .tx()
+        .validate_context_free_pruned()
+        .map_err(|_| RpcError::InvalidTransaction(expected.to_bytes()))?;
+    Ok(bound)
 }
 
 /// Bind one served transaction to the txid asked for.

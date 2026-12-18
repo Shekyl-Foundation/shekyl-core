@@ -106,7 +106,8 @@ impl SkeletonTx {
         let tx = Transaction::from_pruned_bytes(&self.unprunable)?;
         // A null transaction is the coinbase, and the coinbase rides in the
         // block. It has no prunable region and no authentication hash, so a
-        // skeleton's supplied components would not be part of its txid.
+        // skeleton's supplied components would not be part of its txid; a
+        // coinbase served alone binds by its bytes ([`BoundTx::coinbase`]).
         if matches!(tx.ct, Ct::Null(_)) {
             return Err(io::Error::other(
                 "shekyl-wire: a null transaction is not a skeleton",
@@ -157,6 +158,38 @@ pub struct BoundTx {
 }
 
 impl BoundTx {
+    /// A coinbase as a daemon serves it outside its block (a `tx_list`
+    /// entry a reserve proof's locator named), bound to `txid` by its own
+    /// bytes.
+    ///
+    /// A coinbase has no prunable region, no authentication hash and no
+    /// archival length in its identity: its txid is
+    /// `H(prefix) · H(base) · null_hash`, all of it in the segment served.
+    /// So unlike a [`SkeletonTx`], nothing the supplier names beside the
+    /// bytes enters the identity, and the binding is the body's own hash.
+    /// To substitute a body the supplier would need a keccak preimage.
+    ///
+    /// # Errors
+    ///
+    /// The segment does not read as a transaction, it is not a coinbase
+    /// (a spend binds as a [`SkeletonTx`]), or it hashes to another txid.
+    pub fn coinbase(segment: &[u8], txid: TxHash) -> io::Result<Self> {
+        let tx = Transaction::from_pruned_bytes(segment)?;
+        if !tx.is_coinbase() {
+            return Err(io::Error::other(
+                "shekyl-wire: not a coinbase; a spend binds as a skeleton",
+            ));
+        }
+        let parts = tx.txid_parts();
+        if parts.hash != txid {
+            return Err(io::Error::other(format!(
+                "shekyl-wire: the coinbase's bytes hash to {}, not {txid}",
+                parts.hash
+            )));
+        }
+        Ok(Self { tx, parts })
+    }
+
     /// The bound body.
     #[must_use]
     pub fn tx(&self) -> &Transaction {

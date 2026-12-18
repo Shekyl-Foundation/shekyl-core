@@ -809,3 +809,78 @@ fn parse_block_blob_rejects_timestamp_form_coinbase() {
         Err(RpcError::InvalidNode(_))
     ));
 }
+
+/// **A proof's coinbase binds by its own bytes** (#1904's live reserve
+/// proof: a miner's reserve is its coinbase outputs). A coinbase served
+/// under `tx_list` binds to the txid its bytes hash to, whatever operands
+/// the daemon put beside it, and to no other; a mismatched label is
+/// refused before the bytes are read; a spend still binds as a skeleton;
+/// and the block path's skeleton binding still refuses the coinbase. Red
+/// edit: route `bind_proof_tx` to `bind_served` alone, and the coinbase is
+/// refused as not a skeleton.
+#[test]
+fn a_proofs_coinbase_binds_by_its_own_bytes() {
+    let coinbase = Transaction {
+        prefix: TxPrefix {
+            unlock_time: TxPrefix::NO_UNLOCK_TIME,
+            inputs: vec![Input::Gen(7)],
+            outputs: vec![Output {
+                amount: 0,
+                key: [1u8; 32],
+                view_tag: 0,
+            }],
+            extra: conforming_coinbase_extra(1),
+        },
+        ct: Ct::Null(CtBase {
+            enc_amounts: vec![[0u8; 9]],
+            enc_labels: vec![[0u8; 9]],
+            commitments: vec![[2u8; 32]],
+        }),
+    };
+    let txid = coinbase.hash();
+    // The operands a daemon serves beside it are not part of its identity.
+    let mut entry = block_tx(txid, coinbase.serialize());
+    entry.prunable_hash = Asked::Present(HashHex::from_bytes([9u8; 32]));
+    entry.archival_size = Asked::Present(Size(77));
+    let served = Served::try_from(&entry).expect("operands present");
+    let bound = bind_proof_tx(txid, &served).expect("the coinbase binds");
+    assert_eq!(bound.txid(), txid);
+    assert!(bound.tx().is_coinbase());
+
+    // Another id: refused on the label, and on the bytes under a matching
+    // label.
+    let mut other = txid.to_bytes();
+    other[0] ^= 0x01;
+    let other = TxHash::from_bytes(other);
+    assert!(matches!(
+        bind_proof_tx(other, &served),
+        Err(RpcError::InvalidNode(_))
+    ));
+    let relabelled = block_tx(other, coinbase.serialize());
+    assert!(matches!(
+        bind_proof_tx(
+            other,
+            &Served::try_from(&relabelled).expect("operands present")
+        ),
+        Err(RpcError::InvalidNode(_))
+    ));
+
+    // The block path's binding still refuses it.
+    assert!(bind_served(txid, &served).is_err());
+
+    // A spend still binds as a skeleton.
+    let spend = full_spend_tx();
+    let (skeleton, spend_id) = served_skeleton(&spend);
+    let mut spend_entry = block_tx(spend_id, skeleton.unprunable.clone());
+    spend_entry.prunable_hash =
+        Asked::Present(HashHex::from_bytes(skeleton.prunable_hash.to_bytes()));
+    spend_entry.pqc_auth_hash = Asked::Present(Nullable(
+        skeleton
+            .pqc_auth_hash
+            .map(|hash| HashHex::from_bytes(hash.to_bytes())),
+    ));
+    spend_entry.archival_size = Asked::Present(Size(skeleton.archival_len.to_raw()));
+    let bound = bind_proof_tx(spend_id, &Served::try_from(&spend_entry).expect("operands"))
+        .expect("a spend binds as a skeleton");
+    assert_eq!(bound.txid(), spend_id);
+}
