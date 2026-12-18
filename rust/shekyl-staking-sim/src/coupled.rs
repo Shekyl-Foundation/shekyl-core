@@ -812,7 +812,7 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
 }
 
 pub(crate) const CELL_USAGE: &str =
-    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new] [--timing=sequential|concurrent|staggered] [--full-start=policy|random]";
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random]";
 
 pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
@@ -864,6 +864,8 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
                 "--entry=wallet" => EntryPolicy::Wallet,
                 "--entry=wallet-squared" => EntryPolicy::WalletSquared,
                 "--entry=served-plus-new" => EntryPolicy::ServedPlusNew,
+                "--entry=shortfall-first" => EntryPolicy::ShortfallFirst,
+                "--entry=top-band" => EntryPolicy::TopBand,
                 "--entry=named-list" => EntryPolicy::NamedList,
                 "--entry=value-ranked" => EntryPolicy::ValueRanked,
                 _ => return Err(CELL_USAGE.into()),

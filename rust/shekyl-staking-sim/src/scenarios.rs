@@ -655,6 +655,8 @@ impl SimConfig {
     pub(crate) fn agent_params(&self) -> AgentParams {
         let arm = self.arm_defaults();
         AgentParams {
+            r_target_hot: self.r_target_hot,
+            r_target_deep: self.r_target_deep,
             storage_unit_cost: self.storage_unit_cost,
             bond_rate: self.bond_rate,
             bond_age_scale: self.bond_age_scale,
