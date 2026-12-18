@@ -62,7 +62,7 @@
 //! string. The four refusals (`Malformed`, `Checksum`, `NotCanonical`,
 //! `NotLowercase`) are named on [`shekyl_encoding::EncodingError`].
 
-use shekyl_encoding::{decode_blob, encode_blob, EncodingError};
+use shekyl_encoding::{decode_blob, encode_blob, EncodingError, MAX_BECH32M_LEN};
 
 use crate::network::{self, Network};
 
@@ -212,12 +212,24 @@ const MAX_CLASSICAL_HRP_LEN: usize = 7;
 // Each segment must stay strictly under that bound, or its checksum can validate
 // a corrupted string undetected. These fire at build time if any payload grows
 // past what its segment can safely carry — the wall a KAT would otherwise find.
-const _: () = assert!(bech32m_char_len(PQC_SPLIT, MAX_PQC_HRP_LEN) < 1023);
-const _: () = assert!(bech32m_char_len(PQC_PAYLOAD_LEN - PQC_SPLIT, MAX_PQC_HRP_LEN) < 1023);
-const _: () = assert!(bech32m_char_len(CLASSICAL_BOUND_SEGMENT_LEN, MAX_CLASSICAL_HRP_LEN) < 1023);
+const _: () = assert!(bech32m_char_len(PQC_SPLIT, MAX_PQC_HRP_LEN) < MAX_BECH32M_LEN);
+const _: () =
+    assert!(bech32m_char_len(PQC_PAYLOAD_LEN - PQC_SPLIT, MAX_PQC_HRP_LEN) < MAX_BECH32M_LEN);
+const _: () =
+    assert!(bech32m_char_len(CLASSICAL_BOUND_SEGMENT_LEN, MAX_CLASSICAL_HRP_LEN) < MAX_BECH32M_LEN);
 
 /// Separator between segments.
 pub const SEGMENT_SEPARATOR: char = '/';
+
+/// The longest full address on any network, in characters: the three
+/// segments and their two separators. A request that carries an address
+/// budgets this much for it.
+pub const MAX_ADDRESS_LEN: usize =
+    bech32m_char_len(CLASSICAL_BOUND_SEGMENT_LEN, MAX_CLASSICAL_HRP_LEN)
+        + SEGMENT_SEPARATOR.len_utf8()
+        + bech32m_char_len(PQC_SPLIT, MAX_PQC_HRP_LEN)
+        + SEGMENT_SEPARATOR.len_utf8()
+        + bech32m_char_len(PQC_PAYLOAD_LEN - PQC_SPLIT, MAX_PQC_HRP_LEN);
 
 /// A display address is the classical segment alone.
 pub(crate) const DISPLAY_SEGMENT_COUNT: usize = 1;
@@ -862,6 +874,19 @@ mod tests {
             pqc_b = testnet_parts[2],
         );
         assert!(ShekylAddress::decode(&mixed).is_err());
+    }
+
+    /// No network's full address is longer than [`MAX_ADDRESS_LEN`], and
+    /// the longest one is exactly that long: the bound a request budgets
+    /// is neither short nor slack.
+    #[test]
+    fn the_longest_address_is_the_bound() {
+        let longest = Network::ALL
+            .into_iter()
+            .map(|net| make_test_address(net).encode().unwrap().len())
+            .max()
+            .unwrap();
+        assert_eq!(longest, MAX_ADDRESS_LEN);
     }
 
     #[test]

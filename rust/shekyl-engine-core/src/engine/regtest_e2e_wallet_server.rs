@@ -177,30 +177,19 @@ impl WalletServer {
     pub(super) fn call(&self, method: &str, params: Value) -> Result<Value, RpcRefusal> {
         let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": method});
         request["params"] = params;
-        let body = request.to_string();
+        self.call_body(method, &request.to_string())
+    }
+
+    /// One JSON-RPC request whose body the caller wrote, over a fresh
+    /// connection. `method` names the call in a panic.
+    pub(super) fn call_body(&self, method: &str, body: &str) -> Result<Value, RpcRefusal> {
         let transport = |e: std::io::Error| RpcRefusal {
             code: 0,
             message: format!("transport: {e}"),
             data: None,
         };
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).map_err(transport)?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(600)))
-            .map_err(transport)?;
-        let request = format!(
-            "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            shekyl_rpc_types::endpoint::JSON_RPC_PATH,
-            self.port,
-            body.len()
-        );
-        stream.write_all(request.as_bytes()).map_err(transport)?;
-        let mut response = String::new();
-        stream.read_to_string(&mut response).map_err(transport)?;
-        let (_, payload) = response
-            .split_once("\r\n\r\n")
-            .unwrap_or_else(|| panic!("{method}: an HTTP response without a body: {response}"));
-        let reply: Value = serde_json::from_str(payload)
+        let (_, payload) = self.post(body).map_err(transport)?;
+        let reply: Value = serde_json::from_str(&payload)
             .unwrap_or_else(|e| panic!("{method}: a reply that is not JSON ({e}): {payload}"));
         if let Some(error) = reply.get("error") {
             return Err(RpcRefusal {
@@ -210,6 +199,28 @@ impl WalletServer {
             });
         }
         Ok(reply["result"].clone())
+    }
+
+    /// POST `body` to the JSON-RPC path over a fresh connection; returns
+    /// the response's status line and its body.
+    pub(super) fn post(&self, body: &str) -> std::io::Result<(String, String)> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(600)))?;
+        let request = format!(
+            "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            shekyl_rpc_types::endpoint::JSON_RPC_PATH,
+            self.port,
+            body.len()
+        );
+        stream.write_all(request.as_bytes())?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response)?;
+        let Some((head, payload)) = response.split_once("\r\n\r\n") else {
+            panic!("an HTTP response without a body: {response}");
+        };
+        let status = head.lines().next().unwrap_or("").to_owned();
+        Ok((status, payload.to_owned()))
     }
 
     /// A call that must succeed.
@@ -263,6 +274,50 @@ impl Drop for WalletServer {
 pub(super) fn tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(40)..].join("\n")
+}
+
+/// Run a `shekyl-cli` one-shot on `wallet` in `dir` against `daemon`.
+pub(super) fn one_shot(
+    daemon: &RegtestDaemon,
+    dir: &Path,
+    wallet: &str,
+    words: &[&str],
+) -> (bool, String) {
+    let bin = std::env::var_os("SHEKYL_CLI_BIN").unwrap_or_else(|| {
+        panic!("SHEKYL_CLI_BIN not set. Build shekyl-cli and pass the binary, beside SHEKYLD_BIN")
+    });
+    let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+    let config = config_dir.path().join("cli.toml");
+    shekyl_os_account::private_file::write_private(&config, b"").expect("the config file");
+    let password = config_dir.path().join("password");
+    shekyl_os_account::private_file::write_private(&password, PASSWORD.as_bytes())
+        .expect("the password file");
+    let mut cmd = std::process::Command::new(bin);
+    daemon.configure_channel(
+        &mut cmd,
+        config_dir.path(),
+        shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
+    );
+    cmd.arg("--config-file")
+        .arg(&config)
+        .args(["--network", "regtest"])
+        .arg("--wallet-file")
+        .arg(dir.join(format!("{wallet}.wallet")))
+        .arg("--wallet-password-file")
+        .arg(&password)
+        .args(words)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).expect("spawn shekyl-cli");
+    let output = child.wait_with_output().expect("wait for shekyl-cli");
+    let text = format!(
+        "status {}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), text)
 }
 
 /// Every gate's wallets share one password; their names tell them apart.

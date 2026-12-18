@@ -12,6 +12,13 @@
 //! proof against the chain — so those commands deliberately skip
 //! `require_open` and work in a walletless session.
 //!
+//! A proof lives in a file, never on the terminal or the command line
+//! (Rick, 2026-12-18): a reserve proof runs to a million characters, and
+//! a proof is a disclosure no scrollback, shell history or process list
+//! should keep. `prove` writes the proof to a new file readable by this
+//! account alone and never overwrites one; `check` reads one. The path is
+//! absolute (IG-6). The RPC still carries the string.
+//!
 //! Disclosure warnings mirror the contract's DISCLOSURE SEMANTICS
 //! block: an OUTBOUND tx proof carries the raw per-tx key (tx-wide
 //! disclosure; any holder can re-sign a fresh proof for the same tx),
@@ -23,11 +30,104 @@
 //! with the human proof on stdout, and on stderr when stdout is the
 //! JSON transcript. They are not narration, so a script still prints them.
 
+use std::io::{Read as _, Write as _};
+use std::path::Path;
+
 use serde_json::{json, Value};
 
 use super::{format_amount, format_amount_str, opt_amount, require_open};
-use crate::outcome::CommandResult;
+use crate::outcome::{failed, CommandResult};
 use crate::rpc_client::RpcSession;
+
+/// The largest proof file `check` reads: a larger one cannot reach the
+/// wallet server in one request.
+const MAX_PROOF_FILE_BYTES: usize = shekyl_wallet_rpc::server::DEFAULT_BODY_LIMIT;
+
+/// Generate a proof into `path`. The file is created first, readable by
+/// this account alone, so an existing path is refused before anything is
+/// generated; a failed generation removes the empty file. The reply keeps
+/// every field but the proof, and names the file.
+fn prove_into(
+    rpc: &RpcSession,
+    path: &Path,
+    method: &str,
+    params: Value,
+    failure: &str,
+) -> CommandResult {
+    let mut file = match super::scripted::open_owner_only_excl(path, "proof file") {
+        Ok(file) => file,
+        Err(e) => return failed(e.to_string()),
+    };
+    let reply = match rpc.call(method, params) {
+        Ok(reply) => reply,
+        Err(e) => {
+            drop(file);
+            let failure = format!("{failure}{}", discard(path));
+            return Err(rpc.report(&failure, &e));
+        }
+    };
+    let mut reply = reply;
+    let Some(Value::String(proof)) = reply.as_object_mut().and_then(|o| o.remove("proof")) else {
+        drop(file);
+        return failed(format!(
+            "{failure}: the server's reply carries no proof{}",
+            discard(path)
+        ));
+    };
+    let written = file
+        .write_all(proof.as_bytes())
+        .and_then(|()| file.write_all(b"\n"))
+        .and_then(|()| file.sync_all());
+    if let Err(e) = written {
+        drop(file);
+        return failed(format!(
+            "{failure}: cannot write the proof to {}: {e}{}",
+            path.display(),
+            discard(path)
+        ));
+    }
+    if let Some(object) = reply.as_object_mut() {
+        object.insert("path".to_owned(), json!(path.display().to_string()));
+    }
+    Ok(reply)
+}
+
+/// Remove a proof file this command created and could not fill. Returns
+/// nothing when it is gone, and otherwise a clause for the failure's
+/// message naming the file left behind: it is empty, no check reads it
+/// as a proof, and the next `prove` to that path is refused until it is
+/// removed.
+fn discard(path: &Path) -> String {
+    match std::fs::remove_file(path) {
+        Ok(()) => String::new(),
+        Err(e) => format!(
+            " (the empty file {} could not be removed: {e})",
+            path.display()
+        ),
+    }
+}
+
+/// Read the proof in `path`, refusing a file larger than any proof.
+fn read_proof(path: &Path) -> Result<String, crate::outcome::CommandFailed> {
+    let refuse = |why: String| {
+        crate::outcome::refusal(format!(
+            "cannot read the proof file {}: {why}",
+            path.display()
+        ))
+    };
+    let file = std::fs::File::open(path).map_err(|e| refuse(e.to_string()))?;
+    let limit = u64::try_from(MAX_PROOF_FILE_BYTES).unwrap_or(u64::MAX);
+    let mut text = String::new();
+    file.take(limit.saturating_add(1))
+        .read_to_string(&mut text)
+        .map_err(|e| refuse(e.to_string()))?;
+    if text.len() > MAX_PROOF_FILE_BYTES {
+        return Err(refuse(format!(
+            "it is larger than the largest proof ({MAX_PROOF_FILE_BYTES} bytes)"
+        )));
+    }
+    Ok(text)
+}
 
 // ── Generation (open wallet required) ────────────────────────────────
 
@@ -35,21 +135,21 @@ pub fn cmd_get_tx_proof(
     rpc: &RpcSession,
     txid: &str,
     address: &str,
+    path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
     require_open(rpc)?;
-    let result = rpc.call(
+    prove_into(
+        rpc,
+        path,
         "get_tx_proof",
         json!({
             "txid": txid,
             "address": address,
             "message": message.unwrap_or(""),
         }),
-    );
-    match result {
-        Ok(val) => Ok(val),
-        Err(e) => Err(rpc.report("Failed to generate tx proof", &e)),
-    }
+        "Failed to generate tx proof",
+    )
 }
 
 const OUTBOUND_TX_PROOF_DISCLOSURE: &str = "\
@@ -76,14 +176,20 @@ pub(crate) fn tx_proof_disclosure(val: &Value) -> Option<&'static str> {
 
 pub(crate) fn show_tx_proof(val: &Value) {
     let direction = val.get("direction").and_then(|v| v.as_str()).unwrap_or("?");
-    let proof = val.get("proof").and_then(|v| v.as_str()).unwrap_or("");
     crate::out_line!("Direction: {direction}");
-    crate::out_line!("{proof}");
+    show_saved(val);
+}
+
+/// The line naming the file a proof was written to.
+fn show_saved(val: &Value) {
+    let path = val.get("path").and_then(|v| v.as_str()).unwrap_or("?");
+    crate::out_line!("The proof is in {path}, readable by this account alone.");
 }
 
 pub fn cmd_get_reserve_proof(
     rpc: &RpcSession,
     amount: Option<u64>,
+    path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
     require_open(rpc)?;
@@ -100,26 +206,27 @@ pub fn cmd_get_reserve_proof(
     if let Some(a) = amount {
         params["amount"] = Value::String(a.to_string());
     }
-    match rpc.call("get_reserve_proof", params) {
-        Ok(mut val) => {
-            if let Some(object) = val.as_object_mut() {
-                object.insert("binding".to_owned(), json!(binding));
-            }
-            Ok(val)
-        }
-        Err(e) => Err(rpc.report("Failed to generate reserve proof", &e)),
+    let mut val = prove_into(
+        rpc,
+        path,
+        "get_reserve_proof",
+        params,
+        "Failed to generate reserve proof",
+    )?;
+    if let Some(object) = val.as_object_mut() {
+        object.insert("binding".to_owned(), json!(binding));
     }
+    Ok(val)
 }
 
 pub(crate) fn show_reserve_proof(val: &Value) {
     if let Some(binding) = val.get("binding").and_then(|v| v.as_str()) {
         crate::out_line!("{binding}");
     }
-    let proof = val.get("proof").and_then(|v| v.as_str()).unwrap_or("");
     let total = opt_amount(val, "total");
     let count = val.get("output_count").and_then(Value::as_u64).unwrap_or(0);
     crate::out_line!("Proved reserve: {total} SKL across {count} output(s)");
-    crate::out_line!("{proof}");
+    show_saved(val);
 }
 
 /// Sharing warning for a generated reserve proof. Same channel as
@@ -138,9 +245,10 @@ pub fn cmd_check_tx_proof(
     rpc: &RpcSession,
     txid: &str,
     address: &str,
-    proof: &str,
+    path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
+    let proof = read_proof(path)?;
     let result = rpc.call(
         "check_tx_proof",
         json!({
@@ -180,9 +288,10 @@ pub(crate) fn show_tx_check(val: &Value) {
 pub fn cmd_check_reserve_proof(
     rpc: &RpcSession,
     address: &str,
-    proof: &str,
+    path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
+    let proof = read_proof(path)?;
     let result = rpc.call(
         "check_reserve_proof",
         json!({

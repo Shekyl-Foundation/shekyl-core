@@ -35,17 +35,33 @@
 //!
 //! # Wire framing (contract "Proofs" section)
 //!
+//! A proof is an armored string (`shekyl_encoding::armor`, the message
+//! signature's codec): `<prefix><base64url(payload ‖ checksum)>`, with a
+//! cSHAKE256 checksum under the kind's own domain.
+//!
 //! ```text
-//! tx proof       Bech32m HRP "shekyltxproof"
+//! tx proof       prefix "shekyltxproof1."
 //!                payload: direction[1] ‖ proof_bytes
-//! reserve proof  Bech32m HRP "shekylreserveproof"
+//! reserve proof  prefix "shekylreserveproof1."
 //!                payload: count[u32 LE]
 //!                         ‖ (txid[32] ‖ vout_index[u32 LE]) × count
 //!                         ‖ proof_bytes
 //! ```
 //!
-//! Size caps ([`MAX_RESERVE_PROOF_LOCATORS`], [`MAX_DECODED_PROOF_BYTES`])
-//! are enforced **before any daemon fetch** — the u32 locator count
+//! A proof of one kind given to the other's check is refused by its
+//! prefix. A copy whose checksum does not match is [`ProofsError::Damaged`],
+//! told apart from a string that was never a proof.
+//!
+//! # Caps
+//!
+//! The largest proof must fit the request that carries it to a verifier
+//! (`crate::wallet_rpc_limits`). [`MAX_RESERVE_PROOF_LOCATORS`] is the most
+//! outputs whose `check_reserve_proof` request, with the longest address
+//! and the longest message, fits [`WALLET_RPC_BODY_LIMIT`];
+//! [`MAX_DECODED_PROOF_BYTES`] is that proof's payload; a tx proof's cap
+//! comes from the most outputs a transaction has. Each fit is a
+//! compile-time assertion. The armor's length ceiling is enforced before
+//! decoding, and the locator count before any daemon fetch: the u32 count
 //! otherwise admits four billion tx fetches against the verifier's
 //! daemon off one hostile string.
 
@@ -57,12 +73,14 @@ use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
-use shekyl_encoding::{decode_blob, encode_blob, HRP_RESERVE_PROOF, HRP_TX_PROOF};
+use shekyl_encoding::armor::{Armor, ArmorError};
 use shekyl_proofs::error::ProofError;
-use shekyl_proofs::reserve_proof::{verify_reserve_proof, ReserveOnChainOutput};
+use shekyl_proofs::reserve_proof::{
+    reserve_proof_size, verify_reserve_proof, ReserveOnChainOutput,
+};
 use shekyl_proofs::tx_proof::{
-    generate_outbound_proof_with_secrets, verify_inbound_proof, verify_outbound_proof,
-    OnChainOutput,
+    generate_outbound_proof_with_secrets, inbound_proof_size, outbound_proof_size,
+    verify_inbound_proof, verify_outbound_proof, OnChainOutput,
 };
 use shekyl_rpc_client::{Rpc, RpcError};
 use shekyl_types::TxHash;
@@ -80,7 +98,10 @@ use super::proofs_chain_facts::{
 use super::signer::EngineSignerKind;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
+use crate::wallet_rpc_limits::{json_request_len, JSON_ESCAPE_MAX, WALLET_RPC_BODY_LIMIT};
+use shekyl_address::MAX_ADDRESS_LEN;
 use shekyl_rpc_types::wire::chain::Spent;
+use shekyl_wire::transaction::MAX_OUTPUTS;
 
 // ── Wire-framing constants (contract "Proofs" section) ──────────────
 
@@ -89,18 +110,117 @@ const DIRECTION_OUTBOUND: u8 = 0x01;
 /// Direction byte for an INBOUND tx proof (prover = recipient).
 const DIRECTION_INBOUND: u8 = 0x02;
 
-/// Maximum locator count a reserve proof may carry (contract size cap;
-/// rhymes with `MAX_HOLDINGS_SHARDS`). Enforced by the generator (never
-/// emits more) and by the verifier **before any daemon fetch**.
-pub const MAX_RESERVE_PROOF_LOCATORS: usize = 4096;
-
-/// Maximum decoded Bech32m payload either check method accepts, in bytes
-/// (contract size cap: 1 MiB; a 4096-locator reserve proof decodes to
-/// 933,961 bytes, so the caps are mutually consistent).
-pub const MAX_DECODED_PROOF_BYTES: usize = 1_048_576;
-
 /// One reserve-proof locator on the wire: `txid[32] ‖ vout_index[u32 LE]`.
 const LOCATOR_BYTES: usize = 32 + 4;
+
+/// The reserve payload's leading locator count, `u32` LE.
+const LOCATOR_COUNT_BYTES: usize = core::mem::size_of::<u32>();
+
+/// The tx-proof payload's leading direction byte.
+const DIRECTION_BYTES: usize = 1;
+
+/// The longest message a proof binds, in bytes of UTF-8. A verifier's
+/// request carries it beside the proof, so it is part of the budget.
+pub const MAX_PROOF_MESSAGE_BYTES: usize = 1024;
+
+/// A tx proof's string prefix: the kind and its armor version.
+pub const TX_PROOF_PREFIX: &str = "shekyltxproof1.";
+/// A reserve proof's string prefix: the kind and its armor version.
+pub const RESERVE_PROOF_PREFIX: &str = "shekylreserveproof1.";
+
+/// The tx proof's armor checksum domain. A checksum, not a security
+/// check: the proof is that.
+pub const TX_PROOF_CHECKSUM_DOMAIN: &[u8] = b"shekyl/tx-proof-ck-v1";
+/// The reserve proof's armor checksum domain.
+pub const RESERVE_PROOF_CHECKSUM_DOMAIN: &[u8] = b"shekyl/reserve-proof-ck-v1";
+
+/// The payload of a reserve proof disclosing `outputs` outputs.
+const fn reserve_payload_len(outputs: usize) -> usize {
+    LOCATOR_COUNT_BYTES + outputs * LOCATOR_BYTES + reserve_proof_size(outputs)
+}
+
+/// The length of a reserve proof string of `outputs` outputs.
+const fn reserve_proof_len(outputs: usize) -> usize {
+    RESERVE_PROOF_PREFIX.len()
+        + shekyl_encoding::armor::base64url_len(
+            reserve_payload_len(outputs) + shekyl_encoding::armor::CHECKSUM_LEN,
+        )
+}
+
+/// The size of a `check_reserve_proof` request carrying a reserve proof of
+/// `outputs` outputs, the longest address and the longest message.
+const fn check_reserve_request_len(outputs: usize) -> usize {
+    json_request_len(
+        "check_reserve_proof",
+        &[
+            ("address", MAX_ADDRESS_LEN),
+            ("proof", reserve_proof_len(outputs)),
+            ("message", MAX_PROOF_MESSAGE_BYTES * JSON_ESCAPE_MAX),
+        ],
+    )
+}
+
+/// The most outputs whose `check_reserve_proof` request fits
+/// [`WALLET_RPC_BODY_LIMIT`].
+const fn reserve_outputs_that_fit() -> usize {
+    let mut outputs = 0;
+    while check_reserve_request_len(outputs + 1) <= WALLET_RPC_BODY_LIMIT {
+        outputs += 1;
+    }
+    outputs
+}
+
+/// The most outputs a reserve proof discloses: the most whose verifier's
+/// request fits the wallet RPC's request limit. Enforced by the generator
+/// (it never emits more) and by the verifier **before any daemon fetch**.
+pub const MAX_RESERVE_PROOF_LOCATORS: usize = reserve_outputs_that_fit();
+
+/// The largest reserve-proof payload, in bytes: that of
+/// [`MAX_RESERVE_PROOF_LOCATORS`] outputs.
+pub const MAX_DECODED_PROOF_BYTES: usize = reserve_payload_len(MAX_RESERVE_PROOF_LOCATORS);
+
+/// The largest tx-proof payload, in bytes: a direction byte and the
+/// longer of the two proofs over a transaction's most outputs.
+pub const MAX_TX_PROOF_BYTES: usize = DIRECTION_BYTES
+    + if outbound_proof_size(MAX_OUTPUTS) > inbound_proof_size(MAX_OUTPUTS) {
+        outbound_proof_size(MAX_OUTPUTS)
+    } else {
+        inbound_proof_size(MAX_OUTPUTS)
+    };
+
+/// The tx proof's armor.
+const TX_PROOF_ARMOR: Armor = Armor::new(
+    TX_PROOF_PREFIX,
+    TX_PROOF_CHECKSUM_DOMAIN,
+    MAX_TX_PROOF_BYTES,
+);
+/// The reserve proof's armor.
+pub(crate) const RESERVE_PROOF_ARMOR: Armor = Armor::new(
+    RESERVE_PROOF_PREFIX,
+    RESERVE_PROOF_CHECKSUM_DOMAIN,
+    MAX_DECODED_PROOF_BYTES,
+);
+
+// The cap fits, and one more output does not: the cap is the limit's,
+// not a number beside it.
+const _: () =
+    assert!(check_reserve_request_len(MAX_RESERVE_PROOF_LOCATORS) <= WALLET_RPC_BODY_LIMIT);
+const _: () =
+    assert!(check_reserve_request_len(MAX_RESERVE_PROOF_LOCATORS + 1) > WALLET_RPC_BODY_LIMIT);
+const _: () =
+    assert!(reserve_proof_len(MAX_RESERVE_PROOF_LOCATORS) == RESERVE_PROOF_ARMOR.max_armored_len());
+// The largest tx proof's request fits too.
+const _: () = assert!(
+    json_request_len(
+        "check_tx_proof",
+        &[
+            ("txid", 2 * 32),
+            ("address", MAX_ADDRESS_LEN),
+            ("proof", TX_PROOF_ARMOR.max_armored_len()),
+            ("message", MAX_PROOF_MESSAGE_BYTES * JSON_ESCAPE_MAX),
+        ],
+    ) <= WALLET_RPC_BODY_LIMIT
+);
 
 // ── Errors ───────────────────────────────────────────────────────────
 
@@ -110,8 +230,9 @@ const LOCATOR_BYTES: usize = 32 + 4;
 /// server and the desktop wallet cannot answer a different code.
 #[derive(Debug, thiserror::Error)]
 pub enum ProofsError {
-    /// The proof string failed Bech32m decode, carried the wrong HRP,
-    /// its wire framing did not parse, or it exceeds the size caps.
+    /// The proof string is not a proof of this kind: another kind's or no
+    /// prefix, longer than the cap, not canonical base64url, or its wire
+    /// framing did not parse.
     /// Contract `-29300 PROOF_MALFORMED`. Distinct from a valid framing
     /// that fails cryptographic verification — that is `valid: false`,
     /// not an error.
@@ -187,10 +308,25 @@ pub enum ProofsError {
     #[error("proof generation failed: {0}")]
     Generate(#[from] ProofError),
 
-    /// Bech32m encoding failed (generation side; HRPs are compile-time
-    /// constants, so this is effectively unreachable).
-    #[error("bech32m encoding failed: {0}")]
-    Encoding(#[from] shekyl_encoding::EncodingError),
+    /// The armor refused to write a proof (generation side). The
+    /// generator caps what it proves at the armor's payload, so this is
+    /// a broken cap, not a user error.
+    #[error("proof encoding failed: {0}")]
+    Encoding(#[from] ArmorError),
+
+    /// The proof string is one this kind writes, but its checksum does
+    /// not match: the copy was damaged on its way here. Distinct from
+    /// [`Self::Malformed`], a string that was never a proof (rule 82).
+    /// Contract `-29306 PROOF_DAMAGED`.
+    #[error(
+        "the proof is damaged: its checksum does not match, so a character changed on the way"
+    )]
+    Damaged,
+
+    /// The message is longer than [`MAX_PROOF_MESSAGE_BYTES`]. A request
+    /// error: contract `-32602 INVALID_PARAMS`.
+    #[error("the message is {len} bytes; a proof's message is at most {max}")]
+    MessageTooLong { len: usize, max: usize },
 }
 
 impl From<KeyEngineError> for ProofsError {
@@ -251,7 +387,7 @@ impl TxProofDirection {
 /// `get_tx_proof` result (contract `GetTxProofResult`).
 #[derive(Debug)]
 pub struct GeneratedTxProof {
-    /// Bech32m string, HRP `shekyltxproof`. A disclosure artifact —
+    /// Armored string, prefix `shekyltxproof1.`. A disclosure artifact —
     /// OUTBOUND strings carry the tx key in signed plaintext.
     pub proof: String,
     /// Which direction was selected by address ownership.
@@ -261,7 +397,7 @@ pub struct GeneratedTxProof {
 /// `get_reserve_proof` result (contract `GetReserveProofResult`).
 #[derive(Debug)]
 pub struct GeneratedReserveProof {
-    /// Bech32m string, HRP `shekylreserveproof`. A disclosure artifact —
+    /// Armored string, prefix `shekylreserveproof1.`. A disclosure artifact —
     /// holders learn amounts and gain permanent spend-detection on the
     /// disclosed outputs.
     pub proof: String,
@@ -398,6 +534,7 @@ pub(crate) async fn get_tx_proof<D: Rpc>(
     counterparty: &ShekylAddress,
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
+    check_proof_message(message)?;
     if *counterparty == ctx.primary_address {
         generate_inbound(ctx, txid, message).await
     } else {
@@ -550,10 +687,10 @@ fn discover_recipient_outputs(
 }
 
 fn encode_tx_proof(direction: TxProofDirection, proof_bytes: &[u8]) -> Result<String, ProofsError> {
-    let mut payload = Vec::with_capacity(1 + proof_bytes.len());
+    let mut payload = Vec::with_capacity(DIRECTION_BYTES + proof_bytes.len());
     payload.push(direction.byte());
     payload.extend_from_slice(proof_bytes);
-    Ok(encode_blob(HRP_TX_PROOF, &payload)?)
+    Ok(TX_PROOF_ARMOR.encode(&payload)?)
 }
 
 // ── get_reserve_proof workflow ───────────────────────────────────────
@@ -613,6 +750,7 @@ pub(crate) async fn get_reserve_proof<D: Rpc>(
     amount: Option<AtomicUnits>,
     message: &str,
 ) -> Result<GeneratedReserveProof, ProofsError> {
+    check_proof_message(message)?;
     // Project candidates under a short read guard.
     let candidates: Vec<ReserveCandidate> = {
         let state = ctx.ledger.read();
@@ -651,7 +789,7 @@ pub(crate) async fn get_reserve_proof<D: Rpc>(
     // entries (the verifier's fetch order is the positional map).
     let mut payload = Vec::with_capacity(4 + selected.len() * LOCATOR_BYTES + proof_bytes.len());
     let count = u32::try_from(selected.len())
-        .expect("selection is capped at MAX_RESERVE_PROOF_LOCATORS (4096) which fits u32");
+        .expect("selection is capped at MAX_RESERVE_PROOF_LOCATORS, which fits u32");
     payload.extend_from_slice(&count.to_le_bytes());
     for c in &selected {
         payload.extend_from_slice(&c.txid);
@@ -660,7 +798,7 @@ pub(crate) async fn get_reserve_proof<D: Rpc>(
     payload.extend_from_slice(&proof_bytes);
 
     Ok(GeneratedReserveProof {
-        proof: encode_blob(HRP_RESERVE_PROOF, &payload)?,
+        proof: RESERVE_PROOF_ARMOR.encode(&payload)?,
         total,
         output_count: selected.len(),
     })
@@ -723,7 +861,7 @@ fn select_reserve_outputs(
 
 // ── Wallet-less check workflows ──────────────────────────────────────
 
-/// WALLET-LESS verification of a `shekyltxproof` string against the
+/// WALLET-LESS verification of a `shekyltxproof1.` string against the
 /// chain (contract `CheckTxProofParams`). `rpc` is the verifier's
 /// daemon; no wallet state is touched.
 pub async fn check_tx_proof<R: Rpc>(
@@ -733,7 +871,8 @@ pub async fn check_tx_proof<R: Rpc>(
     message: &str,
     proof: &str,
 ) -> Result<CheckedTxProof, ProofsError> {
-    let payload = decode_proof_payload(proof, HRP_TX_PROOF)?;
+    check_proof_message(message)?;
+    let payload = decode_proof_payload(proof, ProofKind::Tx)?;
     let (&direction_byte, proof_bytes) = payload
         .split_first()
         .ok_or_else(|| ProofsError::Malformed("empty tx-proof payload".into()))?;
@@ -822,7 +961,7 @@ fn sealed_tx_verdict(
     }
 }
 
-/// WALLET-LESS verification of a `shekylreserveproof` string (contract
+/// WALLET-LESS verification of a `shekylreserveproof1.` string (contract
 /// `CheckReserveProofParams`). Size caps are enforced before any daemon
 /// traffic; the spent-set query forwards the proof's key images to the
 /// verifier's daemon (the standard remote-daemon caveat).
@@ -832,7 +971,8 @@ pub async fn check_reserve_proof<R: Rpc>(
     message: &str,
     proof: &str,
 ) -> Result<CheckedReserveProof, ProofsError> {
-    let payload = decode_proof_payload(proof, HRP_RESERVE_PROOF)?;
+    check_proof_message(message)?;
+    let payload = decode_proof_payload(proof, ProofKind::Reserve)?;
     let (locators, proof_bytes) = parse_reserve_locators(&payload)?;
 
     let chain = ProofChainView::open(rpc).await?;
@@ -948,24 +1088,83 @@ fn sealed_reserve_verdict(
 
 // ── Framing helpers ──────────────────────────────────────────────────
 
-/// Bech32m-decode a proof string (its one canonical spelling, which
-/// `decode_blob` alone accepts), pin the HRP, and enforce the decoded
-/// payload size cap before anything downstream runs.
-fn decode_proof_payload(proof: &str, expected_hrp: &str) -> Result<Vec<u8>, ProofsError> {
-    let (hrp, data) = decode_blob(proof)
-        .map_err(|e| ProofsError::Malformed(format!("bech32m decode failed: {e}")))?;
-    if hrp != expected_hrp {
-        return Err(ProofsError::Malformed(format!(
-            "wrong HRP '{hrp}', expected '{expected_hrp}'"
-        )));
+/// The two kinds of proof string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProofKind {
+    Tx,
+    Reserve,
+}
+
+impl ProofKind {
+    fn armor(self) -> Armor {
+        match self {
+            Self::Tx => TX_PROOF_ARMOR,
+            Self::Reserve => RESERVE_PROOF_ARMOR,
+        }
     }
-    if data.len() > MAX_DECODED_PROOF_BYTES {
-        return Err(ProofsError::Malformed(format!(
-            "decoded payload {} bytes exceeds the {MAX_DECODED_PROOF_BYTES}-byte cap",
-            data.len()
-        )));
+
+    fn other(self) -> Self {
+        match self {
+            Self::Tx => Self::Reserve,
+            Self::Reserve => Self::Tx,
+        }
     }
-    Ok(data)
+
+    /// What the kind is called where a user reads it.
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Tx => "payment proof",
+            Self::Reserve => "reserve proof",
+        }
+    }
+}
+
+/// Read a proof string of `kind`: its prefix, its length (before any
+/// decoding, against the kind's cap), its base64url and its checksum.
+fn decode_proof_payload(proof: &str, kind: ProofKind) -> Result<Vec<u8>, ProofsError> {
+    let armor = kind.armor();
+    let malformed = |why: String| ProofsError::Malformed(why);
+    let unarmored = armor.decode(proof).map_err(|e| match e {
+        ArmorError::MissingPrefix if proof.trim().starts_with(kind.other().armor().prefix()) => {
+            malformed(format!(
+                "this is a {}, not a {}",
+                kind.other().noun(),
+                kind.noun()
+            ))
+        }
+        ArmorError::MissingPrefix => malformed(format!(
+            "not a {}: it does not start with {}",
+            kind.noun(),
+            armor.prefix()
+        )),
+        ArmorError::OverCeiling => malformed(format!(
+            "longer than the largest {} ({} characters)",
+            kind.noun(),
+            armor.max_armored_len()
+        )),
+        other => malformed(format!("not a {}: {other}", kind.noun())),
+    })?;
+    unarmored.into_payload().map_err(|e| match e {
+        ArmorError::Damaged => ProofsError::Damaged,
+        other => malformed(format!("not a {}: {other}", kind.noun())),
+    })
+}
+
+/// Refuse a message longer than [`MAX_PROOF_MESSAGE_BYTES`]. Each of the
+/// four workflows calls it; a server checking its parameters before it
+/// waits on anything calls it too, so the refusal has one text.
+///
+/// # Errors
+///
+/// [`ProofsError::MessageTooLong`].
+pub fn check_proof_message(message: &str) -> Result<(), ProofsError> {
+    if message.len() > MAX_PROOF_MESSAGE_BYTES {
+        return Err(ProofsError::MessageTooLong {
+            len: message.len(),
+            max: MAX_PROOF_MESSAGE_BYTES,
+        });
+    }
+    Ok(())
 }
 
 /// One reserve-proof locator: `(txid, vout_index)`.

@@ -567,9 +567,11 @@ pub fn run(
             ResolvedCommand::GetTxProof {
                 txid,
                 address,
+                path,
                 message,
             } => {
-                let result = proofs::cmd_get_tx_proof(&rpc, &txid, &address, message.as_deref());
+                let result =
+                    proofs::cmd_get_tx_proof(&rpc, &txid, &address, &path, message.as_deref());
                 let disclosure = result.as_ref().ok().and_then(proofs::tx_proof_disclosure);
                 let ok = present(
                     &presentation,
@@ -585,16 +587,20 @@ pub fn run(
             ResolvedCommand::CheckTxProof {
                 txid,
                 address,
-                proof,
+                path,
                 message,
             } => present(
                 &presentation,
                 "check payment",
-                proofs::cmd_check_tx_proof(&rpc, &txid, &address, &proof, message.as_deref()),
+                proofs::cmd_check_tx_proof(&rpc, &txid, &address, &path, message.as_deref()),
                 proofs::show_tx_check,
             ),
-            ResolvedCommand::GetReserveProof { amount, message } => {
-                let result = proofs::cmd_get_reserve_proof(&rpc, amount, message.as_deref());
+            ResolvedCommand::GetReserveProof {
+                amount,
+                path,
+                message,
+            } => {
+                let result = proofs::cmd_get_reserve_proof(&rpc, amount, &path, message.as_deref());
                 let ok = present(
                     &presentation,
                     "prove reserve",
@@ -608,12 +614,12 @@ pub fn run(
             }
             ResolvedCommand::CheckReserveProof {
                 address,
-                proof,
+                path,
                 message,
             } => present(
                 &presentation,
                 "check reserve",
-                proofs::cmd_check_reserve_proof(&rpc, &address, &proof, message.as_deref()),
+                proofs::cmd_check_reserve_proof(&rpc, &address, &path, message.as_deref()),
                 proofs::show_reserve_check,
             ),
 

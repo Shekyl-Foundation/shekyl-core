@@ -92,6 +92,7 @@ pub(crate) async fn get_tx_proof(
 ) -> Result<Value, WalletRpcError> {
     let p: GetTxProofParams = parse_required_object(params, "get_tx_proof")?;
     let txid = parse_txid(&p.txid)?;
+    proofs::check_proof_message(&p.message)?;
     // The address is the request's own: refused for its shape before the
     // gate, whatever the wallet's state.
     let network = tenants.lock().await.network;
@@ -117,6 +118,7 @@ pub(crate) async fn get_reserve_proof(
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: GetReserveProofParams = parse_optional_object(params, "get_reserve_proof")?;
+    proofs::check_proof_message(&p.message)?;
     let amount = p.amount.map(AtomicUnitsString::to_atomic_units);
     // `amount = "0"` is a caller error, not a reserve question: a zero
     // bound selects no outputs and proves nothing (omit `amount` to

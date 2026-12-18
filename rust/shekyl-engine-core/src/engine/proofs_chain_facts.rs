@@ -159,8 +159,8 @@ pub(crate) async fn fetch_proof_tx<R: Rpc>(
 /// Fetch the pruned bodies of `txids` (unique, in first-seen order) in
 /// batched `tx_list` calls of [`TXS_PER_REQUEST`] ids — the daemon's cap
 /// for a caller that is not the host — rather than one round trip per
-/// txid (a 4096-locator reserve proof would otherwise cost up to 4096
-/// sequential daemon calls). Returns the bound bodies positionally
+/// txid (a reserve proof at the locator cap would otherwise cost thousands
+/// of sequential daemon calls). Returns the bound bodies positionally
 /// aligned with `txids`.
 ///
 /// Error semantics match [`fetch_proof_tx`] with one deliberate

@@ -368,7 +368,9 @@ struct Meta {
     parent: Option<CommandId>,
     /// The node runs when no further word is present (`wallet`, `stake`).
     bare: bool,
-    /// The line carries a seed, a proof, or a signature.
+    /// The line carries a seed or a signature, or is a `check` whose path
+    /// a proof pasted out of habit would take: kept out of the history
+    /// even when refused.
     omit_history: bool,
     flags: &'static [Flag],
 }
@@ -656,15 +658,19 @@ fn meta(id: CommandId) -> Meta {
         Prove => interior("prove", "prove", None),
         ProvePayment => child(
             "payment",
-            "prove payment <txid> <address> [message...]",
+            "prove payment <txid> <address> <path> [message...]",
             Prove,
         ),
-        ProveReserve => child("reserve", "prove reserve [amount] [message...]", Prove),
+        ProveReserve => child(
+            "reserve",
+            "prove reserve [amount] <path> [message...]",
+            Prove,
+        ),
         Check => interior("check", "check", None),
         CheckPayment => Meta {
             word: "payment",
             synonyms: &[],
-            usage: "check payment <txid> <address> <proof> [message...]",
+            usage: "check payment <txid> <address> <path> [message...]",
             parent: Some(Check),
             bare: false,
             omit_history: true,
@@ -673,7 +679,7 @@ fn meta(id: CommandId) -> Meta {
         CheckReserve => Meta {
             word: "reserve",
             synonyms: &[],
-            usage: "check reserve <address> <proof> [message...]",
+            usage: "check reserve <address> <path> [message...]",
             parent: Some(Check),
             bare: false,
             omit_history: true,
