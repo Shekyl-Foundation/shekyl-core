@@ -165,13 +165,15 @@ impl SyncedChainFacts {
 
     /// The daemon's block **count** — one more than the newest block's height.
     ///
-    /// Exists for one caller: `daemon_claimed_tip`, which returns this
-    /// [`ChainCount`] as the dispatch clock. The number is the Phase 1 pin
-    /// (a 3-block chain reports 3); flipping to [`Self::tip`] would move
-    /// every stamp down by one block. Prefer [`Self::tip`] when the
-    /// consumer wants an ordinal — a consumer that wants a height and
-    /// reaches for this is reintroducing the confusion the type exists to
-    /// prevent.
+    /// For a consumer that compares counts: the dispatch clock
+    /// (`daemon_claimed_tip`), a proof's gather against its witness, and
+    /// the sync leg's catch-up gate, which compares this count with the
+    /// wallet's scanned count and takes its tip only from synchronized
+    /// facts (WSS-Q14). The number is the Phase 1 pin (a 3-block chain
+    /// reports 3); flipping to [`Self::tip`] would move every stamp down by
+    /// one block. Prefer [`Self::tip`] when the consumer wants an ordinal —
+    /// a consumer that wants a height and reaches for this is
+    /// reintroducing the confusion the type exists to prevent.
     pub(crate) fn chain_height(&self) -> ChainCount {
         self.chain_height
     }

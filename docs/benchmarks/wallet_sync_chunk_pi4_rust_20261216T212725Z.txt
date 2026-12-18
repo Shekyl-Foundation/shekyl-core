@@ -1,0 +1,82 @@
+# Wallet sync chunk costs on the floor device: what each 100-block chunk of the sync leg's pass costs (ENGINE_CADENCE_DRIVER.md §3 leg 7, "Chunks")
+# captured_utc=20261216T212725Z to 20261216T235402Z; both catch-ups ran in the last three minutes
+# host=<floor-device>  kernel=7.0.0-1024-raspi aarch64
+# device_row: Raspberry Pi 4 Model B Rev 1.4, Cortex-A72 x4 at 1.8 GHz maximum, 8 GB, Ubuntu 26.04.1 LTS, USB3 SSD
+# git_rev=34848d5bf51129718aa14367d85324d950ee54c0 (#1875)
+# rustc=rustc 1.97.1 (8bab26f4f 2026-07-14), the workspace pin; release binaries (cargo xtask build) and a release test binary
+# governor=ondemand
+# node: the device's own shekyld stopped for the whole run
+# logins_during_run: none. No package or firmware service ran during the catch-ups
+# run: SHEKYLD_BIN / SHEKYL_WALLET_RPC_BIN set; cargo test --release -p shekyl-engine-core --lib -- --ignored --exact --test-threads 1 --nocapture engine::regtest_e2e::sync_floor::sync_floor_chunk_costs
+# chain: 3001 regtest blocks holding coinbase transactions only. floor-large is paid by every mined block (3000 transfers); floor-small owns none
+# phases: scan = fetch and scan; ingest = the curve tree's fold; merge = the ledger; save = the whole state file rewritten
+# reading: the save is 2.4 % of the large wallet's phases and nothing measurable of the small one's, so the save does not dominate. A full chunk takes 2.0 to 2.5 s (small) and 2.5 to 3.3 s (large)
+# bytes written: the state file ends at 4 003 750 bytes (large) and 26 066 (small). Derived, not read: at 1 326 bytes a transfer, 31 whole-file saves write about 66 MB (large) and 0.8 MB (small)
+# limits: the save grows with the wallet's transfers (4 ms at 100, 124 ms at 3000), so at about 70 000 transfers, extrapolated, it would cost as much as the rest of a chunk. Blocks full of spends were not measured; their chunks take longer
+SYNC-FLOOR-CHAIN blocks=3001 mined_in_s=8630.3
+SYNC-FLOOR wallet=floor-small chunk=0 blocks=100 transfers=0 scan_ms=282 ingest_ms=1868 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=1 blocks=100 transfers=0 scan_ms=280 ingest_ms=1730 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=2 blocks=100 transfers=0 scan_ms=282 ingest_ms=1790 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=3 blocks=100 transfers=0 scan_ms=282 ingest_ms=1957 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=4 blocks=100 transfers=0 scan_ms=284 ingest_ms=1885 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=5 blocks=100 transfers=0 scan_ms=276 ingest_ms=2005 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=6 blocks=100 transfers=0 scan_ms=285 ingest_ms=2124 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=7 blocks=100 transfers=0 scan_ms=273 ingest_ms=1885 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=8 blocks=100 transfers=0 scan_ms=281 ingest_ms=1883 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=9 blocks=100 transfers=0 scan_ms=273 ingest_ms=1939 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=10 blocks=100 transfers=0 scan_ms=282 ingest_ms=1967 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=11 blocks=100 transfers=0 scan_ms=280 ingest_ms=2109 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=12 blocks=100 transfers=0 scan_ms=279 ingest_ms=2097 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=13 blocks=100 transfers=0 scan_ms=286 ingest_ms=2174 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=14 blocks=100 transfers=0 scan_ms=288 ingest_ms=2010 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=15 blocks=100 transfers=0 scan_ms=279 ingest_ms=1839 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=16 blocks=100 transfers=0 scan_ms=273 ingest_ms=1994 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=17 blocks=100 transfers=0 scan_ms=277 ingest_ms=2074 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=18 blocks=100 transfers=0 scan_ms=280 ingest_ms=2059 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=19 blocks=100 transfers=0 scan_ms=281 ingest_ms=2207 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=20 blocks=100 transfers=0 scan_ms=283 ingest_ms=2216 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=21 blocks=100 transfers=0 scan_ms=280 ingest_ms=1893 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=22 blocks=100 transfers=0 scan_ms=284 ingest_ms=2015 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=23 blocks=100 transfers=0 scan_ms=277 ingest_ms=1959 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=24 blocks=100 transfers=0 scan_ms=277 ingest_ms=2081 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=25 blocks=100 transfers=0 scan_ms=285 ingest_ms=2182 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=26 blocks=100 transfers=0 scan_ms=275 ingest_ms=2149 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=27 blocks=100 transfers=0 scan_ms=278 ingest_ms=2261 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=28 blocks=100 transfers=0 scan_ms=281 ingest_ms=1927 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=29 blocks=100 transfers=0 scan_ms=283 ingest_ms=1954 merge_ms=0 save_ms=0
+SYNC-FLOOR wallet=floor-small chunk=30 blocks=1 transfers=0 scan_ms=3 ingest_ms=22 merge_ms=0 save_ms=0
+SYNC-FLOOR-SUMMARY wallet=floor-small blocks=3001 chunks=31 caught_up_s=69.6 transfers=0 scan_ms_total=8409 ingest_ms_total=60255 merge_ms_total=0 save_ms_total=0 scan_ms_median=280 ingest_ms_median=1994 merge_ms_median=0 save_ms_median=0 save_ms_max=0 state_bytes_final=26066 state_bytes_max_sampled=26066 curvetree_bytes_final=4460544
+SYNC-FLOOR wallet=floor-large chunk=0 blocks=100 transfers=99 scan_ms=755 ingest_ms=1865 merge_ms=3 save_ms=4
+SYNC-FLOOR wallet=floor-large chunk=1 blocks=100 transfers=100 scan_ms=757 ingest_ms=1738 merge_ms=3 save_ms=8
+SYNC-FLOOR wallet=floor-large chunk=2 blocks=100 transfers=100 scan_ms=762 ingest_ms=1806 merge_ms=3 save_ms=13
+SYNC-FLOOR wallet=floor-large chunk=3 blocks=100 transfers=100 scan_ms=754 ingest_ms=1979 merge_ms=3 save_ms=18
+SYNC-FLOOR wallet=floor-large chunk=4 blocks=100 transfers=100 scan_ms=759 ingest_ms=1911 merge_ms=3 save_ms=23
+SYNC-FLOOR wallet=floor-large chunk=5 blocks=100 transfers=100 scan_ms=765 ingest_ms=2034 merge_ms=3 save_ms=28
+SYNC-FLOOR wallet=floor-large chunk=6 blocks=100 transfers=100 scan_ms=759 ingest_ms=2159 merge_ms=3 save_ms=32
+SYNC-FLOOR wallet=floor-large chunk=7 blocks=100 transfers=100 scan_ms=752 ingest_ms=1932 merge_ms=3 save_ms=37
+SYNC-FLOOR wallet=floor-large chunk=8 blocks=100 transfers=100 scan_ms=748 ingest_ms=1944 merge_ms=3 save_ms=42
+SYNC-FLOOR wallet=floor-large chunk=9 blocks=100 transfers=100 scan_ms=744 ingest_ms=2000 merge_ms=3 save_ms=45
+SYNC-FLOOR wallet=floor-large chunk=10 blocks=100 transfers=100 scan_ms=766 ingest_ms=2034 merge_ms=4 save_ms=49
+SYNC-FLOOR wallet=floor-large chunk=11 blocks=100 transfers=100 scan_ms=746 ingest_ms=2180 merge_ms=3 save_ms=54
+SYNC-FLOOR wallet=floor-large chunk=12 blocks=100 transfers=100 scan_ms=764 ingest_ms=2173 merge_ms=3 save_ms=55
+SYNC-FLOOR wallet=floor-large chunk=13 blocks=100 transfers=100 scan_ms=758 ingest_ms=2262 merge_ms=3 save_ms=61
+SYNC-FLOOR wallet=floor-large chunk=14 blocks=100 transfers=100 scan_ms=747 ingest_ms=2097 merge_ms=3 save_ms=68
+SYNC-FLOOR wallet=floor-large chunk=15 blocks=100 transfers=100 scan_ms=763 ingest_ms=1938 merge_ms=3 save_ms=72
+SYNC-FLOOR wallet=floor-large chunk=16 blocks=100 transfers=100 scan_ms=763 ingest_ms=2097 merge_ms=3 save_ms=75
+SYNC-FLOOR wallet=floor-large chunk=17 blocks=100 transfers=100 scan_ms=749 ingest_ms=2183 merge_ms=3 save_ms=80
+SYNC-FLOOR wallet=floor-large chunk=18 blocks=100 transfers=100 scan_ms=759 ingest_ms=2172 merge_ms=3 save_ms=83
+SYNC-FLOOR wallet=floor-large chunk=19 blocks=100 transfers=100 scan_ms=754 ingest_ms=2322 merge_ms=3 save_ms=88
+SYNC-FLOOR wallet=floor-large chunk=20 blocks=100 transfers=100 scan_ms=764 ingest_ms=2343 merge_ms=4 save_ms=91
+SYNC-FLOOR wallet=floor-large chunk=21 blocks=100 transfers=100 scan_ms=759 ingest_ms=2033 merge_ms=3 save_ms=98
+SYNC-FLOOR wallet=floor-large chunk=22 blocks=100 transfers=100 scan_ms=756 ingest_ms=2156 merge_ms=3 save_ms=101
+SYNC-FLOOR wallet=floor-large chunk=23 blocks=100 transfers=100 scan_ms=745 ingest_ms=2101 merge_ms=3 save_ms=104
+SYNC-FLOOR wallet=floor-large chunk=24 blocks=100 transfers=100 scan_ms=758 ingest_ms=2229 merge_ms=3 save_ms=106
+SYNC-FLOOR wallet=floor-large chunk=25 blocks=100 transfers=100 scan_ms=761 ingest_ms=2336 merge_ms=3 save_ms=117
+SYNC-FLOOR wallet=floor-large chunk=26 blocks=100 transfers=100 scan_ms=753 ingest_ms=2314 merge_ms=3 save_ms=116
+SYNC-FLOOR wallet=floor-large chunk=27 blocks=100 transfers=100 scan_ms=754 ingest_ms=2427 merge_ms=3 save_ms=122
+SYNC-FLOOR wallet=floor-large chunk=28 blocks=100 transfers=100 scan_ms=750 ingest_ms=2098 merge_ms=3 save_ms=131
+SYNC-FLOOR wallet=floor-large chunk=29 blocks=100 transfers=100 scan_ms=763 ingest_ms=2136 merge_ms=3 save_ms=124
+SYNC-FLOOR wallet=floor-large chunk=30 blocks=1 transfers=1 scan_ms=9 ingest_ms=92 merge_ms=0 save_ms=130
+SYNC-FLOOR-SUMMARY wallet=floor-large blocks=3001 chunks=31 caught_up_s=88.8 transfers=3000 scan_ms_total=22696 ingest_ms_total=63091 merge_ms_total=92 save_ms_total=2175 scan_ms_median=757 ingest_ms_median=2098 merge_ms_median=3 save_ms_median=72 save_ms_max=131 state_bytes_final=4003750 state_bytes_max_sampled=4003750 curvetree_bytes_final=6688768
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1389 filtered out; finished in 8796.47s
+rc=0

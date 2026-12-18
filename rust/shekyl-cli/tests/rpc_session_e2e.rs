@@ -147,20 +147,31 @@ fn send_lifecycle_errors_are_typed_end_to_end() {
     let dir = tempfile::tempdir().expect("tempdir");
     let rpc = host(dir.path());
 
+    // A recipient is checked before the wallet is, so the no-wallet call
+    // pays an address on the server's network: the wallet's own, taken
+    // before it is closed.
+    rpc.call("create_wallet", json!({ "name": "w", "password": "pw" }))
+        .expect("create_wallet");
+    let address = rpc.call("get_primary_address", json!({})).expect("address")["address"]
+        .as_str()
+        .expect("address string")
+        .to_owned();
+    rpc.call("close_wallet", json!({})).expect("close");
+
     // No wallet open: -29001 WalletNotOpen.
     let err = rpc
         .call(
             "build_pending_tx",
             json!({
-                "recipients": [{ "address": "skl1abc", "amount": "1" }],
+                "recipients": [{ "address": address, "amount": "1" }],
                 "priority": "standard",
             }),
         )
         .expect_err("no wallet open");
     assert_eq!(err.code(), Some(-29001), "typed WalletNotOpen, got {err}");
 
-    rpc.call("create_wallet", json!({ "name": "w", "password": "pw" }))
-        .expect("create_wallet");
+    rpc.call("open_wallet", json!({ "name": "w", "password": "pw" }))
+        .expect("open_wallet");
 
     // Invalid recipient: a typed refusal (allocated code), not a transport
     // error — the CLI flow discards/reports and never reaches submit.

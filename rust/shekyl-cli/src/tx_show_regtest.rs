@@ -631,22 +631,18 @@ impl Regtest {
             shekyl_engine_core::DaemonClient::verifying(rpc.clone(), regtest_expectation()),
         )
         .expect("create wallet");
-        let wallet = std::sync::Arc::new(tokio::sync::RwLock::new(wallet));
+        // Shared through the one wrap that starts the cadence driver: the
+        // sync leg is the wallet's only scanner.
+        let (wallet, cadence) = wallet.into_shared(&shekyl_engine_core::TorFile::discover());
 
         let mut held = None;
         for _ in 0..5 {
             rpc.call::<wire::DevBlockGenerate>(GenerateCount { count: Count(1) })
                 .await
                 .expect("generate one block");
-            shekyl_engine_core::Engine::start_refresh(
-                wallet.clone(),
-                shekyl_engine_core::RefreshOptions::default(),
-            )
-            .await
-            .expect("start refresh")
-            .join()
-            .await
-            .expect("refresh joins");
+            shekyl_engine_core::Engine::refresh_to_tip(&wallet)
+                .await
+                .expect("the wallet reaches the tip");
             let engine = wallet.read().await;
             let hashes: Vec<String> = engine
                 .ledger()
@@ -682,6 +678,7 @@ impl Regtest {
             genesis, held,
             "the genesis miner transaction is the unheld id; the wallet holds it"
         );
+        cadence.shutdown().await;
         drop(wallet);
         Found { held, genesis }
     }

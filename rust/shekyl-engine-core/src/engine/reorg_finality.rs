@@ -34,7 +34,8 @@ use super::error::{FinalityBreach, FinalityStop};
 /// disagreement is past finality.
 const _: () = assert!(REORG_HASH_WINDOW_BLOCKS == FINALITY_DEPTH_BLOCKS + 1);
 
-fn finality_depth() -> BlockCount {
+/// `W`: the deepest reorg this wallet follows.
+pub(super) fn finality_depth() -> BlockCount {
     BlockCount::from_raw(FINALITY_DEPTH_BLOCKS)
 }
 

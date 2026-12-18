@@ -48,11 +48,22 @@ fn test_state(auth: AuthConfig) -> Arc<AppState> {
 }
 
 fn lifecycle_state(dir: &TempDir) -> Arc<AppState> {
+    lifecycle_state_on(
+        dir,
+        &shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet),
+    )
+}
+
+/// A service on `node`.
+fn lifecycle_state_on(
+    dir: &TempDir,
+    node: &shekyl_rpc_transport::fake_owner::FakeOwner,
+) -> Arc<AppState> {
     Arc::new(AppState {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            node.daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
@@ -447,10 +458,21 @@ async fn p10_spawn_in_process_serves_get_version_over_the_verified_pipe() {
     );
 }
 
+/// A new wallet at the daemon's tip answers the queries: its height at the
+/// tip, zero legs, its address, no transfers, and the two
+/// `get_transfer_by_id` refusals. The
+/// wallet is restored at the tip of a daemon that serves no block, so the
+/// catch-up gate passes at once and the answers are the wallet's own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queries_balance_address_transfers_after_create() {
+async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
+    const NODE_COUNT: u64 = 30;
     let dir = TempDir::new().expect("tempdir");
-    let state = lifecycle_state(&dir);
+    let node = shekyl_rpc_transport::fake_owner::FakeOwner::holding(
+        Network::Stagenet,
+        NODE_COUNT,
+        shekyl_rpc_transport::fake_owner::ChainState::Synchronized,
+    );
+    let state = lifecycle_state_on(&dir, &node);
 
     let created = rpc(
         state.clone(),
@@ -458,7 +480,7 @@ async fn queries_balance_address_transfers_after_create() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "create_wallet",
-            "params": { "name": "q", "password": "pw" }
+            "params": { "name": "q-seed", "password": "pw" }
         }),
     )
     .await;
@@ -467,6 +489,42 @@ async fn queries_balance_address_transfers_after_create() {
         "{:?}",
         redact_create_wallet_response(&created)
     );
+    let mnemonic = created["result"]["mnemonic"]
+        .as_str()
+        .expect("a stagenet create returns its mnemonic")
+        .to_owned();
+    let closed = rpc(
+        state.clone(),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "close_wallet", "params": {} }),
+    )
+    .await;
+    assert!(closed.get("error").is_none(), "{closed}");
+    let restored = rpc(
+        state.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "restore_wallet",
+            "params": {
+                "name": "q",
+                "password": "pw",
+                "mnemonic": mnemonic,
+                "restore_height": NODE_COUNT,
+            }
+        }),
+    )
+    .await;
+    assert!(restored.get("error").is_none(), "{}", restored["error"]);
+
+    // Restored at the tip, the wallet is at the tip before any pass has
+    // scanned a block: get_height says what the gate counts, the restore
+    // height, not the blocks scanned. Red edit: report the scanned count.
+    let height = rpc(
+        state.clone(),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "get_height", "params": {} }),
+    )
+    .await;
+    assert_eq!(height["result"]["wallet_height"], NODE_COUNT, "{height}");
 
     let bal = rpc(
         state.clone(),
@@ -567,42 +625,6 @@ async fn queries_balance_address_transfers_after_create() {
     .await;
     assert_eq!(missing_send["error"]["code"], -29400, "{missing_send}");
 
-    // Unreachable daemon → get_height still succeeds, returning the local
-    // wallet height with daemon_height=null (an offline/syncing node must not
-    // hide the wallet's own status).
-    let height = rpc(
-        state.clone(),
-        json!({
-            "jsonrpc": "2.0",
-            "id": 8,
-            "method": "get_height",
-            "params": {}
-        }),
-    )
-    .await;
-    assert!(height.get("error").is_none(), "{height}");
-    assert!(
-        height["result"]["wallet_height"].is_i64(),
-        "wallet_height present: {height}"
-    );
-    assert!(
-        height["result"]["daemon_height"].is_null(),
-        "daemon_height null when daemon unreachable: {height}"
-    );
-
-    // Unreachable daemon → -29201 for refresh.
-    let refreshed = rpc(
-        state.clone(),
-        json!({
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "refresh",
-            "params": {}
-        }),
-    )
-    .await;
-    assert_eq!(refreshed["error"]["code"], -29201);
-
     // Discard unknown id is idempotent success (no open funds needed).
     let discarded = rpc(
         state.clone(),
@@ -632,12 +654,72 @@ async fn queries_balance_address_transfers_after_create() {
     .await;
     assert!(build.get("error").is_some(), "{build}");
     let code = build["error"]["code"].as_i64().unwrap();
-    // Unreachable daemon → fee estimation fails (-29102); bad address
+    // The node serves no fee estimate (-29102); a bad address
     // may also surface as -29100 / invalid params / internal.
     assert!(
         code == -29100 || code == -29101 || code == -29102 || code == -32602 || code == -32603,
         "unexpected build error code {code}: {build}"
     );
+}
+
+/// A wallet whose daemon cannot be reached still says its own height, with
+/// the daemon's as null, and a refresh refuses at once with `-29201`
+/// rather than waiting on a node that is not there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreachable_daemon_leaves_get_height_and_refuses_refresh() {
+    let dir = TempDir::new().expect("tempdir");
+    let state = lifecycle_state(&dir);
+    let created = rpc(
+        state.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "create_wallet",
+            "params": { "name": "u", "password": "pw" }
+        }),
+    )
+    .await;
+    assert!(
+        created.get("error").is_none(),
+        "{:?}",
+        redact_create_wallet_response(&created)
+    );
+
+    // get_height still succeeds, returning the local wallet height with
+    // daemon_height=null (an offline node must not hide the wallet's own
+    // status).
+    let height = rpc(
+        state.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "get_height",
+            "params": {}
+        }),
+    )
+    .await;
+    assert!(height.get("error").is_none(), "{height}");
+    assert!(
+        height["result"]["wallet_height"].is_i64(),
+        "wallet_height present: {height}"
+    );
+    assert!(
+        height["result"]["daemon_height"].is_null(),
+        "daemon_height null when daemon unreachable: {height}"
+    );
+
+    // Unreachable daemon → -29201 for refresh.
+    let refreshed = rpc(
+        state,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "refresh",
+            "params": {}
+        }),
+    )
+    .await;
+    assert_eq!(refreshed["error"]["code"], -29201);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -999,15 +1081,17 @@ async fn close_wallet_racing_inflight_clone_does_not_evict() {
     .await;
     assert_eq!(closed["error"]["code"], -29020, "{closed}");
 
-    // ...but the wallet must remain open and operable (not evicted).
-    let bal = rpc(
+    // ...but the wallet must remain open and operable (not evicted). The
+    // probe is a read of the wallet's own: a chain-state read would meet
+    // the catch-up gate, and this service has no node.
+    let probe = rpc(
         state.clone(),
-        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_balance", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_primary_address", "params": {} }),
     )
     .await;
     assert!(
-        bal.get("error").is_none(),
-        "wallet was evicted by a failed close: {bal}"
+        probe.get("error").is_none(),
+        "wallet was evicted by a failed close: {probe}"
     );
 
     // Once the in-flight clone drops, close succeeds cleanly.
@@ -1084,12 +1168,14 @@ async fn open_during_inflight_close_is_refused_busy() {
         .await
         .tenant
         .restore_open(name, shared, pscan);
-    let bal = rpc(
+    // The probe is a read of the wallet's own: a chain-state read would
+    // meet the catch-up gate, and this service has no node.
+    let probe = rpc(
         state.clone(),
-        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_balance", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "get_primary_address", "params": {} }),
     )
     .await;
-    assert!(bal.get("error").is_none(), "restore failed: {bal}");
+    assert!(probe.get("error").is_none(), "restore failed: {probe}");
 }
 
 /// The browser boundary: a `text/plain` POST — what a web page can make a

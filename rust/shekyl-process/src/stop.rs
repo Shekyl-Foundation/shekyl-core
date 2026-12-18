@@ -49,6 +49,13 @@ use tokio::sync::watch;
 /// shell gives a program its interrupt ended.
 pub const EXIT_SECOND_STOP: i32 = 130;
 
+/// The exit status of a program a first stop ended once it had closed what
+/// it holds: the same 128 plus `SIGINT`. A host whose main thread is not
+/// waiting on the work the stop ended (`shekyl-cli` over its self-hosted
+/// wallet server) exits with it, and so does that server's watcher, so the
+/// status does not depend on which of them ends the process first.
+pub const EXIT_STOPPED: i32 = 130;
+
 /// A stop trigger the operating system delivers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trigger {
