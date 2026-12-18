@@ -30,7 +30,7 @@ use super::BodyStoreHandle;
 
 /// The production owner, over an ephemeral store. The pinner's tests erase
 /// through it, the same message the wallet sends.
-fn test_bodies() -> BodyStoreHandle {
+pub(in crate::engine::stake_engine) fn test_bodies() -> BodyStoreHandle {
     BodyStoreHandle::spawn(
         BodyStore::open_ephemeral(StoreKey::from_bytes([0x5a; 32])).expect("ephemeral body store"),
     )
@@ -40,7 +40,7 @@ fn test_bodies() -> BodyStoreHandle {
 /// `json_rpc_call` envelope (only the transport is canned, so the decode
 /// this pinner depends on runs unmocked).
 #[derive(Clone)]
-struct ClaimSourceDaemon(Arc<serde_json::Value>);
+pub(in crate::engine::stake_engine) struct ClaimSourceDaemon(Arc<serde_json::Value>);
 
 impl Rpc for ClaimSourceDaemon {
     fn get_block_hash(
@@ -94,15 +94,52 @@ impl Rpc for ClaimSourceDaemon {
 // can call.
 impl WalletChainReader for ClaimSourceDaemon {}
 
+/// A [`ClaimSourceDaemon`] whose record a test replaces while a host reads
+/// it: the bond a running persona waits for is mined.
+#[derive(Clone)]
+pub(in crate::engine::stake_engine) struct ReplacedDaemon(Arc<std::sync::Mutex<ClaimSourceDaemon>>);
+
+impl ReplacedDaemon {
+    pub(in crate::engine::stake_engine) fn new(first: ClaimSourceDaemon) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(first)))
+    }
+
+    pub(in crate::engine::stake_engine) fn replace(&self, next: ClaimSourceDaemon) {
+        *self.0.lock().expect("the daemon answering now") = next;
+    }
+}
+
+impl Rpc for ReplacedDaemon {
+    fn get_block_hash(
+        &self,
+        number: usize,
+    ) -> impl Send + std::future::Future<Output = Result<shekyl_types::BlockHash, RpcError>> {
+        async move { Ok(test_block_hash_at(number as u64)) }
+    }
+
+    fn post(
+        &self,
+        body: Vec<u8>,
+    ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
+        let now = self.0.lock().expect("the daemon answering now").clone();
+        async move { now.post(body).await }
+    }
+}
+
+impl WalletChainReader for ReplacedDaemon {}
+
 /// A claim-source reply at `chain_height`, holding `shard_ids` (or no
 /// bond record at all when `shard_ids` is `None`).
-fn daemon(chain_height: u64, shard_ids: Option<Vec<u64>>) -> ClaimSourceDaemon {
+pub(in crate::engine::stake_engine) fn daemon(
+    chain_height: u64,
+    shard_ids: Option<Vec<u64>>,
+) -> ClaimSourceDaemon {
     daemon_of_kind(chain_height, shard_ids, HoldingsKind::ShardSetCompact)
 }
 
 /// The same reply with the holdings **kind** chosen, so the two empties —
 /// an empty `ShardSetCompact` and a `CompleteTree` — are both reachable.
-fn daemon_of_kind(
+pub(in crate::engine::stake_engine) fn daemon_of_kind(
     chain_height: u64,
     shard_ids: Option<Vec<u64>>,
     kind: HoldingsKind,
@@ -130,7 +167,7 @@ fn daemon_of_kind(
     })))
 }
 
-fn handle() -> (tempfile::TempDir, CurveTreeHandle) {
+pub(in crate::engine::stake_engine) fn handle() -> (tempfile::TempDir, CurveTreeHandle) {
     let dir = tempfile::tempdir().expect("tempdir");
     let client = CurveTreeClient::open(dir.path().join("curve_tree.redb"))
         .expect("open fresh curve-tree client");
@@ -236,12 +273,13 @@ async fn the_report_is_derived_from_the_connected_record() {
     );
 }
 
-/// No bond record is a persona that owes nothing — not a failure, and not
-/// a serve-set the host has to guess at. It must still report a height,
+/// No bond record is a persona that owes nothing — not a failure, not an
+/// empty shard list (a market bond's), and not a serve-set the host has to
+/// guess at. It must still report a height,
 /// so a wallet that has not bonded yet keeps a witness that describes
 /// reality instead of failing every refresh forever.
 #[tokio::test]
-async fn an_released_persona_reports_the_empty_set_rather_than_failing() {
+async fn a_persona_with_no_bond_reports_no_bond_rather_than_failing() {
     let (_dir, curve_tree) = handle();
     let pinner =
         EngineServeSetPinner::new(curve_tree, daemon(30_001, None), [7; 32], test_bodies());
@@ -251,15 +289,11 @@ async fn an_released_persona_reports_the_empty_set_rather_than_failing() {
         .await
         .expect("no bond is not an error");
 
-    let shekyl_p_host::ReportedSet::ShardList {
-        shard_ids,
-        outcomes,
-    } = report.set
-    else {
-        panic!("a released persona reports the (empty) list arm");
-    };
-    assert!(shard_ids.is_empty());
-    assert!(outcomes.is_empty());
+    assert!(
+        matches!(report.set, shekyl_p_host::ReportedSet::NoBond),
+        "{:?}",
+        report.set
+    );
     assert_eq!(report.as_of_height, BlockHeight::from_raw(30_000));
 }
 
@@ -726,6 +760,39 @@ async fn the_same_climb_synchronized_still_releases_at_the_second_epoch_open() {
         bodies.open_for_test(ShardId::from_raw(1)).await.is_some(),
         "the owed shard's body row stays"
     );
+}
+
+/// **What an ended bond left pinned is released with no bond to report.**
+/// The record is gone, so every pin is absent from it; they go at the second
+/// consecutive epoch open, as a departed shard's do under a live record. Red
+/// edit: drop the release from `report_no_bond`.
+#[tokio::test]
+async fn the_pins_of_an_ended_bond_are_released_with_no_bond_to_report() {
+    let (_dir, curve_tree) = handle();
+    let rpc = ReplacedDaemon::new(daemon(1_001, None));
+    let pinner = EngineServeSetPinner::new(curve_tree, rpc.clone(), [7; 32], test_bodies());
+    pinner
+        .curve_tree
+        .pin_serve_set(vec![1, 9], Vec::new())
+        .await
+        .expect("seed pins");
+    *pinner.last_pinned.lock().expect("pin view") = vec![1, 9];
+
+    let steps: [(u64, &[u64]); 3] = [(1_001, &[1, 9]), (10_001, &[1, 9]), (20_001, &[])];
+    for (chain_count, expected) in steps {
+        rpc.replace(daemon(chain_count, None));
+        let report = pinner.pin_serve_set().await.expect("refresh");
+        assert!(
+            matches!(report.set, shekyl_p_host::ReportedSet::NoBond),
+            "{:?}",
+            report.set
+        );
+        assert_eq!(
+            pins_in_store(&pinner.curve_tree).await,
+            expected,
+            "at count {chain_count}"
+        );
+    }
 }
 
 /// **A `CompleteTree` epoch is observed, not skipped.** Shard 9 is
