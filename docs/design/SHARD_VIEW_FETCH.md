@@ -210,16 +210,17 @@ node's own), `missing` (404), `refused` (400), `faulted` (503), `unsigned`,
 the chain records). The message says the same in plain words.
 
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
-The persona's id, its onion address and the time of an attempt never cross.
+The persona's id, its onion address and the time of an attempt never cross,
+because the caller has no use for them: it acts on the state and the
+outcomes, and minimal disclosure keeps the rest in the log.
 The log line for each attempt is written at `info` under the `archival`
 subsystem, and the base level is `warn`, so an operator turns it on with
 `log-category = { archival = "info" }`, without a restart.
-A named persona's history of being online, collected by repeated calls
-through any public view route, can be correlated over time with the
-Principal behind it. One residual stands: when a shard has a single holder,
-the bond records say who that is, so an outcome for that shard is an outcome
-for that persona. The records also publish its endpoint, and whoever reads
-them can dial it, so the outcome tells that reader nothing a dial would not.
+When a shard has a single holder, the bond records say who that is, so an
+outcome for that shard is an outcome for that persona. That is accepted and
+nothing is built for it (Rick, 2026-12-17): the records also publish the
+persona's endpoint, so an outcome tells its reader nothing a direct dial
+would not.
 
 The cache key is the close block's hash alone —
 `close_height` is a function of the shard under one chain, so the pair adds

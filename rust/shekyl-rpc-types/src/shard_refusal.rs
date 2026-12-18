@@ -15,10 +15,9 @@
 //! **What a failed fetch may say.** How many holders were tried, how many
 //! attempts that took, and how each attempt ended, in dial order. Never who:
 //! a persona's id, its onion address and the time of an attempt stay in the
-//! daemon's log. A named persona's history of being online, collected by
-//! asking again and again through any view route, can be correlated with
-//! the person behind it. [`FetchFailed`] holds no field one could travel in,
-//! and an [`AttemptOutcome`] carries no text from the failure it names.
+//! daemon's log, because the caller has no use for them (`SF-D12`, minimal
+//! disclosure). [`FetchFailed`] holds no field one could travel in, and an
+//! [`AttemptOutcome`] carries no text from the failure it names.
 
 use crate::errors::Diagnostic;
 use crate::kinds::Height;
@@ -53,7 +52,9 @@ pub enum AttemptOutcome {
     TorDown,
     /// The holder answered that it does not have the shard (404).
     Missing,
-    /// The holder refused the request as invalid (400).
+    /// The holder refused the request as invalid (400). From this daemon's
+    /// own client that means the anchor height it sent lies outside the
+    /// holder's window: our chain and the holder's are out of step.
     Refused,
     /// The holder answered that it cannot serve right now (503).
     Faulted,
@@ -116,7 +117,7 @@ impl AttemptOutcome {
             Self::CutShort => "the connection was cut",
             Self::TorDown => "this node's Tor was not running",
             Self::Missing => "did not have the shard",
-            Self::Refused => "refused the request",
+            Self::Refused => "refused the request (our chain and its chain disagree)",
             Self::Faulted => "had a fault of its own",
             Self::Unsigned => "would not sign for the shard",
             Self::Malformed => "sent a reply that could not be read",
@@ -502,7 +503,7 @@ mod tests {
         let one = FetchFailed::new(1, vec![AttemptOutcome::Refused]).unwrap();
         assert_eq!(
             one.summary(),
-            "1 holder tried in 1 attempt: refused the request"
+            "1 holder tried in 1 attempt: refused the request (our chain and its chain disagree)"
         );
     }
 }
