@@ -532,7 +532,9 @@ mod tests {
         w.inflight[0][1] = 1;
         w.wallet = Some(crate::market_entry::Wallet::new(
             vec![Some(0), Some(0), None],
-            Some(1),
+            crate::market_entry::EntryPolicy::Wallet,
+            crate::market_entry::Timing::Sequential,
+            1,
         ));
         let mut eval = evaluate(&w, &production(1.), 0.);
         eval.close_market_prices(&mut w);
