@@ -202,21 +202,26 @@ fn a_stopped_install_names_the_removal_on_its_network() {
             undone: false,
             left: Vec::new(),
         };
-        assert!(stopped(network, &installed_already).ends_with(&remove));
+        assert!(
+            stopped(network, &installed_already, Command::ServiceDaemonRemove).ends_with(&remove)
+        );
         let left = Failed {
             refusal: Refusal::NotElevated,
             report: Report::default(),
             undone: true,
             left: vec!["the service shekyld-testnet".to_owned()],
         };
-        assert!(stopped(network, &left).ends_with(&remove));
+        assert!(stopped(network, &left, Command::ServiceDaemonRemove).ends_with(&remove));
         let undone = Failed {
             refusal: Refusal::NotElevated,
             report: Report::default(),
             undone: true,
             left: Vec::new(),
         };
-        assert_eq!(stopped(network, &undone), undone.to_string());
+        assert_eq!(
+            stopped(network, &undone, Command::ServiceDaemonRemove),
+            undone.to_string()
+        );
     }
 }
 
@@ -333,12 +338,120 @@ fn a_removal_that_ended_the_node_says_so() {
     assert!(gone.contains("went too"), "{gone}");
 }
 
+fn tunnel_plan() -> Plan {
+    Plan::tunnel(
+        Network::Testnet,
+        PathBuf::from(r"C:\Program Files\Shekyl\shekyl-rpc-tunnel.exe"),
+        PathBuf::from(r"C:\ProgramData\shekyl-tunnel"),
+    )
+}
+
+/// The tunnel's install says its fingerprint and every step left, each on a
+/// line of its own and whole, its network named, since two of them are run
+/// on the node's computer. Red edit: drop the network from a command, and
+/// the operator enrolls the tunnel on mainnet's node.
+#[test]
+fn an_installed_tunnel_says_each_step_left() {
+    let config_file = PathBuf::from(r"C:\ProgramData\shekyl-tunnel\shekyl-rpc-tunnel-testnet.toml");
+    for network in Network::ALL {
+        let ended = tunnel_installed(
+            network,
+            &tunnel_plan(),
+            &config_file,
+            Ok((Report::default(), ENROLLEE.to_owned())),
+        );
+        assert_eq!(ended.status, 0);
+        let said = ended.result.unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines.len(), 5, "{said}");
+        assert!(
+            lines[0].contains("the service shekyl-rpc-tunnel, and is stopped")
+                && lines[0].contains(ENROLLEE),
+            "{said}"
+        );
+        assert!(
+            lines[1].ends_with(
+                &Command::ClientAddFor {
+                    fingerprint: ENROLLEE,
+                    ceiling: Ceiling::Chosen
+                }
+                .invocation(network)
+            ),
+            "{said}"
+        );
+        assert!(
+            lines[2].contains(&format!("`{}`", Command::BundleShow.invocation(network))),
+            "{said}"
+        );
+        assert!(
+            lines[3].contains(&config_file.display().to_string()),
+            "{said}"
+        );
+        assert!(
+            lines[4].ends_with("Start-Service shekyl-rpc-tunnel"),
+            "{said}"
+        );
+    }
+}
+
+/// A tunnel's install that stopped over one already installed names the
+/// tunnel's removal, never the node's.
+#[test]
+fn a_stopped_tunnel_install_names_the_tunnels_removal() {
+    let ended = tunnel_installed(
+        Network::Testnet,
+        &tunnel_plan(),
+        &config_file(),
+        Err(Box::new(Failed {
+            refusal: Refusal::Installed("shekyl-rpc-tunnel".to_owned()),
+            report: Report::default(),
+            undone: false,
+            left: Vec::new(),
+        })),
+    );
+    assert_eq!(ended.status, EXIT_FAILED);
+    assert_eq!(code(&ended).as_deref(), Some("service.installed"));
+    let said = ended.result.unwrap_err().message;
+    assert!(
+        said.ends_with(&Command::ServiceTunnelRemove.invocation(Network::Testnet)),
+        "{said}"
+    );
+}
+
+/// A tunnel's removal says whether its key went, and then that the node
+/// still enrolls it: a key deleted here is not revoked there.
+#[test]
+fn a_tunnels_removal_says_what_became_of_its_key() {
+    let said = |data, released| {
+        tunnel_removed(&tunnel_plan(), data, Ok(released))
+            .result
+            .unwrap()
+    };
+    let kept = said(false, Some(Released::Stopped));
+    assert!(
+        kept.ends_with("with its key and settings, was kept."),
+        "{kept}"
+    );
+    let gone = said(true, Some(Released::Ended));
+    assert!(gone.contains("its process was ended"), "{gone}");
+    assert!(
+        gone.ends_with("revoke its enrollment on the node."),
+        "{gone}"
+    );
+    assert!(said(true, None).starts_with("No service shekyl-rpc-tunnel was registered."));
+}
+
 /// Off Windows a service word is refused with its own code: the platform's
 /// package runs the node as a service.
 #[cfg(not(windows))]
 #[test]
 fn off_windows_a_service_word_is_refused() {
-    let ended = run(Network::Mainnet, &Service::DaemonRemove { data: false });
-    assert_eq!(ended.status, EXIT_FAILED);
-    assert_eq!(code(&ended).as_deref(), Some("service.platform"));
+    for word in [
+        Service::DaemonRemove { data: false },
+        Service::TunnelInstall,
+    ] {
+        let ended = run(Network::Mainnet, &word);
+        assert_eq!(ended.status, EXIT_FAILED);
+        assert_eq!(code(&ended).as_deref(), Some("service.platform"));
+    }
 }

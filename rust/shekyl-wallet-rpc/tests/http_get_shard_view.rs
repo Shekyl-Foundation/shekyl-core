@@ -25,6 +25,7 @@ use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
 use shekyl_rpc_types::kinds::{Count, Duration, Height, Integer, Size};
 use shekyl_rpc_types::method::RpcMethod;
 use shekyl_rpc_types::nullable::Nullable;
+use shekyl_rpc_types::shard_refusal::{AttemptOutcome, FetchFailed, ShardRefusal};
 use shekyl_rpc_types::wire;
 use shekyl_rpc_types::{
     genesis_hash_for, HashHex, CONSENSUS_CONSTANTS_DIGEST_HASH, CORE_RPC_VERSION,
@@ -137,6 +138,17 @@ async fn shard_view(node: &FakeOwner) -> Value {
     rpc(state, "get_shard_view", json!({ "shard_id": 7 })).await
 }
 
+/// The refusal the daemon's method sends.
+fn by_method(refusal: &ShardRefusal) -> String {
+    let message = refusal.message();
+    json!({"jsonrpc": "2.0", "id": 0, "error": {
+        "code": shekyl_rpc_types::errors::ErrorClass::RefusedByMethod.code(),
+        "message": message,
+        "data": refusal.diagnostic(),
+    }})
+    .to_string()
+}
+
 /// A refusal of `class` carrying the dotted `code` (RW-Q3).
 fn refusal(class: shekyl_rpc_types::errors::ErrorClass, code: &str, message: &str) -> String {
     json!({"jsonrpc": "2.0", "id": 0, "error": {
@@ -185,11 +197,11 @@ async fn a_served_shard_is_the_daemons_aggregate_in_the_contracts_names() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_shard_is_still_open_not_a_picture() {
-    let reply = shard_view(&fake_daemon(refusal(
-        shekyl_rpc_types::errors::ErrorClass::RefusedByMethod,
-        "shard.open",
-        "shard 7 is open",
-    )))
+    let reply = shard_view(&fake_daemon(by_method(&ShardRefusal::Open {
+        id: 7,
+        open: 7,
+        remaining: Some(1_000),
+    })))
     .await;
     let error = &reply["error"];
     assert_eq!(error["code"], -29534, "{reply}");
@@ -201,15 +213,35 @@ async fn an_open_shard_is_still_open_not_a_picture() {
     );
 }
 
+/// The three states a closed shard can be refused in reach the client as
+/// three codes, and the failed fetch with its whole account.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_miss_is_could_not_be_retrieved() {
-    let reply = shard_view(&fake_daemon(refusal(
-        shekyl_rpc_types::errors::ErrorClass::RefusedByMethod,
-        "shard.unavailable",
-        "no holder served shard 7",
-    )))
+async fn not_final_no_holder_and_a_failed_fetch_are_three_answers() {
+    let unfinal = shard_view(&fake_daemon(by_method(&ShardRefusal::Unfinal {
+        id: 7,
+        closing_height: Height(868),
+        final_height: Height(1_588),
+        height: Height(947),
+    })))
     .await;
-    assert_eq!(reply["error"]["code"], -29535, "{reply}");
+    assert_eq!(unfinal["error"]["code"], -29548, "{unfinal}");
+    assert_eq!(unfinal["error"]["data"]["final_height"], 1_588, "{unfinal}");
+
+    let unheld = shard_view(&fake_daemon(by_method(&ShardRefusal::Unheld { id: 7 }))).await;
+    assert_eq!(unheld["error"]["code"], -29549, "{unheld}");
+
+    let failed = FetchFailed::new(1, vec![AttemptOutcome::Timeout, AttemptOutcome::Missing])
+        .expect("one holder, two attempts");
+    let miss = shard_view(&fake_daemon(by_method(&ShardRefusal::Unavailable {
+        id: 7,
+        failed,
+    })))
+    .await;
+    assert_eq!(miss["error"]["code"], -29535, "{miss}");
+    let data = &miss["error"]["data"];
+    assert_eq!(data["holders"], 1, "{miss}");
+    assert_eq!(data["attempts"], 2, "{miss}");
+    assert_eq!(data["outcomes"], json!(["timeout", "missing"]), "{miss}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -226,12 +258,7 @@ async fn a_call_outside_the_grant_and_a_skeletonless_store_are_each_not_offered(
         "{restricted}"
     );
 
-    let tor_off = shard_view(&fake_daemon(refusal(
-        shekyl_rpc_types::errors::ErrorClass::RefusedByMethod,
-        "shard.tor-off",
-        "Tor is off",
-    )))
-    .await;
+    let tor_off = shard_view(&fake_daemon(by_method(&ShardRefusal::TorOff))).await;
     assert_eq!(tor_off["error"]["code"], -29536, "{tor_off}");
     assert_eq!(tor_off["error"]["data"]["cause"], "tor_off", "{tor_off}");
 }

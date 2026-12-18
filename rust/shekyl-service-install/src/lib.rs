@@ -3,8 +3,11 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Installs and removes the node as a Windows service (RT-W14,
-//! `docs/design/RPC_CHANNEL_RT_W14_PREFLIGHT.md` D2, D3).
+//! Installs and removes Shekyl's Windows services (RT-W14,
+//! `docs/design/RPC_CHANNEL_RT_W14_PREFLIGHT.md` D2, D3, D7): the node's,
+//! one per network, and the RPC tunnel's ([`tunnel`]), through the same
+//! steps. A [`Plan`] names the service; what only the node's has is its
+//! [`NodeParts`].
 //!
 //! An install runs in this order, refusing, never repairing, at each step:
 //! it refuses unless elevated, and refuses an install directory anyone but
@@ -15,7 +18,9 @@
 //! and reads every setting back; it creates the data home and the
 //! network's registry subkey with their final descriptors in the create
 //! call, and reads them back; then it starts the service and waits for
-//! `SERVICE_RUNNING`. Enrolling the installing person is `shekyl-cli`'s,
+//! `SERVICE_RUNNING`. The tunnel has no configuration yet when it is
+//! installed, so its install starts the service only to make its key and
+//! leaves it stopped. Enrolling the installing person is `shekyl-cli`'s,
 //! over the console pipe, once the service runs.
 //!
 //! A failure after the registration, a start that does not reach
@@ -41,10 +46,11 @@ use std::time::Duration;
 
 use shekyl_network::Network;
 
+pub mod tunnel;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{install, remove, set_failure_policy, start_to_end};
+pub use windows::{install, install_tunnel, remove, set_failure_policy, start_to_end};
 
 /// The privileges the service's token keeps, and no others (D2):
 /// traversing a directory it cannot list, which its data home's path needs.
@@ -295,8 +301,9 @@ pub fn other_starters(dacl: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// What one install or removal is about. [`Plan::daemon`] names the
-/// node's; a test names its own, so it never touches a real service.
+/// What one install or removal is about. [`Plan::daemon`] names a node's
+/// and [`Plan::tunnel`] the tunnel's; a test names its own, so it never
+/// touches a real service.
 #[derive(Clone, Debug)]
 pub struct Plan {
     /// The service's name, and its virtual account's.
@@ -305,18 +312,38 @@ pub struct Plan {
     pub display_name: String,
     /// The network the service runs.
     pub network: Network,
-    /// The node's executable.
+    /// The program the service runs.
     pub exe: PathBuf,
-    /// Tor, beside it, checked when it is there.
-    pub tor: PathBuf,
-    /// The data home's root.
-    pub root: PathBuf,
-    /// The network's data directory in it: the daemon's own default.
+    /// The service's own directory, which no other service can enter: a
+    /// node's network directory, or the tunnel's home. Its log is there.
     pub data_dir: PathBuf,
+    /// What a node's service has besides. `None` for the tunnel.
+    pub node: Option<NodeParts>,
+}
+
+/// What a node's service has that no other does: Tor beside its program, a
+/// root its networks share, and the registry subkey it publishes its
+/// rendezvous in.
+#[derive(Clone, Debug)]
+pub struct NodeParts {
+    /// Tor, beside the node's program, checked when it is there.
+    pub tor: PathBuf,
+    /// The data home's root, above every network's directory.
+    pub root: PathBuf,
     /// The key that holds one subkey per network.
     pub rendezvous_key: String,
     /// The key above it, created when missing.
     pub shekyl_key: String,
+    /// The network whose subkey this service writes.
+    network: Network,
+}
+
+impl NodeParts {
+    /// The network's rendezvous subkey.
+    #[must_use]
+    pub fn network_key(&self) -> String {
+        shekyl_rpc_rendezvous::network_key(&self.rendezvous_key, self.network)
+    }
 }
 
 impl Plan {
@@ -333,11 +360,30 @@ impl Plan {
             display_name: format!("Shekyl node ({})", network.name()),
             network,
             exe,
-            tor,
-            root,
             data_dir,
-            rendezvous_key: shekyl_rpc_rendezvous::RENDEZVOUS_KEY.to_owned(),
-            shekyl_key: SHEKYL_KEY.to_owned(),
+            node: Some(NodeParts {
+                tor,
+                root,
+                rendezvous_key: shekyl_rpc_rendezvous::RENDEZVOUS_KEY.to_owned(),
+                shekyl_key: SHEKYL_KEY.to_owned(),
+                network,
+            }),
+        }
+    }
+
+    /// The tunnel's service, for the node of `network`: `exe` is the
+    /// installed `shekyl-rpc-tunnel.exe` and `home` its directory
+    /// ([`tunnel::HOME`] in `%ProgramData%`). One per computer: its name
+    /// holds no network.
+    #[must_use]
+    pub fn tunnel(network: Network, exe: PathBuf, home: PathBuf) -> Self {
+        Self {
+            name: tunnel::SERVICE.to_owned(),
+            display_name: "Shekyl RPC tunnel".to_owned(),
+            network,
+            exe,
+            data_dir: home,
+            node: None,
         }
     }
 
@@ -350,7 +396,7 @@ impl Plan {
     /// The command line the service manager runs: the executable's path
     /// quoted (an unquoted path with a space in it is the classic service
     /// hijack), then `--service --network <n>` and nothing else, so the
-    /// daemon takes its default data directory and log file.
+    /// program takes its default paths, each in the service's directory.
     ///
     /// # Errors
     ///
@@ -370,21 +416,15 @@ impl Plan {
         ))
     }
 
-    /// The network's rendezvous subkey.
-    #[must_use]
-    pub fn network_key(&self) -> String {
-        shekyl_rpc_rendezvous::network_key(&self.rendezvous_key, self.network)
-    }
-
     /// Each path the service runs from, with what is judged on it: the
-    /// executable and Tor's, the directory holding each, and every
-    /// directory above them to the volume's root.
+    /// executable and, when `tor_present`, the node's Tor, the directory
+    /// holding each, and every directory above them to the volume's root.
     #[must_use]
     pub fn path_checks(&self, tor_present: bool) -> Vec<(PathBuf, Judged)> {
         let mut checks = Vec::new();
         let mut files = vec![self.exe.as_path()];
-        if tor_present {
-            files.push(self.tor.as_path());
+        if let Some(node) = self.node.as_ref().filter(|_| tor_present) {
+            files.push(node.tor.as_path());
         }
         for file in files {
             checks.push((file.to_path_buf(), Judged::File));
@@ -468,7 +508,7 @@ pub enum Goal<'a> {
     /// or a stall names `log_dir`, where the node's log of a failed start
     /// is.
     Running {
-        /// The network's data directory.
+        /// The service's directory.
         log_dir: &'a Path,
     },
     /// `SERVICE_STOPPED`, within this long: the node's teardown is bounded
@@ -478,11 +518,11 @@ pub enum Goal<'a> {
         within: Duration,
     },
     /// `SERVICE_STOPPED`, for as long as a start that ends by itself
-    /// reports progress: the console key's reset, which the service runs
-    /// and then stops (IG-Q88). Running is not its end. A stall names
-    /// `log_dir`.
+    /// reports progress: the console key's reset (IG-Q88) and the tunnel's
+    /// key creation, which the service runs and then stops. Running is not
+    /// its end. A stall names `log_dir`.
     Ended {
-        /// The network's data directory.
+        /// The service's directory.
         log_dir: &'a Path,
     },
 }
@@ -727,11 +767,11 @@ pub enum StartEnd {
 /// words a person acts on (rule 82).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// This platform installs the node as a service through its package.
+    /// This platform's services come with its package.
     NotWindows,
     /// The process is not elevated.
     NotElevated,
-    /// The node's executable is not where the install expects it.
+    /// The service's program is not where the install expects it.
     NoExecutable(PathBuf),
     /// A path the service runs from is unsafe.
     Path {
@@ -783,7 +823,15 @@ pub enum Refusal {
     Start {
         /// How the start ended.
         end: StartEnd,
-        /// The network's data directory, which holds the node's log.
+        /// The service's directory, which holds its log.
+        log_dir: PathBuf,
+    },
+    /// The tunnel's service ran to its end and left no fingerprint of its
+    /// key, or one that is not a fingerprint.
+    Key {
+        /// What was found in place of one.
+        found: String,
+        /// The service's directory, which holds its log.
         log_dir: PathBuf,
     },
     /// The service did not reach `SERVICE_STOPPED` during a removal.
@@ -809,6 +857,7 @@ impl Refusal {
             Self::Mismatch { .. } => "service.read-back",
             Self::Os { .. } => "service.os",
             Self::Start { .. } => "service.start",
+            Self::Key { .. } => "service.key",
             Self::Stop { .. } => "service.stop",
         }
     }
@@ -818,16 +867,17 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotWindows => f.write_str(
-                "On this platform the node runs as a service through its package: the \
-                 systemd unit on Linux, the rc.d script on FreeBSD, shekyld-install on macOS.",
+                "On this platform Shekyl's services come with its package: the systemd units \
+                 on Linux, the rc.d scripts on FreeBSD, and shekyld-install and \
+                 shekyl-rpc-tunnel-install on macOS.",
             ),
             Self::NotElevated => f.write_str(
-                "Installing or removing the node's service needs an administrator. Run this \
+                "Installing or removing a Shekyl service needs an administrator. Run this \
                  from a terminal opened with \"Run as administrator\".",
             ),
             Self::NoExecutable(path) => write!(
                 f,
-                "The node's program is not at {}. Run this shekyl-cli from the folder Shekyl \
+                "There is no program at {}. Run this shekyl-cli from the folder Shekyl \
                  is installed in.",
                 path.display()
             ),
@@ -871,23 +921,31 @@ impl fmt::Display for Refusal {
                         if *win32 == ERROR_SERVICE_SPECIFIC_ERROR {
                             write!(
                                 f,
-                                "The node stopped at its start, with its code {specific}."
+                                "The service stopped at its start, with its code {specific}."
                             )?;
                         } else {
-                            write!(f, "The node stopped at its start (Windows error {win32}).")?;
+                            write!(
+                                f,
+                                "The service stopped at its start (Windows error {win32})."
+                            )?;
                         }
                     }
                     StartEnd::Stalled { hint } => write!(
                         f,
-                        "The node's start made no progress for {} s.",
+                        "The service's start made no progress for {} s.",
                         hint.as_secs()
                     )?,
                     StartEnd::Ran => f.write_str(
-                        "The node started and ran, where this start was to end by itself.",
+                        "The service started and ran, where this start was to end by itself.",
                     )?,
                 }
                 write!(f, " Its log file in {} says why.", log_dir.display())
             }
+            Self::Key { found, log_dir } => write!(
+                f,
+                "The tunnel's key was not made: {found}. Its log file in {} says why.",
+                log_dir.display()
+            ),
             Self::Stop { within } => write!(
                 f,
                 "The service was still running after {} s, so it was not removed. \
@@ -975,7 +1033,7 @@ pub struct Writable {
 
 /// What a [`Writable`] means, said once before the paths it names.
 pub const WRITABLE_MEANS: &str = "Other accounts on this computer may be able to replace the \
-     programs the node's service runs, and run code as its account: each path below can be \
+     programs this service runs, and run code as its account: each path below can be \
      changed by the accounts named. Only administrators can write in Program Files.";
 
 /// The path and its writers; [`WRITABLE_MEANS`] says what that means.

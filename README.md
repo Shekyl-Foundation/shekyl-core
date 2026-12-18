@@ -248,8 +248,8 @@ from the `depends` system. What each is given is `rust/xtask/matrix.toml`.
 
 * Add `PATH="$PATH:$HOME/shekyl-core/build/bin"` to `.profile`
 
-* Run Shekyl with `shekyld` (foreground), or supervise it with systemd/
-  launchd/Task Scheduler for background operation. See
+* Run Shekyl with `shekyld` (foreground), or supervise it with systemd,
+  launchd or the Windows service manager for background operation. See
   `contrib/packaging/linux/shekyld@.service` for the systemd unit, one
   instance per network.
 
@@ -464,7 +464,7 @@ because it chooses the file. An annotated example of every file option is
 in [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
 To run in the background, use your platform's service manager (systemd,
-launchd, or Task Scheduler). The shipped systemd unit is
+launchd, or the Windows service manager). The shipped systemd unit is
 `contrib/packaging/linux/shekyld@.service`, one instance per network
 (`systemctl enable --now shekyld@testnet`), which runs in its own
 `shekyl.slice` beside it. The `.deb` and the `.rpm` install both and create

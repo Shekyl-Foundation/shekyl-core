@@ -1,0 +1,62 @@
+#!/bin/sh
+#
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# The RPC tunnel's supervisor on macOS: the program launchd runs for
+# org.shekyl.rpc-tunnel (org.shekyl.rpc-tunnel.plist), as the account
+# _shekyl-tunnel. Its arguments are shekyl-rpc-tunnel's.
+# shekyl-rpc-tunnel-install puts it beside the installed tunnel, in
+# /usr/local/libexec/shekyl-tunnel, and it runs that tunnel.
+#
+# It is the restart policy of the Linux unit and the FreeBSD script, for the
+# reason shekyld-supervise gives: launchd's KeepAlive counts exit 0 alone as
+# clean. A failure is retried after restart_seconds (the unit's
+# RestartSec), for as long as it lasts: the node unreachable, or the
+# tunnel's enrollment not yet made or revoked. A clean exit ends the
+# supervisor with exit 0: exit 0, exit 130 (a second stop: the operator
+# forced it; Rick, 2026-11-21), or death by SIGHUP, SIGINT, SIGTERM or
+# SIGPIPE. The plist restarts this script only when it does not exit 0,
+# which is when it was killed.
+#
+# `launchctl bootout`, a shutdown and a SIGHUP, SIGINT or SIGTERM sent to
+# this script stop the tunnel: the signal passes to it, the script waits
+# and exits 0. Each failed exit is a line in the plist's launchd.log, with
+# the exit code, after the tunnel's own words.
+
+shekyl_rpc_tunnel_supervise()
+{
+	# The packaged unit's RestartSec. The launch-recipe gate holds the
+	# two equal.
+	restart_seconds=30
+	tunnel="$(dirname "$0")/shekyl-rpc-tunnel"
+	child=0
+	on_stop() {
+		if [ "$child" -ne 0 ]; then
+			kill -TERM "$child" 2>/dev/null
+			wait "$child" 2>/dev/null
+		fi
+		exit 0
+	}
+	trap on_stop HUP INT TERM
+	while :; do
+		"$tunnel" "$@" &
+		child=$!
+		wait "$child"
+		status=$?
+		child=0
+		# The shell reports a death by signal N as 128+N.
+		case "$status" in
+		0 | 129 | 130 | 141 | 143) exit 0 ;;
+		esac
+		echo "shekyl-rpc-tunnel-supervise: shekyl-rpc-tunnel exited with status $status; starting again in $restart_seconds seconds" >&2
+		sleep "$restart_seconds" &
+		child=$!
+		wait "$child"
+		child=0
+	done
+}
+
+shekyl_rpc_tunnel_supervise "$@"

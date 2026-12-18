@@ -28,7 +28,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 28 build items. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 27 build items. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -37,8 +37,7 @@ The table has 28 build items. Three concern claim and release consensus rules. A
 | Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees. Regenerate and verify the alpha.14 genesis from those amounts. | ABS-D1 | Genesis and release lane | Rick’s exact allocation per seed (110 SKL proposed) |
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
-| Default pick: random draw weighted by join scarcity over priced rows | SL-D9, SL-D17 | Wallet lane | `served_count` nullable |
-| `shard_coverage`: `served_count` is `null` when unpriced | SL-D17 | `shekyl-daemon-rpc` | Nothing |
+| Default pick: random draw weighted by join scarcity over priced rows | SL-D9, SL-D17 | Wallet lane | Nothing |
 | Gather then fund: an unfunded plan, background gather, funding when every shard is held | SL-D11 | Wallet lane | The handoff; the wallet sync leg (below) |
 | `cancel` before funding is signed and recorded, `unstake` after | SL-D11 | Wallet lane | Gather then fund |
 | Fetch handoff: one daemon method naming a shard ID | SL-D18, WSS-Q9 | `shekyl-daemon-rpc` and wallet lane (`WALLET_SIDE_STORE.md` §6.5.4) | Nothing |

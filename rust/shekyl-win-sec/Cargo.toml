@@ -85,7 +85,7 @@ required-features = ["test-utils"]
 [target.'cfg(windows)'.dev-dependencies]
 # The probe suite drives real pipes under a runtime; the runtime features are
 # test-only, the `net` half is the transport's own dependency above.
-tokio = { version = "1", features = ["net", "rt", "macros"] }
+tokio = { version = "1", features = ["net", "rt", "macros", "sync", "time", "io-util"] }
 # `NtQueryInformationFile` and `FileModeInformation`, which read a staged
 # handle's write-through mode back in a test (`replace`).
 windows-sys = { version = "0.61", features = [

@@ -156,7 +156,19 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         RpcKeyCreate => bare(id, args, ResolvedCommand::Enroll(Enroll::KeyCreate)),
         RpcKeyShow => bare(id, args, ResolvedCommand::Enroll(Enroll::KeyShow)),
         ServiceDaemonInstall => parse_service_install(args),
-        ServiceDaemonRemove => parse_service_remove(args),
+        ServiceDaemonRemove => parse_service_remove(id, args, |data| {
+            crate::resolve::Service::DaemonRemove { data }
+        }),
+        ServiceTunnelInstall => {
+            if args.is_empty() {
+                ResolvedCommand::Service(crate::resolve::Service::TunnelInstall)
+            } else {
+                diag(usage(id))
+            }
+        }
+        ServiceTunnelRemove => parse_service_remove(id, args, |data| {
+            crate::resolve::Service::TunnelRemove { data }
+        }),
         DaemonStop => bare(id, args, ResolvedCommand::Daemon(View::DaemonStop)),
         TxRelay => one_word(id, args, parse_tx_relay),
         Version => bare(id, args, ResolvedCommand::Version),
@@ -228,7 +240,7 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         // the match exhaustive if that ever changes.
         Tx | Request | Uri | Shard | ShardList | Operator | Mine | Prove | Check | Block
         | BlockHeader | Peer | P2p | Sync | Daemon | Txpool | ChainCoinbase | Ban | Option
-        | Rpc | RpcClient | RpcBundle | RpcKey | Service | ServiceDaemon => {
+        | Rpc | RpcClient | RpcBundle | RpcKey | Service | ServiceDaemon | ServiceTunnel => {
             diag(catalog::need_verb(id))
         }
     }
@@ -343,17 +355,19 @@ fn parse_service_install(args: &[&str]) -> ResolvedCommand {
     ResolvedCommand::Service(Service::DaemonInstall { fingerprint })
 }
 
-fn parse_service_remove(args: &[&str]) -> ResolvedCommand {
-    let split = match flags(CommandId::ServiceDaemonRemove, args) {
+fn parse_service_remove(
+    id: CommandId,
+    args: &[&str],
+    removal: impl FnOnce(bool) -> Service,
+) -> ResolvedCommand {
+    let split = match flags(id, args) {
         Ok(split) => split,
         Err(command) => return command,
     };
     if !split.positional.is_empty() {
-        return diag(usage(CommandId::ServiceDaemonRemove));
+        return diag(usage(id));
     }
-    ResolvedCommand::Service(Service::DaemonRemove {
-        data: split.has("--data"),
-    })
+    ResolvedCommand::Service(removal(split.has("--data")))
 }
 
 fn parse_txpool_list(args: &[&str]) -> ResolvedCommand {
@@ -1154,7 +1168,8 @@ mod tests {
 
     /// The service words (IG-Q123): install takes an optional fingerprint,
     /// a hash, checked here so a bad one refuses before anything is made;
-    /// remove takes the `--data` switch; neither takes a positional. Red
+    /// remove takes the `--data` switch; neither takes a positional. The
+    /// tunnel's (IG-Q125) are the same, its install with no option. Red
     /// edit: keep the fingerprint's text unchecked, and `not-a-hash` parses.
     #[test]
     fn the_service_words_take_a_hash_and_a_switch() {
@@ -1183,7 +1198,20 @@ mod tests {
             service("service daemon remove"),
             Service::DaemonRemove { data: false }
         );
+        assert_eq!(service("service tunnel install"), Service::TunnelInstall);
+        assert_eq!(
+            service("service tunnel remove"),
+            Service::TunnelRemove { data: false }
+        );
+        assert_eq!(
+            service("service tunnel remove --data"),
+            Service::TunnelRemove { data: true }
+        );
         for invalid in [
+            "service tunnel install --data",
+            "service tunnel install mainnet",
+            "service tunnel remove all",
+            "service tunnel",
             "service daemon install --rpc-client-fingerprint not-a-hash",
             "service daemon install testnet",
             "service daemon remove --data now",

@@ -206,7 +206,9 @@
 #                                                   the viewer renders
 #                                                   locally. Open shard, miss,
 #                                                   not-offered and busy are
-#                                                   -29534..-29537, never an
+#                                                   -29534..-29537, not final
+#                                                   and no holder -29548 and
+#                                                   -29549, never an
 #                                                   empty result)
 #   SPECIFIED (WR-Q2 — staking outcomes a user can see):
 #     acknowledge_staking_outcome                  (clear the staking
@@ -362,7 +364,8 @@
 #                            retired) and -29523..-29527 and -29529 on
 #                            `collect_unstaked` (PR-C; -29513 is shared by
 #                            the exit pair); -29530..-29533 are a staker's
-#                            open-time refusals; -29534..-29537 live on
+#                            open-time refusals; -29534..-29537, -29548
+#                            and -29549 live on
 #                            `get_shard_view` (SV-D); rest reserved — never
 #                            reuse an allocated code)
 #   -29600..-29699           payment requests (RESERVED range)
@@ -805,7 +808,17 @@ info:
   # starts a new wallet at the daemon's height less the finality window (0
   # on a shorter chain, or with no daemon to read), and its reply carries
   # that restore_height. api_version stays 1.
-  version: 0.41.0
+  # 0.42.0 (0.41.0 is #1875's): get_shard_view tells apart the three states a closed shard can be
+  # refused in. It gains -29548 SHARD_NOT_FINAL (the daemon's
+  # shard.unfinal: nobody holds the shard yet and nobody was dialled; data
+  # names the height it becomes final at) and -29549 SHARD_NO_HOLDER
+  # (shard.unheld: final, and nobody is bonded to it). -29535
+  # SHARD_UNAVAILABLE now means only that holders were tried and none
+  # served the shard, and its data carries holders, attempts and outcomes
+  # beside detail. A client that read -29535 as "try again later" for every
+  # closed shard must read the two new codes. No refusal names a holder.
+  # api_version stays 1.
+  version: 0.42.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1255,6 +1268,8 @@ components:
         - -29545   # STAKE_FUNDS_RETURNING
         - -29546   # STAKE_AMOUNT_CANNOT_BOND
         - -29547   # STAKE_FUNDING_REANCHORED
+        - -29548   # SHARD_NOT_FINAL
+        - -29549   # SHARD_NO_HOLDER
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2129,12 +2144,23 @@ components:
                                           closed, so it has no view yet (the
                                           daemon's shard.open). A viewer
                                           shows "still open", not a picture
-          -29535 SHARD_UNAVAILABLE        get_shard_view: the shard is closed
-                                          and no holder served its body on
-                                          this attempt (the daemon's
+          -29535 SHARD_UNAVAILABLE        get_shard_view: the shard is final,
+                                          holders were tried and none served
+                                          its body (the daemon's
                                           shard.unavailable). Transient —
-                                          retry later. A viewer shows "could
-                                          not be retrieved"
+                                          retry later. data is {shard_id,
+                                          holders, attempts, outcomes,
+                                          detail}: how many holders were
+                                          tried, how many attempts that took
+                                          (a redial is another attempt), one
+                                          word for how each attempt ended in
+                                          dial order, and the same in one
+                                          sentence. The words are timeout,
+                                          unreachable, cut-short, tor-down,
+                                          missing, refused, faulted,
+                                          unsigned, malformed,
+                                          bad-countersignature, mismatch. No
+                                          field names a holder
           -29536 SHARD_VIEW_NOT_OFFERED   get_shard_view: this daemon does not
                                           serve shard views. data.cause is
                                           "restricted" (the call is outside
@@ -2210,6 +2236,19 @@ components:
                                           the stake follows. Nothing was
                                           sent and the stake ended; staking
                                           again funds the next persona
+          -29548 SHARD_NOT_FINAL          get_shard_view: the shard is closed
+                                          and the chain can still undo the
+                                          block that closed it, so nobody
+                                          holds it yet and nobody was dialled
+                                          (the daemon's shard.unfinal). data
+                                          is {shard_id, close_height,
+                                          final_height, current_height,
+                                          detail}. Wait for final_height
+          -29549 SHARD_NO_HOLDER          get_shard_view: the shard is final
+                                          and no bonded persona holds it, so
+                                          there is nobody to fetch it from
+                                          (the daemon's shard.unheld). data
+                                          is {shard_id, detail}
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -4121,10 +4160,12 @@ components:
           nullable: true
           description: >
             What this wallet's serving host is currently obligated to
-            serve. **`null` means no host is running** — a non-staker, a
-            staker still inside its launch standoff, or a wallet whose
-            serving path failed — and renders as "not serving" rather than
-            as either posture. Required: "no host" is an answer (rule 43).
+            serve. **`null` means it is obligated to serve nothing**: no
+            host is running (a non-staker, a staker still inside its launch
+            standoff, or a wallet whose serving path failed), or a host is
+            running for a persona whose bond is not mined yet. It renders as
+            "not serving" rather than as either posture. Required: "nothing"
+            is an answer (rule 43).
 
             Values defined at this contract version: `market`,
             `support_complete_tree`.

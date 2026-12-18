@@ -164,7 +164,7 @@ pub mod relay_floor;
 pub use alt::{alt_against, AltChainView, AltValid, Fork, InvertedFork};
 pub use archival::{
     admission_plan, branch_span_section_sizes, closed_and_final, drawable_epoch_walked_back,
-    remember_window_epochs, shard_close, shard_close_height, span_section_sizes,
+    final_from, remember_window_epochs, shard_close, shard_close_height, span_section_sizes,
     tip_covers_section, tip_section_sizes, Accrual, AdmissionPlan, AdmissionPlanFault,
     ArchivalDelta, BranchSizesFault, ClaimRefused, ClaimedJoins, ClosedUniverse,
     DrawableDigestWrite, DrawableMemo, EpochClose, EpochGather, EpochIssues, IncludingBlocks,

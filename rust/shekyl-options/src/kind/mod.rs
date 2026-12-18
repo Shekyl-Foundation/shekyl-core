@@ -144,6 +144,10 @@ pub enum Kind {
     /// 64 hexadecimal characters (IG-Q23): a transaction id, a block hash
     /// or a key image.
     Hash,
+    /// A Windows account's name, whole: `COMPUTER\user`, `DOMAIN\user` or
+    /// `NT SERVICE\name` (IG-Q125). The kind holds the spelling; whether
+    /// such an account exists is its owner's lookup.
+    Account,
     /// A name an operator types, checked by its owner's rule (IG-6 `name`).
     Name(NameRule),
     /// A list of a scalar kind; `none` is the empty list.
@@ -234,6 +238,8 @@ pub enum Value {
     Origin(String),
     /// 64 lowercase hexadecimal characters.
     Hash(String),
+    /// A Windows account's whole name, as given.
+    Account(String),
     /// A name, as given; its rule held.
     Name(String),
     /// A list; empty is `none`.
@@ -273,7 +279,11 @@ impl Value {
             Self::Endpoint(addr) => addr.to_string(),
             Self::Host(ip) => ip.to_string(),
             Self::Peer(peer) => peer.to_string(),
-            Self::Address(a) | Self::Origin(a) | Self::Hash(a) | Self::Name(a) => a.clone(),
+            Self::Address(a)
+            | Self::Origin(a)
+            | Self::Hash(a)
+            | Self::Account(a)
+            | Self::Name(a) => a.clone(),
             Self::Path(p) => p.display().to_string(),
             Self::Secret(_) => "set".to_owned(),
             Self::Command(args) => format!("{args:?}"),
@@ -356,6 +366,28 @@ fn parse_hash(text: &str) -> Result<String, Fault> {
         Ok(text.to_ascii_lowercase())
     } else {
         Err(syntax(text, "64 hexadecimal characters"))
+    }
+}
+
+/// An account's whole name: an authority, one backslash, a name. A name
+/// alone is refused with its own code: Windows looks one up on this
+/// computer, then in its domain and every trusted one, so the account it
+/// means is not the operator's to see (IG-Q125).
+fn parse_account(text: &str) -> Result<String, Fault> {
+    let expected = Kind::Account.expected();
+    let Some((authority, name)) = text.split_once('\\') else {
+        return Err(Fault::new(Code::ValueAccountUnqualified).param("value", text));
+    };
+    let sound = |part: &str| {
+        !part.is_empty()
+            && part.trim() == part
+            && !part.contains(['\\', '/'])
+            && !part.chars().any(char::is_control)
+    };
+    if sound(authority) && sound(name) {
+        Ok(text.to_owned())
+    } else {
+        Err(syntax(text, expected))
     }
 }
 
@@ -574,6 +606,7 @@ impl Kind {
             }
             Self::Origin => parse_origin(text).map(Value::Origin),
             Self::Hash => parse_hash(text).map(Value::Hash),
+            Self::Account => parse_account(text).map(Value::Account),
             Self::Name(rule) => match (rule.check)(text) {
                 Ok(()) => Ok(Value::Name(text.to_owned())),
                 Err(broken) => Err(range(text, broken)),
@@ -619,6 +652,9 @@ impl Kind {
             Self::Command { .. } => "an array of strings",
             Self::Origin => "a web origin such as `https://example.org`",
             Self::Hash => "64 hexadecimal characters",
+            Self::Account => {
+                "a Windows account's whole name, such as `COMPUTER\\user` or `NT SERVICE\\name`"
+            }
             Self::Name(rule) => rule.describe,
             Self::List(_) => "a list",
             Self::Map { .. } => "a map",

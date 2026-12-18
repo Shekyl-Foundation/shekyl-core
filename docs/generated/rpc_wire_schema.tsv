@@ -238,10 +238,14 @@ shard_coverage	field	shard coverage	work	chain	milli or null
 shard_coverage	field	shard coverage	shard	chain	list of object (shard)
 shard_coverage	field	shard	id	chain	integer
 shard_coverage	field	shard	bonded_count	chain	count
-shard_coverage	field	shard	served_count	chain	count
+shard_coverage	field	shard	served_count	chain	count or null
 shard_coverage	field	shard	freeze_height	chain	height
 shard_coverage	field	shard	scarcity	chain	micro
 shard_coverage	field	shard	profit	chain	amount or null
+shard_coverage	field	shard coverage	unfinal	chain	list of object (shard)
+shard_coverage	field	shard	id	chain	integer
+shard_coverage	field	shard	closing_height	chain	height
+shard_coverage	field	shard	final_height	chain	height
 shard_fetch	method		shard_fetch	chain	object (shard)
 shard_fetch	parameter	shard	id	chain	integer
 shard_fetch	field	shard	id	chain	integer

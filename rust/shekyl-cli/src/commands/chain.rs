@@ -6,7 +6,8 @@
 //! Chain/daemon health and archival-shard commands.
 
 use serde_json::{json, Value};
-use shekyl_rpc_types::wire::archival::{Coverage, CoverageShard};
+use shekyl_rpc_types::kinds::Height;
+use shekyl_rpc_types::wire::archival::{Coverage, CoverageShard, UnfinalShard};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_shard_visual::{render_candidate_png, ShardAggregate};
 
@@ -120,12 +121,43 @@ pub(crate) fn show_coverage(list: &Coverage) {
         "Served"
     );
     if list.shard.is_empty() {
-        crate::out_line!("No shards.");
-        return;
+        crate::out_line!(
+            "{}",
+            if list.unfinal.is_empty() {
+                "No shards."
+            } else {
+                "No final shards."
+            }
+        );
     }
     for row in &list.shard {
         crate::out_line!("{}", coverage_row_line(row));
     }
+    for line in unfinal_lines(&list.unfinal, list.height) {
+        crate::out_line!("{line}");
+    }
+}
+
+/// The closed shards the table leaves out, under a heading of their own:
+/// nobody holds them, so they have no pay and no count.
+fn unfinal_lines(unfinal: &[UnfinalShard], height: Height) -> Vec<String> {
+    if unfinal.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![
+        String::new(),
+        format!(
+            "Closed but not final yet, so nobody can hold them (the chain is at block {}):",
+            height.0
+        ),
+    ];
+    lines.extend(unfinal.iter().map(|row| {
+        format!(
+            "{:<8} closed at block {}, final at block {}",
+            row.id.0, row.closing_height.0, row.final_height.0
+        )
+    }));
+    lines
 }
 
 /// `shard list mine` — this wallet's shards. The wallet RPC does not report
@@ -238,10 +270,23 @@ pub fn cmd_shard_show(
 ) -> CommandResult<CoverageShard> {
     let dc = require_daemon(daemon)?;
     let list = dc.shard_coverage().or_else(|e| failed(e.to_string()))?;
-    match list.shard.into_iter().find(|row| row.id.0 == shard_id) {
-        Some(row) => Ok(row),
-        None => failed(format!("Shard {shard_id} is not in the list.")),
+    row_of(list, shard_id).or_else(failed)
+}
+
+/// The coverage row of `shard_id`, or why it has none: the reply names every
+/// closed shard, so a shard in neither list has not closed.
+fn row_of(list: Coverage, shard_id: u64) -> Result<CoverageShard, String> {
+    if let Some(row) = list.unfinal.iter().find(|row| row.id.0 == shard_id) {
+        return Err(format!(
+            "Shard {shard_id} closed at block {} and becomes final at block {}; the chain is at \
+             block {}. Nobody can hold it until then, so it has no pay yet.",
+            row.closing_height.0, row.final_height.0, list.height.0
+        ));
     }
+    list.shard
+        .into_iter()
+        .find(|row| row.id.0 == shard_id)
+        .ok_or_else(|| format!("Shard {shard_id} has not closed yet."))
 }
 
 pub(crate) fn show_shard(row: &CoverageShard) {
@@ -259,9 +304,10 @@ const DEFAULT_PNG_SIZE: u32 = 512;
 /// answers with the aggregate; the picture, when asked for, is drawn here
 /// with `shekyl-shard-visual` into a new owner-only file.
 ///
-/// The wallet's refusals are shown as they arrive: still open, could not
-/// be retrieved, not offered by this daemon. None of them is an empty
-/// picture.
+/// The wallet's refusals are shown as they arrive: still open, closed and
+/// not final yet, held by nobody, tried and not fetched (with how many
+/// holders, how many attempts and how each ended), not offered by this
+/// daemon. None of them is an empty picture.
 pub fn cmd_shard_fetch(
     rpc: &RpcSession,
     shard_id: u64,
@@ -337,27 +383,32 @@ pub(crate) fn show_fetch(val: &Value) {
 
 /// One coverage row's line. The pay is the row's own estimate: the daemon
 /// writes `profit` as `null` until a settlement pass has recorded work, and
-/// a `null` is "unavailable", never a pay of zero.
+/// a `null` is "unavailable", never a pay of zero. The served count is `-`
+/// while no pass has priced the shard, never a count of nobody.
 fn coverage_row_line(row: &CoverageShard) -> String {
     let pay = row.profit.0.as_ref().map_or_else(
         || "unavailable".to_owned(),
         |profit| crate::commands::format_amount(profit.to_atomic_units().to_raw()),
     );
+    let served = row
+        .served_count
+        .0
+        .map_or_else(|| "-".to_owned(), |count| count.0.to_string());
     format!(
-        "{:<8} {pay:>16} {:>8} {:>8}",
-        row.id.0, row.bonded_count.0, row.served_count.0
+        "{:<8} {pay:>16} {:>8} {served:>8}",
+        row.id.0, row.bonded_count.0
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        connections_line, coverage_row_line, difficulty_line, shard_alarm_lines, sync_line,
-        tx_count_line, CHECK_CADENCE, NO_CHECK_YET, NO_SHARD_ALARMS,
+        connections_line, coverage_row_line, difficulty_line, row_of, shard_alarm_lines, sync_line,
+        tx_count_line, unfinal_lines, CHECK_CADENCE, NO_CHECK_YET, NO_SHARD_ALARMS,
     };
     use serde_json::{json, Value};
     use shekyl_rpc_client::{wire, RpcMethod};
-    use shekyl_rpc_types::wire::archival::CoverageShard;
+    use shekyl_rpc_types::wire::archival::{Coverage, CoverageShard};
     use shekyl_rpc_types::wire::daemon::DaemonStatus;
     use shekyl_rpc_types::Network;
 
@@ -565,6 +616,54 @@ mod tests {
             coverage_row_line(&row(Value::Null))
         );
         assert!(!coverage_row_line(&row(json!("5000000000"))).contains("unavailable"));
+    }
+
+    fn coverage() -> Coverage {
+        serde_json::from_value(json!({
+            "height": 947, "leaf_count": 0, "frozen_count": 2,
+            "settled_epoch": 0, "budget": null, "work": null,
+            "shard": [
+                {"id": 1, "freeze_height": 100, "bonded_count": 2,
+                 "served_count": null, "scarcity": 500_000, "profit": null},
+                {"id": 0, "freeze_height": 90, "bonded_count": 2,
+                 "served_count": 0, "scarcity": 500_000, "profit": null},
+            ],
+            "unfinal": [{"id": 2, "closing_height": 868, "final_height": 1588}],
+        }))
+        .expect("a coverage reply")
+    }
+
+    /// An unpriced shard's served count is not a count of nobody. Red edit:
+    /// `map_or(0, ...)`.
+    #[test]
+    fn an_unpriced_shard_has_no_served_count() {
+        let list = coverage();
+        assert!(coverage_row_line(&list.shard[0]).ends_with(" -"));
+        assert!(coverage_row_line(&list.shard[1]).ends_with(" 0"));
+    }
+
+    /// A closed shard that is not final is listed apart and shown with its
+    /// heights; one in neither list has not closed.
+    #[test]
+    fn a_shard_that_is_not_final_says_when_it_will_be() {
+        let list = coverage();
+        let lines = unfinal_lines(&list.unfinal, list.height);
+        assert!(lines[1].contains("at block 947"), "{lines:?}");
+        assert!(lines[2].starts_with("2 "), "{lines:?}");
+        assert!(
+            lines[2].ends_with("closed at block 868, final at block 1588"),
+            "{lines:?}"
+        );
+        assert!(unfinal_lines(&[], list.height).is_empty());
+
+        let unfinal = row_of(coverage(), 2).expect_err("not final");
+        assert!(unfinal.contains("final at block 1588"), "{unfinal}");
+        assert!(unfinal.contains("at block 947"), "{unfinal}");
+        assert_eq!(
+            row_of(coverage(), 3).expect_err("not closed"),
+            "Shard 3 has not closed yet."
+        );
+        assert_eq!(row_of(coverage(), 1).expect("a final shard").id.0, 1);
     }
 
     #[test]

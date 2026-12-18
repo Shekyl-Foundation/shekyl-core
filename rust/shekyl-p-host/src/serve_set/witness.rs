@@ -268,6 +268,11 @@ impl PinnedServeSet {
             store: _,
         } = report;
         let (set, not_yet_frozen_at_last_pin, already_pruned) = match reported {
+            ReportedSet::NoBond => (
+                ServeSet::reported_no_bond(as_of_height),
+                Vec::new(),
+                Vec::new(),
+            ),
             ReportedSet::ShardList {
                 shard_ids,
                 outcomes,
@@ -443,7 +448,8 @@ impl PinnedServeSet {
     /// The members this witness asserts are pinned: the reported list minus
     /// the terminally pruned ones.
     ///
-    /// Empty for the prefix arm: there are no per-member pin rows. Retention
+    /// Empty with no bond, which claims nothing. Empty for the prefix arm too:
+    /// there are no per-member pin rows. Retention
     /// is the posture flag, checked by [`Self::staleness`] as
     /// [`Staleness::PostureLost`].
     ///
@@ -458,7 +464,7 @@ impl PinnedServeSet {
                 .copied()
                 .filter(|id| !self.already_pruned.contains(id))
                 .collect(),
-            ServeObligation::CompleteTreePrefix { .. } => Vec::new(),
+            ServeObligation::NoBond | ServeObligation::CompleteTreePrefix { .. } => Vec::new(),
         }
     }
 
@@ -504,7 +510,7 @@ impl PinnedServeSet {
     /// affirmative all-clear on the one store event that can unpin a member.
     ///
     /// Retention is checked **before** any tip arithmetic, and it matches
-    /// [`ServeSet::obligation`] so the two arms cannot be reconstructed
+    /// [`ServeSet::obligation`] so the arms cannot be reconstructed
     /// from an `Option` pair: the list arm asks the pin table
     /// ([`Staleness::PinsDropped`]); the prefix arm re-reads the
     /// prune-disabled flag ([`Staleness::PostureLost`]).
@@ -536,6 +542,9 @@ impl PinnedServeSet {
         // without restoring a single pin. Ordering this second would let
         // the arithmetic below return `Current` over it.
         match self.set.obligation() {
+            // Nothing owed, so nothing retained that could be lost. The tip
+            // below still says whether the record is being followed.
+            ServeObligation::NoBond => {}
             ServeObligation::ShardList(_) => {
                 // The claimed set is every member except the terminally
                 // pruned ones: `pin_ids_within` writes a row for

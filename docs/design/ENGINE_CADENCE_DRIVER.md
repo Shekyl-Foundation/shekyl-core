@@ -364,6 +364,14 @@ affordance is the existing **armed** override
 epoch must be strictly above the reorg cap, S-PRUNE SPR-9), which the
 driver inherits by calling the same helper.
 
+**The settled epochs are asked first.** A claimant whose record shows no
+settled epoch it can claim is idle: the evaluation completes and the
+board reads current. Only with such an epoch does the leg look for an
+output to back the claim and pay its fee, and only then is the lack of
+one a fault (`claim_orchestrator.rs`, `anchor_claim`). A bond that has
+just posted is the case that decides the order. Its persona has no
+output until the bond's change is spendable, and no epoch either.
+
 **Amendment (in-PR): emission claims currently require a loopback
 daemon.** The leg's claim-source fetch is persona-attributable, so it
 rides a `PersonaIsolatedTransport`; the only production
@@ -765,7 +773,8 @@ section and the crate cannot drift). `shekyl-operator-alarm` gains:
   on).
 - `AlarmCondition::EpochClaim` — `OperatorAlarm::EpochUnclaimed
   { oldest_epoch, outstanding_epochs }`; faults only — value-deferred
-  epochs are policy, not backlog, and do not raise it.
+  epochs are policy, not backlog, and do not raise it. Nor does a
+  claimant with no settled epoch to claim (§3 leg 3).
 - `AlarmCondition::ClaimForfeiture` — `OperatorAlarm::ClaimForfeited
   { epoch, forfeited_atomic }`; its own condition so the forfeit
   record coexists with a live claim backlog. `Episode` lifetime; its

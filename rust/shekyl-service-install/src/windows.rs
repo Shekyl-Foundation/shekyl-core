@@ -21,9 +21,9 @@ use shekyl_win_sec::service::{
 
 use crate::{
     aside, network_dir_sddl, network_key_sddl, os, other_starters, parent_key_sddl, release,
-    root_sddl, wait, with_status_for_all, Controls, Failed, Goal, Judged, Pending, Plan, Refusal,
-    Released, Report, ServiceState, StopAnswer, Writable, FAILURE_ON_ERROR_STOP, FAILURE_RESET,
-    POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
+    root_sddl, tunnel, wait, with_status_for_all, Controls, Failed, Goal, Judged, NodeParts,
+    Pending, Plan, Refusal, Released, Report, ServiceState, StopAnswer, Writable,
+    FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -49,6 +49,44 @@ pub fn install(plan: &Plan) -> Result<Report, Box<Failed>> {
     })
 }
 
+/// Install the tunnel's service: register it, make its directory, and start
+/// it once to make its key ([`tunnel`]). It is left stopped, since it has no
+/// configuration yet and no node holds its key: the next system start, or an
+/// administrator, starts it. Returns the key's fingerprint with the report. A
+/// key a kept directory holds is kept, and its fingerprint is the one
+/// returned.
+///
+/// # Errors
+///
+/// [`Failed`]: the step's [`Refusal`], and what the undo left.
+pub fn install_tunnel(plan: &Plan) -> Result<(Report, String), Box<Failed>> {
+    let mut fingerprint = String::new();
+    let report = undoing(|made, report| {
+        prepare(plan, made, report)?;
+        fingerprint = make_key(plan)?;
+        Ok(())
+    })?;
+    Ok((report, fingerprint))
+}
+
+/// Run the tunnel's service to the end of its key's creation, and read the
+/// fingerprint it left. One from an earlier install is removed first, so
+/// what is read is this run's.
+fn make_key(plan: &Plan) -> Result<String, Refusal> {
+    let file = tunnel::fingerprint_file(&plan.data_dir, plan.network);
+    match std::fs::remove_file(&file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(os("removing the earlier fingerprint")(error));
+        }
+        Ok(()) | Err(_) => {}
+    }
+    start_to_end(plan, &[tunnel::KEY_CREATE])?;
+    tunnel::read_fingerprint(&file).map_err(|found| Refusal::Key {
+        found,
+        log_dir: plan.data_dir.clone(),
+    })
+}
+
 /// Run `steps`, undoing what they made when they fail.
 fn undoing(
     steps: impl FnOnce(&mut Vec<Made>, &mut Report) -> Result<(), Refusal>,
@@ -66,8 +104,9 @@ fn undoing(
     }
 }
 
-/// Register the service and make its data home and its rendezvous subkey,
-/// each read back; everything but the start.
+/// Register the service and make its directory and, for a node, its data
+/// home's root and its rendezvous subkey, each read back; everything but
+/// the start.
 fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(), Refusal> {
     require_elevated()?;
     check_install_path(plan, report)?;
@@ -80,7 +119,9 @@ fn prepare(plan: &Plan, made: &mut Vec<Made>, report: &mut Report) -> Result<(),
     {
         return Err(Refusal::Installed(plan.name.clone()));
     }
-    check_keys(plan)?;
+    if let Some(node) = &plan.node {
+        check_keys(node)?;
+    }
     make(plan, &manager, &command_line, made, report)
 }
 
@@ -117,15 +158,20 @@ fn make(
         })?;
     let sid = sid.as_str();
 
-    home(&plan.root, &root_sddl(), made, report)?;
+    if let Some(node) = &plan.node {
+        home(&node.root, &root_sddl(), made, report)?;
+    }
     home(&plan.data_dir, &network_dir_sddl(sid), made, report)?;
 
-    for key in [&plan.shekyl_key, &plan.rendezvous_key] {
+    let Some(node) = &plan.node else {
+        return Ok(());
+    };
+    for key in [&node.shekyl_key, &node.rendezvous_key] {
         if !key_exists(key).map_err(os("reading the registry"))? {
             new_key(key, &parent_key_sddl(), made)?;
         }
     }
-    new_key(&plan.network_key(), &network_key_sddl(sid), made)
+    new_key(&node.network_key(), &network_key_sddl(sid), made)
 }
 
 fn configure(service: &Service) -> Result<(), Refusal> {
@@ -379,15 +425,15 @@ fn new_key(key: &str, sddl: &str, made: &mut Vec<Made>) -> Result<(), Refusal> {
 /// The keys an install relies on, before anything is made: a rendezvous
 /// key that exists carries exactly the installer's descriptor (no install
 /// amends one), and the network's subkey does not exist.
-fn check_keys(plan: &Plan) -> Result<(), Refusal> {
-    if key_exists(&plan.rendezvous_key).map_err(os("reading the registry"))? {
+fn check_keys(node: &NodeParts) -> Result<(), Refusal> {
+    if key_exists(&node.rendezvous_key).map_err(os("reading the registry"))? {
         let asked = canonical_sddl(&parent_key_sddl()).map_err(os("building a descriptor"))?;
-        if key_sddl(&plan.rendezvous_key).map_err(os("reading the registry"))? != asked {
-            return Err(Refusal::KeyDescriptor(plan.rendezvous_key.clone()));
+        if key_sddl(&node.rendezvous_key).map_err(os("reading the registry"))? != asked {
+            return Err(Refusal::KeyDescriptor(node.rendezvous_key.clone()));
         }
     }
-    if key_exists(&plan.network_key()).map_err(os("reading the registry"))? {
-        return Err(Refusal::KeyExists(plan.network_key()));
+    if key_exists(&node.network_key()).map_err(os("reading the registry"))? {
+        return Err(Refusal::KeyExists(node.network_key()));
     }
     Ok(())
 }
@@ -488,7 +534,8 @@ fn start(plan: &Plan) -> Result<(), Refusal> {
 
 /// Start the registered, stopped service with `arguments` after its name,
 /// and wait until it has stopped by itself, for as long as its start
-/// reports progress ([`Goal::Ended`]): the console key's reset (IG-Q88).
+/// reports progress ([`Goal::Ended`]): the console key's reset (IG-Q88),
+/// and the tunnel's key creation.
 /// The service's own command line names everything else; its result is
 /// the service's to report, not its stop's.
 ///
@@ -523,8 +570,8 @@ pub fn start_to_end(plan: &Plan, arguments: &[&str]) -> Result<(), Refusal> {
     )
 }
 
-/// Take the service down for good ([`release`]) and delete its rendezvous
-/// subkey; with `data`, its network's data directory too. The data home's
+/// Take the service down for good ([`release`]) and, for a node, delete its
+/// rendezvous subkey; with `data`, the service's directory too. A node's
 /// root (`%ProgramData%\shekyl`) and the `HKLM\SOFTWARE\Shekyl` key stay,
 /// by design (Rick, 2026-12-15). A kept root cannot be taken over, since
 /// only Administrators and SYSTEM can change it, and the next install
@@ -543,7 +590,11 @@ pub fn remove(plan: &Plan, data: bool) -> Result<Option<Released>, Refusal> {
     let service = manager
         .open(&plan.name)
         .map_err(os("opening the service"))?;
-    let key = key_exists(&plan.network_key()).map_err(os("reading the registry"))?;
+    let network_key = plan.node.as_ref().map(NodeParts::network_key);
+    let key = match &network_key {
+        Some(key) => key_exists(key).map_err(os("reading the registry"))?,
+        None => false,
+    };
     if service.is_none() && !key && !(data && plan.data_dir.exists()) {
         return Err(Refusal::NotInstalled(plan.name.clone()));
     }
@@ -551,7 +602,9 @@ pub fn remove(plan: &Plan, data: bool) -> Result<Option<Released>, Refusal> {
         Some(service) => Some(release(&service, std::thread::sleep, POLL)?),
         None => None,
     };
-    delete_key(&plan.network_key()).map_err(os("deleting the service's registry key"))?;
+    if let Some(key) = &network_key {
+        delete_key(key).map_err(os("deleting the service's registry key"))?;
+    }
     if data {
         match std::fs::remove_dir_all(&plan.data_dir) {
             Ok(()) => {}
@@ -594,8 +647,12 @@ fn check_install_path(plan: &Plan, report: &mut Report) -> Result<(), Refusal> {
     if path_kind(&plan.exe).map_err(os("reading the install directory"))? != PathKind::File {
         return Err(Refusal::NoExecutable(plan.exe.clone()));
     }
-    let tor_present =
-        path_kind(&plan.tor).map_err(os("reading the install directory"))? != PathKind::Missing;
+    let tor_present = match &plan.node {
+        Some(node) => {
+            path_kind(&node.tor).map_err(os("reading the install directory"))? != PathKind::Missing
+        }
+        None => false,
+    };
     for (path, judged) in plan.path_checks(tor_present) {
         let kind = path_kind(&path).map_err(os("reading the install directory"))?;
         if kind == PathKind::ReparsePoint {

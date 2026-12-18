@@ -47,6 +47,9 @@ pub enum Code {
     /// [`Code::ValueWord`] because the key is real, only not this binary's
     /// (Rick, 2026-11-28).
     ValueKeyNotTaken,
+    /// A Windows account is named without its computer, domain or
+    /// authority (IG-Q125).
+    ValueAccountUnqualified,
     /// A placeholder in a command is not one the row names.
     ValuePlaceholder,
     /// The option needs another option that is not set.
@@ -116,6 +119,17 @@ pub enum Code {
     BanFileLine,
     /// A runtime set names a row that is not marked runtime.
     RuntimeStartupOnly,
+    /// No account of the name given exists on this computer or in a domain
+    /// it trusts (IG-Q125).
+    AccountUnknown,
+    /// Windows could not look an account's name up: its domain did not
+    /// answer, for one. Not the same as an account that does not exist.
+    AccountLookup,
+    /// `listen-pipe` on a platform with no named pipes: any but Windows.
+    PipePlatform,
+    /// A program's `service` switch on a platform whose service manager
+    /// needs none: the tunnel's, anywhere but Windows.
+    ServicePlatform,
     /// The service run mode was asked for outside the service manager.
     ServiceNoManager,
     /// The service run mode's machine-wide root is missing, mis-owned, or
@@ -133,9 +147,9 @@ pub enum Code {
     /// is installed for the network, it is not stopped, or its run did not
     /// end with a result (IG-Q88).
     ConsoleKeyResetService,
-    /// A Windows service start gave arguments other than the reset switch,
-    /// alone: the service's own command line names everything else
-    /// (IG-Q88).
+    /// A Windows service start gave arguments other than the one its
+    /// program takes, alone: the node's reset switch (IG-Q88), the tunnel's
+    /// key creation. The service's own command line names everything else.
     ServiceStartArgument,
     /// A run-as-me daemon has no per-user session directory and was named
     /// no socket directory (`RPC_CHANNEL.md` §7.1).
@@ -223,6 +237,7 @@ impl Code {
             Self::ValueUnit => "config.value.unit",
             Self::ValueWord => "config.value.word",
             Self::ValueKeyNotTaken => "config.value.key-not-taken",
+            Self::ValueAccountUnqualified => "config.value.account-unqualified",
             Self::ValuePlaceholder => "config.value.placeholder",
             Self::ValueRequires => "config.value.requires",
             Self::ValueConflict => "config.value.conflict",
@@ -248,6 +263,10 @@ impl Code {
             Self::BanFileUnreadable => "config.ban-file.unreadable",
             Self::BanFileLine => "config.ban-file.line",
             Self::RuntimeStartupOnly => "config.runtime.startup-only",
+            Self::AccountUnknown => "config.account.unknown",
+            Self::AccountLookup => "config.account.lookup",
+            Self::PipePlatform => "config.pipe.platform",
+            Self::ServicePlatform => "config.service.platform",
             Self::ServiceNoManager => "config.service.no-manager",
             Self::ServiceRoot => "config.service.root",
             Self::ServiceRendezvous => "config.service.rendezvous",
@@ -423,6 +442,10 @@ impl Diagnostic {
                 p("value"),
                 p("words")
             ),
+            Code::ValueAccountUnqualified => format!(
+                "the account '{}' for `{opt}` does not say whose it is; write it whole, as `COMPUTER\\user`, `DOMAIN\\user` or `NT SERVICE\\name`",
+                p("value")
+            ),
             Code::ValuePlaceholder => format!(
                 "the placeholder `{{{}}}` in `{opt}` is not one this command offers; it offers {}",
                 p("placeholder"),
@@ -449,7 +472,7 @@ impl Diagnostic {
                 format!("{} cannot be read: {}", p("path"), p("error"))
             }
             Code::FileServiceUnreadable => format!(
-                "the node's service cannot read {}: {}. A file moved into {} keeps the access \
+                "the service cannot read {}: {}. A file moved into {} keeps the access \
                  list it had, which does not admit the service; copy the file in instead of \
                  moving it, so it takes the folder's",
                 p("path"),
@@ -543,8 +566,24 @@ impl Diagnostic {
             Code::RuntimeStartupOnly => format!(
                 "`{opt}` can only be set at startup; change it in the configuration file and restart"
             ),
+            Code::AccountUnknown => format!(
+                "`{opt}` names {}, and Windows knows no such account; `whoami` shows an account's whole name",
+                p("value")
+            ),
+            Code::AccountLookup => format!(
+                "`{opt}` names {}, which Windows could not look up: {}",
+                p("value"),
+                p("error")
+            ),
+            Code::PipePlatform | Code::SocketDirPlatform => format!(
+                "`{opt}` is not available on this platform: {}",
+                p("reason")
+            ),
+            Code::ServicePlatform => format!(
+                "`{opt}` is for the Windows service manager; this platform's runs the program without it, so leave `{opt}` out"
+            ),
             Code::ServiceNoManager => format!(
-                "`{opt}` is for the Windows service manager, which starts the installed service; to run the node in this window, leave `{opt}` out"
+                "`{opt}` is for the Windows service manager, which starts the installed service; to run the program in this window, leave `{opt}` out"
             ),
             Code::ServiceRoot => format!(
                 "the service root {} cannot be used: {}; the installer creates it with the right owner and access",
@@ -561,9 +600,9 @@ impl Diagnostic {
             }
             Code::ServiceStartArgument => format!(
                 "the service was started with {}; a start takes no argument but \
-                 `--rpc-console-key-reset`, and the service's own command line names \
-                 everything else",
-                p("found")
+                 `{}`, and the service's own command line names everything else",
+                p("found"),
+                p("taken")
             ),
             Code::ServiceRendezvous => format!(
                 "`{opt}` cannot run here: {}; a service runs under the daemon's own account, never root, and the installer or the service manager gives that account the service's rendezvous directory {}",
@@ -579,10 +618,6 @@ impl Diagnostic {
                 "the owner's socket directory {} cannot be used: {}; it must be a local directory owned by this account with mode 0700",
                 p("path"),
                 p("found")
-            ),
-            Code::SocketDirPlatform => format!(
-                "`{opt}` is not available on this platform: {}",
-                p("reason")
             ),
             Code::ServiceRendezvousKey => format!(
                 "the service's rendezvous key {} cannot be used: {}; the installer creates it with the service account, owned by Administrators or SYSTEM, readable by every account and writable only by the service account, Administrators and SYSTEM",
@@ -753,6 +788,7 @@ mod tests {
             Code::ValueUnit,
             Code::ValueWord,
             Code::ValueKeyNotTaken,
+            Code::ValueAccountUnqualified,
             Code::ValuePlaceholder,
             Code::ValueRequires,
             Code::ValueConflict,
@@ -778,6 +814,10 @@ mod tests {
             Code::BanFileUnreadable,
             Code::BanFileLine,
             Code::RuntimeStartupOnly,
+            Code::AccountUnknown,
+            Code::AccountLookup,
+            Code::PipePlatform,
+            Code::ServicePlatform,
             Code::ServiceNoManager,
             Code::ServiceRoot,
             Code::ServiceRendezvous,

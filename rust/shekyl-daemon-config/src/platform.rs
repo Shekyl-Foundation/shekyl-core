@@ -46,9 +46,8 @@ pub struct Platform {
     /// (`RPC_CHANNEL.md` §7.1): `/run/shekyl` on Linux, `/var/run/shekyl` on
     /// FreeBSD and `/Library/Application Support/Shekyl` on macOS, separate
     /// from the data directory, which a service daemon checks and never
-    /// creates; and `%ProgramData%\shekyl\rendezvous` on Windows, inside the
-    /// data home, which the daemon creates with its owner, DACL and
-    /// no-read-up label (Rick, 2026-11-14; RT-W14). `None` where the platform
+    /// creates. `None` on Windows, whose record is a registry value
+    /// (`shekyl_rpc_rendezvous::RENDEZVOUS_KEY`), and where the platform
     /// names none.
     pub service_rendezvous: Option<PathBuf>,
 }

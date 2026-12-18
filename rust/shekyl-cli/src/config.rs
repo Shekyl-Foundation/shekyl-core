@@ -658,6 +658,10 @@ mod tests {
                     Command::ClientAdd { .. } => Command::ClientAdd {
                         fingerprint: &fingerprint,
                     },
+                    Command::ClientAddFor { .. } => Command::ClientAddFor {
+                        fingerprint: &fingerprint,
+                        ceiling: Ceiling::Grants(ceiling),
+                    },
                     Command::ClientSet { .. } => Command::ClientSet {
                         fingerprint: &fingerprint,
                         ceiling: Ceiling::Grants(ceiling),
@@ -679,6 +683,7 @@ mod tests {
                     | Command::KeyShow
                     | Command::BundleShow
                     | Command::ServiceDaemonRemove
+                    | Command::ServiceTunnelRemove
                     | Command::TxAlarm
                     | Command::OperatorAlarmAcknowledge { .. } => listed,
                 };
@@ -699,6 +704,13 @@ mod tests {
                             fingerprint: got,
                             ceiling: parsed,
                         }),
+                    )
+                    | (
+                        Command::ClientAddFor { .. },
+                        ResolvedCommand::Enroll(Enroll::ClientAdd {
+                            fingerprint: got,
+                            ceiling: parsed,
+                        }),
                     ) => got == fingerprint && CeilingWord::expand(&parsed) == ceiling,
                     (Command::KeyCreate, ResolvedCommand::Enroll(Enroll::KeyCreate))
                     | (Command::KeyShow, ResolvedCommand::Enroll(Enroll::KeyShow))
@@ -706,6 +718,10 @@ mod tests {
                     | (
                         Command::ServiceDaemonRemove,
                         ResolvedCommand::Service(Service::DaemonRemove { data: false }),
+                    )
+                    | (
+                        Command::ServiceTunnelRemove,
+                        ResolvedCommand::Service(Service::TunnelRemove { data: false }),
                     )
                     | (Command::TxAlarm, ResolvedCommand::TxAlarm) => true,
                     (

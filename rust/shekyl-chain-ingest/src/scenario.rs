@@ -321,6 +321,11 @@ impl<P: Pow> Scenario<P> {
         Arc::clone(self.store.as_ref().expect("the connector's store is open"))
     }
 
+    /// The rules this chain is judged by.
+    pub fn rules(&self) -> ChainRules {
+        self.rules
+    }
+
     /// The connector, for a test that wants to ask it something directly.
     ///
     /// A write through this reference wakes the ranker and does not rank

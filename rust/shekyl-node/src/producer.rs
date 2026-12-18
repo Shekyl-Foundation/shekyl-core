@@ -50,6 +50,7 @@ const MINING_SLOTS: NonZeroUsize = match READS_AT_ONCE.checked_add(VIEW_SLOTS.ge
 pub(crate) fn scheduler(
     config: &DaemonConfig,
     store: &Arc<shekyl_chain_store::store::ChainStore>,
+    rules: shekyl_chain_ingest::ChainRules,
     network: Arc<std::sync::OnceLock<shekyl_p2p::Network>>,
 ) -> Option<Arc<Scheduler>> {
     use shekyl_archival_fetch_sched::PFetchClient;
@@ -66,7 +67,7 @@ pub(crate) fn scheduler(
         ),
     };
     Some(Arc::new(FetchScheduler::new(
-        Arc::new(StoreShardFacts::new(Arc::clone(store))),
+        Arc::new(StoreShardFacts::new(Arc::clone(store), rules)),
         Arc::new(StoreHolderSource::new(Arc::clone(store))),
         client.with_slots(client_slots(config)),
     )))

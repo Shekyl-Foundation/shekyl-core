@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (c) 2026, The Shekyl Foundation
+
+  All rights reserved.
+  BSD-3-Clause
+
+  The RPC tunnel as this computer's service on macOS
+  (RPC_CHANNEL_RT_W14_PREFLIGHT.md D7). This is the template:
+  `shekyl-rpc-tunnel-install <network>` writes it to
+  /Library/LaunchDaemons/org.shekyl.rpc-tunnel.plist with @NETWORK@
+  replaced, and starts it. launchd loads every plist there at boot.
+
+  launchd runs shekyl-rpc-tunnel-supervise as the account _shekyl-tunnel,
+  never the daemon's. The words after the script's path are the tunnel's
+  arguments. The script is the tunnel's restart policy, as
+  shekyld-supervise is the daemon's. The launch-recipe gate holds this
+  file, the script and the installer to the tunnel's Linux unit and its
+  table (scripts/ci/check_launch_recipes.py).
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.shekyl.rpc-tunnel</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>/usr/local/libexec/shekyl-tunnel/shekyl-rpc-tunnel-supervise</string>
+		<string>--network</string>
+		<string>@NETWORK@</string>
+		<string>--config-file</string>
+		<string>/etc/shekyl-tunnel/shekyl-rpc-tunnel.toml</string>
+		<string>--rpc-key-file</string>
+		<string>/var/db/shekyl-tunnel/rpc-shekyl-rpc-tunnel.key</string>
+		<string>--log-file</string>
+		<string>/var/log/shekyl-tunnel/shekyl-rpc-tunnel.log</string>
+	</array>
+	<key>UserName</key>
+	<string>_shekyl-tunnel</string>
+	<key>GroupName</key>
+	<string>_shekyl-tunnel</string>
+	<key>WorkingDirectory</key>
+	<string>/</string>
+	<!-- 0077, the Linux unit's UMask. -->
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Restart the supervisor only when it does not exit 0, which is when
+	     it was killed: it exits 0 at every clean end, and restarts a
+	     failed tunnel itself. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<!-- The time a stop is given before SIGKILL: systemd's default, as the
+	     Linux unit takes it. -->
+	<key>ExitTimeOut</key>
+	<integer>90</integer>
+	<!-- What the script and the tunnel print: a refused start's reason. -->
+	<key>StandardOutPath</key>
+	<string>/var/log/shekyl-tunnel/launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/shekyl-tunnel/launchd.log</string>
+</dict>
+</plist>

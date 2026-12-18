@@ -402,11 +402,10 @@ type and the minimal required-privilege list (RT-P8 confirms both).
 - **The data directory moves** for the service: a machine-wide home
   (`%ProgramData%\shekyl` on Windows) with an ACL admitting the service
   account and Administrators only, holding chain data, the daemon's channel
-  bundle, the console key (§5), on Windows the machine-wide rendezvous in
-  its own `rendezvous` directory, which users can read (§7.1; Rick,
-  2026-11-14; on Linux, FreeBSD and macOS the service's rendezvous
-  directory is separate), and the bundled
-  Tor's data and key directories — Tor
+  bundle, the console key (§5), and the bundled
+  Tor's data and key directories. The service's rendezvous is outside it:
+  a registry value on Windows, and a directory of its own on Linux, FreeBSD
+  and macOS (§7.1). Tor
   runs as the service's child under the same account, with the
   `TOR_BUNDLE_DISTRIBUTION.md` launch rules unchanged.
 - **The Windows installer's order is fixed by measurement** (§9.1, item 6):
@@ -1291,6 +1290,11 @@ internals); the log may be specific.
 | The computer is shutting down (Windows) | Yes — presence | A run-as-me daemon at start refuses (`config.service.presence.shutting-down`) | A run-as-me daemon already running takes the normal stop, clean: "presence.shutting-down: this computer is shutting down; shutting down" |
 | The check finds something wrong at the service's place (a denied check, another account at its place, a state this build does not know) | Yes — presence | Client, each with what was found: "This computer's Shekyl service node could not be checked: access was denied. Not connecting.", "Something other than this computer's Shekyl service node is at its place. Not connecting.", or "This computer's Shekyl service node says a state this build does not know. Not connecting." A run-as-me daemon at start refuses (`config.service.presence.denied`, `.owner`, `.state`) | A run-as-me daemon already running stops, and its exit fails: "CODE: WHAT: FOUND; the daemon stops" |
 | Session closed by revocation (§5) | Yes | "The node revoked this client's enrollment. Enroll it again on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "revoked FINGERPRINT; closed N open sessions" |
+
+`shekyl-rpc-tunnel` is enrolled for the grants its programs need, never as
+a wallet, so its two enrollment lines (not enrolled, revoked) name the
+grants its sessions ask for: `rpc client add FINGERPRINT --ceiling GRANT`,
+one `--ceiling` each.
 
 **The local leg and target resolution (RT-15).**
 
@@ -2533,8 +2537,23 @@ kernel, clock, hostname, namespace, real-time and SUID protections.
 shekyld's unit does not carry it: RandomX's JIT needs W^X off. The
 launch-recipe gate holds both launchers to the tunnel's table, and the unit
 to the hardening set at each directive's value (check 6), and the
-package's account and directory declarations (check 8). Windows and macOS run it as a
-user process; their service support is RT-W14's.
+package's account and directory declarations (check 8).
+
+**On Windows and macOS (RT-W14 D7).** On Windows `shekyl-cli service tunnel
+install` registers it as `shekyl-rpc-tunnel`, under that service's virtual
+account, with its key, settings, bundle and log in
+`%ProgramData%\shekyl-tunnel`, which only that account, Administrators and
+SYSTEM may enter. Its consumers open `\\.\pipe\shekyl-rpc-tunnel-<network>`,
+whose access list names only the accounts its settings list, and which
+refuses another computer. The loopback port stays available, with the
+browser guard. On macOS `shekyl-rpc-tunnel-install` runs it as the
+LaunchDaemon `org.shekyl.rpc-tunnel` under the hidden account
+`_shekyl-tunnel`, never in the daemon's group, with its settings
+root:_shekyl-tunnel 0640 and its key's directory 0700. There is one tunnel
+service on a computer. Each install has the service's own account make the
+key, since only the account that owns a key reads it, and runs nothing until
+the settings are written. The launch-recipe gate holds the macOS files
+(check 11).
 
 ---
 
@@ -3007,13 +3026,11 @@ RK-5c commit 7, 2026-10-10). No code reads `restricted` (RT-W13).
 
 ### 11.2 Still true today; removed by the slice that changes the code
 
-| What describes today's code | Removed by |
-|---|---|
-| Shipped Windows guidance that points operators at Task Scheduler (`INSTALLATION_GUIDE.md`'s service-manager paragraph): replaced by RT-16's two run modes (the scheduled task is rejected, §12) | RT-W14 |
+Nothing is listed. RT-W14 removed the last row, the Windows guidance that
+pointed operators at Task Scheduler.
 
-RT-W13, after RT-W12 (2026-12-11): this table holds the RT-W14 row alone.
-No reader of a flag or field RT-W12 or the one-latch pair deleted remains.
-The check runs again after RT-W14, when that row goes.
+RT-W13, after RT-W12 (2026-12-11): no reader of a flag or field RT-W12 or
+the one-latch pair deleted remains. The check runs again after RT-W14.
 
 ---
 

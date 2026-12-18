@@ -300,6 +300,9 @@ struct State {
     /// (`WSS-Q14`). Drives the refusal bites on every consumer of
     /// `daemon_claimed_tip`.
     daemon_syncing: bool,
+    /// What `archival_claim_show` answers, for a test that drives a claim.
+    /// Unset, that call is refused as any other method without an override.
+    claim_source: Option<serde_json::Value>,
     /// Per-height error queues for `fetch_scannable_block`.
     /// FIFO; once a height's queue is drained, subsequent fetches
     /// at that height return the canonical block.
@@ -381,6 +384,7 @@ impl State {
             daemon_height_cap: None,
             height_errors: VecDeque::new(),
             daemon_syncing: false,
+            claim_source: None,
             block_errors: HashMap::new(),
             malformed_at: HashSet::new(),
             reorgs_after_fetch: VecDeque::new(),
@@ -749,6 +753,20 @@ impl TestDaemon {
             .len() as u64
     }
 
+    /// Answer `archival_claim_show` with `source`, written as the daemon
+    /// writes it.
+    pub(crate) fn set_claim_source(
+        &self,
+        source: &crate::engine::emission_source::EmissionClaimSource,
+    ) {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .claim_source = Some(crate::engine::emission_claim::test_fixtures::source_json(
+            source,
+        ));
+    }
+
     /// Override the [`FeeEstimates`] returned by future
     /// `get_fee_estimates` calls. Persists across subsequent
     /// queries until called again.
@@ -822,7 +840,8 @@ impl TestDaemon {
 
 impl Rpc for TestDaemon {
     /// `daemon_status`, answered as a **synchronized** daemon at this
-    /// double's height; every other method is overridden at the trait's
+    /// double's height, and `archival_claim_show` where a test set its answer
+    /// ([`TestDaemon::set_claim_source`]); every other method is overridden at the trait's
     /// high-level methods, and reaching `post` for one of them is a double
     /// that lacks its override.
     ///
@@ -847,11 +866,17 @@ impl Rpc for TestDaemon {
         let state = self.state.clone();
         async move {
             let method = requested_method(&body);
+            if method == method_name::<shekyl_rpc_client::wire::ArchivalClaimShow>() {
+                let state = state.lock().expect("TestDaemon state poisoned");
+                if let Some(source) = &state.claim_source {
+                    return Ok(result_envelope(source));
+                }
+            }
             assert_eq!(
                 method,
                 method_name::<shekyl_rpc_client::wire::DaemonStatus>(),
-                "TestDaemon answers only daemon_status by post: override the Rpc method \
-                 instead"
+                "TestDaemon answers only daemon_status, and a claim source a test set, by \
+                 post: override the Rpc method instead"
             );
             let (height, syncing) = {
                 let state = state.lock().expect("TestDaemon state poisoned");

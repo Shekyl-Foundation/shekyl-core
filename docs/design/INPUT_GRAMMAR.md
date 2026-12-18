@@ -83,6 +83,7 @@ The gate walks every live and reserved name and every command in every binary's 
 | bytes | `--x AAEC…` | string | base64 (RFC 4648 §4, padded): a block's or a transaction's serialized bytes; hex is the `hash` kind only ([`RPC_WIRE.md`](RPC_WIRE.md) RW-Q4) |
 | amount | `--x 1.5` | string | a decimal SKL amount with at most `DISPLAY_DECIMAL_POINT` fractional digits (`shekyl-units`, the one source), parsed exactly to atomic units; never a float |
 | name | `--x miner` | string | a wallet's name: one path component, no separators |
+| account | `--x HOST\user` | string | a Windows account by its whole name: `COMPUTER\user`, `DOMAIN\user` or `NT SERVICE\name`; one named without its computer or domain is refused (IG-Q125) |
 | text | the rest of the line | string | free text, verbatim |
 | origin | `--x https://host:443` | string | an explicit web origin (RFC 6454): scheme `http` or `https`, a host, an optional port, nothing after; `*` is refused |
 | path | `--x /abs/path` | string | absolute only |
@@ -123,7 +124,7 @@ A term listed under two parents is one term. Part B's terms are §11; a parent a
 | version | — | *view* — print the version and the OS line | —:view |
 | network | — | which chain: `mainnet`, `testnet`, `stagenet`, `regtest` | |
 | config | — | the TOML file of option values | |
-| data | —, remove | the per-network directory holding the daemon's stores and state; under `remove`, a switch: the network's data directory goes too (IG-Q123) | |
+| data | —, remove | the per-network directory holding the daemon's stores and state; under `remove`, a switch: the network's data directory, or the tunnel's, goes too (IG-Q123, IG-Q125) | |
 | instance | — | which node of one network on this machine: the default instance, or a second node the operator names (RPC_CHANNEL §7.1, IG-Q103) | |
 | owning | — | the process that started this daemon and holds its life: the daemon stops when that process closes its end or dies (IG-Q106) | |
 | log | — | the daemon's log sink | |
@@ -438,7 +439,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 |---|---|---|---|
 | wallet | — | the wallet: its files and its operations | |
 | daemon | —, service | the daemon a wallet binary or the shell talks to; under `service`, this computer's node as the platform's service (IG-Q123) | |
-| service | — | run under the platform's service manager (RT-16); a root in `shekyl-cli`, whose words install and remove the node's service (IG-Q123) | |
+| service | — | run under the platform's service manager (RT-16); a root in `shekyl-cli`, whose words install and remove the node's service (IG-Q123) and the tunnel's (IG-Q125) | |
+| tunnel | service | this computer's RPC tunnel as a Windows service (IG-Q125) | |
 | script | — | a file of prompt lines run as one session | |
 | json | — | machine output: one object per command | |
 | debug | — | show the machine detail of a failure | |
@@ -463,6 +465,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | show | tx, shard, block, ban, option, key | *verb* — print one item | tx:verb, shard:verb, block:verb, ban:verb, option:verb, key:verb |
 | endpoint | daemon, rpc | a peer-endpoint the binary dials (IG-Q31) | |
 | socket | daemon, rpc, listen | the local socket of RPC_CHANNEL RT-15; under `listen`, the tunnel's own (IG-Q110) | |
+| pipe | listen | the tunnel's named pipe on Windows, for the accounts listed (IG-Q125) | |
+| account | pipe | a Windows account, by its whole name (kind `account`, IG-Q125) | |
 | mnemonic | create, restore | the wallet's recovery words (IG-Q24) | |
 | direction | list | `in` or `out` | |
 | unmatched | list | receives matching no request | |
@@ -522,8 +526,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | start | mine | *verb* — start | mine:verb |
 | payment | prove, check | *view* — a payment proof, or the verdict on one | prove:view, check:view |
 | reserve | prove, check | *view* — a reserve proof, or the verdict on one | prove:view, check:view |
-| remove | ban, daemon | *verb* — remove; under `daemon`, the node's service, its registry subkey and, with `--data`, its data directory (IG-Q123) | ban:verb, daemon:verb |
-| install | daemon | *verb* — install the node as the network's service, start it and enroll the fingerprint given (IG-Q123) | daemon:verb |
+| remove | ban, daemon, tunnel | *verb* — remove; under `daemon`, the node's service, its registry subkey and, with `--data`, its data directory (IG-Q123); under `tunnel`, the tunnel's service and, with `--data`, its directory (IG-Q125) | ban:verb, daemon:verb, tunnel:verb |
+| install | daemon, tunnel | *verb* — under `daemon`, install the node as the network's service, start it and enroll the fingerprint given (IG-Q123); under `tunnel`, install the tunnel's service and make its key (IG-Q125) | daemon:verb, tunnel:verb |
 | flush | txpool | *verb* — flush | txpool:verb |
 
 Value keywords added: `in`, `out` (direction), `economy`, `standard`, `high` (priority).
@@ -670,6 +674,7 @@ The catalog `shekyl-cli` serves (IG-Q25). The C++ console is deleted (R8, DC-N2,
 | — | `rpc client add <fingerprint> <grant-or-preset>`, `rpc client add <fingerprint> --ceiling <grants>`, `rpc client set <fingerprint> --ceiling <grants>`, `rpc client remove <fingerprint>`, `rpc client list`, `rpc bundle show` | a hash; a list of grant and preset keywords | built by RT-W10 step 4 (IG-Q87): enrollment over the channel, under the `enroll` grant |
 | — | `rpc key create`, `rpc key show` | | IG-Q109: this client's channel key, made only when asked and refused if one is there; each prints the fingerprint as `rpc client list` does |
 | — | `service daemon install [--rpc-client-fingerprint <fingerprint>]`, `service daemon remove [--data]` | a hash; a switch | IG-Q123: this computer's node as the network's Windows service; a one-shot runs before any session; built by RT-W14 step 1 |
+| — | `service tunnel install`, `service tunnel remove [--data]` | a switch | IG-Q125: the RPC tunnel as this computer's one Windows tunnel service, `--network` naming its node's; install makes its key, prints the fingerprint and leaves it stopped; built by RT-W14 step 4 |
 
 ## 14. The utilities and the tools
 
@@ -945,7 +950,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 - Its bond element: `join_settlement_epoch` → `joined_epoch`; `bad_intervals_flat` (flattened pairs) → `failure`, a list of `{from, to}`, inclusive: the intervals the bond failed.
 - Its shard element: `shard_id` → `id`; `freeze_height` → `freeze_height`; `has_segment` → `segment` (switch). Its credit element: `bond_idx`, `shard_idx` → `bond`, `shard` (indices).
 
-**Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated).
+**Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated). A shard that no settlement pass has priced has `served_count` `null` (SL-D17). `unfinal` lists the closed shards that are not final, `{id, closing_height, final_height}`, oldest first: nobody can hold one, so they are not rows of `shard`.
 
 **Shard fetch** (`shard_fetch`): `shard_id` → `id` (parameter and field); `shard_hash` → `hash`; `archival_len` → `size` (bytes); `block_count`, `tx_count`, `output_count`, `coinbase_output_count` keep their names; `time_range_seconds` → `duration`; `closing_height` → `closing_height`.
 
@@ -1137,6 +1142,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | claimant | epoch | the claiming bond's index | |
 | segment | shard | the shard's segment is held | |
 | freeze | shard | the freeze height | |
+| final | shard | past the reorg cap: the block that closed the shard can no longer be undone | |
+| unfinal | coverage | closed and not final | |
 | frozen | coverage | frozen shards, with `count` | |
 | bonded | coverage, shard | bonded holders, with `count` | |
 | scarcity | coverage, shard | the join scarcity (micro, IG-Q54) | |
@@ -1198,7 +1205,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | from | block, failure, span | the first height | |
 | gray | peer | the gray peer list | |
 | hash | alt, auth, chain, claim, daemon, header, prunable, shard | a 32-byte hash that identifies what its parent names; under `auth`, the digest of the `pqc_auths` region | |
-| height | alt, claim, closing, connection, coverage, curve, daemon, freeze, header, mine, mined, pow, seed, session, sync, target, template, writer | a block height, an ordinal: the height of what its parent names (a tip, a target, a block) | |
+| height | alt, claim, closing, connection, coverage, curve, daemon, final, freeze, header, mine, mined, pow, seed, session, sync, target, template, writer | a block height, an ordinal: the height of what its parent names (a tip, a target, a block) | |
 | inbound | clearnet, connection, peer, tor | connections other nodes open to us | |
 | list | block, header, client | *verb* — print the entries; on the wire, a bounded list (RW-Q1) | block:verb, header:verb, client:verb |
 | local | connection, peer | endpoints not dialable on the public internet | |
@@ -1294,7 +1301,7 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - No package installs a configuration file. The `.deb` is built with `--deb-no-default-config-files` and installs nothing under `/etc` (`.github/workflows/gitian.yml`); the Windows installer copies binaries and shortcuts only (`contrib/packaging/windows/shekyl.nsi`). A missing file at the default path means defaults (§5's `config-file` row); a missing file at a named path refuses.
 
 - **IG-F12 — the shipped unit's account is created by nothing — CLOSED (shekyl-core #1440).** `contrib/packaging/linux/shekyld.service` runs as `User=shekyl`; the `.deb`'s after-install script only reloaded systemd, and the `.rpm` carried no unit, so on a fresh install the unit could not start. Both packages now declare the account in `contrib/packaging/linux/shekyl.sysusers`, which `post-install.sh` applies. `pre-install.sh` refuses an existing `shekyl` that is a login or another account's group (Rick, 2026-11-18).
-- **IG-F13 — no installer creates the daemon's directories.** `/etc/shekyl/` (R2) and, on Windows, `%ProgramData%\shekyl\` (IG-13, IG-Q36: "only the installer creates" it) are created by no package today. **The Linux half is CLOSED (shekyl-core #1440):** `contrib/packaging/linux/shekyl.tmpfiles` declares `/etc/shekyl/` `root:shekyl` `0750`. **The Windows half is CLOSED (RT-W14):** the installer's "Run the node as a service" component runs `shekyl-cli service daemon install`, which creates `%ProgramData%\shekyl\` and the network's directory with their final descriptors (`shekyl-service-install`).
+- **IG-F13 — no installer creates the daemon's directories.** `/etc/shekyl/` (R2) and, on Windows, `%ProgramData%\shekyl\` (IG-13, IG-Q36: "only the installer creates" it) are created by no package today. **The Linux half is CLOSED (shekyl-core #1440):** `contrib/packaging/linux/shekyl.tmpfiles` declares `/etc/shekyl/` `root:shekyl` `0750`. **The Windows half is CLOSED (RT-W14):** the installer's "Run the node as a service" component runs `shekyl-cli service daemon install`, which creates `%ProgramData%\shekyl\` and the network's directory with their final descriptors (`shekyl-service-install`); `service tunnel install` creates `%ProgramData%\shekyl-tunnel` the same way (IG-Q125).
 - **IG-F14 — the user guide's Windows root — CLOSED in this part.** At the ground, `docs/USER_GUIDE.md` names `C:\ProgramData\shekyl\` for a first run, where a run-as-user daemon uses the per-account `LocalAppData\Shekyl` (IG-13, `paths.rs`). The guide now names that root; a service install uses `%ProgramData%\shekyl\`.
 - **IG-F15 — the path checks create what they test — CLOSED in this part.** At the ground, `Lock::take` created the data directory and the lock file, `log_location_writable` the log directory and the file, and `marker::check_or_write` wrote the marker when the directory was fresh, so a check that called them changed the machine. Each now asks first and creates after: `Lock::creatable`, `log_location_creatable` and `marker::read` are the questions, asked by the check and by the effect.
 - **IG-F16 — the shipped unit runs mainnet only — CLOSED (shekyl-core #1440).** The template `contrib/packaging/linux/shekyld@.service` replaces it: `shekyld@<network>` passes `--service --network %i --log-file /var/log/shekyl/%i/shekyld.log` and no `--data-dir`, so its data directory is the daemon's default, `/var/lib/shekyl/<network>` (IG-13), with its `--config-verify` check as `ExecStartPre`; `RuntimeDirectoryPreserve=yes` keeps the shared `/run/shekyl` (IG-Q105, after this Part) while one instance stops. At the ground, `contrib/packaging/linux/shekyld.service`'s `ExecStart` passed no `--network` (IG-F10 recorded that default). The package runs mainnet and reads `/etc/shekyl/shekyld-mainnet.toml`; testnet, the network every alpha release runs, needs an operator's own unit. The unit does pass `--data-dir /var/lib/shekyl` and `--log-file /var/log/shekyl/shekyld.log`, equal to its `StateDirectory`, `LogsDirectory` and `ReadWritePaths`, with `ProtectHome=true`.
@@ -1761,8 +1768,8 @@ the fingerprint as `rpc client list` prints one.
 any other address, a wildcard included), required unless
 `listen-socket-file` is set. `listen-socket-file`, a path, Unix only: a
 socket in a directory only the tunnel's account can enter; refused on
-Windows with `config.socket-dir.platform`. The two are unconstructible
-together (`config.value.conflict`). The tunnel's own name gives `listen`
+Windows with `config.socket-dir.platform`. The two, and `listen-pipe` (IG-Q125), are
+unconstructible together (`config.value.conflict`). The tunnel's own name gives `listen`
 its parent, as `shekyld`'s `rpc-listen` gives it `rpc`.
 
 **IG-Q111 — the tunnel's table — RULED 2026-11-15, as recommended.**
@@ -1771,16 +1778,20 @@ its parent, as `shekyld`'s `rpc-listen` gives it `rpc`.
 |---|---|---|---|---|
 | `help`, `version` | switch | | CLI | K |
 | `rpc-key-create`, `rpc-key-show` | switch | | CLI | IG-Q109: each acts on `rpc-key-file` and exits |
+| `config-verify` | switch | | CLI | IG-Q63: the checks a start makes, its key among them, then the effective configuration; creates, binds and connects to nothing. Not with `service`, which checks them at each start |
 | `network` | one-of | `mainnet` | CLI | the daemon's row; chooses the file |
-| `config-file` | path | the account root + `shekyl-rpc-tunnel-<network>.toml` | CLI | IG-13 |
+| `service` | switch | off | CLI | IG-Q125; Windows only: the service manager's start of the installed service, whose defaults are all in `%ProgramData%\shekyl-tunnel` |
+| `config-file` | path | the account root + `shekyl-rpc-tunnel-<network>.toml`; a service's directory | CLI | IG-13 |
 | `daemon-endpoint` | peer-endpoint | unset; required | both | IG-Q108 |
 | `daemon-socks` | endpoint | unset | both | IG-Q108; required for an onion |
 | `daemon-bundle-file` | path | unset; required | both | IG-Q108 |
-| `rpc-key-file` | path | the account root + `rpc-shekyl-rpc-tunnel-<network>.key` | both | IG-Q108 |
+| `rpc-key-file` | path | the account root + `rpc-shekyl-rpc-tunnel-<network>.key`; a service's directory | both | IG-Q108 |
 | `rpc-grant` | list of grant and preset words | `view` | both | IG-Q108 |
-| `listen` | endpoint, loopback | unset; required without `listen-socket-file` | both | IG-Q110 |
+| `listen` | endpoint, loopback | unset; one of the three listeners is required | both | IG-Q110 |
 | `listen-socket-file` | path | unset | both | IG-Q110; Unix only |
-| `log-file` | path | the account root + `logs/shekyl-rpc-tunnel-<network>.log` | both | |
+| `listen-pipe` | switch | off | both | IG-Q125; Windows only: `\\.\pipe\shekyl-rpc-tunnel-<network>`, open to the accounts listed |
+| `listen-pipe-account` | list of `account` | unset; required with `listen-pipe` | both | IG-Q125; a group's name admits its members |
+| `log-file` | path | the account root + `logs/shekyl-rpc-tunnel-<network>.log`; a service's directory + `shekyl-rpc-tunnel-<network>.log` | both | |
 | `log-level`, `log-category`, `log-size-max` | the daemon's kinds | `warn`, `none`, `1GiB` | both | read by the daemon's mapping (`shekyl_daemon_config::logging`) |
 
 No pool option: the pool's size is `SESSIONS_PER_CLIENT`, a constant the
@@ -1840,10 +1851,12 @@ gains the parent `rpc`.
 
 ## 35. Part N — the node's service on Windows, and its tunnel
 
-**RULED 2026-12-11 (Rick), RT-W14's pre-flight Q2: "the names as proposed, with remove"** ([`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md) §3.2, §8). Step 1's rows are in §3, §11 and §13; the tunnel's arrive with step 4.
+**RULED 2026-12-11 (Rick), RT-W14's pre-flight Q2: "the names as proposed, with remove"** ([`RPC_CHANNEL_RT_W14_PREFLIGHT.md`](RPC_CHANNEL_RT_W14_PREFLIGHT.md) §3.2, §8). The node's rows are in §3, §11 and §13; the tunnel's are in §11, §13 and IG-Q111's table.
 
 **IG-Q123 — installing and removing the node's service — RULED 2026-12-11 (Rick).** `shekyl-cli service daemon install [--rpc-client-fingerprint <fingerprint>]` installs this computer's node as the network's Windows service (D2), and `service daemon remove [--data]` removes it. `--data` is a switch: the network's data directory goes too, which a removal otherwise keeps (ruled 2026-12-10). The data home's root, `%ProgramData%\shekyl`, and the `HKLM\SOFTWARE\Shekyl` key stay even with `--data` (Rick, 2026-12-15). A kept root cannot be taken over, since only Administrators and SYSTEM can change it, and the next install reuses it. Deleting it would let any user create the folder before the next install, since every user may add a folder to `%ProgramData%`. Once the service runs, install enrolls the fingerprint given with the `wallet` preset, over the service's console pipe and no other leg. A one-shot runs either word before any session: an installer runs it elevated, and an install needs no wallet server. The exit status is 0 when the service runs (with the fingerprint, when given, enrolled), 1 when nothing was installed (refused before anything was made, or undone), and 3 when the service runs but the fingerprint was not enrolled; that message carries the command that enrolls it. A refusal's code is `service.` and its kind: `platform` (off Windows), `elevation`, `executable`, `path`, `installed`, `not-installed`, `registry`, `read-back`, `os`, `start`, and `enroll`. Glossary: `daemon` gains the parent `service`; `install` is new, a *verb* under `daemon`; `remove` gains `daemon`; `data` gains `remove`. Built by RT-W14 step 1.
 
 **IG-Q124 — the fingerprint at install — RULED 2026-12-11 (Rick).** `--rpc-client-fingerprint <fingerprint>` takes a hash, as `rpc key show` prints it, on Windows' `service daemon install` and on macOS's `shekyld-install` (D4). It walks `rpc client fingerprint`: no new term. A package for Linux or FreeBSD enrolls no one: it prints the command an administrator runs. Built by RT-W14 step 1.
 
-**IG-Q125 — the tunnel's service and pipe — RULED 2026-12-11 (Rick).** `shekyl-cli service tunnel install` and `service tunnel remove`; the tunnel's `listen-pipe`, a switch, to serve consumers on `\\.\pipe\shekyl-rpc-tunnel-<network>`; `listen-pipe-account`, repeated, of a new value kind `account`: a qualified Windows account name (`MACHINE\user`, `DOMAIN\user`, `NT SERVICE\name`), resolved to a SID once at load, an unqualified or unresolvable name refused with its own code, and each resolved SID logged at start; and the tunnel's `service` switch, a row in the tunnel's table. Glossary at step 4: `tunnel` (parent `service`), `pipe` (parent `listen`) and `account` (parent `pipe`) are new; `install` and `remove` gain `tunnel`. Built by RT-W14 step 4, which adds the rows to §13 and the tunnel's table.
+**IG-Q125 — the tunnel's service and pipe — RULED 2026-12-11 (Rick).** `shekyl-cli service tunnel install` and `service tunnel remove`; the tunnel's `listen-pipe`, a switch, to serve consumers on `\\.\pipe\shekyl-rpc-tunnel-<network>`; `listen-pipe-account`, repeated, of a new value kind `account`: a qualified Windows account name (`MACHINE\user`, `DOMAIN\user`, `NT SERVICE\name`), resolved to a SID once at load, an unqualified or unresolvable name refused with its own code, and each resolved SID logged at start; and the tunnel's `service` switch, a row in the tunnel's table. Glossary: `tunnel` (parent `service`), `pipe` (parent `listen`) and `account` (parent `pipe`) are new; `install` and `remove` gain `tunnel`. Built by RT-W14 step 4.
+
+As built, and not part of the ruling: the install makes the key as the service's own account, since a key is read only by the account that owns it: it starts the service once with the start argument `--rpc-key-create`, which makes the key or finds a kept one, writes the fingerprint beside it and stops. The service is then left stopped, since it has no configuration and no node holds its key. A start with any other argument is refused (`config.service.start-argument`). Codes: `config.value.account-unqualified`, `config.account.unknown`, `config.account.lookup`, `config.pipe.platform`, `config.service.platform`, and `service.key` for an install whose key was not made.

@@ -57,7 +57,8 @@ pub(crate) fn read_start_arguments(
     };
     Err(Diagnostic::new(Code::ServiceStartArgument, Source::Cli)
         .option("service")
-        .param("found", found))
+        .param("found", found)
+        .param("taken", reset))
 }
 
 /// Where a refusal the service makes before its run is told apart goes:
