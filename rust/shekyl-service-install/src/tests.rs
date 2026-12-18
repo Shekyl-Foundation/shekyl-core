@@ -230,24 +230,47 @@ fn a_key_s_access_is_its_owner_protection_and_entries() {
 
 /// A refused rendezvous key's remedy names what deleting it takes with it,
 /// and what each of those networks needs afterwards (Rick, 2026-12-18).
+/// Subkeys that could not be listed keep the refusal and its remedy, and
+/// say that any it has go with it. Red edit: write nothing for
+/// `Subkeys::Unlisted`, and the warning is gone.
 #[test]
 fn a_refused_key_names_the_subkeys_its_deletion_takes() {
     let key = r"SOFTWARE\Shekyl\Rendezvous".to_owned();
-    let alone = Refusal::KeyDescriptor {
-        key: key.clone(),
-        subkeys: Vec::new(),
-    }
-    .to_string();
+    let refusal = |subkeys| {
+        Refusal::KeyDescriptor {
+            key: key.clone(),
+            subkeys,
+        }
+        .to_string()
+    };
+    let alone = refusal(Subkeys::Listed(Vec::new()));
     assert!(alone.ends_with("then install again."), "{alone}");
-    let shared = Refusal::KeyDescriptor {
-        key,
-        subkeys: vec!["mainnet".to_owned(), "testnet".to_owned()],
-    }
-    .to_string();
+    let shared = refusal(Subkeys::Listed(vec![
+        "mainnet".to_owned(),
+        "testnet".to_owned(),
+    ]));
     assert!(shared.contains("its subkeys mainnet, testnet."), "{shared}");
     assert!(
         shared.contains("remove the service of each of those networks and install it again"),
         "{shared}"
+    );
+    let unlisted = refusal(Subkeys::Unlisted("Access is denied.".to_owned()));
+    assert!(unlisted.starts_with(&alone), "{unlisted}");
+    assert!(
+        unlisted.contains("could not be listed (Access is denied.)"),
+        "{unlisted}"
+    );
+    assert!(
+        unlisted.contains("remove the service of each of those networks and install it again"),
+        "{unlisted}"
+    );
+    assert_eq!(
+        Refusal::KeyDescriptor {
+            key: key.clone(),
+            subkeys: Subkeys::Unlisted(String::new()),
+        }
+        .code(),
+        "service.registry"
     );
 }
 

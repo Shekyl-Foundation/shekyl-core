@@ -828,6 +828,18 @@ pub enum StartEnd {
     Ran,
 }
 
+/// The subkeys of a refused registry key, which deleting it deletes: each
+/// another network's, whose node never creates its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Subkeys {
+    /// Their names, sorted; none is an empty list.
+    Listed(Vec<String>),
+    /// They could not be listed, since a key that is not the installer's
+    /// may not let an administrator list them: what the system said. The
+    /// refusal stands, and says that any it has go with it.
+    Unlisted(String),
+}
+
 /// Why an install or a removal stopped, each with its own code and the
 /// words a person acts on (rule 82).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -870,9 +882,8 @@ pub enum Refusal {
     KeyDescriptor {
         /// The key.
         key: String,
-        /// Its subkeys, which deleting it deletes: each another network's,
-        /// whose node never creates its own.
-        subkeys: Vec<String>,
+        /// What deleting it would take with it.
+        subkeys: Subkeys,
     },
     /// What the service manager or the file system holds is not what was
     /// asked for.
@@ -984,16 +995,23 @@ impl fmt::Display for Refusal {
                     "HKEY_LOCAL_MACHINE\\{key} has permissions an install did not give it. \
                      Delete it as an administrator, then install again."
                 )?;
-                if !subkeys.is_empty() {
-                    write!(
+                match subkeys {
+                    Subkeys::Listed(names) if names.is_empty() => Ok(()),
+                    Subkeys::Listed(names) => write!(
                         f,
                         " Deleting it also deletes its subkeys {}. A node never creates its \
                          subkey, so afterwards remove the service of each of those networks \
                          and install it again.",
-                        subkeys.join(", ")
-                    )?;
+                        names.join(", ")
+                    ),
+                    Subkeys::Unlisted(error) => write!(
+                        f,
+                        " Its subkeys could not be listed ({error}). Deleting it also \
+                         deletes any it has, each a network's; a node never creates its \
+                         subkey, so afterwards remove the service of each of those networks \
+                         and install it again."
+                    ),
                 }
-                Ok(())
             }
             Self::Mismatch { what, asked, found } => {
                 write!(f, "{what} was read back as {found}, not {asked}.")

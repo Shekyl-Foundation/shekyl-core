@@ -383,7 +383,7 @@ fn a_rendezvous_key_with_another_entry_is_refused_with_its_subkeys() {
         refused.refusal,
         Refusal::KeyDescriptor {
             key: parts.rendezvous_key.clone(),
-            subkeys: vec!["other".to_owned()],
+            subkeys: Subkeys::Listed(vec!["other".to_owned()]),
         }
     );
     assert!(!refused.undone, "{refused}");
@@ -394,6 +394,56 @@ fn a_rendezvous_key_with_another_entry_is_refused_with_its_subkeys() {
         .is_none());
     assert!(key_exists(&other).unwrap());
     assert!(!key_exists(&parts.network_key()).unwrap());
+}
+
+/// A key made with a list that gives no one any right: its owner,
+/// Administrators, may still write the list, so on drop it is given the
+/// installer's list and deleted. Declared after the test's [`Scratch`].
+struct Shut(String);
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        drop(shekyl_win_sec::install::rewrite_key_dacl(
+            &self.0,
+            &parent_key_sddl(),
+        ));
+        drop(delete_key(&self.0));
+    }
+}
+
+/// A rendezvous key whose subkeys an administrator may not list is still
+/// refused as a key the installer did not make, with its remedy, and says
+/// its subkeys could not be listed. Its owner may read its descriptor, but
+/// its list grants no one the right to list subkeys. Red edit: return the
+/// listing's error with `?` in `check_keys`, and the refusal is
+/// `service.os`.
+#[test]
+fn a_rendezvous_key_whose_subkeys_cannot_be_listed_is_still_refused() {
+    let scratch = Scratch::new("shut");
+    let plan = &scratch.plan;
+    let parts = node(plan);
+    create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
+    create_key(&parts.rendezvous_key, "O:BAG:BAD:P").unwrap();
+    let _shut = Shut(parts.rendezvous_key.clone());
+    assert!(
+        shekyl_win_sec::install::subkeys(&parts.rendezvous_key).is_err(),
+        "no one may list the key's subkeys"
+    );
+    let refused = prepared(plan).unwrap_err();
+    match &refused.refusal {
+        Refusal::KeyDescriptor {
+            key,
+            subkeys: Subkeys::Unlisted(_),
+        } => assert_eq!(key, &parts.rendezvous_key),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(refused.refusal.code(), "service.registry");
+    assert!(!refused.undone, "{refused}");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
 }
 
 /// A start that does not reach `SERVICE_RUNNING` undoes the install: no

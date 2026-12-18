@@ -22,8 +22,9 @@ use shekyl_win_sec::service::{
 use crate::{
     aside, network_dir_sddl, network_key_sddl, os, other_starters, parent_key_sddl, release,
     root_sddl, same_key_access, tunnel, wait, with_status_for_all, Controls, Failed, Goal, Judged,
-    NodeParts, Pending, Plan, Refusal, Released, Report, ServiceState, StopAnswer, Writable,
-    FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
+    NodeParts, Pending, Plan, Refusal, Released, Report, ServiceState, StopAnswer, Subkeys,
+    Writable, FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES,
+    RESTART_DELAYS,
 };
 
 /// One thing this install made, undone in reverse when a later step fails.
@@ -426,7 +427,8 @@ fn new_key(key: &str, sddl: &str, made: &mut Vec<Made>) -> Result<(), Refusal> {
 /// key that exists admits what the installer's descriptor does
 /// ([`same_key_access`]; no install amends one), and the network's subkey
 /// does not exist. A refused key is named with its subkeys, which its
-/// deletion takes with it.
+/// deletion takes with it, or with why they could not be listed: the
+/// refusal and its remedy stand either way.
 fn check_keys(node: &NodeParts) -> Result<(), Refusal> {
     if key_exists(&node.rendezvous_key).map_err(os("reading the registry"))? {
         let asked = canonical_sddl(&parent_key_sddl()).map_err(os("building a descriptor"))?;
@@ -434,7 +436,10 @@ fn check_keys(node: &NodeParts) -> Result<(), Refusal> {
         if !same_key_access(&asked, &found) {
             return Err(Refusal::KeyDescriptor {
                 key: node.rendezvous_key.clone(),
-                subkeys: subkeys(&node.rendezvous_key).map_err(os("reading the registry"))?,
+                subkeys: subkeys(&node.rendezvous_key).map_or_else(
+                    |error| Subkeys::Unlisted(error.to_string()),
+                    Subkeys::Listed,
+                ),
             });
         }
     }
