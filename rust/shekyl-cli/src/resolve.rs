@@ -530,6 +530,21 @@ pub enum ResolvedCommand {
     },
 }
 
+impl ResolvedCommand {
+    /// The line parsed as a proof command, so the proof's place holds a
+    /// path rather than a pasted proof. History keeps that line.
+    #[must_use]
+    pub(crate) fn has_proof_path(&self) -> bool {
+        matches!(
+            self,
+            Self::GetTxProof { .. }
+                | Self::CheckTxProof { .. }
+                | Self::GetReserveProof { .. }
+                | Self::CheckReserveProof { .. }
+        )
+    }
+}
+
 /// The verbatim remainder of `input` after its first `n` whitespace-
 /// delimited tokens, with the separating whitespace run stripped.
 ///

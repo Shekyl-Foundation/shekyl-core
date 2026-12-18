@@ -30,6 +30,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use shekyl_address::ShekylAddress;
 use shekyl_engine_core::engine::proofs::{self, CheckedReserveProof, CheckedTxProof};
+
+/// The longest payment-proof string, in characters: the tx proof armor's
+/// ceiling. A client stops at this, not at the server's body limit.
+pub const MAX_TX_PROOF_CHARS: usize = proofs::TX_PROOF_ARMOR.max_armored_len();
+
+/// The longest reserve-proof string, in characters: the reserve proof
+/// armor's ceiling, the largest proof the request budget admits.
+pub const MAX_RESERVE_PROOF_CHARS: usize = proofs::RESERVE_PROOF_ARMOR.max_armored_len();
 use shekyl_engine_core::Network;
 use shekyl_types::TxHash;
 

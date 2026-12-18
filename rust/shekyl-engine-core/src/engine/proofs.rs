@@ -98,15 +98,14 @@ use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngin
 use super::Engine;
 use shekyl_rpc_types::wire::chain::Spent;
 
-pub(crate) use super::proofs_caps::RESERVE_PROOF_ARMOR;
 use super::proofs_caps::{
     DIRECTION_BYTES, DIRECTION_INBOUND, DIRECTION_OUTBOUND, LOCATOR_BYTES, LOCATOR_COUNT_BYTES,
-    LOCATOR_TXID_BYTES, LOCATOR_VOUT_BYTES, TX_PROOF_ARMOR,
+    LOCATOR_TXID_BYTES, LOCATOR_VOUT_BYTES,
 };
 pub use super::proofs_caps::{
     MAX_DECODED_PROOF_BYTES, MAX_PROOF_MESSAGE_BYTES, MAX_RESERVE_PROOF_LOCATORS,
-    MAX_TX_PROOF_BYTES, RESERVE_PROOF_CHECKSUM_DOMAIN, RESERVE_PROOF_PREFIX,
-    TX_PROOF_CHECKSUM_DOMAIN, TX_PROOF_PREFIX,
+    MAX_TX_PROOF_BYTES, RESERVE_PROOF_ARMOR, RESERVE_PROOF_CHECKSUM_DOMAIN, RESERVE_PROOF_PREFIX,
+    TX_PROOF_ARMOR, TX_PROOF_CHECKSUM_DOMAIN, TX_PROOF_PREFIX,
 };
 
 // ── Errors ───────────────────────────────────────────────────────────

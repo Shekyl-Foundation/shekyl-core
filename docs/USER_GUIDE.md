@@ -747,8 +747,9 @@ binds into the proof; the verifier must supply the identical string.
 A proof lives in a file. `prove` writes it to the absolute `<path>` you
 name, readable by your account alone, and refuses a path that already
 exists; `check` reads it from one. Send the file to the verifier. No
-proof is printed or typed: a reserve proof can run to a million
-characters, and it discloses what it proves to whoever holds it.
+proof is printed or typed, and a line that puts a proof where the path
+goes is not kept in command history. A reserve proof can run to about a
+million characters, and it discloses what it proves to whoever holds it.
 
 | Command | Description |
 |---------|-------------|

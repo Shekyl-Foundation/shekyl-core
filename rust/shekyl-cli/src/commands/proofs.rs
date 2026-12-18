@@ -34,14 +34,11 @@ use std::io::{BufRead as _, Write as _};
 use std::path::Path;
 
 use serde_json::{json, Value};
+use shekyl_wallet_rpc::proofs::{MAX_RESERVE_PROOF_CHARS, MAX_TX_PROOF_CHARS};
 
 use super::{format_amount, format_amount_str, opt_amount, require_open};
 use crate::outcome::{failed, CommandResult};
 use crate::rpc_client::RpcSession;
-
-/// The most proof characters `check` sends, whitespace not counted: more
-/// cannot reach the wallet server in one request.
-const MAX_PROOF_FILE_BYTES: usize = shekyl_wallet_rpc::server::DEFAULT_BODY_LIMIT;
 
 /// Generate a proof into `path`. The file is created first, readable by
 /// this account alone, so an existing path is refused before anything is
@@ -108,7 +105,11 @@ fn discard(path: &Path) -> String {
 }
 
 /// Read the proof in `path` without its whitespace, refusing one with more
-/// characters than any proof.
+/// than `ceiling` characters. `ceiling` is that kind's armor length, the
+/// largest string of the kind: it is derived so the check request fits
+/// the wallet RPC's body limit with the longest address and the longest
+/// message beside it. The body limit is the socket's bound; a proof file
+/// is measured against the proof's own ceiling.
 ///
 /// A proof may arrive hard-wrapped, and the decoder reads it so. The
 /// request budget counts the proof unwrapped, and each line break would
@@ -117,7 +118,7 @@ fn discard(path: &Path) -> String {
 /// file streams in, so what is held is bounded by the characters kept,
 /// not by the file's size. A proof holds no whitespace (a prefix and
 /// base64url), so dropping it all changes nothing the decoder reads.
-fn read_proof(path: &Path) -> Result<String, crate::outcome::CommandFailed> {
+fn read_proof(path: &Path, ceiling: usize) -> Result<String, crate::outcome::CommandFailed> {
     let refuse = |why: String| {
         crate::outcome::refusal(format!(
             "cannot read the proof file {}: {why}",
@@ -139,9 +140,9 @@ fn read_proof(path: &Path) -> Result<String, crate::outcome::CommandFailed> {
         let read = chunk.len();
         proof.extend(chunk.iter().copied().filter(|b| !b.is_ascii_whitespace()));
         reader.consume(read);
-        if proof.len() > MAX_PROOF_FILE_BYTES {
+        if proof.len() > ceiling {
             return Err(refuse(format!(
-                "it is larger than the largest proof ({MAX_PROOF_FILE_BYTES} characters)"
+                "it is larger than the largest proof this command checks ({ceiling} characters)"
             )));
         }
     }
@@ -267,7 +268,7 @@ pub fn cmd_check_tx_proof(
     path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
-    let proof = read_proof(path)?;
+    let proof = read_proof(path, MAX_TX_PROOF_CHARS)?;
     let result = rpc.call(
         "check_tx_proof",
         json!({
@@ -310,7 +311,7 @@ pub fn cmd_check_reserve_proof(
     path: &Path,
     message: Option<&str>,
 ) -> CommandResult {
-    let proof = read_proof(path)?;
+    let proof = read_proof(path, MAX_RESERVE_PROOF_CHARS)?;
     let result = rpc.call(
         "check_reserve_proof",
         json!({
@@ -386,15 +387,26 @@ fn print_confirmations(val: &Value) {
 mod tests {
     use serde_json::json;
 
-    use super::{describe_reserve_binding, read_proof, tx_proof_disclosure, MAX_PROOF_FILE_BYTES};
+    use super::{
+        describe_reserve_binding, read_proof, tx_proof_disclosure, MAX_RESERVE_PROOF_CHARS,
+        MAX_TX_PROOF_CHARS,
+    };
 
-    /// The largest proof hard-wrapped, as a mail client or an editor
-    /// would: one line break every 76 characters makes the file larger
-    /// than the request limit, yet `check` reads it back unwrapped, at
-    /// the limit. One character more is refused.
+    /// The largest reserve proof hard-wrapped, as a mail client or an
+    /// editor would. The ceiling is the armor's, which is under the
+    /// wallet RPC's body limit, so the unwrapped string still fits the
+    /// request. One character more is refused. A payment proof's ceiling
+    /// is its own, and smaller.
     #[test]
-    fn a_wrapped_proof_at_the_limit_is_read_unwrapped() {
+    fn a_wrapped_proof_at_the_armor_ceiling_is_read_unwrapped() {
         const LINE: usize = 76;
+        let ceiling = MAX_RESERVE_PROOF_CHARS;
+        assert!(
+            ceiling < shekyl_wallet_rpc::server::DEFAULT_BODY_LIMIT,
+            "the largest proof has to leave room for the request around it"
+        );
+        assert!(MAX_TX_PROOF_CHARS < ceiling);
+
         let dir = tempfile::tempdir().expect("a temporary directory");
         let write_wrapped = |name: &str, chars: usize| {
             let unwrapped = "A".repeat(chars);
@@ -408,23 +420,30 @@ mod tests {
             (path, unwrapped, wrapped.len())
         };
 
-        let (path, unwrapped, file_len) = write_wrapped("at", MAX_PROOF_FILE_BYTES);
+        let (path, unwrapped, file_len) = write_wrapped("at", ceiling);
         assert!(
-            file_len > MAX_PROOF_FILE_BYTES,
-            "the wrapped file must exceed the limit"
+            file_len > ceiling,
+            "the wrapped file must exceed the armor ceiling"
         );
-        let read = read_proof(&path).expect("a wrapped proof at the limit is read");
+        let read = read_proof(&path, ceiling).expect("a wrapped proof at the ceiling is read");
         assert!(
             read == unwrapped,
             "the proof is read without its whitespace"
         );
 
-        let (path, _, _) = write_wrapped("over", MAX_PROOF_FILE_BYTES + 1);
-        let refused = read_proof(&path).expect_err("one character over is refused");
+        let (path, _, _) = write_wrapped("over", ceiling + 1);
+        let refused = read_proof(&path, ceiling).expect_err("one character over is refused");
         assert!(
-            refused.message.contains("larger than the largest proof"),
+            refused.message.contains(&format!("{ceiling} characters")),
             "{}",
             refused.message
+        );
+
+        let tx_ceiling = MAX_TX_PROOF_CHARS;
+        let (path, _, _) = write_wrapped("tx", tx_ceiling + 1);
+        assert!(
+            read_proof(&path, tx_ceiling).is_err(),
+            "a payment proof is held to its own ceiling"
         );
     }
 

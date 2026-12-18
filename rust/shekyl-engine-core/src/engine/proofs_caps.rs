@@ -110,14 +110,16 @@ pub const MAX_TX_PROOF_BYTES: usize = DIRECTION_BYTES
         inbound_proof_size(MAX_OUTPUTS)
     };
 
-/// The tx proof's armor.
-pub(super) const TX_PROOF_ARMOR: Armor = Armor::new(
+/// The tx proof's armor. [`Armor::max_armored_len`] is the longest string
+/// of this kind: the ceiling a reader enforces, not the socket's body limit.
+pub const TX_PROOF_ARMOR: Armor = Armor::new(
     TX_PROOF_PREFIX,
     TX_PROOF_CHECKSUM_DOMAIN,
     MAX_TX_PROOF_BYTES,
 );
-/// The reserve proof's armor.
-pub(crate) const RESERVE_PROOF_ARMOR: Armor = Armor::new(
+/// The reserve proof's armor. Its string is the longest proof, and the
+/// one the request budget is derived against.
+pub const RESERVE_PROOF_ARMOR: Armor = Armor::new(
     RESERVE_PROOF_PREFIX,
     RESERVE_PROOF_CHECKSUM_DOMAIN,
     MAX_DECODED_PROOF_BYTES,

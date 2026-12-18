@@ -1057,6 +1057,15 @@ fn not_a_path(id: CommandId) -> ResolvedCommand {
     ))
 }
 
+/// `prove reserve`'s first word was neither an amount nor a path. The word
+/// is not repeated, for the same reason as [`not_a_path`].
+fn not_amount_or_path(id: CommandId) -> ResolvedCommand {
+    diag(format!(
+        "{}: the first word must be an amount or an absolute path; a proof is never given on the command line",
+        usage(id)
+    ))
+}
+
 fn parse_prove_payment(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
     let id = CommandId::ProvePayment;
     if let Some(message) = refuse_flag("prove", args) {
@@ -1095,10 +1104,7 @@ fn parse_prove_reserve(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
         };
     }
     let Some(amount) = crate::commands::parse_amount(first) else {
-        return diag(format!(
-            "{}: {first:?} is neither an amount nor an absolute path",
-            usage(id)
-        ));
+        return not_amount_or_path(id);
     };
     let Some(raw_path) = args.get(1) else {
         return diag(usage(id));
@@ -1266,6 +1272,8 @@ mod tests {
         for line in [
             format!("check reserve addr {pasted} audit"),
             format!("check payment {txid} addr {pasted}"),
+            format!("prove reserve {pasted}"),
+            format!("prove payment {txid} addr {pasted}"),
         ] {
             match parse(&line) {
                 ResolvedCommand::Diagnostic { message } => {

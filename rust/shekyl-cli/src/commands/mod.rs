@@ -158,13 +158,19 @@ pub fn run(
                 if line.is_empty() || (!presentation.interactive() && line.starts_with('#')) {
                     continue;
                 }
+                let resolved = parse(line);
                 if let LineReader::Terminal { editor, hist } = &mut reader {
-                    if !crate::catalog::omit_from_history(line) {
+                    let record = if resolved.has_proof_path() {
+                        crate::catalog::LineRecord::ProofPath
+                    } else {
+                        crate::catalog::LineRecord::AsWritten
+                    };
+                    if crate::catalog::keep_in_history(line, record) {
                         drop(editor.add_history_entry(line));
                         drop(editor.save_history(hist));
                     }
                 }
-                parse(line)
+                resolved
             }
             Line::Argv(words) => crate::grammar::parse_argv(&words),
             Line::Skip => continue,
