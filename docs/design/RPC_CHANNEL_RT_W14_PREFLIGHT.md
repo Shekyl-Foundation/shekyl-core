@@ -6,7 +6,8 @@ on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the in
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
 #1823, with its NSIS section after WP-W5; step 3, side by side, in #1835; step 4,
 the tunnel on Windows and macOS, in #1888. Step 5, RT-W13 again and the stop under
-load, records the slice's acceptance in §5.1. The steps are in §6; each is its own pull request,
+load, records the slice's acceptance in §5.1; it stays open for item 1's
+GUI half, which the GUI lane runs. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -342,6 +343,10 @@ Measured in step 5, under load (2026-12-18):
   minute between them with none refused; Tor bootstrapped; and the
   host's own testnet node mining beside it, the processor at 100 %. The
   slowest stop is 6 % of the 90 s pre-shutdown timeout, which stands.
+- **Windows' shutdown** (the same host and build, the same load, the
+  host restarted with the service running): the service stopped 18.2 s
+  after the restart began, with no event that it overran its
+  pre-shutdown (§5.1, item 4).
 
 ## 3. Presence, the names, and the rest of the pre-flight
 
@@ -542,7 +547,8 @@ pinned Tor beside the daemon.
    install's own read-back holds them
    (`an_install_makes_what_it_says_and_a_removal_takes_it_away`). No run
    has shown the installing person's GUI reaching the service: every
-   client in these runs was `shekyl-cli`.
+   client in these runs was `shekyl-cli`. That half is the GUI lane's
+   (Rick, 2026-12-18), and this pre-flight stays open until it is shown.
 2. **Hostile paths: met, as amended.** The 2026-12-16 ruling (§8) makes a
    folder others can write a warning, not a refusal; #1869's runs and
    `an_executable_others_can_write_is_named_and_the_install_goes_on`
@@ -557,16 +563,21 @@ pinned Tor beside the daemon.
    account's, restricted, with `SeChangeNotifyPrivilege` alone (#1823,
    RT-P8 item 5, regtest). The account and its restriction come from the
    service's registration, which is the same for every network.
-4. **Stop: the service's stop and a crash met; Windows' shutdown not
-   run.** The stop under load is D9's (step 5: 3.6 to 5.5 s against the
+4. **Stop: met.** The stop under load is D9's (step 5: 3.6 to 5.5 s against the
    90 s pre-shutdown timeout). A crash, step 5: the node ended by force
    three times. The service manager logged 7031 "1 time(s) … Restart the
    service" in 10 s, and the node ran again 16 s after the kill; 7031
    "2 time(s)" in 60 s, and it ran again 61.1 s after the kill; then 7034
    "3 time(s)" with no action, and two minutes later it was still
    `STOPPED`, exit 1067. `a_refused_start_is_restarted_by_the_schedule_then_ends_stopped_with_its_code`
-   holds the schedule on every CI run. A Windows shutdown with the
-   service running has not been run.
+   holds the schedule on every CI run. Windows' shutdown, step 5: the
+   host restarted with the service running under the same load, an hour
+   and a half and 1,408 blocks into its run. The node logged "stop
+   requested by the system's shutdown"; the service manager logged it
+   stopped 18.2 s after the restart began (event 1074 to 7036), inside
+   the 90 s pre-shutdown timeout, with no 7043; after the boot the
+   delayed automatic start ran it again, and its store opened with no
+   repair.
 5. **Cross-network: met.** Step 5 adds
    `shekyl-service-install/tests/networks_apart.rs`: a network's folder
    and its rendezvous subkey are made with the installer's descriptors
