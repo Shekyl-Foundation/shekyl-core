@@ -259,6 +259,8 @@ pub struct RewardEval {
     /// (`net reward ÷ committed bond capital` vs. reservation). Zero for inactive or
     /// zero-work actors.
     pub rewards: Vec<f64>,
+    /// Realized serving expense replaces the entry forecast at exit.
+    pub(crate) egress_by_actor: Option<Vec<f64>>,
     /// Atomic units of the purse `reward_share_floor` left unminted this epoch
     /// (production arm; `0` on the registered arm).
     pub dust_atomic: u64,
@@ -292,7 +294,7 @@ impl RewardEval {
 /// epochs this converges — no inner fixed point).
 pub fn evaluate(world: &World, p: &RewardParams, price_hint: f64) -> RewardEval {
     match p.arm {
-        RewardArm::Production => evaluate_production(world, p),
+        RewardArm::Production => evaluate_production(world, p, None),
         RewardArm::RegisteredPlateau => evaluate_registered(world, p, price_hint),
     }
 }
@@ -300,9 +302,14 @@ pub fn evaluate(world: &World, p: &RewardParams, price_hint: f64) -> RewardEval 
 /// Production's reward for one epoch (module docs). `r` in the result is the
 /// committed count, which the coverage metrics read on both arms; the reward
 /// itself counts seated holders.
-fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
+pub(crate) fn evaluate_production(
+    world: &World,
+    p: &RewardParams,
+    observed: Option<&[Vec<bool>]>,
+) -> RewardEval {
     let r = world.replication();
-    let seated = world.serving_replication();
+    let roster = observed.unwrap_or(&world.holdings);
+    let seated = world.seated_counts(roster);
     let weight_milli = age_weight_milli(p.age_weight);
     let n = world.actors.len();
 
@@ -315,7 +322,7 @@ fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
         })
         .collect();
     let earning_shards = |a: usize| {
-        world.holdings[a]
+        roster[a]
             .iter()
             .zip(&world.inflight[a])
             .enumerate()
@@ -378,6 +385,7 @@ fn evaluate_production(world: &World, p: &RewardParams) -> RewardEval {
         price,
         rewards,
         shard_payout_atomic,
+        egress_by_actor: None,
         wallet_served: world.wallet.as_ref().map(|_| seated),
         dust_atomic: budget.saturating_sub(paid),
     }
@@ -418,6 +426,7 @@ fn evaluate_registered(world: &World, p: &RewardParams, price_hint: f64) -> Rewa
         price,
         rewards,
         shard_payout_atomic: None,
+        egress_by_actor: None,
         wallet_served: None,
         dust_atomic: 0,
     }

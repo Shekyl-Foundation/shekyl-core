@@ -233,6 +233,93 @@ Three is the number selected for settlement. Every actual shard response consume
 
 Proposed sensitivity grid: 0, 1, 3 and 10 organic whole-shard fetches per held shard per epoch, crossed with 1, 10 and 60 seconds per completed serve. These illustrative loads span quiet operation through organic traffic greater than the challenge load. They imply 3, 0.3 and 0.05 MB/s per transfer respectively. Report payload bytes, service-seconds and monetary cost with explicit unit prices. Seconds alone do not identify an SKL cost.
 
+**Serving predictions, 2026-12-18, before the run.** At `36a2a9d56b`,
+repeat the inherited year-10 A-honest as-built flat 32-floor cell at
+1/16, three seeds and both starts. Compare the rolling control and the
+staggered shortfall-first policy. Expect 3.55–3.70 issued per market
+pair and 0.3–0.6% unpaid per epoch, against the packed measurements in
+[the economics record](ECONOMICS_SIM_PRODUCTION_REBASE.md). With zero
+organic reads, expect operating cost 18–23% above the three-read grid
+point. At 60 seconds per serve, expect one serial worker holding 4,096
+shards to fit zero and one organic read per shard but exceed the epoch
+at three and ten. Expect all four loads to fit at 1 and 10 seconds.
+With three reads forced, all pairs observed and organic traffic off,
+every shared output field should reproduce the base.
+
+**Method.** The coupled reader now defaults to `--serving=issued` and
+`--organic=0`. For each close, scale the sampled bonded seats *before*
+exits by closed shards per sample shard. This is the drawable population
+for the service estimate. The existing post-exit projection by calendar
+band still measures coverage. The two can differ when actors leave.
+
+At this scale, replaying millions of hashes per response is expensive.
+Use production `draw_horizon` and `draw_count` with their fractional carry
+at every height. Estimate the visible shortfall from the fractions on
+zero, one and two issues. Freeze the selection probabilities for each
+block using the production acceptance mask and attempt limit. Apply the
+binomial probabilities of zero, one and two hits when its draws become
+visible. Subtract in-flight draws before calling the count rule. Assume
+all bundles land after half the response window, draining the tail.
+This fixed-delay estimate omits packing contention, expiries, retries and
+transfer failures. Use the [packed replay, §5.41](ECONOMICS_SIM_PRODUCTION_REBASE.md)
+for section bytes and actual issuance on a given seed.
+
+A separate seeded stream samples those three buckets and the observed
+remainder for each held pair. Zero yields no row. One and two cost one
+and two responses but give no pay or miss. Observed pairs pass all
+counted challenges and pay for their conditional mean reads, including
+extras. This smooths cost variance among observed pairs. Recompute served
+counts and the work split before allocating the purse and updating wallet
+counts and indexed prices. The bonded seat remains in coverage. The
+outage diagnostic skips unobserved epochs. Entry forecasts the previous
+close's mean load (one projected sample seat at cold start). Exits use
+each actor's realized charge. The report gives pair-weighted means over
+the last 24 epochs and the sampled unpaid fraction at each close. An empty
+roster has no rate.
+
+**Results, 2026-12-18.** From the Rust workspace build the release staking
+sim. Run `shekyl-staking-sim --coupled A-honest inherited as-built 10 32 0.0625`
+with each `--organic=0|1|3|10`, then repeat with
+`--entry=shortfall-first --timing=staggered`. Run both again with
+`--serving=counted` and zero organic reads for the earlier control.
+Purse 287,428.354980 SKL per epoch, sample 300.102692 SKL, digest
+`f4d77928ba59e93d63f4518d872f9ac554745059e910d540f3883814e3c98301`.
+
+All figures below use the **1/16 grid point**. Its 0.078152 SKL per
+shard-epoch prices storage plus three reads at the inherited 1:80 split.
+Holding the prices fixed gives 3.21612 × 10⁻¹⁰ SKL per stored byte-epoch
+and 8.57632 × 10⁻⁹ SKL per served byte. These are conditional costs with
+no SKL exchange rate. Organic fetches add whole-shard responses. The
+serial check compares mean demand for a 4,096-shard list with 1,200,000
+seconds per epoch. It excludes burst deadlines and does not price time.
+The report also gives 1, 10 and 32 shards and the maximum serial load
+at each speed. The list bound is a reference size, separate from the
+capital of an actor in this sample.
+
+| Organic per shard-epoch | Payload MB per pair | Operating SKL per pair | Service seconds at 60 s, 4,096 shards | Settled reads of 12 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 10.85 | 0.09403–0.09406 | 888,963–889,179 | 12 |
+| 1 | 13.85 | 0.11976–0.11979 | 1,134,723–1,134,939 | 12 |
+| 3 | 19.85 | 0.17121–0.17125 | 1,626,206–1,626,459 | 12 |
+| 10 | 40.85–40.86 | 0.35131–0.35137 | 3,346,487–3,346,986 | 7 |
+
+The predictions held. At zero organic fetches, sampled issue rates were
+3.6172–3.6181 and unpaid shares 0.455–0.511%. The projection was slightly
+high against the three packed populations, 3.618 versus 3.609–3.611
+reads and 0.448% versus 0.417–0.440% unpaid. Operating cost rose
+20.32–20.35%. Both counted controls matched every shared field on
+`36a2a9d56b`. All loads fit at 1 and 10 seconds. At 60 seconds, three
+organic fetches leave capacity for 3,022 shards, ten for 1,468.
+
+At zero and one organic fetch, staggered shortfall-first left 0% of
+deep market shards under target on empty starts and 21.67–25.83% on
+full starts. At three the corresponding ranges were 0% and 0–16.67%.
+The full cohorts made 5–17 further posts compared with none at zero.
+At ten, 87.67–90.03% were under target with shortfall-first and 100%
+with rolling value ranking. Five of those twelve readings did not settle.
+The capacity flag alone caused no exits. These pre-fee results cannot
+choose a bond or establish an organic traffic rate.
+
 **Prediction before the alpha.14 market test.** For a continuously observed persona, if every issued draw yields one complete response in the same accounting interval, with no retries, other challenge traffic or organic fetches, the increase in `ServeCounterReader::served_count` equals its economy draws. Adding one organic fetch per held shard for an epoch adds one complete response per held shard. Sample at both epoch boundaries, align draw heights with filing and transfer boundaries, and account for session restarts. Report the signed difference as the organic estimate. Retries, successful reads for draws left unfiled, failed draws and cross-boundary completions confound attribution. If continuity is lost, mark the interval incomplete. The existing counter measures completed responses. Convert complete shard payloads to bytes using shard length and keep wire overhead separate.
 
 The [gate-7 dense-shards arm](STAKER_ARCHIVAL_SIM.md#gate-7-on-the-byte-fold--results-2026-12-03) stays deleted with `blocks_per_shard` (Rick, 2026-12-07). Its successor in `ABS-` asks whether the lock result holds when a different shard size changes the bond per byte.
