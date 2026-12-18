@@ -7,8 +7,10 @@
 //! rendezvous subkey (RT-W14 D3; acceptance item 5). Each test makes the
 //! directory and the subkey with the installer's own descriptors for one
 //! service SID, then writes as that service and as another network's,
-//! through the operating system's own access check
-//! (`shekyl_win_sec::restricted`). The descriptors need an elevated
+//! through the operating system's own access check with the restricting
+//! SIDs a restricted service's token holds
+//! (`shekyl_win_sec::restricted::as_restricted_service`), so what a
+//! descriptor gives Everyone shows too. The descriptors need an elevated
 //! session, which CI's Windows runner is.
 
 #![cfg(windows)]
@@ -18,7 +20,7 @@ use std::path::PathBuf;
 use shekyl_service_install::{network_dir_sddl, network_key_sddl, root_sddl};
 use shekyl_win_sec::install::{create_directory, is_elevated};
 use shekyl_win_sec::registry::ScratchKey;
-use shekyl_win_sec::restricted::as_restricted_to;
+use shekyl_win_sec::restricted::as_restricted_service;
 
 /// Mainnet's service, by SID alone: the descriptors name it, and no account
 /// need exist.
@@ -59,13 +61,14 @@ impl Drop for Home {
 /// A file written into mainnet's directory as `sid`.
 fn write_file_as(sid: &str, home: &Home, name: &str) -> std::io::Result<()> {
     let path = home.mainnet.join(name);
-    as_restricted_to(sid, || std::fs::write(path, b"planted"))
+    as_restricted_service(sid, || std::fs::write(path, b"planted"))
         .expect("a token restricted to the SID")
 }
 
 /// Testnet's service cannot put a file in mainnet's directory; mainnet's
 /// own service can, so the refusal is the descriptor's and not the token's.
-/// Red edit: give the directory testnet's SID too, and the write succeeds.
+/// Red edit: give Everyone the directory's full control, and the write
+/// succeeds.
 #[test]
 fn another_networks_service_cannot_write_this_networks_directory() {
     let home = Home::new("directory");
@@ -80,15 +83,15 @@ fn another_networks_service_cannot_write_this_networks_directory() {
 }
 
 /// Testnet's service cannot write a record under mainnet's subkey; mainnet's
-/// own service can. Red edit: name testnet's SID in the subkey's descriptor,
-/// and the write succeeds.
+/// own service can. Red edit: give Everyone the subkey's full control, and
+/// the write succeeds.
 #[test]
 fn another_networks_service_cannot_write_this_networks_subkey() {
     let key = ScratchKey::new("apart", &network_key_sddl(MAINNET));
-    as_restricted_to(MAINNET, || key.key().write("own", b"record"))
+    as_restricted_service(MAINNET, || key.key().write("own", b"record"))
         .expect("a token restricted to mainnet's SID")
         .expect("mainnet's service writes its own subkey");
-    let refused = as_restricted_to(TESTNET, || key.key().write("planted", b"record"))
+    let refused = as_restricted_service(TESTNET, || key.key().write("planted", b"record"))
         .expect("a token restricted to testnet's SID")
         .expect_err("testnet's service is refused mainnet's subkey");
     assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
