@@ -23,6 +23,7 @@ use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
 use thiserror::Error;
 
 pub use crate::shard_view::ShardViewNotOfferedCause;
+pub use shekyl_rpc_types::shard_refusal::FetchFailed;
 
 /// A definite daemon rejection as the wallet RPC contract names it: the
 /// `-29106` data's `cause` and `-29114`'s (`docs/api/wallet_rpc.yaml`).
@@ -490,10 +491,13 @@ wallet_rpc_error_codes! {
     // enrolled channel), so the refusal is unreachable. The number stays
     // recorded in wallet_rpc.yaml so it is never reallocated.
     /// `get_shard_view`: the shard is still open — the chain has not filled
-    /// it, so it has no view yet (the daemon's `-24`). Wait for it to close.
+    /// it, so it has no view yet (the daemon's `shard.open`). Wait for it to
+    /// close.
     ShardStillOpen = -29534 => "SHARD_STILL_OPEN",
-    /// `get_shard_view`: the shard is closed and the daemon's fetch reached
-    /// no holder that served it (the daemon's `-22`). Transient; retry.
+    /// `get_shard_view`: the shard is final, the daemon tried holders and
+    /// none of them served it (the daemon's `shard.unavailable`).
+    /// `data` carries how many holders, how many attempts, and how each
+    /// attempt ended. Transient; retry.
     ShardUnavailable = -29535 => "SHARD_UNAVAILABLE",
     /// `get_shard_view`: the daemon this wallet uses does not serve shard
     /// views — the call is outside the wallet's grant there
@@ -544,6 +548,13 @@ wallet_rpc_error_codes! {
     /// being sent, more times than the stake follows. Nothing was sent;
     /// the stake ended and its slot retired, so a retry funds the next slot.
     StakeFundingReanchored = -29547 => "STAKE_FUNDING_REANCHORED",
+    /// `get_shard_view`: the shard is closed and not final yet, so nobody
+    /// holds it and the daemon dialled nobody (`shard.unfinal`). `data`
+    /// carries the height it becomes final at. Wait for that height.
+    ShardNotFinal = -29548 => "SHARD_NOT_FINAL",
+    /// `get_shard_view`: the shard is final and no bonded persona holds it,
+    /// so there is nobody to fetch it from (`shard.unheld`).
+    ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1419,13 +1430,42 @@ pub enum WalletRpcError {
         /// The daemon's message (secret-free by contract).
         detail: String,
     },
-    /// `get_shard_view` (`-29535`): the shard is closed and the daemon's
-    /// fetch reached no holder that served it. Transient: the holder set
-    /// and the network change; retry later.
-    #[error("the shard could not be retrieved from any holder — try again later")]
+    /// `get_shard_view` (`-29548`): the shard closed and the chain can
+    /// still undo the block that closed it. Nobody holds it yet and nobody
+    /// was dialled.
+    #[error(
+        "shard {shard_id} closed at block {close_height} and becomes final at block \
+         {final_height}; the chain is at block {current_height} — it can be fetched once it is \
+         final"
+    )]
+    ShardNotFinal {
+        /// The shard asked for.
+        shard_id: u64,
+        /// The block that closed it.
+        close_height: u64,
+        /// The first height it is final as of.
+        final_height: u64,
+        /// The daemon's chain height when it refused.
+        current_height: u64,
+    },
+    /// `get_shard_view` (`-29549`): the shard is final and nobody is bonded
+    /// to it. Nobody was dialled.
+    #[error("shard {shard_id} is final and nobody holds it yet, so it cannot be fetched")]
+    ShardNoHolder {
+        /// The shard asked for.
+        shard_id: u64,
+    },
+    /// `get_shard_view` (`-29535`): the shard is final and no holder the
+    /// daemon tried served it. Transient: the holder set and the network
+    /// change; retry later. It says how many holders were tried and how
+    /// each attempt ended, and never which holder: the daemon does not send
+    /// that (`SHARD_VIEW_FETCH.md` `SV-D5`).
+    #[error("shard {shard_id} could not be fetched: {} — try again later", .failed.summary())]
     ShardUnavailable {
-        /// The daemon's message, which carries the attempt count.
-        detail: String,
+        /// The shard asked for.
+        shard_id: u64,
+        /// The holders and the attempts.
+        failed: FetchFailed,
     },
     /// `get_shard_view` (`-29536`): the daemon this wallet is pointed at
     /// does not serve shard views. Two causes, one remedy (another
@@ -1683,6 +1723,8 @@ impl WalletRpcError {
             Self::ServingTorUnusable => WalletRpcErrorCode::ServingTorUnusable,
             Self::ServingIdentityUnavailable => WalletRpcErrorCode::ServingIdentityUnavailable,
             Self::ShardStillOpen { .. } => WalletRpcErrorCode::ShardStillOpen,
+            Self::ShardNotFinal { .. } => WalletRpcErrorCode::ShardNotFinal,
+            Self::ShardNoHolder { .. } => WalletRpcErrorCode::ShardNoHolder,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
@@ -1720,7 +1762,6 @@ impl WalletRpcError {
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
             | Self::ShardStillOpen { detail }
-            | Self::ShardUnavailable { detail }
             | Self::ShardViewBusy { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
             Self::StakeAmountCannotBond {
@@ -1733,6 +1774,29 @@ impl WalletRpcError {
             Self::StakeScanBehind { scanned, needed } => {
                 Some(json!({ "scanned": scanned, "needed": needed }))
             }
+            Self::ShardNotFinal {
+                shard_id,
+                close_height,
+                final_height,
+                current_height,
+            } => Some(json!({
+                "shard_id": shard_id,
+                "close_height": close_height,
+                "final_height": final_height,
+                "current_height": current_height,
+                "detail": self.to_string(),
+            })),
+            Self::ShardNoHolder { shard_id } => Some(json!({
+                "shard_id": shard_id,
+                "detail": self.to_string(),
+            })),
+            Self::ShardUnavailable { shard_id, failed } => Some(json!({
+                "shard_id": shard_id,
+                "holders": failed.holders(),
+                "attempts": failed.attempts(),
+                "outcomes": failed.outcomes().iter().map(|o| o.word()).collect::<Vec<_>>(),
+                "detail": failed.summary(),
+            })),
             Self::StakeShardDiscarded { shard } => Some(json!({ "shard": shard })),
             Self::StakeDaemonMismatch { shard, detail }
             | Self::StakeBodyStoreFailed { shard, detail } => {

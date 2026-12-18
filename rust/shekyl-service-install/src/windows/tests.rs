@@ -41,14 +41,20 @@ impl Scratch {
         let mut plan = Plan::daemon(Network::Testnet, exe, root.clone(), root.join("testnet"));
         plan.name = format!("shekyl-test-{tag}");
         plan.display_name.clone_from(&plan.name);
-        plan.shekyl_key = format!(r"SOFTWARE\Shekyl\Test-{tag}");
-        plan.rendezvous_key = format!(r"{}\Rendezvous", plan.shekyl_key);
+        let parts = plan.node.as_mut().expect("a node's parts");
+        parts.shekyl_key = format!(r"SOFTWARE\Shekyl\Test-{tag}");
+        parts.rendezvous_key = format!(r"{}\Rendezvous", parts.shekyl_key);
         // The parent of the test's own keys, which a real install finds or
         // makes as `SOFTWARE\Shekyl`. The tests run together, so one of
         // them creates it and the others find it.
         ensure_parent_key();
         Self { plan, base }
     }
+}
+
+/// What only a node's service has, of `plan`.
+fn node(plan: &Plan) -> &NodeParts {
+    plan.node.as_ref().expect("a node's parts")
 }
 
 /// `SOFTWARE\Shekyl`, once per process. A second creator finds it already
@@ -81,9 +87,11 @@ impl Drop for Scratch {
                 drop(service.delete());
             }
         }
-        drop(delete_key(&self.plan.network_key()));
-        drop(delete_key(&self.plan.rendezvous_key));
-        drop(delete_key(&self.plan.shekyl_key));
+        if let Some(node) = &self.plan.node {
+            drop(delete_key(&node.network_key()));
+            drop(delete_key(&node.rendezvous_key));
+            drop(delete_key(&node.shekyl_key));
+        }
         drop(std::fs::remove_dir_all(&self.base));
     }
 }
@@ -158,20 +166,20 @@ fn an_install_makes_what_it_says_and_a_removal_takes_it_away() {
         canonical_sddl(&network_dir_sddl(sid.as_str())).unwrap()
     );
     assert_eq!(
-        path_sddl(&plan.root).unwrap(),
+        path_sddl(&node(plan).root).unwrap(),
         canonical_sddl(&root_sddl()).unwrap()
     );
     assert_eq!(
-        key_sddl(&plan.network_key()).unwrap(),
+        key_sddl(&node(plan).network_key()).unwrap(),
         canonical_sddl(&network_key_sddl(sid.as_str())).unwrap()
     );
     drop(service);
 
     remove(plan, true).expect("the removal");
     assert!(service_gone(plan), "the removal takes the service away");
-    assert!(!key_exists(&plan.network_key()).unwrap());
+    assert!(!key_exists(&node(plan).network_key()).unwrap());
     assert!(!plan.data_dir.exists());
-    assert!(plan.root.exists(), "the root stays");
+    assert!(node(plan).root.exists(), "the root stays");
 }
 
 /// The longest a removed service may stay registered here. `DeleteService`
@@ -221,11 +229,11 @@ fn a_kept_home_is_kept_and_a_foreign_one_moves_aside() {
     // A root made with the default, inherited descriptor: not the
     // installer's.
     std::thread::sleep(Duration::from_secs(2));
-    std::fs::remove_dir_all(&plan.root).unwrap();
-    std::fs::create_dir(&plan.root).unwrap();
+    std::fs::remove_dir_all(&node(plan).root).unwrap();
+    std::fs::create_dir(&node(plan).root).unwrap();
     let report = prepared(plan).expect("the install");
     assert_eq!(report.moved_aside.len(), 1);
-    assert_eq!(report.moved_aside[0].0, plan.root);
+    assert_eq!(report.moved_aside[0].0, node(plan).root);
     assert!(report.moved_aside[0].1.exists());
     remove(plan, true).expect("the removal");
 }
@@ -242,13 +250,13 @@ fn a_foreign_home_held_open_stops_the_install() {
 
     let scratch = Scratch::new("held");
     let plan = &scratch.plan;
-    std::fs::create_dir_all(&plan.root).unwrap();
-    let planted = plan.root.join("planted");
+    std::fs::create_dir_all(&node(plan).root).unwrap();
+    let planted = node(plan).root.join("planted");
     // Open from here to the end, sharing reading alone.
     let held = create_staged(&planted, StagedDescriptor::Inherited).unwrap();
     let failed = prepared(plan).unwrap_err();
     assert!(
-        matches!(&failed.refusal, Refusal::Aside { path, .. } if *path == plan.root),
+        matches!(&failed.refusal, Refusal::Aside { path, .. } if *path == node(plan).root),
         "{failed}"
     );
     assert_eq!(failed.refusal.code(), "service.path");
@@ -294,19 +302,22 @@ fn an_executable_others_can_write_is_named_and_the_install_goes_on() {
 fn an_existing_subkey_is_refused_before_anything_is_made() {
     let scratch = Scratch::new("key");
     let plan = &scratch.plan;
-    for key in [&plan.shekyl_key, &plan.rendezvous_key] {
+    for key in [&node(plan).shekyl_key, &node(plan).rendezvous_key] {
         shekyl_win_sec::install::create_key(key, &parent_key_sddl()).unwrap();
     }
-    shekyl_win_sec::install::create_key(&plan.network_key(), &parent_key_sddl()).unwrap();
+    shekyl_win_sec::install::create_key(&node(plan).network_key(), &parent_key_sddl()).unwrap();
     let refused = prepared(plan).unwrap_err();
-    assert_eq!(refused.refusal, Refusal::KeyExists(plan.network_key()));
+    assert_eq!(
+        refused.refusal,
+        Refusal::KeyExists(node(plan).network_key())
+    );
     assert!(!refused.undone, "{refused}");
     assert!(Manager::to_install()
         .unwrap()
         .open(&plan.name)
         .unwrap()
         .is_none());
-    assert!(key_exists(&plan.network_key()).unwrap());
+    assert!(key_exists(&node(plan).network_key()).unwrap());
 }
 
 /// A start that does not reach `SERVICE_RUNNING` undoes the install: no
@@ -327,6 +338,41 @@ fn a_failed_start_undoes_the_install() {
         "{failed}"
     );
     assert!(service_gone(plan), "the undo takes the service away");
-    assert!(!key_exists(&plan.network_key()).unwrap());
+    assert!(!key_exists(&node(plan).network_key()).unwrap());
     assert!(!plan.data_dir.exists());
+}
+
+/// The tunnel's plan makes a service and its own directory, whose
+/// descriptor admits the tunnel's account alone beside the platform's, and
+/// no registry key. A start that cannot make the key undoes the install.
+/// `cmd.exe` never answers the service manager, so the key is never made.
+/// Red edit: return the fingerprint's refusal from `install_tunnel` without
+/// the undo, and the service is still registered.
+#[test]
+fn a_tunnel_whose_key_is_not_made_is_undone() {
+    let mut scratch = Scratch::new("tunnel");
+    let home = scratch.base.join(tunnel::HOME);
+    scratch.plan = Plan {
+        name: scratch.plan.name.clone(),
+        display_name: scratch.plan.display_name.clone(),
+        ..Plan::tunnel(Network::Testnet, scratch.plan.exe.clone(), home.clone())
+    };
+    let plan = &scratch.plan;
+    prepared(plan).expect("the tunnel's service and directory");
+    let sid = account_sid(&plan.account())
+        .unwrap()
+        .expect("the account resolves");
+    assert_eq!(
+        path_sddl(&home).unwrap(),
+        canonical_sddl(&network_dir_sddl(sid.as_str())).unwrap()
+    );
+    remove(plan, true).expect("the removal");
+    assert!(service_gone(plan), "the removal takes the service away");
+    assert!(!home.exists(), "with its data, the directory goes too");
+
+    let failed = install_tunnel(plan).unwrap_err();
+    assert!(failed.undone, "{failed}");
+    assert_eq!(failed.left, Vec::<String>::new(), "{failed}");
+    assert!(service_gone(plan), "the undo takes the service away");
+    assert!(!home.exists(), "an empty directory goes with the undo");
 }

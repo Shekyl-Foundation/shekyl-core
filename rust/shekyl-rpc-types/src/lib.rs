@@ -16,7 +16,8 @@
 //!   reads its rendering, `docs/generated/rpc_wire_schema.tsv`.
 //! - [`kinds`] holds the wire's value kinds, one type each (RW-Q4).
 //! - [`errors`] is the error registry: a failure's class and its typed
-//!   diagnostic (RW-Q3).
+//!   diagnostic (RW-Q3). [`shard_refusal`] is the refusals every method
+//!   that fetches a shard shares, written by the daemon and read by clients.
 //! - [`version`] is `CORE_RPC_VERSION` and its history, and [`identity`]
 //!   the one lenient reader of the version read (RK-D25).
 
@@ -35,6 +36,7 @@ pub mod operator;
 pub mod options;
 mod run_target;
 pub mod schema;
+pub mod shard_refusal;
 pub mod version;
 pub mod wire;
 

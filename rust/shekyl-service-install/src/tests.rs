@@ -33,8 +33,67 @@ fn a_network_names_its_service_and_its_quoted_command_line() {
         plan.command_line().unwrap(),
         "\"/Program Files/Shekyl/shekyld.exe\" --service --network testnet"
     );
-    assert_eq!(plan.network_key(), r"SOFTWARE\Shekyl\Rendezvous\testnet");
-    assert_eq!(plan.tor, PathBuf::from("/Program Files/Shekyl/tor/tor.exe"));
+    let node = plan.node.expect("a node's parts");
+    assert_eq!(node.network_key(), r"SOFTWARE\Shekyl\Rendezvous\testnet");
+    assert_eq!(node.tor, PathBuf::from("/Program Files/Shekyl/tor/tor.exe"));
+}
+
+/// The tunnel is one service per computer, under its own account, with the
+/// same quoted command line and nothing of a node's: no Tor, no shared root
+/// and no registry key. Red edit: name the network in the tunnel's service.
+#[test]
+fn the_tunnel_is_one_service_with_nothing_of_a_nodes() {
+    let home = PathBuf::from("/data").join(tunnel::HOME);
+    let plan = Plan::tunnel(
+        Network::Testnet,
+        PathBuf::from("/Program Files/Shekyl/shekyl-rpc-tunnel.exe"),
+        home.clone(),
+    );
+    assert_eq!(plan.account(), r"NT SERVICE\shekyl-rpc-tunnel");
+    assert_eq!(
+        plan.command_line().unwrap(),
+        "\"/Program Files/Shekyl/shekyl-rpc-tunnel.exe\" --service --network testnet"
+    );
+    assert_eq!(plan.data_dir, home);
+    assert!(plan.node.is_none());
+    assert_eq!(
+        plan.path_checks(true).len(),
+        4,
+        "the program, its folder and what is above it"
+    );
+}
+
+/// Only a fingerprint reads as one: 64 hexadecimal characters and a line's
+/// end. Red edit: read the file without its check, and a page of anything
+/// is printed as the key to enroll.
+#[test]
+fn only_a_fingerprint_is_read_as_one() {
+    let dir = std::env::temp_dir().join(format!("shekyl-fingerprint-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let path = tunnel::fingerprint_file(&dir, Network::Testnet);
+    assert!(tunnel::read_fingerprint(&path)
+        .unwrap_err()
+        .contains("left no fingerprint"));
+    let good = "ab".repeat(32);
+    for text in [good.clone(), format!("{good}\n"), format!("{good}\r\n")] {
+        std::fs::write(&path, &text).expect("the file");
+        assert_eq!(
+            tunnel::read_fingerprint(&path),
+            Ok(good.clone()),
+            "{text:?}"
+        );
+    }
+    for text in [
+        String::new(),
+        "ab".repeat(31),
+        format!("{good}00"),
+        format!("{good}\n\n\nmore"),
+        "zz".repeat(32),
+    ] {
+        std::fs::write(&path, &text).expect("the file");
+        assert!(tunnel::read_fingerprint(&path).is_err(), "{text:?}");
+    }
+    std::fs::remove_dir_all(&dir).expect("removed");
 }
 
 /// A path holding a double quote cannot be quoted, so it is refused, never
@@ -557,6 +616,10 @@ fn each_refusal_kind_has_its_own_code() {
             },
             log_dir: PathBuf::new(),
         },
+        Refusal::Key {
+            found: String::new(),
+            log_dir: PathBuf::new(),
+        },
         Refusal::Stop {
             within: Duration::ZERO,
         },
@@ -645,6 +708,9 @@ fn the_installer_names_the_services_and_keys_this_crate_does() {
         define("DAEMON_SERVICE_PREFIX"),
         shekyl_rpc_rendezvous::DAEMON_SERVICE_PREFIX
     );
+    assert_eq!(define("TUNNEL_SERVICE"), tunnel::SERVICE);
+    assert_eq!(define("TUNNEL_PROGRAM"), tunnel::PROGRAM);
+    assert_eq!(define("TUNNEL_HOME"), tunnel::HOME);
     assert_eq!(define("SHEKYL_KEY"), SHEKYL_KEY);
     assert_eq!(
         define("RENDEZVOUS_KEY"),

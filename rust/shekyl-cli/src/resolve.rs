@@ -229,9 +229,9 @@ impl Enroll {
     }
 }
 
-/// The words that install this computer's node as a Windows service and
-/// remove it (`INPUT_GRAMMAR.md` IG-Q123; `RPC_CHANNEL_RT_W14_PREFLIGHT.md`
-/// D2). They run before any session: an installer runs them, and an install
+/// The words that install this computer's node, or its RPC tunnel, as a
+/// Windows service and remove it (`INPUT_GRAMMAR.md` IG-Q123, IG-Q125;
+/// `RPC_CHANNEL_RT_W14_PREFLIGHT.md` D2, D7). They run before any session: an installer runs them, and an install
 /// needs no wallet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Service {
@@ -242,6 +242,12 @@ pub enum Service {
     /// `service daemon remove [--data]`: with `--data`, the network's data
     /// directory goes too.
     DaemonRemove { data: bool },
+    /// `service tunnel install`: the tunnel's key is made, its fingerprint
+    /// printed, and the service left stopped until it is configured.
+    TunnelInstall,
+    /// `service tunnel remove [--data]`: with `--data`, the tunnel's
+    /// directory, its key and configuration in it, goes too.
+    TunnelRemove { data: bool },
 }
 
 impl Service {
@@ -251,6 +257,8 @@ impl Service {
         match self {
             Self::DaemonInstall { .. } => "service daemon install",
             Self::DaemonRemove { .. } => "service daemon remove",
+            Self::TunnelInstall => "service tunnel install",
+            Self::TunnelRemove { .. } => "service tunnel remove",
         }
     }
 }

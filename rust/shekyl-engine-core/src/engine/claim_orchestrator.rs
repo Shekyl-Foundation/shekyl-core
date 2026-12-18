@@ -345,6 +345,13 @@ async fn anchor_claim<R: WalletChainReader>(
         .map_err(ClaimOrchestrationError::Unvouchable)?;
     let source = vouched.into_source();
 
+    // 2, asked before anything the claim would need. A persona with no
+    // settled epoch to claim is idle, whatever else it lacks: one whose bond
+    // just posted has no output to back a claim, and refusing it for that
+    // told a new staker that epochs were unclaimed before any had settled.
+    // The build derives the set again from the same source.
+    derive_claimable_epochs(&source).map_err(ClaimOrchestrationError::Shape)?;
+
     // 2b. Anchor: the gather tip ([`ChainCount::tip`] — typed, so the count
     //    cannot be laundered into a height) and the reference height (the
     //    shared two-sided gate over gather tip × ingested tip), from one

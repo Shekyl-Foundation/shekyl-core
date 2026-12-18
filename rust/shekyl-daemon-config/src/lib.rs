@@ -42,8 +42,8 @@ pub mod sections;
 pub mod table;
 
 pub use load::{
-    after_file, load, load_default_file_unread, load_table, AfterFile, ConfigFileFate, Loaded,
-    TableLoaded,
+    after_file, load, load_default_file_unread, load_service_table, load_table, table_file_name,
+    AfterFile, ConfigFileFate, Loaded, TableLoaded,
 };
 pub use lock::Lock;
 pub use marker::{MarkerOutcome, MarkerRead, NetworkId};

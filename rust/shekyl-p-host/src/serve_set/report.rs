@@ -220,8 +220,8 @@ pub struct PinReport {
     pub store: StoreIdentity,
 }
 
-/// The two obligation shapes a pinner can report, each with the evidence
-/// that makes it a witness.
+/// What a pinner can report: no bond, or one of the two obligation shapes
+/// with the evidence that makes it a witness.
 ///
 /// Public fields on a public enum, unlike [`ServeSet`](super::ServeSet): this
 /// is the *reported* side of the seam — the implementor builds it, and the
@@ -231,6 +231,12 @@ pub struct PinReport {
 /// which validate a report before anything serves.
 #[derive(Debug, Clone)]
 pub enum ReportedSet {
+    /// The persona has no connected bond record. Nothing is owed and nothing
+    /// is pinned, so there is no evidence to carry. Not an empty
+    /// [`Self::ShardList`], which is a record that holds no shard: a reader
+    /// that took one for the other would name the obligation of a bond that
+    /// does not exist.
+    NoBond,
     /// Explicit holdings: the record's shard list, pinned per member —
     /// unchanged from SH-2.
     ShardList {
@@ -382,7 +388,8 @@ pub trait ServeSetPinner {
     /// the obligation from the record; the caller does not supply it. See the
     /// trait doc for why that is the whole seam rather than a convenience.
     ///
-    /// The two arms retain differently:
+    /// With no connected record, report [`ReportedSet::NoBond`]. The two
+    /// arms of a record retain differently:
     ///
     /// - **List** (`ReportedSet::ShardList`): pin every reported shard.
     ///   Contract matching `LeafStore::pin_serve_set`: outcomes come back

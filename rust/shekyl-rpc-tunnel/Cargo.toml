@@ -38,8 +38,18 @@ hyper = { version = "1", default-features = false, features = ["http1", "server"
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = { version = "0.1", default-features = false }
 tracing = "0.1"
+# A fingerprint as the enrollment command prints it.
+hex = "0.4"
+
+# The tunnel as a Windows service (RT-W14 D7): the service manager's
+# dispatcher, the pipe its listed accounts open, and what its installer and
+# it agree on (the directory, the key's start, the fingerprint's file).
+[target.'cfg(windows)'.dependencies]
+shekyl-win-sec = { path = "../shekyl-win-sec" }
+shekyl-service-install = { path = "../shekyl-service-install" }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 # The audit that holds `log-category`'s keys to what `shekyl-rpc-tunnel` logs under.
 shekyl-logging = { path = "../shekyl-logging", features = ["audit"] }
 # A test's data directory, where the daemon's real check passes it.
@@ -54,14 +64,20 @@ tempfile = "3"
 serde_json = { workspace = true }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-address = { path = "../shekyl-address" }
-# The end-to-end test (tests/end_to_end.rs): a real daemon in a child of
-# the test binary, as shekyl-daemon's own tests run one; the owner's calls
-# that enroll the administrator; the CLI's enrollment words, as a library;
-# the spawn lock every launcher takes.
+# The owner's record beside the node's data: the driver and the end-to-end
+# test both read it.
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
+
+# The end-to-end test (tests/end_to_end.rs), which is Unix-only: a real
+# daemon in a child of the test binary, as shekyl-daemon's own tests run
+# one; the owner's calls that enroll the administrator; the CLI's
+# enrollment words, as a library; the spawn lock every launcher takes.
+# Scoped to it, so the Windows job's tunnel tests do not build the daemon
+# and the wallet.
+[target.'cfg(unix)'.dev-dependencies]
 shekyl-daemon = { path = "../shekyl-daemon" }
 shekyl-cli = { path = "../shekyl-cli" }
 shekyl-spawn = { path = "../shekyl-spawn" }
-shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 
 # RT-P10's driver: its forwarder's bookkeeping has unit tests.

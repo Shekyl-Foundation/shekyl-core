@@ -21,7 +21,10 @@ use crate::reward_arithmetic::{reward_share_floor, scarcity_micro, work_milli_fr
 pub struct ShardCoverageIn {
     pub shard_id: u64,
     pub bonded_count: u64,
-    pub served_count: u64,
+    /// `None` when no slash pass has priced the shard: there is no count, and
+    /// CEN-J15 admits no join to it yet. `Some(0)` is a priced shard nobody
+    /// served.
+    pub served_count: Option<u64>,
     pub freeze_height: u64,
 }
 
@@ -30,7 +33,10 @@ pub struct ShardCoverageIn {
 pub struct ShardCoverageOut {
     pub shard_id: u64,
     pub bonded_count: u64,
-    pub served_count: u64,
+    /// `None` when no slash pass has priced the shard: there is no count, and
+    /// CEN-J15 admits no join to it yet. `Some(0)` is a priced shard nobody
+    /// served.
+    pub served_count: Option<u64>,
     pub freeze_height: u64,
     pub join_scarcity_micro: u64,
     pub expected_profit_atomic: u64,
@@ -106,7 +112,7 @@ mod tests {
         ShardCoverageIn {
             shard_id,
             bonded_count,
-            served_count: 0,
+            served_count: Some(0),
             freeze_height,
         }
     }

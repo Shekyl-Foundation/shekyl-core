@@ -4,8 +4,8 @@
 the design's six questions ruled 2026-12-10, the pre-flight's four
 on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library and
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
-#1823, with its NSIS section after WP-W5; step 3, side by side, in #1835. Step 4,
-the tunnel, is next. The steps are in §6; each is its own pull request,
+#1823, with its NSIS section after WP-W5; step 3, side by side, in #1835; step 4,
+the tunnel on Windows and macOS, in #1888. Step 5 is next. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -76,18 +76,22 @@ library (§2, D2).
   `Rendezvous` and `Software\Shekyl` when empty. A test in
   `shekyl-service-install` holds the script's service names, keys and
   bound to the crate's.
+- **The tunnel's service on Windows** (D7, step 4): `service tunnel
+  install|remove` over the install library (`shekyl-service-install`'s
+  `tunnel`), the dispatcher in `shekyl-rpc-tunnel/src/start.rs`, and the
+  pipe for listed accounts, `shekyl-win-sec`'s `ListedPipeListener`. The
+  install starts the service once to make its key, as the account that
+  reads it, and leaves it stopped until its settings are written. The NSIS
+  script upgrades and removes it with the node's services.
+- **The tunnel's service on macOS** (D7, step 4):
+  `contrib/packaging/macos/shekyl-rpc-tunnel-install`, which shares its
+  account checks, rollback and lock with `shekyld-install` through
+  `service-common`, and installs no service until the settings are there.
 - **RT-P8 items 5, 6 and 8** ran on a Windows host in step 2, and item 7
   in step 3 on a Windows host and a Linux host (`RPC_CHANNEL.md` §9.1).
 
 **Not built (RT-W14's job):**
 - **The GUI's side of step 3** (§3.4), a paired GUI pull request.
-- **The tunnel's own account on Windows and macOS.** On Windows the tunnel
-  serves consumers on loopback TCP only.
-- **Stale text** describing a Windows service rendezvous *directory*,
-  which the registry replaced: `shekyl-daemon-config/src/platform.rs`,
-  the `RENDEZVOUS_DIR` and `SERVICE_DATA_HOME` docs in
-  `shekyl-rpc-rendezvous/src/place.rs`, and RT-16's "data directory moves"
-  bullet in `RPC_CHANNEL.md`.
 
 ## 2. The design
 
@@ -295,7 +299,8 @@ publishes under the restricted token.
 ### D8. Docs and stale text
 
 `INSTALLATION_GUIDE.md`'s Task Scheduler paragraph is replaced with the two
-run modes (§11.2's last row); the stale registry wording (§1) is fixed;
+run modes (§11.2's last row); the text that described a Windows service
+rendezvous directory, which the registry replaced, is fixed;
 IG-F13's Windows half closes; `INPUT_GRAMMAR.md` gains Part N's rows.
 
 ### D9. Probes

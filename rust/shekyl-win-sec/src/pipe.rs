@@ -336,7 +336,7 @@ impl AsyncWrite for ConnectedPipe {
 /// per-instance on Windows, so setting them once on the first would leave
 /// every later instance at the OS default.
 #[allow(unsafe_code)]
-fn create_instance(
+pub(crate) fn create_instance(
     name: &str,
     descriptor: &OwnerOnlyDescriptor,
     first: bool,

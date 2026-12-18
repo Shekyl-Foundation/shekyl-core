@@ -396,6 +396,45 @@ fn a_hash_is_64_hexadecimal_characters() {
     );
 }
 
+/// An account is named whole: an authority, one backslash, a name. A name
+/// alone has its own code, since Windows would look it up in more than one
+/// place. Red edit: accept a text with no backslash in `parse_account`.
+#[test]
+fn an_account_is_named_whole() {
+    for whole in [
+        r"DESKTOP\alice",
+        r"NT SERVICE\shekyl-explorer",
+        r"CORP\Build Agents",
+    ] {
+        assert_eq!(
+            Kind::Account.parse_text(whole),
+            Ok(Value::Account(whole.to_owned()))
+        );
+        assert_eq!(Value::Account(whole.to_owned()).render(), whole);
+    }
+    for alone in ["alice", "Everyone", "alice@corp.example", ""] {
+        assert_eq!(
+            code(Kind::Account.parse_text(alone)),
+            Code::ValueAccountUnqualified,
+            "{alone:?}"
+        );
+    }
+    for broken in [
+        r"\alice",
+        r"DESKTOP\",
+        r"DESKTOP\\alice",
+        r"A\B\c",
+        r"DESKTOP\ alice",
+        "DESKTOP\\al\nice",
+    ] {
+        assert_eq!(
+            code(Kind::Account.parse_text(broken)),
+            Code::ValueSyntax,
+            "{broken:?}"
+        );
+    }
+}
+
 #[test]
 fn a_name_is_kept_as_given_when_its_owners_rule_holds() {
     const SHORT: Kind = Kind::Name(NameRule {

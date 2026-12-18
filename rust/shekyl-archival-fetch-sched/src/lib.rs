@@ -38,7 +38,8 @@ mod view;
 
 pub use draw::DrawFault;
 pub use facts::{
-    BlockSpan, ClosedShard, FactsFault, Holder, HolderSource, ShardClose, ShardFacts, ShardStanding,
+    BlockSpan, ClosedShard, FactsFault, Holder, HolderSource, ShardClose, ShardFacts,
+    ShardFinality, ShardStanding,
 };
 pub use read::{
     challenge_read, Attempt, ChallengeDraw, ChallengeReadError, FetchScheduler, NeedBudget, Read,

@@ -105,6 +105,8 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
 shekyl-options = { path = "../shekyl-options" }
 shekyl-store-codec = { path = "../shekyl-store-codec" }
+# The bytes a `shard_fetch` refusal sends.
+serde_json = { workspace = true }
 tempfile = "3"
 redb = { workspace = true }
 

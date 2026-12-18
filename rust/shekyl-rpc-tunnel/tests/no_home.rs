@@ -120,6 +120,24 @@ fn with_no_home_the_given_paths_make_a_key_and_a_run() {
         Ok(_) => panic!("rpc-key-create was not a key creation"),
         Err(faults) => panic!("rpc-key-create with no home was refused: {faults:?}"),
     }
+    // An installer makes the key before there is a configuration file, so a
+    // named key file is enough. Red edit: read the configuration first, and
+    // the account's missing root refuses both.
+    for switch in ["--rpc-key-create", "--rpc-key-show"] {
+        let alone = load(
+            args(&[
+                switch,
+                "--rpc-key-file",
+                key.to_str().expect("a UTF-8 path"),
+            ]),
+            &no_home(),
+        );
+        match alone {
+            Ok(Action::KeyCreate(got) | Action::KeyShow(got)) => assert_eq!(got, key),
+            Ok(_) => panic!("{switch} did something else"),
+            Err(faults) => panic!("{switch} with no configuration was refused: {faults:?}"),
+        }
+    }
     let bundle = bundle_file(dir.path());
     let run = load(
         args(&[
@@ -145,6 +163,46 @@ fn with_no_home_the_given_paths_make_a_key_and_a_run() {
         Ok(_) => panic!("a run was not a run"),
         Err(faults) => panic!("a run with no home was refused: {faults:?}"),
     }
+}
+
+/// **`config-verify` ends as a start would before it binds**: 0 for a
+/// configuration with its key, 1 with no key, 2 for settings a start
+/// refuses; and it makes no log. An installer swaps in a new copy only on
+/// the 0. Red edit: answer it without reading the key, and a service with
+/// none is installed.
+#[test]
+fn config_verify_ends_as_a_start_would() {
+    use shekyl_rpc_tunnel::start::{sequence, Starter, EXIT_FAILED, EXIT_OK, EXIT_REFUSED};
+    let dir = private_place();
+    let config = dir.path().join("shekyl-rpc-tunnel.toml");
+    let key = dir.path().join("k.key");
+    let log = dir.path().join("t.log");
+    let bundle = bundle_file(dir.path());
+    let whole = format!(
+        "daemon-endpoint = \"203.0.113.5:29501\"\ndaemon-bundle-file = \"{}\"\n",
+        bundle.display()
+    );
+    let verify = || {
+        let line = [
+            "--config-file",
+            config.to_str().expect("a UTF-8 path"),
+            "--rpc-key-file",
+            key.to_str().expect("a UTF-8 path"),
+            "--log-file",
+            log.to_str().expect("a UTF-8 path"),
+            "--config-verify",
+        ];
+        let starter = Starter::console(shekyl_process::stop::Inherited::at_start());
+        sequence(args(&line), &no_home(), &starter)
+    };
+    write_private(&config, &format!("{whole}listen = \"127.0.0.1:29600\"\n"));
+    assert_eq!(verify(), EXIT_FAILED, "no key");
+    shekyl_rpc_transport::channel::create_client_key(&key).expect("a key");
+    assert_eq!(verify(), EXIT_OK, "whole");
+    std::fs::remove_file(&config).expect("removed");
+    write_private(&config, &whole);
+    assert_eq!(verify(), EXIT_REFUSED, "no listener");
+    assert!(!log.exists(), "the check made a log file");
 }
 
 /// **With no home, a default that needs it is refused, naming the option

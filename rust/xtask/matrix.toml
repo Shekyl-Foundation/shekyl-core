@@ -242,6 +242,10 @@ files = [
     ["contrib/packaging/macos/shekyld-install", "launchd/shekyld-install", "555"],
     ["contrib/packaging/macos/shekyld-supervise", "launchd/shekyld-supervise", "555"],
     ["contrib/packaging/macos/org.shekyl.shekyld.plist", "launchd/org.shekyl.shekyld.plist", "644"],
+    ["contrib/packaging/macos/service-common", "launchd/service-common", "644"],
+    ["contrib/packaging/macos/shekyl-rpc-tunnel-install", "launchd/shekyl-rpc-tunnel-install", "555"],
+    ["contrib/packaging/macos/shekyl-rpc-tunnel-supervise", "launchd/shekyl-rpc-tunnel-supervise", "555"],
+    ["contrib/packaging/macos/org.shekyl.rpc-tunnel.plist", "launchd/org.shekyl.rpc-tunnel.plist", "644"],
 ]
 
 [host.native]
@@ -282,6 +286,10 @@ files = [
     ["contrib/packaging/macos/shekyld-install", "launchd/shekyld-install", "555"],
     ["contrib/packaging/macos/shekyld-supervise", "launchd/shekyld-supervise", "555"],
     ["contrib/packaging/macos/org.shekyl.shekyld.plist", "launchd/org.shekyl.shekyld.plist", "644"],
+    ["contrib/packaging/macos/service-common", "launchd/service-common", "644"],
+    ["contrib/packaging/macos/shekyl-rpc-tunnel-install", "launchd/shekyl-rpc-tunnel-install", "555"],
+    ["contrib/packaging/macos/shekyl-rpc-tunnel-supervise", "launchd/shekyl-rpc-tunnel-supervise", "555"],
+    ["contrib/packaging/macos/org.shekyl.rpc-tunnel.plist", "launchd/org.shekyl.rpc-tunnel.plist", "644"],
 ]
 
 [host.native]

@@ -919,7 +919,8 @@ auths (Auth-B backing key, Auth-P identity hybrid key) → full prefix
 hash → fee-side FCMP++ proof + tx PQC auths — with the daemon-side
 differential KAT re-deriving the whole verify chain over the produced
 bytes); the Engine-side claim orchestrator
-(`engine/claim_orchestrator.rs`: fetch → reference-height anchoring
+(`engine/claim_orchestrator.rs`: fetch → claimable epochs, refusing
+`NoClaimableEpochs` before anything else is asked → reference-height anchoring
 reconciling the daemon's two-sided age gate with `REF_ANCHOR_AGE` →
 provable-record filter → designate → fee sweep → path assembly →
 handler dispatch, reply returned unbroadcast per CB-3; end-to-end

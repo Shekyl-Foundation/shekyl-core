@@ -16,19 +16,22 @@
 //!
 //! The daemon's refusals keep their meaning across the hop, each on its
 //! own wallet code, so a viewer shows the state and never an empty picture
-//! (rule 82): still open (`shard.open`, `-29534`), closed but no holder
-//! served it (`shard.unavailable`, `-29535`), this daemon does not serve
+//! (rule 82): still open (`shard.open`, `-29534`), closed and not final
+//! yet (`shard.unfinal`, `-29548`), final and held by nobody
+//! (`shard.unheld`, `-29549`), final and no holder tried served it
+//! (`shard.unavailable`, `-29535`), this daemon does not serve
 //! views to this wallet at all (`shard.tor-off`, or
 //! the call outside the wallet's grant: `-29536`), and the daemon is
 //! already fetching one for a bounded caller (`bound.shard`, `-29537`).
-//! The refusal is read by its class and its dotted code, never its
-//! message. A transport failure is the
+//! The refusal is read by its class and its typed body
+//! ([`ShardRefusal::read`]), never its message. A transport failure is the
 //! daemon-unreachable code every other method uses; a malformed reply is
 //! the protocol-violation code.
 
 use serde::{Deserialize, Serialize};
 use shekyl_rpc_client::{wire, ErrorClass, Refusal, Rpc, RpcError};
 use shekyl_rpc_types::kinds::Integer;
+use shekyl_rpc_types::shard_refusal::ShardRefusal;
 use shekyl_rpc_types::wire::archival::{ShardId, ShardView};
 
 use crate::error::{from_daemon_fault, WalletRpcError};
@@ -151,27 +154,48 @@ pub fn shard_view_from_daemon(
     }
 }
 
-/// One daemon refusal to one wallet code, by its class and dotted code.
+/// One daemon refusal to one wallet code, by its class and typed body.
 fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
     let detail = refusal.diagnostic.message.clone();
-    match (refusal.class, refusal.diagnostic.code.as_str()) {
-        (ErrorClass::RefusedByMethod, "shard.open") => WalletRpcError::ShardStillOpen { detail },
-        (ErrorClass::RefusedByMethod, "shard.unavailable") => {
-            WalletRpcError::ShardUnavailable { detail }
+    let read = match refusal.class {
+        ErrorClass::RefusedByMethod => ShardRefusal::read(&refusal.diagnostic),
+        ErrorClass::OverResourceBound if refusal.diagnostic.code == "bound.shard" => {
+            return WalletRpcError::ShardViewBusy { detail };
         }
-        (ErrorClass::RefusedByMethod, "shard.tor-off") => WalletRpcError::ShardViewNotOffered {
+        ErrorClass::OutsideTheGrant => {
+            return WalletRpcError::ShardViewNotOffered {
+                cause: ShardViewNotOfferedCause::Restricted,
+                detail,
+            };
+        }
+        _ => None,
+    };
+    match read {
+        Some(ShardRefusal::Open { .. }) => WalletRpcError::ShardStillOpen { detail },
+        Some(ShardRefusal::Unfinal {
+            id,
+            closing_height,
+            final_height,
+            height,
+        }) => WalletRpcError::ShardNotFinal {
+            shard_id: id,
+            close_height: closing_height.0,
+            final_height: final_height.0,
+            current_height: height.0,
+        },
+        Some(ShardRefusal::Unheld { id }) => WalletRpcError::ShardNoHolder { shard_id: id },
+        Some(ShardRefusal::Unavailable { id, failed }) => WalletRpcError::ShardUnavailable {
+            shard_id: id,
+            failed,
+        },
+        Some(ShardRefusal::TorOff) => WalletRpcError::ShardViewNotOffered {
             cause: ShardViewNotOfferedCause::TorOff,
             detail,
         },
-        (ErrorClass::OverResourceBound, "bound.shard") => WalletRpcError::ShardViewBusy { detail },
-        (ErrorClass::OutsideTheGrant, _) => WalletRpcError::ShardViewNotOffered {
-            cause: ShardViewNotOfferedCause::Restricted,
-            detail,
-        },
-        (class, code) => {
+        None => {
             tracing::warn!(
-                ?class,
-                code,
+                class = ?refusal.class,
+                code = %refusal.diagnostic.code,
                 detail = %detail,
                 "shard_fetch refused outside its contract"
             );
@@ -232,23 +256,58 @@ mod tests {
         assert_eq!(json["close_height"], 12_345);
     }
 
-    /// Each refusal keeps its meaning on its own wallet code, read by class
-    /// and dotted code. Red edit: map by message, fold `shard.tor-off` into
-    /// `-29535`, or fold `bound.shard` into `-29535`.
+    fn by_method(refusal: &ShardRefusal) -> WalletRpcError {
+        shard_view_from_daemon(Ok(Err(Refusal::new(
+            ErrorClass::RefusedByMethod,
+            refusal.diagnostic(),
+        ))))
+        .unwrap_err()
+    }
+
+    /// Each refusal keeps its meaning on its own wallet code. Red edit: map
+    /// by message, or fold any two of them into one code.
     #[test]
     fn each_daemon_refusal_keeps_its_meaning_on_its_own_wallet_code() {
-        let open = refused(ErrorClass::RefusedByMethod, "shard.open");
-        assert_eq!(open.code(), WalletRpcErrorCode::ShardStillOpen);
-        assert_eq!(open.data().unwrap()["detail"], "daemon said shard.open");
+        let open = ShardRefusal::Open {
+            id: 4,
+            open: 4,
+            remaining: Some(10),
+        };
+        let refused_open = by_method(&open);
+        assert_eq!(refused_open.code(), WalletRpcErrorCode::ShardStillOpen);
+        assert_eq!(refused_open.data().unwrap()["detail"], open.message());
 
-        let miss = refused(ErrorClass::RefusedByMethod, "shard.unavailable");
-        assert_eq!(miss.code(), WalletRpcErrorCode::ShardUnavailable);
+        let unfinal = by_method(&ShardRefusal::Unfinal {
+            id: 0,
+            closing_height: Height(868),
+            final_height: Height(1_588),
+            height: Height(947),
+        });
+        assert_eq!(unfinal.code().as_i32(), -29_548);
+        let data = unfinal.data().unwrap();
+        assert_eq!(
+            [
+                &data["shard_id"],
+                &data["close_height"],
+                &data["final_height"],
+                &data["current_height"]
+            ],
+            [0, 868, 1_588, 947]
+        );
+        assert!(
+            unfinal.message().contains("final at block 1588"),
+            "{unfinal}"
+        );
+
+        let unheld = by_method(&ShardRefusal::Unheld { id: 3 });
+        assert_eq!(unheld.code().as_i32(), -29_549);
+        assert_eq!(unheld.data().unwrap()["shard_id"], 3);
 
         let outside = refused(ErrorClass::OutsideTheGrant, "grant.outside");
         assert_eq!(outside.code(), WalletRpcErrorCode::ShardViewNotOffered);
         assert_eq!(outside.data().unwrap()["cause"], "restricted");
 
-        let tor_off = refused(ErrorClass::RefusedByMethod, "shard.tor-off");
+        let tor_off = by_method(&ShardRefusal::TorOff);
         assert_eq!(tor_off.code(), WalletRpcErrorCode::ShardViewNotOffered);
         assert_eq!(tor_off.data().unwrap()["cause"], "tor_off");
 
@@ -262,6 +321,32 @@ mod tests {
         );
     }
 
+    /// A failed fetch arrives whole: two numbers, every outcome in dial
+    /// order, and the sentence. Red edit: pass the daemon's text alone, or
+    /// count attempts as holders.
+    #[test]
+    fn a_failed_fetch_arrives_with_its_holders_its_attempts_and_every_outcome() {
+        use shekyl_rpc_types::shard_refusal::{AttemptOutcome as O, FetchFailed};
+        let failed = FetchFailed::new(2, vec![O::Timeout, O::Timeout, O::Missing]).unwrap();
+        let miss = by_method(&ShardRefusal::Unavailable { id: 3, failed });
+        assert_eq!(miss.code(), WalletRpcErrorCode::ShardUnavailable);
+        assert_eq!(
+            miss.data().unwrap(),
+            serde_json::json!({
+                "shard_id": 3,
+                "holders": 2,
+                "attempts": 3,
+                "outcomes": ["timeout", "timeout", "missing"],
+                "detail": "2 holders tried in 3 attempts: no answer in time; \
+                           no answer in time; did not have the shard",
+            })
+        );
+        assert!(
+            miss.message().contains("2 holders tried in 3 attempts"),
+            "{miss}"
+        );
+    }
+
     #[test]
     fn a_refusal_outside_the_contract_is_a_protocol_violation_not_a_guess() {
         for (class, code) in [
@@ -270,6 +355,9 @@ mod tests {
             // No daemon writes it: the skeleton-absent refusal is deleted.
             (ErrorClass::RefusedByMethod, "shard.view-absent"),
             (ErrorClass::NotReady, "shard.open"),
+            // The right code without the body it carries.
+            (ErrorClass::RefusedByMethod, "shard.unavailable"),
+            (ErrorClass::RefusedByMethod, "shard.unfinal"),
         ] {
             assert_eq!(
                 refused(class, code).code(),

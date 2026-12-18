@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use shekyl_archival_fetch_sched::{
     BlockSpan, ClosedShard, FactsFault, FetchScheduler, HolderSource, NeedBudget, ShardClose,
-    ShardFacts, ShardStanding, Timeouts,
+    ShardFacts, ShardFinality, ShardStanding, Timeouts,
 };
 use shekyl_archival_retention::{
     challenge_nonce, verify_receipt_transcript, PassStream, PASS_ANCHOR_DEPTH_BLOCKS,
@@ -71,6 +71,10 @@ impl ShardFacts for Facts {
                 close: ShardClose {
                     height: BlockHeight::from_raw(9_000),
                     hash: BlockHash::from_bytes([0xC1; 32]),
+                },
+                finality: ShardFinality {
+                    final_height: BlockHeight::from_raw(9_000),
+                    tip: BlockHeight::from_raw(OWN_HEIGHT),
                 },
             })));
         }

@@ -34,6 +34,11 @@
 ; network, `shekyld-<network>` (RPC_CHANNEL_RT_W14_PREFLIGHT.md D3). A test
 ; in that crate holds these names, the key and the stop's bound to its own.
 !define DAEMON_SERVICE_PREFIX "shekyld-"
+; The RPC tunnel's service, one per computer, its program, and its
+; directory in ProgramData (D7).
+!define TUNNEL_SERVICE "shekyl-rpc-tunnel"
+!define TUNNEL_PROGRAM "shekyl-rpc-tunnel.exe"
+!define TUNNEL_HOME "shekyl-tunnel"
 !define SHEKYL_KEY "SOFTWARE\Shekyl"
 !define RENDEZVOUS_KEY "SOFTWARE\Shekyl\Rendezvous"
 ; How long a stop may take before the upgrade gives up, as a removal waits
@@ -51,6 +56,19 @@
   !insertmacro ${m} testnet
   !insertmacro ${m} stagenet
   !insertmacro ${m} regtest
+!macroend
+
+; Each Shekyl service there can be, the nodes' and the tunnel's: `m` takes
+; its id (the network, or `tunnel`), its name, the program it runs, and its
+; directory in ProgramData, where its log is.
+!macro NodeService net
+  !insertmacro ${SERVICE_MACRO} ${net} "${DAEMON_SERVICE_PREFIX}${net}" "shekyld.exe" "shekyl\${net}"
+!macroend
+!macro ForEachService m
+  !define SERVICE_MACRO ${m}
+  !insertmacro ForEachNetwork NodeService
+  !undef SERVICE_MACRO
+  !insertmacro ${m} tunnel "${TUNNEL_SERVICE}" "${TUNNEL_PROGRAM}" "${TUNNEL_HOME}"
 !macroend
 
 ; The service manager's values this script reads and passes (winsvc.h,
@@ -261,17 +279,25 @@ Function StartService
   System::Call 'advapi32::CloseServiceHandle(p R0)'
 FunctionEnd
 
-; An upgrade stops each installed node service before it replaces a binary,
-; and starts again each one that was running or starting (RT-W14 D2). One
-; the operator had stopped stays stopped.
-!macro DeclareWasRunning net
-  Var WasRunning_${net}
+; An upgrade stops each installed service before it replaces a binary, and
+; starts again each one that was running or starting (RT-W14 D2). One the
+; operator had stopped stays stopped.
+!macro DeclareWasRunning id service program home
+  Var WasRunning_${id}
 !macroend
-!insertmacro ForEachNetwork DeclareWasRunning
-; 1 when a node service is installed: its process can hold the node's
-; files after it reports SERVICE_STOPPED, whether this run stopped it or
-; the operator did just before.
-Var ServiceAny
+!insertmacro ForEachService DeclareWasRunning
+; 1 when a node service, or the tunnel's, is installed: its process can
+; hold its files after it reports SERVICE_STOPPED, whether this run stopped
+; it or the operator did just before.
+Var NodeInstalled
+Var TunnelInstalled
+!macro MarkInstalled id
+  !if "${id}" == "tunnel"
+    StrCpy $TunnelInstalled 1
+  !else
+    StrCpy $NodeInstalled 1
+  !endif
+!macroend
 
 ; Whether `file` opens for writing, into $R1 (left 1 when it does or
 ; is not there).
@@ -287,8 +313,9 @@ Var ServiceAny
   ${EndIf}
 !macroend
 
-; Wait, up to END_WITHIN_MS, until the node's binaries open for writing: a
-; stopped service's process can hold them a moment longer. An upgrade
+; Wait, up to END_WITHIN_MS, until the programs of the services installed
+; open for writing: a stopped service's process can hold them a moment
+; longer. With no service installed there is nothing to wait for. An upgrade
 ; waits before it replaces them, an uninstall before it deletes them.
 !macro RELEASE_FUNCTION un
 Function ${un}WaitReleased
@@ -296,8 +323,13 @@ Function ${un}WaitReleased
   StrCpy $R4 0
   ${Do}
     StrCpy $R1 1
-    !insertmacro OpensForWriting "$INSTDIR\shekyld.exe"
-    !insertmacro OpensForWriting "$INSTDIR\tor\tor.exe"
+    ${If} $NodeInstalled = 1
+      !insertmacro OpensForWriting "$INSTDIR\shekyld.exe"
+      !insertmacro OpensForWriting "$INSTDIR\tor\tor.exe"
+    ${EndIf}
+    ${If} $TunnelInstalled = 1
+      !insertmacro OpensForWriting "$INSTDIR\${TUNNEL_PROGRAM}"
+    ${EndIf}
     ${If} $R1 = 1
       StrCpy $SvcOk 1
       ${Break}
@@ -312,19 +344,19 @@ FunctionEnd
 !insertmacro RELEASE_FUNCTION ""
 !insertmacro RELEASE_FUNCTION "un."
 
-!macro StopForUpgrade net
-  StrCpy $WasRunning_${net} 0
-  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+!macro StopForUpgrade id service program home
+  StrCpy $WasRunning_${id} 0
+  StrCpy $SvcName "${service}"
   Call ServiceState
   ${If} $SvcState = -1
     StrCpy $SvcWhy "its state could not be read (Windows error $SvcError)"
     Call AbortUpgrade
   ${ElseIf} $SvcState <> 0
-    StrCpy $ServiceAny 1
+    !insertmacro MarkInstalled ${id}
     ${If} $SvcState <> ${SERVICE_STOPPED}
       ${If} $SvcState = ${SERVICE_RUNNING}
       ${OrIf} $SvcState = ${SERVICE_START_PENDING}
-        StrCpy $WasRunning_${net} 1
+        StrCpy $WasRunning_${id} 1
       ${EndIf}
       DetailPrint "Stopping the service $SvcName"
       Call StopService
@@ -335,26 +367,26 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro StartAfterUpgrade net
-  ${If} $WasRunning_${net} = 1
-    StrCpy $WasRunning_${net} 0
-    StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+!macro StartAfterUpgrade id service program home
+  ${If} $WasRunning_${id} = 1
+    StrCpy $WasRunning_${id} 0
+    StrCpy $SvcName "${service}"
     DetailPrint "Starting the service $SvcName"
     Call StartService
     ${If} $SvcOk <> 1
-      ; The data home as the node finds it: the ProgramData known folder.
+      ; Its directory as it finds it: in the ProgramData known folder.
       SetShellVarContext all
       StrCpy $R0 $APPDATA
       SetShellVarContext current
       DetailPrint "The service $SvcName did not start again: $SvcWhy."
-      MessageBox MB_OK|MB_ICONEXCLAMATION "The service $SvcName did not start again: $SvcWhy.$\r$\n$\r$\nIts log, in $R0\shekyl\${net}, says why." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The service $SvcName did not start again: $SvcWhy.$\r$\n$\r$\nIts log, in $R0\${home}, says why." /SD IDOK
       SetErrorLevel 2
     ${EndIf}
   ${EndIf}
 !macroend
 
 Function StartServicesAfterUpgrade
-  !insertmacro ForEachNetwork StartAfterUpgrade
+  !insertmacro ForEachService StartAfterUpgrade
 FunctionEnd
 
 ; An upgrade that replaces nothing: the services it stopped run again, and
@@ -372,18 +404,18 @@ Function AbortUpgrade
   Call EndUpgrade
 FunctionEnd
 
-; A stopped service's process that still held the node's files.
+; A stopped service's process that still held its program.
 Function AbortHeld
-  DetailPrint "The node's files were still held 30 seconds after its service stopped."
-  MessageBox MB_OK|MB_ICONSTOP "The node's files were still held 30 seconds after its service stopped.$\r$\n$\r$\nNothing was replaced. Run the installer again." /SD IDOK
+  DetailPrint "Shekyl's programs were still held 30 seconds after their services stopped."
+  MessageBox MB_OK|MB_ICONSTOP "Shekyl's programs were still held 30 seconds after their services stopped.$\r$\n$\r$\nNothing was replaced. Run the installer again." /SD IDOK
   Call EndUpgrade
 FunctionEnd
 
-; While a node service is installed, its registration names the installed
-; shekyld.exe, so the directory is not offered: the upgrade goes where the
+; While a service is installed, its registration names the installed
+; program, so the directory is not offered: the upgrade goes where the
 ; service runs from.
-!macro SkipIfServiceInstalled net
-  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
+!macro SkipIfServiceInstalled id service program home
+  StrCpy $SvcName "${service}"
   Call ServiceState
   ${If} $SvcState <> 0
     Abort
@@ -391,7 +423,7 @@ FunctionEnd
 !macroend
 
 Function DirectoryPre
-  !insertmacro ForEachNetwork SkipIfServiceInstalled
+  !insertmacro ForEachService SkipIfServiceInstalled
 FunctionEnd
 
 ; A folder outside Program Files may be writable by other accounts, who
@@ -433,29 +465,31 @@ Function DirectoryLeave
   ${EndIf}
 FunctionEnd
 
-; A node service registered by another folder's shekyl-cli.exe runs that
-; folder's shekyld.exe: an upgrade here would replace files the service
+; A service registered by another folder's shekyl-cli.exe runs that
+; folder's program: an upgrade here would replace files the service
 ; does not run. The installer is refused before anything changes, silent
 ; or not; the service is removed by the shekyl-cli.exe it was installed
-; with. The registration is `"<folder>\shekyld.exe" --service ...`
+; with. The registration is `"<folder>\<program>" --service ...`
 ; (shekyl-service-install's `Plan::command_line`).
-!macro RefuseServiceElsewhere net
-  StrCpy $SvcName "${DAEMON_SERVICE_PREFIX}${net}"
-  ; The removal names its network, as the CLI's own commands do; without
-  ; it, the command is mainnet's service.
-  !if "${net}" == "mainnet"
+!macro RefuseServiceElsewhere id service program home
+  StrCpy $SvcName "${service}"
+  ; A node's removal names its network, as the CLI's own commands do;
+  ; without it, the command is mainnet's service. The tunnel's is one.
+  !if "${id}" == "tunnel"
+    StrCpy $R5 "shekyl-cli service tunnel remove"
+  !else if "${id}" == "mainnet"
     StrCpy $R5 "shekyl-cli service daemon remove"
   !else
-    StrCpy $R5 "shekyl-cli --network ${net} service daemon remove"
+    StrCpy $R5 "shekyl-cli --network ${id} service daemon remove"
   !endif
   Call ServiceState
   ${If} $SvcState > 0
     ReadRegStr $R1 HKLM "SYSTEM\CurrentControlSet\Services\$SvcName" "ImagePath"
-    StrCpy $R2 '"$INSTDIR\shekyld.exe" '
+    StrCpy $R2 '"$INSTDIR\${program}" '
     StrLen $R3 $R2
     StrCpy $R4 $R1 $R3
     ${If} $R4 != $R2
-      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName runs$\r$\n$\r$\n$R1$\r$\n$\r$\nand not the shekyld.exe in $INSTDIR, where this installer puts Shekyl, so nothing was changed. Remove that service with the shekyl-cli.exe beside its shekyld.exe ($R5), then run the installer again." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The service $SvcName runs$\r$\n$\r$\n$R1$\r$\n$\r$\nand not the ${program} in $INSTDIR, where this installer puts Shekyl, so nothing was changed. Remove that service with the shekyl-cli.exe beside its ${program} ($R5), then run the installer again." /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -517,7 +551,7 @@ Function .onInit
   ReadRegStr $0 HKLM "${SHEKYL_KEY}" "InstallDir"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
-  !insertmacro ForEachNetwork RefuseServiceElsewhere
+  !insertmacro ForEachService RefuseServiceElsewhere
   StrCpy $ServiceNetwork "mainnet"
   Call ReadOwnAccount
 FunctionEnd
@@ -589,14 +623,12 @@ Section "Shekyl Core (required)" SecCore
   ${Else}
     Delete "$INSTDIR\${SETUP_LOG}"
   ${EndIf}
-  ; A running service holds shekyld.exe and Tor's binary open: each is
+  ; A running service holds its program open, and a node Tor's: each is
   ; stopped before anything is replaced, and started again at the end.
-  !insertmacro ForEachNetwork StopForUpgrade
-  ${If} $ServiceAny = 1
-    Call WaitReleased
-    ${If} $SvcOk <> 1
-      Call AbortHeld
-    ${EndIf}
+  !insertmacro ForEachService StopForUpgrade
+  Call WaitReleased
+  ${If} $SvcOk <> 1
+    Call AbortHeld
   ${EndIf}
   SetOutPath "$INSTDIR"
 
@@ -1092,7 +1124,7 @@ FunctionEnd
       StrCpy $0 '"$INSTDIR\shekyl-cli.exe" --network ${net}'
     !endif
     ${If} $SvcState <> 0
-      StrCpy $ServiceAny 1
+      !insertmacro MarkInstalled ${net}
       DetailPrint "Removing the service $SvcName"
     ${ElseIf} $4 = 1
       DetailPrint "Removing the service $SvcName's registry key"
@@ -1111,18 +1143,55 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-Section "Uninstall"
-  !insertmacro ForEachNetwork RemoveService
-  ; A removed service's process can hold the node's files a moment after it
-  ; reports stopped; nothing is deleted until they are free, so a failed
-  ; wait leaves shekyl-cli.exe and the uninstaller to run again.
-  ${If} $ServiceAny = 1
-    Call un.WaitReleased
-    ${If} $SvcOk <> 1
-      MessageBox MB_OK|MB_ICONSTOP "The node's files were still held 30 seconds after its service stopped, so nothing more was removed. Run the uninstaller again." /SD IDOK
+; The tunnel's service goes the same way, and its directory only when the
+; operator says so. It holds the tunnel's key and settings, and a kept key
+; keeps its enrollment on the node.
+Function un.RemoveTunnel
+  StrCpy $SvcName "${TUNNEL_SERVICE}"
+  Call un.ServiceState
+  ${If} $SvcState = -1
+    MessageBox MB_OK|MB_ICONSTOP "The uninstaller could not read whether the service $SvcName is installed (Windows error $SvcError). Nothing more was removed." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  SetShellVarContext all
+  StrCpy $R0 "$APPDATA\${TUNNEL_HOME}"
+  SetShellVarContext current
+  StrCpy $3 ""
+  ${If} ${FileExists} "$R0"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Delete the RPC tunnel's key and settings in $R0 as well?$\r$\n$\r$\nKept, a later install uses them again. Deleted, the node still holds the key's enrollment until its operator removes it. To delete them later, install Shekyl and run, as an administrator: shekyl-cli service tunnel remove --data" /SD IDNO IDNO +2
+    StrCpy $3 " --data"
+  ${EndIf}
+  ${If} $SvcState <> 0
+  ${OrIf} $3 != ""
+    ${If} $SvcState <> 0
+      !insertmacro MarkInstalled tunnel
+      DetailPrint "Removing the service $SvcName"
+    ${EndIf}
+    ${If} $3 != ""
+      DetailPrint "Deleting the RPC tunnel's key and settings"
+    ${EndIf}
+    nsExec::ExecToLog '"$INSTDIR\shekyl-cli.exe" service tunnel remove$3'
+    Pop $1
+    ${If} $1 != "0"
+      MessageBox MB_OK|MB_ICONSTOP "The RPC tunnel's service or its files were not removed, so nothing more was.$\r$\n$\r$\nThe uninstaller's details say why." /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Section "Uninstall"
+  Call un.RemoveTunnel
+  !insertmacro ForEachNetwork RemoveService
+  ; A removed service's process can hold its program a moment after it
+  ; reports stopped; nothing is deleted until they are free, so a failed
+  ; wait leaves shekyl-cli.exe and the uninstaller to run again.
+  Call un.WaitReleased
+  ${If} $SvcOk <> 1
+    MessageBox MB_OK|MB_ICONSTOP "Shekyl's programs were still held 30 seconds after their services stopped, so nothing more was removed. Run the uninstaller again." /SD IDOK
+    SetErrorLevel 2
+    Abort
   ${EndIf}
   Delete "$INSTDIR\shekyld.exe"
   Delete "$INSTDIR\shekyl-cli.exe"

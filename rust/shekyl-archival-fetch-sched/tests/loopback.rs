@@ -18,8 +18,8 @@ use std::time::Duration;
 use shekyl_archival_fetch_sched::{
     challenge_read, BlockSpan, ChallengeDraw, ChallengeReadError, ClosedShard, DiscardTxs,
     FactsFault, FetchError, FetchScheduler, Holder, HolderSource, NeedBudget, PFetchClient,
-    ReadFailure, ShardClose, ShardFacts, ShardStanding, SuppliedNonce, Timeouts, ViewCaller,
-    ViewDesk, ViewRefusal, VIEW_SLOTS,
+    ReadFailure, ShardClose, ShardFacts, ShardFinality, ShardStanding, SuppliedNonce, Timeouts,
+    ViewCaller, ViewDesk, ViewRefusal, VIEW_SLOTS,
 };
 use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, verify_receipt_transcript, PassStream,
@@ -61,6 +61,8 @@ struct Facts {
     /// standing (new close hash, one more coinbase) and every read after
     /// it: a reorg landing between two readers of the skeleton.
     reorg_at_read: Mutex<Option<u32>>,
+    /// The first height the closed shards are final as of.
+    final_height: Mutex<u64>,
 }
 
 impl Facts {
@@ -73,6 +75,7 @@ impl Facts {
             also_closed: Mutex::new(Vec::new()),
             shard_reads: Mutex::new(0),
             reorg_at_read: Mutex::new(None),
+            final_height: Mutex::new(CLOSE_HEIGHT),
         }
     }
 
@@ -128,6 +131,10 @@ impl ShardFacts for Facts {
                 close: ShardClose {
                     height: BlockHeight::from_raw(CLOSE_HEIGHT),
                     hash: BlockHash::from_bytes(*self.close_hash.lock().unwrap()),
+                },
+                finality: ShardFinality {
+                    final_height: BlockHeight::from_raw(*self.final_height.lock().unwrap()),
+                    tip: BlockHeight::from_raw(*self.tip.lock().unwrap()),
                 },
             })));
         }
@@ -650,7 +657,7 @@ async fn the_view_is_assembled_cached_and_rekeyed_on_the_close_hash() {
     s.facts.reorg();
     let err = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
     assert!(
-        matches!(err, ViewRefusal::Unavailable { shard_id, ref attempts } if shard_id == SHARD && attempts.is_empty()),
+        matches!(err, ViewRefusal::Unheld { shard_id } if shard_id == SHARD),
         "{err:?}"
     );
     assert_eq!(desk.cached_count(), 0);
@@ -724,6 +731,82 @@ async fn the_view_refuses_the_open_shard_with_the_distance_to_close() {
             ..
         }
     ));
+}
+
+/// A closed shard that is not final is refused from the skeleton: no holder
+/// is looked up or dialled, for every caller, and the refusal names the
+/// three heights. One block later it is fetched. Red edit: compare the
+/// close with `<`, or drop the check.
+#[tokio::test]
+async fn the_view_refuses_a_shard_below_its_final_height_and_dials_nobody() {
+    let s = stack(FIXTURE_SHARD_ID, 2).await;
+    let desk = ViewDesk::new(Arc::clone(&s.scheduler), NeedBudget::DEFAULT);
+    *s.facts.final_height.lock().unwrap() = OWN_HEIGHT + 1;
+    for caller in [ViewCaller::Host, ViewCaller::Bounded] {
+        let err = desk.view(SHARD, caller).await.unwrap_err();
+        let ViewRefusal::Unfinal {
+            shard_id,
+            closing_height,
+            finality,
+        } = err
+        else {
+            panic!("{err:?}");
+        };
+        assert_eq!(shard_id, SHARD);
+        assert_eq!(closing_height, BlockHeight::from_raw(CLOSE_HEIGHT));
+        assert_eq!(finality.final_height, BlockHeight::from_raw(OWN_HEIGHT + 1));
+        assert_eq!(finality.tip, BlockHeight::from_raw(OWN_HEIGHT));
+    }
+    assert_eq!(s.holders.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(s.endpoint.served_count(), 0);
+
+    *s.facts.final_height.lock().unwrap() = OWN_HEIGHT;
+    desk.view(SHARD, ViewCaller::Host)
+        .await
+        .expect("final at its final height");
+    assert_eq!(s.endpoint.served_count(), 1);
+}
+
+/// The not-final refusal takes neither the bounded permit nor a lane slot:
+/// it answers while both are out.
+#[tokio::test]
+async fn an_unfinal_shard_is_refused_while_the_permit_and_the_lane_are_out() {
+    let mut g = gated(0, None).await;
+    let other = ShardId::from_raw(FIXTURE_SHARD_ID - 1);
+    let young = ShardId::from_raw(FIXTURE_SHARD_ID - 2);
+    g.facts
+        .also_closed
+        .lock()
+        .unwrap()
+        .extend_from_slice(&[other, young]);
+    let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
+    let park = |shard, caller| {
+        let desk = Arc::clone(&desk);
+        tokio::spawn(async move { desk.view(shard, caller).await })
+    };
+    let bounded = park(SHARD, ViewCaller::Bounded);
+    let host = park(other, ViewCaller::Host);
+    assert_eq!(g.gate.settled_at(2).await, 2, "both lane slots are held");
+    // The two flights in the air passed their own check already.
+    *g.facts.final_height.lock().unwrap() = OWN_HEIGHT + 1;
+
+    for caller in [ViewCaller::Bounded, ViewCaller::Host] {
+        let refused = tokio::time::timeout(Duration::from_secs(5), desk.view(young, caller))
+            .await
+            .expect("answered without waiting for a slot");
+        assert!(
+            matches!(refused, Err(ViewRefusal::Unfinal { shard_id, .. }) if shard_id == young),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(g.gate.settled_at(2).await, 2, "nobody was dialled");
+    g.gate.release();
+    for flight in [bounded, host] {
+        assert!(matches!(
+            flight.await.unwrap(),
+            Err(ViewRefusal::Unavailable { .. })
+        ));
+    }
 }
 
 #[tokio::test]
