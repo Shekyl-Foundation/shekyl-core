@@ -54,8 +54,9 @@
 //!
 //! Every reader of a proof string, this module's checks, a client's file
 //! reader and the GUI's, reads it through [`ProofText`]: the armor's one
-//! reader ([`ArmorReader`]) with these refusals' words. The client sends
-//! what it yields, the canonical form the request budget counts.
+//! reader ([`shekyl_encoding::armor::ArmorReader`]) with these refusals'
+//! words. The client sends what it yields, the canonical form the request
+//! budget counts.
 //!
 //! # Caps
 //!
