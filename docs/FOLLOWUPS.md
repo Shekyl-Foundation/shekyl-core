@@ -322,7 +322,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`PRINCIPAL_STAKE_LIFECYCLE.md`](design/PRINCIPAL_STAKE_LIFECYCLE.md) §5.3
   - Target: pre-genesis
 
-- **Nothing calls `refresh` on a timer, so `ServingConfig::refresh_cadence` and the unused `auto_refresh` preference do not drive the store `WALLET_SIDE_STORE.md` §6.7.2 must measure.**
+- **The principal's lag at signing time is not measured.** The wallet now refreshes on the cadence driver's sync leg, on each new tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), and §6.7.2 owes the distribution of lag that cadence leaves when a challenge is signed.
   - Owner: [`WALLET_SIDE_STORE.md`](design/WALLET_SIDE_STORE.md) §6.7.2
   - Target: pre-genesis
 

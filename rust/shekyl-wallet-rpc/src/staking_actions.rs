@@ -28,7 +28,7 @@ use shekyl_units::AtomicUnitsString;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
     DrainResult, DrainVerdictView, GetDrainBalanceResult, StakingRecordKind, UnstakeResult,
@@ -65,13 +65,16 @@ struct GetDrainBalanceParams {}
 /// staker that has scanned nothing is an honest `ready` zero: nothing is
 /// drainable right now, which is a true answer, not a placeholder.
 pub(crate) async fn get_drain_balance(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: GetDrainBalanceParams = parse_optional_object(params, "get_drain_balance")?;
-
-    let shared = require_open_engine(tenants).await?;
-    let result = drain_balance_result(StakeFacade::drain_balance_aggregate(shared).await)?;
+    let gated = at_tip.reached().await?;
+    let aggregate = StakeFacade::drain_balance_aggregate(gated.engine().clone()).await;
+    // Checked after the read: a rescan reset since the gate would have
+    // emptied what the facade summed.
+    drop(gated.read().await?);
+    let result = drain_balance_result(aggregate)?;
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_drain_balance: {e}")))
 }
@@ -110,10 +113,7 @@ fn drain_balance_result(
 /// (persist-then-dispatch) and submits in the same call; there is no
 /// confirm step, and the one-live-drain seal (`-29511`) is the in-flight
 /// brake.
-pub(crate) async fn drain(
-    tenants: &tokio::sync::Mutex<TenantState>,
-    params: &Value,
-) -> Result<Value, WalletRpcError> {
+pub(crate) async fn drain(params: &Value, at_tip: AtTip<'_>) -> Result<Value, WalletRpcError> {
     let p: DrainParams = parse_required_object(params, "drain")?;
     let payment = p.amount.to_atomic_units();
     // A zero drain is a malformed request, refused at the params boundary
@@ -130,7 +130,7 @@ pub(crate) async fn drain(
         ));
     }
 
-    let shared = require_open_engine(tenants).await?;
+    let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::drain_to_principal(shared, payment).await?;
     let result = drain_result(&outcome);
     serde_json::to_value(result)
@@ -213,16 +213,9 @@ struct ExitParams {}
 /// cooldown ends, debits the bond to zero for good. The CLI carries the
 /// confirmation prompt (prompts are CLI-side, not RPC-side); this method
 /// stops on call.
-pub(crate) async fn unstake(
-    tenants: &tokio::sync::Mutex<TenantState>,
-    params: &Value,
-) -> Result<Value, WalletRpcError> {
+pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "unstake")?;
-
-    let shared = {
-        let state = tenants.lock().await;
-        state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?
-    };
+    let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::unstake(shared).await?;
     let result = match outcome {
         UnstakeOutcome::Stopped { onion_down } => UnstakeResult::Stopped { onion_down },
@@ -237,12 +230,11 @@ pub(crate) async fn unstake(
 /// (see [`CollectUnstakedResult`]); `NOTHING_LEFT` means the collection
 /// is already complete and the funded-gated retirement proceeds on its own.
 pub(crate) async fn collect_unstaked(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let _p: ExitParams = parse_optional_object(params, "collect_unstaked")?;
-
-    let shared = require_open_engine(tenants).await?;
+    let shared = at_tip.reached().await?.checked().await?;
     let outcome = StakeFacade::collect_unstaked(shared).await?;
     let result = match outcome {
         CollectOutcome::Swept {

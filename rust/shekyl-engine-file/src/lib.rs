@@ -63,7 +63,7 @@ pub use capability::Capability;
 pub use error::WalletFileError;
 pub use handle::{
     CreateParams, GroupCreateParams, GroupOpenOutcome, GroupWalletFile, OpenOutcome,
-    SealedKeysEnvelope, WalletFile,
+    SealedKeysEnvelope, SealedStateFile, StateWrite, WalletFile,
 };
 pub use overrides::SafetyOverrides;
 pub use payload::{

@@ -60,10 +60,10 @@ The table has 27 build items. Three concern claim and release consensus rules. A
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
 | Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake closure and their FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
 
-Two alpha.13 bugs block staking. One fix has merged and one is owed:
+Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
 
 - **No wallet scans block 0,** so a staker funded at genesis reads a zero balance. Fixed on `dev` by #1873 (merged 2026-12-16). Alpha.14’s seeds are funded at genesis again, so before the cut a seed wallet restored from custody on the release candidate must read its genesis balance.
-- **Nothing refreshes the wallet server on a timer** (FOLLOWUPS, `WALLET_SIDE_STORE.md` §6.7.2). The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fix: the sync leg in the cadence driver (wallet lane), in draft as #1875.
+- **Nothing refreshed the wallet server on a timer.** The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fixed on `dev` by #1875: the cadence driver's sync leg scans every open wallet on each new tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
 
 Two more items gate the cut from outside the market round:
 

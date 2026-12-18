@@ -26,8 +26,11 @@ use tokio::sync::RwLock;
 use super::super::error::SendError;
 use super::super::pending::{FeePriority, TxDestination, TxRecipient, TxRequest};
 use super::super::refresh::RefreshOptions;
-use super::super::{Engine, SoloSigner};
-use super::{assert_tx_confirmed, create_wallet, require_fresh_accept, RegtestDaemon};
+use super::super::{creation_floor, Credentials, DaemonClient, Engine, SoloSigner};
+use super::{
+    assert_tx_confirmed, chain_l, create_wallet, regtest_expectation, regtest_params,
+    require_fresh_accept, RegtestDaemon,
+};
 
 /// Regtest wallet 1: the first wallet regtest's genesis pays.
 const WALLET_ONE: [u8; shekyl_crypto_pq::account::SEED_BYTES] = REGTEST_GENESIS_SEEDS[0];
@@ -99,6 +102,55 @@ async fn regtest_wallet_one_sees_its_genesis_allocation() {
         held_at_genesis(&g),
         REGTEST_GENESIS_AMOUNT_ATOMIC,
         "regtest wallet 1 holds what genesis paid it"
+    );
+}
+
+/// A wallet created on a long chain starts a finality window below it and
+/// finds what it is paid from then on. The daemon starts on Chain L at a cut
+/// past the window and mines to the wallet's own address, so the first block
+/// after the creation pays it, at the height the daemon's count named when
+/// the floor was read. The harness wallet was also paid below the floor,
+/// which no new wallet can be, and those blocks are not scanned.
+///
+/// Red edit: create at the daemon's count plus one. The first block's
+/// payment is below that floor, and the wallet never holds it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; creates a wallet on Chain L and finds its first payment"]
+async fn a_wallet_created_on_a_long_chain_finds_its_first_payment() {
+    let (daemon, _at) = chain_l::start_at("body-fill-market").await;
+    let count = daemon.height().await;
+    let window = shekyl_curve_tree::FINALITY_DEPTH_BLOCKS;
+    assert!(count > window, "the cut is past the window: {count}");
+
+    let rpc = || DaemonClient::verifying(daemon.wallet_rpc(), regtest_expectation());
+    let floor = creation_floor(&rpc()).await;
+    assert_eq!(u64::from(floor), count - window);
+    let tmp = tempfile::tempdir().expect("wallet dir");
+    let base = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"created-late");
+    let mut params = regtest_params(&base, &creds, &shekyl_harness_wallet::HARNESS_SEED);
+    params.restore_height_hint = floor;
+    let wallet = Engine::<SoloSigner>::create(params, rpc()).expect("create the wallet");
+    let arc = Arc::new(RwLock::new(wallet));
+
+    daemon.generate_blocks(1).await;
+    refresh(&arc).await;
+    let g = arc.read().await;
+    let paid_at: Vec<u64> = g
+        .ledger()
+        .ledger
+        .transfers()
+        .iter()
+        .map(|td| td.block_height.to_raw())
+        .collect();
+    assert_eq!(
+        paid_at.iter().max(),
+        Some(&count),
+        "the first block after the creation pays the wallet"
+    );
+    assert!(
+        paid_at.iter().all(|height| *height >= u64::from(floor)),
+        "nothing below the floor ({floor}) is scanned: {paid_at:?}"
     );
 }
 
