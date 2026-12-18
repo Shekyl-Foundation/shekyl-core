@@ -36,7 +36,7 @@
 //! - **A connection that ends with nothing said is looked at once more**
 //!   (Rick, 2026-12-18), and the second answer stands: a socket that
 //!   closes with a check queued, a killed service's included, ends it so
-//!   (Linux resets it; FreeBSD and macOS end it as a service that said
+//!   (Linux and FreeBSD reset it; macOS ends it as a service that said
 //!   nothing would), and a second look finds no one listening.
 //! - **A fault** ([`PresenceFault`]) only for a denied access, an account
 //!   other than the service's at its place, or a state byte this build does
@@ -599,7 +599,7 @@ fn is_no_file(e: &std::io::Error) -> bool {
 ///
 /// A connection that ends with nothing said is looked at once more, and
 /// the second answer stands. A socket that closes with a check still
-/// queued ends it so: Linux resets it, and FreeBSD and macOS end it as a
+/// queued ends it so: Linux and FreeBSD reset it, and macOS ends it as a
 /// service that took it and closed without its state would. A killed
 /// service's socket closes that way, and a second look finds the socket it
 /// left with nothing listening, which is absent, where the first could
@@ -757,7 +757,7 @@ fn check_socket_once(owner: u32, socket: &Path, within: Duration) -> Result<Once
             ))),
         },
         // Ended with nothing said: a service that took the connection and
-        // closed, or (FreeBSD, macOS) a socket that closed with it queued.
+        // closed, or (macOS) a socket that closed with it queued.
         Ok(_) => Ok(Once::Unanswered(Unconfirmed::NoState(format!(
             "the service at {place} closed without saying its state"
         )))),
@@ -767,8 +767,8 @@ fn check_socket_once(owner: u32, socket: &Path, within: Duration) -> Result<Once
                 waited(within)
             ))
         }
-        // Ended with nothing said: Linux resets a connection still queued
-        // at a socket that closes.
+        // Ended with nothing said: Linux and FreeBSD reset a connection
+        // still queued at a socket that closes.
         Err(e) if e.kind() == ErrorKind::ConnectionReset => Ok(Once::Unanswered(
             Unconfirmed::Error(format!("the answer from {place} cannot be read: {e}")),
         )),

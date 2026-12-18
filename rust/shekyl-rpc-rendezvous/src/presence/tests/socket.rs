@@ -426,13 +426,15 @@ fn checking(at: &PresenceAt) -> std::thread::JoinHandle<Result<Presence, Presenc
 }
 
 /// What one look says when the service closed the connection without
-/// taking it: Linux resets the connection, and FreeBSD and macOS end it
-/// with nothing said.
+/// taking it, in either of the check's two words for a connection that
+/// ended with nothing said: a reset, or an end with nothing read. Which
+/// one is the system's (Linux and FreeBSD reset it, macOS ends it), so
+/// the test takes either.
 fn unanswered(found: &Result<Presence, PresenceFault>) -> bool {
-    if cfg!(target_os = "linux") {
-        matches!(found, Ok(Presence::Unconfirmed(Unconfirmed::Error(why))) if why.contains("reset"))
-    } else {
-        matches!(found, Ok(Presence::Unconfirmed(Unconfirmed::NoState(why))) if why.contains("closed without"))
+    match found {
+        Ok(Presence::Unconfirmed(Unconfirmed::Error(why))) => why.contains("reset"),
+        Ok(Presence::Unconfirmed(Unconfirmed::NoState(why))) => why.contains("closed without"),
+        _ => false,
     }
 }
 
@@ -452,8 +454,8 @@ fn a_check_the_service_closes_unanswered_looks_once_more() {
 }
 
 /// **The second look's answer stands**: a service that closes the second
-/// connection unanswered too leaves the check unconfirmed, in this
-/// platform's words, and there is no third look. Red edit: look a third
+/// connection unanswered too leaves the check unconfirmed, as that look
+/// read it, and there is no third look. Red edit: look a third
 /// time, and the check waits on a socket no one queues at, then reads it
 /// absent.
 #[test]
