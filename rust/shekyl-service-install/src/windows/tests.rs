@@ -320,6 +320,81 @@ fn an_existing_subkey_is_refused_before_anything_is_made() {
     assert!(key_exists(&node(plan).network_key()).unwrap());
 }
 
+/// A key a test made, deleted on drop. Declared after the test's
+/// [`Scratch`], it goes first: a key with a subkey cannot be deleted.
+struct Gone(String);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        drop(delete_key(&self.0));
+    }
+}
+
+/// A rendezvous key whose list carries the auto-inherit flag, with the
+/// installer's entries in another order, as a Windows host's did, is the
+/// installer's (Rick, 2026-12-18): the install goes on. Red edit: compare
+/// the descriptors as strings in `check_keys`, and the key is refused.
+#[test]
+fn a_rendezvous_key_with_the_auto_inherit_flag_is_kept() {
+    let scratch = Scratch::new("inherit");
+    let plan = &scratch.plan;
+    let parts = node(plan);
+    create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
+    create_key(
+        &parts.rendezvous_key,
+        "O:BAG:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)",
+    )
+    .unwrap();
+    let found = key_sddl(&parts.rendezvous_key).unwrap();
+    assert!(
+        found.contains("D:PAI("),
+        "the key carries the flag: {found}"
+    );
+    assert_ne!(
+        found,
+        canonical_sddl(&parent_key_sddl()).unwrap(),
+        "the key is not the installer's string"
+    );
+    prepared(plan).unwrap_or_else(|failed| panic!("{failed}"));
+    assert!(key_exists(&parts.network_key()).unwrap());
+}
+
+/// A rendezvous key with an entry the installer did not give it is
+/// refused before anything is made, named with the subkeys its deletion
+/// would take, and left as it was. Red edit: drop the entries from
+/// `same_key_access`, and the install goes on.
+#[test]
+fn a_rendezvous_key_with_another_entry_is_refused_with_its_subkeys() {
+    let scratch = Scratch::new("entry");
+    let plan = &scratch.plan;
+    let parts = node(plan);
+    create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
+    create_key(
+        &parts.rendezvous_key,
+        &format!("{}(A;CI;KA;;;AU)", parent_key_sddl()),
+    )
+    .unwrap();
+    let other = format!(r"{}\other", parts.rendezvous_key);
+    create_key(&other, &parent_key_sddl()).unwrap();
+    let _other = Gone(other.clone());
+    let refused = prepared(plan).unwrap_err();
+    assert_eq!(
+        refused.refusal,
+        Refusal::KeyDescriptor {
+            key: parts.rendezvous_key.clone(),
+            subkeys: vec!["other".to_owned()],
+        }
+    );
+    assert!(!refused.undone, "{refused}");
+    assert!(Manager::to_install()
+        .unwrap()
+        .open(&plan.name)
+        .unwrap()
+        .is_none());
+    assert!(key_exists(&other).unwrap());
+    assert!(!key_exists(&parts.network_key()).unwrap());
+}
+
 /// A start that does not reach `SERVICE_RUNNING` undoes the install: no
 /// service is left to restart at every boot, and the subkey and the empty
 /// directories go. `cmd.exe` never answers the service manager, so its

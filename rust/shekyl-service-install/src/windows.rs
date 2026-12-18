@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use shekyl_win_sec::install::{
     account_sid, canonical_sddl, create_directory, create_key, delete_key, foreign_writers,
-    is_elevated, key_exists, key_sddl, move_aside, path_kind, path_sddl, CreateFault, Entry,
-    PathKind,
+    is_elevated, key_exists, key_sddl, move_aside, path_kind, path_sddl, subkeys, CreateFault,
+    Entry, PathKind,
 };
 use shekyl_win_sec::service::{
     self as scm, delay_words, FailureAction, Manager, ProcessKind, Progress, Service, ServiceSpec,
@@ -21,8 +21,8 @@ use shekyl_win_sec::service::{
 
 use crate::{
     aside, network_dir_sddl, network_key_sddl, os, other_starters, parent_key_sddl, release,
-    root_sddl, tunnel, wait, with_status_for_all, Controls, Failed, Goal, Judged, NodeParts,
-    Pending, Plan, Refusal, Released, Report, ServiceState, StopAnswer, Writable,
+    root_sddl, same_key_access, tunnel, wait, with_status_for_all, Controls, Failed, Goal, Judged,
+    NodeParts, Pending, Plan, Refusal, Released, Report, ServiceState, StopAnswer, Writable,
     FAILURE_ON_ERROR_STOP, FAILURE_RESET, POLL, PRESHUTDOWN_TIMEOUT, PRIVILEGES, RESTART_DELAYS,
 };
 
@@ -423,13 +423,19 @@ fn new_key(key: &str, sddl: &str, made: &mut Vec<Made>) -> Result<(), Refusal> {
 }
 
 /// The keys an install relies on, before anything is made: a rendezvous
-/// key that exists carries exactly the installer's descriptor (no install
-/// amends one), and the network's subkey does not exist.
+/// key that exists admits what the installer's descriptor does
+/// ([`same_key_access`]; no install amends one), and the network's subkey
+/// does not exist. A refused key is named with its subkeys, which its
+/// deletion takes with it.
 fn check_keys(node: &NodeParts) -> Result<(), Refusal> {
     if key_exists(&node.rendezvous_key).map_err(os("reading the registry"))? {
         let asked = canonical_sddl(&parent_key_sddl()).map_err(os("building a descriptor"))?;
-        if key_sddl(&node.rendezvous_key).map_err(os("reading the registry"))? != asked {
-            return Err(Refusal::KeyDescriptor(node.rendezvous_key.clone()));
+        let found = key_sddl(&node.rendezvous_key).map_err(os("reading the registry"))?;
+        if !same_key_access(&asked, &found) {
+            return Err(Refusal::KeyDescriptor {
+                key: node.rendezvous_key.clone(),
+                subkeys: subkeys(&node.rendezvous_key).map_err(os("reading the registry"))?,
+            });
         }
     }
     if key_exists(&node.network_key()).map_err(os("reading the registry"))? {
