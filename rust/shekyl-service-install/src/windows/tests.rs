@@ -332,19 +332,20 @@ impl Drop for Gone {
 
 /// A rendezvous key whose list carries the auto-inherit flag, with the
 /// installer's entries in another order, as a Windows host's did, is the
-/// installer's (Rick, 2026-12-18): the install goes on. Red edit: compare
-/// the descriptors as strings in `check_keys`, and the key is refused.
+/// installer's (Rick, 2026-12-18): the install goes on. A list given at
+/// the key's creation loses the flag, so the test writes the list again
+/// the way a permissions tool does, and reads the flag back. Red edit:
+/// compare the descriptors as strings in `check_keys`, and the key is
+/// refused.
 #[test]
 fn a_rendezvous_key_with_the_auto_inherit_flag_is_kept() {
     let scratch = Scratch::new("inherit");
     let plan = &scratch.plan;
     let parts = node(plan);
     create_key(&parts.shekyl_key, &parent_key_sddl()).unwrap();
-    create_key(
-        &parts.rendezvous_key,
-        "O:BAG:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)",
-    )
-    .unwrap();
+    let reordered = "O:BAG:BAD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)";
+    create_key(&parts.rendezvous_key, reordered).unwrap();
+    shekyl_win_sec::install::rewrite_key_dacl(&parts.rendezvous_key, reordered).unwrap();
     let found = key_sddl(&parts.rendezvous_key).unwrap();
     assert!(
         found.contains("D:PAI("),

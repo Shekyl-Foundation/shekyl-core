@@ -476,6 +476,60 @@ pub fn subkeys(subkey: &str) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// Write the access list of the key `subkey` under `HKEY_LOCAL_MACHINE`
+/// again, from `sddl`'s DACL, through `SetNamedSecurityInfoW`: the way a
+/// tool that edits a key's permissions writes one. Windows then marks the
+/// list auto-inherited (`AI`), which a list given at [`create_key`] does
+/// not carry. For a test's own key.
+///
+/// # Errors
+///
+/// `sddl` holds no DACL, or the OS error.
+#[cfg(any(test, feature = "test-utils"))]
+#[allow(unsafe_code)]
+pub fn rewrite_key_dacl(subkey: &str, sddl: &str) -> io::Result<()> {
+    use windows_sys::Win32::Security::Authorization::SetNamedSecurityInfoW;
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, ACL, PROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    let descriptor =
+        OwnerOnlyDescriptor::from_sddl(sddl).map_err(|e| io::Error::other(e.to_string()))?;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut present = 0;
+    let mut defaulted = 0;
+    // SAFETY: the descriptor is live for the call; every out-parameter is
+    // a local, and `dacl` points into the descriptor.
+    let read = unsafe {
+        GetSecurityDescriptorDacl(
+            descriptor.descriptor_ptr(),
+            &raw mut present,
+            &raw mut dacl,
+            &raw mut defaulted,
+        )
+    };
+    if read == 0 || present == 0 {
+        return Err(io::Error::other(format!("{sddl} holds no DACL")));
+    }
+    let name = wide(&format!(r"MACHINE\{subkey}"));
+    // SAFETY: `name` is NUL-terminated; `dacl` points into the descriptor,
+    // alive across the call; the owner, group and SACL are not set.
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_REGISTRY_WOW64_64KEY,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    if rc != 0 {
+        return Err(os_error(rc));
+    }
+    Ok(())
+}
+
 /// Which rights a path's writers are judged on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
