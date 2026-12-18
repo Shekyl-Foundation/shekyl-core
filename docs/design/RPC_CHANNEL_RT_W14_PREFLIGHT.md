@@ -5,7 +5,8 @@ the design's six questions ruled 2026-12-10, the pre-flight's four
 on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library and
 `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
 #1823, with its NSIS section after WP-W5; step 3, side by side, in #1835; step 4,
-the tunnel on Windows and macOS, in #1888. Step 5 is next. The steps are in §6; each is its own pull request,
+the tunnel on Windows and macOS, in #1888. Step 5, RT-W13 again and the stop under
+load, records the slice's acceptance in §5.1. The steps are in §6; each is its own pull request,
 merged in order. The node's default data directory (§2.5),
 which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
 RT-16 and §11.2.
@@ -331,8 +332,16 @@ pre-shutdown timeout, and on the floor device the Linux unit's
   sync state at each stop was not read): 0.1 to 5.4 s over five stops,
   inside the unit's 90 s, which it keeps.
 
-A stop under load, on the build that ships step 2, is measured in step 5's
-run.
+Measured in step 5, under load (2026-12-18):
+- **Windows** (a Windows host, 8 cores, a release build of `dev`
+  `bcad90afc4`, regtest, the service's stop): 3.6, 4.7, 5.2, 4.7 and
+  5.5 s over five stops, each ending `STOPPED` with exit 0. At each stop
+  the node had served 60 s of load: its miner on 2 threads at
+  `dev-difficulty = 1`, about one block every 4 s; four clients calling
+  `daemon status` back to back over the channel, 1,860 to 2,740 calls a
+  minute between them with none refused; Tor bootstrapped; and the
+  host's own testnet node mining beside it, the processor at 100 %. The
+  slowest stop is 6 % of the 90 s pre-shutdown timeout, which stands.
 
 ## 3. Presence, the names, and the rest of the pre-flight
 
@@ -516,6 +525,101 @@ service still runs.
 9. **Uninstall:** removes the service and its subkey and keeps the data
    home unless `--data` is given.
 10. **RT-W13:** §11.2 is empty.
+
+### 5.1 The record, 2026-12-18
+
+What holds each item at `dev` `bcad90afc4`, step 5's runs, and what no run
+has shown. Every Windows run named here was elevated on a Windows host;
+step 5's ran on a release build of that commit, on regtest, with the
+pinned Tor beside the daemon.
+
+1. **Install: met for the CLI; the GUI is not run.** #1869's installer
+   runs `service daemon install --network testnet` and was run on two
+   Windows hosts: the service ran as `NT SERVICE\shekyld-testnet`,
+   delayed automatic, its command line quoted, and `rpc client list`
+   showed the installing person's key. The descriptors were read back
+   from outside on regtest (#1823, RT-P8 items 6 and 8); on testnet the
+   install's own read-back holds them
+   (`an_install_makes_what_it_says_and_a_removal_takes_it_away`). No run
+   has shown the installing person's GUI reaching the service: every
+   client in these runs was `shekyl-cli`.
+2. **Hostile paths: met, as amended.** The 2026-12-16 ruling (§8) makes a
+   folder others can write a warning, not a refusal; #1869's runs and
+   `an_executable_others_can_write_is_named_and_the_install_goes_on`
+   show the warning and the install going on. A squatted
+   `%ProgramData%\shekyl` was moved aside and reported, never adopted
+   (#1823; `a_kept_home_is_kept_and_a_foreign_one_moves_aside`); the
+   squatter was the host account's token at basic trust, not a second
+   standard account. A path with spaces is registered quoted
+   (`a_network_names_its_service_and_its_quoted_command_line`; read back
+   live from `Program Files` in #1869).
+3. **Never SYSTEM: met.** The node's token and Tor's are the virtual
+   account's, restricted, with `SeChangeNotifyPrivilege` alone (#1823,
+   RT-P8 item 5, regtest). The account and its restriction come from the
+   service's registration, which is the same for every network.
+4. **Stop: the service's stop and a crash met; Windows' shutdown not
+   run.** The stop under load is D9's (step 5: 3.6 to 5.5 s against the
+   90 s pre-shutdown timeout). A crash, step 5: the node ended by force
+   three times. The service manager logged 7031 "1 time(s) … Restart the
+   service" in 10 s, and the node ran again 16 s after the kill; 7031
+   "2 time(s)" in 60 s, and it ran again 61.1 s after the kill; then 7034
+   "3 time(s)" with no action, and two minutes later it was still
+   `STOPPED`, exit 1067. `a_refused_start_is_restarted_by_the_schedule_then_ends_stopped_with_its_code`
+   holds the schedule on every CI run. A Windows shutdown with the
+   service running has not been run.
+5. **Cross-network: met.** Step 5 adds
+   `shekyl-service-install/tests/networks_apart.rs`: a network's folder
+   and its rendezvous subkey are made with the installer's descriptors
+   for mainnet's service SID, then written as mainnet's service and as
+   testnet's, through the system's own access check, with the
+   restricting SIDs a restricted service's token holds (the service SID,
+   Everyone and `WRITE RESTRICTED`; `as_restricted_service`). Mainnet's
+   service writes both; testnet's is refused both, and nothing is left.
+   On a Windows host, elevated: both pass; with Everyone given full
+   control in the folder's descriptor the folder's test fails, and in
+   the subkey's the subkey's test fails. CI's Windows job runs them,
+   with a floor of 2.
+6. **Side by side: met.** RT-P8 item 7 (#1835): the refusal, the
+   stand-down and the client's choice on Windows and Linux. A killed
+   service's leftovers and a denied check, on Linux (`side_by_side.rs`).
+   On Windows, step 5: after the third crash left the service stopped
+   with its record still in its subkey, a run-as-me node started beside
+   it and `daemon status` reached that node.
+7. **Console: met.** An administrator's `rpc client list` is served over
+   the service's console key (#1823; #1869 on testnet). Step 5: a
+   temporary standard account's `rpc client list`, run as that account,
+   ended with exit 1 and "This command needs the node's console key,
+   which is missing or cannot be read. Run it as an administrator; …".
+   `rpc-console-key-reset` replaced the key on Windows, and the next
+   start served the console with the new one (#1863, stagenet).
+8. **Tunnel: met.** On Windows a listed account was answered over the
+   pipe and an unlisted account, an administrator among them, refused at
+   open (#1888; `a_listed_account_opens_the_pipe_and_no_other_does`). On
+   macOS the tunnel runs as `_shekyl-tunnel` (#1888), and after a reboot
+   the node, the tunnel and the testnet node came back on their own and
+   a call through the tunnel answered (2026-12-18).
+9. **Uninstall: met.** `service daemon remove` with and without `--data`
+   (#1823, #1835, #1888's tunnel; #1869's uninstaller on testnet),
+   pinned by `an_install_makes_what_it_says_and_a_removal_takes_it_away`.
+10. **RT-W13: met.** §11.2 lists nothing. The deleted-name sweep
+    (`RPC_CHANNEL_RT_W12_PREFLIGHT.md`, "The sweep") ran over RT-W14's
+    merges with RT-W12's:
+
+    ```bash
+    python3 -I scripts/deleted_name_sweep.py . HEAD scripts/deleted_name_sweep_judged.tsv core 3c8560a4ca ddda89621e c75146bedc b7abccc7fe 36ca02473f 258c82d3c2 ffa440c404
+    python3 -I scripts/deleted_name_sweep.py ../shekyl-gui-wallet HEAD scripts/deleted_name_sweep_judged.tsv gui d655090d5b 25c8d8164f ee39a91
+    ```
+
+    The new merges are core #1806, #1823, #1835 and #1888 and the GUI's
+    #122; #1809 deleted no name. They yield, in order, 3, 9, 9 and 7 gone
+    names and 71 in the GUI's. Each reader path at core `bcad90afc4` and
+    GUI `32b81d7` is the same word, judged in the judgment file: 6 in
+    core and 29 in the GUI. One name came back by name:
+    `ServicePlatform` (`config.service.platform`), which #1823 deleted as
+    the daemon's "not on Windows yet" and #1888 brought back for the
+    tunnel's `service` switch off Windows. GUI #122 carried #124 with it,
+    whose removed locals (`failure`, `pending`, `released`, `review`,
+    `verdict`) are common words in the GUI's tree. Both runs exit 0.
 
 ## 6. Steps (one pull request each, merged in order)
 
