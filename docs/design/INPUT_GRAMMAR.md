@@ -806,9 +806,9 @@ The body-store fill (`WALLET_SIDE_STORE.md` `WSS-Q4`, `WSS-Q17`; Rick, 2026-11-1
 
 | Method | Path | Parameters | Reply | Notes |
 |---|---|---|---|---|
-| `shard_alarm` | `shard alarm` (§12.3) | — | `{last_check, alarms}`: `last_check` is `{height, shards}`, absent until a check completes; `alarms` a list (IG-Q53) of `{shard, alarm, refill}` | a view, in `tx_alarm`'s shape: re-derived each open, nothing stored; `last_check` is the last pass that read every owed shard (the chain height it ran at, how many shards), so an empty `alarms` before the first check is not read as a clean store (WSS-Q17, 2026-11-20); `shard` is the shard's id (integer), `alarm` one keyword (IG-Q86): `missing`, `corrupt`; `refill` one keyword: `pending`, `refilled`, `discarded`, `failed` |
+| `shard_alarm` | `shard alarm` (§12.3) | — | `{last_check, alarms}`: `last_check` is `{height, shards}`, absent until a check completes; `alarms` a list (IG-Q53) of `{shard, alarm, refill}` | a view, in `tx_alarm`'s shape: re-derived each open, nothing stored; `last_check` is the last pass that read every owed shard (the chain height it ran at, how many shards), so an empty `alarms` before the first check is not read as a clean store (WSS-Q17, 2026-11-20); `shard` is the shard's id (integer), `alarm` one keyword (IG-Q86): `missing`, `corrupt`; `refill` one keyword: `pending`, `refilled`, `unheld`, `failed` (§16.8) |
 
-`stake` gains seven refusals, each W1-clean: `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded`, `failed` (refill). `refill` joins the glossary under `shard`.
+`stake` gains seven refusals, each W1-clean: `-29538 STAKE_SCAN_BEHIND` (`data`: `scanned`, `needed`, heights), `-29539 STAKE_SHARD_DISCARDED` (`data`: `shard`; retired at wallet RPC 0.43.0 with SL-D18, §16.8), `-29540 STAKE_DAEMON_MISMATCH` (`data`: `shard`, `detail`), `-29541 STAKE_LOCAL_NODE_REQUIRED` (`data`: `detail`; retired at wallet RPC 0.31.0 with RT-W12, because no wallet's node is a plaintext address that could be another host), `-29542 STAKE_BODY_STORE_FAILED` (`data`: `shard`, `detail`), `-29543 STAKE_DAEMON_SYNCING`, and `-29544 STAKE_DAEMON_UNREACHABLE` (`data`: `detail`). Value keywords added: `missing`, `corrupt` (shard alarm); `pending`, `refilled`, `discarded` (replaced by `unheld` at 0.43.0, §16.8), `failed` (refill). `refill` joins the glossary under `shard`.
 
 ### 16.4 The wallet RPC's names added for CA-7
 
@@ -849,9 +849,20 @@ The cadence driver's sync leg is the wallet's only scanner, and a method that an
 
 The wallet RPC names the node `daemon` (`DAEMON_UNREACHABLE`, `daemon_height`), so the new names take it, not `node` (IG-5). `-29200 REFRESH_IN_PROGRESS` is retired and never reused: there is no second scan to refuse.
 
+### 16.8 The wallet RPC's handoff of a discarded shard
+
+A shard the wallet's node has discarded comes back through the node's handoff, `shard_show` (`MARKET_STAKE_ENTRY.md` SL-D18). Wallet RPC 0.43.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | — | `-29539 STAKE_SHARD_DISCARDED` retired, never reused | the handoff's refusal takes the shard code `get_shard_view` gives the same daemon answer: `-29549 SHARD_NO_HOLDER`, `-29535 SHARD_UNAVAILABLE`, `-29536 SHARD_VIEW_NOT_OFFERED`, `-29537 SHARD_VIEW_BUSY`; a node calling a bond's shard open or not final is `-29540 STAKE_DAEMON_MISMATCH` |
+| `shard_alarm` | `refill` | keyword `discarded` → `unheld` | the node had discarded the shard and nobody holds it; the next pass asks again, as for `failed`. One keyword (IG-Q86) |
+
+No new name: the codes keep their names, and the shard codes are no longer `get_shard_view`'s alone.
+
 ## 17. The method census
 
-Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), 47 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
+Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
 
 | Served today | Method | Parameters | Grant | Notes |
 |---|---|---|---|---|
@@ -871,6 +882,7 @@ Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 RE
 | `get_archival_emission_claim_source` | `archival_claim_show` | `{"persona": h}` | chain | the wallet's contract |
 | `get_archival_shard_coverage` | `shard_coverage` | — | chain | |
 | `request_archival_shard` | `shard_fetch` | `id` | chain | the wallet's word (§12.3); bounded by the shard-fetch permit (IG-Q90, IG-Q91) |
+| — | `shard_show` | `id` | chain | a closed shard's whole frame, fetched from a holder and kept by nobody (`MARKET_STAKE_ENTRY.md` SL-D18); `shard_fetch`'s permit and refusals |
 | `get_info`, `/get_info` (`/getinfo`) | `daemon_status` | — | health; each field by its grant | §13's word |
 | `sync_info` | `sync_status` | — | peers | §13's word |
 | `get_connections` | `peer_connections` | — | peers | §13's word |
@@ -953,6 +965,8 @@ Each shape's fields today, and their names under this Part. The names the types 
 **Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated). A shard that no settlement pass has priced has `served_count` `null` (SL-D17). `unfinal` lists the closed shards that are not final, `{id, closing_height, final_height}`, oldest first: nobody can hold one, so they are not rows of `shard`.
 
 **Shard fetch** (`shard_fetch`): `shard_id` → `id` (parameter and field); `shard_hash` → `hash`; `archival_len` → `size` (bytes); `block_count`, `tx_count`, `output_count`, `coinbase_output_count` keep their names; `time_range_seconds` → `duration`; `closing_height` → `closing_height`.
+
+**Shard body** (`shard_show`, new in 4.19, SL-D18): `id` (parameter and field), and `body`, the shard's frame (bytes).
 
 **Daemon status** (`daemon_status`, today's `get_info`; each field present only under its grant, `RPC_CHANNEL.md` §6.1):
 
@@ -1195,7 +1209,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | set | client | *verb* — §11's `set`: assign an enrolled client's ceiling | client:verb |
 | remove | client | *verb* — §11's `remove`: revoke an enrollment | client:verb |
 | offset | nonce | where its bytes start | |
-| body | block, template, tx, section | a block's, transaction's or bundle's serialized bytes, kind `bytes` | |
+| body | block, template, tx, section, shard | a block's, transaction's, bundle's or shard's serialized bytes, kind `bytes`; a shard's is its frame | |
 | complete | bond | the whole corpus | |
 | count | alt, block, bonded, chain, failure, frozen, gray, inbound, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
 | depth | header | a depth in blocks | |

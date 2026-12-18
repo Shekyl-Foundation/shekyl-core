@@ -8,8 +8,10 @@ questions it surfaced, `WSS-Q15`…`WSS-Q18` (§6's table), are **RULED 2026-11-
 executed** at `dev` = `8494f2a27` (the #779 merge). **Round 1 RULED 2026-09-19**
 (maintainer; §6's table, each ruling line-local): **every question through
 `WSS-Q18` is ruled**. The **fill** (§6.7.4's PR 3) is **BUILT 2026-11-19**,
-with `WSS-Q16`'s per-block field (§6.5.10). What is unbuilt is PR 5's
-deletions and the `WSS-Q9` handoff. Admission is `CEN-J15`, built.
+with `WSS-Q16`'s per-block field (§6.5.10). The `WSS-Q9` handoff is
+built as the daemon's `shard_show` (§6.5.4; `MARKET_STAKE_ENTRY.md`
+`SL-D18`). What is unbuilt is PR 5's deletions. Admission is `CEN-J15`,
+built.
 `WSS-Q1`(b)'s four measurements are **gradable** bench work, not an open decision. **Substrate re-swept at
 `dev` = `306af9bae`** — `8494f2a27` is an ancestor; every file cited here is
 unchanged or cosmetically changed, so no finding moves, and the one substantive
@@ -1186,11 +1188,22 @@ holds that set (`WSS-Q15`). The deadlines are §6.5.9.
   come from the **`WSS-Q9` handoff**: the daemon's episodic recovery fetch
   hands the shard across and retains nothing. The wallet has no recovery
   client. `CompleteTree` uses this same handoff. A second reader in the
-  wallet would be a second source for one event. **The handoff is not
-  built.** As built, a fill that meets `archived` writes nothing and refuses
-  `-29539 STAKE_SHARD_DISCARDED`, whose message says the bodies come back
-  only through the node's recovery fetch, which does not exist yet. The
-  reconcile's alarm records the refill as `discarded`.
+  wallet would be a second source for one event. The handoff is the
+  daemon's `shard_show` (`MARKET_STAKE_ENTRY.md` `SL-D18`): it names a
+  shard id, the daemon draws a holder and fetches the frame through its
+  shard-fetch scheduler, and the reply is the frame in one message. The
+  fill asks for it only after `archived`, waits up to the scheduler's
+  whole budget (`SHARD_SHOW_WAIT`), and writes the frame through the one
+  put a built frame takes, once it has checked it as it checks a built
+  one: the shard id, a length no longer than the members can frame to,
+  and the sealed rows digest and member count recomputed from the
+  frame's own bytes, under a decode that refuses an entry whose
+  authorization count and segment disagree. The node's refusals reach the
+  fill typed (`shard.unheld`, `shard.unavailable`, `shard.tor-off`,
+  `shard.unfinal`, `shard.open`, `bound.shard`) and keep their meaning:
+  `stake` answers the shard code `get_shard_view` gives the same answer,
+  and the reconcile's alarm records `unheld` for a shard nobody holds and
+  `failed` for the rest, both asked again at the next pass.
 
 Both verify against the txid identically (§6.4), **so which of the two
 delivered the bytes is not a correctness variable**, only a latency and
@@ -1324,6 +1337,10 @@ during the freeze epoch, before the post is admissible (§6.5.2).
   pass at once (§6.7.1). Closing the wallet stops the runner: the leg's
   teardown aborts it and waits until it has dropped the engine and the
   store handles a pass holds.
+- **Past the discard** the fill reads through the node's handoff
+  (`shard_show`, §6.5.4; built 2026-12-18): `stake_engine/fill.rs`
+  `handed_frame`, its checks in `fill_tests.rs`; the decode's arity
+  refusal is `shekyl_wire::shard_frame::frame_rows_digest`'s.
 - **The market posture** still refuses before any fill (`-29505`) until
   shard selection exists. `fill_market` is test-built, used by the emission
   walk's market-bond fixture. That fixture fills in the close epoch, before
@@ -1789,6 +1806,7 @@ What must be true before genesis for this lane, in mission order.
 
 | Date | Decision |
 | --- | --- |
+| 2026-12-18 | **The `WSS-Q9` handoff BUILT (#1903, `SL-D18`).** The daemon's `shard_show` hands a discarded shard's frame across, fetched from a holder and kept by nobody; the fill checks it against the seal as it checks a built frame (§6.5.4). `-29539 STAKE_SHARD_DISCARDED` is retired, and the alarm's `discarded` refill is `unheld`. |
 | 2026-11-19 | **PR 3 BUILT (the `WSS-Q4` build, `WSS-Q15`…`WSS-Q18`).** The fill from the wallet's own node, verified by txid and against the sealed rows digest (§6.4.5); `FilledHoldings` as the only input `assemble_bond_post` takes; `archival_cumulative` on the block read, checked per block by the persona scan (§6.4.3); the reconcile, its `shard_alarm` read and the `not_held` counter (§6.7.1); `caught_up` over the synced height. Past discard the fill refuses `-29539` and names the recovery fetch, which is not built (§6.5.4). §6.5.10. |
 | 2026-11-19 | **Round 2 corrected in place.** One byte source (§6.5.4): the local full-form read while the daemon holds the shard, then `archived` and the `WSS-Q9` handoff. The below-horizon read returns no body (`SB-Q2`). The offset has one home (§6.4.3): the restore-height base, the per-block increment, shard 0's `c₀ = 0`, and the predecessor that carries archival good. Join timing follows `first_admissible_compact_join` from `w = 0`, so every shard that closed in epoch 0 joins at the discard block. An already-joined `CompleteTree` holds a shard before the epoch open at which it enters `final_count`; the open block where finality and drawability coincide is the named residual (§6.5.9). `caught_up` still reads the curve tree's ingest tip; PR 3 moves it. `WSS-Q15`…`WSS-Q18` are rows in §6's table. |
 | 2026-11-19 | **SUPERSEDED THE SAME DAY by the row above.** **Round 2 — `WSS-Q4` re-keyed to the freeze-epoch window and the `W`-byte partition (Rick's go on the fill, 2026-11-18).** §6.5 restated: the pull window is the freeze epoch (`PDM-Q9` amended 2026-09-22), every daemon discards at the first block of `close_epoch(k) + 2` (`PDM-Q2` re-ruled), and a post naming `k` connects no earlier than the window opens (`CEN-J15`'s pricing pass, §6.5.2), so the deadline that binds the fill is the end of the freeze epoch. §6.4.3 re-keyed to `SHT-Q2`: every boundary fact is checkable from txid-bound lengths except the offset before the shard. §5 rows 1, 2, 4 and 5, `WSS-15`'s premise, §5.1 items 1 and 3, `WSS-Q6`, and §6.6.2's body description re-keyed. `WSS-Q15`…`WSS-Q18` posed, then **RULED 2026-11-18** (Rick): `CompleteTree` fill-then-post over the consensus-typed closed-and-final universe; the offset as a per-block fact on the block read with a per-block increment check; the alarm in the reconcile in the `tx_alarm` shape, with a blind not-held 404 counter as backstop; the build is §6.7.4's PR 3 with `caught_up` over the synced height and the deletions it leaves without a reader. Selection inside the freeze window recorded in §6.5.2. |

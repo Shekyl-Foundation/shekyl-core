@@ -2,10 +2,10 @@
 
 **Status:** OPEN — SL-D9 **RULED** 2026-12-12 and SL-D10…SL-D19
 **RULED** 2026-12-13 (Rick); the persona's fee tier and the cut's wipe
-**RULED** 2026-12-16 (§4, after SL-D19); the build has not started. The maintainer opened this round
+**RULED** 2026-12-16 (§4, after SL-D19); SL-D18 is built (#1903), and
+the rest of the build has not started. The maintainer opened this round
 on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
-(`-29505`). Target alpha.14; alpha.13 does not wait for it. No code is
-built for it.
+(`-29505`). Target alpha.14; alpha.13 does not wait for it.
 
 **Ground:** `shekyl-core` `dev` at `d91f996066` (the #1790 merge). §3.1…§3.10
 and §3.13…§3.14 were read on the single stake entry's branch before it
@@ -628,6 +628,37 @@ together with SL-D13's retired codes.
   `shard.unavailable` mean the same on both (`ShardRefusal`,
   `rust/shekyl-rpc-types/src/shard_refusal.rs`; `SHARD_VIEW_FETCH.md`
   SV-D5), and neither names a persona.
+
+**As built (#1903).**
+
+- **The daemon.** `shard_show { id }` answers `{ id, body }`, the shard's
+  frame in base64 (daemon RPC 4.19; `rust/shekyl-daemon-rpc/src/shard_view.rs`).
+  The view desk's `body` reads it from a holder through the scheduler as
+  a view is read, under the same finality check, the bounded permit and
+  the views' lane, and keeps nothing: no cache, no shared flight
+  (`rust/shekyl-archival-fetch-sched/src/view.rs`). It refuses with
+  `shard_fetch`'s codes, `shard.open` and `shard.tor-off` and
+  `bound.shard` among them.
+- **The wait.** `SHARD_SHOW_WAIT` is the scheduler's whole budget: three
+  holders, three fetches each, 720 seconds a fetch, so 108 minutes. The
+  node composes its scheduler from the same constants, and a test holds
+  the two equal.
+- **The fill.** `fill_shard` asks for the handoff only after the node
+  answers `archived` (`engine/stake_engine/fill.rs`). It writes the
+  frame through the same put a built frame takes, once the frame passes
+  the same checks: the shard id, a length no longer than the members can
+  frame to, and the sealed rows digest and member count recomputed from
+  its own bytes. A whole-frame decode refuses an entry whose
+  authorization count and segment disagree, the one encoding the rows
+  digest cannot see.
+- **Failures.** The plan reads the refusal as SL-D11 does: `shard.unheld`
+  ends it `Unbondable`; `shard.unavailable` and `shard.tor-off` are
+  limited waits; `bound.shard` is a temporary one; `shard.unfinal` and
+  `shard.open` are `NodeMismatch`. The three new waits bump the
+  pending-post schema to v19. `stake` answers the shard code
+  `get_shard_view` gives the same refusal, and `-29540` for not final or
+  open. The reconcile's refill records `unheld` for a shard nobody holds
+  (wallet RPC 0.43.0) and asks again at its next pass.
 
 ### SL-D19 — RULED 2026-12-13 — who sends the funding
 
