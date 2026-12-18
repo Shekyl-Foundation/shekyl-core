@@ -92,7 +92,9 @@ fn a_script_session_emits_one_json_line_per_command() {
     assert!(!stdout.contains("seed words") && !stdout.to_lowercase().contains("mnemonic"));
 
     let script = dir.path().join("session.txt");
-    std::fs::write(&script, "# comment\nbalance\nsend 1 not-an-address\n").expect("script");
+    // `address` answers from the wallet itself. A chain-state command
+    // (`balance`) meets the catch-up gate, and this session's node is down.
+    std::fs::write(&script, "# comment\naddress\nsend 1 not-an-address\n").expect("script");
     let (code, stdout, stderr) = run(&[
         "--json",
         "--script-file",
@@ -116,11 +118,11 @@ fn a_script_session_emits_one_json_line_per_command() {
     assert!(rows.len() >= 2, "{stdout}");
     assert_eq!(rows[0]["command"], "wallet open");
     assert_eq!(rows[0]["ok"], true);
-    let balance = rows
+    let address = rows
         .iter()
-        .find(|row| row["command"] == "balance")
-        .expect("balance");
-    assert_eq!(balance["ok"], true, "{balance}");
+        .find(|row| row["command"] == "address")
+        .expect("address");
+    assert_eq!(address["ok"], true, "{address}");
     let refused = rows.last().expect("refusal");
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(!refused["error"]["message"].as_str().unwrap().is_empty());
@@ -257,13 +259,14 @@ fn a_one_shot_uses_the_prompt_grammar_and_exits() {
         password.to_str().unwrap(),
         "--daemon-endpoint",
         "127.0.0.1:1",
-        "balance",
+        // Answered from the wallet itself: the node here is down.
+        "address",
     ]);
     assert_eq!(code, 0, "{stderr}\n{stdout}");
     let rows = lines(&stdout);
     assert!(
         rows.iter()
-            .any(|row| row["command"] == "balance" && row["ok"] == true),
+            .any(|row| row["command"] == "address" && row["ok"] == true),
         "{stdout}"
     );
 

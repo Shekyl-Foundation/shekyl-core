@@ -20,7 +20,7 @@ use shekyl_units::AtomicUnitsString;
 use crate::error::WalletRpcError;
 use crate::params::{parse_hex32, parse_required_object, parse_rid};
 use crate::project::{pending_tx_result, submit_pending_tx_result, tx_alarm_view};
-use crate::tenant::{require_open_engine, TenantState};
+use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{AbandonTxResult, DiscardPendingTxResult, TransferState};
 
 /// One recipient in `build_pending_tx` params. `rid` is the contract's
@@ -71,6 +71,7 @@ struct TxResendParams {
 pub(crate) async fn build_pending_tx(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: BuildPendingTxParams = parse_required_object(params, "build_pending_tx")?;
     if p.recipients.is_empty() {
@@ -93,7 +94,11 @@ pub(crate) async fn build_pending_tx(
         priority: p.priority,
     };
 
-    let shared = require_open_engine(tenants).await?;
+    // The recipients are the request's own: refused for their shape before
+    // the gate, whatever the wallet's state.
+    let network = tenants.lock().await.network;
+    request.check_recipients(network)?;
+    let gated = at_tip.reached().await?;
     // W-B step 1: build runs under a *read* lock — the slow FCMP++
     // assembly lives inside `LocalPendingTx`'s interior mutability behind
     // an engine-owned permit of one (network observable unchanged:
@@ -108,7 +113,7 @@ pub(crate) async fn build_pending_tx(
     // under the state lock at the commit boundary
     // (`revalidate_selected_inputs`) and refuses rather than hand back a
     // `PendingTx` the merge already invalidated.
-    let engine = shared.read().await;
+    let engine = gated.read().await?;
     let pending = engine.build_pending_tx(&request).await?;
     let result = pending_tx_result(&pending);
     serde_json::to_value(result)

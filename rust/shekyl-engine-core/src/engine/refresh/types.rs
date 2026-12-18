@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 
 use shekyl_engine_state::{LedgerBlock, ReorgBlocks};
-use shekyl_types::{BlockHash, BlockHeight, ChainCount};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
 use crate::engine::pending::SnapshotId;
 use crate::scan::ScanResult;
@@ -185,14 +185,11 @@ pub(crate) fn derive_snapshot_id(snapshot: &LedgerSnapshot) -> SnapshotId {
     SnapshotId(out)
 }
 
-/// Configuration for [`crate::engine::Engine::refresh`].
+/// Configuration for one produce-and-merge.
 ///
-/// The retry budget is the only knob today; future settings (per-call
-/// height ceiling, custom cancellation token, progress hook) live on
-/// [`crate::engine::RefreshHandle`]'s upcoming branch-2 surface, not
-/// here. Keeping this struct `#[non_exhaustive]` reserves the right
-/// to add fields without breaking callers that built it
-/// field-by-field.
+/// The retry budget is the only public knob. How far one produce scans is
+/// the sync leg's to set (`ENGINE_CADENCE_DRIVER.md` §3 leg 7): the leg is
+/// the only scanner, so no embedder names a chunk.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RefreshOptions {
@@ -208,11 +205,46 @@ pub struct RefreshOptions {
     /// pathological livelock surfaces in bounded wall-clock instead of
     /// hanging the call indefinitely.
     pub max_retries: u32,
+
+    /// The most blocks this produce scans. `None` scans to the node's tip.
+    /// The sync leg sets one chunk and runs another produce after it saves.
+    pub(crate) chunk: Option<BlockCount>,
 }
 
 impl Default for RefreshOptions {
     fn default() -> Self {
-        Self { max_retries: 8 }
+        Self {
+            max_retries: 8,
+            chunk: None,
+        }
+    }
+}
+
+/// One produce-and-merge, and what its three stages cost.
+///
+/// The sync leg adds the save and logs the four times as one line.
+/// [`RefreshHandle::join`](super::RefreshHandle::join) gives only the
+/// [`RefreshSummary`].
+#[derive(Debug, Clone)]
+pub(crate) struct ScannedChunk {
+    /// What the produce scanned and the merge committed.
+    pub summary: RefreshSummary,
+    /// The produce, from the snapshot to the result.
+    pub scan: std::time::Duration,
+    /// Curve-tree ingest of that result.
+    pub ingest: std::time::Duration,
+    /// The ledger merge.
+    pub merge: std::time::Duration,
+}
+
+impl From<RefreshSummary> for ScannedChunk {
+    fn from(summary: RefreshSummary) -> Self {
+        Self {
+            summary,
+            scan: std::time::Duration::ZERO,
+            ingest: std::time::Duration::ZERO,
+            merge: std::time::Duration::ZERO,
+        }
     }
 }
 
@@ -271,6 +303,31 @@ pub struct RefreshSummary {
 /// reorgs landing while the new chain is being scanned are surfaced as
 /// [`RefreshError::ConcurrentMutation`](crate::engine::error::RefreshError::ConcurrentMutation) on the next merge attempt and
 /// the retry loop pulls a fresh snapshot.
+impl RefreshSummary {
+    /// Fold the next chunk of the same pass into this summary: the range
+    /// runs from this chunk's start to the next one's end, the counts add,
+    /// and a reorg is the deepest either chunk met, since a fork below an
+    /// earlier one is the one that rewound the most.
+    pub(crate) fn absorb(&mut self, next: Self) {
+        self.processed_height_range.end = next.processed_height_range.end;
+        if next.processed_height_range.start < self.processed_height_range.start {
+            self.processed_height_range.start = next.processed_height_range.start;
+        }
+        self.blocks_processed = self.blocks_processed.saturating_add(next.blocks_processed);
+        self.transfers_detected = self
+            .transfers_detected
+            .saturating_add(next.transfers_detected);
+        self.key_images_observed = self
+            .key_images_observed
+            .saturating_add(next.key_images_observed);
+        self.reorg = match (self.reorg.take(), next.reorg) {
+            (Some(a), Some(b)) => Some(if b.fork_height < a.fork_height { b } else { a }),
+            (a, b) => a.or(b),
+        };
+        self.merge_attempts = self.merge_attempts.saturating_add(next.merge_attempts);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RefreshReorgEvent {
@@ -538,7 +595,10 @@ mod merge_retry_tests {
 
     #[test]
     fn zero_retries_exhausts_on_the_first_race() {
-        let opts = RefreshOptions { max_retries: 0 };
+        let opts = RefreshOptions {
+            max_retries: 0,
+            ..RefreshOptions::default()
+        };
         let retry = MergeRetry::new(&opts);
         assert_eq!(retry.attempt(), 1);
         assert!(retry.after_race().is_none());
@@ -546,7 +606,10 @@ mod merge_retry_tests {
 
     #[test]
     fn eight_retries_allow_nine_attempts() {
-        let opts = RefreshOptions { max_retries: 8 };
+        let opts = RefreshOptions {
+            max_retries: 8,
+            ..RefreshOptions::default()
+        };
         let mut retry = MergeRetry::new(&opts);
         for expected in 1..=8 {
             assert_eq!(retry.attempt(), expected);

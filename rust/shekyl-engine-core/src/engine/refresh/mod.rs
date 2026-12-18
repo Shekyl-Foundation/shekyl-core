@@ -10,8 +10,10 @@
 //!
 //! - `types` — snapshot, options, summary, progress, merge-retry budget
 //! - `handle` — [`RefreshHandle`]
-//! - `task` — the spawned producer (`run_refresh_task`)
-//! - `driver` — [`crate::engine::Engine::refresh`] / [`crate::engine::Engine::start_refresh`]
+//! - `task` — one produce and one merge (`run_refresh_task`)
+//! - `driver` — [`crate::engine::Engine::spawn_refresh_producer`], and the
+//!   test-only `start_refresh` over it. The synchronous `Engine::refresh` is
+//!   test-only too (`sync_driver.rs`). A pass of chunks is the sync leg.
 //!
 //! Per C5 of `docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md` §7.X, the
 //! producer body lives in `LocalRefresh::produce_scan_result` (the
@@ -19,7 +21,7 @@
 //! **orchestration** layer:
 //!
 //! - [`crate::engine::Engine::refresh`] (the sync entry point) and
-//!   [`crate::engine::Engine::start_refresh`] / [`RefreshHandle`] (the async entry
+//!   [`crate::engine::Engine::spawn_refresh_producer`] / [`RefreshHandle`] (the async entry
 //!   point) drive the producer behind the trait surface;
 //! - the snapshot-merge-with-retry loop in `Engine::refresh_with`
 //!   takes a fresh [`LedgerSnapshot`] per attempt, hands it to the
@@ -49,6 +51,8 @@
 
 mod driver;
 mod handle;
+#[cfg(test)]
+mod sync_driver;
 mod task;
 mod types;
 
@@ -57,6 +61,8 @@ pub use types::{
     LedgerSnapshot, RefreshOptions, RefreshPhase, RefreshProgress, RefreshReorgEvent,
     RefreshSummary,
 };
+
+pub(crate) use types::ScannedChunk;
 
 pub(crate) use types::{derive_snapshot_id, membership_rebuilding, summarize, MergeRetry};
 

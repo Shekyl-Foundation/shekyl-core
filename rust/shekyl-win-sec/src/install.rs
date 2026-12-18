@@ -24,7 +24,8 @@ use crate::dacl::{is_platform_principal, read_descriptor, DaclError};
 use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
 use crate::sid::{last_error, sid_to_string, SidString};
 use windows_sys::Win32::Foundation::{
-    LocalFree, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, HANDLE,
+    LocalFree, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
+    ERROR_NO_MORE_ITEMS, HANDLE,
 };
 use windows_sys::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, SE_FILE_OBJECT, SE_OBJECT_TYPE, SE_REGISTRY_WOW64_64KEY,
@@ -39,8 +40,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
 };
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
-    KEY_WOW64_64KEY, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE,
+    RegCloseKey, RegCreateKeyExW, RegDeleteKeyExW, RegEnumKeyExW, RegOpenKeyExW, HKEY,
+    HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, KEY_READ, KEY_WOW64_64KEY, REG_CREATED_NEW_KEY,
+    REG_OPTION_NON_VOLATILE,
 };
 
 /// Whether this process may act as Administrators: `BUILTIN\Administrators`
@@ -407,6 +409,125 @@ pub fn delete_key(subkey: &str) -> io::Result<()> {
         0 | ERROR_FILE_NOT_FOUND => Ok(()),
         code => Err(os_error(code)),
     }
+}
+
+/// The names of the subkeys of the key `subkey` under `HKEY_LOCAL_MACHINE`,
+/// in the 64-bit view, sorted: what deleting it would delete with it.
+///
+/// # Errors
+///
+/// The OS error, an absent key's included.
+#[allow(unsafe_code)]
+pub fn subkeys(subkey: &str) -> io::Result<Vec<String>> {
+    // A key's name is at most 255 characters; one more for the NUL.
+    const NAME_CAPACITY: usize = 256;
+    let capacity = u32::try_from(NAME_CAPACITY).map_err(io::Error::other)?;
+    let name = wide(subkey);
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: `name` is NUL-terminated; `key` is a local, closed below.
+    let rc = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            name.as_ptr(),
+            0,
+            KEY_ENUMERATE_SUB_KEYS | KEY_WOW64_64KEY,
+            &raw mut key,
+        )
+    };
+    if rc != 0 {
+        return Err(os_error(rc));
+    }
+    let mut names = Vec::new();
+    let mut buffer = [0u16; NAME_CAPACITY];
+    let mut index: u32 = 0;
+    let end = loop {
+        let mut length = capacity;
+        // SAFETY: `key` is the handle opened above; `buffer` holds
+        // `length` characters; the optional outputs are null.
+        let rc = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                buffer.as_mut_ptr(),
+                &raw mut length,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        match rc {
+            0 => {
+                let read = usize::try_from(length)
+                    .ok()
+                    .and_then(|length| buffer.get(..length))
+                    .unwrap_or(&buffer);
+                names.push(String::from_utf16_lossy(read));
+                index = index.saturating_add(1);
+            }
+            ERROR_NO_MORE_ITEMS => break Ok(()),
+            code => break Err(os_error(code)),
+        }
+    };
+    // SAFETY: the handle opened above, closed once.
+    unsafe { RegCloseKey(key) };
+    end?;
+    names.sort();
+    Ok(names)
+}
+
+/// Write the access list of the key `subkey` under `HKEY_LOCAL_MACHINE`
+/// again, from `sddl`'s DACL, through `SetNamedSecurityInfoW`: the way a
+/// tool that edits a key's permissions writes one. Windows then marks the
+/// list auto-inherited (`AI`), which a list given at [`create_key`] does
+/// not carry. For a test's own key.
+///
+/// # Errors
+///
+/// `sddl` holds no DACL, or the OS error.
+#[cfg(any(test, feature = "test-utils"))]
+#[allow(unsafe_code)]
+pub fn rewrite_key_dacl(subkey: &str, sddl: &str) -> io::Result<()> {
+    use windows_sys::Win32::Security::Authorization::SetNamedSecurityInfoW;
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, ACL, PROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    let descriptor =
+        OwnerOnlyDescriptor::from_sddl(sddl).map_err(|e| io::Error::other(e.to_string()))?;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut present = 0;
+    let mut defaulted = 0;
+    // SAFETY: the descriptor is live for the call; every out-parameter is
+    // a local, and `dacl` points into the descriptor.
+    let read = unsafe {
+        GetSecurityDescriptorDacl(
+            descriptor.descriptor_ptr(),
+            &raw mut present,
+            &raw mut dacl,
+            &raw mut defaulted,
+        )
+    };
+    if read == 0 || present == 0 {
+        return Err(io::Error::other(format!("{sddl} holds no DACL")));
+    }
+    let name = wide(&format!(r"MACHINE\{subkey}"));
+    // SAFETY: `name` is NUL-terminated; `dacl` points into the descriptor,
+    // alive across the call; the owner, group and SACL are not set.
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_REGISTRY_WOW64_64KEY,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    if rc != 0 {
+        return Err(os_error(rc));
+    }
+    Ok(())
 }
 
 /// Which rights a path's writers are judged on.

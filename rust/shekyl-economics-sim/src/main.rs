@@ -10,6 +10,7 @@ mod cartel;
 mod chain_cursor;
 mod committed_fixture;
 mod distribution;
+mod draw_capacity;
 mod economy;
 mod engine;
 mod escalation;
@@ -129,6 +130,7 @@ const NAMED_RUNS: &[&str] = &[
     "--fee-floor",
     "--secret-draw",
     "--secret-draw-production",
+    "--draw-capacity",
     "--gate7",
     "--seed-spread",
     "--control-flat-fee",
@@ -218,6 +220,11 @@ fn main() {
     // four runs (both zones, on standard traffic and on steady), so it
     // takes no other mode, no control flag and no spread.
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|arg| arg == "--draw-capacity") {
+        let report = draw_capacity::report(&params, &argv).unwrap_or_else(|reason| refuse(reason));
+        println!("{report}");
+        return;
+    }
     if let Some(flag) = sole_run_conflict("--growth-trace", argv.iter().map(String::as_str)) {
         refuse(&format!(
             "--growth-trace runs its own four folds (both zones, on standard traffic and on \
@@ -693,6 +700,7 @@ mod tests {
                 "--fee-floor",
                 "--secret-draw",
                 "--secret-draw-production",
+                "--draw-capacity",
                 "--gate7",
                 "--seed-spread",
                 "--control-flat-fee",

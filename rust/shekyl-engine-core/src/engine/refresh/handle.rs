@@ -8,11 +8,11 @@
 
 use tokio_util::sync::CancellationToken;
 
-use super::{RefreshOptions, RefreshProgress, RefreshSummary};
+use super::{RefreshOptions, RefreshProgress, RefreshSummary, ScannedChunk};
 use crate::engine::error::RefreshError;
 
 /// RAII handle to a refresh task spawned by
-/// [`crate::engine::Engine::start_refresh`].
+/// [`crate::engine::Engine::spawn_refresh_producer`].
 ///
 /// Cancellation is RAII: dropping the handle fires the
 /// cancel token; the producer observes it at the next batch
@@ -60,7 +60,7 @@ pub struct RefreshHandle {
     /// `join()` consumes it (handle is also consumed at that point,
     /// so this isn't really observable post-`join`, but the option
     /// shape keeps the field's lifetime story explicit).
-    completion_rx: Option<tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>>,
+    completion_rx: Option<tokio::sync::oneshot::Receiver<Result<ScannedChunk, RefreshError>>>,
 
     /// Cancel token shared with the producer task. `cancel()` and
     /// `Drop` both fire it. The token is internally `Arc`'d so
@@ -123,6 +123,12 @@ impl RefreshHandle {
         self.cancel_token.cancel();
     }
 
+    /// The chunk's cancel token, for a caller that must cancel while it
+    /// awaits [`Self::join`], which consumes the handle.
+    pub(crate) fn canceller(&self) -> CancellationToken {
+        self.cancel_token.clone()
+    }
+
     /// Non-blocking check whether the producer task has completed.
     ///
     /// Returns `true` while the task is alive (scanning, merging,
@@ -151,7 +157,13 @@ impl RefreshHandle {
     /// [`RefreshError::InternalInvariantViolation`] with a static
     /// context pointing at the panic site so audit reads a typed
     /// contract failure rather than a silent loss.
-    pub async fn join(mut self) -> Result<RefreshSummary, RefreshError> {
+    pub async fn join(self) -> Result<RefreshSummary, RefreshError> {
+        self.finish().await.map(|chunk| chunk.summary)
+    }
+
+    /// [`Self::join`], keeping what the produce, the ingest and the merge cost.
+    /// The sync leg logs those beside the save.
+    pub(crate) async fn finish(mut self) -> Result<ScannedChunk, RefreshError> {
         let rx = self
             .completion_rx
             .take()
@@ -182,7 +194,7 @@ impl RefreshHandle {
     /// out of a type that implements [`Drop`] — a non-optional field
     /// cannot be moved out.
     pub(crate) fn from_parts(
-        completion_rx: tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>,
+        completion_rx: tokio::sync::oneshot::Receiver<Result<ScannedChunk, RefreshError>>,
         cancel_token: CancellationToken,
         progress_rx: tokio::sync::watch::Receiver<RefreshProgress>,
         producer_join: tokio::task::JoinHandle<()>,
@@ -222,7 +234,7 @@ impl RefreshHandle {
     /// commit 6 that go through the real `start_refresh`.
     #[cfg(test)]
     pub(crate) fn for_test(
-        completion_rx: tokio::sync::oneshot::Receiver<Result<RefreshSummary, RefreshError>>,
+        completion_rx: tokio::sync::oneshot::Receiver<Result<ScannedChunk, RefreshError>>,
         cancel_token: CancellationToken,
         progress_rx: tokio::sync::watch::Receiver<RefreshProgress>,
         producer_join: tokio::task::JoinHandle<()>,
@@ -267,7 +279,7 @@ impl Drop for RefreshHandle {
     /// The wind-down between `cancel.cancel()` and task exit is
     /// bounded by the longest-running operation in the task (one
     /// block fetch's RPC timeout, ~30 s worst case). During this
-    /// window, a racing [`crate::engine::Engine::start_refresh`] returns
+    /// window, a racing claim of the slot reads
     /// [`RefreshError::AlreadyRunning`] because the producer's
     /// [`crate::engine::refresh_slot::SlotGuard`] is still held. Callers that want to spawn a
     /// new refresh immediately after dropping a handle should hold

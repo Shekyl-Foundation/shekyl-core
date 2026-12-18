@@ -126,6 +126,27 @@ Rick accepted this criterion for the first sweep. For each shape and tested mult
 
 List every qualifying multiple, including an empty set. Identify the readings at or above 5% and report missing, unsettled or censored readings separately as indeterminate. Show how the results vary by year and start. For example, an empty start can expose a lack of initial prices even when a full start sustains coverage. Use those differences to reconsider the bond structure and the interim criterion before choosing a shape or multiple.
 
+**UPDATE 2026-12-17, ruled by Rick.** The policy-built full start in
+which all 80 actors plan on one tip is an **ungraded stress**. Publish
+it with the same coverage, overlap, settlement and ceiling flags. It
+cannot reject a multiple or supply a passing baseline reading. Keep
+the full start in the 36 baseline readings. This exception applies
+only to the concurrent full start. Predeclare the baseline timing before
+the sweep. The proposed baseline uses staggered publication for both
+starts, with sequential visibility as a control.
+
+**Open input to SL-D9.** [The shortfall-first experiment](https://github.com/Shekyl-Foundation/shekyl-core/pull/1892)
+uses the original simulator's `model::r_target` curve, three hot to six
+deep, rounded linearly by relative depth. This is the same target used
+to score coverage. The result cannot validate that target. Before
+shipping a target-based wallet, define what funded deep history must
+deliver and derive the curve from a retrieval objective, or obtain an
+explicit ruling. Check the proposed curve against observed availability
+under operator and provider outages and report sensitivity to the
+endpoints. Keep bonded market holders as the ABS-D2 measure. Feed the
+resulting pair populations to the settlement lane's
+[SCS-P44 comparison](ARCHIVAL_SERVE_CREDIT_SPEC.md).
+
 ### Bond criteria and entry controls, 2026-12-17
 
 Rick superseded ABS-D2 as a sole selection rule. Keep its 36 readings as an upper bound on collateral. Do not grade shared physical copies as an attack. Report operator and provider outages separately.
@@ -185,6 +206,26 @@ The full starts retained their original random portfolios throughout. Their cove
 **Masking control.** In `idle_bond_stops_steering_served_plus_new_only_after_the_close`, one extra bond chose one of two equally served shards and provided no service. With one server per shard and 20,000 one-seat trials, the honest wallet followed that bond 40.12% of the time before close and 40.44% after. Served plus new gave 40.12% and 50.09%. Both predictions held within 1.5 percentage points. Squared weighting gave 30.30% and 30.89%. It amplified masking even as it improved sequential coverage. The served-plus-new arm changes only the pick. Admission still uses the last served counts. These controls do not change SL-D9.
 
 **Earned pay.** At `2ca44dfcb8`, `apply_slash` burns one floor and opens a bad interval from the slash epoch. `good_through` evaluates membership at the cited epoch and `claimant_reward_share` uses that epoch's credits. A later slash does not retroactively cancel earlier eligible unclaimed pay. Claims still need the current holdings descriptor, a bond record and an open claim window. Adding retrospective forfeiture would require a consensus ruling.
+
+### Served-plus-new selection controls, 2026-12-17
+
+The holder target comes from the first simulator baseline (`94b19e5753`). [Staker archival sim](STAKER_ARCHIVAL_SIM.md) records the assumption that older history needs greater redundancy. In the coupled sample `model::r_target` rounds the linear interpolation from 3 to 6 at relative shard depth 0 to 1, with a minimum of one. These are simulation inputs. The retrieval model separately derives a count from uptime and a target availability. Neither consensus admission nor the SL-D9 wallet specifies the 3–6 curve. Shortfall uses the same target as the coverage measurement. A good fit to it cannot validate the curve or justify shipping it.
+
+**Predictions before the runs, 2026-12-17.** Repeat the year-10 flat reference and compare the two served-plus-new alternatives with ordinary served plus new. Shortfall should reduce sequential deep market undercoverage. A uniform top fifth should reduce overlap relative to named lists on a concurrent full start, but increase it relative to ordinary served plus new. With two equal hot shards and an extra idle bond, shortfall should follow the bond one third of the time before close and the top fifth should avoid it entirely. Both should return to one half after close.
+
+**Results, 2026-12-17.** Repeat the preceding flat control with `--entry=shortfall-first` and `--entry=top-band`. Both read served plus visible new bonds. Shortfall draws in proportion to missing holders among affordable candidates, reverting to scarcity when none is short. Top band draws uniformly from the scarcest fifth (round up), sharing cutoff ranks uniformly among tied shards. Both recompute eligibility after each pick and preserve the reserve for the remaining slots.
+
+Deep market shards below the post-exit bonded-holder target, percent across three seeds. Each cell gives empty / policy-built full starts. All 54 reads settled without hitting the population ceiling.
+
+| Visibility | Served plus new | Shortfall first | Top fifth |
+| --- | --- | --- | --- |
+| Sequential | 15.8–23.3 / 8.3–18.3 | 0 / 0 | 0 / 0 |
+| Concurrent | 16.7–25.8 / 20.0–29.2 | 0 / 16.7–27.5 | 0–0.8 / 47.5–49.2 |
+| Staggered | 15.0–23.3 / 22.5–33.3 | 0 / 21.7–25.8 | 0 / 33.3–50.8 |
+
+Both ordering predictions held. Concurrent full-start overlaps were 39,592–44,572 shared shard selections across pairs of operators for the named list, 13,083–15,418 for the top fifth, 3,472–4,203 for ordinary served plus new and 3,280–4,020 for shortfall. These are initial overlaps. The concurrent named-list full starts hit the ceiling and cannot supply settled coverage comparisons.
+
+The masking predictions held. Over 20,000 trials the next entrant picked the idle bond's shard 6,653 times before close and 9,995 after with shortfall, and zero before and 9,942 after with the top fifth. The close restores equal odds for both. The top fifth amplifies first-epoch diversion. Shortfall helps most when later entrants can see posts. Neither fixes the simultaneous full start. Carry the timing sensitivity into the sweep. This single year and zone with immediate service and no persona fees leaves SL-D9 open.
 
 ### Serving cost and post-cut prediction, 2026-12-16
 

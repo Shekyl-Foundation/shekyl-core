@@ -77,7 +77,7 @@ capability, never a blocker on deleting C++ that no longer exists.
 | 26 | `sign_transfer` | N/A | Rejected (permanent) | Cold signing is rejected **permanently** (decision log 2026-09-07, superseding the A4 post-genesis deferral): an FCMP++ membership witness needs the live curve tree, so the offline half cannot deliver the isolation the workflow claims. Cold *storage* is the seed phrase. Parse-time refusal in the CLI; `export_unsigned`/`submit_signed` stay `status: REJECTED` in [`wallet_rpc.yaml`](api/wallet_rpc.yaml)'s method registry so the names cannot be re-minted |
 | 27 | `submit_transfer` | N/A | Rejected (permanent) | As row 26 |
 | 28 | `password` | `wallet password` | Covered | Native `change_password` flow, old-first |
-| 29 | `rescan_bc` | `wallet rescan [hard]` | Covered | Native `rescan_blockchain` via `Engine::start_rescan` (Phase 4c). `hard` is accepted for wallet2 muscle memory and reported as equivalent — Shekyl has one rescan, which already rebuilds every scan-derived fact |
+| 29 | `rescan_bc` | `wallet rescan [hard]` | Covered | Native `rescan_blockchain`, a request to the sync leg (`ENGINE_CADENCE_DRIVER.md` §3 leg 7). `hard` is accepted for wallet2 muscle memory and reported as equivalent — Shekyl has one rescan, which already rebuilds every scan-derived fact |
 | 30 | `refresh` | `wallet refresh` | Covered | Native `refresh` |
 | 31 | `save` | `save` | Covered | Informative: state persists crash-atomically after every operation; nothing to save |
 | 32 | `status` | `status` | Covered | Native wallet + daemon sync heights |

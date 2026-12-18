@@ -129,7 +129,7 @@ async fn start_refresh_propagates_daemon_io_error_via_join() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -169,7 +169,7 @@ async fn concurrent_start_refresh_returns_already_running() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -199,7 +199,7 @@ async fn drop_releases_slot_for_subsequent_start_refresh() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -540,7 +540,7 @@ async fn hybrid_linear_scan_6_blocks_advances_synced_height() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -635,7 +635,7 @@ async fn hybrid_refresh_feeds_curve_tree_from_genesis() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -763,7 +763,7 @@ async fn hybrid_refresh_from_genesis_surfaces_not_rebuilding() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -1208,7 +1208,7 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
@@ -1385,7 +1385,7 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     loop {
         tokio::task::yield_now().await;
         let g = arc.read().await;
-        if !g.refresh_slot.is_claimed() {
+        if !g.scanner.is_claimed() {
             break;
         }
         drop(g);
