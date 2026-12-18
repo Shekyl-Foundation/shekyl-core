@@ -681,12 +681,13 @@ pub fn emission_vin_verify_claims_under(
     // the mint is what its public outputs carry plus what it pays the
     // miner. The CT balance cannot bound the fee (it enters both sides of
     // CEN-H22's equation), so this compare is the only bound on it.
-    let stated_mint = ctx.vout_reward_sum.checked_add(ctx.fee).ok_or(
-        EmissionVerifyError::MintOverflow {
-            vout_sum: ctx.vout_reward_sum,
-            fee: ctx.fee,
-        },
-    )?;
+    let stated_mint =
+        ctx.vout_reward_sum
+            .checked_add(ctx.fee)
+            .ok_or(EmissionVerifyError::MintOverflow {
+                vout_sum: ctx.vout_reward_sum,
+                fee: ctx.fee,
+            })?;
     if total_reward != stated_mint {
         return Err(EmissionVerifyError::MintMismatch {
             reward_total: total_reward,
