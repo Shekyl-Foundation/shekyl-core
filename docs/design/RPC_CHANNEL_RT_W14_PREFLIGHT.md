@@ -637,7 +637,7 @@ pinned Tor beside the daemon.
     #1837, #1863, #1869 and #1888, and the GUI's #122, #126 and #128;
     core #1809, #1867 and #1868 and GUI #119 deleted no name. They yield,
     in order, 3, 9, 9, 2, 2, 9 and 7 gone names in core, and 71, 1 and 4
-    in the GUI. Each reader path at core `dev` `3c38ef31e1` and GUI `dev`
+    in the GUI. Each reader path at core `dev` `957bf4f6a5` and GUI `dev`
     `321aa30` is the same word, judged in the judgment file: 6 in core
     and 30 in the GUI. One name came back by name:
     `ServicePlatform` (`config.service.platform`), which #1823 deleted as
