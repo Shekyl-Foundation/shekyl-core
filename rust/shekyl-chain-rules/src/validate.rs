@@ -855,7 +855,7 @@ pub(crate) fn judge_against<'id, V: ChainView<'id>>(
     // The emission arm of `check_tx_inputs`: CEN-J25's window, then every
     // claimed epoch's frozen close gathered (J23), then the verify over
     // the gathers, the claimant's record before the block, J21's reference
-    // context and the statics' operands (J25), then the fee inputs' FCMP++
+    // context and the statics' operands (J25), then the claim's spends' FCMP++
     // proof as I15's over the `ToKey` subset (J26). Before the signatures,
     // as the C++ verifies the claim before `verify_transaction_pqc_auth`.
     let claim_proofs =

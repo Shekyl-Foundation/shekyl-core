@@ -90,13 +90,14 @@ fn off_the_emission_class_the_rows_are_recorded_vacuous() {
     });
 }
 
-/// J26's body, I15's verify over the fee subset, asked directly — the
-/// sequence cannot reach the row on the mock (J25 refuses every claim a
-/// chain that closes nothing can carry). The harness's filler proof over
-/// one fee spend is refused; a subset of no spends is admitted exactly
-/// when the proof is absent; a slot that names no `ToKey` is refused.
+/// J26's body, I15's verify over the claim's spend subset, asked directly
+/// — the sequence cannot reach the row on the mock (J25 refuses every claim
+/// a chain that closes nothing can carry). The harness's filler proof over
+/// one spend is refused; a subset of no spends is admitted exactly when the
+/// proof is absent (the shared body's arm: H22 refuses a claim with no
+/// spends first, SL-D13); a slot that names no `ToKey` is refused.
 #[test]
-fn i15_over_the_fee_subset_refuses_filler_and_requires_absence_over_nothing() {
+fn i15_over_the_spend_subset_refuses_filler_and_requires_absence_over_nothing() {
     let tx = emission();
     assert!(
         I15::verify(&tx, &[0], &REFERENCE, &crate::HARNESS_NETWORK_ID).is_err(),

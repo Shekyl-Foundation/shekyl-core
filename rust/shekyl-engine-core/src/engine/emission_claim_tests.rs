@@ -206,10 +206,10 @@ fn join_bound_defers_pre_join_epochs() {
     let assembled =
         assemble_claims(&derived_pre, EMISSION_CLAIMS_SIZE_BUDGET, NO_FEE).expect("fits");
     let vin = dummy_leg_vin(&assembled);
-    self_check_claims(&pre_rejoin, &vin, assembled.total_reward)
+    self_check_claims(&pre_rejoin, &vin, assembled.total_reward, 0)
         .expect("sanity: verifies against the pre-rejoin record");
     assert!(matches!(
-        self_check_claims(&rejoined, &vin, assembled.total_reward),
+        self_check_claims(&rejoined, &vin, assembled.total_reward, 0),
         Err(EmissionClaimError::SelfCheckFailed)
     ));
 }
@@ -317,6 +317,7 @@ fn close_boundary_count_defers_the_youngest_epoch_one_block() {
         &at_boundary,
         &dummy_leg_vin(&assembled),
         assembled.total_reward,
+        0,
     )
     .expect("the deferred batch must verify at the gather tip");
 
@@ -342,11 +343,11 @@ fn close_boundary_count_defers_the_youngest_epoch_one_block() {
     let assembled_past =
         assemble_claims(&derived_past, EMISSION_CLAIMS_SIZE_BUDGET, NO_FEE).expect("fits");
     let e_bearing = dummy_leg_vin(&assembled_past);
-    self_check_claims(&past_boundary, &e_bearing, assembled_past.total_reward)
+    self_check_claims(&past_boundary, &e_bearing, assembled_past.total_reward, 0)
         .expect("sanity: the E-bearing vin verifies one count past the boundary");
     assert!(
         matches!(
-            self_check_claims(&at_boundary, &e_bearing, assembled_past.total_reward),
+            self_check_claims(&at_boundary, &e_bearing, assembled_past.total_reward, 0),
             Err(EmissionClaimError::SelfCheckFailed)
         ),
         "at the boundary count the same vin must refuse (verify: EpochNotFinalized)"
@@ -826,7 +827,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
     let base = dummy_leg_vin(&assembled);
 
     // Premise: the unmutated assembly is verifier-accepted.
-    self_check_claims(&source, &base, assembled.total_reward)
+    self_check_claims(&source, &base, assembled.total_reward, 0)
         .expect("assembled vin must pass the landed verifier");
 
     type Mutation = fn(&mut ArchivalRewardEmissionVin);
@@ -866,7 +867,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
         mutate(&mut vin);
         assert!(
             matches!(
-                self_check_claims(&source, &vin, assembled.total_reward),
+                self_check_claims(&source, &vin, assembled.total_reward, 0),
                 Err(EmissionClaimError::SelfCheckFailed)
             ),
             "mutation must flip accept → refuse: {name}"
@@ -877,7 +878,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
     // VoutSumMismatch — the loud inflation check bites on the real
     // vouts, not the vin's own amounts echoed back) …
     assert!(matches!(
-        self_check_claims(&source, &base, assembled.total_reward + 1),
+        self_check_claims(&source, &base, assembled.total_reward + 1, 0),
         Err(EmissionClaimError::SelfCheckFailed)
     ));
     // … and the bond record's claimed set (verify: EpochAlreadyClaimed
@@ -888,7 +889,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
         vec![snapshot(4), snapshot(5), zero_share_snapshot(6, true)],
     );
     assert!(matches!(
-        self_check_claims(&claimed_source, &base, assembled.total_reward),
+        self_check_claims(&claimed_source, &base, assembled.total_reward, 0),
         Err(EmissionClaimError::SelfCheckFailed)
     ));
 
@@ -898,7 +899,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
     vin.settlement_epochs[1] = 99;
     vin.work_claim[1].epoch = 99;
     assert!(matches!(
-        self_check_claims(&source, &vin, assembled.total_reward),
+        self_check_claims(&source, &vin, assembled.total_reward, 0),
         Err(EmissionClaimError::SelfCheckFailed)
     ));
 
@@ -911,7 +912,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
     );
     bondless.bond = None;
     assert!(matches!(
-        self_check_claims(&bondless, &base, assembled.total_reward),
+        self_check_claims(&bondless, &base, assembled.total_reward, 0),
         Err(EmissionClaimError::SelfCheckFailed)
     ));
 }

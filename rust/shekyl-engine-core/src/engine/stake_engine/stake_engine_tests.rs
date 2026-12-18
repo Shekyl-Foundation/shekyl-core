@@ -1713,7 +1713,7 @@ mod emission_claim_assembly {
             .expect("backing leg verifies against the erase-rule message");
         emission_vin_verify_auth(&vin, &reward_commits, &tx_signable, &net)
             .expect("both auth legs verify against the erase-rule message");
-        self_check_claims(source, &vin, vout_reward_sum)
+        self_check_claims(source, &vin, vout_reward_sum, 0)
             .expect("claims leg verifies against the paired source");
     }
 
@@ -1899,6 +1899,7 @@ mod emission_claim_assembly {
             &shape.source,
             &drivers.vin,
             drivers.reward_commits[0].amount_plain,
+            0,
         )
         .expect("the driver's claims leg verifies against the paired source");
         full.validate()

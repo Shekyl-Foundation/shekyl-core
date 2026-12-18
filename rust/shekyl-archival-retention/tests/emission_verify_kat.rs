@@ -185,17 +185,22 @@ struct Ctx {
     claimed: Vec<u64>,
     join: u64,
     vout_sum: u64,
+    fee: u64,
 }
 
 impl Ctx {
     fn accepting(fx: &Fixture) -> Self {
         let (_, reward) = fx.honest_claim();
+        // The claim pays its fee from the mint (SL-D13): the public outputs
+        // carry the reward less the fee.
+        let fee = reward / 4;
         Self {
             height: epoch_close_height(fx.epoch).expect("close") + 1,
             bond_holdings: holdings(),
             claimed: vec![],
             join: EMISSION_KAT_SHAPE.join_settlement_epoch,
-            vout_sum: reward,
+            vout_sum: reward - fee,
+            fee,
         }
     }
 
@@ -208,6 +213,7 @@ impl Ctx {
                 claimed_settlement_epochs: &self.claimed,
             }),
             vout_reward_sum: self.vout_sum,
+            fee: self.fee,
         }
     }
 }
@@ -610,7 +616,52 @@ fn economics_polarity() {
     drifted.vout_sum += 1;
     assert!(matches!(
         emission_vin_verify_claims(&vin, &drifted.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::VoutSumMismatch { .. }
+        EmissionVerifyError::MintMismatch { .. }
+    ));
+}
+
+/// SL-D13's step 5: the rewards equal the public outputs plus the fee.
+/// The fee cancels out of CEN-H22's balance, so this compare is the only
+/// bound on it: a fee one unit high with the outputs unchanged mints one
+/// unit more and is refused here.
+///
+/// Red edit: compare `total_reward` with `vout_reward_sum` alone in step
+/// 5; the honest claim is then refused and the pre-SL-D13 shape (public
+/// outputs carrying the whole reward, a fee on top) accepted.
+#[test]
+fn step_5_counts_the_fee_in_the_mint() {
+    let fx = Fixture::new(E);
+    let vin = honest_vin(&fx);
+    let honest = Ctx::accepting(&fx);
+    assert!(honest.fee > 0, "the fixture pays a fee");
+    emission_vin_verify_claims(&vin, &honest.as_context(), &[source(&fx)])
+        .expect("outputs plus fee equal the reward");
+
+    let mut fee_high = Ctx::accepting(&fx);
+    fee_high.fee += 1;
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &fee_high.as_context(), &[source(&fx)]).unwrap_err(),
+        EmissionVerifyError::MintMismatch { .. }
+    ));
+
+    // The pre-SL-D13 shape: the outputs carry the whole reward and the fee
+    // comes on top, from elsewhere.
+    let mut whole = Ctx::accepting(&fx);
+    whole.vout_sum += whole.fee;
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &whole.as_context(), &[source(&fx)]).unwrap_err(),
+        EmissionVerifyError::MintMismatch { .. }
+    ));
+
+    let mut overflow = Ctx::accepting(&fx);
+    overflow.vout_sum = u64::MAX;
+    overflow.fee = 1;
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &overflow.as_context(), &[source(&fx)]).unwrap_err(),
+        EmissionVerifyError::MintOverflow {
+            vout_sum: u64::MAX,
+            fee: 1
+        }
     ));
 }
 

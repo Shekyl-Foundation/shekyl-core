@@ -896,7 +896,9 @@ fn claims_vin(
 /// `vout_reward_sum` is Σ of the tx's reward-vout `amount_plain`s — the
 /// caller passes the sum of the vouts it **actually constructed**, so
 /// verify's loud inflation compare bites on the real tx rather than on
-/// the vin's own amounts echoed back.
+/// the vin's own amounts echoed back. `fee` is the tx's fee: the claim pays
+/// it from the mint (`MARKET_STAKE_ENTRY.md` SL-D13), so step 5 compares
+/// the rewards with `vout_reward_sum + fee`.
 ///
 /// Refuses [`EmissionClaimError::SelfCheckFailed`], cause-blind: the
 /// verifier's rejection (and a caller-side pairing bug — a vin epoch or
@@ -906,6 +908,7 @@ pub fn self_check_claims(
     source: &EmissionClaimSource,
     vin: &ArchivalRewardEmissionVin,
     vout_reward_sum: u64,
+    fee: u64,
 ) -> Result<(), EmissionClaimError> {
     let Some(bond) = source.bond.as_ref() else {
         // An assembled vin implies its own source carried a bond record, so
@@ -945,6 +948,7 @@ pub fn self_check_claims(
         current_block_height: source.chain_height.next_height().to_raw(),
         bond: Some(bond.record()),
         vout_reward_sum,
+        fee,
     };
     match emission_vin_verify_claims(vin, &ctx, &epoch_sources) {
         Ok(_claims_verified) => Ok(()),

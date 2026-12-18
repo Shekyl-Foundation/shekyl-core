@@ -68,6 +68,7 @@ pub mod held_at_height;
 pub mod id;
 pub mod params;
 pub mod pass_anchor;
+pub mod persona_shape;
 pub mod release_cooldown;
 pub mod reward_arithmetic;
 pub mod secret_draw;

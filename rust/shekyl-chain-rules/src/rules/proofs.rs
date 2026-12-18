@@ -53,7 +53,7 @@ pub mod probes {
     }
 
     /// How many times [`shekyl_fcmp::proof::verify`] was called through
-    /// CEN-I15's body (the spend's, the emission's fee inputs as J26, the
+    /// CEN-I15's body (the spend's, the claim's spends as J26, the
     /// bond post's funding spends as J27) **on this thread**. Per thread,
     /// so a probe over one stage is not moved by another test's `form` on
     /// a sibling thread — the test runs both stages on its own thread.
@@ -86,7 +86,7 @@ pub mod probes {
 const PROOF_ROWS: [CenRow; 3] = [I15::ROW, J26::ROW, J27::ROW];
 
 /// The row `class`'s proof is verified under in [`judge_proofs`] — CEN-I15
-/// on a spend, J26 on an emission's fee inputs, J27's verify half on a bond
+/// on a spend, J26 on a claim's spends, J27's verify half on a bond
 /// post's funding — and `None` for the coinbase, which carries no proof.
 /// The one home of the mapping: [`record_proof_rows`] writes [`PROOF_ROWS`]
 /// from it, and a pass read without its claim
@@ -138,7 +138,7 @@ pub(crate) fn coverage_without_verified_proof(
 
 /// The verify rows, run in `form` over the caller's claims (2026-10-16,
 /// `CHAIN_RULES_CRATE.md` §4.6 — the third claim): CEN-I15 on a spend,
-/// CEN-J26 on an emission's fee inputs, CEN-J27's verify half on a bond
+/// CEN-J26 on a claim's spends, CEN-J27's verify half on a bond
 /// post's funding spends, each over [`to_key_slots`] against the claimed
 /// root and the body's declared depth (`layers = declared + 1`). Vacuous
 /// on every other class.

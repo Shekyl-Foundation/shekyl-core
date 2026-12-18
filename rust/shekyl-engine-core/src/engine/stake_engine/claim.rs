@@ -535,7 +535,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // the landed verifier's economics recompute against the paired
         // source. Auth leg: both role signatures over the recomputed
         // binding messages (cause-blind on refusal, CB-5).
-        self_check_claims(&ops.source, &vin, total_reward)?;
+        self_check_claims(&ops.source, &vin, total_reward, fee)?;
         if let Err(e) = emission_vin_verify_auth(&vin, &reward_commits, &tx_signable, &self.network)
         {
             tracing::error!(error = %e, "emission self-check: auth verification failed");
