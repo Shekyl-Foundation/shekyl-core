@@ -46,7 +46,7 @@ retired Shekyl fork of 0.5.0 did (GHSA-76g4-mq38-7mcv, GHSA-qm6h-6xvj-x26r). fn-
 | SLH-DSA-192s | `fips205 =0.5.0` (**exact**) | Wallet message signing (SM round; the last Module-LWE/SIS-**uncorrelated** signature surface) and the ratified address-v2 48-byte pk field | No external audit; **ACVP cross-check KATs vendored in our own `test_vectors/`** (NIST ACVP-Server `a7f283cdc`), which forecloses the unfixable nonconforming-keygen branch |
 | FN-DSA-1024 | `fn-dsa =0.4.0` with `fn-dsa-comm`, `-kgen`, `-sign`, `-vrfy` (**exact**, all five) | PQ half of `HybridEd25519FnDsa` (hybrid scheme 3). Each archival persona derives a receipt key under it (`ArchivalPKeys::receipt_sign_pk`), which signs the serve receipt (`SCHEME_DOMAIN_RECEIPT`). A block's witness signs its bundle commitment with a fresh scheme-3 key per block (`SCHEME_DOMAIN_WITNESS_BUNDLE`) | No external audit. **Pre-standard**: FIPS 206 is not final, and a genesis-tagged build on a pre-1.0 crate is refused (`check_fn_dsa_genesis_gate.py`). Dependency record: [`design/FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md) §2 |
 | Ed25519 | `ed25519-dalek 2.2.0` / `curve25519-dalek` | Classical half of every hybrid signature; the **house Schnorr** (`crate::schnorr`, raw spend scalar — dalek `SigningKey` structurally cannot sign for it) for reserve proofs and the message-signing outer half | RustCrypto/dalek lineage (community-audited upstream); house Schnorr is ours, hedged-nonce |
-| cSHAKE256 | `sha3 0.10` | Every domain-separated derivation/preimage (mechanism 1 of §3; 54 domains) | RustCrypto audited lineage |
+| cSHAKE256 | `sha3 0.10` | Every domain-separated derivation/preimage (mechanism 1 of §3; 60 domains) | RustCrypto audited lineage |
 | Keccak-256 | `sha3 0.10` (`shekyl_crypto_hash::keccak256`; single implementation, empty-input KAT pins byte-identity; C ABI export keeps the `shekyl_cn_fast_hash` name) | Consensus content identity (txid / block / leaf / fingerprint) — **identity, never separation** (`keccak=identity, cSHAKE=separation`) | Same |
 | SHA-512, Blake2b512 | `sha2` / `blake2 0.10` | HKDF backbone (mech 2); Blake2b DSTs incl. `DOMAIN_PQC_LEAF` (mech 4) | Same |
 | Bulletproof+ / FCMP++ curve stack | First-party (`shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-ec-divisors`, `shekyl-fcmp-membership`, `shekyl-helioselene`); upstream changes listed by the upstream watch | Range proofs; membership + SAL | **The known non-PQ surface — see §4** |
@@ -333,9 +333,19 @@ called, is deleted with its label (`signatures`), and `shekyl-transcript`'s
 test suite adds three test-only rows. Mechanism 3 is 8,
 and the five mechanisms total 134 (139 with the two micro-buckets).
 
+The 2026-12-18 refresh (armored proofs, Rick, 2026-12-18) adds two
+mechanism-1 customizations, `shekyl/tx-proof-ck-v1` and
+`shekyl/reserve-proof-ck-v1`: the 4-byte checksum of a tx proof's and a
+reserve proof's armored string (`shekyl-engine-core` `proofs_caps.rs`,
+computed by `shekyl-encoding`'s `armor.rs`, the codec message signatures
+use under `shekyl/msg-sig-ck-v1`). Like that one, each is a typing check,
+not a security one: the proof inside is verified. Each kind has its own
+domain so a proof of one kind never checks as the other. Mechanism 1 is
+60, and the five mechanisms total 136 (141 with the two micro-buckets).
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
-| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 58 | 0 |
+| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 60 | 0 |
 | 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 39 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
