@@ -149,6 +149,44 @@ fn pop_keeps_the_floor(
     pop.get(floor) == connected.get(floor) && others(pop) == others(parent)
 }
 
+/// A persona's two coins (`MARKET_STAKE_ENTRY.md` SL-D13), by output key:
+/// the two outputs of the last transaction that paid it, its post or its
+/// claim. The next claim spends both and proves `backing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PersonaPair {
+    /// The coin the claim proves as its backing: the later output, the
+    /// higher global index, as the wallet designates its most recent coin
+    /// (`BackingSet`, `shekyl-engine-core`).
+    pub backing: [u8; 32],
+    /// The pair's other coin.
+    pub other: [u8; 32],
+}
+
+impl PersonaPair {
+    /// The pair `tx` paid the persona.
+    ///
+    /// # Panics
+    ///
+    /// If `tx` does not issue exactly two outputs: every persona
+    /// transaction does (CEN-H21, CEN-H22).
+    #[must_use]
+    pub fn paid_by(tx: &Transaction) -> Self {
+        let [other, backing] = tx.prefix.outputs.as_slice() else {
+            panic!("a persona transaction issues exactly two outputs");
+        };
+        Self {
+            backing: backing.key,
+            other: other.key,
+        }
+    }
+
+    /// Both output keys, for a spender to own.
+    #[must_use]
+    pub fn keys(self) -> [[u8; 32]; 2] {
+        [self.backing, self.other]
+    }
+}
+
 /// What an emission claim is priced from. The terms stay with the caller:
 /// one chain prices every epoch from one share, another recomputes the
 /// share per epoch.
@@ -156,8 +194,10 @@ pub struct EmissionClaimParts<'a> {
     pub spender: &'a Spender,
     pub owner: &'a Owner<'a>,
     pub keys: &'a ArchivalPKeys,
+    /// The persona's two coins (`MARKET_STAKE_ENTRY.md` SL-D13): the one
+    /// proved as the backing, and the other. The claim spends both.
     pub backing_key: [u8; 32],
-    pub fee_key: [u8; 32],
+    pub other_key: [u8; 32],
     pub terms: ClaimTerms,
     pub connecting: BlockHeight,
     pub tx_key: [u8; 32],
@@ -185,15 +225,15 @@ pub async fn priced_emission_claim(
         let backing = parts
             .spender
             .owned_input(parts.owner, parts.backing_key, parts.connecting);
-        let fee_input = parts
+        let other = parts
             .spender
-            .owned_input(parts.owner, parts.fee_key, parts.connecting);
+            .owned_input(parts.owner, parts.other_key, parts.connecting);
         let claim = assemble_emission_claim_drawing(
             seeds,
             parts.keys,
             tx_key,
-            vec![fee_input.input],
             backing.input,
+            other.input,
             parts.terms.clone(),
             fee,
             &backing.network,

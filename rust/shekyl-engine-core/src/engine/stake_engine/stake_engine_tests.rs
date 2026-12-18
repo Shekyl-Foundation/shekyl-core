@@ -1823,8 +1823,8 @@ mod emission_claim_assembly {
         let drivers = assemble_emission_claim(
             &shape.keys,
             &shekyl_crypto_pq::TxKey::seeded(TX_KEY),
-            vec![shape.spend_input(&shape.fee_record)],
             shape.spend_input(&shape.backing_record),
+            shape.spend_input(&shape.fee_record),
             ClaimTerms {
                 holdings: claims.holdings,
                 settlement_epochs: claims.settlement_epochs,

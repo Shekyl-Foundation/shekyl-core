@@ -408,8 +408,7 @@ async fn identity_locks(forge: &mut Forge) {
             BuiltKind::Claim {
                 slot,
                 join_height,
-                backing_key,
-                fee_key,
+                pair,
             } => {
                 let persona = forge.persona(*slot).expect("the plan joined it");
                 let owner = Owner::persona(persona.keys());
@@ -417,12 +416,12 @@ async fn identity_locks(forge: &mut Forge) {
                     regtest,
                     &chain[..usize::try_from(item.connecting.to_raw()).expect("fits")],
                     *join_height,
-                    &[*backing_key, *fee_key],
+                    &pair.keys(),
                 );
                 let backing = owned
-                    .owned_input(&owner, *backing_key, item.connecting)
+                    .owned_input(&owner, pair.backing, item.connecting)
                     .input;
-                let fee = owned.owned_input(&owner, *fee_key, item.connecting).input;
+                let other_coin = owned.owned_input(&owner, pair.other, item.connecting).input;
                 let bodies: Vec<(NetworkId, Transaction)> = OTHERS
                     .iter()
                     .map(|other| {
@@ -430,8 +429,8 @@ async fn identity_locks(forge: &mut Forge) {
                         let signed = claim_signed_under(
                             &item.body,
                             persona.keys(),
-                            std::slice::from_ref(&fee),
                             &backing,
+                            &other_coin,
                             &id,
                         );
                         (id, signed)

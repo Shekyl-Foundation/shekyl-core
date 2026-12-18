@@ -7,6 +7,7 @@
 //! of each kind. The runner appends them as it lists; the test reads them.
 //! A popped reorg branch's body stays here and the test skips it.
 
+use shekyl_chain_ingest::chain_drive::PersonaPair;
 use shekyl_types::BlockHeight;
 
 /// A body the plan built, with what re-signing it takes
@@ -76,9 +77,7 @@ pub enum BuiltKind {
         /// The height its join connected at: its owned outputs are paid
         /// there.
         join_height: BlockHeight,
-        /// The claim's backing output.
-        backing_key: [u8; 32],
-        /// The claim's fee input.
-        fee_key: [u8; 32],
+        /// The persona's two coins the claim spends.
+        pair: PersonaPair,
     },
 }

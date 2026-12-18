@@ -19,7 +19,7 @@ use shekyl_archival_retention::{
     ShardWorkEntry, WorkEpochClaim,
 };
 use shekyl_chain_ingest::chain_drive::{
-    priced_emission_claim, spender_owning_before, EmissionClaimParts,
+    priced_emission_claim, spender_owning_before, EmissionClaimParts, PersonaPair,
 };
 use shekyl_chain_ingest::emission_assembly::ClaimTerms;
 use shekyl_chain_ingest::scenario_archival::shard_set;
@@ -140,7 +140,7 @@ pub fn terms(served: &Served) -> ClaimTerms {
 ///
 /// [`ForgeFault`] when `slot` has not joined.
 pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault> {
-    let (served, held, persona_id, join_epoch, backing_key, fee_key, join_height) = {
+    let (served, held, persona_id, join_epoch, pair, join_height) = {
         let joined = forge
             .personas
             .get(&slot)
@@ -150,8 +150,7 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
             joined.shards.clone(),
             joined.persona.id(),
             joined.join_epoch,
-            joined.backing_key,
-            joined.fee_key,
+            joined.pair,
             joined.join_height,
         )
     };
@@ -202,12 +201,7 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
     });
 
     let network = forge.scenario().network_id();
-    let spender = spender_owning_before(
-        network,
-        forge.whole_chain(),
-        join_height,
-        &[backing_key, fee_key],
-    );
+    let spender = spender_owning_before(network, forge.whole_chain(), join_height, &pair.keys());
     let index = forge.claims;
     forge.claims += 1;
     let spend = forge.next_spend();
@@ -221,8 +215,8 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
             spender: &spender,
             owner: &owner,
             keys: persona.keys(),
-            backing_key,
-            fee_key,
+            backing_key: pair.backing,
+            other_key: pair.other,
             terms,
             connecting,
             tx_key,
@@ -236,10 +230,11 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
         kind: BuiltKind::Claim {
             slot,
             join_height,
-            backing_key,
-            fee_key,
+            pair,
         },
     });
+    // The claim's two outputs are the persona's pair from here on.
+    forge.personas.get_mut(&slot).expect("checked").pair = PersonaPair::paid_by(&claim);
     let block = forge
         .scenario()
         .mine_admitted(vec![claim])

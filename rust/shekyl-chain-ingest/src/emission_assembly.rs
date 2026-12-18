@@ -7,13 +7,22 @@
 //! the reward-emission transaction a persona emits, assembled here as
 //! `shekyl-engine-core`'s `AssembleEmissionClaim` handler assembles it —
 //! the membership-only backing proof over the signable hash, the dual
-//! auth over the Q1 binding messages, the fee spends' FCMP with the mint
-//! on the input side — so the object the 4.J rows judge is the one the
-//! wallet produces. The engine handler's steps are re-made here as the
+//! auth over the Q1 binding messages, the FCMP over the persona's two
+//! spends with the mint on the input side — so the object the 4.J rows
+//! judge is the one the wallet produces. The engine handler's steps are re-made here as the
 //! bond post's were in `scenario_archival`. The prove / phase-1 /
 //! spend-slot / encode sequence both share is
 //! [`shekyl_tx_builder::open_spend`]. What stays here is the emission vin:
 //! the membership-only backing, the dual auth, and the loud reward output.
+//!
+//! # The shape (`MARKET_STAKE_ENTRY.md` SL-D13)
+//!
+//! A claim spends exactly the persona's two coins — its previous reward and
+//! its running change, or the post's two outputs before the first claim —
+//! and issues exactly two outputs: the public reward and one change. The
+//! backing is one of the two spends. The claim pays its fee from the mint:
+//! the public reward carries the reward less the fee, and the change carries
+//! the two coins' value whole.
 //!
 //! # The pin
 //!
@@ -83,23 +92,23 @@ pub struct ClaimTerms {
 }
 
 /// One claim's seeds, one per draw of randomness (`CHAIN_FORGE.md` §5.2):
-/// the fee side's range proof, blinds and membership proof (S1–S3), the
+/// the spend side's range proof, blinds and membership proof (S1–S3), the
 /// backing's membership-only proof (S4), Auth-B under the backing output's
-/// key and the fee slots under theirs, and Auth-P and the emission slot
+/// key and the spend slots under theirs, and Auth-P and the emission slot
 /// under the persona's identity key (S5). Apart, so no two signatures or
 /// proofs share randomness and the forge's controls can swap one source.
 /// Only under the TEST_ONLY `forge` feature; elsewhere the type has no
 /// value, so the only claim is the OS-drawn one.
 #[cfg(feature = "forge")]
 pub struct EmissionSeeds {
-    /// The fee side's proofs.
+    /// The spend side's proofs.
     pub proofs: shekyl_tx_builder::ProofSeeds,
     /// The backing's membership-only proof.
     pub backing: Zeroizing<[u8; 32]>,
     /// Auth-B.
     pub backing_auth: Zeroizing<[u8; 32]>,
-    /// The fee spends' slots.
-    pub fee_slots: Zeroizing<[u8; 32]>,
+    /// The two spends' slots.
+    pub spend_slots: Zeroizing<[u8; 32]>,
     /// Auth-P.
     pub claim_auth: Zeroizing<[u8; 32]>,
     /// The emission slot.
@@ -176,9 +185,9 @@ impl ClaimDraws<'_> {
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "the fee side's signing boundary, the same arguments as sign_transaction_with_terms"
+        reason = "the spend side's signing boundary, the same arguments as sign_transaction_with_terms"
     )]
-    fn fee_proofs(
+    fn spend_proofs(
         &self,
         network: &NetworkId,
         signable: shekyl_types::PrefixHash,
@@ -214,7 +223,7 @@ impl ClaimDraws<'_> {
         }
     }
 
-    fn open_fee(
+    fn open_spends(
         &self,
         signed: shekyl_tx_builder::SignedProofs,
         spend_inputs: &[SpendInput],
@@ -224,7 +233,7 @@ impl ClaimDraws<'_> {
         match self.seeds {
             #[cfg(feature = "forge")]
             Some(seeds) => shekyl_tx_builder::open_spend_seeded(
-                &seeds.fee_slots,
+                &seeds.spend_slots,
                 signed,
                 spend_inputs,
                 layout,
@@ -259,7 +268,7 @@ pub struct AssembledClaim {
     pub bytes: Vec<u8>,
     /// The transaction's one network-bound message, framed over CEN-J22's
     /// signable prefix (the prefix with the emission vin erased wholesale):
-    /// what the backing proof, both auth legs and the fee spends' FCMP all
+    /// what the backing proof, both auth legs and the spends' FCMP all
     /// prove over (the signing envelope §2.2).
     pub tx_signable: TxSignableHash,
     /// The vin as encoded into the prefix.
@@ -268,10 +277,10 @@ pub struct AssembledClaim {
     pub reward_commits: Vec<RewardCommit>,
     /// The persona the claim names, derived from the vin's identity key.
     pub persona: PCanonicalId,
-    /// The fee spends' key images in the prefix's order (descending).
+    /// The two spends' key images in the prefix's order (descending).
     pub key_images: Vec<[u8; 32]>,
-    /// The fee spends' output-derived hybrid public keys, in the same order.
-    pub fee_pubkeys: Vec<Vec<u8>>,
+    /// The two spends' output-derived hybrid public keys, in the same order.
+    pub spend_pubkeys: Vec<Vec<u8>>,
     /// `SignedProofs::pseudo_outs`, for the fee FCMP's verification.
     pub pseudo_outs: Vec<[u8; 32]>,
     /// `SignedProofs::fcmp_proof`, likewise.
@@ -280,24 +289,31 @@ pub struct AssembledClaim {
     pub tree_depth: u8,
 }
 
-/// Assemble a persona's emission claim: `fee_inputs` are spent for the fee
-/// (and the change back to the persona), `backing` is proved a member of
-/// the tree at `tree` without being spent, `terms` are the claim, and
-/// `tx_key` is the transaction key — passed in so two assemblies can
-/// share one.
+/// Assemble a persona's emission claim (module docs, "The shape"):
+/// `backing` and `other` are the persona's two coins, both spent, and
+/// `backing` is also proved a member of the tree at `tree`; `terms` are the
+/// claim; `fee` is paid from the mint; `tx_key` is the transaction key —
+/// passed in so two assemblies can share one.
 ///
 /// The steps are the engine handler's, numbered as there (`claim.rs`):
-/// 5 the fee and the change split; 6 three vouts to the persona's base
-/// address, the reward loud; 7 `tx_extra`; 8 the fee spends in descending
-/// key-image order; 9 the signable hash; 10–11 the backing's
-/// membership-only proof over it; 12–13 the vin and its dual auth;
-/// 14 the full prefix hash; 15 the fee-side proving with the reward as the
-/// input-side cleartext term; 16–17 the PQC auth slots, fee keys then the
-/// identity key; 19 the production encoder. `network` is the chain the
-/// claim lists on: every network-bound message (the `tx_signable`, the
-/// vin's auth digests, the fee spends' proofs and slots) is framed with
-/// it. `tree` is the reference those proofs anchor at. A spender hands
-/// both out with every sourced output (`Sourced::network`, `Sourced::tree`).
+/// 5 the public reward (the mint less the fee) and the change (the two
+/// coins' value); 6 two vouts to the persona's base address, the reward
+/// loud; 7 `tx_extra`; 8 the two spends in descending key-image order;
+/// 9 the signable hash; 10–11 the backing's membership-only proof over it;
+/// 12–13 the vin and its dual auth; 14 the full prefix hash; 15 the
+/// spend-side proving with the mint as the input-side cleartext term;
+/// 16–17 the PQC auth slots, the spends' keys then the identity key; 19 the
+/// production encoder. `network` is the chain the claim lists on: every
+/// network-bound message (the `tx_signable`, the vin's auth digests, the
+/// spends' proofs and slots) is framed with it. `tree` is the reference
+/// those proofs anchor at. A spender hands both out with every sourced
+/// output (`Sourced::network`, `Sourced::tree`).
+///
+/// # Panics
+///
+/// If the mint does not exceed `fee`: the public reward must be non-zero
+/// (CEN-H22's one loud output), and a claim is only sent when its reward
+/// covers its fee.
 // CLIPPY: the network id and the proof reference are separate inputs.
 // Pairing them held no invariant the two parameters do not name.
 #[allow(
@@ -307,15 +323,15 @@ pub struct AssembledClaim {
 pub fn assemble_emission_claim(
     keys: &ArchivalPKeys,
     tx_key: &TxKey,
-    fee_inputs: Vec<SpendInput>,
     backing: SpendInput,
+    other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
     network: &NetworkId,
     tree: &TreeContext,
 ) -> AssembledClaim {
     assemble_emission_claim_drawing(
-        None, keys, tx_key, fee_inputs, backing, terms, fee, network, tree,
+        None, keys, tx_key, backing, other, terms, fee, network, tree,
     )
 }
 
@@ -330,8 +346,8 @@ pub fn assemble_emission_claim_drawing(
     seeds: Option<&EmissionSeeds>,
     keys: &ArchivalPKeys,
     tx_key: &TxKey,
-    fee_inputs: Vec<SpendInput>,
     backing: SpendInput,
+    other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
     network: &NetworkId,
@@ -348,19 +364,19 @@ pub fn assemble_emission_claim_drawing(
         network,
         keys,
         tx_key,
-        fee_inputs,
         backing,
+        other,
         terms,
         fee,
         tree,
-        FeeProof::AsProved,
+        SpendProof::AsProved,
         &draws,
     )
 }
 
-/// [`assemble_emission_claim`] with its fee-input FCMP++ proof one bit off
+/// [`assemble_emission_claim`] with its spend FCMP++ proof one bit off
 /// what the prover made, signed **after** the flip: the claim a producer
-/// lists with a bad fee proof under valid signatures. Every other row
+/// lists with a bad spend proof under valid signatures. Every other row
 /// passes it — the vin's backing proof and its auths are over the signable
 /// prefix, and the signatures cover the flipped prunable region — so
 /// CEN-J26 is the only row that can refuse it. A proof flipped after
@@ -371,11 +387,11 @@ pub fn assemble_emission_claim_drawing(
     clippy::too_many_arguments,
     reason = "each argument is a distinct input of the claim; the network id and the proof reference are not one value"
 )]
-pub fn assemble_emission_claim_breaking_fee_proof(
+pub fn assemble_emission_claim_breaking_spend_proof(
     keys: &ArchivalPKeys,
     tx_key: &TxKey,
-    fee_inputs: Vec<SpendInput>,
     backing: SpendInput,
+    other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
     network: &NetworkId,
@@ -385,27 +401,27 @@ pub fn assemble_emission_claim_breaking_fee_proof(
         network,
         keys,
         tx_key,
-        fee_inputs,
         backing,
+        other,
         terms,
         fee,
         tree,
-        FeeProof::FlippedBeforeSigning,
+        SpendProof::FlippedBeforeSigning,
         &ClaimDraws { seeds: None },
     )
 }
 
 /// `claim`, a claim listed on one network, with its authorizations signed
 /// again under `network`'s id: Auth-B and Auth-P over `network`'s binding
-/// messages, the fee spends' slots and the emission slot over `network`'s
+/// messages, the two spends' slots and the emission slot over `network`'s
 /// payloads of the re-signed body. The proofs stay as they were made, over
 /// the first network's `tx_signable`. Under `network`'s judgement every
 /// signature then holds and the proof row is the one that refuses: the
 /// claim's leg of the identity test's lock 3 (`CHAIN_FORGE.md` §6), as
 /// `Spender::signed_under` is a spend's and a post's.
 ///
-/// `fee_inputs` and `backing` are the claim's own, as its assembly took them
-/// (their keys sign; their trees are not read).
+/// `backing` and `other` are the claim's own two coins, as its assembly
+/// took them (their keys sign; their trees are not read).
 ///
 /// # Panics
 ///
@@ -414,8 +430,8 @@ pub fn assemble_emission_claim_breaking_fee_proof(
 pub fn claim_signed_under(
     claim: &shekyl_wire::Transaction,
     keys: &ArchivalPKeys,
-    fee_inputs: &[SpendInput],
     backing: &SpendInput,
+    other: &SpendInput,
     network: &NetworkId,
 ) -> shekyl_wire::Transaction {
     let mut body = claim.clone();
@@ -462,21 +478,23 @@ pub fn claim_signed_under(
         canonical_bytes: vin.serialize().expect("the vin encodes"),
     };
 
-    // The slots over the re-signed body: the fee spends' first, then the
-    // emission slot, the persona's identity key.
+    // The slots over the re-signed body: the two spends' first, in the
+    // prefix's order (descending key image), then the emission slot, the
+    // persona's identity key.
     let hashes: Vec<SigningPayloadHash> = body.pqc_signing_payload_hashes(network);
+    let spends = in_prefix_order([backing, other]);
     assert_eq!(
         hashes.len(),
-        fee_inputs.len() + 1,
-        "one slot per fee input and the emission's"
+        spends.len() + 1,
+        "one slot per spend and the emission's"
     );
-    let fee_auths = shekyl_tx_builder::sign_pqc_auths(&hashes[..fee_inputs.len()], fee_inputs)
-        .expect("the fee keys sign");
+    let spend_auths = shekyl_tx_builder::sign_pqc_auths(&hashes[..spends.len()], &spends)
+        .expect("the spend keys sign");
     let emission = HybridEd25519MlDsa
         .sign(
             &keys.hybrid_sign_sk,
             SCHEME_DOMAIN_PQC_AUTH_TX,
-            hashes[fee_inputs.len()].as_bytes(),
+            hashes[spends.len()].as_bytes(),
         )
         .expect("the emission slot signs")
         .to_canonical_bytes()
@@ -484,10 +502,10 @@ pub fn claim_signed_under(
     let shekyl_wire::Ct::Fcmp { pqc_auths, .. } = &mut body.ct else {
         panic!("a claim carries FCMP authorizations");
     };
-    for (slot, auth) in pqc_auths.iter_mut().zip(fee_auths) {
+    for (slot, auth) in pqc_auths.iter_mut().zip(spend_auths) {
         assert_eq!(
             slot.hybrid_public_key, auth.public_key,
-            "the fee slot's key"
+            "the spend slot's key"
         );
         slot.hybrid_signature = auth.signature;
     }
@@ -498,9 +516,9 @@ pub fn claim_signed_under(
     shekyl_wire::Transaction::from_bytes(&body.serialize()).expect("the re-signed claim parses")
 }
 
-/// The fee-input proof an assembly signs over.
+/// The spend proof an assembly signs over.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FeeProof {
+enum SpendProof {
     /// The prover's.
     AsProved,
     /// The prover's with its first byte flipped, then signed.
@@ -512,42 +530,40 @@ fn assemble(
     network: &NetworkId,
     keys: &ArchivalPKeys,
     tx_key: &TxKey,
-    fee_inputs: Vec<SpendInput>,
     backing: SpendInput,
+    other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
     tree: &TreeContext,
-    fee_proof: FeeProof,
+    spend_proof: SpendProof,
     draws: &ClaimDraws<'_>,
 ) -> AssembledClaim {
-    // Step 5: the mint is the sum of the per-epoch plain rewards; the fee
-    // spends fund the fee and return the rest as two confidential vouts.
+    // Step 5: the mint is the sum of the per-epoch plain rewards. The claim
+    // pays its fee from it, so the public reward is the mint less the fee;
+    // the change carries the two coins' value whole.
     let total_reward: u64 = terms
         .reward_amount_plain
         .iter()
         .try_fold(0u64, |acc, r| acc.checked_add(*r))
         .expect("the claimed rewards sum");
-    assert!(
-        total_reward > 0,
-        "an emission's reward is positive (CEN-H22)"
-    );
-    let fee_total: u64 = fee_inputs
-        .iter()
-        .try_fold(0u64, |acc, i| acc.checked_add(i.amount.to_raw()))
-        .expect("the fee inputs sum");
-    let change = fee_total
+    let public_reward = total_reward
         .checked_sub(fee)
-        .expect("the fee inputs fund the fee");
-    let change_lo = change / 2;
-    let change_hi = change - change_lo;
+        .filter(|reward| *reward > 0)
+        .expect("the reward covers its fee: CEN-H22's one loud output is non-zero");
+    let change = backing
+        .amount
+        .to_raw()
+        .checked_add(other.amount.to_raw())
+        .expect("the two coins sum");
 
-    // Step 6: three vouts to P's base address — the reward vout loud, the
-    // change vouts confidential — through the builder the engine's claim
-    // uses, at the positions the key derives (R-24). The reward commit the
-    // auth digest binds is the reward vout's commitment, wherever it sits;
-    // the post-sign cross-check below holds it equal to the signer's.
-    // Step 7: tx_extra is the builder's, as the engine's is.
-    let vout_amounts = [total_reward, change_lo, change_hi];
+    // Step 6: two vouts to P's base address — the reward loud, the change
+    // confidential — through the builder the engine's claim uses, at the
+    // positions the key derives (R-24). The reward commit the auth digest
+    // binds is the reward vout's commitment and its public amount, wherever
+    // it sits (CEN-J24 reads the same); the post-sign cross-check below
+    // holds it equal to the signer's. Step 7: tx_extra is the builder's,
+    // as the engine's is.
+    let vout_amounts = [public_reward, change];
     let label = sentinel_plaintext();
     let recipients = vout_amounts.map(|amount| Recipient {
         payee: Payee::Single {
@@ -563,7 +579,7 @@ fn assemble(
     let reward = &built.outputs()[reward_position];
     let reward_commits = vec![RewardCommit {
         commitment: reward.commitment,
-        amount_plain: total_reward,
+        amount_plain: public_reward,
         one_time_key: reward.output_key,
     }];
     let output_infos: Vec<OutputInfo> = built.outputs().iter().map(|b| b.info.clone()).collect();
@@ -572,7 +588,7 @@ fn assemble(
     let output_amounts: Vec<u64> = (0..vout_amounts.len())
         .map(|position| {
             if position == reward_position {
-                total_reward
+                public_reward
             } else {
                 0
             }
@@ -580,21 +596,33 @@ fn assemble(
         .collect();
     let tx_extra = built.extra().to_vec();
 
-    // Step 8: the fee spends — `KI = x·Hp(O)`, the output-derived hybrid
-    // key, descending key-image order (`prepare_funding_inputs`).
-    let mut prepared: Vec<(SpendInput, [u8; 32], Vec<u8>)> = fee_inputs
+    // Steps 10–11, their keys first: the backing's output-derived key, the
+    // one its spend slot also carries.
+    let backing_combined = Zeroizing::new(*combined64(&backing));
+    let backing_index = backing.output_index;
+    let backing_pubkey = derive_pqc_public_key(&backing_combined, backing_index)
+        .expect("the backing's hybrid key derives");
+
+    // Step 8: the two spends — `KI = x·Hp(O)`, the output-derived hybrid
+    // key, descending key-image order (`prepare_funding_inputs`). The
+    // backing is one of them (SL-D13).
+    let mut prepared: Vec<(SpendInput, [u8; 32], Vec<u8>)> = [backing, other]
         .into_iter()
         .map(|spend| {
             let key_image = key_image_of(&spend);
             let pubkey = derive_pqc_public_key(combined64(&spend), spend.output_index)
-                .expect("the fee spend's hybrid key derives");
+                .expect("the spend's hybrid key derives");
             (spend, key_image, pubkey)
         })
         .collect();
     prepared.sort_by_key(|(_, key_image, _)| std::cmp::Reverse(*key_image));
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|(_, ki, _)| *ki).collect();
-    let fee_pubkeys: Vec<Vec<u8>> = prepared.iter().map(|(_, _, pk)| pk.clone()).collect();
+    let spend_pubkeys: Vec<Vec<u8>> = prepared.iter().map(|(_, _, pk)| pk.clone()).collect();
     let spend_inputs: Vec<SpendInput> = prepared.into_iter().map(|(spend, _, _)| spend).collect();
+    let backing_spend = spend_pubkeys
+        .iter()
+        .position(|pk| *pk == backing_pubkey)
+        .expect("the backing is one of the two spends");
 
     // Step 9: the signable hash — the prefix with the emission vin erased.
     let signable = tx_prefix_hash_from_parts_with_extra(
@@ -616,16 +644,11 @@ fn assemble(
         &output_infos,
     );
 
-    // Steps 10–11: the backing's output-derived key and its membership-only
-    // proof over the signable hash.
-    let backing_combined = Zeroizing::new(*combined64(&backing));
-    let backing_index = backing.output_index;
-    let backing_pubkey = derive_pqc_public_key(&backing_combined, backing_index)
-        .expect("the backing's hybrid key derives");
+    // Steps 10–11: the backing's membership-only proof over the signable
+    // hash.
     let membership = draws
-        .backing_membership(&backing, tree, tx_signable)
+        .backing_membership(&spend_inputs[backing_spend], tree, tx_signable)
         .expect("the backing proves membership");
-    drop(backing);
 
     // Steps 12–13: the vin with placeholder auths at canonical length, then
     // the dual auth — Auth-B by the backing's output-derived key, Auth-P by
@@ -666,19 +689,20 @@ fn assemble(
         .expect("Auth-P signs")
         .to_canonical_bytes()
         .expect("Auth-P encodes");
+    drop(backing_combined);
 
     // Step 14: the completed vin joins the prefix.
     let extra_inputs = vec![Input::ArchivalRewardEmission {
         canonical_bytes: vin.serialize().expect("the vin encodes"),
     }];
 
-    // Step 15: the fee-side proving, the mint as the input-side cleartext
-    // term — `Σ pseudoOuts + total_reward·H = Σ masks + fee·H` (CEN-H22).
-    // J22's prefix: the signer frames the tx_signable the backing proof and
-    // the auths were made over.
+    // Step 15: the spend-side proving, the mint as the input-side cleartext
+    // term — `Σ pseudoOuts + mint·H = Σ masks + fee·H` (CEN-H22), the mint
+    // being the public reward plus the fee. J22's prefix: the signer frames
+    // the tx_signable the backing proof and the auths were made over.
     let mint = [InputTerm::new(AtomicUnits::from_raw(total_reward))];
     let mut signed = draws
-        .fee_proofs(
+        .spend_proofs(
             network,
             signable,
             &spend_inputs,
@@ -687,18 +711,18 @@ fn assemble(
             &mint,
             tree,
         )
-        .expect("the fee side proves");
+        .expect("the spend side proves");
     assert_eq!(
         signed.commitments.get(reward_position),
         Some(&reward_commits[0].commitment),
         "the signer's reward commitment is the auth-bound commit"
     );
-    if fee_proof == FeeProof::FlippedBeforeSigning {
+    if spend_proof == SpendProof::FlippedBeforeSigning {
         signed.fcmp_proof[0] ^= 0x01;
     }
 
-    // Steps 16–17: fee slots sign inside `open_spend`; the emission slot
-    // signs with the persona's identity key over its own payload.
+    // Steps 16–17: the spend slots sign inside `open_spend`; the emission
+    // slot signs with the persona's identity key over its own payload.
     let layout = SpendLayout {
         key_images: key_images.clone(),
         extra_inputs,
@@ -708,13 +732,13 @@ fn assemble(
         tx_extra,
         fee,
         slots: AuthSlots {
-            spend: fee_pubkeys.clone(),
+            spend: spend_pubkeys.clone(),
             extra: vec![hybrid_pk_bytes],
         },
     };
     let open = draws
-        .open_fee(signed, &spend_inputs, layout, network)
-        .expect("the fee side opens");
+        .open_spends(signed, &spend_inputs, layout, network)
+        .expect("the spend side opens");
     drop(spend_inputs);
     let emission_sig = {
         let payload: &SigningPayloadHash = open
@@ -740,11 +764,19 @@ fn assemble(
         reward_commits,
         persona,
         key_images,
-        fee_pubkeys,
+        spend_pubkeys,
         pseudo_outs,
         fcmp_proof,
         tree_depth,
     }
+}
+
+/// `coins` in the prefix's order — descending key image, as [`assemble`]
+/// lists the spends.
+fn in_prefix_order(coins: [&SpendInput; 2]) -> Vec<SpendInput> {
+    let mut sorted: Vec<SpendInput> = coins.into_iter().cloned().collect();
+    sorted.sort_by_key(|spend| std::cmp::Reverse(key_image_of(spend)));
+    sorted
 }
 
 /// The 64-byte combined shared secret a [`SpendInput`] carries — what
