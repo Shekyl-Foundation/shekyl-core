@@ -133,18 +133,24 @@ fn each_state_is_the_service_s_own_word() {
 }
 
 /// A service that takes the connection and says nothing is present
-/// and unconfirmed: one that closes at once, and one that holds the
-/// connection past [`PRESENCE_ANSWER_WITHIN`], which bounds the
-/// check. Red edit: read the byte with no timeout, and the second
-/// check hangs.
+/// and unconfirmed: one that closes each connection at once (looked at
+/// twice, as a socket that closed is), and one that holds the connection
+/// past [`PRESENCE_ANSWER_WITHIN`], which bounds the check. Red edit: read
+/// the byte with no timeout, and the second check hangs.
 #[test]
 fn an_answer_with_no_state_is_unconfirmed_in_time() {
     let (_dir, at) = place();
-    let answered = service(&at, None, std::time::Duration::ZERO);
-    assert!(matches!(
-        at.check(),
-        Ok(Presence::Unconfirmed(Unconfirmed::NoState(_)))
-    ));
+    let listener = UnixListener::bind(socket(&at)).unwrap();
+    let answered = std::thread::spawn(move || {
+        for _ in 0..2 {
+            drop(listener.accept().unwrap());
+        }
+    });
+    let found = at.check();
+    assert!(
+        matches!(found, Ok(Presence::Unconfirmed(Unconfirmed::NoState(_)))),
+        "{found:?}"
+    );
     answered.join().unwrap();
 
     let (_dir, at) = place();
@@ -395,4 +401,74 @@ fn a_full_queue_is_presence() {
     assert_eq!(why.code(), "presence.queue-full");
     assert!(started.elapsed() < PRESENCE_ANSWER_WITHIN);
     drop(listener);
+}
+
+/// Wait until a connection is queued at `listener`, which nothing accepts.
+fn queued(listener: &UnixListener) {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+
+    let mut ready = [PollFd::new(listener, PollFlags::IN)];
+    let within = Timespec {
+        tv_sec: 10,
+        tv_nsec: 0,
+    };
+    assert_eq!(
+        poll(&mut ready, Some(&within)).unwrap(),
+        1,
+        "no check connected within 10 s"
+    );
+}
+
+/// A check started on its own thread at `at`.
+fn checking(at: &PresenceAt) -> std::thread::JoinHandle<Result<Presence, PresenceFault>> {
+    let at = at.clone();
+    std::thread::spawn(move || at.check_within(PRESENCE_ANSWER_WITHIN))
+}
+
+/// What one look says when the service closed the connection without
+/// taking it: Linux resets the connection, and FreeBSD and macOS end it
+/// with nothing said.
+fn unanswered(found: &Result<Presence, PresenceFault>) -> bool {
+    if cfg!(target_os = "linux") {
+        matches!(found, Ok(Presence::Unconfirmed(Unconfirmed::Error(why))) if why.contains("reset"))
+    } else {
+        matches!(found, Ok(Presence::Unconfirmed(Unconfirmed::NoState(why))) if why.contains("closed without"))
+    }
+}
+
+/// **A service that closes a check's connection without taking it is
+/// looked at once more** (Rick, 2026-12-18): a killed service's socket
+/// closes with the check queued, and the second look finds the socket it
+/// left with nothing listening, which is absent. Red edit: decide on the
+/// first look in `check_socket_of`, and the check is unconfirmed.
+#[test]
+fn a_check_the_service_closes_unanswered_looks_once_more() {
+    let (_dir, at) = place();
+    let listener = UnixListener::bind(socket(&at)).unwrap();
+    let check = checking(&at);
+    queued(&listener);
+    drop(listener);
+    assert_eq!(check.join().unwrap(), Ok(Presence::Absent));
+}
+
+/// **The second look's answer stands**: a service that closes the second
+/// connection unanswered too leaves the check unconfirmed, in this
+/// platform's words, and there is no third look. Red edit: look a third
+/// time, and the check waits on a socket no one queues at, then reads it
+/// absent.
+#[test]
+fn the_second_look_s_answer_stands() {
+    let (_dir, at) = place();
+    let first = UnixListener::bind(socket(&at)).unwrap();
+    let check = checking(&at);
+    queued(&first);
+    // A second socket at the place before the first closes, so the second
+    // look is queued there.
+    std::fs::remove_file(socket(&at)).unwrap();
+    let second = UnixListener::bind(socket(&at)).unwrap();
+    drop(first);
+    queued(&second);
+    drop(second);
+    let found = check.join().unwrap();
+    assert!(unanswered(&found), "{found:?}");
 }

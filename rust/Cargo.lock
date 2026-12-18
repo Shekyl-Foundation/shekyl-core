@@ -4598,6 +4598,7 @@ name = "shekyl-rpc-rendezvous"
 version = "3.1.0"
 dependencies = [
  "hex",
+ "rustix",
  "serde_json",
  "shekyl-crypto-hash",
  "shekyl-network",

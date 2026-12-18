@@ -389,6 +389,12 @@ run.
     FreeBSD and macOS a refusal with the live socket held), no state in
     time, or any other error the check cannot name.
     Never a fault, never absence, and it never stops a node.
+  - **A connection that ends with nothing said is looked at once more**
+    (Rick, 2026-12-18), and the second answer stands. A socket that closes
+    with a check still queued ends it so, a killed service's included:
+    Linux resets it, and FreeBSD and macOS end it as a service that took
+    it and said nothing would. The second look finds the socket left with
+    nothing listening, which is absent.
   - **A fault** only for a denied access (on Windows only
     `ERROR_ACCESS_DENIED`), an account other than the service's at its
     place, or a state byte this build does not know.
@@ -400,7 +406,10 @@ run.
 - **Order:** the presence socket is bound before the store opens and the
   record is published. A stop says "stopping" first, then removes the
   record, closes the store, releases the data directory's lock, and
-  releases the presence last: the presence socket, then the live socket.
+  releases the presence last (`HeldToTheEnd::release`): the presence
+  socket's name, then a "stopping" to each check still queued on it, then
+  the socket, then the live socket. A check queued at the stop reads the
+  stop, never a closed connection.
 - **The start** of a run-as-me node refuses beside any present service:
   `config.service.present` with the state it said, or the unconfirmed
   outcome's or the fault's own code.
