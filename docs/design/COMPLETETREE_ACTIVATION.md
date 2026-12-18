@@ -304,7 +304,9 @@ unreachable; the snapshot shape is ratified.** `ServingHandle` holds only
 (same family as AF-2), owned. Ratified shape: an **obligation snapshot on
 `ServingHandle` beside `alarms`** — same pattern, same lifetime, read-only
 consumer — refreshed at each pin and cleared on teardown. Semantics: the field
-is the *serving* truth; absent renders "not serving". Pinned trap: deriving
+is the *serving* truth; absent renders "not serving". A persona with no
+connected bond is absent too: its pinner reports `ReportedSet::NoBond`, not an
+empty shard list, which is a market bond's record. Pinned trap: deriving
 posture from `prune_disabled` would report `foundation` forever after an
 Release (the Q-5 residue misread as state).
 
@@ -322,8 +324,8 @@ board. The path threads as `ServingConfig.store_fs_path`, populated at
 The prefix arm must not impersonate the list arm: retention loss is
 `Staleness::PostureLost` / `OperatorAlarm::ServeSetPostureLost`, never a
 pin-table diagnosis for a store that has no pin rows. `ServeSet::obligation()`
-is the one view of the two arms (a view, not a constructor — the
-no-public-constructor rule holds). The **store is the authority for
+is the one view of the arms, `NoBond` among them (a view, not a constructor —
+the no-public-constructor rule holds). The **store is the authority for
 `frozen_count`**: a report that overstates the cursor is
 `PinError::FrozenCountExceedsCursor`; stale-low is accepted (the benign race
 direction).

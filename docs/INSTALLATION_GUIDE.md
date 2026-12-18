@@ -228,9 +228,13 @@ Start daemon in foreground:
 ./shekyld
 ```
 
-Run the daemon in the background via your platform's service manager
-(systemd on Linux, rc.d on FreeBSD, launchd on macOS, Task Scheduler on
-Windows). The shipped systemd unit is the template
+The daemon runs in one of two ways: as you, in the foreground as above,
+until you log out; or as a service under an account of its own, through
+your platform's service manager (systemd on Linux, rc.d on FreeBSD,
+launchd on macOS, the service manager on Windows). On Windows the
+installer's "Run the node as a service" component installs it, or
+`shekyl-cli service daemon install` from an elevated PowerShell
+(`docs/USER_GUIDE.md`, "Background operation"). The shipped systemd unit is the template
 `contrib/packaging/linux/shekyld@.service`, one instance per network,
 with `shekyl.slice` beside it. The `.deb` and the `.rpm` install both,
 create the `shekyl` system account the unit runs as and `/etc/shekyl`,
@@ -403,6 +407,14 @@ seconds.
 service until the next boot; remove its plist from `/Library/LaunchDaemons`
 to keep it stopped.
 
+The archive also carries the RPC tunnel's service,
+`sudo ./launchd/shekyl-rpc-tunnel-install <network>`, which lets this
+computer's programs use a node on another. It runs as its own hidden
+account, `_shekyl-tunnel`, which cannot read a node's files. On Windows
+`shekyl-cli service tunnel install` does the same. Both are in
+`docs/USER_GUIDE.md`, "RPC Tunnel". The tunnel's macOS installer and the
+node's share one lock, so one of them runs at a time.
+
 A staking wallet keeps its stake running only while it is open: its scan,
 serving, bond post and claims stop when it closes. On Linux the packages
 install a per-user unit, `shekyl-wallet-rpc@.service` in
@@ -490,12 +502,11 @@ support. `README.md`, "Cross Compiling", covers `cargo xtask dist --host
   port answer only `application/json` requests addressed to an IP address
   or `localhost`, so a web page in your browser cannot drive them or read
   their answers.
-- Until the RPC tunnel runs as a service on Windows and macOS (RT-W14), it
-  runs as the user who starts it there. Do not run it under the same
-  account as a node: it could read that account's files, the node's
-  console key among them. On Windows its loopback port is open to every
-  program on the computer, every user's included, so enroll it for the
-  fewest grants its programs need (`docs/USER_GUIDE.md`, "RPC Tunnel").
+- Run the RPC tunnel as its service, not under the same account as a node:
+  there it could read that account's files, the node's console key among
+  them. Its loopback port is open to every program on the computer, every
+  user's included, so enroll it for the fewest grants its programs need
+  (`docs/USER_GUIDE.md`, "RPC Tunnel").
 - On macOS, if you encounter refresh/runtime instability, try `--max-concurrency 1`.
 - Keep daemon and wallet versions from the same build.
 - A service keeps its chain at the platform's data home: `/var/lib/shekyl/<network>` on

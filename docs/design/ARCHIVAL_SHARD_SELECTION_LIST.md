@@ -374,8 +374,8 @@ challenge/organic (`SF-D7`).
    the GUI no longer calls this method itself; its Shards page draws from
    the wallet contract's `get_shard_view` (`wallet_rpc.yaml` 0.11.0),
    which forwards `shard_id` to the wallet's daemon and maps the daemon's
-   refusals to `SHARD_STILL_OPEN` / `SHARD_UNAVAILABLE` /
-   `SHARD_VIEW_NOT_OFFERED`. `list_shards` (item 1's projection) is
+   refusals to `SHARD_STILL_OPEN` / `SHARD_NOT_FINAL` / `SHARD_NO_HOLDER` /
+   `SHARD_UNAVAILABLE` / `SHARD_VIEW_NOT_OFFERED` / `SHARD_VIEW_BUSY`. `list_shards` (item 1's projection) is
    unchanged: still the GUI's own daemon read, still no bodies.
 3. **Client-side shuffle** of equal join-profit bands (per-process RNG; not
    consensus).

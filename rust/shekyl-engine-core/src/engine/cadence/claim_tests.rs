@@ -502,3 +502,68 @@ async fn a_claimant_completed_this_close_is_not_evaluated_again() {
     );
     assert_eq!(s.evaluated_at_epoch, Some(settled));
 }
+
+/// **A bond with no settled epoch has nothing to claim, so nothing is
+/// behind.** The stake a first bond spends leaves its persona with no output
+/// to back a claim until its change is spendable. A fire that asked for the
+/// backing first counted that as a fault, and on the third one told a new
+/// staker their epochs were unclaimed before any had settled. The tree has
+/// ingested the daemon's tip, so nothing but the missing backing stands
+/// between the old order and its fault. Red edit: take the epochs after the
+/// backing in `anchor_claim`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
+    use crate::engine::emission_claim::test_fixtures::source_at_count;
+    use crate::engine::test_support::{
+        make_synthetic_block, serve_persona, staker_engine, test_block_hash_at, test_block_link,
+        TestDaemon, DEFAULT_TEST_SEED,
+    };
+    /// Past the reference anchor's age, far inside the first epoch.
+    const CHAIN_COUNT: u64 = 40;
+
+    let (_tmp, engine) = staker_engine(3, 71).await;
+    serve_persona(&engine, 3).await;
+    for height in 0..CHAIN_COUNT {
+        engine
+            .curve_tree
+            .ingest(
+                test_block_link(shekyl_types::BlockHeight::from_raw(height)),
+                Arc::new(Vec::new()),
+            )
+            .await
+            .expect("ingest an empty block");
+    }
+    let daemon = TestDaemon::with_seed_and_chain(
+        DEFAULT_TEST_SEED,
+        (0..CHAIN_COUNT)
+            .map(|h| make_synthetic_block(h, test_block_hash_at(h.saturating_sub(1))))
+            .collect(),
+    );
+    daemon.set_claim_source(&source_at_count(CHAIN_COUNT, Vec::new(), Vec::new()));
+    let arc = Arc::new(RwLock::new(engine.replace_daemon(daemon)));
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::clone(&alarms),
+        state: Arc::clone(&state),
+    };
+    for _ in 0..CLAIM_FAULT_ALARM_THRESHOLD {
+        leg.fire(CHAIN_COUNT - 1).await;
+    }
+
+    let board = alarms.board();
+    let row = board.condition(AlarmCondition::EpochClaim);
+    assert_eq!(
+        row.live().map(shekyl_operator_alarm::RaisedAlarm::alarm),
+        None,
+        "no epoch has settled, so none is unclaimed"
+    );
+    assert_eq!(
+        row.arming(),
+        shekyl_operator_alarm::Arming::Armed,
+        "the claims were checked and are current, not merely unreported"
+    );
+    assert_eq!(state.lock().expect("state").evaluated_at_epoch, Some(0));
+}

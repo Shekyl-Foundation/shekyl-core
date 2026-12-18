@@ -1587,6 +1587,60 @@ async fn prefix_over_an_unfrozen_store_is_empty_and_still_acquires() {
     );
 }
 
+/// Reports that the persona has no connected bond, over a real store.
+struct NoBondPinner {
+    store: Arc<LeafStore>,
+}
+
+impl ServeSetPinner for NoBondPinner {
+    reads_its_store!();
+
+    async fn pin_serve_set(&self) -> Result<PinReport, String> {
+        Ok(PinReport {
+            set: ReportedSet::NoBond,
+            as_of_height: BlockHeight::from_raw(7),
+            store: identity_of(&self.store),
+        })
+    }
+}
+
+/// No bond is its own obligation: a witness a host can hold and refresh,
+/// owing nothing, and not a market bond's empty list. The bond that is mined
+/// later replaces it at the next refresh, in the same store.
+#[tokio::test]
+async fn a_persona_with_no_bond_owes_nothing_and_is_not_an_empty_list() {
+    let store = Arc::new(LeafStore::open_ephemeral().expect("open store"));
+    let pinner = NoBondPinner {
+        store: Arc::clone(&store),
+    };
+    let pinned = PinnedServeSet::acquire(&pinner)
+        .await
+        .expect("no bond is a state, not a fault");
+    let set = pinned.serve_set();
+    assert_eq!(set.obligation(), ServeObligation::NoBond);
+    assert!(set.is_empty());
+    assert_eq!(set.shard_ids(), None, "there is no record to list from");
+    assert_eq!(set.complete_tree_frozen_count(), None);
+    assert!(!set.contains(0));
+    assert_eq!(set.as_of_height(), BlockHeight::from_raw(7));
+    assert!(matches!(
+        pinned
+            .staleness(&pinner, StalenessBound::blocks(64))
+            .await
+            .expect("read"),
+        Staleness::Current { .. }
+    ));
+
+    let mined = pinned
+        .refreshed(&PrefixPinner { store })
+        .await
+        .expect("the bond is mined");
+    assert_eq!(
+        mined.serve_set().obligation(),
+        ServeObligation::CompleteTreePrefix { frozen_count: 0 }
+    );
+}
+
 /// A prefix report that overstates the store's freeze cursor is the
 /// dangerous coverage lie — claiming shards the store has not frozen —
 /// and is refused. A stale-low snapshot (understating the cursor) is

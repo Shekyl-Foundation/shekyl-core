@@ -323,10 +323,19 @@ pub fn final_close_height<'id, V: ChainView<'id>>(
         return Ok(None);
     }
     let closed_at = shard_close_height(view, shard, at)?;
-    Ok(closed_at
-        .checked_add(reorg_cap)
+    Ok(final_from(closed_at, reorg_cap)
         .is_some_and(|final_from| final_from <= at)
         .then_some(closed_at))
+}
+
+/// The first height a shard that closed at `closed_at` is final as of:
+/// [`closed_and_final`]'s *final* operand, stated forward, so a reader that
+/// tells a person when a closed shard becomes final never adds the cap
+/// itself. `None` when the cap carries the close past `u64::MAX`: that
+/// shard is final at no representable height.
+#[must_use]
+pub fn final_from(closed_at: BlockHeight, reorg_cap: BlockCount) -> Option<BlockHeight> {
+    closed_at.checked_add(reorg_cap)
 }
 
 /// The as-of-`E` snapshot: the operands [`epoch_close_compute`] folds

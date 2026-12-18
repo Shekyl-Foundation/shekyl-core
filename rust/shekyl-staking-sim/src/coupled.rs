@@ -8,7 +8,7 @@
 use crate::agent::CarryShape;
 use crate::budget_throttle::COVERED_BAR;
 use crate::market_bond::{IndexedBonds, MarketBond};
-use crate::market_entry::{EntryPolicy, Wallet};
+use crate::market_entry::{EntryPolicy, Timing, Wallet};
 use crate::model::{World, BOND_FLOOR};
 use crate::reward::RewardEval;
 use crate::rng::SplitMix64;
@@ -44,6 +44,16 @@ const SEEDS: [u64; 3] = [0x5EED_1234, 0x1111_1111, 0x2222_2222];
 struct Market {
     bond: MarketBond,
     entry: EntryPolicy,
+    timing: Timing,
+    full_start: FullStart,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FullStart {
+    #[default]
+    Random,
+    Policy,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -78,7 +88,7 @@ impl Snapshot {
         match entry {
             EntryPolicy::ValueRanked => self.closures_per_epoch / self.closed_shards as f64,
             // A fixed list would silently shrink each time a sampled slot rotated.
-            EntryPolicy::NamedList | EntryPolicy::Wallet => 0.,
+            _ => 0.,
         }
     }
 
@@ -220,6 +230,8 @@ pub(crate) fn entry_price(
 pub(crate) struct Observer<'a> {
     y: &'a Snapshot,
     market: Market,
+    initial_posts: Option<usize>,
+    initial_shared_shards: Option<usize>,
     new_posts: Option<usize>,
     paid_collateral: f64,
     collateral_by_band: [f64; 3],
@@ -241,6 +253,8 @@ impl<'a> Observer<'a> {
         Self {
             y,
             market,
+            initial_posts: None,
+            initial_shared_shards: None,
             new_posts: None,
             paid_collateral: 0.,
             collateral_by_band: [0.; 3],
@@ -258,7 +272,13 @@ impl<'a> Observer<'a> {
             depth_samples: [0; 5],
         }
     }
-    pub(crate) fn initialize(&mut self, world: &mut World, cfg: &SimConfig, rng: &mut SplitMix64) {
+    pub(crate) fn initialize(
+        &mut self,
+        world: &mut World,
+        cfg: &SimConfig,
+        rng: &mut SplitMix64,
+        rp: &crate::reward::RewardParams,
+    ) {
         self.offset = rng.unit();
         self.restore_sample_depth(world, cfg, 0);
         if self.market.entry != EntryPolicy::ValueRanked {
@@ -270,8 +290,12 @@ impl<'a> Observer<'a> {
                 .iter()
                 .map(|s| (self.y.ordinal(s.age) < priced).then_some(0))
                 .collect();
-            let draw_seed = (self.market.entry == EntryPolicy::Wallet).then_some(cfg.seed);
-            world.wallet = Some(Wallet::new(served, draw_seed));
+            world.wallet = Some(Wallet::new(
+                served,
+                self.market.entry,
+                self.market.timing,
+                cfg.seed,
+            ));
         }
         // Consume identical draws on both starts. Incumbents have feasible
         // live portfolios and a residual lock before the first response.
@@ -282,7 +306,7 @@ impl<'a> Observer<'a> {
             let n = actor
                 .storage_capacity
                 .min((actor.capital / BOND_FLOOR).floor() as usize);
-            if world.active[a] {
+            if world.active[a] && self.market.full_start == FullStart::Random {
                 let eligible = slots.iter().copied().filter(|&s| {
                     world
                         .wallet
@@ -304,6 +328,29 @@ impl<'a> Observer<'a> {
                 &world.holdings,
                 cfg.n_shard,
             ));
+        }
+        if self.market.full_start == FullStart::Policy && cfg.init_active_frac == 1. {
+            // One founding cohort before the initial close. No inherited
+            // floor posts or fabricated payout history for a pure index.
+            let empty = crate::reward::evaluate(world, rp, 1.);
+            let mut setup = SplitMix64::new(cfg.seed ^ u64::from_le_bytes(*b"ABSstart"));
+            crate::agent::run_epoch(
+                world,
+                entry_price(world, rp, &empty),
+                &cfg.agent_params(),
+                cfg.age_weight,
+                &mut setup,
+            );
+            let wallet = world.wallet.as_mut().expect("fixed-list policy");
+            self.initial_posts = Some(std::mem::take(&mut wallet.new_posts));
+            // Count a shard once per unordered pair of founding holders.
+            self.initial_shared_shards = Some(
+                world
+                    .replication()
+                    .into_iter()
+                    .map(|n| n * n.saturating_sub(1) / 2)
+                    .sum(),
+            );
         }
     }
 
@@ -373,6 +420,8 @@ impl<'a> Observer<'a> {
 struct Read {
     seed: u64,
     start_full: bool,
+    initial_posts: Option<usize>,
+    initial_shared_shards: Option<usize>,
     /// Fixed-list posts since initialization. The rolling policy has no post events.
     new_posts: Option<usize>,
     settled: bool,
@@ -517,6 +566,8 @@ fn population(
     Read {
         seed,
         start_full: full,
+        initial_posts: o.initial_posts,
+        initial_shared_shards: o.initial_shared_shards,
         new_posts: o.new_posts,
         settled: !o.at_ceiling
             && drift <= 0.02
@@ -721,10 +772,13 @@ struct Report<'a> {
     snapshot: &'a Snapshot,
     market_bond: MarketBond,
     entry_policy: EntryPolicy,
+    entry_timing: Timing,
+    full_start: FullStart,
+    population_size: usize,
     verified_priced_shards: u64,
     sample_turnover_per_epoch: f64,
     empty_start_quote_skl: Option<f64>,
-    incumbent_bond_skl: f64,
+    incumbent_bond_skl: Option<f64>,
     coverage_population: &'static str,
     real_purse: f64,
     sample_purse: f64,
@@ -744,10 +798,16 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
         snapshot: y,
         market_bond: market.bond,
         entry_policy: market.entry,
+        entry_timing: market.timing,
+        full_start: market.full_start,
+        population_size: baseline().n_actors,
         sample_turnover_per_epoch: y.epoch_aging(market.entry),
         verified_priced_shards: y.priced_shards(y.year * table().blocks_per_year - 1),
         empty_start_quote_skl: market.bond.quote(0),
-        incumbent_bond_skl: BOND_FLOOR,
+        incumbent_bond_skl: match market.full_start {
+            FullStart::Random => Some(BOND_FLOOR),
+            FullStart::Policy => market.bond.quote(0),
+        },
         coverage_population: "market holders only",
         real_purse: y.purse(),
         sample_purse: y.per_shard() * baseline().n_shard as f64,
@@ -760,7 +820,7 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
 }
 
 pub(crate) const CELL_USAGE: &str =
-    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet]";
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new] [--timing=sequential|concurrent|staggered] [--full-start=policy|random]";
 
 pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
@@ -788,13 +848,30 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     };
     let mut bond = None;
     let mut entry = None;
+    let mut timing = None;
+    let mut full_start = None;
     for arg in options {
         if arg.starts_with("--bond=") && bond.is_none() {
             let purse = crate::reward::purse_atomic(y.per_shard() * baseline().n_shard as f64);
             bond = Some(MarketBond::parse(arg, purse)?);
+        } else if arg.starts_with("--timing=") && timing.is_none() {
+            timing = Some(match arg.as_str() {
+                "--timing=sequential" => Timing::Sequential,
+                "--timing=concurrent" => Timing::Concurrent,
+                "--timing=staggered" => Timing::Staggered,
+                _ => return Err(CELL_USAGE.into()),
+            });
+        } else if arg.starts_with("--full-start=") && full_start.is_none() {
+            full_start = Some(match arg.as_str() {
+                "--full-start=random" => FullStart::Random,
+                "--full-start=policy" => FullStart::Policy,
+                _ => return Err(CELL_USAGE.into()),
+            });
         } else if entry.is_none() {
             entry = Some(match arg.as_str() {
                 "--entry=wallet" => EntryPolicy::Wallet,
+                "--entry=wallet-squared" => EntryPolicy::WalletSquared,
+                "--entry=served-plus-new" => EntryPolicy::ServedPlusNew,
                 "--entry=named-list" => EntryPolicy::NamedList,
                 "--entry=value-ranked" => EntryPolicy::ValueRanked,
                 _ => return Err(CELL_USAGE.into()),
@@ -803,9 +880,19 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
             return Err(CELL_USAGE.into());
         }
     }
+    let entry = entry.unwrap_or_default();
+    if entry == EntryPolicy::ValueRanked && (timing.is_some() || full_start.is_some()) {
+        return Err("timing and full-start options require a fixed-list entry policy".into());
+    }
     let market = Market {
         bond: bond.unwrap_or_default(),
-        entry: entry.unwrap_or_default(),
+        entry,
+        timing: timing.unwrap_or_default(),
+        full_start: full_start.unwrap_or(if entry == EntryPolicy::ValueRanked {
+            FullStart::Random
+        } else {
+            FullStart::Policy
+        }),
     };
     let fraction;
     let costs = match extra {
@@ -942,6 +1029,45 @@ mod tests {
     }
 
     #[test]
+    fn policy_start_cannot_seed_a_pure_index_with_inherited_bonds() {
+        let args = [
+            "A-honest",
+            "inherited",
+            "as-built",
+            "10",
+            "2",
+            "0",
+            "--entry=served-plus-new",
+            "--timing=concurrent",
+            "--bond=indexed:1",
+        ]
+        .map(String::from);
+        let j: serde_json::Value = serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+        assert_eq!(j["full_start"], "policy");
+        assert_eq!(j.get("incumbent_bond_skl"), Some(&serde_json::Value::Null));
+        assert_eq!(j["entry_timing"], "concurrent");
+        let reads = j["capital"]["costs"][0]["reads"].as_array().unwrap();
+        assert_eq!(reads.len(), 2 * SEEDS.len());
+        for pair in reads.chunks_exact(2) {
+            assert_eq!(pair[1]["initial_posts"], 0);
+            for r in pair {
+                assert_eq!(r["new_posts"], 0);
+                assert_eq!(r["bonded_actors"], 0.);
+            }
+        }
+        for invalid in [
+            "--timing=concurrent",
+            "--entry=value-ranked",
+            "--timing=unknown",
+            "--full-start=bad",
+        ] {
+            let mut bad = args.clone();
+            bad[6] = invalid.into();
+            assert!(selected_report(&bad).is_err());
+        }
+    }
+
+    #[test]
     fn selected_wallet_cell_prices_zero_server_rows_and_rejects_ambiguous_options() {
         let mut args = [
             "A-honest",
@@ -968,6 +1094,9 @@ mod tests {
             .iter()
             .all(|read| read["bonded_actors"].as_f64().unwrap() > 0.));
         for pair in reads.chunks_exact(2) {
+            assert_eq!(pair[0].get("initial_posts"), Some(&serde_json::Value::Null));
+            assert_eq!(pair[1]["initial_posts"], baseline().n_actors);
+            assert!(pair[1]["initial_shared_shards"].as_u64().unwrap() > 0);
             assert_eq!(pair[0]["new_posts"], baseline().n_actors);
             assert_eq!(pair[1]["new_posts"], 0);
         }

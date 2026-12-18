@@ -394,7 +394,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     scenario
         .reopen(|path| {
             use shekyl_daemon_rpc::reads::{archival_claim_show, shard_coverage};
-            use shekyl_rpc_types::kinds::{Height, Integer};
+            use shekyl_rpc_types::kinds::{Count, Height, Integer};
             use shekyl_rpc_types::nullable::Nullable;
             use shekyl_rpc_types::wire::archival::{ClaimBond, ClaimShard, Credit, PersonaQuery};
             let store = std::sync::Arc::new(crate::test_support::open_store_under(
@@ -488,7 +488,11 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 .expect("the closed shard is listed");
             assert_eq!(listed.bonded_count.0, 1);
             assert_eq!(listed.freeze_height.0, closed.close_height.to_raw());
-            assert_eq!(listed.served_count.0, result.r_market_by_shard[0]);
+            assert_eq!(
+                listed.served_count.0,
+                Some(Count(result.r_market_by_shard[0]))
+            );
+            assert!(coverage.unfinal.is_empty());
             drop(facts);
             drop(store);
         })

@@ -109,8 +109,27 @@ pub struct ShardClose {
     pub hash: BlockHash,
 }
 
+/// Where a closed shard stands against the reorg cap, at the tip the facts
+/// were read at. The chain can still undo the close of a shard that is not
+/// final, so no bond names it and no holder owes its body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShardFinality {
+    /// The first height the shard is final as of.
+    pub final_height: BlockHeight,
+    /// The tip, in the same snapshot.
+    pub tip: BlockHeight,
+}
+
+impl ShardFinality {
+    /// Whether the shard is final at the tip.
+    #[must_use]
+    pub fn is_final(&self) -> bool {
+        self.final_height <= self.tip
+    }
+}
+
 /// A shard the skeleton says is closed: what its body must hold, where it
-/// sits, and what closed it.
+/// sits, what closed it, and whether that close is final.
 #[derive(Clone, Debug)]
 pub struct ClosedShard {
     /// The rows the body is checked against, as the fetch client takes
@@ -118,6 +137,7 @@ pub struct ClosedShard {
     pub expected: ExpectedShard,
     pub span: BlockSpan,
     pub close: ShardClose,
+    pub finality: ShardFinality,
 }
 
 /// What the skeleton says about a shard id.

@@ -36,8 +36,8 @@ use shekyl_archival_retention::{
     claim_window_floor, whole_record_last_served, ShardClose, ShardCoverageIn,
 };
 use shekyl_chain_rules::{
-    emission_epoch_facts, release_last_served, seed_height, shard_close, AtHeight, ChainView,
-    Claimable, ClosedUniverse, EpochFloor, Pricing, SettlementSchedule,
+    emission_epoch_facts, final_from, release_last_served, seed_height, shard_close, AtHeight,
+    ChainView, Claimable, ClosedUniverse, EpochFloor, Pricing, SettlementSchedule,
 };
 use shekyl_chain_store::store::{
     AltCannot, AltChain, ArchivalGood, AtIndex, ReadSnapshot, SnapshotView, StoreCannot, StoreError,
@@ -58,7 +58,7 @@ use crate::info_facts::PoolScope;
 use crate::read_facts::{
     AltChainFacts, BlockRead, BlocksAt, ChainReadFacts, ClaimSource, ClaimantBond, CoinbaseRange,
     CoinbaseSum, CurveTreeFacts, ListedTx, PowAnswer, PowDecline, PowSeed, ShardCoverage, SpentAt,
-    TransactionsAt,
+    TransactionsAt, UnfinalShard,
 };
 
 /// The tree after the block at `after`: the store's state at `after + 1`.
@@ -206,16 +206,18 @@ impl SlashGather {
     }
 
     /// `r_market` for `shard` at the written epoch, through the pricing
-    /// floor captured at [`Self::read`]. Before any pass there is no epoch
-    /// to read, and the served count is zero.
-    fn served(&self, view: &SnapshotView<'_>, shard: ShardId) -> Result<u64, FactsFault> {
+    /// floor captured at [`Self::read`]. `None` when there is no row: no
+    /// pass has run, or the last one ran before the shard was final. The
+    /// pass writes a row for every final shard, a zero one included, so an
+    /// absent row is an unpriced shard and never a count of nobody.
+    fn served(&self, view: &SnapshotView<'_>, shard: ShardId) -> Result<Option<u64>, FactsFault> {
         let Some(epoch) = self.written else {
-            return Ok(0);
+            return Ok(None);
         };
         Ok(view
             .r_market(shard, epoch, self.pricing)
             .map_err(store_fault)?
-            .map_or(0, shekyl_types::archival::RMarket::to_raw))
+            .map(shekyl_types::archival::RMarket::to_raw))
     }
 
     fn epoch(&self) -> SettlementEpoch {
@@ -700,6 +702,26 @@ impl ChainReadFacts for StoreFacts {
                 freeze_height: closed.to_raw(),
             });
         }
+        // The closed shards past the final ones. A shard's close is found the
+        // way the final rows' are, over the universe closed at the tip.
+        let closed = ClosedUniverse::before(&view, at).map_err(derivation_fault)?;
+        let mut unfinal = Vec::new();
+        for k in count..closed.count().get() {
+            let shard = ShardId::from_raw(k);
+            let ShardClose::ClosedAt(closed_at) =
+                shard_close(&view, shard, &closed).map_err(derivation_fault)?
+            else {
+                tracing::error!(shard = k, "a shard below the closed count reads open");
+                return Err(FactsFault::Inconsistent);
+            };
+            let final_from =
+                final_from(closed_at, rule_set.reorg_cap()).ok_or(FactsFault::Inconsistent)?;
+            unfinal.push(UnfinalShard {
+                shard,
+                closed_at,
+                final_from,
+            });
+        }
         let leaf_count = match view.leaf_count_at(at).map_err(store_fault)? {
             AtHeight::Recorded(n) => n,
             AtHeight::AboveTip => return Err(FactsFault::Inconsistent),
@@ -711,6 +733,7 @@ impl ChainReadFacts for StoreFacts {
             budget: gather.budget,
             sigma_work_milli: gather.sigma_work_milli,
             shards,
+            unfinal,
         })
     }
 }

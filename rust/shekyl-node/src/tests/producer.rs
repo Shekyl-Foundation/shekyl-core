@@ -8,9 +8,10 @@
 //! `shard_fetch` answers with and without a Tor.
 
 use shekyl_daemon_config::sections::{Socks, Tor};
-use shekyl_daemon_rpc::shard_view::{codes, shard_fetch};
+use shekyl_daemon_rpc::shard_view::shard_fetch;
 use shekyl_rpc_types::errors::ErrorClass;
 use shekyl_rpc_types::kinds::Integer;
+use shekyl_rpc_types::shard_refusal::codes;
 use shekyl_rpc_types::wire::archival::ShardId;
 
 use super::*;

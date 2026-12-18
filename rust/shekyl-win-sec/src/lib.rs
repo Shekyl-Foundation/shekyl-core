@@ -77,6 +77,8 @@ mod file;
 #[cfg(windows)]
 pub mod install;
 #[cfg(windows)]
+mod listed_pipe;
+#[cfg(windows)]
 mod peer;
 #[cfg(windows)]
 mod pipe;
@@ -115,6 +117,8 @@ pub use disk::free_bytes_available;
 pub use file::{create_owner_only_dir, create_owner_only_file, FileCreateError};
 #[cfg(all(windows, feature = "test-utils"))]
 pub use file::{file_owner_for_testing, file_sddl_for_testing};
+#[cfg(windows)]
+pub use listed_pipe::ListedPipeListener;
 #[cfg(all(windows, feature = "test-utils"))]
 pub use peer::label_from_sacl_for_testing;
 #[cfg(windows)]

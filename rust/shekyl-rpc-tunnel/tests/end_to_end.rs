@@ -566,10 +566,11 @@ fn enroll_dial_call_revoke_and_a_refused_call_after() {
     };
     if let Some(refused) = refused {
         assert!(
-            refused.starts_with("The node revoked this client's enrollment.")
+            refused.starts_with("The node revoked this tunnel's enrollment.")
                 && refused.contains(&fingerprint)
                 && refused.contains("rpc client add")
-                && refused.contains("wallet"),
+                && refused.contains("--ceiling")
+                && !refused.contains("wallet"),
             "{refused}"
         );
     }
@@ -585,13 +586,13 @@ fn enroll_dial_call_revoke_and_a_refused_call_after() {
     assert!(
         tunnel_run
             .stderr()
-            .contains("The node revoked this client's enrollment."),
+            .contains("The node revoked this tunnel's enrollment."),
         "{}",
         tunnel_run.stderr()
     );
     let log = std::fs::read_to_string(dir.path().join("tunnel.log")).unwrap_or_default();
     assert!(
-        log.contains("The node revoked this client's enrollment."),
+        log.contains("The node revoked this tunnel's enrollment."),
         "the tunnel's log names the revocation at its default level: {log}"
     );
     let listed = enroll::run(&cli, &Enroll::ClientList).expect("rpc client list");

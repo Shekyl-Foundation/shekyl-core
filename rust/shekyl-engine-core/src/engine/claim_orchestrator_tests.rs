@@ -422,6 +422,47 @@ mod end_to_end {
             );
         }
 
+        // ── Nothing to claim, and nothing to claim with ─────────────
+        //
+        // A persona with no output to back a claim. With its one settled
+        // epoch already claimed there is nothing to claim, and it says so;
+        // with that epoch open, the missing backing is the refusal.
+        for (claimed, open) in [(vec![2], false), (vec![], true)] {
+            let source = source_at_count(chain_height, claimed, vec![snapshot(2)]);
+            let err = orchestrate_emission_claim(
+                &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
+                stake
+                    .mint_handle(PSlot::from_raw(0))
+                    .await
+                    .expect("slot 0 held"),
+                ClaimAssemblyContext {
+                    stake: &stake,
+                    tree: &tree,
+                    pruning_landed: &pruned,
+                    funding_records: &[],
+                    bond_posts: &bond_posts,
+                    reserved: &reserved,
+                    p_canonical_id: p_id,
+                },
+                estimates,
+                |_| panic!("a refused claim must not reach the block-hash lookup"),
+            )
+            .await
+            .expect_err("no output backs a claim");
+            let nothing_to_claim = matches!(
+                err,
+                ClaimOrchestrationError::Shape(
+                    super::super::super::emission_claim::EmissionClaimError::NoClaimableEpochs
+                )
+            );
+            let no_backing = matches!(err, ClaimOrchestrationError::NoBackingEligible(_));
+            assert_eq!(
+                (nothing_to_claim, no_backing),
+                (!open, open),
+                "an epoch open to claim: {open}; refused as {err:?}"
+            );
+        }
+
         let rpc = ClaimSourceDaemon::synced(canned);
 
         let reply = orchestrate_emission_claim(

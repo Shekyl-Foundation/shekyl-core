@@ -208,8 +208,30 @@ impl<R: WalletChainReader> EngineServeSetPinner<R> {
         shard_ids: &[u64],
         releasable: Vec<u64>,
     ) -> Result<shekyl_p_host::ReportedSet, String> {
-        let shard_ids = shard_ids.to_vec();
+        let outcomes = self.pin_list(shard_ids, releasable).await?;
+        Ok(shekyl_p_host::ReportedSet::ShardList {
+            shard_ids: shard_ids.to_vec(),
+            outcomes,
+        })
+    }
 
+    /// No connected bond: nothing to pin, and what an earlier bond left
+    /// pinned is released as the ledger clears it, as on the list arm.
+    async fn report_no_bond(
+        &self,
+        releasable: Vec<u64>,
+    ) -> Result<shekyl_p_host::ReportedSet, String> {
+        self.pin_list(&[], releasable).await?;
+        Ok(shekyl_p_host::ReportedSet::NoBond)
+    }
+
+    /// Pin `shard_ids` and release `releasable`, returning each pinned
+    /// member's outcome.
+    async fn pin_list(
+        &self,
+        shard_ids: &[u64],
+        releasable: Vec<u64>,
+    ) -> Result<Vec<(u64, shekyl_curve_tree::SegmentPin)>, String> {
         // Erase before the pin is released. A failed erase leaves the pins
         // and the two-epoch clock where they were, so the next refresh
         // tries again. Releasing the pin first would persist that release
@@ -219,7 +241,7 @@ impl<R: WalletChainReader> EngineServeSetPinner<R> {
         self.bodies.erase(releasable.clone()).await?;
         let reply = self
             .curve_tree
-            .pin_serve_set(shard_ids.clone(), releasable.clone())
+            .pin_serve_set(shard_ids.to_vec(), releasable.clone())
             .await
             .map_err(|e| format!("serve-set pin failed: {e:?}"))?;
         self.absent_since
@@ -245,10 +267,7 @@ impl<R: WalletChainReader> EngineServeSetPinner<R> {
                  their bytes"
             );
         }
-        Ok(shekyl_p_host::ReportedSet::ShardList {
-            shard_ids,
-            outcomes: reply.outcomes,
-        })
+        Ok(reply.outcomes)
     }
 }
 
@@ -273,8 +292,8 @@ impl<R: WalletChainReader + Sync> ServeSetPinner for EngineServeSetPinner<R> {
         // operator diagnosing pins that never release should not be sent to
         // the wrong one (rule 82). The refresh itself does **not** fail: the
         // pin half and the host's witness still need to run, for the same
-        // reason a persona with no bond record reports an empty list rather
-        // than failing forever.
+        // reason a persona with no bond record reports that rather than
+        // failing forever.
         // One acquisition, ordered inside: witness, then record, then
         // reconciliation. A failed *record* read is still fatal to the
         // refresh — there is nothing to report a serve set from — but the
@@ -393,11 +412,13 @@ impl<R: WalletChainReader + Sync> ServeSetPinner for EngineServeSetPinner<R> {
         //
         // **Owing nothing.** No connected record is not an error — a
         // persona with no bond owes nothing and pins nothing. Reported as
-        // the empty list so the host's witness still describes reality
-        // (and its staleness clock still advances) rather than the
-        // refresh failing forever on a wallet that simply has not bonded
-        // yet. A `ShardSetCompact` record with an empty list is the same
-        // statement, made by a record that exists.
+        // `NoBond` so the host's witness still describes reality (and its
+        // staleness clock still advances) rather than the refresh failing
+        // forever on a wallet that simply has not bonded yet. A
+        // `ShardSetCompact` record with an empty list owes nothing either,
+        // but it is a market bond: reporting no bond as that list had a
+        // complete-tree staker read as a market one until its bond was
+        // mined.
         //
         // **Owing everything, in the same bytes.** `CompleteTree` carries
         // no shard list *by wire rule* —
@@ -451,7 +472,7 @@ impl<R: WalletChainReader + Sync> ServeSetPinner for EngineServeSetPinner<R> {
                         .await?
                 }
             },
-            None => self.report_list(&[], releasable).await?,
+            None => self.report_no_bond(releasable).await?,
         };
 
         Ok(PinReport {
@@ -496,4 +517,4 @@ impl<R: WalletChainReader> EngineServeSetPinner<R> {
 
 #[cfg(test)]
 #[path = "serve_set_source_tests.rs"]
-mod tests;
+pub(super) mod tests;

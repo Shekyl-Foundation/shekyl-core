@@ -65,6 +65,8 @@ pub struct ServeSet {
 /// [`ServeObligation`] does not mint a [`ServeSet`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SetDerivation {
+    /// No connected bond record: no obligation of either shape.
+    NoBond,
     /// Explicit holdings: the record's shard list, in the record's order.
     ShardList(Vec<u64>),
     /// The whole frozen corpus, as a structural prefix (`COMPLETETREE_
@@ -84,6 +86,10 @@ enum SetDerivation {
 /// [`ServeSet::complete_tree_frozen_count`] Options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeObligation<'a> {
+    /// The persona has no connected bond, so it is obligated to nothing.
+    /// Not an empty [`Self::ShardList`]: that is a bond whose record holds
+    /// no shard.
+    NoBond,
     /// Explicit holdings, in the record's own order.
     ShardList(&'a [u64]),
     /// The whole frozen corpus as `[0, frozen_count)`.
@@ -94,6 +100,15 @@ pub enum ServeObligation<'a> {
 }
 
 impl ServeSet {
+    /// Build the set of a persona with no connected bond. Crate-private for
+    /// the same reason as [`Self::reported`].
+    pub(crate) fn reported_no_bond(as_of_height: BlockHeight) -> Self {
+        Self {
+            derivation: SetDerivation::NoBond,
+            as_of_height,
+        }
+    }
+
     /// Build the list-arm set the pinner reported. Crate-private on purpose:
     /// see the type doc — a serving host does not get to name its own
     /// obligations, and the only path to a `ServeSet` runs through
@@ -114,12 +129,13 @@ impl ServeSet {
         }
     }
 
-    /// The obligation's shape — the one match site for the two arms.
+    /// The obligation's shape — the one match site for the arms.
     ///
     /// A view, not a constructor: see [`ServeObligation`].
     #[must_use]
     pub fn obligation(&self) -> ServeObligation<'_> {
         match &self.derivation {
+            SetDerivation::NoBond => ServeObligation::NoBond,
             SetDerivation::ShardList(shard_ids) => ServeObligation::ShardList(shard_ids),
             SetDerivation::CompleteTreePrefix { frozen_count } => {
                 ServeObligation::CompleteTreePrefix {
@@ -130,7 +146,8 @@ impl ServeSet {
     }
 
     /// The bonded shard ids, in the record's own order — `None` for the
-    /// CompleteTree prefix arm, which has no list to return.
+    /// CompleteTree prefix arm, which has no list to return, and for a
+    /// persona with no bond, which has no record to list from.
     ///
     /// Deliberately not an empty slice for the prefix arm: an empty list and
     /// a whole-corpus obligation are this arc's two-empties hazard (the
@@ -145,11 +162,11 @@ impl ServeSet {
     pub fn shard_ids(&self) -> Option<&[u64]> {
         match self.obligation() {
             ServeObligation::ShardList(shard_ids) => Some(shard_ids),
-            ServeObligation::CompleteTreePrefix { .. } => None,
+            ServeObligation::NoBond | ServeObligation::CompleteTreePrefix { .. } => None,
         }
     }
 
-    /// The frozen-prefix length — `None` for the shard-list arm.
+    /// The frozen-prefix length — `None` for every other arm.
     ///
     /// Prefer [`Self::obligation`] when the caller needs to know *which*
     /// arm it is looking at. This getter is the prefix arm's cursor, not
@@ -157,7 +174,7 @@ impl ServeSet {
     #[must_use]
     pub fn complete_tree_frozen_count(&self) -> Option<u64> {
         match self.obligation() {
-            ServeObligation::ShardList(_) => None,
+            ServeObligation::NoBond | ServeObligation::ShardList(_) => None,
             ServeObligation::CompleteTreePrefix { frozen_count } => Some(frozen_count),
         }
     }
@@ -177,6 +194,7 @@ impl ServeSet {
     #[must_use]
     pub fn contains(&self, shard_id: u64) -> bool {
         match self.obligation() {
+            ServeObligation::NoBond => false,
             ServeObligation::ShardList(shard_ids) => shard_ids.contains(&shard_id),
             ServeObligation::CompleteTreePrefix { frozen_count } => shard_id < frozen_count,
         }
@@ -188,11 +206,12 @@ impl ServeSet {
         self.as_of_height
     }
 
-    /// Whether this obligation is empty: an empty list, or a prefix over a
-    /// store that has frozen nothing yet.
+    /// Whether nothing is owed now: no bond, an empty list, or a prefix over
+    /// a store that has frozen nothing yet.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         match self.obligation() {
+            ServeObligation::NoBond => true,
             ServeObligation::ShardList(shard_ids) => shard_ids.is_empty(),
             ServeObligation::CompleteTreePrefix { frozen_count } => frozen_count == 0,
         }

@@ -175,6 +175,17 @@ pub struct ShardCoverage {
     pub sigma_work_milli: Option<u64>,
     /// One row per closed and final shard, in shard order.
     pub shards: Vec<ShardCoverageIn>,
+    /// The closed shards that are not final, in shard order.
+    pub unfinal: Vec<UnfinalShard>,
+}
+
+/// A closed shard the chain can still reopen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnfinalShard {
+    pub shard: ShardId,
+    pub closed_at: BlockHeight,
+    /// The first height the shard is final as of.
+    pub final_from: BlockHeight,
 }
 
 /// One listed transaction of a block: its hash as the block lists it, and

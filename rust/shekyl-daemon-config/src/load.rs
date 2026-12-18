@@ -287,6 +287,49 @@ pub fn load_table(
     cli: Cli,
     platform: &Platform,
 ) -> Result<TableLoaded, Vec<Diagnostic>> {
+    let root = || paths::root(platform, RunMode::User, "config-file");
+    load_table_under(table, binary, cli, root, file::open)
+}
+
+/// [`load_table`] for a program a service manager runs from a directory of
+/// its own (the tunnel's Windows service): its default file is in `home`,
+/// and one the service cannot read is refused with the folder's remedy, as
+/// the daemon's is (`config.file.service-unreadable`).
+///
+/// # Errors
+///
+/// As [`load_table`].
+pub fn load_service_table(
+    table: &Table,
+    binary: &str,
+    cli: Cli,
+    home: &Path,
+) -> Result<TableLoaded, Vec<Diagnostic>> {
+    let open = |path: &Path, named: bool| {
+        if named {
+            file::open(path, named)
+        } else {
+            file::open_service_default(path)
+        }
+    };
+    load_table_under(table, binary, cli, || Ok(home.to_path_buf()), open)
+}
+
+/// The name of `binary`'s default file for `network`, in its root.
+#[must_use]
+pub fn table_file_name(binary: &str, network: Network) -> String {
+    format!("{binary}-{}.toml", network.name())
+}
+
+/// The one load behind [`load_table`] and [`load_service_table`]: `root` is
+/// read only for the default file, and `open` opens the file chosen.
+fn load_table_under(
+    table: &Table,
+    binary: &str,
+    cli: Cli,
+    root: impl FnOnce() -> Result<PathBuf, Diagnostic>,
+    open: impl FnOnce(&Path, bool) -> Result<Option<ConfigFile>, Diagnostic>,
+) -> Result<TableLoaded, Vec<Diagnostic>> {
     let network = chosen_network(&cli);
     let choice = match cli.given.iter().find(|g| g.row.name == "config-file") {
         Some(g) => match &g.value {
@@ -294,12 +337,12 @@ pub fn load_table(
             other => unreachable!("config-file is a path, not {other:?}"),
         },
         None => ChosenFile::Default(
-            paths::root(platform, RunMode::User, "config-file")
+            root()
                 .map_err(|d| vec![d])?
-                .join(format!("{binary}-{}.toml", network.name())),
+                .join(table_file_name(binary, network)),
         ),
     };
-    let opened = open_chosen(&choice, DefaultFile::Read, file::open).map_err(|d| vec![d])?;
+    let opened = open_chosen(&choice, DefaultFile::Read, open).map_err(|d| vec![d])?;
     let config_file = choice.fate(opened.is_some());
     let resolved = resolve_opened(table, network, cli, opened.as_ref())?;
     Ok(TableLoaded {

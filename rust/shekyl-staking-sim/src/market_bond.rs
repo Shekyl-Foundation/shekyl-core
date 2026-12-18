@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! ABS §6 market collateral. Only a new posting reads the last closed payout.
-//! Incumbents at a full start bring the shipped flat bond from before the experiment.
+//! Only the historical random incumbents bring the shipped flat bond.
 
 use crate::model::BOND_FLOOR;
 use serde::Serialize;

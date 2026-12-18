@@ -969,10 +969,6 @@ pub(crate) fn run_observed(
     );
     let mut rng = SplitMix64::new(cfg.seed);
     let mut world = build_world(cfg, &mut rng);
-    if let Some(o) = observer.as_deref_mut() {
-        o.initialize(&mut world, cfg, &mut rng);
-    }
-
     let mut rp = RewardParams {
         budget: cfg.budget,
         cap: cfg.cap,
@@ -982,6 +978,9 @@ pub(crate) fn run_observed(
         arm: cfg.reward_arm,
     };
     let ap = cfg.agent_params();
+    if let Some(o) = observer.as_deref_mut() {
+        o.initialize(&mut world, cfg, &mut rng, &rp);
+    }
     let pp = ParticipationParams {
         entry_per_epoch: cfg.entry_per_epoch,
         patience: cfg.participation_patience,

@@ -30,7 +30,7 @@ use shekyl_daemon_rpc::reads::{
 };
 use shekyl_harness_spender::Spender;
 use shekyl_rpc_types::errors::ErrorClass;
-use shekyl_rpc_types::kinds::{Bytes, Height};
+use shekyl_rpc_types::kinds::{Bytes, Height, Integer};
 use shekyl_rpc_types::wire::archival::PersonaQuery;
 use shekyl_rpc_types::wire::block::{BlockSelect, HeaderSelect, PowInput};
 use shekyl_rpc_types::wire::chain::{CoinbaseSumRange, CurveSelect};
@@ -403,6 +403,90 @@ async fn the_coverage_list_of_a_chain_with_no_closed_shard_is_empty() {
     })
     .await;
     s.close().await;
+}
+
+/// `shard_coverage`'s two lists, and the fetch scheduler's facts beside
+/// them, on both sides of a shard's final height. Shard 1's close is the
+/// tip: shard 0 is final and priced, shard 1 is closed and not final. One
+/// block before shard 1's final height nothing has moved; at that height it
+/// crosses to the list of shards a join can hold, with no served count
+/// until a pass prices it. Red edit: list final shards at `tip + 1`, or
+/// answer `0` for a shard no pass has priced.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "connects the hosted shard-fill chain; run by nightly.yml's chain-ingest-ignored job"]
+async fn a_closed_shard_crosses_from_unfinal_to_holdable_at_its_final_height() {
+    use crate::forged_fill;
+    use crate::scenario_shard::{levered_epoch, mine_to, REORG_CAP_BLOCKS};
+    use crate::shard_facts::StoreShardFacts;
+    use shekyl_archival_fetch_sched::{ShardFacts as _, ShardStanding};
+    use shekyl_rpc_types::wire::archival::UnfinalShard;
+    use shekyl_types::ShardId;
+
+    let _lane = crate::test_support::lane_time!();
+    let (mut scenario, mut chain, rules, filled) =
+        forged_fill::connect("rpc-reads-unfinal", levered_epoch(), 2).await;
+    let young = filled.closed[1];
+    let final_height = young.close_height.to_raw() + REORG_CAP_BLOCKS;
+
+    for tip in [young.close_height.to_raw(), final_height - 1, final_height] {
+        mine_to(&mut scenario, &mut chain, BlockHeight::from_raw(tip + 1)).await;
+        scenario
+            .reopen(|path| {
+                let store = Arc::new(open_store_under(
+                    path,
+                    &rules.in_force(BlockHeight::ZERO),
+                    shekyl_chain_store::apply_policy::ApplyPolicy::Full,
+                ));
+                let facts = facts_over(Arc::clone(&store), path, rules);
+                let coverage = shard_coverage(&facts).unwrap_or_else(|_| panic!("coverage"));
+                assert_eq!(coverage.height.0, tip);
+                let mut holdable: Vec<u64> = coverage.shard.iter().map(|row| row.id.0).collect();
+                holdable.sort_unstable();
+                let old = coverage.shard.iter().find(|row| row.id.0 == 0);
+                assert!(
+                    old.expect("shard 0 is final").served_count.0.is_some(),
+                    "a pass has priced shard 0 at tip {tip}: {:?}",
+                    coverage.shard
+                );
+
+                let is_final = tip >= final_height;
+                if is_final {
+                    assert_eq!(holdable, [0, 1], "at tip {tip}");
+                    assert!(coverage.unfinal.is_empty(), "at tip {tip}");
+                    let row = coverage.shard.iter().find(|row| row.id.0 == 1);
+                    assert_eq!(
+                        row.expect("listed").served_count.0,
+                        None,
+                        "no pass has run since shard 1 became final"
+                    );
+                } else {
+                    assert_eq!(holdable, [0], "at tip {tip}");
+                    assert_eq!(
+                        coverage.unfinal,
+                        vec![UnfinalShard {
+                            id: Integer(1),
+                            closing_height: Height(young.close_height.to_raw()),
+                            final_height: Height(final_height),
+                        }],
+                        "at tip {tip}"
+                    );
+                }
+
+                // The fetch's own reading of the same shard agrees.
+                let standing = StoreShardFacts::new(Arc::clone(&store), rules)
+                    .shard(ShardId::from_raw(1))
+                    .expect("the facts read");
+                let ShardStanding::Closed(closed) = standing else {
+                    panic!("shard 1 is closed");
+                };
+                assert_eq!(closed.close.height, young.close_height);
+                assert_eq!(closed.finality.final_height.to_raw(), final_height);
+                assert_eq!(closed.finality.tip.to_raw(), tip);
+                assert_eq!(closed.finality.is_final(), is_final, "at tip {tip}");
+            })
+            .await;
+    }
+    scenario.close().await;
 }
 
 /// After a connect retires a branch, every alternative chain the handler

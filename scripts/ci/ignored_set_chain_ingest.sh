@@ -18,7 +18,8 @@
 # bundle and a produced support bundle, each admitted), Chain L's consumed
 # snapshots rebuilt from genesis (CHAIN_FORGE.md §8), the miner
 # over real RandomX, two service runs past the first seed epoch, a spend
-# read by the wallet and the RPC after its shard was discarded, the
+# read by the wallet and the RPC after its shard was discarded, a closed
+# shard's coverage read either side of its final height, the
 # captured-chain replay under the production proof-of-work boundary, and the
 # measurements (the switch at the genesis cap, the miner's rate, the H19
 # batch cost). An `#[ignore]`d test no scheduled lane runs is a deleted
@@ -86,6 +87,7 @@ subjects=(
   'pool_submit_tests::join_posts_are_accepted_through_the_pools_owner'
   'pool_submit_tests::two_posts_by_one_persona_are_held_and_the_template_selects_one'
   'rpc_store_facts_tests::below_horizon::the_wallet_and_the_rpc_read_a_spend_whose_shard_the_store_discarded'
+  'rpc_store_reads_tests::a_closed_shard_crosses_from_unfinal_to_holdable_at_its_final_height'
   'resident_tests::a_connect_past_the_windows_end_frees_the_previous_epochs_cache'
   'resident_tests::a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap'
   'scenario::scenario_tests::a_chain_mines_under_the_production_pow'
