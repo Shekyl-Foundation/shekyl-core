@@ -509,37 +509,34 @@ struct FrameEntry {
 /// The handoff's sink: keeps each transaction as it verifies, in chain
 /// order.
 ///
-/// A failed attempt leaves a prefix here, and the next attempt streams the
-/// shard again from its first transaction, so an entry is placed at its own
-/// index and everything after it is dropped. An index past the end (a gap)
-/// spoils the body; [`Self::frame`] then refuses it.
+/// An entry reaches a sink only once it has been checked against its
+/// sealed row: the prunable segment against the row's prunable hash, and
+/// the authorizations with their count against the row's authorization
+/// hash, or both empty when the row has none (`shekyl_wire::check_lengths`,
+/// `shekyl_wire::check_components`). Every attempt therefore hands over
+/// the same entry at a given index, and the sink keeps the first and
+/// removes nothing. A failed attempt leaves a prefix that the next attempt
+/// streams again from its first transaction; an attempt the scheduler has
+/// given up on can still deliver the entry it was checking, at any time
+/// after (`PFetchClient::fetch`, cancellation). Either way the entry is one
+/// the sink already holds, or the next one. Each attempt hands its entries
+/// over in order from index 0 and the sink never shrinks, so none arrives
+/// past the end; one that did would leave the body short, and
+/// [`Self::frame`] refuses a short body.
 #[derive(Debug, Default)]
 struct CollectTxs {
-    entries: Mutex<Collected>,
-}
-
-#[derive(Debug, Default)]
-struct Collected {
-    entries: Vec<FrameEntry>,
-    gap: bool,
+    entries: Mutex<Vec<FrameEntry>>,
 }
 
 impl TxSink for CollectTxs {
     fn accept(&self, tx: &VerifiedTx<'_>) {
-        let mut collected = self.entries.lock().expect("handoff sink lock");
-        match usize::try_from(tx.index) {
-            Ok(at) if at <= collected.entries.len() => {
-                if at == 0 {
-                    collected.gap = false;
-                }
-                collected.entries.truncate(at);
-                collected.entries.push(FrameEntry {
-                    pqc_auth_count: tx.pqc_auth_count,
-                    pqc_auths: tx.pqc_auths.to_vec(),
-                    prunable: tx.prunable.to_vec(),
-                });
-            }
-            _ => collected.gap = true,
+        let mut entries = self.entries.lock().expect("handoff sink lock");
+        if usize::try_from(tx.index).is_ok_and(|at| at == entries.len()) {
+            entries.push(FrameEntry {
+                pqc_auth_count: tx.pqc_auth_count,
+                pqc_auths: tx.pqc_auths.to_vec(),
+                prunable: tx.prunable.to_vec(),
+            });
         }
     }
 }
@@ -548,14 +545,12 @@ impl CollectTxs {
     /// The frame of the `tx_count` transactions kept, or `None` when the
     /// sink does not hold exactly those.
     fn frame(&self, tx_count: u64) -> Option<Vec<u8>> {
-        let collected = self.entries.lock().expect("handoff sink lock");
-        let held = u64::try_from(collected.entries.len()).ok()?;
-        if collected.gap || held != tx_count {
+        let entries = self.entries.lock().expect("handoff sink lock");
+        if u64::try_from(entries.len()).ok()? != tx_count {
             return None;
         }
         Some(encode_frame(
-            &collected
-                .entries
+            &entries
                 .iter()
                 .map(|entry| FrameTx {
                     pqc_auth_count: entry.pqc_auth_count,
@@ -632,33 +627,45 @@ mod tests {
     }
 
     /// A failed attempt leaves a prefix and the redial streams the shard
-    /// again from its first transaction: the frame is the redial's, whole.
-    /// Red edit: append in `accept` instead of placing at the index.
+    /// again from its first transaction: the entries already held stay,
+    /// and the redial adds the rest.
     #[test]
-    fn a_redial_replaces_the_failed_attempts_prefix() {
+    fn a_redial_adds_to_the_failed_attempts_prefix() {
         let sink = CollectTxs::default();
-        give(&sink, 0, b"stale-a");
-        give(&sink, 1, b"stale-b");
+        give(&sink, 0, b"a");
+        give(&sink, 1, b"b");
         give(&sink, 0, b"a");
         give(&sink, 1, b"b");
         give(&sink, 2, b"c");
         assert_eq!(sink.frame(3), Some(frame_of(&[b"a", b"b", b"c"])));
     }
 
-    /// A body the sink does not hold whole is refused, never framed short:
-    /// a count other than the verified one, or a gap in the indices.
+    /// An attempt the scheduler gave up on delivers the entry it was
+    /// checking after the redial has collected the whole body: the body
+    /// stands. Red edit: drop what follows a placed entry, as a sink that
+    /// starts over at every index does.
     #[test]
-    fn a_short_or_gapped_body_is_not_framed() {
+    fn a_late_entry_from_an_abandoned_attempt_leaves_the_body_whole() {
+        let sink = CollectTxs::default();
+        for (index, prunable) in [b"a", b"b", b"c"].iter().enumerate() {
+            give(&sink, u64::try_from(index).unwrap(), *prunable);
+        }
+        give(&sink, 1, b"b");
+        give(&sink, 0, b"a");
+        assert_eq!(sink.frame(3), Some(frame_of(&[b"a", b"b", b"c"])));
+    }
+
+    /// A body the sink does not hold whole is refused, never framed short:
+    /// a count other than the verified one, or an entry past the end, which
+    /// the sink does not keep.
+    #[test]
+    fn a_short_body_is_not_framed() {
         let sink = CollectTxs::default();
         give(&sink, 0, b"a");
         assert_eq!(sink.frame(2), None);
         give(&sink, 2, b"c");
-        assert_eq!(sink.frame(1), None, "a gap spoils the body");
-        give(&sink, 0, b"a");
-        assert_eq!(
-            sink.frame(1),
-            Some(frame_of(&[b"a"])),
-            "a redial from the start clears it"
-        );
+        assert_eq!(sink.frame(3), None, "an entry past the end is not kept");
+        give(&sink, 1, b"b");
+        assert_eq!(sink.frame(2), Some(frame_of(&[b"a", b"b"])));
     }
 }
