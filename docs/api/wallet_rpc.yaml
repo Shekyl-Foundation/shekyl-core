@@ -820,7 +820,7 @@ info:
   # beside detail. A client that read -29535 as "try again later" for every
   # closed shard must read the two new codes. No refusal names a holder.
   # api_version stays 1.
-  # 0.43.0: a CompleteTree bond's shard the wallet's node has discarded
+  # 0.43.0 (follows 0.42.0): a CompleteTree bond's shard the wallet's node has discarded
   # comes back through the node's handoff (the daemon's shard_show,
   # SL-D18), which fetches it from a holder; the fill verifies it against
   # the chain the wallet scanned before writing it. -29539
