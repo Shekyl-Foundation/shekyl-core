@@ -543,11 +543,14 @@ fn run_epochs_observed(
         }
 
         // SCS-P33: the producer files nothing without either kind of draw.
-        let block_fate = if count == 0
-            && sections
-                .as_ref()
-                .is_some_and(|s| !s.has_support(h as usize))
-        {
+        let has_support = sections.as_mut().map(|packer| {
+            let closed = h.checked_sub(w2 + 1).map(|old| {
+                let i = old as usize;
+                (i, fates[i].admitted_below(h))
+            });
+            packer.seat_support(h, closed)
+        });
+        let block_fate = if count == 0 && has_support == Some(false) {
             Fate::NeverFiled
         } else {
             fate(h, dropout_permille, &timing, rolls)

@@ -9,10 +9,14 @@
 
 use serde::Serialize;
 use shekyl_archival_retention::{
-    bundle_charge, section_budget, section_byte_bound, support_slot, BundleKept, BundleRef,
-    DrawableSizes, PassBitmap, SettlementSchedule, SUPPORT_DRAWS_PER_EPOCH,
+    bundle_charge, section_budget, section_byte_bound, BundleKept, BundleRef, DrawableEpoch,
+    DrawableSizes, PassBitmap, SettlementSchedule, SupportRoster, SUPPORT_DRAWS_PER_EPOCH,
 };
-use shekyl_types::{BlockHeight, PCanonicalId};
+use shekyl_chain_rules::{support_step, WindowClosed};
+use shekyl_crypto_pq::fn_dsa_hybrid::HybridEd25519FnDsa;
+use shekyl_types::archival::{ReceiptSignPk, SupportCarryAfter, SupportSeats};
+use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch};
+use std::num::NonZeroU64;
 
 use crate::engine::SimParams;
 use crate::rng::SplitMix64;
@@ -31,7 +35,10 @@ struct Totals {
 }
 
 pub(crate) struct Sections {
-    support: Vec<u32>,
+    roster: DrawableEpoch,
+    schedule: SettlementSchedule,
+    support: Vec<SupportSeats>,
+    carry: SupportCarryAfter,
     budget: u64,
     charge: u64,
     market_issued: u64,
@@ -41,23 +48,33 @@ pub(crate) struct Sections {
 
 impl Sections {
     fn new(trees: u32, seed: u64, budget: u64, schedule: SettlementSchedule) -> Self {
-        let blocks = schedule.blocks().get();
-        let window = schedule
-            .challenge_response_blocks()
-            .expect("shipped response window");
-        let mut support = vec![0; blocks as usize];
-        // A separate stream keeps the market draw trace paired across rosters.
+        // Only the support roster participates in support_step. Its seats
+        // depend on persona IDs, never on archive width or receipt keys.
+        // Supply one closed shard and a valid fixture key. Market pairs
+        // stay in the existing production draw loop.
         let mut rng = SplitMix64::seeded(!seed);
-        for _ in 0..trees {
-            let id = PCanonicalId::from_bytes(rng.bytes32());
-            for i in 0..SUPPORT_DRAWS_PER_EPOCH {
-                let slot = support_slot(&id, i, blocks, window.get())
-                    .expect("shipped schedule has a support window");
-                support[slot as usize] += 1;
-            }
-        }
+        let members = if trees == 0 {
+            SupportRoster::empty(NonZeroU64::MIN)
+        } else {
+            let key = HybridEd25519FnDsa::keypair_from_seeds(&[0x61; 32], &[0x62; 32])
+                .expect("fixture receipt key")
+                .0
+                .to_receipt_sign_pk();
+            let members = (0..trees).map(|_| (PCanonicalId::from_bytes(rng.bytes32()), &key));
+            SupportRoster::new(NonZeroU64::MIN, members).expect("distinct synthetic trees")
+        };
+        let roster = DrawableEpoch::new::<ReceiptSignPk>(
+            SettlementEpoch::from_raw(0),
+            Some(members),
+            [],
+            [],
+        )
+        .expect("support-only snapshot");
         Self {
-            support,
+            roster,
+            schedule,
+            support: Vec::with_capacity(schedule.blocks().get() as usize),
+            carry: SupportCarryAfter::EMPTY,
             budget,
             charge: 0,
             market_issued: 0,
@@ -66,8 +83,25 @@ impl Sections {
         }
     }
 
-    pub(crate) fn has_support(&self, source: usize) -> bool {
-        self.support[source] != 0
+    /// Window closure precedes seating. Keep the actual personas so a
+    /// carried seat that expires again is owed to the same tree.
+    pub(crate) fn seat_support(&mut self, h: u64, closed: Option<(usize, bool)>) -> bool {
+        let closed = closed.map(|(source, filed)| WindowClosed {
+            seats: &self.support[source],
+            filed,
+        });
+        let row = support_step(
+            &self.roster,
+            BlockHeight::from_raw(h),
+            self.schedule,
+            &self.carry,
+            closed,
+        )
+        .expect("one source epoch and its own carry");
+        let seated = !row.seats.is_empty();
+        self.support.push(row.seats);
+        self.carry = row.carry_after;
+        seated
     }
 
     pub(crate) fn begin_block(&mut self) {
@@ -84,7 +118,8 @@ impl Sections {
             totals.deferred_attempts += 1;
             return false;
         }
-        let support = self.support[source as usize];
+        let support = u32::try_from(self.support[source as usize].len())
+            .expect("at most one seat per input tree");
         let all = |n| PassBitmap::from_passes(n, 0..n).expect("all bits in range");
         let reference = BundleRef::new(
             BundleKept {
@@ -178,8 +213,13 @@ mod tests {
     #[test]
     fn whole_bundles_share_one_budget_and_support_costs_bytes_only() {
         let mut s = Sections::new(0, 1, 4, SimParams::default().archival().schedule());
-        s.support[1] = 2;
-        s.support[2] = 1;
+        let a = PCanonicalId::from_bytes([1; 32]);
+        let b = PCanonicalId::from_bytes([2; 32]);
+        s.support = vec![
+            SupportSeats::EMPTY,
+            SupportSeats::new(vec![a, b]).unwrap(),
+            SupportSeats::new(vec![a]).unwrap(),
+        ];
         assert!(s.try_add(0, 3));
         assert!(!s.try_add(1, 2));
         assert_eq!(s.totals.support_issued, 0);
@@ -202,6 +242,20 @@ mod tests {
         assert_eq!(market.issued_hist, [4, 0, 0, 0]);
         assert_eq!(market.drawn_by_fate, [0, 0, market.drawn, 0]);
         assert_eq!(blocked.totals.nonempty_sections, 0);
+    }
+
+    #[test]
+    fn expired_support_seats_return_until_the_last_usable_block() {
+        let schedule = SimParams::default().archival().schedule();
+        let mut blocked = Sections::new(1, 7, 0, schedule);
+        let run = run_packed_epoch(0, 7, &mut blocked);
+        let gap = schedule.challenge_response_blocks().unwrap().get() as usize + 1;
+        let first = blocked.support.iter().position(|s| !s.is_empty()).unwrap();
+        assert_eq!(blocked.support[first + gap], blocked.support[first]);
+        assert!(run.blocks_by_fate[2] > u64::from(SUPPORT_DRAWS_PER_EPOCH));
+        assert_eq!(blocked.totals.support_issued, 0);
+        let span = blocked.support.len() - (gap - 1);
+        assert!(blocked.support[span..].iter().all(SupportSeats::is_empty));
     }
 
     #[test]

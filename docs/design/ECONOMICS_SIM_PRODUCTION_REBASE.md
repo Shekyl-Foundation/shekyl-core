@@ -6013,6 +6013,10 @@ This is the single-epoch case of the template walk. The tail drains without comp
 
 The population, mean-byte and short-pair predictions held. Every market draw was issued. Pairs below three still accounted for 8,998–10,307 unpaid reads per epoch. The shorter support roster explains why the byte ceiling can fall while market load rises. The results measure demand for the current encoding. They do not establish a sustainable link rate, derive the block-weight limit or predict the effect of changing fees and serving costs on the population.
 
+**Support carry correction, predicted 2026-12-17 before rerunning.** The first implementation counted scheduled support seats only. Under SO-D12, if the section omits a seat through its last admissible block, production can seat that tree again from the next block in the same epoch. The correction uses the production support step. Expect the eight controls, paired roster check and three year-10 projections to reproduce their draw and byte measurements exactly because none expired. With a deliberately blocked section, expect more attempts than scheduled slots and no issued seats.
+
+**Rerun, 2026-12-17.** Both predictions held. With `bcad90afc4` merged, the six coupled projections, purse and digest agreed with the original run. All twelve capacity reports matched field for field. In the zero-budget test a tree was seated again on the first block after its original window closed. Attempts exceeded ten, none issued and seating stopped before a window would cross the epoch boundary.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
