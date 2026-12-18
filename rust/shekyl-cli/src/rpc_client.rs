@@ -41,9 +41,11 @@ use std::path::PathBuf;
 #[cfg(unix)]
 use std::time::Duration;
 
+mod sync_wait;
+
 use serde::Serialize;
 use serde_json::{json, Value};
-use shekyl_wallet_rpc::{InProcessHandle, InProcessListen, Network};
+use shekyl_wallet_rpc::{InProcessHandle, InProcessListen, Network, WalletRpcErrorCode};
 use zeroize::Zeroizing;
 
 /// Idle read/write timeout for the self-hosted / `uds://` HTTP transport.
@@ -57,6 +59,11 @@ use zeroize::Zeroizing;
 /// out-of-scope process (`WINDOWS_WALLET_SUPPORT.md` §8.1).
 #[cfg(unix)]
 const UDS_IO_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A wire code as the CLI holds codes.
+fn wire(code: WalletRpcErrorCode) -> i64 {
+    i64::from(code.as_i32())
+}
 
 /// JSON-RPC failure surfaced to command handlers.
 #[derive(Debug)]
@@ -108,7 +115,65 @@ enum Transport {
     #[cfg(windows)]
     NamedPipe(String),
     /// An externally hosted wallet. A proxy resolves the target at its far end.
-    Http(Box<shekyl_rpc_transport::wallet_http::WalletHttp>),
+    Http(Box<HttpTransport>),
+}
+
+/// An externally hosted wallet's client, and the endpoint and proxy it was
+/// made from, so a second connection can be made to the same server.
+struct HttpTransport {
+    client: shekyl_rpc_transport::wallet_http::WalletHttp,
+    endpoint: String,
+    proxy: Option<String>,
+}
+
+impl HttpTransport {
+    fn new(endpoint: &str, proxy: Option<&str>) -> Result<Self, String> {
+        Ok(Self {
+            client: shekyl_rpc_transport::wallet_http::WalletHttp::new(endpoint, proxy)?,
+            endpoint: endpoint.to_owned(),
+            proxy: proxy.map(str::to_owned),
+        })
+    }
+}
+
+/// How to reach this session's server afresh: what a second connection is
+/// made from, on another thread.
+enum Dial {
+    #[cfg(unix)]
+    Uds(PathBuf),
+    #[cfg(windows)]
+    NamedPipe(String),
+    Http {
+        endpoint: String,
+        proxy: Option<String>,
+    },
+}
+
+impl Dial {
+    /// Open the connection. An HTTP client is made here, on the thread that
+    /// uses it.
+    fn open(self) -> Result<Transport, String> {
+        Ok(match self {
+            #[cfg(unix)]
+            Self::Uds(path) => Transport::Uds(path),
+            #[cfg(windows)]
+            Self::NamedPipe(name) => Transport::NamedPipe(name),
+            Self::Http { endpoint, proxy } => {
+                Transport::Http(Box::new(HttpTransport::new(&endpoint, proxy.as_deref())?))
+            }
+        })
+    }
+}
+
+/// How long a request may wait for its reply.
+#[derive(Clone, Copy)]
+enum Wait {
+    /// A stalled reply ends the request ([`UDS_IO_TIMEOUT`]).
+    Bounded,
+    /// The request waits on the wallet's sync leg, which takes as long as
+    /// the chain it scans: no read timeout. A stop ends the wait on the
+    /// server's side (`-29204`).
+    OnTheLeg,
 }
 
 /// The runtime and server handle backing a self-hosted session.
@@ -133,6 +198,10 @@ pub struct RpcSession {
     shown_endings: RefCell<std::collections::BTreeMap<String, u64>>,
     /// When set, RPC error reports include the structured `error.data`.
     pub debug: bool,
+    /// A self-hosted server answered a wait `-29204 REFRESH_CANCELLED`: a
+    /// stop is closing the wallet, and the session ends with
+    /// [`shekyl_process::stop::EXIT_STOPPED`] ([`RpcSession::end_after_stop`]).
+    stopped: Cell<bool>,
 }
 
 /// Initial capacity for a serialized request.
@@ -332,6 +401,7 @@ impl RpcSession {
             open_wallet: RefCell::new(None),
             shown_endings: RefCell::new(std::collections::BTreeMap::new()),
             debug,
+            stopped: Cell::new(false),
         })
     }
 
@@ -369,9 +439,7 @@ impl RpcSession {
             RpcUrlForm::Uds(path) => Transport::Uds(path),
             // `wallet-rpc-endpoint` names the server; the call goes to the one path
             // both RPC servers take JSON-RPC at.
-            RpcUrlForm::Http => Transport::Http(Box::new(
-                shekyl_rpc_transport::wallet_http::WalletHttp::new(rpc_url, proxy)?,
-            )),
+            RpcUrlForm::Http => Transport::Http(Box::new(HttpTransport::new(rpc_url, proxy)?)),
         };
         let session = Self {
             transport,
@@ -380,6 +448,7 @@ impl RpcSession {
             open_wallet: RefCell::new(None),
             shown_endings: RefCell::new(std::collections::BTreeMap::new()),
             debug,
+            stopped: Cell::new(false),
         };
         // A remote server may already have a wallet open (opened by the
         // operator or another client). Probe once so is_open()/require_open()
@@ -456,14 +525,14 @@ impl RpcSession {
     pub(crate) fn offline_for_test() -> Self {
         Self {
             transport: Transport::Http(Box::new(
-                shekyl_rpc_transport::wallet_http::WalletHttp::new("http://127.0.0.1:9", None)
-                    .expect("client"),
+                HttpTransport::new("http://127.0.0.1:9", None).expect("client"),
             )),
             hosted: None,
             next_id: Cell::new(1),
             open_wallet: RefCell::new(None),
             shown_endings: RefCell::new(std::collections::BTreeMap::new()),
             debug: false,
+            stopped: Cell::new(false),
         }
     }
 
@@ -484,55 +553,103 @@ impl RpcSession {
     /// into the wiped payload buffer below**, so no intermediate copy is
     /// allocated at all. Non-secret callers keep passing `json!(...)`
     /// unchanged — `Value` implements `Serialize`.
+    ///
+    /// A method that answers from chain state can find the wallet further
+    /// behind the daemon than the server waits for (`-29228
+    /// WALLET_BEHIND`). The call then catches up
+    /// ([`RpcSession::call_on_the_leg`] with `refresh`, its progress on
+    /// standard error) and asks again, so a command on a stale wallet
+    /// answers at the tip. A refusal of the catch-up itself (the daemon
+    /// unreachable or still synchronizing, a stop) is the call's answer,
+    /// and so is a refusal whose gap a catch-up did not shrink: the wallet
+    /// is not gaining on the daemon, and asking again would never end.
     pub fn call<P: Serialize>(&self, method: &str, params: P) -> Result<Value, RpcError> {
+        let mut gap_before = None;
+        loop {
+            let outcome = self.exchange(method, &params, Wait::Bounded);
+            let Some(gap) = sync_wait::blocks_behind(&outcome) else {
+                return outcome;
+            };
+            if gap_before.is_some_and(|before| gap >= before) {
+                return outcome;
+            }
+            gap_before = Some(gap);
+            self.call_on_the_leg("refresh", json!({}), "Catching up")?;
+        }
+    }
+
+    /// A call that waits on the wallet's sync leg (`refresh`,
+    /// `rescan_blockchain`): no read timeout, and while it waits a second
+    /// connection reads `get_height` every [`sync_wait::PROGRESS_PERIOD`] and says the
+    /// wallet's progress on standard error, prefixed with `doing`. Standard
+    /// output keeps the one result.
+    pub fn call_on_the_leg<P: Serialize>(
+        &self,
+        method: &str,
+        params: P,
+        doing: &str,
+    ) -> Result<Value, RpcError> {
+        let dial = self.dial();
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || sync_wait::show_progress(dial, doing, &waiting));
+            let outcome = self.exchange(method, &params, Wait::OnTheLeg);
+            drop(done);
+            outcome
+        })
+    }
+
+    /// Whether a stop is closing this self-hosted session's wallet.
+    pub fn stopped(&self) -> bool {
+        self.stopped.get()
+    }
+
+    /// End the session after a stop: the server is closing the wallet and
+    /// saving it, so the session waits for that close and exits
+    /// [`shekyl_process::stop::EXIT_STOPPED`]. A second stop still exits at
+    /// once (`shekyl_process::stop`).
+    pub fn end_after_stop(self) -> ! {
+        if let Some(mut hosted) = self.hosted {
+            if let Some(handle) = hosted.handle.take() {
+                if let Err(e) = hosted.runtime.block_on(handle.shutdown()) {
+                    crate::err_line!("Warning: in-process wallet RPC shutdown failed: {e}");
+                }
+            }
+        }
+        std::process::exit(shekyl_process::stop::EXIT_STOPPED);
+    }
+
+    /// How a second connection reaches this session's server.
+    fn dial(&self) -> Dial {
+        match &self.transport {
+            #[cfg(unix)]
+            Transport::Uds(path) => Dial::Uds(path.clone()),
+            #[cfg(windows)]
+            Transport::NamedPipe(name) => Dial::NamedPipe(name.clone()),
+            Transport::Http(http) => Dial::Http {
+                endpoint: http.endpoint.clone(),
+                proxy: http.proxy.clone(),
+            },
+        }
+    }
+
+    /// One request and its reply on this session's connection. A
+    /// self-hosted wait that a stop ended marks the session stopped.
+    fn exchange<P: Serialize>(
+        &self,
+        method: &str,
+        params: &P,
+        wait: Wait,
+    ) -> Result<Value, RpcError> {
         let id = self.next_id.get();
         self.next_id.set(id.wrapping_add(1));
-        let body = Request {
-            jsonrpc: "2.0",
-            id,
-            method,
-            params,
-        };
-
-        // Serialized once, here, into a sink that wipes every buffer it
-        // touches including any it outgrows (see `WipedBuf`) — the one place
-        // the request's cleartext exists. On the error path the sink drops
-        // with the partial request inside it, so that wipes too. The
-        // transports take these bytes rather than re-serializing, so there is
-        // exactly one copy to account for instead of one per transport.
-        let mut sink = WipedBuf::with_capacity(REQUEST_BUF_CAPACITY);
-        serde_json::to_writer(&mut sink, &body)
-            .map_err(|e| RpcError::Transport(format!("serialize request: {e}")))?;
-        let payload = sink.into_inner();
-
-        // The response buffer holds cleartext secret material for some
-        // methods (create_wallet returns the new BIP-39 mnemonic / raw seed).
-        // Wrap it so the serialized bytes are wiped on drop (rule 35).
-        let raw = match &self.transport {
-            #[cfg(unix)]
-            Transport::Uds(path) => http_post_uds(path, &payload)?,
-            #[cfg(windows)]
-            Transport::NamedPipe(name) => http_post_pipe(name, &payload)?,
-            Transport::Http(client) => client.post(payload).map_err(RpcError::Transport)?,
-        };
-
-        let parsed: Value = serde_json::from_slice(&raw)
-            .map_err(|e| RpcError::Transport(format!("malformed JSON-RPC response: {e}")))?;
-        if let Some(err) = parsed.get("error") {
-            return Err(RpcError::Rpc {
-                code: err.get("code").and_then(Value::as_i64).unwrap_or(-32603),
-                message: err
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown error")
-                    .to_owned(),
-                data: err.get("data").cloned(),
-            });
+        let outcome = exchange_over(&self.transport, id, method, params, wait);
+        if let Err(RpcError::Rpc { code, .. }) = &outcome {
+            if self.hosted.is_some() && *code == wire(WalletRpcErrorCode::RefreshCancelled) {
+                self.stopped.set(true);
+            }
         }
-        parsed
-            .get("result")
-            .cloned()
-            .ok_or_else(|| RpcError::Transport("response missing 'result'".into()))
+        outcome
     }
 
     /// Record an RPC failure for the printer.
@@ -541,6 +658,11 @@ impl RpcSession {
     /// shows `error.data` when the printer runs in human mode. The returned
     /// value is what the caller puts in `Err`, so a script stops. Dropping
     /// it is a warning.
+    ///
+    /// A wait that the user's own stop ended is not a failure to explain:
+    /// the server's `-29204` text speaks to a wallet closing under a
+    /// client, so this session says [`sync_wait::STOPPED_AT_REQUEST`] instead, keeping
+    /// the code for a script.
     #[must_use = "reporting an RPC error fails the command"]
     pub fn report(&self, context: &str, err: &RpcError) -> crate::outcome::CommandFailed {
         let code = err.code().unwrap_or(crate::outcome::TRANSPORT);
@@ -550,7 +672,7 @@ impl RpcSession {
         };
         crate::outcome::CommandFailed {
             code,
-            message: format!("{context}: {err}"),
+            message: sync_wait::failure_text(self.stopped(), context, err),
             data,
         }
     }
@@ -627,6 +749,72 @@ pub fn exit_if_output_closed(close: WalletClose) {
     }
 }
 
+/// One JSON-RPC request and its reply over `transport`.
+///
+/// The request is serialized once, into a sink that wipes every buffer it
+/// touches including any it outgrows (see `WipedBuf`) — the one place the
+/// request's cleartext exists. On the error path the sink drops with the
+/// partial request inside it, so that wipes too. The transports take these
+/// bytes rather than re-serializing, so there is exactly one copy to
+/// account for instead of one per transport.
+fn exchange_over<P: Serialize>(
+    transport: &Transport,
+    id: u64,
+    method: &str,
+    params: &P,
+    wait: Wait,
+) -> Result<Value, RpcError> {
+    let body = Request {
+        jsonrpc: "2.0",
+        id,
+        method,
+        params,
+    };
+    let mut sink = WipedBuf::with_capacity(REQUEST_BUF_CAPACITY);
+    serde_json::to_writer(&mut sink, &body)
+        .map_err(|e| RpcError::Transport(format!("serialize request: {e}")))?;
+    let payload = sink.into_inner();
+
+    // The response buffer holds cleartext secret material for some
+    // methods (create_wallet returns the new BIP-39 mnemonic / raw seed).
+    // Wrap it so the serialized bytes are wiped on drop (rule 35).
+    let raw = match transport {
+        #[cfg(unix)]
+        Transport::Uds(path) => http_post_uds(path, &payload, wait)?,
+        #[cfg(windows)]
+        Transport::NamedPipe(name) => {
+            // The pipe has no read timeout for either wait (see
+            // `http_post_pipe`).
+            let _ = wait;
+            http_post_pipe(name, &payload)?
+        }
+        Transport::Http(http) => {
+            // An external HTTP server's client has no read timeout for
+            // either wait.
+            let _ = wait;
+            http.client.post(payload).map_err(RpcError::Transport)?
+        }
+    };
+
+    let parsed: Value = serde_json::from_slice(&raw)
+        .map_err(|e| RpcError::Transport(format!("malformed JSON-RPC response: {e}")))?;
+    if let Some(err) = parsed.get("error") {
+        return Err(RpcError::Rpc {
+            code: err.get("code").and_then(Value::as_i64).unwrap_or(-32603),
+            message: err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown error")
+                .to_owned(),
+            data: err.get("data").cloned(),
+        });
+    }
+    parsed
+        .get("result")
+        .cloned()
+        .ok_or_else(|| RpcError::Transport("response missing 'result'".into()))
+}
+
 // ---------------------------------------------------------------------------
 // HTTP transport
 // ---------------------------------------------------------------------------
@@ -634,7 +822,7 @@ pub fn exit_if_output_closed(close: WalletClose) {
 /// POST the JSON-RPC body over a Unix domain socket (HTTP/1.1,
 /// `Connection: close`) and return the response body.
 #[cfg(unix)]
-fn http_post_uds(path: &Path, payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, RpcError> {
+fn http_post_uds(path: &Path, payload: &[u8], wait: Wait) -> Result<Zeroizing<Vec<u8>>, RpcError> {
     // Takes the caller's already-serialized bytes: `RpcSession::call` owns the
     // one `Zeroizing` buffer, so this helper cannot make a second copy of a
     // password or mnemonic even by accident.
@@ -646,8 +834,14 @@ fn http_post_uds(path: &Path, payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, RpcE
     })?;
     // Bound an infinite hang against an untrusted `uds://` server that accepts
     // the request but never replies (self-hosted mode is trusted; this guards
-    // the external `wallet-rpc-socket-file` path).
-    drop(stream.set_read_timeout(Some(UDS_IO_TIMEOUT)));
+    // the external `wallet-rpc-socket-file` path). A wait on the sync leg
+    // has no read timeout: it takes as long as the chain it scans, and a
+    // stop ends it on the server's side.
+    let read_timeout = match wait {
+        Wait::Bounded => Some(UDS_IO_TIMEOUT),
+        Wait::OnTheLeg => None,
+    };
+    drop(stream.set_read_timeout(read_timeout));
     drop(stream.set_write_timeout(Some(UDS_IO_TIMEOUT)));
     http_post_over(&mut stream, payload)
 }
@@ -778,6 +972,36 @@ pub fn is_supported_rpc_url(rpc_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wait the user's own stop ended says it stopped at their request
+    /// and kept what it scanned; the server's `-29204` text, written for a
+    /// wallet closing under a client, is not shown for it. Any other
+    /// failure, and `-29204` without a stop, keeps the context and the
+    /// server's words. Red edit: report every failure as `context: err`.
+    #[test]
+    fn a_wait_the_user_stopped_reads_as_stopped_not_failed() {
+        let cancelled = RpcError::Rpc {
+            code: wire(WalletRpcErrorCode::RefreshCancelled),
+            message: "the refresh was cancelled before it completed".into(),
+            data: None,
+        };
+        let stopped = sync_wait::failure_text(true, "Refresh failed", &cancelled);
+        assert_eq!(stopped, sync_wait::STOPPED_AT_REQUEST);
+        assert!(!stopped.contains("failed"), "{stopped}");
+
+        let closed_under = sync_wait::failure_text(false, "Refresh failed", &cancelled);
+        assert!(closed_under.starts_with("Refresh failed: the refresh was cancelled"));
+
+        let unreachable = RpcError::Rpc {
+            code: wire(WalletRpcErrorCode::DaemonUnreachable),
+            message: "the daemon did not answer".into(),
+            data: None,
+        };
+        assert!(
+            sync_wait::failure_text(true, "Refresh failed", &unreachable)
+                .starts_with("Refresh failed: the daemon did not answer")
+        );
+    }
 
     /// The line claims a save only when the close succeeded. Red edit: one
     /// sentence for every [`WalletClose`].

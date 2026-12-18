@@ -928,7 +928,7 @@ and the review rulings of 2026-10-17 (§7.3).
 | §7.3: a stake with every input spent holds; a partly spent one releases | `the_release_outcome_follows_the_precedence_table`; `a_stake_with_every_input_spent_reads_held` (ledger at the end date while the frontier is still behind it); the alarm from the two seals, `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | §7.3: `spent_elsewhere` clears only on acknowledgement | `spent_elsewhere_survives_a_new_seal_and_a_new_ending`; its alarm survives a new seal in `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | WR-Q6: an entry's `reserved` is what its reserved inputs still hold; `null` with no scan evidence | `staking_outcomes::tests::an_in_flight_record_reports_what_it_still_holds`; `staking::tests::an_in_flight_entry_carries_what_it_holds`; `types::tests::staking_info_refuses_a_reply_missing_a_required_member`; the CLI's `an_in_flight_line_says_what_it_holds`; `staking_outcomes::tests::reasons_are_user_sentences_and_linkage_follows_the_send` (no `refused` reason claims funds) |
-| WR-Q5: no persona, slot, delay or funding output on the wire; `p_slot` refused | `types::tests::staking_outcome_wire_names_no_persona_slot_or_funding_output`, `staking_reads_on_fresh_wallet_are_zero_and_offline` |
+| WR-Q5: no persona, slot, delay or funding output on the wire; `p_slot` refused | `types::tests::staking_outcome_wire_names_no_persona_slot_or_funding_output`, `staking_reads_on_fresh_wallet_at_the_tip_are_zero` |
 
 ### 7.3 Review rulings — RULED 2026-10-17 (Rick, on #1109 at `c9ac6bf52`)
 

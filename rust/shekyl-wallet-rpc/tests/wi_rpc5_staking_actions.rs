@@ -8,7 +8,8 @@
 //! semantics.
 //!
 //! These exercise the full dispatch + JSON wire shape (one seeded wallet,
-//! unreachable daemon). They bite against dispatch wiring, the F-1
+//! restored at the tip of a daemon that serves no block: the catch-up gate
+//! passes, and nothing past it reaches the daemon). They bite against dispatch wiring, the F-1
 //! `deny_unknown_fields` enforcement, the pinned refusal codes, and
 //! wire-shape drift; they do NOT re-verify the Engine-side drain semantics
 //! (the `drain_facade` / `drain_read` / `bond_orchestrator` unit suites
@@ -26,6 +27,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::Network;
+use shekyl_rpc_transport::fake_owner::{ChainState, FakeOwner};
 use shekyl_wallet_rpc::auth::AuthConfig;
 use shekyl_wallet_rpc::server::{build_router, AppState};
 use shekyl_wallet_rpc::tenant::TenantState;
@@ -41,12 +43,20 @@ fn test_kdf() -> KdfParams {
     }
 }
 
-fn state(dir: &TempDir) -> Arc<AppState> {
+/// The daemon's chain: the wallets here are restored at its tip.
+const NODE_COUNT: u64 = 30;
+
+/// A daemon synchronized at [`NODE_COUNT`] blocks that serves no block.
+fn node() -> FakeOwner {
+    FakeOwner::holding(Network::Stagenet, NODE_COUNT, ChainState::Synchronized)
+}
+
+fn state(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
     Arc::new(AppState {
         tenants: tokio::sync::Mutex::new(TenantState::new(
             dir.path().to_path_buf(),
             Network::Stagenet,
-            shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
+            node.daemon(),
             shekyl_wallet_rpc::server::TorFile::discover(),
         )),
         auth: Arc::new(AuthConfig::Disabled),
@@ -72,14 +82,41 @@ async fn rpc(state: Arc<AppState>, method: &str, params: Value) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn create_wallet(state: &Arc<AppState>, name: &str) {
+/// A new wallet named `name`, open, with nothing below its birthday at the
+/// daemon's tip, so the catch-up gate passes at once: restored at
+/// [`NODE_COUNT`] from the seed of a second wallet, created and closed.
+async fn wallet_at_the_tip(state: &Arc<AppState>, name: &str) {
     let created = rpc(
         state.clone(),
         "create_wallet",
-        json!({ "name": name, "password": "pw" }),
+        json!({ "name": format!("{name}-seed"), "password": "pw" }),
     )
     .await;
-    assert!(created.get("error").is_none(), "create_wallet failed");
+    let mnemonic = created["result"]["mnemonic"]
+        .as_str()
+        .expect("a stagenet create returns its mnemonic")
+        .to_owned();
+    let closed = rpc(state.clone(), "close_wallet", json!({})).await;
+    assert!(
+        closed.get("error").is_none(),
+        "close_wallet failed: {closed}"
+    );
+    let restored = rpc(
+        state.clone(),
+        "restore_wallet",
+        json!({
+            "name": name,
+            "password": "pw",
+            "mnemonic": mnemonic,
+            "restore_height": NODE_COUNT,
+        }),
+    )
+    .await;
+    assert!(
+        restored.get("error").is_none(),
+        "restore_wallet failed: {}",
+        restored["error"]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +130,8 @@ async fn create_wallet(state: &Arc<AppState>, name: &str) {
 #[tokio::test]
 async fn staking_actions_reject_steering_params_with_invalid_params() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
+    let node = node();
+    let state = state(&dir, &node);
 
     for (method, params) in [
         ("drain", json!({ "amount": "5", "fee": "1" })),
@@ -128,8 +166,9 @@ async fn staking_actions_reject_steering_params_with_invalid_params() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn non_staker_drain_is_29507() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
-    create_wallet(&state, "plain").await;
+    let node = node();
+    let state = state(&dir, &node);
+    wallet_at_the_tip(&state, "plain").await;
 
     let drain = rpc(state.clone(), "drain", json!({ "amount": "50000" })).await;
     assert_eq!(drain["error"]["code"], -29507, "{drain}");
@@ -150,8 +189,9 @@ async fn non_staker_drain_is_29507() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn drain_balance_on_a_fresh_wallet_is_an_honest_ready_zero() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
-    create_wallet(&state, "fresh").await;
+    let node = node();
+    let state = state(&dir, &node);
+    wallet_at_the_tip(&state, "fresh").await;
 
     let r = rpc(state.clone(), "get_drain_balance", json!({})).await;
     assert!(r.get("error").is_none(), "{r}");
@@ -173,8 +213,9 @@ async fn drain_balance_on_a_fresh_wallet_is_an_honest_ready_zero() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn get_balance_staking_fields_match_the_staked_balance_legs() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
-    create_wallet(&state, "legs").await;
+    let node = node();
+    let state = state(&dir, &node);
+    wallet_at_the_tip(&state, "legs").await;
 
     let legs = rpc(state.clone(), "get_staked_balance", json!({})).await;
     assert!(legs.get("error").is_none(), "{legs}");
@@ -229,7 +270,8 @@ async fn get_balance_staking_fields_match_the_staked_balance_legs() {
 #[tokio::test]
 async fn drain_of_zero_is_invalid_params_and_stake_zero_stays_valid() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
+    let node = node();
+    let state = state(&dir, &node);
 
     let r = rpc(state.clone(), "drain", json!({ "amount": "0" })).await;
     assert_eq!(r["error"]["code"], -32602, "{r}");
@@ -259,8 +301,9 @@ async fn drain_of_zero_is_invalid_params_and_stake_zero_stays_valid() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn staking_fields_project_live_nonzero_values_through_the_handlers() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
-    create_wallet(&state, "seeded").await;
+    let node = node();
+    let state = state(&dir, &node);
+    wallet_at_the_tip(&state, "seeded").await;
 
     // Seed a nonzero staking history through the engine's own persistence
     // (the feature-gated test-helpers surface; no production API reaches
@@ -337,8 +380,9 @@ async fn staking_fields_project_live_nonzero_values_through_the_handlers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn corrupt_staking_seal_degrades_to_liquid_with_absent_staking_fields() {
     let dir = TempDir::new().expect("tempdir");
-    let state = state(&dir);
-    create_wallet(&state, "corrupt").await;
+    let node = node();
+    let state = state(&dir, &node);
+    wallet_at_the_tip(&state, "corrupt").await;
 
     // Materialize a real seal first (a fresh wallet has none), then corrupt
     // it on disk — the seal is re-read per call, so the next read sees the

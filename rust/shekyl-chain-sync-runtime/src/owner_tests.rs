@@ -276,6 +276,60 @@ fn an_owner_exit_publishes_no_view_and_reports_how_it_ended() {
     assert!(stopped.has_changed().is_err());
 }
 
+/// **An owner task dropped before its first poll still reports its end.**
+/// [`super::Running::stop`] can shut the owner's runtime down before the
+/// worker polls the task, and the runtime then drops it unpolled: the
+/// loopback harness stops a node that way on every run. The guard is built
+/// when the task is made ([`super::reported`]), so that drop is a stop
+/// when one was asked and a cancel otherwise, and a task that runs out
+/// reports the end its body returned.
+///
+/// Red edits: build the guard inside `reported`'s `async` block (the
+/// unpolled drop sends nothing; `ended` reads `None`); or let the block
+/// capture `end.how` alone (the guard reports as `reported` returns,
+/// before the task has run).
+#[test]
+fn an_owner_task_dropped_before_its_first_poll_reports_its_end() {
+    use super::{EndCause, Ended};
+    // A stop asked, then the runtime drops the task unpolled.
+    let (state_tx, mut seen) = tokio::sync::watch::channel(SyncState::Synced);
+    let (ended_tx, ended) = tokio::sync::watch::channel(None);
+    let (stop_tx, stop) = tokio::sync::watch::channel(false);
+    let task = super::reported(state_tx, ended_tx, stop, std::future::pending());
+    assert_eq!(*ended.borrow(), None, "a task not yet run has ended");
+    stop_tx.send_replace(true);
+    drop(task);
+    assert_eq!(*ended.borrow(), Some(Ended::Stopped));
+    assert_eq!(*seen.borrow_and_update(), SyncState::NoView);
+    assert!(
+        seen.has_changed().is_err(),
+        "the watch stayed open after the owner"
+    );
+    // No stop asked: a cancel, read as the guard reads an unwind.
+    let (state_tx, _seen) = tokio::sync::watch::channel(SyncState::Synced);
+    let (ended_tx, ended) = tokio::sync::watch::channel(None);
+    let (_stop_tx, stop) = tokio::sync::watch::channel(false);
+    drop(super::reported(
+        state_tx,
+        ended_tx,
+        stop,
+        std::future::pending(),
+    ));
+    assert_eq!(*ended.borrow(), Some(Ended::Failed(EndCause::Panicked)));
+    // A task that runs out reports the end its body returned.
+    let (state_tx, _seen) = tokio::sync::watch::channel(SyncState::Synced);
+    let (ended_tx, ended) = tokio::sync::watch::channel(None);
+    let (_stop_tx, stop) = tokio::sync::watch::channel(false);
+    let task = super::reported(state_tx, ended_tx, stop, async {
+        Ended::Failed(EndCause::PortClosed)
+    });
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime")
+        .block_on(task);
+    assert_eq!(*ended.borrow(), Some(Ended::Failed(EndCause::PortClosed)));
+}
+
 /// A prove job that could not judge an item ends the owner, and the end
 /// names the fault with its seeds: what `Node::ended()` carries as
 /// `NodeEnd::Sync` and the daemon's stop line prints. The guard reports

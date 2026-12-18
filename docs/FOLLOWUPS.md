@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
+  - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
+  - Target: pre-genesis (before the zone and maximum block weight are fixed)
+
 - **A reference outside the age window still pays for its proofs before the door refuses it.** The window (CEN-I11) reads only public chain facts, but it is judged inside the chain-bound step, after the proofs (`rust/shekyl-chain-rules/src/rules/tx_against.rs`). Named blocker: moving it before the proofs splits a consensus step in `shekyl-chain-rules`, which is its own round (rule 126); the Step 0 review recorded it as a finding (Rick, 2026-11-23).
   - Owner: the chain-rules lane, as its own round — [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) (CEN-I11; recorded by the Step 0 review, `docs/design/POOL_OWNER_ROUND.md` §5b)
   - Target: pre-genesis
@@ -318,7 +322,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`PRINCIPAL_STAKE_LIFECYCLE.md`](design/PRINCIPAL_STAKE_LIFECYCLE.md) §5.3
   - Target: pre-genesis
 
-- **Nothing calls `refresh` on a timer, so `ServingConfig::refresh_cadence` and the unused `auto_refresh` preference do not drive the store `WALLET_SIDE_STORE.md` §6.7.2 must measure.**
+- **The principal's lag at signing time is not measured.** The wallet now refreshes on the cadence driver's sync leg, on each new tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), and §6.7.2 owes the distribution of lag that cadence leaves when a challenge is signed.
   - Owner: [`WALLET_SIDE_STORE.md`](design/WALLET_SIDE_STORE.md) §6.7.2
   - Target: pre-genesis
 

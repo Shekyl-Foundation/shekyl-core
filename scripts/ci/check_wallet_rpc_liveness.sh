@@ -11,7 +11,7 @@
 # structured data a checker can read). This gate holds the code to it, in
 # both directions:
 #
-#   SPECIFIED  ⇒ a dispatch arm exists in handlers.rs AND a production
+#   SPECIFIED  ⇒ a row exists in method.rs's table AND a production
 #                consumer names the method outside the server crate.
 #   REJECTED / RESERVED ⇒ NO dispatch arm exists. This is the direction
 #                that turns "claim stays REJECTED in the YAML" from a note
@@ -34,6 +34,12 @@
 # exclusion is dead weight and the gate says so rather than silently
 # narrowing.
 #
+# The server's method table (`rust/shekyl-wallet-rpc/src/method.rs`, the
+# `methods!` block) is where a name becomes dispatchable: handlers.rs
+# matches on the table's enum with no catch-all, so a row without a handler
+# does not compile and a handler without a row cannot exist. A row is an
+# arm.
+#
 # Deliberately grep-cheap — no toolchain, no build — so it runs in seconds
 # on every touch of the surface it guards.
 
@@ -42,9 +48,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 YAML="docs/api/wallet_rpc.yaml"
-HANDLERS="rust/shekyl-wallet-rpc/src/handlers.rs"
+METHODS="rust/shekyl-wallet-rpc/src/method.rs"
 [[ -f $YAML ]] || { echo "FAIL: $YAML not found — has the contract moved?"; exit 1; }
-[[ -f $HANDLERS ]] || { echo "FAIL: $HANDLERS not found — has the dispatch table moved?"; exit 1; }
+[[ -f $METHODS ]] || { echo "FAIL: $METHODS not found — has the method table moved?"; exit 1; }
 
 # SPECIFIED methods served without an in-tree caller, each with its reason.
 # An entry here is a claim someone has to defend in review, which is the
@@ -72,50 +78,50 @@ if [[ ${#STATUS[@]} -eq 0 ]]; then
   exit 1
 fi
 
-# ── Extract the dispatch arms ──────────────────────────────────────────────
-# The dispatcher is the single `match method {` in handlers.rs, terminated
-# by a catch-all arm (`other =>` or `_ =>`). The extraction is bounded and
-# fail-closed on both anchors: a missing/duplicated open anchor or a missing
-# catch-all fails the gate rather than silently scanning the rest of the
-# file, where an unrelated `"..." =>` would be read as a dispatch arm.
-open_count=$(grep -c 'match method {' "$HANDLERS" || true)
+# ── Extract the method table's rows ────────────────────────────────────────
+# The table is the single `methods! {` invocation in method.rs, closed by a
+# `}` at the start of a line. The extraction is bounded and fail-closed on
+# both anchors: a missing or duplicated open anchor, or a missing close,
+# fails the gate rather than silently scanning the rest of the file.
+open_count=$(grep -c '^methods! {' "$METHODS" || true)
 if [[ $open_count -ne 1 ]]; then
-  echo "FAIL: expected exactly one 'match method {' in $HANDLERS, found $open_count."
-  echo "      The dispatcher shape moved; fix this extraction to follow it."
+  echo "FAIL: expected exactly one 'methods! {' in $METHODS, found $open_count."
+  echo "      The table's shape moved; fix this extraction to follow it."
   exit 1
 fi
 
-if ! DISPATCH=$(awk '
-  /match method \{/ { inm = 1 }
+if ! TABLE=$(awk '
+  /^methods! \{/ { inm = 1; next }
   inm {
+    if ($0 ~ /^\}/) { seen_end = 1; exit }
     print
-    if ($0 ~ /^[[:space:]]*(other|_)[[:space:]]*=>/) { seen_end = 1; exit }
   }
   END { if (!seen_end) exit 3 }
-' "$HANDLERS"); then
-  echo "FAIL: dispatcher in $HANDLERS has no catch-all arm ('other =>' / '_ =>')."
-  echo "      The extraction cannot bound the match — failing closed rather"
-  echo "      than scanning past the dispatcher."
+' "$METHODS"); then
+  echo "FAIL: the method table in $METHODS has no closing '}'."
+  echo "      The extraction cannot bound the table — failing closed rather"
+  echo "      than scanning past it."
   exit 1
 fi
 
 mapfile -t ARMS < <(
-  printf '%s\n' "$DISPATCH" \
-    | grep -oE '^\s*"[a-z0-9_]+" =>' \
-    | grep -oE '[a-z0-9_]+'
+  printf '%s\n' "$TABLE" \
+    | grep -oE '^\s*[A-Za-z]+ = "[a-z0-9_]+" =>' \
+    | grep -oE '"[a-z0-9_]+"' \
+    | tr -d '"'
 )
 
 if [[ ${#ARMS[@]} -eq 0 ]]; then
-  echo "FAIL: extracted no dispatch arms from $HANDLERS."
-  echo "      Either the match-shape moved (fix the extraction) or the"
-  echo "      dispatcher is empty (fix the server). Empty is a failure."
+  echo "FAIL: extracted no rows from the method table in $METHODS."
+  echo "      Either the row shape moved (fix the extraction) or the"
+  echo "      table is empty (fix the server). Empty is a failure."
   exit 1
 fi
 
 declare -A HAS_ARM=()
 for arm in "${ARMS[@]}"; do HAS_ARM[$arm]=1; done
 
-echo "wallet rpc liveness: ${#STATUS[@]} registry methods, ${#ARMS[@]} dispatch arms"
+echo "wallet rpc liveness: ${#STATUS[@]} registry methods, ${#ARMS[@]} method table rows"
 
 # ── Rule-47 assertion: the consumer-search exclusion is load-bearing ───────
 # The server crate is excluded from the consumer search. If nothing under it
@@ -135,7 +141,7 @@ for method in "${!STATUS[@]}"; do
   [[ ${STATUS[$method]} == SPECIFIED ]] || continue
 
   if [[ -z ${HAS_ARM[$method]:-} ]]; then
-    printf '  DEAD   %-28s SPECIFIED but no dispatch arm in handlers.rs\n' "$method"
+    printf '  DEAD   %-28s SPECIFIED but no row in method.rs\n' "$method"
     fail=$((fail + 1))
     continue
   fi
@@ -167,7 +173,7 @@ done
 for method in "${!STATUS[@]}"; do
   case ${STATUS[$method]} in REJECTED | RESERVED) ;; *) continue ;; esac
   if [[ -n ${HAS_ARM[$method]:-} ]]; then
-    printf '  LIVE   %-28s %s in the registry but a dispatch arm exists\n' \
+    printf '  LIVE   %-28s %s in the registry but method.rs has a row\n' \
       "$method" "${STATUS[$method]}"
     fail=$((fail + 1))
   fi
@@ -178,7 +184,7 @@ done
 # the contract — the exact silent re-minting rule 23 exists to prevent.
 for arm in "${ARMS[@]}"; do
   if [[ -z ${STATUS[$arm]:-} ]]; then
-    printf '  UNREG  %-28s dispatch arm with no x-shekyl-method-registry row\n' "$arm"
+    printf '  UNREG  %-28s method.rs row with no x-shekyl-method-registry row\n' "$arm"
     fail=$((fail + 1))
   fi
 done

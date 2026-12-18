@@ -17,7 +17,7 @@
 //! and wires its own start path (rule 21 reopen criterion: a real second backend
 //! appears — not "this might be less abstract").
 //!
-//! Mirrors [`Engine::start_refresh`]'s self-arc spawn shape: the task outlives any
+//! Mirrors [`Engine::spawn_refresh_producer`]'s self-arc spawn shape: the task outlives any
 //! borrow taken at the call site, clones the daemon + stake handle under a brief
 //! read lock, then runs unattended until the returned [`PScanHandle`] is cancelled
 //! or dropped.
@@ -35,7 +35,7 @@
 //!   funding discovery and release/retire reconcile, so a staker wallet that never
 //!   scans silently accrues nothing and never retires.
 //! - [`Engine::start_pscan`] — the **on-demand** entry mirroring
-//!   [`Engine::start_refresh`]'s shape, for embedders that manage the start
+//!   [`Engine::spawn_refresh_producer`]'s shape, for embedders that manage the start
 //!   moment themselves. Refuses with [`PScanStartError::NoStakeEngine`] for a
 //!   non-staker.
 //!
@@ -609,7 +609,7 @@ where
 
     /// Spawn the driving P-scan task at production settings and return a
     /// [`PScanHandle`] to control it — the on-demand entry, mirroring
-    /// [`start_refresh`](Self::start_refresh)'s shape.
+    /// [`spawn_refresh_producer`](Self::spawn_refresh_producer)'s shape.
     ///
     /// Runs [`PScanConfig::production`] at [`DEFAULT_PSCAN_CADENCE`]; there are no
     /// public tuning knobs (the finality horizon is a consensus constant and the
@@ -647,7 +647,7 @@ where
     /// # Shape
     ///
     /// Takes `Arc<RwLock<Self>>` (a self-arc) rather than `&self`, mirroring
-    /// [`start_refresh`](Self::start_refresh): the spawned task outlives any borrow
+    /// [`spawn_refresh_producer`](Self::spawn_refresh_producer): the spawned task outlives any borrow
     /// at the call site and reaches the live `WalletFile` through the same arc for
     /// each seal.
     ///

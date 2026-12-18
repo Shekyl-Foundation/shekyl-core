@@ -38,7 +38,7 @@ use shekyl_units::{AtomicUnits, AtomicUnitsString};
 use crate::error::WalletRpcError;
 use crate::lifecycle::make_daemon;
 use crate::params::{parse_hex32, parse_optional_object, parse_required_object};
-use crate::tenant::{require_open_engine, DaemonTarget, TenantState};
+use crate::tenant::{AtTip, DaemonTarget, TenantState};
 use crate::types::{
     CheckReserveProofResult, CheckTxProofResult, GetReserveProofResult, GetTxProofResult,
     TxProofOutputView,
@@ -88,13 +88,16 @@ struct CheckReserveProofParams {
 pub(crate) async fn get_tx_proof(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: GetTxProofParams = parse_required_object(params, "get_tx_proof")?;
     let txid = parse_txid(&p.txid)?;
-
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
-    let address = decode_proof_address(&p.address, engine.network())?;
+    // The address is the request's own: refused for its shape before the
+    // gate, whatever the wallet's state.
+    let network = tenants.lock().await.network;
+    let address = decode_proof_address(&p.address, network)?;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
 
     let generated = engine
         .get_tx_proof(TxHash::from_bytes(txid), &address, &p.message)
@@ -110,8 +113,8 @@ pub(crate) async fn get_tx_proof(
 }
 
 pub(crate) async fn get_reserve_proof(
-    tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
+    at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: GetReserveProofParams = parse_optional_object(params, "get_reserve_proof")?;
     let amount = p.amount.map(AtomicUnitsString::to_atomic_units);
@@ -126,8 +129,8 @@ pub(crate) async fn get_reserve_proof(
         ));
     }
 
-    let engine = require_open_engine(tenants).await?;
-    let engine = engine.read().await;
+    let gated = at_tip.reached().await?;
+    let engine = gated.read().await?;
 
     let generated = engine
         .get_reserve_proof(amount, &p.message)
@@ -371,7 +374,7 @@ mod tests {
             crate::server::TorFile::discover(),
         ));
 
-        let err = get_reserve_proof(&tenants, &serde_json::json!({ "amount": "0" }))
+        let err = get_reserve_proof(&serde_json::json!({ "amount": "0" }), AtTip::new(&tenants))
             .await
             .expect_err("zero amount must refuse");
         assert_eq!(err.code(), WalletRpcErrorCode::InvalidParams);
@@ -379,7 +382,7 @@ mod tests {
 
         // A positive amount passes the params surface and reaches the
         // open-wallet gate instead (no wallet is open on this tenant).
-        let err = get_reserve_proof(&tenants, &serde_json::json!({ "amount": "1" }))
+        let err = get_reserve_proof(&serde_json::json!({ "amount": "1" }), AtTip::new(&tenants))
             .await
             .expect_err("no wallet open");
         assert_ne!(err.code(), WalletRpcErrorCode::InvalidParams);

@@ -226,17 +226,20 @@ fn error_of(answer: &Value) -> Option<&Value> {
 /// **A wallet one start created opens at the next with its node down, and
 /// serves; with a wrong password the start ends with status 4** (SWR-Q1,
 /// SWR-Q2). The control is the first start, which opens nothing: its
-/// `get_balance` is refused for want of an open wallet, so the second
-/// start's answer is the open's. Red edits: skip the open in `serve` (the
-/// second `get_balance` is refused), or drop `InvalidPassword` from
-/// `refuses_the_wallet` (the wrong password ends with status 1).
+/// `get_primary_address` is refused for want of an open wallet, so the
+/// second start's answer is the open's. The probe is a read of the wallet's
+/// own; a chain-state read meets the catch-up gate, and with the node down
+/// it refuses whether or not the wallet opened. Red edits: skip the open in
+/// `serve` (the second `get_primary_address` is refused), or drop
+/// `InvalidPassword` from `refuses_the_wallet` (the wrong password ends
+/// with status 1).
 #[test]
 fn a_created_wallet_opens_at_start_with_its_node_down_and_a_wrong_password_ends_with_status_4() {
     let scratch = Scratch::new();
     let socket = scratch.socket();
 
     let mut first = Running::start(scratch.command(), &scratch, "create");
-    let none_open = first.call(&socket, "get_balance", &json!({}));
+    let none_open = first.call(&socket, "get_primary_address", &json!({}));
     assert!(error_of(&none_open).is_some(), "the control: {none_open}");
     let created = first.call(
         &socket,
@@ -255,8 +258,8 @@ fn a_created_wallet_opens_at_start_with_its_node_down_and_a_wrong_password_ends_
     assert!(verified.status.success(), "{}", said(&verified));
 
     let mut opened = Running::start(scratch.opening(&password), &scratch, "open");
-    let balance = opened.call(&socket, "get_balance", &json!({}));
-    assert!(error_of(&balance).is_none(), "{balance}\n{}", opened.said());
+    let address = opened.call(&socket, "get_primary_address", &json!({}));
+    assert!(error_of(&address).is_none(), "{address}\n{}", opened.said());
     opened.stop();
     assert!(!socket.exists(), "the clean stop left its socket");
 

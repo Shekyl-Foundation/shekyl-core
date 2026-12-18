@@ -25,6 +25,9 @@ use crate::rng::SplitMix64;
 
 #[derive(Debug, Clone)]
 pub struct AgentParams {
+    /// Simulation durability targets used by shortfall-first entry.
+    pub r_target_hot: f64,
+    pub r_target_deep: f64,
     /// Flow cost per held shard (storage/bandwidth). Stops agents from holding
     /// everything when marginal reward is ~0.
     pub storage_unit_cost: f64,

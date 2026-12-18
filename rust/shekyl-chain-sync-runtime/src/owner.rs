@@ -272,14 +272,19 @@ where
     let executor = Arc::clone(&parts.executor);
     // The owner's log lines carry the span it was started in.
     let published = Published { alarm_tx, view_tx };
+    let end_state = parts.state.clone();
     pool.spawn(
-        run(
-            parts,
-            published,
-            stop_rx,
+        reported(
+            end_state,
             ended_tx,
-            #[cfg(any(test, feature = "publish-for-test"))]
-            publish_rx,
+            stop_rx.clone(),
+            run(
+                parts,
+                published,
+                stop_rx,
+                #[cfg(any(test, feature = "publish-for-test"))]
+                publish_rx,
+            ),
         )
         .instrument(tracing::Span::current()),
     );
@@ -366,11 +371,13 @@ impl std::fmt::Display for EndCause {
 /// Facts and the follower read a closed watch as `NoView`; a reader that
 /// only borrows sees the publish. The task holds the last sender, so the
 /// watch closes when the guard drops. It always sends [`Ended`] on
-/// [`Running::ended`]: each exit sets `how` first, and an unwind leaves
-/// [`EndCause::Panicked`]. Once a stop was asked, the end is
+/// [`Running::ended`]: [`reported`] builds it before the task is first
+/// polled and sets `how` from the end [`run`] returns, and an unwind or a
+/// cancel leaves [`EndCause::Panicked`]. Once a stop was asked, the end is
 /// [`Ended::Stopped`] whatever `how` says: [`Running::stop`] shuts the
 /// owner's runtime down, which can cancel the task before it reads the
-/// request, and the session layer can close before the task polls.
+/// request or before it is polled at all, and the session layer can close
+/// before the task polls.
 struct EndGuard {
     state: watch::Sender<SyncState>,
     ended: watch::Sender<Option<Ended>>,
@@ -387,6 +394,39 @@ impl Drop for EndGuard {
             self.how
         };
         self.ended.send_replace(Some(how));
+    }
+}
+
+/// The owner's task: `body` under an [`EndGuard`] built here, outside the
+/// task, so the guard exists from the moment the task is spawned.
+///
+/// A runtime shut down before its worker polls the task drops the task
+/// unpolled. A guard built inside the task would not exist yet, its
+/// sender would drop without a send, and [`Running::ended`] would read
+/// `None` for good: a stopped owner that never says it stopped. A stop
+/// soon after [`spawn`] meets that: the loopback harness's
+/// `an_owner_asked_to_stop_reports_a_stop` calls [`Running::stop`] before
+/// the owner's first poll.
+fn reported<F>(
+    state: watch::Sender<SyncState>,
+    ended: watch::Sender<Option<Ended>>,
+    stop: watch::Receiver<bool>,
+    body: F,
+) -> impl std::future::Future<Output = ()>
+where
+    F: std::future::Future<Output = Ended>,
+{
+    let end = EndGuard {
+        state,
+        ended,
+        stop,
+        how: Ended::Failed(EndCause::Panicked),
+    };
+    async move {
+        // The whole guard moves in: a block that captured only `how` would
+        // leave the guard here, to report an end as this returns.
+        let mut end = end;
+        end.how = body.await;
     }
 }
 
@@ -641,11 +681,11 @@ async fn run<C, R>(
     parts: OwnerParts<C, R>,
     published: Published,
     mut stop: watch::Receiver<bool>,
-    ended: watch::Sender<Option<Ended>>,
     #[cfg(any(test, feature = "publish-for-test"))] mut publish_rx: mpsc::UnboundedReceiver<
         SyncState,
     >,
-) where
+) -> Ended
+where
     C: Clock + Clone + Send + Sync + 'static,
     R: RelayRng + Send + 'static,
 {
@@ -665,13 +705,6 @@ async fn run<C, R>(
         state: state_tx,
         frontier,
     } = parts;
-    // Dropped with the task: every exit below sets `how` first.
-    let mut end = EndGuard {
-        state: state_tx.clone(),
-        ended,
-        stop: stop.clone(),
-        how: Ended::Failed(EndCause::Panicked),
-    };
     let (inputs, mut input_rx) = mpsc::unbounded_channel();
     let schedule: Box<dyn Fn(BlockHeight) -> shekyl_chain_rules::RuleSet + Send> =
         Box::new(move |height| rules.in_force(height));
@@ -714,7 +747,8 @@ async fn run<C, R>(
     let first = *tips.borrow_and_update();
     owner.tip(&first);
     owner.room();
-    loop {
+    // Every exit names how the owner ended; [`reported`] publishes it.
+    let how = loop {
         owner_select!(
             publish_rx,
             state,
@@ -722,29 +756,25 @@ async fn run<C, R>(
                 owner.state_tx.send_replace(state);
             },
             _ = stop.wait_for(|asked| *asked) => {
-                end.how = Ended::Stopped;
-                break;
+                break Ended::Stopped;
             }
             input = input_rx.recv() => {
                 if let Some(input) = input {
                     if let ControlFlow::Break(cause) = owner.input(input) {
-                        end.how = Ended::Failed(cause);
-                        break;
+                        break Ended::Failed(cause);
                     }
                 }
             },
             changed = tips.changed() => {
                 if changed.is_err() {
-                    end.how = Ended::Failed(EndCause::TipWatchClosed);
-                    break;
+                    break Ended::Failed(EndCause::TipWatchClosed);
                 }
                 let tip = *tips.borrow_and_update();
                 owner.tip(&tip);
             },
             changed = latch.changed() => {
                 if changed.is_err() {
-                    end.how = Ended::Failed(EndCause::LatchWatchClosed);
-                    break;
+                    break Ended::Failed(EndCause::LatchWatchClosed);
                 }
                 let set = latch.borrow_and_update().is_some();
                 owner.latch(set);
@@ -756,8 +786,7 @@ async fn run<C, R>(
             },
             inbound_one = inbound.recv() => {
                 let Some(inbound_one) = inbound_one else {
-                    end.how = Ended::Failed(EndCause::PortClosed);
-                    break;
+                    break Ended::Failed(EndCause::PortClosed);
                 };
                 owner.inbound(inbound_one);
                 // Messages already queued were sent before this wake was
@@ -773,14 +802,12 @@ async fn run<C, R>(
                             &mut tips,
                             &mut latch,
                         ) {
-                            end.how = Ended::Failed(cause);
-                            break;
+                            break Ended::Failed(cause);
                         }
                         owner.deadlines_due();
                     }
                     None => {
-                        end.how = Ended::Failed(EndCause::EngineClosed);
-                        break;
+                        break Ended::Failed(EndCause::EngineClosed);
                     }
                 }
             },
@@ -788,13 +815,13 @@ async fn run<C, R>(
                 Ok(_) => owner.deadlines_due(),
                 Err(err) => {
                     tracing::info!(?err, "the timing engine closed: chain sync stops");
-                    end.how = Ended::Failed(EndCause::EngineClosed);
-                    break;
+                    break Ended::Failed(EndCause::EngineClosed);
                 }
             },
         );
-    }
+    };
     let _gone = owner.timer.deregister();
+    how
 }
 
 /// The next bundle this node filed. A receiver that fell behind skips the

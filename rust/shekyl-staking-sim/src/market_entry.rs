@@ -29,6 +29,8 @@ pub(crate) enum EntryPolicy {
     Wallet,
     WalletSquared,
     ServedPlusNew,
+    ShortfallFirst,
+    TopBand,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize)]
@@ -91,6 +93,7 @@ impl Wallet {
 struct Candidate {
     shard: usize,
     weight: u64,
+    shortfall: usize,
     price_atomic: u64,
     admission: AdmissionShard,
 }
@@ -101,10 +104,14 @@ fn atomic(skl: f64) -> u64 {
     (skl * ATOMIC_UNITS_PER_SKL as f64).round() as u64
 }
 
-fn weighted_index(rows: &[Candidate], rng: &mut SplitMix64) -> usize {
+fn weighted_index(
+    rows: &[Candidate],
+    rng: &mut SplitMix64,
+    weight: impl Fn(&Candidate) -> u64,
+) -> usize {
     let total = rows
         .iter()
-        .try_fold(0u64, |sum, row| sum.checked_add(row.weight))
+        .try_fold(0u64, |sum, row| sum.checked_add(weight(row)))
         .expect("sampled wallet weights fit the ticket range");
     // Reject the incomplete interval before reducing the draw modulo total.
     let threshold = total.wrapping_neg() % total;
@@ -114,18 +121,37 @@ fn weighted_index(rows: &[Candidate], rng: &mut SplitMix64) -> usize {
     }
     let mut ticket = draw % total;
     for (i, row) in rows.iter().enumerate() {
-        if ticket < row.weight {
+        if ticket < weight(row) {
             return i;
         }
-        ticket -= row.weight;
+        ticket -= weight(row);
     }
     unreachable!("a ticket below total weight belongs to a row")
+}
+
+fn pick(rows: &[Candidate], policy: EntryPolicy, rng: &mut SplitMix64) -> usize {
+    match policy {
+        EntryPolicy::ShortfallFirst if rows.iter().any(|r| r.shortfall > 0) => {
+            weighted_index(rows, rng, |r| r.shortfall as u64)
+        }
+        EntryPolicy::TopBand => {
+            // Draw a rank, then break ties uniformly across *all* rows at
+            // that weight. Sorting candidates in place would break the reserve.
+            let width = rows.len().div_ceil(5);
+            let rank = shekyl_standoff::bounded_uniform(rng, (width - 1) as u64) as usize;
+            let mut weights: Vec<_> = rows.iter().map(|r| Reverse(r.weight)).collect();
+            let (_, &mut Reverse(chosen), _) = weights.select_nth_unstable(rank);
+            weighted_index(rows, rng, |r| u64::from(r.weight == chosen))
+        }
+        _ => weighted_index(rows, rng, |r| r.weight),
+    }
 }
 
 fn draw(
     mut rows: Vec<Candidate>,
     storage: usize,
     mut budget: u64,
+    policy: EntryPolicy,
     rng: &mut SplitMix64,
 ) -> Vec<Candidate> {
     rows.sort_by_key(|row| row.price_atomic);
@@ -145,7 +171,7 @@ fn draw(
         // of those cheap rows is itself eligible because all slots fit.
         let reserve: u64 = rows[..slots - 1].iter().map(|row| row.price_atomic).sum();
         let eligible = rows.partition_point(|row| row.price_atomic <= budget - reserve);
-        let index = weighted_index(&rows[..eligible], rng);
+        let index = pick(&rows[..eligible], policy, rng);
         let picked = rows.remove(index);
         budget -= picked.price_atomic;
         picks.push(picked);
@@ -190,7 +216,10 @@ pub(crate) fn post_wallet_bonds(
     ap: &AgentParams,
 ) -> usize {
     let wallet = world.wallet.as_ref().expect("wallet policy selected");
-    let mut visible = if wallet.policy == EntryPolicy::ServedPlusNew {
+    let mut visible = if matches!(
+        wallet.policy,
+        EntryPolicy::ServedPlusNew | EntryPolicy::ShortfallFirst | EntryPolicy::TopBand
+    ) {
         // Unpriced rows are filtered before lookup. The count already includes
         // last epoch's successful entrants. Only this epoch's posts are new.
         wallet.served.clone()
@@ -237,7 +266,8 @@ pub(crate) fn post_wallet_bonds(
                     None => BOND_FLOOR,
                 };
                 let age_milli = world.shards[s].reward_age_milli();
-                let join = join_scarcity_micro(visible[s]? as u64, age_milli, params);
+                let count = visible[s]?;
+                let join = join_scarcity_micro(count as u64, age_milli, params);
                 let weight = if wallet.policy == EntryPolicy::WalletSquared {
                     join.checked_mul(join)
                         .expect("squared scarcity fits a ticket weight")
@@ -246,6 +276,12 @@ pub(crate) fn post_wallet_bonds(
                 };
                 (weight > 0).then_some(Candidate {
                     shard: s,
+                    shortfall: crate::model::r_target(
+                        world.shards[s].age,
+                        ap.r_target_hot,
+                        ap.r_target_deep,
+                    )
+                    .saturating_sub(count),
                     price_atomic: atomic(bond),
                     weight,
                     admission: AdmissionShard {
@@ -262,7 +298,13 @@ pub(crate) fn post_wallet_bonds(
         let picks = if wallet.policy == EntryPolicy::NamedList {
             named_list(candidates, storage, budget, price, ap)
         } else {
-            draw(candidates, storage, budget, &mut wallet.draw_rng)
+            draw(
+                candidates,
+                storage,
+                budget,
+                wallet.policy,
+                &mut wallet.draw_rng,
+            )
         };
         if picks.is_empty() {
             continue;
@@ -314,6 +356,54 @@ mod tests {
 
     fn post(w: &mut World) -> usize {
         post_wallet_bonds(w, &[0], 10., &crate::scenarios::baseline().agent_params())
+    }
+
+    #[test]
+    fn shortfall_respects_the_model_target_then_falls_back_to_scarcity() {
+        let mut w = entrant(vec![Some(3), Some(3), Some(6)], 2. * BOND_FLOOR);
+        w.shards[1].age = 1.;
+        w.wallet.as_mut().unwrap().policy = EntryPolicy::ShortfallFirst;
+        assert_eq!(post(&mut w), 2);
+        assert!(w.holdings[0][1]);
+        let mut ap = crate::scenarios::baseline().agent_params();
+        ap.r_target_hot = 4.;
+        ap.r_target_deep = 2.;
+        w.holdings[0].fill(false);
+        w.actors[0].storage_capacity = 1;
+        assert_eq!(post_wallet_bonds(&mut w, &[0], 1., &ap), 1);
+        assert_eq!(w.holdings[0], [true, false, false]);
+    }
+
+    #[test]
+    fn top_fifth_splits_the_boundary_tie_and_preserves_affordability() {
+        let mut w = entrant(
+            vec![Some(0), Some(1), Some(1), Some(2), Some(2), Some(2)],
+            BOND_FLOOR,
+        );
+        w.wallet.as_mut().unwrap().policy = EntryPolicy::TopBand;
+        let mut hits = [0; 6];
+        for _ in 0..4000 {
+            assert_eq!(post(&mut w), 1);
+            hits[w.holdings[0].iter().position(|&h| h).unwrap()] += 1;
+            w.holdings[0].fill(false);
+        }
+        assert_eq!(&hits[3..], &[0; 3]);
+        assert!((1850..2150).contains(&hits[0]));
+        assert!((850..1150).contains(&hits[1]) && (850..1150).contains(&hits[2]));
+        let mut bonds =
+            IndexedBonds::from_incumbents(MarketBond::Indexed { epochs: 1. }, &w.holdings, 6);
+        bonds.payout_atomic = vec![2, 1, 1, 0, 0, 0]
+            .into_iter()
+            .map(|v| v * ATOMIC_UNITS_PER_SKL)
+            .collect();
+        w.indexed_bonds = Some(bonds);
+        w.actors[0].capital = 2.;
+        for p in [EntryPolicy::TopBand, EntryPolicy::ShortfallFirst] {
+            w.wallet.as_mut().unwrap().policy = p;
+            w.holdings[0].fill(false);
+            assert_eq!(post(&mut w), 2);
+            assert_eq!(w.holdings[0], [false, true, true, false, false, false]);
+        }
     }
 
     #[test]
@@ -375,6 +465,12 @@ mod tests {
         for (policy, label, expected) in [
             (EntryPolicy::Wallet, "wallet", [0.4, 0.4]),
             (EntryPolicy::ServedPlusNew, "served-plus-new", [0.4, 0.5]),
+            (
+                EntryPolicy::ShortfallFirst,
+                "shortfall-first",
+                [1. / 3., 0.5],
+            ),
+            (EntryPolicy::TopBand, "top-band", [0., 0.5]),
             (
                 EntryPolicy::WalletSquared,
                 "wallet-squared",
