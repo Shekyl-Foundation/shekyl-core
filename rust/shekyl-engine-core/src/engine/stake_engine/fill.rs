@@ -329,7 +329,7 @@ async fn handed_frame<R: Rpc>(
             total.checked_add(parts.archival_len)
         })
         .and_then(|total| frame_len_ceiling(u64::try_from(members.len()).ok()?, total))
-        .ok_or_else(|| ShardFillError::Mismatch {
+        .ok_or(ShardFillError::Mismatch {
             shard,
             kind: FillMismatch::FrameDisagrees,
         })?;

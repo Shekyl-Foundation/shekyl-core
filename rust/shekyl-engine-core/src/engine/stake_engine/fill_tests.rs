@@ -190,7 +190,7 @@ async fn a_frame_that_is_not_the_sealed_shard_is_refused() {
     wrong.push((
         "an entry dropped".into(),
         SHARD.to_raw(),
-        encode_frame(&[a.clone()]),
+        encode_frame(&[a]),
     ));
     wrong.push((
         "the entries swapped".into(),
