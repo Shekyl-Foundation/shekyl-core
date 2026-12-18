@@ -39,7 +39,8 @@ use crate::rules::tx_emission::J19;
 
 mod archival;
 pub use archival::{
-    claimant, emission_vin, emission_vin_for, join_market, persona, FixturePersona, BOND_FLOOR,
+    claimant, emission_vin, emission_vin_for, join_market, join_market_holding, persona,
+    FixturePersona, TREE_BOND,
 };
 
 /// The well-formed **transaction** shapes this module builds, as a
@@ -482,8 +483,8 @@ pub fn referencing(mut tx: Transaction, reference: BlockHash) -> Transaction {
 /// Whether a row reads `tx`'s `referenceBlock` as a chain fact.
 ///
 /// CEN-I10/I11 read it on a regular spend (a [`Input::ToKey`]). CEN-J21
-/// reads it on an emission even when that emission has no fee input: the
-/// reference is the membership anchor of the emission vin. A coinbase is
+/// reads it on an emission whatever its spends: the reference is also the
+/// membership anchor of the emission vin. A coinbase is
 /// [`Ct::Null`] and has no reference.
 fn judges_a_reference(tx: &Transaction) -> bool {
     tx.prefix.inputs.iter().any(|input| {
@@ -991,16 +992,36 @@ pub fn balanced_bond_post(key_image: [u8; 32], post: BondPost) -> Transaction {
     tx
 }
 
-/// A **balanced emission** (CEN-H22's shape) with one fee spend of
-/// `key_image` and the emission vin `canonical_bytes` (the type's minimum
-/// for the shape rows, which read the variant; a parseable vin —
-/// [`emission_vin`] — for CEN-J19 and for everything that reads the
-/// claims): the loud vouts sum to `reward` (the first carries it, the
-/// second is a loud zero — I1 wants two); the mint rides the debit slot,
-/// so `Σ pseudoOuts + reward·H = Σ masks + fee·H` — a pseudo-out of `5·G`
-/// against masks of `2·G + reward·H` and `3·G`, zero fee. Unanchored and
-/// with filler auths, as above — except that the emission slot's key is
-/// the vin's `p_pubkey` when the vin parses, so the body passes CEN-J20
+/// The key image of a persona transaction's second spend, beside one of
+/// `key_image`: `key_image + G`. A point in the prime-order subgroup stays
+/// in it (CEN-H11), and the two images differ. A `key_image` that is not a
+/// point (a refusal fixture's filler) gets its last byte flipped instead.
+#[must_use]
+pub fn sibling_key_image(key_image: [u8; 32]) -> [u8; 32] {
+    use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    match CompressedEdwardsY(key_image).decompress() {
+        Some(image) => (image + ED25519_BASEPOINT_POINT).compress().to_bytes(),
+        None => {
+            let mut flipped = key_image;
+            flipped[31] ^= 0x01;
+            flipped
+        }
+    }
+}
+
+/// A **balanced emission** (CEN-H22's shape, the claim's fixed shape of
+/// SL-D13) with two spends — of `key_image` and of its
+/// [`sibling_key_image`] — and the emission vin `canonical_bytes` (the
+/// type's minimum for the shape rows, which read the variant; a parseable
+/// vin — [`emission_vin`] — for CEN-J19 and for everything that reads the
+/// claims): two outputs, the first loud with `reward`, the second the
+/// confidential change; zero fee, so the mint is `reward`
+/// ([`claiming_fee`] moves part of it to the fee). The mint rides the debit
+/// slot, so `Σ pseudoOuts + reward·H = Σ masks + fee·H` — pseudo-outs of
+/// `1·G` and `4·G` against masks of `2·G + reward·H` and `3·G`. Unanchored
+/// and with filler auths, as above — except that the emission slot's key
+/// is the vin's `p_pubkey` when the vin parses, so the body passes CEN-J20
 /// through `tx_form` alone; [`signed`] replaces it with the same key,
 /// derived from the persona's identity seed.
 pub fn balanced_emission(
@@ -1015,6 +1036,11 @@ pub fn balanced_emission(
     }
     tx.prefix
         .inputs
+        .push(Input::fcmp_spend(KeyImage::from_bytes(sibling_key_image(
+            key_image,
+        ))));
+    tx.prefix
+        .inputs
         .push(Input::ArchivalRewardEmission { canonical_bytes });
     tx.prefix.outputs[0].amount = reward;
     if let Ct::Fcmp {
@@ -1024,11 +1050,43 @@ pub fn balanced_emission(
         ..
     } = &mut tx.ct
     {
+        pqc_auths.push(pqc_auth_filler());
         pqc_auths.push(slot);
         base.commitments = vec![mask_committing(2, reward), multiple_of_g(3)];
         p.bulletproofs = vec![range_proof_over(&[(2, reward), (3, 0)])];
-        p.pseudo_outs = vec![multiple_of_g(5)];
+        p.pseudo_outs = vec![multiple_of_g(1), multiple_of_g(4)];
     }
+    tx
+}
+
+/// `tx` — a [`balanced_emission`] — paying `fee` from its mint (SL-D13):
+/// the fee field set and the loud output, with its commitment and range
+/// proof, lowered by `fee`, so the mint (loud plus fee) is unchanged and
+/// the balance still holds.
+///
+/// # Panics
+///
+/// When `fee` exceeds the loud amount, or on a body that is not a
+/// [`balanced_emission`].
+#[must_use]
+pub fn claiming_fee(mut tx: Transaction, fee: u64) -> Transaction {
+    let loud = tx.prefix.outputs[0]
+        .amount
+        .checked_sub(fee)
+        .expect("claiming_fee: the fee is within the loud amount");
+    tx.prefix.outputs[0].amount = loud;
+    let Ct::Fcmp {
+        fee: f,
+        base,
+        prunable: Some(p),
+        ..
+    } = &mut tx.ct
+    else {
+        panic!("claiming_fee: a balanced emission");
+    };
+    *f = fee;
+    base.commitments[0] = mask_committing(2, loud);
+    p.bulletproofs = vec![range_proof_over(&[(2, loud), (3, 0)])];
     tx
 }
 
@@ -1133,10 +1191,11 @@ pub const fn root(byte: u8) -> CurveTreeRoot {
 mod anchor_tests {
     use super::*;
 
-    /// CEN-J21's shape: an emission with no fee input still carries a
-    /// reference the row will read.
+    /// CEN-J21's shape: an emission with no spend (a shape H22 refuses,
+    /// SL-D13) still carries a reference the row will read — the vin alone
+    /// is what makes it anchored.
     #[test]
-    fn an_emission_with_no_fee_input_is_anchored() {
+    fn an_emission_is_anchored_by_its_vin_alone() {
         let chain = chain_of(crate::rules::tx_against::REFERENCE_BLOCK_MIN_AGE.to_raw());
         let hashes: Vec<BlockHash> = chain
             .recorded

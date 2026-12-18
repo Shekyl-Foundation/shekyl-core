@@ -10,7 +10,7 @@
 
 use std::sync::OnceLock;
 
-use shekyl_archival_retention::ARCHIVAL_BOND_FLOOR_ATOMIC;
+use shekyl_archival_retention::{ARCHIVAL_BOND_FLOOR_ATOMIC, ARCHIVAL_TREE_BOND_ATOMIC};
 use shekyl_crypto_pq::fn_dsa_hybrid::HybridEd25519FnDsa;
 use shekyl_types::archival::{ReceiptSignPk, SlashLogEntry};
 use shekyl_types::{ArchivalLength, BlockHash, SHARD_LENGTH};
@@ -86,7 +86,7 @@ fn compact(persona: PCanonicalId, shards: &[u64], join: u64) -> (PCanonicalId, B
 fn complete(persona: PCanonicalId, join: u64) -> (PCanonicalId, BondRecord) {
     let (id, mut record) = compact(persona, &[], join);
     record.holdings = Holdings::CompleteTree;
-    record.bonded_total = AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC);
+    record.bonded_total = AtomicUnits::from_raw(ARCHIVAL_TREE_BOND_ATOMIC);
     (id, record)
 }
 

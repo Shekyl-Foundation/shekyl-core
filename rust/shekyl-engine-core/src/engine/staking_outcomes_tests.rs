@@ -62,7 +62,7 @@ fn claim(b: u8, g: &[u64]) -> PendingEmissionClaim {
     PendingEmissionClaim {
         persona: persona(b),
         tx_bytes: vec![b],
-        fee_gindexes: gindexes(g),
+        spent_gindexes: gindexes(g),
         state: PendingPostState::Pending,
         reference_height: REFERENCE,
         terminal: None,

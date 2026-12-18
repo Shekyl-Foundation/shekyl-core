@@ -46,7 +46,7 @@ use shekyl_wire::Transaction;
 use crate::admitted_draws::{assert_issued_pair, serve_to, DriverWitness};
 use crate::archival_driver::{at_post, record_of, refused_at, ENDPOINT, FEE};
 use crate::chain_drive::{
-    catch_up, failure_window_epochs, priced_emission_claim, Driven, EmissionClaimParts,
+    catch_up, failure_window_epochs, priced_emission_claim, Driven, EmissionClaimParts, PersonaPair,
 };
 use crate::emission_assembly::ClaimTerms;
 use crate::forged_fill::FIRST_POST_COINBASE;
@@ -73,7 +73,7 @@ pub(crate) struct TreesClaim {
     /// The next block: the first of `served + W`.
     pub connecting: BlockHeight,
     pub backing_key: [u8; 32],
-    pub fee_key: [u8; 32],
+    pub other_key: [u8; 32],
     pub scarcity: u64,
     pub reward: u64,
 }
@@ -115,7 +115,7 @@ pub(crate) async fn price_trees_claim(
             owner: &owner,
             keys: facts.persona.keys(),
             backing_key: facts.backing_key,
-            fee_key: facts.fee_key,
+            other_key: facts.other_key,
             terms: facts.terms_for(epoch),
             connecting: facts.connecting,
             tx_key,
@@ -136,7 +136,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
     let slashed = Persona::on(Network::Regtest, 3);
     let mut spender = Spender::on(drive.scenario.network_id(), &drive.chain);
     let mut seen = drive.chain.len();
-    let (joins, backing_key, fee_key) = {
+    let (joins, backing_key, other_key) = {
         let recipient = Recipient::persona(persona.keys());
         let funding = spender.spend_coinbase_to(
             drive.scenario.wallet(),
@@ -146,10 +146,12 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
             Some(&persona.join(shard_set(vec![0]), ENDPOINT)),
             &recipient,
         );
-        let backing_key = funding.prefix.outputs[0].key;
-        let fee_key = funding.prefix.outputs[1].key;
+        let PersonaPair {
+            backing: backing_key,
+            other: other_key,
+        } = PersonaPair::paid_by(&funding);
         spender.own(backing_key);
-        spender.own(fee_key);
+        spender.own(other_key);
         let trees: Vec<Transaction> = [&released, &slashed]
             .into_iter()
             .zip(FIRST_POST_COINBASE + 1..)
@@ -163,7 +165,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
                 )
             })
             .collect();
-        ([vec![funding], trees].concat(), backing_key, fee_key)
+        ([vec![funding], trees].concat(), backing_key, other_key)
     };
     let joined = drive
         .connect(joins)
@@ -433,7 +435,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
         served,
         connecting,
         backing_key,
-        fee_key,
+        other_key,
         scarcity,
         reward: share.reward,
     }

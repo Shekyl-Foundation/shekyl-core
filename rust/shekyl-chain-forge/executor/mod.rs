@@ -59,7 +59,7 @@ use shekyl_chain_ingest::admitted_draws::{
 };
 use shekyl_chain_ingest::archival_driver::ENDPOINT;
 use shekyl_chain_ingest::chain_drive::{
-    block_at, failure_window_epochs, spender_owning_before, Driven,
+    block_at, failure_window_epochs, spender_owning_before, Driven, PersonaPair,
 };
 use shekyl_chain_ingest::forged_snapshot::PrefixBlock;
 use shekyl_chain_ingest::metrics::Metrics;
@@ -287,8 +287,9 @@ struct Joined {
     /// The closed shards it holds, ascending; none for a complete tree.
     shards: Vec<ClosedShard>,
     join_epoch: SettlementEpoch,
-    backing_key: [u8; 32],
-    fee_key: [u8; 32],
+    /// Its two coins: the outputs of the last transaction that paid it —
+    /// its join, then each claim (SL-D13). The next claim spends both.
+    pair: PersonaPair,
     join_height: BlockHeight,
     /// The output its release paid it, and the block that listed it.
     released: Option<([u8; 32], BlockHeight)>,
@@ -1353,8 +1354,7 @@ impl Forge {
             &recipient,
         );
         assert_priced(&funding, &sized, rate);
-        let backing_key = funding.prefix.outputs[0].key;
-        let fee_key = funding.prefix.outputs[1].key;
+        let pair = PersonaPair::paid_by(&funding);
         self.built.push(Built {
             body: funding.clone(),
             connecting: join_height,
@@ -1382,8 +1382,7 @@ impl Forge {
                 persona,
                 shards: closes,
                 join_epoch,
-                backing_key,
-                fee_key,
+                pair,
                 join_height,
                 released: None,
             },

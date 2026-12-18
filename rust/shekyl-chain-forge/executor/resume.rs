@@ -29,6 +29,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use shekyl_chain_forge::{hosted, Action, BlocksTxt, Branch, EpochBlocks, Line, Plan};
+use shekyl_chain_ingest::chain_drive::PersonaPair;
 use shekyl_chain_ingest::forged_snapshot;
 use shekyl_chain_ingest::scenario::{FreeHash, Scenario};
 use shekyl_chain_ingest::scenario_shard::ClosedShard;
@@ -391,8 +392,7 @@ impl Forge {
                         persona,
                         shards: closes.clone(),
                         join_epoch,
-                        backing_key: join.backing_key,
-                        fee_key: join.fee_key,
+                        pair: join.pair,
                         join_height: join.height,
                         released: None,
                     },
@@ -428,8 +428,7 @@ impl Forge {
 pub(super) struct WalkedJoin {
     pub(super) slot: u32,
     pub(super) height: BlockHeight,
-    pub(super) backing_key: [u8; 32],
-    pub(super) fee_key: [u8; 32],
+    pub(super) pair: PersonaPair,
 }
 
 /// One listed transaction of a prefix block, as the walk reads it.
@@ -522,19 +521,18 @@ impl Forge {
                 if Spender::scan_owned(&owner, tx, 0).is_some() {
                     ballast.watch(tx, h);
                 } else {
-                    let [backing, fee] = tx.prefix.outputs.as_slice() else {
+                    if tx.prefix.outputs.len() != 2 {
                         return Err(ForgeFault::Plan(format!(
-                            "block {h}'s join pays {} outputs; a compact join pays its backing \
-                             and its fee",
+                            "block {h}'s join pays {} outputs; a join pays the persona its \
+                             two coins",
                             tx.prefix.outputs.len()
                         )));
-                    };
+                    }
                     let slot = u32::try_from(joins.len()).expect("a slot fits");
                     joins.push(WalkedJoin {
                         slot,
                         height: h,
-                        backing_key: backing.key,
-                        fee_key: fee.key,
+                        pair: PersonaPair::paid_by(tx),
                     });
                 }
             }

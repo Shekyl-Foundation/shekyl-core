@@ -158,19 +158,23 @@ names the landed function it must reuse:
    `ShardWorkEntry` rows (`shard_id`, `serve_credit_bit`,
    `scarcity_milli`) exactly as the verifier will recompute them
    (integer-exact, tolerance zero). Sourcing is **CB-1** (§3).
-3. **Backing selection** — exactly one output, obtained **exclusively
-   through `BackingSet::from_spendable`** (GF-4b §5 item 1; no direct
-   `funding_outputs` read on the backing path), with `reference_height`
-   derived from the same tip the tx is assembled against (item 6 — a
-   stale snapshot silently shrinks the set into a spurious
-   `InsufficientFunding`).
+3. **Pair and backing selection** — the persona's pair, exactly two
+   coins of its rewards and post change, obtained **exclusively through
+   `BackingSet::of_persona`** and `designate_pair` (GF-4b §5 item 1; no
+   direct `funding_outputs` read on the backing path); the later of the
+   two is the backing ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+   SL-D13). `reference_height` is derived from the same tip the tx is
+   assembled against (item 6); a pair not yet in the tree at it is
+   refused by name (`ClaimPairError::NotYetProvable`).
 4. **Membership proof** — `prove_membership_only` over the selected
    backing output against the reference block's tree root.
-5. **Reward vouts + fee inputs** — the ordered `RewardCommit` set
+5. **Reward vout, change and spends** — the ordered `RewardCommit` set
    (commitment, loud `amount_plain`, one-time key) for the per-epoch
    amounts, the vouts at the positions the transaction key derives (R-24;
-   CEN-J24 reads the loud vouts in vout order, wherever they sit); fee inputs are ordinary FCMP++ `txin_to_key` spends
-   (verify step 7 is the existing tx layer). Amounts are the step-1
+   CEN-J24 reads the loud vouts in vout order, wherever they sit). The one
+   public vout carries the mint less the fee, the change carries the
+   pair's sum, and the pair's two coins are ordinary FCMP++ `txin_to_key`
+   spends (verify step 7 is the existing tx layer). Amounts are the step-1
    recomputed shares — the builder never invents an amount.
 6. **Dual auth** — `auth_msgs` over the R1.A inventory + reward-commit
    set digest + signable tx hash (F-C1c exclusion rule), then two
@@ -183,8 +187,8 @@ names the landed function it must reuse:
    the differential test made a production invariant (M1's
    walk-vs-counter idiom applied to assembly).
 
-Everything above is deterministic given (claimable set, backing choice,
-fee inputs) — the builder is KAT-able end-to-end at the Rust layer before
+Everything above is deterministic given (claimable set, the pair,
+fee) — the builder is KAT-able end-to-end at the Rust layer before
 the regtest e2e composes it with consensus.
 
 ---
@@ -336,6 +340,11 @@ per-axis-multiplication error WI-4 §11 already flags). CB-3 is "named and
 routed with a joint-grading obligation," not "closed."
 
 ### CB-4 — fee sourcing for the claim tx
+
+**Superseded 2026-12-13 by `SL-D13`**
+([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)): every claim spends
+exactly the persona's pair, the backing among them, and pays its fee from
+the mint. What follows is the round-1 ruling it replaced.
 
 The claim tx needs fee inputs (verify step 7: ordinary FCMP++ over
 `txin_to_key`). Whose outputs? Using `P`'s own funding/change outputs

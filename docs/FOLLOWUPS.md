@@ -471,7 +471,6 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1 — EUP-5 G (FL-R13's round)
   - Target: pre-genesis
 
-- **Q11 zero-fee-input emission claim has no settlement evidence** (destitute mint-pays-fee; named blocker: accrual has no claim-match set).
   - Target: pre-genesis
 
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
@@ -495,6 +494,10 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)**
+  - Target: pre-genesis
+
+- **Reinstatement's shape is not fixed.** SL-D13 fixes the post (two outputs), the claim and the release (two spends, two outputs each), and consensus refuses any other count. A reinstatement is unchanged: its spend and output counts are whatever its builder chose, so one reinstatement can differ from another by shape (Rick, 2026-12-18: "add one open row naming it, rather than an unmarked gap"). Falsify by: a ruling fixing the reinstatement's shape, or one recording that it needs none.
+  - Owner: the archival consensus lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, fixed shapes)
   - Target: pre-genesis
 
 - **Daemon Axum: onion-as-remote-RPC docs + operator story** (added 2026-07-10, epee HTTP listener deletion).

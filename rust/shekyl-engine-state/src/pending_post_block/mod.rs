@@ -140,8 +140,12 @@ pub use plan::{
 /// stake waits while another persona serves), and [`PendingBondPlan`]
 /// gains `entry_gap` (SV-Q7: the gap after that persona's stop). A v17
 /// file is refused.
+/// **v19** renames [`PendingEmissionClaim`]'s reservation to
+/// `spent_gindexes`: a claim spends the persona's two coins, the backing
+/// among them (`MARKET_STAKE_ENTRY.md` SL-D13), so it reserves both. A v18
+/// file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 18;
+pub const PENDING_POST_VERSION: u32 = 19;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the
@@ -318,15 +322,15 @@ impl std::fmt::Debug for PendingBondPost {
 }
 
 /// One durable pending **emission claim**: the assembled, signed,
-/// wire-encoded claim bytes bound to their persona, the fee reservation they
+/// wire-encoded claim bytes bound to their persona, the reservation they
 /// hold, and the epochs they claim — sealed **before** dispatch (the CB-3
 /// seam's persist-before-dispatch, pin P-2's sibling: retries re-send these
 /// stored bytes, and the reservation/dedup facts exist durably before any
 /// network send).
 ///
-/// A live claim record means its `fee_gindexes` are reserved (they feed
+/// A live claim record means its `spent_gindexes` are reserved (they feed
 /// [`PendingPostBlock::reserved_gindexes`], so neither a bond sweep nor a
-/// second claim sweep can double-spend them) and the persona has a claim
+/// second claim can double-spend them) and the persona has a claim
 /// in flight: the epoch-dedup is the **one-live-claim-per-persona** refusal
 /// (`has_live_claim_for`), because a second claim while one is live would
 /// re-derive and re-claim the same epochs by construction — the sealed tx
@@ -346,15 +350,14 @@ pub struct PendingEmissionClaim {
     /// The fully-assembled, signed, wire-encoded claim bytes — the value
     /// itself: retries re-send these stored bytes, never a re-encode.
     pub tx_bytes: Vec<u8>,
-    /// Global output indexes of the swept **fee** funding records — the
-    /// reservation this claim holds while live. The backing's gindex is
-    /// deliberately absent (proven, not spent).
-    pub fee_gindexes: Vec<GlobalOutputIndex>,
+    /// Global output indexes of the persona's two coins the claim spends,
+    /// the backing included — the reservation this claim holds while live.
+    pub spent_gindexes: Vec<GlobalOutputIndex>,
     /// Dispatch state — same lifecycle as the bond post's.
     pub state: PendingPostState,
-    /// The height of the FCMP++ reference the bytes were proved against: the
-    /// backing's membership path is assembled against it even when the claim
-    /// sweeps no fee inputs (see [`PendingBondPost::reference_height`]).
+    /// The height of the FCMP++ reference the bytes were proved against:
+    /// both coins' membership paths are assembled against it (see
+    /// [`PendingBondPost::reference_height`]).
     pub reference_height: BlockHeight,
     /// A terminal verdict's cause, once seen (see [`PendingBondPost::terminal`]).
     pub terminal: Option<TerminalCause>,
@@ -736,7 +739,7 @@ impl PendingPostBlock {
             .chain(
                 self.claims
                     .iter()
-                    .flat_map(|c| c.fee_gindexes.iter().copied()),
+                    .flat_map(|c| c.spent_gindexes.iter().copied()),
             )
             .chain(
                 self.drains
@@ -1077,7 +1080,7 @@ impl PendingPostBlock {
         match self.classify_seal(
             PendingKind::Claim,
             &claim.persona,
-            &claim.fee_gindexes,
+            &claim.spent_gindexes,
             snapshot_generation,
         ) {
             SealAdmission::Admit => {}
@@ -1186,16 +1189,14 @@ impl PendingPostBlock {
     ///
     /// **An empty reservation is never settled.** A record holding no gindexes
     /// would satisfy "all of them are gone" vacuously and retire the instant it
-    /// was sealed — before its transaction reached the network. That is not
-    /// hypothetical: the Q11 zero-fee-input emission claim (the destitute corner,
-    /// where the fee comes out of the mint) holds exactly zero `fee_gindexes`.
-    /// The empty case is therefore excluded explicitly rather than left to
-    /// `all()`'s vacuous truth, which is the permissive-default shape this
-    /// codebase keeps finding. Such a claim's seal stays live until a direct
-    /// claim-match observation exists to retire it against — recorded in
-    /// FOLLOWUPS as the named residual, and fail-closed in the meantime
-    /// (a held seal refuses a second claim; a wrongly-released one would let a
-    /// second claim race the first's inputs).
+    /// was sealed — before its transaction reached the network. Every record
+    /// kind reserves what it spends (a claim the persona's two coins,
+    /// `MARKET_STAKE_ENTRY.md` SL-D13), so an empty reservation is a defect;
+    /// it is excluded explicitly rather than left to `all()`'s vacuous truth,
+    /// which is the permissive-default shape this codebase keeps finding, and
+    /// such a seal stays live — fail-closed (a held seal refuses a second
+    /// claim; a wrongly-released one would let a second claim race the
+    /// first's inputs).
     ///
     /// Walks the live records once, like [`Self::remove_confirmed`], so the cost
     /// is bounded by in-flight records rather than by `|live_funding|`.
@@ -1206,7 +1207,7 @@ impl PendingPostBlock {
     ) -> SettledRetirement {
         let mut out = SettledRetirement::default();
         self.claims.retain(|claim| {
-            if every_reserved_spent(&claim.fee_gindexes, live_funding) {
+            if every_reserved_spent(&claim.spent_gindexes, live_funding) {
                 out.claims.push(claim.persona);
                 false
             } else {
@@ -1633,9 +1634,9 @@ mod tests {
     /// retired before its bytes ever reached the network, releasing the gate that
     /// stops a second transaction racing the first.
     ///
-    /// This is not a theoretical shape: the Q11 zero-fee-input emission claim
-    /// (fee out of the mint, the destitute corner) carries exactly zero
-    /// `fee_gindexes`. Deleting the `!reserved.is_empty()` term turns this test
+    /// No producer seals an empty reservation (a claim reserves the
+    /// persona's two coins, SL-D13); the guard holds it fail-closed if one
+    /// ever does. Deleting the `!reserved.is_empty()` term turns this test
     /// red, which is the only reason it is a test rather than a comment.
     #[test]
     fn an_empty_reservation_is_never_settled() {
@@ -1644,7 +1645,7 @@ mod tests {
         let out = block.remove_settled(&live(&[]));
         assert!(
             out.is_empty(),
-            "a zero-fee-input claim has nothing to observe and must not retire vacuously"
+            "a claim with no reservation has nothing to observe and must not retire vacuously"
         );
         assert!(block.has_live_claim_for(&PCanonicalId::from_bytes([0xAA; 32])));
     }
@@ -1929,11 +1930,11 @@ mod tests {
         );
     }
 
-    fn claim(persona_byte: u8, fee_gindexes: &[u64]) -> PendingEmissionClaim {
+    fn claim(persona_byte: u8, spent_gindexes: &[u64]) -> PendingEmissionClaim {
         PendingEmissionClaim {
             persona: PCanonicalId::from_bytes([persona_byte; 32]),
             tx_bytes: vec![0xCD; 16],
-            fee_gindexes: fee_gindexes
+            spent_gindexes: spent_gindexes
                 .iter()
                 .copied()
                 .map(GlobalOutputIndex::from_raw)

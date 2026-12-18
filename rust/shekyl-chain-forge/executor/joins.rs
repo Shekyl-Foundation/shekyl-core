@@ -7,6 +7,7 @@
 //! one epoch, packed under the limit in force, each block filled with
 //! ballast to the design load.
 
+use shekyl_chain_ingest::chain_drive::PersonaPair;
 use shekyl_chain_ingest::priced::{assert_priced, fee_at, SIZING_FEE};
 use shekyl_chain_ingest::scenario_archival::shard_set;
 use shekyl_chain_ingest::scenario_shard::{first_admissible_compact_join, ClosedShard};
@@ -72,10 +73,10 @@ impl Forge {
                 .build_joins(next, personas, shards, &closes, limit)
                 .await?;
             let count = u32::try_from(joins.len()).expect("a count fits");
-            let funded: Vec<(u32, [u8; 32], [u8; 32])> = joins
+            let funded: Vec<(u32, PersonaPair)> = joins
                 .iter()
                 .zip(next..)
-                .map(|(join, slot)| (slot, join.prefix.outputs[0].key, join.prefix.outputs[1].key))
+                .map(|(join, slot)| (slot, PersonaPair::paid_by(join)))
                 .collect();
             recorded.extend(self.mine_ballasted(joins).await?);
             let block = self.last_mined();
@@ -83,7 +84,7 @@ impl Forge {
                 block.judged_by.contains(&CenRow::J15),
                 "J15 judged block {connecting}'s joins"
             );
-            for (slot, backing_key, fee_key) in funded {
+            for (slot, pair) in funded {
                 let persona = self.plan_persona(slot);
                 self.personas.insert(
                     slot,
@@ -91,8 +92,7 @@ impl Forge {
                         persona,
                         shards: closes.clone(),
                         join_epoch,
-                        backing_key,
-                        fee_key,
+                        pair,
                         join_height: connecting,
                         released: None,
                     },

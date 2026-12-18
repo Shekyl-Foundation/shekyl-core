@@ -213,12 +213,9 @@ use super::emission_source::{BondContext, EmissionClaimSource, EpochSnapshot};
 
 /// Builder refusals (CB-5 taxonomy, the arms this module constructs).
 ///
-/// Staged completeness (§8 / rule 15 — no dead variants):
-/// `InsufficientBacking` landed with its constructor site — the
-/// designated-backing selector (`backing_set::InsufficientBacking`,
-/// refused by `BackingSet::designate_backing` on an empty set) — as its
-/// own refusal type rather than a variant here: it is a selection-time
-/// refusal, upstream of claim gathering.
+/// A persona without its claim pair is not refused here: that is the
+/// selection-time refusal `backing_set::ClaimPairError`, raised by
+/// `BackingSet::designate_pair` upstream of claim gathering.
 #[derive(Debug, thiserror::Error)]
 pub enum EmissionClaimError {
     /// Nothing claimable — an **idle state, not an error** (rule 82 /
@@ -265,8 +262,8 @@ pub enum EmissionClaimError {
     /// price a later forfeit honestly (the expired epoch's reward is no
     /// longer derivable once the window drops it).
     #[error(
-        "claim value-deferred: the claim's reward {total_reward} across {} held epoch(s) is \
-         below its own fee {fee}; holding until the accumulated set covers it",
+        "claim value-deferred: the claim's reward {total_reward} across {} held epoch(s) does \
+         not exceed its own fee {fee}; holding until the accumulated set does",
         value_deferred.len()
     )]
     ValueDeferred {
@@ -274,10 +271,10 @@ pub enum EmissionClaimError {
         /// window order — the §4 `value_deferred` surface.
         value_deferred: Vec<(u64, u64)>,
         /// `checked_add` Σ of the rewards the claim would carry (the epochs
-        /// the size bound keeps), below its fee.
+        /// the size bound keeps), not above its fee.
         total_reward: u64,
         /// The claim's own fee at the current rate, which the reward did not
-        /// cover.
+        /// exceed.
         fee: u64,
     },
     /// A single epoch's claim alone exceeds the claims-leg size budget —
@@ -316,18 +313,6 @@ pub enum EmissionClaimError {
     /// refused, or the fee does not fit. Nothing was proved.
     #[error("the claim's own fee: {0}")]
     Unpriceable(#[source] super::fee_policy::FeeEstimatorError),
-    /// The fee inputs were swept for `swept`, and the claim's own fee —
-    /// the floor rate on the weight its shape predicts, with these fee
-    /// inputs — is `own`. Nothing was proved. The orchestrator prices that
-    /// fee before it sweeps, so a mismatch is a defect in the caller, not
-    /// a cue to sweep again (`ENGINE_CADENCE_DRIVER.md` §4).
-    #[error("the fee inputs were swept for a fee of {swept}; the claim's own fee is {own}")]
-    FeeNotTheClaimsOwn {
-        /// The fee the operands were swept against.
-        swept: u64,
-        /// The claim's own fee at the current rate.
-        own: u64,
-    },
     /// The built claim's weight is not the weight its shape predicted, the
     /// weight its fee was priced on — a defect in the weight model or the
     /// assembly, refused before any bytes leave the builder (the fee would
@@ -715,11 +700,14 @@ pub fn size_claims(
 }
 
 /// The value gate (`ENGINE_CADENCE_DRIVER.md` §4): the kept set's reward
-/// covers `fee`, the claim's own fee at the current rate priced on its own
+/// exceeds `fee`, the claim's own fee at the current rate priced on its own
 /// weight, or every candidate holds — the size-deferred epochs too, since
 /// nothing is claimed this close ([`EmissionClaimError::ValueDeferred`]).
 /// All-or-nothing: one claim tx carries the kept set, and a claim that pays
-/// more in fee than it claims is never made. Deterministic by construction:
+/// as much in fee as it claims is never made. **Strictly**: the claim pays
+/// its fee from the mint (`MARKET_STAKE_ENTRY.md` SL-D13), so a reward
+/// equal to the fee would leave a zero public output, which `CEN-H22`
+/// refuses (exactly one loud output). Deterministic by construction:
 /// the same derived set and fee produce the same decision on every wallet
 /// (the §4 uniformity claim — policy, not timing).
 pub fn hold_below_own_fee(
@@ -727,7 +715,7 @@ pub fn hold_below_own_fee(
     claims: &AssembledClaims,
     fee: u64,
 ) -> Result<(), EmissionClaimError> {
-    if claims.total_reward < fee {
+    if claims.total_reward <= fee {
         return Err(EmissionClaimError::ValueDeferred {
             value_deferred: derived
                 .claimable
@@ -740,10 +728,6 @@ pub fn hold_below_own_fee(
     }
     Ok(())
 }
-
-/// The claim's outputs: the loud reward vout and the change split across
-/// the consensus minimum of outputs.
-pub(crate) const CLAIM_OUTPUTS: usize = 1 + shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 /// The wire length of the emission input the kept `claims` complete into at
 /// `layers`, as [`Input::write`](shekyl_wire::Input::write) emits it, before
@@ -896,7 +880,9 @@ fn claims_vin(
 /// `vout_reward_sum` is Σ of the tx's reward-vout `amount_plain`s — the
 /// caller passes the sum of the vouts it **actually constructed**, so
 /// verify's loud inflation compare bites on the real tx rather than on
-/// the vin's own amounts echoed back.
+/// the vin's own amounts echoed back. `fee` is the tx's fee: the claim pays
+/// it from the mint (`MARKET_STAKE_ENTRY.md` SL-D13), so step 5 compares
+/// the rewards with `vout_reward_sum + fee`.
 ///
 /// Refuses [`EmissionClaimError::SelfCheckFailed`], cause-blind: the
 /// verifier's rejection (and a caller-side pairing bug — a vin epoch or
@@ -906,6 +892,7 @@ pub fn self_check_claims(
     source: &EmissionClaimSource,
     vin: &ArchivalRewardEmissionVin,
     vout_reward_sum: u64,
+    fee: u64,
 ) -> Result<(), EmissionClaimError> {
     let Some(bond) = source.bond.as_ref() else {
         // An assembled vin implies its own source carried a bond record, so
@@ -945,6 +932,7 @@ pub fn self_check_claims(
         current_block_height: source.chain_height.next_height().to_raw(),
         bond: Some(bond.record()),
         vout_reward_sum,
+        fee,
     };
     match emission_vin_verify_claims(vin, &ctx, &epoch_sources) {
         Ok(_claims_verified) => Ok(()),

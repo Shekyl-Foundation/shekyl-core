@@ -6389,9 +6389,11 @@ async fn reopen_staker(
 /// claim built by the production CB-3 path ([`Engine::submit_emission_claim`]
 /// — no parallel builder), accepted by the daemon's PR-4b emission battery
 /// (`DAEMON_SUBMIT_VERDICT.md` §8.7.2 E-rows), and **applied**: the
-/// claimed-set row lands, the loud reward vout pays exactly the epoch's
-/// accrued budget, and the production P-scan re-discovers the reward as the
-/// persona's rung-1 [`MintLineageOutput::EmissionReward`] funding.
+/// claimed-set row lands, the claim mints exactly the epoch's accrued
+/// budget and its loud reward vout pays that less the claim's fee
+/// (`MARKET_STAKE_ENTRY.md` SL-D13), and the production P-scan re-discovers
+/// the reward as the persona's rung-1 [`MintLineageOutput::EmissionReward`]
+/// funding.
 ///
 /// **Block geography.** The bond is a market bond onto shard 0, and
 /// CEN-J15 admits that join only after the shard is closed, final and
@@ -6422,16 +6424,16 @@ async fn reopen_staker(
 /// `budget_atomic(1)` byte-exactly — the daemon's per-block accrual
 /// `staker_emission + staker_pool_amount` (blockchain.cpp) summed over the
 /// epoch, i.e. the staker-inflow identity over real RPC. The walk pins
-/// that identity: the claim's loud vout equals `budget_atomic`, which
+/// that identity: the claim's mint equals `budget_atomic`, which
 /// already includes whatever pool half the fee law yielded. It does not
 /// pin `total_burned` to zero. Since FL-R24 the volume operand is the
 /// exact window `tx_count_sum : blocks`, so fees make a nonzero
 /// `sqrt(V/B)`, and `calc_burn_pct` leaves zero only until ~4.3e15 has
 /// been emitted (≈ 2 600 blocks of the young curve). At `SEB` 2,000,
 /// `J + 1` closes past 6,000 blocks, past that supply. The pool-half
-/// split itself is the B5 unit KAT family. The claim still carries real
-/// `ToKey` fee inputs (`fee_gindexes` non-empty), not the Q11 zero-fee
-/// form, so the fee-subset battery leg runs live.
+/// split itself is the B5 unit KAT family. The claim spends the persona's
+/// two coins (`spent_gindexes`), so the spend-subset battery leg runs
+/// live.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), about thirteen hours: five daemons on the pinned managed Tor, each connected to the others, over the public Tor network; waits on a healthy public onion network, and a failure on propagation is a rerun; needs SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY"]
 async fn e2e_emission_claim_accepted_and_applied() {
@@ -6705,15 +6707,14 @@ async fn e2e_emission_claim_accepted_and_applied() {
         closed.priced_by_epoch
     );
 
-    // The claim spends TWO distinct persona outputs: the designated backing
-    // (the membership proof — Q11 excludes it from the fee set
-    // structurally, `BackingSet::fee_sweep`) and at least one fee input.
-    // The sweep-all bond leaves exactly ONE (the `BondPostChange` change),
-    // so fund the persona once more post-bond — an ordinary rung-1
-    // ExternalTransfer to the persona's payment keys, not a stake: a stake
-    // funds the cursor slot's new persona, never a bonded one
-    // (`SINGLE_STAKE_ENTRY.md` SV-Q1). Then re-run the production P-scan so the sealed
-    // state carries both records before the claim reads it.
+    // The claim spends the persona's two coins (SL-D13): the post's two
+    // `BondPostChange` outputs, the later of them the backing. Send the
+    // persona one more coin post-bond — an ordinary ExternalTransfer to
+    // its payment keys, not a stake: a stake funds the cursor slot's new
+    // persona, never a bonded one (`SINGLE_STAKE_ENTRY.md` SV-Q1). That
+    // coin is unsolicited, and the claim must leave it unspent (Rick's
+    // Option A, condition 3). Then re-run the production P-scan so the
+    // sealed state carries all three records before the claim reads it.
     transfer_to(
         &daemon,
         &fixture.arc,
@@ -6728,18 +6729,29 @@ async fn e2e_emission_claim_accepted_and_applied() {
     let state = pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,
-        "the post-bond fee funding (2 spendable persona records)",
+        "the post-bond unsolicited coin (3 persona records)",
         |s| {
             s.funding_outputs()
                 .iter()
                 .filter(|r| r.p_slot == slot)
                 .count()
-                >= 2
+                >= 3
         },
     )
     .await;
+    let unsolicited: Vec<_> = state
+        .funding_outputs()
+        .iter()
+        .filter(|r| r.p_slot == slot && r.lineage == MintLineageOutput::ExternalTransfer)
+        .map(|r| r.gindex)
+        .collect();
+    assert!(
+        !unsolicited.is_empty(),
+        "the post-bond transfer is a rung-3 record of the persona"
+    );
     eprintln!(
-        "persona holds {} funding record(s) pre-claim (backing + fee substrate)",
+        "persona holds {} funding record(s) pre-claim (the post's pair + one unsolicited \
+         coin)",
         state
             .funding_outputs()
             .iter()
@@ -6915,13 +6927,14 @@ async fn e2e_emission_claim_accepted_and_applied() {
     }
     let receipt = receipt.expect("claim must assemble and dispatch within the retry budget");
     eprintln!(
-        "emission claim accepted: epochs {:?}, reward {}, {} fee input(s)",
+        "emission claim accepted: epochs {:?}, reward {}, {} spent coin(s)",
         receipt.claim.claimed_epochs,
         receipt.claim.total_reward,
-        receipt.claim.fee_gindexes.len(),
+        receipt.claim.spent_gindexes.len(),
     );
-    // The claim paid the economy rate on its own weight (ruled 2026-11-28).
-    {
+    // The claim paid the economy rate on its own weight (ruled 2026-11-28),
+    // from its mint.
+    let claim_fee = {
         let mut cursor: &[u8] = receipt.claim.bound_tx.bytes();
         let claim_tx = shekyl_wire::Transaction::read(&mut cursor).expect("the claim parses");
         let shekyl_wire::Ct::Fcmp { fee: claim_fee, .. } = claim_tx.ct else {
@@ -6936,12 +6949,13 @@ async fn e2e_emission_claim_accepted_and_applied() {
                 .expect("the claim's fee fits"),
             "the claim pays the economy rate on its own weight"
         );
-    }
+        claim_fee
+    };
 
-    // (A4/A6) The dispatched claim's shape: `J + 1` claimed, real ToKey fee
-    // inputs (not the Q11 zero-fee form), and the loud vout equal to the
-    // epoch's whole budget byte-exactly (single claimant holding all Σwork
-    // ⇒ `floor(budget·capped/Σwork) = budget`) — the staker-inflow
+    // (A4/A6) The dispatched claim's shape: `J + 1` claimed, the persona's
+    // two coins spent, and the mint equal to the epoch's whole budget
+    // byte-exactly (single claimant holding all Σwork ⇒
+    // `floor(budget·capped/Σwork) = budget`) — the staker-inflow
     // conservation identity `inflow = staker_emission + staker_pool_amount`
     // over real RPC.
     assert_eq!(
@@ -6950,9 +6964,18 @@ async fn e2e_emission_claim_accepted_and_applied() {
         "the claim must claim exactly the work-bearing epoch — the zero-work join epoch \
          is EXCLUDED (the no-staker leg: unclaimable accrual never mints)"
     );
+    assert_eq!(
+        receipt.claim.spent_gindexes.len(),
+        shekyl_archival_retention::persona_shape::PERSONA_SPENDS,
+        "the claim spends the persona's two coins (A6, SL-D13)"
+    );
     assert!(
-        !receipt.claim.fee_gindexes.is_empty(),
-        "the claim must carry real ToKey fee inputs (A6)"
+        receipt
+            .claim
+            .spent_gindexes
+            .iter()
+            .all(|g| !unsolicited.contains(g)),
+        "the claim never spends a coin sent to the persona's address (condition 3)"
     );
     assert_eq!(
         receipt.claim.total_reward, epoch_row.budget_atomic,
@@ -6979,7 +7002,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // Applied: mine the claim in, then past the scan horizon; the daemon's
     // claimed-set row must land and the production P-scan must re-discover
     // the reward as the persona's rung-1 EmissionReward funding, amount
-    // equal to the loud vout.
+    // equal to the loud vout: the mint less the claim's fee.
     mine_until_pool_drains(&daemon, "accepted emission claim", 1).await;
     let claim_mined_by_height = daemon.height().await;
     assert!(
@@ -7002,7 +7025,11 @@ async fn e2e_emission_claim_accepted_and_applied() {
     );
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    let expected_reward = receipt.claim.total_reward;
+    let expected_reward = receipt
+        .claim
+        .total_reward
+        .checked_sub(claim_fee)
+        .expect("the claim's reward exceeds its fee");
     let state = pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,

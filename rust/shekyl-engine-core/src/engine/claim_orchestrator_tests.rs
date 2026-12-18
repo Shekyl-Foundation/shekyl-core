@@ -7,17 +7,17 @@
 //!
 //! A `#[path]` sibling so the workflow file is not counted with its suite.
 
-/// A claim carries at least one fee input at every legal depth, or no
-/// claim could be made there: the loud reward vout consumes the mint, so
-/// the fee side must supply a spend. Bites against a budget-sized claims
-/// vin leaving no room for the deepest proof, or the limit being read at
-/// the wrong output count.
+/// A claim's two spends fit beside a budget-sized claims vin at every
+/// legal depth, or no claim could be made there (`MARKET_STAKE_ENTRY.md`
+/// SL-D13: a claim spends exactly the persona's two coins). Bites against
+/// the budget being sized for fewer spends, or read at the wrong output
+/// count.
 #[test]
-fn a_claim_carries_a_fee_input_at_every_depth() {
+fn a_claims_two_spends_fit_at_every_depth() {
     for depth in SpendLayers::SHALLOWEST.get()..=shekyl_curve_generators::MAX_TREE_DEPTH {
         let layers = SpendLayers::new(depth).expect("a spend depth");
         assert!(
-            super::super::emission_budget::emission_fee_spend_limit(layers) >= 1,
+            super::super::emission_budget::claim_spends_beside_a_full_vin(layers) >= PERSONA_SPENDS,
             "depth {depth}"
         );
     }
@@ -118,39 +118,54 @@ fn claim_reference_height_arms() {
     ));
 }
 
-/// The provability pre-filter at its boundary. The tree committed at the
-/// reference height holds leaves matured by the block before it
-/// (`in_tree_at_reference`), so a record maturing one block before the
-/// reference proves, and one maturing AT the reference is spendable at
-/// the gather tip but not yet provable and must not enter designation or
-/// the sweep. This test pinned the boundary as inclusive until the RT-P5
-/// dry run met the refusal that rule produces at assembly
-/// (`OutputNotDrained`); the tree's drain rule was always `r − 1`.
+/// Provability at its boundary. The tree committed at the reference
+/// height holds leaves matured by the block before it
+/// (`in_tree_at_reference`), so a pair maturing one block before the
+/// reference proves, and a pair with a coin maturing AT the reference is
+/// spendable at the gather tip but not yet provable and refuses. This
+/// boundary was once pinned inclusive, until the RT-P5 dry run met the
+/// refusal that rule produces at assembly (`OutputNotDrained`); the tree's
+/// drain rule was always `r − 1`.
 #[test]
-fn provability_boundary_excludes_a_record_maturing_at_the_reference_height() {
-    let earlier = crate::engine::test_support::funding_record(
-        0,
-        7,
-        100,
-        1_000,
-        MintLineageOutput::ExternalTransfer,
-    );
-    let mut at = crate::engine::test_support::funding_record(
-        0,
-        8,
-        101,
-        1_000,
-        MintLineageOutput::ExternalTransfer,
-    );
+fn provability_boundary_refuses_a_coin_maturing_at_the_reference_height() {
+    let coin = |gindex| {
+        crate::engine::test_support::funding_record(
+            0,
+            gindex,
+            100,
+            1_000,
+            MintLineageOutput::EmissionReward,
+        )
+    };
+    let (earlier, mut at) = (coin(7), coin(8));
     at.spendable_height = BlockHeight::from_raw(earlier.spendable_height.to_raw() + 1);
+    let designate = |records: &[PFundingOutputRecord], reference: BlockHeight| {
+        BackingSet::of_persona(
+            records,
+            PSlot::from_raw(0),
+            reference,
+            BlockHeight::from_raw(0),
+        )
+        .designate_pair(
+            &SpentRecordsDurablyPruned::for_test(),
+            &BTreeSet::new(),
+            reference,
+        )
+    };
 
-    let reference_height = at.spendable_height;
-    let records = [earlier, at];
-    let kept = provable_records(&records, reference_height);
-    assert_eq!(
-        kept.iter().map(|r| r.gindex.to_raw()).collect::<Vec<_>>(),
-        vec![7],
-        "the record maturing a block before the reference proves; the one maturing at it does not"
+    let reference = at.spendable_height;
+    assert!(
+        matches!(
+            designate(&[earlier.clone(), at], reference),
+            Err(ClaimPairError::NotYetProvable { .. })
+        ),
+        "a coin maturing at the reference does not prove"
+    );
+    let mut before = coin(8);
+    before.spendable_height = earlier.spendable_height;
+    assert!(
+        designate(&[earlier, before], reference).is_ok(),
+        "a pair maturing a block before the reference proves"
     );
 }
 
@@ -272,44 +287,57 @@ mod end_to_end {
                 .expect("identity encodes"),
         );
 
-        // Two REAL P-paid outputs mined at `owned_block` as the chain's
-        // only outputs, so gindex == chain position (0: backing, 1: fee).
-        let (backing_record, backing_leaf, backing_entry) = constructed_record_with_entry(
+        // The persona's two coins — REAL P-paid outputs of one post, mined
+        // at `owned_block` as the chain's only outputs, so gindex == chain
+        // position (0: the other coin, 1: the later output, the backing).
+        let (other_record, other_leaf, other_entry) = constructed_record_with_entry(
             &keys,
             0,
             owned_block,
-            750_000,
+            90_000,
             0,
             MintLineageOutput::BondPostChange,
         );
-        let (fee_record, fee_leaf, fee_entry) = constructed_record_with_entry(
+        let (backing_record, backing_leaf, backing_entry) = constructed_record_with_entry(
             &keys,
             1,
             owned_block,
-            90_000,
+            750_000,
             1,
-            MintLineageOutput::ExternalTransfer,
+            MintLineageOutput::BondPostChange,
         );
         let backing_gindex = backing_record.gindex;
-        let fee_gindex = fee_record.gindex;
+        let other_gindex = other_record.gindex;
+        // A coin someone sent to the persona's address (rung 3), never in
+        // the tree here: condition 3 (Rick, 2026-12-18) says no claim
+        // spends it, so the pipeline must never select it.
+        let (unsolicited, _, _) = constructed_record_with_entry(
+            &keys,
+            2,
+            owned_block,
+            40_000,
+            0,
+            MintLineageOutput::ExternalTransfer,
+        );
+        let unsolicited_gindex = unsolicited.gindex;
 
         // Ingest the whole chain into a real (ephemeral-store) client —
         // maturity drain, gindex threading, root reconstruction all real.
         // One 64-byte `0x07` entry per output (PL-D3); the client takes
         // the commitment point from each.
-        let leaf_blob: Vec<u8> = [backing_entry, fee_entry].concat();
+        let leaf_blob: Vec<u8> = [other_entry, backing_entry].concat();
         let raw_outputs = vec![
             RawOutput {
-                output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(backing_leaf.output_key),
+                output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(other_leaf.output_key),
                 commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-                    backing_leaf.commitment,
+                    other_leaf.commitment,
                 )),
                 target: TargetKind::TaggedKey,
             },
             RawOutput {
-                output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(fee_leaf.output_key),
+                output_key: shekyl_curve_tree::OneTimePubkey::from_bytes(backing_leaf.output_key),
                 commitment: Some(shekyl_curve_tree::CommitmentBytes::from_bytes(
-                    fee_leaf.commitment,
+                    backing_leaf.commitment,
                 )),
                 target: TargetKind::TaggedKey,
             },
@@ -341,7 +369,7 @@ mod end_to_end {
         let tree = CurveTreeHandle::spawn(client);
         // The refresh registers the persona's funding outputs; the spend
         // path does not (`CA-7`).
-        let funding_pairs: Vec<_> = [&backing_record, &fee_record]
+        let funding_pairs: Vec<_> = [&other_record, &backing_record]
             .into_iter()
             .map(|record| {
                 let input = crate::engine::ownership::p_assemble_input(record);
@@ -354,7 +382,8 @@ mod end_to_end {
 
         // A FOREIGN persona's later bond post: the ownership filter must
         // not read it — if it did, the sweep boundary would move past the
-        // rung-3 fee record and the survivor tripwire would fire loudly.
+        // rung-3 unsolicited coin and the survivor tripwire would fire
+        // loudly.
         let bond_posts = vec![BondPostRecord {
             height: BlockHeight::from_raw(tip),
             p_canonical_id: PCanonicalId::from_bytes([9u8; 32]),
@@ -362,7 +391,7 @@ mod end_to_end {
         }];
 
         let expected_reference = BlockHeight::from_raw(tip) - REF_ANCHOR_AGE;
-        let funding_records = vec![backing_record, fee_record];
+        let funding_records = vec![other_record, backing_record, unsolicited];
         let reserved = BTreeSet::new();
         let pruned = SpentRecordsDurablyPruned::for_test();
         // The lowest rate a daemon can quote, one atomic unit per byte
@@ -424,9 +453,9 @@ mod end_to_end {
 
         // ── Nothing to claim, and nothing to claim with ─────────────
         //
-        // A persona with no output to back a claim. With its one settled
-        // epoch already claimed there is nothing to claim, and it says so;
-        // with that epoch open, the missing backing is the refusal.
+        // A persona with no coin of its own. With its one settled epoch
+        // already claimed there is nothing to claim, and it says so; with
+        // that epoch open, the missing pair is the refusal.
         for (claimed, open) in [(vec![2], false), (vec![], true)] {
             let source = source_at_count(chain_height, claimed, vec![snapshot(2)]);
             let err = orchestrate_emission_claim(
@@ -455,7 +484,10 @@ mod end_to_end {
                     super::super::super::emission_claim::EmissionClaimError::NoClaimableEpochs
                 )
             );
-            let no_backing = matches!(err, ClaimOrchestrationError::NoBackingEligible(_));
+            let no_backing = matches!(
+                err,
+                ClaimOrchestrationError::Pair(ClaimPairError::NoCoins { .. })
+            );
             assert_eq!(
                 (nothing_to_claim, no_backing),
                 (!open, open),
@@ -486,9 +518,10 @@ mod end_to_end {
         .await
         .expect("the pipeline assembles end-to-end over the real substrate");
 
-        // Public facts: epoch 2 claimed, a live reward, and the Q11
-        // surface through the WHOLE pipeline — the sweep reserved only
-        // the fee spend; the backing was never selected as a fee input.
+        // Public facts: epoch 2 claimed, a live reward, and the pair
+        // through the WHOLE pipeline — the claim reserves both of the
+        // persona's coins, the backing included, and never the unsolicited
+        // coin.
         let reply = reply.assembled;
         assert_eq!(reply.claimed_epochs, vec![2]);
         assert!(
@@ -496,8 +529,10 @@ mod end_to_end {
             "fixture epoch carries a real reward"
         );
         assert!(reply.size_deferred.is_empty());
-        assert_eq!(reply.fee_gindexes, vec![fee_gindex]);
-        assert!(!reply.fee_gindexes.contains(&backing_gindex));
+        let mut spent = reply.spent_gindexes.clone();
+        spent.sort_unstable();
+        assert_eq!(spent, vec![other_gindex, backing_gindex]);
+        assert!(!reply.spent_gindexes.contains(&unsolicited_gindex));
 
         // Daemon-side re-derivation against the REAL root: parse the
         // bytes, erase the emission vin at its index (the

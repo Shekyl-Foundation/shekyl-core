@@ -392,7 +392,7 @@ where
         let sealed = PendingEmissionClaim {
             persona,
             tx_bytes: assembled.bound_tx.bytes().to_vec(),
-            fee_gindexes: assembled.fee_gindexes.clone(),
+            spent_gindexes: assembled.spent_gindexes.clone(),
             state: PendingPostState::Pending,
             reference_height,
             terminal: None,

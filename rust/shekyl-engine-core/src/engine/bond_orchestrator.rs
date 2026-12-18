@@ -87,12 +87,13 @@ fn bond_fee_estimates(
     })
 }
 
-/// Refuse an `amount` that cannot bond (`ARCHIVAL_BOND_POST_DELAY.md`
-/// §3.7): the cheapest bond, its post's fee and the exit's fee at today's
-/// rate. The gate reads the caller's `amount` alone, never the cover, which
-/// is the protocol's and not the staker's.
+/// Refuse an `amount` that cannot bond `holdings`
+/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): its bond, its post's fee and the
+/// exit's fee at today's rate. The gate reads the caller's `amount` alone,
+/// never the cover, which is the protocol's and not the staker's.
 async fn refuse_unbondable(
     curve_tree: &CurveTreeHandle,
+    holdings: &HoldingsDescriptor,
     estimates: super::fee_policy::ValidatedFeeEstimates,
     amount: AtomicUnits,
 ) -> Result<(), StakeError> {
@@ -119,7 +120,7 @@ async fn refuse_unbondable(
         shekyl_tx_weight::ProofLayers::ONE,
         shekyl_tx_weight::SpendLayers::as_proof,
     );
-    let required = stake_requirement(estimates, layers).map_err(|e| match e {
+    let required = stake_requirement(holdings, estimates, layers).map_err(|e| match e {
         BondPostFeeError::Fee(e) => StakeError::FeeEstimate(e),
         BondPostFeeError::Holdings(e) => StakeError::State(funding_refusal_detail(&e)),
     })?;
@@ -1015,7 +1016,7 @@ where
                 .await
                 .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
         )?;
-        refuse_unbondable(&curve_tree, estimates, amount).await?;
+        refuse_unbondable(&curve_tree, &holdings, estimates, amount).await?;
 
         // Fill at the request (WSS-Q4, WSS-Q15): the shards final now are in
         // the persona body store before anything durable is written, so a

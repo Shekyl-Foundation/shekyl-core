@@ -226,6 +226,15 @@ Approved:
   is one generated key, so there is no intermediate both accept.
   Enumeration: the greps in the PR description at `08cbc7310d`. Rollback:
   revert the consensus commit named there (the PR lists each file).
+- **Persona transaction shapes and the complete-tree bond** (SL-D13 as
+  amended 2026-12-18, ABS-D1) — PR, merge and archive recorded when it
+  lands. A claim that takes its fee from the mint is refused by a node
+  that balances the mint against the public outputs alone, and a 100 SKL
+  tree post is refused by a node pricing the tree at the market floor,
+  so no intermediate rule set accepts both chains; Chain L is re-forged
+  once under the new rules. Enumeration: the two greps in the PR
+  description at `96bb663e8a`. Rollback: revert the merge and re-pin
+  the chains it re-forged to their previous digests.
 
 Lessons the next invocation inherits:
 

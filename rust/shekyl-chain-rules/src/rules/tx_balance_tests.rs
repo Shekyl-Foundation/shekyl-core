@@ -12,14 +12,17 @@ use crate::census::CenRow;
 use crate::coverage::RuleCoverage;
 use crate::harness::assert_refused;
 use crate::harness::fixture::{
-    balanced_emission, coinbase, emission_vin, join_market, listed, mask_committing, multiple_of_g,
-    point, G, TWO_G,
+    balanced_emission, claiming_fee, coinbase, emission_vin, join_market, listed, mask_committing,
+    multiple_of_g, persona, point, pqc_auth_filler, range_proof_over, sibling_key_image, G, TWO_G,
 };
 use crate::rule_set::RuleSet;
-use crate::rules::tx::{TxContext, H17, H7};
+use crate::rules::tx::{TxContext, H17, H21, H22, H7};
 use crate::rules::TxRule;
 use crate::validate::tx_form;
 use crate::verdict::{Locus, TxSlot};
+use shekyl_archival_retention::BondPostKind as RetentionKind;
+use shekyl_types::KeyImage;
+use shekyl_wire::{BondPost, BondPostKind, Holdings, Output};
 use shekyl_wire::{Ct, Input, Transaction};
 
 // ---- the adopted crypto rows: H7, H17, H18, H21, H22 --------------------
@@ -35,7 +38,7 @@ fn bond_post_tx() -> Transaction {
 }
 
 /// A **balanced emission** paying `reward` — the harness's
-/// [`balanced_emission`] with the fee spend at point 13 and a parseable
+/// [`balanced_emission`] with the spends at point 13 and its sibling and a parseable
 /// vin claiming epoch 1 as the persona tagged `0x13` (slice 8 row 8: the
 /// emission statics J19 and J20 read the vin and the slot's key, so the
 /// positive control carries a vin they admit).
@@ -283,11 +286,122 @@ fn h21_every_departure_from_the_bond_post_shape_or_balance_is_refused() {
     refused_lone(&wrong_credit, CenRow::H21);
 }
 
+/// A **balanced release** of `debit` (SL-D13's release shape, amended
+/// 2026-12-18): the persona's two coins spent — of `KI` and its sibling,
+/// pseudo-outs `1·G` and `4·G` — and the bond returned in two outputs,
+/// `2·G + debit·H` and `3·G`, at zero fee, so
+/// `Σ pseudoOuts + debit·H = Σ masks`. The post is the persona tagged
+/// `0xB0`'s, kind `Other(Release)`, debiting the complete-tree bond.
+fn release_tx(debit: u64) -> Transaction {
+    let who = persona([0xB0; 32]);
+    let mut tx = listed(KI);
+    tx.prefix
+        .inputs
+        .push(Input::fcmp_spend(KeyImage::from_bytes(sibling_key_image(
+            KI,
+        ))));
+    tx.prefix.inputs.push(Input::BondPost(Box::new(BondPost {
+        hybrid_public_key: who.identity,
+        p_canonical_id: who.id,
+        kind: BondPostKind::Other(RetentionKind::Release as u8),
+        holdings: Holdings::CompleteTree,
+        bonded_total_atomic: debit,
+        bond_credit: 0,
+        bond_debit: debit,
+    })));
+    if let Ct::Fcmp {
+        pqc_auths,
+        base,
+        prunable: Some(p),
+        ..
+    } = &mut tx.ct
+    {
+        pqc_auths.push(pqc_auth_filler());
+        pqc_auths.push(pqc_auth_filler());
+        base.commitments = vec![mask_committing(2, debit), multiple_of_g(3)];
+        p.bulletproofs = vec![range_proof_over(&[(2, debit), (3, 0)])];
+        p.pseudo_outs = vec![multiple_of_g(1), multiple_of_g(4)];
+    }
+    tx
+}
+
+/// `tx` with a third output appended to the prefix only: the per-output
+/// arrays are left as they were, so the whole form refuses it earlier (H17,
+/// I19), and the fixed-shape clause is asked on the row alone.
+fn with_third_output(mut tx: Transaction) -> Transaction {
+    tx.prefix.outputs.push(Output {
+        amount: 0,
+        key: point(6),
+        view_tag: 4,
+    });
+    tx
+}
+
+/// Ask `R` alone of `tx` at the lone slot.
+fn refused_by_row_alone<R: crate::rules::TxRule>(tx: &Transaction, row: CenRow) {
+    let mut coverage = RuleCoverage::EMPTY;
+    let cx = TxContext::derive(tx, TxSlot::Lone, &mut coverage).expect("a non-coinbase body");
+    assert_refused(R::check(&cx), row, Locus::Tx { slot: TxSlot::Lone });
+}
+
+/// SL-D13's fixed shapes on H21. A release is the persona's two coins in
+/// and the bond back in two outputs: the balanced release passes; one spend
+/// (re-balanced, so only the count is wrong), three spends (likewise) and
+/// three outputs are each refused. A join issues exactly two outputs:
+/// three is refused, whatever it spends.
+#[test]
+fn h21_a_post_has_its_fixed_shape() {
+    let release = release_tx(7);
+    let form = tx_form(&release, TxSlot::Lone, &RuleSet::GENESIS)
+        .unwrap_or_else(|r| panic!("the balanced release passes: {r}"));
+    assert!(form.contains(CenRow::H21));
+
+    let mut one_spend = release_tx(7);
+    one_spend.prefix.inputs.remove(1);
+    if let Ct::Fcmp {
+        pqc_auths,
+        prunable: Some(p),
+        ..
+    } = &mut one_spend.ct
+    {
+        pqc_auths.pop();
+        p.pseudo_outs = vec![multiple_of_g(5)];
+    }
+    refused_lone(&one_spend, CenRow::H21);
+
+    let mut three_spends = release_tx(7);
+    three_spends.prefix.inputs.insert(
+        2,
+        Input::fcmp_spend(KeyImage::from_bytes(sibling_key_image(sibling_key_image(
+            KI,
+        )))),
+    );
+    if let Ct::Fcmp {
+        pqc_auths,
+        prunable: Some(p),
+        ..
+    } = &mut three_spends.ct
+    {
+        pqc_auths.push(pqc_auth_filler());
+        p.pseudo_outs = vec![multiple_of_g(1), multiple_of_g(2), multiple_of_g(2)];
+    }
+    refused_lone(&three_spends, CenRow::H21);
+
+    let three_outputs = with_third_output(release_tx(7));
+    refused_by_row_alone::<H21>(&three_outputs, CenRow::H21);
+    let join_three_outputs = with_third_output(bond_post_tx());
+    refused_by_row_alone::<H21>(&join_three_outputs, CenRow::H21);
+    let mut coverage = RuleCoverage::EMPTY;
+    let join = bond_post_tx();
+    let cx = TxContext::derive(&join, TxSlot::Lone, &mut coverage).expect("the join");
+    assert!(H21::check(&cx).is_ok(), "the two-output join passes H21");
+}
+
 // ---- CEN-H22 ------------------------------------------------------------
 
 /// Each departure from the emission shape, and an unbalanced reward, is
 /// refused on H22: a zero reward, an auth count off, a pseudo-out count
-/// off, a proof present with no fee spend (and absent with one), and a
+/// off, a proof present with no spend (and absent with spends), and a
 /// reward the mask does not commit to. An overflowing reward is H9's first.
 #[test]
 fn h22_every_departure_from_the_emission_shape_or_balance_is_refused() {
@@ -312,7 +426,7 @@ fn h22_every_departure_from_the_emission_shape_or_balance_is_refused() {
         p.pseudo_outs.push(TWO_G);
     }
     refused_lone(&two_pseudo, CenRow::H22);
-    // No fee spend, but a proof present: the class is Emission{spends: 0}.
+    // No spend, but a proof present: the class is Emission{spends: 0}.
     let mut no_spend_with_proof = with_inputs(vec![emission()]);
     no_spend_with_proof.prefix.outputs[0].amount = 5;
     if let Ct::Fcmp {
@@ -336,4 +450,78 @@ fn h22_every_departure_from_the_emission_shape_or_balance_is_refused() {
     let mut wrong_reward = base();
     wrong_reward.prefix.outputs[0].amount = 6;
     refused_lone(&wrong_reward, CenRow::H22);
+}
+
+/// SL-D13's claim shape on H22: two spends, two outputs, exactly one loud.
+/// One spend and three spends (each re-balanced, so only the count is
+/// wrong) are refused; a third output is refused on the row alone (the
+/// form refuses the unfitted arrays earlier). Two loud outputs are
+/// `tx_emission_tests`' (CEN-J24's set, asked alone).
+#[test]
+fn h22_a_claim_has_its_fixed_shape() {
+    let mut one_spend = emission_tx(5);
+    one_spend.prefix.inputs.remove(1);
+    if let Ct::Fcmp {
+        pqc_auths,
+        prunable: Some(p),
+        ..
+    } = &mut one_spend.ct
+    {
+        pqc_auths.remove(1);
+        p.pseudo_outs = vec![multiple_of_g(5)];
+    }
+    refused_lone(&one_spend, CenRow::H22);
+
+    let mut three_spends = emission_tx(5);
+    three_spends.prefix.inputs.insert(
+        2,
+        Input::fcmp_spend(KeyImage::from_bytes(sibling_key_image(sibling_key_image(
+            point(13),
+        )))),
+    );
+    if let Ct::Fcmp {
+        pqc_auths,
+        prunable: Some(p),
+        ..
+    } = &mut three_spends.ct
+    {
+        pqc_auths.insert(2, pqc_auth_filler());
+        p.pseudo_outs = vec![multiple_of_g(1), multiple_of_g(2), multiple_of_g(2)];
+    }
+    refused_lone(&three_spends, CenRow::H22);
+
+    refused_by_row_alone::<H22>(&with_third_output(emission_tx(5)), CenRow::H22);
+}
+
+/// The claim pays its fee from the mint (SL-D13): the loud output lowered
+/// by the fee still balances, since the fee cancels out of
+/// `Σ pseudoOuts + (loud + fee)·H = Σ masks + fee·H`. What bounds the fee
+/// is §7.1 step 5 (`emission_verify_kat`'s
+/// `step_5_counts_the_fee_in_the_mint`), not this row: a fee the loud
+/// output was not lowered by passes here. A mint that
+/// overflows — the loud amount plus a fee past `u64::MAX` — is refused.
+#[test]
+fn h22_the_claim_pays_its_fee_from_the_mint() {
+    let paying = claiming_fee(emission_tx(5), 2);
+    assert_eq!(paying.prefix.outputs[0].amount, 3);
+    let form = tx_form(&paying, TxSlot::Lone, &RuleSet::GENESIS)
+        .unwrap_or_else(|r| panic!("a claim paying its fee from the mint passes: {r}"));
+    assert!(form.contains(CenRow::H22));
+
+    // The fee set without lowering the loud output: a mint of 7 against a
+    // loud 5. The fee cancels, so H22 admits it — the row does not bound the
+    // fee; step 5 refuses the mint against the recomputed reward.
+    let mut unbounded = emission_tx(5);
+    if let Ct::Fcmp { fee, .. } = &mut unbounded.ct {
+        *fee = 2;
+    }
+    assert!(tx_form(&unbounded, TxSlot::Lone, &RuleSet::GENESIS)
+        .expect("H22 does not bound the fee")
+        .contains(CenRow::H22));
+
+    let mut overflow = emission_tx(5);
+    if let Ct::Fcmp { fee, .. } = &mut overflow.ct {
+        *fee = u64::MAX;
+    }
+    refused_by_row_alone::<H22>(&overflow, CenRow::H22);
 }
