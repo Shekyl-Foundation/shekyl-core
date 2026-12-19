@@ -18,13 +18,22 @@
 //!   in the frame stay here for the next message;
 //! - the next message is not read until this side writes a response, so
 //!   the handler observes the claim for the body it just finished.
+//!
+//! While the handler runs, this wrapper watches for one thing: the client
+//! ending the session, and only for a call that ends with its caller
+//! ([`CallWatch`]). hyper is then told the stream has ended, and drops the
+//! call. For any other call the session, and its place among its key's, are
+//! held until the call is done.
 
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 
-use shekyl_rpc_stream::{InboundShape, MAX_PAYLOAD};
+use shekyl_rpc_stream::{InboundShape, RecordStream, MAX_PAYLOAD};
+use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use crate::hangup::CallWatch;
 
 /// A request header longer than this is not one message this wrapper can
 /// bound. The bytes pass through, and the message is not a submission.
@@ -141,8 +150,10 @@ fn trim_ascii(bytes: &[u8]) -> &[u8] {
 
 /// The record stream hyper reads, one HTTP message at a time.
 pub(crate) struct OneMessage<T> {
-    inner: T,
+    inner: RecordStream<T>,
     shape: InboundShape,
+    /// The call the handler is running.
+    watch: CallWatch,
     scan: Scan,
     /// Bytes already pulled from `inner` and not yet forwarded.
     pending: Vec<u8>,
@@ -155,16 +166,18 @@ pub(crate) struct OneMessage<T> {
     /// [`InboundShape::clear_message`] has run for the message now open.
     started: bool,
     /// The message's bytes have been forwarded. The next read waits until
-    /// this side writes a response.
+    /// this side writes a response, save to learn that the client has ended
+    /// the session under a call that ends with it.
     hold: bool,
     read_waker: Option<Waker>,
 }
 
-impl<T> OneMessage<T> {
-    pub(crate) fn new(inner: T, shape: InboundShape) -> Self {
+impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
+    pub(crate) fn new(inner: RecordStream<T>, watch: CallWatch) -> Self {
         Self {
+            shape: inner.inbound_shape(),
             inner,
-            shape,
+            watch,
             scan: Scan::head(),
             pending: Vec::new(),
             scratch: vec![0u8; MAX_PAYLOAD],
@@ -199,6 +212,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for OneMessage<T> {
         let this = self.get_mut();
         if this.hold {
             this.read_waker = Some(cx.waker().clone());
+            if this.watch.running(cx) == Some(OnHangUp::Ends) {
+                // Nothing is put in `buf`, which is the end of the stream.
+                return this.inner.poll_peer_end(cx);
+            }
             return Poll::Pending;
         }
         if !this.started {

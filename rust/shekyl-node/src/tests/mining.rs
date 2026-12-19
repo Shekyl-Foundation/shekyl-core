@@ -184,6 +184,7 @@ fn dev_block_generate_reaches_three_more_and_is_refused_unarmed() {
         &*handles.chain,
         armed,
         block::GenerateCount { count: Count(3) },
+        std::future::pending(),
     ));
     let generated = match generated {
         Ok(generated) => generated,
@@ -382,6 +383,7 @@ fn dev_block_generate_on_a_node_that_is_not_synced_is_refused_at_once() {
                 &*handles.chain,
                 admit_armed(row, true).expect("armed"),
                 block::GenerateCount { count: Count(1) },
+                std::future::pending(),
             ),
         )
         .await
@@ -422,6 +424,7 @@ fn a_job_withdrawn_mid_wait_ends_dev_block_generate() {
                     &*handles.chain,
                     admit_armed(row, true).expect("armed"),
                     block::GenerateCount { count: Count(1_000_000) },
+                    std::future::pending(),
                 ) => answered,
                 () = withdraw => unreachable!("pending"),
             }
@@ -457,6 +460,7 @@ fn dropping_dev_block_generate_stops_the_miner_it_started() {
             block::GenerateCount {
                 count: Count(1_000_000),
             },
+            std::future::pending(),
         );
         let watch_it = async {
             while !mining.running() {
@@ -709,6 +713,7 @@ fn dev_block_generate_after_dev_chain_pop_completes_on_a_lone_node() {
                     block::GenerateCount {
                         count: Count(count),
                     },
+                    std::future::pending(),
                 ),
             )
             .await

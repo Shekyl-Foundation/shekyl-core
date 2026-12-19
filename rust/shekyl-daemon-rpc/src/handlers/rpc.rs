@@ -84,6 +84,7 @@ pub async fn handle(
     call: Option<Extension<crate::channel::ChannelCall>>,
     owner: Option<Extension<crate::authority::OwnerLeg>>,
     conn: Option<Extension<Arc<crate::submit::SubmitConnection>>>,
+    watch: Option<Extension<crate::hangup::CallWatch>>,
     body: Bytes,
 ) -> (StatusCode, Json<JsonRpcResponse>) {
     let call = call.map(|Extension(call)| call);
@@ -94,9 +95,12 @@ pub async fn handle(
             answer(
                 &state,
                 authority,
-                call.as_ref(),
-                owner.is_some(),
-                conn,
+                Caller {
+                    channel: call.as_ref(),
+                    owner: owner.is_some(),
+                    conn,
+                    watch: watch.as_deref(),
+                },
                 &body,
             )
             .await,
@@ -104,13 +108,25 @@ pub async fn handle(
     )
 }
 
+/// What a call's connection says about who makes it. The default is a
+/// caller on no connection at all.
+#[derive(Default)]
+struct Caller<'a> {
+    /// The channel's client, on a channel connection.
+    channel: Option<&'a crate::channel::ChannelCall>,
+    /// The call arrived on the owner's leg.
+    owner: bool,
+    /// The connection's own door at the pool.
+    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    /// The connection's watch on its running call.
+    watch: Option<&'a crate::hangup::CallWatch>,
+}
+
 /// One call, from the body to its answer.
 async fn answer(
     state: &Arc<AppState>,
     authority: Authority,
-    call: Option<&crate::channel::ChannelCall>,
-    owner: bool,
-    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    caller: Caller<'_>,
     body: &[u8],
 ) -> JsonRpcResponse {
     let refused = |id: Value, error: RpcError| refusal(id, &error);
@@ -154,7 +170,10 @@ async fn answer(
         return refused(id, error);
     }
     note_admitted(authority, row);
-    match dispatch(state, authority, call, owner, conn, called, params).await {
+    // Said before the method's first wait, so a submission that has started
+    // is never dropped by a hang-up.
+    let _running = caller.watch.map(|watch| watch.begin(row.on_hang_up));
+    match dispatch(state, authority, caller, called, params).await {
         Ok(result) => JsonRpcResponse::success(id, result),
         Err(Failure::Error(error)) => {
             if matches!(error.class, ErrorClass::Internal | ErrorClass::StoreFault) {
@@ -263,12 +282,16 @@ fn channel_of(state: &AppState) -> Result<&crate::channel::Channel, RpcError> {
 async fn dispatch(
     state: &Arc<AppState>,
     authority: Authority,
-    call: Option<&crate::channel::ChannelCall>,
-    owner: bool,
-    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    caller: Caller<'_>,
     called: Id,
     params: Value,
 ) -> Result<Value, Failure> {
+    let Caller {
+        channel: call,
+        owner,
+        conn,
+        watch,
+    } = caller;
     let bounded = authority.bounded();
     let host = authority.host();
     match called {
@@ -638,6 +661,12 @@ async fn dispatch(
                     state.handles.chain.as_chain_facts(),
                     armed,
                     req,
+                    async {
+                        match watch {
+                            Some(watch) => watch.stopping().await,
+                            None => std::future::pending().await,
+                        }
+                    },
                 )
                 .await?,
             )
