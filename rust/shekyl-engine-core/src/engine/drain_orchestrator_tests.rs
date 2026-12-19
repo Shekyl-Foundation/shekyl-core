@@ -25,6 +25,19 @@ fn mature(gindex: u64, amount: u64) -> PFundingOutputRecord {
 /// The first reference height at which [`mature`] records are provable.
 const REF: u64 = 101;
 
+/// A coin somebody else sent to the persona's address.
+fn sent_by_a_stranger(gindex: u64, amount: u64) -> PFundingOutputRecord {
+    funding_record(0, gindex, 90, amount, MintLineageOutput::ExternalTransfer)
+}
+
+/// The witness of an exited persona.
+fn exited() -> NoExitOwed {
+    NoExitOwed {
+        p_canonical_id: PCanonicalId::from_bytes([1; 32]),
+        owed: OwedCoins::PersonasOwn,
+    }
+}
+
 /// This bites against the remainder being summed over the projection's
 /// mature-only candidates: a pass that empties
 /// the mature subset while an IMMATURE payout still sits on the slot
@@ -44,18 +57,25 @@ fn sweep_remainder_counts_the_immature_residue_never_zero() {
     // The pass swept the two mature records (40 + 60).
     let records = [mature(1, 40), mature(2, 60), immature, other_slot];
 
-    let remainder = sweep_slot_remainder(&records, PSlot::from_raw(0), AtomicUnits::from_raw(100))
-        .expect("sums are small");
+    let remainder = sweep_slot_remainder(
+        &records,
+        PSlot::from_raw(0),
+        &exited(),
+        AtomicUnits::from_raw(100),
+    )
+    .expect("sums are small");
     assert_eq!(
         remainder,
         AtomicUnits::from_raw(1_000_000),
         "the immature payout IS the remainder; a zero here forges completion"
     );
 
-    // Completion is exactly the whole slot swept — the genuine zero.
+    // Completion is exactly what the slot owes swept — the genuine zero,
+    // whatever somebody else has sent there.
     let remainder = sweep_slot_remainder(
-        &[mature(1, 40), mature(2, 60)],
+        &[mature(1, 40), mature(2, 60), sent_by_a_stranger(5, 9_000)],
         PSlot::from_raw(0),
+        &exited(),
         AtomicUnits::from_raw(100),
     )
     .expect("sums are small");
@@ -190,6 +210,7 @@ fn scoped_records_keeps_own_slot_and_drops_reserved() {
         &SpentRecordsDurablyPruned::for_test(),
         &records,
         PSlot::from_raw(0),
+        &DrainIntent::TerminalSweep(exited()),
         &reserved,
     );
     let gindexes: Vec<u64> = kept.iter().map(|r| r.gindex.to_raw()).collect();
@@ -198,6 +219,36 @@ fn scoped_records_keeps_own_slot_and_drops_reserved() {
         vec![1, 4],
         "keep slot-0 unreserved records; drop the reserved g2 and the foreign-slot g3"
     );
+}
+
+/// No exit drain moves a coin somebody else sent
+/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3): an exited persona's moves
+/// its own coins, and an ended plan's moves the funding its own send paid.
+#[test]
+fn a_terminal_sweep_leaves_a_strangers_coin() {
+    let scoped = |records: &[PFundingOutputRecord], witness: NoExitOwed| -> Vec<u64> {
+        scoped_records(
+            &SpentRecordsDurablyPruned::for_test(),
+            records,
+            shekyl_types::PSlot::from_raw(0),
+            &DrainIntent::TerminalSweep(witness),
+            &BTreeSet::new(),
+        )
+        .iter()
+        .map(|r| r.gindex.to_raw())
+        .collect()
+    };
+    let after_exit = [mature(1, 40), mature(2, 60), sent_by_a_stranger(3, 9_000)];
+    assert_eq!(scoped(&after_exit, exited()), vec![1, 2]);
+
+    // A plan's funding has the same lineage as a stranger's coin: only its
+    // index tells them apart.
+    let ended = NoExitOwed {
+        owed: OwedCoins::PlanFunding(vec![GlobalOutputIndex::from_raw(4)]),
+        ..exited()
+    };
+    let before_post = [sent_by_a_stranger(3, 9_000), sent_by_a_stranger(4, 500)];
+    assert_eq!(scoped(&before_post, ended), vec![4]);
 }
 
 #[test]

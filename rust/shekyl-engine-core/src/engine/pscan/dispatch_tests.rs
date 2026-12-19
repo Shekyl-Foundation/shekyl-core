@@ -1339,8 +1339,8 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     // fails loudly with instructions instead of quietly widening the scan.
     //
     // The fifth column is how the seam takes its seal basis: directly
-    // through `load_seal_basis`, or through `sweep_bond_funding`, the one
-    // sweep body both stake halves share, which takes it there. The stake
+    // through `load_seal_basis`, or through `bond_funding_at`, the
+    // post's funding read, which takes it there. The stake
     // has two writers since BD-Q3: the request seals the plan
     // (`seal_plan`, through `classify_seal`), and the due block replaces the
     // plan with its signed post (`sign_plan`, which rechecks the generation
@@ -1373,7 +1373,7 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
             include_str!("../bond_due.rs"),
             ".sign_plan(",
             false,
-            "sweep_bond_funding(",
+            "bond_funding_at(",
         ),
         (
             "release_dispatch.rs",

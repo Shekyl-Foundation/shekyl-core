@@ -65,7 +65,7 @@ use shekyl_engine_state::pending_post_block::{
 };
 
 use super::pscan::dispatch::terminal_cause;
-use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
 use tokio::sync::RwLock;
 
@@ -325,14 +325,11 @@ where
             .map_err(EmissionClaimRequestError::Identity)?;
         let p_canonical_id = p_canonical_id_from_hybrid_pubkey(&bond_id_bytes);
 
-        // Sealed funding records + confirmed bond-post matches, borrowed
-        // from the loaded seal (empty sets when no P-scan seal exists yet —
-        // a wallet that never scanned has nothing to claim WITH, and the
-        // pipeline refuses loudly downstream).
-        let (funding_records, bond_posts): (&[PFundingOutputRecord], &[BondPostRecord]) = basis
-            .pscan()
-            .map(|s| (s.funding_outputs(), s.bond_post_matches()))
-            .unwrap_or((&[], &[]));
+        // Sealed funding records, borrowed from the loaded seal (empty when
+        // no P-scan seal exists yet — a wallet that never scanned has nothing
+        // to claim WITH, and the pipeline refuses loudly downstream).
+        let funding_records: &[PFundingOutputRecord] =
+            basis.pscan().map_or(&[], |s| s.funding_outputs());
         let snapshot_generation = basis.generation();
         let reserved = basis.reserved();
 
@@ -361,7 +358,6 @@ where
                 tree: &curve_tree,
                 pruning_landed,
                 funding_records,
-                bond_posts,
                 reserved,
                 p_canonical_id,
             },

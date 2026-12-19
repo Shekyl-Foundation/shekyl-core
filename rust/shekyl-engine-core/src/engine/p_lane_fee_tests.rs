@@ -243,12 +243,10 @@ fn a_priced_shape_weighs_its_own_fee() {
 
 /// A bond post carries at least one funding input at every legal depth, over
 /// the lightest holdings and the heaviest the wire admits: otherwise a
-/// persona could hold a bond it can never post. Bites against the post's
-/// limit being read without its JoinMarket input's own length.
+/// persona could hold a plan it can never post.
 #[test]
 fn a_bond_post_carries_a_funding_input_at_every_depth() {
-    use crate::engine::bond_assembly::bond_funding_limit;
-    use shekyl_wire::transaction::BondInputKind;
+    use crate::engine::p_lane_fee::join_market_input_len;
     let heaviest = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(
@@ -266,13 +264,17 @@ fn a_bond_post_carries_a_funding_input_at_every_depth() {
         for depth in shekyl_curve_generators::SpendLayers::SHALLOWEST.get()
             ..=shekyl_curve_generators::MAX_TREE_DEPTH
         {
-            let limit = bond_funding_limit(depth, BondInputKind::JoinMarket, holdings)
-                .expect("a spend depth");
-            assert!(
-                limit.get() >= 1,
-                "depth {depth}, {:?} holdings",
-                holdings.kind
+            let beside = shekyl_tx_weight::BesideSpend::new(
+                join_market_input_len(holdings).expect("a bond floor"),
+                shekyl_wire::transaction::weight::pqc_auth_weight(),
+            )
+            .expect("a JoinMarket input is a vin");
+            let fit = shekyl_tx_weight::max_spends_beside(
+                shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
+                shekyl_tx_weight::SpendLayers::new(depth).expect("a spend depth"),
+                beside,
             );
+            assert!(fit >= 1, "depth {depth}, {:?} holdings", holdings.kind);
         }
     }
 }

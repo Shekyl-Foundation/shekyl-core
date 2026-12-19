@@ -11,9 +11,9 @@
 //! module (the `bond_orchestrator_tests.rs` pattern).
 
 use super::*;
-use crate::engine::bond_assembly::sweep_funding_outputs;
 use crate::engine::emission_claim::test_fixtures::source_at_count;
 use crate::engine::test_support::funding_record;
+use shekyl_engine_state::pscan_state::MintLineageOutput;
 
 /// A claim source gathered at the tip a designation was anchored at —
 /// the coherent pairing [`DesignatedPair::seal`] mints from.
@@ -42,13 +42,7 @@ fn designate(
     tip: u64,
     reserved: &BTreeSet<GlobalOutputIndex>,
 ) -> Result<DesignatedPair, ClaimPairError> {
-    BackingSet::of_persona(
-        records,
-        PSlot::from_raw(0),
-        BlockHeight::from_raw(tip),
-        BlockHeight::from_raw(100),
-    )
-    .designate_pair(
+    BackingSet::of_persona(records, PSlot::from_raw(0), BlockHeight::from_raw(tip)).designate_pair(
         &SpentRecordsDurablyPruned::for_test(),
         reserved,
         BlockHeight::from_raw(tip),
@@ -62,179 +56,42 @@ fn pair_gindexes(pair: DesignatedPair, tip: u64) -> (u64, u64) {
     (order[0], order[1])
 }
 
-/// Lineage filter: rung 1 and rung 2 are admitted; rung 3 above
-/// `last_sweep_height` (the legal between-sweeps tranche) is silently
-/// dropped — no assert, no error (GF-4b §3.4 filter-not-fail-closed).
+/// Lineage filter: rung 1 and rung 2 are admitted; rung 3 is dropped without
+/// incident at whatever height it arrived, before the persona's post or after
+/// it (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
 #[test]
-fn filters_to_backing_eligible_lineages() {
+fn only_the_personas_own_coins_enter_the_set() {
     let records = vec![
         record(1, 90, 500, MintLineageOutput::BondPostChange),
         record(2, 95, 700, MintLineageOutput::EmissionReward),
-        // Legal tranche: rung 3 arrived after the last sweep.
-        record(3, 150, 900, MintLineageOutput::ExternalTransfer),
+        record(3, 80, 800, MintLineageOutput::ExternalTransfer),
+        record(4, 150, 900, MintLineageOutput::ExternalTransfer),
     ];
-
-    let set = BackingSet::of_persona(
-        &records,
-        PSlot::from_raw(0),
-        BlockHeight::from_raw(FAR_TIP),
-        BlockHeight::from_raw(100),
-    );
+    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), BlockHeight::from_raw(FAR_TIP));
     let gindexes: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
     assert_eq!(
         gindexes,
         vec![1, 2],
-        "rung 1/2 admitted; the legal rung-3 tranche is dropped without incident"
+        "rung 1/2 admitted; a coin somebody else sent is dropped"
     );
 }
 
-/// GF4b-3 survivor tripwire: a spendable rung-3 at or below `last_sweep_height`
-/// panics in a debug build, and a release build keeps filter semantics and
-/// drops it. Both profiles test the guard.
+/// The set holds the persona's coins whatever their maturity: "exactly two"
+/// is judged over all of them.
 #[test]
-#[cfg_attr(
-    debug_assertions,
-    should_panic(expected = "rung-3 record at or below last_sweep_height")
-)]
-fn a_survivor_trips_in_debug_and_is_dropped_in_release() {
-    let records = vec![
-        record(1, 90, 500, MintLineageOutput::BondPostChange),
-        // Survivor: rung 3 that a sweep should have consumed.
-        record(2, 80, 700, MintLineageOutput::ExternalTransfer),
-    ];
-    let set = BackingSet::of_persona(
-        &records,
-        PSlot::from_raw(0),
-        BlockHeight::from_raw(FAR_TIP),
-        BlockHeight::from_raw(100),
-    );
-    let kept: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
-    assert_eq!(kept, vec![1], "release drops the survivor");
-}
-
-/// The set holds the persona's coins whatever their maturity — "exactly
-/// two" is judged over all of them — while an immature rung-3 at or below
-/// `last_sweep_height` does **not** trip the survivor tripwire (its sweep
-/// was never due). Contrast `a_survivor_trips_in_debug_and_is_dropped_in_release`,
-/// whose survivor is *spendable*.
-#[test]
-fn immature_coins_count_and_never_trip_the_tripwire() {
+fn immature_coins_count() {
     // The tip sits far below every record's spendable height (height +
     // SPENDABLE_AGE), so both records are immature there.
     let records = vec![
         record(1, 200, 500, MintLineageOutput::BondPostChange),
         record(2, 200, 700, MintLineageOutput::ExternalTransfer),
     ];
-    let set = BackingSet::of_persona(
-        &records,
-        PSlot::from_raw(0),
-        BlockHeight::from_raw(100),
-        BlockHeight::from_raw(250),
-    );
+    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), BlockHeight::from_raw(100));
     let kept: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
     assert_eq!(
         kept,
         vec![1],
         "the immature rung-2 counts; the rung-3 is dropped"
-    );
-}
-
-/// The zero-pre-bond-output test (GF-4b §3.4 definition, §4 item 3) —
-/// state-level, against the sweep + the funding-record set (the
-/// bond-post path's data plane; this test builds no end-to-end tx).
-///
-/// One persona slot, mixed lineage: raw funding (rung 3) plus a
-/// `BondPostChange` record from a prior post. Asserts, in order:
-///
-/// 1. the sweep selection **is** the full unreserved *spendable*
-///    eligible set — including records a greedy subset selector would
-///    have left behind;
-/// 2. the post-sweep **spendable** remainder is empty — in particular,
-///    zero spendable `ExternalTransfer` records survive;
-/// 3. the post-bond state (the new bond-post change record, lineage
-///    `BondPostChange`) yields a `BackingSet` containing it, while a
-///    rung-3 record above `last_sweep_height` (the legal-tranche case)
-///    injected into the same input set is **not** in the resulting set.
-///
-/// (Assert 4 of the definition — the survivor tripwire — is
-/// `a_survivor_trips_in_debug_and_is_dropped_in_release` above.)
-#[test]
-fn zero_pre_bond_output_survives_the_sweep() {
-    let reference_height = BlockHeight::from_raw(1_000);
-
-    // Pre-sweep state: three raw funding outputs (rung 3) and one
-    // change record from a prior post (rung 2). Amounts chosen so a
-    // greedy subset selector would stop after the first two records —
-    // the third rung-3 record (gindex 12) is exactly the survivor class
-    // the sweep exists to eliminate.
-    let pre_sweep = vec![
-        record(10, 100, 600, MintLineageOutput::ExternalTransfer),
-        record(11, 110, 500, MintLineageOutput::ExternalTransfer),
-        record(12, 120, 400, MintLineageOutput::ExternalTransfer),
-        record(13, 130, 300, MintLineageOutput::BondPostChange),
-    ];
-    let required = 1_000; // A greedy selector satisfies this at two records.
-
-    let selection = sweep_funding_outputs(
-        &SpentRecordsDurablyPruned::for_test(),
-        &pre_sweep,
-        shekyl_types::PSlot::from_raw(0),
-        &Default::default(),
-        shekyl_units::AtomicUnits::from_raw(required),
-        reference_height,
-        crate::engine::bond_assembly::FundingSpendLimit::CAP,
-    )
-    .expect("sweep succeeds");
-
-    // (1) The sweep is the full spendable eligible set.
-    let swept: std::collections::BTreeSet<u64> = selection
-        .records
-        .iter()
-        .map(|r| r.gindex.to_raw())
-        .collect();
-    assert_eq!(
-        swept,
-        [10, 11, 12, 13].into_iter().collect(),
-        "sweep consumed everything, including the record a greedy subset leaves behind"
-    );
-    assert_eq!(selection.total, shekyl_units::AtomicUnits::from_raw(1_800));
-
-    // (2) Post-confirmation spendable remainder is empty. Durable
-    // pruning is SP-R0-gated, so model spent-removal as records minus
-    // swept gindexes.
-    let remainder: Vec<&PFundingOutputRecord> = pre_sweep
-        .iter()
-        .filter(|r| {
-            !swept.contains(&r.gindex.to_raw())
-                && in_tree_at_reference(r.spendable_height, reference_height)
-        })
-        .collect();
-    assert!(
-        remainder.is_empty(),
-        "zero spendable records — in particular zero rung-3 — survive the sweep"
-    );
-
-    // (3) Post-bond state: the confirmed post leaves one change record
-    // (rung 2) at the post's height; a later rung-3 tranche arrives
-    // above last_sweep_height. The BackingSet contains exactly the
-    // change record.
-    let last_sweep_height = BlockHeight::from_raw(200); // The confirmed post's height.
-    let post_bond = vec![
-        record(20, 200, 750, MintLineageOutput::BondPostChange),
-        // Legal between-sweeps tranche (height > last_sweep_height).
-        record(21, 250, 123, MintLineageOutput::ExternalTransfer),
-    ];
-    let set = BackingSet::of_persona(
-        &post_bond,
-        PSlot::from_raw(0),
-        reference_height,
-        last_sweep_height,
-    );
-    let eligible: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
-    assert_eq!(
-        eligible,
-        vec![20],
-        "the bond-post change record is backing-eligible; the raw tranche is not"
     );
 }
 
@@ -252,12 +109,7 @@ fn foreign_slot_records_never_enter_the_set() {
         // A foreign slot's NEWER eligible coin — the overlap window.
         funding_record(1, 3, 300, 700, MintLineageOutput::BondPostChange),
     ];
-    let set = BackingSet::of_persona(
-        &records,
-        PSlot::from_raw(0),
-        BlockHeight::from_raw(FAR_TIP),
-        BlockHeight::from_raw(100),
-    );
+    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), BlockHeight::from_raw(FAR_TIP));
     let gindexes: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
     assert_eq!(gindexes, vec![1, 2], "only the claimant slot's coins enter");
     let pair = designate(&records, FAR_TIP, &BTreeSet::new()).expect("the claimant's pair");
@@ -266,20 +118,6 @@ fn foreign_slot_records_never_enter_the_set() {
         (2, 1),
         "the foreign slot's newer coin is not in the pair"
     );
-
-    // A foreign slot's rung-3 survivor must not trip the claimant's
-    // tripwire either (the survivor semantics are per-persona).
-    let with_foreign_survivor = vec![
-        funding_record(0, 1, 90, 500, MintLineageOutput::BondPostChange),
-        funding_record(1, 3, 50, 900, MintLineageOutput::ExternalTransfer),
-    ];
-    let set = BackingSet::of_persona(
-        &with_foreign_survivor,
-        PSlot::from_raw(0),
-        BlockHeight::from_raw(FAR_TIP),
-        BlockHeight::from_raw(100),
-    );
-    assert_eq!(set.records().len(), 1, "no trip, foreign survivor filtered");
 }
 
 /// The backing is the most recent coin of the pair — highest `(height,

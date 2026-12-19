@@ -73,11 +73,6 @@ impl SealBasis {
                 .as_ref()
                 .is_some_and(|s| s.pending_releases().contains_key(persona))
     }
-
-    /// Consume the basis for its pscan seal, where the caller needs it owned.
-    pub(crate) fn into_pscan(self) -> Option<PScanState> {
-        self.pscan
-    }
 }
 
 /// Which of the two reads failed, so each seam can map it to its own typed

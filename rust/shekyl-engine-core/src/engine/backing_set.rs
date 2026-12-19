@@ -41,7 +41,7 @@ use std::collections::BTreeSet;
 
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_tree::{in_tree_at_reference, WidePath};
-use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
 
 use crate::engine::bond_assembly::{FundingInputContext, SpentRecordsDurablyPruned};
@@ -59,8 +59,8 @@ use crate::engine::emission_source::EmissionClaimSource;
 /// filter cannot be bypassed by literal construction.
 ///
 /// **Filter, not fail-closed, on rung-3 input — deliberately.** `P` may
-/// legitimately hold raw funding outputs: a re-bond tranche awaiting its
-/// sweep (GF-4b §3.5), or a coin anyone sent to its address. Their presence
+/// legitimately hold raw funding outputs: its plan's funding until the post
+/// spends it, or a coin anyone sent to its address. Their presence
 /// in the wallet is legal. What must be impossible is their presence in
 /// the pair — the constructor is the boundary that makes the bad state
 /// unrepresentable rather than an error to handle.
@@ -95,62 +95,19 @@ impl BackingSet {
     /// `tip` is the chain **tip** the claim is built against (a height,
     /// `chain_height − 1` — never the block count itself).
     ///
-    /// `last_sweep_height` is the max height of the persona's own
-    /// **confirmed** bond posts (durable in `bond_post_matches`) — the
-    /// boundary separating a between-sweeps tranche from a sweep
-    /// regression:
-    ///
-    /// - a legitimate tranche is a rung-3 with `height > last_sweep_height`
-    ///   (arrived after the last sweep; silently dropped, by design);
-    /// - a survivor is a rung-3 with `height ≤ last_sweep_height` — it was
-    ///   in scope for a sweep that should have consumed it.
-    ///
-    /// **The survivor tripwire (GF4b-3) — and its named false-positive
-    /// mode.** The constructor `debug_assert!`s that no spendable rung-3
-    /// record at or below `last_sweep_height` is present, so a sweep
-    /// regression fails loudly in debug/test builds while release builds
-    /// keep filter semantics (a wallet must not crash on a state it can
-    /// filter). The assert's premise is **not airtight**: `P`'s funding set
-    /// is adversary-influenceable (anyone can mine or send to `P`'s public
-    /// pubkey, GF-4b §3.3), so a fire means a sweep bug **or** a
-    /// late-surfaced low-height output — investigate, do not assume the
-    /// sweep. Immature records are kept out of the tripwire (their sweep
-    /// was never due); the mature-but-late subset remains a benign,
-    /// debug-only false positive.
-    pub(crate) fn of_persona<'a, I>(
-        records: I,
-        p_slot: PSlot,
-        tip: BlockHeight,
-        last_sweep_height: BlockHeight,
-    ) -> Self
+    /// A rung-3 record of any height is dropped without incident: the post
+    /// spends only its plan's own funding, so one at the persona's address
+    /// before its post is a coin somebody else sent, the same as one that
+    /// arrives after (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
+    pub(crate) fn of_persona<'a, I>(records: I, p_slot: PSlot, tip: BlockHeight) -> Self
     where
         I: IntoIterator<Item = &'a PFundingOutputRecord>,
     {
-        let owned: Vec<&PFundingOutputRecord> =
-            records.into_iter().filter(|r| r.p_slot == p_slot).collect();
-
-        debug_assert!(
-            !owned.iter().any(|r| {
-                r.lineage == MintLineageOutput::ExternalTransfer
-                    && r.height <= last_sweep_height
-                    && in_tree_at_reference(r.spendable_height, tip)
-            }),
-            "rung-3 record at or below last_sweep_height ({last_sweep_height:?}) reached \
-             BackingSet construction: a sweep bug OR a late-surfaced low-height output \
-             (reorg / adversarial mine discovered late) — investigate, do not assume the sweep \
-             (GF4b-3, ARCHIVAL_GF4B_BACKING_LINEAGE.md §3.4)"
-        );
-
         Self {
             tip,
-            records: owned
+            records: records
                 .into_iter()
-                .filter(|r| {
-                    matches!(
-                        r.lineage,
-                        MintLineageOutput::EmissionReward | MintLineageOutput::BondPostChange
-                    )
-                })
+                .filter(|r| r.p_slot == p_slot && r.lineage.is_personas_own())
                 .cloned()
                 .collect(),
         }

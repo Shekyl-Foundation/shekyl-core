@@ -1464,16 +1464,15 @@ mod emission_claim_assembly {
         fn operands(&self) -> ClaimOperands {
             let tip = BlockHeight::from_raw(self.source.chain_height.to_raw() - 1);
             let records = [self.other_record.clone(), self.backing_record.clone()];
-            let inputs =
-                BackingSet::of_persona(&records, PSlot::from_raw(0), tip, BlockHeight::from_raw(0))
-                    .designate_pair(
-                        &SpentRecordsDurablyPruned::for_test(),
-                        &Default::default(),
-                        tip,
-                    )
-                    .expect("the two rung-2 coins are the pair")
-                    .seal(self.source.clone())
-                    .expect("one tip");
+            let inputs = BackingSet::of_persona(&records, PSlot::from_raw(0), tip)
+                .designate_pair(
+                    &SpentRecordsDurablyPruned::for_test(),
+                    &Default::default(),
+                    tip,
+                )
+                .expect("the two rung-2 coins are the pair")
+                .seal(self.source.clone())
+                .expect("one tip");
             let paths: Vec<WidePath> = inputs.path_records().map(|_| self.path.clone()).collect();
             inputs.with_paths(paths).expect("one path per coin")
         }

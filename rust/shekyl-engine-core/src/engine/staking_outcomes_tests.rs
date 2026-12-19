@@ -415,6 +415,7 @@ fn an_in_flight_record_reports_what_it_still_holds() {
 
     let funding = |g: u64, amount: u64| PFundingOutputRecord {
         p_slot: PSlot::from_raw(0),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(g),
         output_key: [0; 32],
@@ -516,6 +517,7 @@ fn a_stake_with_every_input_spent_reads_held() {
     seal(&mut block, Record::Post(post(0x83, &[42, 43])));
     let funding = |g: u64| PFundingOutputRecord {
         p_slot: PSlot::from_raw(0),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(g),
         output_key: [0; 32],

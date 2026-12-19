@@ -39,7 +39,7 @@ async fn arm1_gc_fires_on_the_production_path() {
         "no spent record survives the seal substrate (in-step scenario)"
     );
     assert!(
-        report.sweep_refuses_after_prune,
-        "the production-witness sweep must have nothing spent left to select"
+        report.post_refuses_after_prune,
+        "a bond post funded by the spent record must refuse by name"
     );
 }

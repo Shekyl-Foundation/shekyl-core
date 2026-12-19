@@ -13,11 +13,9 @@
 //!
 //! The module carries the Engine-side **public** halves of WI-2:
 //!
-//! - **D-A2 funding sweep** ([`sweep_funding_outputs`]): deterministic
-//!   oldest-first consumption of the assembling persona's **entire**
-//!   unreserved spendable slice of the sealed [`PFundingOutputRecord`] set
-//!   (GF-4b sweep semantics, `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.1 —
-//!   subset selection ceased to exist with the rename).
+//! - **The post's funding** ([`plan_funding`]): the one
+//!   [`PFundingOutputRecord`] the plan's own funding send paid
+//!   (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.1).
 //! - The **error surface** ([`BondAssemblyError`]) for the assemble path's
 //!   named failure modes (§3.6, rule 82).
 //!
@@ -178,25 +176,23 @@ mod assembly_error;
 pub(crate) use assembly_error::BondAssemblyError;
 
 // ---------------------------------------------------------------------------
-// D-A2 — funding sweep (WI-2 §3.2 as amended by GF-4b §3.1)
+// Funding (GF-4b §3.1)
 // ---------------------------------------------------------------------------
 
-// The two selections over the persona's funding records (the sweep and the
-// exit's priced prefix), in the `#[path]` sibling `bond_funding_selection.rs`.
+// What the post and the exit spend of the persona's funding records, in the
+// `#[path]` sibling `bond_funding_selection.rs`.
 #[path = "bond_funding_selection.rs"]
 mod funding_selection;
 pub(crate) use funding_selection::{
-    eligible_funding_count, select_exit_funding, sweep_funding_outputs, FundingCharge,
-    FundingSelection, PricedFunding,
+    plan_funding, select_exit_funding, FundingCharge, PricedFunding,
 };
 
 /// Witness that durable removal of confirmed-spent funding records has
 /// landed (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.2, GF4b-5 structural gate).
 ///
-/// [`sweep_funding_outputs`] cannot be called without one. Load-bearing under
-/// sweep semantics: **any single** stale spent record is in *every* subsequent
-/// sweep, so one confirmed post would poison every later bond post for that
-/// persona (daemon-rejected duplicate key image) unless pruning is live.
+/// No spender of a persona's records can be called without one: a record
+/// that outlived its spend would be spent again (a daemon-rejected duplicate
+/// key image), and "this output is there" would not mean it is unspent.
 ///
 /// **The precondition holds — SP-R0 arm #1 landed the pruning** (disposition
 /// D-1(a), `ARCHIVAL_BOND_SP_R0_PLAN.md` §2/§4): the arm-(c) spent-key-image
@@ -217,15 +213,15 @@ pub(crate) use funding_selection::{
 ///   are wiped), so a spend scanned during a retired window is not observed
 ///   and sealed ranges never re-scan. Arm #2's retire-time atomic prune
 ///   (`docs/FOLLOWUPS.md`, SP-R0 arm #2) closes this by removing the
-///   records *with* the persona. Until it lands, the sweep never reaches
-///   such a record while retired (the sweep is scoped to the assembling —
-///   resident-bonded — persona), and a re-bond of the same persona before
+///   records *with* the persona. Until it lands, no spender reaches
+///   such a record while retired (each is scoped to its own
+///   resident-bonded persona), and a re-bond of the same persona before
 ///   arm #2 is the tracked residual, not a silent one.
 /// - **Quarantined records.** A record whose watch key-image derivation
 ///   fails deterministically is skipped from the watch (loudly), never
 ///   step-fatal. Sound because assemble re-derives the same bundle
 ///   (`derive_spend_parts`) and fails identically — a record the watch
-///   cannot derive can never be swept into a bond post.
+///   cannot derive can never be spent by a bond post.
 ///
 /// Reversion clause (rule 21, executed 2026-07-18 as disposition (a)): if the
 /// watch or the prune is ever made conditional (feature-gated, posture-gated,
@@ -245,7 +241,7 @@ impl SpentRecordsDurablyPruned {
         Self { _sealed: () }
     }
 
-    /// Test-only mint — the only other constructor (KATs exercise the sweep
+    /// Test-only mint — the only other constructor (KATs exercise the spenders
     /// through it without touring the scan path).
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
@@ -253,13 +249,13 @@ impl SpentRecordsDurablyPruned {
     }
 }
 
-/// The count headroom every consumer of [`sweep_funding_outputs`] has:
-/// [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin** each of
-/// those transactions appends (CEN-I4 counts the whole `vin`).
+/// The count headroom of the exit's selection:
+/// [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin** the
+/// transaction appends (CEN-I4 counts the whole `vin`).
 ///
 /// This is the count cap, not the weight cap. A deep tree, or a heavy archival
 /// vin, admits fewer funding spends. Callers pass that answer from
-/// [`shekyl_tx_weight::max_spends_beside`]; the sweep never selects past this
+/// [`shekyl_tx_weight::max_spends_beside`]; the selection never passes this
 /// headroom either. The drain does not take this constant: a drain is
 /// transfer-shaped, so its selector caps at [`shekyl_tx_weight::max_buildable_inputs`].
 pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_INPUTS - 1;
@@ -269,7 +265,7 @@ pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_IN
 /// The count is at most [`MAX_RETENTION_FUNDING_INPUTS`]: the non-spend vin
 /// occupies one of [`shekyl_tx_builder::MAX_INPUTS`]'s slots.
 /// [`shekyl_tx_weight::max_spends_beside`] already returns a count inside
-/// that, so construction is the only check. The sweep does not apply a
+/// that, so construction is the only check. The selection does not apply a
 /// second cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FundingSpendLimit(usize);
@@ -299,41 +295,6 @@ const _: () = assert!(
     FundingSpendLimit::CAP.get() + 1 == shekyl_tx_builder::MAX_INPUTS,
     "the retention headroom is the input cap minus the one non-spend vin"
 );
-
-/// How many funding spends fit beside this bond-post vin at `depth`.
-///
-/// The vin length is [`shekyl_wire::transaction::bond_post_input_len`]: the
-/// writer's own bytes, with the amount varints at their widest, so the
-/// selection cannot be pushed over CEN-H3 by the amounts it computes.
-/// `None` when `depth` is not a spend depth.
-#[must_use]
-pub(crate) fn bond_funding_limit(
-    depth: u8,
-    kind: shekyl_wire::transaction::BondInputKind,
-    holdings: &shekyl_archival_retention::HoldingsDescriptor,
-) -> Option<FundingSpendLimit> {
-    use shekyl_archival_retention::HoldingsKind;
-    use shekyl_tx_weight::{max_spends_beside, BesideSpend, NonCoinbaseOutputs, SpendLayers};
-    use shekyl_wire::transaction::{weight::pqc_auth_weight, Holdings};
-
-    let layers = SpendLayers::new(depth)?;
-    let wire_holdings = match holdings.kind {
-        HoldingsKind::CompleteTree => Holdings::CompleteTree,
-        HoldingsKind::ShardSetCompact => {
-            Holdings::ShardSetCompact(holdings.shard_ids.as_slice().to_vec())
-        }
-    };
-    let vin_len = shekyl_wire::transaction::bond_post_input_len(kind, &wire_holdings);
-    let beside = BesideSpend::new(vin_len, pqc_auth_weight())?;
-    Some(
-        FundingSpendLimit::within_cap(max_spends_beside(
-            NonCoinbaseOutputs::FEWEST,
-            layers,
-            beside,
-        ))
-        .expect("a beside vin occupies one slot of the input cap"),
-    )
-}
 
 // ---------------------------------------------------------------------------
 // D-A3 — assembly-flow types and the PBoundBytes mint site (§3.3)
@@ -417,11 +378,11 @@ mod tests {
         );
     }
 
-    /// C-1 §5 item 4 / F-4: `sweep_funding_outputs` remains the sole
-    /// funding-selection entry, and `SpentRecordsDurablyPruned` has no
-    /// production constructor (only `for_test`).
+    /// `SpentRecordsDurablyPruned` has one production constructor, the SP-R0
+    /// arm #1 attestation, and `for_test`: nothing else can attest that a
+    /// record present is a record unspent.
     #[test]
-    fn f4_sweep_is_sole_funding_selector_and_witness_is_test_only() {
+    fn the_pruning_witness_has_one_production_constructor() {
         // Drop only the trailing `mod tests` — earlier `#[cfg(test)]` item
         // attrs (`bind_for_test`, `for_test`) live in the production region
         // of the source text and must remain visible to the witness check.
@@ -431,32 +392,6 @@ mod tests {
             .split("\n#[cfg(test)]\nmod tests {")
             .next()
             .expect("bond_assembly.rs has a production section");
-        let selection = include_str!("bond_funding_selection.rs")
-            .split("\n#[cfg(test)]\nmod tests {")
-            .next()
-            .expect("bond_funding_selection.rs has a production section");
-        let backing = include_str!("backing_set.rs")
-            .split("\n#[cfg(test)]\nmod tests {")
-            .next()
-            .expect("backing_set.rs has a production section");
-        // Sole funding-selection definitions live in the `#[path]` sibling;
-        // no alternate selector in BackingSet. Orchestrator monopoly is
-        // asserted in `bond_orchestrator::tests`.
-        let sweep_def = concat!("pub(crate) fn sweep", "_funding_outputs");
-        assert!(
-            selection.contains(sweep_def),
-            "sweep definition must remain in the funding-selection module"
-        );
-        let retired_def = concat!("fn select", "_funding_outputs");
-        let retired = concat!("select", "_funding_outputs");
-        assert!(
-            !src.contains(retired_def) && !selection.contains(retired_def),
-            "retired subset selector must not reappear in bond_assembly"
-        );
-        assert!(
-            !backing.contains(retired),
-            "BackingSet must not revive the subset selector"
-        );
         // Exactly ONE production constructor: SP-R0 arm #1's attestation
         // (`arm1_watch_pruning_live`), plus `for_test` under cfg(test) — and
         // nothing else. Inspect the impl region only — narrative mentions of
@@ -466,7 +401,7 @@ mod tests {
         let impl_region = src
             .split_once("impl SpentRecordsDurablyPruned")
             .and_then(|(_, rest)| {
-                rest.split_once("/// The count headroom every consumer of")
+                rest.split_once("/// The count headroom of the exit's selection")
                     .map(|(region, _)| region)
             })
             .expect("SpentRecordsDurablyPruned impl region");
@@ -484,8 +419,6 @@ mod tests {
                 && !impl_region.contains("pub(crate) fn mint("),
             "no second production SpentRecordsDurablyPruned constructor"
         );
-        // Orchestrator's sole-funding-path claim is asserted in
-        // `bond_orchestrator::tests` (keeps this KAT independent of that module).
     }
 
     /// Pin P-2 round-trip: a sealed [`PendingBondPost`]'s `(persona, tx_bytes)`

@@ -491,8 +491,10 @@ enum CollectTarget {
 /// Exited personas come from [`PScanState::pending_releases`] (the observed
 /// on-chain exits); the same fail-closed index rule as
 /// [`resolve_unstake_target`] applies. "Pool is nonempty" reads the
-/// persisted per-slot funding rows — spendability (maturity, reservations)
-/// is the pipeline's call, not resolution's.
+/// persisted coins the persona's own transactions paid it — a coin anyone
+/// else sent there is never returned (`MARKET_STAKE_ENTRY.md` SL-D13,
+/// condition 3). Spendability (maturity, reservations) is the pipeline's
+/// call, not resolution's.
 fn resolve_collect_target(
     evidence: &ExitEvidence,
     skip: &BTreeSet<PSlot>,
@@ -522,8 +524,7 @@ fn resolve_collect_target(
         if skip.contains(slot) {
             continue;
         }
-        let has_rows = pscan.funding_outputs().iter().any(|r| r.p_slot == *slot);
-        if has_rows {
+        if pscan.own_coins(*slot).next().is_some() {
             return Ok(CollectTarget::Sweep(*slot, *id));
         }
     }
@@ -540,9 +541,8 @@ fn resolve_collect_target(
 pub(crate) fn slot_has_maturing_rows(pscan: &PScanState, slot: PSlot) -> bool {
     let reference = pscan.cursor().synced_height();
     pscan
-        .funding_outputs()
-        .iter()
-        .any(|r| r.p_slot == slot && r.spendable_height > reference)
+        .own_coins(slot)
+        .any(|r| r.spendable_height > reference)
 }
 
 /// Whether any exited persona OTHER than `swept` still holds funding rows —
@@ -560,7 +560,7 @@ fn other_exited_pools_remain(evidence: &ExitEvidence, swept: PSlot) -> bool {
         .id_by_slot
         .iter()
         .filter(|(&slot, id)| slot != swept && exited.contains_key(id))
-        .any(|(&slot, _)| pscan.funding_outputs().iter().any(|r| r.p_slot == slot))
+        .any(|(&slot, _)| pscan.own_coins(slot).next().is_some())
 }
 
 /// Address a set of persona ids through the slot cache. Fail closed if any

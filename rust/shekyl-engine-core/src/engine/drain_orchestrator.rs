@@ -234,9 +234,26 @@ impl From<DrainSelectError> for DrainError {
 /// — a witness minted from one seal read can be stale by the seam's, and the
 /// seam refuses the divergence rather than trusting the token
 /// (`submit_drain`).
-#[derive(Clone, Copy)]
+///
+/// The witness also says which coins the drain may move ([`Self::covers`]):
+/// what the persona's own transactions paid an exited one, or the funding of
+/// a plan that ended. A coin anyone else sent to the persona's address is in
+/// neither, so no drain spends it (`MARKET_STAKE_ENTRY.md` SL-D13,
+/// condition 3).
+#[derive(Clone)]
 pub(crate) struct NoExitOwed {
     p_canonical_id: PCanonicalId,
+    owed: OwedCoins,
+}
+
+/// The coins a persona that owes no exit owes back to the principal.
+#[derive(Clone)]
+enum OwedCoins {
+    /// An exited persona's own coins
+    /// ([`MintLineageOutput::is_personas_own`](shekyl_engine_state::pscan_state::MintLineageOutput::is_personas_own)).
+    PersonasOwn,
+    /// The funding of a plan that ended without a bond.
+    PlanFunding(Vec<GlobalOutputIndex>),
 }
 
 impl NoExitOwed {
@@ -247,7 +264,10 @@ impl NoExitOwed {
         pscan
             .pending_releases()
             .contains_key(&p_canonical_id)
-            .then_some(Self { p_canonical_id })
+            .then_some(Self {
+                p_canonical_id,
+                owed: OwedCoins::PersonasOwn,
+            })
     }
 
     /// Mint the witness iff `p_canonical_id`'s planned stake ended without a
@@ -257,8 +277,22 @@ impl NoExitOwed {
         p_canonical_id: PCanonicalId,
     ) -> Option<Self> {
         pending
-            .has_ended_plan_for(&p_canonical_id)
-            .then_some(Self { p_canonical_id })
+            .ended_plans()
+            .iter()
+            .find(|ended| ended.persona == p_canonical_id)
+            .map(|ended| Self {
+                p_canonical_id,
+                owed: OwedCoins::PlanFunding(ended.funding_gindexes.clone()),
+            })
+    }
+
+    /// Whether the drain under this witness may move `record`, a coin at the
+    /// persona's address.
+    fn covers(&self, record: &PFundingOutputRecord) -> bool {
+        match &self.owed {
+            OwedCoins::PersonasOwn => record.lineage.is_personas_own(),
+            OwedCoins::PlanFunding(gindexes) => gindexes.contains(&record.gindex),
+        }
     }
 
     /// The persona the witness names.
@@ -294,6 +328,16 @@ pub(crate) enum DrainIntent {
     /// ended without a bond) to the principal, one capped pass at a time,
     /// zero change by construction.
     TerminalSweep(NoExitOwed),
+}
+
+impl DrainIntent {
+    /// Whether this drain may move `record`, a coin at the persona's address.
+    fn covers(&self, record: &PFundingOutputRecord) -> bool {
+        match self {
+            Self::Payment(_) => true,
+            Self::TerminalSweep(witness) => witness.covers(record),
+        }
+    }
 }
 
 /// What one orchestrated drain moved — the output twin of [`DrainIntent`].
@@ -626,9 +670,10 @@ pub(crate) struct DrainCtx<'a> {
     pub chain_tip: Option<shekyl_types::BlockHeight>,
 }
 
-/// The terminal sweep's pool residue: everything the pass leaves on the
-/// slot — Σ over ALL of the slot's unspent records minus the pass's input
-/// total. Summed over the **unfiltered** slot set on purpose: the
+/// The terminal sweep's pool residue: everything the pass leaves of what the
+/// slot owes back — Σ over ALL of the slot's unspent records the witness
+/// covers, minus the pass's input total. Summed whatever their maturity or
+/// reservation, on purpose: the
 /// selection stage receives only the mature ∧ unreserved
 /// candidates, so a residue summed there silently drops the immature class
 /// — a pass emptying the mature subset would then report `0`, the CLI
@@ -643,12 +688,13 @@ pub(crate) struct DrainCtx<'a> {
 fn sweep_slot_remainder(
     records: &[PFundingOutputRecord],
     slot: super::stake_engine::PSlot,
+    witness: &NoExitOwed,
     input_total: AtomicUnits,
 ) -> Result<AtomicUnits, DrainError> {
     let slot_total = AtomicUnits::checked_sum(
         records
             .iter()
-            .filter(|r| r.p_slot == slot)
+            .filter(|r| r.p_slot == slot && witness.covers(r))
             .map(|r| r.amount),
     )
     .ok_or(DrainError::AmountOverflow)?;
@@ -729,17 +775,17 @@ fn enforce_exit_reserve(
     }
 }
 
-/// Scope `records` to `slot`'s own funding outputs, dropping any whose gindex
-/// is already [`reserved`](DrainCtx::reserved) for an in-flight tx.
+/// Scope `records` to the coins of `slot` that `intent` may move
+/// ([`DrainIntent::covers`]), dropping any whose gindex is already
+/// [`reserved`](DrainCtx::reserved) for an in-flight tx.
 ///
-/// `p_slot` and `gindex` are **public** identities (a slot ordinal and a
-/// chain-wide output index), not mint-lineage coordinates, so this filter
-/// runs *before* the F-D1 projection ([`plan_drain`]) without breaching the
-/// §12.3 carve — the same shape the claim/bond sweeps apply their `reserved`
-/// exclusion in.
+/// This runs *before* the F-D1 projection ([`plan_drain`]), on the trust
+/// boundary's own side: which coins are the persona's is settled here, and
+/// the guarded stages below see only `{output_id, amount, spendable_height}`
+/// (§12.3).
 ///
-/// Takes the [`SpentRecordsDurablyPruned`] witness for the identical reason the
-/// bond sweep ([`sweep_funding_outputs`](super::bond_assembly::sweep_funding_outputs))
+/// Takes the [`SpentRecordsDurablyPruned`] witness for the identical reason
+/// the bond post ([`plan_funding`](super::bond_assembly::plan_funding))
 /// does: `reserved` covers only *live* pending posts, so a funding output spent
 /// by a drain/bond/claim that has since **confirmed** is un-reserved yet still
 /// present in `records` until durable pruning lands (SP-R0). Selecting it would
@@ -750,11 +796,12 @@ fn scoped_records(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: &[PFundingOutputRecord],
     slot: shekyl_types::PSlot,
+    intent: &DrainIntent,
     reserved: &BTreeSet<GlobalOutputIndex>,
 ) -> Vec<PFundingOutputRecord> {
     records
         .iter()
-        .filter(|r| r.p_slot == slot && !reserved.contains(&r.gindex))
+        .filter(|r| r.p_slot == slot && intent.covers(r) && !reserved.contains(&r.gindex))
         .cloned()
         .collect()
 }
@@ -834,6 +881,7 @@ pub(crate) async fn orchestrate_drain(
         ctx.pruning_landed,
         ctx.funding_records,
         handle.p_slot(),
+        &ctx.intent,
         ctx.reserved,
     );
     // Project the scoped records **once**: the same mature ∧ unreserved pass
@@ -859,8 +907,8 @@ pub(crate) async fn orchestrate_drain(
     };
     let fee_for = |n_in: usize| priced_over(n_in).map(|priced| priced.fee());
 
-    let (plan, moved) = match ctx.intent {
-        DrainIntent::Payment(payment) => {
+    let (plan, moved) = match &ctx.intent {
+        &DrainIntent::Payment(payment) => {
             // The send path's convergence: the fee is the drain's own, and
             // it depends on how many inputs the plan selects. The plan is
             // made once, at the converged target, so its change is the
@@ -892,7 +940,7 @@ pub(crate) async fn orchestrate_drain(
             let plan = DrainPlan::covering(selection, target)?;
             (plan, DrainMoved::Payment(payment))
         }
-        DrainIntent::TerminalSweep(_witness) => {
+        DrainIntent::TerminalSweep(witness) => {
             // The witness proposes; the seam's own basis resolution disposes
             // — a stale witness (exit re-orged out between the façade's read
             // and the seam's) fails closed here rather than sweeping through
@@ -903,10 +951,14 @@ pub(crate) async fn orchestrate_drain(
             let sweep =
                 select_for_sweep(&operands.candidates, fee_for, reference_height, max_inputs)
                     .map_err(|err| sweep_select_error(err, std::convert::identity))?;
-            // The remainder is summed over the slot's UNfiltered records —
+            // The remainder is summed over every record the slot owes back —
             // never the projection's mature-only candidates (its doc).
-            let remainder =
-                sweep_slot_remainder(ctx.funding_records, handle.p_slot(), sweep.input_total)?;
+            let remainder = sweep_slot_remainder(
+                ctx.funding_records,
+                handle.p_slot(),
+                witness,
+                sweep.input_total,
+            )?;
             let plan = DrainPlan {
                 // `amount` is the selection target (`payment + fee`), which
                 // for a sweep is exactly the pass's input total: zero change.

@@ -146,8 +146,10 @@ pub use plan::{
 /// `NodeTorOff`. A v18 file is refused.
 /// **v20** renames [`PendingEmissionClaim`]'s reservation to
 /// `spent_gindexes`: a claim spends the persona's two coins, the backing
-/// among them (`MARKET_STAKE_ENTRY.md` SL-D13), so it reserves both. A v19
-/// file is refused.
+/// among them (`MARKET_STAKE_ENTRY.md` SL-D13), so it reserves both. It also
+/// gives [`EndedPlan`] its plan's `funding_gindexes`: its drain spends those
+/// and nothing else at the persona's address (condition 3). A v19 file is
+/// refused.
 /// Pre-genesis: refuse, don't migrate.
 pub const PENDING_POST_VERSION: u32 = 20;
 

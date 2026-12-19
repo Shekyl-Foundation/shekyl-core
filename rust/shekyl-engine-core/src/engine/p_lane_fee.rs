@@ -23,16 +23,17 @@
 //! - The input count depends on the fee (an ordinary send, a drain
 //!   payment). [`super::fee_convergence::converge_selection`] selects,
 //!   prices the count and selects again while the fee rises.
-//! - The input count is the eligible set (a bond post, a claim, an exit,
-//!   a terminal drain sweep). The caller counts that set, prices it, and
-//!   sweeps once at the price. The fee does not choose a subset.
+//! - The input count is fixed by the leg: a bond post spends its plan's one
+//!   output, a claim the persona's two coins. The caller prices that count
+//!   once. An exit and a terminal drain sweep price each count they weigh.
 
 use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
 use shekyl_curve_tree::ReferenceBlock;
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_rpc_client::tx_fee::try_fee_from_weight;
 use shekyl_units::AtomicUnits;
 
-use super::bond_assembly::{BondAssemblyError, FundingSelection};
+use super::bond_assembly::BondAssemblyError;
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::pending::FeePriority;
 use super::tx_fee_model::{InputCount, OutputCount, ProofLayers, Signer, SpendShape};
@@ -397,17 +398,17 @@ pub(crate) fn stake_requirement(
         .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))
 }
 
-/// What [`Engine::sweep_bond_funding`](super::Engine::sweep_bond_funding) hands back: the funding it took, the
-/// reference it anchored, the seal basis's generation, and the post priced
-/// on its own weight over that funding.
+/// What [`Engine::bond_funding_at`](super::Engine::bond_funding_at) hands
+/// back: the plan's own output, the reference it anchored, the seal basis's
+/// generation, and the post priced on its own weight over that one input.
 pub(crate) struct BondFunding {
-    /// The swept funding.
-    pub(crate) selection: FundingSelection,
-    /// The reference the sweep anchored.
+    /// The output the plan's funding send paid.
+    pub(crate) record: PFundingOutputRecord,
+    /// The reference the post is proved against.
     pub(crate) reference: ReferenceBlock,
     /// The seal basis's generation, for the seal to check it still holds.
     pub(crate) snapshot_generation: u64,
-    /// The bond post over `selection` at `reference`'s depth, priced.
+    /// The bond post over `record` at `reference`'s depth, priced.
     pub(crate) post: PricedShape,
 }
 

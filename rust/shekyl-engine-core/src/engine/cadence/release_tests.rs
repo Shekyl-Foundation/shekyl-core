@@ -46,6 +46,7 @@ pub(in crate::engine::cadence) fn bonded(
 fn funding(slot: u32, gindex: u64) -> PFundingOutputRecord {
     PFundingOutputRecord {
         p_slot: PSlot::from_raw(slot),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(gindex),
         output_key: [0; 32],

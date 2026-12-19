@@ -27,35 +27,6 @@ use super::*;
 use shekyl_curve_tree::REF_ANCHOR_AGE;
 use shekyl_engine_state::pscan_state::MintLineageOutput;
 
-fn post(height: u64, persona: PCanonicalId) -> BondPostRecord {
-    BondPostRecord {
-        height: BlockHeight::from_raw(height),
-        p_canonical_id: persona,
-        post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
-    }
-}
-
-/// The sweep boundary reads the persona's OWN posts only: the max height
-/// among matching ids, height 0 when the persona never posted — another
-/// persona's later post must not move the boundary.
-#[test]
-fn last_sweep_height_is_the_personas_own_max() {
-    let ours = PCanonicalId::from_bytes([1u8; 32]);
-    let theirs = PCanonicalId::from_bytes([2u8; 32]);
-    let posts = vec![post(100, ours), post(300, theirs), post(250, ours)];
-
-    assert_eq!(
-        last_confirmed_sweep_height(&posts, &ours),
-        BlockHeight::from_raw(250),
-        "our max is 250; the foreign 300 must not be read"
-    );
-    assert_eq!(
-        last_confirmed_sweep_height(&posts, &PCanonicalId::from_bytes([3u8; 32])),
-        BlockHeight::from_raw(0),
-        "a persona with no posts sweeps from genesis"
-    );
-}
-
 /// The two-sided reference gate, all four arms: the happy anchor
 /// (`min(tip, ingested) − REF_ANCHOR_AGE`, paired with the typed gather
 /// tip), and the three refusals — no ingest yet, chain too short, tree
@@ -140,13 +111,7 @@ fn provability_boundary_refuses_a_coin_maturing_at_the_reference_height() {
     let (earlier, mut at) = (coin(7), coin(8));
     at.spendable_height = BlockHeight::from_raw(earlier.spendable_height.to_raw() + 1);
     let designate = |records: &[PFundingOutputRecord], reference: BlockHeight| {
-        BackingSet::of_persona(
-            records,
-            PSlot::from_raw(0),
-            reference,
-            BlockHeight::from_raw(0),
-        )
-        .designate_pair(
+        BackingSet::of_persona(records, PSlot::from_raw(0), reference).designate_pair(
             &SpentRecordsDurablyPruned::for_test(),
             &BTreeSet::new(),
             reference,
@@ -380,16 +345,6 @@ mod end_to_end {
             .await
             .expect("the funding outputs register");
 
-        // A FOREIGN persona's later bond post: the ownership filter must
-        // not read it — if it did, the sweep boundary would move past the
-        // rung-3 unsolicited coin and the survivor tripwire would fire
-        // loudly.
-        let bond_posts = vec![BondPostRecord {
-            height: BlockHeight::from_raw(tip),
-            p_canonical_id: PCanonicalId::from_bytes([9u8; 32]),
-            post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
-        }];
-
         let expected_reference = BlockHeight::from_raw(tip) - REF_ANCHOR_AGE;
         let funding_records = vec![other_record, backing_record, unsolicited];
         let reserved = BTreeSet::new();
@@ -432,7 +387,6 @@ mod end_to_end {
                     tree: &tree,
                     pruning_landed: &pruned,
                     funding_records: &funding_records,
-                    bond_posts: &bond_posts,
                     reserved: &reserved,
                     p_canonical_id: p_id,
                 },
@@ -469,7 +423,6 @@ mod end_to_end {
                     tree: &tree,
                     pruning_landed: &pruned,
                     funding_records: &[],
-                    bond_posts: &bond_posts,
                     reserved: &reserved,
                     p_canonical_id: p_id,
                 },
@@ -505,7 +458,6 @@ mod end_to_end {
                 tree: &tree,
                 pruning_landed: &pruned,
                 funding_records: &funding_records,
-                bond_posts: &bond_posts,
                 reserved: &reserved,
                 p_canonical_id: p_id,
             },

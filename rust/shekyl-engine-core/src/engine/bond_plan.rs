@@ -36,11 +36,14 @@ pub(crate) const PLAN_MAX_WAIT: BlockCount = BlockCount::from_raw(DEFAULT_ENTRY_
 /// Where one live funding output sits: what a plan's anchor and an ended
 /// plan's drain read of it. Filled from the scan's accrual by the dispatch
 /// tick and from the sealed records by the staking read, so both compute
-/// the same due from the same three facts.
+/// the same due from the same facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FundingPlace {
     /// The persona slot that owns the output.
     pub(crate) p_slot: PSlot,
+    /// The transaction that created the output: a plan takes up the output
+    /// its own funding send paid, and no other.
+    pub(crate) tx_hash: shekyl_types::TxHash,
     /// The block the output is in.
     pub(crate) height: BlockHeight,
     /// The first height it can be spent at.
@@ -51,6 +54,7 @@ impl From<&PFundingOutputRecord> for FundingPlace {
     fn from(record: &PFundingOutputRecord) -> Self {
         Self {
             p_slot: record.p_slot,
+            tx_hash: record.tx_hash,
             height: record.height,
             spendable_height: record.spendable_height,
         }

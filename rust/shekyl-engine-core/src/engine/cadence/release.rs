@@ -124,7 +124,8 @@ struct Candidates {
 
 /// Sort the stopped slots against the confirmed bonds, the observed exits,
 /// the pools and the sealed records. A stopped persona that has exited and
-/// whose pool is empty is owed nothing.
+/// which holds no coin of its own is owed nothing: a coin anyone else sent to
+/// it is never returned (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
 fn release_candidates(
     stopped: &BTreeMap<PSlot, PCanonicalId>,
     pscan: &PScanState,
@@ -144,9 +145,7 @@ fn release_candidates(
             }
             continue;
         }
-        if !pscan.pending_releases().contains_key(id)
-            || !pscan.funding_outputs().iter().any(|r| r.p_slot == slot)
-        {
+        if !pscan.pending_releases().contains_key(id) || pscan.own_coins(slot).next().is_none() {
             continue;
         }
         if pending.is_some_and(|p| p.has_live_drain_for(id)) {

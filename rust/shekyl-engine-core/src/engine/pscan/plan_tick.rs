@@ -353,11 +353,11 @@ pub(super) fn plan_pass(
     tip: ChainCount,
     at: BlockHeight,
 ) -> (bool, PlanPass) {
-    let funded_slots: BTreeSet<PSlot> = evidence.funding.values().map(|f| f.p_slot).collect();
-    let mut landed: BTreeMap<PSlot, Vec<(GlobalOutputIndex, BlockHeight)>> = BTreeMap::new();
+    let mut landed: BTreeMap<(PSlot, TxHash), Vec<(GlobalOutputIndex, BlockHeight)>> =
+        BTreeMap::new();
     for (gindex, place) in evidence.funding {
         landed
-            .entry(place.p_slot)
+            .entry((place.p_slot, place.tx_hash))
             .or_default()
             .push((*gindex, place.height));
     }
@@ -378,12 +378,12 @@ pub(super) fn plan_pass(
         .map(|post| post.p_slot)
         .collect();
     let drained: Vec<DrainedEndedPlan> = block
-        .drained_plans(&funded_slots, evidence.scanned_through)
+        .drained_plans(evidence.live_funding, evidence.scanned_through)
         .collect();
     let drain_owed = block
         .ended_plans()
         .iter()
-        .find(|e| funded_slots.contains(&e.p_slot) && !block.has_live_drain_for(&e.persona))
+        .find(|e| e.holds_funding(evidence.live_funding) && !block.has_live_drain_for(&e.persona))
         .map(|e| (e.p_slot, e.persona));
     let sign = covered
         .then(|| select_sign_target(block, evidence.funding, reorg_depth, tip))

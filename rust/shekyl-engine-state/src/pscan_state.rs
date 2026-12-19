@@ -34,13 +34,18 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, SettlementEpoch};
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, SettlementEpoch, TxHash};
 use shekyl_units::AtomicUnits;
 
 use crate::error::WalletLedgerError;
 use crate::pscan_cursor::PScanCursor;
 
-/// Schema version of the durable P-scan state. **v12** tracks the nested
+/// Schema version of the durable P-scan state. **v13** gives
+/// [`PFundingOutputRecord`] its `tx_hash`: a bond plan reserves the output
+/// its own funding send paid, told from any other coin at the persona's
+/// address by the transaction that created it (`MARKET_STAKE_ENTRY.md`
+/// SL-D13, condition 3). This is the reopening v8 named. A v12 file is
+/// refused and the P-scan re-runs from genesis. **v12** tracks the nested
 /// [`PScanCursor`] gaining its [`ArchivalFold`](crate::pscan_cursor::ArchivalFold)
 /// (cursor v3, `WSS-Q16`): the checked cumulative archival length at the
 /// frontier and each passed shard's close height. A v11 file is refused and the
@@ -88,7 +93,7 @@ use crate::pscan_cursor::PScanCursor;
 /// migration at any step: pre-genesis, a version mismatch means re-scan (rule 15).
 /// Distinct from the inner [`PScanCursor`]'s own version (nested, like the wallet
 /// ledger over its sub-blocks).
-pub const PSCAN_STATE_VERSION: u32 = 12;
+pub const PSCAN_STATE_VERSION: u32 = 13;
 
 /// Diagnostic name of this block. `crate::version_gate::gate_leading_version`
 /// stamps it on [`WalletLedgerError::UnsupportedBlockVersion`] when the outer
@@ -157,6 +162,23 @@ pub enum MintLineageOutput {
     ExternalTransfer,
 }
 
+impl MintLineageOutput {
+    /// Whether the persona's own transaction paid it the coin: its post, its
+    /// claim, its release (rungs 1 and 2).
+    ///
+    /// A bonded persona's coins are exactly these. Its funding was spent by
+    /// its post, and anything else at its address was sent by somebody else
+    /// and is never spent, so it is neither counted nor waited for
+    /// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
+    #[must_use]
+    pub const fn is_personas_own(self) -> bool {
+        match self {
+            Self::EmissionReward | Self::BondPostChange => true,
+            Self::ExternalTransfer => false,
+        }
+    }
+}
+
 /// A persisted archival bond-post match (SP-6 reconcile evidence): an on-chain
 /// bond-post whose `p_canonical_id` is one of `P`'s personas. The **durable, sealed
 /// twin** of the engine-core extractor's transform-shaped `BondPostMatch` (rule 118):
@@ -219,6 +241,9 @@ impl std::fmt::Debug for BondPostRecord {
 pub struct PFundingOutputRecord {
     /// The owning persona's slot ordinal (selects the re-derivation keys).
     pub p_slot: PSlot,
+    /// The transaction that created the output: what tells a plan's own
+    /// funding from a coin anyone else sent to the persona's address.
+    pub tx_hash: TxHash,
     /// The output's index within its transaction — the KEM derivation index
     /// the spend-bundle re-derivation consumes.
     pub index_in_transaction: u64,
@@ -523,6 +548,15 @@ impl PScanState {
         &self.funding_outputs
     }
 
+    /// The unspent coins `slot`'s own transactions paid it
+    /// ([`MintLineageOutput::is_personas_own`]): what its claims and its
+    /// release spend, and what its exit drain returns.
+    pub fn own_coins(&self, slot: PSlot) -> impl Iterator<Item = &PFundingOutputRecord> {
+        self.funding_outputs
+            .iter()
+            .filter(move |r| r.p_slot == slot && r.lineage.is_personas_own())
+    }
+
     /// The finalized confirmed inflow for `epoch`, or [`AtomicUnits::ZERO`] if no
     /// funding was confirmed in it.
     pub fn accrual_for(&self, epoch: SettlementEpoch) -> AtomicUnits {
@@ -598,6 +632,7 @@ mod tests {
     fn funding_output(slot: u32, gindex: u64, amount: u64, height: u64) -> PFundingOutputRecord {
         PFundingOutputRecord {
             p_slot: PSlot::from_raw(slot),
+            tx_hash: TxHash::from_bytes([0xA7; 32]),
             index_in_transaction: 1,
             gindex: GlobalOutputIndex::from_raw(gindex),
             output_key: [0xB2; 32],

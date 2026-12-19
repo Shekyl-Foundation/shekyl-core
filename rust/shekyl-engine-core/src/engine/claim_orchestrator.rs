@@ -100,7 +100,7 @@ use shekyl_curve_tree::{
     two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
     TwoSidedRefusal, WidePath,
 };
-use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 #[cfg(test)]
 use shekyl_types::BlockCount;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
@@ -181,27 +181,10 @@ pub(crate) struct ClaimAssemblyContext<'a> {
     pub pruning_landed: &'a SpentRecordsDurablyPruned,
     /// The persona's persisted funding records (`PScanState::funding_outputs`).
     pub funding_records: &'a [PFundingOutputRecord],
-    /// The persona's confirmed bond-post matches
-    /// (`PScanState::bond_post_matches`) — the last-sweep-height source.
-    pub bond_posts: &'a [BondPostRecord],
     /// Live gindex reservations (outputs already committed to in-flight txs).
     pub reserved: &'a BTreeSet<GlobalOutputIndex>,
-    /// The claimant persona's canonical id — the fetch's single query field
-    /// and the bond-post ownership filter.
+    /// The claimant persona's canonical id — the fetch's single query field.
     pub p_canonical_id: PCanonicalId,
-}
-
-/// The last **confirmed** sweep height for `persona`: the highest bond-post
-/// match carrying its canonical id, or height 0 when none is recorded (a
-/// persona that never posted sweeps from genesis). Feeds
-/// [`BackingSet::of_persona`]'s legal-tranche boundary.
-fn last_confirmed_sweep_height(posts: &[BondPostRecord], persona: &PCanonicalId) -> BlockHeight {
-    posts
-        .iter()
-        .filter(|p| p.p_canonical_id == *persona)
-        .map(|p| p.height)
-        .max()
-        .unwrap_or(BlockHeight::from_raw(0))
 }
 
 /// The gather tip and the claim's curve-tree reference height, or a refusal
@@ -275,14 +258,13 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
-/// gather tip, the reference every path is proved against, its proof
-/// layers, and the persona's last confirmed sweep height.
+/// gather tip, the reference every path is proved against, and its proof
+/// layers.
 struct AnchoredClaim {
     source: super::emission_source::EmissionClaimSource,
     gather_tip: BlockHeight,
     reference: ReferenceBlock,
     layers: SpendLayers,
-    last_sweep: BlockHeight,
 }
 
 /// Steps 1–2 and the reference snapshot of step 5: fetch the vouched claim
@@ -347,8 +329,7 @@ async fn anchor_claim<R: WalletChainReader>(
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
     // designation moves into the build's seal).
-    let last_sweep = last_confirmed_sweep_height(ctx.bond_posts, &ctx.p_canonical_id);
-    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip, last_sweep).designate_pair(
+    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip).designate_pair(
         ctx.pruning_landed,
         ctx.reserved,
         reference_height,
@@ -376,7 +357,6 @@ async fn anchor_claim<R: WalletChainReader>(
         layers: SpendLayers::new(depth).ok_or(ClaimOrchestrationError::ReferenceUnanchorable {
             detail: "the reference tree has nothing to spend",
         })?,
-        last_sweep,
     })
 }
 
@@ -393,13 +373,8 @@ async fn build_claim(
     //    the gather tip, provable at the reference — so the handler's
     //    same-tip operand holds by construction (`backing_set.rs` stores
     //    ONE height).
-    let pair = BackingSet::of_persona(
-        ctx.funding_records,
-        handle.p_slot(),
-        anchored.gather_tip,
-        anchored.last_sweep,
-    )
-    .designate_pair(ctx.pruning_landed, ctx.reserved, anchored.reference.height)?;
+    let pair = BackingSet::of_persona(ctx.funding_records, handle.p_slot(), anchored.gather_tip)
+        .designate_pair(ctx.pruning_landed, ctx.reserved, anchored.reference.height)?;
 
     // The claim's shape, before any path exists. The emission input's length
     // and the mint come from the kept epochs; the spends are the pair.
