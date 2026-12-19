@@ -30,7 +30,7 @@ use shekyl_engine_core::{
     StakeFacade, StakedOutput, StakingReadView,
 };
 use shekyl_types::BlockHeight;
-use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakeQuoteResult, GET_STAKE_QUOTE};
+use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakeQuoteResult, STAKE_QUOTE};
 use shekyl_wallet_contract::{
     StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
 };
@@ -94,13 +94,13 @@ pub(crate) async fn shard_alarm(
         .map_err(|e| WalletRpcError::InternalError(format!("serialize shard_alarm: {e}")))
 }
 
-/// `get_stake_quote` (`MARKET_STAKE_ENTRY.md` SL-D10): what a market stake
+/// `stake_quote` (`MARKET_STAKE_ENTRY.md` SL-D10): what a market stake
 /// would commit its user to, shown before `stake` is called. Reads only.
-pub(crate) async fn get_stake_quote(
+pub(crate) async fn stake_quote(
     params: &Value,
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
-    let choice = parse_required_object::<StakeChoiceParams>(params, GET_STAKE_QUOTE)?;
+    let choice = parse_required_object::<StakeChoiceParams>(params, STAKE_QUOTE)?;
     let choice = choice.into_market()?;
     let gated = at_tip.reached().await?;
     // Checked again here, then released: the read waits on the node, and no
@@ -110,7 +110,7 @@ pub(crate) async fn get_stake_quote(
         .await
         .map_err(WalletRpcError::from)?;
     serde_json::to_value(StakeQuoteResult::from(quote))
-        .map_err(|e| WalletRpcError::InternalError(format!("serialize {GET_STAKE_QUOTE}: {e}")))
+        .map_err(|e| WalletRpcError::InternalError(format!("serialize {STAKE_QUOTE}: {e}")))
 }
 
 pub(crate) async fn staking_info(

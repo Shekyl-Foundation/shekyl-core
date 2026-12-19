@@ -6,7 +6,7 @@
 //! What a market stake is asked for in, and what it answers it would commit
 //! to (`docs/design/MARKET_STAKE_ENTRY.md` SL-D9, SL-D10).
 //!
-//! `get_stake_quote` and `stake` read the same three fields, so a request
+//! `stake_quote` and `stake` read the same three fields, so a request
 //! means the same thing to both. They live here so an embedding wallet's
 //! adapter and the wallet server cannot read them differently.
 //!
@@ -22,22 +22,22 @@ use shekyl_units::AtomicUnitsString;
 use crate::error::WalletRpcError;
 
 /// The method's name in the contract.
-pub const GET_STAKE_QUOTE: &str = "get_stake_quote";
+pub const STAKE_QUOTE: &str = "stake_quote";
 
 /// How a market stake says what to commit to. Exactly one of three: a list
 /// of shards, an amount of storage, or an amount of money. A list may carry
 /// an amount beside it, the money to put on that list.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StakeChoiceParams {
-    /// The stake, as decimal atomic units, before the cover.
+    /// The stake, as decimal atomic units, before the padding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount: Option<AtomicUnitsString>,
     /// The shards to hold, in any order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shard_ids: Option<Vec<u64>>,
+    pub shard: Option<Vec<u64>>,
     /// The storage offered, in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub storage_bytes: Option<u64>,
+    pub archival_size: Option<u64>,
 }
 
 impl std::fmt::Debug for StakeChoiceParams {
@@ -54,7 +54,7 @@ impl StakeChoiceParams {
     /// [`WalletRpcError::InvalidParams`] when they name none, or two that
     /// cannot both hold.
     pub fn into_market(self) -> Result<ShardChoice, WalletRpcError> {
-        match (self.shard_ids, self.storage_bytes, self.amount) {
+        match (self.shard, self.archival_size, self.amount) {
             (Some(shard_ids), None, amount) => Ok(ShardChoice::Named {
                 shard_ids,
                 amount: amount.map(shekyl_units::AtomicUnitsString::to_atomic_units),
@@ -62,10 +62,10 @@ impl StakeChoiceParams {
             (None, Some(bytes), None) => Ok(ShardChoice::Storage { bytes }),
             (None, None, Some(amount)) => Ok(ShardChoice::Amount(amount.to_atomic_units())),
             (None, None, None) => Err(WalletRpcError::InvalidParams(
-                "say what to stake: amount, shard_ids or storage_bytes".into(),
+                "say what to stake: amount, shard or archival_size".into(),
             )),
             (_, Some(_), _) => Err(WalletRpcError::InvalidParams(
-                "storage_bytes is given alone: the storage decides the shards and the amount"
+                "archival_size is given alone: the storage decides the shards and the amount"
                     .into(),
             )),
         }
@@ -79,53 +79,52 @@ impl StakeChoiceParams {
     /// [`WalletRpcError::InvalidParams`] when the amount is missing, or when
     /// shards or storage are named beside it.
     pub fn into_complete_tree_amount(self) -> Result<shekyl_units::AtomicUnits, WalletRpcError> {
-        match (self.amount, self.shard_ids, self.storage_bytes) {
+        match (self.amount, self.shard, self.archival_size) {
             (Some(amount), None, None) => Ok(amount.to_atomic_units()),
             _ => Err(WalletRpcError::InvalidParams(
-                "a complete-tree stake takes an amount, and neither shard_ids nor storage_bytes"
-                    .into(),
+                "a complete-tree stake takes an amount, and neither shard nor archival_size".into(),
             )),
         }
     }
 }
 
-/// `get_stake_quote`'s result: the disclosure shown before anything is saved
-/// (SL-D10). Staking these `shard_ids` at this `amount` commits to exactly
+/// `stake_quote`'s result: the disclosure shown before anything is saved
+/// (SL-D10). Staking these `shard`s at this `amount` commits to exactly
 /// this. Amounts are decimal atomic units.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StakeQuoteResult {
     /// The shards the stake would hold, ascending.
-    pub shard_ids: Vec<u64>,
+    pub shard: Vec<u64>,
     /// The storage they take, in bytes.
-    pub storage_bytes: u64,
+    pub archival_size: u64,
     /// The bond locked until the stake is released and its cooldown passes.
-    pub bond: AtomicUnitsString,
+    pub bond_total: AtomicUnitsString,
     /// The fee of posting the bond, at today's rate.
     pub post_fee: AtomicUnitsString,
     /// The fee of releasing it, at today's rate, carried so the stake can
     /// end.
     pub release_fee: AtomicUnitsString,
-    /// What is sent to fund the stake, before the cover and the network fee
+    /// What is sent to fund the stake, before the padding and the network fee
     /// of the send itself.
     pub amount: AtomicUnitsString,
-    /// The least privacy cover added on top of `amount`.
-    pub cover_min: AtomicUnitsString,
-    /// The most privacy cover added on top of it.
-    pub cover_max: AtomicUnitsString,
-    /// Whole epochs that must pass after the last one served before a
+    /// The least privacy padding added on top of `amount`.
+    pub padding_min: AtomicUnitsString,
+    /// The most privacy padding added on top of it.
+    pub padding_max: AtomicUnitsString,
+    /// The blocks, counted from the start of the last epoch served, before a
     /// release returns the bond.
-    pub cooldown_epochs: u64,
+    pub cooldown_blocks: u64,
     /// The blocks in one epoch.
     pub epoch_blocks: u64,
-    /// How many missed epochs, out of `slash_window_epochs`, lose a shard's
-    /// share of the bond.
-    pub slash_missed_epochs: u32,
-    /// The last epochs a shard's service is judged over.
-    pub slash_window_epochs: u32,
+    /// How many missed epochs, out of the last `slash_epoch_count` checked,
+    /// lose a shard's share of the bond.
+    pub slash_failure_count: u32,
+    /// How many of a shard's last checked epochs are counted over.
+    pub slash_epoch_count: u32,
     /// What the set would earn over one epoch at the last settled epoch's
     /// budget and work. `null`: not known yet.
-    pub expected_pay: Nullable<AtomicUnitsString>,
+    pub profit: Nullable<AtomicUnitsString>,
     /// The first block that can carry the bond, when a named shard has no
     /// price yet. `null`: it can be carried now.
     pub admissible_height: Nullable<u64>,
@@ -140,19 +139,19 @@ impl std::fmt::Debug for StakeQuoteResult {
 impl From<StakeQuote> for StakeQuoteResult {
     fn from(quote: StakeQuote) -> Self {
         Self {
-            shard_ids: quote.shard_ids,
-            storage_bytes: quote.storage_bytes,
-            bond: quote.bond.into(),
+            shard: quote.shard_ids,
+            archival_size: quote.archival_size,
+            bond_total: quote.bond_total.into(),
             post_fee: quote.post_fee.into(),
             release_fee: quote.release_fee.into(),
             amount: quote.amount.into(),
-            cover_min: quote.cover_min.into(),
-            cover_max: quote.cover_max.into(),
-            cooldown_epochs: quote.cooldown_epochs,
+            padding_min: quote.padding_min.into(),
+            padding_max: quote.padding_max.into(),
+            cooldown_blocks: quote.cooldown_blocks,
             epoch_blocks: quote.epoch_blocks,
-            slash_missed_epochs: quote.slash_missed_epochs,
-            slash_window_epochs: quote.slash_window_epochs,
-            expected_pay: Nullable::from(quote.expected_pay.map(AtomicUnitsString::from)),
+            slash_failure_count: quote.slash_failure_count,
+            slash_epoch_count: quote.slash_epoch_count,
+            profit: Nullable::from(quote.profit.map(AtomicUnitsString::from)),
             admissible_height: Nullable::from(quote.admissible_at.map(BlockHeight::to_raw)),
         }
     }
@@ -174,15 +173,15 @@ mod tests {
     #[test]
     fn each_way_in_is_read_as_itself() {
         assert!(matches!(
-            read(json!({ "shard_ids": [4, 1] })),
+            read(json!({ "shard": [4, 1] })),
             Ok(ShardChoice::Named { shard_ids, amount: None }) if shard_ids == [4, 1]
         ));
         assert!(matches!(
-            read(json!({ "shard_ids": [4], "amount": "7" })),
+            read(json!({ "shard": [4], "amount": "7" })),
             Ok(ShardChoice::Named { amount: Some(a), .. }) if a == AtomicUnits::from_raw(7)
         ));
         assert!(matches!(
-            read(json!({ "storage_bytes": 9 })),
+            read(json!({ "archival_size": 9 })),
             Ok(ShardChoice::Storage { bytes: 9 })
         ));
         assert!(matches!(
@@ -197,9 +196,9 @@ mod tests {
     fn a_request_that_names_none_or_two_is_refused() {
         for params in [
             json!({}),
-            json!({ "storage_bytes": 9, "amount": "7" }),
-            json!({ "storage_bytes": 9, "shard_ids": [1] }),
-            json!({ "storage_bytes": 9, "shard_ids": [1], "amount": "7" }),
+            json!({ "archival_size": 9, "amount": "7" }),
+            json!({ "archival_size": 9, "shard": [1] }),
+            json!({ "archival_size": 9, "shard": [1], "amount": "7" }),
         ] {
             assert!(
                 matches!(read(params.clone()), Err(WalletRpcError::InvalidParams(_))),
@@ -208,8 +207,8 @@ mod tests {
         }
         for params in [
             json!({}),
-            json!({ "amount": "7", "shard_ids": [1] }),
-            json!({ "amount": "7", "storage_bytes": 9 }),
+            json!({ "amount": "7", "shard": [1] }),
+            json!({ "amount": "7", "archival_size": 9 }),
         ] {
             let given: StakeChoiceParams =
                 serde_json::from_value(params.clone()).expect("the fields parse");

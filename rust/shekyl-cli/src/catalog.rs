@@ -319,6 +319,9 @@ pub(crate) const ARCHIVAL_COMPLETE_TREE: &str = "--archival-complete-tree";
 /// The storage offered, in place of the amount (`MARKET_STAKE_ENTRY.md`
 /// SL-D10).
 pub(crate) const ARCHIVAL_SIZE: &str = "--archival-size";
+/// The money to put on a named list, or to ask for in a URI.
+pub(crate) const AMOUNT: &str = "--amount";
+const STAKE_JOIN_FLAGS: &[Flag] = &[Flag::value(AMOUNT), Flag::switch("--yes")];
 const STAKE_ADD_FLAGS: &[Flag] = &[
     Flag::value(ARCHIVAL_SIZE),
     Flag::switch(ARCHIVAL_COMPLETE_TREE),
@@ -359,7 +362,7 @@ const REQUEST_NEW_FLAGS: &[Flag] = &[Flag::value("--expiry")];
 const SHARD_FETCH_FLAGS: &[Flag] = &[Flag::value("--png"), Flag::value("--size")];
 const REQUEST_LIST_FLAGS: &[Flag] = &[Flag::switch("--matched"), Flag::switch("--all")];
 const URI_MAKE_FLAGS: &[Flag] = &[
-    Flag::value("--amount"),
+    Flag::value(AMOUNT),
     Flag::value("--label"),
     Flag::value("--address"),
 ];
@@ -629,7 +632,12 @@ fn meta(id: CommandId) -> Meta {
         // in the clear (`MARKET_STAKE_ENTRY.md` SL-D12).
         StakeJoin => Meta {
             omit_history: true,
-            ..flagged("join", "stake join <shard-id>... [--yes]", Stake, YES)
+            ..flagged(
+                "join",
+                "stake join <shard-id>... [--amount <amount>] [--yes]",
+                Stake,
+                STAKE_JOIN_FLAGS,
+            )
         },
         StakeAcknowledge => child(
             "acknowledge",

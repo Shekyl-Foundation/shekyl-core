@@ -371,9 +371,11 @@ pub enum ResolvedCommand {
     /// Not a write.
     Stake,
     /// `stake join <shard-id>...` — stake on exactly these shards
-    /// (`MARKET_STAKE_ENTRY.md` SL-D9).
+    /// (`MARKET_STAKE_ENTRY.md` SL-D9), with `amount` on them when one is
+    /// given.
     StakeJoin {
         shard_ids: Vec<u64>,
+        amount: Option<u64>,
         yes: bool,
     },
     StakedBalance,
@@ -764,6 +766,11 @@ pub(crate) fn diag(message: impl Into<String>) -> ResolvedCommand {
     ResolvedCommand::Diagnostic {
         message: message.into(),
     }
+}
+
+/// A typed refusal (IG-11), rendered with its code.
+pub(crate) fn refused(fault: &shekyl_options::Diagnostic) -> ResolvedCommand {
+    diag(fault.render())
 }
 
 /// A string flag. A present-but-empty value (`--flag`, `--flag=`) is

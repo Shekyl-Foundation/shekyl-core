@@ -6,7 +6,7 @@
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
 //! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus
 //! `stake add` and `stake join` (the one staking entry,
-//! `SINGLE_STAKE_ENTRY.md` SV-Q1, quoted first by `get_stake_quote`) and
+//! `SINGLE_STAKE_ENTRY.md` SV-Q1, quoted first by `stake_quote`) and
 //! the WI-RPC-5 archival principal actions `drain_balance`, `drain`.
 //!
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
@@ -20,7 +20,7 @@
 use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_units::{AtomicUnits, AtomicUnitsString};
-use shekyl_wallet_rpc::stake_request::{StakeChoiceParams, StakeQuoteResult, GET_STAKE_QUOTE};
+use shekyl_wallet_rpc::stake_request::{StakeChoiceParams, StakeQuoteResult, STAKE_QUOTE};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
 };
@@ -89,8 +89,12 @@ pub enum StakeTarget {
     Amount(u64),
     /// `stake add --archival-size <size>`: as many drawn shards as fit.
     Storage(u64),
-    /// `stake join <shard-id>...`: these shards.
-    Shards(Vec<u64>),
+    /// `stake join <shard-id>...`: these shards, with this much on them or
+    /// what they need.
+    Shards {
+        shard_ids: Vec<u64>,
+        amount: Option<u64>,
+    },
     /// `stake add <amount> --archival-complete-tree`, with the phrase a
     /// script passed (`--archival-acknowledge`), if any.
     CompleteTree {
@@ -104,7 +108,7 @@ impl std::fmt::Debug for StakeTarget {
         match self {
             Self::Amount(amount) => f.debug_tuple("Amount").field(amount).finish(),
             Self::Storage(bytes) => f.debug_tuple("Storage").field(bytes).finish(),
-            Self::Shards(_) => f.write_str("Shards(<redacted>)"),
+            Self::Shards { .. } => f.write_str("Shards(<redacted>)"),
             Self::CompleteTree {
                 amount,
                 acknowledge,
@@ -136,7 +140,12 @@ pub fn cmd_stake(
     require_open(rpc)?;
     if matches!(
         target,
-        StakeTarget::Amount(0) | StakeTarget::CompleteTree { amount: 0, .. }
+        StakeTarget::Amount(0)
+            | StakeTarget::CompleteTree { amount: 0, .. }
+            | StakeTarget::Shards {
+                amount: Some(0),
+                ..
+            }
     ) {
         return failed("Nothing to stake: the amount must be greater than zero.");
     }
@@ -144,15 +153,16 @@ pub fn cmd_stake(
         StakeTarget::Amount(amount) => (amount_choice(*amount), false),
         StakeTarget::Storage(bytes) => (
             StakeChoiceParams {
-                storage_bytes: Some(*bytes),
+                archival_size: Some(*bytes),
                 ..StakeChoiceParams::default()
             },
             false,
         ),
-        StakeTarget::Shards(shard_ids) => (
+        StakeTarget::Shards { shard_ids, amount } => (
             StakeChoiceParams {
-                shard_ids: Some(shard_ids.clone()),
-                ..StakeChoiceParams::default()
+                shard: Some(shard_ids.clone()),
+                amount: amount.map(|amount| AtomicUnits::from_raw(amount).into()),
+                archival_size: None,
             },
             false,
         ),
@@ -188,8 +198,8 @@ pub fn cmd_stake(
         // amount. Asking again by amount or storage would draw others.
         StakeChoiceParams {
             amount: Some(quote.amount),
-            shard_ids: Some(quote.shard_ids),
-            storage_bytes: None,
+            shard: Some(quote.shard),
+            archival_size: None,
         }
     };
     // The change-co-presence note: the funding carries this wallet's own
@@ -244,7 +254,7 @@ fn quote_stake(
     choice: StakeChoiceParams,
 ) -> Result<StakeQuoteResult, CommandFailed> {
     let reply = rpc
-        .call(GET_STAKE_QUOTE, choice)
+        .call(STAKE_QUOTE, choice)
         .map_err(|e| rpc.report("Failed to price the stake", &e))?;
     serde_json::from_value(reply)
         .map_err(|_| nothing_sent("The wallet server's quote could not be read. Nothing was sent."))
@@ -255,13 +265,13 @@ fn quote_stake(
 const SHARDS_SHOWN: usize = 16;
 
 /// What the user is committing to, line by line (SL-D10): the storage, the
-/// bond and when it comes back, the fees and the cover, the duty and what
+/// bond and when it comes back, the fees and the padding, the duty and what
 /// breaking it costs, and the expected pay.
 fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
     let money = |amount: &AtomicUnitsString| format_amount(amount.to_atomic_units().to_raw());
-    let count = quote.shard_ids.len();
+    let count = quote.shard.len();
     let named = quote
-        .shard_ids
+        .shard
         .iter()
         .take(SHARDS_SHOWN)
         .map(ToString::to_string)
@@ -271,24 +281,19 @@ fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
         0 => String::new(),
         rest => format!(" and {rest} more"),
     };
-    let epochs = |n: u64| {
-        format!(
-            "{n} epoch{} (about {} days)",
-            if n == 1 { "" } else { "s" },
-            days_of(n.saturating_mul(quote.epoch_blocks))
-        )
-    };
     let mut lines = vec![
         format!(
             "Storage: {} for as long as you stake, {count} shard{}: {named}{more}.",
-            gigabytes(quote.storage_bytes),
+            gigabytes(quote.archival_size),
             if count == 1 { "" } else { "s" }
         ),
         format!(
             "Bond: {} SKL is locked. It returns only after you release the stake and a \
-             cooldown of {} has passed.",
-            money(&quote.bond),
-            epochs(quote.cooldown_epochs)
+             cooldown of {} blocks (about {} days) has passed, counted from the start of \
+             the last epoch you served.",
+            money(&quote.bond_total),
+            quote.cooldown_blocks,
+            days_of(quote.cooldown_blocks)
         ),
         format!(
             "Fees: {} SKL to post the bond and {} SKL to release it later, at today's rate.",
@@ -300,19 +305,20 @@ fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
              fee. The privacy amount is drawn at random. It stays yours, in your staking \
              balance, as does anything the bond and the fees do not use.",
             money(&quote.amount),
-            money(&quote.cover_min),
-            money(&quote.cover_max)
+            money(&quote.padding_min),
+            money(&quote.padding_max)
         ),
         format!(
             "Your duty: stay online and serve these shards over Tor. A shard that misses {} of \
              its last {} checked epochs loses its share of the bond.",
-            quote.slash_missed_epochs, quote.slash_window_epochs
+            quote.slash_failure_count, quote.slash_epoch_count
         ),
-        match &quote.expected_pay.0 {
-            Some(pay) => format!(
-                "Expected pay: about {} SKL in {}, if others' service stays as it is.",
-                money(pay),
-                epochs(1)
+        match &quote.profit.0 {
+            Some(profit) => format!(
+                "Expected pay: about {} SKL an epoch (about {} days), if others' service \
+                 stays as it is.",
+                money(profit),
+                days_of(quote.epoch_blocks)
             ),
             None => "Expected pay: not known yet.".to_owned(),
         },
@@ -345,7 +351,7 @@ pub(crate) fn show_stake_sent(val: &Value) {
     let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
     crate::out_line!("Stake sent: {funding}");
     let shards = val
-        .get("shard_ids")
+        .get("shard")
         .and_then(Value::as_array)
         .filter(|ids| !ids.is_empty());
     if let Some(ids) = shards {
@@ -830,19 +836,19 @@ mod tests {
     fn the_disclosure_names_every_term_of_the_stake() {
         let quote = |pay: serde_json::Value, height: serde_json::Value| {
             serde_json::from_value(serde_json::json!({
-                "shard_ids": [3, 8],
-                "storage_bytes": 6_000_000,
-                "bond": "1500000000",
+                "shard": [3, 8],
+                "archival_size": 6_000_000,
+                "bond_total": "1500000000",
                 "post_fee": "20000000",
                 "release_fee": "30000000",
                 "amount": "1600000000",
-                "cover_min": "1",
-                "cover_max": "749999999",
-                "cooldown_epochs": 2,
+                "padding_min": "1",
+                "padding_max": "749999999",
+                "cooldown_blocks": 20_000,
                 "epoch_blocks": 10_000,
-                "slash_missed_epochs": 11,
-                "slash_window_epochs": 13,
-                "expected_pay": pay,
+                "slash_failure_count": 11,
+                "slash_epoch_count": 13,
+                "profit": pay,
                 "admissible_height": height,
             }))
             .expect("a quote")
@@ -852,12 +858,12 @@ mod tests {
             "0.006 GB",
             "2 shards: 3 8",
             "1.500000000 SKL is locked",
-            "after you release the stake and a cooldown of 2 epochs (about 28 days)",
+            "after you release the stake and a cooldown of 20000 blocks (about 28 days)",
             "0.020000000 SKL to post the bond and 0.030000000 SKL to release it",
             "1.600000000 SKL, plus a privacy amount between 0.000000001 and 0.749999999 SKL",
             "stay online and serve these shards over Tor",
             "misses 11 of its last 13 checked epochs",
-            "about 0.004000000 SKL in 1 epoch (about 14 days)",
+            "about 0.004000000 SKL an epoch (about 14 days)",
         ] {
             assert!(said.contains(term), "{term:?} is missing from:\n{said}");
         }

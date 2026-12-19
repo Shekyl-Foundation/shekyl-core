@@ -406,7 +406,11 @@ pub fn run(
                 staking::cmd_stake_read(&rpc),
                 staking::show_stake,
             ),
-            ResolvedCommand::StakeJoin { shard_ids, yes } => present(
+            ResolvedCommand::StakeJoin {
+                shard_ids,
+                amount,
+                yes,
+            } => present(
                 &presentation,
                 "stake join",
                 staking::cmd_stake(
@@ -414,7 +418,7 @@ pub fn run(
                     &presentation,
                     password,
                     "stake join",
-                    &StakeTarget::Shards(shard_ids),
+                    &StakeTarget::Shards { shard_ids, amount },
                     yes,
                 ),
                 staking::show_stake_sent,

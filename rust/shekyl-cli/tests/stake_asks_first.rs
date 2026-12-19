@@ -7,7 +7,7 @@
 //! (`docs/design/MARKET_STAKE_ENTRY.md` SL-D10).
 //!
 //! The shipped binary runs against a stand-in wallet server that answers the
-//! quote and the stake and keeps every request in order. `get_stake_quote`
+//! quote and the stake and keeps every request in order. `stake_quote`
 //! only reads, so the first `stake` request is the first thing that could
 //! save anything.
 
@@ -24,19 +24,19 @@ mod common;
 /// so a stake that carries them can only have read the quote.
 fn quote() -> Value {
     json!({
-        "shard_ids": [3, 8],
-        "storage_bytes": 6_000_000,
-        "bond": "1500000000",
+        "shard": [3, 8],
+        "archival_size": 6_000_000,
+        "bond_total": "1500000000",
         "post_fee": "20000000",
         "release_fee": "30000000",
         "amount": "1600000000",
-        "cover_min": "1",
-        "cover_max": "749999999",
-        "cooldown_epochs": 2,
+        "padding_min": "1",
+        "padding_max": "749999999",
+        "cooldown_blocks": 20_000,
         "epoch_blocks": 10_000,
-        "slash_missed_epochs": 11,
-        "slash_window_epochs": 13,
-        "expected_pay": null,
+        "slash_failure_count": 11,
+        "slash_epoch_count": 13,
+        "profit": null,
         "admissible_height": null,
     })
 }
@@ -74,7 +74,7 @@ impl WalletServer {
                 let method = request["method"].as_str().expect("a method").to_owned();
                 let mut reply = json!({ "jsonrpc": "2.0", "id": request["id"] });
                 match method.as_str() {
-                    "get_stake_quote" => reply["result"] = quote(),
+                    "stake_quote" => reply["result"] = quote(),
                     "stake" => {
                         reply["error"] = json!({ "code": -29546, "message": "far enough" });
                     }
@@ -141,6 +141,7 @@ fn a_stake_shows_its_terms_and_is_agreed_to_before_it_is_asked_for() {
         &["stake", "add", "1.7"][..],
         &["stake", "add", "--archival-size", "6MiB"],
         &["stake", "join", "8", "3"],
+        &["stake", "join", "8", "3", "--amount", "1.7"],
     ] {
         let server = WalletServer::start();
         let said = stake(&server, words);
@@ -149,17 +150,20 @@ fn a_stake_shows_its_terms_and_is_agreed_to_before_it_is_asked_for() {
         assert!(said.contains("--yes"), "{words:?}: {said}");
         let asked = server.staking();
         let methods: Vec<&str> = asked.iter().map(|(method, _)| method.as_str()).collect();
-        assert_eq!(methods, ["get_stake_quote"], "{words:?}");
+        assert_eq!(methods, ["stake_quote"], "{words:?}");
+        // The terms are asked for what was typed, a list's amount included.
+        let named = words.contains(&"1.7").then(|| json!("1700000000"));
+        assert_eq!(asked[0].1.get("amount"), named.as_ref(), "{words:?}");
 
         let server = WalletServer::start();
         let said = stake(&server, &[words, &["--yes"]].concat());
         assert!(said.contains("2 shards: 3 8"), "{words:?}: {said}");
         let asked = server.staking();
         let methods: Vec<&str> = asked.iter().map(|(method, _)| method.as_str()).collect();
-        assert_eq!(methods, ["get_stake_quote", "stake"], "{words:?}: {said}");
+        assert_eq!(methods, ["stake_quote", "stake"], "{words:?}: {said}");
         let sent = &asked[1].1;
-        assert_eq!(sent["shard_ids"], json!([3, 8]), "{words:?}");
+        assert_eq!(sent["shard"], json!([3, 8]), "{words:?}");
         assert_eq!(sent["amount"], json!("1600000000"), "{words:?}");
-        assert!(sent.get("storage_bytes").is_none(), "{words:?}: {sent}");
+        assert!(sent.get("archival_size").is_none(), "{words:?}: {sent}");
     }
 }

@@ -422,10 +422,12 @@ Bandwidth is added to the disclosure once it has been measured.
   a set that credits less than one milli-unit of work. Only a shard
   already held by about a thousand others can fall under that alone, and
   the post then waits for a limited time like any refused post.
-- **`get_stake_quote`** (wallet RPC 0.45.0) answers the disclosure. Each
+- **`stake_quote`** (wallet RPC 0.45.0, names by IG-Q126) answers the disclosure. Each
   call draws afresh, so a client stakes the shards and the amount it
-  showed: the CLI sends the quote's own list. If the fee rose in between,
-  `stake` refuses `-29546`.
+  showed: the CLI sends the quote's own list and amount. If the fee rose in
+  between, `stake` refuses `-29546`. A list the user names may carry an
+  amount of its own: `amount` beside `shard` on the RPC, `--amount` on
+  `stake join`.
 
 ### SL-D11 — RULED 2026-12-13 — when the set is chosen and fetched
 
@@ -630,9 +632,9 @@ is retired and never reused. The wallet-RPC contract is bumped once,
 together with SL-D13's retired codes.
 
 **As built (2026-12-19).** `-29550 STAKE_NOTHING_TO_BOND`, with the cause
-(`none_closed`, `none_final`, `none_priced`) and the height: for
-`none_final` the first height at which a closed shard is final, for
-`none_priced` the first block that can carry a bond on one. A set the
+(`open`, `unfinal`, `unpriced`) and the height: for
+`unfinal` the first height at which a closed shard is final, for
+`unpriced` the first block that can carry a bond on one. A set the
 user named never meets it.
 
 ### SL-D17 — RULED 2026-12-13 — when the market plan posts

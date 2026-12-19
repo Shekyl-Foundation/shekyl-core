@@ -40,10 +40,10 @@ pub struct StakeQuote {
     /// The shards the bond would hold, ascending.
     pub shard_ids: Vec<u64>,
     /// The storage they take, in bytes.
-    pub storage_bytes: u64,
+    pub archival_size: u64,
     /// The bond locked. It returns after the stake is released and the
     /// cooldown has passed.
-    pub bond: AtomicUnits,
+    pub bond_total: AtomicUnits,
     /// The bond post's fee at today's rate.
     pub post_fee: AtomicUnits,
     /// The release's fee at today's rate, carried so the stake can end.
@@ -51,22 +51,22 @@ pub struct StakeQuote {
     /// What is sent to fund the stake, before the cover.
     pub amount: AtomicUnits,
     /// The least cover that can be added to [`Self::amount`].
-    pub cover_min: AtomicUnits,
+    pub padding_min: AtomicUnits,
     /// The most cover that can be added to it.
-    pub cover_max: AtomicUnits,
-    /// How many whole epochs must pass after the last one served before a
+    pub padding_max: AtomicUnits,
+    /// The blocks, counted from the start of the last epoch served, before a
     /// release returns the bond.
-    pub cooldown_epochs: u64,
+    pub cooldown_blocks: u64,
     /// The blocks in one settlement epoch.
     pub epoch_blocks: u64,
-    /// How many missed epochs, out of [`Self::slash_window_epochs`], lose a
-    /// shard's share of the bond.
-    pub slash_missed_epochs: u32,
-    /// The last epochs a shard's service is judged over.
-    pub slash_window_epochs: u32,
+    /// How many missed epochs, out of the last [`Self::slash_epoch_count`]
+    /// checked, lose a shard's share of the bond.
+    pub slash_failure_count: u32,
+    /// How many of a shard's last checked epochs are counted over.
+    pub slash_epoch_count: u32,
     /// What the set would earn over one epoch, at the last settled epoch's
     /// budget and work. `None`: not known yet.
-    pub expected_pay: Option<AtomicUnits>,
+    pub profit: Option<AtomicUnits>,
     /// The first block that can carry the bond, when a named shard is not
     /// priced yet. `None`: the bond is admissible now.
     pub admissible_at: Option<BlockHeight>,
@@ -79,27 +79,28 @@ impl std::fmt::Debug for StakeQuote {
 }
 
 impl StakeQuote {
-    fn of(chosen: &ChosenStake) -> Self {
+    pub(super) fn of(chosen: &ChosenStake) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
         let shards = shard_ids.len() as u64;
         let params = archival_params();
+        let epoch_blocks = AdmissionClock::effective().schedule.blocks().get();
         Self {
             // A set holds at most `MAX_HOLDINGS_SHARDS` shards, so the
             // product is far inside `u64`.
-            storage_bytes: shards.saturating_mul(SHARD_LENGTH.to_raw()),
+            archival_size: shards.saturating_mul(SHARD_LENGTH.to_raw()),
             shard_ids,
-            bond: chosen.requirement.bond,
+            bond_total: chosen.requirement.bond,
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
             amount: chosen.amount,
             // `draw_cover_amount`'s range: strictly inside one bond floor.
-            cover_min: AtomicUnits::from_raw(1),
-            cover_max: AtomicUnits::from_raw(params.bond_floor_atomic.saturating_sub(1)),
-            cooldown_epochs: params.release_cooldown_epochs,
-            epoch_blocks: AdmissionClock::effective().schedule.blocks().get(),
-            slash_missed_epochs: params.failure_window_m,
-            slash_window_epochs: params.failure_window_n,
-            expected_pay: chosen.expected_pay,
+            padding_min: AtomicUnits::from_raw(1),
+            padding_max: AtomicUnits::from_raw(params.bond_floor_atomic.saturating_sub(1)),
+            cooldown_blocks: params.release_cooldown_epochs.saturating_mul(epoch_blocks),
+            epoch_blocks,
+            slash_failure_count: params.failure_window_m,
+            slash_epoch_count: params.failure_window_n,
+            profit: chosen.profit,
             admissible_at: chosen.admissible_from.map(ChainCount::next_height),
         }
     }

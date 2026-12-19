@@ -734,8 +734,8 @@ async fn wrap_and_start_tasks(
 /// The cover is the protocol's and never a parameter.
 #[derive(serde::Deserialize)]
 struct StakeParams {
-    /// What to commit to: `amount`, `shard_ids` or `storage_bytes`, read as
-    /// `get_stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
+    /// What to commit to: `amount`, `shard` or `archival_size`, read as
+    /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
     #[serde(flatten)]
     choice: StakeChoiceParams,
     /// Wallet password — load-bearing, not UX: a mid-session wallet holds no
@@ -898,7 +898,7 @@ pub(crate) async fn stake(
     Ok(json!({
         "slot": outcome.p_slot,
         // The shards the bond will hold (SL-D9); empty for a complete tree.
-        "shard_ids": outcome.shard_ids,
+        "shard": outcome.shard_ids,
         // The saved stake's state, the word `staking_info` reads for it.
         "state": StakingRecordState::Gathering.as_str(),
     }))
@@ -1447,7 +1447,7 @@ mod tests {
             json!({}),
             json!({ "amount": STAKE }),
             json!({ "password": "pw" }),
-            json!({ "amount": STAKE, "storage_bytes": 3_000_000, "password": "pw" }),
+            json!({ "amount": STAKE, "archival_size": 3_000_000, "password": "pw" }),
         ] {
             let err = stake(&tenants, &params, AtTip::new(&tenants))
                 .await

@@ -7,8 +7,8 @@
 //! table the test writes.
 
 use shekyl_archival_retention::{
-    first_admissible_join, HoldingsDescriptor, SettlementEpochBlocks, SettlementSchedule,
-    MAX_HOLDINGS_SHARDS,
+    archival_params, first_admissible_join, HoldingsDescriptor, SettlementEpochBlocks,
+    SettlementSchedule, MAX_HOLDINGS_SHARDS,
 };
 use shekyl_standoff::draw::GapRng;
 use shekyl_types::archival::SHARD_LENGTH;
@@ -17,7 +17,7 @@ use shekyl_units::AtomicUnits;
 
 use super::{
     choose, AdmissionClock, ChosenStake, InvalidShardChoice, NothingToBond, ShardChoice,
-    ShardNotReady, StakeRequest,
+    ShardNotReady, StakeQuote, StakeRequest,
 };
 use crate::engine::bond_orchestrator::{bond_fee_estimates, price_stake, StakeError};
 use crate::engine::p_lane_fee::StakeRequirement;
@@ -63,7 +63,7 @@ fn priced(shard: u64, scarcity: u64) -> CoverageRow {
         closed_at: BlockHeight::from_raw(shard),
         priced: true,
         scarcity,
-        expected_pay: Some(AtomicUnits::from_raw(scarcity)),
+        profit: Some(AtomicUnits::from_raw(scarcity)),
     }
 }
 
@@ -71,7 +71,7 @@ fn unpriced(shard: u64, closed_at: u64) -> CoverageRow {
     CoverageRow {
         closed_at: BlockHeight::from_raw(closed_at),
         priced: false,
-        expected_pay: None,
+        profit: None,
         ..priced(shard, u64::MAX)
     }
 }
@@ -163,6 +163,27 @@ fn the_draw_follows_scarcity_over_priced_rows() {
     }
 }
 
+/// The quote's lengths are blocks and its figures are the set's: two shards'
+/// storage, a cooldown of whole epochs told in blocks, and the slash rule's
+/// two counts. Red edit: answer the cooldown in epochs.
+#[test]
+fn a_quote_tells_its_lengths_in_blocks() {
+    let table = coverage(vec![priced(1, 1), priced(2, 1)], Vec::new());
+    let stake = chosen(&named(&[1, 2]), &table).expect("final and priced");
+    let quote = StakeQuote::of(&stake);
+    let params = archival_params();
+    assert_eq!(quote.archival_size, 2 * SHARD_LENGTH.to_raw());
+    assert_eq!(quote.bond_total, stake.requirement.bond);
+    assert_eq!(
+        quote.cooldown_blocks / quote.epoch_blocks,
+        params.release_cooldown_epochs
+    );
+    assert_eq!(quote.cooldown_blocks % quote.epoch_blocks, 0);
+    assert!(quote.slash_failure_count <= quote.slash_epoch_count);
+    assert_eq!(quote.slash_epoch_count, params.failure_window_n);
+    assert!(quote.padding_min < quote.padding_max);
+}
+
 /// A list is taken as given, with no draw: the set is exactly the user's,
 /// posted ascending so the order they typed is not on the chain, and funded
 /// with exactly what it needs. Red edit: draw for a list too.
@@ -174,7 +195,7 @@ fn a_named_list_is_taken_as_given() {
     assert_eq!(stake.amount, stake.requirement.total());
     assert_eq!(stake.admissible_from, None);
     assert_eq!(
-        stake.expected_pay,
+        stake.profit,
         Some(AtomicUnits::from_raw(3 + 6 + 8)),
         "the set's pay is its shards' pay"
     );
@@ -258,7 +279,7 @@ fn a_named_shard_without_a_price_sets_the_wait() {
         stake.admissible_from.map(ChainCount::next_height),
         Some(at(70))
     );
-    assert_eq!(stake.expected_pay, None, "one row has no estimate");
+    assert_eq!(stake.profit, None, "one row has no estimate");
 }
 
 /// Storage is converted at the shard length and filled by the draw; less
