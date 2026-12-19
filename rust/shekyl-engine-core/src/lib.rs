@@ -293,6 +293,9 @@ pub mod __test_helpers {
                 height: shekyl_types::BlockHeight::from_raw(10),
                 p_canonical_id: persona,
                 post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::archival_params().bond_floor_atomic,
+                ),
             }],
             vec![funding_record_for_test(
                 slot,

@@ -362,6 +362,7 @@ fn record_releases_records_only_release_posts() {
         height: BlockHeight::from_raw(123),
         p_canonical_id: canonical_id(&p),
         post_kind: RELEASE_POST_KIND,
+        bonded_total: shekyl_units::AtomicUnits::ZERO,
     }];
     record_releases(&mut accrual, &matches);
     assert_eq!(
@@ -378,6 +379,7 @@ fn record_releases_records_only_release_posts() {
             height: BlockHeight::from_raw(1),
             p_canonical_id: canonical_id(&p),
             post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET, // JoinMarket
+            bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
         }],
     );
     assert!(accrual2.pending_releases().is_empty());

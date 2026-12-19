@@ -228,6 +228,7 @@ mod tests {
             height: BlockHeight::from_raw(height),
             p_canonical_id: persona(p),
             post_kind: kind,
+            bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
         }
     }
 

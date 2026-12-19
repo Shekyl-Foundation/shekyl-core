@@ -101,11 +101,17 @@ async fn wallet_file_store_round_trips_a_pscan_state_through_the_real_seal() {
                 height: BlockHeight::from_raw(1_200),
                 p_canonical_id: PCanonicalId::from_bytes([0xAB; 32]),
                 post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::ARCHIVAL_BOND_FLOOR_ATOMIC,
+                ),
             },
             shekyl_engine_state::pscan_state::BondPostRecord {
                 height: BlockHeight::from_raw(4_900),
                 p_canonical_id: PCanonicalId::from_bytes([0xCD; 32]),
                 post_kind: 2,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::ARCHIVAL_BOND_FLOOR_ATOMIC,
+                ),
             },
         ],
         Vec::new(),
