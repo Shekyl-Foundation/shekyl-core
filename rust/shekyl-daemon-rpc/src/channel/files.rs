@@ -124,14 +124,21 @@ where
         .map_err(|e| FileRefused::Key(path.to_path_buf(), e))
 }
 
-/// Write `bytes` to a new file at `path`, readable by this account alone,
-/// created that way in one call. Refuses a path that already exists.
+/// Create the file `path` holding `bytes`, readable by this account alone
+/// from the creating call, and whole in one step that never replaces a file
+/// (Rick, 2026-12-19): a start killed at any point leaves no file or a
+/// complete one. The caller holds the data directory's lock, and takes away
+/// what such a start left beside a file it finds
+/// ([`private_file::clear_staged`]).
 ///
 /// # Errors
 ///
-/// [`FileRefused::Io`] when the create or the write fails.
+/// [`FileRefused::AlreadyThere`] when a file is at `path`, which is
+/// untouched; otherwise as [`replace_private`].
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
-    Ok(private_file::write_private(path, bytes)?)
+    let durability = private_file::create_whole(path, bytes, Access::OwnerOnly)?;
+    note_durability(path, &durability);
+    Ok(())
 }
 
 /// Replace the file at `path` with `bytes`, readable by this account alone.
@@ -174,21 +181,6 @@ pub fn note_replaced(path: &Path, replaced: &private_file::Replaced) {
     }
 }
 
-/// Put a new store's `bytes` at `path`, where [`existing_private_store`]
-/// found none: owner-only from the creating call, as a key file is, and
-/// whole in one step that never replaces a file (Rick, 2026-12-19). The
-/// caller holds the data directory's lock.
-///
-/// # Errors
-///
-/// [`FileRefused::AlreadyThere`] when a file appeared at `path`, which is
-/// untouched; otherwise as [`replace_private`].
-pub fn create_store(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
-    let durability = private_file::create_whole(path, bytes, Access::OwnerOnly)?;
-    note_durability(path, &durability);
-    Ok(())
-}
-
 /// The store file at `path` judged without writing: `false` when there is
 /// none (a first start makes it), `true` when it is this account's alone.
 /// The ceilings and the console cell are what admission trusts, so a store
@@ -214,6 +206,26 @@ pub fn existing_private_store(path: &Path) -> Result<bool, FileRefused> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    /// A key file is whole or absent: one part-written by a killed start is a
+    /// staged file, which the next write replaces, and a key in place is
+    /// never replaced by a write. Red edit: write through
+    /// `private_file::write_private`, and the staged file stays.
+    #[test]
+    fn a_key_file_is_created_whole_and_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEY_FILE);
+        std::fs::write(private_file::staged_path(&path), b"half a k").unwrap();
+        let key = StaticKeypair::generate().unwrap().to_key_file();
+        write_private(&path, &key).unwrap();
+        assert!(!private_file::staged_path(&path).exists());
+        let other = StaticKeypair::generate().unwrap().to_key_file();
+        assert!(matches!(
+            write_private(&path, &other),
+            Err(FileRefused::AlreadyThere(there)) if there == path
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), key[..]);
+    }
 
     /// A key is written owner-only and reads back to the same identity; a
     /// key file another account can read is refused. Red edit: drop the

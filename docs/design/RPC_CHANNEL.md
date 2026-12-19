@@ -2089,15 +2089,16 @@ a demonstrated operator recovery need returns it as a ruled capability.
   the start goes on. A key file or an enrolled set anyone else can read
   refuses the start; it is never repaired. The rule is
   `shekyl-os-account`'s `private_file`, which the tunnel's and a remote
-  CLI's keys follow too. The enrolled set is *created, never replaced*
-  (Rick, 2026-12-19): its first bytes are a complete empty store, built in
-  memory and put in place by `StagedWrite<Create>`, whose last step the
-  system refuses when anything is at the destination. That step is
+  CLI's keys follow too. The daemon's key and the enrolled set are *created,
+  never replaced* (Rick, 2026-12-19): each is put in place whole by
+  `StagedWrite<Create>`, whose last step the system refuses when anything
+  is at the destination; the enrolled set's first bytes are a complete
+  empty store, built in memory. That step is
   `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on
   macOS, the creating handle's rename without replace-if-exists on
   Windows, and a link followed by an unlink on FreeBSD and on a file system
   that does not take those flags. A first start killed at any point leaves
-  no store or a complete one. A file there that is not a store, an empty
+  no file or a complete one. A file at the store's path that is not a store, an empty
   one included, refuses the start and is left as it is; the refusal names
   it and says to delete it, after which each client is enrolled again.
 - **A service's console leg (RT-O37, ruled 2026-11-15).** A service

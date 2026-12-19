@@ -9,7 +9,7 @@
 //! file to edit behind the daemon's back.
 //!
 //! The file is the account's alone, as the channel's key files are
-//! ([`super::files::create_store`]): created owner-only on a first start
+//! ([`super::files::write_private`]): created owner-only on a first start
 //! and refused, never repaired, when another account can read it. It is
 //! created whole: its first bytes are a complete store with both tables
 //! ([`super::store_image`]), put in place in one step that never replaces a
@@ -231,7 +231,7 @@ impl Store {
             private_file::clear_staged(&path).map_err(|e| StoreError::File(e.into()))?;
         } else {
             let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
-            super::files::create_store(&path, &bytes).map_err(StoreError::File)?;
+            super::files::write_private(&path, &bytes).map_err(StoreError::File)?;
         }
         judge_file(&path)?;
         let db = Database::open(&path).map_err(db_err)?;
