@@ -149,8 +149,6 @@ impl DueBlock {
                 BondAssemblyError::OutputNotYetDrained { .. }
                 | BondAssemblyError::OutputNotYetRegistered { .. },
             ) => Self::Wait(PlanWait::WalletBehind),
-            // A node fault is named and temporary: it never ends a plan.
-            StakeEngineError::Daemon(_) => Self::Wait(PlanWait::NodeUnreachable),
             other => Self::assembly("bond assembly", other),
         }
     }
@@ -265,7 +263,8 @@ where
                     },
                     due: post.due,
                 },
-                Some(StakeStage::Sent(_) | StakeStage::Ended(_)) | None => DueRow::NotSignable,
+                Some(StakeStage::Unfunded(_) | StakeStage::Sent(_) | StakeStage::Ended(_))
+                | None => DueRow::NotSignable,
             })
             .await
             .map_err(|e| DueBlock::assembly("pending read", e))?;

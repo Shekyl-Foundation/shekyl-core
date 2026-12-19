@@ -35,7 +35,7 @@ pub enum PaymentRequestFilter {
 // Generic over `F: PersistenceEngine` (rather than the `F = WalletFile`
 // default) so `create_payment_request_persisted` can drive the normal
 // crash-atomic ledger save path — the same widening `stake_persist.rs` uses
-// for `persist_bond_record`. `WalletFile` satisfies the bound, so every
+// for `record_bond`. `WalletFile` satisfies the bound, so every
 // existing caller is unaffected.
 #[allow(private_bounds)]
 impl<
@@ -89,7 +89,7 @@ impl<
     /// be able to match the payment after a wallet restart, so the bookkeeping
     /// write is not left to ride the next incidental save. There is **no
     /// second writer path** — this is the same `save_state` every other ledger
-    /// commit uses (mirrors `stake_persist::persist_bond_record`).
+    /// commit uses (mirrors `stake_persist::record_bond`).
     ///
     /// The in-memory mutation happens first under a scoped write guard (via
     /// [`Self::record_payment_request`]), which is dropped before the

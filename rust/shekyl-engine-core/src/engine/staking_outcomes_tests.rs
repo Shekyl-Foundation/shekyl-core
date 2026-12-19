@@ -20,7 +20,7 @@ fn in_flight(
     ledger_tip: BlockHeight,
     evidence: ScanEvidence<'_>,
 ) -> Vec<InFlightRecord> {
-    super::in_flight(block, Some(ledger_tip), evidence).expect("a fixture's amounts fit u64")
+    super::in_flight(block, Some(ledger_tip), evidence, None).expect("a fixture's amounts fit u64")
 }
 
 use std::collections::BTreeSet;

@@ -223,8 +223,8 @@ mod tests {
             ),
             (
                 UserPendingPost::Stake,
-                "bond_orchestrator.rs",
-                include_str!("bond_orchestrator.rs"),
+                "stake_services.rs",
+                include_str!("stake_services.rs"),
             ),
         ];
         for (kind, file, source) in pins {

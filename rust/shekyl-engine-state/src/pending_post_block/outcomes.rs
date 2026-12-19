@@ -84,6 +84,16 @@ pub enum OutcomeKind {
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q2). Nothing reached the persona, so
     /// nothing is drained, and its slot retires.
     Unfunded,
+    /// The owner cancelled a stake before it was funded (v21). Nothing was
+    /// set aside for it.
+    Cancelled,
+    /// A stake ended before it was funded because nobody serves a shard it
+    /// names (v21). Nothing was set aside for it.
+    Ungathered,
+    /// A stake ended before it was funded because the balance no longer
+    /// covered it once its shards were held (v21). Nothing was set aside for
+    /// it.
+    BalanceShort,
 }
 
 impl From<super::PlanEnding> for OutcomeKind {

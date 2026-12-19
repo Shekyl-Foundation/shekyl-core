@@ -158,6 +158,11 @@ pub enum UnstakeError {
     /// there is nothing to unstake.
     #[error("nothing is staked: no persona holds a live bond")]
     NothingStaked,
+    /// The stake has not been funded, so there is nothing to stop or to
+    /// withdraw: cancelling ends it, and nothing was set aside
+    /// (`MARKET_STAKE_ENTRY.md` SL-D11).
+    #[error("your stake has not been funded yet: cancel it instead of unstaking")]
+    NotFunded,
     /// The only bond activity is an in-flight bond **post** — its connect
     /// sets the balance the exit must debit exactly, so wait for it to
     /// confirm, then unstake.
@@ -373,8 +378,19 @@ enum UnstakeTarget {
     ExitInProgress,
     /// Nothing live-bonded, but a bond post is confirming.
     BondConfirming,
+    /// Nothing is bonded, and the stake in flight has not been funded:
+    /// `cancel` ends it.
+    NotFunded,
     /// Nothing staked at all.
     NothingStaked,
+}
+
+impl ExitEvidence {
+    fn has_unfunded(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|p| p.unfunded().is_some())
+    }
 }
 
 /// Resolve what `unstake` should do from the sealed evidence.
@@ -459,13 +475,16 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
 
 /// What `unstake` does with a stake that has not bonded (BD-Q3 as ruled
 /// 2026-11-26): a plan not yet signed is withdrawn; a signed post refuses
-/// withdrawal and confirms first; a stake that ended and whose funds are
-/// returning is an exit already in progress.
+/// withdrawal and confirms first; a stake that has not been funded is
+/// cancelled instead (`MARKET_STAKE_ENTRY.md` SL-D11); a stake that ended and
+/// whose funds are returning is an exit already in progress.
 fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     if let Some(plan) = pending.plans().first() {
         UnstakeTarget::Withdraw(plan.persona)
     } else if !pending.posts().is_empty() {
         UnstakeTarget::BondConfirming
+    } else if pending.unfunded().is_some() {
+        UnstakeTarget::NotFunded
     } else if !pending.ended_plans().is_empty() {
         UnstakeTarget::ExitInProgress
     } else {
@@ -655,8 +674,15 @@ where
                         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
                         return Ok(UnstakeOutcome::Stopped { onion_down });
                     }
-                    return Err(UnstakeError::ExitInProgress);
+                    // With that exit on its way by itself, a stake that is not
+                    // funded yet is the one the caller can still act on.
+                    return Err(if evidence.has_unfunded() {
+                        UnstakeError::NotFunded
+                    } else {
+                        UnstakeError::ExitInProgress
+                    });
                 }
+                UnstakeTarget::NotFunded => return Err(UnstakeError::NotFunded),
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
@@ -674,22 +700,20 @@ where
         engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
         slot: PSlot,
     ) -> Result<bool, UnstakeError> {
-        let (stake, lane) = {
+        let (stake, services, lane) = {
             let guard = engine.read().await;
-            guard
-                .persist_stop(slot)
-                .map_err(UnstakeError::SealNotSaved)?;
-            (guard.stake_handle(), guard.open_slots.serving.clone())
+            let stake = guard.stake_handle().ok_or(UnstakeError::NotStaker)?;
+            let services = guard.stake_services(&stake);
+            (stake, services, guard.open_slots.serving.clone())
         };
-        if let Some(stake) = stake {
-            if let Err(e) = stake.end_serving(slot).await {
-                tracing::warn!(
-                    error = %e,
-                    "staking: the stopped persona could not be taken off the serving \
-                     slot; the serving leg shuts its host down"
-                );
-            }
-        }
+        stake
+            .stop_persona(services, slot)
+            .await
+            .map_err(|e| UnstakeError::Engine {
+                context: "stop the persona",
+                detail: e.to_string(),
+            })?
+            .map_err(UnstakeError::SealNotSaved)?;
         let onion_down = lane.wait_down(slot, ONION_DOWN_BOUND).await;
         if !onion_down {
             tracing::warn!(

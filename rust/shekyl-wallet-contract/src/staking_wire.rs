@@ -58,6 +58,10 @@ impl From<RecordKind> for StakingRecordKind {
 /// and `stake`'s).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StakingRecordState {
+    /// A stake whose shards are being fetched. Nothing has been sent.
+    Gathering,
+    /// A stake whose shards are all held, waiting for its owner's agreement.
+    ReadyToFund,
     /// Saved, not yet sent: a planned stake, or a sealed post. While it is
     /// due and cannot be sent, the record's reason says why.
     Pending,
@@ -77,6 +81,8 @@ impl StakingRecordState {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Gathering => "gathering",
+            Self::ReadyToFund => "ready_to_fund",
             Self::Pending => "pending",
             Self::Dispatched => "dispatched",
             Self::Refused => "refused",
@@ -89,6 +95,8 @@ impl StakingRecordState {
 impl From<InFlightState> for StakingRecordState {
     fn from(state: InFlightState) -> Self {
         match state {
+            InFlightState::Gathering { .. } => Self::Gathering,
+            InFlightState::ReadyToFund { .. } => Self::ReadyToFund,
             // A plan not yet signed is `pending` (WR-Q1), as a sealed post is.
             InFlightState::Planned { .. } | InFlightState::Pending => Self::Pending,
             InFlightState::Dispatched => Self::Dispatched,
@@ -119,6 +127,12 @@ pub enum StakingOutcome {
     WaitedOut,
     /// The send that funds a planned stake could no longer land.
     Unfunded,
+    /// The owner cancelled a stake before it was funded.
+    Cancelled,
+    /// No one holds a shard the stake names, so it was never funded.
+    Ungathered,
+    /// The balance no longer covered the stake when its shards were held.
+    BalanceShort,
 }
 
 impl StakingOutcome {
@@ -134,6 +148,9 @@ impl StakingOutcome {
             Self::Unbondable => "unbondable",
             Self::WaitedOut => "waited_out",
             Self::Unfunded => "unfunded",
+            Self::Cancelled => "cancelled",
+            Self::Ungathered => "ungathered",
+            Self::BalanceShort => "balance_short",
         }
     }
 }
@@ -149,6 +166,9 @@ impl From<OutcomeKind> for StakingOutcome {
             OutcomeKind::Unbondable => Self::Unbondable,
             OutcomeKind::WaitedOut => Self::WaitedOut,
             OutcomeKind::Unfunded => Self::Unfunded,
+            OutcomeKind::Cancelled => Self::Cancelled,
+            OutcomeKind::Ungathered => Self::Ungathered,
+            OutcomeKind::BalanceShort => Self::BalanceShort,
         }
     }
 }

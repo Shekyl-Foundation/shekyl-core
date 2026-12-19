@@ -9,12 +9,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc as StdArc;
 
-use crate::engine::test_support::{dummy_daemon, fixed_seed};
+use crate::engine::test_support::{dummy_daemon, fixed_seed, plan_stake};
 use crate::engine::unstake_facade::{UnstakeError, UnstakeOutcome};
 use crate::engine::{Credentials, DaemonClient, Engine, EngineCreateParams, SoloSigner};
 use crate::StakeFacade;
 use shekyl_engine_file::SafetyOverrides;
-use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, SealAdmission};
+use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture};
 use shekyl_engine_state::BlockchainTip;
 use shekyl_rpc_client::{Rpc as _, RpcError};
 use shekyl_rpc_rendezvous::Instance;
@@ -47,8 +47,8 @@ async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCano
         .await
         .pending_store()
         .mutate(|block| {
-            let generation = block.generation();
-            let admission = block.seal_plan(
+            let planned = plan_stake(
+                block,
                 PendingBondPlan {
                     p_slot: PSlot::from_raw(4),
                     persona,
@@ -56,7 +56,7 @@ async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCano
                         shard_ids: Vec::new(),
                     },
                     draw: BlockCount::from_raw(37),
-                    requested_at: ChainCount::from_raw(1_000),
+                    planned_at: ChainCount::from_raw(1_000),
                     funding_tx: TxHash::from_bytes([0x52; 32]),
                     funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
                     funded_through: BlockHeight::from_raw(1_000),
@@ -64,13 +64,12 @@ async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCano
                     entry_gap: None,
                     admission: None,
                 },
-                generation,
             );
-            (admission == SealAdmission::Admit, admission)
+            (planned, planned)
         })
         .await
-        .map(|admission| assert_eq!(admission, SealAdmission::Admit))
-        .expect("the plan is sealed");
+        .map(|planned| assert!(planned))
+        .expect("the plan is saved");
 }
 
 /// A rescan keeps the staking records and clears the tip, and a

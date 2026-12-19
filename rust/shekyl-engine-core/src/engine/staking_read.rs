@@ -515,8 +515,13 @@ impl<
             Some(block) => {
                 let scan = staking_outcomes::FundingScan::from_seal(pscan.as_ref());
                 (
-                    staking_outcomes::in_flight(block, ledger_tip, scan.evidence())
-                        .map_err(|_| StakingReadError::Overflow)?,
+                    staking_outcomes::in_flight(
+                        block,
+                        ledger_tip,
+                        scan.evidence(),
+                        self.stake_handle().and_then(|stake| stake.stake_progress()),
+                    )
+                    .map_err(|_| StakingReadError::Overflow)?,
                     staking_outcomes::outcomes(block),
                 )
             }

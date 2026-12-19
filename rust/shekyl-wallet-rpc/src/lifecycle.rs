@@ -450,6 +450,9 @@ async fn take_and_close_tenant(
         (name, shared, tasks, tor_file)
     };
     tasks.shutdown().await;
+    // Nothing funds a stake while the wallet saves and closes; a close that
+    // does not complete takes the stake up again in `restart_tasks`.
+    StakeFacade::pause_stake(&shared).await;
     let lock = match Arc::try_unwrap(shared) {
         Ok(lock) => lock,
         Err(shared) => {
@@ -497,6 +500,7 @@ pub(crate) async fn close_for_shutdown(tenants: &tokio::sync::Mutex<TenantState>
         return;
     };
     tasks.shutdown().await;
+    StakeFacade::pause_stake(&shared).await;
     match Arc::try_unwrap(shared) {
         Ok(lock) => {
             let engine = lock.into_inner();
@@ -893,11 +897,10 @@ pub(crate) async fn stake(
 
     Ok(json!({
         "slot": outcome.p_slot,
-        "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
         // The shards the bond will hold (SL-D9); empty for a complete tree.
         "shard_ids": outcome.shard_ids,
-        // The planned record's state, the word `staking_info` reads for it.
-        "state": StakingRecordState::Pending.as_str(),
+        // The saved stake's state, the word `staking_info` reads for it.
+        "state": StakingRecordState::Gathering.as_str(),
     }))
 }
 

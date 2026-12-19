@@ -6,7 +6,7 @@
 //! The engine's submit.
 //!
 //! Specialized to [`LocalLedger`], like `abandon_tx_persisted` and
-//! `persist_bond_record`: both saves write the whole `WalletLedger`,
+//! `record_bond`: both saves write the whole `WalletLedger`,
 //! which only the local ledger hands out. The dispatch record is saved
 //! before the bytes leave, and the verdict's journal edit is saved with
 //! that edit, inside [`PendingTxEngine::submit`]

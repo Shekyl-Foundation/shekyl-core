@@ -12,7 +12,7 @@ use shekyl_archival_retention::{archival_params, HoldingsDescriptor, HoldingsKin
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_types::archival::SHARD_LENGTH;
-use shekyl_types::{BlockHeight, ChainCount, ShardId};
+use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -23,9 +23,7 @@ use crate::engine::bond_orchestrator::{
 };
 use crate::engine::curve_tree_actor::CurveTreeHandle;
 use crate::engine::fee_snapshot::map_daemon_engine_fee_error;
-use crate::engine::holdings_fill::{
-    read_of_rpc, CompleteTreeFillError, FillFailure, MarketFillError,
-};
+use crate::engine::holdings_fill::read_of_rpc;
 use crate::engine::p_lane_fee::StakeRequirement;
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::stake_timing::OsRngGapAdapter;
@@ -107,7 +105,7 @@ impl StakeQuote {
     }
 }
 
-/// A request ready to fill, fund and plan.
+/// A request ready to be saved and gathered.
 pub(crate) struct PreparedStake {
     /// The holdings the bond posts.
     pub(crate) holdings: HoldingsDescriptor,
@@ -119,7 +117,7 @@ pub(crate) struct PreparedStake {
     pub(crate) admissible_from: Option<ChainCount>,
 }
 
-#[allow(private_bounds)] // same Engine-trait privacy posture as seal_bond_plan
+#[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -221,43 +219,5 @@ where
             price,
             &mut OsRngGapAdapter,
         )
-    }
-
-    /// Fill the shards `holdings` owes before anything durable is written
-    /// (`WSS-Q4`).
-    pub(crate) async fn fill_for_request(
-        self_arc: Arc<RwLock<Self>>,
-        holdings: HoldingsDescriptor,
-    ) -> Result<(), StakeError> {
-        match holdings.kind {
-            HoldingsKind::CompleteTree => Self::fill_complete_tree(self_arc, holdings)
-                .await
-                .map(drop)
-                .map_err(StakeError::Fill),
-            HoldingsKind::ShardSetCompact => Self::fill_market(self_arc, holdings)
-                .await
-                .map(drop)
-                .map_err(|e| StakeError::Fill(request_fill_error(e))),
-        }
-    }
-}
-
-/// A market fill's failure as a stake answers it. The node listed every
-/// shard here as final, so a scan that has read past the shard and disagrees
-/// is the node's reply not matching the verified chain.
-fn request_fill_error(e: MarketFillError) -> CompleteTreeFillError {
-    match e {
-        MarketFillError::ScanBehind {
-            scanned, needed, ..
-        } => CompleteTreeFillError::ScanBehind { scanned, needed },
-        MarketFillError::NotFinal { shard } => not_final_here(shard).into(),
-        MarketFillError::Fill(failure) => failure.into(),
-    }
-}
-
-fn not_final_here(shard: ShardId) -> FillFailure {
-    FillFailure::DaemonMismatch {
-        shard,
-        detail: "the node lists it as final, and the persona scan does not".to_owned(),
     }
 }

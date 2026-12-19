@@ -242,7 +242,8 @@ impl BondPlanSigner for std::sync::Arc<ScriptedSigner> {
             }),
             Some(shekyl_engine_state::StakeStage::Unsent(post)) => Some(Row::Unsent(post.clone())),
             Some(
-                shekyl_engine_state::StakeStage::Sent(_)
+                shekyl_engine_state::StakeStage::Unfunded(_)
+                | shekyl_engine_state::StakeStage::Sent(_)
                 | shekyl_engine_state::StakeStage::Ended(_),
             )
             | None => None,
@@ -1330,8 +1331,8 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     // the "production half" the whole file and the gate went green on exactly
     // the regression it exists to catch. Marker drift must be red.
     //
-    // `inline_tests` is the fourth column because the four files are NOT alike:
-    // `bond_orchestrator.rs` keeps its tests out-of-line (`#[cfg(test)] mod
+    // `inline_tests` is the fourth column because the files are NOT alike:
+    // `bond_due.rs` keeps its tests out-of-line (`#[cfg(test)] mod
     // tests;`), so it has no marker to split on and is scanned whole. That was
     // previously safe only by accident of where its tests happen to live — an
     // accident a refactor moving them inline would revoke in silence. The
@@ -1340,11 +1341,11 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     //
     // The fifth column is how the seam takes its seal basis: directly
     // through `load_seal_basis`, or through `sweep_bond_funding`, the one
-    // sweep body both stake halves share, which takes it there. The stake
-    // has two writers since BD-Q3: the request seals the plan
-    // (`seal_plan`, through `classify_seal`), and the due block replaces the
-    // plan with its signed post (`sign_plan`, which rechecks the generation
-    // and every other record's reservation itself).
+    // stake's sweep, whose own use of it is asserted below. The stake's one
+    // writer of a reservation is the due block, which replaces the plan with
+    // its signed post (`sign_plan`, which rechecks the generation and every
+    // other record's reservation itself): a plan is recorded with no input
+    // reserved.
     const TESTS_MARKER: &str = "\n#[cfg(test)]\nmod tests {";
     for (name, src, seal, inline_tests, basis) in [
         (
@@ -1359,13 +1360,6 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
             include_str!("../claim_dispatch.rs"),
             ".seal_claim(",
             true,
-            "load_seal_basis(",
-        ),
-        (
-            "bond_orchestrator.rs",
-            include_str!("../bond_orchestrator.rs"),
-            ".seal_plan(",
-            false,
             "load_seal_basis(",
         ),
         (
@@ -1448,6 +1442,15 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
              holds the pending read ahead of the pscan load"
         );
     }
+    // `bond_due.rs` reaches the basis through the sweep, so the sweep must
+    // take it there. `bond_orchestrator.rs` keeps its tests out of line, so
+    // the whole file is production.
+    assert!(
+        include_str!("../bond_orchestrator.rs")
+            .lines()
+            .any(|l| !l.trim_start().starts_with("//") && l.contains("load_seal_basis(")),
+        "the stake's sweep builds its seal basis without `load_seal_basis(`"
+    );
 }
 
 // -- gate 6: terminal rejection --------------------------------------------

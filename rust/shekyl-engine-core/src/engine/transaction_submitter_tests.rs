@@ -8,6 +8,7 @@
 //! §2.5, exercised directly against `Verdict` values — no live
 //! daemon), and the wallet submitter's persona and durability checks.
 use super::*;
+use crate::engine::test_support::wire_tx_bytes;
 use shekyl_engine_file::Durability;
 use shekyl_rpc_client::Publication;
 
@@ -198,18 +199,6 @@ fn retryable_causes_map_to_retryable_class() {
             "{expected:?} probe answer"
         );
     }
-}
-
-fn wire_tx_bytes() -> Vec<u8> {
-    use crate::engine::test_support::make_synthetic_block;
-
-    let mut tx_bytes = Vec::new();
-    make_synthetic_block(0, shekyl_types::BlockHash::NULL)
-        .block
-        .miner_transaction
-        .write(&mut tx_bytes)
-        .expect("serialize synthetic coinbase to canonical wire");
-    tx_bytes
 }
 
 #[tokio::test]

@@ -19,8 +19,7 @@ use shekyl_types::{
 };
 
 use super::{
-    record_was_sent, OutcomeKind, PendingBondPost, PendingKind, RecordKind, SealAdmission,
-    StakingOutcome,
+    record_was_sent, OutcomeKind, PendingBondPost, RecordKind, StakingOutcome, UnfundedStake,
 };
 use crate::{SendEndRule, SendRecord, SendState};
 
@@ -171,7 +170,7 @@ pub struct AdmissionWait {
 /// [`Self::funding_tx`] paid to its persona, or ends
 /// [`PlanEnding::Unfunded`] when that send can no longer land.
 ///
-/// The due is not stored: it is `max(a + 1 + draw, requested_at)` on the
+/// The due is not stored: it is `max(a + 1 + draw, planned_at)` on the
 /// daemon-claimed count clock, where `a` is recomputed each tick from the
 /// live records of the reserved funding (BD-Q2), so a reorg that moves the
 /// funding moves the due with it. A plan with no reserved funding has no due.
@@ -186,11 +185,13 @@ pub struct PendingBondPlan {
     pub persona: PCanonicalId,
     /// The obligation the bond takes on.
     pub posture: PlannedPosture,
-    /// The delay draw `s ~ U[0, W]`, taken once at the request. Never
+    /// The delay draw `s ~ U[0, W]`, taken once, when the funding is signed
+    /// and the plan is recorded. Never
     /// re-drawn: a second sample biases the post earlier (BD-Q2).
     pub draw: BlockCount,
-    /// The daemon-claimed count at the request: the due is never before it.
-    pub requested_at: ChainCount,
+    /// The daemon-claimed count when the plan was recorded: the due is never
+    /// before it.
+    pub planned_at: ChainCount,
     /// The principal's send that funds the persona (SV-Q1): one output, the
     /// stake amount plus the cover, to this persona.
     pub funding_tx: TxHash,
@@ -357,6 +358,9 @@ pub enum Withdrawal {
     Withdrawn(EndedPlan),
     /// The post is already signed: a signed post refuses withdrawal.
     AlreadySigned,
+    /// The stake is not funded yet, so there is nothing to withdraw: it is
+    /// cancelled instead ([`PendingPostBlock::end_unfunded`](super::PendingPostBlock::end_unfunded)).
+    NotFunded,
     /// The persona has no plan.
     NoPlan,
 }
@@ -367,7 +371,10 @@ pub enum Withdrawal {
 /// it.
 #[derive(Clone, Copy, Debug)]
 pub enum StakeStage<'a> {
-    /// Sealed at the request. Nothing is signed.
+    /// Saved at the request; its shards are being gathered and nothing is
+    /// funded.
+    Unfunded(&'a UnfundedStake),
+    /// Its funding is signed and recorded. The bond is not signed.
     Plan(&'a PendingBondPlan),
     /// Signed, and no submit has been attempted.
     Unsent(&'a PendingBondPost),
@@ -382,6 +389,7 @@ impl<'a> StakeStage<'a> {
     #[must_use]
     pub fn persona(self) -> PCanonicalId {
         match self {
+            Self::Unfunded(stake) => stake.persona,
             Self::Plan(plan) => plan.persona,
             Self::Unsent(post) | Self::Sent(post) => post.persona,
             Self::Ended(ended) => ended.persona,
@@ -392,20 +400,22 @@ impl<'a> StakeStage<'a> {
     #[must_use]
     pub fn p_slot(self) -> PSlot {
         match self {
+            Self::Unfunded(stake) => stake.p_slot,
             Self::Plan(plan) => plan.p_slot,
             Self::Unsent(post) | Self::Sent(post) => post.p_slot,
             Self::Ended(ended) => ended.p_slot,
         }
     }
 
-    /// The row that can still be signed or ended. A sent post and an ended
-    /// plan are not waiting.
+    /// The row the dispatch driver can still sign or end. An unfunded stake
+    /// is the stake engine's to fund or end; a sent post and an ended plan
+    /// are not waiting.
     #[must_use]
     pub fn waiting(self) -> Option<WaitingStake<'a>> {
         match self {
             Self::Plan(plan) => Some(WaitingStake::Plan(plan)),
             Self::Unsent(post) => Some(WaitingStake::Unsent(post)),
-            Self::Sent(_) | Self::Ended(_) => None,
+            Self::Unfunded(_) | Self::Sent(_) | Self::Ended(_) => None,
         }
     }
 }
@@ -502,6 +512,7 @@ fn assign_wait(slot: &mut Option<PlanWait>, wait: Option<PlanWait>) -> bool {
 /// Which row [`PendingPostBlock::stake_stage`](super::PendingPostBlock::stake_stage) names. The index is the
 /// scan's result, so a mutation does not scan again.
 enum StakeAt {
+    Unfunded,
     Plan(usize),
     Unsent(usize),
     Sent(usize),
@@ -512,6 +523,13 @@ impl super::PendingPostBlock {
     /// The one scan of `persona`'s stake. A plan outranks a post, and a post
     /// outranks an ended row: the live row is what a transition acts on.
     fn locate(&self, persona: &PCanonicalId) -> Option<StakeAt> {
+        if self
+            .unfunded
+            .as_ref()
+            .is_some_and(|s| &s.persona == persona)
+        {
+            return Some(StakeAt::Unfunded);
+        }
         if let Some(idx) = self.plans.iter().position(|p| &p.persona == persona) {
             return Some(StakeAt::Plan(idx));
         }
@@ -533,6 +551,7 @@ impl super::PendingPostBlock {
     #[must_use]
     pub fn stake_stage(&self, persona: &PCanonicalId) -> Option<StakeStage<'_>> {
         Some(match self.locate(persona)? {
+            StakeAt::Unfunded => StakeStage::Unfunded(self.unfunded.as_ref()?),
             StakeAt::Plan(idx) => StakeStage::Plan(&self.plans[idx]),
             StakeAt::Unsent(idx) => StakeStage::Unsent(&self.posts[idx]),
             StakeAt::Sent(idx) => StakeStage::Sent(&self.posts[idx]),
@@ -546,7 +565,8 @@ impl super::PendingPostBlock {
         self.stake_stages().filter_map(StakeStage::waiting)
     }
 
-    /// Every stake row, in stage order: plans, then posts, then ended plans.
+    /// Every stake row, in stage order: unfunded, then plans, then posts,
+    /// then ended plans.
     pub fn stake_stages(&self) -> impl Iterator<Item = StakeStage<'_>> + '_ {
         let plans = self.plans.iter().map(StakeStage::Plan);
         let posts = self.posts.iter().map(|post| {
@@ -557,25 +577,8 @@ impl super::PendingPostBlock {
             }
         });
         let ended = self.ended_plans.iter().map(StakeStage::Ended);
-        plans.chain(posts).chain(ended)
-    }
-
-    /// Seal a planned stake at the request (BD-Q3): classify it as a stake
-    /// for its persona, and insert it iff admitted. The plan reserves its
-    /// funding from here on.
-    pub fn seal_plan(&mut self, plan: PendingBondPlan, snapshot_generation: u64) -> SealAdmission {
-        match self.classify_seal(
-            PendingKind::Post,
-            &plan.persona,
-            &plan.funding_gindexes,
-            snapshot_generation,
-        ) {
-            SealAdmission::Admit => {}
-            refused => return refused,
-        }
-        self.replace_outcome(RecordKind::Post, &plan.persona);
-        self.plans.push(plan);
-        SealAdmission::Admit
+        let unfunded = self.unfunded.iter().map(StakeStage::Unfunded);
+        unfunded.chain(plans).chain(posts).chain(ended)
     }
 
     /// Replace `persona`'s plan with the post signed at its due block, in one
@@ -675,7 +678,7 @@ impl super::PendingPostBlock {
         match self.locate(persona) {
             Some(StakeAt::Plan(idx)) => assign_wait(&mut self.plans[idx].wait, wait),
             Some(StakeAt::Unsent(idx)) => assign_wait(&mut self.posts[idx].wait, wait),
-            Some(StakeAt::Sent(_) | StakeAt::Ended(_)) | None => false,
+            Some(StakeAt::Unfunded | StakeAt::Sent(_) | StakeAt::Ended(_)) | None => false,
         }
     }
 
@@ -742,7 +745,7 @@ impl super::PendingPostBlock {
                 let post = self.posts.remove(idx);
                 (post.p_slot, post.funded_through, None)
             }
-            StakeAt::Sent(_) | StakeAt::Ended(_) => return None,
+            StakeAt::Unfunded | StakeAt::Sent(_) | StakeAt::Ended(_) => return None,
         };
         self.generation += 1;
         let ended = EndedPlan {
@@ -764,16 +767,6 @@ impl super::PendingPostBlock {
         Some(ended)
     }
 
-    /// Remove `persona`'s plan with no outcome: the undo of a plan seal
-    /// whose save was not confirmed (`seal_reporting`'s guard), so a plan a
-    /// power loss could take is never acted on. Not an ending.
-    #[must_use]
-    pub fn remove_plan(&mut self, persona: &PCanonicalId) -> Option<PendingBondPlan> {
-        let idx = self.plans.iter().position(|p| &p.persona == persona)?;
-        self.generation += 1;
-        Some(self.plans.remove(idx))
-    }
-
     /// The owner withdraws `persona`'s stake (BD-Q3 as ruled 2026-11-26):
     /// allowed at any time before the post is signed, including while the
     /// plan waits past its due block; refused once it is signed.
@@ -783,6 +776,7 @@ impl super::PendingPostBlock {
             // Signed, sent or not: the ruling refuses withdrawal once the
             // post exists. The unsent post still ends on its own terms.
             Some(StakeStage::Unsent(_) | StakeStage::Sent(_)) => Withdrawal::AlreadySigned,
+            Some(StakeStage::Unfunded(_)) => Withdrawal::NotFunded,
             Some(StakeStage::Plan(_)) => {
                 match self.end_plan(persona, PlanEnding::Withdrawn, at_height) {
                     Some(ended) => Withdrawal::Withdrawn(ended),

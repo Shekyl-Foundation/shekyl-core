@@ -214,6 +214,7 @@ impl Engine<SoloSigner> {
         // `WSS-Q1`(a): the body store belongs to the stake actor, and only
         // a staker opens one. `file_kek` is wiped on the next line, so the
         // key is derived here, and only when a stake engine will spawn.
+        let stake_intent = stake_intent.or_else(|| unfunded_stake_intent(&file, &state_wrap_key));
         let opens_stake = ledger.staking.staking_enabled || stake_intent.is_some();
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
@@ -460,13 +461,15 @@ impl Engine<SoloSigner> {
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
         // SA-R1-a (ARCHIVAL_STAKE_ACTIVATION_PLAN.md §5.6/§5.7, RATIFIED):
         // first-stake needs a spawned StakeEngine to assemble against BEFORE
-        // `persist_bond_record` flips `staking_enabled`, so the gate admits a
-        // transient first-stake intent. Pin (firewall gate): the intent is
-        // NEVER persisted — it is set only by the credentialed `stake` RPC's
-        // open-with-intent parameter and is `None` in every other open. An
-        // aborted first-stake (spawn without persist) leaves only transient
-        // derivation, dropped when the actor dies at close; the durable
-        // staker state is exactly what `persist_bond_record` writes.
+        // `record_bond` flips `staking_enabled`, so the gate admits a
+        // transient first-stake intent. Pin (firewall gate): the flag is
+        // NEVER persisted. The intent is set by the credentialed `stake`
+        // RPC's open-with-intent parameter, or read from a stake its owner
+        // saved and that is not funded yet ([`unfunded_stake_intent`]), and
+        // is `None` in every other open. An aborted first-stake (spawn
+        // without a saved stake) leaves only transient derivation, dropped
+        // when the actor dies at close; the durable staker state is exactly
+        // what `record_bond` writes.
         if !staking.staking_enabled && stake_intent.is_none() {
             return Ok(None);
         }
@@ -547,7 +550,7 @@ impl Engine<SoloSigner> {
         // the P-scan before the plan can reserve it, and an activation must
         // not wipe the elect's keys mid-bootstrap. If the first-stake aborts,
         // the tag dies with the actor (transient); durable bondedness remains
-        // solely `persist_bond_record`'s write.
+        // solely `record_bond`'s write.
         if let Some(intent) = stake_intent {
             bonded.insert(intent.slot());
         }
@@ -752,6 +755,38 @@ fn load_open_staking_evidence(
         retired_slots,
         live_bonded,
     }))
+}
+
+/// The slot of a stake an earlier session saved and did not fund
+/// (`MARKET_STAKE_ENTRY.md` SL-D11). Its persona is derived at this open, so
+/// the stake can gather, be confirmed and be funded; `staking_enabled` is not
+/// set until its funding is recorded.
+///
+/// A pending file that cannot be read is logged and opens without the stake:
+/// the open never fails on it, and every staking call names that file's fault.
+fn unfunded_stake_intent(
+    file: &WalletFile,
+    state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
+) -> Option<StakeIntent> {
+    use shekyl_engine_state::pending_post_block::PendingPostBlock;
+    let read = file
+        .open_pending_posts(state_wrap_key.as_bytes())
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            bytes
+                .map(|bytes| PendingPostBlock::from_postcard_bytes(&bytes))
+                .transpose()
+                .map_err(|e| e.to_string())
+        });
+    match read {
+        Ok(block) => block?
+            .unfunded()
+            .map(|stake| StakeIntent::for_slot(stake.p_slot)),
+        Err(error) => {
+            warn!(%error, "open: a stake waiting to be funded could not be looked for");
+            None
+        }
+    }
 }
 
 #[cfg(all(test, feature = "conformance"))]

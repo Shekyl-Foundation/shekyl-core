@@ -17,6 +17,238 @@
         }
       },
       {
+        "name": "unfunded",
+        "ty": {
+          "name": "Option<T>",
+          "ty": {
+            "Option": {
+              "name": "UnfundedStake",
+              "ty": {
+                "Struct": [
+                  {
+                    "name": "p_slot",
+                    "ty": {
+                      "name": "PSlot",
+                      "ty": {
+                        "NewtypeStruct": {
+                          "name": "u32",
+                          "ty": "U32"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "persona",
+                    "ty": {
+                      "name": "PCanonicalId",
+                      "ty": {
+                        "NewtypeStruct": {
+                          "name": "[T; N]",
+                          "ty": {
+                            "Tuple": [
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              },
+                              {
+                                "name": "u8",
+                                "ty": "U8"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "posture",
+                    "ty": {
+                      "name": "PlannedPosture",
+                      "ty": {
+                        "Enum": [
+                          {
+                            "name": "SupportCompleteTree",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Market",
+                            "ty": {
+                              "StructVariant": [
+                                {
+                                  "name": "shard_ids",
+                                  "ty": {
+                                    "name": "Vec<T>",
+                                    "ty": {
+                                      "Seq": {
+                                        "name": "u64",
+                                        "ty": "U64"
+                                      }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "name": "amount",
+                    "ty": {
+                      "name": "AtomicUnits",
+                      "ty": {
+                        "NewtypeStruct": {
+                          "name": "u64",
+                          "ty": "U64"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "admissible_from",
+                    "ty": {
+                      "name": "Option<T>",
+                      "ty": {
+                        "Option": {
+                          "name": "ChainCount",
+                          "ty": {
+                            "NewtypeStruct": {
+                              "name": "u64",
+                              "ty": "U64"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
         "name": "plans",
         "ty": {
           "name": "Vec<T>",
@@ -226,7 +458,7 @@
                     }
                   },
                   {
-                    "name": "requested_at",
+                    "name": "planned_at",
                     "ty": {
                       "name": "ChainCount",
                       "ty": {
@@ -2993,6 +3225,18 @@
                           },
                           {
                             "name": "Unfunded",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Cancelled",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "Ungathered",
+                            "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "BalanceShort",
                             "ty": "UnitVariant"
                           }
                         ]

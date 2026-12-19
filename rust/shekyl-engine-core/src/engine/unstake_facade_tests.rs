@@ -789,15 +789,31 @@ async fn a_failed_exit_seal_answers_its_save_cause() {
 #[test]
 fn every_broadcast_seal_is_taken_through_seal_reporting() {
     let seams = [
-        ("bond_orchestrator.rs", include_str!("bond_orchestrator.rs")),
+        // The funding send, whose plan names it. This file also withdraws a
+        // plan, which no broadcast follows, so only the seal's own body is
+        // read; it ends the file's production text at the next method.
+        (
+            "stake_services.rs",
+            include_str!("stake_services.rs")
+                .rsplit_once("fn record_funding(")
+                .expect("the funding's seal")
+                .1
+                .split_once("fn send_funding")
+                .expect("the method after it")
+                .0,
+        ),
         ("claim_dispatch.rs", include_str!("claim_dispatch.rs")),
         ("drain_dispatch.rs", include_str!("drain_dispatch.rs")),
         ("release_dispatch.rs", include_str!("release_dispatch.rs")),
     ];
     for (name, text) in seams {
-        let (production, _) = text
-            .split_once("\n#[cfg(test)]\n")
-            .unwrap_or_else(|| panic!("{name} carries its test-module marker"));
+        let production = if name == "stake_services.rs" {
+            text
+        } else {
+            text.split_once("\n#[cfg(test)]\n")
+                .unwrap_or_else(|| panic!("{name} carries its test-module marker"))
+                .0
+        };
         let code: String = production
             .lines()
             .filter(|line| !line.trim_start().starts_with("//"))

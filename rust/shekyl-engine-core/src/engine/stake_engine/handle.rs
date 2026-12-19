@@ -20,23 +20,38 @@ use shekyl_scanner::ScannableBlock;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::NoOpObserver;
 use shekyl_tx_builder::TreeContext;
-use shekyl_types::{ChainCount, PCanonicalId};
+#[cfg(test)]
+use shekyl_types::ChainCount;
+use shekyl_types::PCanonicalId;
+use tokio::sync::watch;
 
+#[cfg(test)]
+use super::actor::PlannedDelay;
 use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
-use super::persona::{
-    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, NotePersistedBond,
-    PersonaIdentityOf, PersonaOnionIdentityOf, PersonaPaymentDestination, PlanBondPost,
-    PlannedDelay, SignReceiptTranscript, SubscribeServing,
+use super::open_stake::{
+    CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake,
+    StakeProgress, StopPersona, WithdrawPlan,
 };
+use super::persona::{
+    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, PersonaIdentityOf,
+    PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
+};
+#[cfg(test)]
+use super::persona::{PersonaPaymentDestination, PlanBondPost};
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
 use super::types::*;
 use crate::engine::bond_assembly::FundingInputContext;
+use crate::engine::bond_orchestrator::StakeError;
 use crate::engine::drain_assembly::{AssembleDrain, AssembledDrain};
+use crate::engine::error::PersistenceError;
 use crate::engine::pscan::scan_step::{BlockRange, FundingOutputMatch, ScanStep, ScanStepResult};
+use crate::engine::stake_services::{StakeServices, WithdrawFailed};
+#[cfg(test)]
 use shekyl_crypto_pq::archival_p::PersonaDestination;
+use shekyl_engine_state::Withdrawal;
 
 // ---------------------------------------------------------------------------
 
@@ -54,6 +69,8 @@ pub(crate) struct StakeEngineHandle {
     /// own actor, so serving reads never queue in front of bond signing.
     /// Spawned and stopped with the stake actor.
     pub(crate) bodies: BodyStoreHandle,
+    /// How far the open stake is, as the actor last published it.
+    pub(crate) progress: watch::Receiver<Option<StakeProgress>>,
 }
 
 /// A non-owning [`StakeEngineHandle`]: reaches the actor while the engine
@@ -65,6 +82,7 @@ pub(crate) struct StakeEngineHandle {
 pub(crate) struct WeakStakeEngineHandle {
     actor: WeakActorRef<StakeEngine>,
     bodies: WeakBodyStoreHandle,
+    progress: watch::Receiver<Option<StakeProgress>>,
 }
 
 impl WeakStakeEngineHandle {
@@ -77,9 +95,11 @@ impl WeakStakeEngineHandle {
     pub(crate) fn upgrade(&self) -> Option<StakeEngineHandle> {
         let actor = self.actor.upgrade()?;
         let bodies = self.bodies.upgrade()?;
-        actor
-            .is_alive()
-            .then_some(StakeEngineHandle { actor, bodies })
+        actor.is_alive().then_some(StakeEngineHandle {
+            actor,
+            bodies,
+            progress: self.progress.clone(),
+        })
     }
 }
 
@@ -128,18 +148,24 @@ impl StakeEngineHandle {
         );
 
         let bodies = BodyStoreHandle::spawn(bodies);
+        let (progress, reading) = watch::channel(None);
         let actor = StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded,
             active,
             network,
+            progress,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
             // (sim/tests), never through this spawn path.
             #[cfg(feature = "gf7-hooks")]
             observer: Box::new(NoOpObserver),
         });
-        Self { actor, bodies }
+        Self {
+            actor,
+            bodies,
+            progress: reading,
+        }
     }
 
     /// Stop the stake actor, then the body-store actor, awaiting each until
@@ -206,15 +232,6 @@ impl StakeEngineHandle {
         CanonicalIdRead { ids, unread }
     }
 
-    /// Promote `p_slot` to bonded after its bond record was saved
-    /// ([`NotePersistedBond`]).
-    pub(crate) async fn note_persisted_bond(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
-        self.actor
-            .ask(NotePersistedBond { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
     /// Make the persona at `p_slot` the one this wallet serves
     /// ([`BeginServing`]); refuses while another serves.
     pub(crate) async fn begin_serving(
@@ -267,8 +284,9 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// The payment destination of the persona `handle` names: where its
-    /// stake's funding goes. Public keys only (rule 36).
+    /// Test-only: the payment destination of the persona `handle` names:
+    /// where its stake's funding goes. Public keys only (rule 36).
+    #[cfg(test)]
     pub(crate) async fn persona_payment_destination(
         &self,
         handle: PersonaHandle,
@@ -317,6 +335,7 @@ impl StakeEngineHandle {
         WeakStakeEngineHandle {
             actor: self.actor.downgrade(),
             bodies: self.bodies.downgrade(),
+            progress: self.progress.clone(),
         }
     }
 
@@ -341,7 +360,7 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Plan the stake for the persona named by `handle`: draw the bond-post
+    /// Test-only: plan the stake for the persona named by `handle`: draw the bond-post
     /// delay, once (BD-Q2), and the wait for admission's own when
     /// `admissible_from` names one (SL-D17). Nothing is built or signed; see
     /// [`PlanBondPost`].
@@ -359,6 +378,7 @@ impl StakeEngineHandle {
     /// - [`StakeEngineError::SlotMismatch`] — `handle.p_slot != ticket.p_slot`.
     /// - [`StakeEngineError::RngSourceFailed`] — OS entropy source unavailable.
     /// - [`StakeEngineError::RngDegeneracy`] — the entry-gap run collided; the source is stuck.
+    #[cfg(test)]
     pub(crate) async fn plan_bond_post(
         &self,
         handle: PersonaHandle,
@@ -480,6 +500,85 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
+    /// Save a stake its owner has just approved and start gathering its
+    /// shards ([`RequestStake`]). Returns once it is saved.
+    pub(crate) async fn request_stake(&self, msg: RequestStake) -> Result<(), StakeError> {
+        self.actor
+            .ask(msg)
+            .await
+            .map_err(|e| refusal(e, stake_actor_stopped))
+    }
+
+    /// Gather a stake an earlier session left unfunded ([`ResumeStake`]).
+    pub(crate) async fn resume_stake(
+        &self,
+        services: Arc<dyn StakeServices>,
+    ) -> Result<(), StakeError> {
+        self.actor
+            .ask(ResumeStake { services })
+            .await
+            .map_err(|e| refusal(e, stake_actor_stopped))
+    }
+
+    /// Stop gathering while the wallet tries to close ([`PauseGather`]).
+    pub(crate) async fn pause_gather(&self) {
+        if let Err(not_running) = self.actor.ask(PauseGather).await {
+            tracing::debug!(%not_running, "stake actor already stopped; nothing gathers");
+        }
+    }
+
+    /// The owner agrees to fund the open stake ([`ConfirmStake`]).
+    pub(crate) async fn confirm_stake(&self, msg: ConfirmStake) -> Result<(), OpenStakeError> {
+        self.actor
+            .ask(msg)
+            .await
+            .map_err(|e| refusal(e, || stake_actor_stopped().into()))
+    }
+
+    /// The owner cancels the open stake before it is funded
+    /// ([`CancelStake`]).
+    pub(crate) async fn cancel_stake(
+        &self,
+        services: Arc<dyn StakeServices>,
+    ) -> Result<(), OpenStakeError> {
+        self.actor
+            .ask(CancelStake { services })
+            .await
+            .map_err(|e| refusal(e, || stake_actor_stopped().into()))
+    }
+
+    /// The owner withdraws a funded stake before its bond is signed
+    /// ([`WithdrawPlan`]).
+    pub(crate) async fn withdraw_plan(
+        &self,
+        msg: WithdrawPlan,
+    ) -> Result<Withdrawal, WithdrawFailed> {
+        self.actor
+            .ask(msg)
+            .await
+            .map_err(|e| refusal(e, || WithdrawFailed::Stopped))
+    }
+
+    /// The owner stops the persona at `slot` for good ([`StopPersona`]). The
+    /// outer error is an actor that is not running; the inner one is the
+    /// stop's save.
+    pub(crate) async fn stop_persona(
+        &self,
+        services: Arc<dyn StakeServices>,
+        slot: PSlot,
+    ) -> Result<Result<(), PersistenceError>, StakeEngineError> {
+        match self.actor.ask(StopPersona { services, slot }).await {
+            Ok(()) => Ok(Ok(())),
+            Err(SendError::HandlerError(e)) => Ok(Err(e)),
+            Err(_) => Err(StakeEngineError::StakeActorUnavailable),
+        }
+    }
+
+    /// How far the open stake is, without asking the actor.
+    pub(crate) fn stake_progress(&self) -> Option<StakeProgress> {
+        *self.progress.borrow()
+    }
+
     /// Retire a now-terminal bonded persona from the scan union (DQ8), wiping its
     /// key. The `witness` proves eligibility (`Release` + `W`-lapse + finality-deep)
     /// — the actor cannot re-verify, so the witness is the guard. `funded_slots`
@@ -512,13 +611,13 @@ impl StakeEngineHandle {
 /// [`StakeEngineError::StakeActorUnavailable`] names.
 ///
 /// `MailboxFull` and `Timeout` are present only for match exhaustiveness and are
-/// **unreachable on this path**: the actor uses kameo's default *unbounded*
-/// mailbox (so the awaiting `ask` back-pressures the sender rather than
-/// returning `MailboxFull`, mirroring [`KeyEngine`](crate::engine::key_actor)) and the
+/// **unreachable on this path**: the actor's mailbox holds kameo's default 64
+/// messages, an awaiting `ask` waits for a place in it rather than returning
+/// `MailboxFull` (`OW-R4`), and the
 /// handle sets no `ask` timeout (so no `Timeout` is produced). Collapsing them
 /// to the terminal error is therefore a dead arm, not a misclassification of a
-/// live transient. **Reversion clause:** if PR 2c+ introduces a bounded mailbox
-/// or an ask-timeout, that arm becomes reachable and must split into its own
+/// live transient. **Reversion clause:** if a caller sends without waiting or
+/// an ask-timeout arrives, that arm becomes reachable and must split into its own
 /// *retryable* `StakeEngineError` variant rather than collapse here.
 fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> StakeEngineError {
     match err {
@@ -528,4 +627,16 @@ fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> StakeEngineErr
         | SendError::MailboxFull(_)
         | SendError::Timeout(_) => StakeEngineError::StakeActorUnavailable,
     }
+}
+
+/// A handler's own refusal, or `stopped` when the actor did not answer.
+fn refusal<M, E>(err: SendError<M, E>, stopped: impl FnOnce() -> E) -> E {
+    match err {
+        SendError::HandlerError(e) => e,
+        _ => stopped(),
+    }
+}
+
+fn stake_actor_stopped() -> StakeError {
+    StakeError::Engine(StakeEngineError::StakeActorUnavailable.to_string())
 }

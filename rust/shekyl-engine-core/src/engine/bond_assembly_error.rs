@@ -103,38 +103,6 @@ pub(crate) enum BondAssemblyError {
     )]
     FundingInputsRequired,
 
-    /// A live pending post already exists for this persona. JoinMarket-only
-    /// at genesis: one live post per persona (§3.5); the caller waits for the
-    /// pending post to confirm or fail before re-assembling.
-    #[error("a pending bond post already exists for this persona; one live post per persona")]
-    PendingPostExists,
-
-    /// This post's funding inputs are no longer selectable, for either of the
-    /// two reasons the seal-time re-check can find:
-    ///
-    /// - a concurrent **claim or drain** now reserves one of them
-    ///   (`SealAdmission::InputRaced`); or
-    /// - a reservation was **released** between the pre-assembly snapshot and
-    ///   the seal (`SealAdmission::Stale`), so the set this assembly selected
-    ///   against no longer describes the wallet — the released record may have
-    ///   confirmed and spent an input this post still believes is fundable.
-    ///
-    /// Both refuse **before** sealing, so no doomed record is left behind, and
-    /// both take the same remedy: retry against a current snapshot. One variant
-    /// because one remedy; the message names both causes because naming only
-    /// one sends a caller looking for a collision that may not exist.
-    #[error(
-        "this post's funding inputs are no longer current — another live record \
-         holds one, or a reservation was released mid-assembly; retry"
-    )]
-    InputRaced,
-
-    /// The post's seal was saved, but the save was not confirmed on disk,
-    /// so the seal was removed: nothing will be sent, and the stake is
-    /// retried once the save's cause is fixed (Rick, 2026-11-19).
-    #[error("the bond post was not sealed: {0}")]
-    SealNotSaved(#[source] crate::engine::error::PersistenceError),
-
     /// The curve-tree / ledger anchoring procedure could not produce a
     /// submittable [`ReferenceBlock`](shekyl_curve_tree::ReferenceBlock)
     /// (tree too far behind, ingest missing, ledger hash missing, chain too

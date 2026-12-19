@@ -591,6 +591,14 @@ wallet_rpc_error_codes! {
     /// things is missing, and `data.height` the block that ends it. Nothing
     /// was written.
     StakeNothingToBond = -29550 => "STAKE_NOTHING_TO_BOND",
+    /// `unstake`: the stake has not been funded yet, so there is nothing to
+    /// withdraw. `stake_cancel` ends it (`MARKET_STAKE_ENTRY.md` SL-D11).
+    StakeNotFunded = -29551 => "STAKE_NOT_FUNDED",
+    /// `stake_cancel` and `stake_confirm`: the stake has been funded.
+    /// `unstake` withdraws it.
+    StakeAlreadyFunded = -29552 => "STAKE_ALREADY_FUNDED",
+    /// `stake_cancel` and `stake_confirm`: no stake waits to be funded.
+    StakeNoneOpen = -29553 => "STAKE_NONE_OPEN",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1302,6 +1310,18 @@ pub enum WalletRpcError {
     #[error("there is nothing to stake on yet: {0}. Nothing was sent")]
     StakeNothingToBond(NothingToBond),
 
+    /// `unstake` (`-29551`): the stake is still gathering its shards.
+    #[error("the stake has not been funded yet; cancel it with stake_cancel")]
+    StakeNotFunded,
+
+    /// `stake_cancel` and `stake_confirm` (`-29552`): too late for either.
+    #[error("the stake has been funded; withdraw it with unstake")]
+    StakeAlreadyFunded,
+
+    /// `stake_cancel` and `stake_confirm` (`-29553`): nothing to act on.
+    #[error("no stake is waiting to be funded")]
+    StakeNoneOpen,
+
     /// `stake` (`-29506`): posture `support_complete_tree` was requested
     /// without `acknowledge_non_earning_unbounded`.
     ///
@@ -1771,6 +1791,9 @@ impl WalletRpcError {
             Self::ShardNotFinal { .. } => WalletRpcErrorCode::ShardNotFinal,
             Self::ShardNoHolder { .. } => WalletRpcErrorCode::ShardNoHolder,
             Self::StakeNothingToBond(_) => WalletRpcErrorCode::StakeNothingToBond,
+            Self::StakeNotFunded => WalletRpcErrorCode::StakeNotFunded,
+            Self::StakeAlreadyFunded => WalletRpcErrorCode::StakeAlreadyFunded,
+            Self::StakeNoneOpen => WalletRpcErrorCode::StakeNoneOpen,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
@@ -3078,6 +3101,7 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
+            E::NotFunded => Self::StakeNotFunded,
             // A withdrawal waits for the wallet's first scanned block: the
             // shared not-synced refusal, the stake and send paths' code.
             E::NotSynced => Self::WalletNotSynced,
@@ -3309,6 +3333,18 @@ impl From<PendingTxError> for WalletRpcError {
     }
 }
 
+/// The answer for a refused `stake_cancel` or `stake_confirm`.
+impl From<shekyl_engine_core::OpenStakeError> for WalletRpcError {
+    fn from(error: shekyl_engine_core::OpenStakeError) -> Self {
+        use shekyl_engine_core::OpenStakeError as E;
+        match error {
+            E::NoneOpen => Self::StakeNoneOpen,
+            E::AlreadyFunded => Self::StakeAlreadyFunded,
+            E::Stake(e) => e.into(),
+        }
+    }
+}
+
 /// The answer for a refused `stake`, the one mapping every front end uses
 /// (the wallet RPC and the desktop wallet), so each refusal answers the
 /// same code wherever it is made.
@@ -3327,10 +3363,6 @@ impl From<StakeError> for WalletRpcError {
             // Building the funding is an ordinary transfer build: its
             // refusals answer the send path's codes (funds, fee, sync).
             E::FundingBuild(e) => e.into(),
-            // The daemon refused the funding, or it could not be sent: the
-            // submit's own code. The plan ended unfunded (SV-Q2), so a
-            // later `stake` takes the next slot.
-            E::FundingNotSent(e) => e.into(),
             // Category-only on the wire: the overflow's Display carries the
             // stake and its cover, which never leave the wallet's own log.
             E::RngSourceFailed(e) => {
@@ -4206,6 +4238,7 @@ mod tests {
             (E::NothingStaked.into(), -29514),
             (E::BondConfirming.into(), -29515),
             (E::ExitInProgress.into(), -29516),
+            (E::NotFunded.into(), -29551),
             (E::NotSynced.into(), -29110),
         ];
         for (err, code) in &cases {

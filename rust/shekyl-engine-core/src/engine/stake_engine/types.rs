@@ -696,11 +696,6 @@ pub(crate) enum StakeEngineError {
     )]
     RngDegeneracy,
 
-    /// The daemon named its own remedy while the bond was being read.
-    /// Nothing was persisted.
-    #[error("{0}")]
-    Daemon(shekyl_rpc_client::DaemonFault),
-
     /// The [`PersonaHandle`] and [`PersistedBondTicket`](crate::engine::stake_persist::PersistedBondTicket) passed to [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost)
     /// name different persona slots. A ticket witnesses the durable persist for a
     /// *specific* slot; it cannot authorize a bond operation for any other slot.
@@ -893,6 +888,9 @@ pub(crate) struct StakeEngineArgs {
     /// The id of the network the personas are on; the spends the engine
     /// assembles sign under it (`NETWORK_IDENTITY.md` NI-Q4).
     pub network: shekyl_network::NetworkId,
+    /// Where the actor publishes how far an open stake is. The handle holds
+    /// the reading end.
+    pub progress: tokio::sync::watch::Sender<Option<super::open_stake::StakeProgress>>,
     /// GF-7 measurement-hook observer (`ARCHIVAL_BOND_2C_GF7_HOOKS.md` §3) —
     /// **injected**, `ScanSchedule`-discipline: no hardwired sink. Every
     /// production construction path injects [`shekyl_standoff::gf7::NoOpObserver`]; only the sim

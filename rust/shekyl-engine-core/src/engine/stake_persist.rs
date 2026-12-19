@@ -5,7 +5,7 @@
 
 //! Persist-before-use for archival bond records — the [`PersistedBondTicket`]
 //! typestate (typed contract #1, `ARCHIVAL_BOND_CONSTRUCTION.md` §10.2) and its
-//! sole producer [`Engine::persist_bond_record`].
+//! sole producer [`record_bond`].
 //!
 //! # Why a typestate, not a discipline
 //!
@@ -21,7 +21,7 @@
 //!
 //! A two-line sign/persist reordering is invisible in review and catastrophic
 //! in effect, so the ordering is lifted into the type system rather than left as
-//! a comment: [`Engine::persist_bond_record`] returns a [`PersistedBondTicket`],
+//! a comment: [`record_bond`] returns a [`PersistedBondTicket`],
 //! and 2c-2b's `plan_bond_post(ticket: PersistedBondTicket, ..)` *consumes* it. With
 //! no other constructor, "sign before persist" has no expressible form — there
 //! is no ticket to pass.
@@ -29,7 +29,7 @@
 //! # Why the ticket witnesses durability
 //!
 //! The only way to obtain a [`PersistedBondTicket`] is to call
-//! [`Engine::persist_bond_record`], whose body goes through
+//! [`record_bond`], whose body goes through
 //! [`PersistenceEngine::save_state`] → `shekyl-engine-file`'s `atomic_write_file`
 //! (`tmp → fsync → rename → fsync(parent)`). The ticket therefore witnesses a
 //! **durable, crash-atomic** commit, not merely an in-memory mutation — the
@@ -47,15 +47,19 @@ use shekyl_types::PCanonicalId;
 
 use super::pscan::reconcile::{PReconcileSet, ReconcileVerdict};
 
+use super::dispatch_durability::{require_confirmed, restore_unless_saved, LedgerCommit};
 use super::error::PersistenceError;
 use super::stake_engine::PSlot;
-use super::traits::PersistenceEngine;
-use super::{Engine, EngineSignerKind, LocalLedger};
+use super::LocalLedger;
+#[cfg(any(test, feature = "test-helpers"))]
+use super::{
+    dispatch_durability::EngineLedgerCommit, traits::PersistenceEngine, Engine, EngineSignerKind,
+};
 
 /// Proof that an archival bond's per-persona live-bond record was **durably
 /// persisted** for a specific persona slot (typed contract #1).
 ///
-/// Minted only by [`Engine::persist_bond_record`] after a successful
+/// Minted only by [`record_bond`] after a successful
 /// crash-atomic `save_state`; the field is module-private and there is no other
 /// constructor, so a ticket cannot exist without the durable commit having
 /// happened. Consumed **by value** by 2c-2b's `plan_bond_post`, so one persist
@@ -83,7 +87,7 @@ impl PersistedBondTicket {
 
     /// The ticket for signing a plan at its due block
     /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3): the request's
-    /// [`Engine::persist_bond_record`] already committed `p_slot` durably and
+    /// [`record_bond`] already committed `p_slot` durably and
     /// consumed its ticket to plan, so the witness at due is that durable
     /// record itself. `bonded` is the ledger's `bonded_slots`; `None` when
     /// `p_slot` is not in it, so a ticket still cannot exist without the
@@ -99,25 +103,21 @@ impl PersistedBondTicket {
     }
 
     /// Test-only ticket constructor for negative-control tests that need a
-    /// ticket without going through the real `Engine::persist_bond_record`
+    /// ticket without going through the real [`record_bond`]
     /// path (e.g. slot-mismatch tests that need a ticket for a specific slot
     /// that was never actually persisted).
     ///
     /// **Must not be used in production paths.** The name is intentionally
     /// awkward to prevent accidental use: a legitimate caller always goes
-    /// through `persist_bond_record`.
+    /// through `record_bond`.
     #[cfg(test)]
     pub(crate) fn __test_only_forge(p_slot: PSlot) -> Self {
         Self { p_slot }
     }
 }
 
-// `D: DaemonEngine` / `L = LocalLedger` / `R = LocalRefresh` specialization
-// mirrors `Engine::close` (see `lifecycle.rs`): the persist path acquires a
-// `LocalLedger` write guard to mutate the `StakingBlock`, then a read guard to
-// hand `&WalletLedger` to `save_state`, exactly as `close` does for the final
-// flush. The trait surface does not yet expose a borrowed-state mutation
-// accessor (Stage 4 design space).
+/// [`record_bond`] for a test or a test harness that holds an engine.
+#[cfg(any(test, feature = "test-helpers"))]
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -127,76 +127,92 @@ impl<
         F: PersistenceEngine,
     > Engine<S, D, LocalLedger, E, super::LocalRefresh, P, F>
 {
-    /// Durably commit the live-bond record for persona `slot`, returning the
-    /// [`PersistedBondTicket`] that 2c-2b's `plan_bond_post` consumes.
-    ///
-    /// Records `slot` in [`StakingBlock::bonded_slots`] (idempotent — a repeat
-    /// of an already-recorded slot is a no-op on the set), flips
-    /// `staking_enabled` on (a wallet that holds a bond *must* re-derive that
-    /// persona at the next `assemble()`, which `staking_enabled` gates), and
-    /// advances the persona cursor to the scan-reconciled monotone value
-    /// ([`StakingBlock::monotone_current_slot_from_record`]) so the persisted
-    /// cursor never sits at or below a bonded slot — the privacy guard against
-    /// re-activating a rotated-past persona.
-    ///
-    /// The mutation and the save run under one write guard
-    /// ([`Engine::save_or_rollback`]: `save_state` borrows the guarded
-    /// `WalletLedger`, so no second lock is taken). On `Ok`, the record is
-    /// durably on disk (`atomic_write_file`), so the returned ticket
-    /// witnesses a crash-atomic commit.
-    ///
-    /// # Errors
-    ///
-    /// [`PersistenceError`] if the durable `save_state` fails; in that case **no
-    /// ticket is produced**, so the caller cannot proceed to sign, and the
-    /// in-memory record is restored under the same guard, so no later save
-    /// writes it — persist failure fails the operation closed, never open.
     pub(crate) fn persist_bond_record(
         &self,
         slot: PSlot,
     ) -> Result<PersistedBondTicket, PersistenceError> {
-        // Mutate the staking block and save under one write guard
-        // (`save_or_rollback`, the `abandon_tx` shape): `save_state` takes
-        // `&WalletLedger`, so no second lock is taken, and no refresh merge
-        // can interleave between the record and its save.
-        let mut guard = self.ledger.write();
-        let staking: &mut StakingBlock = &mut guard.ledger.staking;
-        let before = (
-            staking.staking_enabled,
-            staking.bonded_slots.clone(),
-            staking.p_slot,
-        );
-        staking.staking_enabled = true;
-        let index = slot.index();
-        if !staking.bonded_slots.contains(&index) {
-            staking.bonded_slots.push(index);
-        }
-        // Monotone-forward: cursor never at/below an observed bonded slot.
-        staking.p_slot = staking.monotone_current_slot_from_record();
-
-        // Durable, crash-atomic write — the property the ticket witnesses.
-        // A failed save restores the record under the same guard (A19
-        // audit): without the undo the unsaved slot stayed in memory and
-        // the next unrelated save wrote a bond record no bond was signed
-        // for.
-        let durability = self.save_or_rollback(&mut guard, |state| {
-            let staking = &mut state.ledger.staking;
-            (
-                staking.staking_enabled,
-                staking.bonded_slots,
-                staking.p_slot,
-            ) = before;
-        })?;
-        drop(guard);
-        // The ticket authorizes signing, and the signed post is broadcast.
-        // An unconfirmed save keeps the applied record and mints
-        // nothing; a retry saves again.
-        super::dispatch_durability::require_confirmed(durability)?;
-
-        Ok(PersistedBondTicket { p_slot: slot })
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
+        record_bond(&self.ledger, &commit, slot)
     }
 }
 
+/// Durably commit the live-bond record for persona `slot`, returning the
+/// [`PersistedBondTicket`] that 2c-2b's `plan_bond_post` consumes.
+///
+/// Records `slot` in [`StakingBlock::bonded_slots`] (idempotent — a repeat
+/// of an already-recorded slot is a no-op on the set), flips
+/// `staking_enabled` on (a wallet that holds a bond *must* re-derive that
+/// persona at the next `assemble()`, which `staking_enabled` gates), and
+/// advances the persona cursor to the scan-reconciled monotone value
+/// ([`StakingBlock::monotone_current_slot_from_record`]) so the persisted
+/// cursor never sits at or below a bonded slot — the privacy guard against
+/// re-activating a rotated-past persona.
+///
+/// The mutation and the save run under one write guard
+/// (the save borrows the guarded `WalletLedger`, so no second lock is
+/// taken). On `Ok`, the record is
+/// durably on disk (`atomic_write_file`), so the returned ticket
+/// witnesses a crash-atomic commit.
+///
+/// It takes the ledger and the save seam, not the engine: the stake engine's
+/// handler records the bond without the engine's lock
+/// (`MARKET_STAKE_ENTRY.md` SL-D11).
+///
+/// # Errors
+///
+/// [`PersistenceError`] if the durable `save_state` fails; in that case **no
+/// ticket is produced**, so the caller cannot proceed to sign, and the
+/// in-memory record is restored under the same guard, so no later save
+/// writes it — persist failure fails the operation closed, never open.
+pub(crate) fn record_bond<C: LedgerCommit>(
+    ledger: &LocalLedger,
+    commit: &C,
+    slot: PSlot,
+) -> Result<PersistedBondTicket, PersistenceError> {
+    // Mutate the staking block and save under one write guard
+    // (the `save_or_rollback` shape): the save takes `&WalletLedger`, so no
+    // second lock is taken, and no refresh merge can interleave between the
+    // record and its save.
+    let mut guard = ledger.write();
+    let staking: &mut StakingBlock = &mut guard.ledger.staking;
+    let before = (
+        staking.staking_enabled,
+        staking.bonded_slots.clone(),
+        staking.p_slot,
+    );
+    staking.staking_enabled = true;
+    let index = slot.index();
+    if !staking.bonded_slots.contains(&index) {
+        staking.bonded_slots.push(index);
+    }
+    // Monotone-forward: cursor never at/below an observed bonded slot.
+    staking.p_slot = staking.monotone_current_slot_from_record();
+
+    // Durable, crash-atomic write — the property the ticket witnesses.
+    // A failed save restores the record under the same guard (A19
+    // audit): without the undo the unsaved slot stayed in memory and
+    // the next unrelated save wrote a bond record no bond was signed
+    // for.
+    let saved = commit.commit(&guard.ledger);
+    let durability = restore_unless_saved(saved, || {
+        let staking = &mut guard.ledger.staking;
+        (
+            staking.staking_enabled,
+            staking.bonded_slots,
+            staking.p_slot,
+        ) = before;
+    })?;
+    drop(guard);
+    // The ticket authorizes signing, and the signed post is broadcast.
+    // An unconfirmed save keeps the applied record and mints
+    // nothing; a retry saves again.
+    require_confirmed(durability)?;
+
+    Ok(PersistedBondTicket { p_slot: slot })
+}
+
+/// [`record_stop`] for a test that holds an engine.
+#[cfg(test)]
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -207,30 +223,40 @@ impl<
         F: PersistenceEngine,
     > Engine<S, D, LocalLedger, E, R, P, F>
 {
-    /// Durably record that persona `slot` is stopped
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q5): its onion never comes up again, at
-    /// this open or any later one. The save comes before the host is shut
-    /// down, so a crash between the two leaves the onion down at reopen.
-    /// Recording a slot already stopped saves again, so a retry after an
-    /// unconfirmed save can confirm it.
-    ///
-    /// # Errors
-    ///
-    /// [`PersistenceError`] if the save fails or is not confirmed, and the
-    /// caller does not shut the host down: a stop that is not on disk is not
-    /// a stop. A failed save removes a new stop from memory again.
     pub(crate) fn persist_stop(&self, slot: PSlot) -> Result<(), PersistenceError> {
-        let mut guard = self.ledger.write();
-        let index = slot.index();
-        let added = guard.ledger.staking.stopped_slots.insert(index);
-        let durability = self.save_or_rollback(&mut guard, |state| {
-            if added {
-                state.ledger.staking.stopped_slots.remove(&index);
-            }
-        })?;
-        drop(guard);
-        super::dispatch_durability::require_confirmed(durability)
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
+        record_stop(&self.ledger, &commit, slot)
     }
+}
+
+/// Durably record that persona `slot` is stopped
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q5): its onion never comes up again, at
+/// this open or any later one. The save comes before the host is shut
+/// down, so a crash between the two leaves the onion down at reopen.
+/// Recording a slot already stopped saves again, so a retry after an
+/// unconfirmed save can confirm it.
+///
+/// # Errors
+///
+/// [`PersistenceError`] if the save fails or is not confirmed, and the
+/// caller does not shut the host down: a stop that is not on disk is not
+/// a stop. A failed save removes a new stop from memory again.
+pub(crate) fn record_stop<C: LedgerCommit>(
+    ledger: &LocalLedger,
+    commit: &C,
+    slot: PSlot,
+) -> Result<(), PersistenceError> {
+    let mut guard = ledger.write();
+    let index = slot.index();
+    let added = guard.ledger.staking.stopped_slots.insert(index);
+    let saved = commit.commit(&guard.ledger);
+    let durability = restore_unless_saved(saved, || {
+        if added {
+            guard.ledger.staking.stopped_slots.remove(&index);
+        }
+    })?;
+    drop(guard);
+    require_confirmed(durability)
 }
 
 /// What one open-time phantom sweep did (SP-R0 **arm #3**).

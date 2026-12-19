@@ -68,7 +68,7 @@ fn sweepable_from(record: &FundingPlace, reorg_depth: BlockCount) -> BlockHeight
 }
 
 /// The plan's due count on the daemon-claimed count clock (BD-Q2):
-/// `max(a + 1 + draw, requested_at)`, where `a` is the latest
+/// `max(a + 1 + draw, planned_at)`, where `a` is the latest
 /// [`sweepable_from`] over the reserved funding, and no earlier than the end
 /// of the gap after another persona's stop, if the plan took one
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the later of the two anchors.
@@ -93,7 +93,7 @@ pub(crate) fn plan_due(
     }
     let anchor = anchor?;
     let anchored = ChainCount::with_tip(anchor)?.saturating_add(plan.draw);
-    let due = anchored.max(plan.requested_at);
+    let due = anchored.max(plan.planned_at);
     let due = match plan.entry_gap {
         Some(EntryGap::Until(gap_end)) => due.max(gap_end),
         Some(EntryGap::AwaitingDrop) | None => due,
@@ -200,13 +200,13 @@ mod tests {
         r
     }
 
-    fn plan(gindexes: &[u64], draw: u64, requested_at: u64) -> PendingBondPlan {
+    fn plan(gindexes: &[u64], draw: u64, planned_at: u64) -> PendingBondPlan {
         PendingBondPlan {
             p_slot: PSlot::from_raw(0),
             persona: PCanonicalId::from_bytes([1; 32]),
             posture: PlannedPosture::SupportCompleteTree,
             draw: BlockCount::from_raw(draw),
-            requested_at: ChainCount::from_raw(requested_at),
+            planned_at: ChainCount::from_raw(planned_at),
             funding_tx: shekyl_types::TxHash::from_bytes([0xFE; 32]),
             funding_gindexes: gindexes
                 .iter()

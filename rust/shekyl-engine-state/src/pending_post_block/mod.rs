@@ -49,6 +49,9 @@ pub use plan::{
     PlanWait, PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
 
+mod unfunded;
+pub use unfunded::{UnfundedEnding, UnfundedStake};
+
 /// Schema version of the durable pending-post block. **v13** gives every
 /// record its end date and every ending a durable outcome
 /// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, WR-Q3, WR-Q4; the amendment of
@@ -148,8 +151,13 @@ pub use plan::{
 /// (`MARKET_STAKE_ENTRY.md` SL-D17): [`PendingBondPlan`] gains `admission`,
 /// the first count its join is admissible at and the fresh draw taken from
 /// it. A v19 file is refused.
+/// **v21** saves a stake before it is funded (`MARKET_STAKE_ENTRY.md`
+/// SL-D11): the block gains `unfunded`, the one stake whose shards are being
+/// gathered, and [`OutcomeKind`] gains `Cancelled`, `Ungathered` and
+/// `BalanceShort`, the ways it ends with nothing set aside. A v20 file is
+/// refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 20;
+pub const PENDING_POST_VERSION: u32 = 21;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the
@@ -573,6 +581,9 @@ pub struct PendingPostBlock {
     /// unpersisted counter would reset to zero on each load and never refuse
     /// anything.
     generation: u64,
+    /// The stake whose shards are being gathered, with nothing funded yet
+    /// (v21). One per wallet.
+    unfunded: Option<UnfundedStake>,
     /// The live planned stakes, not yet signed (v15). A persona holds at
     /// most one plan or one post, never both: signing replaces the plan
     /// with the post in one mutation.
@@ -613,6 +624,7 @@ impl std::fmt::Debug for PendingPostBlock {
             // strictly more telling than the in-flight count the doc names.
             // The field is kept so a reader can see the guard exists.
             .field("generation", &"<redacted release count>")
+            .field("unfunded", &"<redacted unfunded-stake>")
             .field("plans", &"<redacted pending-plans>")
             .field("ended_plans", &"<redacted ended-plans>")
             .field("posts", &"<redacted pending-posts>")
@@ -636,6 +648,7 @@ impl PendingPostBlock {
         Self {
             version: PENDING_POST_VERSION,
             generation: 0,
+            unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
             posts: Vec::new(),
@@ -674,8 +687,8 @@ impl PendingPostBlock {
         self.stake_stages().map(StakeStage::p_slot).collect()
     }
 
-    /// Whether `persona` already has a live stake record of any stage — the
-    /// `PendingPostExists` refusal predicate. A persona plans once: a plan,
+    /// Whether `persona` already has a live stake record of any stage. A
+    /// persona plans once: a plan,
     /// its post and its ending are the same persona's one stake.
     pub fn has_live_post_for(&self, persona: &PCanonicalId) -> bool {
         self.stake_stage(persona).is_some()
@@ -760,8 +773,7 @@ impl PendingPostBlock {
     }
 
     /// Append a pending post. Refuses (returns `false`, block unchanged) if
-    /// the persona already has a live post — the caller surfaces this as its
-    /// typed `PendingPostExists` error.
+    /// the persona already has a live post.
     #[must_use]
     /// **Test seeding only** (`#[cfg(test)]`), like its two siblings.
     ///
@@ -1736,6 +1748,7 @@ mod tests {
         let wrong = PendingPostBlock {
             version: PENDING_POST_VERSION + 1,
             generation: 0,
+            unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
             posts: Vec::new(),
@@ -1787,6 +1800,7 @@ mod tests {
         let v1 = PendingPostBlock {
             version: 1,
             generation: 0,
+            unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
             posts: Vec::new(),

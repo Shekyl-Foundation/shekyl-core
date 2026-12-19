@@ -27,7 +27,7 @@
 //! - `staking.staking_enabled`, `p_slot`, `bonded_slots`, **and the bond
 //!   watch's `persona_id_cache` / `bond_sightings`**. `bonded_slots` is a
 //!   durable bond record whose writers are all *additive from real
-//!   evidence*: [`Engine::persist_bond_record`](super::Engine) at
+//!   evidence*: `stake_persist::record_bond` at
 //!   bond-commit time, and — since the SA-R-6 bond watch — the scan merge,
 //!   which **adopts** a slot when it observes that slot's bond post
 //!   on-chain (`merge::adopt_bond_sightings`; positive evidence only, so

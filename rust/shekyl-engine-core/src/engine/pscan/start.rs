@@ -79,6 +79,8 @@ use super::dispatch::{
 };
 use super::pending_store::OpenCover;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
+use crate::engine::dispatch_durability::EngineLedgerCommit;
+use crate::engine::pending_post_gate::PendingPostGate;
 use crate::engine::sealing_keys::StateWrapKey;
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::traits::{
@@ -245,6 +247,21 @@ pub(crate) struct SealedFiles {
 }
 
 impl SealedFiles {
+    /// The pending-post block behind the wallet's one write `gate`. Each call
+    /// builds its own stateless store over the same file; the shared gate is
+    /// what serializes the writers.
+    pub(crate) fn pending_store(
+        &self,
+        gate: Arc<PendingPostGate>,
+    ) -> PendingPostStore<WalletFilePendingSealStore> {
+        PendingPostStore::new(WalletFilePendingSealStore(self.clone()), gate)
+    }
+
+    /// The ledger's save seam over this file.
+    pub(crate) fn ledger_commit(&self) -> EngineLedgerCommit<'_, WalletFile> {
+        EngineLedgerCommit::new(&self.file, &self.key)
+    }
+
     /// Run `f`, synchronous file work, over the file and its key.
     fn run<T>(&self, f: impl FnOnce(&WalletFile, &[u8; 32]) -> T) -> T {
         run_blocking_io(|| f(&self.file, self.key.as_bytes()))
@@ -359,6 +376,13 @@ where
     Engine<S, D, L, E, R, P, WalletFile>: Send + Sync,
 {
     let files = engine.read().await.sealed_files();
+    load_pscan_state(files).await
+}
+
+/// [`load_pscan_state_for_engine`] for a holder of the file and its key.
+pub(crate) async fn load_pscan_state(
+    files: SealedFiles,
+) -> Result<Option<PScanState>, WalletFilePScanStoreError> {
     WalletFilePScanStore(files).load().await
 }
 
@@ -496,10 +520,7 @@ where
     /// builds its own stateless store over the same file; the shared gate is
     /// what serializes the writers.
     pub(crate) fn pending_store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
-        PendingPostStore::new(
-            WalletFilePendingSealStore(self.sealed_files()),
-            self.pending_gate.clone(),
-        )
+        self.sealed_files().pending_store(self.pending_gate.clone())
     }
 
     /// Start the firewalled P-scan **iff this wallet is a staker** — the lifecycle
