@@ -124,6 +124,7 @@ fn flow_cost(
     a: usize,
     ap: &AgentParams,
     pseudonyms: usize,
+    egress: Option<f64>,
     pp: &ParticipationParams,
 ) -> FlowCost {
     let mut shards = 0.0;
@@ -142,7 +143,7 @@ fn flow_cost(
             operating_per_shard,
         } => (
             capital_rate * committed_bond_capital(world, a, ap),
-            shards * operating_per_shard,
+            egress.unwrap_or(shards * operating_per_shard),
         ),
         CarryShape::FlatPerBond(per_bond) => (0.0, bonded * per_bond),
     };
@@ -237,8 +238,15 @@ pub fn process_exits(
             // Fiat flow cost (P2): the fiat burden in token terms rises as the price
             // falls; the capital carry does not (P11).
             let net = eval.rewards[a]
-                - flow_cost(world, a, ap, eval.pseudonyms[a], pp)
-                    .in_tokens(flow_cost_fiat, token_price);
+                - flow_cost(
+                    world,
+                    a,
+                    ap,
+                    eval.pseudonyms[a],
+                    eval.egress_by_actor.as_ref().map(|costs| costs[a]),
+                    pp,
+                )
+                .in_tokens(flow_cost_fiat, token_price);
             let apr = net / committed;
             apr < world.actors[a].reservation * reservation_mult + reservation_add
         };
@@ -418,15 +426,18 @@ mod tests {
             operating_per_shard: 0.002,
         };
         let bond = committed_bond_capital(&world, 0, &ap);
-        let cost = flow_cost(&world, 0, &ap, 2, &pp);
+        let cost = flow_cost(&world, 0, &ap, 2, None, &pp);
         assert_eq!(cost.tokens, 0.015 * bond);
+        let settled = flow_cost(&world, 0, &ap, 2, Some(0.019), &pp);
+        assert_eq!(settled.tokens, cost.tokens);
+        assert_eq!(settled.fiat, 2.0 * ap.storage_unit_cost + 0.019 + 0.05);
         let expenses = 2.0 * ap.storage_unit_cost + 2.0 * 0.002 + 0.05;
         assert_eq!(cost.fiat, expenses);
         assert_eq!(cost.in_tokens(true, price), 0.015 * bond + expenses / price);
         assert_eq!(cost.in_tokens(false, price), 0.015 * bond + expenses);
 
         ap.carry = CarryShape::FlatPerBond(0.03);
-        let cost = flow_cost(&world, 0, &ap, 2, &pp);
+        let cost = flow_cost(&world, 0, &ap, 2, None, &pp);
         assert_eq!(cost.tokens, 0.0);
         let registered = 2.0 * ap.storage_unit_cost + 2.0 * 0.03 + 0.05;
         assert_eq!(cost.in_tokens(true, price), registered / price);

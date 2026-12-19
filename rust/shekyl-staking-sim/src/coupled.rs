@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 #[path = "coupled_domains.rs"]
 mod domains;
+mod serving;
 
 const TABLE: &[u8] = include_bytes!("../../shekyl-economics-sim/tests/fixtures/eup3_purse.json");
 const DIGEST: &str = include_str!("../../shekyl-economics-sim/tests/fixtures/eup3_purse.sha256");
@@ -42,6 +43,8 @@ const SEEDS: [u64; 3] = [0x5EED_1234, 0x1111_1111, 0x2222_2222];
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Market {
+    serving: serving::Mode,
+    organic: u8,
     bond: MarketBond,
     entry: EntryPolicy,
     timing: Timing,
@@ -228,6 +231,7 @@ pub(crate) fn entry_price(
 // A fixed stratum spacing and one random within-stratum offset preserve
 // proportional calendar-band sampling as fractional new shards arrive.
 pub(crate) struct Observer<'a> {
+    pub(crate) service: serving::Service,
     y: &'a Snapshot,
     market: Market,
     initial_posts: Option<usize>,
@@ -249,8 +253,9 @@ pub(crate) struct Observer<'a> {
     depth_samples: [usize; 5],
 }
 impl<'a> Observer<'a> {
-    fn new(y: &'a Snapshot, diagnostic: bool, market: Market) -> Self {
+    fn new(y: &'a Snapshot, diagnostic: bool, market: Market, service: serving::Service) -> Self {
         Self {
+            service,
             y,
             market,
             initial_posts: None,
@@ -334,10 +339,12 @@ impl<'a> Observer<'a> {
             // floor posts or fabricated payout history for a pure index.
             let empty = crate::reward::evaluate(world, rp, 1.);
             let mut setup = SplitMix64::new(cfg.seed ^ u64::from_le_bytes(*b"ABSstart"));
+            let mut ap = cfg.agent_params();
+            self.service.quote(&mut ap, 0);
             crate::agent::run_epoch(
                 world,
                 entry_price(world, rp, &empty),
-                &cfg.agent_params(),
+                &ap,
                 cfg.age_weight,
                 &mut setup,
             );
@@ -418,6 +425,7 @@ impl<'a> Observer<'a> {
 
 #[derive(Serialize)]
 struct Read {
+    service: Option<serving::Report>,
     seed: u64,
     start_full: bool,
     initial_posts: Option<usize>,
@@ -489,15 +497,11 @@ fn population(
     c.capital_rich_capital = capital as f64 * BOND_FLOOR;
     c.storage_rich_capital = c.capital_rich_capital;
     let total = y.per_shard() * cost_fraction;
-    // L19i's paid-egress face: one storage charge and three reads
-    // together cost the grid value. The observed 80:1 mix is conditional.
-    let bytes = SHARD_LENGTH.to_raw() as f64;
-    let store_per_byte = total / (81. * bytes);
-    let egress_per_byte = 80. * store_per_byte / COUNTED_DRAWS as f64;
-    c.storage_unit_cost = store_per_byte * bytes;
+    let prices = serving::Prices::new(total);
+    c.storage_unit_cost = prices.storage();
     c.carry = Some(CarryShape::Split {
         capital_rate: BASELINE_CAPITAL_CARRY_RATE,
-        operating_per_shard: egress_per_byte * bytes * COUNTED_DRAWS as f64,
+        operating_per_shard: prices.read() * COUNTED_DRAWS as f64,
     });
     c.epochs = 96;
     c.churn_window = 24;
@@ -522,7 +526,19 @@ fn population(
     c.transport_model = diagnostic;
     // The paid-egress production sweep uses immediate serving. The transport
     // sensitivity below runs the same population with a two-epoch fetch.
-    let mut o = Observer::new(y, diagnostic && calibration == Calibration::Shipped, market);
+    let service = serving::Service::new(
+        market.serving,
+        market.organic,
+        prices,
+        y.closed_shards as f64 / c.n_shard as f64,
+        seed,
+    );
+    let mut o = Observer::new(
+        y,
+        diagnostic && calibration == Calibration::Shipped,
+        market,
+        service,
+    );
     let r = run_observed(&c, Some(&mut o));
     let holders = std::array::from_fn(|i| {
         (o.samples[i] > 0).then(|| o.copies[i] as f64 / o.samples[i] as f64)
@@ -545,7 +561,17 @@ fn population(
         o.paid_collateral
     };
     let gross = (paid_collateral > 0.).then(|| epochs_per_year * o.rewards / paid_collateral);
+    let service = o.service.report();
     let net = gross.map(|annual| {
+        let total = match market.serving {
+            serving::Mode::Counted => total,
+            serving::Mode::Issued => {
+                service
+                    .as_ref()
+                    .expect("positive collateral has seats")
+                    .operating_skl_per_pair_epoch
+            }
+        };
         let operating_rate = if shape == MarketBond::Flat {
             total / BOND_FLOOR
         } else {
@@ -564,6 +590,7 @@ fn population(
     let drift =
         (previous.iter().sum::<f64>() / previous.len() as f64 - r.committed_deep_under).abs();
     Read {
+        service,
         seed,
         start_full: full,
         initial_posts: o.initial_posts,
@@ -607,6 +634,7 @@ fn population(
 
 #[derive(Serialize)]
 struct CostPoint {
+    prices: serving::Prices,
     fraction: f64,
     skl: f64,
     reads: Vec<Read>,
@@ -699,6 +727,7 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
                 [iter.clone().fold(1., f64::min), iter.fold(0., f64::max)]
             });
             CostPoint {
+                prices: serving::Prices::new(y.per_shard() * f),
                 fraction: f,
                 skl: y.per_shard() * f,
                 reads,
@@ -737,7 +766,14 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
         floors: k,
         represented_skl,
         represented_supply_fraction: represented_skl / y.supply(),
-        comparisons: if market == Market::default() && k == 32 && fractions.contains(&(1. / 16.)) {
+        comparisons: if market
+            == (Market {
+                serving: market.serving,
+                ..Market::default()
+            })
+            && k == 32
+            && fractions.contains(&(1. / 16.))
+        {
             [
                 Calibration::AbstractPurse,
                 Calibration::FlatAgeWeight,
@@ -765,6 +801,8 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
 
 #[derive(Serialize)]
 struct Report<'a> {
+    serving: serving::Mode,
+    organic_fetches_per_pair_epoch: u8,
     digest: &'a str,
     economy: &'a str,
     zone: &'a str,
@@ -791,6 +829,8 @@ struct Report<'a> {
 fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> String {
     let capital = sweep(y, k, fractions, market);
     let row = Report {
+        serving: market.serving,
+        organic_fetches_per_pair_epoch: market.organic,
         digest: DIGEST.split_whitespace().next().unwrap(),
         economy: &s.economy,
         zone: &s.zone,
@@ -820,7 +860,7 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
 }
 
 pub(crate) const CELL_USAGE: &str =
-    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random]";
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10]";
 
 pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
@@ -850,6 +890,8 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     let mut entry = None;
     let mut timing = None;
     let mut full_start = None;
+    let mut serving = None;
+    let mut organic = None;
     for arg in options {
         if arg.starts_with("--bond=") && bond.is_none() {
             let purse = crate::reward::purse_atomic(y.per_shard() * baseline().n_shard as f64);
@@ -865,6 +907,20 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
             full_start = Some(match arg.as_str() {
                 "--full-start=random" => FullStart::Random,
                 "--full-start=policy" => FullStart::Policy,
+                _ => return Err(CELL_USAGE.into()),
+            });
+        } else if arg.starts_with("--serving=") && serving.is_none() {
+            serving = Some(match arg.as_str() {
+                "--serving=issued" => serving::Mode::Issued,
+                "--serving=counted" => serving::Mode::Counted,
+                _ => return Err(CELL_USAGE.into()),
+            });
+        } else if arg.starts_with("--organic=") && organic.is_none() {
+            organic = Some(match arg.as_str() {
+                "--organic=0" => 0,
+                "--organic=1" => 1,
+                "--organic=3" => 3,
+                "--organic=10" => 10,
                 _ => return Err(CELL_USAGE.into()),
             });
         } else if entry.is_none() {
@@ -886,7 +942,14 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     if entry == EntryPolicy::ValueRanked && (timing.is_some() || full_start.is_some()) {
         return Err("timing and full-start options require a fixed-list entry policy".into());
     }
+    let serving = serving.unwrap_or_default();
+    let organic = organic.unwrap_or_default();
+    if serving == serving::Mode::Counted && organic != 0 {
+        return Err("the three-read control requires zero organic fetches".into());
+    }
     let market = Market {
+        serving,
+        organic,
         bond: bond.unwrap_or_default(),
         entry,
         timing: timing.unwrap_or_default(),
@@ -1007,6 +1070,18 @@ mod tests {
         assert_eq!(reads.len(), 2 * SEEDS.len());
         for read in reads {
             assert_eq!(read.get("new_posts"), Some(&serde_json::Value::Null));
+            let service = &read["service"];
+            assert_eq!(json["serving"], "issued");
+            assert_eq!(json["organic_fetches_per_pair_epoch"], 0);
+            assert!(service["issued_per_pair"].as_f64().unwrap() > COUNTED_DRAWS as f64);
+            assert_eq!(service["operating_skl_per_pair_epoch"], 0.);
+            assert_eq!(
+                service["unpaid_fraction_by_epoch"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                24
+            );
             let young = json["snapshot"]["closed_shards_by_age"][0]
                 .as_u64()
                 .unwrap();
@@ -1027,6 +1102,23 @@ mod tests {
             let mut invalid = args.clone();
             invalid[index] = value.into();
             assert!(selected_report(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn serving_grid_refuses_duplicate_or_ambiguous_loads() {
+        for flags in [
+            ["--organic=3", "--organic=1"],
+            ["--organic=2", "--serving=issued"],
+            ["--serving=counted", "--organic=10"],
+            ["--serving=issued", "--serving=counted"],
+            ["--serving=unknown", "--organic=0"],
+        ] {
+            let mut args = vec!["A-honest", "inherited", "as-built", "1", "10", "0"];
+            args.extend(flags);
+            assert!(
+                selected_report(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err()
+            );
         }
     }
 
@@ -1055,6 +1147,7 @@ mod tests {
             for r in pair {
                 assert_eq!(r["new_posts"], 0);
                 assert_eq!(r["bonded_actors"], 0.);
+                assert_eq!(r.get("service"), Some(&serde_json::Value::Null));
             }
         }
         for invalid in [
