@@ -424,7 +424,7 @@ path (as `sign_bridge` does for transfers).
 `V3_WALLET_DECISION_LOG.md` "P-lane fees").** The debit path (`Release`;
 `HoldingsUpdate` drop was ratified alongside and is REJECTED since 2026-09-20)
 carries fee inputs the same way — every bond post pays
-the standard weight-priced floor fee; there is no fee-less class (gate-4
+the standard tier's rate on its own weight; there is no fee-less class (gate-4
 §3.2 fee note). Three construction rules, all wallet-side:
 
 1. **Typed `P`-space pool.** Fee/funding-input selection on every `P`-lane

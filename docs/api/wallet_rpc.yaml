@@ -189,7 +189,7 @@
 #       CONTRACT PIN (P-lane fee uniformity, ratified 2026-07-19,
 #       V3_WALLET_DECISION_LOG.md "P-lane fees"): both schemas carry NO fee
 #       parameter — no FeePriority, no amount, no cover input. Every P-lane
-#       tx pays the canonical weight-priced floor fee; a user-visible fee
+#       tx pays the standard tier's rate on its own weight; a user-visible fee
 #       control would be a wallet-fingerprint channel in a cleartext field
 #       on P-attributed transactions. (The reservation-era text survives at
 #       the git history of this entry; the gate's four conditions and their
@@ -3976,8 +3976,8 @@ components:
 
     # ── Fees — WI-RPC-1 ──────────────────────────────────────────────
     # Scope: the PRINCIPAL send surface only. The P lane (bond posts,
-    # release, emission claims) pays the canonical weight-priced floor fee
-    # from persona working capital with no tier and no knob (P-lane fee
+    # release, emission claims) pays the standard tier's rate on its own
+    # weight from persona working capital with no knob (P-lane fee
     # uniformity, V3_WALLET_DECISION_LOG.md "P-lane fees", 2026-07-19) —
     # these estimate/priority methods never apply to it.
     EstimateTxSizeAndWeightParams:
@@ -4494,7 +4494,7 @@ components:
       description: >
         Move staking funds back to this wallet's own principal balance.
         `amount` is the ONLY parameter, and that is a contract property,
-        not a first-draft economy: the fee is the canonical P-lane floor
+        not a first-draft economy: the fee is the canonical P-lane fee
         quoted inside the Engine (P-lane fee uniformity CONTRACT PIN — a
         user fee control would be a wallet fingerprint in a cleartext
         field), the destination is engine-pinned to this wallet's primary
@@ -4512,7 +4512,7 @@ components:
             Amount to drain to principal; MUST be greater than zero (a
             zero amount is -32602 at the params boundary — "lower the
             payment" is no remedy for a request that moves nothing). The
-            canonical floor fee is paid FROM the pool on top of this; a
+            canonical P-lane fee is paid FROM the pool on top of this; a
             live persona refuses -29509 rather than dip below the
             exit-fee reserve.
 

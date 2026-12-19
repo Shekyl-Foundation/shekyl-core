@@ -55,7 +55,7 @@
 //! `dispatch_retires` / `RetireOutcome::SkippedFunded`) had **passing
 //! coverage and zero production reach**: emptying a slot requires a drain
 //! of exactly `spendable − fee`, the fee is an internal quote over a live
-//! daemon estimate ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)) — never a parameter, never
+//! daemon estimate ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)) — never a parameter, never
 //! exposed by any RPC read — and `get_drain_balance` is gross-of-fee, so no
 //! user path could construct the zero the gate fires on (the normal exit
 //! arc always leaves outputs on the slot: the bond post's change, then the
@@ -264,7 +264,7 @@ pub enum CollectUnstakedError {
     /// 2-atomic-unit minimum the zero-change two-output split can pay
     /// (T-DS-6). The named dust residual: it stays in `P` (and the funded
     /// retirement gate stays held by it) until further value matures into
-    /// the slot or the fee floor moves. `fee + 1` is still dust: net 1
+    /// the slot or the fee falls. `fee + 1` is still dust: net 1
     /// cannot form the two nonzero outputs a drain-all pays.
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \

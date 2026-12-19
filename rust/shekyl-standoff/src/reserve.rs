@@ -29,7 +29,7 @@ use shekyl_wire::transaction::weight::heaviest_legal_release_weight;
 /// `Release` (`ICD-R10`, ruled 2026-11-23), derived from the wire's weight
 /// model — every legal depth and funding count under the weight limit, the
 /// consensus minimum of outputs, the widest debit and fee varints. A `P`-lane
-/// spend pays the floor rate on its own weight, so no fee reads this; it is
+/// spend pays the standard rate on its own weight, so no fee reads this; it is
 /// the reserve's operand alone.
 pub const EXIT_RESERVE_WEIGHT: usize = heaviest_legal_release_weight();
 
@@ -43,8 +43,13 @@ pub const EXIT_FEE_HEADROOM_RATE: u64 = 600;
 /// (`ICD-R10`; `ARCHIVAL_DRAIN_SEND_FD2.md` DS-4,
 /// `ARCHIVAL_BOND_CONSTRUCTION.md` §7.2).
 ///
-/// A `Release` pays the floor rate on its own weight, so the reserve covers
-/// any exit by pricing the heaviest one, [`EXIT_RESERVE_WEIGHT`]. The product
+/// A `Release` pays the standard rate on its own weight, and the reserve
+/// prices the heaviest one, [`EXIT_RESERVE_WEIGHT`], so it covers any exit
+/// while the standard rate is at or under the headroom rate. On a young chain
+/// the rate is far above it and an exit's fee is more than a whole rung, so
+/// no reserve under the rung covers one, and a persona drained to the reserve
+/// pays its exit from later rewards. `MARKET_STAKE_ENTRY.md` SL-D13 deletes
+/// the reserve with the drain it guards. The product
 /// rounds up to the fee lattice, as every paid fee does. At today's limit
 /// that is `148,388 × 600`, or `89,033,000` atomic.
 ///

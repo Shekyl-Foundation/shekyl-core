@@ -373,7 +373,7 @@ during this round. Its enumeration ("all five bond-post kinds and the
 emission claim") does not name the drain tx, but the drain spends the
 same typed `P`-space pool (cover + claim outputs) the decision governs,
 so three of its consequences bind or plausibly bind the DS-4 assembly:
-(i) the **canonical-floor fee derivation** (no estimator multiplier, no
+(i) the **canonical fee derivation** (one tier for the lane, no
 user knob) should be the drain's fee function too — one fee rule per
 lane; (ii) the **typed `P`-space pool selector** the rider lands is the
 same source-set type the drain selector wants (principal outputs
@@ -398,7 +398,7 @@ pure function of tx shape (input/output counts + curve-tree depth) and the
 daemon rate snapshot, with **no** capital/cover/earnings term. The
 "canonical fee from persona working capital" wording names the *funding
 source* (cover outputs first, then earnings), never the *amount* — the fee
-is the standard weight-priced floor, capital-independent. Verified in the
+is the standard tier's rate on the weight, capital-independent. Verified in the
 landed WI-RPC-1 fee surface (`shekyl-engine-core`
 `tx_fee_model::{predict_weight, converge_fee, fee_from_weight}` and
 `fee_query::{estimate_tx_size_and_weight, quote_fee_tiers}`; wallet-RPC
@@ -674,10 +674,10 @@ composite arm's final leg, all on `shekyl-core`:
   `normalize_shape` plus the public `fee` varint, because the transfer is
   quoted at its own rung. The drain's fee is asserted beside it: it is the
   send path's converged fee for a solo 1-in/2-out spend at its depth at the
-  economy rate, and the economy rate on the drain's own measured weight —
-  every `P`-lane spend pays the floor rate on its own weight (ruled
-  2026-11-23; until then the drain paid that rate on the weight limit, about
-  six times an ordinary transfer's fee, a fingerprint). This discharges
+  standard rate, and the standard rate on the drain's own measured weight.
+  Every `P`-lane spend pays that rate on its own weight
+  ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4), and it is the rate
+  an ordinary send defaults to. This discharges
   the arm's "a real drain tx must exist to diff against a real transfer"
   condition that DS-PR-1 could only stage.
 - **Deferred (named, WI-3 sibling slice).** Retirement wiring — the drain

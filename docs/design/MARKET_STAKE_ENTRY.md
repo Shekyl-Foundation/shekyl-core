@@ -685,18 +685,21 @@ together with SL-D13's retired codes.
 
 - The bond post, the claim, the release and the exit drain pay the
   standard tier's rate on their own weight, not the economy floor's
-  (`p_lane_floor_fee`, `engine/p_lane_fee.rs`). They are sent by the
+  (`P_LANE_TIER`, `engine/p_lane_fee.rs`). They are sent by the
   wallet with nobody watching, so a miner must never skip one and they
   must never back up.
-- It also removes what marked the exit drain by its fee: an ordinary
-  send defaults to the standard tier, and the drain paid the economy
-  floor. The drain is still recognisable by its shape, four inputs (two
+- It also means the exit drain's fee does not mark it: an ordinary send
+  defaults to the standard tier too. The drain is still recognisable by its shape, four inputs (two
   after a full slash). That links nothing: its recipient is a stealth
   address, and the Principal's later spend of that output is hidden by
   the membership proof.
-- Two things follow at the build. SL-D13 sends a claim only when its
-  reward covers its fee, so the higher tier makes a small reward wait
-  longer; and SL-D10's disclosure quotes the post fee at this tier.
+- Three things follow. SL-D13 sends a claim only when its reward covers
+  its fee, so the higher tier makes a small reward wait longer. SL-D10's
+  disclosure quotes the post fee at this tier. And what a stake must
+  carry (`stake_requirement`) includes the post's and the release's fees
+  at this tier. On a young chain those fees are several times the market
+  bond: at the neutral genesis rate a release's fee is about 4 SKL beside
+  a 0.75 SKL bond. The rate falls as the block reward does.
 
 ### RULED 2026-12-16 (Rick) — the alpha.14 cut wipes the testnet
 
