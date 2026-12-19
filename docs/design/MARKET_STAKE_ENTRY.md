@@ -233,7 +233,7 @@ fill reads a shard only if the store lost its body after the gather.
   spends the persona's pair, exactly two coins of its rewards and post
   change, the later of them the backing (`BackingSet::designate_pair`,
   `engine/backing_set.rs`). A persona without exactly two such coins is
-  refused before assembly (`ClaimPairError`), and a coin of any other
+  refused before assembly (`PersonaPairError`), and a coin of any other
   lineage, one sent to the persona's address included, never enters the
   pair. Its outputs are one public reward output carrying the mint less
   the fee, and one change output carrying the pair's sum. The fee comes
@@ -247,9 +247,13 @@ fill reads a shard only if the store lost its body after the gather.
   the vin's rewards to equal the public reward output plus the fee
   (`rust/shekyl-archival-retention/src/emission_verify.rs`).
 - **The release** (`engine/stake_engine/release.rs`) carries the bond
-  vin and at least one ordinary funding spend. `CEN-H21` refuses a bond
-  post of any kind with no spends (`rules/tx.rs`).
-- **The bond post issues exactly two outputs**, both change to the
+  vin and the persona's pair, and pays the persona two outputs holding the
+  bond and both coins, less the fee, which comes from the bond. `CEN-H21`
+  requires exactly two spends and two outputs (`rules/tx.rs`).
+- **The exit drain** (`engine/drain_orchestrator.rs`) spends the release's
+  two outputs, which are the pair by then, after the last claim owed.
+- **The bond post spends one input**, the output its plan's funding paid
+  (`engine/bond_funding_selection.rs`), **and issues exactly two outputs**, both change to the
   persona's base address (`engine/stake_engine/bond_post_assemble.rs`).
   `CEN-H21` requires exactly two on a market or complete-tree post
   (`PERSONA_OUTPUTS`, `rust/shekyl-archival-retention/src/persona_shape.rs`).
@@ -527,9 +531,10 @@ cancel. In every other transaction the spends' pseudo-outputs absorb the
 masks; that is also why the claim spends two coins.
 
 The amendment also removes a fingerprint. Under the spendless release an
-ordinary exit drain spent four inputs and a fully slashed persona's drain,
-with no release to spend, spent two, so anyone could pick out slashed
-exits by input count. Now every exit drain spends exactly two.
+ordinary exit drain spent the release's outputs beside the pair, and a
+fully slashed persona's drain, with no release to spend, spent the pair
+alone, so anyone could pick out slashed exits by input count. Now every
+exit drain spends exactly two.
 
 **Build conditions of the amendment:**
 
@@ -545,10 +550,18 @@ exits by input count. Now every exit drain spends exactly two.
    cannot see which coins a membership proof spends. The release and the
    drain take exactly the persona's claim pair, and a test pins it.
 3. **Unsolicited coins are never spent.** A coin sent to a persona's
-   address is never spent by its post, claim, release or drain: the
-   drain's count is not enforced by consensus, and a third input would
-   mark it. The test sends a coin to the persona before exit; the drain
+   address is never spent by its post, claim, release or drain: neither
+   the post's count nor the drain's is enforced by consensus, and an extra
+   input would mark either. So the post spends exactly its plan's
+   `funding_gindexes`, the one output its funding paid, and refuses by name
+   if that output is gone (Rick, 2026-12-19;
+   [`ARCHIVAL_GF4B_BACKING_LINEAGE.md`](ARCHIVAL_GF4B_BACKING_LINEAGE.md)
+   §3.1). The tests send a coin to the persona before its post, which
+   still spends one funding input, and before its exit, where the drain
    stays at two inputs.
+
+   **A stray coin is never recovered.** Reopening criterion (rule 21): any
+   path that sends value to a persona other than its plan's funding.
 
 **A fully slashed persona exits with no release** (§3.11). It stops its
 service and then makes the exit drain. Slashes are public, so an exit
@@ -850,7 +863,7 @@ together with SL-D13's retired codes.
   recipient is a stealth
   address, and the Principal's later spend of that output is hidden by
   the membership proof.
-- Three things follow. SL-D13 sends a claim only when its reward covers
+- Three things follow. SL-D13 sends a claim only when its reward exceeds
   its fee, so the higher tier makes a small reward wait longer. SL-D10's
   disclosure quotes the post fee at this tier. And what a stake must
   carry (`stake_requirement`) includes the post's and the release's fees
@@ -900,7 +913,7 @@ One line each, with the reason the ruling gave.
 | SL-D12 | The in-flight refusal carrying the live plan's posture and shard set | A refusal is a warning that can be logged, and a bond's shard set in a log beside the wallet's identity ties the Principal to the persona. The refusal says only that a stake is pending; the UI retrieves the details explicitly through `staking_info` (Rick, 2026-12-13) |
 | SL-D13 | A drain the user times while the persona serves | Repeated drains form a cluster |
 | SL-D13 | Claims paying their fee from the persona's coins | The number of fee inputs varies with the persona's coins, which fingerprints it within the claim class. The "destitute corner" would split claims by balance |
-| SL-D13 | A working-capital or exit-fee reserve held by the persona | A claim is only sent when its reward covers its fee, so it never leaves the persona worse off. The release pays from the bond it returns |
+| SL-D13 | A working-capital or exit-fee reserve held by the persona | A claim is only sent when its reward exceeds its fee, so it never leaves the persona worse off. The release pays from the bond it returns |
 | SL-D13 | A gap before the exit drain | It hides nothing about the Principal and delays the user's money |
 | SL-D13 | A release with no spends (the ruling of 2026-12-13) | It cannot balance: with no pseudo-outputs the output masks must cancel, and each comes from its own output's key exchange. It also let slashed exits be told apart by the drain's input count (Rick, 2026-12-18) |
 | SL-D13 | A release with no spends, proving its leftover mask by a signature on the excess | A new wire field, a version bump, a new domain separator and cryptography on the consensus path, to keep a property that cost privacy (Rick, 2026-12-18) |

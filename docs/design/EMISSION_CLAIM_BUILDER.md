@@ -165,7 +165,7 @@ names the landed function it must reuse:
    two is the backing ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
    SL-D13). `reference_height` is derived from the same tip the tx is
    assembled against (item 6); a pair not yet in the tree at it is
-   refused by name (`ClaimPairError::NotYetProvable`).
+   refused by name (`PersonaPairError`).
 4. **Membership proof** — `prove_membership_only` over the selected
    backing output against the reference block's tree root.
 5. **Reward vout, change and spends** — the ordered `RewardCommit` set
@@ -513,7 +513,7 @@ PR).
 | `EmissionReward` scan arm, fail-toward-forbidden | GF-4b §5 item 2 | `pscan_state.rs:89` (`MintLineageOutput`; `:98` `EmissionReward`, `:103` `BondPostChange`, `:109` `ExternalTransfer`); `scan_step.rs:401` `run_dual_extractor`, `:501-511` fail-toward-forbidden default. **`EmissionReward` gained its first production constructor site in PR-3's scan arm** (own emission vin ⇒ vout lineage classification) — the "gains its first constructor site" claim, discharged | Companion piece landed with PR-3 (claim change no longer strands in rung-3) |
 | First-emission backing is `BondPostChange` | GF-4b §5 item 3 | `pscan_state.rs:103` (`BondPostChange` variant) | Integration test (§5) |
 | No `SpentRecordsDurablyPruned` production mint | GF-4b §5 item 4 | `bond_assembly.rs:231` (struct), `:238` (`for_test()` — **sole** constructor, no production mint) | Review confirmation at PR boundary (C-1 must not add one) |
-| Change-split / tx-size bound | GF-4b §5 item 5 | `bond_assembly.rs:311` `sweep_funding_outputs`, `:488` "oldest-first — no early break at required, no expressible subset" (the entire-set consumption the bound must fold/split) | §2 step 5 sizing rule (bound or split; a many-outputs persona cannot build a daemon-rejected oversize tx) |
+| Change-split / tx-size bound | GF-4b §5 item 5 | met by shape: a claim spends the persona's two coins and a post its plan's one output (GF-4b §3.1, SL-D13) | §2 step 5 sizing rule (bound or split; a many-outputs persona cannot build a daemon-rejected oversize tx) |
 | `reference_height` freshness | GF-4b §5 item 6 | `backing_set.rs:96-103` (`spendable_height <= reference_height` filter, applied by the constructor itself) | §2 step 3 (same-tip derivation) |
 | Wire positivity (`reward_amount_plain[i] > 0`) | M1 round 2 (M1-1, wire resiting) | `emission_wire.rs:400` `validate()`, `:440` rejects any `reward_amount_plain[i] == 0` (the zero-row beacon unencodable) | §2 step 1 (share `> 0` is the claimability predicate) + `validate()` at step 7 |
 
@@ -988,6 +988,8 @@ set including the report-cap remainder):
    self-contradictory at `fee == 0` (rule 82). New
    `ClaimFeeInputsRequired` names the actual requirement (pseudoOuts +
    FCMP++ fee-side anchor need ≥ 1 spendable input regardless of fee).
+   *(Superseded 2026-12-13 by `SL-D13`: a claim spends exactly the
+   persona's pair, so there is no fee-input set to be empty.)*
 
 Cleanups, same round: the two-sided reference gate single-sourced as
 `shekyl_curve_tree::two_sided_reference_height` (transfer re-anchor +
@@ -1201,7 +1203,8 @@ outcomes, recorded here because each changed a §8 surface:
    persona* as a side effect of an unrelated request. The e2e's bond
    loop dropped its copied activation dance for the same reason
    (assembly authorizes on the handle alone).
-4. **Taxonomy fixes with structural carriers.** The sweep refuses an
+4. **Taxonomy fixes with structural carriers** (the sweep and its typed
+   refusal were deleted 2026-12-19, GF-4b §3.1). The sweep refuses an
    empty eligible set with the typed `NoSpendableFunding` (never
    `InsufficientFunding{0, req}` — eligible-but-zero-amount records
    are a genuine shortfall with a different remedy, and the claim

@@ -161,6 +161,11 @@ stale confirmed-spent record poisons *every* subsequent post, so
 "assemble goes live without durable pruning" fails to compile. See the
 GF-4b doc §3.1–§3.2 for the recorded argument and reversion clauses.
 
+**UPDATE 2026-12-19 (Rick; GF-4b §3.1 as amended):** the post spends its
+plan's one funding output and no other coin (`plan_funding`), and refuses
+by name if that output is gone. Rules 1 and 3 and the sweep amendment above
+no longer describe the code; rules 2 and 4 do.
+
 ### 3.3 D-A3 — Assembly flow and secret locality
 
 **Decision.** One Engine-side orchestrator + one actor message. The
