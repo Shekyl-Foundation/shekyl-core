@@ -43,6 +43,8 @@ impl From<ProofsError> for WalletRpcError {
                 tracing::info!("proof verification refused: daemon is syncing");
                 WalletRpcError::ProofDaemonSyncing
             }
+            ProofsError::Damaged => WalletRpcError::ProofDamaged,
+            ProofsError::MessageTooLong { .. } => WalletRpcError::InvalidParams(err.to_string()),
             ProofsError::InvalidRecipient => WalletRpcError::InvalidRecipient,
             ProofsError::AmountOverflow => {
                 WalletRpcError::InternalError("proof amount sum overflow".into())
@@ -96,6 +98,14 @@ mod tests {
                 ProofsError::DaemonSyncing,
                 WalletRpcErrorCode::ProofDaemonSyncing,
             ),
+            (ProofsError::Damaged, WalletRpcErrorCode::ProofDamaged),
+            (
+                ProofsError::MessageTooLong {
+                    len: 1025,
+                    max: 1024,
+                },
+                WalletRpcErrorCode::InvalidParams,
+            ),
             (
                 ProofsError::InvalidRecipient,
                 WalletRpcErrorCode::InvalidRecipient,
@@ -134,6 +144,13 @@ mod tests {
         let err = WalletRpcError::from(ProofsError::Key("/home/user/.shekyl/w.wallet".into()));
         assert_eq!(err.message(), "internal error: proof key-engine failure");
         assert!(!err.message().contains("/home"));
+    }
+
+    #[test]
+    fn a_damaged_proof_says_so_with_its_own_code() {
+        let err = WalletRpcError::from(ProofsError::Damaged);
+        assert_eq!(err.code().as_i32(), -29306);
+        assert!(err.message().contains("damaged"), "{}", err.message());
     }
 
     #[test]

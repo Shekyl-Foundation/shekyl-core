@@ -479,7 +479,13 @@ count_pattern() {
 # keeps the one-shot form as its reference (+1); the stream's tests in
 # shekyl-crypto-hash hash under the one-shot once (+1) and open three
 # streams (+3). No domain is added.
-MECH1_EXPECTED=82
+# The armored proofs (Rick, 2026-12-18): 82 -> 81. The armor codec in
+# rust/shekyl-encoding/src/armor.rs is the one site that checksums an armored
+# string, under the caller's domain (+1): shekyl/msg-sig-ck-v1 and the two new
+# rows, shekyl/tx-proof-ck-v1 and shekyl/reserve-proof-ck-v1. The message
+# signature's own checksum site and its test's recomputation go (-2); its
+# tests read the checksum through the armor.
+MECH1_EXPECTED=81
 mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 1 (cSHAKE call sites): found $mech1, pinned $MECH1_EXPECTED." >&2

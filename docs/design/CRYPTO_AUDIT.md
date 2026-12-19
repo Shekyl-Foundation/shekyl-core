@@ -1393,6 +1393,15 @@ test, and `:259`'s statement tail-merged there. Read in the whole function's lis
 `a`, `b`, `bitlen`, the input's length or a constant, ahead of the first byte load; the row carries that
 reason.
 
+**The signer's context check (2026-12-18, #1904).** The armored-proofs change moved message signing's
+encoding into `shekyl-encoding`, and with it x86_64's `shekyl-cli` and `shekyl-wallet-rpc` stopped
+inlining ML-DSA-65's `try_sign_with_rng` into its caller. Standing alone, the function keeps
+`lib.rs:313`'s `ensure!(ctx.len() < 256)`: at its entry, ahead of any key byte, `cmp $0x100` on the
+context's length (a stack argument) and `jae` to the error. Inlined, the constant context folded it
+away. The context is public, and every caller passes a constant one; the verifier's twin is `:414`,
+already a row. The row carries that reason. Read in the release build with line tables of
+`shekyl-cli` at #1904's `ae4744cc46`, the gate's one unclassified line on that head.
+
 **Status: CLOSED with #1610's merge (2026-12-04), after #1609's (CA-7's fix in the prover).** All
 three subjects enforce: the allowlists are `scripts/ci/ct-branch-gate/allowlist-prover.tsv`,
 `allowlist-fips204.tsv` and `allowlist-multiexp.tsv`. It did not wait for CA-7 to

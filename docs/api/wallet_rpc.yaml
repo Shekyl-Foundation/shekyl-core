@@ -820,7 +820,18 @@ info:
   # beside detail. A client that read -29535 as "try again later" for every
   # closed shard must read the two new codes. No refusal names a holder.
   # api_version stays 1.
-  # 0.43.0 (follows 0.42.0): a CompleteTree bond's shard the wallet's node has discarded
+  # 0.43.0: proofs are armored, not Bech32m (Rick, 2026-12-18: a reserve
+  # proof over a few outputs was longer than Bech32m's 1023 characters, so
+  # no wallet could check one). A proof is
+  # <prefix><base64url(payload ‖ checksum)>, the message signature's codec,
+  # with the prefixes shekyltxproof1. and shekylreserveproof1. and a
+  # cSHAKE256 checksum under each kind's domain. -29306 PROOF_DAMAGED is
+  # new: the checksum does not match. The caps are derived from the 1 MiB
+  # request limit: at most 3421 reserve locators (was 4096), and a message
+  # of at most 1024 bytes on all four proof methods (-32602 past it). A
+  # Bech32m proof string is -29300; there is no reader for the old form.
+  # api_version stays 1.
+  # 0.44.0 (follows 0.43.0): a CompleteTree bond's shard the wallet's node has discarded
   # comes back through the node's handoff (the daemon's shard_show,
   # SL-D18), which fetches it from a holder; the fill verifies it against
   # the chain the wallet scanned before writing it. -29539
@@ -832,7 +843,7 @@ info:
   # STAKE_DAEMON_MISMATCH. shard_alarm's refill value discarded becomes
   # unheld (the node had discarded it and nobody holds it); the next pass
   # asks again, as for failed. api_version stays 1.
-  version: 0.43.0
+  version: 0.44.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1225,6 +1236,7 @@ components:
         - -29303   # PROOF_TX_NOT_FOUND
         - -29304   # PROOF_TX_UNCONFIRMED
         - -29305   # PROOF_DAEMON_SYNCING
+        - -29306   # PROOF_DAMAGED
         - -29400   # UNKNOWN_TRANSFER_ID
         # -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
         # whose persona was not yet funded, and stake_in's funding of an
@@ -1856,14 +1868,16 @@ components:
                                           view listener, the daemon-address
                                           to set; null when it has none.
                                           Nothing was dialled
-          -29300 PROOF_MALFORMED          check_*: proof string failed
-                                          Bech32m decode, carried the wrong
-                                          HRP, its wire framing did not
-                                          parse, it exceeds the size caps
-                                          pinned in the Proofs section
-                                          (locator count / decoded payload
-                                          bytes — refused before any daemon
-                                          fetch), or a reserve proof's
+          -29300 PROOF_MALFORMED          check_*: the string is not a
+                                          proof of the kind checked (no
+                                          prefix, or the other kind's), it
+                                          is not canonical base64url, its
+                                          wire framing did not parse, it
+                                          exceeds the size caps pinned in
+                                          the Proofs section (its length,
+                                          before decoding; its locator
+                                          count, before any daemon fetch),
+                                          or a reserve proof's
                                           entries repeat a key image
                                           (duplicate-output inflation —
                                           malformed by construction, see
@@ -1912,6 +1926,14 @@ components:
                                           A transaction whose chain count
                                           sits below the synchronized
                                           reading is -29201, not this code.
+          -29306 PROOF_DAMAGED            check_*: the string has the
+                                          checked kind's prefix and is
+                                          canonical, but its checksum does
+                                          not match: a character changed
+                                          on its way here — copy the proof
+                                          again from its source. Distinct
+                                          from -29300, a string that was
+                                          never a proof
           -29400 UNKNOWN_TRANSFER_ID      get_transfer_by_id: a well-formed
                                           id naming no row (a malformed id
                                           is -32602, not this)
@@ -4658,17 +4680,31 @@ components:
     # an address + the chain; it holds no wallet). Both check methods dial
     # the daemon for on-chain data and never touch tenant wallet state.
     #
-    # Proof strings are Bech32m over the canonical HRPs pinned in
-    # rust/shekyl-encoding (FCMP_PLUS_PLUS.md §"Address encoding" /
-    # "Implementation" — the proof-HRP constant list):
+    # A proof string is armored (rust/shekyl-encoding `armor`, the
+    # message signature's codec): <prefix><base64url(payload ‖ checksum)>,
+    # base64url unpadded and canonical, the checksum the first 4 bytes of
+    # cSHAKE256 under the kind's registered domain. A generated proof is
+    # one line. The wire carries a proof in its canonical form: the prefix
+    # and the base64url, no whitespace. That is the string each kind's
+    # length ceiling counts, and so the string the request budget below
+    # fits. A client reading a proof a person handled (a file, a paste)
+    # takes it through the engine's proof reader (`ProofText`), which
+    # drops ASCII whitespace (space, tab, LF, FF, CR) anywhere, refuses
+    # any other character outside the alphabet, and yields that form. The
+    # server reads a string through the same reader, so a hard-wrapped
+    # proof that fits still checks. Proofs are not Bech32m: its checksum
+    # covers only 1023 characters, and a reserve proof over a few outputs
+    # is longer.
     #
-    #   tx proof       HRP "shekyltxproof"
+    #   tx proof       prefix "shekyltxproof1."
+    #                  checksum domain "shekyl/tx-proof-ck-v1"
     #                  payload: direction[1] ‖ proof_bytes
     #                    direction 0x01 = OUTBOUND (prover = sender),
     #                              0x02 = INBOUND  (prover = recipient);
     #                    proof_bytes = shekyl-proofs tx_proof wire format
     #                    (version-prefixed, Schnorr-sealed)
-    #   reserve proof  HRP "shekylreserveproof"
+    #   reserve proof  prefix "shekylreserveproof1."
+    #                  checksum domain "shekyl/reserve-proof-ck-v1"
     #                  payload: count[u32 LE]
     #                           ‖ (txid[32] ‖ vout_index[u32 LE]) × count
     #                           ‖ proof_bytes
@@ -4676,22 +4712,25 @@ components:
     #                    wallet-less verifier can fetch them; proof_bytes =
     #                    shekyl-proofs reserve_proof wire format
     #
-    #   Size caps (verifier-side resource bound; the VALUES are
-    #   provisional, the EXISTENCE of the bound is the contract-level
-    #   fact): reserve locator count ≤ 4096 (rhymes with
-    #   MAX_HOLDINGS_SHARDS), and decoded proof payload ≤ 1 MiB
-    #   (1,048,576 bytes) for BOTH check methods — a 4096-locator
-    #   reserve proof decodes to 933,961 bytes, so the caps are
-    #   mutually consistent. An over-limit proof is malformed by this
-    #   contract's definition (-29300) and is refused BEFORE any
-    #   daemon fetch: the u32 locator count otherwise admits four
-    #   billion tx fetches against the verifier's daemon off one
-    #   hostile string — a cheap amplification lever.
+    #   A proof of one kind given to the other kind's check is -29300,
+    #   refused by its prefix. A proof whose checksum does not match is
+    #   -29306 PROOF_DAMAGED: the copy changed on its way, and copying it
+    #   again from its source fixes it.
     #
-    # The wallet2-era HRPs ("shekylouttxproof"/"shekylintxproof") are a
-    # divergence from the pinned registry and are deleted with wallet2
-    # (Phase 5); pre-genesis there are no proof strings in the wild to
-    # honor (rule 16 user-absent inversion — no legacy-HRP acceptance).
+    #   Size caps. The largest proof fits the request that carries it to
+    #   a verifier: a check_reserve_proof request with the longest
+    #   address, the longest message (each byte budgeted at its longest
+    #   JSON escape) and the largest reserve proof fits the server's
+    #   1 MiB request limit. The caps are derived from that limit in
+    #   rust/shekyl-engine-core and asserted at compile time: at most
+    #   3421 locators (a payload of 780,061 bytes, a string of 1,040,107
+    #   characters); a tx proof holds at most 16 outputs, a transaction's
+    #   most (a payload of 2,214 bytes). A message is at most 1024 bytes
+    #   of UTF-8, on all four methods (-32602 past it). A string longer
+    #   than its kind's largest is -29300, refused before it is decoded;
+    #   a locator count over the cap is -29300, refused before any daemon
+    #   fetch: the u32 count otherwise admits four billion tx fetches
+    #   against the verifier's daemon off one hostile string.
     #
     # DISCLOSURE SEMANTICS (wargame, verified against the shekyl-proofs
     # wire formats 2026-07-24). A proof string is a deliberate,
@@ -4858,7 +4897,8 @@ components:
           default: ""
           description: >
             Optional challenge text sealed into the proof's Schnorr
-            challenge. The verifier must present the identical string.
+            challenge, at most 1024 bytes of UTF-8 (-32602 past it). The
+            verifier must present the identical string.
 
     GetTxProofResult:
       type: object
@@ -4867,7 +4907,8 @@ components:
         proof:
           type: string
           description: >
-            Bech32m, HRP `shekyltxproof`. A disclosure artifact — see
+            An armored `shekyltxproof1.` string (the section's framing).
+            A disclosure artifact — see
             the DISCLOSURE SEMANTICS block (OUTBOUND strings carry the
             tx key; treat as sensitive, share only with the intended
             verifier).
@@ -4879,7 +4920,7 @@ components:
       type: object
       required: [txid, address, proof]
       description: >
-        WALLET-LESS verification of a `shekyltxproof` string against the
+        WALLET-LESS verification of a `shekyltxproof1.` string against the
         chain. Fetches the tx body from the daemon (-29303 when unknown),
         extracts the per-output on-chain data (output keys, commitments,
         encrypted amounts, hybrid KEM ciphertexts), and verifies the
@@ -4893,7 +4934,10 @@ components:
           description: The address the prover claims the proof binds to.
         proof:
           type: string
-          description: Bech32m `shekyltxproof` string (-29300 on decode/framing failure).
+          description: >
+            A `shekyltxproof1.` string (-29300 when it is not one or its
+            framing does not parse, -29306 when its checksum does not
+            match).
         message:
           type: string
           default: ""
@@ -4981,7 +5025,8 @@ components:
         proof:
           type: string
           description: >
-            Bech32m, HRP `shekylreserveproof`. A disclosure artifact —
+            An armored `shekylreserveproof1.` string (the section's
+            framing). A disclosure artifact —
             see the DISCLOSURE SEMANTICS block (holders learn amounts
             and gain permanent spend-detection on the disclosed
             outputs; prefer amount-bounded proofs).
@@ -4996,10 +5041,10 @@ components:
       type: object
       required: [address, proof]
       description: >
-        WALLET-LESS verification of a `shekylreserveproof` string.
+        WALLET-LESS verification of a `shekylreserveproof1.` string.
         Enforces the section's size caps BEFORE any daemon traffic
-        (locator count ≤ 4096, decoded payload ≤ 1 MiB — over-limit is
-        -29300), then fetches every locator-named tx from the daemon
+        (the string's length before it is decoded, then a locator count
+        of at most 3421 — over either is -29300), then fetches every locator-named tx from the daemon
         (-29303 when any is unknown), extracts the named outputs'
         on-chain data, verifies the
         proof's per-output DLEQ content and spend-key signature against
@@ -5023,7 +5068,10 @@ components:
           description: The prover's address (carries the spend pubkey the proof signs under).
         proof:
           type: string
-          description: Bech32m `shekylreserveproof` string (-29300 on decode/framing failure).
+          description: >
+            A `shekylreserveproof1.` string (-29300 when it is not one or
+            its framing does not parse, -29306 when its checksum does not
+            match).
         message:
           type: string
           default: ""
@@ -5136,9 +5184,10 @@ components:
         signature:
           type: string
           description: >
-            The armored `shekylmsgsig1.` string. Decode tolerates
-            embedded whitespace (mail clients wrap 21.7 KB lines) but is
-            otherwise canonical-strict.
+            The armored `shekylmsgsig1.` string. Decode drops ASCII
+            whitespace anywhere (mail clients wrap 21.7 KB lines), the
+            armor's one whitespace rule, and is otherwise
+            canonical-strict.
 
     VerifyMessageResult:
       type: object

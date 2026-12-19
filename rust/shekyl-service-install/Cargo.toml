@@ -34,6 +34,8 @@ shekyl-daemon-config = { path = "../shekyl-daemon-config" }
 # tests/config_in_network_folder.rs: a configuration file in a network's
 # folder, opened as that network's service through a token restricted to
 # its SID (`restricted`, behind `test-utils`), and the refusal's code.
+# tests/networks_apart.rs: another network's service writing a network's
+# directory and its subkey (`ScratchKey`, behind `test-utils`).
 shekyl-options = { path = "../shekyl-options" }
 shekyl-win-sec = { path = "../shekyl-win-sec", features = ["test-utils"] }
 

@@ -29,7 +29,7 @@ pub struct Plan {
 
 /// Where `{version_full}`, `{release_name}` and `{is_release}` come from.
 ///
-/// A bool cannot stand in for a version the plan has not read: [`Shown`]
+/// A bool cannot stand in for a version the plan has not read: [`VersionFill::Shown`]
 /// leaves the three placeholders as written.
 #[derive(Debug, Default)]
 pub enum VersionFill {
@@ -371,7 +371,7 @@ mod tests {
             target_dir: PathBuf::from("/r/rust/target"),
             version: VersionFill::Resolved(Identity {
                 full: "3.1.0-842d36361".to_owned(),
-                release_name: "Shekyl NG".to_owned(),
+                release_name: "Shekyl".to_owned(),
                 is_release: false,
             }),
             macos: Some(MacosMinimum {

@@ -21,7 +21,9 @@ use shekyl_types::{
 };
 use shekyl_wire::block::MAX_BLOCK_BLOB_SIZE;
 use shekyl_wire::transaction::{MAX_TX_SIZE, UNLOCK_TIME_BLOCK_SENTINEL};
-use shekyl_wire::{BlockHeader, Ct, CtBase, Input, Output, SkeletonTx, Transaction, TxPrefix};
+use shekyl_wire::{
+    BlockHeader, Ct, CtBase, Input, Output, SkeletonTx, Transaction, TxBodyKind, TxPrefix,
+};
 
 /// A skeleton over `unprunable` with null operands: what the daemon serves
 /// for a spend whose prunable region and `pqc_auths` are both empty, which
@@ -305,10 +307,11 @@ fn bind_skeleton_round_trips_and_rejects_trailing() {
 #[test]
 fn bind_skeleton_rejects_coinbase_shaped() {
     // A block's `tx` and `tx_list` carry only non-miner txs (the coinbase is
-    // embedded in the block's bytes and parsed there). A coinbase served here — whether a clean
-    // `[gen] + Null` coinbase or the non-canonical `gen + Fcmp` mix — must be
-    // rejected, never fed to the scanner (it would otherwise carry a cleartext
-    // `gen` reward output the wallet has no business ingesting from this path).
+    // embedded in the block's bytes and parsed there). A coinbase served here
+    // — whether a clean `[gen] + Null` coinbase or the `gen + Fcmp` mix, which
+    // is no kind of body — does not bind to the listed-transaction type, so it
+    // never reaches the scanner (it would otherwise carry a cleartext `gen`
+    // reward output the wallet has no business ingesting from this path).
     let real_coinbase = Transaction {
         prefix: TxPrefix {
             unlock_time: TxPrefix::NO_UNLOCK_TIME,
@@ -326,15 +329,19 @@ fn bind_skeleton_rejects_coinbase_shaped() {
             commitments: vec![[2u8; 32]],
         }),
     };
-    // A valid coinbase passes the context-free validator, then is_coinbase rejects it.
+    // A valid coinbase passes the context-free validator and binds as a
+    // coinbase, which is not a listed transaction.
     assert!(real_coinbase.validate_context_free_pruned().is_ok());
-    assert!(matches!(
-        bind_own(&skeleton(&real_coinbase.serialize())),
-        Err(RpcError::InvalidNode(_))
-    ));
+    let err = bind_skeleton(&skeleton(&real_coinbase.serialize()), real_coinbase.hash())
+        .expect_err("a coinbase under its own id is still not a listed transaction");
+    assert!(
+        matches!(err, RpcError::InvalidNode(_)) && format!("{err}").contains("not a listed"),
+        "refused as a coinbase, not as a mismatch: {err}"
+    );
 
-    // The non-canonical `gen + Fcmp` mix is rejected by the validator itself
-    // (a coinbase must carry a Null ct, §2.5).
+    // The `gen + Fcmp` mix has no kind (a coinbase must carry a Null ct,
+    // §2.5), so it has no identity to bind to: the daemon served a body no
+    // chain holds.
     let gen_fcmp = Transaction {
         prefix: TxPrefix {
             unlock_time: TxPrefix::NO_UNLOCK_TIME,
@@ -361,7 +368,7 @@ fn bind_skeleton_rejects_coinbase_shaped() {
     assert!(gen_fcmp.validate_context_free_pruned().is_err());
     assert!(matches!(
         bind_own(&skeleton(&gen_fcmp.serialize())),
-        Err(RpcError::InvalidTransaction(_))
+        Err(RpcError::InvalidNode(_))
     ));
 }
 
@@ -732,10 +739,12 @@ fn a_carrying_skeleton_served_without_its_third_operand_does_not_bind() {
 }
 
 /// The reverse: a `pqc_auth_hash` for a prefix that carries none is
-/// refused outright (`SkeletonTx::parse`), ahead of the mixer that would
-/// otherwise silently drop it and hash the body 3-part. The prefix here is
-/// an FCMP++ body whose first input is `gen` — the one non-null shape the
-/// mixer reads as 3-part (a null body is refused earlier, as no skeleton).
+/// refused outright, ahead of the mixer that would otherwise silently drop
+/// it and hash the body 3-part. The prefix here is an FCMP++ body whose
+/// first input is `gen` — the one non-null shape the mixer reads as
+/// 3-part. Chain sync reads such a skeleton's identity
+/// ([`SkeletonTx::txid`]) and meets the arity refusal; the wallet's
+/// binding refuses the body before that, as no kind of transaction.
 #[test]
 fn a_third_operand_for_a_prefix_that_carries_none_is_refused() {
     let mut gen_first = pruned_spend_tx(0);
@@ -749,11 +758,17 @@ fn a_third_operand_for_a_prefix_that_carries_none_is_refused() {
         pqc_auth_hash: Some(PqcAuthHash::from_bytes([0x33; 32])),
         ..served
     };
-    let err = bind_skeleton(&upgraded, id)
+    let err = upgraded
+        .txid()
         .expect_err("a third operand the prefix cannot carry is refused");
     assert!(
         format!("{err}").contains("carries none"),
-        "refused by the arity check, not the shape gate: {err}"
+        "refused by the arity check: {err}"
+    );
+    let err = bind_skeleton(&upgraded, id).expect_err("a gen-first spend has no kind");
+    assert!(
+        format!("{err}").contains("sole input"),
+        "refused by its kind: {err}"
     );
 }
 
@@ -808,4 +823,79 @@ fn parse_block_blob_rejects_timestamp_form_coinbase() {
         parse_block_blob(&block.serialize(), 5),
         Err(RpcError::InvalidNode(_))
     ));
+}
+
+/// **A proof's coinbase binds by its own bytes** (#1904's live reserve
+/// proof: a miner's reserve is its coinbase outputs). A coinbase served
+/// under `tx_list` binds to the txid its bytes hash to, whatever operands
+/// the daemon put beside it, and to no other; a mismatched label is
+/// refused before the bytes are read; a spend still binds as a skeleton;
+/// and the block path's skeleton binding still refuses the coinbase. Red
+/// edit: make `BoundBody::bind` mix the served operands whatever the kind,
+/// and the coinbase is refused as not a skeleton.
+#[test]
+fn a_proofs_coinbase_binds_by_its_own_bytes() {
+    let coinbase = Transaction {
+        prefix: TxPrefix {
+            unlock_time: TxPrefix::NO_UNLOCK_TIME,
+            inputs: vec![Input::Gen(7)],
+            outputs: vec![Output {
+                amount: 0,
+                key: [1u8; 32],
+                view_tag: 0,
+            }],
+            extra: conforming_coinbase_extra(1),
+        },
+        ct: Ct::Null(CtBase {
+            enc_amounts: vec![[0u8; 9]],
+            enc_labels: vec![[0u8; 9]],
+            commitments: vec![[2u8; 32]],
+        }),
+    };
+    let txid = coinbase.hash();
+    // The operands a daemon serves beside it are not part of its identity.
+    let mut entry = block_tx(txid, coinbase.serialize());
+    entry.prunable_hash = Asked::Present(HashHex::from_bytes([9u8; 32]));
+    entry.archival_size = Asked::Present(Size(77));
+    let served = Served::try_from(&entry).expect("operands present");
+    let bound = bind_proof_tx(txid, &served).expect("the coinbase binds");
+    assert_eq!(bound.txid(), txid);
+    assert_eq!(bound.kind(), TxBodyKind::Coinbase);
+
+    // Another id: refused on the label, and on the bytes under a matching
+    // label.
+    let mut other = txid.to_bytes();
+    other[0] ^= 0x01;
+    let other = TxHash::from_bytes(other);
+    assert!(matches!(
+        bind_proof_tx(other, &served),
+        Err(RpcError::InvalidNode(_))
+    ));
+    let relabelled = block_tx(other, coinbase.serialize());
+    assert!(matches!(
+        bind_proof_tx(
+            other,
+            &Served::try_from(&relabelled).expect("operands present")
+        ),
+        Err(RpcError::InvalidNode(_))
+    ));
+
+    // The block path's binding still refuses it.
+    assert!(bind_served(txid, &served).is_err());
+
+    // A spend still binds as a skeleton.
+    let spend = full_spend_tx();
+    let (skeleton, spend_id) = served_skeleton(&spend);
+    let mut spend_entry = block_tx(spend_id, skeleton.unprunable.clone());
+    spend_entry.prunable_hash =
+        Asked::Present(HashHex::from_bytes(skeleton.prunable_hash.to_bytes()));
+    spend_entry.pqc_auth_hash = Asked::Present(Nullable(
+        skeleton
+            .pqc_auth_hash
+            .map(|hash| HashHex::from_bytes(hash.to_bytes())),
+    ));
+    spend_entry.archival_size = Asked::Present(Size(skeleton.archival_len.to_raw()));
+    let bound = bind_proof_tx(spend_id, &Served::try_from(&spend_entry).expect("operands"))
+        .expect("a spend binds as a skeleton");
+    assert_eq!(bound.txid(), spend_id);
 }

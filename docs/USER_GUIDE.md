@@ -742,14 +742,21 @@ wallet.)
 ### Transaction verification and proofs
 
 Prove to a third party that a payment was made. A multi-word `[message]`
-binds into the proof; the verifier must supply the identical string:
+binds into the proof; the verifier must supply the identical string.
+
+A proof lives in a file. `prove` writes it to the absolute `<path>` you
+name, readable by your account alone, and refuses a path that already
+exists; `check` reads it from one. Send the file to the verifier. No
+proof is printed or typed, and a line that puts a proof where the path
+goes is not kept in command history. A reserve proof can run to about a
+million characters, and it discloses what it proves to whoever holds it.
 
 | Command | Description |
 |---------|-------------|
-| `prove payment <txid> <address> [message]` | Prove a payment to `<address>` (sent or received; open wallet required) |
-| `check payment <txid> <address> <proof> [message]` | Verify a tx proof (no wallet needed) |
-| `prove reserve [amount] [message]` | Prove unspent reserve (omit the amount to prove the full balance) |
-| `check reserve <address> <proof> [message]` | Verify a reserve proof (no wallet needed) |
+| `prove payment <txid> <address> <path> [message]` | Prove a payment to `<address>` (sent or received; open wallet required) |
+| `check payment <txid> <address> <path> [message]` | Verify a tx proof (no wallet needed) |
+| `prove reserve [amount] <path> [message]` | Prove unspent reserve (omit the amount to prove the full balance) |
+| `check reserve <address> <path> [message]` | Verify a reserve proof (no wallet needed) |
 
 There is no `get_tx_key` / `check_tx_key`: the raw per-tx key is a bearer
 credential over the whole transaction, so its export is rejected in the
