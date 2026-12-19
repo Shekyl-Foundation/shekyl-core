@@ -1,0 +1,1 @@
+- **The release is named Shekyl.** The build identity's release name was "Shekyl NG"; `cargo xtask` now passes "Shekyl", so `--version` and `--help` name the project as everything else does.

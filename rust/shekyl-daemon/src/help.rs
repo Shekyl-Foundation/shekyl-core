@@ -28,7 +28,7 @@ mod tests {
 
     #[test]
     fn help_lists_every_public_row_and_no_hidden_one() {
-        let text = render(&TABLE, "shekyld", "Shekyl NG", "3.1.0-test");
+        let text = render(&TABLE, "shekyld", "Shekyl", "3.1.0-test");
         assert!(text.contains("--log-level <value>"));
         assert!(text.contains("[default: warn]"));
         assert!(text.contains("--network <value>") && text.contains("(command line only)"));

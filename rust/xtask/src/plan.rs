@@ -371,7 +371,7 @@ mod tests {
             target_dir: PathBuf::from("/r/rust/target"),
             version: VersionFill::Resolved(Identity {
                 full: "3.1.0-842d36361".to_owned(),
-                release_name: "Shekyl NG".to_owned(),
+                release_name: "Shekyl".to_owned(),
                 is_release: false,
             }),
             macos: Some(MacosMinimum {
