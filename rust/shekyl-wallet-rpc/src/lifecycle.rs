@@ -640,6 +640,23 @@ pub(crate) fn make_daemon(
     Ok(DaemonClient::verifying(rpc, DaemonExpectation { network }))
 }
 
+/// Close the engine of an open that was aborted after its tasks stopped.
+///
+/// Its owners share the wallet file, so dropping the engine would leave the
+/// file locked until the last of them had stopped on its own, and an open
+/// tried again at once would be refused. Nothing is written: the wallet was
+/// never recorded as open.
+async fn release_aborted(shared: SharedEngine) {
+    StakeFacade::pause_stake(&shared).await;
+    match Arc::try_unwrap(shared) {
+        Ok(lock) => lock.into_inner().release().await,
+        Err(_still_held) => tracing::error!(
+            "a wallet whose open was aborted is still held by a task; its file stays \
+             locked until that task ends"
+        ),
+    }
+}
+
 /// Wrap a freshly opened / created engine in its shared arc — via
 /// [`Engine::into_shared`], which spawns the cadence driver as a structural
 /// consequence of the wrap (`ENGINE_CADENCE_DRIVER.md` §1) — and, for a
@@ -679,6 +696,7 @@ async fn wrap_and_start_tasks(
             // open must take it down *and await it*, for the same reason the
             // serving-abort path below awaits the P-scan.
             cadence.shutdown().await;
+            release_aborted(shared).await;
             return Err(e.into());
         }
     };
@@ -717,6 +735,7 @@ async fn wrap_and_start_tasks(
                 "a staker's serving host could not be started; aborting the open \
                  (fail-closed — holdings that are not served accrue misses toward a slash)"
             );
+            release_aborted(shared).await;
             return Err(e.into());
         }
     }
@@ -1392,6 +1411,42 @@ mod tests {
             .await
             .expect("close shuts the P-scan task down and succeeds (shutdown wiring)");
         assert_pscan(&tenants, false, "close clears the parked handle").await;
+    }
+
+    /// An open aborted after the engine was built frees the wallet file before
+    /// it answers, so trying again meets the same refusal and not a wallet
+    /// that is in use. Red edit: drop the engine without releasing it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_aborted_open_leaves_the_wallet_file_free() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        let wallet = json!({"name": "staker", "password": "pw"});
+        create_wallet(&tenants, &wallet, fast_kdf())
+            .await
+            .expect("create");
+        {
+            let shared = crate::tenant::require_open_engine(&tenants)
+                .await
+                .expect("open after create");
+            let engine = shared.read().await;
+            make_staker_for_test(&engine, 3).expect("a staker");
+        }
+        close_wallet(&tenants, &json!({})).await.expect("close");
+        std::fs::write(dir.path().join("staker.wallet.pscan"), b"not a scan file")
+            .expect("damage the scan file");
+
+        let mut refusals = Vec::new();
+        for _ in 0..4 {
+            let refused = open_wallet(&tenants, &wallet)
+                .await
+                .expect_err("a staker does not open without its scan");
+            assert_ne!(refused.code(), WalletRpcErrorCode::WalletLockedElsewhere);
+            refusals.push(format!("{refused:?}"));
+        }
+        assert!(
+            refusals.iter().all(|refusal| *refusal == refusals[0]),
+            "{refusals:?}"
+        );
     }
 
     /// The `stake` handler end-to-end: the full SA-R1-a intent dance runs

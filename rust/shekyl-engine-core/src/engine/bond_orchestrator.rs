@@ -34,7 +34,7 @@ use super::bond_assembly::{
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::market_stake::{
-    InvalidShardChoice, NothingToBond, PreparedStake, ShardNotReady, StakeRequest,
+    balance_funds, InvalidShardChoice, NothingToBond, PreparedStake, ShardNotReady, StakeRequest,
 };
 use super::p_lane_fee::{
     p_lane_estimates, stake_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
@@ -619,7 +619,7 @@ where
     /// owed drain refuses, the slot must be the monotone cursor, the request
     /// must come to a set of shards that can be bonded, the amount must
     /// carry that set's bond and its fees at today's rate, and the balance
-    /// must not be plainly short of it. The stake engine then owns the stake
+    /// must cover it with the most padding it can draw. The stake engine then owns the stake
     /// until it is funded or ends
     /// ([`open_stake`](super::stake_engine)).
     ///
@@ -684,19 +684,13 @@ where
             holdings,
             posture,
             amount,
+            funding_fee,
             admissible_from,
         } = Self::prepare_stake(&services.daemon, &services.curve_tree, request).await?;
 
-        // A balance that could not cover this even once all of it can be
-        // spent refuses now: the owner is here to hear it, and no shard is
-        // fetched for a stake that cannot be funded.
-        let balance = services.ledger.balance().balance();
-        if balance < amount {
-            return Err(StakeError::FundingBuild(SendError::InsufficientFunds {
-                needed: amount.to_raw(),
-                available: balance.to_raw(),
-            }));
-        }
+        // The whole balance, spendable yet or not: what cannot be spent yet
+        // will be by the time the shards are here.
+        balance_funds(services.ledger.balance().balance(), amount, funding_fee)?;
 
         stake
             .request_stake(RequestStake {

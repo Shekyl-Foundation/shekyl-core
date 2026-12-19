@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use shekyl_units::AtomicUnits;
 use shekyl_wallet_rpc::WalletRpcErrorCode;
 
 use super::{exchange_over, wire, Dial, RpcError, Wait};
@@ -38,9 +39,32 @@ const PROGRESS_UNREAD: &str =
 pub(super) fn failure_text(stopped: bool, context: &str, err: &RpcError) -> String {
     if stopped && err.code() == Some(wire(WalletRpcErrorCode::RefreshCancelled)) {
         STOPPED_AT_REQUEST.to_owned()
+    } else if let Some((required, shortfall)) = funds_short(err) {
+        format!(
+            "{context}: {err}. It needs {required} SKL in all, {shortfall} SKL more than is \
+             available."
+        )
     } else {
         format!("{context}: {err}")
     }
+}
+
+/// What a `-29101` needs and how far the balance falls short, when it says.
+fn funds_short(err: &RpcError) -> Option<(String, String)> {
+    let RpcError::Rpc {
+        data: Some(data), ..
+    } = err
+    else {
+        return None;
+    };
+    if err.code() != Some(wire(WalletRpcErrorCode::InsufficientFunds)) {
+        return None;
+    }
+    let skl = |name: &str| {
+        let atomic = data.get(name)?.as_str()?.parse().ok()?;
+        Some(AtomicUnits::from_raw(atomic).to_skl_string())
+    };
+    Some((skl("required")?, skl("shortfall")?))
 }
 
 /// Say the wallet's progress on standard error until `done` closes: every

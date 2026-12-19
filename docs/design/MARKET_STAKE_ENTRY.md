@@ -478,13 +478,22 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   and a sender waits for a place when it is full. Nothing a handler waits
   on waits on the stake engine.
 - **The longest step** (`OW-R2`) is the funding: its proof, its confirmed
-  saves and its submit. A serving persona's receipt signatures wait behind
-  it. Its time on the floor device is measured before the alpha.14 cut.
+  saves and its submit. On the floor device the proof alone takes 6.05 s
+  for two inputs (`BENCHMARK_ALIGNMENT.md` BA-I98), and it is made again at
+  most `FUNDING_REBINDS` times if the chain reorganizes under the submit.
+  A serving persona's receipt signatures wait behind it, and a fetch gives
+  up after 30 s without progress. The whole step is timed on the floor
+  device with the keys package (`OWNERSHIP_ROUND.md` OW-R5), before the
+  alpha.14 cut.
 - **An approval is the session's and is not saved.** It covers the amount
   the owner saw. A stake that has come to need more, because fees rose, is
   not funded: it reads `ready_to_fund` until its owner agrees to the new
   amount. A stake taken up at a later open gathers, and then waits the same
   way.
+- **The balance is checked at the request too:** it must cover the amount,
+  the most padding that can be drawn, and the least fee the funding can
+  pay. A stake saved on less would gather every shard and then end for want
+  of money.
 - **Endings.** Nobody holds a shard it owes: `ungathered`. The balance no
   longer covers it: `balance_short`. The owner ended it: `cancelled`.
   Nothing was set aside in any of the three, so nothing returns.

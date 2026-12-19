@@ -29,7 +29,9 @@
 //!
 //! **The longest step** (`OW-R2`) is [`StakeGathered`] when it funds: it
 //! builds the funding's proof and submits it, and every other message waits
-//! meanwhile, the receipt signatures of a serving persona among them.
+//! meanwhile, the receipt signatures of a serving persona among them. The
+//! proof alone takes 6.05 s for two inputs on the floor device
+//! (`BENCHMARK_ALIGNMENT.md` BA-I98).
 
 use std::sync::Arc;
 

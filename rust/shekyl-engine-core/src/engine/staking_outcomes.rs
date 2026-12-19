@@ -193,7 +193,7 @@ impl InFlightState {
                     .filter(|shards| shards.held < shards.owed)
                     .map(|shards| {
                         format!(
-                            "{} of {} pieces of the archive are on this computer.",
+                            "{} of {} shards are on this computer.",
                             shards.held, shards.owed
                         )
                     });
@@ -261,16 +261,16 @@ fn gather_wait(wait: GatherWait) -> &'static str {
                  on when that one stops."
             }
             PlanWait::ShardUnavailable => {
-                "Your node could not get a piece of the archive this stake must keep: none \
-                 of the stakers who hold it answered. It is asked for again."
+                "Your node could not get a shard this stake must keep: none of the \
+                 stakers who hold it answered. It is asked for again."
             }
             PlanWait::ShardFetchBusy => {
-                "Your node is busy fetching another piece of the archive. The stake goes on \
-                 once that fetch is done."
+                "Your node is busy fetching another shard. The stake goes on once that fetch \
+                 is done."
             }
             PlanWait::NodeTorOff => {
-                "Your node runs without Tor, so it cannot get the pieces of the archive it no \
-                 longer keeps. Turn Tor on for your node."
+                "Your node runs without Tor, so it cannot get the shards it no longer \
+                 keeps. Turn Tor on for your node."
             }
         },
     }
@@ -301,8 +301,8 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              come back to this wallet."
         }
         PlanWait::StoreFailed => {
-            "Your stake is due, but the archive data it must keep could not be written to \
-             disk. Check free space; if this lasts too long, the stake stops and its funds \
+            "Your stake is due, but a shard it must keep could not be written to disk. \
+             Check free space; if this lasts too long, the stake stops and its funds \
              come back to this wallet."
         }
         PlanWait::AssemblyFailed => {
@@ -315,17 +315,17 @@ fn plan_wait(wait: PlanWait) -> &'static str {
              wallet. Only one is served at a time, so this one starts when that one stops."
         }
         PlanWait::ShardUnavailable => {
-            "Your stake is due, but your node could not get a piece of the archive it must \
-             keep: none of the stakers who hold it answered. It is retried; if this lasts too \
+            "Your stake is due, but your node could not get a shard it must keep: \
+             none of the stakers who hold it answered. It is retried; if this lasts too \
              long, the stake stops and its funds come back to this wallet."
         }
         PlanWait::ShardFetchBusy => {
-            "Your stake is due, and your node is busy fetching another piece of the archive. \
-             It is sent once that fetch is done."
+            "Your stake is due, and your node is busy fetching another shard. It \
+             is sent once that fetch is done."
         }
         PlanWait::NodeTorOff => {
-            "Your stake is due, but your node runs without Tor, so it cannot get the pieces \
-             of the archive it no longer keeps. Turn Tor on for your node; if this lasts too \
+            "Your stake is due, but your node runs without Tor, so it cannot get the \
+             shards it no longer keeps. Turn Tor on for your node; if this lasts too \
              long, the stake stops and its funds come back to this wallet."
         }
     }
@@ -420,8 +420,8 @@ impl ReportedOutcome {
             ),
             OutcomeKind::Unbondable => (
                 format!(
-                    "This {} could not be made: your node no longer holds the archive \
-                     data it would have to keep. Nothing was sent, and its funds are \
+                    "This {} could not be made: your node no longer holds a shard \
+                     it would have to keep. Nothing was sent, and its funds are \
                      being returned to this wallet.",
                     noun(self.kind)
                 ),
@@ -454,8 +454,8 @@ impl ReportedOutcome {
             ),
             OutcomeKind::Ungathered => (
                 format!(
-                    "This {} could not be made: nobody could be found who still holds part \
-                     of the archive it would have to keep. Nothing was set aside for it.",
+                    "This {} could not be made: nobody could be found who still holds \
+                     a shard it would have to keep. Nothing was set aside for it.",
                     noun(self.kind)
                 ),
                 false,

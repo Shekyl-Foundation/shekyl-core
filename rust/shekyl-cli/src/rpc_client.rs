@@ -1004,6 +1004,26 @@ mod tests {
         );
     }
 
+    /// A balance that falls short says by how much, from the refusal's data;
+    /// one that gives no figures is shown as it came. Red edit: show the
+    /// message alone.
+    #[test]
+    fn a_short_balance_says_how_much_is_missing() {
+        let refused = |data| RpcError::Rpc {
+            code: -29101,
+            message: "insufficient funds".into(),
+            data,
+        };
+        let short = refused(Some(
+            json!({ "required": "9000000000", "shortfall": "1000000" }),
+        ));
+        let said = sync_wait::failure_text(false, "Failed to save the stake", &short);
+        assert!(said.contains("9.000000000 SKL in all"), "{said}");
+        assert!(said.contains("0.001000000 SKL more"), "{said}");
+        let bare = sync_wait::failure_text(false, "Failed", &refused(None));
+        assert_eq!(bare, "Failed: insufficient funds (code -29101)");
+    }
+
     /// The line claims a save only when the close succeeded. Red edit: one
     /// sentence for every [`WalletClose`].
     #[test]

@@ -35,7 +35,7 @@ use shekyl_units::AtomicUnits;
 use super::bond_assembly::{BondAssemblyError, FundingSelection};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::pending::FeePriority;
-use super::tx_fee_model::{InputCount, OutputCount, ProofLayers, Signer, SpendShape};
+use super::tx_fee_model::{converge_fee, InputCount, OutputCount, ProofLayers, Signer, SpendShape};
 
 /// The fee tier every `P`-lane transaction pays (`MARKET_STAKE_ENTRY.md` §4,
 /// ruled 2026-12-16): the bond post, the claim, the exit and the drain.
@@ -362,6 +362,10 @@ pub(crate) struct StakeRequirement {
     pub(crate) post_fee: AtomicUnits,
     /// The exit's fee.
     pub(crate) exit_fee: AtomicUnits,
+    /// The least fee the send that funds the persona can pay: one input, the
+    /// persona's output and the change, at the standard tier. Paid on top of
+    /// [`Self::total`].
+    pub(crate) funding_fee: AtomicUnits,
     total: AtomicUnits,
 }
 
@@ -405,6 +409,16 @@ pub(crate) fn stake_requirement(
     let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_funding, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
+    let funding_fee = converge_fee(
+        &estimates.rate(FeePriority::Standard),
+        InputCount::clamped(1),
+        OutputCount::clamped(2),
+        layers,
+        &[],
+        0,
+    )
+    .map(AtomicUnits::from_raw)
+    .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))?;
     let bond = AtomicUnits::from_raw(bond);
     let total = bond
         .checked_add(post.fee())
@@ -414,6 +428,7 @@ pub(crate) fn stake_requirement(
         bond,
         post_fee: post.fee(),
         exit_fee: exit.fee(),
+        funding_fee,
         total,
     })
 }

@@ -606,6 +606,17 @@ impl WalletRpcErrorCode {
     }
 }
 
+/// How far a balance falls short of what it was asked to cover, in atomic
+/// units: `-29101`'s `data`, by `-29546`'s names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FundsShort {
+    /// All of it: the amount, its fees, and for a stake the most padding it
+    /// can draw.
+    pub required: u64,
+    /// How far the balance falls short of [`Self::required`].
+    pub shortfall: u64,
+}
+
 /// Unified RPC-boundary error. Domain errors from `shekyl-engine-core`
 /// convert into this enum at the lifecycle / send boundary.
 #[derive(Debug, Error)]
@@ -929,9 +940,14 @@ pub enum WalletRpcError {
     /// Build: address parse / network check failed.
     #[error("invalid recipient")]
     InvalidRecipient,
-    /// Build: spendable balance too low.
+    /// Build and `stake`: the balance does not cover it. The message carries
+    /// no amount; `data` does.
     #[error("insufficient funds")]
-    InsufficientFunds,
+    InsufficientFunds {
+        /// What it needs and how far the balance falls short, when the
+        /// refusal knows them (a drain's planner does not say).
+        short: Option<FundsShort>,
+    },
     /// Build: daemon fee query failed.
     #[error("fee estimation failed")]
     FeeEstimationFailed,
@@ -1651,7 +1667,7 @@ impl WalletRpcError {
             Self::ChainUnstable => WalletRpcErrorCode::ChainUnstable,
             Self::ResyncRequired { .. } => WalletRpcErrorCode::ResyncRequired,
             Self::InvalidRecipient => WalletRpcErrorCode::InvalidRecipient,
-            Self::InsufficientFunds => WalletRpcErrorCode::InsufficientFunds,
+            Self::InsufficientFunds { .. } => WalletRpcErrorCode::InsufficientFunds,
             Self::FeeEstimationFailed => WalletRpcErrorCode::FeeEstimationFailed,
             Self::DaemonFeeUnreasonable { .. } => WalletRpcErrorCode::DaemonFeeUnreasonable,
             Self::WalletNotSynced => WalletRpcErrorCode::WalletNotSynced,
@@ -1766,6 +1782,13 @@ impl WalletRpcError {
             Self::StakeAmountCannotBond {
                 required,
                 shortfall,
+            }
+            | Self::InsufficientFunds {
+                short:
+                    Some(FundsShort {
+                        required,
+                        shortfall,
+                    }),
             } => Some(json!({
                 "required": required.to_string(),
                 "shortfall": shortfall.to_string(),
@@ -2227,7 +2250,12 @@ impl From<SendError> for WalletRpcError {
         match err {
             SendError::InvalidRecipient { .. } => Self::InvalidRecipient,
             SendError::Fee(e) => e.into(),
-            SendError::InsufficientFunds { .. } => Self::InsufficientFunds,
+            SendError::InsufficientFunds { needed, available } => Self::InsufficientFunds {
+                short: Some(FundsShort {
+                    required: needed,
+                    shortfall: needed.saturating_sub(available),
+                }),
+            },
             SendError::Io(io) => from_io_error(&io),
             SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
@@ -2981,7 +3009,7 @@ impl From<DrainToPrincipalError> for WalletRpcError {
                 // its own EmptyRequest arm above); logged server-side,
                 // category code on the wire.
                 tracing::info!(detail = %detail, "drain payment refused by the planner");
-                Self::InsufficientFunds
+                Self::InsufficientFunds { short: None }
             }
             DrainToPrincipalError::FeeEstimate(e) => e.into(),
             DrainToPrincipalError::FeeUnreasonable {
@@ -4128,6 +4156,32 @@ mod tests {
             required: 7,
         }));
         assert_eq!(short.code().as_i32(), -29546);
+    }
+
+    /// A balance that falls short says by how much, in `data` and never in the
+    /// message, for a send and for a stake's funding alike; a drain's refusal
+    /// knows no figures and gives none. Red edit: drop the engine's amounts.
+    #[test]
+    fn insufficient_funds_says_how_short_the_balance_is() {
+        let short = || SendError::InsufficientFunds {
+            needed: 9_000_000_000,
+            available: 8_999_999_993,
+        };
+        for refusal in [
+            WalletRpcError::from(short()),
+            WalletRpcError::from(StakeError::FundingBuild(short())),
+        ] {
+            assert_eq!(refusal.code().as_i32(), -29101);
+            assert_eq!(
+                refusal.data(),
+                Some(json!({ "required": "9000000000", "shortfall": "7" }))
+            );
+            assert_eq!(refusal.message(), "insufficient funds");
+        }
+        assert_eq!(
+            WalletRpcError::InsufficientFunds { short: None }.data(),
+            None
+        );
     }
 
     /// Every `unstake` refusal maps to its own named code, never `-32603`.

@@ -22,6 +22,7 @@ use crate::engine::bond_orchestrator::{
     bond_fee_estimates, price_stake, probe_entropy, stake_layers, StakeError,
 };
 use crate::engine::curve_tree_actor::CurveTreeHandle;
+use crate::engine::error::SendError;
 use crate::engine::fee_snapshot::map_daemon_engine_fee_error;
 use crate::engine::holdings_fill::node_fault;
 use crate::engine::p_lane_fee::StakeRequirement;
@@ -98,9 +99,8 @@ impl StakeQuote {
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
             amount: chosen.amount,
-            // `draw_cover_amount`'s range: strictly inside one bond floor.
-            padding_min: AtomicUnits::from_raw(1),
-            padding_max: AtomicUnits::from_raw(params.bond_floor_atomic.saturating_sub(1)),
+            padding_min: PADDING_MIN,
+            padding_max: padding_max(),
             cooldown_blocks: params.release_cooldown_epochs.saturating_mul(epoch_blocks),
             epoch_blocks,
             slash_failure_count: params.failure_window_m,
@@ -111,6 +111,40 @@ impl StakeQuote {
     }
 }
 
+/// The least padding `draw_cover_amount` adds.
+const PADDING_MIN: AtomicUnits = AtomicUnits::from_raw(1);
+
+/// The most padding `draw_cover_amount` adds: its range lies strictly inside
+/// one bond floor.
+fn padding_max() -> AtomicUnits {
+    AtomicUnits::from_raw(archival_params().bond_floor_atomic.saturating_sub(1))
+}
+
+/// Refuse a stake `balance` could not fund: `amount`, the most padding it can
+/// draw, and the least fee its funding can pay.
+///
+/// The owner hears it at the request. A stake saved on a balance that only
+/// covers `amount` would gather every shard and then end `balance_short` on
+/// its own padding.
+pub(crate) fn balance_funds(
+    balance: AtomicUnits,
+    amount: AtomicUnits,
+    funding_fee: AtomicUnits,
+) -> Result<(), StakeError> {
+    // A sum past `u64` saturates, and no balance covers it.
+    let needed = amount
+        .to_raw()
+        .saturating_add(padding_max().to_raw())
+        .saturating_add(funding_fee.to_raw());
+    if balance.to_raw() < needed {
+        return Err(StakeError::FundingBuild(SendError::InsufficientFunds {
+            needed,
+            available: balance.to_raw(),
+        }));
+    }
+    Ok(())
+}
+
 /// A request ready to be saved and gathered.
 pub(crate) struct PreparedStake {
     /// The holdings the bond posts.
@@ -119,6 +153,9 @@ pub(crate) struct PreparedStake {
     pub(crate) posture: PlannedPosture,
     /// The stake, before the cover.
     pub(crate) amount: AtomicUnits,
+    /// The least fee its funding can pay
+    /// ([`StakeRequirement::funding_fee`]).
+    pub(crate) funding_fee: AtomicUnits,
     /// The first count the join is admissible at, when it waits for a price.
     pub(crate) admissible_from: Option<ChainCount>,
 }
@@ -233,6 +270,7 @@ where
                     holdings,
                     posture: PlannedPosture::SupportCompleteTree,
                     amount,
+                    funding_fee: requirement.funding_fee,
                     admissible_from: None,
                 })
             }
@@ -244,6 +282,7 @@ where
                     },
                     holdings: chosen.holdings,
                     amount: chosen.amount,
+                    funding_fee: chosen.requirement.funding_fee,
                     admissible_from: chosen.admissible_from,
                 })
             }

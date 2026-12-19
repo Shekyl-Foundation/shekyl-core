@@ -16,10 +16,11 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId};
 use shekyl_units::AtomicUnits;
 
 use super::{
-    choose, AdmissionClock, ChosenStake, InvalidShardChoice, NothingToBond, ShardChoice,
-    ShardNotReady, StakeQuote, StakeRequest,
+    balance_funds, choose, AdmissionClock, ChosenStake, InvalidShardChoice, NothingToBond,
+    ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
 };
 use crate::engine::bond_orchestrator::{bond_fee_estimates, price_stake, StakeError};
+use crate::engine::error::SendError;
 use crate::engine::p_lane_fee::StakeRequirement;
 use crate::engine::traits::daemon::UnfinalRow;
 use crate::engine::traits::{CoverageRow, FeeEstimates, ShardCoverage};
@@ -182,6 +183,31 @@ fn a_quote_tells_its_lengths_in_blocks() {
     assert!(quote.slash_failure_count <= quote.slash_epoch_count);
     assert_eq!(quote.slash_epoch_count, params.failure_window_n);
     assert!(quote.padding_min < quote.padding_max);
+}
+
+/// A balance that covers the stake and not the padding it may draw, or not
+/// the fee that sends it, is refused at the request: the padding is drawn
+/// after the shards are here, and a stake saved on such a balance would
+/// gather them all and then end for want of money. Red edits: check the
+/// amount alone; leave out the fee.
+#[test]
+fn a_balance_must_cover_the_padding_and_the_fee() {
+    let table = coverage(vec![priced(1, 1)], Vec::new());
+    let stake = chosen(&named(&[1]), &table).expect("final and priced");
+    let fee = stake.requirement.funding_fee;
+    assert!(fee > AtomicUnits::ZERO);
+    let needed = stake.amount.to_raw() + StakeQuote::of(&stake).padding_max.to_raw() + fee.to_raw();
+    let funds = |raw| balance_funds(AtomicUnits::from_raw(raw), stake.amount, fee);
+    assert!(funds(needed).is_ok());
+    for short in [needed - 1, needed - fee.to_raw(), stake.amount.to_raw()] {
+        match funds(short) {
+            Err(StakeError::FundingBuild(SendError::InsufficientFunds {
+                needed: told,
+                available,
+            })) => assert_eq!((told, available), (needed, short)),
+            other => panic!("a balance of {short} is short: {other:?}"),
+        }
+    }
 }
 
 /// A list is taken as given, with no draw: the set is exactly the user's,

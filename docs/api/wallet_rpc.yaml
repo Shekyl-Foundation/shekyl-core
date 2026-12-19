@@ -880,7 +880,8 @@ info:
   # and -29538 STAKE_SCAN_BEHIND, -29540 STAKE_DAEMON_MISMATCH, -29542
   # STAKE_BODY_STORE_FAILED, -29543 STAKE_DAEMON_SYNCING and -29547
   # STAKE_FUNDING_REANCHORED are retired. -29544 is the node not answering
-  # when its shard list is read.
+  # when its shard list is read. -29101 INSUFFICIENT_FUNDS gains data
+  # (data.required, data.shortfall; null for a drain).
   # api_version stays 1.
   version: 0.46.0
   description: >
@@ -1493,7 +1494,13 @@ components:
                                           a solo address or a group whose
                                           points or KEM no payment can be
                                           made to (refused before selection)
-          -29101 INSUFFICIENT_FUNDS       build: spendable balance too low
+          -29101 INSUFFICIENT_FUNDS       build and stake: the balance does
+                                          not cover it. data: {"required":
+                                          "...", "shortfall": "..."}, atomic
+                                          units, by -29546's names; null
+                                          for a drain. A stake must cover
+                                          the amount, the most padding it
+                                          can draw and the funding's fee
           -29102 FEE_ESTIMATION_FAILED    build: daemon fee query failed
           -29103 RESERVATION_NOT_FOUND    submit: unknown/expired handle
           -29104 SNAPSHOT_INVALIDATED     submit: reorg raced the reservation;
@@ -4614,7 +4621,7 @@ components:
             spent by another transaction, which should not happen.
             `withdrawn`: the owner withdrew a stake before it was sent
             (unstake). `unbondable`: a stake could not be made because the
-            wallet's node no longer holds the archive data it would keep.
+            wallet's node no longer holds a shard it would keep.
             `waited_out`: a stake was due but could not be sent for too
             long. Nothing was sent for any of these three, nor for a
             `spent_elsewhere` stake that was never sent; their funds are
