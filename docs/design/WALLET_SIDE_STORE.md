@@ -990,9 +990,9 @@ entering it, and the shard's rows digest (§6.4.5; `ShardClose`,
 pinned to those records by hash and by continuity, places the transactions
 from the sealed total, and must land on the sealed total at the close
 (`stake_engine/fill.rs`). A scan halted on a break leaves the fill without
-the final shards it needs, so the fill refuses (`-29538
-STAKE_SCAN_BEHIND`). A walk off the scanned chain, or totals that do not
-match the sealed ones, refuses `-29540 STAKE_DAEMON_MISMATCH`. Either way
+the final shards it needs, so the fill waits (`PlanWait::ScanBehind`). A
+walk off the scanned chain, or totals that do not match the sealed ones,
+is a wait that names the node (`PlanWait::NodeMismatch`). Either way
 nothing is written and nothing is bonded.
 
 `c₀`, the cumulative length before shard `k`'s first transaction that carries
@@ -1318,12 +1318,12 @@ during the freeze epoch, before the post is admissible (§6.5.2).
   process's reorg cap below the claimed tip (`ClosedUniverse::final_before`
   for the next block), read from the sealed fold. A `CompleteTree` bond owes
   every final shard, and its fill needs the scan to have verified that far
-  (`-29538 STAKE_SCAN_BEHIND`). A market bond's named shards must each be
+  (`PlanWait::ScanBehind`). A market bond's named shards must each be
   final. The P-scan's production horizon reads the same latched cap.
-- **Where it runs.** `first_stake` takes the wallet's daemon target and
-  fills after the preflight funding sweep and before the durable point, so
-  a fill refusal is W1-clean. Each refusal has its own code, `-29538…-29544`
-  (`wallet_rpc.yaml`).
+- **Where it runs.** The stake engine's gather fills the store after the
+  request is saved and before anything is funded
+  (`MARKET_STAKE_ENTRY.md` SL-D11, `stake_engine/open_stake.rs`). A fill
+  that cannot finish is a wait `staking_info` shows, and is tried again.
 - **The support deadline.** The body-store leg runs a pass on every chain
   advance, one pass at a time, on its own runner task. A newly final shard
   is pulled at the first pass after the scan's fold shows it final, so a

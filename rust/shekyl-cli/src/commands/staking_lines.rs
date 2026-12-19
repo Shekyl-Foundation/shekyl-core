@@ -134,6 +134,15 @@ fn funds_sentence(entry: &InFlightEntry) -> Option<String> {
 fn in_flight_state_line(entry: &InFlightEntry) -> String {
     let kind = kind_word(&entry.kind);
     match (entry.state.as_str(), entry.dispatched_at_height.0) {
+        // A stake not funded yet: how far its fetch is, or what it needs.
+        ("gathering", _) => match entry.reason.0.as_deref() {
+            Some(reason) => format!("{kind}: fetching what it must keep. {reason}"),
+            None => format!("{kind}: fetching what it must keep"),
+        },
+        ("ready_to_fund", _) => format!(
+            "{kind}: ready to fund. {} Use \"stake confirm\" or \"stake cancel\".",
+            entry.reason.0.as_deref().unwrap_or("")
+        ),
         // A stake that is due and waiting says why (BD-Q3).
         ("pending", _) => match entry.reason.0.as_deref() {
             Some(reason) => format!("{kind}: waiting to be sent. {reason}"),

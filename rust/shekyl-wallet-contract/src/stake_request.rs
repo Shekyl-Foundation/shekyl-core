@@ -21,8 +21,35 @@ use shekyl_units::AtomicUnitsString;
 
 use crate::error::WalletRpcError;
 
-/// The method's name in the contract.
+/// The quote's name in the contract.
 pub const STAKE_QUOTE: &str = "stake_quote";
+/// The agreement's name in the contract.
+pub const STAKE_CONFIRM: &str = "stake_confirm";
+/// The cancellation's name in the contract.
+pub const STAKE_CANCEL: &str = "stake_cancel";
+
+/// Which archival obligation a bond takes on (`COMPLETETREE_ACTIVATION.md`
+/// D-3, D-4). Spelled here rather than read from the engine's type, so
+/// neither can redefine the other unseen.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StakePosture {
+    /// Ordinary market staking: the default, and the bounded obligation.
+    #[default]
+    Market,
+    /// The Foundation whole-corpus backstop, reachable only with its
+    /// acknowledgment.
+    SupportCompleteTree,
+}
+
+/// `stake_confirm`'s parameters: the owner agrees to fund the stake that
+/// waits (`MARKET_STAKE_ENTRY.md` SL-D19).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StakeConfirmParams {
+    /// The `amount` the owner was shown by `stake_quote`.
+    pub amount: AtomicUnitsString,
+}
 
 /// How a market stake says what to commit to. Exactly one of three: a list
 /// of shards, an amount of storage, or an amount of money. A list may carry
@@ -47,6 +74,13 @@ impl std::fmt::Debug for StakeChoiceParams {
 }
 
 impl StakeChoiceParams {
+    /// Whether no way in is named. `stake_quote` then quotes the stake that
+    /// waits to be funded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
     /// The market choice these fields name.
     ///
     /// # Errors
@@ -94,9 +128,14 @@ impl StakeChoiceParams {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StakeQuoteResult {
-    /// The shards the stake would hold, ascending.
+    /// Which obligation the bond takes on. A quote of a new choice is always
+    /// `market`; a saved stake is quoted as what it is.
+    pub posture: StakePosture,
+    /// The shards the stake would hold, ascending. Empty for
+    /// `support_complete_tree`, which holds every one.
     pub shard: Vec<u64>,
-    /// The storage they take, in bytes.
+    /// The storage they take, in bytes. For `support_complete_tree`, what the
+    /// whole set takes today; it grows with the chain.
     pub archival_size: u64,
     /// The bond locked until the stake is released and its cooldown passes.
     pub bond_total: AtomicUnitsString,
@@ -139,6 +178,11 @@ impl std::fmt::Debug for StakeQuoteResult {
 impl From<StakeQuote> for StakeQuoteResult {
     fn from(quote: StakeQuote) -> Self {
         Self {
+            posture: if quote.complete_tree {
+                StakePosture::SupportCompleteTree
+            } else {
+                StakePosture::Market
+            },
             shard: quote.shard_ids,
             archival_size: quote.archival_size,
             bond_total: quote.bond_total.into(),
@@ -188,6 +232,21 @@ mod tests {
             read(json!({ "amount": "7" })),
             Ok(ShardChoice::Amount(a)) if a == AtomicUnits::from_raw(7)
         ));
+    }
+
+    /// A request that names nothing is the one `stake_quote` reads as a
+    /// question about the stake that waits (SL-D19); one that names an empty
+    /// list is not.
+    #[test]
+    fn only_a_request_that_names_nothing_is_empty() {
+        let empty = |params| {
+            serde_json::from_value::<StakeChoiceParams>(params)
+                .expect("the fields parse")
+                .is_empty()
+        };
+        assert!(empty(json!({})));
+        assert!(!empty(json!({ "shard": [] })));
+        assert!(!empty(json!({ "amount": "0" })));
     }
 
     /// Nothing named, or two things that cannot both hold, is refused: the

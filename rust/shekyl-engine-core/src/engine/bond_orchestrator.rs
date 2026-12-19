@@ -357,12 +357,15 @@ pub enum StakeError {
     /// The draw found no shard to take (SL-D16). Nothing was saved.
     #[error("{0}; nothing was saved")]
     NothingToBond(#[from] NothingToBond),
-    /// The persona body store could not be filled with every shard this
-    /// bond owes (`WSS-Q4`, `WSS-Q15`; `WALLET_SIDE_STORE.md` §6.5.3).
-    /// Fill comes before the durable point, so this is W1-clean: nothing
-    /// was written and nothing was posted. Each arm names its remedy.
-    #[error("{0}; nothing was posted")]
-    Fill(CompleteTreeFillError),
+    /// The node's shard list could not be read. Nothing was saved. The fault
+    /// is the remedy; `detail` is the transport's line.
+    #[error("the node could not be read ({fault}); nothing was saved")]
+    NodeRead {
+        /// What went wrong, in the node client's terms.
+        fault: shekyl_rpc_client::DaemonFault,
+        /// The transport's line.
+        detail: String,
+    },
 }
 
 /// The holdings a planned posture posts at its due block: the one
@@ -388,7 +391,6 @@ pub(crate) fn planned_holdings(
 }
 
 use super::cadence::stopped_drain_owed;
-use super::holdings_fill::CompleteTreeFillError;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{RequestStake, StakeEngineError, StakeEngineHandle};
 use super::stake_services::EngineStakeServices;

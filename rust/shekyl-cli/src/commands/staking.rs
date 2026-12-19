@@ -20,7 +20,10 @@
 use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
 use shekyl_units::{AtomicUnits, AtomicUnitsString};
-use shekyl_wallet_rpc::stake_request::{StakeChoiceParams, StakeQuoteResult, STAKE_QUOTE};
+use shekyl_wallet_rpc::stake_request::{
+    StakeChoiceParams, StakeConfirmParams, StakePosture, StakeQuoteResult, STAKE_CANCEL,
+    STAKE_CONFIRM, STAKE_QUOTE,
+};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
 };
@@ -124,9 +127,9 @@ impl std::fmt::Debug for StakeTarget {
 /// `stake add` and `stake join` — the one staking entry
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q1).
 ///
-/// One shot: the server funds the stake and plans its bond in the one
-/// `stake` call, so everything the user decides on is shown and confirmed
-/// BEFORE it fires. A market stake is quoted first, and what is then sent is
+/// The server saves the stake, gathers its shards and then funds it without
+/// asking again, so everything the user decides on is shown and confirmed
+/// BEFORE the call. A market stake is quoted first, and what is then sent is
 /// the quoted shards at the quoted amount: the user gets what they were
 /// shown, or a refusal (SL-D10).
 pub fn cmd_stake(
@@ -235,11 +238,51 @@ pub fn cmd_stake(
         },
         acknowledge_non_earning_unbounded: foundation,
     };
-    presentation.say("Sending (this may take a while)...");
+    presentation.say("Saving the stake...");
     match rpc.call("stake", request) {
         Ok(val) => Ok(val),
         Err(e) => Err(rpc.report("Failed to stake", &e)),
     }
+}
+
+/// `stake confirm`: show the terms of the stake that waits to be funded, as
+/// they are now, and agree to them (`MARKET_STAKE_ENTRY.md` SL-D19). What is
+/// agreed to is the amount that was shown.
+pub fn cmd_stake_confirm(
+    rpc: &RpcSession,
+    presentation: &Presentation,
+    yes: bool,
+) -> CommandResult {
+    require_open(rpc)?;
+    let quote = quote_stake(rpc, StakeChoiceParams::default())?;
+    if quote.posture == StakePosture::SupportCompleteTree {
+        presentation.disclose(shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING);
+    }
+    for line in disclosure(&quote) {
+        presentation.disclose(&line);
+    }
+    super::confirm_money(presentation, "Fund this stake?", "stake confirm", yes)?;
+    let agreed = StakeConfirmParams {
+        amount: quote.amount,
+    };
+    rpc.call(STAKE_CONFIRM, agreed)
+        .map_err(|e| rpc.report("Failed to confirm the stake", &e))
+}
+
+pub(crate) fn show_stake_confirmed(_val: &Value) {
+    crate::out_line!("Confirmed. The stake is funded as soon as everything it keeps is here.");
+    crate::out_line!("\"stake\" shows its progress.");
+}
+
+/// `stake cancel`: end the stake that waits before it is funded (SL-D11).
+pub fn cmd_stake_cancel(rpc: &RpcSession) -> CommandResult {
+    require_open(rpc)?;
+    rpc.call(STAKE_CANCEL, json!({}))
+        .map_err(|e| rpc.report("Failed to cancel the stake", &e))
+}
+
+pub(crate) fn show_stake_cancelled(_val: &Value) {
+    crate::out_line!("The stake is cancelled. Nothing was sent.");
 }
 
 fn amount_choice(amount: u64) -> StakeChoiceParams {
@@ -281,12 +324,20 @@ fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
         0 => String::new(),
         rest => format!(" and {rest} more"),
     };
+    let complete_tree = quote.posture == StakePosture::SupportCompleteTree;
     let mut lines = vec![
-        format!(
-            "Storage: {} for as long as you stake, {count} shard{}: {named}{more}.",
-            gigabytes(quote.archival_size),
-            if count == 1 { "" } else { "s" }
-        ),
+        if complete_tree {
+            format!(
+                "Storage: {} today, every shard there is. It grows for as long as you stake.",
+                gigabytes(quote.archival_size)
+            )
+        } else {
+            format!(
+                "Storage: {} for as long as you stake, {count} shard{}: {named}{more}.",
+                gigabytes(quote.archival_size),
+                if count == 1 { "" } else { "s" }
+            )
+        },
         format!(
             "Bond: {} SKL is locked. It returns only after you release the stake and a \
              cooldown of {} blocks (about {} days) has passed, counted from the start of \
@@ -301,7 +352,7 @@ fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
             money(&quote.release_fee)
         ),
         format!(
-            "Sent now: {} SKL, plus a privacy amount between {} and {} SKL and the network \
+            "Sent: {} SKL once those shards are on this computer, plus a privacy amount between {} and {} SKL and the network \
              fee. The privacy amount is drawn at random. It stays yours, in your staking \
              balance, as does anything the bond and the fees do not use.",
             money(&quote.amount),
@@ -314,6 +365,7 @@ fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
             quote.slash_failure_count, quote.slash_epoch_count
         ),
         match &quote.profit.0 {
+            _ if complete_tree => "Expected pay: none. This stake never earns.".to_owned(),
             Some(profit) => format!(
                 "Expected pay: about {} SKL an epoch (about {} days), if others' service \
                  stays as it is.",
@@ -347,9 +399,8 @@ fn gigabytes(bytes: u64) -> String {
     format!("{}.{:03} GB", bytes / GB, bytes % GB / 1_000_000)
 }
 
-pub(crate) fn show_stake_sent(val: &Value) {
-    let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
-    crate::out_line!("Stake sent: {funding}");
+pub(crate) fn show_stake_saved(val: &Value) {
+    crate::out_line!("Stake saved.");
     let shards = val
         .get("shard")
         .and_then(Value::as_array)
@@ -363,8 +414,12 @@ pub(crate) fn show_stake_sent(val: &Value) {
         crate::out_line!("Shards: {named}");
     }
     crate::out_line!(
-        "Its bond is posted automatically once the network confirms this \
-         transaction. \"stake\" shows its progress."
+        "This wallet now fetches the data the stake must keep. When all of it is here, \
+         the stake is funded and its bond is posted, without asking again while this \
+         wallet stays open."
+    );
+    crate::out_line!(
+        "\"stake\" shows its progress, and \"stake cancel\" ends it before it is funded."
     );
 }
 
@@ -652,8 +707,9 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
     presentation.say("the stake's waiting period ends, and staking again later means a whole");
     presentation.say("new bond. The released funds return to your staking balance first;");
     presentation.say("collect them to this wallet afterwards with \"stake collect\".");
-    presentation.say("If your stake has not been sent yet, this withdraws it instead:");
-    presentation.say("nothing is posted, and its funds come back to this wallet by themselves.");
+    presentation.say("If your stake is funded and its bond has not been posted yet, this");
+    presentation.say("withdraws it instead: nothing is posted, and its funds come back to this");
+    presentation.say("wallet by themselves. \"stake cancel\" ends a stake that is not funded.");
 
     super::confirm_money(presentation, "Stop the stake?", "stake release", yes)?;
 
@@ -978,6 +1034,21 @@ mod tests {
         assert!(
             waiting.contains("waiting to be sent") && waiting.contains("network fees"),
             "a due stake's reason is shown: {waiting}"
+        );
+        let mut fetching = entry("gathering", None, None);
+        fetching.kind = "stake".to_owned();
+        fetching.reason = None.into();
+        assert_eq!(
+            in_flight_line(&fetching),
+            "stake: fetching what it must keep"
+        );
+        fetching.reason = Some("3 of 7 are here.".to_owned()).into();
+        assert!(in_flight_line(&fetching).contains("3 of 7"));
+        fetching.state = "ready_to_fund".to_owned();
+        let ready = in_flight_line(&fetching);
+        assert!(
+            ready.contains("stake confirm") && ready.contains("stake cancel"),
+            "{ready}"
         );
         assert_eq!(kind_word("exit"), "release");
         assert_eq!(kind_word("stake"), "stake");

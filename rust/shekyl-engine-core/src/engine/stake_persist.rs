@@ -85,6 +85,12 @@ impl PersistedBondTicket {
         self.p_slot
     }
 
+    /// Spends the ticket on a plan, for the slot it was minted for.
+    #[must_use]
+    pub(crate) fn into_slot(self) -> PSlot {
+        self.p_slot
+    }
+
     /// The ticket for signing a plan at its due block
     /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3): the request's
     /// [`record_bond`] already committed `p_slot` durably and

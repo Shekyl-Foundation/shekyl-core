@@ -515,7 +515,6 @@ pub use submit::SubmitReceipt;
 // the types without reaching into the `pub(crate)` pscan internals.
 pub use body_reconcile::{ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill};
 pub use bond_orchestrator::{StakeError, StakeOutcome};
-pub use holdings_fill::{CompleteTreeFillError, FillFailure};
 pub use market_stake::{
     InvalidShardChoice, NothingToBond, ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
 };

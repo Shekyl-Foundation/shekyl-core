@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_engine_state::pending_post_block::{
@@ -557,11 +557,14 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
                     |block| {
                         let stake = block.fund(plan);
                         let funded = stake.is_some();
-                        *replaced.lock().unwrap_or_else(|e| e.into_inner()) = stake;
+                        *replaced.lock().unwrap_or_else(PoisonError::into_inner) = stake;
                         (funded, funded)
                     },
                     |block| {
-                        let stake = replaced.lock().unwrap_or_else(|e| e.into_inner()).take();
+                        let stake = replaced
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .take();
                         stake.is_some_and(|stake| block.unfund(stake).is_some())
                     },
                 )

@@ -24,6 +24,7 @@ mod common;
 /// so a stake that carries them can only have read the quote.
 fn quote() -> Value {
     json!({
+        "posture": "market",
         "shard": [3, 8],
         "archival_size": 6_000_000,
         "bond_total": "1500000000",
@@ -122,7 +123,6 @@ fn stake(server: &WalletServer, words: &[&str]) -> String {
         .args(words)
         .output()
         .expect("spawn shekyl-cli");
-    assert!(!output.status.success(), "the stand-in never stakes");
     format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -166,4 +166,37 @@ fn a_stake_shows_its_terms_and_is_agreed_to_before_it_is_asked_for() {
         assert_eq!(sent["amount"], json!("1600000000"), "{words:?}");
         assert!(sent.get("archival_size").is_none(), "{words:?}: {sent}");
     }
+}
+
+/// `stake confirm` shows the terms of the stake that waits, as they are now,
+/// and agrees to exactly the amount it showed; `stake cancel` asks nothing
+/// and quotes nothing (SL-D11, SL-D19). Red edits: confirm before
+/// `confirm_money`; send an amount that is not the quote's.
+#[test]
+fn a_saved_stakes_terms_are_shown_again_before_it_is_confirmed() {
+    let server = WalletServer::start();
+    let said = stake(&server, &["stake", "confirm"]);
+    assert!(said.contains("2 shards: 3 8"), "{said}");
+    assert!(said.contains("--yes"), "{said}");
+    assert_eq!(server.staking(), [("stake_quote".to_owned(), json!({}))]);
+
+    let server = WalletServer::start();
+    let said = stake(&server, &["stake", "confirm", "--yes"]);
+    assert!(said.contains("is locked"), "{said}");
+    assert!(said.contains("Confirmed"), "{said}");
+    assert_eq!(
+        server.staking(),
+        [
+            ("stake_quote".to_owned(), json!({})),
+            (
+                "stake_confirm".to_owned(),
+                json!({ "amount": "1600000000" })
+            ),
+        ]
+    );
+
+    let server = WalletServer::start();
+    let said = stake(&server, &["stake", "cancel"]);
+    assert!(said.contains("cancelled"), "{said}");
+    assert_eq!(server.staking(), [("stake_cancel".to_owned(), json!({}))]);
 }

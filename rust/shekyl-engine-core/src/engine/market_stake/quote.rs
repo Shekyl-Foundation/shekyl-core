@@ -23,7 +23,7 @@ use crate::engine::bond_orchestrator::{
 };
 use crate::engine::curve_tree_actor::CurveTreeHandle;
 use crate::engine::fee_snapshot::map_daemon_engine_fee_error;
-use crate::engine::holdings_fill::read_of_rpc;
+use crate::engine::holdings_fill::node_fault;
 use crate::engine::p_lane_fee::StakeRequirement;
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::stake_timing::OsRngGapAdapter;
@@ -37,6 +37,10 @@ use crate::engine::Engine;
 /// [`Self::shard_ids`] at [`Self::amount`] commits to exactly this.
 #[derive(Clone, PartialEq, Eq)]
 pub struct StakeQuote {
+    /// The bond holds every shard, the ones still to close included, and
+    /// [`Self::shard_ids`] is empty. Only a saved stake is quoted so
+    /// ([`Engine::saved_stake_quote`]).
+    pub complete_tree: bool,
     /// The shards the bond would hold, ascending.
     pub shard_ids: Vec<u64>,
     /// The storage they take, in bytes.
@@ -88,6 +92,7 @@ impl StakeQuote {
             // A set holds at most `MAX_HOLDINGS_SHARDS` shards, so the
             // product is far inside `u64`.
             archival_size: shards.saturating_mul(SHARD_LENGTH.to_raw()),
+            complete_tree: chosen.holdings.kind == HoldingsKind::CompleteTree,
             shard_ids,
             bond_total: chosen.requirement.bond,
             post_fee: chosen.requirement.post_fee,
@@ -116,6 +121,20 @@ pub(crate) struct PreparedStake {
     pub(crate) amount: AtomicUnits,
     /// The first count the join is admissible at, when it waits for a price.
     pub(crate) admissible_from: Option<ChainCount>,
+}
+
+/// The node's shard list could not be read.
+fn coverage_unread(error: &shekyl_rpc_client::RpcError) -> StakeError {
+    let (fault, detail) = node_fault(error);
+    StakeError::NodeRead { fault, detail }
+}
+
+/// The complete-tree holdings: every shard, none of them named.
+fn complete_tree() -> HoldingsDescriptor {
+    HoldingsDescriptor {
+        kind: HoldingsKind::CompleteTree,
+        shard_ids: ShardSet::empty(),
+    }
 }
 
 #[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
@@ -148,6 +167,54 @@ where
         Ok(StakeQuote::of(&chosen))
     }
 
+    /// What the saved stake of `amount` would commit the user to now, shown
+    /// again before they agree to it in a later session (SL-D19). Its set is
+    /// the one it was saved with, and its amount is at least the saved one.
+    pub(crate) async fn saved_stake_quote(
+        self_arc: Arc<RwLock<Self>>,
+        posture: PlannedPosture,
+        amount: AtomicUnits,
+    ) -> Result<StakeQuote, StakeError> {
+        let (daemon, curve_tree) = {
+            let g = self_arc.read().await;
+            (g.daemon().clone(), g.curve_tree.clone())
+        };
+        let price = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let mut quote = match posture {
+            PlannedPosture::Market { shard_ids } => {
+                let named = ShardChoice::Named {
+                    shard_ids,
+                    amount: None,
+                };
+                StakeQuote::of(&Self::choose_shards(&daemon, &named, price).await?)
+            }
+            PlannedPosture::SupportCompleteTree => {
+                let held = daemon
+                    .get_shard_coverage()
+                    .await
+                    .map_err(|e| coverage_unread(&e))?
+                    .shards
+                    .len() as u64;
+                let holdings = complete_tree();
+                let requirement = price(&holdings)?;
+                StakeQuote {
+                    // What the whole set takes today; it grows with the chain.
+                    archival_size: held.saturating_mul(SHARD_LENGTH.to_raw()),
+                    ..StakeQuote::of(&ChosenStake {
+                        amount: requirement.total(),
+                        holdings,
+                        requirement,
+                        // The complete tree is outside the reward market.
+                        profit: Some(AtomicUnits::ZERO),
+                        admissible_from: None,
+                    })
+                }
+            }
+        };
+        quote.amount = quote.amount.max(amount);
+        Ok(quote)
+    }
+
     /// Turn a request into the holdings, the money and the wait it comes to.
     pub(crate) async fn prepare_stake(
         daemon: &D,
@@ -157,10 +224,7 @@ where
         let price = Self::stake_pricer(daemon, curve_tree).await?;
         match request {
             StakeRequest::SupportCompleteTree { amount } => {
-                let holdings = HoldingsDescriptor {
-                    kind: HoldingsKind::CompleteTree,
-                    shard_ids: ShardSet::empty(),
-                };
+                let holdings = complete_tree();
                 let requirement = price(&holdings)?;
                 if amount < requirement.total() {
                     return Err(cannot_bond(amount, &requirement));
@@ -211,7 +275,7 @@ where
         let coverage = daemon
             .get_shard_coverage()
             .await
-            .map_err(|e| StakeError::Fill(read_of_rpc(&e).into()))?;
+            .map_err(|e| coverage_unread(&e))?;
         probe_entropy()?;
         choose(
             choice,

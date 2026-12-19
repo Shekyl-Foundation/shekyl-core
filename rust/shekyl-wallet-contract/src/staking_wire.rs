@@ -238,6 +238,8 @@ mod tests {
         ]
         .map(StakingRecordKind::as_str);
         let states = [
+            StakingRecordState::Gathering,
+            StakingRecordState::ReadyToFund,
             StakingRecordState::Pending,
             StakingRecordState::Dispatched,
             StakingRecordState::Refused,
@@ -254,6 +256,9 @@ mod tests {
             StakingOutcome::Unbondable,
             StakingOutcome::WaitedOut,
             StakingOutcome::Unfunded,
+            StakingOutcome::Cancelled,
+            StakingOutcome::Ungathered,
+            StakingOutcome::BalanceShort,
         ]
         .map(StakingOutcome::as_str);
         for word in kinds.iter().chain(&states) {
@@ -276,14 +281,17 @@ mod tests {
     }
 
     /// `stake`'s reply names the state `staking_info` reads for the record
-    /// it planned: the contract's one enum value for it is this keyword.
+    /// it saved: the contract's one enum value for it is this keyword.
     #[test]
-    fn the_stake_reply_state_is_the_planned_records_state() {
-        let planned = StakingRecordState::from(InFlightState::Planned { wait: None });
-        assert_eq!(planned, StakingRecordState::Pending);
+    fn the_stake_reply_state_is_the_saved_stakes_state() {
+        let saved = StakingRecordState::from(InFlightState::Gathering {
+            shards: None,
+            wait: None,
+        });
+        assert_eq!(saved, StakingRecordState::Gathering);
         assert!(
-            schema("StakeResult").contains(&format!("enum: [{}]", planned.as_str())),
-            "StakeResult.state's enum is not the planned record's keyword"
+            schema("StakeResult").contains(&format!("enum: [{}]", saved.as_str())),
+            "StakeResult.state's enum is not the saved stake's keyword"
         );
     }
 }

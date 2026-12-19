@@ -1051,3 +1051,24 @@ fn a_builder_error_cannot_be_stringified_at_the_assembly_boundary() {
         other => panic!("a key-engine primitive failure is not a signer fault: {other:?}"),
     }
 }
+
+/// `unstake` on a stake that is not funded refuses and names `cancel`
+/// (SL-D11): nothing was set aside that it could withdraw.
+/// Red edit: answer `NothingStaked` for it in [`in_flight_target`].
+#[test]
+fn an_unfunded_stake_is_not_unstakes_to_withdraw() {
+    let mut block = PendingPostBlock::empty();
+    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: PSlot::from_raw(1),
+        persona: persona(1),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        amount: AtomicUnits::from_raw(9),
+        admissible_from: None,
+    }));
+    let ev = evidence(None, Some(block), &[(1, 1)]);
+    assert!(ev.has_unfunded());
+    assert_eq!(
+        resolve_unstake_target(&ev).expect("resolvable"),
+        UnstakeTarget::NotFunded
+    );
+}

@@ -715,9 +715,8 @@ limited waits start at that block (`engine/bond_plan.rs`).
   ends it `Unbondable`; `shard.unavailable` and `shard.tor-off` are
   limited waits; `bound.shard` is a temporary one; `shard.unfinal` and
   `shard.open` are `NodeMismatch`. The three new waits bump the
-  pending-post schema to v19. `stake` answers the shard code
-  `get_shard_view` gives the same refusal, and `-29540` for not final or
-  open. The reconcile's refill records `unheld` for a shard nobody holds
+  pending-post schema to v19. The gather shows each as the stake's
+  reason in `staking_info`, and tries again. The reconcile's refill records `unheld` for a shard nobody holds
   (wallet RPC 0.44.0) and asks again at its next pass.
 
 ### SL-D19 — RULED 2026-12-13 — who sends the funding

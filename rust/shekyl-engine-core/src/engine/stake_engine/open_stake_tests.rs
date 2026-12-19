@@ -450,16 +450,19 @@ async fn a_stake_that_came_to_need_more_asks_again() {
 /// `cancel` ends a stake whose gather never answers, without waiting for it,
 /// and nothing was set aside. Afterwards there is none to cancel, and a
 /// funded one names `unstake`.
-/// Red edit: await the gather without aborting it, and this never returns.
+/// Red edit: await the gather without aborting it.
 #[tokio::test(start_paused = true)]
 async fn cancel_ends_an_unfunded_stake_and_refuses_a_funded_one() {
     let wallet = Wallet::with_passes([Pass::Hangs]);
     let stake = spawn_over(&[0, 1], &[], None);
     request(&stake, &wallet).await.expect("saved");
-    stake
-        .cancel_stake(wallet.services())
-        .await
-        .expect("cancelled");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3_600),
+        stake.cancel_stake(wallet.services()),
+    )
+    .await
+    .expect("a cancel does not wait for the gather")
+    .expect("cancelled");
     assert_eq!(wallet.outcome(), Some(OutcomeKind::Cancelled));
     assert_eq!(stake.stake_progress(), None);
     assert!(matches!(

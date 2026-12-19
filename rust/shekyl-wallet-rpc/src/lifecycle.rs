@@ -25,7 +25,7 @@ use shekyl_engine_core::{
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
-use shekyl_wallet_contract::stake_request::StakeChoiceParams;
+use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
 use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
@@ -750,9 +750,9 @@ struct StakeParams {
     /// *bounded* posture — a defaulted parameter that could land on the
     /// unbounded one is the §9.1 footgun this round exists to close.
     #[serde(default)]
-    posture: StakePostureParam,
+    posture: StakePosture,
     /// D-4's acknowledgment gate: required `true` for
-    /// [`StakePostureParam::SupportCompleteTree`], ignored for market.
+    /// [`StakePosture::SupportCompleteTree`], ignored for market.
     ///
     /// Not a validation nicety — the refusal it guards *is* the warning
     /// (see [`FOUNDATION_POSTURE_WARNING`](crate::FOUNDATION_POSTURE_WARNING)), so a client either shows the
@@ -762,20 +762,6 @@ struct StakeParams {
     /// a check the GUI could forget.
     #[serde(default)]
     acknowledge_non_earning_unbounded: bool,
-}
-
-/// The wire spelling of [`StakeRequest`]'s two arms, kept separate from the engine
-/// enum so the JSON contract and the engine's type can evolve without
-/// either silently redefining the other.
-#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum StakePostureParam {
-    /// Ordinary market staking — the default, and the bounded obligation.
-    #[default]
-    Market,
-    /// The Foundation whole-corpus backstop; reachable only with the
-    /// acknowledgment.
-    SupportCompleteTree,
 }
 
 /// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
@@ -818,11 +804,11 @@ pub(crate) async fn stake(
     // dance would close a working wallet to tell someone what they were
     // about to agree to.
     let request = match (p.posture, p.acknowledge_non_earning_unbounded) {
-        (StakePostureParam::Market, _) => StakeRequest::Market(p.choice.into_market()?),
-        (StakePostureParam::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
+        (StakePosture::Market, _) => StakeRequest::Market(p.choice.into_market()?),
+        (StakePosture::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
             amount: p.choice.into_complete_tree_amount()?,
         },
-        (StakePostureParam::SupportCompleteTree, false) => {
+        (StakePosture::SupportCompleteTree, false) => {
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
         }
     };

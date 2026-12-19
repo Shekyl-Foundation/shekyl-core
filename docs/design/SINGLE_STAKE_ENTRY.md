@@ -117,8 +117,8 @@ No funds move to `S` before `S` is persisted.
   bound to it (`shekyl-engine-core/src/engine/bond_funding_send.rs`). A
   crash anywhere leaves the plan on the id that was sent, or on one nothing
   was sent under, so W3 never waits on an id the network never saw. After
-  `FUNDING_REBINDS` follows the stake sends nothing, ends unfunded, and
-  answers `-29547 STAKE_FUNDING_REANCHORED`.
+  `FUNDING_REBINDS` follows the stake sends nothing and ends unfunded,
+  which `staking_info` shows.
 - SA-R1-b's preflight sweep goes. The amount gate and the plan's maximum
   wait (one draw window, BD §3.6) cover what it covered.
 

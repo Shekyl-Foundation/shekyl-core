@@ -442,10 +442,11 @@ impl StakeEngine {
         ticket: PersistedBondTicket,
         admissible_from: Option<ChainCount>,
     ) -> Result<PlannedDelay, StakeEngineError> {
-        if ticket.p_slot() != slot {
+        let ticket_slot = ticket.into_slot();
+        if ticket_slot != slot {
             return Err(StakeEngineError::SlotMismatch {
                 handle_slot: slot,
-                ticket_slot: ticket.p_slot(),
+                ticket_slot,
             });
         }
         let draw = self.draw_bond_delay(slot)?;

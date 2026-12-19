@@ -109,7 +109,7 @@ impl FilledHoldings {
 /// that completed before the failure stays held, whole (each shard is one
 /// store write).
 #[derive(Debug, thiserror::Error)]
-pub enum FillFailure {
+pub(crate) enum FillFailure {
     /// The node could not be read. `fault` is the remedy; `detail` is the
     /// log line. A channel fault, a peer check, and a service at this
     /// computer keep their own sentences ([`shekyl_rpc_client::DaemonFault::has_own_remedy`]).
@@ -163,7 +163,7 @@ pub enum FillFailure {
 
 /// Why a `CompleteTree` fill did not complete.
 #[derive(Debug, thiserror::Error)]
-pub enum CompleteTreeFillError {
+pub(crate) enum CompleteTreeFillError {
     /// The persona scan has not yet verified the chain up to the finality
     /// horizon, so the set of final shards is not known yet.
     #[error(
@@ -341,14 +341,20 @@ fn read_sentence(fault: shekyl_rpc_client::DaemonFault, detail: &str) -> String 
 
 /// One reading of an [`shekyl_rpc_client::RpcError`] for a fill. The fault is the remedy.
 pub(crate) fn read_of_rpc(error: &shekyl_rpc_client::RpcError) -> FillFailure {
+    let (fault, detail) = node_fault(error);
+    FillFailure::Daemon { fault, detail }
+}
+
+/// A failed read of the node: the remedy, and the line a log or an unreachable
+/// node's refusal carries. A fault with its own remedy is logged here.
+pub(crate) fn node_fault(
+    error: &shekyl_rpc_client::RpcError,
+) -> (shekyl_rpc_client::DaemonFault, String) {
     let fault = error.fault();
     if fault.has_own_remedy() {
-        tracing::warn!(detail = error.detail(), %fault, "the fill could not read the node");
+        tracing::warn!(detail = error.detail(), %fault, "staking could not read the node");
     }
-    FillFailure::Daemon {
-        fault,
-        detail: error.log_line(),
-    }
+    (fault, error.log_line())
 }
 
 /// One reading of the tip clock for a fill.

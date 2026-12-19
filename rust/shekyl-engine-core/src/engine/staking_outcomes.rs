@@ -186,17 +186,30 @@ impl InFlightState {
                  did land is not lost. This should not happen; check the wallet's logs."
                     .to_owned(),
             ),
-            Self::Gathering {
-                wait: Some(wait), ..
-            } => Some(gather_wait(*wait).to_owned()),
+            // How many pieces are held says whether the stake moves; once
+            // all are, only the wait is news.
+            Self::Gathering { shards, wait } => {
+                let held = shards
+                    .filter(|shards| shards.held < shards.owed)
+                    .map(|shards| {
+                        format!(
+                            "{} of {} pieces of the archive are on this computer.",
+                            shards.held, shards.owed
+                        )
+                    });
+                let wait = wait.map(|wait| gather_wait(wait).to_owned());
+                match (held, wait) {
+                    (Some(held), Some(wait)) => Some(format!("{held} {wait}")),
+                    (held, wait) => held.or(wait),
+                }
+            }
             Self::ReadyToFund { .. } => Some(
-                "Everything this stake must keep is on this computer. Confirm the stake to \
+                "Everything this stake must keep is on this computer. Confirm it to \
                  fund it, or cancel it."
                     .to_owned(),
             ),
             Self::Planned { wait: Some(wait) } => Some(plan_wait(*wait).to_owned()),
-            Self::Gathering { wait: None, .. }
-            | Self::Planned { wait: None }
+            Self::Planned { wait: None }
             | Self::Pending
             | Self::Dispatched
             | Self::Expired { cause: None, .. } => None,

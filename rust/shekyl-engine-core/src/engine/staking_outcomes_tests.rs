@@ -757,3 +757,65 @@ fn an_expired_record_reads_the_same_after_a_reload() {
         }
     );
 }
+
+/// A stake that is not funded yet is listed first, reads its progress from
+/// the stake engine, and holds nothing (SL-D11, SL-D19). Progress published
+/// for another stake is not its own.
+/// Red edit: drop the persona filter in [`super::in_flight`].
+#[test]
+fn an_unfunded_stake_shows_how_far_it_is() {
+    use crate::engine::stake_engine::{GatherWait, StakeProgress};
+    use crate::engine::stake_services::ShardProgress;
+
+    let mut block = PendingPostBlock::empty();
+    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+        p_slot: PSlot::from_raw(1),
+        persona: persona(1),
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        amount: shekyl_units::AtomicUnits::from_raw(9),
+        admissible_from: None,
+    }));
+    let state = |open| {
+        let listed = super::in_flight(&block, None, ScanEvidence::unscanned(), open)
+            .expect("a fixture's amounts fit u64");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, RecordKind::Post);
+        assert_eq!(listed[0].reserved, Some(shekyl_units::AtomicUnits::ZERO));
+        listed[0].state
+    };
+    let shards = Some(ShardProgress { held: 3, owed: 7 });
+    let open = StakeProgress {
+        persona: persona(1),
+        shards,
+        wait: Some(GatherWait::Blocked(PlanWait::NodeUnreachable)),
+        ready_to_fund: None,
+    };
+
+    let unread = state(None);
+    assert_eq!(
+        unread,
+        InFlightState::Gathering {
+            shards: None,
+            wait: None
+        }
+    );
+    assert_eq!(unread.reason(), None);
+
+    let waiting = state(Some(open)).reason().expect("a reason");
+    assert!(waiting.starts_with("3 of 7 "), "{waiting}");
+    assert!(waiting.contains("cannot be reached"), "{waiting}");
+
+    let another = state(Some(StakeProgress {
+        persona: persona(2),
+        ..open
+    }));
+    assert_eq!(another, unread, "another stake's progress");
+
+    let amount = shekyl_units::AtomicUnits::from_raw(12);
+    let ready = state(Some(StakeProgress {
+        ready_to_fund: Some(amount),
+        ..open
+    }));
+    assert_eq!(ready, InFlightState::ReadyToFund { amount });
+    assert!(ready.reason().expect("a reason").contains("onfirm"));
+}
