@@ -368,9 +368,9 @@ How staking couples to the rest of the economy is being designed now
 
 - **Admission:** An ordinary transfer moves principal to a firewalled pseudonym
   `P`; joining the market posts an on-chain bond record (`txin_archival_bond_post`)
-  with the staker's holdings and bond posture. The bond is **0.75 SKL per shard
-  held**, checked at consensus, and there is **no separate stake-output type** —
-  admission is transfer-shaped.
+  with the staker's holdings and bond posture. A reward stake's bond is
+  **0.75 SKL per shard held**, checked at consensus, and there is **no separate
+  stake-output type** — admission is transfer-shaped.
 - **Service:** The staker archives assigned chain data and answers retention
   challenges under `P`. Bonded reputation plus retention proofs establish that the
   service was actually performed.
@@ -412,13 +412,17 @@ for the calibration.
 
 #### The bond is priced per shard
 
-Consensus prices every shard a staker holds at 0.75 SKL of bond
-(`archival_bond_floor_atomic`; [`ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)).
-A join-market bond post is refused unless its bonded total is exactly that
-times its shard count, so the smallest bond is one shard's. Admission also
-refuses a holding that would score zero at every epoch close
-(`shekyl-archival-retention`, `admission.rs`). Above those two, the market, not a
-threshold, decides viability.
+A reward stake names the shards it holds, and consensus prices each at 0.75 SKL
+of bond (`archival_bond_floor_atomic`;
+[`ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)). Its bond post is
+refused unless the bonded total is exactly that times its shard count, so the
+smallest bond is one shard's. Admission also refuses a set of shards that would
+score zero at every epoch close (`shekyl-archival-retention`, `admission.rs`).
+Above those two, the market, not a threshold, decides viability.
+
+A **complete-tree** stake is the exception. It holds the whole archive, names no
+shards and earns no reward, so neither rule applies: its bond is one flat
+0.75 SKL (`bond_floor.rs`), and admission does not score it.
 
 #### Reward reception and privacy
 
@@ -795,7 +799,7 @@ burn_pct = min(BURN_CAP, BURN_BASE_RATE × √(tx_volume / baseline) × (circula
 
 | Parameter | Value | Notes |
 |---|---|---|
-| Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's |
+| Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's. A complete-tree stake, which earns no reward, posts one flat 0.75 SKL |
 | Reward basis | Verified serve-work | Recomputed from public archival state; no duration tier |
 | Reward division | Anti-concentration curve (form C), `g` band `[1.5, 2.5]`, target ≈ 2 | Caps whale share; see `REWARD_EMISSION_LEG.md` |
 | Principal liquidity | Spendable between settlement epochs | Bond (not a lock) is the honesty anchor; slashable on misbehavior |

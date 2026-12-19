@@ -796,10 +796,11 @@ Shekyl staking is **archival pay-for-service**. You bond SKL as on-chain
 collateral backing archival service, and you earn a share of the block
 reward-emission leg for the archival work your position verifiably performs.
 There are **no duration tiers and no lock period** — those belonged to an
-earlier claim-based design that was retired before genesis. The bond is
-**0.75 SKL for each shard you hold**, the same for every shard, so the
-smallest stake is one shard's bond plus the network fees
-([`design/ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)). Your
+earlier claim-based design that was retired before genesis. The bond for a
+reward stake is **0.75 SKL for each shard you hold**, the same for every
+shard, so the smallest is one shard's bond plus the network fees
+([`design/ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)). A
+complete-tree stake, which earns nothing, posts a single 0.75 SKL bond. Your
 principal stays yours the whole time; the bond is an honesty anchor
 (slashable for misbehavior), not a custody transfer.
 When you are done staking, `stake release` posts the permanent release and
