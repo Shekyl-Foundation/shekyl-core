@@ -21,8 +21,8 @@ Portions Copyright (c) 2012-2013 The Cryptonote developers.
   - [Compiling Shekyl from source](#compiling-shekyl-from-source)
     - [Dependencies](#dependencies)
   - [Using Tor](#using-tor)
-  - [Pruning](#Pruning)
-  - [Debugging](#Debugging)
+  - [Pruning](#pruning)
+  - [Debugging](#debugging)
   - [Known issues](#known-issues)
 
 ## Development resources

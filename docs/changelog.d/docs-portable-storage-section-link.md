@@ -1,0 +1,1 @@
+- **Three more section links matched no heading because of a capital letter:** `#Section` in Portable Storage, and Pruning and Debugging in the README's contents list. A heading typo in Portable Storage ("Represenations") is corrected.
