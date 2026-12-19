@@ -1507,7 +1507,7 @@ pub enum CollectUnstakedResult {
 /// `get_tx_proof` result (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GetTxProofResult {
-    /// Bech32m proof string, HRP `shekyltxproof`. A disclosure artifact —
+    /// Proof string, prefix `shekyltxproof1.`. A disclosure artifact —
     /// OUTBOUND strings carry the tx key in signed plaintext (contract
     /// DISCLOSURE SEMANTICS); share only with the intended verifier.
     pub proof: String,
@@ -1553,7 +1553,7 @@ pub struct CheckTxProofResult {
 /// `get_reserve_proof` result (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GetReserveProofResult {
-    /// Bech32m proof string, HRP `shekylreserveproof`. A disclosure
+    /// Proof string, prefix `shekylreserveproof1.`. A disclosure
     /// artifact — holders learn amounts and gain permanent
     /// spend-detection on the disclosed outputs (contract DISCLOSURE
     /// SEMANTICS); prefer amount-bounded proofs.

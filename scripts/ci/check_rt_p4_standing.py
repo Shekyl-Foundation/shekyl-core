@@ -995,7 +995,7 @@ refused_values = [["CARGO_INCREMENTAL", "1"]]
 
 [version]
 default = "3.1.0"
-release_name = "Shekyl NG"
+release_name = "Shekyl"
 
 [measurement]
 features = ["a/measure"]

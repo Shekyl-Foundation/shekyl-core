@@ -56,9 +56,10 @@ pub use private_socket::{DIR_PREFIX, LOCK_FILE, SOCKET_FILE};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
-/// Default max JSON-RPC body size (1 MiB). Wallet RPC payloads are small;
-/// this is a DoS bound, not a semantic limit.
-pub const DEFAULT_BODY_LIMIT: usize = 1024 * 1024;
+/// Max JSON-RPC body size: a DoS bound. Defined beside the engine's proof
+/// caps, which are derived from it so the largest proof's check request
+/// fits (`shekyl_engine_core::wallet_rpc_limits`).
+pub const DEFAULT_BODY_LIMIT: usize = shekyl_engine_core::wallet_rpc_limits::WALLET_RPC_BODY_LIMIT;
 
 /// Where the server listens.
 #[derive(Debug, Clone)]

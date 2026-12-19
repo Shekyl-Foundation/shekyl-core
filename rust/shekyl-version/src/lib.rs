@@ -39,7 +39,7 @@ pub const VERSION_FULL: &str = match option_env!("SHEKYL_VERSION_FULL") {
     None => concat!(env!("CARGO_PKG_VERSION"), "-unknown"),
 };
 
-/// The release name (`Shekyl NG`); `unknown` when the build did not pass
+/// The release name (`Shekyl`); `unknown` when the build did not pass
 /// one.
 pub const RELEASE_NAME: &str = match option_env!("SHEKYL_RELEASE_NAME") {
     Some(name) => name,

@@ -14,7 +14,7 @@
 //! **non-productive (oversight-only) traffic** and shows it collapses onto the cold,
 //! most-irreplaceable shards. Gated by `audit_model`; inert (byte-identical) otherwise.
 
-/// Per-epoch probability a shard of normalized `age` ∈ [0,1] receives a real read.
+/// Per-epoch probability a shard of normalized `age` ∈ [0, 1] receives a real read.
 /// Reads follow recency: `read_hot · exp(−read_decay · age)`, floored at `read_cold` (a
 /// long-tail floor — even ancient data is occasionally fetched). Hot shards (age→0) are
 /// read often and self-prove; the oldest (age→1) approach the cold floor and need
@@ -25,7 +25,7 @@ pub fn read_prob(age: f64, read_hot: f64, read_decay: f64, read_cold: f64) -> f6
 
 /// Audit probability needed to deter free-riding: a free-rider gains `benefit` per epoch
 /// (the saved flow cost) and loses `penalty` (the slashed bond) if caught, so it abstains
-/// iff `a · penalty ≥ benefit`, i.e. `a ≥ benefit / penalty`. Clamped to [0,1]; a threshold
+/// iff `a · penalty ≥ benefit`, i.e. `a ≥ benefit / penalty`. Clamped to [0, 1]; a threshold
 /// `≥ 1` means no finite audit deters at that benefit/penalty ratio (the penalty is too
 /// small — raise the bond/slash, not the challenge rate).
 pub fn deterrence_threshold(benefit: f64, penalty: f64) -> f64 {

@@ -1038,71 +1038,121 @@ fn parse_mine_start(args: &[&str]) -> ResolvedCommand {
     ResolvedCommand::MineStart { threads }
 }
 
-fn parse_prove_payment(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
-    if let Some(message) = refuse_flag("prove", args) {
-        return diag(message);
-    }
-    if args.len() >= 2 {
-        ResolvedCommand::GetTxProof {
-            txid: args[0].to_string(),
-            address: args[1].to_string(),
-            message: message_after(tail, 4),
-        }
-    } else {
-        diag(usage(CommandId::ProvePayment))
+/// A proof file's path: absolute, the path kind (IG-6). `None` for any
+/// other word, which the caller refuses with its usage.
+fn proof_path(raw: &str) -> Option<std::path::PathBuf> {
+    match shekyl_options::Kind::PATH.parse_text(raw) {
+        Ok(shekyl_options::Value::Path(path)) => Some(path),
+        _ => None,
     }
 }
 
-fn parse_prove_reserve(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
+/// A proof command's refusal when the word in the path's place is not an
+/// absolute path. The word is not repeated: the likeliest wrong word is a
+/// proof pasted in the old place, and a proof is never printed.
+fn not_a_path(id: CommandId) -> ResolvedCommand {
+    diag(format!(
+        "{}: the proof file must be an absolute path; a proof is never given on the command line",
+        usage(id)
+    ))
+}
+
+/// `prove reserve`'s first word was neither an amount nor a path. The word
+/// is not repeated, for the same reason as [`not_a_path`].
+fn not_amount_or_path(id: CommandId) -> ResolvedCommand {
+    diag(format!(
+        "{}: the first word must be an amount or an absolute path; a proof is never given on the command line",
+        usage(id)
+    ))
+}
+
+fn parse_prove_payment(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
+    let id = CommandId::ProvePayment;
     if let Some(message) = refuse_flag("prove", args) {
         return diag(message);
     }
-    match args.first() {
-        Some(first) => match crate::commands::parse_amount(first) {
-            Some(amount) => ResolvedCommand::GetReserveProof {
-                amount: Some(amount),
-                message: message_after(tail, 3),
-            },
-            None => ResolvedCommand::GetReserveProof {
-                amount: None,
-                message: message_after(tail, 2),
-            },
-        },
-        None => ResolvedCommand::GetReserveProof {
+    let [txid, address, raw_path, ..] = args else {
+        return diag(usage(id));
+    };
+    let Some(path) = proof_path(raw_path) else {
+        return not_a_path(id);
+    };
+    ResolvedCommand::GetTxProof {
+        txid: (*txid).to_string(),
+        address: (*address).to_string(),
+        path,
+        message: message_after(tail, 5),
+    }
+}
+
+/// `prove reserve [amount] <path> [message...]`: the first word is the
+/// path when it is one (a path is absolute, so it is never an amount),
+/// and otherwise the amount, with the path next.
+fn parse_prove_reserve(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
+    let id = CommandId::ProveReserve;
+    if let Some(message) = refuse_flag("prove", args) {
+        return diag(message);
+    }
+    let Some(first) = args.first() else {
+        return diag(usage(id));
+    };
+    if let Some(path) = proof_path(first) {
+        return ResolvedCommand::GetReserveProof {
             amount: None,
-            message: None,
-        },
+            path,
+            message: message_after(tail, 3),
+        };
+    }
+    let Some(amount) = crate::commands::parse_amount(first) else {
+        return not_amount_or_path(id);
+    };
+    let Some(raw_path) = args.get(1) else {
+        return diag(usage(id));
+    };
+    let Some(path) = proof_path(raw_path) else {
+        return not_a_path(id);
+    };
+    ResolvedCommand::GetReserveProof {
+        amount: Some(amount),
+        path,
+        message: message_after(tail, 4),
     }
 }
 
 fn parse_check_payment(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
+    let id = CommandId::CheckPayment;
     if let Some(message) = refuse_flag("check", args) {
         return diag(message);
     }
-    if args.len() >= 3 {
-        ResolvedCommand::CheckTxProof {
-            txid: args[0].to_string(),
-            address: args[1].to_string(),
-            proof: args[2].to_string(),
-            message: message_after(tail, 5),
-        }
-    } else {
-        diag(usage(CommandId::CheckPayment))
+    let [txid, address, raw_path, ..] = args else {
+        return diag(usage(id));
+    };
+    let Some(path) = proof_path(raw_path) else {
+        return not_a_path(id);
+    };
+    ResolvedCommand::CheckTxProof {
+        txid: (*txid).to_string(),
+        address: (*address).to_string(),
+        path,
+        message: message_after(tail, 5),
     }
 }
 
 fn parse_check_reserve(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
+    let id = CommandId::CheckReserve;
     if let Some(message) = refuse_flag("check", args) {
         return diag(message);
     }
-    if args.len() >= 2 {
-        ResolvedCommand::CheckReserveProof {
-            address: args[0].to_string(),
-            proof: args[1].to_string(),
-            message: message_after(tail, 4),
-        }
-    } else {
-        diag(usage(CommandId::CheckReserve))
+    let [address, raw_path, ..] = args else {
+        return diag(usage(id));
+    };
+    let Some(path) = proof_path(raw_path) else {
+        return not_a_path(id);
+    };
+    ResolvedCommand::CheckReserveProof {
+        address: (*address).to_string(),
+        path,
+        message: message_after(tail, 4),
     }
 }
 
@@ -1138,6 +1188,104 @@ fn parse_verify(tail: Tail<'_>, args: &[&str]) -> ResolvedCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An absolute path on this platform, and a relative one.
+    const ABS: &str = if cfg!(windows) {
+        r"C:\proofs\r.proof"
+    } else {
+        "/proofs/r.proof"
+    };
+    const REL: &str = "proofs/r.proof";
+
+    /// The four proof commands take the proof file at its place as an
+    /// absolute path, and the words after it as the message; a relative
+    /// path is refused, and `prove reserve` reads its first word as the
+    /// path when it is one, else as the amount. Red edit: take the
+    /// proof's place as text, and a relative path parses.
+    #[test]
+    fn the_proof_commands_take_an_absolute_proof_file() {
+        let abs = std::path::PathBuf::from(ABS);
+        let txid = "ab".repeat(32);
+        match parse(&format!("prove payment {txid} addr {ABS} for the invoice")) {
+            ResolvedCommand::GetTxProof { path, message, .. } => {
+                assert_eq!(path, abs);
+                assert_eq!(message.as_deref(), Some("for the invoice"));
+            }
+            other => panic!("prove payment: {other:?}"),
+        }
+        match parse(&format!("check payment {txid} addr {ABS}")) {
+            ResolvedCommand::CheckTxProof { path, message, .. } => {
+                assert_eq!(path, abs);
+                assert_eq!(message, None);
+            }
+            other => panic!("check payment: {other:?}"),
+        }
+        match parse(&format!("prove reserve {ABS} audit 2026")) {
+            ResolvedCommand::GetReserveProof {
+                amount,
+                path,
+                message,
+            } => {
+                assert_eq!(amount, None);
+                assert_eq!(path, abs);
+                assert_eq!(message.as_deref(), Some("audit 2026"));
+            }
+            other => panic!("prove reserve: {other:?}"),
+        }
+        match parse(&format!("prove reserve 12.5 {ABS} audit")) {
+            ResolvedCommand::GetReserveProof {
+                amount,
+                path,
+                message,
+            } => {
+                assert!(amount.is_some());
+                assert_eq!(path, abs);
+                assert_eq!(message.as_deref(), Some("audit"));
+            }
+            other => panic!("prove reserve with an amount: {other:?}"),
+        }
+        match parse(&format!("check reserve addr {ABS} audit")) {
+            ResolvedCommand::CheckReserveProof { path, message, .. } => {
+                assert_eq!(path, abs);
+                assert_eq!(message.as_deref(), Some("audit"));
+            }
+            other => panic!("check reserve: {other:?}"),
+        }
+        for refused in [
+            format!("prove payment {txid} addr {REL}"),
+            format!("check payment {txid} addr {REL}"),
+            format!("prove reserve {REL}"),
+            format!("prove reserve 12.5 {REL}"),
+            "prove reserve 12.5".to_owned(),
+            format!("check reserve addr {REL}"),
+            "check reserve addr shekylreserveproof1.AAAA".to_owned(),
+        ] {
+            assert!(
+                matches!(parse(&refused), ResolvedCommand::Diagnostic { .. }),
+                "{refused}: {:?}",
+                parse(&refused)
+            );
+        }
+        // A proof pasted where the file goes, as the old syntax took it,
+        // is refused without being printed back.
+        let pasted = format!("shekylreserveproof1.{}", "A".repeat(64));
+        for line in [
+            format!("check reserve addr {pasted} audit"),
+            format!("check payment {txid} addr {pasted}"),
+            format!("prove reserve {pasted}"),
+            format!("prove payment {txid} addr {pasted}"),
+        ] {
+            match parse(&line) {
+                ResolvedCommand::Diagnostic { message } => {
+                    assert!(
+                        !message.contains(&pasted),
+                        "the refusal printed the proof: {message}"
+                    );
+                }
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn the_wallet_enrollment_command_sets_only_the_named_ceiling() {

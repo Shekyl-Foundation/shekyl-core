@@ -95,6 +95,7 @@ fips204-0.5.1/src/lib.rs:134	93cbcee7c2a5	HashML-DSA's DER check of the public h
 fips204-0.5.1/src/lib.rs:135	8ea06a0ac5d2	HashML-DSA's DER check of the public hash OID (short-form length byte)
 fips204-0.5.1/src/lib.rs:140	08b178bfe887	HashML-DSA's bound on the length of the message digest (a public length, not a value)
 fips204-0.5.1/src/lib.rs:280	68038ff8d7fa	the `?` on ml_dsa::key_gen's Result, which fails only when the RNG fails (Shekyl's SeededRng); no key value decides it
+fips204-0.5.1/src/lib.rs:313	c3b048581a4c	the signer's `ctx.len() < 256` check: `cmp $0x100` on the context's length (a stack argument) and `jae` to the error, at the function's entry ahead of any key byte; the context is public, and every caller passes a constant one (b"" or the message-signing customization); the verifier's twin is :414. Emitted once try_sign_with_rng stood as its own function (#1904's x86_64 shekyl-cli and shekyl-wallet-rpc, 2026-12-18)
 fips204-0.5.1/src/lib.rs:323	188cf0867e38	the `?` on rng.try_fill_bytes for rnd, which fails only when the RNG fails; not a test of the random bytes
 fips204-0.5.1/src/lib.rs:332	53ecb71ac2dd	the `?` on sign_internal's Result, Err only after MAX_SIGN_ATTEMPTS = 814 attempts (public-by-design: the attempt bound of the rejection loop)
 fips204-0.5.1/src/lib.rs:414	a494264b75a8	the verifier's `ctx.len() > 255` check on the public context length

@@ -156,6 +156,124 @@ fn the_descriptors_admit_each_network_s_own_service_alone() {
     assert!(!parent_key_sddl().contains("S-1-5-80-"));
 }
 
+/// A rendezvous key admits what the installer's descriptor does when its
+/// owner, protection and entries are the same, whatever its auto-inherit
+/// flag and the order of its allow entries (Rick, 2026-12-18): the key a
+/// Windows host carried passes. Anything that changes who may do what is
+/// refused. Red edits: compare the strings, and the host's key is refused;
+/// drop the entries from the comparison, and the extra entry passes.
+#[test]
+fn a_key_s_access_is_its_owner_protection_and_entries() {
+    let asked = "O:BAD:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)";
+    let hosts = "O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)";
+    assert!(same_key_access(asked, asked));
+    assert!(
+        same_key_access(asked, hosts),
+        "the auto-inherit flag and the order"
+    );
+    assert!(same_key_access(
+        asked,
+        "O:BAG:BAD:PAI(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)"
+    ));
+    for (found, why) in [
+        (
+            "O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)(A;CI;KA;;;AU)",
+            "an extra entry",
+        ),
+        ("O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)", "a missing entry"),
+        (
+            "O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KA;;;BU)",
+            "an entry with more rights",
+        ),
+        (
+            "O:BAD:PAI(A;;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)",
+            "an entry its subkeys do not inherit",
+        ),
+        (
+            "O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)(A;CI;KR;;;BU)",
+            "an entry twice",
+        ),
+        (
+            "O:SYD:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)",
+            "another owner",
+        ),
+        (
+            "O:BAD:AI(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)",
+            "a list that inherits from its parent",
+        ),
+        (
+            "O:BAD:PAR(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)",
+            "another flag",
+        ),
+        (
+            "O:BAD:NO_ACCESS_CONTROL",
+            "no access list, which admits everyone",
+        ),
+        (
+            "O:BAD:P(D;CI;KA;;;BU)(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)",
+            "a deny entry",
+        ),
+        ("", "nothing"),
+        ("D:P(A;CI;KA;;;BA)(A;CI;KA;;;SY)(A;CI;KR;;;BU)", "no owner"),
+        ("O:BAD:PX(A;CI;KA;;;BA)", "a flag it cannot read"),
+    ] {
+        assert!(!same_key_access(asked, found), "{why}: {found}");
+    }
+    let deny_first = "O:BAD:P(D;;KA;;;BU)(A;;KA;;;BU)";
+    let allow_first = "O:BAD:P(A;;KA;;;BU)(D;;KA;;;BU)";
+    assert!(same_key_access(deny_first, deny_first));
+    assert!(
+        !same_key_access(deny_first, allow_first),
+        "a list with a deny entry is compared in order"
+    );
+}
+
+/// A refused rendezvous key's remedy names what deleting it takes with it,
+/// and what each of those networks needs afterwards (Rick, 2026-12-18).
+/// Subkeys that could not be listed keep the refusal and its remedy, and
+/// say that any it has go with it. Red edit: write nothing for
+/// `Subkeys::Unlisted`, and the warning is gone.
+#[test]
+fn a_refused_key_names_the_subkeys_its_deletion_takes() {
+    let key = r"SOFTWARE\Shekyl\Rendezvous".to_owned();
+    let refusal = |subkeys| {
+        Refusal::KeyDescriptor {
+            key: key.clone(),
+            subkeys,
+        }
+        .to_string()
+    };
+    let alone = refusal(Subkeys::Listed(Vec::new()));
+    assert!(alone.ends_with("then install again."), "{alone}");
+    let shared = refusal(Subkeys::Listed(vec![
+        "mainnet".to_owned(),
+        "testnet".to_owned(),
+    ]));
+    assert!(shared.contains("its subkeys mainnet, testnet."), "{shared}");
+    assert!(
+        shared.contains("remove the service of each of those networks and install it again"),
+        "{shared}"
+    );
+    let unlisted = refusal(Subkeys::Unlisted("Access is denied.".to_owned()));
+    assert!(unlisted.starts_with(&alone), "{unlisted}");
+    assert!(
+        unlisted.contains("could not be listed (Access is denied.)"),
+        "{unlisted}"
+    );
+    assert!(
+        unlisted.contains("remove the service of each of those networks and install it again"),
+        "{unlisted}"
+    );
+    assert_eq!(
+        Refusal::KeyDescriptor {
+            key: key.clone(),
+            subkeys: Subkeys::Unlisted(String::new()),
+        }
+        .code(),
+        "service.registry"
+    );
+}
+
 /// Authenticated Users are granted `SERVICE_QUERY_STATUS` only when no
 /// allow entry already grants it (pre-flight §3.1, ruled Q3): the stock
 /// descriptor's `LC` for AU counts, as do generic read and a number with
