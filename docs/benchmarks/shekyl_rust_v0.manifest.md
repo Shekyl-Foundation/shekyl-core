@@ -1512,3 +1512,10 @@ prescribes (`docs/MID_REWIRE_HARDENING.md` §4.3).
   (`benches/emission_claim_iai.rs`), connected on Chain L's
   first-settled-epoch snapshot (`CHAIN_FORGE.md` `CF-4b`), in the
   nightly capture; §14's "Shapes not here" points to it.
+- 2026-12-19: the two bond-post fixtures (`block_path_bond_post_unit.corpus`
+  and `block_path_bond_post_full.corpus`) are mined again. A complete-tree
+  bond is the fixed 100 SKL (ABS-D1), so the posts in the old ones are
+  refused by CEN-J14. The shape, the sizes and the history rule are
+  unchanged, and the other fixtures replay as they are. §14's and §15's
+  recorded counts stay the 2026-11-12 capture's; the `bond_post` rows'
+  next capture counts the new blocks.
