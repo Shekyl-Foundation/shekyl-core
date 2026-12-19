@@ -130,7 +130,28 @@ impl HeaderTree {
         self.visits.set(0);
     }
 
-    pub(crate) fn insert(&mut self, judged: HeaderJudged) {
+    /// Put a judged header in `T`. A header main already holds is not put
+    /// there: its block can connect while its proof runs, and `T` holds only
+    /// what main does not. In `T` it would be the base of a branch that
+    /// forks one below it, and the bodies above it would be asked for on
+    /// that branch, which the store does not hold. Left out, it is the
+    /// anchor on main of the header above it.
+    pub(crate) fn insert<'id, H: HeaderView<'id>>(
+        &mut self,
+        main: &H,
+        judged: HeaderJudged,
+    ) -> Result<(), H::Fault> {
+        let on_main = matches!(
+            main.header_at(judged.connecting())?,
+            AtHeight::Recorded(record) if record.hash == judged.hash()
+        );
+        if !on_main {
+            self.insert_off_main(judged);
+        }
+        Ok(())
+    }
+
+    fn insert_off_main(&mut self, judged: HeaderJudged) {
         let hash = judged.hash();
         let work = judged.cumulative_difficulty();
         // A refused header stays refused. Inserting it again must not

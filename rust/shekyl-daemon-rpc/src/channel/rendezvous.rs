@@ -160,8 +160,9 @@ impl Drop for ServiceRendezvous {
 /// record is published, saying "starting"; "running" once the record is
 /// published; "stopping" from the start of a stop. Dropped last, after the
 /// record is removed and the store has closed (Rick, 2026-12-14): dropping
-/// it stops the accept and removes the socket, only while it is still this
-/// one.
+/// it stops the accept, removes the socket's name, only while it is still
+/// this one, and answers "stopping" to each check already queued before
+/// the socket closes ([`close_presence`]).
 ///
 /// Beside it, the live socket ([`shekyl_rpc_rendezvous::service_live_path`]):
 /// a datagram socket, never read, bound before the presence socket and
@@ -173,6 +174,10 @@ pub struct ServicePresence {
     path: std::path::PathBuf,
     /// The socket's device and inode, so a drop removes only this one.
     identity: (u64, u64),
+    /// The presence socket, held beside the accept task's, so the drop
+    /// answers what is queued after the task has stopped; taken by the
+    /// drop.
+    closing: Option<std::os::unix::net::UnixListener>,
     /// The live socket, its place and its file's identity.
     live: (
         std::os::unix::net::UnixDatagram,
@@ -268,18 +273,19 @@ impl ServicePresence {
         let listening = place_bound(path, |at| std::os::unix::net::UnixListener::bind(at))
             .and_then(|(listener, identity)| {
                 let in_runtime = listener.set_nonblocking(true).and_then(|()| {
+                    let closing = listener.try_clone()?;
                     let _in_runtime = pool.enter();
-                    tokio::net::UnixListener::from_std(listener)
+                    Ok((tokio::net::UnixListener::from_std(listener)?, closing))
                 });
                 match in_runtime {
-                    Ok(listener) => Ok((listener, identity)),
+                    Ok((listener, closing)) => Ok((listener, closing, identity)),
                     Err(e) => {
                         remove_if_ours(path, identity);
                         Err(e)
                     }
                 }
             });
-        let (listener, identity) = match listening {
+        let (listener, closing, identity) = match listening {
             Ok(listening) => listening,
             Err(e) => {
                 drop(live);
@@ -310,6 +316,7 @@ impl ServicePresence {
         Ok(Self {
             path: path.to_path_buf(),
             identity,
+            closing: Some(closing),
             live: (live, live_path, live_identity),
             state,
             accept,
@@ -377,6 +384,38 @@ fn remove_if_ours(path: &std::path::Path, identity: (u64, u64)) {
     }
 }
 
+/// Close the presence socket `listener` at `path` at a clean stop: its
+/// name first, only while it is still the one with `identity`, so no check
+/// connects after it; then each connection already queued is answered
+/// "stopping"; then the socket closes. A socket closed with a connection
+/// still queued resets it, and the check reads that as an error it cannot
+/// name, not as the stop it is. The loop ends: with the name gone, nothing
+/// joins the queue it empties.
+#[cfg(unix)]
+fn close_presence(
+    listener: std::os::unix::net::UnixListener,
+    path: &std::path::Path,
+    identity: (u64, u64),
+) {
+    use std::io::Write;
+
+    remove_if_ours(path, identity);
+    if let Err(e) = listener.set_nonblocking(true) {
+        tracing::debug!(target: "global", "the presence socket's queue was not answered: {e}");
+        return;
+    }
+    loop {
+        match listener.accept() {
+            // A peer already gone is its loss, as in the accept loop.
+            Ok((mut stream, _)) => drop(stream.write_all(&[ServiceState::Stopping.byte()])),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            // `WouldBlock`: nothing is queued.
+            Err(_) => break,
+        }
+    }
+    drop(listener);
+}
+
 /// Move the bound socket at `staging` onto its name `path`, replacing a
 /// socket a crash left.
 #[cfg(unix)]
@@ -397,7 +436,9 @@ impl Drop for ServicePresence {
         if let Some(pool) = self.pool.take() {
             pool.shutdown_background();
         }
-        remove_if_ours(&self.path, self.identity);
+        if let Some(listener) = self.closing.take() {
+            close_presence(listener, &self.path, self.identity);
+        }
         // The live socket after the presence socket; its own socket closes
         // with the struct, just after.
         let (_, live, identity) = &self.live;
@@ -479,6 +520,34 @@ mod tests {
         drop(presence);
         assert!(!path.exists());
         assert_eq!(at.check(), Ok(Presence::Absent));
+    }
+
+    /// **A check queued at the stop is answered "stopping"**: the close
+    /// removes the socket's name, then answers each connection still
+    /// queued before the socket closes, so a check that connected just
+    /// before the stop reads the stop and not a reset. Red edit: close the
+    /// socket without answering its queue, and the queued connection is
+    /// reset (Linux: `ECONNRESET`), which a check reads as an error it
+    /// cannot name.
+    #[cfg(unix)]
+    #[test]
+    fn a_check_queued_at_the_close_is_answered_stopping() {
+        use std::io::Read;
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = socket_dir();
+        let path = dir.path().join("shekyl-test.presence");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        // Queued: nothing has accepted it.
+        let mut queued = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        close_presence(listener, &path, (meta.dev(), meta.ino()));
+        assert!(!path.exists(), "the name goes at the close");
+        let mut said = Vec::new();
+        queued
+            .read_to_end(&mut said)
+            .expect("the queued check is answered, not reset");
+        assert_eq!(said, [ServiceState::Stopping.byte()]);
     }
 
     /// **The service's sockets fit this platform's socket path**: a Unix
