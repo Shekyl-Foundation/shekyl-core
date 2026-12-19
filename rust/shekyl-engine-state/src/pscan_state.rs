@@ -40,7 +40,11 @@ use shekyl_units::AtomicUnits;
 use crate::error::WalletLedgerError;
 use crate::pscan_cursor::PScanCursor;
 
-/// Schema version of the durable P-scan state. **v12** tracks the nested
+/// Schema version of the durable P-scan state. **v13** keeps the amount each
+/// bond-post locked ([`BondPostRecord::bonded_total`]): a market bond locks
+/// one floor per shard, so the count of bonds no longer says the principal. A
+/// v12 file is refused and the P-scan re-runs from genesis.
+/// **v12** tracks the nested
 /// [`PScanCursor`] gaining its [`ArchivalFold`](crate::pscan_cursor::ArchivalFold)
 /// (cursor v3, `WSS-Q16`): the checked cumulative archival length at the
 /// frontier and each passed shard's close height. A v11 file is refused and the
@@ -88,7 +92,7 @@ use crate::pscan_cursor::PScanCursor;
 /// migration at any step: pre-genesis, a version mismatch means re-scan (rule 15).
 /// Distinct from the inner [`PScanCursor`]'s own version (nested, like the wallet
 /// ledger over its sub-blocks).
-pub const PSCAN_STATE_VERSION: u32 = 12;
+pub const PSCAN_STATE_VERSION: u32 = 13;
 
 /// Diagnostic name of this block. `crate::version_gate::gate_leading_version`
 /// stamps it on [`WalletLedgerError::UnsupportedBlockVersion`] when the outer
@@ -184,6 +188,10 @@ pub struct BondPostRecord {
     /// (`shekyl_wire::transaction::is_join_market_post_kind`); `0` is the
     /// retired keyless byte, not a bond. Reinstate is `1`, Release is `2`.
     pub post_kind: u8,
+    /// The post's `bonded_total_atomic`: for a JoinMarket, what the bond
+    /// locks. Consensus checked it against the shards the post names, so the
+    /// wallet reads it rather than pricing the bond again.
+    pub bonded_total: AtomicUnits,
 }
 
 impl std::fmt::Debug for BondPostRecord {
@@ -591,6 +599,7 @@ mod tests {
                 height: BlockHeight::from_raw(height),
                 p_canonical_id: PCanonicalId::from_bytes([id; 32]),
                 post_kind,
+                bonded_total: AtomicUnits::from_raw(750_000_000),
             })
             .collect()
     }

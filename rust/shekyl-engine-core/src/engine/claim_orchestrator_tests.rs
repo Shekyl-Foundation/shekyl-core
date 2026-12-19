@@ -32,6 +32,7 @@ fn post(height: u64, persona: PCanonicalId) -> BondPostRecord {
         height: BlockHeight::from_raw(height),
         p_canonical_id: persona,
         post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     }
 }
 
@@ -359,6 +360,7 @@ mod end_to_end {
             height: BlockHeight::from_raw(tip),
             p_canonical_id: PCanonicalId::from_bytes([9u8; 32]),
             post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+            bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
         }];
 
         let expected_reference = BlockHeight::from_raw(tip) - REF_ANCHOR_AGE;

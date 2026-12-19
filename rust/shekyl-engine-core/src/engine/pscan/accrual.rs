@@ -319,6 +319,7 @@ impl PScanAccrual {
                     height: r.height,
                     p_canonical_id: r.p_canonical_id,
                     post_kind: r.post_kind,
+                    bonded_total: r.bonded_total,
                 })
                 .collect(),
             funding_outputs: state
@@ -533,6 +534,7 @@ impl PScanAccrual {
                     height: m.height,
                     p_canonical_id: m.p_canonical_id,
                     post_kind: m.post_kind,
+                    bonded_total: m.bonded_total,
                 })
                 .collect(),
             self.funding_outputs

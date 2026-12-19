@@ -177,20 +177,19 @@ pub(crate) struct EpochInflowDelta {
 /// later reconcile pass can act on lifecycle posts (e.g. `Release`) without a
 /// re-scan.
 ///
-/// `Debug` is **redacted**: the `(p_canonical_id, height, post_kind)` tuple is a row of
-/// `P`'s persona-activity history (the firewall's whole purpose is to keep that
-/// off-disk/off-log in the clear), so it carries the same no-clear-`Debug` discipline as
-/// its persisted twin [`BondPostRecord`](shekyl_engine_state::pscan_state::BondPostRecord),
-/// not the looser treatment a public amount-delta gets.
+/// `Debug` is **redacted**, as its persisted twin's is
+/// ([`BondPostRecord`](shekyl_engine_state::pscan_state::BondPostRecord)):
+/// a match is a row of `P`'s activity history.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BondPostMatch {
     /// Height of the block carrying the post (from the step's range).
     pub(crate) height: BlockHeight,
-    /// The matched persona's cleartext canonical id (the domain newtype; the wire
-    /// `[u8; 32]` is lifted at the match site below).
+    /// The matched persona's cleartext canonical id.
     pub(crate) p_canonical_id: PCanonicalId,
     /// Wire `post_kind`. JoinMarket is `5` ([`is_join_market_post_kind`](shekyl_wire::transaction::is_join_market_post_kind)); `0` is the retired keyless byte, not a bond.
     pub(crate) post_kind: u8,
+    /// The post's `bonded_total_atomic`: for a JoinMarket, what the bond locks.
+    pub(crate) bonded_total: AtomicUnits,
 }
 
 impl std::fmt::Debug for BondPostMatch {
@@ -774,6 +773,7 @@ pub(crate) fn run_dual_extractor(
                     height,
                     p_canonical_id: obs.p_canonical_id,
                     post_kind: obs.post_kind,
+                    bonded_total: obs.bonded_total,
                 });
                 if let Some(tx_hash) = block.block.transaction_hashes.get(j) {
                     bond_post_slots.entry(*tx_hash).or_default().insert(slot);

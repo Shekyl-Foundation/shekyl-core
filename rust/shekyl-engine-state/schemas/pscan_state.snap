@@ -1018,6 +1018,18 @@
                       "name": "u8",
                       "ty": "U8"
                     }
+                  },
+                  {
+                    "name": "bonded_total",
+                    "ty": {
+                      "name": "AtomicUnits",
+                      "ty": {
+                        "NewtypeStruct": {
+                          "name": "u64",
+                          "ty": "U64"
+                        }
+                      }
+                    }
                   }
                 ]
               }

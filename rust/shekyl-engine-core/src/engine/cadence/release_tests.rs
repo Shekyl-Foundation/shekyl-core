@@ -78,6 +78,9 @@ fn pooled(ids: &[PCanonicalId], exited: &[PCanonicalId], pools: &[u32]) -> PScan
                 height: BlockHeight::from_raw(1_000),
                 p_canonical_id: id,
                 post_kind: JOIN,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::ARCHIVAL_BOND_FLOOR_ATOMIC,
+                ),
             })
             .collect(),
         pools

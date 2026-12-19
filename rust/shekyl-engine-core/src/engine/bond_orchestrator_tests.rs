@@ -420,6 +420,9 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
                 height: BlockHeight::from_raw(10),
                 p_canonical_id: persona_3,
                 post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+                bonded_total: shekyl_units::AtomicUnits::from_raw(
+                    crate::ARCHIVAL_BOND_FLOOR_ATOMIC,
+                ),
             }],
             Vec::new(),
             Vec::new(),

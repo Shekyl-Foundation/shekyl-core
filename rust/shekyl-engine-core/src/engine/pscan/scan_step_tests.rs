@@ -402,10 +402,11 @@ fn bond_post_matches_only_known_canonical_ids() {
     // A foreign block (no outputs we own) carrying two bond-posts: ours + a
     // stranger's. Adding inputs to an existing tx keeps its Ct valid.
     let mut block = build_typical_case_scannable_block(1, &fresh_tx_key());
+    let locked = 3 * crate::ARCHIVAL_BOND_FLOOR_ATOMIC;
     block.transactions[0].modify(|tx| {
-        tx.prefix
-            .inputs
-            .push(Input::BondPost(Box::new(bond_post_for(&mine))));
+        let mut ours = bond_post_for(&mine);
+        ours.bonded_total_atomic = locked;
+        tx.prefix.inputs.push(Input::BondPost(Box::new(ours)));
         tx.prefix
             .inputs
             .push(Input::BondPost(Box::new(bond_post_for(&other))));
@@ -438,6 +439,11 @@ fn bond_post_matches_only_known_canonical_ids() {
         "JoinMarket tag"
     );
     assert_eq!(shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET, 5);
+    assert_eq!(
+        res.bond_post_matches[0].bonded_total,
+        shekyl_units::AtomicUnits::from_raw(locked),
+        "what the bond locks is the post's own total"
+    );
     assert!(
         res.funding.is_empty(),
         "no outputs we own in a foreign block"
