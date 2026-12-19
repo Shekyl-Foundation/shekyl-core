@@ -94,14 +94,14 @@ In total, the 9 byte header will look like this (in hex): `01 11 01 01 01 01 02 
 ### Section
 
 Next we have a root object (or section as the library calls it). This is a map
-of name-value pairs called [entries](#Entry). It starts with a count:
+of name-value pairs called [entries](#entry). It starts with a count:
 
 | Section       | Type      |
 |---------------|-----------|
 | Entry count   | varint    |
 
 
-Which is followed by the section's name-value [entries](#Entry) sequentially:
+Which is followed by the section's name-value [entries](#entry) sequentially:
 
 ### Entry
 

@@ -365,7 +365,7 @@ field.
 
 **`get_info` response:** the struct at
 `src/rpc/core_rpc_server_commands_defs.h` contains height,
-difficulty, daemon version, protocol version, Shekyl-NG economics
+difficulty, daemon version, protocol version, Shekyl economics
 fields, peer counts. No `fee_version` / `fee_policy_id`.
 
 **No dedicated RPC.** Repo-wide grep over `src/rpc/` for

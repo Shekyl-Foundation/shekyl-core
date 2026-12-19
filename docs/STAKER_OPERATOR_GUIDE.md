@@ -15,11 +15,11 @@ You should not need to think like a "financial wizard" to run a `P` safely. The
 defaults are chosen to be safe; this guide explains the small number of actions
 that are *footguns the protocol will not stop you from pulling*, and why.
 
-> **Status (V3.0).** Some of the protections described here as "the wallet
-> should warn you" are **wallet-side and not yet implemented** (tracked as V3.1
-> wallet-conformance guards). Until they ship, the operator is the last line of
-> defense, which is exactly why this guide exists. Each such item is marked
-> **[operator-enforced until V3.1]**.
+> **Status.** Some protections in this guide are **wallet-side**: the
+> reference wallet applies them, but consensus cannot enforce them, so a
+> hand-rolled or misbehaving wallet may not. With such a wallet the operator
+> is the last line of defense, which is exactly why this guide exists. Each
+> such item is marked **[wallet-side]**.
 
 ---
 
@@ -173,7 +173,7 @@ and serial-independence). That tool checks that the *wallet's randomness* is
 sound; it cannot check that *you* are not anchoring your events to a common
 trigger. That part is operator behavior.
 
-> **[operator-enforced until V3.1]** The wallet's uniform-independent draw is a
+> **[wallet-side]** The wallet's uniform-independent draw is a
 > conformance requirement with a published test vector, but it is **wallet-side
 > and not consensus-enforced** -- the funding anchor is hidden on-chain, so
 > nothing in consensus can police it. A conforming wallet protects you; a

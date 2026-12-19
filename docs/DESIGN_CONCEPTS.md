@@ -170,7 +170,7 @@ that computes nothing (#640):
 
 Given the mismatch above, the original chain effectively entered minimum-subsidy behavior immediately.
 
-For Shekyl NG, constants are generated from `config/economics_params.json` and included via generated headers referenced by `src/cryptonote_config.h`.
+In Shekyl, these constants are generated from `config/economics_params.json` by the build scripts of `shekyl-economics`, `shekyl-units` and `shekyl-rpc-types`.
 
 Archival economic parameters (staker emission share and its yearly decay, staker
 fee-pool share, and the archival reward-budget curve inputs) are read from the same
@@ -368,8 +368,9 @@ How staking couples to the rest of the economy is being designed now
 
 - **Admission:** An ordinary transfer moves principal to a firewalled pseudonym
   `P`; joining the market posts an on-chain bond record (`txin_archival_bond_post`)
-  with the staker's holdings and bond posture. There is **no consensus minimum and
-  no separate stake-output type** — admission is transfer-shaped.
+  with the staker's holdings and bond posture. A reward stake's bond is
+  **0.75 SKL per shard held**, checked at consensus, and there is **no separate
+  stake-output type** — admission is transfer-shaped.
 - **Service:** The staker archives assigned chain data and answers retention
   challenges under `P`. Bonded reputation plus retention proofs establish that the
   service was actually performed.
@@ -409,11 +410,19 @@ reward spread across many small servers rather than paying a whale linearly for
 raw volume. See `REWARD_EMISSION_LEG.md` §4 (form C) and `STAKER_ARCHIVAL_SIM.md`
 for the calibration.
 
-#### No consensus minimum
+#### The bond is priced per shard
 
-There is no minimum bond enforced at consensus. The yield for a tiny archival
-footprint will be negligible, but participation has no protocol gate — the market,
-not a threshold, decides viability.
+A reward stake names the shards it holds, and consensus prices each at 0.75 SKL
+of bond (`archival_bond_floor_atomic`;
+[`ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)). Its bond post is
+refused unless the bonded total is exactly that times its shard count, so the
+smallest bond is one shard's. Admission also refuses a set of shards that would
+score zero at every epoch close (`shekyl-archival-retention`, `admission.rs`).
+Above those two, the market, not a threshold, decides viability.
+
+A **complete-tree** stake is the exception. It holds the whole archive, names no
+shards and earns no reward, so neither rule applies: its bond is one flat
+0.75 SKL (`bond_floor.rs`), and admission does not score it.
 
 #### Reward reception and privacy
 
@@ -790,7 +799,7 @@ burn_pct = min(BURN_CAP, BURN_BASE_RATE × √(tx_volume / baseline) × (circula
 
 | Parameter | Value | Notes |
 |---|---|---|
-| Consensus minimum bond | None | Any amount eligible; the market decides viability |
+| Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's. A complete-tree stake, which earns no reward, posts one flat 0.75 SKL |
 | Reward basis | Verified serve-work | Recomputed from public archival state; no duration tier |
 | Reward division | Anti-concentration curve (form C), `g` band `[1.5, 2.5]`, target ≈ 2 | Caps whale share; see `REWARD_EMISSION_LEG.md` |
 | Principal liquidity | Spendable between settlement epochs | Bond (not a lock) is the honesty anchor; slashable on misbehavior |
@@ -1018,7 +1027,7 @@ for typical spend patterns) with zero regression on the hard constraints above.
 - Ethereum EIP-1559 specification: <https://eips.ethereum.org/EIPS/eip-1559>
 - Cardano monetary policy: <https://docs.cardano.org/about-cardano/explore-more/monetary-policy>
 - Cardano rewards/reserve flow: <https://docs.cardano.org/about-cardano/learn/pledging-rewards>
-- Avalanche token model overview: <https://avax.network/about/tokens>
+- Avalanche token model overview: <https://build.avax.network/docs/primary-network/avax-token>
 - Dogecoin inflation rationale: <https://dogecoin.com/dogepedia/faq/dogecoin-inflation/>
 
 ### Research and mechanism design
@@ -1030,7 +1039,7 @@ for typical spend patterns) with zero regression on the hard constraints above.
 
 ### Elastic supply and adaptive mechanisms
 
-- Ampleforth elastic supply model: <https://www.ampleforth.org/papers/>
+- Ampleforth elastic supply model (protocol documentation): <https://docs.ampleforth.org/>
 - AIER analysis of elastic cryptocurrency supplies: <https://aier.org/article/elastic-cryptocurrency-supplies-a-step-in-the-right-direction/>
 
 ### Denomination and unit-bias context

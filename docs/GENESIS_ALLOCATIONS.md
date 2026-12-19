@@ -6,7 +6,7 @@ pinned in the source. This document fulfils the commitment made in
 [`GENESIS_TRANSPARENCY.md`](GENESIS_TRANSPARENCY.md) §5.
 
 Every figure here is checkable against the repository — nothing below is a
-claim you have to take on trust. See [Reproducing genesis](#reproducing-genesis).
+claim you have to take on trust. See [Reproducing genesis](#3-reproducing-genesis).
 
 ---
 
