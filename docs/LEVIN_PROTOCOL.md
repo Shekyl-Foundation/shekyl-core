@@ -107,8 +107,8 @@ command being invoked.
 ### Flags
  * `Q` - Bit is set if the message is a request.
  * `S` - Bit is set if the message is a response.
- * `B` - Bit is set if this is a the beginning of a [fragmented message](#fragmented-messages).
- * `E` - Bit is set if this is the end of a [fragmented message](#fragmented-messages).
+ * `B` - Bit is set if this is a the beginning of a [fragmented message](#fragmented).
+ * `E` - Bit is set if this is the end of a [fragmented message](#fragmented).
 
 No other bit is defined. A bucket that sets one is refused and the connection
 closed. That includes `0x10`, the compressed-payload bit: Shekyl's Levin has no

@@ -6,7 +6,7 @@ pinned in the source. This document fulfils the commitment made in
 [`GENESIS_TRANSPARENCY.md`](GENESIS_TRANSPARENCY.md) §5.
 
 Every figure here is checkable against the repository — nothing below is a
-claim you have to take on trust. See [Reproducing genesis](#reproducing-genesis).
+claim you have to take on trust. See [Reproducing genesis](#3-reproducing-genesis).
 
 ---
 
@@ -15,23 +15,23 @@ claim you have to take on trust. See [Reproducing genesis](#reproducing-genesis)
 | | |
 |---|---|
 | Recipients per network | 11: five founders and six Foundation seed nodes (regtest: five test wallets) |
-| Founder allocation each | 20,000 SHEKYL (`20,000,000,000,000` atomic) |
-| Seed-node allocation each | 60 SHEKYL (`60,000,000,000` atomic) on mainnet, stagenet and testnet |
-| Total at genesis | 100,360 SHEKYL on mainnet, stagenet and testnet (`100,360,000,000,000` atomic); regtest 100,000 SHEKYL (`100,000,000,000,000` atomic) |
+| Founder allocation each | 20,000 SKL (`20,000,000,000,000` atomic) |
+| Seed-node allocation each | 60 SKL (`60,000,000,000` atomic) on mainnet, stagenet and testnet |
+| Total at genesis | 100,360 SKL on mainnet, stagenet and testnet (`100,360,000,000,000` atomic); regtest 100,000 SKL (`100,000,000,000,000` atomic) |
 | Share of the 2^32 supply ceiling | 0.002337% on mainnet, stagenet and testnet |
-| Foundation allocation | the seed nodes' 360 SHEKYL on mainnet, stagenet and testnet, for their archival bonds; nothing else |
+| Foundation allocation | the seed nodes' 360 SKL on mainnet, stagenet and testnet, for their archival bonds; nothing else |
 | Premine beyond the above | none |
 
-Amounts use the full currency name **SHEKYL** (the ticker SKL is not used
-in this document). Genesis is the only block whose contents are not earned
+Amounts are in **SKL**, the abbreviation for the coin; its name is Shekyl.
+Genesis is the only block whose contents are not earned
 by proof of work, and it is deliberately small and public. The five founder
 allocations are identical; there is no tiered or preferential distribution
-among them. Each Foundation seed node on mainnet, stagenet and testnet receives 60 SHEKYL so that it can post
+among them. Each Foundation seed node on mainnet, stagenet and testnet receives 60 SKL so that it can post
 a CompleteTree archival bond from its first blocks: a daemon discards a
 shard's transaction bodies two epochs after the shard closes, and the
 chain's earliest history survives only if an archival server holds it from
 the start (`GENESIS_TRANSPARENCY.md` §5). On mainnet, stagenet and testnet,
-the remaining 99.997663% of all SHEKYL that will ever exist must be mined.
+the remaining 99.997663% of all SKL that will ever exist must be mined.
 
 Genesis outputs carry **cleartext amounts** (CT type Null) — unlike every
 later transaction, they are not confidential. That is intentional: the
@@ -64,17 +64,17 @@ genesis below is not the one mainnet launches with.
 
 | # | Label | Amount | Address |
 |---|---|---|---|
-| 1 | Founder allocation 1 | 20,000 SHEKYL | `shekyl1q9y7r7cn8…xqjudqx2ex3q` |
-| 2 | Founder allocation 2 | 20,000 SHEKYL | `shekyl1q8slynhua…mz3c8s48rrt0` |
-| 3 | Founder allocation 3 | 20,000 SHEKYL | `shekyl1q9g0g2vmt…9epsysdwr77m` |
-| 4 | Founder allocation 4 | 20,000 SHEKYL | `shekyl1qyuvwck4v…z32unsvq9jqx` |
-| 5 | Founder allocation 5 | 20,000 SHEKYL | `shekyl1qypaqfqxf…leqzus5pdly4` |
-| 6 | Foundation seed node, Australia | 60 SHEKYL | `shekyl1q8ul5rzve…u9qzkqrxvg9s` |
-| 7 | Foundation seed node, Brazil | 60 SHEKYL | `shekyl1qyfp4s3px…epkfsqpqd4ug` |
-| 8 | Foundation seed node, EU | 60 SHEKYL | `shekyl1qxhkhgdhn…vgfz7qeh5mkc` |
-| 9 | Foundation seed node, Japan | 60 SHEKYL | `shekyl1qykskk0m7…mnwpkqlxt0vd` |
-| 10 | Foundation seed node, US-East | 60 SHEKYL | `shekyl1qxw0qc6lc…p0tf5qqr0w3m` |
-| 11 | Foundation seed node, US-West | 60 SHEKYL | `shekyl1q999awvyh…42lamsl9daua` |
+| 1 | Founder allocation 1 | 20,000 SKL | `shekyl1q9y7r7cn8…xqjudqx2ex3q` |
+| 2 | Founder allocation 2 | 20,000 SKL | `shekyl1q8slynhua…mz3c8s48rrt0` |
+| 3 | Founder allocation 3 | 20,000 SKL | `shekyl1q9g0g2vmt…9epsysdwr77m` |
+| 4 | Founder allocation 4 | 20,000 SKL | `shekyl1qyuvwck4v…z32unsvq9jqx` |
+| 5 | Founder allocation 5 | 20,000 SKL | `shekyl1qypaqfqxf…leqzus5pdly4` |
+| 6 | Foundation seed node, Australia | 60 SKL | `shekyl1q8ul5rzve…u9qzkqrxvg9s` |
+| 7 | Foundation seed node, Brazil | 60 SKL | `shekyl1qyfp4s3px…epkfsqpqd4ug` |
+| 8 | Foundation seed node, EU | 60 SKL | `shekyl1qxhkhgdhn…vgfz7qeh5mkc` |
+| 9 | Foundation seed node, Japan | 60 SKL | `shekyl1qykskk0m7…mnwpkqlxt0vd` |
+| 10 | Foundation seed node, US-East | 60 SKL | `shekyl1qxw0qc6lc…p0tf5qqr0w3m` |
+| 11 | Foundation seed node, US-West | 60 SKL | `shekyl1q999awvyh…42lamsl9daua` |
 
 Genesis identity:
 
@@ -90,17 +90,17 @@ Source of truth: [`config/genesis_recipients.stagenet.json`](../config/genesis_r
 
 | # | Label | Amount | Address |
 |---|---|---|---|
-| 1 | Founder allocation 1 | 20,000 SHEKYL | `sshekyl1qyfcskvl…k7r4lqmna0wy` |
-| 2 | Founder allocation 2 | 20,000 SHEKYL | `sshekyl1q834vknk…cnyujq9hpd72` |
-| 3 | Founder allocation 3 | 20,000 SHEKYL | `sshekyl1qywmgzk8…vjc9eq945auw` |
-| 4 | Founder allocation 4 | 20,000 SHEKYL | `sshekyl1q8rk2wxf…mda6lqqt2rn4` |
-| 5 | Founder allocation 5 | 20,000 SHEKYL | `sshekyl1qxwz8w4h…qtthdq0qv0st` |
-| 6 | Foundation seed node, Australia | 60 SHEKYL | `sshekyl1q8q20ptt…74ymvs0pquur` |
-| 7 | Foundation seed node, Brazil | 60 SHEKYL | `sshekyl1qyg03vdn…su24cq3dkgh7` |
-| 8 | Foundation seed node, EU | 60 SHEKYL | `sshekyl1q90svpqp…v20u4qtu99vg` |
-| 9 | Foundation seed node, Japan | 60 SHEKYL | `sshekyl1qxf8cprf…fjwpqsls3ffj` |
-| 10 | Foundation seed node, US-East | 60 SHEKYL | `sshekyl1q9ma9csu…gl85nqq6jc9s` |
-| 11 | Foundation seed node, US-West | 60 SHEKYL | `sshekyl1q8759fmt…dgh0zs73ljyc` |
+| 1 | Founder allocation 1 | 20,000 SKL | `sshekyl1qyfcskvl…k7r4lqmna0wy` |
+| 2 | Founder allocation 2 | 20,000 SKL | `sshekyl1q834vknk…cnyujq9hpd72` |
+| 3 | Founder allocation 3 | 20,000 SKL | `sshekyl1qywmgzk8…vjc9eq945auw` |
+| 4 | Founder allocation 4 | 20,000 SKL | `sshekyl1q8rk2wxf…mda6lqqt2rn4` |
+| 5 | Founder allocation 5 | 20,000 SKL | `sshekyl1qxwz8w4h…qtthdq0qv0st` |
+| 6 | Foundation seed node, Australia | 60 SKL | `sshekyl1q8q20ptt…74ymvs0pquur` |
+| 7 | Foundation seed node, Brazil | 60 SKL | `sshekyl1qyg03vdn…su24cq3dkgh7` |
+| 8 | Foundation seed node, EU | 60 SKL | `sshekyl1q90svpqp…v20u4qtu99vg` |
+| 9 | Foundation seed node, Japan | 60 SKL | `sshekyl1qxf8cprf…fjwpqsls3ffj` |
+| 10 | Foundation seed node, US-East | 60 SKL | `sshekyl1q9ma9csu…gl85nqq6jc9s` |
+| 11 | Foundation seed node, US-West | 60 SKL | `sshekyl1q8759fmt…dgh0zs73ljyc` |
 
 Genesis identity:
 
@@ -116,17 +116,17 @@ Source of truth: [`config/genesis_recipients.testnet.json`](../config/genesis_re
 
 | # | Label | Amount | Address |
 |---|---|---|---|
-| 1 | Developer 1 | 20,000 SHEKYL | `tshekyl1qylh4dak…av8rvsxypdv0` |
-| 2 | Developer 2 | 20,000 SHEKYL | `tshekyl1qyqsj9em…qpv7ns64wtly` |
-| 3 | Developer 3 | 20,000 SHEKYL | `tshekyl1q9hqaurw…9u556su2pkz4` |
-| 4 | Developer 4 | 20,000 SHEKYL | `tshekyl1q8nx0z5w…5qv65qz3u27m` |
-| 5 | Developer 5 | 20,000 SHEKYL | `tshekyl1qxgvt06s…383jmsmk4cue` |
-| 6 | Foundation seed node, Australia | 60 SHEKYL | `tshekyl1qy47zpq3…dyaqrq4gelgw` |
-| 7 | Foundation seed node, Brazil | 60 SHEKYL | `tshekyl1qxpr7dl8…87cv0scl98rn` |
-| 8 | Foundation seed node, EU | 60 SHEKYL | `tshekyl1q8dsa2u0…5s9fkqdtsm3u` |
-| 9 | Foundation seed node, Japan | 60 SHEKYL | `tshekyl1qyzy44f4…g0ekcqxnyqmf` |
-| 10 | Foundation seed node, US-East | 60 SHEKYL | `tshekyl1q8ttuyh6…8vdzksjgl374` |
-| 11 | Foundation seed node, US-West | 60 SHEKYL | `tshekyl1qx6vmrt2…20sxnscjqtea` |
+| 1 | Developer 1 | 20,000 SKL | `tshekyl1qylh4dak…av8rvsxypdv0` |
+| 2 | Developer 2 | 20,000 SKL | `tshekyl1qyqsj9em…qpv7ns64wtly` |
+| 3 | Developer 3 | 20,000 SKL | `tshekyl1q9hqaurw…9u556su2pkz4` |
+| 4 | Developer 4 | 20,000 SKL | `tshekyl1q8nx0z5w…5qv65qz3u27m` |
+| 5 | Developer 5 | 20,000 SKL | `tshekyl1qxgvt06s…383jmsmk4cue` |
+| 6 | Foundation seed node, Australia | 60 SKL | `tshekyl1qy47zpq3…dyaqrq4gelgw` |
+| 7 | Foundation seed node, Brazil | 60 SKL | `tshekyl1qxpr7dl8…87cv0scl98rn` |
+| 8 | Foundation seed node, EU | 60 SKL | `tshekyl1q8dsa2u0…5s9fkqdtsm3u` |
+| 9 | Foundation seed node, Japan | 60 SKL | `tshekyl1qyzy44f4…g0ekcqxnyqmf` |
+| 10 | Foundation seed node, US-East | 60 SKL | `tshekyl1q8ttuyh6…8vdzksjgl374` |
+| 11 | Foundation seed node, US-West | 60 SKL | `tshekyl1qx6vmrt2…20sxnscjqtea` |
 
 Genesis identity:
 
@@ -147,11 +147,11 @@ value and exist on no other network.
 
 | # | Label | Amount | Address |
 |---|---|---|---|
-| 1 | Regtest test wallet 1 | 20,000 SHEKYL | `rshekyl1q8kzj2s4…5k2f2svnjpx9` |
-| 2 | Regtest test wallet 2 | 20,000 SHEKYL | `rshekyl1q82e75az…h4vsksw663vd` |
-| 3 | Regtest test wallet 3 | 20,000 SHEKYL | `rshekyl1qytj4xn0…fsl4cq74lrau` |
-| 4 | Regtest test wallet 4 | 20,000 SHEKYL | `rshekyl1q97w3w35…sdtfxs03n8wc` |
-| 5 | Regtest test wallet 5 | 20,000 SHEKYL | `rshekyl1q8es9vja…8v86zsvcw5xy` |
+| 1 | Regtest test wallet 1 | 20,000 SKL | `rshekyl1q8kzj2s4…5k2f2svnjpx9` |
+| 2 | Regtest test wallet 2 | 20,000 SKL | `rshekyl1q82e75az…h4vsksw663vd` |
+| 3 | Regtest test wallet 3 | 20,000 SKL | `rshekyl1qytj4xn0…fsl4cq74lrau` |
+| 4 | Regtest test wallet 4 | 20,000 SKL | `rshekyl1q97w3w35…sdtfxs03n8wc` |
+| 5 | Regtest test wallet 5 | 20,000 SKL | `rshekyl1q8es9vja…8v86zsvcw5xy` |
 
 Genesis identity:
 

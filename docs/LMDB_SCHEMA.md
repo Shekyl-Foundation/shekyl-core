@@ -1184,7 +1184,7 @@ General key-value store for database-level metadata.
 | `"tx_prune_next_block"` (NUL-terminated) | `uint64_t` | ~~Next block height for tx pruning~~ **RETIRED v15** with `prune_tx_data`; a key left in an old datadir is ignored |
 | `"last_pruned_tx_data_height"` (NUL-terminated) | `uint64_t` | ~~Height of last pruned tx data~~ **RETIRED v15** (the legacy spelling of the same watermark) |
 | `"total_bonded_atomic"` (no NUL) | `uint64_t` | Global audit scalar: sum of per-`P` `bonded_total_atomic` (gate-4 §4.5). Credited on JoinMarket `bond_credit`; debited on Unbond/slash connect paths |
-| `"total_burned"` (no NUL) | `uint64_t` | Cumulative amount of SHEKYL destroyed (zero-staker burns + explicit burns) |
+| `"total_burned"` (no NUL) | `uint64_t` | Cumulative amount of SKL destroyed (zero-staker burns + explicit burns) |
 | `"archival_frozen_shard_count"` (no NUL) | `uint64_t` | Pop-symmetric `archival_shard_segment` row counter — the M1 gate operand's O(1) backing store (V8; `ARCHIVAL_SEGMENT_FREEZE_PIPELINE.md` §4.4). +1 in `put_archival_shard_segment`, −1 per deleted row in `revert_archival_segment_freezes`; mutation surface CI-pinned |
 
 | Property | Value |

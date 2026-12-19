@@ -696,7 +696,7 @@ caller chose.
 - **Value gate:** the claim's reward exceeds **its own fee at the current
   rate** (ruled 2026-11-28; strict since SL-D13, whose claim pays the fee
   from the mint, so a reward equal to the fee would leave a zero public
-  output, which `CEN-H22` refuses). The fee is the `P`-lane floor rate on the
+  output, which `CEN-H22` refuses). The fee is the standard rate on the
   claim's own weight, priced from the claim's shape before anything is
   proved, so each claim is proved once (Rick, 2026-11-28). The
   orchestrator sizes the kept epochs, reads the emission input they

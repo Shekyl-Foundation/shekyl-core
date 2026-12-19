@@ -16,13 +16,13 @@ A plain Merkle tree (the classic blockchain structure) lets you prove "this thin
 
 ## The Output Tuple: What Goes Into a Leaf
 
-Every time someone receives SHEKYL, the transaction creates an "output" — basically a locked piece of money on the chain. That output contains four pieces of data:
+Every time someone receives SKL, the transaction creates an "output" — basically a locked piece of money on the chain. That output contains four pieces of data:
 
 **O** — the output key. This is essentially "who can spend this money." It's a point on the Ed25519 elliptic curve.
 
 **I** — the key image generator. This is derived deterministically from O via `HashToPoint(O)`. It exists so that when you spend the output, you can produce a unique "key image" that prevents double-spending without revealing which output you spent.
 
-**C** — the commitment. This is a Pedersen commitment that hides the amount of SHEKYL. It lets the network verify "inputs equal outputs" (no money created from nothing) without anyone seeing the actual amounts.
+**C** — the commitment. This is a Pedersen commitment that hides the amount of SKL. It lets the network verify "inputs equal outputs" (no money created from nothing) without anyone seeing the actual amounts.
 
 **CM.x** — *our addition*. This is the x-coordinate of a Pedersen commitment `CM = k·G_k + r·J` to the per-output post-quantum public key (`k` is a hash of the key, `r` a per-output blind). It binds the quantum-resistant authorization key to the output inside the tree — the FCMP++ proof simultaneously proves "this output exists" and "the key I present opens this leaf's commitment" — while the published value reveals nothing about the key (`docs/design/FCMP_SPEND_LINKABILITY.md`, `PL-D3`).
 

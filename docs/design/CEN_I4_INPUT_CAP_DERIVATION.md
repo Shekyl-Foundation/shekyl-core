@@ -1182,17 +1182,18 @@ fee a `Release` actually pays is quantized up to it.
 - **What it costs.** A fresh persona's protocol cover draw, uniform over
   `[1, rung)` with the rung at 0.75 SKL, clears the reserve with probability
   1 − 89 033 000 / 750 000 000 ≈ **88.1 %**, down from 93.3 %; the reserve is
-  about 1/8.4 of the rung, against 1/15. The §7.2 zero-fee-input escape still
-  funds a `Release` over an underfunded pool
-  (`ARCHIVAL_BOND_CONSTRUCTION.md` §7.2), so the larger corner strands value
-  until earnings or retirement but bricks nothing.
+  about 1/8.4 of the rung, against 1/15. The larger corner refuses a live
+  drain until earnings or retirement. No wallet path funds a `Release` over
+  an underfunded pool: §7.2's zero-fee-input escape is not built, and
+  `SL-D13` replaces it by paying the release's fee from the bond it returns
+  (`ARCHIVAL_BOND_CONSTRUCTION.md` §7.2).
 - **Rule-175 bounds re-checked:** `0 < 89 033 000 < 750 000 000`. The engine's
   assertion that the reserve is below one cover rung
   (`the_exit_fee_reserve_is_below_one_cover_rung`) holds.
 - **Placement.** `shekyl-standoff` computes the reserve as
   `EXIT_RESERVE_WEIGHT` × the headroom rate, reading the wire's weight model
   and the fee lattice (`shekyl-wire`, `shekyl-economics`). No `P`-lane fee
-  reads that weight: each spend pays the floor rate on its own. The rung
+  reads that weight: each spend pays the standard rate on its own. The rung
   assertion stays in `shekyl-engine-core`, where the rung is visible.
 
 #### `ICD-R11` — the cap is checked before the weight (was `ICD-Q8`) — RULED

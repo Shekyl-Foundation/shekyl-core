@@ -3184,6 +3184,7 @@ dependencies = [
  "shekyl-crypto-pq",
  "shekyl-curve-generators",
  "shekyl-curve-primitives",
+ "shekyl-encoding",
  "shekyl-fcmp",
  "shekyl-heap-secret",
  "shekyl-network",
@@ -3574,7 +3575,9 @@ dependencies = [
 name = "shekyl-encoding"
 version = "3.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bech32",
+ "shekyl-crypto-hash",
  "thiserror",
 ]
 
@@ -4598,6 +4601,7 @@ name = "shekyl-rpc-rendezvous"
 version = "3.1.0"
 dependencies = [
  "hex",
+ "rustix",
  "serde_json",
  "shekyl-crypto-hash",
  "shekyl-network",

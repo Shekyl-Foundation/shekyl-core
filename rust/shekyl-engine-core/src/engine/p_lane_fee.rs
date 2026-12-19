@@ -8,10 +8,10 @@
 //!
 //! Every leg names its transaction as a [`PLaneShape`]: the leg
 //! ([`PLaneLeg`]), its funding input count and its proof's layers. A shape
-//! prices once ([`PLaneShape::price`]) into a [`PricedShape`], the floor
-//! rate on the weight the shape predicts at that fee. The leg carries the
-//! priced shape to its build, builds at its fee, and confirms that the built
-//! bytes weigh what was priced ([`PricedShape::confirm`]). The fee and the
+//! prices once ([`PLaneShape::price`]) into a [`PricedShape`], the
+//! [`P_LANE_TIER`] rate on the weight the shape predicts at that fee. The leg
+//! carries the priced shape to its build, builds at its fee, and confirms that
+//! the built bytes weigh what was priced ([`PricedShape::confirm`]). The fee and the
 //! weight it paid for are one value, so no leg restates the weight model
 //! and none can build without checking it. The leg proves once.
 //!
@@ -34,7 +34,18 @@ use shekyl_units::AtomicUnits;
 
 use super::bond_assembly::{BondAssemblyError, FundingSelection};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
+use super::pending::FeePriority;
 use super::tx_fee_model::{InputCount, OutputCount, ProofLayers, Signer, SpendShape};
+
+/// The fee tier every `P`-lane transaction pays (`MARKET_STAKE_ENTRY.md` §4,
+/// ruled 2026-12-16): the bond post, the claim, the exit and the drain.
+///
+/// The wallet sends them with nobody watching, so a miner must never skip one
+/// and they must never back up. It is also the tier an ordinary send pays
+/// unless its user says otherwise, so a drain's fee does not tell it from a
+/// transfer. One constant for every wallet, never a setting: the fee is
+/// cleartext, and a choice here would mark whoever made it.
+pub(crate) const P_LANE_TIER: FeePriority = FeePriority::Standard;
 
 /// The fee product does not fit in `u64`. The same answer the send path's
 /// estimator gives.
@@ -44,31 +55,29 @@ fn fee_does_not_fit() -> FeeEstimatorError {
     }
 }
 
-/// The floor rate on `weight_at`'s weight, converged on the fee varint.
+/// The [`p_lane_fee`] of `weight_at`'s weight, converged on the fee varint.
 ///
 /// `weight_at` is the transaction's weight paying a candidate fee. A `None`
 /// from it, or a product that does not fit, is [`fee_does_not_fit`].
-fn converge_floor(
+fn converge(
     estimates: ValidatedFeeEstimates,
     weight_at: impl Fn(u64) -> Option<u64>,
 ) -> Result<AtomicUnits, FeeEstimatorError> {
     shekyl_tx_weight::converge_fee_by(weight_at, 0, |weight| {
         let weight = usize::try_from(weight).ok()?;
-        p_lane_floor_fee(estimates, weight)
-            .ok()
-            .map(AtomicUnits::to_raw)
+        p_lane_fee(estimates, weight).ok().map(AtomicUnits::to_raw)
     })
     .map(AtomicUnits::from_raw)
     .ok_or_else(fee_does_not_fit)
 }
 
-/// The `P`-lane floor fee for a transaction of `weight`: the validated
-/// economy tier's rate on that transaction's own weight (the 2026-07-19
-/// decision "P-lane fees", priced on the transaction's own weight as ruled
-/// 2026-11-23). **The single fee decision for every `P`-lane spend**: every
-/// leg prices through this function, so the lane's fee uniformity is one
-/// body, not several derivations that can drift. "Uniform" is one rule for
-/// every wallet, not one amount for every shape.
+/// The `P`-lane fee for a transaction of `weight`: the [`P_LANE_TIER`] rate
+/// on that transaction's own weight (the 2026-07-19 decision "P-lane fees",
+/// priced on the transaction's own weight as ruled 2026-11-23).
+/// **The single fee decision for every `P`-lane spend**: every leg prices
+/// through this function, so the lane's fee uniformity is one body, not
+/// several derivations that can drift. "Uniform" is one rule for every
+/// wallet, not one amount for every shape.
 ///
 /// The whole snapshot was validated when it became a
 /// [`ValidatedFeeEstimates`]. A product that does not fit is
@@ -77,11 +86,11 @@ fn converge_floor(
 /// # Errors
 ///
 /// [`fee_does_not_fit`] when the product does not fit in `u64`.
-pub(crate) fn p_lane_floor_fee(
+pub(crate) fn p_lane_fee(
     estimates: ValidatedFeeEstimates,
     weight: usize,
 ) -> Result<AtomicUnits, FeeEstimatorError> {
-    try_fee_from_weight(&estimates.economy(), weight)
+    try_fee_from_weight(&estimates.rate(P_LANE_TIER), weight)
         .map(AtomicUnits::from_raw)
         .ok_or_else(fee_does_not_fit)
 }
@@ -213,18 +222,18 @@ impl PLaneShape {
         }
     }
 
-    /// The shape's own fee: [`p_lane_floor_fee`] on its weight, converged on
+    /// The shape's own fee: [`p_lane_fee`] on its weight, converged on
     /// the fee's varint the way the send path converges a fee.
     ///
     /// # Errors
     ///
-    /// [`p_lane_floor_fee`]'s, and [`fee_does_not_fit`] for a weight or fee
+    /// [`p_lane_fee`]'s, and [`fee_does_not_fit`] for a weight or fee
     /// that does not fit.
     pub(crate) fn price(
         self,
         estimates: ValidatedFeeEstimates,
     ) -> Result<PricedShape, FeeEstimatorError> {
-        let fee = converge_floor(estimates, |fee| {
+        let fee = converge(estimates, |fee| {
             u64::try_from(self.weight_paying(fee)?).ok()
         })?;
         let weight = self
@@ -234,7 +243,7 @@ impl PLaneShape {
     }
 }
 
-/// A [`PLaneShape`] and the fee it pays: the floor rate on the weight the
+/// A [`PLaneShape`] and the fee it pays: [`p_lane_fee`] on the weight the
 /// shape predicts at that fee. The leg builds at [`Self::fee`] and confirms
 /// its bytes ([`Self::confirm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,10 +260,9 @@ impl PricedShape {
 
     /// `built` weighs what the fee was priced on.
     ///
-    /// The fee was the floor rate on the weight the shape predicts at that
-    /// fee. A different weight is
-    /// not that fee. The leg proves once and refuses here; it does not
-    /// rebuild.
+    /// The fee was the lane's rate on the weight the shape predicts at that
+    /// fee, so a different weight did not pay its own fee. The leg proves once
+    /// and refuses here; it does not rebuild.
     ///
     /// # Errors
     ///

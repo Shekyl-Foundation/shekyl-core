@@ -49,7 +49,7 @@ Varints are used to pack integers in an portable and space optimized way. Varint
 | b10           | 4 bytes       | 16384 to 1073741823               |
 | b11           | 8 bytes       | 1073741824 to 4611686018427387903 |
 
-#### Represenations of Example Values
+#### Representations of Example Values
 |        Value         | Byte Representation (hex) |
 |----------------------|---------------------------|
 |                    0 | 00                        |
@@ -94,14 +94,14 @@ In total, the 9 byte header will look like this (in hex): `01 11 01 01 01 01 02 
 ### Section
 
 Next we have a root object (or section as the library calls it). This is a map
-of name-value pairs called [entries](#Entry). It starts with a count:
+of name-value pairs called [entries](#entry). It starts with a count:
 
 | Section       | Type      |
 |---------------|-----------|
 | Entry count   | varint    |
 
 
-Which is followed by the section's name-value [entries](#Entry) sequentially:
+Which is followed by the section's name-value [entries](#entry) sequentially:
 
 ### Entry
 
@@ -159,7 +159,7 @@ that many bytes; there is no UTF-8 requirement on *values* (hashes,
 tx blobs, and other PODs travel as `SERIALIZE_TYPE_STRING`).
 
 Entry values which are objects (`SERIALIZE_TYPE_OBJECT`) are stored as
-[sections](#Section).
+[sections](#section).
 
 `SERIALIZE_TYPE_ARRAY` (tag 13, untyped) and array-of-array are **a
 hard decode error** until a captured C++ body emits one. Production

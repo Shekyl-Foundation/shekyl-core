@@ -22,9 +22,9 @@
 //!   exactly the orchestrator path `submit_drain` already runs. The
 //!   structural test below pins both absences.
 //! - **No `fee` parameter (P-lane fee-uniformity CONTRACT PIN).** The fee is
-//!   the canonical `P`-lane floor, quoted internally from the **same**
+//!   the canonical `P`-lane fee, quoted internally from the **same**
 //!   function the bond post uses
-//!   ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)) — a
+//!   ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)) — a
 //!   user fee control would be a wallet fingerprint in a cleartext field.
 //! - **No `destination` parameter.** The dispatch seam pins the principal
 //!   output to the wallet's own principal address (T-DS-3); the façade adds nothing a
@@ -316,7 +316,7 @@ where
     ///
     /// Seals before it sends (persist-before-dispatch) and submits through
     /// the audited persona-transport choke point; the returned
-    /// [`DrainOutcome`] is the network verdict. The canonical floor fee is
+    /// [`DrainOutcome`] is the network verdict. The canonical `P`-lane fee is
     /// paid from the pool on top of `payment`; a live persona refuses
     /// [`DrainToPrincipalError::ReserveBreached`] rather than dip below the
     /// exit-fee reserve.
@@ -450,7 +450,7 @@ mod tests {
     ///    `DrainCtx` and never touches a `retired` flag — the dispatch seam's
     ///    own pscan-state resolution (the DS-4 gate's input) is the only one.
     /// 3. **Production witness + canonical fee:** the SP-R0 mint and the
-    ///    shared `p_lane_floor_fee` are the quoted sources.
+    ///    shared `p_lane_fee` are the quoted sources.
     /// 4. The one submit route is the crate-internal `submit_drain` seam.
     #[test]
     fn facade_cannot_steer_slot_fee_or_retirement() {
@@ -490,9 +490,9 @@ mod tests {
         assert!(
             code.contains("ValidatedFeeEstimates::try_new(fee_estimates)")
                 && !code.contains("fee_from_weight")
-                && !code.contains("p_lane_floor_fee("),
+                && !code.contains("p_lane_fee("),
             "the façade validates the fee snapshot and prices nothing itself: the drain \
-             pays the shared P-lane floor fee on its own weight (`PLaneLeg::Drain` in \
+             pays the shared P-lane fee on its own weight (`PLaneLeg::Drain` in \
              the pipeline), never a fee of the façade's own"
         );
         let orchestrator = include_str!("drain_orchestrator.rs");

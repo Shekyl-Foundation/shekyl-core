@@ -84,7 +84,6 @@ fn-dsa-comm = "=0.4.0"
 fn-dsa-kgen = "=0.4.0"
 fn-dsa-sign = "=0.4.0"
 fn-dsa-vrfy = "=0.4.0"
-base64 = "0.22"
 hkdf = "0.12"
 # Constant-time compares in the multisig receive check
 # (`multisig_output.rs`): its inputs derive from secret KEM material. Already
@@ -145,6 +144,10 @@ blake2 = "0.10"
 # the test is the load-bearing enforcement of that discipline.
 bip39 = { version = "2.2.2", default-features = false, features = ["std", "zeroize", "unicode-normalization"] }
 shekyl-address = { path = "../shekyl-address" }
+# The armor (`shekyl_encoding::armor`): the message signature's string codec,
+# shared with the payment and reserve proofs. Already reached through
+# `shekyl-address`.
+shekyl-encoding = { path = "../shekyl-encoding" }
 # `KeyImage` is defined in `shekyl-types` (moved there for DRS-E6,
 # `CHAIN_RULES_CRATE.md` §3.4) and re-exported from `key_image.rs`; the
 # derivation `I = x · H_p(O)` stays in this crate's `output` module.
@@ -218,6 +221,9 @@ serde_json = "1"
 postcard-schema = { version = "0.2", default-features = false, features = ["derive", "use-std"] }
 
 [dev-dependencies]
+# The message-signature tests build malformed strings by hand; the
+# production codec is `shekyl_encoding::armor`.
+base64 = "0.22"
 # Test vectors read and print hex; no production code here encodes it.
 hex = "0.4"
 # The oracle for `seeded_rng::SeededRng`: every re-derivable key was frozen on

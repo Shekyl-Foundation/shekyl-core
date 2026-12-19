@@ -504,8 +504,9 @@ fn a_dead_service_s_leftovers_block_nothing() {
 /// the data directory's lock can be taken. A service never runs as root,
 /// so on a root runner its refusal is what is checked. Red edits: bind no
 /// presence in `run::prepare`, and the run-as-me daemon starts; move
-/// `drop(held)` above `drop(node)` in `run::finish`, and the presence is
-/// gone while the store is open; say no "stopping" in `run::finish`, and a
+/// `held.release()` above `drop(node)` in `run::finish`, and the presence
+/// is gone while the store is open (the lock's order before the presence
+/// is `run`'s `the_lock_goes_before_the_presence`); say no "stopping" in `run::finish`, and a
 /// stopping service reads as running with no record.
 #[test]
 fn a_service_binds_its_presence_and_removes_it_after_its_record() {

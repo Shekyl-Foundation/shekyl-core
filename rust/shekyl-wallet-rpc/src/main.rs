@@ -69,7 +69,6 @@ fn main() -> ExitCode {
             say(shekyl_options::help(
                 &TABLE,
                 PROGRAM,
-                shekyl_version::RELEASE_NAME,
                 shekyl_wallet_rpc::VERSION,
                 HELP_NOTE,
             ));

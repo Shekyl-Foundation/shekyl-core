@@ -78,15 +78,17 @@ pub enum ShardAlarmCause {
 pub enum ShardRefill {
     /// Not finished yet.
     Pending,
-    /// The shard was refilled from the node and is held, verified; or a
-    /// later pass found it held and verified.
+    /// The shard was refilled from the node, or through the node's handoff
+    /// from a holder, and is held, verified; or a later pass found it held
+    /// and verified.
     Refilled,
-    /// The node has discarded the shard's bodies at its horizon, and the
-    /// recovery fetch that would bring them back is not built, so the shard
-    /// cannot be refilled.
-    Discarded,
-    /// The refill failed for another reason (the node unreachable, a reply
-    /// that did not verify, the store); the next pass retries.
+    /// The node has discarded the shard's bodies and no persona holds it,
+    /// so there is no one to fetch it from (`shard.unheld`). The next pass
+    /// asks again: a holder may bond to it.
+    Unheld,
+    /// The refill failed for another reason (the node unreachable, its
+    /// fetch from the holders failed, a reply that did not verify, the
+    /// store); the next pass retries.
     Failed,
 }
 
@@ -182,19 +184,20 @@ impl ShardAlarms {
             .expect("shard alarms lock")
             .alarms
             .get(&shard.to_raw())
-            .is_none_or(|alarm| {
-                !matches!(alarm.refill, ShardRefill::Failed | ShardRefill::Discarded)
-            })
+            .is_none_or(|alarm| !matches!(alarm.refill, ShardRefill::Failed | ShardRefill::Unheld))
     }
 
-    /// The shards whose refill failed, for the next pass to retry.
+    /// The shards whose refill failed or found nobody holding them, for the
+    /// next pass to retry. Asking again for an unheld shard costs the node
+    /// no dial (it answers from the bond records), and a holder may have
+    /// bonded since.
     fn failed_refills(&self) -> BTreeSet<ShardId> {
         self.0
             .lock()
             .expect("shard alarms lock")
             .alarms
             .values()
-            .filter(|alarm| alarm.refill == ShardRefill::Failed)
+            .filter(|alarm| matches!(alarm.refill, ShardRefill::Failed | ShardRefill::Unheld))
             .map(|alarm| ShardId::from_raw(alarm.shard))
             .collect()
     }
@@ -408,7 +411,7 @@ where
 /// shard is on the alarm read, which only the wallet's own client sees.
 fn refill_outcome(e: &FillFailure) -> ShardRefill {
     let (refill, kind) = match e {
-        FillFailure::Discarded { .. } => (ShardRefill::Discarded, "the node discarded it"),
+        FillFailure::Handoff { refusal, .. } => handoff_outcome(refusal),
         FillFailure::Daemon { fault, .. } if fault.has_own_remedy() => {
             (ShardRefill::Failed, "the channel to the node failed")
         }
@@ -428,6 +431,24 @@ fn refill_outcome(e: &FillFailure) -> ShardRefill {
          shard_alarm. The next pass retries"
     );
     refill
+}
+
+/// The node's refusal to hand a discarded shard over, as the alarm shows
+/// it: nobody holding it is its own outcome; every other refusal is a
+/// failed refill the next pass retries.
+fn handoff_outcome(refusal: &shekyl_rpc_client::Refusal) -> (ShardRefill, &'static str) {
+    use shekyl_rpc_types::shard_refusal::ShardRefusal;
+    match ShardRefusal::read(&refusal.diagnostic) {
+        Some(ShardRefusal::Unheld { .. }) => (ShardRefill::Unheld, "nobody holds it"),
+        Some(ShardRefusal::Unavailable { .. }) => {
+            (ShardRefill::Failed, "no holder served it to the node")
+        }
+        Some(ShardRefusal::TorOff) => (ShardRefill::Failed, "the node runs without Tor"),
+        Some(ShardRefusal::Unfinal { .. } | ShardRefusal::Open { .. }) => {
+            (ShardRefill::Failed, "the node does not find it final")
+        }
+        None => (ShardRefill::Failed, "the node could not hand it over"),
+    }
 }
 
 #[cfg(test)]
@@ -484,12 +505,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_failed_refill_is_retried_between_sweeps() {
+    fn a_failed_or_unheld_refill_is_retried_between_sweeps() {
         let alarms = ShardAlarms::default();
         for (n, refill) in [
             (1, ShardRefill::Refilled),
             (2, ShardRefill::Failed),
-            (3, ShardRefill::Discarded),
+            (3, ShardRefill::Unheld),
             (4, ShardRefill::Failed),
         ] {
             alarms.raise(shard(n), ShardAlarmCause::Missing);
@@ -497,11 +518,14 @@ mod tests {
         }
         assert_eq!(
             alarms.failed_refills(),
-            [shard(2), shard(4)].into_iter().collect(),
-            "a discarded shard waits for the recovery fetch, not for the next pass"
+            [shard(2), shard(3), shard(4)].into_iter().collect(),
+            "an unheld shard is asked for again: a holder may bond to it"
         );
         alarms.repaired(shard(2));
-        assert_eq!(alarms.failed_refills(), [shard(4)].into_iter().collect());
+        assert_eq!(
+            alarms.failed_refills(),
+            [shard(3), shard(4)].into_iter().collect()
+        );
         assert_eq!(
             alarms.report().alarms[1],
             ShardAlarm {
@@ -529,7 +553,7 @@ mod tests {
             alarms.wakes_for(shard(1)),
             "refilled, and failing again: fresh damage to check"
         );
-        for refill in [ShardRefill::Failed, ShardRefill::Discarded] {
+        for refill in [ShardRefill::Failed, ShardRefill::Unheld] {
             alarms.settle(shard(1), refill);
             assert!(
                 !alarms.wakes_for(shard(1)),
@@ -580,12 +604,40 @@ mod tests {
         );
     }
 
+    /// The node's refusal, as `shard_show` carries it.
+    fn handoff(refusal: &shekyl_rpc_types::shard_refusal::ShardRefusal) -> FillFailure {
+        FillFailure::Handoff {
+            shard: shard(3),
+            refusal: shekyl_rpc_client::Refusal::new(
+                shekyl_rpc_client::ErrorClass::RefusedByMethod,
+                refusal.diagnostic(),
+            ),
+        }
+    }
+
+    /// Only a shard nobody holds reads as unheld; a failed fetch, a node
+    /// without Tor and an unreachable node are failed refills the next pass
+    /// retries. Red edit: map `shard.unavailable` to `Unheld`.
     #[test]
-    fn only_a_discarded_shard_reads_as_discarded() {
+    fn only_a_shard_nobody_holds_reads_as_unheld() {
+        use shekyl_rpc_types::shard_refusal::{AttemptOutcome, FetchFailed, ShardRefusal};
         assert_eq!(
-            refill_outcome(&FillFailure::Discarded { shard: shard(3) }),
-            ShardRefill::Discarded
+            refill_outcome(&handoff(&ShardRefusal::Unheld { id: 3 })),
+            ShardRefill::Unheld
         );
+        for refusal in [
+            ShardRefusal::Unavailable {
+                id: 3,
+                failed: FetchFailed::new(1, vec![AttemptOutcome::Timeout]).unwrap(),
+            },
+            ShardRefusal::TorOff,
+        ] {
+            assert_eq!(
+                refill_outcome(&handoff(&refusal)),
+                ShardRefill::Failed,
+                "{refusal:?}"
+            );
+        }
         assert_eq!(
             refill_outcome(&FillFailure::Daemon {
                 fault: shekyl_rpc_client::DaemonFault::Unreachable,

@@ -23,7 +23,7 @@
 //!
 //! Per `docs/design/RANDOMX_V2_PHASE2H_PLAN.md` R1-D4 close, the
 //! binary is extended (not duplicated) to also emit the contents
-//! of [`adversarial_canonical_outputs::FAMILY_1_RECIPE_OUTPUTS`].
+//! of [`shekyl_randomx_differential::adversarial_canonical_outputs::FAMILY_1_RECIPE_OUTPUTS`].
 //! The `--include-family-1` flag enables the extension; when
 //! present, the binary additionally:
 //!
@@ -349,12 +349,12 @@ fn emit_hash_row(bytes: &[u8; 32]) {
 /// and computing the SHA-256 of the evaluated bytes.
 ///
 /// Output shape mirrors the
-/// [`adversarial_canonical_outputs::FAMILY_1_RECIPE_OUTPUTS`]
+/// [`shekyl_randomx_differential::adversarial_canonical_outputs::FAMILY_1_RECIPE_OUTPUTS`]
 /// array body — one `[u8; 32]` row per recipe in
 /// [`get_corpus`]'s emission order, with a per-recipe inline
 /// comment carrying the recipe name + a rationale excerpt. The
 /// per-array meta-SHA (matching
-/// [`adversarial_canonical_outputs::FAMILY_1_RECIPE_SHA256`]) is
+/// [`shekyl_randomx_differential::adversarial_canonical_outputs::FAMILY_1_RECIPE_SHA256`]) is
 /// emitted after the array body.
 #[allow(unsafe_code)]
 fn generate_family_1() -> Result<(), String> {

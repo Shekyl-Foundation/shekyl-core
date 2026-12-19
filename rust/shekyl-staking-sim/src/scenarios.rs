@@ -979,7 +979,7 @@ pub(crate) fn run_observed(
         curve_impl: cfg.curve_impl,
         arm: cfg.reward_arm,
     };
-    let ap = cfg.agent_params();
+    let mut ap = cfg.agent_params();
     if let Some(o) = observer.as_deref_mut() {
         o.initialize(&mut world, cfg, &mut rng, &rp);
     }
@@ -1005,7 +1005,10 @@ pub(crate) fn run_observed(
     let mut series_max_actor_share = Vec::with_capacity(cfg.epochs);
     let mut series_changes = Vec::with_capacity(cfg.epochs);
 
-    let mut last_eval = evaluate(&world, &rp, price);
+    let mut last_eval = match observer.as_deref_mut() {
+        Some(o) => o.service.settle(&world, &rp, &mut ap, false),
+        None => evaluate(&world, &rp, price),
+    };
     last_eval.close_market_prices(&mut world);
     if observer.is_some() {
         price = crate::coupled::entry_price(&world, &rp, &last_eval);
@@ -1327,7 +1330,12 @@ pub(crate) fn run_observed(
         series_old_changes.push(old_changes);
         series_old_held.push(old_held);
 
-        last_eval = evaluate(&world, &rp, price);
+        last_eval = match observer.as_deref_mut() {
+            Some(o) => o
+                .service
+                .settle(&world, &rp, &mut ap, ep + cfg.churn_window >= cfg.epochs),
+            None => evaluate(&world, &rp, price),
+        };
         last_eval.close_market_prices(&mut world);
         if let Some(o) = observer.as_deref_mut() {
             o.observe_paid_collateral(ep, cfg, &world);

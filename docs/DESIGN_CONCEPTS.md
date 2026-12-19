@@ -3,7 +3,7 @@
 > **Last updated:** 2026-09-16 (Proof-of-work pointer added; economics text unchanged since 2026-07-19)
 
 > **Staking-model correction (2026-07-19).** Earlier revisions of this document
-> described a **passive lock-tier PoS** staking model ("lock SHEKYL for a duration
+> described a **passive lock-tier PoS** staking model ("lock SKL for a duration
 > tier, earn by `staked_amount × duration_multiplier`") that was **retired before
 > genesis** with the confidential-staking sweep
 > (`docs/completed/LEGACY_CLAIM_ERA_RETIREMENT.md`;
@@ -145,7 +145,7 @@ Historical constants from the original chain configuration:
 ### Critical interpretation detail
 
 **Shekyl authoritative floor:** `FINAL_SUBSIDY_PER_MINUTE = 300_000_000` atomic
-units (0.3 SHEKYL/min) per the parameter tables below and
+units (0.3 SKL/min) per the parameter tables below and
 `config/economics_params.json`. The `3 × 10¹¹` figure above is inherited Monero
 baseline prose; do not use it for fixtures, KATs, or `EconomicsParametersSnapshot`.
 
@@ -154,7 +154,7 @@ tree renamed above — is interpreted in **atomic units**, not whole coins.
 Therefore:
 
 - The **historical** 12-decimal interpretation of those constants yielded
-  `2^32 / 10^12 = 0.004294967296` SHEKYL — not economically meaningful, and
+  `2^32 / 10^12 = 0.004294967296` SKL — not economically meaningful, and
   **not** the live genesis supply. Live denomination is 9 decimals
   (`config/economics_params.json`: `"display_decimal_point": 9`,
   `"coin": 1000000000`); see §3.
@@ -170,7 +170,7 @@ that computes nothing (#640):
 
 Given the mismatch above, the original chain effectively entered minimum-subsidy behavior immediately.
 
-For Shekyl NG, constants are generated from `config/economics_params.json` and included via generated headers referenced by `src/cryptonote_config.h`.
+In Shekyl, these constants are generated from `config/economics_params.json` by the build scripts of `shekyl-economics`, `shekyl-units` and `shekyl-rpc-types`.
 
 Archival economic parameters (staker emission share and its yearly decay, staker
 fee-pool share, and the archival reward-budget curve inputs) are read from the same
@@ -201,10 +201,10 @@ So `2^32` whole + 12 decimals is not representable in `uint64_t`.
 
 | Parameter | Value | Rationale |
 |---|---|---|
-| Headline supply target | `2^32` whole SHEKYL (4,294,967,296) | Large unit count avoids satoshi-style UX pain |
+| Headline supply target | `2^32` whole SKL (4,294,967,296) | Large unit count avoids satoshi-style UX pain |
 | Atomic precision | 9 decimals | Maximum safe precision under `uint64_t` with `2^32` supply |
 | Atomic unit constant | `COIN = 10^9` | Standard CryptoNote convention |
-| Core display precision default | 9 decimals | Matches canonical accounting (`1 SHEKYL = 10^9 atomic`) |
+| Core display precision default | 9 decimals | Matches canonical accounting (`1 SKL = 10^9 atomic`) |
 | Website/UI display precision | 6 decimals | Readability layer only; values are still stored/transmitted at 9-decimal fidelity |
 | Block time target | 2 minutes | Standard CryptoNote block interval |
 | Blocks per year | 262,800 | `(60/2) * 24 * 365` |
@@ -368,8 +368,9 @@ How staking couples to the rest of the economy is being designed now
 
 - **Admission:** An ordinary transfer moves principal to a firewalled pseudonym
   `P`; joining the market posts an on-chain bond record (`txin_archival_bond_post`)
-  with the staker's holdings and bond posture. There is **no consensus minimum and
-  no separate stake-output type** — admission is transfer-shaped.
+  with the staker's holdings and bond posture. A reward stake's bond is
+  **0.75 SKL per shard held**, checked at consensus, and there is **no separate
+  stake-output type** — admission is transfer-shaped.
 - **Service:** The staker archives assigned chain data and answers retention
   challenges under `P`. Bonded reputation plus retention proofs establish that the
   service was actually performed.
@@ -409,11 +410,19 @@ reward spread across many small servers rather than paying a whale linearly for
 raw volume. See `REWARD_EMISSION_LEG.md` §4 (form C) and `STAKER_ARCHIVAL_SIM.md`
 for the calibration.
 
-#### No consensus minimum
+#### The bond is priced per shard
 
-There is no minimum bond enforced at consensus. The yield for a tiny archival
-footprint will be negligible, but participation has no protocol gate — the market,
-not a threshold, decides viability.
+A reward stake names the shards it holds, and consensus prices each at 0.75 SKL
+of bond (`archival_bond_floor_atomic`;
+[`ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)). Its bond post is
+refused unless the bonded total is exactly that times its shard count, so the
+smallest bond is one shard's. Admission also refuses a set of shards that would
+score zero at every epoch close (`shekyl-archival-retention`, `admission.rs`).
+Above those two, the market, not a threshold, decides viability.
+
+A **complete-tree** stake is the exception. It holds the whole archive, names no
+shards and earns no reward, so neither rule applies: its bond is one flat
+0.75 SKL (`bond_floor.rs`), and admission does not score it.
 
 #### Reward reception and privacy
 
@@ -448,7 +457,7 @@ Fee-based staker yields are structurally insufficient during the early chain whe
 
 #### The problem
 
-Staker yield from fees alone = `(annual_fees × burn_pct × pool_share) ÷ (stake_ratio × circulating)`. At baseline early-chain parameters (50 tx/block, 0.10 SHEKYL fee, 20% burn, 25% pool share, 20% stake ratio), this produces approximately 0.02% annual yield — far below the threshold needed to incentivize staking.
+Staker yield from fees alone = `(annual_fees × burn_pct × pool_share) ÷ (stake_ratio × circulating)`. At baseline early-chain parameters (50 tx/block, 0.10 SKL fee, 20% burn, 25% pool share, 20% stake ratio), this produces approximately 0.02% annual yield — far below the threshold needed to incentivize staking.
 
 The gap is approximately 50x. No combination of burn rate, pool share, or stake ratio parameters can close it without either destroying the deflationary mechanism or requiring unrealistic transaction volumes.
 
@@ -641,7 +650,7 @@ If this design is adopted:
 
 3. **Wallet/UI migration**
    - Preserve legacy display compatibility only where historical data or exported reports require it.
-   - Introduce user-facing denomination aliases (e.g., milli-SHEKYL) if useful.
+   - Introduce user-facing denomination aliases (e.g., milli-SKL) if useful.
    - Implement the chain health dashboard (see Section 10).
 
 4. **RPC and API compatibility**
@@ -678,7 +687,7 @@ The economic system should be visible and comprehensible to participants through
 | Current release tempo | Release multiplier (e.g., "1.12x — moderately active chain") |
 | Burn rate | Current effective burn percentage |
 | Stake ratio gauge | Percentage of circulating supply staked, displayed as a health indicator |
-| Total burned counter | Cumulative SHEKYL destroyed, ticking in real-time |
+| Total burned counter | Cumulative SKL destroyed, ticking in real-time |
 | Staker yield | Annualized yield for archival serve-work, with composition (emission vs fees) |
 | Emission share gauge | Current effective staker emission share %, showing decay progress |
 
@@ -708,7 +717,7 @@ The following parameters were tuned via simulation sweeps and are now resolved (
 | `RELEASE_MIN / MAX` | **Resolved: 0.8 / 1.3** | Tight enough to limit stuffing, wide enough for demand response |
 | `BURN_CAP` | **Resolved: 90%** | High ceiling for mature chain, rarely reached in practice |
 | `tx_baseline` | **Provisional: 50** | Validated by 8-scenario simulation sweep; locked pending testnet confirmation |
-| `FINAL_SUBSIDY_PER_MINUTE` | **Provisional: 300,000,000** | 0.3 SHEKYL/min floor; validated by late-tail simulation; locked pending testnet confirmation |
+| `FINAL_SUBSIDY_PER_MINUTE` | **Provisional: 300,000,000** | 0.3 SKL/min floor; validated by late-tail simulation; locked pending testnet confirmation |
 | Archival reward-budget curve (`g` band, form C) | **Sealed: band `[1.5, 2.5]`, target ≈ 2** | Anti-concentration serve-work servo; see `REWARD_EMISSION_LEG.md` §1.2 / `STAKER_ARCHIVAL_SIM.md` |
 
 ### Simulation scenarios required
@@ -738,7 +747,7 @@ The harness uses the same formulas as the production `shekyl-economics` crate, d
 
 Adopt the **Four-Component Model**:
 
-1. **`2^32` whole SHEKYL as the emission curve's ASYMPTOTE**, with 9-decimal atomic precision — not a hard cap: the curve approaches it and the perpetual 0.6/block tail continues past it (FL-R12′). Item 2 states the same thing from the release side; they agree.
+1. **`2^32` whole SKL as the emission curve's ASYMPTOTE**, with 9-decimal atomic precision — not a hard cap: the curve approaches it and the perpetual 0.6/block tail continues past it (FL-R12′). Item 2 states the same thing from the release side; they agree.
 2. **Transaction-responsive release rate** that accelerates or slows the emission curve based on real network usage, with gross issuance anchored to the curve's asymptote (plus the perpetual 0.6/block tail — there is no hard cutoff; FL-R12′).
 3. **Adaptive fee burn** driven algorithmically by transaction volume and chain maturity (net circulating supply) — with a portion of the burn funding staker yields. (Aggregate staking behavior was a third driver until F-D deleted it.)
 4. **Decaying staker emission share** that bootstraps meaningful staker yields from launch, funded by redirecting a small, declining fraction of block emission from miners to stakers.
@@ -757,12 +766,12 @@ The following values are derived from simulation sweeps across ESF, burn rate, s
 
 | Parameter | Value | Notes |
 |---|---|---|
-| `TOTAL_SUPPLY` | `2^32` (4,294,967,296) whole SHEKYL | Immutable ceiling |
+| `TOTAL_SUPPLY` | `2^32` (4,294,967,296) whole SKL | Immutable ceiling |
 | `COIN` | `10^9` | 9-decimal atomic precision |
 | `DISPLAY_DECIMAL_POINT` | 9 | Core/wallet canonical display; parse/print aligns with `COIN = 10^9` |
 | `EMISSION_SPEED_FACTOR` | 22 | 50% emitted ~year 11, 80% ~year 25 |
 | `BLOCK_TIME_TARGET` | 120 seconds | Standard CryptoNote 2-minute blocks |
-| `FINAL_SUBSIDY_PER_MINUTE` | 300,000,000 (atomic units) | 0.3 SHEKYL/min tail floor; provisional, locked pending testnet |
+| `FINAL_SUBSIDY_PER_MINUTE` | 300,000,000 (atomic units) | 0.3 SKL/min tail floor; provisional, locked pending testnet |
 
 ### Release rate (Component 1)
 
@@ -790,7 +799,7 @@ burn_pct = min(BURN_CAP, BURN_BASE_RATE × √(tx_volume / baseline) × (circula
 
 | Parameter | Value | Notes |
 |---|---|---|
-| Consensus minimum bond | None | Any amount eligible; the market decides viability |
+| Bond | 0.75 SKL per shard held | Checked at consensus; the smallest bond is one shard's. A complete-tree stake, which earns no reward, posts one flat 0.75 SKL |
 | Reward basis | Verified serve-work | Recomputed from public archival state; no duration tier |
 | Reward division | Anti-concentration curve (form C), `g` band `[1.5, 2.5]`, target ≈ 2 | Caps whale share; see `REWARD_EMISSION_LEG.md` |
 | Principal liquidity | Spendable between settlement epochs | Bond (not a lock) is the honesty anchor; slashable on misbehavior |
@@ -816,7 +825,7 @@ Effective share schedule:
 | 20 | 1.8% | 98.2% |
 | 30 | 0.6% | 99.4% |
 
-### Projected outcomes at baseline (50 tx/block, 0.10 SHEKYL fee, 20% stake ratio)
+### Projected outcomes at baseline (50 tx/block, 0.10 SKL fee, 20% stake ratio)
 
 *Records-was (marked 2026-10-04): computed at a flat fee and the deleted
 stake-ratio burn term (see Component 4). The block-reward rows are the
@@ -1018,7 +1027,7 @@ for typical spend patterns) with zero regression on the hard constraints above.
 - Ethereum EIP-1559 specification: <https://eips.ethereum.org/EIPS/eip-1559>
 - Cardano monetary policy: <https://docs.cardano.org/about-cardano/explore-more/monetary-policy>
 - Cardano rewards/reserve flow: <https://docs.cardano.org/about-cardano/learn/pledging-rewards>
-- Avalanche token model overview: <https://avax.network/about/tokens>
+- Avalanche token model overview: <https://build.avax.network/docs/primary-network/avax-token>
 - Dogecoin inflation rationale: <https://dogecoin.com/dogepedia/faq/dogecoin-inflation/>
 
 ### Research and mechanism design
@@ -1030,7 +1039,7 @@ for typical spend patterns) with zero regression on the hard constraints above.
 
 ### Elastic supply and adaptive mechanisms
 
-- Ampleforth elastic supply model: <https://www.ampleforth.org/papers/>
+- Ampleforth elastic supply model (protocol documentation): <https://docs.ampleforth.org/>
 - AIER analysis of elastic cryptocurrency supplies: <https://aier.org/article/elastic-cryptocurrency-supplies-a-step-in-the-right-direction/>
 
 ### Denomination and unit-bias context

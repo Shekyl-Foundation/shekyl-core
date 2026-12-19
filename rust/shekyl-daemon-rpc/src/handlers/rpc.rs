@@ -403,6 +403,11 @@ async fn dispatch(
             // composed. No worker is taken.
             framed(crate::shard_view::shard_fetch(state.shard_view.as_ref(), req, bounded).await?)
         }
+        Id::ShardShow => {
+            let req = request::<wire::ShardShow>(params)?;
+            // As `shard_fetch`: a fetch over the network, under its permit.
+            framed(crate::shard_view::shard_show(state.shard_view.as_ref(), req, bounded).await?)
+        }
         Id::DaemonStatus => {
             request::<wire::DaemonStatus>(params)?;
             let disclosure = authority.disclosure();

@@ -136,20 +136,16 @@ pub(crate) fn sequence(
         }
     };
     // The build identity, from the one home every binary reads (DC-Q20).
-    let release_name = shekyl_version::RELEASE_NAME;
     let version_full = shekyl_version::VERSION_FULL;
     if gave(&cli, ConsoleSession::Help) {
-        print!(
-            "{}",
-            help::render(&TABLE, &program, release_name, version_full)
-        );
+        print!("{}", help::render(&TABLE, &program, version_full));
         return 0;
     }
     if gave(&cli, ConsoleSession::Version) {
         tell(
             &mut std::io::stdout(),
             &format!(
-                "Shekyl '{release_name}' (v{version_full}, protocol {})\nOS: {} {}",
+                "Shekyl (v{version_full}, protocol {})\nOS: {} {}",
                 shekyl_version::PROTOCOL_VERSION,
                 std::env::consts::OS,
                 std::env::consts::ARCH
@@ -456,14 +452,26 @@ pub(crate) fn sequence(
 /// lock, and a service's presence, released in that order, after the node
 /// and its store have closed (RT-W14 §3.1; Rick, 2026-12-14: the presence
 /// is the last thing released, after the store closes and the record is
-/// removed). Fields drop in declaration order.
-pub(crate) struct HeldToTheEnd {
-    #[allow(
-        dead_code,
-        reason = "held for its drop: the kernel keys the lock to the open file"
-    )]
-    pub(crate) lock: Lock,
-    pub(crate) presence: shekyl_daemon_rpc::run::PresenceHold,
+/// removed). The teardown releases them with [`Self::release`]; a run that
+/// ends another way drops them in the same order, the fields' declaration
+/// order. Generic only so a test can watch the order; a run holds the
+/// defaults.
+pub(crate) struct HeldToTheEnd<L = Lock, P = shekyl_daemon_rpc::run::PresenceHold> {
+    pub(crate) lock: L,
+    pub(crate) presence: P,
+}
+
+impl<L, P> HeldToTheEnd<L, P> {
+    /// Release the lock, then the presence: the run's last step. Once the
+    /// presence is released, a check finds no service, so everything a
+    /// run-as-me daemon or a client would meet is gone before it: the
+    /// record (removed with the RPC's stop), the store (closed with the
+    /// node) and the lock.
+    pub(crate) fn release(self) {
+        let Self { lock, presence } = self;
+        drop(lock);
+        drop(presence);
+    }
 }
 
 /// A stop was requested, or a task the node owns ended on its own. Owned
@@ -622,7 +630,7 @@ fn finish(
     }
     // Last: the lock, then a service's presence, once the store has closed
     // and the record is removed (RT-W14 §3.1; Rick, 2026-12-14).
-    drop(held);
+    held.release();
     tracing::info!(
         target: "daemon",
         "the node closed in {closed_in:?}; the daemon exits"

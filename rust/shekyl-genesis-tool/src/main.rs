@@ -52,7 +52,7 @@ enum Cmd {
         /// What genesis pays each wallet, in atomic units (1 SKL = 10⁹).
         #[arg(long)]
         amount_atomic: u64,
-        /// The published label; wallet n is labelled "<label> n".
+        /// The published label; wallet n is labelled "LABEL n".
         #[arg(long)]
         label: String,
         /// New output directory on user-secured storage (must not already
@@ -65,13 +65,13 @@ enum Cmd {
         /// Target network: mainnet | testnet | stagenet | regtest.
         #[arg(long, value_parser = parse_network)]
         network: Network,
-        /// Recipients file (default: <repo>/config/genesis_recipients.<net>.json).
+        /// Recipients file (default: REPO/config/genesis_recipients.NET.json).
         #[arg(long)]
         recipients: Option<PathBuf>,
     },
     /// Mint the named networks' genesis now: stamp each with the clock's
     /// current second and write its pins
-    /// (rust/shekyl-network/genesis/<net>.{tx.hex,timestamp,hash}). The
+    /// (rust/shekyl-network/genesis/NET.{tx.hex,timestamp,hash}). The
     /// other networks keep theirs. A mint is a regenesis of that network.
     Mint {
         /// A network to mint: mainnet | testnet | stagenet | regtest; repeat

@@ -140,12 +140,16 @@ pub use plan::{
 /// stake waits while another persona serves), and [`PendingBondPlan`]
 /// gains `entry_gap` (SV-Q7: the gap after that persona's stop). A v17
 /// file is refused.
-/// **v19** renames [`PendingEmissionClaim`]'s reservation to
+/// **v19** gives a due stake the three ways the node's handoff of a
+/// discarded shard can fail (`MARKET_STAKE_ENTRY.md` `SL-D11`, `SL-D18`):
+/// [`PlanWait`] gains `ShardUnavailable`, `ShardFetchBusy` and
+/// `NodeTorOff`. A v18 file is refused.
+/// **v20** renames [`PendingEmissionClaim`]'s reservation to
 /// `spent_gindexes`: a claim spends the persona's two coins, the backing
-/// among them (`MARKET_STAKE_ENTRY.md` SL-D13), so it reserves both. A v18
+/// among them (`MARKET_STAKE_ENTRY.md` SL-D13), so it reserves both. A v19
 /// file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 19;
+pub const PENDING_POST_VERSION: u32 = 20;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

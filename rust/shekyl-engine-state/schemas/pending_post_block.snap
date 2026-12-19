@@ -449,6 +449,18 @@
                               {
                                 "name": "PredecessorServing",
                                 "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "ShardUnavailable",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "ShardFetchBusy",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "NodeTorOff",
+                                "ty": "UnitVariant"
                               }
                             ]
                           }
@@ -1329,6 +1341,18 @@
                               },
                               {
                                 "name": "PredecessorServing",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "ShardUnavailable",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "ShardFetchBusy",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "NodeTorOff",
                                 "ty": "UnitVariant"
                               }
                             ]

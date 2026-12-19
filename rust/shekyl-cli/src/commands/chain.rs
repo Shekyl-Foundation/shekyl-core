@@ -250,9 +250,9 @@ fn shard_alarm_lines(val: &Value) -> Vec<String> {
         let refill = match alarm.get("refill").and_then(Value::as_str).unwrap_or("") {
             "pending" => "being refilled from your node",
             "refilled" => "refilled from your node and checked",
-            "discarded" => {
-                "your node has discarded it, and it comes back only through the node's \
-                 recovery fetch, which does not exist yet: it cannot be refilled until it does"
+            "unheld" => {
+                "your node had discarded it and nobody holds it, so there is nobody to fetch it \
+                 from; the wallet asks again as the chain advances"
             }
             "failed" => "the refill failed; the wallet tries again as the chain advances",
             _ => "(an outcome this version does not know)",
@@ -703,7 +703,7 @@ mod tests {
             "last_check": {"height": 3001, "shards": 2},
             "alarms": [
                 {"shard": 3, "alarm": "missing", "refill": "refilled"},
-                {"shard": 7, "alarm": "corrupt", "refill": "discarded"},
+                {"shard": 7, "alarm": "corrupt", "refill": "unheld"},
             ],
         }));
         assert_eq!(lines.len(), 5);
@@ -713,7 +713,7 @@ mod tests {
             "  Shard 3 was not in the body store: refilled from your node and checked."
         );
         assert!(lines[4].starts_with("  Shard 7 did not check out in the body store: "));
-        assert!(lines[4].contains("recovery fetch"));
+        assert!(lines[4].contains("nobody holds it"));
     }
 
     #[test]

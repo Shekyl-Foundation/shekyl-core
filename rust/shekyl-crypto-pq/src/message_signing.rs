@@ -100,6 +100,7 @@ use sha2::Sha512;
 use zeroize::Zeroizing;
 
 use shekyl_address::BoundClassicalSegment;
+use shekyl_encoding::armor::{base64url_capacity, Armor, ArmorError};
 
 use shekyl_network::envelope::{Framed64, IdDomain, W64};
 
@@ -202,6 +203,19 @@ pub const MSG_SIG_CANONICAL_LEN: usize =
 /// parameter set (192s ≈ 21.7 KB, 192f ≈ 47.7 KB encoded) so a pre-freeze
 /// s→f flip does not reopen it.
 pub const MSG_SIG_MAX_ENCODED_LEN: usize = 64 * 1024;
+
+/// The message signature's armor (`shekyl_encoding::armor`): its prefix,
+/// its checksum domain, and the largest body whose string fits
+/// [`MSG_SIG_MAX_ENCODED_LEN`]. The body is the canonical bytes less the
+/// checksum, which the armor appends.
+pub const MSG_SIG_ARMOR: Armor = Armor::new(
+    MSG_SIG_PREFIX,
+    MSG_SIG_CHECKSUM_DOMAIN,
+    base64url_capacity(MSG_SIG_MAX_ENCODED_LEN) - MSG_SIG_CHECKSUM_LEN,
+);
+const _: () = assert!(MSG_SIG_ARMOR.max_encoded_len() == MSG_SIG_MAX_ENCODED_LEN);
+const _: () = assert!(MSG_SIG_CHECKSUM_LEN == shekyl_encoding::armor::CHECKSUM_LEN);
+const _: () = assert!(MSG_SIG_CANONICAL_LEN - MSG_SIG_CHECKSUM_LEN <= MSG_SIG_ARMOR.max_payload());
 
 const _: () = assert!(SLH_192S_PK_LEN == 2 * SLH_192S_N);
 const _: () = assert!(slh_dsa_sha2_192s::N == SLH_192S_N);
@@ -407,19 +421,16 @@ pub fn assemble_armored(
     sig_pq: &[u8; SLH_192S_SIG_LEN],
     sig_cl: &[u8; CLASSICAL_SIG_LEN],
 ) -> String {
-    let mut canonical = Vec::with_capacity(MSG_SIG_CANONICAL_LEN);
-    canonical.push(MSG_SIG_LAYOUT_VERSION);
-    canonical.push(MSG_SIG_SCHEME_SLH_192S_SPEND_SCHNORR);
-    canonical.push(MSG_SIG_MODE_SPEND);
-    canonical.extend_from_slice(sig_pq);
-    canonical.extend_from_slice(sig_cl);
-    let ck = shekyl_crypto_hash::cshake256_32(MSG_SIG_CHECKSUM_DOMAIN, &canonical);
-    canonical.extend_from_slice(&ck[..MSG_SIG_CHECKSUM_LEN]);
-    debug_assert_eq!(canonical.len(), MSG_SIG_CANONICAL_LEN);
-
-    use base64::Engine as _;
-    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&canonical);
-    format!("{MSG_SIG_PREFIX}{encoded}")
+    let mut body = Vec::with_capacity(MSG_SIG_CANONICAL_LEN - MSG_SIG_CHECKSUM_LEN);
+    body.push(MSG_SIG_LAYOUT_VERSION);
+    body.push(MSG_SIG_SCHEME_SLH_192S_SPEND_SCHNORR);
+    body.push(MSG_SIG_MODE_SPEND);
+    body.extend_from_slice(sig_pq);
+    body.extend_from_slice(sig_cl);
+    debug_assert_eq!(body.len() + MSG_SIG_CHECKSUM_LEN, MSG_SIG_CANONICAL_LEN);
+    MSG_SIG_ARMOR
+        .encode(&body)
+        .expect("the canonical body is within the armor's payload, const-asserted above")
 }
 
 /// Sign a message (SM-R-3/R-6): nested hybrid, hedged, `ctx` empty.
@@ -471,38 +482,26 @@ impl ArmoredSignature {
     /// UnsupportedScheme`] for a scheme this build does not implement,
     /// [`MessageSigError::Corrupted`] for a checksum mismatch.
     pub fn decode(armored: &str) -> Result<Self, MessageSigError> {
-        let raw = armored
-            .trim()
-            .strip_prefix(MSG_SIG_PREFIX)
-            .ok_or(MessageSigError::Malformed("missing shekylmsgsig1. prefix"))?;
-        // Before decoding, and before the only allocation below: a
-        // bounded input cannot make us build an attacker-chosen buffer.
-        if raw.len() > MSG_SIG_MAX_ENCODED_LEN {
-            return Err(MessageSigError::Malformed(
-                "over the encoded-length ceiling",
-            ));
-        }
-        // Whitespace tolerance is an *armoring*-layer decision, not a
-        // crypto one. SM-R-5's canonical-strict rule governs what we
-        // emit — one signature, one spelling, always a single line —
-        // but a 21.7 KB line is one every mail client, chat app and
-        // issue tracker will hard-wrap, and telling a user who pasted
-        // exactly the right signature that it is malformed would be a
-        // rule-82 failure with no security content: the bytes are
-        // authenticated by the signature itself, not by their spacing.
-        let encoded: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-        if encoded.contains('=') {
-            // Unpadded is pinned (SM-R-5): one signature, one spelling.
-            // The decoder would refuse `=` as a non-alphabet byte anyway;
-            // this branch exists to say *which* rule was broken.
-            return Err(MessageSigError::Malformed("padded base64url"));
-        }
-        use base64::Engine as _;
-        // The general-purpose engine rejects non-alphabet characters and
-        // non-zero trailing bits in the final symbol — canonical-form-strict.
-        let canonical = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(&encoded)
-            .map_err(|_| MessageSigError::Malformed("non-canonical base64url"))?;
+        // The armor reads the prefix, the ceiling (before anything is
+        // allocated), the whitespace a mail client's hard wrap adds, and
+        // canonical unpadded base64url (SM-R-5). Whitespace is skipped
+        // because the bytes are authenticated by the signature, not by
+        // their spacing, and a 21.7 KB line is one every mail client,
+        // chat app and issue tracker wraps (rule 82).
+        let unarmored = MSG_SIG_ARMOR.decode(armored).map_err(|e| match e {
+            ArmorError::MissingPrefix => {
+                MessageSigError::Malformed("missing shekylmsgsig1. prefix")
+            }
+            ArmorError::OverCeiling => {
+                MessageSigError::Malformed("over the encoded-length ceiling")
+            }
+            ArmorError::Padded => MessageSigError::Malformed("padded base64url"),
+            ArmorError::NonCanonical
+            | ArmorError::ShorterThanChecksum
+            | ArmorError::Damaged
+            | ArmorError::PayloadTooLarge => MessageSigError::Malformed("non-canonical base64url"),
+        })?;
+        let canonical = unarmored.bytes();
 
         let header = canonical
             .get(..MSG_SIG_HEADER_LEN)
@@ -525,9 +524,7 @@ impl ArmoredSignature {
         // waste the append-only forward-compatibility SM-R-5 assigns to
         // that byte.
         if canonical.len() == MSG_SIG_CANONICAL_LEN {
-            let (body, ck) = canonical.split_at(MSG_SIG_CANONICAL_LEN - MSG_SIG_CHECKSUM_LEN);
-            let expect = shekyl_crypto_hash::cshake256_32(MSG_SIG_CHECKSUM_DOMAIN, body);
-            if ck != &expect[..MSG_SIG_CHECKSUM_LEN] {
+            if unarmored.payload().is_err() {
                 return Err(MessageSigError::Corrupted);
             }
             if header[0] != MSG_SIG_LAYOUT_VERSION {

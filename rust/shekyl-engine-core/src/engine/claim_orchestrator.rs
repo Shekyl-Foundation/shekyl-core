@@ -239,8 +239,8 @@ fn claim_reference_height(
 /// actor's reply — the signed, wire-encoded claim plus its public facts —
 /// **unbroadcast** (CB-3).
 ///
-/// The claim pays the `P`-lane floor rate on its own weight (the P-lane fee
-/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4), from its mint
+/// The claim pays the `P`-lane fee on its own weight (ruled 2026-11-23 and
+/// 2026-12-16; `ENGINE_CADENCE_DRIVER.md` §4), from its mint
 /// (`MARKET_STAKE_ENTRY.md` SL-D13). The kept epochs and the emission input
 /// they complete into are known before any membership path is assembled,
 /// and the spends are always the persona's two coins. The value gate reads

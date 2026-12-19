@@ -393,7 +393,7 @@ pub enum ResolvedCommand {
     DrainBalance,
     /// `drain <amount>` — move staking funds back to this wallet. No fee,
     /// destination, or slot parameter exists, by contract (the
-    /// anti-fingerprint pin): the fee is the canonical P-lane floor and
+    /// anti-fingerprint pin): the fee is the canonical P-lane fee and
     /// the destination is this wallet's primary address, both engine-side.
     Drain {
         amount: u64,
@@ -457,25 +457,28 @@ pub enum ResolvedCommand {
     /// A service word (IG-Q123), run before any session ([`Service`]).
     Service(Service),
 
-    // -- Proofs (WI-RPC-3 surface) --
+    // -- Proofs (WI-RPC-3 surface). A proof is a file, never a word on
+    // the line: `path` is where `prove` writes it and `check` reads it.
     GetTxProof {
         txid: String,
         address: String,
+        path: std::path::PathBuf,
         message: Option<String>,
     },
     CheckTxProof {
         txid: String,
         address: String,
-        proof: String,
+        path: std::path::PathBuf,
         message: Option<String>,
     },
     GetReserveProof {
         amount: Option<u64>,
+        path: std::path::PathBuf,
         message: Option<String>,
     },
     CheckReserveProof {
         address: String,
-        proof: String,
+        path: std::path::PathBuf,
         message: Option<String>,
     },
 
@@ -525,6 +528,21 @@ pub enum ResolvedCommand {
     Diagnostic {
         message: String,
     },
+}
+
+impl ResolvedCommand {
+    /// The line parsed as a proof command, so the proof's place holds a
+    /// path rather than a pasted proof. History keeps that line.
+    #[must_use]
+    pub(crate) fn has_proof_path(&self) -> bool {
+        matches!(
+            self,
+            Self::GetTxProof { .. }
+                | Self::CheckTxProof { .. }
+                | Self::GetReserveProof { .. }
+                | Self::CheckReserveProof { .. }
+        )
+    }
 }
 
 /// The verbatim remainder of `input` after its first `n` whitespace-

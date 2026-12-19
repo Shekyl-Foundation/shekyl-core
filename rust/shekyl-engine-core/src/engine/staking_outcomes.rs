@@ -210,6 +210,20 @@ fn plan_wait(wait: PlanWait) -> &'static str {
             "Your stake is due, but another of your stakes is still being served from this \
              wallet. Only one is served at a time, so this one starts when that one stops."
         }
+        PlanWait::ShardUnavailable => {
+            "Your stake is due, but your node could not get a piece of the archive it must \
+             keep: none of the stakers who hold it answered. It is retried; if this lasts too \
+             long, the stake stops and its funds come back to this wallet."
+        }
+        PlanWait::ShardFetchBusy => {
+            "Your stake is due, and your node is busy fetching another piece of the archive. \
+             It is sent once that fetch is done."
+        }
+        PlanWait::NodeTorOff => {
+            "Your stake is due, but your node runs without Tor, so it cannot get the pieces \
+             of the archive it no longer keeps. Turn Tor on for your node; if this lasts too \
+             long, the stake stops and its funds come back to this wallet."
+        }
     }
 }
 

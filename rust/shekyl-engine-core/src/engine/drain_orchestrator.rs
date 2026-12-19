@@ -173,7 +173,7 @@ pub enum DrainError {
     /// valid pass — its fee plus the 2-atomic-unit minimum the zero-change
     /// two-output split can pay (T-DS-6). The named dust residual (`collect_unstaked` docs): it
     /// stays in `P`, and the funded retirement gate stays held by it, until
-    /// further value matures into the slot or the fee floor moves.
+    /// further value matures into the slot or the fee falls.
     /// Scalar-free.
     #[error("the exited persona's spendable residue is too small to move")]
     SweepDustPool,
@@ -605,8 +605,8 @@ pub(crate) struct DrainCtx<'a> {
     /// retired persona (the witness proposes, [`Self::retired`] disposes).
     pub intent: DrainIntent,
     /// The validated daemon fee snapshot the drain is priced from: the
-    /// `P`-lane floor fee on the drain's own weight
-    /// ([`PLaneLeg::Drain`]), which depends on how many inputs it selects. A transfer-shaped drain so
+    /// `P`-lane fee on the drain's own weight ([`PLaneLeg::Drain`]), which
+    /// depends on how many inputs it selects. A transfer-shaped drain so
     /// pays what an ordinary transfer of its shape pays (T-DS-6/7).
     pub fee_estimates: super::fee_policy::ValidatedFeeEstimates,
     /// Whether the persona is **retired** (its terminal `Release` has

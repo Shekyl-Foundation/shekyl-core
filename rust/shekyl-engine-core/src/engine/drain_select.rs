@@ -196,7 +196,7 @@ pub(crate) struct SweepSelection {
     /// construction, so the assembly's change is zero and its drain-all arm
     /// (the T-DS-6 two-output principal split) is the shape that fires.
     pub(crate) payment: AtomicUnits,
-    /// The pass's fee: the `P`-lane floor fee on its own weight at the swept
+    /// The pass's fee: the `P`-lane fee on its own weight at the swept
     /// count.
     pub(crate) fee: AtomicUnits,
 }
@@ -232,7 +232,7 @@ pub(crate) enum SweepSelectError<E> {
     /// user-reachable dust state out of the internal-error bucket). The
     /// named dust residual: it stays in `P`, and the funded
     /// retirement gate stays held by it, until further value matures into
-    /// the slot or the fee floor moves.
+    /// the slot or the fee falls.
     DustPool,
     /// Summing candidate amounts overflowed `u64` atomic units.
     Overflow,

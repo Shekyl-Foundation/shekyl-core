@@ -3,10 +3,10 @@
 **Status:** OPEN — SL-D9 **RULED** 2026-12-12 and SL-D10…SL-D19
 **RULED** 2026-12-13 (Rick); the persona's fee tier and the cut's wipe
 **RULED** 2026-12-16 (§4, after SL-D19); SL-D13's release **AMENDED**
-2026-12-18 (Rick); the build has not started. The maintainer opened this round
+2026-12-18 (Rick); SL-D18 is built (#1903), and the rest of the build has
+not started. The maintainer opened this round
 on 2026-12-12 as the discharge of `StakeError::NoShardsAvailable`
-(`-29505`). Target alpha.14; alpha.13 does not wait for it. No code is
-built for it.
+(`-29505`). Target alpha.14; alpha.13 does not wait for it.
 
 **Ground:** `shekyl-core` `dev` at `d91f996066` (the #1790 merge). §3.1…§3.10
 and §3.13…§3.14 were read on the single stake entry's branch before it
@@ -432,6 +432,9 @@ Bandwidth is added to the disclosure once it has been measured.
   - `NotFinal` at the due becomes `PlanWait::NodeMismatch` (§3.10).
 - **The pending-post schema version bumps** (rule 142): the plan gains a
   stage with no funding, where its funding id is required today.
+  **Amended 2026-12-19 (Rick):** this bump is separate from the request
+  side's (SL-D17). The request side lands first; each takes the next
+  version after `dev`'s when it lands.
 - **`cancel` and `unstake`.** `cancel` applies until the funding is
   signed and recorded in the plan; `unstake` applies after that. Both
   take the plan's lock in turn. Each verb refuses outside its stage and
@@ -755,6 +758,9 @@ together with SL-D13's retired codes.
   SV-Q7.
 - Waiting for admissibility is a temporary reason with a known end, and
   does not count toward the plan's maximum.
+- **The pending-post schema version bumps** (rule 142; Rick, 2026-12-19):
+  the saved plan gains its first admissible block and the fresh draw. This
+  is the request side's own bump, before SL-D11's.
 - The first-admissible calculation moves to `shekyl-archival-retention`.
 - `shard_coverage`'s `served_count` is required and nullable (built in
   daemon RPC 4.18, §3.6, rule 43): null for an unpriced shard, `0` for a
@@ -779,6 +785,43 @@ together with SL-D13's retired codes.
   `rust/shekyl-rpc-types/src/shard_refusal.rs`; `SHARD_VIEW_FETCH.md`
   SV-D5), and neither names a persona.
 
+**As built (#1903).**
+
+- **The daemon.** `shard_show { id }` answers `{ id, body }`, the shard's
+  frame in base64 (daemon RPC 4.19; `rust/shekyl-daemon-rpc/src/shard_view.rs`).
+  The view desk's `body` reads it from a holder through the scheduler as
+  a view is read, under the same finality check, the bounded permit and
+  the views' lane, and keeps nothing: no cache, no shared flight
+  (`rust/shekyl-archival-fetch-sched/src/view.rs`). It refuses with
+  `shard_fetch`'s codes, `shard.open` and `shard.tor-off` and
+  `bound.shard` among them.
+- **The wait.** `SHARD_SHOW_WAIT` is the scheduler's whole budget (three
+  holders, three fetches each, 720 seconds a fetch: 108 minutes) and 10
+  minutes for the reply, what a holder is given to send the same body. A
+  handoff never queues for a fetch slot: with none free it is refused
+  `bound.shard`, and the plan asks again. The channel's one-hour idle does
+  not cut the wait (`RPC_CHANNEL.md` §6.3). A wallet that gives up on a
+  call over the channel does not stop the node, which finishes the fetch
+  first; until then the bounded callers' permit is out. The
+  node composes its scheduler from the same constants, and a test holds
+  the two equal.
+- **The fill.** `fill_shard` asks for the handoff only after the node
+  answers `archived` (`engine/stake_engine/fill.rs`). It writes the
+  frame through the same put a built frame takes, once the frame passes
+  the same checks: the shard id, a length no longer than the members can
+  frame to, and the sealed rows digest and member count recomputed from
+  its own bytes. A whole-frame decode refuses an entry whose
+  authorization count and segment disagree, the one encoding the rows
+  digest cannot see.
+- **Failures.** The plan reads the refusal as SL-D11 does: `shard.unheld`
+  ends it `Unbondable`; `shard.unavailable` and `shard.tor-off` are
+  limited waits; `bound.shard` is a temporary one; `shard.unfinal` and
+  `shard.open` are `NodeMismatch`. The three new waits bump the
+  pending-post schema to v19. `stake` answers the shard code
+  `get_shard_view` gives the same refusal, and `-29540` for not final or
+  open. The reconcile's refill records `unheld` for a shard nobody holds
+  (wallet RPC 0.44.0) and asks again at its next pass.
+
 ### SL-D19 — RULED 2026-12-13 — who sends the funding
 
 - The approving session sends it if it is still open, after rechecking
@@ -798,18 +841,22 @@ together with SL-D13's retired codes.
 
 - The bond post, the claim, the release and the exit drain pay the
   standard tier's rate on their own weight, not the economy floor's
-  (`p_lane_floor_fee`, `engine/p_lane_fee.rs`). They are sent by the
+  (`P_LANE_TIER`, `engine/p_lane_fee.rs`). They are sent by the
   wallet with nobody watching, so a miner must never skip one and they
   must never back up.
-- It also removes what marked the exit drain by its fee: an ordinary
-  send defaults to the standard tier, and the drain paid the economy
-  floor. Every exit drain has the same shape, two inputs, slashed or
-  not (SL-D13). The shape links nothing: its recipient is a stealth
+- It also means the exit drain's fee does not mark it: an ordinary send
+  defaults to the standard tier too. Every exit drain has the same shape,
+  two inputs, slashed or not (SL-D13). The shape links nothing: its
+  recipient is a stealth
   address, and the Principal's later spend of that output is hidden by
   the membership proof.
-- Two things follow at the build. SL-D13 sends a claim only when its
-  reward covers its fee, so the higher tier makes a small reward wait
-  longer; and SL-D10's disclosure quotes the post fee at this tier.
+- Three things follow. SL-D13 sends a claim only when its reward covers
+  its fee, so the higher tier makes a small reward wait longer. SL-D10's
+  disclosure quotes the post fee at this tier. And what a stake must
+  carry (`stake_requirement`) includes the post's and the release's fees
+  at this tier. On a young chain those fees are several times the market
+  bond: at the neutral genesis rate a release's fee is about 4 SKL beside
+  a 0.75 SKL bond. The rate falls as the block reward does.
 
 ### RULED 2026-12-16 (Rick) — the alpha.14 cut wipes the testnet
 

@@ -693,10 +693,10 @@ pub enum ShardRefillView {
     /// Refilled from the node, or found held by a later pass; held and
     /// verified.
     Refilled,
-    /// The node has discarded the shard's bodies, which come back only
-    /// through the node's recovery fetch; that does not exist yet, so the
-    /// shard cannot be refilled until it does.
-    Discarded,
+    /// The node had discarded the shard and no bonded persona holds it, so
+    /// its handoff has nobody to fetch it from (`shard.unheld`). Not
+    /// retried until someone holds it.
+    Unheld,
     /// Failed for another reason; the next pass retries.
     Failed,
 }
@@ -1507,7 +1507,7 @@ pub enum CollectUnstakedResult {
 /// `get_tx_proof` result (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GetTxProofResult {
-    /// Bech32m proof string, HRP `shekyltxproof`. A disclosure artifact —
+    /// Proof string, prefix `shekyltxproof1.`. A disclosure artifact —
     /// OUTBOUND strings carry the tx key in signed plaintext (contract
     /// DISCLOSURE SEMANTICS); share only with the intended verifier.
     pub proof: String,
@@ -1553,7 +1553,7 @@ pub struct CheckTxProofResult {
 /// `get_reserve_proof` result (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GetReserveProofResult {
-    /// Bech32m proof string, HRP `shekylreserveproof`. A disclosure
+    /// Proof string, prefix `shekylreserveproof1.`. A disclosure
     /// artifact — holders learn amounts and gain permanent
     /// spend-detection on the disclosed outputs (contract DISCLOSURE
     /// SEMANTICS); prefer amount-bounded proofs.

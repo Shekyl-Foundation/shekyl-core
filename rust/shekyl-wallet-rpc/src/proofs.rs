@@ -30,6 +30,19 @@ use serde::Deserialize;
 use serde_json::Value;
 use shekyl_address::ShekylAddress;
 use shekyl_engine_core::engine::proofs::{self, CheckedReserveProof, CheckedTxProof};
+
+/// The longest payment-proof string, in characters: the tx proof armor's
+/// ceiling. A client stops at this, not at the server's body limit.
+pub const MAX_TX_PROOF_CHARS: usize = proofs::TX_PROOF_ARMOR.max_armored_len();
+
+/// The longest reserve-proof string, in characters: the reserve proof
+/// armor's ceiling, the largest proof the request budget admits.
+pub const MAX_RESERVE_PROOF_CHARS: usize = proofs::RESERVE_PROOF_ARMOR.max_armored_len();
+
+/// The one reader of a proof string a client sends: whitespace dropped,
+/// the kind's prefix checked, held to the ceilings above. A client reads
+/// a proof file through it and sends the canonical string it yields.
+pub use proofs::{ProofKind, ProofText};
 use shekyl_engine_core::Network;
 use shekyl_types::TxHash;
 
@@ -92,6 +105,7 @@ pub(crate) async fn get_tx_proof(
 ) -> Result<Value, WalletRpcError> {
     let p: GetTxProofParams = parse_required_object(params, "get_tx_proof")?;
     let txid = parse_txid(&p.txid)?;
+    proofs::check_proof_message(&p.message)?;
     // The address is the request's own: refused for its shape before the
     // gate, whatever the wallet's state.
     let network = tenants.lock().await.network;
@@ -117,6 +131,7 @@ pub(crate) async fn get_reserve_proof(
     at_tip: AtTip<'_>,
 ) -> Result<Value, WalletRpcError> {
     let p: GetReserveProofParams = parse_optional_object(params, "get_reserve_proof")?;
+    proofs::check_proof_message(&p.message)?;
     let amount = p.amount.map(AtomicUnitsString::to_atomic_units);
     // `amount = "0"` is a caller error, not a reserve question: a zero
     // bound selects no outputs and proves nothing (omit `amount` to

@@ -9,7 +9,7 @@
 //!
 //! The baseline is the three structs production reads, from their own
 //! accessors: [`shekyl_economics::economic_params`],
-//! [`shekyl_economics::relay_policy`] and
+//! [`shekyl_economics::relay_policy()`] and
 //! [`shekyl_archival_retention::archival_params`]. The sim holds no copy of
 //! a production field. A run departs from it only by an [`Override`]: a
 //! path `set.field` and a value. Each struct's overrides are written onto

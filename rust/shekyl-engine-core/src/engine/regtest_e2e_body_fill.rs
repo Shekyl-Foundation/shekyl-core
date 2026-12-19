@@ -610,19 +610,21 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
         kind: HoldingsKind::CompleteTree,
         shard_ids: ShardSet::empty(),
     };
+    // Past its discard the node answers `archived`, and the fill asks the
+    // node's handoff (`shard_show`, SL-D18). This daemon runs with Tor off,
+    // so the handoff refuses as such: typed, and nothing is written.
     let err = super::super::Engine::fill_complete_tree(arc.clone(), complete_tree)
         .await
-        .expect_err("a discarded shard cannot be filled");
+        .expect_err("a node without Tor cannot hand a discarded shard over");
     assert!(
         matches!(
-            err,
-            CompleteTreeFillError::Fill(FillFailure::Discarded { shard: s }) if s == shard(1)
+            &err,
+            CompleteTreeFillError::Fill(FillFailure::Handoff { shard: s, refusal })
+                if *s == shard(1)
+                    && refusal.diagnostic.code
+                        == shekyl_rpc_types::shard_refusal::codes::TOR_OFF
         ),
         "{err}"
-    );
-    assert!(
-        err.to_string().contains("recovery fetch"),
-        "the refusal names the node's recovery fetch: {err}"
     );
     assert!(!holds(&arc, shard(1)).await, "no partial shard was written");
     assert!(
@@ -632,14 +634,14 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     stake.bodies.erase(vec![0]).await.expect("erase shard 0");
     let alarms = ShardAlarms::default();
     reconcile(&daemon, &arc, &mut ReconcileState::default(), &alarms).await;
-    let missing_discarded = |n| ShardAlarm {
+    let missing_unfetched = |n| ShardAlarm {
         shard: n,
         alarm: ShardAlarmCause::Missing,
-        refill: ShardRefill::Discarded,
+        refill: ShardRefill::Failed,
     };
     assert_eq!(
         alarms.report().alarms,
-        [missing_discarded(0), missing_discarded(1)]
+        [missing_unfetched(0), missing_unfetched(1)]
     );
     eprintln!(
         "complete-tree body fill: shards 0 and 1 (closed at {zero_close} and {one_close}) \

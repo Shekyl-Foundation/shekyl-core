@@ -5,14 +5,19 @@
 
 [package]
 name = "shekyl-encoding"
-description = "General-purpose Bech32m blob encoding for Shekyl"
+description = "Shekyl's string codecs: Bech32m for short strings, the armor for long ones"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The armor's base64url (RFC 4648 §5, unpadded): the version
+# shekyl-crypto-pq already locks.
+base64 = "0.22"
 bech32 = "0.11"
+# The armor's checksum, cSHAKE256 under each kind's registered domain.
+shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 thiserror.workspace = true
 
 [lints]

@@ -364,11 +364,11 @@ fn a_plan_takes_one_gap_per_stop_it_awaited() {
     assert!(!block.start_entry_gap(&persona, gap_end));
 }
 
-/// A v19 block round-trips with a plan, a plan waiting for its funding, a
+/// A v20 block round-trips with a plan, a plan waiting for its funding, a
 /// post, an ended plan and an ended plan still waiting for its funding, and
 /// a plan's gap after another's stop.
 #[test]
-fn a_v19_block_round_trips_every_stake_stage() {
+fn a_v20_block_round_trips_every_stake_stage() {
     let mut gapped = plan(0xA6, &[6]);
     gapped.entry_gap = Some(EntryGap::Until(ChainCount::from_raw(1_234)));
     let mut awaiting = plan(0xA7, &[7]);
@@ -395,7 +395,7 @@ fn a_v19_block_round_trips_every_stake_stage() {
     let bytes = block.to_postcard_bytes().expect("encode");
     let back = PendingPostBlock::from_postcard_bytes(&bytes).expect("decode");
     assert_eq!(back, block);
-    assert_eq!(back.version(), 19);
+    assert_eq!(back.version(), super::super::PENDING_POST_VERSION);
 }
 
 /// One scan names the stage. A plan, a post never sent, a sent post, and an

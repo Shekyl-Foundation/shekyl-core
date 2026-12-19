@@ -14,13 +14,11 @@
 
 #![cfg(test)]
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::wallet_server::{fund, open, tail, wallet_and_daemon, WalletServer, PASSWORD};
-use super::RegtestDaemon;
+use super::wallet_server::{fund, one_shot, open, tail, wallet_and_daemon, WalletServer};
 
 const FOLLOWER: &str = "follower";
 const FOLLOWER_SEED: u8 = 0x73;
@@ -90,45 +88,6 @@ async fn a_non_staker_service_follows_new_tips_with_no_client_call() {
         daemon.generate_blocks(ADVANCE).await;
         follows_to(&server, daemon.height().await).await;
     }
-}
-
-/// Run a `shekyl-cli` one-shot on `wallet` in `dir` against `daemon`.
-fn one_shot(daemon: &RegtestDaemon, dir: &Path, wallet: &str, words: &[&str]) -> (bool, String) {
-    let bin = std::env::var_os("SHEKYL_CLI_BIN").unwrap_or_else(|| {
-        panic!("SHEKYL_CLI_BIN not set. Build shekyl-cli and pass the binary, beside SHEKYLD_BIN")
-    });
-    let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
-    let config = config_dir.path().join("cli.toml");
-    shekyl_os_account::private_file::write_private(&config, b"").expect("the config file");
-    let password = config_dir.path().join("password");
-    shekyl_os_account::private_file::write_private(&password, PASSWORD.as_bytes())
-        .expect("the password file");
-    let mut cmd = std::process::Command::new(bin);
-    daemon.configure_channel(
-        &mut cmd,
-        config_dir.path(),
-        shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
-    );
-    cmd.arg("--config-file")
-        .arg(&config)
-        .args(["--network", "regtest"])
-        .arg("--wallet-file")
-        .arg(dir.join(format!("{wallet}.wallet")))
-        .arg("--wallet-password-file")
-        .arg(&password)
-        .args(words)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).expect("spawn shekyl-cli");
-    let output = child.wait_with_output().expect("wait for shekyl-cli");
-    let text = format!(
-        "status {}\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (output.status.success(), text)
 }
 
 /// A one-shot `send` on a wallet left far behind the chain catches up and

@@ -5291,7 +5291,7 @@ async fn plan_persona_stake(
     // The persona is funded for its bond post's fee at the weight limit:
     // an upper bound on any post's own weight, so the funding covers the fee
     // the plan prices on the post's own weight however many inputs it
-    // sweeps. The daemon's per-byte floor tracks the block reward, which is
+    // sweeps. The daemon's rates track the block reward, which is
     // enormous on a young chain, and the reward only decays as the test
     // mines, so an early estimate stays sufficient.
     let fee_estimates = arc
@@ -5302,7 +5302,7 @@ async fn plan_persona_stake(
         .await
         .expect("daemon fee estimates");
     let bond_fee = fee_estimates
-        .economy
+        .standard
         .calculate_fee_from_weight(shekyl_wire::transaction::TX_WEIGHT_LIMIT);
     eprintln!("bond fee from daemon estimate: {bond_fee}");
 
@@ -5659,8 +5659,8 @@ async fn stake_persona_and_submit_bond(
             covered.expect("first_stake's confirmed seal covers the pending records"),
         )
     };
-    // The post pays the floor rate on its own weight (the P-lane fee
-    // ruling, 2026-11-23). Nothing has been mined since it was signed, so the
+    // The post pays the standard rate on its own weight (the P-lane fee,
+    // ruled 2026-12-16). Nothing has been mined since it was signed, so the
     // daemon's rate now is the rate it was priced at.
     {
         use super::traits::DaemonEngine;
@@ -5674,16 +5674,16 @@ async fn stake_persona_and_submit_bond(
         let Ct::Fcmp { fee: post_fee, .. } = post_tx.ct else {
             panic!("the bond post is an FCMP++ spend")
         };
-        let economy = { arc.read().await.daemon().clone() }
+        let standard = { arc.read().await.daemon().clone() }
             .get_fee_estimates()
             .await
             .expect("daemon fee estimates")
-            .economy;
+            .standard;
         assert_eq!(
             post_fee,
-            shekyl_economics::quantized_fee(post_tx.weight() as u64, economy.per_weight())
+            shekyl_economics::quantized_fee(post_tx.weight() as u64, standard.per_weight())
                 .expect("the post's fee fits"),
-            "the bond post pays the economy rate on its own weight"
+            "the bond post pays the standard rate on its own weight"
         );
     }
     let bound = PBoundBytes::from_pending(&post, covered);
@@ -6490,9 +6490,9 @@ async fn e2e_emission_claim_accepted_and_applied() {
     /// bond's `BondPostChange` change output (and the size of the second,
     /// post-bond transfer). The claim's fee must be covered by the single
     /// non-backing record alone (Q11 excludes the designated backing from
-    /// the fee set), and the claim fee rides the ~48 KiB non-claims
-    /// envelope at the young chain's ~69k/byte floor ≈ 3.4e9 — 12e9 gives
-    /// each record standalone headroom.
+    /// the fee set). The claim pays the standard rate on its own weight, and
+    /// this gives each record standalone headroom over that on a young
+    /// chain, where the rate is highest.
     const CLAIM_FUNDING_CUSHION: u64 = 12_000_000_000;
 
     // (A1) Spawn the daemon FIRST — `start_with_regtest_schedule`
@@ -6872,7 +6872,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     );
 
     // (A3) Build and dispatch the claim through the production CB-3 path.
-    // The claim pays the floor rate on its own weight, from the daemon's live
+    // The claim pays the standard rate on its own weight, from the daemon's live
     // fee snapshot, read fresh each attempt (a retry mines a block, which can
     // move the rate); the fee rides swept `ToKey` inputs.
     refresh(&fixture.arc).await;
@@ -6932,7 +6932,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
         receipt.claim.total_reward,
         receipt.claim.spent_gindexes.len(),
     );
-    // The claim paid the economy rate on its own weight (ruled 2026-11-28),
+    // The claim paid the standard rate on its own weight (ruled 2026-12-16),
     // from its mint.
     let claim_fee = {
         let mut cursor: &[u8] = receipt.claim.bound_tx.bytes();
@@ -6940,14 +6940,14 @@ async fn e2e_emission_claim_accepted_and_applied() {
         let shekyl_wire::Ct::Fcmp { fee: claim_fee, .. } = claim_tx.ct else {
             panic!("the claim is an FCMP++ spend")
         };
-        let economy = claim_estimates
+        let standard = claim_estimates
             .expect("the accepted attempt's snapshot")
-            .economy;
+            .standard;
         assert_eq!(
             claim_fee,
-            shekyl_economics::quantized_fee(claim_tx.weight() as u64, economy.per_weight())
+            shekyl_economics::quantized_fee(claim_tx.weight() as u64, standard.per_weight())
                 .expect("the claim's fee fits"),
-            "the claim pays the economy rate on its own weight"
+            "the claim pays the standard rate on its own weight"
         );
         claim_fee
     };
@@ -7215,7 +7215,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
     refresh(&fixture.arc).await;
 
     // ── A real 1-in/2-out drain: assemble + dispatch through submit_drain ──
-    // The engine prices the drain at the floor rate × its own converged
+    // The engine prices the drain at the standard rate × its own converged
     // weight; the daemon's acceptance at submit is the real-bytes proof.
     // `drain_fee` is an upper bound (a 32 KiB envelope at the same rate) the
     // fixture check uses: payment + fee + reserve < record ⇒ change > 0 and
@@ -7229,7 +7229,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         .get_fee_estimates()
         .await
         .expect("daemon fee estimates");
-    let drain_fee = fee_estimates.economy.calculate_fee_from_weight(32_768);
+    let drain_fee = fee_estimates.standard.calculate_fee_from_weight(32_768);
     let drain_payment = AtomicUnits::from_raw(2_000_000_000);
     // The 1-input guarantee: the LARGER change half (≥ cushion/2) must alone
     // cover payment + fee (+ the reserve headroom the whole pool keeps).
@@ -7330,7 +7330,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
     // ── The drain pays what an ordinary transfer of its shape pays ──
     // (P-lane fee ruling, 2026-11-23.) The fee is cleartext, so a drain priced
     // off the lane's old ceiling marked itself however identical its bytes.
-    // At the economy rate the drain was quoted from: its fee is the send
+    // At the standard rate, an ordinary send's default: its fee is the send
     // path's converged fee for a solo 1-in/2-out spend at its depth, and it
     // is the rate on the drain's own measured weight.
     {
@@ -7349,7 +7349,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         )
         .expect("the drain's proof has a layer count the fee model takes");
         let transfer_fee = super::tx_fee_model::converge_fee(
-            &fee_estimates.economy,
+            &fee_estimates.standard,
             super::tx_fee_model::InputCount::clamped(1),
             super::tx_fee_model::OutputCount::clamped(2),
             layers,
@@ -7365,10 +7365,10 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
             drain_fee_paid,
             shekyl_economics::quantized_fee(
                 drain_tx.weight() as u64,
-                fee_estimates.economy.per_weight()
+                fee_estimates.standard.per_weight()
             )
             .expect("the drain's fee fits"),
-            "the drain pays the economy rate on its own weight"
+            "the drain pays the standard rate on its own weight"
         );
     }
 
@@ -7595,8 +7595,8 @@ async fn e2e_release_accepted_and_connected() {
         receipt.release.funding_gindexes.len(),
         receipt.submit,
     );
-    // The exit paid the economy rate on its own weight (the P-lane fee
-    // ruling, 2026-11-23). Nothing has been mined since it was priced.
+    // The exit paid the standard rate on its own weight (the P-lane fee,
+    // ruled 2026-12-16). Nothing has been mined since it was priced.
     {
         use super::traits::DaemonEngine;
         let mut cursor: &[u8] = receipt.release.bound_tx.bytes();
@@ -7604,16 +7604,16 @@ async fn e2e_release_accepted_and_connected() {
         let shekyl_wire::Ct::Fcmp { fee: exit_fee, .. } = exit_tx.ct else {
             panic!("the exit is an FCMP++ spend")
         };
-        let economy = { fixture.arc.read().await.daemon().clone() }
+        let standard = { fixture.arc.read().await.daemon().clone() }
             .get_fee_estimates()
             .await
             .expect("daemon fee estimates")
-            .economy;
+            .standard;
         assert_eq!(
             exit_fee,
-            shekyl_economics::quantized_fee(exit_tx.weight() as u64, economy.per_weight())
+            shekyl_economics::quantized_fee(exit_tx.weight() as u64, standard.per_weight())
                 .expect("the exit's fee fits"),
-            "the exit pays the economy rate on its own weight"
+            "the exit pays the standard rate on its own weight"
         );
     }
 
@@ -8903,6 +8903,9 @@ mod balance;
 
 #[path = "regtest_e2e_wallet_follow.rs"]
 mod wallet_follow;
+
+#[path = "regtest_e2e_proofs.rs"]
+mod proofs_e2e;
 
 #[path = "regtest_e2e_sync_floor.rs"]
 mod sync_floor;

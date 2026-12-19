@@ -3,9 +3,9 @@
 ## Purpose
 
 This document provides a complete, verifiable account of the original Shekyl
-chain and the rationale for the Shekyl NG reboot. It is intended to be read by
-anyone evaluating the fairness and integrity of the Shekyl NG genesis
-distribution.
+chain and the rationale for relaunching Shekyl from a clean genesis. It is
+intended to be read by anyone evaluating the fairness and integrity of the
+genesis distribution.
 
 The founding team is committed to the same standard of transparency that
 motivates the Shekyl name itself: trust through verifiability, not through
@@ -27,7 +27,7 @@ table's cumulative emission field and the `tx_indices` table entry count:
 | Total transactions | 168,981 |
 | Non-coinbase transactions | 34 |
 | Total atomic units emitted | 2,745,081,907,831,749,734 |
-| Total whole coins (12-decimal basis) | ~2,745,081 SHEKYL |
+| Total whole coins (12-decimal basis) | ~2,745,081 SKL |
 | Chain start | ~January 2018 |
 | Chain end (last block) | ~March 2026 |
 
@@ -64,7 +64,7 @@ In CryptoNote-family code, `MONEY_SUPPLY` is expressed in **atomic units**.
 With 12-decimal precision, the effective whole-coin supply ceiling was:
 
 ```
-2^32 / 10^12 = 0.004294967296 SHEKYL
+2^32 / 10^12 = 0.004294967296 SKL
 ```
 
 This means the chain crossed its nominal supply ceiling almost immediately
@@ -116,10 +116,10 @@ characterized as:
 
 ## 4) Why a Clean Reboot Is Justified
 
-The founding team considered several options for the Shekyl NG launch:
+The founding team considered several options for the relaunch:
 
 **Option A: Proportional snapshot airdrop.** Attempt to map original chain
-outputs to Shekyl NG genesis allocations. Rejected because: (1) CryptoNote
+outputs to genesis allocations. Rejected because: (1) CryptoNote
 privacy makes wallet-level balances unextractable without private key
 cooperation; (2) the original emission was entirely tail-emission subsidy,
 making the "earned" framing difficult to justify; (3) the 34-transaction
@@ -130,7 +130,7 @@ name.
 view keys to prove balances. Rejected as privacy-invasive and operationally
 impractical.
 
-**Option C: Clean genesis with founder allocations.** Treat Shekyl NG as a
+**Option C: Clean genesis with founder allocations.** Treat Shekyl as a
 fresh start with an explicit, transparent founder allocation at genesis and
 the new Four-Component economic model governing all subsequent emission.
 **Adopted.**
@@ -140,7 +140,7 @@ A clean reboot is justified on the following grounds:
 1. The original monetary parameters were technically misconfigured and
    produced no functional emission curve.
 2. The original chain had no real economic activity or user base.
-3. The Shekyl NG design (documented in `DESIGN_CONCEPTS.md`) introduces
+3. The current design (documented in `DESIGN_CONCEPTS.md`) introduces
    a fundamentally different and carefully validated economic architecture
    that cannot be meaningfully grafted onto the old parameter set.
 4. All founding participants have reviewed the original chain data and
@@ -183,25 +183,25 @@ genesis allocation:
 
 | Recipient | Amount | Notes |
 |---|---|---|
-| Founder 1 | 20,000 SHEKYL | Equal share |
-| Founder 2 | 20,000 SHEKYL | Equal share |
-| Founder 3 | 20,000 SHEKYL | Equal share |
-| Founder 4 | 20,000 SHEKYL | Equal share |
-| Founder 5 | 20,000 SHEKYL | Equal share |
-| Six Foundation seed nodes | 60 SHEKYL each, 360 in all | Archival bonds (below) |
-| **Total** | **100,360 SHEKYL** | **0.002337% of total supply** |
+| Founder 1 | 20,000 SKL | Equal share |
+| Founder 2 | 20,000 SKL | Equal share |
+| Founder 3 | 20,000 SKL | Equal share |
+| Founder 4 | 20,000 SKL | Equal share |
+| Founder 5 | 20,000 SKL | Equal share |
+| Six Foundation seed nodes | 60 SKL each, 360 in all | Archival bonds (below) |
+| **Total** | **100,360 SKL** | **0.002337% of total supply** |
 
 All five founder allocations are identical. There is no tiered or
 preferential distribution among founders.
 
 For context: the total genesis allocation represents less than 2.4 thousandths
-of one percent of the 2^32 whole SHEKYL supply ceiling. The remaining
-99.997663% of all SHEKYL that will ever exist must be earned through
+of one percent of the 2^32 whole SKL supply ceiling. The remaining
+99.997663% of all SKL that will ever exist must be earned through
 proof-of-work mining under the Four-Component emission model described in
 `DESIGN_CONCEPTS.md`.
 
-The Shekyl Foundation's only allocation at genesis is 60 SHEKYL for each
-of its six seed nodes, 360 SHEKYL in all, and it exists to fund their
+The Shekyl Foundation's only allocation at genesis is 60 SKL for each
+of its six seed nodes, 360 SKL in all, and it exists to fund their
 archival bonds. A daemon discards a shard's transaction bodies two epochs
 after the shard closes, so the chain's earliest history survives only if a
 CompleteTree archival server holds it from the start. A bond needs funds
@@ -211,7 +211,7 @@ reserved or earmarked for the Foundation.
 
 **Genesis shape and reproducibility.** Genesis pays one output to each
 recipient in its network's recipients file: on mainnet, stagenet and
-testnet the five 20,000 SHEKYL founder outputs and the six 60 SHEKYL seed-node
+testnet the five 20,000 SKL founder outputs and the six 60 SKL seed-node
 outputs; on regtest five published test wallets. The genesis coinbase is
 built by the Rust `geblock` tool (`rust/shekyl-genesis-tool`) from the
 committed recipients files `config/genesis_recipients.{mainnet,testnet,stagenet,regtest}.json`,
@@ -254,7 +254,7 @@ preserved and independently verifiable. The parameter misconfiguration is
 documented precisely, not elided. The founding team's decision to accept
 reduced allocations is stated plainly, not dressed up as generosity.
 
-Shekyl NG's monetary policy — a mathematically defined, open-source
+Shekyl's monetary policy — a mathematically defined, open-source
 emission curve with no governance override — is the modern equivalent of
 that weight standard. The numbers are the policy. Anyone can verify them.
 
@@ -311,7 +311,7 @@ dataset.
 ## 8) References
 
 - Original chain parameter analysis: `docs/DESIGN_CONCEPTS.md`, Section 2
-- Shekyl NG economic design: `docs/DESIGN_CONCEPTS.md`, Sections 3–13
+- Shekyl economic design: `docs/DESIGN_CONCEPTS.md`, Sections 3–13
 - CryptoNote emission formula: `src/cryptonote_basic/cryptonote_basic_impl.cpp`
 - Genesis allocation details: `docs/GENESIS_ALLOCATIONS.md` *(published at mainnet launch)*
 - `uint64_t` overflow analysis: `docs/DESIGN_CONCEPTS.md`, Section 2
