@@ -890,8 +890,9 @@ mod tests {
     /// Red edit: drop a line from [`disclosure`].
     #[test]
     fn the_disclosure_names_every_term_of_the_stake() {
-        let quote = |pay: serde_json::Value, height: serde_json::Value| {
+        let quote = |posture: &str, pay: serde_json::Value, height: serde_json::Value| {
             serde_json::from_value(serde_json::json!({
+                "posture": posture,
                 "shard": [3, 8],
                 "archival_size": 6_000_000,
                 "bond_total": "1500000000",
@@ -909,14 +910,17 @@ mod tests {
             }))
             .expect("a quote")
         };
-        let said = disclosure(&quote("4000000".into(), serde_json::Value::Null)).join("\n");
+        let said =
+            disclosure(&quote("market", "4000000".into(), serde_json::Value::Null)).join("\n");
         for term in [
             "0.006 GB",
             "2 shards: 3 8",
             "1.500000000 SKL is locked",
             "after you release the stake and a cooldown of 20000 blocks (about 28 days)",
             "0.020000000 SKL to post the bond and 0.030000000 SKL to release it",
-            "1.600000000 SKL, plus a privacy amount between 0.000000001 and 0.749999999 SKL",
+            "Storage: 0.006 GB for as long as you stake",
+            "1.600000000 SKL once those shards are on this computer, plus a privacy amount \
+             between 0.000000001 and 0.749999999 SKL",
             "stay online and serve these shards over Tor",
             "misses 11 of its last 13 checked epochs",
             "about 0.004000000 SKL an epoch (about 14 days)",
@@ -925,12 +929,27 @@ mod tests {
         }
         assert!(!said.contains("no price yet"), "{said}");
 
-        let said = disclosure(&quote(serde_json::Value::Null, 41.into())).join("\n");
+        let said = disclosure(&quote("market", serde_json::Value::Null, 41.into())).join("\n");
         assert!(said.contains("Expected pay: not known yet."), "{said}");
         assert!(
             said.contains("no block before 41 can carry the bond"),
             "{said}"
         );
+
+        // The complete tree earns nothing, and its storage grows with the
+        // chain. Red edit: read the profit first.
+        let said = disclosure(&quote(
+            "support_complete_tree",
+            "4000000".into(),
+            serde_json::Value::Null,
+        ))
+        .join("\n");
+        for term in [
+            "every shard there is. It grows for as long as you stake.",
+            "Expected pay: none. This stake never earns.",
+        ] {
+            assert!(said.contains(term), "{term:?} is missing from:\n{said}");
+        }
     }
 
     /// **The phrase shown and the phrase required are one string.**
