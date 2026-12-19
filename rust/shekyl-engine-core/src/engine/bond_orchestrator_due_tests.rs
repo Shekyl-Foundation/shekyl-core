@@ -136,7 +136,6 @@ async fn a_due_reference_is_the_named_one_while_the_wallet_has_reached_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
     use crate::engine::bond_plan::PlanAttempt;
-    use crate::engine::pscan::start::pending_post_store_for_engine;
     use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
     use crate::engine::test_support::{serve_persona, staker_engine};
     use crate::SoloSigner;
@@ -153,8 +152,10 @@ async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
         .await
         .expect("the next slot is held");
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    let gate = arc.read().await.pending_gate.clone();
-    let admitted = pending_post_store_for_engine(arc.clone(), gate)
+    let admitted = arc
+        .read()
+        .await
+        .pending_store()
         .mutate(|block| {
             let g = block.generation();
             let admitted = block.seal_plan(
@@ -214,7 +215,6 @@ async fn a_plan_awaiting_a_stop_draws_its_gap_once_the_other_has_stopped() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_attempt_for_an_ended_persona_is_raced_and_begins_nothing() {
     use crate::engine::bond_plan::PlanAttempt;
-    use crate::engine::pscan::start::pending_post_store_for_engine;
     use crate::engine::test_support::staker_engine;
     use crate::SoloSigner;
     use shekyl_engine_state::pending_post_block::{EntryGap, SealAdmission};
@@ -230,8 +230,10 @@ async fn an_attempt_for_an_ended_persona_is_raced_and_begins_nothing() {
             .await
             .expect("the slot is held");
         let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-        let gate = arc.read().await.pending_gate.clone();
-        let admitted = pending_post_store_for_engine(arc.clone(), gate)
+        let admitted = arc
+            .read()
+            .await
+            .pending_store()
             .mutate(|block| {
                 let g = block.generation();
                 let admitted = block.seal_plan(

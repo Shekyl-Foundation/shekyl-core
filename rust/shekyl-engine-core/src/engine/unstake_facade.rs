@@ -644,7 +644,7 @@ where
             })? {
                 UnstakeTarget::Stop(slot) => slot,
                 UnstakeTarget::Withdraw(persona) => {
-                    return super::plan_withdraw::withdraw_plan(engine, gate, persona).await;
+                    return super::plan_withdraw::withdraw_plan(engine, persona).await;
                 }
                 UnstakeTarget::ExitInProgress => {
                     // A stop that was saved but whose host is still the one

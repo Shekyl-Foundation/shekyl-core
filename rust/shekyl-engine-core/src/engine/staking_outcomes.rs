@@ -30,7 +30,6 @@ use tokio::sync::RwLock;
 
 use super::local_ledger::LocalLedger;
 use super::pscan::end_date::REFERENCE_MAX_AGE;
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::stake_facade::StakeFacade;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
@@ -710,8 +709,8 @@ where
         kind: RecordKind,
         through_height: BlockHeight,
     ) -> Result<usize, AcknowledgeOutcomeError> {
-        let gate = engine.read().await.pending_gate.clone();
-        pending_post_store_for_engine(engine, gate)
+        let store = engine.read().await.pending_store();
+        store
             .mutate(|block| {
                 let cleared = block.acknowledge_outcomes(kind, through_height);
                 (cleared > 0, cleared)

@@ -9,6 +9,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc as StdArc;
 
+use crate::engine::test_support::{dummy_daemon, fixed_seed};
+use crate::engine::unstake_facade::{UnstakeError, UnstakeOutcome};
+use crate::engine::{Credentials, DaemonClient, Engine, EngineCreateParams, SoloSigner};
+use crate::StakeFacade;
 use shekyl_engine_file::SafetyOverrides;
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture, SealAdmission};
 use shekyl_engine_state::BlockchainTip;
@@ -20,12 +24,6 @@ use shekyl_types::{
     BlockCount, BlockHash, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
 };
 use tokio::sync::RwLock as TokioRwLock;
-
-use crate::engine::pscan::start::pending_post_store_for_engine;
-use crate::engine::test_support::{dummy_daemon, fixed_seed};
-use crate::engine::unstake_facade::{UnstakeError, UnstakeOutcome};
-use crate::engine::{Credentials, DaemonClient, Engine, EngineCreateParams, SoloSigner};
-use crate::StakeFacade;
 
 /// **Withdrawing a planned stake goes ahead while a refusal is latched at
 /// "this computer", and dials nothing** (Rick, 2026-12-10, Q3). The stake
@@ -45,8 +43,9 @@ fn scanned_through(engine: &Engine<SoloSigner>, height: u64) {
 
 /// Seal a market plan for `persona` at slot 4.
 async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCanonicalId) {
-    let gate = arc.read().await.pending_gate.clone();
-    pending_post_store_for_engine(arc.clone(), gate)
+    arc.read()
+        .await
+        .pending_store()
         .mutate(|block| {
             let generation = block.generation();
             let admission = block.seal_plan(

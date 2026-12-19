@@ -233,9 +233,7 @@ mod tests {
         // A drain reserving two inputs reaches its end date (reference 94 + 100)
         // with one of them spent by something else.
         let who = PCanonicalId::from_bytes([0x09; 32]);
-        let gate = arc.read().await.pending_gate.clone();
-        let store =
-            crate::engine::pscan::start::pending_post_store_for_engine(Arc::clone(&arc), gate);
+        let store = arc.read().await.pending_store();
         let released = store
             .mutate(move |block| {
                 let g = block.generation();

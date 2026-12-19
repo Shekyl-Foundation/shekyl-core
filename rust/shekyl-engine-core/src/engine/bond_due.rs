@@ -34,7 +34,6 @@ use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{CompleteTreeFillError, FilledHoldings, MarketFillError};
 use super::p_lane_fee::{p_lane_estimates, BondFunding, PricedShape};
 use super::pscan::block_source::daemon_claimed_tip;
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::serving::lane::ServingLane;
@@ -241,11 +240,10 @@ where
         persona: PCanonicalId,
         tip: ChainCount,
     ) -> Result<PlanAttempt, DueBlock> {
-        let (daemon, pending_gate) = {
+        let (daemon, store) = {
             let g = self_arc.read().await;
-            (g.daemon().clone(), g.pending_gate.clone())
+            (g.daemon().clone(), g.pending_store())
         };
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
         // The row decides what is signed. A sent post is Rule 1 and returns
         // before the fill: the bytes already sealed are the bytes that send.
@@ -482,11 +480,10 @@ where
         p_slot: PSlot,
         persona: PCanonicalId,
     ) {
-        let (daemon, pending_gate) = {
+        let (daemon, store) = {
             let g = self_arc.read().await;
-            (g.daemon().clone(), g.pending_gate.clone())
+            (g.daemon().clone(), g.pending_store())
         };
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
         let witness = match store
             .read(|block| NoExitOwed::for_ended_plan(block, persona))
             .await

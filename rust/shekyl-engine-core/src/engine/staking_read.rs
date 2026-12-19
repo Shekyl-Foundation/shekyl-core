@@ -470,8 +470,7 @@ impl<
             ledger_tip,
         } = snapshot;
         // No key copy: the region-2 wrap key is borrowed straight from its
-        // owner for the two seal opens (same shape as `pscan/start.rs`'s
-        // `with_persistence_read`).
+        // owner for the two seal opens.
         let wrap_key = self.state_wrap_key().as_bytes();
         let pscan = match self.persistence.open_pscan_state(wrap_key)? {
             Some(body) => Some(PScanState::from_postcard_bytes(&body)?),

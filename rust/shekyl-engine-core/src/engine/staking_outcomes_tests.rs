@@ -367,8 +367,10 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
         1
     );
     // Through the locked write path, the only writer of the seal.
-    let gate = engine.read().await.pending_gate.clone();
-    pending_post_store_for_engine(engine.clone(), gate)
+    engine
+        .read()
+        .await
+        .pending_store()
         .mutate(|sealed| {
             *sealed = block;
             (true, ())

@@ -76,7 +76,6 @@ use super::claim_orchestrator::{
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{AssembledEmissionClaim, PSlot, StakeEngineError};
 use super::traits::{
@@ -284,7 +283,7 @@ where
     ) -> Result<EmissionClaimReceipt, EmissionClaimRequestError> {
         // Brief read: clone the actor handles + the ledger snapshot the
         // pipeline needs (same discipline as seal_bond_plan).
-        let (daemon, stake, curve_tree, pending_gate, snapshot) = {
+        let (daemon, stake, curve_tree, pending_gate, store, snapshot) = {
             let g = self_arc.read().await;
             let stake = g
                 .stake_handle()
@@ -294,11 +293,11 @@ where
                 stake,
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
+                g.pending_store(),
                 g.ledger.snapshot(),
             )
         };
         let block_hash_at = move |h: BlockHeight| snapshot.block_hash_at(h);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate.clone());
 
         // Three independent reads, joined: the claimant identity (a pure
         // actor projection — module docs; never a caller-supplied id that

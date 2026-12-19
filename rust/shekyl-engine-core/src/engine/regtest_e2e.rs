@@ -5312,7 +5312,6 @@ async fn plan_persona_stake(
 ) -> PlannedPersonaStake {
     use super::bond_orchestrator::StakeError;
     use super::holdings_fill::{CompleteTreeFillError, MarketFillError};
-    use super::pscan::start::pending_post_store_for_engine;
     use super::stake_engine::PSlot;
     use super::traits::DaemonEngine;
     use shekyl_archival_retention::{bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet};
@@ -5602,8 +5601,9 @@ async fn plan_persona_stake(
     }
 
     let plan_persona = {
-        let pending_gate = { arc.read().await.pending_gate.clone() };
-        pending_post_store_for_engine(arc.clone(), pending_gate)
+        arc.read()
+            .await
+            .pending_store()
             .read(|block| block.plans().first().map(|p| p.persona))
             .await
             .expect("pending-post read")
@@ -5634,7 +5634,6 @@ async fn stake_persona_and_submit_bond(
     wallet: Option<StakerWallet>,
 ) -> SubmittedBondPost {
     use super::bond_assembly::PBoundBytes;
-    use super::pscan::start::pending_post_store_for_engine;
     use super::transaction_submitter::BroadcastSubmitter;
 
     const MINE_BATCH_BLOCKS: u64 = 10;
@@ -5732,8 +5731,7 @@ async fn stake_persona_and_submit_bond(
     // under the store's witness that a save confirmed in this process
     // covers it, which `first_stake`'s own confirmed seal gave.
     let (post, covered) = {
-        let pending_gate = { arc.read().await.pending_gate.clone() };
-        let store = pending_post_store_for_engine(arc.clone(), pending_gate);
+        let store = arc.read().await.pending_store();
         let (post, covered) = store
             .mutate_covering(|block, _| (false, block.posts().first().cloned()))
             .await
@@ -5794,8 +5792,9 @@ async fn stake_persona_and_submit_bond(
 async fn pending_block(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
 ) -> shekyl_engine_state::PendingPostBlock {
-    let pending_gate = { arc.read().await.pending_gate.clone() };
-    super::pscan::start::pending_post_store_for_engine(arc.clone(), pending_gate)
+    arc.read()
+        .await
+        .pending_store()
         .read(Clone::clone)
         .await
         .expect("pending-post read")
@@ -6113,13 +6112,11 @@ async fn replay_or_log_plan_draw(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     persona: &shekyl_types::PCanonicalId,
 ) -> Vec<shekyl_types::GlobalOutputIndex> {
-    use super::pscan::start::pending_post_store_for_engine;
     let replay = std::env::var("SHEKYL_TEST_REPLAY_PLAN_DRAW").ok().map(|v| {
         v.parse::<u64>()
             .expect("SHEKYL_TEST_REPLAY_PLAN_DRAW is a block count")
     });
-    let pending_gate = { arc.read().await.pending_gate.clone() };
-    let store = pending_post_store_for_engine(arc.clone(), pending_gate);
+    let store = arc.read().await.pending_store();
     let plan = store
         .mutate(|block| {
             let Some(draw) = replay else {

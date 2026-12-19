@@ -134,7 +134,7 @@ pub(crate) enum SealBasisError {
 #[allow(clippy::type_complexity)] // same engine-arc shape as load_pscan_state_for_engine
 pub(crate) async fn load_seal_basis<S, D, L, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-    store: &PendingPostStore<WalletFilePendingSealStore<S, D, L, E, R, P>>,
+    store: &PendingPostStore<WalletFilePendingSealStore>,
 ) -> Result<SealBasis, SealBasisError>
 where
     S: EngineSignerKind + Send + Sync + 'static,

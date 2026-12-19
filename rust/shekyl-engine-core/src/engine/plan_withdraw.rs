@@ -10,18 +10,16 @@
 
 use std::sync::Arc;
 
-use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::Withdrawal;
-use shekyl_types::PCanonicalId;
-use tokio::sync::RwLock;
-
-use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine as _, PendingTxEngine, RefreshEngine,
 };
 use super::unstake_facade::{UnstakeError, UnstakeOutcome};
 use super::{Engine, LocalLedger};
+use shekyl_engine_file::WalletFile;
+use shekyl_engine_state::Withdrawal;
+use shekyl_types::PCanonicalId;
+use tokio::sync::RwLock;
 
 /// Withdraw `persona`'s planned stake (BD-Q3 as ruled 2026-11-26), in one
 /// confirmed save: the plan ends as withdrawn and its persona's drain is
@@ -30,7 +28,6 @@ use super::{Engine, LocalLedger};
 #[allow(private_bounds, clippy::type_complexity)]
 pub(crate) async fn withdraw_plan<S, D, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
-    gate: Arc<crate::engine::pending_post_gate::PendingPostGate>,
     persona: PCanonicalId,
 ) -> Result<UnstakeOutcome, UnstakeError>
 where
@@ -41,13 +38,11 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, R, P, WalletFile>: Send + Sync,
 {
-    let at_height = engine
-        .read()
-        .await
-        .ledger
-        .synced_height()
-        .ok_or(UnstakeError::NotSynced)?;
-    let store = pending_post_store_for_engine(engine.clone(), gate);
+    let (at_height, store) = {
+        let g = engine.read().await;
+        (g.ledger.synced_height(), g.pending_store())
+    };
+    let at_height = at_height.ok_or(UnstakeError::NotSynced)?;
     let (withdrawal, durability) = store
         .mutate_reporting(|block| {
             let withdrawal = block.withdraw_plan(&persona, at_height);

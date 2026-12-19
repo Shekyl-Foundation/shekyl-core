@@ -54,7 +54,7 @@ use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::dispatch::PendingPostStore;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
-use super::pscan::start::{pending_post_store_for_engine, WalletFilePendingSealStore};
+use super::pscan::start::WalletFilePendingSealStore;
 use super::stake_timing::OsRngGapAdapter;
 use super::transaction_submitter::canonical_tx_id;
 use super::tx_fee_model::InputCount;
@@ -578,7 +578,7 @@ where
         let p_slot = handle.p_slot();
 
         // Brief read: clone the inputs the plan needs.
-        let (daemon, stake, pending_gate, chain_tip) = {
+        let (daemon, stake, store, chain_tip) = {
             let g = self_arc.read().await;
             let stake = g
                 .stake_handle()
@@ -586,7 +586,7 @@ where
             (
                 g.daemon().clone(),
                 stake,
-                g.pending_gate.clone(),
+                g.pending_store(),
                 g.ledger.synced_height(),
             )
         };
@@ -595,7 +595,6 @@ where
         let funded_through = chain_tip.ok_or(BondAssemblyError::ReferenceResyncing {
             detail: "wallet has not scanned any block yet",
         })?;
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
         let persona = stake.persona_canonical_id(p_slot).await?;
 
         // One stake per persona. This early read is an optimistic fast-fail
@@ -693,7 +692,7 @@ where
     #[allow(clippy::too_many_arguments)] // the sweep's full input surface
     pub(crate) async fn sweep_bond_funding(
         self_arc: Arc<RwLock<Self>>,
-        store: &PendingPostStore<WalletFilePendingSealStore<S, D, L, E, R, P>>,
+        store: &PendingPostStore<WalletFilePendingSealStore>,
         curve_tree: &CurveTreeHandle,
         reference_height: BlockHeight,
         tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
@@ -821,9 +820,7 @@ where
     /// unfunded the same way.
     async fn end_unfunded(
         self_arc: &Arc<RwLock<Self>>,
-        store: &PendingPostStore<
-            WalletFilePendingSealStore<S, D, LocalLedger, E, super::LocalRefresh, P>,
-        >,
+        store: &PendingPostStore<WalletFilePendingSealStore>,
         persona: &PCanonicalId,
     ) {
         // With nothing scanned (a rescan cleared the tip) the outcome has
@@ -899,7 +896,7 @@ where
         request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
         let slot = PSlot::from_raw(slot);
-        let (daemon, stake, curve_tree, pending_gate, cursor) = {
+        let (daemon, stake, curve_tree, pending_gate, store, cursor) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -923,6 +920,7 @@ where
                 stake,
                 g.curve_tree.clone(),
                 g.pending_gate.clone(),
+                g.pending_store(),
                 cursor,
             )
         };
@@ -932,7 +930,6 @@ where
         // yields rather than racing it to the funding set, and the dispatch
         // driver does not judge the plan's funding missing before the send.
         let _foreground = ForegroundSession::enter(UserPendingPost::Stake, &pending_gate);
-        let store = pending_post_store_for_engine(self_arc.clone(), pending_gate);
 
         // A plan, a signed post, or an ended or stopped stake whose funds are
         // returning refuses (SV-Q6: a serving stake does not).

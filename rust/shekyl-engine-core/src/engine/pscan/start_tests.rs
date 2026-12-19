@@ -76,9 +76,7 @@ async fn wallet_file_store_round_trips_a_pscan_state_through_the_real_seal() {
     let (_tmp, engine) = create_test_engine();
     let pscan_path = engine.persistence().pscan_path().to_path_buf();
     let arc = Arc::new(RwLock::new(engine));
-    let store = WalletFilePScanStore {
-        engine: arc.clone(),
-    };
+    let store = WalletFilePScanStore(arc.read().await.sealed_files());
 
     // Never-scanned-as-P wallet: no seal yet ⇒ load is None (start at genesis).
     assert!(
@@ -570,7 +568,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
     let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create wallet");
     let arc = Arc::new(RwLock::new(engine));
     let gate = arc.read().await.pending_gate.clone();
-    let store = pending_post_store_for_engine(arc.clone(), gate.clone());
+    let store = arc.read().await.pending_store();
     let on_fat = |durability: &Durability| matches!(durability, Durability::Unconfirmed(Unconfirmed::FileSystem(name)) if name == "FAT32");
     let persona = |byte: u8| PCanonicalId::from_bytes([byte; 32]);
     let gindexes = |at: u64| vec![GlobalOutputIndex::from_raw(at)];
@@ -702,9 +700,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
     );
     let broadcast = Arc::new(CountingBroadcast::default());
     let mut driver = DispatchDriver::new(
-        WalletFilePendingSealStore {
-            engine: arc.clone(),
-        },
+        WalletFilePendingSealStore(arc.read().await.sealed_files()),
         broadcast.clone(),
         NoSigner,
         DispatchConfig {
