@@ -36,14 +36,26 @@ pub(super) struct PersonaFunding {
     pub paid_at: BlockHeight,
 }
 
-/// What a wallet funds a bond of `holdings` with: the bond, and a cover the
-/// persona's fees come out of. A wallet draws the cover inside one market
-/// bond (`shekyl_standoff::draw_cover_amount`); a plan takes the middle of
-/// that range, which no observer can read: the amount is committed, not
-/// shown.
-fn funded_amount(holdings: &HoldingsDescriptor) -> u64 {
+/// A weight neither a join of one spend nor a release reaches: the bound a
+/// persona's funding prices its two posts at.
+const PERSONA_POST_WEIGHT: u64 = 32 * 1024;
+
+/// What a stake of `holdings` is funded with at `rate`, as a wallet funds
+/// one: the bond, the fees of its post and its exit (the wallet's
+/// `stake_requirement`), and a cover. A wallet draws the cover inside one
+/// market bond (`shekyl_standoff::draw_cover_amount`); a plan takes the
+/// middle of that range, which no observer can read: the amount is
+/// committed, not shown.
+fn funded_amount(holdings: &HoldingsDescriptor, rate: u64) -> Result<u64, ForgeFault> {
     let params = archival_params();
-    bond_floor(holdings, params) + params.bond_floor_atomic / 2
+    let fee = posting_fee(PERSONA_POST_WEIGHT, rate)?;
+    Ok(bond_floor(holdings, params) + 2 * fee + params.bond_floor_atomic / 2)
+}
+
+/// The standard fee of a post of `weight` at `rate`.
+fn posting_fee(weight: u64, rate: u64) -> Result<u64, ForgeFault> {
+    shekyl_economics::quantized_fee(weight, rate)
+        .ok_or_else(|| ForgeFault::Plan(format!("a post of {weight} does not price at {rate}")))
 }
 
 /// What a join of `shards` holds; a complete tree when the plan names none.
@@ -67,7 +79,8 @@ impl Forge {
         }
         let persona =
             Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot);
-        let amount = funded_amount(&holdings_of(shards));
+        let rate = self.scenario().connecting_default_rate().await;
+        let amount = funded_amount(&holdings_of(shards), rate)?;
         let funding = self.pay_persona(&persona, amount).await?;
         self.funded.insert(slot, funding);
         Ok(())
@@ -85,8 +98,7 @@ impl Forge {
         // The walks that start from this chain post a complete tree's bond
         // at a later block's rate: twice this block's price of the post.
         let rate = self.scenario().connecting_default_rate().await;
-        let fee = shekyl_economics::quantized_fee(BODY_FILL_POST_WEIGHT, rate)
-            .ok_or_else(|| ForgeFault::Plan("the walks' post does not price".into()))?;
+        let fee = posting_fee(BODY_FILL_POST_WEIGHT, rate)?;
         let amount = archival_params().tree_bond_atomic + BODY_FILL_CUSHION + 2 * fee;
         self.harness_funding = Some(self.pay_persona(&harness_persona(), amount).await?);
         Ok(())

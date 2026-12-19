@@ -129,7 +129,8 @@ pub enum Action {
     /// and the post spends it.
     FundHarness,
     /// A kept coinbase's spend pays persona `persona` the one output its
-    /// join will spend: the bond of `shards` and a cover for its fees.
+    /// join will spend: the bond of `shards`, its fees and a cover, as a
+    /// wallet funds a stake.
     Fund {
         /// The persona's slot in the plan.
         persona: u32,

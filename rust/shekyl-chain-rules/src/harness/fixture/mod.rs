@@ -1012,7 +1012,7 @@ pub fn sibling_key_image(key_image: [u8; 32]) -> [u8; 32] {
 
 /// A **balanced emission** (CEN-H22's shape, the claim's fixed shape of
 /// SL-D13) with two spends — of `key_image` and of its
-/// [`sibling_key_image`] — and the emission vin `canonical_bytes` (the
+/// [`sibling_key_image`], the larger first (CEN-I5) — and the emission vin `canonical_bytes` (the
 /// type's minimum for the shape rows, which read the variant; a parseable
 /// vin — [`emission_vin`] — for CEN-J19 and for everything that reads the
 /// claims): two outputs, the first loud with `reward`, the second the
@@ -1029,16 +1029,17 @@ pub fn balanced_emission(
     canonical_bytes: Vec<u8>,
     reward: u64,
 ) -> Transaction {
-    let mut tx = listed(key_image);
+    let mut images = [key_image, sibling_key_image(key_image)];
+    images.sort_unstable_by(|a, b| b.cmp(a));
+    let [first, second] = images;
+    let mut tx = listed(first);
     let mut slot = pqc_auth_filler();
     if let Some(vin) = J19::parse(&canonical_bytes) {
         slot.hybrid_public_key = vin.p_pubkey;
     }
     tx.prefix
         .inputs
-        .push(Input::fcmp_spend(KeyImage::from_bytes(sibling_key_image(
-            key_image,
-        ))));
+        .push(Input::fcmp_spend(KeyImage::from_bytes(second)));
     tx.prefix
         .inputs
         .push(Input::ArchivalRewardEmission { canonical_bytes });
