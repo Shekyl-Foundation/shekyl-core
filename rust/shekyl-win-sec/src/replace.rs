@@ -93,7 +93,8 @@
 //! renames through the same two classes without replace-if-exists, so a
 //! destination that exists fails the rename and is untouched, whatever its
 //! attributes and whoever holds it. Nothing is waited for: a collision is
-//! [`io::ErrorKind::AlreadyExists`] at once.
+//! [`io::ErrorKind::AlreadyExists`] at once (NTFS and FAT32, Windows Server
+//! 2025, 2026-12-19).
 //!
 //! **One deadline** (Rick, 2026-11-18): the removal of a leftover staged
 //! file ([`remove`]), the source's open and the rename itself share the
