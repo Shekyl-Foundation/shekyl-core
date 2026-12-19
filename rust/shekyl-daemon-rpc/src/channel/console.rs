@@ -215,7 +215,10 @@ fn seen(path: &Path) -> Seen {
         // A read waits on nothing; only a commit is held open or refused
         // for a read-only file.
         Err(
-            error @ (FileRefused::Io(..) | FileRefused::HeldOpen(..) | FileRefused::ReadOnly(..)),
+            error @ (FileRefused::Io(..)
+            | FileRefused::HeldOpen(..)
+            | FileRefused::ReadOnly(..)
+            | FileRefused::AlreadyThere(..)),
         ) => Seen {
             material: KeyMaterial::Bad(BadKey::Unreadable),
             fault: Some(error),

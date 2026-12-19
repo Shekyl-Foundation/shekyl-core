@@ -14,7 +14,9 @@
 
 use std::path::{Path, PathBuf};
 
-use shekyl_os_account::private_file::{self, CommitError, HeldOpen, PrivateFileError};
+use shekyl_os_account::private_file::{
+    self, Access, CommitError, CreateError, HeldOpen, PrivateFileError,
+};
 use shekyl_rpc_channel::handshake::{KeyFileError, StaticKeypair};
 
 /// The files' names: `shekyl-rpc-rendezvous`'s, which the clients that read
@@ -37,6 +39,9 @@ pub enum FileRefused {
     HeldOpen(HeldOpen),
     /// Its read-only attribute is set, which refused its replace.
     ReadOnly(PathBuf),
+    /// It was to be a new file, and one appeared there first. That one is
+    /// untouched.
+    AlreadyThere(PathBuf),
 }
 
 impl std::fmt::Display for FileRefused {
@@ -51,6 +56,7 @@ impl std::fmt::Display for FileRefused {
             Self::Key(path, e) => write!(f, "{}: {e}", path.display()),
             Self::HeldOpen(held) => held.fmt(f),
             Self::ReadOnly(path) => PrivateFileError::ReadOnly(path.clone()).fmt(f),
+            Self::AlreadyThere(path) => CreateError::Exists(path.clone()).fmt(f),
         }
     }
 }
@@ -71,6 +77,15 @@ impl From<PrivateFileError> for FileRefused {
 impl From<CommitError> for FileRefused {
     fn from(error: CommitError) -> Self {
         PrivateFileError::from(error).into()
+    }
+}
+
+impl From<CreateError> for FileRefused {
+    fn from(error: CreateError) -> Self {
+        match error {
+            CreateError::Exists(path) => Self::AlreadyThere(path),
+            CreateError::Commit(error) => error.into(),
+        }
     }
 }
 
@@ -159,31 +174,31 @@ pub fn note_replaced(path: &Path, replaced: &private_file::Replaced) {
     }
 }
 
-/// The enrolled set's store at `path`, made ready for redb: created empty
-/// and owner-only on a first start, in the creating call as a key file is,
-/// and checked before it is opened. The ceilings and the console cell are
-/// what admission trusts, so a store anyone else can read or write is
-/// refused, not repaired.
+/// Put a new store's `bytes` at `path`, where [`existing_private_store`]
+/// found none: owner-only from the creating call, as a key file is, and
+/// whole in one step that never replaces a file (Rick, 2026-12-19). The
+/// caller holds the data directory's lock.
 ///
 /// # Errors
 ///
-/// [`FileRefused::Io`] when it cannot be created or read;
-/// [`FileRefused::Exposed`] when another account can read it, it is not
-/// this account's, or it is a link.
-pub fn private_store(path: &Path) -> Result<(), FileRefused> {
-    if existing_private_store(path)? {
-        return Ok(());
-    }
-    write_private(path, &[])?;
-    Ok(private_file::check_private(path)?)
+/// [`FileRefused::AlreadyThere`] when a file appeared at `path`, which is
+/// untouched; otherwise as [`replace_private`].
+pub fn create_store(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
+    let durability = private_file::create_whole(path, bytes, Access::OwnerOnly)?;
+    note_durability(path, &durability);
+    Ok(())
 }
 
 /// The store file at `path` judged without writing: `false` when there is
 /// none (a first start makes it), `true` when it is this account's alone.
+/// The ceilings and the console cell are what admission trusts, so a store
+/// anyone else can read or write is refused, not repaired.
 ///
 /// # Errors
 ///
-/// As [`private_store`], for a file that is there.
+/// [`FileRefused::Io`] when it cannot be read; [`FileRefused::Exposed`]
+/// when another account can read it, it is not this account's, or it is a
+/// link.
 pub fn existing_private_store(path: &Path) -> Result<bool, FileRefused> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => {
