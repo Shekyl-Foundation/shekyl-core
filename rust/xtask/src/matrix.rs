@@ -37,7 +37,6 @@ pub struct Build {
 #[derive(Debug)]
 pub struct VersionDefaults {
     pub default: String,
-    pub release_name: String,
 }
 
 /// `[measurement]`.
@@ -116,7 +115,6 @@ impl Matrix {
             let mut t = root.table("version")?;
             let v = VersionDefaults {
                 default: t.string("default")?,
-                release_name: t.string("release_name")?,
             };
             t.done()?;
             v

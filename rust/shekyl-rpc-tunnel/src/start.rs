@@ -132,7 +132,6 @@ pub fn sequence(args: Vec<OsString>, platform: &Platform, starter: &Starter) -> 
             let help = shekyl_options::help(
                 &TABLE,
                 PROGRAM,
-                shekyl_version::RELEASE_NAME,
                 shekyl_version::VERSION_FULL,
                 "Serves a node's RPC to this host's consumers over the RPC channel.",
             );
@@ -143,8 +142,7 @@ pub fn sequence(args: Vec<OsString>, platform: &Platform, starter: &Starter) -> 
             tell(
                 &mut std::io::stdout(),
                 &format!(
-                    "Shekyl '{}' (v{}, protocol {})\nOS: {} {}",
-                    shekyl_version::RELEASE_NAME,
+                    "Shekyl (v{}, protocol {})\nOS: {} {}",
                     shekyl_version::VERSION_FULL,
                     shekyl_version::PROTOCOL_VERSION,
                     std::env::consts::OS,

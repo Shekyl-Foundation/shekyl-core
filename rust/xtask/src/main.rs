@@ -485,12 +485,8 @@ fn identity(
 ) -> Result<Identity, String> {
     let defaults = &matrix.version;
     match version_override {
-        Some(version) => version::from_override_at(root, version, &defaults.release_name),
-        None => version::from_git(
-            &GitHead::read(root)?,
-            &defaults.default,
-            &defaults.release_name,
-        ),
+        Some(version) => version::from_override_at(root, version),
+        None => version::from_git(&GitHead::read(root)?, &defaults.default),
     }
 }
 
