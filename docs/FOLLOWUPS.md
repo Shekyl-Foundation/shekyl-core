@@ -744,9 +744,6 @@ Default. Lands before genesis if it should exist at launch.
 - **The wallet-RPC server parses every request into a `serde_json::Value`**
   - Target: pre-genesis
 
-- **Q11 balance-exclusion KAT — blob-boundary invariant arm** [`EMISSION_CLAIM_BUILDER.md`](./design/EMISSION_CLAIM_BUILDER.md)
-  - Target: pre-genesis
-
 - **Raw-import archival/burn bookkeeping parity** (surfaced 2026-07-09,
   - Target: pre-genesis
 

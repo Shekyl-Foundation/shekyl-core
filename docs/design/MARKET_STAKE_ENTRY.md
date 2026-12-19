@@ -659,9 +659,10 @@ shape, and the acceptance stands.
 
 `FOLLOWUPS.md`'s "Q11 zero-fee-input emission claim has no settlement
 evidence" closes with the build: that shape is refused. "Q11
-balance-exclusion KAT, blob-boundary invariant arm" is built with it: a
-valid claim's verdict is invariant under its backing bytes, through the
-production dispatch.
+balance-exclusion KAT, blob-boundary invariant arm" is built with it: the
+claim's shape and balance are judged the same whatever its backing
+commits to, through the production form
+(`h22_the_backing_is_not_in_the_claims_balance`).
 
 **The reader inventory (2026-12-18T18:44:45Z, at `96bb663e8a`).**
 `git grep -n -I -E` over `rust`, `config` and `scripts` for the class

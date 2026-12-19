@@ -426,8 +426,11 @@ necessary-not-sufficient (2026-07-09, verified at source).** The Q11 ACCEPT
   `50-testing.mdc` ("Test rationales state their coverage boundary"). Both
   are known-false / known-incomplete doc fixes with zero bisect risk, fixed
   in the flow that found them.
-- **Follow-up — homed to §8 PR-4 (regtest e2e + blob-boundary arm), not
-  deferred to a queue.**
+- **Follow-up — done 2026-12-19** in the Rust validator
+  (`shekyl-chain-rules`, `h22_the_backing_is_not_in_the_claims_balance`): a
+  balanced claim passes whatever its backing's pseudo-out is, and a claim
+  one unit short is refused when the backing commits to that unit. The plan
+  it discharges:
   (a) Add the arm that protects the **blob-boundary invariant** directly:
   drive the full production dispatch (`ver_non_input_consensus_templated`)
   with a valid FCMP++ emission tx and assert the **CT-balance verdict is

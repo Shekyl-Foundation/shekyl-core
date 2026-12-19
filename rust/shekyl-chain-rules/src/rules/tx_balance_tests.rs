@@ -20,7 +20,7 @@ use crate::rules::tx::{TxContext, H17, H21, H22, H7};
 use crate::rules::TxRule;
 use crate::validate::tx_form;
 use crate::verdict::{Locus, TxSlot};
-use shekyl_archival_retention::BondPostKind as RetentionKind;
+use shekyl_archival_retention::{ArchivalRewardEmissionVin, BondPostKind as RetentionKind};
 use shekyl_types::KeyImage;
 use shekyl_wire::{BondPost, BondPostKind, Holdings, Output};
 use shekyl_wire::{Ct, Input, Transaction};
@@ -491,6 +491,45 @@ fn h22_a_claim_has_its_fixed_shape() {
     refused_lone(&three_spends, CenRow::H22);
 
     refused_by_row_alone::<H22>(&with_third_output(emission_tx(5)), CenRow::H22);
+}
+
+/// `tx`, its claim's backing proof carrying `pseudo_out`.
+fn with_backing_pseudo_out(mut tx: Transaction, pseudo_out: [u8; 32]) -> Transaction {
+    let canonical = tx
+        .prefix
+        .inputs
+        .iter_mut()
+        .find_map(|input| match input {
+            Input::ArchivalRewardEmission { canonical_bytes } => Some(canonical_bytes),
+            _ => None,
+        })
+        .expect("a claim carries its emission input");
+    let mut vin = ArchivalRewardEmissionVin::read(&mut canonical.as_slice())
+        .expect("the fixture's vin parses");
+    assert_ne!(vin.backing.pseudo_out, pseudo_out, "the vin changes");
+    vin.backing.pseudo_out = pseudo_out;
+    *canonical = vin.serialize().expect("the vin serializes");
+    tx
+}
+
+/// The backing's pseudo-out is not in the claim's balance (Q11): the
+/// balance reads the two spends' pseudo-outs and nothing of the emission
+/// input's bytes. A balanced claim passes whatever its backing commits to,
+/// and a claim one atomic unit short is refused even when the backing
+/// commits to exactly the missing unit.
+#[test]
+fn h22_the_backing_is_not_in_the_claims_balance() {
+    for pseudo_out in [G, TWO_G, mask_committing(0, 5)] {
+        let tx = with_backing_pseudo_out(emission_tx(5), pseudo_out);
+        tx_form(&tx, TxSlot::Lone, &RuleSet::GENESIS)
+            .unwrap_or_else(|r| panic!("the backing does not move the balance: {r}"));
+    }
+    let mut short = emission_tx(5);
+    short.prefix.outputs[0].amount = 4;
+    refused_lone(
+        &with_backing_pseudo_out(short, mask_committing(0, 1)),
+        CenRow::H22,
+    );
 }
 
 /// The claim pays its fee from the mint (SL-D13): the loud output lowered
