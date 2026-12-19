@@ -24,6 +24,8 @@ use crate::handles::DoorFacts;
 use crate::mining_facts::{LocalOutcome, Pending, PopOutcome};
 use crate::shard_view::{ShardBodyFuture, ShardViewFacts, ShardViewFuture, ShardViewRefusal};
 
+mod scan;
+
 /// A block that parses.
 const BLOCK: &[u8] = include_bytes!("../../shekyl-wire/tests/vectors/regtest_coinbase_h1.block");
 
@@ -148,16 +150,20 @@ struct Listening {
 }
 
 async fn serve(held: &Arc<Held>) -> Listening {
+    serve_app(crate::server::build_router(
+        crate::handlers::rpc::tests::state_holding(held),
+        &[],
+        crate::authority::Authority::owner(false),
+    ))
+    .await
+}
+
+async fn serve_app(app: axum::Router) -> Listening {
     let bound = crate::bind::bind_listener("127.0.0.1:0".parse().unwrap())
         .await
         .expect("bind");
     let addr = bound.local_addr();
     let tracker = ConnTracker::new(ConnLimits::default());
-    let app = crate::server::build_router(
-        crate::handlers::rpc::tests::state_holding(held),
-        &[],
-        crate::authority::Authority::owner(false),
-    );
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let serving =
         crate::server::serve_bound((app, vec![bound]), None, None, tracker.clone(), stopped);
@@ -255,6 +261,42 @@ async fn a_submission_is_answered_after_a_half_close() {
         .expect("the answer")
         .expect("read");
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+}
+
+/// The whole answer arrives, one the socket cannot take at once too. Red
+/// edit: in `CallWatch::holds`, answer `false` once no call runs, and hyper
+/// hears the end while it is still writing and cuts the answer short.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_answer_arrives_whole_after_a_half_close() {
+    const REPLY: usize = 32 << 20;
+    let held = Held::new();
+    let app = axum::Router::new().route(
+        "/json_rpc",
+        axum::routing::post({
+            let held = Arc::clone(&held);
+            move |axum::Extension(watch): axum::Extension<crate::hangup::CallWatch>| async move {
+                let _running = watch.begin(shekyl_rpc_types::method::OnHangUp::Finishes);
+                held.hold().await;
+                vec![b'x'; REPLY]
+            }
+        }),
+    );
+    let node = serve_app(app).await;
+    let mut caller = ask(node.addr, a_submission()).await;
+    tokio::time::timeout(SOON, held.started.notified())
+        .await
+        .expect("the call started");
+    caller.shutdown().await.expect("the writing side ends");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    held.release();
+    // Nothing is read until the socket is full and the call long done.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut reply = Vec::new();
+    tokio::time::timeout(SOON, caller.read_to_end(&mut reply))
+        .await
+        .expect("the answer")
+        .expect("read");
+    assert_eq!(reply.iter().filter(|&&b| b == b'x').count(), REPLY);
 }
 
 /// **The node's stop waits for a submission whose caller has gone, and then

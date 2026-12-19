@@ -40,6 +40,14 @@ pub(crate) fn state_holding(held: &Arc<crate::hangup_tests::Held>) -> Arc<AppSta
     Arc::new(state)
 }
 
+/// `state`, its chain reads the test's.
+pub(crate) fn state_reading(chain: crate::handles::ChainReadHandle) -> Arc<AppState> {
+    let mut state =
+        Arc::into_inner(state_with(Arc::new(ShardViewAbsent))).expect("the state's one owner");
+    state.handles.chain = chain;
+    Arc::new(state)
+}
+
 /// `state`, with the shard view the test names. A node that was not
 /// supplied is [`ShardViewAbsent`]; a node with Tor off is [`TorOff`].
 fn state_with(shard_view: ShardViewHandle) -> Arc<AppState> {

@@ -20,6 +20,11 @@
 //!   that arrives with the request, before any handler has run, still
 //!   means the call is not made.
 //!
+//! A call that is done is being answered. A plaintext connection carries
+//! one call, so its end is kept from hyper then too: hyper would cut a long
+//! answer short, and the connection closes once the answer is written or
+//! its writing has stalled.
+//!
 //! **The node's stop waits for every running call**, whether or not its
 //! caller is there, so a call that finishes has to end by itself. The one
 //! that waits for something a stopping node may never reach is told of the
@@ -30,7 +35,7 @@
 
 use std::io::{self, IoSlice};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{ready, Context, Poll, Waker};
 
 use shekyl_rpc_types::method::OnHangUp;
@@ -49,6 +54,8 @@ pub struct CallWatch {
 struct Watched {
     /// The running call's kind; `None` while no method runs.
     running: Option<OnHangUp>,
+    /// A call has run and is done.
+    done: bool,
     /// The reader's waker, for when the kind changes.
     reader: Option<Waker>,
 }
@@ -58,15 +65,30 @@ impl CallWatch {
     /// is dropped.
     #[must_use]
     pub(crate) fn begin(&self, on_hang_up: OnHangUp) -> RunningCall {
-        self.set(Some(on_hang_up));
+        self.update(|watched| watched.running = Some(on_hang_up));
         RunningCall(self.clone())
     }
 
     /// The running call's kind. The reader is woken when it changes.
     pub(crate) fn running(&self, cx: &Context<'_>) -> Option<OnHangUp> {
+        self.read(cx).running
+    }
+
+    /// Whether a hang-up is kept from hyper on a connection that carries
+    /// one call: while the call runs, if it finishes, and while any call is
+    /// answered. The reader is woken when this may have changed.
+    fn holds(&self, cx: &Context<'_>) -> bool {
+        let watched = self.read(cx);
+        match watched.running {
+            Some(on_hang_up) => on_hang_up == OnHangUp::Finishes,
+            None => watched.done,
+        }
+    }
+
+    fn read(&self, cx: &Context<'_>) -> MutexGuard<'_, Watched> {
         let mut watched = self.watched.lock().unwrap_or_else(PoisonError::into_inner);
         watched.reader = Some(cx.waker().clone());
-        watched.running
+        watched
     }
 
     /// The listener is stopping: no request follows the running one.
@@ -80,10 +102,10 @@ impl CallWatch {
         drop(self.stop.subscribe().wait_for(|&stop| stop).await);
     }
 
-    fn set(&self, running: Option<OnHangUp>) {
+    fn update(&self, change: impl FnOnce(&mut Watched)) {
         let reader = {
             let mut watched = self.watched.lock().unwrap_or_else(PoisonError::into_inner);
-            watched.running = running;
+            change(&mut watched);
             watched.reader.take()
         };
         if let Some(reader) = reader {
@@ -98,12 +120,15 @@ pub(crate) struct RunningCall(CallWatch);
 
 impl Drop for RunningCall {
     fn drop(&mut self) {
-        self.0.set(None);
+        self.0.update(|watched| {
+            watched.running = None;
+            watched.done = true;
+        });
     }
 }
 
 /// A plaintext connection whose end of stream is kept from hyper while a
-/// call that finishes is running.
+/// call that finishes is running, and while its one call is answered.
 pub(crate) struct HoldHangUp<T> {
     inner: T,
     watch: CallWatch,
@@ -136,7 +161,7 @@ impl<T: AsyncRead + Unpin> AsyncRead for HoldHangUp<T> {
             }
             this.ended = Some(read);
         }
-        if this.watch.running(cx) == Some(OnHangUp::Finishes) {
+        if this.watch.holds(cx) {
             return Poll::Pending;
         }
         Poll::Ready(this.ended.take().unwrap_or(Ok(())))
