@@ -366,8 +366,13 @@ impl World {
     /// timing-bound oscillation channel. Equals `replication()` when no shard is
     /// in-flight (`fetch_latency == 0`, all prior scenarios).
     pub fn serving_replication(&self) -> Vec<usize> {
+        self.seated_counts(&self.holdings)
+    }
+
+    /// Settlement can observe a subset of the physically serving roster.
+    pub(crate) fn seated_counts(&self, roster: &[Vec<bool>]) -> Vec<usize> {
         let mut r = vec![0usize; self.shards.len()];
-        for (a, held) in self.holdings.iter().enumerate() {
+        for (a, held) in roster.iter().enumerate() {
             for (s, &h) in held.iter().enumerate() {
                 if h && self.inflight[a][s] == 0 {
                     r[s] += 1;
