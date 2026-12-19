@@ -29,7 +29,7 @@ use crate::handles::Handles;
 use crate::hash_budget::HashBudget;
 use crate::options::OptionsAbsent;
 use crate::server::AppState;
-use crate::shard_view::ShardViewAbsent;
+use crate::shard_view::{ShardViewAbsent, ShardViewHandle};
 
 fn network() -> shekyl_network::Network {
     shekyl_network::Network::Regtest
@@ -95,7 +95,23 @@ impl Served {
                 .expect("the data directory's mode");
         }
         let at = "127.0.0.1:0".parse().expect("a loopback address");
-        Self::serve_in(dir, at, service, handshake_deadline, layer, wrap).await
+        Self::serve_in(dir, at, service, handshake_deadline, layer, wrap, absent()).await
+    }
+
+    /// A listener whose node answers the shard methods from `shard_view`.
+    async fn start_serving_shards(shard_view: ShardViewHandle) -> Self {
+        let dir = tempfile::tempdir().expect("a directory");
+        let at = "127.0.0.1:0".parse().expect("a loopback address");
+        Self::serve_in(
+            dir,
+            at,
+            false,
+            shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+            |router| router,
+            |listener, _| listener,
+            shard_view,
+        )
+        .await
     }
 
     /// The node stopped: its data directory and the address it served,
@@ -126,11 +142,13 @@ impl Served {
             shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
             |router| router,
             |listener, _| listener,
+            absent(),
         )
         .await
     }
 
-    /// The channel of the data directory `dir`, served at `at`.
+    /// The channel of the data directory `dir`, served at `at`, its node's
+    /// shard methods answered by `shard_view`.
     async fn serve_in<L>(
         dir: tempfile::TempDir,
         at: SocketAddr,
@@ -138,6 +156,7 @@ impl Served {
         handshake_deadline: Duration,
         layer: impl FnOnce(axum::Router) -> axum::Router,
         wrap: impl FnOnce(crate::bind::ChannelListener, &Arc<Channel>) -> L,
+        shard_view: ShardViewHandle,
     ) -> Self
     where
         L: crate::conn_limit::AdmitAs<Addr = SocketAddr> + Send + 'static,
@@ -152,7 +171,7 @@ impl Served {
             instance: shekyl_rpc_rendezvous::Instance::Default,
         })
         .expect("the channel opens");
-        let state = app_state(Arc::clone(&channel));
+        let state = app_state(Arc::clone(&channel), shard_view);
         let router = layer(crate::server::channel_router(state, &[]));
         let bound = crate::bind::bind_channel_listener(at).await.expect("bind");
         let addr = bound.local_addr();
@@ -197,12 +216,17 @@ impl Served {
     }
 }
 
-/// The state the router serves: every node handle absent, no submit engine
-/// installed, and `channel`.
-fn app_state(channel: Arc<Channel>) -> Arc<AppState> {
+/// No shard facts: the shard methods answer not ready.
+fn absent() -> ShardViewHandle {
+    Arc::new(ShardViewAbsent)
+}
+
+/// The state the router serves: every node handle absent but the shard
+/// facts, no submit engine installed, and `channel`.
+fn app_state(channel: Arc<Channel>, shard_view: ShardViewHandle) -> Arc<AppState> {
     Arc::new(AppState {
         conn_tracker: ConnTracker::new(ConnLimits::default()),
-        shard_view: Arc::new(ShardViewAbsent),
+        shard_view,
         options: Arc::new(OptionsAbsent),
         handles: Handles::absent(),
         tor: Arc::new(crate::tor_facts::TorAbsent),
@@ -681,7 +705,8 @@ async fn the_console_leg_serves_the_console_key_alone_from_its_reserve() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600);
-    let router = crate::server::channel_router(app_state(Arc::clone(&served.channel)), &[]);
+    let router =
+        crate::server::channel_router(app_state(Arc::clone(&served.channel), absent()), &[]);
     let (stop, stopped) = watch::channel(false);
     let serving = tokio::spawn(crate::server::serve_bound(
         (axum::Router::new(), Vec::new()),
@@ -915,5 +940,6 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
 
 mod handshake_close;
 mod pool;
+mod shard_show;
 mod this_computer;
 mod wallet_client;

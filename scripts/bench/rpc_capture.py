@@ -46,6 +46,7 @@ OMITTED = (
     ("pow", "computes a proof-of-work hash for supplied bytes; not a fact of the stored chain"),
     ("ban_show", "needs a host; the fixture has no ban to ask about"),
     ("shard_fetch", "asks the node to fetch a shard"),
+    ("shard_show", "asks the node to fetch a whole shard"),
 )
 
 

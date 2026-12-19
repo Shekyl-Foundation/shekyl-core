@@ -146,6 +146,9 @@ class Daemon(object):
     def shard_fetch(self, id):
         return self.call('shard_fetch', {'id': id})
 
+    def shard_show(self, id):
+        return self.call('shard_show', {'id': id})
+
     # Node state.
 
     def daemon_status(self):

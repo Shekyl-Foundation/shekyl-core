@@ -461,6 +461,7 @@ const VIEW_ADMITTED: &[&str] = &[
     wire::ArchivalClaimShow::NAME,
     wire::ShardCoverage::NAME,
     wire::ShardFetch::NAME,
+    wire::ShardShow::NAME,
     wire::DaemonStatus::NAME,
     wire::OptionShow::NAME,
     wire::TxpoolList::NAME,
