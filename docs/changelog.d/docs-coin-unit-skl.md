@@ -1,0 +1,1 @@
+- **The documents write amounts of the coin as SKL.** Shekyl is the name and SKL the abbreviation. Design Concepts, the two genesis documents, the Merkle tree introduction, the LMDB schema and two design documents wrote "SHEKYL" for the unit, and Genesis Allocations said the abbreviation was not used there.
