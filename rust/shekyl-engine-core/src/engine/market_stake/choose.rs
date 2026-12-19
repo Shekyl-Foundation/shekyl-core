@@ -62,7 +62,7 @@ pub(crate) struct ChosenStake {
     pub(crate) admissible_from: Option<ChainCount>,
     /// What the set would pay over one epoch at the last settled epoch's
     /// budget and work, or `None` when the node cannot estimate it.
-    pub(crate) expected_pay: Option<AtomicUnits>,
+    pub(crate) profit: Option<AtomicUnits>,
 }
 
 impl std::fmt::Debug for ChosenStake {
@@ -136,15 +136,15 @@ pub(crate) fn choose<R: GapRng + ?Sized>(
         .map(|row| clock.admissible_at(row))
         .max()
         .map(ChainCount::from_next_height);
-    let expected_pay = rows.iter().try_fold(AtomicUnits::ZERO, |sum, row| {
-        sum.checked_add(row.expected_pay?)
-    });
+    let profit = rows
+        .iter()
+        .try_fold(AtomicUnits::ZERO, |sum, row| sum.checked_add(row.profit?));
     Ok(ChosenStake {
         holdings,
         requirement,
         amount,
         admissible_from,
-        expected_pay,
+        profit,
     })
 }
 

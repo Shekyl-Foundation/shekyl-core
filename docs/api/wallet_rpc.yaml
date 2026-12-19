@@ -83,7 +83,7 @@
 #     get_staked_balance, get_staked_outputs,
 #     staking_info                                 (authoritative staking
 #                                                   read view; read-only)
-#     get_stake_quote                              (SL-D10 — what a market
+#     stake_quote                              (SL-D10 — what a market
 #                                                   stake would commit to,
 #                                                   read before `stake`)
 #     shard_alarm                                  (WSS-Q17 — the shards
@@ -372,7 +372,7 @@
 #                            open-time refusals; -29534..-29537, -29548
 #                            and -29549 live on
 #                            `get_shard_view` (SV-D) and on `stake`; -29550
-#                            lives on `stake` and `get_stake_quote` (-29505
+#                            lives on `stake` and `stake_quote` (-29505
 #                            is retired); rest reserved — never
 #                            reuse an allocated code)
 #   -29600..-29699           payment requests (RESERVED range)
@@ -851,9 +851,9 @@ info:
   # 0.45.0 (follows 0.44.0): market staking. `stake` without the
   # foundation posture chooses shards (MARKET_STAKE_ENTRY.md SL-D9,
   # SL-D10): its `amount` is now optional, beside two new optional fields,
-  # `shard_ids` and `storage_bytes`, and exactly one way of saying what to
+  # `shard` (a list) and `archival_size`, and exactly one way of saying what to
   # stake is accepted (a list may carry an amount). Its result gains
-  # `shard_ids` (required). get_stake_quote is new: what a market stake
+  # `shard` (required). stake_quote is new: what a market stake
   # would commit the user to, read before `stake` is called. -29550
   # STAKE_NOTHING_TO_BOND is new (data.cause, data.height; SL-D16) and
   # -29505 STAKE_NO_SHARDS_AVAILABLE is retired. `stake` also answers
@@ -924,7 +924,7 @@ x-shekyl-method-registry:
   rescan_blockchain: { status: SPECIFIED, gate: NONE }
   get_height: { status: SPECIFIED, gate: NONE }
   get_version: { status: SPECIFIED, gate: NONE }
-  get_stake_quote: { status: SPECIFIED, gate: AT_TIP }
+  stake_quote: { status: SPECIFIED, gate: AT_TIP }
   stake: { status: SPECIFIED, gate: AT_TIP }
   create_payment_request: { status: SPECIFIED, gate: NONE }
   list_payment_requests: { status: SPECIFIED, gate: NONE }
@@ -1069,7 +1069,7 @@ components:
             - rescan_blockchain
             - get_height
             - get_version
-            - get_stake_quote
+            - stake_quote
             - stake
             - create_payment_request
             - list_payment_requests
@@ -2203,7 +2203,7 @@ components:
                                           closed, so it has no view yet (the
                                           daemon's shard.open). A viewer
                                           shows "still open", not a picture.
-                                          Also stake and get_stake_quote, for
+                                          Also stake and stake_quote, for
                                           a shard the caller named: an open
                                           shard cannot be staked on.
                                           data is {shard_id, detail}
@@ -2312,7 +2312,7 @@ components:
                                           is {shard_id, close_height,
                                           final_height, current_height,
                                           detail}. Wait for final_height.
-                                          Also stake and get_stake_quote, for
+                                          Also stake and stake_quote, for
                                           a shard the caller named: only a
                                           final shard can be staked on
           -29549 SHARD_NO_HOLDER          get_shard_view, and stake for a
@@ -2322,14 +2322,14 @@ components:
                                           there is nobody to fetch it from
                                           (the daemon's shard.unheld). data
                                           is {shard_id, detail}
-          -29550 STAKE_NOTHING_TO_BOND    stake and get_stake_quote: the
+          -29550 STAKE_NOTHING_TO_BOND    stake and stake_quote: the
                                           chain has no shard a stake can
                                           hold yet. data is {cause, height}:
-                                          "none_closed", no shard has
-                                          closed yet, height null;
-                                          "none_final", shards have closed
+                                          "open", every shard is still
+                                          filling, height null;
+                                          "unfinal", shards have closed
                                           and the first is final at height;
-                                          "none_priced", shards are final
+                                          "unpriced", shards are final
                                           and the first can be staked on
                                           from block height. Nothing was
                                           written; wait for that block
@@ -2566,73 +2566,79 @@ components:
       type: object
       description: Empty object on success.
 
-    GetStakeQuoteParams:
+    StakeQuoteParams:
       type: object
       description: >
         What a market stake would commit the user to (MARKET_STAKE_ENTRY.md
         SL-D10), asked with the three fields `stake` takes and the same rule:
-        exactly one of `shard_ids`, `storage_bytes` and `amount`, where a list
+        exactly one of `shard`, `archival_size` and `amount`, where a list
         may carry an amount. Reads only. Each call draws afresh, so a client
         shows the quote, gets the user's agreement, and then stakes the
-        quoted `shard_ids` at the quoted `amount`. It refuses as `stake`
+        quoted `shard` at the quoted `amount`. It refuses as `stake`
         does: -32602, -29534, -29546, -29548, -29550, and the fee query's
         codes.
       properties:
         amount: { type: string, description: "Decimal atomic units." }
-        shard_ids: { type: array, items: { type: integer, minimum: 0 }, minItems: 1 }
-        storage_bytes: { type: integer, minimum: 0 }
+        shard: { type: array, items: { type: integer, minimum: 0 }, minItems: 1 }
+        archival_size: { type: integer, minimum: 0 }
 
-    GetStakeQuoteResult:
+    StakeQuoteResult:
       type: object
       required:
-        - shard_ids
-        - storage_bytes
-        - bond
+        - shard
+        - archival_size
+        - bond_total
         - post_fee
         - release_fee
         - amount
-        - cover_min
-        - cover_max
-        - cooldown_epochs
+        - padding_min
+        - padding_max
+        - cooldown_blocks
         - epoch_blocks
-        - slash_missed_epochs
-        - slash_window_epochs
-        - expected_pay
+        - slash_failure_count
+        - slash_epoch_count
+        - profit
         - admissible_height
       description: >
         The terms a client shows before it calls `stake`: the storage
-        committed, the bond and when it returns, the fees and the cover, the
-        rule for losing a shard's share of the bond, and the expected pay.
+        committed, the bond and when it returns, the fees and the privacy padding, the
+        rule for losing a shard's share of the bond, and the expected profit.
         Amounts are decimal atomic units.
       properties:
-        shard_ids:
+        shard:
           type: array
           items: { type: integer, minimum: 0 }
           description: The shards the stake would hold, ascending.
-        storage_bytes: { type: integer, description: The storage they take. }
-        bond:
+        archival_size: { type: integer, description: The storage they take. }
+        bond_total:
           type: string
           description: >
-            Locked until the stake is released and `cooldown_epochs` whole
-            epochs have passed after the last one it served.
+            The bond, locked until the stake is released and its cooldown has
+            passed.
         post_fee: { type: string, description: "The bond post's fee at today's rate." }
         release_fee:
           type: string
           description: The release's fee at today's rate, carried so the stake can end.
         amount:
           type: string
-          description: What is sent to fund the stake, before the cover and the send's own fee.
-        cover_min: { type: string, description: The least privacy cover added on top. }
-        cover_max: { type: string, description: The most privacy cover added on top. }
-        cooldown_epochs: { type: integer }
-        epoch_blocks: { type: integer, description: The blocks in one epoch. }
-        slash_missed_epochs:
+          description: What is sent to fund the stake, before the padding and the send's own fee.
+        padding_min: { type: string, description: The least privacy padding added on top. }
+        padding_max: { type: string, description: The most privacy padding added on top. }
+        cooldown_blocks:
           type: integer
           description: >
-            A shard that misses this many of its last `slash_window_epochs`
+            The blocks, counted from the start of the last epoch served,
+            before a release returns the bond.
+        epoch_blocks: { type: integer, description: The blocks in one epoch. }
+        slash_failure_count:
+          type: integer
+          description: >
+            A shard that misses this many of its last `slash_epoch_count`
             checked epochs loses its share of the bond.
-        slash_window_epochs: { type: integer }
-        expected_pay:
+        slash_epoch_count:
+          type: integer
+          description: How many of a shard's last checked epochs are counted over.
+        profit:
           type: [string, "null"]
           description: >
             What the set would earn over one epoch at the last settled
@@ -2649,13 +2655,13 @@ components:
       description: >
         Stake at the next persona (SINGLE_STAKE_ENTRY.md SV-Q1). A market
         stake says what to commit to in exactly one of three ways
-        (MARKET_STAKE_ENTRY.md SL-D10): `shard_ids`, `storage_bytes` or
+        (MARKET_STAKE_ENTRY.md SL-D10): `shard`, `archival_size` or
         `amount`. A list may carry an `amount` beside it, the money to put
         on that list. Storage and an amount alone draw their shards at
         random, weighted by scarcity; a draw is fresh on every call, so a
-        client that showed a quote stakes the quote's `shard_ids` at the
+        client that showed a quote stakes the quote's `shard` at the
         quote's `amount`. None, or two that cannot both hold, refuses
-        -32602. The wallet builds the persona's funding (the amount plus a cover
+        -32602. The wallet builds the persona's funding (the amount plus a padding
         the protocol draws), plans the bond and sends the funding; nothing
         else is sent on this call. The engine entry is posture-mandatory,
         and this surface offers both: `posture` selects which obligation
@@ -2687,7 +2693,7 @@ components:
         amount:
           type: string
           description: >
-            Decimal atomic units: the stake, before the cover. Required for
+            Decimal atomic units: the stake, before the padding. Required for
             `support_complete_tree`. Alone on a market stake it takes the
             most shards it covers; what is left, less than one more shard
             costs, stays in the staking balance for fees, and when the chain
@@ -2695,18 +2701,19 @@ components:
             Below the bond plus its post's fee and the exit's fee at today's
             network fee, for the shards named or for one shard, the call
             refuses -29546 and builds nothing. The
-            test reads `amount` alone, never the cover
+            test reads `amount` alone, never the padding
             (ARCHIVAL_BOND_POST_DELAY.md §3.7), and it is not a guarantee:
             the fee can rise before the bond is posted. The funding output
-            carries the stake PLUS a system-drawn privacy cover, strictly
-            positive and strictly under 0.75 SKL (the cover rung), so the
-            principal debit exceeds the stake by that cover and by the
-            funding's fee; the cover credits the staking balance as working
+            carries the stake PLUS a system-drawn privacy padding, strictly
+            positive and strictly under 0.75 SKL (one bond floor), so the
+            principal debit exceeds the stake by that padding and by the
+            funding's fee; the padding credits the staking balance as working
             capital (it is not a cost). Clients MUST disclose the bounded
-            cover before calling — get_stake_quote gives its bounds — and the
+            padding before calling (stake_quote gives its bounds, as `padding_min` and
+            `padding_max`), and the
             exact per-draw figure is deliberately never returned (a retry loop
-            could otherwise steer the submitted cover distribution).
-        shard_ids:
+            could otherwise steer the submitted padding distribution).
+        shard:
           type: array
           items: { type: integer, minimum: 0 }
           minItems: 1
@@ -2715,7 +2722,7 @@ components:
             hold. Used as given; the bond lists them ascending, so the order
             they were typed in is not on the chain. Without `amount` the
             stake is exactly what the list needs.
-        storage_bytes:
+        archival_size:
           type: integer
           minimum: 0
           description: >
@@ -2780,7 +2787,7 @@ components:
 
     StakeResult:
       type: object
-      required: [slot, funding_tx, shard_ids, state]
+      required: [slot, funding_tx, shard, state]
       description: >
         The funding was sent and the bond is planned. The plan waits for
         the funding to be found, and the bond post is signed and sent at
@@ -2793,7 +2800,7 @@ components:
         funding_tx:
           type: string
           description: The funding's transaction id, 64 hexadecimal characters.
-        shard_ids:
+        shard:
           type: array
           items: { type: integer, minimum: 0 }
           description: >

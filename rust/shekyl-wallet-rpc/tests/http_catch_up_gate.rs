@@ -236,7 +236,7 @@ fn gated_call(method: &str, address: &str) -> Option<Value> {
             "recipients": [{ "address": address, "amount": "1" }],
             "priority": "standard",
         }),
-        "get_stake_quote" => json!({ "amount": "1" }),
+        "stake_quote" => json!({ "amount": "1" }),
         "stake" => json!({ "amount": "1", "password": "pw" }),
         "drain" => json!({ "amount": "5" }),
         "get_tx_proof" => json!({ "txid": hash, "address": address }),

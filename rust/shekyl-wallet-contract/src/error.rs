@@ -511,7 +511,7 @@ wallet_rpc_error_codes! {
     // deleted the plaintext target (a wallet's node is this computer or an
     // enrolled channel), so the refusal is unreachable. The number stays
     // recorded in wallet_rpc.yaml so it is never reallocated.
-    /// `get_shard_view`, and `stake` or `get_stake_quote` for a shard the
+    /// `get_shard_view`, and `stake` or `stake_quote` for a shard the
     /// caller named: the shard is still open — the chain has not filled it,
     /// so it has no view (the daemon's `shard.open`) and nothing to bond.
     /// Wait for it to close. A shard the wallet's own scan verified closed
@@ -575,7 +575,7 @@ wallet_rpc_error_codes! {
     /// being sent, more times than the stake follows. Nothing was sent;
     /// the stake ended and its slot retired, so a retry funds the next slot.
     StakeFundingReanchored = -29547 => "STAKE_FUNDING_REANCHORED",
-    /// `get_shard_view`, and `stake` or `get_stake_quote` for a shard the
+    /// `get_shard_view`, and `stake` or `stake_quote` for a shard the
     /// caller named: the shard is closed and not final yet, so nobody holds
     /// it (`shard.unfinal`) and no bond may name it. `data` carries the
     /// height it becomes final at. Wait for that height. A shard the
@@ -586,7 +586,7 @@ wallet_rpc_error_codes! {
     /// shard is final and no bonded persona holds it, so there is nobody to
     /// fetch it from (`shard.unheld`).
     ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
-    /// `stake` and `get_stake_quote`: the chain has no shard a bond can hold
+    /// `stake` and `stake_quote`: the chain has no shard a bond can hold
     /// yet (`MARKET_STAKE_ENTRY.md` SL-D16). `data.cause` says which of three
     /// things is missing, and `data.height` the block that ends it. Nothing
     /// was written.
@@ -1295,7 +1295,7 @@ pub enum WalletRpcError {
     )]
     StakeRecoveredPendingReopen,
 
-    /// `stake` and `get_stake_quote` (`-29550`): there is no shard a bond can
+    /// `stake` and `stake_quote` (`-29550`): there is no shard a bond can
     /// hold yet. Its own code because "fund and retry" is the wrong
     /// instruction for a wallet whose money is fine (rule 82): the remedy is
     /// to wait, and the cause says for what.
@@ -3429,11 +3429,9 @@ fn shard_not_ready(shard: ShardId, why: ShardNotReady) -> WalletRpcError {
 /// depends on the transactions to come, so no height is known.
 fn nothing_to_bond_data(why: &NothingToBond) -> (&'static str, Option<u64>) {
     match why {
-        NothingToBond::NoneClosed => ("none_closed", None),
-        NothingToBond::NoneFinal { final_at } => ("none_final", Some(final_at.to_raw())),
-        NothingToBond::NonePriced { admissible_at } => {
-            ("none_priced", Some(admissible_at.to_raw()))
-        }
+        NothingToBond::NoneClosed => ("open", None),
+        NothingToBond::NoneFinal { final_at } => ("unfinal", Some(final_at.to_raw())),
+        NothingToBond::NonePriced { admissible_at } => ("unpriced", Some(admissible_at.to_raw())),
     }
 }
 
@@ -5297,15 +5295,15 @@ mod tests {
     fn nothing_to_bond_names_its_cause_and_the_block_that_ends_it() {
         let at = shekyl_types::BlockHeight::from_raw(41);
         for (why, cause, height) in [
-            (NothingToBond::NoneClosed, "none_closed", None),
+            (NothingToBond::NoneClosed, "open", None),
             (
                 NothingToBond::NoneFinal { final_at: at },
-                "none_final",
+                "unfinal",
                 Some(41),
             ),
             (
                 NothingToBond::NonePriced { admissible_at: at },
-                "none_priced",
+                "unpriced",
                 Some(41),
             ),
         ] {

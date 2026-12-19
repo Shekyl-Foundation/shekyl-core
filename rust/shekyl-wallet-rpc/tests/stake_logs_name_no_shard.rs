@@ -114,11 +114,11 @@ async fn no_log_line_names_a_shard_of_the_set() {
 
     // The request, whichever method carries it and however it is refused.
     for (method, params) in [
-        ("get_stake_quote", json!({ "shard_ids": SET })),
-        ("stake", json!({ "shard_ids": SET, "password": "pw" })),
+        ("stake_quote", json!({ "shard": SET })),
+        ("stake", json!({ "shard": SET, "password": "pw" })),
         (
             "stake",
-            json!({ "shard_ids": SET, "storage_bytes": 1, "password": "pw" }),
+            json!({ "shard": SET, "archival_size": 1, "password": "pw" }),
         ),
         ("staking_info", json!({})),
     ] {

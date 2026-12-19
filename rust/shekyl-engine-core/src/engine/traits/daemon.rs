@@ -118,7 +118,7 @@ pub(crate) struct CoverageRow {
     pub(crate) scarcity: u64,
     /// What one more holder would earn from it over an epoch, or `None` when
     /// the node has no settled epoch to estimate from.
-    pub(crate) expected_pay: Option<AtomicUnits>,
+    pub(crate) profit: Option<AtomicUnits>,
 }
 
 /// A shard that has closed and is not final.
@@ -168,7 +168,7 @@ impl ShardCoverage {
                     closed_at: BlockHeight::from_raw(row.freeze_height.0),
                     priced: row.served_count.0.is_some(),
                     scarcity: row.scarcity.0,
-                    expected_pay: row
+                    profit: row
                         .profit
                         .0
                         .map(shekyl_units::AtomicUnitsString::to_atomic_units),

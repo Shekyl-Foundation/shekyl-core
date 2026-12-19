@@ -851,7 +851,8 @@ or any staking command's name — for usage):
 - **Staking:** there are three ways to say how much. `stake add <amount>`
   takes as many shards as that money covers. `stake add --archival-size
   500GiB` takes as many as fit in the storage you offer. `stake join <id>...`
-  takes exactly the shards you name (`shard list` shows them). With the
+  takes exactly the shards you name (`shard list` shows them), and
+  `--amount` puts more on them than they need. With the
   first two the wallet picks the shards at random and favours the ones that
   most need holders.
   Each shows the storage, the bond, the fees, the rule for losing it and the

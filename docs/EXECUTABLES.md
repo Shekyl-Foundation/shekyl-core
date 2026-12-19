@@ -251,7 +251,7 @@ is [`docs/CLI_PARITY_MATRIX.md`](CLI_PARITY_MATRIX.md).
 | `stake return <amount> [--yes]` | Move staking funds back to this wallet (fee and destination automatic) |
 | `stake release [--yes]` | Post the permanent exit for the staked bond (irreversible; confirms first) |
 | `stake collect [--yes]` | Collect the released exit funds back into this wallet (one pass at a time) |
-| `stake join <shard-id>... [--yes]` | Stake on exactly the shards you name (prints the terms, then confirms; the line is not kept in the history file) |
+| `stake join <shard-id>... [--amount <amount>] [--yes]` | Stake on exactly the shards you name, with the amount given or with what they need (prints the terms, then confirms; the line is not kept in the history file) |
 
 **Shards and the chain**
 
