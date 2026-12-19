@@ -425,16 +425,29 @@ fn checking(at: &PresenceAt) -> std::thread::JoinHandle<Result<Presence, Presenc
     std::thread::spawn(move || at.check_within(PRESENCE_ANSWER_WITHIN))
 }
 
-/// What one look says when the service closed the connection without
-/// taking it, in either of the check's two words for a connection that
-/// ended with nothing said: a reset, or an end with nothing read. Which
-/// one is the system's (Linux and FreeBSD reset it, macOS ends it), so
-/// the test takes either.
-fn unanswered(found: &Result<Presence, PresenceFault>) -> bool {
-    match found {
-        Ok(Presence::Unconfirmed(Unconfirmed::Error(why))) => why.contains("reset"),
-        Ok(Presence::Unconfirmed(Unconfirmed::NoState(why))) => why.contains("closed without"),
-        _ => false,
+/// **Every wording of an ended connection is the one ending** (a
+/// FreeBSD 15.1 run, 2026-12-19): a queued check reads a reset on Linux and
+/// FreeBSD 14 and a broken pipe on FreeBSD 15. A read that ran out of time
+/// is not an ending: the service may yet answer. Red edit: take only the
+/// reset, and on FreeBSD 15 a killed service's check is an error with no
+/// second look.
+#[test]
+fn every_wording_of_an_ended_connection_is_an_ending() {
+    use std::io::ErrorKind;
+
+    for ended in [
+        ErrorKind::ConnectionReset,
+        ErrorKind::BrokenPipe,
+        ErrorKind::NotConnected,
+    ] {
+        assert!(peer_gone(&ended.into()), "{ended:?}");
+    }
+    for not_ended in [
+        ErrorKind::WouldBlock,
+        ErrorKind::TimedOut,
+        ErrorKind::PermissionDenied,
+    ] {
+        assert!(!peer_gone(&not_ended.into()), "{not_ended:?}");
     }
 }
 
@@ -472,5 +485,8 @@ fn the_second_look_s_answer_stands() {
     queued(&second);
     drop(second);
     let found = check.join().unwrap();
-    assert!(unanswered(&found), "{found:?}");
+    let Ok(Presence::Unconfirmed(Unconfirmed::NoState(why))) = found else {
+        panic!("the second look ended with nothing said: {found:?}");
+    };
+    assert!(why.contains("closed without saying its state"), "{why}");
 }

@@ -414,9 +414,10 @@ Measured in step 5, under load (2026-12-18):
     Never a fault, never absence, and it never stops a node.
   - **A connection that ends with nothing said is looked at once more**
     (Rick, 2026-12-18), and the second answer stands. A socket that closes
-    with a check still queued ends it so, a killed service's included:
-    Linux and FreeBSD reset it, and macOS ends it as a service that took
-    it and said nothing would. The second look finds the socket left with
+    with a check still queued ends it so, a killed service's included. The
+    system may word that ending as an end with nothing read, a reset or a
+    broken pipe; all are the one ending, `presence.no-state` when the
+    second look meets it too. The second look finds the socket left with
     nothing listening, which is absent.
   - **A fault** only for a denied access (on Windows only
     `ERROR_ACCESS_DENIED`), an account other than the service's at its
