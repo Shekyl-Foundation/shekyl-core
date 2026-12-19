@@ -648,9 +648,8 @@ pub struct Engine<
     /// On-disk persistence: `.wallet.keys` (region 1) + `.wallet` (region 2).
     /// Stage 1 implementor: [`WalletFile`]; Stage 4: actor-backed `F`.
     ///
-    /// Shared, not owned: every save takes `&self`, so a caller that holds
-    /// this handle saves without the engine's lock. [`Self::release`] stops
-    /// each such holder before it returns, so the file closes with it.
+    /// Shared, so a holder of this handle saves without the engine's lock;
+    /// [`Self::release`] stops each holder first, so the file closes with it.
     persistence: Arc<F>,
 
     /// HKDF-derived `wrap_key_region_2` for steady-state ledger seals (F5(b)).
