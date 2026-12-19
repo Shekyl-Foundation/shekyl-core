@@ -1754,9 +1754,36 @@ full-access authority.
   `DEAD_PATH`. Through Tor the local proxy answers the keepalive, so
   `DEAD_PATH` covers only the proxy, and past it the wait ends when Tor
   closes the stream. The kept session's first request has no call behind
-  it, and the pool bounds it by `HANDSHAKE_DEADLINE`. The node reads nothing while it
-  answers, so its idle does not run then either. A response write that makes no progress for
+  it, and the pool bounds it by `HANDSHAKE_DEADLINE`. The node takes no next request while it
+  answers, and its idle does not run then either: it watches the stream only for the
+  caller's end (*A caller that hangs up*, below). A response write that makes no progress for
   4 seconds closes the connection, on every listener.
+- **A caller that hangs up** (ruled 2026-12-19). The node watches each
+  connection for its caller's end while a call runs, on every listener. The
+  end is the close record or the transport's end on a channel, and the
+  transport's end on a plaintext connection. What it does to the call is the
+  method's own mark in the method table (`OnHangUp`,
+  `rust/shekyl-rpc-types/src/method.rs`), which every row states:
+  - **`Ends`**: the node drops the call, and what the call held is free.
+    `shard_show`, `shard_fetch` and `chain_coinbase_sum` are marked so. A
+    `shard_fetch` gives up only its own wait: the fetch, its permit and its
+    slot end when the last caller waiting for that shard has left.
+  - **`Finishes`**: the call runs to its end, whoever is left to hear it,
+    once it has started. Every submission and every method that changes state
+    is marked so. So is every other read: those run on the blocking pool,
+    where a dropped call goes on working, so ending one would free its
+    caller's connection while its work still ran, and a client could stack
+    reads past its cap. A hang-up that arrives with the request, before the
+    call has started, means no call is made.
+
+  A connection, its session and its place under the caps are counted until
+  its call is done, hung up on or not. A caller that ends only its sending
+  side is a caller that hung up: a plaintext client that half-closes, or a
+  channel client that sends its close record and then waits, is answered by
+  a method that finishes and not by one that ends. A revoked session's
+  running call is dropped at once, whatever its mark (§5). A node that
+  stops waits for the calls still running, and a wait that could outlast the
+  stop ends with it: `dev_block_generate` answers `mine.stopping`.
 - **Sessions per client key** (RT-O37, ruled 2026-11-15). One key holds at
   most `SESSIONS_PER_CLIENT` (4, `shekyl-rpc-channel`) live channel
   sessions; the console key too. The count is read where a session joins
@@ -1782,7 +1809,7 @@ full-access authority.
   the console's reserve is reached through a leg only an administrator can
   open, not through a peer address: an onion service or a tunnel ending on
   the daemon's host delivers a remote client from loopback too.
-- **A shard fetch** (`INPUT_GRAMMAR.md` IG-Q90). Bounded callers share one shard-fetch permit, taken at the view desk's cache miss (`rust/shekyl-archival-fetch-sched/src/view.rs`). A cached view takes none, and neither does a call that joins a flight already in the air. `shard_show` (SL-D18) caches nothing and shares no flight, so a bounded `shard_show` takes the permit every time, in the views' lane. A view waits for a lane slot; a `shard_show`, whoever asks, does not, because its caller's wait is the fetch's budget (`SHARD_SHOW_WAIT`): with no slot free it is refused under the same code, whose `bound` parameter names the limit met (one for the permit, two for the lane). A bounded call that would open a flight while the permit is out is `OverResourceBound`, `bound.shard`, and the flight is not queued. The host takes no permit. The bundle producer's challenge reads come first by reservation, not priority: the node's one fetch client has exactly the slots its lanes use, `READS_AT_ONCE` for the producer when the node mines and `VIEW_SLOTS` (two: the bounded permit's flight and one host flight beside it) for every view flight, the host's included (`rust/shekyl-node/src/producer.rs`). Views never hold more than their lane, so a started producer read never waits for a slot and its read ceiling holds; a missed read is a missed witness duty. Every node with a Tor builds the scheduler and serves the view; a node with Tor off has no client to read through and refuses with `RefusedByMethod`, `shard.tor-off`.
+- **A shard fetch** (`INPUT_GRAMMAR.md` IG-Q90). Bounded callers share one shard-fetch permit, taken at the view desk's cache miss (`rust/shekyl-archival-fetch-sched/src/view.rs`). A cached view takes none, and neither does a call that joins a flight already in the air. A flight belongs to the callers waiting for it, and the last to leave ends it and frees its permit. `shard_show` (SL-D18) caches nothing and shares no flight, so a bounded `shard_show` takes the permit every time, in the views' lane. A view waits for a lane slot; a `shard_show`, whoever asks, does not, because its caller's wait is the fetch's budget (`SHARD_SHOW_WAIT`): with no slot free it is refused under the same code, whose `bound` parameter names the limit met (one for the permit, two for the lane). A bounded call that would open a flight while the permit is out is `OverResourceBound`, `bound.shard`, and the flight is not queued. The host takes no permit. The bundle producer's challenge reads come first by reservation, not priority: the node's one fetch client has exactly the slots its lanes use, `READS_AT_ONCE` for the producer when the node mines and `VIEW_SLOTS` (two: the bounded permit's flight and one host flight beside it) for every view flight, the host's included (`rust/shekyl-node/src/producer.rs`). Views never hold more than their lane, so a started producer read never waits for a slot and its read ceiling holds; a missed read is a missed witness duty. Every node with a Tor builds the scheduler and serves the view; a node with Tor off has no client to read through and refuses with `RefusedByMethod`, `shard.tor-off`.
 - **A request over a bound is refused with the bound named**, never silently truncated. Each bound has its own dotted code (`INPUT_GRAMMAR.md` IG-Q79).
 
 ### 6.4 Runtime options: `option_set` and `option_show` (RT-O23…RT-O27)
