@@ -33,7 +33,7 @@ The table has 25 build items. Three concern claim and release consensus rules. A
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
 | **Consensus:** add the 100 SKL complete-tree constant. Dispatch in `bond_floor_of` and the slash path, and use separate pair and support bounds for section bytes. Follow the reader inventory in the bond note. | ABS-D1 | Archival consensus lane | Tree constant ruled; final market price follows its own round |
-| Re-forge and re-pin Chain L with its tree persona funded for the new post. Rebuild the SL-D15 snapshot through production replay and run its consumers on the consensus-changing PR. The plan posts `first-complete-tree-join` before `settled-on-discarded`; replay under ABS-D1 rejects the old 0.75 SKL post. Chain L is forged once, after the SL-D13 and ABS-D1 consensus PR, the standard fee tier (built) and the drain deletion have all landed (Rick, 2026-12-18). | ABS-D1, CF-R30, SL-D15 | Chain forge and archival consensus lanes | The SL-D13 and ABS-D1 consensus PR and the drain deletion; fixture funding |
+| Re-forge and re-pin Chain L with its tree persona funded for the new post. Rebuild the SL-D15 snapshot through production replay and run its consumers on the consensus-changing PR. The plan posts `first-complete-tree-join` before `settled-on-discarded`; replay under ABS-D1 rejects the old 0.75 SKL post. The plan file gains SL-D13's exit drain to the Principal after the release. The re-forge is part of the SL-D13 and ABS-D1 consensus PR, so Chain L is forged once, and it does not wait for the drain deletion: that code is the wallet engine's, which the forge does not link (Rick, 2026-12-19). | ABS-D1, CF-R30, SL-D15 | Chain forge and archival consensus lanes | The consensus PR's rules and builders; fixture funding |
 | Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees. Regenerate and verify the alpha.14 genesis from those amounts. | ABS-D1 | Genesis and release lane | Rick’s exact allocation per seed (110 SKL proposed) |
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
@@ -111,7 +111,7 @@ Three things gate the alpha.14 cut beyond the build: the local walk, the pre-cut
 
 All four tracks can start now; the cut waits for the last of them. SV-Q7 goes first among the design rounds, because every restake passes through it.
 
-The longest path to the cut is the consensus one: the SL-D13 and ABS-D1 consensus PR, then the one Chain L re-forge, then the local Chain L walk. Chain L is forged once, so the re-forge waits for that PR and the drain deletion; the standard fee tier, the third thing it waited for, is built (Rick, 2026-12-18).
+The longest path to the cut is the consensus one: the SL-D13 and ABS-D1 consensus PR, which carries the one Chain L re-forge, then the local Chain L walk. The drain deletion is not on it (Rick, 2026-12-19).
 
 ```mermaid
 flowchart TB
@@ -127,13 +127,10 @@ flowchart TB
   end
   subgraph consensus["Consensus and daemon"]
     direction LR
-    claim["SL-D13 and ABS-D1<br/>claim, release, tree constant"]
+    claim["SL-D13 and ABS-D1<br/>claim, release, tree constant,<br/>Chain L re-forge"]
     drain["Drain deletion<br/>one exit drain"]
-    reforge["Chain L re-forge<br/>once"]
     walk["Local Chain L walk"]
-    claim --> reforge
-    drain --> reforge
-    reforge --> walk
+    claim --> walk
   end
   subgraph chain["Chain and sim"]
     direction LR
@@ -150,7 +147,7 @@ flowchart TB
   age --> cut
 ```
 
-Arrows mark real dependencies: the re-forge waits for the consensus PR and the drain deletion, so Chain L is forged once; SWR-Q5 decides who sends a delayed funding; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
+Arrows mark real dependencies: the local walk starts from the Chain L the consensus PR re-forges; SWR-Q5 decides who sends a delayed funding; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
 
 What runs after the cut, on the alpha.14 testnet from its new genesis: paid claims of the fixed shape, the release, the exit drain and the market-persona serving check.
 
