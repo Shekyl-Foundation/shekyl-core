@@ -12,7 +12,7 @@
 //! ([`super::files::write_private`]): created owner-only on a first start
 //! and refused, never repaired, when another account can read it. It is
 //! created whole: its first bytes are a complete store with both tables
-//! ([`super::store_image`]), put in place in one step that never replaces a
+//! ([`shekyl_store_image`]), put in place in one step that never replaces a
 //! file, so a first start killed at any point leaves no store or a complete
 //! one (Rick, 2026-12-19). An open never makes a store out of a file it
 //! finds, an empty one included.
@@ -27,8 +27,7 @@ use std::path::{Path, PathBuf};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shekyl_os_account::private_file;
 use shekyl_rpc_grants::GrantSet;
-
-use super::store_image::new_store_bytes;
+use shekyl_store_image::new_store_bytes;
 
 /// The store's file in the data directory.
 pub const STORE_FILE: &str = "rpc-enrollments.redb";

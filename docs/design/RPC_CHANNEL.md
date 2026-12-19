@@ -2093,7 +2093,7 @@ a demonstrated operator recovery need returns it as a ruled capability.
   never replaced* (Rick, 2026-12-19): each is put in place whole by
   `StagedWrite<Create>`, whose last step the system refuses when anything
   is at the destination; the enrolled set's first bytes are a complete
-  empty store, built in memory. That step is
+  empty store, built in memory by `shekyl-store-image`. That step is
   `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on
   macOS, the creating handle's rename without replace-if-exists on
   Windows, and a link followed by an unlink on FreeBSD and on a file system

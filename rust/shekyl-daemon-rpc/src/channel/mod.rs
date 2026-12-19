@@ -28,7 +28,6 @@ mod message;
 pub mod rendezvous;
 pub mod sessions;
 pub mod store;
-mod store_image;
 
 #[cfg(test)]
 mod tests;

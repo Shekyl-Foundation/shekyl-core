@@ -3,17 +3,27 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The bytes of a complete new redb store, built in memory.
+//! The bytes of a new, empty redb store, built in memory.
 //!
 //! redb makes a new file in several synced steps: its length, its header,
 //! its magic number, then the caller's first commit. A process killed
 //! between the first and the third leaves a file every later open refuses
 //! as not a redb database. A store built here is put in place in one step
 //! instead (`shekyl_os_account::private_file::create_whole`), so its path is
-//! absent or holds a complete store (Rick, 2026-12-19).
+//! absent or holds a complete store.
 //!
-//! Nothing here opens a file or knows a schema: the caller gives its redb
-//! settings and writes its tables, and puts the bytes in place itself.
+//! # What this crate is limited to
+//!
+//! It makes the bytes of a new, empty store, from the caller's redb settings
+//! and the caller's fill, and holds them in memory until the caller writes
+//! them. It is not for building a large store: the layout-change rebuild
+//! (DRS-D10) builds on disk under a temporary name.
+//!
+//! Opening a store, transactions, durability, schema and error types stay
+//! with each store. `DAEMON_REDB_STORE.md` DRS-D3d admits this crate for the
+//! one function it has and refuses anything more in it.
+
+#![deny(unsafe_code)]
 
 use std::sync::Arc;
 
