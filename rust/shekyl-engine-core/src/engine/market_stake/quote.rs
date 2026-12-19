@@ -11,6 +11,7 @@ use std::sync::Arc;
 use shekyl_archival_retention::{archival_params, HoldingsDescriptor, HoldingsKind, ShardSet};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::PlannedPosture;
+use shekyl_standoff::CoverBounds;
 use shekyl_types::archival::SHARD_LENGTH;
 use shekyl_types::{BlockHeight, ChainCount, ShardId};
 use shekyl_units::AtomicUnits;
@@ -81,24 +82,30 @@ impl std::fmt::Debug for StakeQuote {
 }
 
 impl StakeQuote {
-    pub(super) fn of(chosen: &ChosenStake) -> Self {
+    /// `clock` is the schedule that produced `chosen`. The cooldown and the
+    /// epoch length are that same schedule, not a second read of the latch.
+    pub(super) fn of(chosen: &ChosenStake, clock: AdmissionClock) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
-        let shards = shard_ids.len() as u64;
+        let shard_count = u64::try_from(shard_ids.len()).expect("a bond's shard count fits in u64");
         let params = archival_params();
-        let epoch_blocks = AdmissionClock::effective().schedule.blocks().get();
+        let epoch_blocks = clock.schedule.blocks().get();
+        let cover = CoverBounds::of_rung(params.bond_floor_atomic)
+            .expect("the bond floor admits a cover strictly inside it");
         Self {
-            // A set holds at most `MAX_HOLDINGS_SHARDS` shards, so the
-            // product is far inside `u64`.
-            archival_size: shards.saturating_mul(SHARD_LENGTH.to_raw()),
+            archival_size: shard_count
+                .checked_mul(SHARD_LENGTH.to_raw())
+                .expect("shard count times shard length fits in u64"),
             shard_ids,
             bond_total: chosen.requirement.bond,
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
             amount: chosen.amount,
-            // `draw_cover_amount`'s range: strictly inside one bond floor.
-            padding_min: AtomicUnits::from_raw(1),
-            padding_max: AtomicUnits::from_raw(params.bond_floor_atomic.saturating_sub(1)),
-            cooldown_blocks: params.release_cooldown_epochs.saturating_mul(epoch_blocks),
+            padding_min: AtomicUnits::from_raw(cover.least),
+            padding_max: AtomicUnits::from_raw(cover.most),
+            cooldown_blocks: params
+                .release_cooldown_epochs
+                .checked_mul(epoch_blocks)
+                .expect("the cooldown in blocks fits in u64"),
             epoch_blocks,
             slash_failure_count: params.failure_window_m,
             slash_epoch_count: params.failure_window_n,
@@ -146,8 +153,9 @@ where
             (g.daemon().clone(), g.curve_tree.clone())
         };
         let price = Self::stake_pricer(&daemon, &curve_tree).await?;
-        let chosen = Self::choose_shards(&daemon, &choice, price).await?;
-        Ok(StakeQuote::of(&chosen))
+        let clock = AdmissionClock::effective();
+        let chosen = Self::choose_shards(&daemon, &choice, clock, price).await?;
+        Ok(StakeQuote::of(&chosen, clock))
     }
 
     /// Turn a request into the holdings, the money and the wait it comes to.
@@ -175,7 +183,9 @@ where
                 })
             }
             StakeRequest::Market(choice) => {
-                let chosen = Self::choose_shards(daemon, &choice, price).await?;
+                let chosen =
+                    Self::choose_shards(daemon, &choice, AdmissionClock::effective(), price)
+                        .await?;
                 Ok(PreparedStake {
                     posture: PlannedPosture::Market {
                         shard_ids: chosen.holdings.shard_ids.as_slice().to_vec(),
@@ -208,6 +218,7 @@ where
     async fn choose_shards(
         daemon: &D,
         choice: &ShardChoice,
+        clock: AdmissionClock,
         price: impl Fn(&HoldingsDescriptor) -> Result<StakeRequirement, StakeError>,
     ) -> Result<ChosenStake, StakeError> {
         let coverage = daemon
@@ -215,13 +226,7 @@ where
             .await
             .map_err(|e| StakeError::Fill(read_of_rpc(&e).into()))?;
         probe_entropy()?;
-        choose(
-            choice,
-            &coverage,
-            AdmissionClock::effective(),
-            price,
-            &mut OsRngGapAdapter,
-        )
+        choose(choice, &coverage, clock, price, &mut OsRngGapAdapter)
     }
 
     /// Fill the shards `holdings` owes before anything durable is written

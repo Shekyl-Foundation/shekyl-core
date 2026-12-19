@@ -170,18 +170,21 @@ fn the_draw_follows_scarcity_over_priced_rows() {
 fn a_quote_tells_its_lengths_in_blocks() {
     let table = coverage(vec![priced(1, 1), priced(2, 1)], Vec::new());
     let stake = chosen(&named(&[1, 2]), &table).expect("final and priced");
-    let quote = StakeQuote::of(&stake);
+    let quote = StakeQuote::of(&stake, clock());
     let params = archival_params();
+    let cover = shekyl_standoff::CoverBounds::of_rung(params.bond_floor_atomic)
+        .expect("the bond floor admits a cover");
     assert_eq!(quote.archival_size, 2 * SHARD_LENGTH.to_raw());
     assert_eq!(quote.bond_total, stake.requirement.bond);
+    assert_eq!(quote.epoch_blocks, clock().schedule.blocks().get());
     assert_eq!(
-        quote.cooldown_blocks / quote.epoch_blocks,
-        params.release_cooldown_epochs
+        quote.cooldown_blocks,
+        params.release_cooldown_epochs * quote.epoch_blocks
     );
-    assert_eq!(quote.cooldown_blocks % quote.epoch_blocks, 0);
     assert!(quote.slash_failure_count <= quote.slash_epoch_count);
     assert_eq!(quote.slash_epoch_count, params.failure_window_n);
-    assert!(quote.padding_min < quote.padding_max);
+    assert_eq!(quote.padding_min.to_raw(), cover.least);
+    assert_eq!(quote.padding_max.to_raw(), cover.most);
 }
 
 /// A list is taken as given, with no draw: the set is exactly the user's,
