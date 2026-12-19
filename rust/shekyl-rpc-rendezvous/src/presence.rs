@@ -33,6 +33,11 @@
 //!   accept queue (`EAGAIN`), an answer with no state in time, the computer
 //!   shutting down (Windows), or any other error. A run-as-me daemon does
 //!   not start beside it, and a running one does not stop for it.
+//! - **A connection that ends with nothing said is looked at once more**
+//!   (Rick, 2026-12-18), and the second answer stands: a socket that
+//!   closes with a check queued, a killed service's included, ends it so,
+//!   and a second look finds no one listening. How the system words that
+//!   ending is not told apart ([`Unconfirmed::NoState`]).
 //! - **A fault** ([`PresenceFault`]) only for a denied access, an account
 //!   other than the service's at its place, or a state byte this build does
 //!   not know.
@@ -396,8 +401,8 @@ pub enum Unconfirmed {
     /// FreeBSD and macOS a refusal while the service holds its live socket
     /// (`service_live_path`, on Unix).
     QueueFull(String),
-    /// The service took the connection and said no state in time, or
-    /// closed it without one.
+    /// The service said no state in time, or the connection ended without
+    /// one.
     NoState(String),
     /// This computer is shutting down (Windows,
     /// `ERROR_SHUTDOWN_IN_PROGRESS`): the normal stop path.
@@ -589,23 +594,84 @@ fn is_no_file(e: &std::io::Error) -> bool {
     )
 }
 
-/// The presence socket at `socket`, which the account `owner` must answer.
+/// The presence socket at `socket`, which the account `owner` must answer,
+/// within `within` in all.
+///
+/// A connection that ends with nothing said is looked at once more, and
+/// the second answer stands. A socket that closes with a check still
+/// queued ends it so, as a service that took it and closed without its
+/// state does. A killed service's socket closes that way, and a second look
+/// finds the socket it left with nothing listening, which is absent, where
+/// the first could tell nothing.
 #[cfg(unix)]
 fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presence, PresenceFault> {
+    let started = std::time::Instant::now();
+    match check_socket_once(owner, socket, within)? {
+        Once::Decided(found) => Ok(found),
+        Once::Unanswered(_) => {
+            Ok(
+                check_socket_once(owner, socket, within.saturating_sub(started.elapsed()))?
+                    .decided(),
+            )
+        }
+    }
+}
+
+/// Whether a connected socket's read failed because the other end has gone.
+///
+/// Systems, and versions of one system, word it differently: an end with
+/// nothing read (macOS), a reset (Linux, FreeBSD 14), a broken pipe
+/// (FreeBSD 15). All are the one fact that the connection has ended.
+#[cfg(unix)]
+fn peer_gone(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::ConnectionReset | ErrorKind::BrokenPipe | ErrorKind::NotConnected
+    )
+}
+
+/// One look at a presence socket ([`check_socket_once`]).
+#[cfg(unix)]
+enum Once {
+    /// What the look found.
+    Decided(Presence),
+    /// The connection ended with nothing said, which a second look may
+    /// tell apart; what this look alone would say.
+    Unanswered(Unconfirmed),
+}
+
+#[cfg(unix)]
+impl Once {
+    /// The look's answer as it stands, with no second look.
+    fn decided(self) -> Presence {
+        match self {
+            Self::Decided(found) => found,
+            Self::Unanswered(why) => Presence::Unconfirmed(why),
+        }
+    }
+}
+
+/// One look at the presence socket at `socket`, which the account `owner`
+/// must answer.
+#[cfg(unix)]
+fn check_socket_once(owner: u32, socket: &Path, within: Duration) -> Result<Once, PresenceFault> {
     use std::io::{ErrorKind, Read};
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let decided = |found: Presence| Ok(Once::Decided(found));
 
     let place = socket.display();
     let meta = match std::fs::symlink_metadata(socket) {
         Ok(meta) => meta,
-        Err(e) if is_no_file(&e) => return Ok(Presence::Absent),
+        Err(e) if is_no_file(&e) => return decided(Presence::Absent),
         Err(e) if e.kind() == ErrorKind::PermissionDenied => {
             return Err(PresenceFault::AccessDenied(format!(
                 "{place} cannot be read: {e}"
             )))
         }
         Err(e) => {
-            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            return decided(Presence::Unconfirmed(Unconfirmed::Error(format!(
                 "{place} cannot be read: {e}"
             ))))
         }
@@ -621,7 +687,7 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
     // connect's error, which differs by platform: Linux refuses the
     // connection, and macOS says the file is not a socket (`ENOTSOCK`).
     if !meta.file_type().is_socket() {
-        return Ok(Presence::Absent);
+        return decided(Presence::Absent);
     }
     // One connect that does not wait. A Unix socket's connect completes or
     // fails at once: a full queue is `EAGAIN` on Linux rather than a wait
@@ -647,15 +713,15 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
     });
     let stream = match connected {
         Ok(stream) => stream,
-        Err(e) if is_no_file(&e) => return Ok(Presence::Absent),
+        Err(e) if is_no_file(&e) => return decided(Presence::Absent),
         // Nothing listens, or (FreeBSD, macOS) the queue is full: the
         // service's live socket tells them apart.
         Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
-            return check_live_of(owner, socket, &service_live_path(socket))
+            return check_live_of(owner, socket, &service_live_path(socket)).map(Once::Decided)
         }
         // Linux's answer to a full accept queue: the service is there.
         Err(e) if e.kind() == ErrorKind::WouldBlock => {
-            return Ok(Presence::Unconfirmed(Unconfirmed::QueueFull(format!(
+            return decided(Presence::Unconfirmed(Unconfirmed::QueueFull(format!(
                 "{place} has a full queue of connections waiting"
             ))))
         }
@@ -665,7 +731,7 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
             )))
         }
         Err(e) => {
-            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            return decided(Presence::Unconfirmed(Unconfirmed::Error(format!(
                 "{place} cannot be reached: {e}"
             ))))
         }
@@ -673,7 +739,7 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
     let peer = match shekyl_os_account::peer_uid(&stream) {
         Ok(peer) => peer,
         Err(e) => {
-            return Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+            return decided(Presence::Unconfirmed(Unconfirmed::Error(format!(
                 "the account answering at {place} cannot be read: {e}"
             ))))
         }
@@ -686,33 +752,40 @@ fn check_socket_of(owner: u32, socket: &Path, within: Duration) -> Result<Presen
     // The state, read only from the service's own account, within the
     // timeout set before the connect.
     let mut stream = std::os::unix::net::UnixStream::from(std::os::fd::OwnedFd::from(stream));
-    let no_state = |what: String| Ok(Presence::Unconfirmed(Unconfirmed::NoState(what)));
+    let no_state = |what: String| decided(Presence::Unconfirmed(Unconfirmed::NoState(what)));
     if within.is_zero() {
         return no_state(format!(
             "the service at {place} was not waited on: the call had no time left"
         ));
     }
     let mut byte = [0u8; 1];
-    match stream.read(&mut byte) {
+    // An end of the connection is no bytes, however the system words it.
+    let read = match stream.read(&mut byte) {
+        Err(e) if peer_gone(&e) => Ok(0),
+        read => read,
+    };
+    match read {
         Ok(1) => match ServiceState::from_byte(byte[0]) {
-            Some(ServiceState::Starting) => Ok(Presence::Held(Held::Starting)),
-            Some(ServiceState::Running) => Ok(Presence::Serving(Seen)),
-            Some(ServiceState::Stopping) => Ok(Presence::Held(Held::Stopping)),
+            Some(ServiceState::Starting) => decided(Presence::Held(Held::Starting)),
+            Some(ServiceState::Running) => decided(Presence::Serving(Seen)),
+            Some(ServiceState::Stopping) => decided(Presence::Held(Held::Stopping)),
             None => Err(PresenceFault::UnknownState(format!(
                 "the service at {place} says state {}, which this build does not know",
                 byte[0]
             ))),
         },
-        Ok(_) => no_state(format!(
+        // Ended with nothing said: a service that took the connection and
+        // closed, or a socket that closed with it still queued.
+        Ok(_) => Ok(Once::Unanswered(Unconfirmed::NoState(format!(
             "the service at {place} closed without saying its state"
-        )),
+        )))),
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
             no_state(format!(
                 "the service at {place} said no state within {}",
                 waited(within)
             ))
         }
-        Err(e) => Ok(Presence::Unconfirmed(Unconfirmed::Error(format!(
+        Err(e) => decided(Presence::Unconfirmed(Unconfirmed::Error(format!(
             "the answer from {place} cannot be read: {e}"
         )))),
     }
