@@ -639,8 +639,14 @@ together with SL-D13's retired codes.
   (`rust/shekyl-archival-fetch-sched/src/view.rs`). It refuses with
   `shard_fetch`'s codes, `shard.open` and `shard.tor-off` and
   `bound.shard` among them.
-- **The wait.** `SHARD_SHOW_WAIT` is the scheduler's whole budget: three
-  holders, three fetches each, 720 seconds a fetch, so 108 minutes. The
+- **The wait.** `SHARD_SHOW_WAIT` is the scheduler's whole budget (three
+  holders, three fetches each, 720 seconds a fetch: 108 minutes) and 10
+  minutes for the reply, what a holder is given to send the same body. A
+  handoff never queues for a fetch slot: with none free it is refused
+  `bound.shard`, and the plan asks again. The channel's one-hour idle does
+  not cut the wait (`RPC_CHANNEL.md` §6.3). A wallet that gives up on a
+  call over the channel does not stop the node, which finishes the fetch
+  first; until then the bounded callers' permit is out. The
   node composes its scheduler from the same constants, and a test holds
   the two equal.
 - **The fill.** `fill_shard` asks for the handoff only after the node
@@ -658,7 +664,7 @@ together with SL-D13's retired codes.
   pending-post schema to v19. `stake` answers the shard code
   `get_shard_view` gives the same refusal, and `-29540` for not final or
   open. The reconcile's refill records `unheld` for a shard nobody holds
-  (wallet RPC 0.43.0) and asks again at its next pass.
+  (wallet RPC 0.44.0) and asks again at its next pass.
 
 ### SL-D19 — RULED 2026-12-13 — who sends the funding
 

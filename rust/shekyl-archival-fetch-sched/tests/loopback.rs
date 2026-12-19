@@ -1275,7 +1275,7 @@ async fn a_bounded_flight_takes_the_one_permit_and_a_second_is_refused_unqueued(
 
     let refused = desk.view(other, ViewCaller::Bounded).await;
     assert!(
-        matches!(refused, Err(ViewRefusal::Busy { shard_id }) if shard_id == other),
+        matches!(refused, Err(ViewRefusal::Busy { shard_id, bound }) if shard_id == other && bound.get() == 1),
         "{refused:?}"
     );
     assert_eq!(
@@ -1339,6 +1339,50 @@ async fn a_cached_view_answers_a_bounded_caller_while_the_permit_is_out() {
     assert_eq!(g.gate.accepts.load(Ordering::SeqCst), 2);
     g.gate.release();
     assert!(parked.await.unwrap().is_err());
+}
+
+/// A handoff never waits for a lane slot: its caller is already counting
+/// the fetch's budget. With the lane full it is refused at once, whoever
+/// asks, under the lane's bound, and nothing is dialled. The refused
+/// bounded caller gives its permit back: asked again, it meets the lane's
+/// bound again and not the permit's.
+///
+/// Red edit: take the handoff's slot with the view's waiting acquire.
+#[tokio::test]
+async fn a_handoff_with_no_slot_free_is_refused_and_not_queued() {
+    let mut g = gated(0, None).await;
+    let shards: Vec<ShardId> = (0..FIXTURE_SHARD_ID).map(ShardId::from_raw).collect();
+    g.facts.also_closed.lock().unwrap().extend(&shards);
+    let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
+    let views: Vec<_> = [SHARD, shards[1]]
+        .into_iter()
+        .map(|shard| {
+            let desk = Arc::clone(&desk);
+            tokio::spawn(async move { desk.view(shard, ViewCaller::Host).await })
+        })
+        .collect();
+    assert_eq!(
+        g.gate.settled_at(VIEW_SLOTS.get()).await,
+        VIEW_SLOTS.get(),
+        "two host views hold the lane"
+    );
+    for caller in [ViewCaller::Bounded, ViewCaller::Bounded, ViewCaller::Host] {
+        let refused = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            desk.body(shards[0], caller),
+        )
+        .await
+        .expect("a handoff is refused, not queued");
+        assert!(
+            matches!(refused, Err(ViewRefusal::Busy { shard_id, bound }) if shard_id == shards[0] && bound == VIEW_SLOTS),
+            "{caller:?}: {refused:?}"
+        );
+    }
+    assert_eq!(g.gate.accepts.load(Ordering::SeqCst), VIEW_SLOTS.get());
+    g.gate.release();
+    for view in views {
+        assert!(view.await.unwrap().is_err());
+    }
 }
 
 /// Views hold at most [`VIEW_SLOTS`] of the fetch client, whoever asks:

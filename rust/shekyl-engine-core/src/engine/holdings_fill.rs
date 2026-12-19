@@ -33,7 +33,7 @@
 //! shard the node has already discarded answers `archived` (`SB-Q2`), and
 //! its frame then comes through the node's handoff, `shard_show` (§6.5.4,
 //! `WSS-Q9`, `SL-D18`): the node fetches it from a holder. That read is
-//! bounded by the node's whole fetch budget
+//! bounded by the node's whole fetch budget and the reply's way back
 //! ([`SHARD_SHOW_WAIT`]), not by the fill's per-read bound, and the frame is
 //! checked against the persona scan's seal like a built one. A refusal of
 //! the handoff is the node's typed answer ([`FillFailure::Handoff`]).

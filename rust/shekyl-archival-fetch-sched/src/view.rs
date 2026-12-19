@@ -43,7 +43,10 @@
 //! [`VIEW_SLOTS`] lane slots before it reads, so views never hold more of
 //! the fetch client than that: the client is sized to the bundle
 //! producer's reads plus this lane, and a producer read never waits
-//! behind a view.
+//! behind a view. A view waits for its slot. A handoff ([`ViewDesk::body`])
+//! does not: its caller counts the fetch's whole budget from the moment it
+//! asks, so one with no slot free is refused ([`ViewRefusal::Busy`]) and
+//! asks again.
 //!
 //! A view fetch is a real fetch — the point of the surface is that it
 //! generates shard-fetch traffic — so the body streams through a
@@ -92,6 +95,9 @@ pub const VIEW_SLOTS: NonZeroUsize = match NonZeroUsize::new(2) {
     Some(slots) => slots,
     None => panic!("the view lane has a slot"),
 };
+
+/// The flights every bounded caller together may have open (IG-Q90).
+const BOUNDED_FLIGHTS: NonZeroUsize = NonZeroUsize::MIN;
 
 /// Who asks for a view (`RPC_CHANNEL.md` §6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,11 +148,15 @@ pub enum ViewRefusal {
     /// entropy. This daemon's fault, not the shard's.
     #[error("the daemon could not form the request: {0}")]
     Local(#[source] ReadFailure),
-    /// A bounded caller would open a flight while another bounded
-    /// caller's holds the permit. Nothing was fetched or queued; a cached
-    /// view or a flight in the air would have answered.
-    #[error("another bounded caller's view of a shard is being fetched")]
-    Busy { shard_id: ShardId },
+    /// The fetch this call needs would be one more than may run at once:
+    /// `bound` of them are running. For a bounded caller that is the one
+    /// permit (IG-Q90); for a handoff, whoever asks, the lane's
+    /// [`VIEW_SLOTS`]. Nothing was fetched or queued.
+    #[error("the shard fetches running have reached the bound of {bound}")]
+    Busy {
+        shard_id: ShardId,
+        bound: NonZeroUsize,
+    },
 }
 
 /// A view kept for a closed shard, and what it was keyed on.
@@ -219,7 +229,7 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         Self {
             scheduler,
             budget,
-            bounded: Semaphore::new(1),
+            bounded: Semaphore::new(BOUNDED_FLIGHTS.get()),
             lane: Semaphore::new(VIEW_SLOTS.get()),
             cache: Mutex::new(HashMap::new()),
             flights: Arc::new(Mutex::new(HashMap::new())),
@@ -333,7 +343,8 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
     ///
     /// [`ViewRefusal`], as [`Self::view`]: the shard is open or not final,
     /// nobody holds it, no holder served it, the daemon could not form the
-    /// request, or (a bounded `caller` only) the bounded permit is out.
+    /// request, or no more fetches may run now: the bounded permit is out
+    /// (a bounded `caller` only), or the lane has no slot free.
     pub async fn body(
         &self,
         shard_id: ShardId,
@@ -371,7 +382,8 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
     }
 
     /// Take the permit and a lane slot, then read the shard into `sink`.
-    /// Called once a closed, final shard has to be fetched.
+    /// Called once a closed, final shard has to be fetched. A view waits
+    /// for the slot; a handoff takes one that is free or is refused.
     async fn fetch(
         &self,
         shard_id: ShardId,
@@ -381,17 +393,24 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
     ) -> Result<Read, ViewRefusal> {
         let _permit = match caller {
             ViewCaller::Host => None,
-            ViewCaller::Bounded => Some(
-                self.bounded
-                    .try_acquire()
-                    .map_err(|_| ViewRefusal::Busy { shard_id })?,
-            ),
+            ViewCaller::Bounded => {
+                Some(self.bounded.try_acquire().map_err(|_| ViewRefusal::Busy {
+                    shard_id,
+                    bound: BOUNDED_FLIGHTS,
+                })?)
+            }
         };
-        let _slot = self
-            .lane
-            .acquire()
-            .await
-            .expect("the view lane is never closed");
+        let _slot = match lane {
+            Lane::View => self
+                .lane
+                .acquire()
+                .await
+                .expect("the view lane is never closed"),
+            Lane::Handoff => self.lane.try_acquire().map_err(|_| ViewRefusal::Busy {
+                shard_id,
+                bound: VIEW_SLOTS,
+            })?,
+        };
         match self.scheduler.read(shard_id, sink, self.budget).await {
             Ok(read) => Ok(read),
             Err(ReadFailure::Exhausted { attempts }) => {

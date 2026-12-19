@@ -18,6 +18,7 @@
 //! refused one is [`ShardViewRefusal::Busy`].
 
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
@@ -47,10 +48,13 @@ pub enum ShardViewRefusal {
     /// vocabulary is the wire crate's, shared by every method that fetches
     /// a shard (`SL-D18`), and it has no field for who was dialled.
     Shard(ShardRefusal),
-    /// A bounded caller would open a flight while another bounded
-    /// caller's holds the one permit (IG-Q90). Nothing was fetched or
-    /// queued.
-    Busy { shard_id: ShardId },
+    /// `bound` shard fetches may run at once for this call and `bound`
+    /// are running: the bounded callers' one (IG-Q90), or the view lane's
+    /// slots for a handoff. Nothing was fetched or queued.
+    Busy {
+        shard_id: ShardId,
+        bound: NonZeroUsize,
+    },
     /// The facts source itself failed; answered as the facts fault it is.
     Fault(FactsFault),
 }
@@ -198,20 +202,20 @@ fn refuse(refusal: &ShardViewRefusal) -> RpcFault {
             ErrorClass::RefusedByMethod,
             refusal.diagnostic(),
         )),
-        ShardViewRefusal::Busy { shard_id } => RpcFault::Refused(RpcError::new(
+        ShardViewRefusal::Busy { shard_id, bound } => RpcFault::Refused(RpcError::new(
             ErrorClass::OverResourceBound,
             Diagnostic::new(
                 crate::methods::codes::BOUND_SHARD,
                 format!(
-                    "a bounded connection may have one shard fetch in flight, and one is; \
+                    "the shard fetches running have reached this request's bound of {bound}; \
                      shard {} was not fetched",
                     shard_id.to_raw()
                 ),
             )
             .param("id", shard_id.to_raw().to_string())
-            // IG-Q79: one flight in total; this asked for a second.
-            .param("bound", "1")
-            .param("asked", "2"),
+            // IG-Q79: the flights already running; this asked for one more.
+            .param("bound", bound.to_string())
+            .param("asked", bound.saturating_add(1).to_string()),
         )),
         ShardViewRefusal::Fault(fault) => RpcFault::Facts(*fault),
     }
@@ -395,19 +399,24 @@ mod tests {
                 .into_error();
             assert_eq!(shown, error, "{refusal:?}");
         }
-        // The bounded permit's refusal is a bound, not the method's.
-        let facts = Scripted(Err(ShardViewRefusal::Busy {
-            shard_id: ShardId::from_raw(3),
-        }));
-        let error = shard_fetch(&facts, shard(3), true)
-            .await
-            .unwrap_err()
-            .into_error();
-        assert_eq!(error.class, ErrorClass::OverResourceBound);
-        assert_eq!(error.diagnostic.code, crate::methods::codes::BOUND_SHARD);
-        assert_eq!(error.diagnostic.parameter["id"], "3");
-        assert_eq!(error.diagnostic.parameter["bound"], "1");
-        assert_eq!(error.diagnostic.parameter["asked"], "2");
+        // A fetch over a bound is the bound's refusal, not the method's,
+        // and names the bound it met: the bounded callers' one, or the
+        // node's two.
+        for (bound, asked) in [(1, "2"), (2, "3")] {
+            let facts = Scripted(Err(ShardViewRefusal::Busy {
+                shard_id: ShardId::from_raw(3),
+                bound: NonZeroUsize::new(bound).unwrap(),
+            }));
+            let error = shard_show(&facts, shard(3), true)
+                .await
+                .unwrap_err()
+                .into_error();
+            assert_eq!(error.class, ErrorClass::OverResourceBound);
+            assert_eq!(error.diagnostic.code, crate::methods::codes::BOUND_SHARD);
+            assert_eq!(error.diagnostic.parameter["id"], "3");
+            assert_eq!(error.diagnostic.parameter["bound"], bound.to_string());
+            assert_eq!(error.diagnostic.parameter["asked"], asked);
+        }
     }
 
     /// The body crosses as the frame's bytes under the shard asked for.

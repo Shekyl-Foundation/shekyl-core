@@ -2213,10 +2213,11 @@ components:
                                           shard through). Not transient
           -29537 SHARD_VIEW_BUSY          get_shard_view, and stake for a
                                           shard its node had discarded: the
-                                          daemon fetches
-                                          one shard at a time for bounded
-                                          callers and was already fetching
-                                          one (bound.shard); a view it
+                                          daemon was
+                                          already running as many shard
+                                          fetches as it may, one for
+                                          bounded callers and two in all
+                                          (bound.shard); a view it
                                           already held would have answered.
                                           Transient — retry shortly
           -29538 STAKE_SCAN_BEHIND        stake: the persona scan has not

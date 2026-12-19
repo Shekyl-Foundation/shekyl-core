@@ -22,7 +22,7 @@
 //! (`shard.unavailable`, `-29535`), this daemon does not serve
 //! views to this wallet at all (`shard.tor-off`, or
 //! the call outside the wallet's grant: `-29536`), and the daemon is
-//! already fetching one for a bounded caller (`bound.shard`, `-29537`).
+//! already running as many fetches as it may (`bound.shard`, `-29537`).
 //! The refusal is read by its class and its typed body
 //! ([`ShardRefusal::read`]), never its message. `stake`'s handoff
 //! (`shard_show`, SL-D18) refuses with the same body and takes the same

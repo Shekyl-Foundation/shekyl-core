@@ -94,7 +94,7 @@ pub(crate) fn seat(
 }
 
 /// The budget each `shard_fetch` and `shard_show` fetch runs under. A
-/// caller of `shard_show` waits for all of it
+/// caller of `shard_show` waits for all of it, and for the reply
 /// ([`shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT`]).
 pub(crate) const VIEW_BUDGET: NeedBudget = NeedBudget::DEFAULT;
 

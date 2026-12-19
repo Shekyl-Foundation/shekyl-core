@@ -50,7 +50,7 @@ The table has 26 build items. Three concern claim and release consensus rules. A
 | New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
 | No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
-| A pending-post schema bump (rule 142) and a wallet-RPC contract bump for the wallet rows above. The handoff took pending-post v19 and wallet RPC 0.43.0, so these are further bumps | SL-D11, SL-D16 | Wallet lane | The wallet rows above |
+| A pending-post schema bump (rule 142) and a wallet-RPC contract bump for the wallet rows above. The handoff took pending-post v19 and wallet RPC 0.44.0, so these are further bumps | SL-D11, SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Delete `FixtureStake::MarketBond` (rule 15) | SL-D15 | Wallet lane | The real path serving its claim |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |

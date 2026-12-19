@@ -29,14 +29,17 @@ use crate::kinds::Height;
 /// daemon is still allowed to finish. Three holders, three fetches each
 /// (the first, one stall redial, one fresh anchor after a first 400), each
 /// at most 720 s (60 s to connect, 30 s to send the request, 30 s for the
-/// reply's head, 600 s for the body): 9 × 720 s = 108 minutes.
+/// reply's head, 600 s for the body): 9 × 720 s = 108 minutes. Then the
+/// reply's way back, given the 600 s a holder is given for the same body: a
+/// wallet may reach its node over Tor too. 118 minutes in all.
 ///
 /// The figures are the fetch scheduler's `NeedBudget::DEFAULT` and the
 /// fetch client's `Timeouts::DEFAULT`, which this crate may not reach
 /// (`check_p_fetch_dep_cut.py`); `shekyl-node`, which sees all three,
-/// holds this value equal to their product. The wait for one of the view
-/// lane's slots comes before the budget and is not in it.
-pub const SHARD_SHOW_WAIT: Duration = Duration::from_secs(9 * 720);
+/// holds this value equal to them. Nothing else is waited for: a handoff
+/// with no fetch slot free is refused at once ([`codes::BOUND`]), and the
+/// channel sets no limit of its own on an answer the node owes.
+pub const SHARD_SHOW_WAIT: Duration = Duration::from_secs(9 * 720 + 600);
 
 /// The dotted codes (`INPUT_GRAMMAR.md` IG-Q86).
 pub mod codes {
@@ -52,8 +55,11 @@ pub mod codes {
     /// This node runs with Tor off and has no client to fetch a shard
     /// through (IG-Q90).
     pub const TOR_OFF: &str = "shard.tor-off";
-    /// The bounded callers' one shard fetch is in flight (IG-Q90), under
-    /// class `OverResourceBound`: a bound, not one of the shard's states.
+    /// As many shard fetches are running as may run at once for this
+    /// call, under class `OverResourceBound`: a bound, not one of the
+    /// shard's states. For a bounded caller that is one (IG-Q90); for a
+    /// handoff, whoever asks, the node's two. The `bound` parameter says
+    /// which.
     pub const BOUND: &str = "bound.shard";
 }
 
