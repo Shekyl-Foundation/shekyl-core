@@ -57,7 +57,7 @@ The table has 27 staking items and the wallet's six ownership packages. Three co
 | New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
 | No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
-| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: the request side (SL-D9, SL-D10, SL-D12, SL-D16, SL-D17), then gather-then-fund (SL-D11). The handoff took v19, so these are v20 and v21 | SL-D11, SL-D17; two bumps ruled 2026-12-19 | Wallet lane | Each lands with its change |
+| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: the request side (SL-D9, SL-D10, SL-D12, SL-D16, SL-D17), then gather-then-fund (SL-D11). Each takes the next version after `dev`'s when it lands | SL-D11, SL-D17; a bump for each, ruled 2026-12-19 | Wallet lane | Each lands with its change |
 | A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Delete `FixtureStake::MarketBond` (rule 15) | SL-D15 | Wallet lane | The real path serving its claim |
