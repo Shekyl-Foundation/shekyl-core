@@ -369,12 +369,17 @@ impl World {
         self.seated_counts(&self.holdings)
     }
 
+    /// A bonded seat can answer requests once its initial fetch completes.
+    pub(crate) fn fetch_complete(&self, actor: usize, shard: usize) -> bool {
+        self.inflight[actor][shard] == 0
+    }
+
     /// Settlement can observe a subset of the physically serving roster.
     pub(crate) fn seated_counts(&self, roster: &[Vec<bool>]) -> Vec<usize> {
         let mut r = vec![0usize; self.shards.len()];
         for (a, held) in roster.iter().enumerate() {
             for (s, &h) in held.iter().enumerate() {
-                if h && self.inflight[a][s] == 0 {
+                if h && self.fetch_complete(a, s) {
                     r[s] += 1;
                 }
             }

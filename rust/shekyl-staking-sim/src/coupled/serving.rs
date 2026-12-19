@@ -32,7 +32,7 @@ pub(super) enum Mode {
 #[derive(Clone, Copy)]
 struct Profile {
     issued: f64,
-    // Fractions with zero, one or two issues. Remaining mass earns pay.
+    // Fractions with zero, one or two issues. Remaining mass is observed.
     short: [f64; COUNTED_DRAWS],
 }
 
@@ -153,6 +153,8 @@ struct Totals {
     pairs: usize,
     unpaid: usize,
     issued: f64,
+    unavailable: usize,
+    completed: f64,
     expected_unpaid: f64,
     projected_pairs: u64,
     expected_issued: f64,
@@ -242,24 +244,28 @@ impl Service {
             return evaluate(world, rp, 0.);
         }
         let (pairs, profile) = self.profile(seats);
-        if record {
-            let t = &mut self.totals;
-            t.projected_pairs += pairs;
-            t.pairs += seats;
-            t.expected_issued += profile.issued * seats as f64;
-            t.expected_unpaid += profile.short.iter().sum::<f64>() * seats as f64;
-        }
+        let mut unavailable = 0;
+        let mut completed = 0.;
         let mut unpaid = 0;
         let mut issued = 0.;
         let mut observed = world.holdings.clone();
         let mut charges = vec![0.; observed.len()];
-        for (row, cost) in observed.iter_mut().zip(&mut charges) {
-            for held in row.iter_mut().filter(|held| **held) {
+        for (a, (row, cost)) in observed.iter_mut().zip(&mut charges).enumerate() {
+            for (s, held) in row.iter_mut().enumerate().filter(|(_, held)| **held) {
+                // Always draw for a bonded pair. Fetch delay affects its
+                // response, never the demand or the next pair's draw.
                 let (n, reads) = profile.sample(self.rng.unit());
-                *held = served(n);
-                *cost += (reads + f64::from(self.organic)) * self.prices.read();
-                unpaid += usize::from(!*held);
                 issued += reads;
+                let available = world.fetch_complete(a, s);
+                *held = available && served(n);
+                unpaid += usize::from(!*held);
+                if available {
+                    let responses = reads + f64::from(self.organic);
+                    completed += responses;
+                    *cost += responses * self.prices.read();
+                } else {
+                    unavailable += 1;
+                }
             }
         }
         let mut eval = evaluate_production(world, rp, Some(&observed));
@@ -267,10 +273,19 @@ impl Service {
             eval.egress_by_actor = Some(charges);
         }
         if record {
-            self.totals.unpaid += unpaid;
-            self.totals.issued += issued;
-            self.totals
-                .unpaid_fraction_by_epoch
+            let t = &mut self.totals;
+            t.projected_pairs += pairs;
+            t.pairs += seats;
+            t.expected_issued += profile.issued * seats as f64;
+            // Short and still fetching can coincide. Only seated pairs
+            // can add a further unpaid seat due to a short draw.
+            t.expected_unpaid += unavailable as f64
+                + profile.short.iter().sum::<f64>() * (seats - unavailable) as f64;
+            t.unavailable += unavailable;
+            t.completed += completed;
+            t.unpaid += unpaid;
+            t.issued += issued;
+            t.unpaid_fraction_by_epoch
                 .push(Some(unpaid as f64 / seats as f64));
         }
         eval
@@ -282,7 +297,13 @@ impl Service {
             return None;
         }
         let issued = t.issued / t.pairs as f64;
-        let reads = issued + f64::from(self.organic);
+        let demand = issued + f64::from(self.organic);
+        let completed = t.completed / t.pairs as f64;
+        let billed = match self.mode {
+            Mode::Issued => completed,
+            // Reproduce the historical fixed allowance even during backfill.
+            Mode::Counted => COUNTED_DRAWS as f64,
+        };
         Some(Report {
             mean_projected_drawable_pairs: t.projected_pairs as f64
                 / t.unpaid_fraction_by_epoch.len() as f64,
@@ -293,8 +314,10 @@ impl Service {
             unpaid_fraction: t.unpaid as f64 / t.pairs as f64,
             sampled_pair_epochs: t.pairs,
             unpaid_pair_epochs: t.unpaid,
-            operating_skl_per_pair_epoch: self.prices.storage() + self.prices.read() * reads,
-            capacity: [1, 10, 32, MAX_HOLDINGS_SHARDS].map(|shards| Load::new(shards, reads)),
+            unavailable_pair_epochs: t.unavailable,
+            completed_responses_per_pair: completed,
+            operating_skl_per_pair_epoch: self.prices.storage() + self.prices.read() * billed,
+            capacity: [1, 10, 32, MAX_HOLDINGS_SHARDS].map(|shards| Load::new(shards, demand)),
         })
     }
 }
@@ -322,6 +345,8 @@ pub(super) struct Report {
     unpaid_fraction: f64,
     sampled_pair_epochs: usize,
     unpaid_pair_epochs: usize,
+    unavailable_pair_epochs: usize,
+    completed_responses_per_pair: f64,
     pub operating_skl_per_pair_epoch: f64,
     capacity: [Load; 4],
 }
@@ -408,8 +433,7 @@ mod tests {
         assert_eq!(total, 8. * p.issued);
     }
 
-    #[test]
-    fn a_short_pair_pays_for_its_reads_without_losing_its_bonded_seat() {
+    fn bonded_market(holders: usize) -> (World, RewardParams) {
         use crate::market_bond::{IndexedBonds, MarketBond};
         use crate::market_entry::{EntryPolicy, Timing, Wallet};
         use crate::model::{Actor, Shard};
@@ -420,8 +444,10 @@ mod tests {
             is_whale: false,
             reservation: 0.,
         };
-        let mut world = World::new(vec![Shard::new(0.)], vec![actor]);
-        world.holdings[0][0] = true;
+        let mut world = World::new(vec![Shard::new(0.)], vec![actor; holders]);
+        for row in &mut world.holdings {
+            row[0] = true;
+        }
         world.wallet = Some(Wallet::new(
             vec![Some(1)],
             EntryPolicy::ServedPlusNew,
@@ -433,7 +459,6 @@ mod tests {
             &world.holdings,
             1,
         ));
-        let mut ap = crate::scenarios::baseline().agent_params();
         let rp = RewardParams {
             budget: 1.,
             cap: 8.,
@@ -442,6 +467,82 @@ mod tests {
             curve_impl: CurveImpl::Integer,
             arm: RewardArm::Production,
         };
+        (world, rp)
+    }
+
+    #[test]
+    fn fetching_seats_stay_drawable_but_only_completed_responses_cost_egress() {
+        let (mut world, rp) = bonded_market(2);
+        world.inflight[0][0] = 2;
+        let mut ap = crate::scenarios::baseline().agent_params();
+        let prices = Prices::new(0.081);
+        let mut service = Service::new(Mode::Issued, 1, prices, 100., 4);
+        service.cache.insert(200, Profile::CONTROL);
+
+        let mut eval = service.settle(&world, &rp, &mut ap, true);
+        assert_eq!(eval.r, [2]);
+        assert_eq!(eval.rewards, [0., 1.]);
+        assert_eq!(
+            eval.egress_by_actor.as_deref().unwrap(),
+            &[0., 4. * prices.read()]
+        );
+        eval.close_market_prices(&mut world);
+        assert_eq!(world.wallet.as_ref().unwrap().served, [Some(1)]);
+        let report = service.report().unwrap();
+        assert_eq!(report.mean_projected_drawable_pairs, 200.);
+        assert_eq!(report.issued_per_pair, 3.);
+        assert_eq!(report.unpaid_fraction, 0.5);
+        assert_eq!(report.projected_unpaid_fraction, 0.5);
+        assert_eq!(
+            report.operating_skl_per_pair_epoch,
+            prices.storage() + 2. * prices.read()
+        );
+        assert_eq!(
+            report.capacity[0].payload_bytes,
+            4. * SHARD_LENGTH.to_raw() as f64
+        );
+
+        // During the second fetch epoch both seats draw short. Count the
+        // unavailable seat only once, and charge the seated one for two
+        // challenge responses and one organic fetch.
+        world.advance_epoch(0.);
+        service.cache.insert(
+            200,
+            Profile {
+                issued: 2.,
+                short: [0., 0., 1.],
+            },
+        );
+        let eval = service.settle(&world, &rp, &mut ap, true);
+        assert_eq!(
+            eval.egress_by_actor.as_deref().unwrap(),
+            &[0., 3. * prices.read()]
+        );
+        assert_eq!(eval.rewards, [0., 0.]);
+
+        world.advance_epoch(0.);
+        service.cache.insert(200, Profile::CONTROL);
+        let eval = service.settle(&world, &rp, &mut ap, true);
+        assert_eq!(
+            eval.egress_by_actor.as_deref().unwrap(),
+            &[4. * prices.read(); 2]
+        );
+        assert_eq!(eval.rewards, [0.5, 0.5]);
+        let report = service.report().unwrap();
+        assert_eq!(
+            report.unpaid_fraction_by_epoch,
+            [Some(0.5), Some(1.), Some(0.)]
+        );
+        assert_eq!(report.projected_unpaid_fraction, 0.5);
+        assert_eq!(report.unpaid_pair_epochs, 3);
+        assert_eq!(report.unavailable_pair_epochs, 2);
+        assert_eq!(report.completed_responses_per_pair, 15. / 6.);
+    }
+
+    #[test]
+    fn a_short_pair_pays_for_its_reads_without_losing_its_bonded_seat() {
+        let (mut world, rp) = bonded_market(1);
+        let mut ap = crate::scenarios::baseline().agent_params();
         let prices = Prices::new(0.081);
         let mut service = Service::new(Mode::Issued, 1, prices, 100., 4);
         assert!(service.report().is_none());

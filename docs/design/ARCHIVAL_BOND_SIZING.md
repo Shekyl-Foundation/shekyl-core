@@ -265,10 +265,11 @@ transfer failures. Use the [packed replay, §5.41](ECONOMICS_SIM_PRODUCTION_REBA
 for section bytes and actual issuance on a given seed.
 
 A separate seeded stream samples those three buckets and the observed
-remainder for each held pair. Zero yields no row. One and two cost one
-and two responses but give no pay or miss. Observed pairs pass all
-counted challenges and pay for their conditional mean reads, including
-extras. This smooths cost variance among observed pairs. Recompute served
+remainder for each held pair. Zero yields no row. One and two give
+no pay or miss. A holder with the shard ready answers every request.
+For three or more issues it passes the counted challenges and pays for
+its conditional mean reads, including extras. This smooths cost variance
+among observed pairs. Recompute served
 counts and the work split before allocating the purse and updating wallet
 counts and indexed prices. The bonded seat remains in coverage. The
 outage diagnostic skips unobserved epochs. Entry forecasts the previous
@@ -276,6 +277,24 @@ close's mean load (one projected sample seat at cold start). Exits use
 each actor's realized charge. The report gives pair-weighted means over
 the last 24 epochs and the sampled unpaid fraction at each close. An empty
 roster has no rate.
+
+**Two-epoch fetch correction, 2026-12-19.** While fetching its shard,
+a seat remains bonded and drawable. It incurs storage and capital carry,
+completes no challenge or organic responses, and earns no pay. Count it
+once among unpaid seats even if it also draws short. Report unavailable
+pair-epochs and completed responses per pair separately. Capacity sizes
+the worker for all requests. The issued arm charges egress on completed
+responses. The counted control preserves the historical fixed three-read
+allowance for every bond.
+
+The predicted increase in unpaid pairs and drop in egress cost held
+against `e92aa527ca`. In the six two-epoch fetch comparisons at the
+year-10 reference below (1/16, zero organic fetches, rolling entry),
+unpaid pairs rose from 0.455–0.511% to 1.383–1.643%. Operating costs
+fell from 0.09403–0.09406 to 0.09295–0.09319 SKL per pair-epoch.
+The population stayed the same. The counted control retained its costs
+and returns. Both arms reproduced every shared field across the 36
+immediate-service readings apiece.
 
 **Results, 2026-12-18.** From the Rust workspace build the release staking
 sim. Run `shekyl-staking-sim --coupled A-honest inherited as-built 10 32 0.0625`

@@ -57,7 +57,7 @@ fn copies(world: &World, group: usize, offline: &[bool]) -> Vec<usize> {
             if seats
                 .iter()
                 .enumerate()
-                .any(|(i, h)| h[s] && world.inflight[op * group + i][s] == 0)
+                .any(|(i, h)| h[s] && world.fetch_complete(op * group + i, s))
             {
                 *count += 1;
             }

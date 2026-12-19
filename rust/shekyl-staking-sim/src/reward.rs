@@ -324,9 +324,8 @@ pub(crate) fn evaluate_production(
     let earning_shards = |a: usize| {
         roster[a]
             .iter()
-            .zip(&world.inflight[a])
             .enumerate()
-            .filter(|(_, (&held, &delay))| held && delay == 0)
+            .filter(move |&(s, &held)| held && world.fetch_complete(a, s))
             .map(|(s, _)| (s, seat_work[s]))
     };
     let raw_work: Vec<u64> = (0..n)
