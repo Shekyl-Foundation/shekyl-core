@@ -16,9 +16,9 @@ use tokio::sync::oneshot;
 
 use super::{line, LocalFault, LocalRpc, LocalTarget};
 
-/// The call's own bound, far past every wait here: what ends a call in
-/// these tests is the cancel.
-const BOUND: Duration = Duration::from_secs(600);
+/// The call's own bound, past every wait here: what ends a call in these
+/// tests is the cancel. A call no cancel ends holds its test this long.
+const BOUND: Duration = Duration::from_secs(30);
 /// How long a step that is coming may take.
 const SOON: Duration = Duration::from_secs(5);
 
@@ -133,6 +133,9 @@ async fn a_call_cancelled_before_it_is_sent_sends_nothing() {
     let dir = tempfile::tempdir().expect("a directory");
     let target = target_in(&dir);
     let mut listener = listen(&target);
+    // One accept for the whole test: a pipe's listener that stops waiting
+    // has no pipe left to dial.
+    let mut accepting = std::pin::pin!(accept(&mut listener));
 
     let (waiter, before_the_dial) = line::Line::new();
     drop(waiter);
@@ -146,7 +149,7 @@ async fn a_call_cancelled_before_it_is_sent_sends_nothing() {
         "{outcome:?}"
     );
     assert!(
-        tokio::time::timeout(Duration::from_millis(200), accept(&mut listener))
+        tokio::time::timeout(Duration::from_millis(200), accepting.as_mut())
             .await
             .is_err(),
         "a cancelled call dialled"
@@ -165,7 +168,7 @@ async fn a_call_cancelled_before_it_is_sent_sends_nothing() {
         matches!(outcome, Err(LocalFault::Unreachable(_))),
         "{outcome:?}"
     );
-    let mut connection = tokio::time::timeout(SOON, accept(&mut listener))
+    let mut connection = tokio::time::timeout(SOON, accepting)
         .await
         .expect("the dial arrived");
     let mut got = [0u8; 16];
