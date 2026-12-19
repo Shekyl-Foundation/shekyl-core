@@ -110,21 +110,21 @@ where
     /// transport named below: its caller holds whatever counts the
     /// connection (a pool's permit) across the whole call.
     ///
-    /// The end is the record stream's close record. The node holds a
-    /// session until it has answered the message in flight: it reads
-    /// nothing more until then (`OneMessage`), so it sees the close only
-    /// after its answer, which is read here and discarded. The transport
-    /// is not half-closed after the record: through Tor that would end the
-    /// stream both ways before the node's answer.
+    /// The end is the record stream's close record. The node sees it while
+    /// it answers. A call its method marks as ending with its caller is
+    /// dropped there, and the node closes. Any other call runs to its end,
+    /// and the node holds the session until it has answered; that answer is
+    /// read here and discarded. The transport is not half-closed after the
+    /// record: through Tor that would end the stream both ways before the
+    /// node's answer.
     ///
     /// A stream that has failed (the node's own fault, a stall, its idle)
     /// cannot send the record. The transport's writing side is ended
-    /// instead ([`EndWrites`]), which the node reads as the close, again
-    /// once it has answered. A proxy with no half-close then ends the
-    /// stream both ways, and a transport that cannot end one side is
-    /// dropped: on those two, a failed stream's connection ends here while
-    /// the node may still be answering. That is the transport's limit, and
-    /// no timer of the wallet's.
+    /// instead ([`EndWrites`]), which the node reads as the close. A proxy
+    /// with no half-close then ends the stream both ways, and a transport
+    /// that cannot end one side is dropped: on those two, a failed stream's
+    /// connection ends here while the node may still be answering. That is
+    /// the transport's limit, and no timer of the wallet's.
     ///
     /// The read is the raw transport's, with no stall or idle limit of the
     /// record stream's, so no client timer ends it. It ends at the node's
