@@ -260,7 +260,7 @@ pub(crate) mod drain_dispatch;
 // WI-RPC-5: the **public** drain façade over the CB-3 dispatch seam — one
 // embedder-callable `drain_to_principal(payment)` with no slot / fee /
 // destination parameters (type-level active-persona restriction; the
-// canonical P-lane floor fee and the SP-R0 witness are quoted/minted
+// canonical P-lane fee and the SP-R0 witness are quoted/minted
 // internally). The wallet-RPC `drain` handler is the production caller.
 pub(crate) mod drain_facade;
 // F-D1 projection / drain trust boundary (`ARCHIVAL_FIREWALL_GATE6.md`
@@ -355,7 +355,7 @@ pub mod message_signing;
 pub mod network;
 pub mod output_selector;
 pub(crate) mod ownership;
-// The `P` lane's fees: the floor rate on a transaction's own weight and each
+// The `P` lane's fees: one tier's rate on a transaction's own weight and each
 // leg's weight from its shape (bond post, claim, drain, exit, the funding).
 pub(crate) mod p_lane_fee;
 pub mod payment_requests;

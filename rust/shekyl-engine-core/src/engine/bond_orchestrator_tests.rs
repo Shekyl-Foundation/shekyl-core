@@ -894,7 +894,7 @@ async fn a_tree_that_cannot_be_read_is_a_fault_not_an_unsynced_wallet() {
 /// The P-lane bond fee obeys the SAME ceiling the send path obeys.
 ///
 /// Until 2026-08-17 this was the one production `get_fee_estimates`
-/// consumer that read `economy` straight off the raw snapshot, so a
+/// consumer that read a rate straight off the raw snapshot, so a
 /// daemon quoting an absurd rate had its number charged to persona
 /// working capital — a lane with no user-facing fee control, hence
 /// nobody positioned to notice. The oracle is the refusal CLASS, not
@@ -926,7 +926,7 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
         ValidatedFeeEstimates::try_new(honest).expect("an honest band"),
     );
 
-    // Economy itself over the absolute cap: refused as a REFUSAL, not
+    // Every tier over the absolute cap: refused as a REFUSAL, not
     // as a query failure. This is the vector the bypass paid. The cap
     // is the derived genesis-era maximum (a 200k literal here became an
     // HONEST young-chain rate once the cap was re-provisioned — fixtures
@@ -937,11 +937,11 @@ fn bond_fee_refuses_what_the_send_path_refuses() {
         Err(StakeError::FeeUnreasonable(CeilingViolation::AboveAbsoluteCap { rate })) => {
             assert_eq!(rate, cap + 1);
         }
-        other => panic!("a gouging economy tier must be refused by class, got: {other:?}"),
+        other => panic!("a gouging rate must be refused by class, got: {other:?}"),
     }
 
     // An inverted band is refused here for the same reason it is on the
-    // send path, even though only `economy` is read.
+    // send path, even though only one tier is read.
     match bond_fee_estimates(snapshot(50, 20, 100)) {
         Err(StakeError::FeeUnreasonable(CeilingViolation::NonMonotonic { .. })) => {}
         other => panic!("bond must not be more permissive than send: {other:?}"),

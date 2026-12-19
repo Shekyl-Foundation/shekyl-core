@@ -694,7 +694,7 @@ caller chose.
 ### The floor and the window
 
 - **Value gate:** the claim's reward covers **its own fee at the current
-  rate** (ruled 2026-11-28). The fee is the `P`-lane floor rate on the
+  rate** (ruled 2026-11-28). The fee is the standard rate on the
   claim's own weight, priced from the claim's shape before anything is
   proved, so each claim is proved once (Rick, 2026-11-28). The
   orchestrator sizes the kept epochs, reads the emission input they

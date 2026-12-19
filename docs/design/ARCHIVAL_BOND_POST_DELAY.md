@@ -495,13 +495,12 @@ built:**
   a post never sent. `in_flight` shows it for both. A sent post is not
   waiting, and a further attempt does not record a reason on it.
 
-**Privacy dependency on PR A.** The automatic drain's timing is safe only
-if a drain is indistinguishable from an ordinary transfer. It is not yet:
-every `P`-lane spend pays the fee over the `P`-lane weight ceiling
-(`p_lane_floor_fee`), which marks it. PR A (the fee on each transaction's
-own weight, `CEN_I4_INPUT_CAP_DERIVATION.md`'s P-lane fee ruling,
-2026-11-23) removes that mark. This slice lands ahead of PR A, so until PR
-A lands an ended plan's drain is recognisable by its fee.
+**Privacy dependency on the fee.** The automatic drain's timing is safe
+only if its fee does not tell a drain from an ordinary transfer. It does
+not: a drain pays the standard tier's rate on its own weight, which is what
+an ordinary send of its shape pays by default (`P_LANE_TIER`,
+`engine/p_lane_fee.rs`; [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
+§4).
 
 ### 3.7 The `stake_in` fee gate — RULED 2026-11-27 and 2026-11-28 (Rick); built with PR A; on `stake` since 2026-12-09 (`stake_in` REJECTED, `SINGLE_STAKE_ENTRY.md` SV-Q1)
 
@@ -514,7 +513,7 @@ pays for a funding transfer and then for its drain, and gets nothing.
   which skews the cover distribution; the cover design already guards
   against that.
 - **The amount required** is the cheapest bond, the bond post's fee at
-  today's floor, and the exit fee (`stake_requirement`; `stake_in_requirement` before 2026-12-09). The cheapest
+  today's standard rate, and the exit fee (`stake_requirement`; `stake_in_requirement` before 2026-12-09). The cheapest
   bond is one floor: a CompleteTree bond and a one-shard market bond both
   post it, and the CompleteTree input is the lighter. The post spends the
   one output `stake_in` creates. The post splits its change across the

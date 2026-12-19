@@ -266,7 +266,7 @@ where
     /// intent is the boundary's, minted from an earlier read; a divergence
     /// refuses in the pipeline rather than trusting the token), and the
     /// witness must name the very persona `p_slot` resolves to. Either way
-    /// the fee funds the tx from the swept `P` inputs: the `P`-lane floor fee
+    /// the fee funds the tx from the swept `P` inputs: the `P`-lane fee
     /// on the drain's own weight, priced from `fee_estimates` once the
     /// selection is known. The reserve gate
     /// ([`orchestrate_drain`]) refuses a live-persona drain that would spend
