@@ -38,7 +38,7 @@
 //!   the scenario boundary ([`whole_transactions`], DQ-2G).
 //!
 //! §1.9 discipline: `C` comes from the owners through
-//! [`fee_ladder::correction_factor_ratio`]. The floor formula's owner is
+//! [`crate::fee_ladder::correction_factor_ratio`]. The floor formula's owner is
 //! `shekyl_economics::relay_fee_floor`. The daemon's admission calls that
 //! owner.
 //!

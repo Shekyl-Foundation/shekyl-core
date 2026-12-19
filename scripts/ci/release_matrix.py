@@ -46,7 +46,7 @@ DIST_KEYS = {"target", "env", "binary_mode", "files"}
 NATIVE_KEYS = {"target", "env"}
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 PLACEHOLDERS = {
-    "prefix", "cc", "ar", "target_dir", "version_full", "release_name", "is_release",
+    "prefix", "cc", "ar", "target_dir", "version_full", "is_release",
     "macos_minimum", "macos_minimum_depends", "dlltool",
 }
 

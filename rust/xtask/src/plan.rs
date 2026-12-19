@@ -27,15 +27,15 @@ pub struct Plan {
     pub outputs: Vec<PathBuf>,
 }
 
-/// Where `{version_full}`, `{release_name}` and `{is_release}` come from.
+/// Where `{version_full}` and `{is_release}` come from.
 ///
-/// A bool cannot stand in for a version the plan has not read: [`Shown`]
-/// leaves the three placeholders as written.
+/// A bool cannot stand in for a version the plan has not read: [`VersionFill::Shown`]
+/// leaves the two placeholders as written.
 #[derive(Debug, Default)]
 pub enum VersionFill {
     /// The build's identity.
     Resolved(Identity),
-    /// Leave the three placeholders as written.
+    /// Leave the two placeholders as written.
     Shown,
     /// A placeholder that needs an identity is an error.
     #[default]
@@ -77,7 +77,7 @@ pub struct Fill {
     pub depends: Option<DependsEnv>,
     /// `{target_dir}` as an absolute path.
     pub target_dir: PathBuf,
-    /// `{version_full}`, `{release_name}`, `{is_release}`.
+    /// `{version_full}`, `{is_release}`.
     pub version: VersionFill,
     /// `{macos_minimum}`, `{macos_minimum_depends}`: the host's.
     pub macos: Option<MacosMinimum>,
@@ -240,7 +240,6 @@ fn resolve(key: &str, fill: &Fill, path_var: Option<&std::ffi::OsStr>) -> Result
             cfg!(windows),
         ),
         "version_full" => version_value(VersionKey::Full, fill)?,
-        "release_name" => version_value(VersionKey::ReleaseName, fill)?,
         "is_release" => version_value(VersionKey::IsRelease, fill)?,
         "macos_minimum" => macos()?.value.clone(),
         "macos_minimum_depends" => macos()?.depends_spelling.clone(),
@@ -262,11 +261,10 @@ fn resolve(key: &str, fill: &Fill, path_var: Option<&std::ffi::OsStr>) -> Result
 /// folder (the script's header says how).
 const DLLTOOL_WRAPPER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tools/dlltool-stable-names");
 
-/// One of the three version placeholders.
+/// One of the two version placeholders.
 #[derive(Clone, Copy)]
 enum VersionKey {
     Full,
-    ReleaseName,
     IsRelease,
 }
 
@@ -275,7 +273,6 @@ enum VersionKey {
 fn version_value(key: VersionKey, fill: &Fill) -> Result<String, String> {
     let placeholder = match key {
         VersionKey::Full => "{version_full}",
-        VersionKey::ReleaseName => "{release_name}",
         VersionKey::IsRelease => "{is_release}",
     };
     match &fill.version {
@@ -283,7 +280,6 @@ fn version_value(key: VersionKey, fill: &Fill) -> Result<String, String> {
         VersionFill::Absent => Err(format!("{placeholder} needs the build identity")),
         VersionFill::Resolved(identity) => Ok(match key {
             VersionKey::Full => identity.full.clone(),
-            VersionKey::ReleaseName => identity.release_name.clone(),
             VersionKey::IsRelease => if identity.is_release { "true" } else { "false" }.to_owned(),
         }),
     }
@@ -371,7 +367,6 @@ mod tests {
             target_dir: PathBuf::from("/r/rust/target"),
             version: VersionFill::Resolved(Identity {
                 full: "3.1.0-842d36361".to_owned(),
-                release_name: "Shekyl NG".to_owned(),
                 is_release: false,
             }),
             macos: Some(MacosMinimum {
@@ -493,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shown_version_leaves_the_three_placeholders() {
+    fn a_shown_version_leaves_the_two_placeholders() {
         let mut values = fill();
         values.version = VersionFill::Shown;
         let m = matrix();
@@ -510,7 +505,6 @@ mod tests {
                 .clone()
         };
         assert_eq!(get("SHEKYL_VERSION_FULL"), "{version_full}");
-        assert_eq!(get("SHEKYL_RELEASE_NAME"), "{release_name}");
         assert_eq!(get("SHEKYL_VERSION_IS_RELEASE"), "{is_release}");
     }
 

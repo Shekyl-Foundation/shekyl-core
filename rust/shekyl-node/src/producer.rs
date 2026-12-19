@@ -93,13 +93,18 @@ pub(crate) fn seat(
     ))
 }
 
-/// What `shard_fetch` reads: a view desk over the scheduler, or the Tor-off
-/// refusal when there is none (IG-Q90).
+/// The budget each `shard_fetch` and `shard_show` fetch runs under. A
+/// caller of `shard_show` waits for all of it, and for the reply
+/// ([`shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT`]).
+pub(crate) const VIEW_BUDGET: NeedBudget = NeedBudget::DEFAULT;
+
+/// What `shard_fetch` and `shard_show` read: a view desk over the
+/// scheduler, or the Tor-off refusal when there is none (IG-Q90).
 pub(crate) fn shard_view(scheduler: Option<&Arc<Scheduler>>) -> ShardViewHandle {
     match scheduler {
         Some(scheduler) => Arc::new(crate::shard_view::DeskViewFacts::new(ViewDesk::new(
             Arc::clone(scheduler),
-            NeedBudget::DEFAULT,
+            VIEW_BUDGET,
         ))),
         None => Arc::new(TorOff),
     }

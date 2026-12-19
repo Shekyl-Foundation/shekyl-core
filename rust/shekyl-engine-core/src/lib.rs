@@ -13,6 +13,7 @@ pub mod consensus_constants;
 pub mod engine;
 pub mod outbound_label;
 pub mod scan;
+pub mod wallet_rpc_limits;
 
 pub use consensus_constants::ARCHIVAL_BOND_FLOOR_ATOMIC;
 pub use engine::balance_view::{BalanceSnapshot, BalanceView, BalanceViewError, StakedTotals};

@@ -14,7 +14,7 @@
 //! the artifact and grades it with the **same** circular statistic
 //! ([`wallclock_leg`](crate::wallclock_leg) `circular_mean` /
 //! `circular_distance`) and the **same** committed bound
-//! ([`RATIO_BOUND`](crate::wallclock_leg::RATIO_BOUND), `r < 2`) — the
+//! ([`crate::wallclock_leg::RATIO_BOUND`], `r < 2`) — the
 //! statistic stays single-sourced in the sim, per the layer-2 containment
 //! wording.
 //!

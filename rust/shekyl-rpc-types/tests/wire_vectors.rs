@@ -182,6 +182,7 @@ fn row_faults(id: Id) -> Vec<String> {
         Id::ArchivalClaimShow => method::<wire::ArchivalClaimShow>(),
         Id::ShardCoverage => method::<wire::ShardCoverage>(),
         Id::ShardFetch => method::<wire::ShardFetch>(),
+        Id::ShardShow => method::<wire::ShardShow>(),
         Id::DaemonStatus => method::<wire::DaemonStatus>(),
         Id::SyncStatus => method::<wire::SyncStatus>(),
         Id::PeerConnections => method::<wire::PeerConnections>(),
@@ -232,8 +233,8 @@ fn every_shape_has_its_two_vectors_and_nothing_else_is_there() {
         .collect();
     assert_eq!(
         expected.len(),
-        110,
-        "47 rows: 41 of one shape, five of two (pow or prune) and block_show's four"
+        112,
+        "48 rows: 42 of one shape, five of two (pow or prune) and block_show's four"
     );
     let present: BTreeSet<String> = std::fs::read_dir(directory())
         .expect("the wire vector directory")

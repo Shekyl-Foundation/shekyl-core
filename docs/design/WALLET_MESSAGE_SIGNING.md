@@ -288,11 +288,8 @@ explicit DoS ceiling (the decoder sees attacker-supplied strings via
 `verify_message`). The multi-KB size is stated in user-facing docs, not
 hidden.
 
-**Pass-1 verification finding — the Bech32m precedent does not
-transfer at this size.** The WI-RPC-3 proof strings are Bech32m
-(`shekyltxproof` / `shekylreserveproof`,
-`shekyl-engine-core/src/engine/proofs.rs`), and Bech32m framing was
-proposed for the signature blob on that precedent. But BIP-350's
+**Pass-1 verification finding — Bech32m does not hold at this size.**
+Bech32m framing was proposed for the signature blob. But BIP-350's
 checksum guarantees hold only to 1023 characters, and our own address
 code *enforces* that bound (`address.rs` compile-time assert splits the
 ML-KEM ek across two PQC segments to stay under it). A 5.3–7.9 KB
@@ -856,6 +853,16 @@ three amendments folded and the padding pinned.** Single-line
   that bound, and a 16–48 KB encoding would need dozens of segments —
   an interface nobody can paste correctly. Reopen only if a transport
   emerges that requires Bech32m framing end-to-end.
+- **One codec, shared with the wallet proofs** (Rick, 2026-12-18). The
+  armor is `shekyl-encoding`'s `armor.rs`: a prefix, a checksum domain
+  and a largest payload select one framing, and the tx proof
+  (`shekyltxproof1.`) and the reserve proof (`shekylreserveproof1.`)
+  use it under their own checksum domains. One reader takes armored
+  text in (`ArmorReader`): it drops ASCII whitespace anywhere, checks
+  the prefix, and counts what it keeps against the ceiling as the text
+  streams, so a hard-wrapped signature is held to the same 64 KB as an
+  unwrapped one and the reader never holds more than that. The test vectors in `message_signing.rs` pin
+  the framing byte for byte.
 
 **SM-R-6 (rules SM-DQ-6) — API contract. RATIFIED 2026-08-08, with
 one fail-safe recorded and one pin added.** `verify_message` is

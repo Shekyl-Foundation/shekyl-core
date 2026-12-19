@@ -459,6 +459,23 @@ ARMED_SLOW=(
   # connections for 1. Green 95 s on a build VM, debug test binary,
   # release-profile daemons from cargo xtask build.
   engine::regtest_e2e::channel_identity::another_nodes_bundle_is_not_recognised_and_is_not_retried
+  # Armored proofs (Rick, 2026-12-18). Every PR already runs the codec,
+  # the caps' const asserts, the CLI's file handling and the coinbase
+  # binding as unit tests, each seen red, so the real wallet server's walks
+  # are nightly. Both green together in 107 s on a build VM, 2026-12-18,
+  # debug test binaries, release-profile daemon from cargo xtask build.
+  #   The many-output reserve proof over the RPC and through the CLI's
+  #   files. Observed red 2026-12-18 four ways: with the Bech32m writer the
+  #   check refused the proof as malformed (-29300); with the proof file
+  #   made by File::create it was 0664, not 0600; with the CLI printing the
+  #   proof it was caught on stdout; with a coinbase bound as a skeleton the
+  #   check refused with -29209.
+  engine::regtest_e2e::proofs_e2e::a_reserve_proof_with_many_outputs_round_trips_over_rpc_and_through_files
+  #   The largest reserve proof with the longest message, at the request
+  #   limit exactly, reaches the daemon (-29303); a byte more is refused.
+  #   Red 2026-12-18 with the locator cap raised by one: the build fails
+  #   on the const assert that the request fits.
+  engine::regtest_e2e::proofs_e2e::the_largest_reserve_proof_with_the_longest_message_is_read_over_http
 )
 
 # The relay embargo's two live walks (RX-1, Rick 2026-10-29), in a lane of

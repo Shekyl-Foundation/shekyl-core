@@ -12,15 +12,9 @@ use crate::{Default, Kind, Surface, Table, Visibility};
 /// with its kind, default and help text, after the binary's `note`.
 /// Development, rejected and reserved rows are not shown.
 #[must_use]
-pub fn help(
-    table: &Table,
-    program: &str,
-    release_name: &str,
-    version_full: &str,
-    note: &str,
-) -> String {
+pub fn help(table: &Table, program: &str, version_full: &str, note: &str) -> String {
     let mut out = format!(
-        "Shekyl '{release_name}' (v{version_full})\n\n\
+        "Shekyl (v{version_full})\n\n\
          Usage: {program} [options]\n\n\
          {note}\n\n"
     );

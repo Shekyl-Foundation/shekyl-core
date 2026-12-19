@@ -112,8 +112,10 @@ where
         .map_err(|_| Attempt::NotTheDaemon)?;
     let ceiling = GrantSet::from_payload(&ceiling).map_err(|_| Attempt::NotTheDaemon)?;
     let (send, recv) = established.into_directions();
+    let mut stream = RecordStream::new(io, send, recv, MESSAGE1_DEADLINE);
+    stream.await_answers();
     Ok(Opened {
-        stream: RecordStream::new(io, send, recv, MESSAGE1_DEADLINE),
+        stream,
         ceiling,
         granted: request.intersection(ceiling),
     })

@@ -344,7 +344,7 @@ pub fn shard_alarm_view(alarm: &shekyl_engine_core::ShardAlarm) -> ShardAlarmVie
         refill: match alarm.refill {
             F::Pending => ShardRefillView::Pending,
             F::Refilled => ShardRefillView::Refilled,
-            F::Discarded => ShardRefillView::Discarded,
+            F::Unheld => ShardRefillView::Unheld,
             F::Failed => ShardRefillView::Failed,
         },
     }
@@ -552,8 +552,8 @@ mod tests {
             serde_json::json!({"shard": 7, "alarm": "corrupt", "refill": "refilled"})
         );
         assert_eq!(
-            wire(ShardAlarmCause::Missing, ShardRefill::Discarded)["refill"],
-            "discarded"
+            wire(ShardAlarmCause::Missing, ShardRefill::Unheld)["refill"],
+            "unheld"
         );
         assert_eq!(
             wire(ShardAlarmCause::Missing, ShardRefill::Failed)["refill"],

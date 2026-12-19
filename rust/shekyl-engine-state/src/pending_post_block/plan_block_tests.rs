@@ -395,7 +395,7 @@ fn a_v18_block_round_trips_every_stake_stage() {
     let bytes = block.to_postcard_bytes().expect("encode");
     let back = PendingPostBlock::from_postcard_bytes(&bytes).expect("decode");
     assert_eq!(back, block);
-    assert_eq!(back.version(), 18);
+    assert_eq!(back.version(), super::super::PENDING_POST_VERSION);
 }
 
 /// One scan names the stage. A plan, a post never sent, a sent post, and an

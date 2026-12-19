@@ -63,7 +63,7 @@ pub mod codes {
     /// The shared hash budget cannot pay one hash.
     pub const BOUND_HASH: &str = "bound.hash";
     /// The bounded callers' one shard fetch is in flight (IG-Q90).
-    pub const BOUND_SHARD: &str = "bound.shard";
+    pub const BOUND_SHARD: &str = shekyl_rpc_types::shard_refusal::codes::BOUND;
     /// This client key already holds `SESSIONS_PER_CLIENT` channel
     /// sessions (RT-O37).
     pub const BOUND_SESSIONS: &str = "bound.sessions";

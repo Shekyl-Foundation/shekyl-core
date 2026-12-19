@@ -570,7 +570,7 @@ impl Pool {
     /// grant. A parked session of an earlier generation is dropped by the
     /// next lend or by the upkeep's next round: within a second, unless
     /// that round is opening the kept session ([`Self::keep`]), which is
-    /// bounded by the handshake. Its task keeps its permit until the node
+    /// bounded ([`Self::open_kept`]). Its task keeps its permit until the node
     /// has closed it, so the pool never holds more than
     /// [`SESSIONS_PER_CLIENT`] connections across the renewal, and never
     /// dials one past them while the node still counts a closed one (save
@@ -621,15 +621,23 @@ impl Pool {
     /// Open the kept session now, so the grant is known and reported at
     /// start (§8, §6.2).
     ///
+    /// No call stands behind this, so it sets its own bound: the node has
+    /// [`HANDSHAKE_DEADLINE`] to answer the session's first request, as it
+    /// has for the handshake before it.
+    ///
     /// # Errors
     ///
-    /// [`ChannelFault`], as [`Self::lend`].
+    /// [`ChannelFault`], as [`Self::lend`], and [`ChannelFault::TimedOut`]
+    /// when the first request is not answered in time. That session is
+    /// dropped.
     pub async fn open_kept(&self) -> Result<(GrantSet, GrantSet), ChannelFault> {
         let mut lent = self.lend().await?;
         // Nothing else will be sent until a caller arrives. The daemon
         // closes a session that sends no record within the handshake
         // deadline, so the kept session confirms itself before it is parked.
-        lent.session.confirm().await?;
+        tokio::time::timeout(HANDSHAKE_DEADLINE, lent.session.confirm())
+            .await
+            .map_err(|_elapsed| ChannelFault::TimedOut)??;
         let granted = (lent.session.ceiling(), lent.session.granted());
         self.give_back(lent);
         Ok(granted)

@@ -905,8 +905,10 @@ Network discrimination is handled via the Human-Readable Part (HRP):
 Address encoding lives in two standalone crates:
 
 - `rust/shekyl-encoding/` — generic Bech32m blob encode/decode with
-  arbitrary HRPs, and the HRPs of the two wallet proofs (`shekyltxproof`,
-  `shekylreserveproof`).
+  arbitrary HRPs, refused past Bech32m's 1023 characters, and the armor
+  (`armor.rs`): `<prefix><base64url(payload ‖ checksum)>`, the framing of
+  message signatures and the two wallet proofs (`shekyltxproof1.`,
+  `shekylreserveproof1.`), which outgrow Bech32m.
 - `rust/shekyl-address/` — network-aware segmented Bech32m address
   encoding. Depends on `shekyl-encoding`. Defines the `Network` enum,
   HRP lookup tables, and the `ShekylAddress` struct with `encode()` /

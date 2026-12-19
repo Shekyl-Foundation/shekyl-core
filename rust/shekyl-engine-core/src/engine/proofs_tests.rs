@@ -19,6 +19,7 @@ use shekyl_types::{ArchivalLength, BlockHash, PrunableHash};
 use shekyl_wire::{Ct, Transaction};
 
 use shekyl_address::Network;
+use shekyl_encoding::armor::Armor;
 
 fn test_address() -> ShekylAddress {
     ShekylAddress::new(
@@ -69,16 +70,35 @@ fn tx_proof_direction_bytes_round_trip() {
 fn tx_proof_encoding_round_trips_direction_and_body() {
     let body = vec![0x42u8; 101];
     let encoded = encode_tx_proof(TxProofDirection::Outbound, &body).unwrap();
-    let payload = decode_proof_payload(&encoded, HRP_TX_PROOF).unwrap();
+    let payload = decode_proof_payload(&encoded, ProofKind::Tx).unwrap();
     assert_eq!(payload[0], DIRECTION_OUTBOUND);
     assert_eq!(&payload[1..], &body[..]);
 }
 
+/// A reserve proof given to the payment check, and a payment proof given
+/// to the reserve check, are refused by their prefix, and the refusal
+/// says which kind the string is.
 #[test]
-fn decode_rejects_wrong_hrp() {
-    let encoded = encode_blob(HRP_RESERVE_PROOF, &[1, 2, 3]).unwrap();
+fn a_proof_of_the_other_kind_is_refused_by_its_prefix() {
+    let reserve = RESERVE_PROOF_ARMOR.encode(&[1, 2, 3]).unwrap();
+    let tx = TX_PROOF_ARMOR.encode(&[DIRECTION_INBOUND, 2, 3]).unwrap();
+    let Err(ProofsError::Malformed(detail)) = decode_proof_payload(&reserve, ProofKind::Tx) else {
+        panic!("a reserve proof is not a payment proof");
+    };
+    assert_eq!(detail, "this is a reserve proof, not a payment proof");
+    let Err(ProofsError::Malformed(detail)) = decode_proof_payload(&tx, ProofKind::Reserve) else {
+        panic!("a payment proof is not a reserve proof");
+    };
+    assert_eq!(detail, "this is a payment proof, not a reserve proof");
+}
+
+/// A Bech32m proof, the form before the armor, is not read: there is no
+/// reader for it.
+#[test]
+fn a_bech32m_proof_is_not_a_proof() {
+    let old = shekyl_encoding::encode_blob("shekylreserveproof", &[1, 2, 3]).unwrap();
     assert!(matches!(
-        decode_proof_payload(&encoded, HRP_TX_PROOF),
+        decode_proof_payload(&old, ProofKind::Reserve),
         Err(ProofsError::Malformed(_))
     ));
 }
@@ -89,20 +109,72 @@ fn decode_rejects_wrong_hrp() {
 fn decode_refuses_an_uppercase_spelling() {
     let encoded = encode_tx_proof(TxProofDirection::Inbound, &[7u8; 10]).unwrap();
     assert!(matches!(
-        decode_proof_payload(&encoded.to_uppercase(), HRP_TX_PROOF),
+        decode_proof_payload(&encoded.to_uppercase(), ProofKind::Tx),
         Err(ProofsError::Malformed(_))
     ));
-    let payload = decode_proof_payload(&encoded, HRP_TX_PROOF).unwrap();
+    let payload = decode_proof_payload(&encoded, ProofKind::Tx).unwrap();
     assert_eq!(payload[0], DIRECTION_INBOUND);
 }
 
+/// A string one character longer than the largest reserve proof is
+/// refused for its length, before it is decoded: the string is otherwise
+/// valid, its checksum included, so only the length check refuses it.
 #[test]
-fn decode_enforces_payload_size_cap() {
-    let oversize = vec![0u8; MAX_DECODED_PROOF_BYTES + 1];
-    let encoded = encode_blob(HRP_TX_PROOF, &oversize).unwrap();
+fn a_proof_one_character_over_the_limit_is_refused_before_decoding() {
+    let wider = Armor::new(
+        RESERVE_PROOF_PREFIX,
+        RESERVE_PROOF_CHECKSUM_DOMAIN,
+        MAX_DECODED_PROOF_BYTES + 3,
+    );
+    // Over by whole bytes until the string is over by one character.
+    let mut extra = 1;
+    let over = loop {
+        let s = wider
+            .encode(&vec![0u8; MAX_DECODED_PROOF_BYTES + extra])
+            .unwrap();
+        if s.len() > RESERVE_PROOF_ARMOR.max_armored_len() {
+            break s;
+        }
+        extra += 1;
+    };
+    assert_eq!(over.len(), RESERVE_PROOF_ARMOR.max_armored_len() + 1);
+    assert!(wider.decode(&over).unwrap().payload().is_ok());
+    let Err(ProofsError::Malformed(detail)) = decode_proof_payload(&over, ProofKind::Reserve)
+    else {
+        panic!("one character over the limit must be refused");
+    };
+    assert_eq!(
+        detail,
+        format!(
+            "longer than the largest reserve proof ({} characters)",
+            RESERVE_PROOF_ARMOR.max_armored_len()
+        )
+    );
+}
+
+/// The largest reserve proof is the cap's, and is read.
+#[test]
+fn the_largest_reserve_proof_is_read() {
+    let largest = RESERVE_PROOF_ARMOR
+        .encode(&vec![0u8; MAX_DECODED_PROOF_BYTES])
+        .unwrap();
+    assert_eq!(largest.len(), RESERVE_PROOF_ARMOR.max_armored_len());
+    assert_eq!(
+        decode_proof_payload(&largest, ProofKind::Reserve)
+            .unwrap()
+            .len(),
+        MAX_DECODED_PROOF_BYTES
+    );
+}
+
+/// A message longer than the bound is refused on all four methods' path.
+#[test]
+fn a_message_over_the_bound_is_refused() {
+    assert!(check_proof_message(&"m".repeat(MAX_PROOF_MESSAGE_BYTES)).is_ok());
     assert!(matches!(
-        decode_proof_payload(&encoded, HRP_TX_PROOF),
-        Err(ProofsError::Malformed(_))
+        check_proof_message(&"m".repeat(MAX_PROOF_MESSAGE_BYTES + 1)),
+        Err(ProofsError::MessageTooLong { len, max })
+            if len == MAX_PROOF_MESSAGE_BYTES + 1 && max == MAX_PROOF_MESSAGE_BYTES
     ));
 }
 
@@ -327,7 +399,7 @@ fn key_engine_proof_errors_keep_their_typed_class() {
 // End-to-end round trips for `check_tx_proof` / `check_reserve_proof`:
 // real key material (`LocalKeys::from_test_seed`), real constructed
 // outputs, a real serialized pruned wire transaction served by a mock
-// `Rpc`, and the full Bech32m + locator framing in between. This is
+// `Rpc`, and the full armor + locator framing in between. This is
 // the WI-RPC-3 generate→check gate at the workflow layer (the RPC
 // handler above it is a thin parameter mapper with its own tests).
 mod check_workflows {
@@ -642,7 +714,7 @@ mod check_workflows {
             },
         )
         .expect("inbound generation succeeds");
-        encode_tx_proof(TxProofDirection::Inbound, &bytes).expect("bech32m encode")
+        encode_tx_proof(TxProofDirection::Inbound, &bytes).expect("armor encode")
     }
 
     /// The wallet's canonical key image for a fixture output —
@@ -665,7 +737,7 @@ mod check_workflows {
     }
 
     /// Generate a reserve proof over both fixture outputs and frame
-    /// it (locator section + Bech32m) exactly as the workflow does.
+    /// it (locator section + armor) exactly as the workflow does.
     fn reserve_proof_string(fx: &CheckFixture) -> String {
         let bytes = proof_bridge::generate_reserve_proof(
             &fx.local,
@@ -691,7 +763,7 @@ mod check_workflows {
         )
         .expect("reserve generation succeeds");
         let payload = locator_payload(&[(fx.txid, 0), (fx.txid, 1)], &bytes);
-        encode_blob(HRP_RESERVE_PROOF, &payload).expect("bech32m encode")
+        RESERVE_PROOF_ARMOR.encode(&payload).expect("armor encode")
     }
 
     #[tokio::test]
@@ -743,7 +815,7 @@ mod check_workflows {
             &[0, 1],
         )
         .expect("outbound generation succeeds");
-        let proof = encode_tx_proof(TxProofDirection::Outbound, &bytes).expect("bech32m encode");
+        let proof = encode_tx_proof(TxProofDirection::Outbound, &bytes).expect("armor encode");
 
         let checked = check_tx_proof(&fx.rpc, fx.txid, &fx.address, MSG, &proof)
             .await
@@ -799,18 +871,48 @@ mod check_workflows {
         assert!(matches!(err, ProofsError::TxNotFound(_)));
     }
 
+    /// One character in the middle changed to another base64url
+    /// character: the string is still canonical, and the checksum says
+    /// the copy is damaged. Both kinds.
     #[tokio::test]
-    async fn check_tx_proof_with_a_corrupted_string_is_malformed() {
+    async fn one_changed_character_is_damaged() {
+        fn change_one(proof: &str) -> String {
+            let at = proof.len() / 2;
+            let mut bytes = proof.as_bytes().to_vec();
+            bytes[at] = if bytes[at] == b'A' { b'B' } else { b'A' };
+            String::from_utf8(bytes).unwrap()
+        }
         let fx = make_fixture(vec![]);
-        let mut proof = inbound_proof_string(&fx);
-        // Flip the final data character: Bech32m's checksum refuses.
-        let last = proof.pop().expect("proof string is non-empty");
-        proof.push(if last == 'q' { 'p' } else { 'q' });
-
+        let proof = change_one(&inbound_proof_string(&fx));
         let err = check_tx_proof(&fx.rpc, fx.txid, &fx.address, MSG, &proof)
             .await
-            .expect_err("corrupted string refuses");
-        assert!(matches!(err, ProofsError::Malformed(_)));
+            .expect_err("a damaged payment proof refuses");
+        assert!(matches!(err, ProofsError::Damaged), "{err:?}");
+
+        let proof = change_one(&reserve_proof_string(&fx));
+        let err = check_reserve_proof(&fx.rpc, &fx.address, MSG, &proof)
+            .await
+            .expect_err("a damaged reserve proof refuses");
+        assert!(matches!(err, ProofsError::Damaged), "{err:?}");
+    }
+
+    /// A hard-wrapped proof, as a mail client leaves it, checks.
+    #[tokio::test]
+    async fn a_hard_wrapped_proof_verifies() {
+        let fx = make_fixture(vec![0, 1]);
+        let proof = reserve_proof_string(&fx);
+        let (prefix, body) = proof.split_at(RESERVE_PROOF_PREFIX.len());
+        let wrapped = body
+            .as_bytes()
+            .chunks(76)
+            .map(|line| std::str::from_utf8(line).unwrap())
+            .collect::<Vec<_>>()
+            .join("\r\n");
+        let pasted = format!("{prefix}{wrapped}\n");
+        let checked = check_reserve_proof(&fx.rpc, &fx.address, MSG, &pasted)
+            .await
+            .expect("a wrapped proof checks");
+        assert!(matches!(checked, CheckedReserveProof::Valid { .. }));
     }
 
     #[tokio::test]
@@ -849,11 +951,11 @@ mod check_workflows {
         let fx = make_fixture(vec![]);
         // Valid proof bytes, but the second locator names vout 7 of
         // a 2-output tx.
-        let decoded = decode_proof_payload(&reserve_proof_string(&fx), HRP_RESERVE_PROOF)
+        let decoded = decode_proof_payload(&reserve_proof_string(&fx), ProofKind::Reserve)
             .expect("fixture proof decodes");
         let (_, proof_bytes) = parse_reserve_locators(&decoded).expect("fixture parses");
         let payload = locator_payload(&[(fx.txid, 0), (fx.txid, 7)], proof_bytes);
-        let proof = encode_blob(HRP_RESERVE_PROOF, &payload).expect("bech32m encode");
+        let proof = RESERVE_PROOF_ARMOR.encode(&payload).expect("armor encode");
 
         let err = check_reserve_proof(&fx.rpc, &fx.address, MSG, &proof)
             .await
@@ -890,7 +992,7 @@ mod check_workflows {
         )
         .expect("generation is per-entry and does not itself dedup");
         let payload = locator_payload(&[(fx.txid, 0), (fx.txid, 0)], &bytes);
-        let proof = encode_blob(HRP_RESERVE_PROOF, &payload).expect("bech32m encode");
+        let proof = RESERVE_PROOF_ARMOR.encode(&payload).expect("armor encode");
 
         let err = check_reserve_proof(&fx.rpc, &fx.address, MSG, &proof)
             .await
@@ -933,11 +1035,11 @@ mod check_workflows {
         txs.insert(hex::encode(txid2), hex::encode(second.serialize()));
         fx.rpc.txs = Arc::new(txs);
 
-        let decoded = decode_proof_payload(&reserve_proof_string(&fx), HRP_RESERVE_PROOF)
+        let decoded = decode_proof_payload(&reserve_proof_string(&fx), ProofKind::Reserve)
             .expect("fixture proof decodes");
         let (_, proof_bytes) = parse_reserve_locators(&decoded).expect("fixture parses");
         let payload = locator_payload(&[(fx.txid, 0), (txid2, 1)], proof_bytes);
-        let proof = encode_blob(HRP_RESERVE_PROOF, &payload).expect("bech32m encode");
+        let proof = RESERVE_PROOF_ARMOR.encode(&payload).expect("armor encode");
 
         let checked = check_reserve_proof(&fx.rpc, &fx.address, MSG, &proof)
             .await
@@ -1159,12 +1261,12 @@ mod check_workflows {
         // semantics: a locator naming a txid the daemon does not
         // know refuses TxNotFound carrying that txid.
         let fx = make_fixture(vec![]);
-        let decoded = decode_proof_payload(&reserve_proof_string(&fx), HRP_RESERVE_PROOF)
+        let decoded = decode_proof_payload(&reserve_proof_string(&fx), ProofKind::Reserve)
             .expect("fixture proof decodes");
         let (_, proof_bytes) = parse_reserve_locators(&decoded).expect("fixture parses");
         let unknown = [0x99u8; 32];
         let payload = locator_payload(&[(unknown, 0), (fx.txid, 1)], proof_bytes);
-        let proof = encode_blob(HRP_RESERVE_PROOF, &payload).expect("bech32m encode");
+        let proof = RESERVE_PROOF_ARMOR.encode(&payload).expect("armor encode");
 
         let err = check_reserve_proof(&fx.rpc, &fx.address, MSG, &proof)
             .await

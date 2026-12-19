@@ -46,7 +46,9 @@ pub enum ChannelFault {
         /// The key to enroll again.
         fingerprint: [u8; 32],
     },
-    /// The handshake did not finish within its deadline, retried once.
+    /// The node did not answer within the handshake deadline: the handshake,
+    /// retried once, or the kept session's first request
+    /// ([`super::Pool::open_kept`]).
     TimedOut,
     /// The call's own bound elapsed. The request is not sent again, and the
     /// pool does not dial to decide whether the key was revoked.

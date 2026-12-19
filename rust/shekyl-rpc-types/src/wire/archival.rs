@@ -7,7 +7,7 @@
 //! closed shard's view.
 
 use crate::hash::HashHex;
-use crate::kinds::{Count, Duration, Height, Integer, Micro, Milli, Size};
+use crate::kinds::{Bytes, Count, Duration, Height, Integer, Micro, Milli, Size};
 use crate::nullable::Nullable;
 use shekyl_units::wire::AtomicUnitsString as Amount;
 
@@ -156,7 +156,7 @@ crate::wire_object! {
 }
 
 crate::wire_object! {
-    /// `shard_fetch`'s argument.
+    /// `shard_fetch`'s and `shard_show`'s argument.
     ["shard"]
     pub struct ShardId {
         pub id: Integer,
@@ -176,5 +176,19 @@ crate::wire_object! {
         pub coinbase_output_count: Count,
         pub duration: Duration,
         pub closing_height: Height,
+    }
+}
+
+crate::wire_object! {
+    /// A closed, final shard's body (`shard_show`, `SL-D18`): its frame
+    /// (`shekyl_wire::shard_frame`), every member transaction's `pqc_auths`
+    /// and prunable bytes in chain order, as a holder served it and this
+    /// daemon verified it against its retained rows. The caller checks it
+    /// again against its own scan; it trusts the daemon for nothing
+    /// (`WSS-Q9`).
+    ["shard"]
+    pub struct ShardBody {
+        pub id: Integer,
+        pub body: Bytes,
     }
 }

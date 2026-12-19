@@ -30,13 +30,11 @@ use crate::spawn::{self, GitQuery};
 pub const RELEASE_TAG_GRAMMAR: &str =
     r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.]+)?$";
 
-/// The three values the binaries carry.
+/// The two values the binaries carry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
     /// `SHEKYL_VERSION_FULL`: `<version>-<tag>`.
     pub full: String,
-    /// `SHEKYL_RELEASE_NAME`.
-    pub release_name: String,
     /// `SHEKYL_VERSION_IS_RELEASE`: a tagged commit or a named version.
     pub is_release: bool,
 }
@@ -84,7 +82,7 @@ impl GitHead {
 }
 
 /// The identity for HEAD. Two release tags on one commit are refused.
-pub fn from_git(head: &GitHead, default: &str, release_name: &str) -> Result<Identity, String> {
+pub fn from_git(head: &GitHead, default: &str) -> Result<Identity, String> {
     let releases: Vec<&str> = head
         .tags
         .lines()
@@ -109,24 +107,18 @@ pub fn from_git(head: &GitHead, default: &str, release_name: &str) -> Result<Ide
     Ok(Identity {
         is_release: !releases.is_empty(),
         full,
-        release_name: release_name.to_owned(),
     })
 }
 
 /// The identity `--version-override` names, for a source tree with no git
 /// history. On a checkout the tag decides, so the override is refused.
-pub fn from_override_at(
-    root: &Path,
-    version: &str,
-    release_name: &str,
-) -> Result<Identity, String> {
-    override_identity(root, version, release_name, |_| {})
+pub fn from_override_at(root: &Path, version: &str) -> Result<Identity, String> {
+    override_identity(root, version, |_| {})
 }
 
 fn override_identity(
     root: &Path,
     version: &str,
-    release_name: &str,
     configure: impl FnOnce(&mut std::process::Command),
 ) -> Result<Identity, String> {
     if let Some(found) = git_history(root, configure) {
@@ -135,7 +127,7 @@ fn override_identity(
              tag decides the version. Tag the commit, or build an exported tree with no `.git`"
         ));
     }
-    from_override(version, release_name)
+    from_override(version)
 }
 
 /// Where this tree's git history is, if it has any: a `.git` at its root,
@@ -150,7 +142,7 @@ fn git_history(root: &Path, configure: impl FnOnce(&mut std::process::Command)) 
 }
 
 /// The identity a caller names, once the tree is known to have no history.
-fn from_override(version: &str, release_name: &str) -> Result<Identity, String> {
+fn from_override(version: &str) -> Result<Identity, String> {
     if release_version(&format!("v{version}")).is_none() {
         return Err(format!(
             "--version-override {version:?} is not a release version: with a `v` \
@@ -159,7 +151,6 @@ fn from_override(version: &str, release_name: &str) -> Result<Identity, String> 
     }
     Ok(Identity {
         full: format!("{version}-release"),
-        release_name: release_name.to_owned(),
         is_release: true,
     })
 }
@@ -200,7 +191,7 @@ mod tests {
     }
 
     fn identity(tags: &str) -> Identity {
-        from_git(&head(tags), "3.1.0", "Shekyl NG").expect("an identity")
+        from_git(&head(tags), "3.1.0").expect("an identity")
     }
 
     fn is_commit_build(tags: &str) {
@@ -246,8 +237,8 @@ mod tests {
 
     #[test]
     fn two_release_tags_are_refused_and_named() {
-        let err = from_git(&head("v3.1.0\nv3.1.0-alpha.12"), "3.1.0", "Shekyl NG")
-            .expect_err("two release tags");
+        let err =
+            from_git(&head("v3.1.0\nv3.1.0-alpha.12"), "3.1.0").expect_err("two release tags");
         assert!(err.contains("2 release tags"), "{err}");
         assert!(err.contains("v3.1.0-alpha.12"), "{err}");
     }
@@ -313,7 +304,6 @@ mod tests {
         // The grammar keeps such a value out; this is the backstop behind it.
         let id = Identity {
             full: "e/x-2026-11-23-release".to_owned(),
-            release_name: "Shekyl NG".to_owned(),
             is_release: true,
         };
         let err = id.archive_version().expect_err("a slash");
@@ -362,8 +352,7 @@ mod tests {
     fn an_override_on_a_checkout_is_refused() {
         let tree = Scratch::new("checkout");
         init_repository(&tree.0);
-        let err = override_identity(&tree.0, "3.1.0-alpha.13", "Shekyl NG", isolated)
-            .expect_err("a checkout");
+        let err = override_identity(&tree.0, "3.1.0-alpha.13", isolated).expect_err("a checkout");
         assert!(err.contains("tag decides the version"), "{err}");
     }
 
@@ -373,7 +362,7 @@ mod tests {
         init_repository(&tree.0);
         let below = tree.0.join("exported");
         std::fs::create_dir(&below).expect("a subdirectory");
-        let err = override_identity(&below, "3.1.0-alpha.13", "Shekyl NG", isolated)
+        let err = override_identity(&below, "3.1.0-alpha.13", isolated)
             .expect_err("git finds the repository above");
         assert!(err.contains("tag decides the version"), "{err}");
     }
@@ -381,8 +370,7 @@ mod tests {
     #[test]
     fn an_override_in_an_exported_tree_is_accepted() {
         let tree = Scratch::new("exported");
-        let id = override_identity(&tree.0, "3.1.0-alpha.13", "Shekyl NG", isolated)
-            .expect("no git history");
+        let id = override_identity(&tree.0, "3.1.0-alpha.13", isolated).expect("no git history");
         assert_eq!(id.full, "3.1.0-alpha.13-release");
         assert!(id.is_release);
     }
@@ -391,20 +379,17 @@ mod tests {
     fn an_exported_tree_still_holds_the_override_to_the_grammar() {
         let tree = Scratch::new("grammar");
         for bad in ["v3.1.0", "03.1.0", "3.1", "$(id)"] {
-            assert!(
-                override_identity(&tree.0, bad, "Shekyl NG", isolated).is_err(),
-                "{bad}"
-            );
+            assert!(override_identity(&tree.0, bad, isolated).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn an_override_is_a_release_and_must_be_a_version() {
-        let id = from_override("3.1.0-alpha.13", "Shekyl NG").expect("a version");
+        let id = from_override("3.1.0-alpha.13").expect("a version");
         assert_eq!(id.full, "3.1.0-alpha.13-release");
         assert!(id.is_release);
         for bad in ["$(id)", "", "3.1", "03.1.0", "v3.1.0"] {
-            assert!(from_override(bad, "Shekyl NG").is_err(), "{bad}");
+            assert!(from_override(bad).is_err(), "{bad}");
         }
     }
 }

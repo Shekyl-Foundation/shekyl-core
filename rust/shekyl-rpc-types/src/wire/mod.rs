@@ -71,6 +71,9 @@ crate::rpc_methods! {
     ShardCoverage = "shard_coverage": NoParams => archival::Coverage, g(Chain);
     /// A closed shard's view. `node` until IG-Q90's permit; then `chain`.
     ShardFetch = "shard_fetch": archival::ShardId => archival::ShardView, g(Chain);
+    /// A closed, final shard's whole body, for a wallet whose own node has
+    /// discarded it (`SL-D18`). Under `shard_fetch`'s permit.
+    ShardShow = "shard_show": archival::ShardId => archival::ShardBody, g(Chain);
     /// The daemon's state, each part by its grant.
     DaemonStatus = "daemon_status": NoParams => daemon::DaemonStatus, g(Health);
     /// Chain sync's view.
@@ -140,12 +143,12 @@ mod tests {
     use super::*;
     use crate::schema::{kind_faults, names, NameKind};
 
-    /// Part C's 42 methods and IG-Q87's five, and no other (§17 as Part F
-    /// and IG-Q94 amend it; §25.3).
+    /// Part C's 42 methods, IG-Q87's five and `SL-D18`'s `shard_show`, and
+    /// no other (§17 as Part F and IG-Q94 amend it; §25.3).
     #[test]
-    fn the_table_is_the_47_methods() {
-        assert_eq!(TABLE.len(), 47);
-        assert_eq!(Id::ALL.len(), 47);
+    fn the_table_is_the_48_methods() {
+        assert_eq!(TABLE.len(), 48);
+        assert_eq!(Id::ALL.len(), 48);
     }
 
     /// Every name in the table holds the kind its last term requires, and
