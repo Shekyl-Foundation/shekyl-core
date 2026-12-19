@@ -5,7 +5,8 @@
 
 //! Staking commands over the WI-RPC-1 staking surface (WI-RPC-2b):
 //! `stake`, `staked_balance`, `staked_outputs`, `staking_info` — plus
-//! `stake add` (the one staking entry, `SINGLE_STAKE_ENTRY.md` SV-Q1) and
+//! `stake add` and `stake join` (the one staking entry,
+//! `SINGLE_STAKE_ENTRY.md` SV-Q1, quoted first by `get_stake_quote`) and
 //! the WI-RPC-5 archival principal actions `drain_balance`, `drain`.
 //!
 //! The user asks to stake; the protocol dance (persona derivation, P-scan,
@@ -18,6 +19,8 @@
 
 use crate::outcome::{failed, nothing_sent, refusal, CommandFailed, CommandResult, Presentation};
 use serde_json::{json, Value};
+use shekyl_units::{AtomicUnits, AtomicUnitsString};
+use shekyl_wallet_rpc::stake_request::{StakeChoiceParams, StakeQuoteResult, GET_STAKE_QUOTE};
 use shekyl_wallet_rpc::types::{
     CollectUnstakedResult, DrainResult, DrainVerdictView, StakingOutcomeEntry, UnstakeResult,
 };
@@ -76,60 +79,129 @@ fn accept_foundation_terms(
     Ok(())
 }
 
-/// What `stake add` serves: the market, or the Foundation's whole corpus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StakePosture {
-    /// Ordinary staking, the bounded obligation.
-    Market,
-    /// `--archival-complete-tree`, with the phrase a script passed
-    /// (`--archival-acknowledge`), if any.
-    CompleteTree { acknowledge: Option<String> },
+/// What a stake commits to (`MARKET_STAKE_ENTRY.md` SL-D10).
+///
+/// `Debug` leaves the shards out: nothing that names a bond's shard set is
+/// logged (SL-D12).
+#[derive(Clone, PartialEq, Eq)]
+pub enum StakeTarget {
+    /// `stake add <amount>`: as many drawn shards as the amount covers.
+    Amount(u64),
+    /// `stake add --archival-size <size>`: as many drawn shards as fit.
+    Storage(u64),
+    /// `stake join <shard-id>...`: these shards.
+    Shards(Vec<u64>),
+    /// `stake add <amount> --archival-complete-tree`, with the phrase a
+    /// script passed (`--archival-acknowledge`), if any.
+    CompleteTree {
+        amount: u64,
+        acknowledge: Option<String>,
+    },
 }
 
-/// `stake add <amount>` — stake `amount` (`SINGLE_STAKE_ENTRY.md` SV-Q1).
+impl std::fmt::Debug for StakeTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Amount(amount) => f.debug_tuple("Amount").field(amount).finish(),
+            Self::Storage(bytes) => f.debug_tuple("Storage").field(bytes).finish(),
+            Self::Shards(_) => f.write_str("Shards(<redacted>)"),
+            Self::CompleteTree {
+                amount,
+                acknowledge,
+            } => f
+                .debug_struct("CompleteTree")
+                .field("amount", amount)
+                .field("acknowledge", acknowledge)
+                .finish(),
+        }
+    }
+}
+
+/// `stake add` and `stake join` — the one staking entry
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q1).
 ///
 /// One shot: the server funds the stake and plans its bond in the one
 /// `stake` call, so everything the user decides on is shown and confirmed
-/// BEFORE it fires. The GF-7 change-co-presence note is part of that: the
-/// funding carries this wallet's own change next to the staking funds
-/// (carrier: bond-funding-separation, `docs/FOLLOWUPS.md`).
-///
-/// Only the cover's BOUND is shown, from the enforcing constant: the
-/// draw is the protocol's and is not known before sending. The fee is set
-/// automatically, as for `stake return`.
-pub fn cmd_stake_add(
+/// BEFORE it fires. A market stake is quoted first, and what is then sent is
+/// the quoted shards at the quoted amount: the user gets what they were
+/// shown, or a refusal (SL-D10).
+pub fn cmd_stake(
     rpc: &RpcSession,
     presentation: &Presentation,
     source: Option<&super::scripted::PasswordSource>,
-    amount: u64,
-    posture: &StakePosture,
+    action: &str,
+    target: &StakeTarget,
     yes: bool,
 ) -> CommandResult {
     require_open(rpc)?;
-    if amount == 0 {
+    if matches!(
+        target,
+        StakeTarget::Amount(0) | StakeTarget::CompleteTree { amount: 0, .. }
+    ) {
         return failed("Nothing to stake: the amount must be greater than zero.");
     }
-    if let StakePosture::CompleteTree { acknowledge } = posture {
-        accept_foundation_terms(presentation, acknowledge.as_deref())?;
-    }
-    presentation.say(format!(
-        "This stakes {} SKL from this wallet's balance.",
-        format_amount(amount)
-    ));
-    presentation.say(format!(
-        "A randomized privacy amount (less than {} SKL) is sent on top of it.",
-        format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
-    ));
-    presentation.say("It stays yours: it becomes part of your staking balance. It is chosen");
-    presentation.say("automatically and cannot be shown before sending. The network fee is");
-    presentation.say("set automatically and is paid on top of both.");
+    let (choice, foundation) = match target {
+        StakeTarget::Amount(amount) => (amount_choice(*amount), false),
+        StakeTarget::Storage(bytes) => (
+            StakeChoiceParams {
+                storage_bytes: Some(*bytes),
+                ..StakeChoiceParams::default()
+            },
+            false,
+        ),
+        StakeTarget::Shards(shard_ids) => (
+            StakeChoiceParams {
+                shard_ids: Some(shard_ids.clone()),
+                ..StakeChoiceParams::default()
+            },
+            false,
+        ),
+        StakeTarget::CompleteTree {
+            amount,
+            acknowledge,
+        } => {
+            accept_foundation_terms(presentation, acknowledge.as_deref())?;
+            presentation.say(format!(
+                "This stakes {} SKL from this wallet's balance.",
+                format_amount(*amount)
+            ));
+            presentation.say(format!(
+                "A randomized privacy amount (less than {} SKL) is sent on top of it.",
+                format_amount(shekyl_wallet_rpc::archival_params().bond_floor_atomic)
+            ));
+            presentation
+                .say("It stays yours: it becomes part of your staking balance. It is chosen");
+            presentation
+                .say("automatically and cannot be shown before sending. The network fee is");
+            presentation.say("set automatically and is paid on top of both.");
+            (amount_choice(*amount), true)
+        }
+    };
+    let choice = if foundation {
+        choice
+    } else {
+        let quote = quote_stake(rpc, choice)?;
+        for line in disclosure(&quote) {
+            presentation.disclose(&line);
+        }
+        // Exactly what was shown: the shards drawn for this quote, at its
+        // amount. Asking again by amount or storage would draw others.
+        StakeChoiceParams {
+            amount: Some(quote.amount),
+            shard_ids: Some(quote.shard_ids),
+            storage_bytes: None,
+        }
+    };
+    // The change-co-presence note: the funding carries this wallet's own
+    // change next to the staking funds (carrier: bond-funding-separation,
+    // `docs/FOLLOWUPS.md`).
     presentation.say("");
     presentation.say("Privacy note: like any send, this transaction also returns change to");
     presentation.say("this wallet. An observer who can already link that change output to");
     presentation.say("you could connect it to the staking funds in the same transaction.");
     presentation.say("");
 
-    super::confirm_money(presentation, "Stake these funds?", "stake add", yes)?;
+    super::confirm_money(presentation, "Stake these funds?", action, yes)?;
 
     let password = match source {
         Some(source) => source
@@ -143,19 +215,15 @@ pub fn cmd_stake_add(
             ));
         }
     };
-    let request = match posture {
-        StakePosture::Market => params::Stake {
-            amount: amount.to_string(),
-            password: &password,
-            posture: "market",
-            acknowledge_non_earning_unbounded: false,
+    let request = params::Stake {
+        choice,
+        password: &password,
+        posture: if foundation {
+            "support_complete_tree"
+        } else {
+            "market"
         },
-        StakePosture::CompleteTree { .. } => params::Stake {
-            amount: amount.to_string(),
-            password: &password,
-            posture: "support_complete_tree",
-            acknowledge_non_earning_unbounded: true,
-        },
+        acknowledge_non_earning_unbounded: foundation,
     };
     presentation.say("Sending (this may take a while)...");
     match rpc.call("stake", request) {
@@ -164,9 +232,130 @@ pub fn cmd_stake_add(
     }
 }
 
-pub(crate) fn show_stake_add(val: &Value) {
+fn amount_choice(amount: u64) -> StakeChoiceParams {
+    StakeChoiceParams {
+        amount: Some(AtomicUnits::from_raw(amount).into()),
+        ..StakeChoiceParams::default()
+    }
+}
+
+fn quote_stake(
+    rpc: &RpcSession,
+    choice: StakeChoiceParams,
+) -> Result<StakeQuoteResult, CommandFailed> {
+    let reply = rpc
+        .call(GET_STAKE_QUOTE, choice)
+        .map_err(|e| rpc.report("Failed to price the stake", &e))?;
+    serde_json::from_value(reply)
+        .map_err(|_| nothing_sent("The wallet server's quote could not be read. Nothing was sent."))
+}
+
+/// How many shards the disclosure names before it counts the rest. The
+/// stake's reply names every one.
+const SHARDS_SHOWN: usize = 16;
+
+/// What the user is committing to, line by line (SL-D10): the storage, the
+/// bond and when it comes back, the fees and the cover, the duty and what
+/// breaking it costs, and the expected pay.
+fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
+    let money = |amount: &AtomicUnitsString| format_amount(amount.to_atomic_units().to_raw());
+    let count = quote.shard_ids.len();
+    let named = quote
+        .shard_ids
+        .iter()
+        .take(SHARDS_SHOWN)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let more = match count.saturating_sub(SHARDS_SHOWN) {
+        0 => String::new(),
+        rest => format!(" and {rest} more"),
+    };
+    let epochs = |n: u64| {
+        format!(
+            "{n} epoch{} (about {} days)",
+            if n == 1 { "" } else { "s" },
+            days_of(n.saturating_mul(quote.epoch_blocks))
+        )
+    };
+    let mut lines = vec![
+        format!(
+            "Storage: {} for as long as you stake, {count} shard{}: {named}{more}.",
+            gigabytes(quote.storage_bytes),
+            if count == 1 { "" } else { "s" }
+        ),
+        format!(
+            "Bond: {} SKL is locked. It returns only after you release the stake and a \
+             cooldown of {} has passed.",
+            money(&quote.bond),
+            epochs(quote.cooldown_epochs)
+        ),
+        format!(
+            "Fees: {} SKL to post the bond and {} SKL to release it later, at today's rate.",
+            money(&quote.post_fee),
+            money(&quote.release_fee)
+        ),
+        format!(
+            "Sent now: {} SKL, plus a privacy amount between {} and {} SKL and the network \
+             fee. The privacy amount is drawn at random. It stays yours, in your staking \
+             balance, as does anything the bond and the fees do not use.",
+            money(&quote.amount),
+            money(&quote.cover_min),
+            money(&quote.cover_max)
+        ),
+        format!(
+            "Your duty: stay online and serve these shards over Tor. A shard that misses {} of \
+             its last {} checked epochs loses its share of the bond.",
+            quote.slash_missed_epochs, quote.slash_window_epochs
+        ),
+        match &quote.expected_pay.0 {
+            Some(pay) => format!(
+                "Expected pay: about {} SKL in {}, if others' service stays as it is.",
+                money(pay),
+                epochs(1)
+            ),
+            None => "Expected pay: not known yet.".to_owned(),
+        },
+    ];
+    if let Some(height) = quote.admissible_height.0 {
+        lines.push(format!(
+            "One of these shards has no price yet, so no block before {height} can carry the bond."
+        ));
+    }
+    lines
+}
+
+/// A block count as whole days, rounded.
+fn days_of(blocks: u64) -> u64 {
+    let per_year = shekyl_economics::BLOCKS_PER_YEAR;
+    blocks
+        .saturating_mul(365)
+        .saturating_add(per_year / 2)
+        .checked_div(per_year)
+        .unwrap_or(0)
+}
+
+/// Bytes as decimal gigabytes, the unit disks are sold in.
+fn gigabytes(bytes: u64) -> String {
+    const GB: u64 = 1_000_000_000;
+    format!("{}.{:03} GB", bytes / GB, bytes % GB / 1_000_000)
+}
+
+pub(crate) fn show_stake_sent(val: &Value) {
     let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
     crate::out_line!("Stake sent: {funding}");
+    let shards = val
+        .get("shard_ids")
+        .and_then(Value::as_array)
+        .filter(|ids| !ids.is_empty());
+    if let Some(ids) = shards {
+        let named = ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        crate::out_line!("Shards: {named}");
+    }
     crate::out_line!(
         "Its bond is posted automatically once the network confirms this \
          transaction. \"stake\" shows its progress."
@@ -626,26 +815,61 @@ pub(crate) fn show_stake(val: &Value) {
     }
 }
 
-/// `stake join` names a shard set and does not post it. Wallet-RPC `stake`
-/// still takes a posture, not shard ids, and a market call answers -29505.
-pub fn cmd_stake_join(_rpc: &crate::rpc_client::RpcSession, shard_ids: &[u64]) -> CommandResult {
-    let listed = shard_ids
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(" ");
-    failed(format!(
-        "stake join {listed}: nothing was written. Posting a chosen set of \
-         shards is not available yet."
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::staking_lines::in_flight_line;
-    use super::{kind_word, serving_posture_display, serving_priority_line, FOUNDATION_PHRASE};
+    use super::{
+        disclosure, kind_word, serving_posture_display, serving_priority_line, FOUNDATION_PHRASE,
+    };
     use shekyl_wallet_rpc::types::InFlightEntry;
     use shekyl_wallet_rpc::FOUNDATION_POSTURE_WARNING;
+
+    /// Every term SL-D10 requires is on the screen before the user agrees.
+    /// Red edit: drop a line from [`disclosure`].
+    #[test]
+    fn the_disclosure_names_every_term_of_the_stake() {
+        let quote = |pay: serde_json::Value, height: serde_json::Value| {
+            serde_json::from_value(serde_json::json!({
+                "shard_ids": [3, 8],
+                "storage_bytes": 6_000_000,
+                "bond": "1500000000",
+                "post_fee": "20000000",
+                "release_fee": "30000000",
+                "amount": "1600000000",
+                "cover_min": "1",
+                "cover_max": "749999999",
+                "cooldown_epochs": 2,
+                "epoch_blocks": 10_000,
+                "slash_missed_epochs": 11,
+                "slash_window_epochs": 13,
+                "expected_pay": pay,
+                "admissible_height": height,
+            }))
+            .expect("a quote")
+        };
+        let said = disclosure(&quote("4000000".into(), serde_json::Value::Null)).join("\n");
+        for term in [
+            "0.006 GB",
+            "2 shards: 3 8",
+            "1.500000000 SKL is locked",
+            "after you release the stake and a cooldown of 2 epochs (about 28 days)",
+            "0.020000000 SKL to post the bond and 0.030000000 SKL to release it",
+            "1.600000000 SKL, plus a privacy amount between 0.000000001 and 0.749999999 SKL",
+            "stay online and serve these shards over Tor",
+            "misses 11 of its last 13 checked epochs",
+            "about 0.004000000 SKL in 1 epoch (about 14 days)",
+        ] {
+            assert!(said.contains(term), "{term:?} is missing from:\n{said}");
+        }
+        assert!(!said.contains("no price yet"), "{said}");
+
+        let said = disclosure(&quote(serde_json::Value::Null, 41.into())).join("\n");
+        assert!(said.contains("Expected pay: not known yet."), "{said}");
+        assert!(
+            said.contains("no block before 41 can carry the bond"),
+            "{said}"
+        );
+    }
 
     /// **The phrase shown and the phrase required are one string.**
     ///

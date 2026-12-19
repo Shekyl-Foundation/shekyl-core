@@ -8,7 +8,7 @@
 //! Pure projections of [`shekyl_engine_core::Engine::stake`] /
 //! [`shekyl_engine_core::StakeFacade::staking_read_view`], the one
 //! authoritative aggregation over the sealed pscan / pending-post records —
-//! never the `bonded_slots` hint. All three methods are read-only (`&self`
+//! never the `bonded_slots` hint. Every method here is read-only (`&self`
 //! under the engine read guard). The façade is always a view, so non-stakers
 //! get honest zeros rather than a missing-handle error. Staking *actions*
 //! (unstake, claim) are out of scope: they land on
@@ -27,15 +27,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::{
     Engine, InFlightRecord, ReportedOutcome, ServingPosture, ServingStatus, SoloSigner,
-    StakedOutput, StakingReadView,
+    StakeFacade, StakedOutput, StakingReadView,
 };
 use shekyl_types::BlockHeight;
+use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakeQuoteResult, GET_STAKE_QUOTE};
 use shekyl_wallet_contract::{
     StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
 };
 
 use crate::error::WalletRpcError;
-use crate::params::{parse_optional_object, require_empty_object};
+use crate::params::{parse_optional_object, parse_required_object, require_empty_object};
 use crate::tenant::{AtTip, Gated, TenantState};
 use crate::types::{
     AtomicUnitsString, GetStakedBalanceResult, GetStakedOutputsResult, InFlightEntry,
@@ -91,6 +92,25 @@ pub(crate) async fn shard_alarm(
     };
     serde_json::to_value(crate::project::shard_alarm_result(&report))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize shard_alarm: {e}")))
+}
+
+/// `get_stake_quote` (`MARKET_STAKE_ENTRY.md` SL-D10): what a market stake
+/// would commit its user to, shown before `stake` is called. Reads only.
+pub(crate) async fn get_stake_quote(
+    params: &Value,
+    at_tip: AtTip<'_>,
+) -> Result<Value, WalletRpcError> {
+    let choice = parse_required_object::<StakeChoiceParams>(params, GET_STAKE_QUOTE)?;
+    let choice = choice.into_market()?;
+    let gated = at_tip.reached().await?;
+    // Checked again here, then released: the read waits on the node, and no
+    // other method should wait on the engine for that.
+    drop(gated.read().await?);
+    let quote = StakeFacade::stake_quote(gated.engine().clone(), choice)
+        .await
+        .map_err(WalletRpcError::from)?;
+    serde_json::to_value(StakeQuoteResult::from(quote))
+        .map_err(|e| WalletRpcError::InternalError(format!("serialize {GET_STAKE_QUOTE}: {e}")))
 }
 
 pub(crate) async fn staking_info(

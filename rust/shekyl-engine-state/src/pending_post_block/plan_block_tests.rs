@@ -77,6 +77,7 @@ fn plan(persona_byte: u8, gindexes: &[u64]) -> PendingBondPlan {
         funded_through: BlockHeight::from_raw(1_000),
         wait: None,
         entry_gap: None,
+        admission: None,
     }
 }
 

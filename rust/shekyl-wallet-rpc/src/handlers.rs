@@ -73,6 +73,8 @@ pub async fn dispatch(
         Method::BuildPendingTx => {
             send::build_pending_tx(tenants, params, AtTip::new(tenants)).await
         }
+        // SL-D10: what a stake would commit to, read before `stake` is called.
+        Method::GetStakeQuote => staking::get_stake_quote(params, AtTip::new(tenants)).await,
         Method::Stake => lifecycle::stake(tenants, params, AtTip::new(tenants)).await,
         Method::SubmitPendingTx => send::submit_pending_tx(tenants, params).await,
         Method::DiscardPendingTx => send::discard_pending_tx(tenants, params).await,

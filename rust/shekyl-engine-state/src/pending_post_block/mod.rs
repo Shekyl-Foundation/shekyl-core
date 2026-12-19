@@ -45,8 +45,8 @@ pub use outcomes::{
 
 mod plan;
 pub use plan::{
-    DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding, PlanWait,
-    PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
+    AdmissionWait, DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PlanEnding,
+    PlanWait, PlannedPosture, SignAdmission, StakeStage, WaitingStake, Withdrawal,
 };
 
 /// Schema version of the durable pending-post block. **v13** gives every
@@ -144,8 +144,12 @@ pub use plan::{
 /// discarded shard can fail (`MARKET_STAKE_ENTRY.md` `SL-D11`, `SL-D18`):
 /// [`PlanWait`] gains `ShardUnavailable`, `ShardFetchBusy` and
 /// `NodeTorOff`. A v18 file is refused.
+/// **v20** lets a plan wait for a named shard to be priced
+/// (`MARKET_STAKE_ENTRY.md` SL-D17): [`PendingBondPlan`] gains `admission`,
+/// the first count its join is admissible at and the fresh draw taken from
+/// it. A v19 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 19;
+pub const PENDING_POST_VERSION: u32 = 20;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the

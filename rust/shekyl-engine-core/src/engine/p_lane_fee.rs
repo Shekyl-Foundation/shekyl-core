@@ -27,7 +27,7 @@
 //!   a terminal drain sweep). The caller counts that set, prices it, and
 //!   sweeps once at the price. The fee does not choose a subset.
 
-use shekyl_archival_retention::{bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet};
+use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
 use shekyl_curve_tree::ReferenceBlock;
 use shekyl_rpc_client::tx_fee::try_fee_from_weight;
 use shekyl_units::AtomicUnits;
@@ -352,39 +352,52 @@ pub(crate) fn join_market_input_len(
         .ok_or_else(|| BondAssemblyError::build("bond-post input", "does not encode"))
 }
 
-/// What a stake must carry for its persona to bond at all
-/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7, ruled 2026-11-27 and 2026-11-28): the
-/// cheapest bond, its post's fee and the exit's fee, both at today's rate on
-/// their own weight at `layers`.
+/// What a stake must carry for its persona to bond at all, by its parts
+/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7; `MARKET_STAKE_ENTRY.md` SL-D10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StakeRequirement {
+    /// The bond the holdings post: consensus's own floor for them.
+    pub(crate) bond: AtomicUnits,
+    /// The bond post's fee.
+    pub(crate) post_fee: AtomicUnits,
+    /// The exit's fee.
+    pub(crate) exit_fee: AtomicUnits,
+    total: AtomicUnits,
+}
+
+impl StakeRequirement {
+    /// The bond and both fees.
+    pub(crate) const fn total(&self) -> AtomicUnits {
+        self.total
+    }
+}
+
+/// The [`StakeRequirement`] of `holdings`: the bond it will post, its post's
+/// fee and the exit's fee, both at today's rate on their own weight at
+/// `layers`.
 ///
-/// - **The cheapest bond** is one bond floor: a CompleteTree bond and a
-///   one-shard market bond both post it, and the CompleteTree input, which
-///   carries no shard ids, is the lighter of the two.
-/// - **The post** spends the one output the stake's funding creates.
+/// - **The bond** is `holdings`' own ([`bond_floor`]), so a bond-sizing change
+///   in consensus flows through unchanged. Each posture is checked against its
+///   own collateral, never another's.
+/// - **The post** spends the one output the stake's funding creates, and its
+///   input carries every shard id, so its fee grows with the set.
 /// - **The exit** is a `Release` of that bond. It sweeps every eligible `P`
 ///   record, and after the post those are the post's outputs, all change to
 ///   `P`, so it spends as many funding inputs as the post has outputs.
-///
-/// Shard assignment is its own unruled round, so no shard request sizes
-/// this. A persona is funded once: when assignment exists, the requirement
-/// is the whole assigned set's.
 ///
 /// # Errors
 ///
 /// [`BondPostFeeError::Fee`] for the lane's fee functions' snapshot
 /// refusals, and `DaemonResponseInvalid` for a sum that does not fit in
 /// `u64`, as the fees answer it; [`BondPostFeeError::Holdings`] if the
-/// cheapest bond's input does not encode.
+/// bond's input does not encode.
 pub(crate) fn stake_requirement(
+    holdings: &HoldingsDescriptor,
     estimates: ValidatedFeeEstimates,
     layers: ProofLayers,
-) -> Result<AtomicUnits, BondPostFeeError> {
-    let cheapest = HoldingsDescriptor {
-        kind: HoldingsKind::CompleteTree,
-        shard_ids: ShardSet::empty(),
-    };
-    let bond = bond_floor(&cheapest, shekyl_archival_retention::archival_params());
-    let post_leg = PLaneLeg::bond_post(&cheapest).map_err(BondPostFeeError::Holdings)?;
+) -> Result<StakeRequirement, BondPostFeeError> {
+    let bond = bond_floor(holdings, shekyl_archival_retention::archival_params());
+    let post_leg = PLaneLeg::bond_post(holdings).map_err(BondPostFeeError::Holdings)?;
     let post = PLaneShape::new(post_leg, InputCount::clamped(1), layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
@@ -392,10 +405,17 @@ pub(crate) fn stake_requirement(
     let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_funding, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
-    AtomicUnits::from_raw(bond)
+    let bond = AtomicUnits::from_raw(bond);
+    let total = bond
         .checked_add(post.fee())
         .and_then(|sum| sum.checked_add(exit.fee()))
-        .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))
+        .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))?;
+    Ok(StakeRequirement {
+        bond,
+        post_fee: post.fee(),
+        exit_fee: exit.fee(),
+        total,
+    })
 }
 
 /// What [`Engine::sweep_bond_funding`](super::Engine::sweep_bond_funding) hands back: the funding it took, the

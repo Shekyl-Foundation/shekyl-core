@@ -562,38 +562,32 @@ pub fn inside_one_epoch_of(
     BlockHeight::from_raw(height)
 }
 
-/// The first settlement epoch whose emission gather prices `close`'s
-/// shard under `rules`: the first `w` whose slash pass — the block at
-/// `slash_deadline_height(w)` — finds the shard closed **and final**
-/// (`ARCHIVAL_SETTLEMENT_WRITER.md` `SO-D11f`). The pass's universe is the
-/// shards final as of its parent, so it needs
-/// `close_height + reorg_cap + 1 ≤ slash_deadline_height(w)`.
+/// The first settlement epoch whose emission gather prices `close`'s shard
+/// under `rules` (`ARCHIVAL_SETTLEMENT_WRITER.md` `SO-D11f`):
+/// [`first_pricing_epoch`](shekyl_archival_retention::first_pricing_epoch)
+/// over the schedule and reorg cap in force at the close.
 pub fn first_pricing_epoch(rules: &ChainRules, close: ClosedShard) -> u64 {
     let in_force = rules.in_force(close.close_height);
-    let schedule = in_force.settlement_schedule();
-    let final_for_a_pass_at = close.close_height.to_raw() + in_force.reorg_cap().to_raw() + 1;
-    (0u64..)
-        .find(|&w| schedule.slash_deadline_height(w) >= final_for_a_pass_at)
-        .expect("a test chain's epochs are small")
+    shekyl_archival_retention::first_pricing_epoch(
+        in_force.settlement_schedule(),
+        in_force.reorg_cap(),
+        close.close_height,
+    )
+    .to_raw()
 }
 
-/// The first height a compact JoinMarket onto `shard` connects at under
-/// `rules` — CEN-J15's two post-close operands, read at the parent `P`:
-///
-/// - **final:** `close_height + reorg_cap ≤ P`;
-/// - **priced:** `r_market(shard, w)` exists for `w`, the slash watermark
-///   as of `P` (`SO-D11c`). The rows of epoch `w` are written by its slash
-///   pass, over the shards final at that pass, so the first watermark that
-///   prices the shard is [`first_pricing_epoch`] and `P` is at least that
-///   pass's block. Every later pass prices it too.
-///
-/// The priced operand lifts last — a pass that sees the shard final is a
-/// parent at which it is final — so the join lands on the block after
-/// that pass. One block earlier the post is refused on J15.
+/// The first height a compact JoinMarket onto `close`'s shard connects at
+/// under `rules` (CEN-J15):
+/// [`first_admissible_join`](shekyl_archival_retention::first_admissible_join)
+/// over the schedule and reorg cap in force at the close. One block earlier
+/// the post is refused on J15.
 pub fn first_admissible_compact_join(rules: &ChainRules, close: ClosedShard) -> BlockHeight {
-    let schedule = rules.in_force(close.close_height).settlement_schedule();
-    let pass = schedule.slash_deadline_height(first_pricing_epoch(rules, close));
-    BlockHeight::from_raw(pass + 1)
+    let in_force = rules.in_force(close.close_height);
+    shekyl_archival_retention::first_admissible_join(
+        in_force.settlement_schedule(),
+        in_force.reorg_cap(),
+        close.close_height,
+    )
 }
 
 #[cfg(test)]

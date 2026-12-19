@@ -11,6 +11,7 @@
 //! refusals.
 
 use crate::catalog::{self, split_flags, usage, CommandId, Split, Walk};
+use crate::commands::StakeTarget;
 use crate::resolve::{
     diag, parse_flag_str, parse_invoice_expiry, raw_remainder, reject_removed_command,
     reject_removed_flags, unix_now, BlockRef, Enroll, FeePriority, FlagValue, RequestFilter,
@@ -910,8 +911,11 @@ fn parse_amount_yes(
     }
 }
 
-/// `stake add <amount> [--archival-complete-tree] [--yes]
-/// [--archival-acknowledge <phrase>]`.
+/// `stake add <amount>|--archival-size <size> [--archival-complete-tree]
+/// [--yes] [--archival-acknowledge <phrase>]`.
+///
+/// The amount or the storage, never both: each decides the other
+/// (`MARKET_STAKE_ENTRY.md` SL-D10).
 ///
 /// The phrase has spaces and a line is split on them, so
 /// `--archival-acknowledge` takes the rest of the line, words joined by one
@@ -947,21 +951,36 @@ fn parse_stake_add(id: CommandId, args: &[&str]) -> ResolvedCommand {
             catalog::ARCHIVAL_COMPLETE_TREE
         ));
     }
-    let amount = match split.positional.as_slice() {
-        [one] => match crate::commands::parse_amount(one) {
-            Some(amount) => amount,
+    let size = split.value(catalog::ARCHIVAL_SIZE);
+    let target = match (split.positional.as_slice(), size) {
+        ([one], None) => match crate::commands::parse_amount(one) {
+            Some(amount) if complete_tree => StakeTarget::CompleteTree {
+                amount,
+                acknowledge,
+            },
+            Some(amount) => StakeTarget::Amount(amount),
             None => return diag(format!("{}: invalid amount {one:?}", usage(id))),
         },
+        ([], Some(raw)) if !complete_tree => match shekyl_daemon_config::BYTES.parse_text(raw) {
+            Ok(shekyl_options::Value::Bytes(bytes)) => StakeTarget::Storage(bytes),
+            _ => {
+                return diag(format!(
+                    "{} expects a size such as 500GiB, got {raw:?}",
+                    catalog::ARCHIVAL_SIZE
+                ))
+            }
+        },
+        ([], Some(_)) => {
+            return diag(format!(
+                "{} holds the whole tree, so it takes an amount and no {}.",
+                catalog::ARCHIVAL_COMPLETE_TREE,
+                catalog::ARCHIVAL_SIZE
+            ))
+        }
         _ => return diag(usage(id)),
     };
-    let posture = if complete_tree {
-        crate::commands::StakePosture::CompleteTree { acknowledge }
-    } else {
-        crate::commands::StakePosture::Market
-    };
     ResolvedCommand::StakeAdd {
-        amount,
-        posture,
+        target,
         yes: split.has("--yes"),
     }
 }
@@ -1002,7 +1021,10 @@ fn parse_stake_join(args: &[&str]) -> ResolvedCommand {
             Err(_) => return diag(format!("stake join: {raw:?} is not a shard id")),
         }
     }
-    ResolvedCommand::StakeJoin { shard_ids: ids }
+    ResolvedCommand::StakeJoin {
+        shard_ids: ids,
+        yes: split.has("--yes"),
+    }
 }
 
 /// The word a person types for each kind of ending, as bare `stake`
@@ -1641,12 +1663,15 @@ mod tests {
             other => panic!("{other:?}"),
         }
         match parse("stake join 4 9") {
-            ResolvedCommand::StakeJoin { shard_ids } => assert_eq!(shard_ids, vec![4, 9]),
+            ResolvedCommand::StakeJoin {
+                shard_ids,
+                yes: false,
+            } => assert_eq!(shard_ids, vec![4, 9]),
             other => panic!("{other:?}"),
         }
         assert!(matches!(
             parse("stake join 4 --yes"),
-            ResolvedCommand::Diagnostic { .. }
+            ResolvedCommand::StakeJoin { yes: true, .. }
         ));
         assert!(matches!(
             parse("stake release --yes"),
@@ -1683,14 +1708,12 @@ mod tests {
     /// `--archival-complete-tree` stakes on the market.
     #[test]
     fn stake_add_carries_the_posture_and_the_phrase() {
-        use crate::commands::StakePosture;
         assert_eq!(
             format!("{:?}", parse("stake add 5")),
             format!(
                 "{:?}",
                 ResolvedCommand::StakeAdd {
-                    amount: 5_000_000_000,
-                    posture: StakePosture::Market,
+                    target: StakeTarget::Amount(5_000_000_000),
                     yes: false,
                 }
             )
@@ -1702,8 +1725,11 @@ mod tests {
         ] {
             match parse(line) {
                 ResolvedCommand::StakeAdd {
-                    amount: 5_000_000_000,
-                    posture: StakePosture::CompleteTree { acknowledge },
+                    target:
+                        StakeTarget::CompleteTree {
+                            amount: 5_000_000_000,
+                            acknowledge,
+                        },
                     yes: true,
                 } => assert_eq!(acknowledge, phrase, "{line}"),
                 other => panic!("{line}: {other:?}"),
@@ -1721,20 +1747,33 @@ mod tests {
         .to_vec();
         match parse_argv(&argv) {
             ResolvedCommand::StakeAdd {
-                posture: StakePosture::CompleteTree { acknowledge },
+                target: StakeTarget::CompleteTree { acknowledge, .. },
                 yes: false,
-                ..
             } => assert_eq!(acknowledge, phrase),
             other => panic!("{other:?}"),
         }
         match parse("stake add 5 --archival-complete-tree") {
             ResolvedCommand::StakeAdd {
-                posture: StakePosture::CompleteTree { acknowledge: None },
+                target:
+                    StakeTarget::CompleteTree {
+                        acknowledge: None, ..
+                    },
                 ..
             } => {}
             other => panic!("{other:?}"),
         }
+        assert!(matches!(
+            parse("stake add --archival-size 3MiB --yes"),
+            ResolvedCommand::StakeAdd {
+                target: StakeTarget::Storage(0x30_0000),
+                yes: true,
+            }
+        ));
         for line in [
+            "stake add",
+            "stake add 5 --archival-size 3MiB",
+            "stake add --archival-size 3MB",
+            "stake add --archival-size 3MiB --archival-complete-tree",
             "stake add 5 --archival-acknowledge serve without reward",
             "stake add 5 --archival-complete-tree --archival-acknowledge",
             "stake add --archival-complete-tree",

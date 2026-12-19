@@ -66,6 +66,7 @@ pub mod failure_window;
 pub mod hash;
 pub mod held_at_height;
 pub mod id;
+pub mod join_admission;
 pub mod params;
 pub mod pass_anchor;
 pub mod release_cooldown;
@@ -184,6 +185,7 @@ pub use failure_window::{
 };
 pub use held_at_height::holds_shard_at;
 pub use id::{p_canonical_id_from_hybrid_pubkey, P_CANONICAL_ID_CUSTOMIZATION};
+pub use join_admission::{first_admissible_join, first_pricing_epoch};
 pub use params::{archival_params, ArchivalParams, ArchivalParamsError, ValidArchivalParams};
 pub use release_cooldown::{release_cooldown_elapsed, whole_record_last_served};
 pub use reward_arithmetic::{

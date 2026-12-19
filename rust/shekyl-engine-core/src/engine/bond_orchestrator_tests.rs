@@ -117,28 +117,15 @@ fn a_post_funding_limit() -> usize {
 }
 
 use super::*;
+use crate::engine::ShardChoice;
 use shekyl_curve_tree::{should_reanchor, BlockHash, CurveTreeRoot, REF_ANCHOR_AGE};
 use shekyl_types::BlockHeight;
 
-/// The posture is the conversion: Market has nothing to post until
-/// assignment exists, Foundation is CompleteTree with the empty-set
-/// *encoding*. These are the two facts `first_stake` must not re-derive
-/// inline — they live on [`StakePosture::planned`].
-#[test]
-fn market_posture_has_no_holdings_until_assignment_exists() {
-    assert!(matches!(
-        StakePosture::Market.planned(),
-        Err(StakeError::NoShardsAvailable)
-    ));
-}
-
+/// The Foundation posture is CompleteTree with the empty-set *encoding*.
 #[test]
 fn foundation_posture_is_complete_tree_with_the_empty_encoding() {
-    let planned = StakePosture::SupportCompleteTree
-        .planned()
-        .expect("foundation posts");
-    let holdings =
-        super::planned_holdings(&planned).expect("a complete tree has no shard list to refuse");
+    let holdings = super::planned_holdings(&PlannedPosture::SupportCompleteTree)
+        .expect("a complete tree has no shard list to refuse");
     assert_eq!(
         holdings.kind,
         shekyl_archival_retention::HoldingsKind::CompleteTree
@@ -250,6 +237,10 @@ use crate::engine::test_support::dummy_daemon;
 /// amount is weighed.
 const AMOUNT: shekyl_units::AtomicUnits = shekyl_units::AtomicUnits::from_raw(1_000_000_000);
 
+fn complete_tree(amount: shekyl_units::AtomicUnits) -> StakeRequest {
+    StakeRequest::SupportCompleteTree { amount }
+}
+
 /// This suite's deterministic seed (multiplier 3).
 fn fixed_seed() -> [u8; shekyl_crypto_pq::account::SEED_BYTES] {
     crate::engine::test_support::fixed_seed(3)
@@ -285,7 +276,7 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::stake_entry(arc, 7, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 7, complete_tree(AMOUNT))
         .await
         .expect_err("off-cursor");
     assert!(
@@ -300,20 +291,12 @@ async fn first_stake_refuses_a_fresh_slot_off_the_cursor() {
     );
 }
 
-/// **The Market posture is a typed refusal, and it costs nothing**
-/// (`COMPLETETREE_ACTIVATION.md` D-3): shard assignment is an unbuilt
-/// round, so a market first-stake refuses `NoShardsAvailable` **on the
-/// cursor slot** — the slot a fresh stake is entitled to, so the refusal
-/// is the posture's and not a guard's — with no durable staker state
-/// written and no daemon round trip spent.
-///
-/// The dummy daemon is the negative control that makes "no daemon round
-/// trip" checkable rather than asserted: it points at a dead port, so a
-/// fee estimate would surface `FeeEstimate`, and a sweep would surface
-/// `Funding`/`State`. Getting `NoShardsAvailable` proves the refusal
-/// landed ahead of both.
+/// **A market stake its node never answers costs nothing**: the price and the
+/// shards are both the node's to say, so the refusal is the first read of it,
+/// the fee estimate, on the cursor slot, with no durable staker state
+/// written.
 #[tokio::test(flavor = "multi_thread")]
-async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
+async fn a_market_stake_the_node_never_answers_writes_nothing() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let base_path = tmp.path().join("wallet");
     let creds = Credentials::password_only(b"pw");
@@ -339,10 +322,11 @@ async fn market_posture_refuses_before_any_daemon_work_or_durable_write() {
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(engine));
 
-    let err = Engine::stake_entry(arc.clone(), 0, AMOUNT, StakePosture::Market)
+    let market = StakeRequest::Market(ShardChoice::Amount(AMOUNT));
+    let err = Engine::stake_entry(arc.clone(), 0, market)
         .await
-        .expect_err("market staking has no shard to bond over yet");
-    assert!(matches!(err, StakeError::NoShardsAvailable), "got {err:?}");
+        .expect_err("no node answers, so nothing can be chosen or priced");
+    assert!(matches!(err, StakeError::FeeEstimate(_)), "got {err:?}");
 
     // W1-clean: the wallet is not a staker, no slot was recorded, and the
     // monotone cursor did not move. A refusal that had written any of
@@ -397,7 +381,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
         .await
         .expect("bonded persona id");
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, complete_tree(AMOUNT))
         .await
         .expect_err("a bonded slot on a staker");
     assert!(
@@ -455,7 +439,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
     .expect("reopen with evidence")
     .into_wallet();
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::stake_entry(arc.clone(), 3, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 3, complete_tree(AMOUNT))
         .await
         .expect_err("the serving persona's slot");
     assert!(
@@ -468,7 +452,7 @@ async fn staker_first_stake_takes_only_the_cursor_past_its_bonded_slots() {
         ),
         "got {err:?}"
     );
-    let err = Engine::stake_entry(arc.clone(), 4, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc.clone(), 4, complete_tree(AMOUNT))
         .await
         .expect_err("the dummy daemon answers nothing");
     assert!(
@@ -524,7 +508,7 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
         "the sighting bridge survives the reopen (no seal to refute it)"
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
-    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, complete_tree(AMOUNT))
         .await
         .expect_err("a sighted slot is never funded again");
     assert!(
@@ -662,7 +646,7 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
     );
 
     let arc = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    let err = Engine::stake_entry(arc, 0, AMOUNT, StakePosture::SupportCompleteTree)
+    let err = Engine::stake_entry(arc, 0, complete_tree(AMOUNT))
         .await
         .expect_err("no actor is resident this session");
     assert!(
@@ -843,18 +827,10 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
 /// stake answers `-32603` and this fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_wallet_with_no_synced_block_is_refused_as_not_synced() {
-    use super::{bond_fee_estimates, refuse_unbondable, StakeError};
-    use crate::engine::traits::FeeEstimates;
-    use shekyl_rpc_client::FeeRate;
+    use super::{stake_layers, StakeError};
 
     let (_tmp, engine) = crate::engine::test_support::non_staker_engine(3);
-    let estimates = bond_fee_estimates(FeeEstimates {
-        economy: FeeRate::new(333).expect("economy"),
-        standard: FeeRate::new(1_332).expect("standard"),
-        high: FeeRate::new(66_666).expect("high"),
-    })
-    .expect("an honest snapshot");
-    let err = refuse_unbondable(&engine.curve_tree, estimates, AMOUNT)
+    let err = stake_layers(&engine.curve_tree)
         .await
         .expect_err("a fresh wallet has no tip to price against");
     assert!(matches!(err, StakeError::NotSynced), "got {err:?}");
@@ -867,19 +843,11 @@ async fn a_wallet_with_no_synced_block_is_refused_as_not_synced() {
 /// read's error to `StakeError::NotSynced`, and this fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tree_that_cannot_be_read_is_a_fault_not_an_unsynced_wallet() {
-    use super::{bond_fee_estimates, refuse_unbondable, StakeError};
-    use crate::engine::traits::FeeEstimates;
-    use shekyl_rpc_client::FeeRate;
+    use super::{stake_layers, StakeError};
 
     let (_tmp, engine) = crate::engine::test_support::non_staker_engine(3);
-    let estimates = bond_fee_estimates(FeeEstimates {
-        economy: FeeRate::new(333).expect("economy"),
-        standard: FeeRate::new(1_332).expect("standard"),
-        high: FeeRate::new(66_666).expect("high"),
-    })
-    .expect("an honest snapshot");
     engine.curve_tree.kill_and_wait_for_test().await;
-    let err = refuse_unbondable(&engine.curve_tree, estimates, AMOUNT)
+    let err = stake_layers(&engine.curve_tree)
         .await
         .expect_err("a stopped tree cannot price a stake");
     match err {

@@ -316,7 +316,11 @@ const YES: &[Flag] = &[Flag::switch("--yes")];
 /// the other flags are read.
 pub(crate) const ARCHIVAL_ACKNOWLEDGE: &str = "--archival-acknowledge";
 pub(crate) const ARCHIVAL_COMPLETE_TREE: &str = "--archival-complete-tree";
+/// The storage offered, in place of the amount (`MARKET_STAKE_ENTRY.md`
+/// SL-D10).
+pub(crate) const ARCHIVAL_SIZE: &str = "--archival-size";
 const STAKE_ADD_FLAGS: &[Flag] = &[
+    Flag::value(ARCHIVAL_SIZE),
     Flag::switch(ARCHIVAL_COMPLETE_TREE),
     Flag::switch("--yes"),
     Flag::value(ARCHIVAL_ACKNOWLEDGE),
@@ -613,14 +617,20 @@ fn meta(id: CommandId) -> Meta {
         StakeAvailable => child("available", "stake available", Stake),
         StakeAdd => flagged(
             "add",
-            "stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]",
+            "stake add <amount>|--archival-size <size> [--archival-complete-tree] [--yes] \
+             [--archival-acknowledge <phrase>]",
             Stake,
             STAKE_ADD_FLAGS,
         ),
         StakeReturn => flagged("return", "stake return <amount> [--yes]", Stake, YES),
         StakeRelease => flagged("release", "stake release [--yes]", Stake, YES),
         StakeCollect => flagged("collect", "stake collect [--yes]", Stake, YES),
-        StakeJoin => child("join", "stake join <shard-id>...", Stake),
+        // The line names the bond's shard set, which is kept off the disk
+        // in the clear (`MARKET_STAKE_ENTRY.md` SL-D12).
+        StakeJoin => Meta {
+            omit_history: true,
+            ..flagged("join", "stake join <shard-id>... [--yes]", Stake, YES)
+        },
         StakeAcknowledge => child(
             "acknowledge",
             "stake acknowledge <stake|claim|return|release>",

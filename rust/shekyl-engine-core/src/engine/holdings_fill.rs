@@ -72,8 +72,8 @@ const FILL_RPC_TIMEOUT: Duration = Duration::from_secs(60);
 /// Holdings whose every owed shard the persona body store holds: the only
 /// holdings a bond post is assembled from.
 ///
-/// Minted only by [`Engine::fill_complete_tree`] and the test-built
-/// `Engine::fill_market` after their fill completes. Deliberately **not** `Clone`: one completed
+/// Minted only by [`Engine::fill_complete_tree`] and
+/// [`Engine::fill_market`] after their fill completes. Deliberately **not** `Clone`: one completed
 /// fill authorizes one assembly; a retry fills again (held shards are
 /// skipped, so a second fill costs a held check per shard).
 pub(crate) struct FilledHoldings(HoldingsDescriptor);
@@ -185,11 +185,8 @@ pub enum CompleteTreeFillError {
 /// a `CompleteTree` fill never names a shard.
 ///
 /// Reached through `Engine::fill_market`, which signing a market plan at its
-/// due block calls (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The request
-/// refuses the market posture (`StakeError::NoShardsAvailable`) until
-/// shard selection exists (`COMPLETETREE_ACTIVATION.md` §10 item 1), so no
-/// production request plans one yet; the emission walk's market-bond fixture
-/// plans and fills through it.
+/// due block calls (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), and which the
+/// request calls on the shards it chose (`MARKET_STAKE_ENTRY.md` SL-D9).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MarketFillError {
     /// The scan has not reached a named shard's close, and it is behind the
@@ -198,6 +195,10 @@ pub(crate) enum MarketFillError {
     ScanBehind {
         /// The shard named.
         shard: ShardId,
+        /// The scan's frontier (the first height it has not verified).
+        scanned: BlockHeight,
+        /// The frontier that settles whether the shard is final.
+        needed: BlockHeight,
     },
     /// A named shard is open, or closed within the reorg cap of the tip.
     #[error("shard {shard} is not final; a bond names only final shards")]
@@ -288,7 +289,7 @@ fn read_sentence(fault: shekyl_rpc_client::DaemonFault, detail: &str) -> String 
 }
 
 /// One reading of an [`shekyl_rpc_client::RpcError`] for a fill. The fault is the remedy.
-fn read_of_rpc(error: &shekyl_rpc_client::RpcError) -> FillFailure {
+pub(crate) fn read_of_rpc(error: &shekyl_rpc_client::RpcError) -> FillFailure {
     let fault = error.fault();
     if fault.has_own_remedy() {
         tracing::warn!(detail = error.detail(), %fault, "the fill could not read the node");
@@ -413,8 +414,7 @@ where
     }
 
     /// Fill the shards a market bond names and return `holdings` as the
-    /// holdings to post. Every named shard must be final. Test-built, for
-    /// the reason [`MarketFillError`] gives.
+    /// holdings to post. Every named shard must be final.
     ///
     /// # Panics
     ///
@@ -447,7 +447,11 @@ where
             }
             return Err(
                 if ctx.fold.close(shard).is_none() && ctx.scanned < ctx.final_horizon {
-                    MarketFillError::ScanBehind { shard }
+                    MarketFillError::ScanBehind {
+                        shard,
+                        scanned: ctx.scanned,
+                        needed: ctx.final_horizon,
+                    }
                 } else {
                     MarketFillError::NotFinal { shard }
                 },

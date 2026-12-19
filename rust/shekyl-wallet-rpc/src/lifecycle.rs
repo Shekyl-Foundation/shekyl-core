@@ -21,10 +21,11 @@ use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::{
     creation_floor, CapabilityInput, Credentials, DaemonClient, DaemonExpectation, Engine,
     EngineCreateParams, Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade,
-    StakePosture, TorFile,
+    StakeRequest, TorFile,
 };
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
+use shekyl_wallet_contract::stake_request::StakeChoiceParams;
 use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
@@ -726,11 +727,13 @@ async fn wrap_and_start_tasks(
 
 /// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
 /// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
+/// The cover is the protocol's and never a parameter.
 #[derive(serde::Deserialize)]
 struct StakeParams {
-    /// Decimal atomic-units string: the stake, before the system-drawn
-    /// cover. The cover is the protocol's and never a parameter.
-    amount: shekyl_units::AtomicUnitsString,
+    /// What to commit to: `amount`, `shard_ids` or `storage_bytes`, read as
+    /// `get_stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
+    #[serde(flatten)]
+    choice: StakeChoiceParams,
     /// Wallet password — load-bearing, not UX: a mid-session wallet holds no
     /// seed (dropped at open), and only a credentialed reopen re-materializes
     /// it for the bootstrap persona derivation. Crosses a local transport
@@ -757,7 +760,7 @@ struct StakeParams {
     acknowledge_non_earning_unbounded: bool,
 }
 
-/// The wire spelling of [`StakePosture`], kept separate from the engine
+/// The wire spelling of [`StakeRequest`]'s two arms, kept separate from the engine
 /// enum so the JSON contract and the engine's type can evolve without
 /// either silently redefining the other.
 #[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -771,8 +774,9 @@ enum StakePostureParam {
     SupportCompleteTree,
 }
 
-/// `stake` — stake `amount` at the next persona (`SINGLE_STAKE_ENTRY.md`
-/// SV-Q1).
+/// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
+/// the shards the caller named or the ones drawn for the storage or amount
+/// they gave (`MARKET_STAKE_ENTRY.md` SL-D9).
 ///
 /// The user asks to stake; the protocol dance is hidden (rule 81). What
 /// actually runs:
@@ -809,9 +813,11 @@ pub(crate) async fn stake(
     // terms, and the answer is the terms. Putting it after the intent
     // dance would close a working wallet to tell someone what they were
     // about to agree to.
-    let posture = match (p.posture, p.acknowledge_non_earning_unbounded) {
-        (StakePostureParam::Market, _) => StakePosture::Market,
-        (StakePostureParam::SupportCompleteTree, true) => StakePosture::SupportCompleteTree,
+    let request = match (p.posture, p.acknowledge_non_earning_unbounded) {
+        (StakePostureParam::Market, _) => StakeRequest::Market(p.choice.into_market()?),
+        (StakePostureParam::SupportCompleteTree, true) => StakeRequest::SupportCompleteTree {
+            amount: p.choice.into_complete_tree_amount()?,
+        },
         (StakePostureParam::SupportCompleteTree, false) => {
             return Err(WalletRpcError::StakeFoundationUnacknowledged)
         }
@@ -879,18 +885,17 @@ pub(crate) async fn stake(
         drop(password); // unused on the continue path — zeroizes here
         shared
     };
-    // The posture the caller named, gated above. `Market` (the default, and
-    // every pre-parameter caller) still surfaces `NoShardsAvailable` until
-    // the assignment round builds the arm it needs.
     // The fill reads the bond's shards from the wallet's own node, the
     // tenant's daemon target (`WSS-Q4`).
-    let outcome = StakeFacade::stake(shared, slot, p.amount.to_atomic_units(), posture)
+    let outcome = StakeFacade::stake(shared, slot, request)
         .await
         .map_err(WalletRpcError::from)?;
 
     Ok(json!({
         "slot": outcome.p_slot,
         "funding_tx": hex::encode(outcome.funding_tx.as_bytes()),
+        // The shards the bond will hold (SL-D9); empty for a complete tree.
+        "shard_ids": outcome.shard_ids,
         // The planned record's state, the word `staking_info` reads for it.
         "state": StakingRecordState::Pending.as_str(),
     }))
@@ -1406,25 +1411,12 @@ mod tests {
     /// intent-spawned tenant, and a retry takes the continue path (no
     /// second reopen) to the same clean outcome.
     ///
-    /// **The terminal diagnosis moved in slice 3, and honestly so**
-    /// (`COMPLETETREE_ACTIVATION.md` D-3). This surface passes
-    /// `StakePosture::Market` — the only posture it may choose on its own
-    /// until slice 4 adds the parameter and D-4's acknowledgment gate — and
-    /// market staking has no shard assignment yet, so the refusal is now
-    /// `-29505 StakeNoShardsAvailable` and it fires *before* the daemon is
-    /// touched. It used to be `-29102` (fee estimation) because the deleted
-    /// hardcode carried every caller past the posture point into the
-    /// dead-daemon fee estimate.
-    ///
-    /// What that costs, stated rather than left to be noticed: the
-    /// **RPC-layer** mapping of the daemon-seam W1-clean fault is not
-    /// exercised here until slice 4 lets a foundation call through. The
-    /// fault itself still has coverage one layer down —
-    /// `lifecycle_tests::first_stake_refuses_cleanly_before_the_durable_point`
-    /// drives `first_stake` with `SupportCompleteTree` against the same
-    /// dead daemon and asserts `StakeError::FeeEstimate`.
+    /// The node never answers here, so the refusal is the first read of it, the
+    /// fee estimate: `-29102`, whose remedy matches. A market stake reads the
+    /// node before anything else, and the shards it could hold are the node's
+    /// to say.
     #[tokio::test(flavor = "multi_thread")]
-    async fn stake_runs_the_intent_dance_and_refuses_w1_clean_without_shard_assignment() {
+    async fn stake_runs_the_intent_dance_and_refuses_w1_clean_when_the_node_does_not_answer() {
         let dir = tempfile::tempdir().expect("tempdir");
         let tenants = tenants_in(dir.path());
 
@@ -1446,25 +1438,33 @@ mod tests {
         .await
         .expect("create");
 
-        // Param shape: the amount and the password are required.
-        let err = stake(&tenants, &json!({}), AtTip::new(&tenants))
-            .await
-            .expect_err("params");
-        assert!(matches!(
-            err,
-            crate::error::WalletRpcError::InvalidParams(_)
-        ));
+        // Param shape: the password is required, and so is exactly one way of
+        // saying what to stake.
+        for params in [
+            json!({}),
+            json!({ "amount": STAKE }),
+            json!({ "password": "pw" }),
+            json!({ "amount": STAKE, "storage_bytes": 3_000_000, "password": "pw" }),
+        ] {
+            let err = stake(&tenants, &params, AtTip::new(&tenants))
+                .await
+                .expect_err("params");
+            assert!(
+                matches!(err, crate::error::WalletRpcError::InvalidParams(_)),
+                "{params}: {err:?}"
+            );
+        }
 
-        // The real call: intent dance + the W1-clean posture refusal.
+        // The real call: intent dance + the W1-clean refusal.
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
             AtTip::NotUnderTest(&tenants),
         )
         .await
-        .expect_err("market staking has no shard assignment yet");
+        .expect_err("the node does not answer");
         assert!(
-            matches!(err, crate::error::WalletRpcError::StakeNoShardsAvailable),
+            matches!(err, crate::error::WalletRpcError::FeeEstimationFailed),
             "got {err:?}"
         );
         // The wallet stayed open, now intent-spawned with the scan parked.
@@ -1492,7 +1492,7 @@ mod tests {
         .expect_err("retry fails identically");
         assert!(matches!(
             err,
-            crate::error::WalletRpcError::StakeNoShardsAvailable
+            crate::error::WalletRpcError::FeeEstimationFailed
         ));
 
         close_wallet(&tenants, &json!({})).await.expect("close");
@@ -1555,18 +1555,10 @@ mod tests {
         close_wallet(&tenants, &json!({})).await.expect("close");
     }
 
-    /// With the acknowledgment, the foundation posture reaches the engine —
-    /// **the RPC-layer coverage slice 3 had to give up.** Market refuses at
-    /// the posture (nothing downstream runs), so until this parameter
-    /// existed no RPC-level test could reach the daemon-touching pre-persist
-    /// step at all. Against the never-connecting daemon that step is the fee
-    /// estimate, mapped to `-29102` — the code whose remedy matches, never
+    /// With the acknowledgment, the foundation posture reaches the engine:
+    /// against a node that never answers, its first read of the node is the
+    /// fee estimate, mapped to `-29102`, the code whose remedy matches, never
     /// an internal fault (rule 82).
-    ///
-    /// This also proves the acknowledgment is *plumbed*, not merely
-    /// accepted: reaching a daemon fault at all means `first_stake` ran with
-    /// `SupportCompleteTree`, since `Market` returns before the daemon is
-    /// touched.
     #[tokio::test(flavor = "multi_thread")]
     async fn acknowledged_foundation_posture_reaches_the_engine_and_fails_w1_clean() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1635,17 +1627,17 @@ mod tests {
             AtTip::NotUnderTest(&tenants),
         )
         .await
-        .expect_err("market has no shard assignment yet");
+        .expect_err("the node does not answer");
         let absent = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
             AtTip::NotUnderTest(&tenants),
         )
         .await
-        .expect_err("and neither does the default");
+        .expect_err("nor does it for the default");
         assert!(matches!(
             explicit,
-            crate::error::WalletRpcError::StakeNoShardsAvailable
+            crate::error::WalletRpcError::FeeEstimationFailed
         ));
         assert_eq!(
             explicit.code() as i32,

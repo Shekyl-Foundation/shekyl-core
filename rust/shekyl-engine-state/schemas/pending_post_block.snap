@@ -500,6 +500,45 @@
                         }
                       }
                     }
+                  },
+                  {
+                    "name": "admission",
+                    "ty": {
+                      "name": "Option<T>",
+                      "ty": {
+                        "Option": {
+                          "name": "AdmissionWait",
+                          "ty": {
+                            "Struct": [
+                              {
+                                "name": "from",
+                                "ty": {
+                                  "name": "ChainCount",
+                                  "ty": {
+                                    "NewtypeStruct": {
+                                      "name": "u64",
+                                      "ty": "U64"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "name": "draw",
+                                "ty": {
+                                  "name": "BlockCount",
+                                  "ty": {
+                                    "NewtypeStruct": {
+                                      "name": "u64",
+                                      "ty": "U64"
+                                    }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
                   }
                 ]
               }

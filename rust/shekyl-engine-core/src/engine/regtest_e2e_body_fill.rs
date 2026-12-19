@@ -730,7 +730,10 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         &seed,
         SLOT,
         PersonaFunding::OnChain,
-        FixtureStake::MarketBond(market),
+        FixtureStake::Market {
+            way: MarketWay::Amount,
+            holdings: market,
+        },
         Some(wallet),
     )
     .await;

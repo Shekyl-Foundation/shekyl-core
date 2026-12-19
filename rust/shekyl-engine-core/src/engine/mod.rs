@@ -350,6 +350,8 @@ pub(crate) mod local_ledger;
 pub mod local_pending_tx;
 pub(crate) mod local_persistence;
 pub(crate) mod local_refresh;
+/// What a user asks for when they stake, and what that comes to.
+pub(crate) mod market_stake;
 pub mod merge;
 pub mod message_signing;
 pub mod network;
@@ -515,8 +517,11 @@ pub use submit::SubmitReceipt;
 // handle embedder-held, not engine-held — see `pscan::start`'s docs) can name
 // the types without reaching into the `pub(crate)` pscan internals.
 pub use body_reconcile::{ShardAlarm, ShardAlarmCause, ShardAlarmReport, ShardCheck, ShardRefill};
-pub use bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
+pub use bond_orchestrator::{StakeError, StakeOutcome};
 pub use holdings_fill::{CompleteTreeFillError, FillFailure};
+pub use market_stake::{
+    InvalidShardChoice, NothingToBond, ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
+};
 // F-D2 aggregate drain-balance read error: two-armed (transient "syncing" vs.
 // non-transient state fault), re-exported flat so the wallet/GUI can match on
 // the arm across the command boundary without reaching into the `pub(crate)`

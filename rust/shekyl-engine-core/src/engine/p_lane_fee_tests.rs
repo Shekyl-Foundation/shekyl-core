@@ -81,28 +81,27 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
     }
 }
 
-/// What a stake must carry (§3.7) is the cheapest bond, its post's fee
-/// over one funding input, and the exit's fee over the post's change beside
+/// What a stake must carry (§3.7) is the bond of the holdings it names, its
+/// post's fee over one funding input, and the exit's fee over the post's change beside
 /// the `Release`, each the lane's own-weight fee at that rate and depth. The
 /// post splits its change across the consensus minimum of outputs
 /// (`AssembleBond`'s `amounts`), and the exit sweeps every eligible record,
 /// so the exit spends that many funding inputs. Bites against a term being
-/// dropped, the post being priced over a heavier bond, or the exit being
-/// priced over one funding input (Bugbot, #1570).
+/// dropped, any holdings being priced as a complete tree (SL-D10), or the
+/// exit being priced over one funding input (Bugbot, #1570).
 #[test]
-fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
+fn a_stake_must_carry_its_own_bond_and_both_fees() {
     use super::{stake_requirement, PLaneLeg, PLaneShape};
     use crate::engine::tx_fee_model::{InputCount, ProofLayers};
 
     let estimates = estimates(27_306);
-    let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
-    let cheapest = HoldingsDescriptor {
+    let complete_tree = HoldingsDescriptor {
         kind: HoldingsKind::CompleteTree,
         shard_ids: ShardSet::empty(),
     };
-    let one_shard = HoldingsDescriptor {
+    let of = |ids: Vec<u64>| HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
-        shard_ids: ShardSet::new(vec![70_000]).expect("a shard set"),
+        shard_ids: ShardSet::new(ids).expect("a shard set"),
     };
     let one = InputCount::clamped(1);
     let post_change = InputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
@@ -112,37 +111,42 @@ fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
             .expect("a priced shape")
             .fee()
     };
-    let mut previous = None;
-    for depth in [2u8, 7, 14] {
-        let layers = ProofLayers::new(depth).expect("a legal proof depth");
-        let post_leg = PLaneLeg::bond_post(&cheapest).expect("the cheapest bond posts");
-        let post = fee(post_leg, one, layers);
-        let exit = fee(PLaneLeg::exit(floor), post_change, layers);
-        let required = stake_requirement(estimates, layers).expect("a requirement");
-        assert_eq!(
-            required.to_raw(),
-            floor + post.to_raw() + exit.to_raw(),
-            "depth {depth}"
-        );
-        assert!(
-            exit > fee(PLaneLeg::exit(floor), one, layers),
-            "the exit over the post's change costs more than over one input at depth {depth}"
-        );
-        assert!(
-            post <= fee(
-                PLaneLeg::bond_post(&one_shard).expect("a one-shard bond posts"),
-                one,
-                layers
-            ),
-            "the CompleteTree post is the cheapest at depth {depth}"
-        );
-        if let Some(shallower) = previous {
-            assert!(
-                required > shallower,
-                "a deeper tree costs more at depth {depth}"
+    let params = shekyl_archival_retention::archival_params();
+    for holdings in [complete_tree, of(vec![70_000]), of(vec![3, 70_000, 9])] {
+        let floor = shekyl_archival_retention::bond_floor(&holdings, params);
+        let mut previous = None;
+        for depth in [2u8, 7, 14] {
+            let layers = ProofLayers::new(depth).expect("a legal proof depth");
+            let post_leg = PLaneLeg::bond_post(&holdings).expect("the bond posts");
+            let required = stake_requirement(&holdings, estimates, layers).expect("a requirement");
+            assert_eq!(required.bond.to_raw(), floor, "depth {depth}");
+            assert_eq!(
+                required.post_fee,
+                fee(post_leg, one, layers),
+                "depth {depth}"
             );
+            assert_eq!(
+                required.exit_fee,
+                fee(PLaneLeg::exit(floor), post_change, layers),
+                "depth {depth}"
+            );
+            assert_eq!(
+                required.total().to_raw(),
+                floor + required.post_fee.to_raw() + required.exit_fee.to_raw(),
+                "depth {depth}"
+            );
+            assert!(
+                required.exit_fee > fee(PLaneLeg::exit(floor), one, layers),
+                "the exit over the post's change costs more than over one input at depth {depth}"
+            );
+            if let Some(shallower) = previous {
+                assert!(
+                    required.total() > shallower,
+                    "a deeper tree costs more at depth {depth}"
+                );
+            }
+            previous = Some(required.total());
         }
-        previous = Some(required);
     }
 }
 

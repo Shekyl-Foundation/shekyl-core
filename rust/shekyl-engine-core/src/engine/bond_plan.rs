@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use shekyl_curve_tree::reference::{select_reference_height, REF_ANCHOR_AGE};
-use shekyl_engine_state::pending_post_block::{EntryGap, PlanWait};
+use shekyl_engine_state::pending_post_block::{AdmissionWait, EntryGap, PlanWait};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::PendingBondPlan;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
@@ -73,6 +73,11 @@ fn sweepable_from(record: &FundingPlace, reorg_depth: BlockCount) -> BlockHeight
 /// of the gap after another persona's stop, if the plan took one
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the later of the two anchors.
 ///
+/// A due that falls before the first count the join is admissible at moves
+/// to that count plus the plan's own fresh draw (`MARKET_STAKE_ENTRY.md`
+/// SL-D17). Nothing is signed while it waits, so the wait never counts toward
+/// [`PLAN_MAX_WAIT`], which runs from the count this returns.
+///
 /// `None` when a reserved output has no live record: it was spent by another
 /// transaction or reorged away, and the plan cannot be signed against it.
 pub(crate) fn plan_due(
@@ -89,9 +94,13 @@ pub(crate) fn plan_due(
     let anchor = anchor?;
     let anchored = ChainCount::with_tip(anchor)?.saturating_add(plan.draw);
     let due = anchored.max(plan.requested_at);
-    Some(match plan.entry_gap {
+    let due = match plan.entry_gap {
         Some(EntryGap::Until(gap_end)) => due.max(gap_end),
         Some(EntryGap::AwaitingDrop) | None => due,
+    };
+    Some(match plan.admission {
+        Some(AdmissionWait { from, draw }) if due < from => from.saturating_add(draw),
+        Some(_) | None => due,
     })
 }
 
@@ -207,6 +216,7 @@ mod tests {
             funded_through: BlockHeight::from_raw(1_300),
             wait: None,
             entry_gap: None,
+            admission: None,
         }
     }
 
@@ -276,6 +286,43 @@ mod tests {
         assert_eq!(
             plan_due(&with(EntryGap::AwaitingDrop), &funding, depth),
             Some(own)
+        );
+    }
+
+    /// SL-D17: a due before the first admissible count moves to that count
+    /// plus the fresh draw, and its maximum wait runs from there; a due at or
+    /// past it is unchanged. Red edit: return `due` for both arms in
+    /// `plan_due` (the post is sent early and refused, and the plan ends
+    /// waited out before its join was ever admissible).
+    #[test]
+    fn a_due_before_admission_moves_to_it_plus_the_fresh_draw() {
+        let depth = BlockCount::from_raw(720);
+        let r = record(7, 1_000, 1_010);
+        let funding = BTreeMap::from([(r.gindex, FundingPlace::from(&r))]);
+        let own = ChainCount::from_raw(1_720 + 1 + 37);
+        let due = |from: u64| {
+            let plan = PendingBondPlan {
+                admission: Some(AdmissionWait {
+                    from: ChainCount::from_raw(from),
+                    draw: BlockCount::from_raw(11),
+                }),
+                ..plan(&[7], 37, 1_721)
+            };
+            plan_due(&plan, &funding, depth).expect("live funding")
+        };
+        let from = 20_000;
+        assert_eq!(due(from), ChainCount::from_raw(from + 11));
+        assert!(!is_due(due(from), ChainCount::from_raw(from + 10)));
+        assert!(is_due(due(from), ChainCount::from_raw(from + 11)));
+        assert!(
+            !past_max_wait(due(from), ChainCount::from_raw(from + 11)),
+            "the wait for admission is not part of the maximum"
+        );
+        assert_eq!(due(own.to_raw()), own);
+        assert_eq!(due(own.to_raw() - 1), own);
+        assert_eq!(
+            due(own.to_raw() + 1),
+            ChainCount::from_raw(own.to_raw() + 12)
         );
     }
 

@@ -112,6 +112,7 @@ fn a_plan(persona_byte: u8, gindex: u64, draw: u64) -> shekyl_engine_state::Pend
         funded_through: shekyl_types::BlockHeight::from_raw(1_000),
         wait: None,
         entry_gap: None,
+        admission: None,
     }
 }
 

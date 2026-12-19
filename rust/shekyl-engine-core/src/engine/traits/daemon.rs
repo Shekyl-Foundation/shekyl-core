@@ -42,7 +42,11 @@
 //! [`docs/CI_BASELINE.md`]: ../../../../../docs/CI_BASELINE.md
 
 use shekyl_rpc_client::{FeeRate, RpcError};
+use shekyl_rpc_types::wire;
 use shekyl_scanner::ScannableBlock;
+use shekyl_types::{BlockHeight, ShardId};
+use shekyl_units::AtomicUnits;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use crate::engine::error::IoError;
@@ -98,6 +102,94 @@ pub struct FeeEstimates {
     /// top rung, targeting next-block inclusion under normal mempool
     /// conditions.
     pub high: FeeRate,
+}
+
+/// One final shard, as a stake reads it from [`DaemonEngine::get_shard_coverage`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CoverageRow {
+    /// The shard.
+    pub(crate) shard: ShardId,
+    /// The block that closed it.
+    pub(crate) closed_at: BlockHeight,
+    /// Whether a settlement pass has priced it. Consensus admits no join to
+    /// one that is not (CEN-J15).
+    pub(crate) priced: bool,
+    /// Its scarcity counting one more holder than it has, in millionths.
+    pub(crate) scarcity: u64,
+    /// What one more holder would earn from it over an epoch, or `None` when
+    /// the node has no settled epoch to estimate from.
+    pub(crate) expected_pay: Option<AtomicUnits>,
+}
+
+/// A shard that has closed and is not final.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UnfinalRow {
+    /// The shard.
+    pub(crate) shard: ShardId,
+    /// The block that closed it.
+    pub(crate) closed_at: BlockHeight,
+    /// The first height it is final as of.
+    pub(crate) final_at: BlockHeight,
+}
+
+/// Every closed shard, as the node counts its holders
+/// (`MARKET_STAKE_ENTRY.md` SL-D9).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ShardCoverage {
+    /// The node's tip when it counted.
+    pub(crate) as_of: BlockHeight,
+    /// The final shards, no shard twice.
+    pub(crate) shards: Vec<CoverageRow>,
+    /// The closed shards that are not final.
+    pub(crate) unfinal: Vec<UnfinalRow>,
+}
+
+impl ShardCoverage {
+    /// Read the daemon's `shard_coverage` reply.
+    ///
+    /// # Errors
+    ///
+    /// [`RpcError::InvalidNode`] when the reply lists a final shard twice:
+    /// a set drawn from it would hold the shard twice.
+    pub(crate) fn from_reply(reply: &wire::archival::Coverage) -> Result<Self, RpcError> {
+        let mut seen = BTreeSet::new();
+        let shards = reply
+            .shard
+            .iter()
+            .map(|row| {
+                let shard = ShardId::from_raw(row.id.0);
+                if !seen.insert(shard) {
+                    return Err(RpcError::InvalidNode(
+                        "shard_coverage lists a shard twice".to_owned(),
+                    ));
+                }
+                Ok(CoverageRow {
+                    shard,
+                    closed_at: BlockHeight::from_raw(row.freeze_height.0),
+                    priced: row.served_count.0.is_some(),
+                    scarcity: row.scarcity.0,
+                    expected_pay: row
+                        .profit
+                        .0
+                        .map(shekyl_units::AtomicUnitsString::to_atomic_units),
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let unfinal = reply
+            .unfinal
+            .iter()
+            .map(|row| UnfinalRow {
+                shard: ShardId::from_raw(row.id.0),
+                closed_at: BlockHeight::from_raw(row.closing_height.0),
+                final_at: BlockHeight::from_raw(row.final_height.0),
+            })
+            .collect();
+        Ok(Self {
+            as_of: BlockHeight::from_raw(reply.height.0),
+            shards,
+            unfinal,
+        })
+    }
 }
 
 /// Outcome of a daemon transaction submission via
@@ -440,6 +532,25 @@ pub(crate) trait DaemonEngine: WalletChainReader + Clone + Send + Sync + 'static
     fn get_health(
         &self,
     ) -> impl std::future::Future<Output = Result<DaemonHealth, Self::Error>> + Send;
+
+    /// Read every closed shard and how well it is held: what a market stake
+    /// picks from (`MARKET_STAKE_ENTRY.md` SL-D9). One `shard_coverage` call,
+    /// so the whole list is one daemon view.
+    ///
+    /// # Cancellation
+    ///
+    /// Class **a** per §4: a read with no side effect.
+    ///
+    /// # Idempotency
+    ///
+    /// **Yes** per §4: a snapshot read at call time.
+    ///
+    /// # Panics
+    ///
+    /// Never panics. Per `get_fee_estimates`'s panic note.
+    fn get_shard_coverage(
+        &self,
+    ) -> impl std::future::Future<Output = Result<ShardCoverage, RpcError>> + Send;
 
     /// Confirm this daemon is one the wallet can use (`VC-4`), before work
     /// that reads from it.
