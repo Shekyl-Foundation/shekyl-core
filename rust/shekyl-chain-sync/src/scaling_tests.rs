@@ -296,9 +296,13 @@ pub(crate) fn sync_then_connect(count: usize) -> (Cost, Cost) {
 /// Reads per header may grow with the tree's depth (skip pointers make an
 /// ancestor lookup O(log n)), so 20,000 headers may cost up to 1.5 times
 /// what 5,000 do; a pass over `T` per event costs 4 times. Wall time per
-/// header is held to 2.5 times, loose enough for a loaded machine and
-/// still below the quadratic's 4. Red edits: a linear scan of the run in
-/// the branch view; rebuilding every skip pointer on connect.
+/// header is held to 2.5 times, below the quadratic's 4. Red edits: a
+/// linear scan of the run in the branch view (caught by the time); rebuilding
+/// every skip pointer on connect (caught by the reads).
+///
+/// The wall-time ratio holds only on a machine running nothing else: other
+/// tests beside it slow the larger sizes more than the smallest. nextest
+/// runs it first and alone (`rust/.config/nextest.toml`).
 #[test]
 fn owner_cost_per_header_is_flat_across_sizes() {
     let sizes = [5_000, 10_000, 20_000];
