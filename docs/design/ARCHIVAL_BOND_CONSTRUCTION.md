@@ -466,9 +466,10 @@ the standard tier's rate on its own weight; there is no fee-less class (gate-4
    wallet path builds a claim with no fee inputs. `SL-D13` rules the fee
    from the mint for every claim, the release's fee from the bond it
    returns, and no reserve; the rest of this item is swept at that build.
-3. **No fee knob.** The fee is the canonical per-block floor at construction
-   time — deterministic given (weight, floor params), no estimator
-   multiplier, no user-visible control. A tunable fee on a `P`-attributed
+3. **No fee knob.** The fee is the standard tier's rate on the
+   transaction's own weight at construction time (`P_LANE_TIER`) —
+   deterministic given the weight and the daemon's rates, with no
+   user-visible control. A tunable fee on a `P`-attributed
    transaction is a wallet-fingerprint channel in a cleartext field.
 
 ## 8. Sequenced dependency: real curve-tree (CT-5)

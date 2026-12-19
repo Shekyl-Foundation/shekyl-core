@@ -2122,9 +2122,9 @@ components:
                                           it stays in the persona's pool
                                           (and holds the funded retirement
                                           gate) until further value matures
-                                          into the slot or the fee floor
-                                          moves. Scalar-free by the drain
-                                          path's contract
+                                          into the slot or the fee falls.
+                                          Scalar-free by the drain path's
+                                          contract
           -29526 COLLECT_PASS_IN_FLIGHT   collect_unstaked: one live drain
                                           per persona — a previous pass (or
                                           another drain) is still sealed
