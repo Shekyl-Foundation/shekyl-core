@@ -605,10 +605,10 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `uri read <uri>` | same | a `shekyl:` URI | | K |
 | `stake` | `stake status` | | | R (IG-Q33) |
 | `stake balance`, `stake outputs`, `stake available` | same | | | K |
-| `stake add <amount> [--yes]` | same | amount | `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
+| `stake add <amount> [--yes]` | same; `stake add --archival-size <size> [--yes]` (PROPOSED, IG-Q126) | amount | `--archival-size` bytes, in place of the amount; `--archival-complete-tree`; `--archival-acknowledge <phrase>`, the rest of the line; `--yes` | K; the wallet RPC's `stake` (`SINGLE_STAKE_ENTRY.md` SV-Q1). `--archival-complete-tree` takes the CompleteTree posture (IG-Q28): at a terminal the phrase is typed at a prompt, and with stdin not a terminal `--archival-acknowledge` carries it; given without `--archival-complete-tree` it is refused |
 | `stake return <amount> [--yes]` | same | amount | `--yes` | K |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
-| `stake join <shard-id>...` | same | integer… | | K |
+| `stake join <shard-id>... [--yes]` | same | integer… | `--yes` (PROPOSED, IG-Q126) | K; stakes on exactly those shards (`MARKET_STAKE_ENTRY.md` SL-D9) |
 | — | `stake acknowledge <kind>` | one of `stake`, `claim`, `return`, `release` | | N, RULED 2026-10-17 (Rick, #1109). Clears the endings of that kind that `stake` showed, through the newest one shown (`acknowledge_staking_outcome { kind, through_height }`, `WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, §7.3); the kind words are the ones `stake` prints |
 | `shard list`, `shard list all`, `shard list mine` | `shard list`, `shard list all`, `shard list held` | | | R (IG-Q22) |
 | `shard show <id>` | same | integer | | K |
@@ -859,6 +859,19 @@ A shard the wallet's node has discarded comes back through the node's handoff, `
 | `shard_alarm` | `refill` | keyword `discarded` → `unheld` | the node had discarded the shard and nobody holds it; the next pass asks again, as for `failed`. One keyword (IG-Q86) |
 
 No new name: the codes keep their names, and the shard codes are no longer `get_shard_view`'s alone.
+
+### 16.9 The wallet RPC's market stake
+
+A market stake says what it commits to in one of three ways, and a client shows the terms before it is made (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10, SL-D16). Wallet RPC 0.45.0, under the same rules as §16.1. The names are PROPOSED 2026-12-19 and wait for Rick's ruling (IG-Q126).
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | `shard_ids` (a list of integers), `storage_bytes` (bytes) | new | exactly one of these and `amount`, except that a list may carry an amount; the reply gains `shard_ids` |
+| `stake`, `get_stake_quote` | — | refusal `-29550 STAKE_NOTHING_TO_BOND` | `data`: `cause`, one keyword (IG-Q86): `none_closed`, `none_final`, `none_priced`; `height`, null for `none_closed` |
+| `stake` | — | `-29505 STAKE_NO_SHARDS_AVAILABLE` retired, never reused | a market stake chooses its shards |
+| `get_stake_quote` | `stake`'s three | new, a view | `shard_ids`, `storage_bytes`, `bond`, `post_fee`, `release_fee`, `amount`, `cover_min`, `cover_max` (amounts), `cooldown_epochs`, `epoch_blocks`, `slash_missed_epochs`, `slash_window_epochs` (counts), `expected_pay` (amount, null when not known yet), `admissible_height` (height, null when a block can carry the bond now) |
+
+**IG-Q126 — the market stake's names — PROPOSED 2026-12-19.** The console: `stake add --archival-size <size>` for offered storage, both words being terms already (§11), and `--yes` on `stake join`, which now sends money. The wallet RPC: the names in the table above. `storage_bytes` keeps its unit because the wallet RPC's amounts and counts are bare integers beside it.
 
 ## 17. The method census
 

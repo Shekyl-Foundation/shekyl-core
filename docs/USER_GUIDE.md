@@ -814,13 +814,13 @@ If you intend to *run* a staker, read the
 [`STAKER_OPERATOR_GUIDE.md`](STAKER_OPERATOR_GUIDE.md) first — it covers the
 timing and funding footguns that matter for your privacy.
 
-> **Staking for reward is not open yet.** A reward stake is given shards to
-> hold automatically, and that assignment is not built. Until it is, the
-> wallet refuses an ordinary `stake add` (wallet RPC error `-29505`,
-> `STAKE_NO_SHARDS_AVAILABLE`): nothing is written and your coins stay where
-> they are. The only stake that can be posted today is the Foundation's
-> non-earning complete-tree stake, below. The rest of this section describes
-> staking as it works once shard assignment lands.
+> **What a stake commits you to.** You promise to keep some of the chain's
+> history, in shards of 3 MB each, and to serve it over Tor whenever the
+> network asks. The bond is 0.75 SKL for each shard. A shard that misses 11
+> of its last 13 checked epochs (an epoch is about two weeks) loses its
+> 0.75 SKL. The rest comes back after you release the stake and a cooldown
+> of two epochs. The wallet shows you these terms, with the fees, before it
+> sends anything.
 
 ### How it works
 
@@ -844,17 +844,23 @@ timing and funding footguns that matter for your privacy.
 ### Wallet support today
 
 The staking commands are in interactive `shekyl-cli` (type `help stake` —
-or any staking command's name — for usage). Until shard assignment lands,
-`stake add` is refused unless it is the Foundation's complete-tree stake:
+or any staking command's name — for usage):
 
 - **Read:** `stake` shows this wallet's posture and what can move back.
-  `stake balance` and `stake outputs` are the breakdowns. `stake join`
-  names shard ids and does not post until the wallet can send a shard set.
-- **Staking:** `stake add <amount>` stakes that amount in one step (refused
-  today, as above). It sends the amount, plus a randomized privacy amount
-  that stays yours, to a new staking identity, and the bond is posted
-  automatically once the network confirms the send. Each `stake add` starts
-  a new stake.
+  `stake balance` and `stake outputs` are the breakdowns.
+- **Staking:** there are three ways to say how much. `stake add <amount>`
+  takes as many shards as that money covers. `stake add --archival-size
+  500GiB` takes as many as fit in the storage you offer. `stake join <id>...`
+  takes exactly the shards you name (`shard list` shows them). With the
+  first two the wallet picks the shards at random and favours the ones that
+  most need holders.
+  Each shows the storage, the bond, the fees, the rule for losing it and the
+  expected pay, and asks before anything is sent. It then sends the money,
+  plus a randomized privacy amount that stays yours, to a new staking
+  identity, and the bond is posted automatically once the network confirms
+  the send. Each stake gets a new identity, and one can be starting at a time.
+- **On a new chain there may be nothing to hold yet.** The wallet says so,
+  with the height at which the first shard is ready, and sends nothing.
 - **Foundation nodes** add `--archival-complete-tree` to `stake add`, which
   states the terms and requires the phrase `serve without reward`: typed at
   the prompt, or ending the line as `--archival-acknowledge serve without

@@ -1136,10 +1136,9 @@ push this PR past the 10-commit ceiling. Split per `06-branching.mdc`:
   arm ⇒ every levered spawn died `ArmedTooLate`; gate moved above the
   genesis add) and the **market-bond wallet entry gap**
   (`first_stake`'s CompleteTree genesis posture is foundation-flagged
-  and market-excluded (E-2) ⇒ no wallet-postable bond can earn; the
-  e2e claims through the composed production steps
-  (`FixtureStake::MarketBond`), and the entry is a FOLLOWUPS item
-  gated on gate-6 serving / SA-R2). The `staker_emission_decay` leg
+  and market-excluded (E-2) ⇒ no wallet-postable bond could earn;
+  UPDATE 2026-12-19: `stake` posts a market bond and the e2e stakes
+  through it, [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)). The `staker_emission_decay` leg
   stays unit-pinned (year-scale horizon; 14 KATs,
   `shekyl-economics/src/emission_share.rs`).
 
