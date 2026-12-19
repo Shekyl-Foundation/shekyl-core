@@ -359,7 +359,7 @@ where
                         let hash = header.hash();
                         let height = announced.height;
                         let body = announced.body;
-                        self.tree.insert(header);
+                        self.tree.insert(main, header)?;
                         self.reselect(main)?;
                         if let Some(peer) = self.peers.get_mut(&session) {
                             let higher = peer
