@@ -890,7 +890,7 @@ not an error the user must fix to access funds.
 Value routing is `construct_output → D` (primary spend point), unconditional.
 A missing, wrong, or garbage label only degrades **bookkeeping confidence**
 down the tiers below — it never loses or holds funds. That is what lets Tier 4
-read as calm ("Received 12.5 SHEKYL") instead of alarming.
+read as calm ("Received 12.5 SKL") instead of alarming.
 
 **Substrate confirmation (Round 2).** There is **no encrypted-memo / label
 field on outputs today.** Per-output confidential payload is
