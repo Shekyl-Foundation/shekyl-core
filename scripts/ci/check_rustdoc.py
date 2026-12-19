@@ -11,25 +11,31 @@ The docs are written for the maintainers who read the source, not for a
 published API, so they document private items too and may link to them.
 What they may not do is link to a name that does not exist: a link is a
 claim about the code, and a renamed, deleted or test-only item leaves a
-claim nobody checks. The gate documents every lib crate in the workspace
-with private items included (`--document-private-items`), and fails on any
+claim nobody checks. The gate documents every library and binary in the
+workspace with private items included (`--document-private-items`), and fails on any
 rustdoc warning (`-D warnings`) except `rustdoc::private_intra_doc_links`,
 which is the lint that forbids linking a private item.
 
 # Coverage
 
-Every lib crate in the workspace is documented except those in
-`EXCLUDED`, each with its reason. A crate that lands joins the gate the day
-it lands; there is no list to add it to.
+Every library and binary target in the workspace is documented, except the
+crates in `EXCLUDED`, each with its reason, and a target its manifest marks
+`doc = false`, which the gate names each run. A crate or a binary that lands
+joins the gate the day it lands; there is no list to add it to. One
+`cargo doc` documents the libraries and binaries. It skips a binary that
+shares its package's library's name, since both would be written to one
+folder, and a binary whose `required-features` it does not turn on; each of
+those is documented on its own (`cargo rustdoc --bin`, with the features
+the binary requires).
 
-Rule 47: cargo reports a doc artifact for each crate it documented, fresh or
-rebuilt. The gate fails when a crate it expected has none, since that crate
-was graded by nothing.
+Rule 47: cargo reports a doc artifact for each target it documented, fresh or
+rebuilt. The gate fails when a target it expected has none, since that
+target was graded by nothing.
 
 # Use
 
     check_rustdoc.py                     the workspace, from rust/
-    check_rustdoc.py --package NAME ...  only these crates (the Windows job
+    check_rustdoc.py --package NAME ...  only these crates, one flag each (the Windows job
                                          documents `shekyl-win-sec` this way)
     check_rustdoc.py --selftest          the policy's own cases, on fixtures
 
@@ -52,7 +58,8 @@ RUST = os.path.join(ROOT, "rust")
 # Every rustdoc warning fails, except a link to a private item: these docs
 # are for maintainers, and private items are documented.
 RUSTDOCFLAGS = ["-D", "warnings", "-A", "rustdoc::private_intra_doc_links"]
-DOC_ARGS = ["--locked", "--no-deps", "--lib", "--document-private-items"]
+DOC_ARGS = ["--locked", "--no-deps", "--document-private-items"]
+LIB_KINDS = {"lib", "rlib", "proc-macro"}
 
 EXCLUDED = {
     # `cfg(windows)`: on Linux it compiles to nothing, so documenting it here
@@ -61,9 +68,14 @@ EXCLUDED = {
     "shekyl-win-sec": "cfg(windows); gated on the Windows job in build.yml",
 }
 
+# A documented target: its package, "lib" or "bin", and the target's name.
+Target = tuple[str, str, str]
 
-def lib_crates() -> dict[str, str]:
-    """Package name to lib target name, for every workspace member with a lib."""
+
+def workspace() -> tuple[dict[str, str], list[Target], list[Target], dict[Target, list[str]]]:
+    """Package ids to names; every lib and bin target the workspace's
+    manifests document; the targets a manifest marks `doc = false`; and
+    each target's `required-features`, where it has any."""
     meta = json.loads(
         subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
@@ -74,42 +86,53 @@ def lib_crates() -> dict[str, str]:
         ).stdout
     )
     members = set(meta["workspace_members"])
-    out = {}
+    names = {}
+    documented: list[Target] = []
+    undocumented: list[Target] = []
+    required: dict[Target, list[str]] = {}
     for package in meta["packages"]:
         if package["id"] not in members:
             continue
+        names[package["id"]] = package["name"]
         for target in package["targets"]:
-            if "lib" in target["kind"] or "proc-macro" in target["kind"] or "rlib" in target["kind"]:
-                out[package["name"]] = target["name"].replace("-", "_")
-                break
-    return out
+            kinds = set(target["kind"])
+            kind = "lib" if kinds & LIB_KINDS else "bin" if "bin" in kinds else None
+            if kind is None:
+                continue
+            entry = (package["name"], kind, target["name"])
+            (documented if target.get("doc", True) else undocumented).append(entry)
+            if target.get("required-features"):
+                required[entry] = target["required-features"]
+    return names, documented, undocumented, required
 
 
-def run_gate(packages: list[str]) -> int:
-    crates = lib_crates()
-    for name in EXCLUDED:
-        if name not in crates:
-            print(f"::error::{name} is excluded but is not a workspace lib crate; drop it from EXCLUDED")
-            return 1
-    if packages:
-        unknown = [p for p in packages if p not in crates]
-        if unknown:
-            print(f"::error::not workspace lib crates: {', '.join(unknown)}")
-            return 1
-        expected = {p: crates[p] for p in packages}
-        selection = [arg for p in packages for arg in ("-p", p)]
-    else:
-        expected = {p: lib for p, lib in crates.items() if p not in EXCLUDED}
-        selection = ["--workspace"] + [arg for p in sorted(EXCLUDED) for arg in ("--exclude", p)]
+def on_their_own(targets: list[Target], required: dict[Target, list[str]]) -> list[Target]:
+    """The binaries one `cargo doc` skips, which the gate documents each on
+    its own: one that shares its package's lib's name (one `cargo doc` would
+    write both to one folder, so it documents the lib alone), and one that
+    needs features (`required-features`) a plain `cargo doc` does not turn
+    on."""
+    libs = {(package, name) for package, kind, name in targets if kind == "lib"}
+    return [
+        (package, kind, name)
+        for package, kind, name in targets
+        if kind == "bin"
+        and ((package, name.replace("-", "_")) in libs or (package, kind, name) in required)
+    ]
+
+
+def run_cargo(args: list[str], names: dict[str, str], documented: set[Target]) -> tuple[int, int]:
+    """Run a cargo doc command; print rustdoc's findings; add each target it
+    documented to `documented`. Its exit status, and its error count."""
     env = dict(os.environ, RUSTDOCFLAGS=" ".join(RUSTDOCFLAGS))
     proc = subprocess.Popen(
-        ["cargo", "doc", *DOC_ARGS, *selection, "--message-format=json"],
+        # The format before any `--`, which hands the rest to rustdoc.
+        ["cargo", args[0], "--message-format=json", *args[1:]],
         cwd=RUST,
         env=env,
         stdout=subprocess.PIPE,
         text=True,
     )
-    documented = set()
     findings = 0
     assert proc.stdout is not None
     for line in proc.stdout:
@@ -124,18 +147,60 @@ def run_gate(packages: list[str]) -> int:
             if message["message"]["level"] == "error":
                 findings += 1
         elif message.get("reason") == "compiler-artifact":
-            lib = message["target"]["name"].replace("-", "_")
-            if any(f.endswith(os.path.join("doc", lib, "index.html")) for f in message["filenames"]):
-                documented.add(lib)
-    status = proc.wait()
-    missing = sorted(p for p, lib in expected.items() if lib not in documented)
+            package = names.get(message["package_id"])
+            kinds = set(message["target"]["kind"])
+            kind = "lib" if kinds & LIB_KINDS else "bin" if "bin" in kinds else None
+            index = os.path.join("doc", message["target"]["name"].replace("-", "_"), "index.html")
+            if package and kind and any(f.endswith(index) for f in message["filenames"]):
+                documented.add((package, kind, message["target"]["name"]))
+    return proc.wait(), findings
+
+
+def run_gate(packages: list[str]) -> int:
+    names, targets, undocumented, required = workspace()
+    crates = {package for package, _, _ in targets}
+    for name in EXCLUDED:
+        if name not in crates:
+            print(f"::error::{name} is excluded but is not a documented workspace crate; drop it from EXCLUDED")
+            return 1
+    if packages:
+        unknown = [p for p in packages if p not in crates]
+        if unknown:
+            print(f"::error::not documented workspace crates: {', '.join(unknown)}")
+            return 1
+        expected = [t for t in targets if t[0] in packages]
+        selection = [arg for p in packages for arg in ("-p", p)]
+    else:
+        expected = [t for t in targets if t[0] not in EXCLUDED]
+        selection = ["--workspace"] + [arg for p in sorted(EXCLUDED) for arg in ("--exclude", p)]
+    documented: set[Target] = set()
+    status, findings = run_cargo(["doc", *DOC_ARGS, *selection], names, documented)
+    for target in on_their_own(expected, required):
+        package, _, name = target
+        features = ["--features", ",".join(required[target])] if target in required else []
+        more, found = run_cargo(
+            ["rustdoc", "--locked", "-p", package, "--bin", name, *features, "--", "--document-private-items"],
+            names,
+            documented,
+        )
+        status = status or more
+        findings += found
     if status != 0:
         print(f"::error::rustdoc failed ({findings} errors above): every doc link must resolve")
         return 1
+    missing = sorted(f"{p} ({k} {n})" for p, k, n in expected if (p, k, n) not in documented)
     if missing:
         print(f"::error::cargo documented no artifact for {', '.join(missing)}; the gate graded nothing there")
         return 1
-    print(f"rustdoc: {len(expected)} crates documented with private items, every link resolves")
+    libs = sum(1 for _, kind, _ in expected if kind == "lib")
+    bins = len(expected) - libs
+    print(
+        f"rustdoc: {libs} {'library' if libs == 1 else 'libraries'} and {bins} "
+        f"{'binary' if bins == 1 else 'binaries'} documented with private items, every link resolves"
+    )
+    skipped = [f"{p} ({k} {n})" for p, k, n in undocumented if not packages or p in packages]
+    if skipped:
+        print(f"rustdoc: not documented, by their manifests' `doc = false`: {', '.join(skipped)}")
     return 0
 
 
@@ -164,6 +229,14 @@ FIXTURES = {
         "/// Plain.\npub fn shown() {}\n",
         True,
     ),
+    "a missing name in a binary's doc": (
+        "/// Points at [`Nowhere`].\nfn hidden() {}\nfn main() { hidden() }\n",
+        False,
+    ),
+    "a clean binary": (
+        "/// Plain.\nfn hidden() {}\nfn main() { hidden() }\n",
+        True,
+    ),
 }
 
 
@@ -176,8 +249,10 @@ def selftest() -> int:
                 handle.write("//! Fixture.\n" + source)
             # rustdoc from rust/, so rust-toolchain.toml picks the same
             # toolchain the gate's cargo doc uses.
+            # A fixture with a `main` is a binary, as a `[[bin]]` target is.
+            crate_type = "bin" if "fn main()" in source else "lib"
             proc = subprocess.run(
-                ["rustdoc", "--edition", "2021", "--crate-type", "lib", "--crate-name", "fixture",
+                ["rustdoc", "--edition", "2021", "--crate-type", crate_type, "--crate-name", "fixture",
                  "--document-private-items", *RUSTDOCFLAGS, "-o", os.path.join(tmp, "doc"), src],
                 cwd=RUST,
                 capture_output=True,

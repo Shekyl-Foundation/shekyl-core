@@ -1557,6 +1557,19 @@ pub struct Transaction {
     pub ct: Ct,
 }
 
+/// What kind of body a transaction's bytes are ([`Transaction::body_kind`],
+/// §2.5). Every well-formed body is one of the two; a mixed shape is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TxBodyKind {
+    /// A sole `gen` input and a `Null` ct: the miner transaction. Its txid
+    /// is its own bytes' hash.
+    Coinbase,
+    /// No `gen` input and an `Fcmp` ct: a spend, a bond post, an emission
+    /// claim or a serve credit. Its txid mixes the body with its prunable
+    /// digest, authentication hash and archival length.
+    Fcmp,
+}
+
 mod txid;
 pub use txid::{
     carries_archival_good, empty_region_prunable_hash, pqc_auth_hash_of, prunable_hash_of,
@@ -1943,22 +1956,10 @@ impl Transaction {
                     "shekyl-wire: output amounts overflow u64 (check_money_overflow parity)",
                 )
             })?;
-        // §2.5 coinbase shape: a `gen` input is coinbase-only and must be the sole
-        // input. Reject `gen` mixed with any other input — otherwise a tx like
-        // `[Gen, ToKey, …]` would be misclassified as coinbase and skip the
-        // non-coinbase tx_extra cap below.
-        let gen_count = self
-            .prefix
-            .inputs
-            .iter()
-            .filter(|input| matches!(input, Input::Gen(_)))
-            .count();
-        if gen_count > 0 && self.prefix.inputs.len() != 1 {
-            return Err(io::Error::other(
-                "shekyl-wire: gen input must be the sole input (coinbase shape, §2.5)",
-            ));
-        }
-        let is_coinbase = gen_count == 1;
+        // §2.5 coinbase shape, the input half of `body_kind`: a `gen` input
+        // is coinbase-only and the sole input, so the non-coinbase tx_extra
+        // cap below cannot be skipped by a `[Gen, ToKey, …]`.
+        let is_coinbase = self.gen_shape()?;
         // §2.5 / C++ `check_inputs_types_supported` — the (context-free) arm-mixing
         // matrix. Mirror the oracle's rejects exactly, no stricter:
         let bond_post_count = self
@@ -2094,17 +2095,12 @@ impl Transaction {
         }
         // Committed-base arity is shape-aware per §2.5 (full spend / bond-post); the prunable-coupled length couplings (pqc_auths /
         // pseudoOuts per input) move to `validate`, which has the complete tx.
+        // §2.5, the ct half of `body_kind`: a `Null` ct is coinbase-only and a
+        // coinbase carries nothing else. A `ToKey` spend with a `Null` ct would
+        // otherwise pass structural validation while being consensus-invalid.
+        self.ct_kind(is_coinbase)?;
         let base = match &self.ct {
             Ct::Null(base) => {
-                // §2.5: a `Null` ct carries no proof material and is **coinbase-only**;
-                // a non-coinbase tx must be `Fcmp`. Without this, a tx with `ToKey`
-                // (spend) inputs + a `Null` ct would pass structural validation while
-                // being consensus-invalid.
-                if !is_coinbase {
-                    return Err(io::Error::other(
-                        "shekyl-wire: Null ct is coinbase-only; a non-coinbase tx must be Fcmp (§2.5)",
-                    ));
-                }
                 if n_out == 0 {
                     return Err(io::Error::other("shekyl-wire: coinbase has no outputs"));
                 }
@@ -2113,13 +2109,6 @@ impl Transaction {
             Ct::Fcmp {
                 base, pqc_auths, ..
             } => {
-                // §2.5: the coinbase is `Null`-only — an `Fcmp` ct on a coinbase (a
-                // `gen` input) is the dual of the check above.
-                if is_coinbase {
-                    return Err(io::Error::other(
-                        "shekyl-wire: coinbase must carry a Null ct, not Fcmp (§2.5)",
-                    ));
-                }
                 // Per-auth blob bounds — consensus accept-parity with the C++
                 // deserialization caps (`PqcAuth::read` rejects oversized blobs on the
                 // wire; `PqcAuth::write` is faithful, so this is the in-memory gate that
@@ -2307,13 +2296,63 @@ impl Transaction {
         Ok(())
     }
 
-    /// Whether this is a coinbase (miner) transaction: a sole `gen` input (§2.5). The
-    /// `Null`-ct coupling is enforced by [`Self::validate_context_free_pruned`]; this is
-    /// the input-shape predicate the block parser and the non-miner ingestion path use
-    /// to classify a tx — e.g. to reject a coinbase served by `tx_list`, where
-    /// the coinbase is instead embedded in the block blob.
+    /// What kind of body this is (§2.5): a coinbase is a sole `gen` input
+    /// with a `Null` ct; every other body has no `gen` input and an `Fcmp`
+    /// ct. The two halves are one fact, read here and nowhere else:
+    /// [`Self::is_coinbase`], [`Self::validate_context_free_pruned`] and
+    /// [`crate::BoundBody::bind`] all ask this.
+    ///
+    /// A fact about the bytes, not a rule set. Consensus judges a
+    /// transaction by the slot it sits in, never by what its bytes say it
+    /// is: a submitter authors the bytes.
+    ///
+    /// # Errors
+    ///
+    /// A mixed shape, named by the rule it breaks: `gen` beside another
+    /// input, a `Null` ct without a `gen` input, or an `Fcmp` ct with one.
+    pub fn body_kind(&self) -> io::Result<TxBodyKind> {
+        let coinbase_inputs = self.gen_shape()?;
+        self.ct_kind(coinbase_inputs)
+    }
+
+    /// Whether this is a well-formed coinbase body: [`Self::body_kind`] is
+    /// [`TxBodyKind::Coinbase`]. A mixed shape is not a coinbase.
     pub fn is_coinbase(&self) -> bool {
-        matches!(self.prefix.inputs.as_slice(), [Input::Gen(_)])
+        matches!(self.body_kind(), Ok(TxBodyKind::Coinbase))
+    }
+
+    /// The input half of [`Self::body_kind`]: whether the inputs are a
+    /// sole `gen`. A `gen` beside any other input is refused, or a tx like
+    /// `[Gen, ToKey, …]` would pass for a coinbase and skip the
+    /// non-coinbase rules (§2.5).
+    fn gen_shape(&self) -> io::Result<bool> {
+        let gens = self
+            .prefix
+            .inputs
+            .iter()
+            .filter(|input| matches!(input, Input::Gen(_)))
+            .count();
+        if gens > 0 && self.prefix.inputs.len() != 1 {
+            return Err(io::Error::other(
+                "shekyl-wire: gen input must be the sole input (coinbase shape, §2.5)",
+            ));
+        }
+        Ok(gens == 1)
+    }
+
+    /// The ct half of [`Self::body_kind`]: a `Null` ct carries no proof
+    /// material and is coinbase-only, and a coinbase carries nothing else.
+    fn ct_kind(&self, coinbase_inputs: bool) -> io::Result<TxBodyKind> {
+        match (&self.ct, coinbase_inputs) {
+            (Ct::Null(_), true) => Ok(TxBodyKind::Coinbase),
+            (Ct::Fcmp { .. }, false) => Ok(TxBodyKind::Fcmp),
+            (Ct::Null(_), false) => Err(io::Error::other(
+                "shekyl-wire: Null ct is coinbase-only; a non-coinbase tx must be Fcmp (§2.5)",
+            )),
+            (Ct::Fcmp { .. }, true) => Err(io::Error::other(
+                "shekyl-wire: coinbase must carry a Null ct, not Fcmp (§2.5)",
+            )),
+        }
     }
 
     /// Typed-view conversion (`GENESIS_TX_WIRE_FORMAT.md` §4): succeed only if this tx

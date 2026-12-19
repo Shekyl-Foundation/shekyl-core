@@ -138,7 +138,6 @@ fn main() {
             shekyl_options::help(
                 &TABLE,
                 PROGRAM,
-                shekyl_version::RELEASE_NAME,
                 shekyl_version::VERSION_FULL,
                 &shekyl_cli::table::help_note(),
             )

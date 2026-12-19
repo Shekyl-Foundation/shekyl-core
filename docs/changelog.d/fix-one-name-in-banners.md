@@ -1,0 +1,1 @@
+- **`--version` and `--help` name Shekyl once.** The first line reads `Shekyl (v<version>, protocol <n>)`, where it was `Shekyl 'Shekyl NG' (v…)`. The build has no separate release name any more: `SHEKYL_RELEASE_NAME` is neither set nor read.

@@ -29,10 +29,14 @@
 //!
 //! **Where the bytes come from.** The wallet's own node, through the
 //! wallet's connection re-bounded for the fill
-//! ([`DaemonEngine::bounded`]): this computer, or an enrolled channel. A shard the node has already discarded answers `archived`
-//! (`SB-Q2`), and its bodies come back only through the node's recovery
-//! fetch (§6.5.4, the `WSS-Q9` handoff), which is not built, so it is a
-//! refusal that says so.
+//! ([`DaemonEngine::bounded`]): this computer, or an enrolled channel. A
+//! shard the node has already discarded answers `archived` (`SB-Q2`), and
+//! its frame then comes through the node's handoff, `shard_show` (§6.5.4,
+//! `WSS-Q9`, `SL-D18`): the node fetches it from a holder. That read is
+//! bounded by the node's whole fetch budget and the reply's way back
+//! ([`SHARD_SHOW_WAIT`]), not by the fill's per-read bound, and the frame is
+//! checked against the persona scan's seal like a built one. A refusal of
+//! the handoff is the node's typed answer ([`FillFailure::Handoff`]).
 //!
 //! A shard the store already holds is not re-fetched: its body is the
 //! reconcile's to check (`WSS-Q17`).
@@ -44,6 +48,8 @@ use shekyl_archival_retention::{
 };
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_cursor::ArchivalFold;
+use shekyl_rpc_client::Refusal;
+use shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT;
 use shekyl_types::{BlockCount, BlockHeight, ShardId};
 use tokio::sync::RwLock;
 
@@ -125,17 +131,17 @@ pub enum FillFailure {
         /// The load's reason.
         detail: String,
     },
-    /// The node has discarded the shard's bodies at its horizon, and the
-    /// recovery fetch that would bring them back is not built, so the shard
-    /// cannot be filled.
-    #[error(
-        "the node has already discarded shard {shard}'s bodies; they come back only through \
-         the node's recovery fetch, which does not exist yet, so this bond cannot be posted \
-         until it does"
-    )]
-    Discarded {
+    /// The node has discarded the shard's bodies, and its handoff
+    /// (`shard_show`) did not hand them over. `refusal` is the node's typed
+    /// answer, read with `ShardRefusal`: not final, held by nobody, no
+    /// holder served it, no Tor, or its one bounded fetch was out
+    /// (`MARKET_STAKE_ENTRY.md` `SL-D11` says what each means for a plan).
+    #[error("the node could not fetch shard {shard}: {}", refusal.diagnostic.message)]
+    Handoff {
         /// The discarded shard.
         shard: ShardId,
+        /// The node's refusal, as the wire carried it.
+        refusal: Refusal,
     },
     /// The node's reply does not match the chain the persona scan verified.
     #[error("the node's reply for shard {shard} does not match the verified chain: {detail}")]
@@ -210,6 +216,8 @@ pub(crate) enum MarketFillError {
 /// is final or where a shard's blocks are.
 pub(crate) struct FillContext<R> {
     rpc: R,
+    /// The same node, bounded for a whole handoff ([`SHARD_SHOW_WAIT`]).
+    handoff: R,
     pub(crate) bodies: BodyStoreHandle,
     pub(crate) fold: ArchivalFold,
     pub(crate) scanned: BlockHeight,
@@ -262,7 +270,7 @@ impl<R: WalletChainReader> FillContext<R> {
             shard,
             detail: "the scan's fold has no record of this shard's close".to_owned(),
         })?;
-        fill_shard(&self.rpc, &self.bodies, shard, span)
+        fill_shard(&self.rpc, &self.handoff, &self.bodies, shard, span)
             .await
             .map_err(failure_of)
     }
@@ -308,7 +316,7 @@ fn read_of_source(error: super::pscan::block_source::BlockSourceError) -> FillFa
 fn failure_of(e: ShardFillError) -> FillFailure {
     match e {
         ShardFillError::Daemon { source, .. } => read_of_rpc(&source),
-        ShardFillError::Discarded { shard } => FillFailure::Discarded { shard },
+        ShardFillError::Handoff { shard, refusal } => FillFailure::Handoff { shard, refusal },
         ShardFillError::Mismatch { shard, kind } => FillFailure::DaemonMismatch {
             shard,
             detail: kind.to_string(),
@@ -334,7 +342,7 @@ where
     pub(crate) async fn fill_context(
         self_arc: Arc<RwLock<Self>>,
     ) -> Result<FillContext<D>, FillFailure> {
-        let (rpc, bodies) = {
+        let (rpc, handoff, bodies) = {
             let g = self_arc.read().await;
             let bodies = g
                 .stake_handle()
@@ -342,7 +350,11 @@ where
                 .ok_or_else(|| FillFailure::ScanStateUnreadable {
                     detail: "no stake engine is running".to_owned(),
                 })?;
-            (g.daemon().bounded(FILL_RPC_TIMEOUT), bodies)
+            (
+                g.daemon().bounded(FILL_RPC_TIMEOUT),
+                g.daemon().bounded(SHARD_SHOW_WAIT),
+                bodies,
+            )
         };
         let (fold, scanned) = match load_pscan_state_for_engine(self_arc).await.map_err(|e| {
             FillFailure::ScanStateUnreadable {
@@ -360,6 +372,7 @@ where
             .next_height();
         Ok(FillContext {
             rpc,
+            handoff,
             bodies,
             fold,
             scanned,

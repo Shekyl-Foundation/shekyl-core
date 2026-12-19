@@ -36,7 +36,7 @@ Wallet privacy threat-model propagation (pit-of-success vs adversary, T6/T7):
 
 ## Reboot Assumption
 
-Shekyl NG is treated as a rebooted chain with a new genesis block.
+Shekyl is treated as a rebooted chain with a new genesis block.
 
 Implications:
 

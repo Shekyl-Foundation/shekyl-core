@@ -55,7 +55,7 @@
 //!   `Mode::WorstCase` variant renamed to `Mode::AdversarialRatio`
 //!   with CLI string `"adversarial-ratio"`. The new dispatch arm
 //!   calls
-//!   [`mode_adversarial_ratio::run`](shekyl_randomx_differential::mode_adversarial_ratio::run);
+//!   [`shekyl_randomx_differential::mode_adversarial_ratio::run`];
 //!   per-recipe sample count is overridable via the
 //!   `--samples-per-recipe=<N>` CLI flag (default
 //!   [`adversarial_canonical_outputs::SAMPLE_BUDGET_PER_RECIPE`](shekyl_randomx_differential::adversarial_canonical_outputs::SAMPLE_BUDGET_PER_RECIPE)).
@@ -93,13 +93,13 @@ const DEFAULT_RANDOM_CORPUS_SEEDHASHES: usize = 32;
 const DEFAULT_RANDOM_CORPUS_DATA_PER_SEEDHASH: usize = 32;
 
 /// R1-D7 / §3.15.3 default for `--samples` (latency mode iteration
-/// count). Per the §3.15.3 CLI sketch's "[--samples=<u32>] # default:
-/// 1024; valid on latency only" line.
+/// count). Per the §3.15.3 CLI sketch's `[--samples=<u32>] # default:
+/// 1024; valid on latency only` line.
 const DEFAULT_LATENCY_SAMPLES: usize = 1024;
 
 /// R1-D9 / §3.15.3 default for `--workers` (concurrent mode worker
-/// count). Per the §3.15.3 CLI sketch's "[--workers=<u32>] # default:
-/// 5; valid on concurrent only" line; the constant is also re-
+/// count). Per the §3.15.3 CLI sketch's `[--workers=<u32>] # default:
+/// 5; valid on concurrent only` line; the constant is also re-
 /// exposed as [`mode_concurrent::DEFAULT_WORKER_COUNT`] for the
 /// mode-module's internal references. Re-stating the literal here
 /// keeps the CLI-default substrate at the binary boundary (a
@@ -183,7 +183,7 @@ impl Mode {
 /// argument naming the failing seedhash to re-derive locally. The
 /// flag is parsed in this commit (C6) so the argparse surface is
 /// stable for the C7 mode_correctness wiring; the actual byte-diff
-/// invocation lives in [`crate::cache_precondition::byte_diff`] and
+/// invocation lives in [`shekyl_randomx_differential::cache_precondition::byte_diff`] and
 /// is called from the C7 mode module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ModeInvocation {
@@ -234,7 +234,7 @@ enum Command {
 /// human-readable diagnostic on length or character violations.
 ///
 /// Used by `--seedhash=<hex>`'s argument validation per §5.1.7 +
-/// T4. Pinned to lowercase-only per [`Seedhash`]'s `Display` impl
+/// T4. Pinned to lowercase-only per [`shekyl_pow_randomx::Seedhash`]'s `Display` impl
 /// in the verifier crate (`seedhash.rs:75-77`), so reviewers who
 /// copy a failing seedhash from CI output into the local
 /// `--seedhash=` invocation get a 1:1 byte match.

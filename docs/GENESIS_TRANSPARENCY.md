@@ -3,9 +3,9 @@
 ## Purpose
 
 This document provides a complete, verifiable account of the original Shekyl
-chain and the rationale for the Shekyl NG reboot. It is intended to be read by
-anyone evaluating the fairness and integrity of the Shekyl NG genesis
-distribution.
+chain and the rationale for relaunching Shekyl from a clean genesis. It is
+intended to be read by anyone evaluating the fairness and integrity of the
+genesis distribution.
 
 The founding team is committed to the same standard of transparency that
 motivates the Shekyl name itself: trust through verifiability, not through
@@ -116,10 +116,10 @@ characterized as:
 
 ## 4) Why a Clean Reboot Is Justified
 
-The founding team considered several options for the Shekyl NG launch:
+The founding team considered several options for the relaunch:
 
 **Option A: Proportional snapshot airdrop.** Attempt to map original chain
-outputs to Shekyl NG genesis allocations. Rejected because: (1) CryptoNote
+outputs to genesis allocations. Rejected because: (1) CryptoNote
 privacy makes wallet-level balances unextractable without private key
 cooperation; (2) the original emission was entirely tail-emission subsidy,
 making the "earned" framing difficult to justify; (3) the 34-transaction
@@ -130,7 +130,7 @@ name.
 view keys to prove balances. Rejected as privacy-invasive and operationally
 impractical.
 
-**Option C: Clean genesis with founder allocations.** Treat Shekyl NG as a
+**Option C: Clean genesis with founder allocations.** Treat Shekyl as a
 fresh start with an explicit, transparent founder allocation at genesis and
 the new Four-Component economic model governing all subsequent emission.
 **Adopted.**
@@ -140,7 +140,7 @@ A clean reboot is justified on the following grounds:
 1. The original monetary parameters were technically misconfigured and
    produced no functional emission curve.
 2. The original chain had no real economic activity or user base.
-3. The Shekyl NG design (documented in `DESIGN_CONCEPTS.md`) introduces
+3. The current design (documented in `DESIGN_CONCEPTS.md`) introduces
    a fundamentally different and carefully validated economic architecture
    that cannot be meaningfully grafted onto the old parameter set.
 4. All founding participants have reviewed the original chain data and
@@ -254,7 +254,7 @@ preserved and independently verifiable. The parameter misconfiguration is
 documented precisely, not elided. The founding team's decision to accept
 reduced allocations is stated plainly, not dressed up as generosity.
 
-Shekyl NG's monetary policy — a mathematically defined, open-source
+Shekyl's monetary policy — a mathematically defined, open-source
 emission curve with no governance override — is the modern equivalent of
 that weight standard. The numbers are the policy. Anyone can verify them.
 
@@ -311,7 +311,7 @@ dataset.
 ## 8) References
 
 - Original chain parameter analysis: `docs/DESIGN_CONCEPTS.md`, Section 2
-- Shekyl NG economic design: `docs/DESIGN_CONCEPTS.md`, Sections 3–13
+- Shekyl economic design: `docs/DESIGN_CONCEPTS.md`, Sections 3–13
 - CryptoNote emission formula: `src/cryptonote_basic/cryptonote_basic_impl.cpp`
 - Genesis allocation details: `docs/GENESIS_ALLOCATIONS.md` *(published at mainnet launch)*
 - `uint64_t` overflow analysis: `docs/DESIGN_CONCEPTS.md`, Section 2

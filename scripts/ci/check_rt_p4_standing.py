@@ -104,7 +104,7 @@ KNOWN_BUILD_ENV = frozenset({
     # The build identity (DC-Q20), set on the binaries' builds and read
     # only by `shekyl-version`'s `option_env!` as `&str` and `bool`
     # constants; no decapsulation crate reads them.
-    "SHEKYL_VERSION_FULL", "SHEKYL_RELEASE_NAME", "SHEKYL_VERSION_IS_RELEASE",
+    "SHEKYL_VERSION_FULL", "SHEKYL_VERSION_IS_RELEASE",
     "CARGO_TARGET_<T>_RUSTFLAGS", "MACOSX_DEPLOYMENT_TARGET", "SDKROOT",
 })
 # rust/.cargo/config.toml's one alias, `cargo xtask`.
@@ -995,7 +995,6 @@ refused_values = [["CARGO_INCREMENTAL", "1"]]
 
 [version]
 default = "3.1.0"
-release_name = "Shekyl NG"
 
 [measurement]
 features = ["a/measure"]

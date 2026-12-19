@@ -368,7 +368,11 @@ struct Meta {
     parent: Option<CommandId>,
     /// The node runs when no further word is present (`wallet`, `stake`).
     bare: bool,
-    /// The line carries a seed, a proof, or a signature.
+    /// The line may carry a secret by its words alone: a seed, a
+    /// signature, or a proof pasted where a proof command takes its file.
+    /// History is written from the command words, before the path is
+    /// known, so these lines are omitted. A proof command that parsed is
+    /// recorded afterwards ([`keep_in_history`]): its file word is a path.
     omit_history: bool,
     flags: &'static [Flag],
 }
@@ -654,31 +658,27 @@ fn meta(id: CommandId) -> Meta {
         MineStop => child("stop", "mine stop", Mine),
         MineStatus => child("status", "mine status", Mine),
         Prove => interior("prove", "prove", None),
-        ProvePayment => child(
+        ProvePayment => proof(
             "payment",
-            "prove payment <txid> <address> [message...]",
+            "prove payment <txid> <address> <path> [message...]",
             Prove,
         ),
-        ProveReserve => child("reserve", "prove reserve [amount] [message...]", Prove),
+        ProveReserve => proof(
+            "reserve",
+            "prove reserve [amount] <path> [message...]",
+            Prove,
+        ),
         Check => interior("check", "check", None),
-        CheckPayment => Meta {
-            word: "payment",
-            synonyms: &[],
-            usage: "check payment <txid> <address> <proof> [message...]",
-            parent: Some(Check),
-            bare: false,
-            omit_history: true,
-            flags: NO_FLAGS,
-        },
-        CheckReserve => Meta {
-            word: "reserve",
-            synonyms: &[],
-            usage: "check reserve <address> <proof> [message...]",
-            parent: Some(Check),
-            bare: false,
-            omit_history: true,
-            flags: NO_FLAGS,
-        },
+        CheckPayment => proof(
+            "payment",
+            "check payment <txid> <address> <path> [message...]",
+            Check,
+        ),
+        CheckReserve => proof(
+            "reserve",
+            "check reserve <address> <path> [message...]",
+            Check,
+        ),
         Sign => root("sign", "sign <message...>"),
         Verify => Meta {
             word: "verify",
@@ -724,6 +724,38 @@ fn child(word: &'static str, usage: &'static str, parent: CommandId) -> Meta {
         omit_history: false,
         flags: NO_FLAGS,
     }
+}
+
+/// A proof command. Its line is omitted from history until the file word
+/// has parsed as a path ([`keep_in_history`]).
+fn proof(word: &'static str, usage: &'static str, parent: CommandId) -> Meta {
+    Meta {
+        omit_history: true,
+        ..child(word, usage, parent)
+    }
+}
+
+/// Whether a parsed line is written to the history file.
+///
+/// [`LineRecord::ProofPath`] is a proof command whose file word parsed as
+/// a path, so the line holds a path and is kept. Every other line follows
+/// [`omit_from_history`]: a proof pasted in that place, a retired proof
+/// spelling, a seed, or a signature stays out.
+#[must_use]
+pub(crate) fn keep_in_history(line: &str, record: LineRecord) -> bool {
+    match record {
+        LineRecord::ProofPath => true,
+        LineRecord::AsWritten => !omit_from_history(line),
+    }
+}
+
+/// What [`keep_in_history`] knows about a line after it has been parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineRecord {
+    /// The proof command parsed, so its file word is a path.
+    ProofPath,
+    /// The line did not parse as a proof command. The command words decide.
+    AsWritten,
 }
 
 fn flagged(
@@ -1568,8 +1600,58 @@ mod tests {
         assert!(omit_from_history("check_tx_proof tx addr proof"));
         assert!(omit_from_history("check_reserve_proof addr proof"));
         assert!(omit_from_history("check payment tx addr proof"));
+        assert!(omit_from_history("prove payment tx addr /proofs/r.proof"));
+        assert!(omit_from_history("prove reserve /proofs/r.proof"));
         assert!(omit_from_history("verify addr sig hello"));
         assert!(!omit_from_history("sign hello"));
         assert!(!omit_from_history("balance"));
+    }
+
+    /// The word-level rule omits every proof command, because history is
+    /// decided from the words and a pasted proof would be stored. A line
+    /// that parsed is a path, and it is kept. A refusal, and a retired
+    /// spelling that still carries the proof, is not.
+    #[test]
+    fn a_proof_line_is_kept_only_when_its_path_parsed() {
+        use crate::grammar::parse;
+
+        let path = if cfg!(windows) {
+            r"C:\proofs\r.proof"
+        } else {
+            "/proofs/r.proof"
+        };
+        let txid = "ab".repeat(32);
+        for line in [
+            format!("prove reserve {path} audit"),
+            format!("prove payment {txid} addr {path}"),
+            format!("check reserve addr {path}"),
+            format!("check payment {txid} addr {path} note"),
+        ] {
+            let resolved = parse(&line);
+            assert!(
+                resolved.has_proof_path(),
+                "{line} did not parse: {resolved:?}"
+            );
+            assert!(keep_in_history(&line, LineRecord::ProofPath), "{line}");
+        }
+
+        let pasted = format!("shekylreserveproof1.{}", "A".repeat(48));
+        for line in [
+            format!("prove reserve {pasted}"),
+            format!("check reserve addr {pasted}"),
+            format!("prove payment {txid} addr {pasted}"),
+            "check_tx_proof tx addr proof".to_owned(),
+            "check_reserve_proof addr proof".to_owned(),
+        ] {
+            let resolved = parse(&line);
+            assert!(
+                !resolved.has_proof_path(),
+                "{line} parsed as a proof command: {resolved:?}"
+            );
+            assert!(
+                !keep_in_history(&line, LineRecord::AsWritten),
+                "{line} would be stored"
+            );
+        }
     }
 }

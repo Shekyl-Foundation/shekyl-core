@@ -401,6 +401,10 @@ wallet_rpc_error_codes! {
     /// daemon mid-sync is indistinguishable from a forged proof. Retryable
     /// once the daemon catches up.
     ProofDaemonSyncing = -29305 => "PROOF_DAEMON_SYNCING",
+    /// Proofs: the proof string is of the kind checked, but its checksum
+    /// does not match: a character changed on its way here. Copy the
+    /// proof again from its source.
+    ProofDamaged = -29306 => "PROOF_DAMAGED",
     /// `get_transfer_by_id`: no match.
     UnknownTransferId = -29400 => "UNKNOWN_TRANSFER_ID",
     // -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
@@ -505,32 +509,38 @@ wallet_rpc_error_codes! {
     // recorded in wallet_rpc.yaml so it is never reallocated.
     /// `get_shard_view`: the shard is still open — the chain has not filled
     /// it, so it has no view yet (the daemon's `shard.open`). Wait for it to
-    /// close.
+    /// close. `stake` never answers it: a shard its bond owes is closed by
+    /// the chain the wallet verified, so a node saying otherwise is
+    /// `STAKE_DAEMON_MISMATCH`.
     ShardStillOpen = -29534 => "SHARD_STILL_OPEN",
-    /// `get_shard_view`: the shard is final, the daemon tried holders and
-    /// none of them served it (the daemon's `shard.unavailable`).
+    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
+    /// shard is final, the daemon tried holders and none of them served it
+    /// (the daemon's `shard.unavailable`).
     /// `data` carries how many holders, how many attempts, and how each
     /// attempt ended. Transient; retry.
     ShardUnavailable = -29535 => "SHARD_UNAVAILABLE",
-    /// `get_shard_view`: the daemon this wallet uses does not serve shard
-    /// views — the call is outside the wallet's grant there
-    /// (`OutsideTheGrant`), or it runs with Tor off (`shard.tor-off`).
+    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
+    /// daemon this wallet uses does not fetch shards from their holders —
+    /// the call is outside the wallet's grant there (`OutsideTheGrant`), or
+    /// it runs with Tor off (`shard.tor-off`).
     /// `data.cause` says which; the remedy is another daemon, not a retry.
     ShardViewNotOffered = -29536 => "SHARD_VIEW_NOT_OFFERED",
-    /// `get_shard_view`: the daemon is already fetching a shard for a
-    /// bounded caller and opens one such fetch at a time (`bound.shard`).
-    /// Transient; retry shortly.
+    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
+    /// daemon is already running as many shard fetches as it may, one for
+    /// bounded callers and two in all (`bound.shard`). Transient; retry
+    /// shortly.
     ShardViewBusy = -29537 => "SHARD_VIEW_BUSY",
     /// Stake: the persona scan has not yet verified the chain up to the
     /// finality horizon, so the shards a `CompleteTree` bond owes are not
     /// known yet (`WSS-Q15`). Nothing was written; retry once the scan has
     /// caught up.
     StakeScanBehind = -29538 => "STAKE_SCAN_BEHIND",
-    /// Stake: the wallet's node has discarded the bodies of a shard the bond
-    /// owes. They come back only through the node's recovery fetch (the
-    /// `WSS-Q9` handoff), which is not built, so the bond cannot be posted
-    /// until it is (`WSS-Q15`). Nothing was written.
-    StakeShardDiscarded = -29539 => "STAKE_SHARD_DISCARDED",
+    // -29539 STAKE_SHARD_DISCARDED is RETIRED (never reuse): it refused a
+    // bond whose shard the wallet's node had discarded, because the node
+    // could not hand the bodies back. The node's handoff (`shard_show`,
+    // SL-D18) now fetches them from a holder, and its refusals take the
+    // shard codes below. The number stays recorded in wallet_rpc.yaml so it
+    // is never reallocated.
     /// Stake: the node's reply for a shard the bond owes does not match the
     /// chain the persona scan verified. Nothing was written; the node needs
     /// attention.
@@ -564,9 +574,13 @@ wallet_rpc_error_codes! {
     /// `get_shard_view`: the shard is closed and not final yet, so nobody
     /// holds it and the daemon dialled nobody (`shard.unfinal`). `data`
     /// carries the height it becomes final at. Wait for that height.
+    /// `stake` never answers it: its bond owes only shards final on the
+    /// chain the wallet verified, so a node saying otherwise is
+    /// `STAKE_DAEMON_MISMATCH`.
     ShardNotFinal = -29548 => "SHARD_NOT_FINAL",
-    /// `get_shard_view`: the shard is final and no bonded persona holds it,
-    /// so there is nobody to fetch it from (`shard.unheld`).
+    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
+    /// shard is final and no bonded persona holds it, so there is nobody to
+    /// fetch it from (`shard.unheld`).
     ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
@@ -1201,11 +1215,12 @@ pub enum WalletRpcError {
         /// Projected [`TransferState`](crate::TransferState) of the refusing row.
         state: crate::TransferState,
     },
-    /// `check_*`: proof string failed Bech32m decode, carried the wrong
-    /// HRP, its wire framing did not parse, or it exceeds the section's
-    /// size caps. The client message is deliberately stable and
-    /// detail-free — the framing detail can echo client-controlled bytes
-    /// (the HRP) and is logged server-side at the mapping site instead.
+    /// `check_*`: the string is not a proof of the kind checked (another
+    /// kind's prefix or none, longer than the cap, not canonical
+    /// base64url), or its wire framing did not parse. The client message
+    /// is deliberately stable and detail-free — the framing detail can
+    /// echo client-controlled values and is logged server-side at the
+    /// mapping site instead.
     #[error("proof string malformed")]
     ProofMalformed,
     /// `get_tx_proof` OUTBOUND: this wallet holds no retained per-tx
@@ -1227,6 +1242,11 @@ pub enum WalletRpcError {
     /// Proofs: verification was asked of a daemon that is not synchronized.
     #[error("daemon is syncing; retry proof verification once it has caught up")]
     ProofDaemonSyncing,
+    /// Proofs: the proof's checksum does not match; the copy is damaged.
+    #[error(
+        "the proof is damaged: a character changed on its way here; copy it again from its source"
+    )]
+    ProofDamaged,
     /// `get_transfer_by_id`: no match.
     #[error("unknown transfer id")]
     UnknownTransferId,
@@ -1500,7 +1520,10 @@ pub enum WalletRpcError {
     /// does not serve shard views. Two causes, one remedy (another
     /// daemon): the call is outside the wallet's grant there, or it runs
     /// with Tor off and has no client to fetch through (IG-Q90).
-    #[error("this daemon does not serve shard views — point the wallet at a node that does")]
+    #[error(
+        "this daemon does not fetch shards from their holders — point the wallet at a node that \
+         does"
+    )]
     ShardViewNotOffered {
         /// Why: `restricted` or `tor_off`.
         cause: ShardViewNotOfferedCause,
@@ -1511,7 +1534,7 @@ pub enum WalletRpcError {
     /// for a bounded caller and opens one such fetch at a time
     /// (`RPC_CHANNEL.md` §6.3, IG-Q90). A view it already holds would have
     /// answered. Transient: retry shortly.
-    #[error("the daemon is fetching another shard view — try again shortly")]
+    #[error("the daemon is fetching another shard — try again shortly")]
     ShardViewBusy {
         /// The daemon's message.
         detail: String,
@@ -1532,22 +1555,6 @@ pub enum WalletRpcError {
         scanned: u64,
         /// The frontier the fill needs.
         needed: u64,
-    },
-    /// `stake` (`-29539`): the node has already discarded the bodies of
-    /// `shard`, which this bond owes: its full-form read answers `archived`
-    /// (`SB-Q2`). The bodies come back only through the node's recovery
-    /// fetch (`WALLET_SIDE_STORE.md` §6.5.4, the `WSS-Q9` handoff), which is
-    /// not built, so the persona body store cannot be filled with it and the
-    /// bond cannot be posted. This is also what a `CompleteTree` server
-    /// joining after the first epochs meets. Nothing was written.
-    #[error(
-        "your node has already discarded shard {shard}, which this bond must hold; its bodies \
-         come back only through the node's recovery fetch, which does not exist yet, so this \
-         bond cannot be posted until it does. Nothing was written"
-    )]
-    StakeShardDiscarded {
-        /// The discarded shard.
-        shard: u64,
     },
     /// `stake` (`-29540`): the node's reply for `shard` does not match the
     /// chain the persona scan verified (a block off that chain, totals or
@@ -1722,6 +1729,7 @@ impl WalletRpcError {
             Self::ProofTxNotFound => WalletRpcErrorCode::ProofTxNotFound,
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
             Self::ProofDaemonSyncing => WalletRpcErrorCode::ProofDaemonSyncing,
+            Self::ProofDamaged => WalletRpcErrorCode::ProofDamaged,
             Self::UnknownTransferId => WalletRpcErrorCode::UnknownTransferId,
             Self::StakeInFlight => WalletRpcErrorCode::StakeInFlight,
             Self::StakeRecordMoved => WalletRpcErrorCode::StakeRecordMoved,
@@ -1759,7 +1767,6 @@ impl WalletRpcError {
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
             Self::StakeScanBehind { .. } => WalletRpcErrorCode::StakeScanBehind,
-            Self::StakeShardDiscarded { .. } => WalletRpcErrorCode::StakeShardDiscarded,
             Self::StakeDaemonMismatch { .. } => WalletRpcErrorCode::StakeDaemonMismatch,
             Self::StakeBodyStoreFailed { .. } => WalletRpcErrorCode::StakeBodyStoreFailed,
             Self::StakeDaemonSyncing => WalletRpcErrorCode::StakeDaemonSyncing,
@@ -1827,7 +1834,6 @@ impl WalletRpcError {
                 "outcomes": failed.outcomes().iter().map(|o| o.word()).collect::<Vec<_>>(),
                 "detail": failed.summary(),
             })),
-            Self::StakeShardDiscarded { shard } => Some(json!({ "shard": shard })),
             Self::StakeDaemonMismatch { shard, detail }
             | Self::StakeBodyStoreFailed { shard, detail } => {
                 Some(json!({ "shard": shard, "detail": detail }))
@@ -3400,9 +3406,12 @@ fn stake_fill_error(fill: CompleteTreeFillError) -> WalletRpcError {
         }) => WalletRpcError::StakeDaemonUnreachable { detail },
         C::Fill(F::Daemon { fault, detail }) => from_daemon_fault(fault, &detail),
         C::Fill(F::DaemonSyncing) => WalletRpcError::StakeDaemonSyncing,
-        C::Fill(F::Discarded { shard }) => WalletRpcError::StakeShardDiscarded {
-            shard: shard.to_raw(),
-        },
+        // The node had discarded the shard and handed it over from a
+        // holder (`shard_show`, SL-D18); its refusal keeps the shard code
+        // `get_shard_view` gives it, so one daemon answer is one wallet code.
+        C::Fill(F::Handoff { shard, refusal }) => {
+            crate::shard_view::handoff_refusal(shard.to_raw(), &refusal)
+        }
         C::Fill(F::DaemonMismatch { shard, detail }) => WalletRpcError::StakeDaemonMismatch {
             shard: shard.to_raw(),
             detail,

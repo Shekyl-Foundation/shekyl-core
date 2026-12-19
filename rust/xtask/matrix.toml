@@ -19,7 +19,7 @@
 #   {cc} {ar}        that file's CC and AR: the first word, found on PATH
 #   {which:NAME}     NAME found on PATH
 #   {target_dir}     rust/target, where the staged binaries are read
-#   {version_full} {release_name} {is_release}   the build identity
+#   {version_full} {is_release}   the build identity
 #   {macos_minimum}  the host's minimum macOS (Rick, 2026-11-23: 10.15 on
 #                    x86_64, 11.0 on aarch64)
 #   {macos_minimum_depends}  the same value as depends' compiler spells it
@@ -64,7 +64,6 @@ env = [
     ["CARGO_TARGET_DIR", "{target_dir}"],
     # The build identity (DC-Q20), read only by `shekyl-version`.
     ["SHEKYL_VERSION_FULL", "{version_full}"],
-    ["SHEKYL_RELEASE_NAME", "{release_name}"],
     ["SHEKYL_VERSION_IS_RELEASE", "{is_release}"],
 ]
 
@@ -96,7 +95,6 @@ refused_values = [["CARGO_INCREMENTAL", "1"]]
 
 [version]
 default = "3.1.0"
-release_name = "Shekyl NG"
 
 # The measurement build only (Rick, 2026-10-14): the Tor gap deadline lifted
 # to 120 s, the clearnet message-size tap, and the relay's transaction ids on

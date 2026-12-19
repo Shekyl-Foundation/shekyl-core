@@ -34,7 +34,7 @@ use shekyl_rpc_types::wire::tx::{TxEntry, TxListQuery};
 use shekyl_scanner::extra::Extra;
 use shekyl_wire::{Ct, Transaction};
 
-use super::block_fetch::{bind_served, Served, TXS_PER_REQUEST};
+use super::block_fetch::{bind_proof_tx, Served, TXS_PER_REQUEST};
 use super::daemon::synced_chain_facts::{fetch_synced_chain_facts, SyncedChainFacts};
 use super::proofs::ProofsError;
 use shekyl_types::TxHash;
@@ -150,7 +150,7 @@ pub(crate) async fn fetch_proof_tx<R: Rpc>(
     })?;
     let state = chain_state_of(&entry)?;
     let served = Served::try_from(&entry).map_err(ProofsError::Daemon)?;
-    let tx = bind_served(TxHash::from_bytes(txid), &served)
+    let tx = bind_proof_tx(TxHash::from_bytes(txid), &served)
         .map_err(ProofsError::Daemon)?
         .into_tx();
     Ok(FetchedTx { tx, state })
@@ -159,8 +159,8 @@ pub(crate) async fn fetch_proof_tx<R: Rpc>(
 /// Fetch the pruned bodies of `txids` (unique, in first-seen order) in
 /// batched `tx_list` calls of [`TXS_PER_REQUEST`] ids — the daemon's cap
 /// for a caller that is not the host — rather than one round trip per
-/// txid (a 4096-locator reserve proof would otherwise cost up to 4096
-/// sequential daemon calls). Returns the bound bodies positionally
+/// txid (a reserve proof at the locator cap would otherwise cost thousands
+/// of sequential daemon calls). Returns the bound bodies positionally
 /// aligned with `txids`.
 ///
 /// Error semantics match [`fetch_proof_tx`] with one deliberate
@@ -202,7 +202,7 @@ async fn fetch_proof_txs<R: Rpc>(
         for (requested, entry) in batch.iter().zip(&entries) {
             bodies.push(
                 Served::try_from(entry)
-                    .and_then(|served| bind_served(TxHash::from_bytes(*requested), &served))
+                    .and_then(|served| bind_proof_tx(TxHash::from_bytes(*requested), &served))
                     .map_err(ProofsError::Daemon)?
                     .into_tx(),
             );

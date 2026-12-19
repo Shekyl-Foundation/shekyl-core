@@ -402,6 +402,13 @@ pub enum FrameDecodeError {
     Short,
     /// Bytes follow the last declared entry.
     Trailing,
+    /// Entry `index` carries an authorization count with no `pqc_auths`
+    /// bytes, or bytes with a zero count. The frame has one encoding per
+    /// content, so this is not a frame; and the rows digest has no row the
+    /// count of an empty segment enters, so without this refusal a frame
+    /// carrying it would match the sealed digest (the fetch reader's
+    /// [`check_lengths`] refuses the same entry).
+    Arity { index: u64 },
 }
 
 impl std::fmt::Display for FrameDecodeError {
@@ -410,6 +417,10 @@ impl std::fmt::Display for FrameDecodeError {
             Self::Frame(e) => e.fmt(f),
             Self::Short => f.write_str("frame ends before its declared entries"),
             Self::Trailing => f.write_str("bytes follow the frame's last entry"),
+            Self::Arity { index } => write!(
+                f,
+                "entry {index}'s authorization count and its authorizations disagree"
+            ),
         }
     }
 }
@@ -443,10 +454,13 @@ pub fn frame_rows_digest(shard: ShardId, frame: &[u8]) -> Result<FrameDigest, Fr
     rest = tail;
     let tx_count = take_varint(&mut rest)?;
     let mut rows = ShardRowsDigest::EMPTY;
-    for _ in 0..tx_count {
+    for index in 0..tx_count {
         let pqc_auth_count = take_varint(&mut rest)?;
         let pqc_auths_len = take_len(&mut rest)?;
         let prunable_len = take_len(&mut rest)?;
+        if (pqc_auth_count == 0) != (pqc_auths_len == 0) {
+            return Err(FrameDecodeError::Arity { index });
+        }
         let pqc_auths = take_bytes(&mut rest, pqc_auths_len)?;
         let prunable = take_bytes(&mut rest, prunable_len)?;
         let entry = FrameTx {
@@ -867,6 +881,21 @@ mod tests {
             Err(FrameDecodeError::Trailing)
         );
         assert_eq!(frame_rows_digest(shard, &[]), Err(FrameDecodeError::Short));
+        // One encoding per content: a count over an empty segment, or a
+        // segment under a zero count, is no entry. Neither enters the rows,
+        // so the digest alone would take them.
+        for (count, auths) in [(1, Vec::new()), (0, vec![7u8; 40])] {
+            let odd = frame_of(&[
+                sample_entries()[0].clone(),
+                (count, auths.clone(), vec![5; 10]),
+            ]);
+            assert_eq!(
+                frame_rows_digest(shard, &odd),
+                Err(FrameDecodeError::Arity { index: 1 }),
+                "count {count} over {} bytes",
+                auths.len()
+            );
+        }
         assert_eq!(
             frame_rows_digest(shard, &[SHARD_FRAME_VERSION + 1, 0]),
             Err(FrameDecodeError::Frame(FrameError::Version(

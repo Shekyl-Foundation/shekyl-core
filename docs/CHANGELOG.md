@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [3.1.0-alpha.13] - 2026-12-14
+## [3.1.0-alpha.13] - 2026-12-15
 
 ### Upgrading from alpha.12
 

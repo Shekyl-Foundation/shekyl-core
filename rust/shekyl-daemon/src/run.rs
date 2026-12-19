@@ -136,20 +136,16 @@ pub(crate) fn sequence(
         }
     };
     // The build identity, from the one home every binary reads (DC-Q20).
-    let release_name = shekyl_version::RELEASE_NAME;
     let version_full = shekyl_version::VERSION_FULL;
     if gave(&cli, ConsoleSession::Help) {
-        print!(
-            "{}",
-            help::render(&TABLE, &program, release_name, version_full)
-        );
+        print!("{}", help::render(&TABLE, &program, version_full));
         return 0;
     }
     if gave(&cli, ConsoleSession::Version) {
         tell(
             &mut std::io::stdout(),
             &format!(
-                "Shekyl '{release_name}' (v{version_full}, protocol {})\nOS: {} {}",
+                "Shekyl (v{version_full}, protocol {})\nOS: {} {}",
                 shekyl_version::PROTOCOL_VERSION,
                 std::env::consts::OS,
                 std::env::consts::ARCH

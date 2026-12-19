@@ -80,6 +80,19 @@ pub enum PlanWait {
     /// serves at a time (`SINGLE_STAKE_ENTRY.md` SV-Q4, SV-Q6). This one
     /// begins when that one stops, however long it serves.
     PredecessorServing,
+    /// Limited: the wallet's node has discarded a shard the bond owes, and
+    /// its fetch of the shard from the holders failed: every holder its
+    /// budget allowed was tried and none served it (`SL-D11`: at the due, a
+    /// failed fetch is a limited wait).
+    ShardUnavailable,
+    /// Temporary: the wallet's node has discarded a shard the bond owes,
+    /// and its one fetch for a connection like this wallet's is already
+    /// out (IG-Q90). The next tick asks again.
+    ShardFetchBusy,
+    /// Limited: the wallet's node has discarded a shard the bond owes and
+    /// runs without Tor, so it cannot fetch the shard from a holder until
+    /// its operator turns Tor on.
+    NodeTorOff,
 }
 
 impl PlanWait {
@@ -90,11 +103,14 @@ impl PlanWait {
             Self::NodeUnreachable
             | Self::NodeSyncing
             | Self::WalletBehind
-            | Self::PredecessorServing => false,
+            | Self::PredecessorServing
+            | Self::ShardFetchBusy => false,
             Self::FeeAboveFunding
             | Self::NodeMismatch
             | Self::StoreFailed
-            | Self::AssemblyFailed => true,
+            | Self::AssemblyFailed
+            | Self::ShardUnavailable
+            | Self::NodeTorOff => true,
         }
     }
 }

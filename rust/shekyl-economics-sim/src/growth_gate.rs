@@ -6,8 +6,8 @@
 //! Whether one more Standard transaction is admitted past the median.
 //!
 //! Verification instrument. [`rho_scaled`] is production
-//! [`fee_correction`](shekyl_economics::fee_correction) divided by production
-//! [`calc_release_multiplier`](shekyl_economics::calc_release_multiplier), and
+//! [`shekyl_economics::fee_correction`] divided by production
+//! [`shekyl_economics::calc_release_multiplier`], and
 //! the rung in the comparison is the run's
 //! [`RelayPolicy::standard_over_economy`](shekyl_economics::RelayPolicy),
 //! the same ratio the served ladder multiplies by. ESR-10's cells read the

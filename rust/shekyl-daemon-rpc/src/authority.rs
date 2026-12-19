@@ -385,6 +385,7 @@ mod tests {
             row::<wire::ArchivalClaimShow>(),
             row::<wire::ShardCoverage>(),
             row::<wire::ShardFetch>(),
+            row::<wire::ShardShow>(),
             row::<wire::DaemonStatus>(),
             row::<wire::OptionShow>(),
             row::<wire::TxpoolList>(),

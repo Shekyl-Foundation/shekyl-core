@@ -8877,6 +8877,9 @@ mod balance;
 #[path = "regtest_e2e_wallet_follow.rs"]
 mod wallet_follow;
 
+#[path = "regtest_e2e_proofs.rs"]
+mod proofs_e2e;
+
 #[path = "regtest_e2e_sync_floor.rs"]
 mod sync_floor;
 

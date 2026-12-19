@@ -26,9 +26,9 @@ you are reading this inside a release archive, find them at
 10. [Post-Quantum Security](#post-quantum-security)
 11. [Wallet RPC Server](#wallet-rpc-server-shekyl-wallet-rpc)
 12. [RPC Tunnel](#rpc-tunnel-shekyl-rpc-tunnel)
-13. [Blockchain Utilities](#blockchain-utilities)
-14. [Security and Backup](#security-and-backup)
-15. [Troubleshooting](#troubleshooting)
+13. [Security and Backup](#security-and-backup)
+14. [Troubleshooting](#troubleshooting)
+15. [Logging](#logging)
 16. [Glossary](#glossary)
 17. [Getting Help](#getting-help)
 
@@ -742,14 +742,21 @@ wallet.)
 ### Transaction verification and proofs
 
 Prove to a third party that a payment was made. A multi-word `[message]`
-binds into the proof; the verifier must supply the identical string:
+binds into the proof; the verifier must supply the identical string.
+
+A proof lives in a file. `prove` writes it to the absolute `<path>` you
+name, readable by your account alone, and refuses a path that already
+exists; `check` reads it from one. Send the file to the verifier. No
+proof is printed or typed, and a line that puts a proof where the path
+goes is not kept in command history. A reserve proof can run to about a
+million characters, and it discloses what it proves to whoever holds it.
 
 | Command | Description |
 |---------|-------------|
-| `prove payment <txid> <address> [message]` | Prove a payment to `<address>` (sent or received; open wallet required) |
-| `check payment <txid> <address> <proof> [message]` | Verify a tx proof (no wallet needed) |
-| `prove reserve [amount] [message]` | Prove unspent reserve (omit the amount to prove the full balance) |
-| `check reserve <address> <proof> [message]` | Verify a reserve proof (no wallet needed) |
+| `prove payment <txid> <address> <path> [message]` | Prove a payment to `<address>` (sent or received; open wallet required) |
+| `check payment <txid> <address> <path> [message]` | Verify a tx proof (no wallet needed) |
+| `prove reserve [amount] <path> [message]` | Prove unspent reserve (omit the amount to prove the full balance) |
+| `check reserve <address> <path> [message]` | Verify a reserve proof (no wallet needed) |
 
 There is no `get_tx_key` / `check_tx_key`: the raw per-tx key is a bearer
 credential over the whole transaction, so its export is rejected in the
@@ -788,10 +795,14 @@ approximately 23 KB. Fees scale with transaction size.
 Shekyl staking is **archival pay-for-service**. You bond SKL as on-chain
 collateral backing archival service, and you earn a share of the block
 reward-emission leg for the archival work your position verifiably performs.
-There are **no duration tiers, no lock period, no claim transactions, and no
-minimum stake** — those belonged to an earlier claim-based design that was
-retired before genesis. Your principal stays yours the whole time; the bond
-is an honesty anchor (slashable for misbehavior), not a custody transfer.
+There are **no duration tiers and no lock period** — those belonged to an
+earlier claim-based design that was retired before genesis. The bond for a
+reward stake is **0.75 SKL for each shard you hold**, the same for every
+shard, so the smallest is one shard's bond plus the network fees
+([`design/ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)). A
+complete-tree stake, which earns nothing, posts a single 0.75 SKL bond. Your
+principal stays yours the whole time; the bond is an honesty anchor
+(slashable for misbehavior), not a custody transfer.
 When you are done staking, `stake release` posts the permanent release and
 `stake collect` returns the released collateral to your balance.
 
@@ -802,6 +813,14 @@ specs [`V3_STAKER_ARCHIVAL.md`](V3_STAKER_ARCHIVAL.md) (mechanism) and
 If you intend to *run* a staker, read the
 [`STAKER_OPERATOR_GUIDE.md`](STAKER_OPERATOR_GUIDE.md) first — it covers the
 timing and funding footguns that matter for your privacy.
+
+> **Staking for reward is not open yet.** A reward stake is given shards to
+> hold automatically, and that assignment is not built. Until it is, the
+> wallet refuses an ordinary `stake add` (wallet RPC error `-29505`,
+> `STAKE_NO_SHARDS_AVAILABLE`): nothing is written and your coins stay where
+> they are. The only stake that can be posted today is the Foundation's
+> non-earning complete-tree stake, below. The rest of this section describes
+> staking as it works once shard assignment lands.
 
 ### How it works
 
@@ -824,16 +843,18 @@ timing and funding footguns that matter for your privacy.
 
 ### Wallet support today
 
-The full staking surface is live in interactive `shekyl-cli` (type
-`help stake` — or any staking command's name — for usage):
+The staking commands are in interactive `shekyl-cli` (type `help stake` —
+or any staking command's name — for usage). Until shard assignment lands,
+`stake add` is refused unless it is the Foundation's complete-tree stake:
 
 - **Read:** `stake` shows this wallet's posture and what can move back.
   `stake balance` and `stake outputs` are the breakdowns. `stake join`
   names shard ids and does not post until the wallet can send a shard set.
-- **Staking:** `stake add <amount>` stakes that amount in one step. It sends
-  the amount, plus a randomized privacy amount that stays yours, to a new
-  staking identity, and the bond is posted automatically once the network
-  confirms the send. Each `stake add` starts a new stake.
+- **Staking:** `stake add <amount>` stakes that amount in one step (refused
+  today, as above). It sends the amount, plus a randomized privacy amount
+  that stays yours, to a new staking identity, and the bond is posted
+  automatically once the network confirms the send. Each `stake add` starts
+  a new stake.
 - **Foundation nodes** add `--archival-complete-tree` to `stake add`, which
   states the terms and requires the phrase `serve without reward`: typed at
   the prompt, or ending the line as `--archival-acknowledge serve without
@@ -1546,7 +1567,7 @@ never an operator's configuration.
 ## Getting Help
 
 - **In-repo documentation:** Browse the
-  [docs/ directory](https://github.com/Shekyl-Foundation/shekyl-core/tree/main/docs)
+  [docs/ directory](./)
   or the [online documentation browser](https://shekyl.org/resources/documents).
 - **GUI wallet guide:**
   [USER_GUIDE.md](https://github.com/Shekyl-Foundation/shekyl-gui-wallet/blob/main/docs/USER_GUIDE.md)

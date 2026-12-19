@@ -16,8 +16,8 @@
 //!    it cannot make room for. Demand arrives on the fee ladder's rungs
 //!    ([`FeePriority`]), richest first ([`ADMISSION`](crate::rung_mix::ADMISSION));
 //! 3. offers the cohorts to the producer's fill rule
-//!    ([`Fill`](shekyl_block_template::Fill)) in the template's order, at the
-//!    effective median [`MedianWindow`](crate::median_window::MedianWindow)
+//!    ([`shekyl_block_template::Fill`]) in the template's order, at the
+//!    effective median [`crate::median_window::MedianWindow`]
 //!    holds;
 //! 4. trims the pool to its limit, passing over the bodies the block lists;
 //! 5. drops the listed bodies, which the block carries.
@@ -752,8 +752,11 @@ impl BlockSpace {
         self.fill_ruled(height, medians, arrivals, at, own, TemplateRule::Gross)
     }
 
-    /// [`Self::fill_with_own`] under the template `rule`
-    /// (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.37). Production's fill is
+    /// Build the block at `height` under `medians` from the pool and the
+    /// block's `arrivals`, each rung's ordinary transaction priced at `at`,
+    /// then the producer's `own` bodies, when it lists any, in the
+    /// penalty-free room the pool's listing leaves, all under the template
+    /// `rule` (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.37). Production's fill is
     /// offered each body at [`TemplateRule::offered_fee`] at this block's
     /// σ and burn: its own fee under the gross rule, the scaled fee that
     /// makes the gross test the miner's-net test under the other. The
