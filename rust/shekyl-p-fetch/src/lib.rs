@@ -88,8 +88,9 @@ pub mod client;
 pub mod error;
 pub mod header;
 pub mod target;
+pub mod times;
 
-pub use client::{PFetchClient, ProxyRoute, Timeouts, MAX_INFLIGHT};
+pub use client::{Fetched, PFetchClient, ProxyRoute, Timeouts, MAX_INFLIGHT};
 pub use error::{FetchError, Malformed, NextMove, Stall};
 pub use header::RequestHeader;
 /// The content and grammar verdicts a fetch carries, re-exported so a
@@ -99,6 +100,7 @@ pub use target::{
     DiscardTxs, ExpectationError, ExpectedShard, FetchTarget, ServingEndpoint, TxSink,
     VerifiedShard, VerifiedTx, RECEIPT_ENVELOPE_LEN,
 };
+pub use times::FetchTimes;
 
 #[cfg(test)]
 mod client_tests;

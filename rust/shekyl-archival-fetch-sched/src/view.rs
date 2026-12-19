@@ -63,6 +63,7 @@ use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, ShardId, ShardView};
 use shekyl_wire::shard_frame::{encode_frame, FrameTx};
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::AbortHandle;
+use tracing::Instrument as _;
 
 use crate::facts::{
     ClosedShard, FactsFault, HolderSource, ShardFacts, ShardFinality, ShardStanding,
@@ -448,10 +449,12 @@ impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
                 bound: VIEW_SLOTS,
             })?,
         };
-        match self.scheduler.read(shard_id, sink, self.budget).await {
+        // The attempts' log lines say which caller they are for.
+        let asked_for = tracing::info_span!("shard_fetch", lane = lane.word());
+        let read = self.scheduler.read(shard_id, sink, self.budget);
+        match read.instrument(asked_for).await {
             Ok(read) => Ok(read),
             Err(ReadFailure::Exhausted { attempts }) => {
-                log_attempts(shard_id, lane, &attempts);
                 Err(ViewRefusal::Unavailable { shard_id, attempts })
             }
             Err(ReadFailure::NoHolders { shard_id }) => Err(ViewRefusal::Unheld { shard_id }),
@@ -501,22 +504,6 @@ impl Lane {
             Self::View => "view",
             Self::Handoff => "handoff",
         }
-    }
-}
-
-/// One line for each attempt of a failed fetch, in dial order: the persona
-/// and the error as the client typed it.
-fn log_attempts(shard_id: ShardId, lane: Lane, attempts: &[Attempt]) {
-    for (index, attempt) in attempts.iter().enumerate() {
-        tracing::info!(
-            shard = shard_id.to_raw(),
-            lane = lane.word(),
-            attempt = index + 1,
-            of = attempts.len(),
-            holder = %attempt.holder,
-            error = %attempt.error,
-            "shard fetch: an attempt failed"
-        );
     }
 }
 
