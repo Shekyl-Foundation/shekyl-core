@@ -393,7 +393,7 @@ pub enum ResolvedCommand {
     DrainBalance,
     /// `drain <amount>` — move staking funds back to this wallet. No fee,
     /// destination, or slot parameter exists, by contract (the
-    /// anti-fingerprint pin): the fee is the canonical P-lane floor and
+    /// anti-fingerprint pin): the fee is the canonical P-lane fee and
     /// the destination is this wallet's primary address, both engine-side.
     Drain {
         amount: u64,

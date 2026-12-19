@@ -241,7 +241,7 @@ fn forfeit(s: &mut ClaimLegState, alarms: &OperatorAlarms, epoch: u64, reward: u
         forfeited_atomic = reward,
         session_total = s.forfeited_total,
         "emission claim forfeited: epoch reached the window floor \
-         still below the fee floor and was let expire (§4 \
+         still below its own fee and was let expire (§4 \
          evaluate-and-forfeit)"
     );
 }
@@ -471,7 +471,7 @@ where
                             p_slot = p_slot.index(),
                             held = ?held,
                             "emission claim value-deferred: holding until the \
-                             accumulated set clears the fee floor (§4)"
+                             accumulated set covers its own fee (§4)"
                         );
                         claimant_complete(&state, &alarms, settled, p_slot, &[], held);
                     }

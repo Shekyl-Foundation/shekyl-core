@@ -17,10 +17,10 @@ use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
 /// and the quoted fee being rounded differently.
 #[test]
 fn the_reserve_pays_the_quoted_release_fee_at_the_headroom_rate() {
-    use super::p_lane_floor_fee;
+    use super::p_lane_fee;
     use shekyl_standoff::{EXIT_FEE_HEADROOM_RATE, EXIT_FEE_RESERVE_ATOMIC};
 
-    let quoted = p_lane_floor_fee(
+    let quoted = p_lane_fee(
         estimates(EXIT_FEE_HEADROOM_RATE),
         shekyl_standoff::EXIT_RESERVE_WEIGHT,
     )
@@ -144,6 +144,72 @@ fn a_stake_must_carry_the_cheapest_bond_and_both_fees() {
         }
         previous = Some(required);
     }
+}
+
+/// Every leg pays the standard rate on its own weight, and the drain pays
+/// exactly what an ordinary send of its shape pays at the tier a send takes
+/// when its user names none (`MARKET_STAKE_ENTRY.md` §4, ruled 2026-12-16).
+/// The three rates differ, so no other rung gives the same fee. Red edit:
+/// set `P_LANE_TIER` to another tier.
+#[test]
+fn every_leg_pays_the_standard_rate_and_the_drain_an_ordinary_sends_fee() {
+    use super::{PLaneLeg, PLaneShape, P_LANE_TIER};
+    use crate::engine::fee_policy::ValidatedFeeEstimates;
+    use crate::engine::pending::FeePriority;
+    use crate::engine::traits::FeeEstimates;
+    use crate::engine::tx_fee_model::{converge_fee, InputCount, OutputCount, ProofLayers};
+    use shekyl_rpc_client::FeeRate;
+
+    assert_eq!(
+        P_LANE_TIER,
+        FeePriority::default(),
+        "an ordinary send's tier"
+    );
+
+    let standard = FeeRate::new(1_332).expect("a rate");
+    let estimates = ValidatedFeeEstimates::try_new(FeeEstimates {
+        economy: FeeRate::new(333).expect("a rate"),
+        standard,
+        high: FeeRate::new(66_666).expect("a rate"),
+    })
+    .expect("a monotone band");
+    let layers = ProofLayers::new(7).expect("a legal proof depth");
+    let funding = InputCount::clamped(2);
+    let tree = HoldingsDescriptor {
+        kind: HoldingsKind::CompleteTree,
+        shard_ids: ShardSet::empty(),
+    };
+    for leg in [
+        PLaneLeg::bond_post(&tree).expect("a tree posts"),
+        PLaneLeg::Claim {
+            emission_len: 4_000,
+            total_reward: 1_000_000_000,
+        },
+        PLaneLeg::exit(1_000_000_000),
+        PLaneLeg::Drain,
+    ] {
+        let priced = PLaneShape::new(leg, funding, layers)
+            .price(estimates)
+            .expect("a priced shape");
+        assert_eq!(
+            Some(priced.fee().to_raw()),
+            shekyl_economics::quantized_fee(priced.weight as u64, standard.per_weight()),
+            "{leg:?}"
+        );
+    }
+    let drain = PLaneShape::new(PLaneLeg::Drain, funding, layers)
+        .price(estimates)
+        .expect("a priced drain");
+    let send = converge_fee(
+        &estimates.rate(FeePriority::default()),
+        funding,
+        OutputCount::clamped(2),
+        layers,
+        &[],
+        0,
+    )
+    .expect("an ordinary send's fee converges");
+    assert_eq!(drain.fee().to_raw(), send);
 }
 
 /// A priced shape's weight is the shape's own at the fee it pays, so a fee

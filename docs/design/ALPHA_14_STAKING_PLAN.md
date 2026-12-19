@@ -35,12 +35,12 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 27 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 26 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
 | **Consensus:** add the 100 SKL complete-tree constant. Dispatch in `bond_floor_of` and the slash path, and use separate pair and support bounds for section bytes. Follow the reader inventory in the bond note. | ABS-D1 | Archival consensus lane | Tree constant ruled; final market price follows its own round |
-| Re-forge and re-pin Chain L with its tree persona funded for the new post. Rebuild the SL-D15 snapshot through production replay and run its consumers on the consensus-changing PR. The plan posts `first-complete-tree-join` before `settled-on-discarded`; replay under ABS-D1 rejects the old 0.75 SKL post. Chain L is forged once, after the SL-D13 and ABS-D1 consensus PR, the standard fee tier and the drain deletion have all landed (Rick, 2026-12-18). | ABS-D1, CF-R30, SL-D15 | Chain forge and archival consensus lanes | The SL-D13 and ABS-D1 consensus PR, the standard fee tier and the drain deletion; fixture funding |
+| Re-forge and re-pin Chain L with its tree persona funded for the new post. Rebuild the SL-D15 snapshot through production replay and run its consumers on the consensus-changing PR. The plan posts `first-complete-tree-join` before `settled-on-discarded`; replay under ABS-D1 rejects the old 0.75 SKL post. The plan file gains SL-D13's exit drain to the Principal after the release. The re-forge is part of the SL-D13 and ABS-D1 consensus PR, so Chain L is forged once, and it does not wait for the drain deletion: that code is the wallet engine's, which the forge does not link (Rick, 2026-12-19). | ABS-D1, CF-R30, SL-D15 | Chain forge and archival consensus lanes | The consensus PR's rules and builders; fixture funding |
 | Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees. Regenerate and verify the alpha.14 genesis from those amounts. | ABS-D1 | Genesis and release lane | Rick’s exact allocation per seed (110 SKL proposed) |
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
@@ -53,7 +53,6 @@ The table has 27 staking items and the wallet's six ownership packages. Three co
 | **Consensus:** release with no spends, fee from the returned bond (CEN-H21) | SL-D13 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
 | **Consensus:** only the fixed claim and release shapes accepted; Q11 re-run for every claim | SL-D13 | Census rows J24, H21, H22 | Nothing |
 | Delete the mid-life drain: `drain`, `get_drain_balance`, DS-4's check, `EXIT_FEE_RESERVE_ATOMIC`, `-29507`…`-29511` | SL-D13 | Wallet lane, `wallet_rpc.yaml` | Nothing |
-| Every persona transaction pays the standard tier, not the economy floor: bond post, claim, release and exit drain. Automated transactions must never be skipped by miners or back up. `p_lane_floor_fee` still prices them at `economy()` | `MARKET_STAKE_ENTRY.md` §4, ruled 2026-12-16 | Wallet lane: `p_lane_fee.rs`, `ARCHIVAL_DRAIN_SEND_FD2.md` | Nothing |
 | New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
 | No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
@@ -83,7 +82,7 @@ Two more items gate the cut from outside the market round:
 - **Bond sizing (ABS, `ARCHIVAL_BOND_SIZING.md`).** Reopened 2026-12-16 (Rick). The cut waits for the bond ruling and its build. The sim computes challenge traffic and sweeps organic fetches and serve time before the ruling (§9 of the bond note). The tree bond was ruled separately at 100 SKL in ABS-D1. Its consensus, genesis and wallet builds are listed above.
 - **The embargo by transaction shape (`RV-Q1`, A6).** Not staking, but FOLLOWUPS marks it as blocking the alpha.14 cut on its own.
 
-The fee on each transaction's own weight (the P-lane fee ruling of 2026-11-23) has landed: `p_lane_floor_fee` prices every persona leg on its own weight. What still marks the exit drain is its tier, the economy floor, where an ordinary send defaults to standard; the unstaking row above removes that.
+Every persona transaction pays the standard tier's rate on its own weight (`P_LANE_TIER`, `MARKET_STAKE_ENTRY.md` §4): the bond post, the claim, the release and the exit drain. An ordinary send defaults to the same tier, so the exit drain's fee does not mark it.
 
 ## Open design rounds
 
@@ -126,7 +125,7 @@ Four things gate the alpha.14 cut beyond the staking build: the owners gate, the
 
 The four tracks can start now; the cut waits for the last of them. The owners' packages follow the wallet track, one at a time, in the order of the table (Rick, 2026-12-19). SV-Q7 goes first among the design rounds, because every restake passes through it.
 
-The longest path to the cut is the consensus one: the SL-D13 and ABS-D1 consensus PR, then the one Chain L re-forge, then the local Chain L walk. Chain L is forged once, so the re-forge waits for that PR, the standard fee tier and the drain deletion (Rick, 2026-12-18).
+The longest path to the cut is the consensus one: the SL-D13 and ABS-D1 consensus PR, which carries the one Chain L re-forge, then the local Chain L walk. The drain deletion is not on it (Rick, 2026-12-19).
 
 ```mermaid
 flowchart TB
@@ -142,15 +141,10 @@ flowchart TB
   end
   subgraph consensus["Consensus and daemon"]
     direction LR
-    claim["SL-D13 and ABS-D1<br/>claim, release, tree constant"]
-    fee["Standard fee tier<br/>every persona transaction"]
+    claim["SL-D13 and ABS-D1<br/>claim, release, tree constant,<br/>Chain L re-forge"]
     drain["Drain deletion<br/>one exit drain"]
-    reforge["Chain L re-forge<br/>once"]
     walk["Local Chain L walk"]
-    claim --> reforge
-    fee --> reforge
-    drain --> reforge
-    reforge --> walk
+    claim --> walk
   end
   subgraph chain["Chain and sim"]
     direction LR
@@ -170,7 +164,7 @@ flowchart TB
   age --> cut
 ```
 
-Arrows mark real dependencies: the consensus PR, the fee tier and the drain deletion all change what Chain L's replay produces, so it is forged once after them; SWR-Q5 decides who sends a delayed funding; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
+Arrows mark real dependencies: the local walk starts from the Chain L the consensus PR re-forges; SWR-Q5 decides who sends a delayed funding; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
 
 What runs after the cut, on the alpha.14 testnet from its new genesis: paid claims of the fixed shape, the release, the exit drain and the market-persona serving check.
 
@@ -178,7 +172,7 @@ What runs after the cut, on the alpha.14 testnet from its new genesis: paid clai
 
 - `docs/design/MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19), `docs/design/SINGLE_STAKE_ENTRY.md`, `docs/design/STAKING_WALLET_RESTART.md`, `docs/design/ARCHIVAL_BOND_SIZING.md`, `docs/design/ARCHIVAL_FIREWALL_GATE6.md` §12.5
 - `docs/design/OWNERSHIP_ROUND.md` (`OW-R1`…`OW-R7`) and the Path B entry of 2026-04-27 in `docs/V3_WALLET_DECISION_LOG.md`
-- `docs/FOLLOWUPS.md`: the exit readiness view, the single-stake walk's tail, the terminal bond rejection, the drain's fee, persona rotation, the embargo
+- `docs/FOLLOWUPS.md`: the exit readiness view, the single-stake walk's tail, the terminal bond rejection, persona rotation, the embargo
 - `rust/shekyl-engine-core/src/engine/p_lane_fee.rs`
 - shekyl-core `dev` at `2a3c211b68`, read 2026-12-16
 

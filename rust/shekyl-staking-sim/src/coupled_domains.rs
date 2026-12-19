@@ -11,7 +11,7 @@ use crate::failure_confirmation::{production_window, sliding_window_first_slash_
 use crate::metrics::N_BANDS;
 use crate::model::{r_target, World};
 use crate::participation::{admit_entrants, process_exits, slash_exit, ParticipationParams};
-use crate::reward::{evaluate, RewardParams};
+use crate::reward::RewardParams;
 use crate::rng::SplitMix64;
 use crate::scenarios::SimConfig;
 use serde::Serialize;
@@ -57,7 +57,7 @@ fn copies(world: &World, group: usize, offline: &[bool]) -> Vec<usize> {
             if seats
                 .iter()
                 .enumerate()
-                .any(|(i, h)| h[s] && world.inflight[op * group + i][s] == 0)
+                .any(|(i, h)| h[s] && world.fetch_complete(op * group + i, s))
             {
                 *count += 1;
             }
@@ -79,7 +79,12 @@ fn under(world: &World, counts: &[usize], threshold: f64, cfg: &SimConfig) -> f6
     thin as f64 / n as f64
 }
 
-fn slashable(duration: f64, start: f64, rng: &mut SplitMix64) -> bool {
+fn slashable(
+    duration: f64,
+    start: f64,
+    rng: &mut SplitMix64,
+    observed: &mut impl FnMut() -> bool,
+) -> bool {
     let (m, n) = production_window();
     // Settlement boundaries have random phase relative to the event.
 
@@ -92,6 +97,10 @@ fn slashable(duration: f64, start: f64, rng: &mut SplitMix64) -> bool {
                 when < start || when >= end
             })
             .count() as u8;
+        // Keep the challenge timing stream paired even on a short draw.
+        if !observed() {
+            continue;
+        }
         let row = SettlementRow::settle(passes, COUNTED_DRAWS).expect("counted draws");
         misses.push(row.outcome() == SettlementOutcome::Missed);
     }
@@ -108,7 +117,8 @@ fn recovery(
     sample: &super::Observer<'_>,
 ) -> Option<usize> {
     let mut w = initial.clone();
-    let ap = cfg.agent_params();
+    let mut ap = cfg.agent_params();
+    let mut service = sample.service.clone();
     let pp = ParticipationParams {
         entry_per_epoch: cfg.entry_per_epoch,
         patience: cfg.participation_patience,
@@ -140,7 +150,7 @@ fn recovery(
             slash_exit(&mut w, a, &ap);
         }
     }
-    let mut price = super::entry_price(&w, &rp, &evaluate(&w, &rp, 0.));
+    let mut price = super::entry_price(&w, &rp, &service.settle(&w, &rp, &mut ap, false));
     for ep in 1..=48 {
         w.tick_releases();
         // Right-censor when a target leaves the sampled window before
@@ -166,7 +176,7 @@ fn recovery(
             }
         }
         run_epoch(&mut w, price, &ap, cfg.age_weight, &mut rng);
-        let mut eval = evaluate(&w, &rp, price);
+        let mut eval = service.settle(&w, &rp, &mut ap, false);
         eval.close_market_prices(&mut w);
         price = super::entry_price(&w, &rp, &eval);
         process_exits(&mut w, &eval, &ap, &pp, 0., 1., false, 1.);
@@ -185,9 +195,10 @@ pub(super) fn measure(
     w: &World,
     cfg: &SimConfig,
     epoch_days: f64,
-    sample: &super::Observer<'_>,
+    sample: &mut super::Observer<'_>,
 ) -> Vec<Stress> {
     let mut result = Vec::new();
+    let short = sample.service.non_observation(w);
     for personas in [1, 4] {
         let ops = w.actors.len().div_ceil(personas);
         let before = copies(w, personas, &vec![false; ops]);
@@ -215,7 +226,10 @@ pub(super) fn measure(
                 let start = incidents.unit();
                 // Portfolio size changes the number of challenge draws. Keep
                 // those draws independent of subsequent incident selection.
-                let mut challenges = SplitMix64::new(incidents.next_u64());
+                let challenge_seed = incidents.next_u64();
+                let mut challenges = SplitMix64::new(challenge_seed);
+                let mut draws = SplitMix64::new(challenge_seed ^ u64::from_le_bytes(*b"ABSshock"));
+                let mut observed = || draws.unit() >= short.expect("affected holding has a roster");
                 let mut pairs = 0;
                 let mut slashes = 0;
                 let mut affected_collateral_skl = 0.;
@@ -231,7 +245,9 @@ pub(super) fn measure(
                             .map_or(cfg.bond_rate, |b| b.posted[a][s]);
                         affected_collateral_skl += bond;
                         pairs += 1;
-                        if duration.is_some_and(|d| slashable(d, start, &mut challenges)) {
+                        if duration
+                            .is_some_and(|d| slashable(d, start, &mut challenges, &mut observed))
+                        {
                             slashes += 1;
                             slashable_collateral_skl += bond;
                         }
@@ -355,7 +371,8 @@ mod tests {
     #[test]
     fn recoverable_outages_can_reach_the_shipped_failure_window() {
         let mut rng = SplitMix64::new(1);
-        assert!(!slashable(0.25, 0., &mut rng));
-        assert!(slashable(12., 0., &mut rng));
+        assert!(!slashable(0.25, 0., &mut rng, &mut || true));
+        assert!(slashable(12., 0., &mut rng, &mut || true));
+        assert!(!slashable(12., 0., &mut rng, &mut || false));
     }
 }

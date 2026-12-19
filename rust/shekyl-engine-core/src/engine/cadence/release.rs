@@ -87,7 +87,7 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
 }
 
 /// When a drain refusal lifts, read off the seam's own arms. A dust pool with
-/// nothing maturing into it waits for the fee floor to move, which the leg
+/// nothing maturing into it waits for the fee to fall, which the leg
 /// reads once per close.
 fn drain_next_look(err: &DrainRequestError, maturing: bool) -> NextLook {
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError as O};

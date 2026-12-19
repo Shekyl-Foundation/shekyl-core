@@ -80,7 +80,7 @@ pub(crate) struct AssembleEmissionClaim {
     pub tree_ctx: TreeContext,
     /// The validated fee snapshot the claim is priced at
     /// (`ENGINE_CADENCE_DRIVER.md` §4). The handler prices the claim's own
-    /// fee from its shape before anything is proved — the floor rate on the
+    /// fee from its shape before anything is proved — the `P`-lane fee on the
     /// weight the kept claims, these fee inputs and the reference depth
     /// predict — gates the reward on it, and refuses operands swept for any
     /// other fee ([`EmissionClaimError::FeeNotTheClaimsOwn`], a caller
@@ -179,7 +179,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
                 );
             }
             let claims = size_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET)?;
-            // The claim's own fee: the floor rate on the weight its shape
+            // The claim's own fee: the `P`-lane fee on the weight its shape
             // predicts (the kept claims' emission input, these fee inputs,
             // the reference depth, the loud amount).
             let own = PLaneShape::new(

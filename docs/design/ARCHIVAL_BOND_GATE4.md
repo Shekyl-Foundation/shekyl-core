@@ -228,7 +228,7 @@ with the cleartext term.
 
 **Fee — RATIFIED (2026-07-19, maintainer; `V3_WALLET_DECISION_LOG.md` "P-lane fees").**
 Every bond post — credit *and* debit paths, `Release` included — carries the **standard
-weight-priced floor fee**; no fee-less bond-post class exists (zero-fee is `Malformed` at
+tier's fee on its own weight**; no fee-less bond-post class exists (zero-fee is `Malformed` at
 submit, `DAEMON_SUBMIT_VERDICT.md`). The balance equation above already carries `fee`
 uniformly and the §3.3 envelope already admits `txin_to_key` inputs on every `post_kind`,
 so this is construction policy, not wire change: debit-path posts fund the fee with
