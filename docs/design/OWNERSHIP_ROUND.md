@@ -205,7 +205,7 @@ ruled. He added `OW-Q7` the same day and ruled it as `OW-R7`.
 - **No wait cycle.** No owner waits on a send to an owner that can wait on it.
 - **Gate.** A gate is proposed in the package that converts the last inbox, not before.
 
-### OW-R5. The order of build — **ruled, 2026-12-12**
+### OW-R5. The order of build — **ruled, 2026-12-12; the wallet's order and its place before the alpha.14 cut, 2026-12-19**
 
 Each package leaves fewer shared locks than it found, and is one PR with its
 own tests. The wallet's packages follow Stage 4's ruled list.
@@ -239,9 +239,14 @@ own tests. The wallet's packages follow Stage 4's ruled list.
 **The order:**
 
 1. The §4 defects (#1813).
-2. Wallet packages 1 and 3.
-3. The remaining packages ride with each lane's next work in that code.
-4. Package 6 is last, and precedes any GUI rewrite.
+2. The wallet's packages, one pull request each, in this order: 1, 3, 2,
+   4, 5, 6. They follow gather-then-fund (`SL-D11`), which is built as
+   `StakeEngine`'s own from the start. Package 6 precedes the alpha.14
+   cut, and any GUI rewrite (Rick, 2026-12-19;
+   [`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md), the owners
+   gate). Its pull request brings the CI gate that refuses a lock around
+   the engine, in both repositories.
+3. The node's packages ride with each lane's next work in that code.
 
 Every ruling lands in a package: `OW-R1` in 10, `OW-R2` in 4 and 8, `OW-R3`
 in 3, 4 and 9, `OW-R4` in 9, `OW-R6` in 1. `OW-R7` is built apart, by the
