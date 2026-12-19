@@ -124,9 +124,9 @@ pub enum BondScope {
 /// The per-epoch carry on a holding beyond its storage (A6, ruled 2026-11-08).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CarryShape {
-    /// Capital carry proportional to the posted bond (`capital_rate` per unit
-    /// of bond per epoch), plus `operating_per_shard` on every held shard. The
-    /// default. The operating cost is the coupling half's calibration; it is
+    /// Operating expense on every held shard and an optional charge per
+    /// unit of posted bond per epoch (zero by default since 2026-12-19).
+    /// The operating cost is the coupling half's calibration. It is
     /// not `storage_unit_cost`, which scales with a shard's bytes.
     Split {
         capital_rate: f64,

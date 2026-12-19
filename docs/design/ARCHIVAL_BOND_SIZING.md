@@ -359,6 +359,11 @@ This is the mapping §5 questions. It was recorded in the retired identity-set d
 
 ## 11. Persona fees
 
+**Historical sensitivity.** The 1.5% capital charge in this section
+was superseded on 2026-12-19. See [§12](#12-removing-the-assumed-yield-on-idle-skl)
+for the zero-charge default and revised break-even readings. All claim,
+traffic and exit funding observations in §11 still apply.
+
 ### Predictions, 2026-12-19, before the run
 
 Read at `df4755fed9`. For A-honest baseline, as-built emission, flat
@@ -545,8 +550,8 @@ peak is for that same epoch, with the complete claims-per-block histogram
 in each row. Oversubscribed offers make immediate inclusion optimistic.
 
 From the Rust workspace run `cargo build --locked --release -p shekyl-staking-sim`
-and then `target/release/shekyl-staking-sim --persona-fees`. Append
-`--zero` for the control. Each JSON line identifies the [purse and
+and then `target/release/shekyl-staking-sim --persona-fees --capital-carry=baseline`.
+Append `--zero` for the control. Each JSON line identifies the [purse and
 digest](ECONOMICS_SIM_PRODUCTION_REBASE.md#64-eup-3-purse-table-2026-12-07),
 rate, depth, clock, seeds, arm and lifetime. The 864 priced and 648 zero
 rows include every size and grid point. The SHA-256 digests cover each
@@ -560,3 +565,147 @@ uncharged population reproduced all shared fields except the deliberate
 digest change in 36 `--coupled` comparisons against #1911 at `fe7f69ad94`
 (both zones, three years, three sizes, 1/16, rolling and staggered wallet
 with policy-built starts). These controls carry no new wallet setting.
+
+## 12. Removing the assumed yield on idle SKL
+
+**Ruling, 2026-12-19.** Holding SKL earns no fixed yield. Production
+charges no percentage on locked SKL. Use zero capital carry by default
+on both bond and cover. Keep the old 1.5% per epoch as the
+`--capital-carry=baseline` sensitivity. The lock still limits entry.
+The release still waits two epochs, a slash still burns collateral and
+the fees and operating expenses still accrue. The registered plateau
+control retains its historical flat expense.
+
+### Predictions, 2026-12-19, before the paired runs
+
+Base `dev` at `df4755fed9` plus #1920 at `02a3ee058e`. Keep §11's
+fixed portfolios, fee sources, issuance and zero organic fetches.
+
+- Year 30 first. I expect some 32-floor personas to recover within five
+  years before operations, at least in the inherited zone under Scheduled
+  12. I expect median recovery at one floor to remain `never` in both
+  zones. At ten floors I expect the inherited five-year Scheduled median
+  to recover before operations but fail at 1/16.
+- At year 10 the two-year inherited ten-floor Covered mean should remain
+  negative at 1/16. At year 1 removing carry cannot fund the one-floor
+  release. On a fixed lifetime the gain at every grid point should equal
+  the old charge on bond plus cover through cooldown. Claims, expiry,
+  service and traffic should match exactly. The sensitivity should replay
+  both §11 digests.
+- For the [§6.5 population](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse),
+  I expect the year-1 zero-operating-cost one- and ten-floor capital limits
+  to hold. At 32 floors and 1/16 I expect zero deep undercoverage among
+  market holders at year 10 in both zones under rolling entry. At year 30
+  I expect more bonded actors, less deep undercoverage and positive
+  mean annual seat returns before persona fees in both zones. I expect
+  the reservation threshold still to constrain entry at N = 90.
+  Compare at matched seeds and starts, with issued service and the
+  historical three-read control separately.
+
+### Paired comparison
+
+Run §11's priced and zero-fee commands with and without
+`--capital-carry=baseline`. Omitting the flag selects zero, as does
+`--capital-carry=off`. For a fixed portfolio the difference in
+mean net SKL at each lifetime must be
+`0.015 × mean_locked_skl × (service_epochs + cooldown_epochs)`.
+This identity checks the means. Recovery needs each persona's cash at
+every possible exit. A positive mean alone cannot establish its median.
+
+For the population, run `--coupled A-honest inherited as-built 10 32 0.0625`
+in both modes. Substitute the zone `"N = 90"` and years 1 and 30 as
+well. Repeat with `--serving=counted` to isolate the old three-read
+assumption. At year 1 also compare 1, 10 and 32 floors at zero cost
+for both service modes. Add `--entry=wallet --timing=staggered` at
+32 floors and 1/16 with issued service for the fixed-list comparison.
+Each row reports the rate as `carry_per_epoch`. Use the final 24 epochs
+of each 96-epoch run. Count admissions to the active pool and voluntary
+exits per epoch, including repeat attempts. An admission can fail to
+acquire any shard. Report bonded market actors and deep market
+undercoverage after exits. The population still uses its 2% reservation
+threshold for the decision to stay. It deducts no such payment from
+returns. The population model predates persona fees. The lifetime
+experiment prices them separately.
+
+### Results, 2026-12-19
+
+**Year 30.** The universal `never` in §11 depended on the capital charge.
+For Scheduled 12, online for five years, W = 26, each cell below gives
+mean lifetime net SKL / median elapsed epochs to break even. The final
+column counts personas with no recovery at 1/16. All readings use the
+snapshot Standard rate, issued draws and zero organic fetches.
+
+| Zone | Floors | Native | Operating 1/16 | Never / 80 |
+| --- | ---: | ---: | ---: | ---: |
+| Inherited | 1 | −0.260 / never | −0.413 / never | 80 |
+| Inherited | 10 | 2.040 / 24 | 0.506 / 51 | 10 |
+| Inherited | 32 | 11.077 / 12 | 6.169 / 15 | 0 |
+| N = 90 | 1 | −0.062 / never | −0.132 / never | 80 |
+| N = 90 | 10 | 1.325 / 14 | 0.623 / 23 | 0 |
+| N = 90 | 32 | 5.547 / 11 | 3.300 / 12 | 0 |
+
+The one- and 32-floor predictions held. At one floor at most one of
+80 ever recovered in any year-30 priced cell. I underestimated the
+ten-floor result in the inherited zone. The median recovered even at
+1/16. At 1/8 both zones read `never` (74 and 49 of 80 did not recover).
+At two years and 1/16 the inherited mean was −0.017 even though 43 of
+80 had reached break-even at least once. The first profitable exit and
+cash at a fixed exit date answer different questions.
+
+At ten floors the two-year online comparison from §11 becomes the
+following at 1/16, W = 26, zero organic fetches. Each entry again gives
+mean net SKL / median recovery epochs.
+
+| Claim policy | Inherited 30 | N = 90 at 30 | Inherited 10 | N = 90 at 10 |
+| --- | ---: | ---: | ---: | ---: |
+| Covered | −0.732 / never | −0.233 / never | −10.317 / never | 34.658 / 3 |
+| Share 10% | −0.869 / never | −0.342 / never | 58.899 / 13 | 35.115 / 3 |
+| Share 25% | −0.785 / never | 0.175 / 24 | 48.378 / 7 | 34.658 / 3 |
+| Window, last | −0.233 / never | 0.012 / 42 | 19.230 / 27 | 12.975 / 27 |
+| Window, two early | −0.233 / never | 0.012 / 40 | 19.230 / 25 | 12.975 / 25 |
+| Scheduled 12 | −0.017 / 51 | 0.173 / 23 | 56.875 / 14 | 33.289 / 9 |
+
+The year-10 Covered prediction held. So did the entry-year prediction.
+The year-1 inherited release still costs 0.885672 SKL against a single
+0.75 SKL bond. Ten-floor Covered recovery still took three epochs in
+both zones at 1/16. The add-back identity held within 10⁻⁸ SKL on all
+49,896 matched balances. A fixed size and lifetime gains the same mean
+amount across policies and operating prices. Earned, claimed, expired,
+pending, fee and traffic fields matched exactly.
+
+**Population.** All 360 primary reads settled. Ranges below span both
+starts and three seeds. At zero operating cost in year 1, the capital
+prediction held across zones and carry settings. One, ten and 32 floors
+produced 0.333, 3.333 and 5.18–5.68 bonded market holders per shard.
+At 32 floors and 1/16 in year 10 all 80 actors remained bonded. The
+final window had zero admissions and exits. Deep market undercoverage
+was zero under rolling entry as predicted, versus 15–33.3% inherited
+and 8.3–35% at N = 90 under staggered wallet entry. Turning carry off
+did not change these readings.
+
+Year 30, 32 floors, 1/16, issued draws and zero organic fetches.
+Returns are annual SKL per SKL bonded, after operating expenses and any
+imputed charge, before persona fees. Each pair goes from 1.5% to zero.
+
+| Zone and entry | Bonded actors | Annual return | Deep market undercoverage |
+| --- | ---: | ---: | ---: |
+| Inherited rolling | 9.38–11.92 → 12.83–15.46 | 0.127–0.133 → 0.382–0.412 | 100% → 100% |
+| N = 90 rolling | 6.00–6.17 → 12.00 | −0.235 to −0.152 → 0.192–0.235 | 100% → 100% |
+| Inherited wallet | 12.00 → 14.04–16.71 | 0.072–0.155 → 0.379–0.418 | 99.97–100% → 99.90–100% |
+| N = 90 wallet | 12.00 → 12.00 | −0.181 to −0.143 → 0.213–0.251 | 100% → 100% |
+
+The rolling population and return predictions held. The historical
+sign change was at N = 90 only. With three counted reads the year-30
+rolling return at N = 90 moved from −0.231 to −0.183 with carry to
+0.195–0.238 without it. The coverage prediction missed. All rolling
+reads still admitted six actors per epoch, with 5.92–6.08 exits in the
+inherited zone and six at N = 90 without carry. Even a positive average
+annual return can fall short of the actor's 2% per-epoch threshold
+(0.5256 annually without compounding). These runs hold that behavioral
+assumption fixed. They do not establish what return operators require.
+
+The sensitivity reproduced both §11 digests. SHA-256 for the default
+outputs in §11 command order follows.
+
+- Priced `968c50670ae88ce31afc3fd9e9d1916dd55514fa5eb3dc822967e9caa02c2e72`
+- Zero `559eff1de70af39adb102877e61d9e4d0a0a8a5ad431c30c5246a8b2cb9480ea`

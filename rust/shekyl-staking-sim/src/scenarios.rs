@@ -66,9 +66,10 @@ pub struct SimConfig {
     pub bond_rate: f64,
     /// Age-scaling of the bond (L4): 0 = flat, >0 = older shards bond higher.
     pub bond_age_scale: f64,
-    /// A6: the carry beyond storage. `None` takes the arm's shape
-    /// ([`SimConfig::arm_defaults`]).
-    pub carry: Option<CarryShape>,
+    /// A6 split expenses. The registered plateau keeps its flat historical
+    /// cost regardless of the production model's inputs.
+    pub capital_carry: CapitalCarry,
+    pub operating_per_shard: f64,
     /// R10: epochs a voluntary exit's bond waits in the release escrow. `None`
     /// takes the arm's ([`SimConfig::arm_defaults`]).
     pub exit_cooldown_epochs: Option<u32>,
@@ -130,8 +131,8 @@ pub struct SimConfig {
     pub entry_per_epoch: usize,
     /// Consecutive sub-reservation (or zero-bond) epochs before an active actor exits.
     pub participation_patience: u32,
-    /// Reservation yield (opportunity cost of staking capital, per epoch) drawn uniform
-    /// in `[reservation_lo, reservation_hi]` per actor (heterogeneous alternatives;
+    /// Reservation yield (minimum acceptable return per epoch) drawn uniform
+    /// in `[reservation_lo, reservation_hi]` per actor (heterogeneous preferences;
     /// `lo == hi` ⇒ homogeneous). Compared to realized `apr = net reward / committed bond`.
     pub reservation_lo: f64,
     pub reservation_hi: f64,
@@ -614,6 +615,31 @@ pub struct ScenarioResult {
     pub ta1: Option<Ta1Metrics>,
 }
 
+/// Imputed yield on locked SKL. Production has no such charge. The
+/// 2026-12-19 sensitivity preserves the earlier A6 calibration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CapitalCarry {
+    #[default]
+    Off,
+    Baseline,
+}
+
+impl CapitalCarry {
+    pub(crate) fn rate(self) -> f64 {
+        match self {
+            Self::Off => 0.,
+            Self::Baseline => BASELINE_CAPITAL_CARRY_RATE,
+        }
+    }
+
+    fn split(self, operating_per_shard: f64) -> CarryShape {
+        CarryShape::Split {
+            capital_rate: self.rate(),
+            operating_per_shard,
+        }
+    }
+}
+
 /// What an arm sets when a scenario leaves it unset ([`SimConfig::arm_defaults`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmDefaults {
@@ -623,8 +649,7 @@ pub struct ArmDefaults {
 }
 
 impl SimConfig {
-    /// The bond scope, carry and exit cooldown a scenario takes when it names
-    /// none of them.
+    /// Resolve the arm's carry and its defaults for scope and cooldown.
     ///
     /// The production arm takes production's: every held shard bonds, the
     /// split carry, and the exit waits `RELEASE_COOLDOWN_EPOCHS`. The
@@ -637,10 +662,7 @@ impl SimConfig {
         match self.reward_arm {
             RewardArm::Production => ArmDefaults {
                 bond_scope: BondScope::EveryHeld,
-                carry: CarryShape::Split {
-                    capital_rate: BASELINE_CAPITAL_CARRY_RATE,
-                    operating_per_shard: BASELINE_OPERATING_COST,
-                },
+                carry: self.capital_carry.split(self.operating_per_shard),
                 exit_cooldown_epochs: RELEASE_COOLDOWN_EPOCHS,
             },
             RewardArm::RegisteredPlateau => ArmDefaults {
@@ -660,7 +682,7 @@ impl SimConfig {
             storage_unit_cost: self.storage_unit_cost,
             bond_rate: self.bond_rate,
             bond_age_scale: self.bond_age_scale,
-            carry: self.carry.unwrap_or(arm.carry),
+            carry: arm.carry,
             deep_threshold: self.deep_threshold,
             deep_shard_size: self.deep_shard_size,
             bond_dur_base: self.bond_dur_base,
@@ -1285,9 +1307,11 @@ pub(crate) fn run_observed(
 
         // L11 entry: trickle inactive actors into the active set (inert when
         // `entry_per_epoch == 0`, i.e. every non-endogenous scenario).
-        if cfg.endogenous {
-            admit_entrants(&mut world, &pp);
-        }
+        let admitted = if cfg.endogenous {
+            admit_entrants(&mut world, &pp)
+        } else {
+            0
+        };
 
         if let (Some(ref ta1_rec), Some(actor)) = (&ta1, cfg.ta1_lapse_actor) {
             ta1_rec.apply_lapse_drop(&mut world, actor);
@@ -1577,7 +1601,7 @@ pub(crate) fn run_observed(
                 &last_eval,
                 end_counts.as_deref().unwrap_or(&last_eval.r),
             );
-            o.end_epoch(ep, cfg, end.bonded, &world);
+            o.end_epoch(ep, cfg, end.bonded, &world, admitted, exit_count);
         }
 
         // L13: record the realized purse and refresh the feedback signal. The signal is an
@@ -2025,9 +2049,7 @@ pub(crate) const BASELINE_BOND_CARRY: f64 = 0.03;
 /// the baseline's 2.0, so that calibration point is kept; its derivation is
 /// repeated at the coupling half.
 pub(crate) const BASELINE_CAPITAL_CARRY_RATE: f64 = BASELINE_BOND_CARRY / BASELINE_BOND_RATE;
-/// Operating cost per held shard per epoch. The coupling half calibrates it;
-/// until then it is 0, and the registered 0.03 is read as capital carry, as
-/// its own definition said.
+/// Abstract scenarios leave serving unpriced. The coupled model prices it.
 pub(crate) const BASELINE_OPERATING_COST: f64 = 0.0;
 pub(crate) const BASELINE_DEEP_THRESHOLD: f64 = 0.5;
 pub(crate) const BASELINE_TRANSPORT_U_BASE: f64 = 0.9;
@@ -2063,7 +2085,8 @@ pub(crate) fn baseline() -> SimConfig {
         storage_unit_cost: BASELINE_STORAGE_UNIT_COST,
         bond_rate: BASELINE_BOND_RATE, // mid
         bond_age_scale: 0.0,           // flat bond is the iteration-1 baseline (L4 sweep varies it)
-        carry: None,
+        capital_carry: CapitalCarry::default(),
+        operating_per_shard: BASELINE_OPERATING_COST,
         exit_cooldown_epochs: None,
         deep_threshold: BASELINE_DEEP_THRESHOLD,
         deep_shard_size: 1.0, // one unit per shard = iteration-1 behavior

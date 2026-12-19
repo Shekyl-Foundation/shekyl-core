@@ -12,7 +12,7 @@ use crate::{
     model::{Actor, Shard, World, BOND_FLOOR},
     reward::{age_weight_milli, purse_atomic, RewardParams},
     rng::SplitMix64,
-    scenarios::baseline,
+    scenarios::{baseline, CapitalCarry},
 };
 use shekyl_archival_retention::{
     archival_params,
@@ -25,8 +25,9 @@ pub(super) fn project(y: &Snapshot) -> f64 {
     y.closed_shards as f64 / (baseline().n_shard * SEEDS.len()) as f64
 }
 
-pub(super) fn sample(y: &Snapshot, epochs: usize) -> Vec<Persona> {
-    let cfg = baseline();
+pub(super) fn sample(y: &Snapshot, epochs: usize, carry: CapitalCarry) -> Vec<Persona> {
+    let mut cfg = baseline();
+    cfg.capital_carry = carry;
     let mut people = vec![];
     for (rotation, seed) in SEEDS.into_iter().enumerate() {
         let mut rng = SplitMix64::new(seed);

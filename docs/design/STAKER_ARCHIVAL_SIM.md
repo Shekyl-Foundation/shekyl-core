@@ -2560,11 +2560,29 @@ and why getting its sizing/decay right (L5/L6) is the highest-leverage open item
 
 **EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `59f16037ce`. Both starting populations face the same purse and closure rate. The run reports the settled coverage and bonded population separately for each seed. At inherited year 1 under free operation, one and ten bond floors supported 0.333 and 3.333 holders per shard.
 
-**Current reading (2026-11-08).** The default reward arm is production's:
+**Capital carry prediction, 2026-12-19, before running the five seeds.**
+The [new default](ARCHIVAL_BOND_SIZING.md#12-removing-the-assumed-yield-on-idle-skl)
+imputes no yield on locked capital. The registered plateau and production
+with `--capital-carry=baseline` should reproduce both November vectors
+bit for bit. On linear work without carry I expect at least one different
+L11 lean population and higher mean bonded participation at
+`l13_decay_mid`. The historical pins retain their pre-exit observations.
+The coupled coverage readings use post-exit market holders.
+
+**Five-seed readings, 2026-12-19.** Both population predictions held.
+The mean number bonded in `l11_fill` rose from 86.376 to 125.624.
+In `l13_decay_mid` the mean rose from 55.94 to 80.94. At least one of
+the three pinned observations moved in each of the 55 production rows.
+The old production vector is still checked with the baseline sensitivity
+in `l11_l13_five_seed_production_pins`, alongside the new default. These
+are abstract-purse scenarios. Their populations are independent of the
+80-actor coupled sample.
+
+**Historical reading (2026-11-08).** The default reward arm is production's:
 linear credited work on its integer operands (§*EUP-3 check half*). Its
 lean point, five seeds, is the table in that section: `cDeepU`
 0.002–0.128 and `oUmx` 0 on four seeds of five. `bondA` 66.0–79.3.
-`l11_l13_five_seed_production_pins` holds it. The blocks below are the
+Later bond and cooldown changes superseded that vector. The blocks below are the
 registered plateau arm (`--reward-arm=registered-plateau`), on which the
 June figures and the 2026-10-22 five-seed reading were taken;
 `l11_l13_five_seed_pins` holds that arm.

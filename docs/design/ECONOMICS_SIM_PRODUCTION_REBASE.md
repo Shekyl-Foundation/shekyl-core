@@ -6321,6 +6321,13 @@ SHEKYL_PINNED_REGEN_DECISION='2026-12-19 persona fee snapshots' cargo test --loc
 
 ### 6.5 EUP-3 staking population on the economy’s purse
 
+**Capital carry, 2026-12-19.** The December 8 record below includes an
+assumed 1.5% per epoch on committed bonds. The [paired
+re-read](ARCHIVAL_BOND_SIZING.md#12-removing-the-assumed-yield-on-idle-skl)
+uses zero by default and retains `--capital-carry=baseline` for that
+assumption. Use the historical reader for the original digest. Sampling,
+service and the purse schema have also changed since that run.
+
 #### Review predictions recorded 2026-12-08 before the corrected coupled run
 
 Appendix B R6 identifies the 4/4 retention term as a proposed constraint.
