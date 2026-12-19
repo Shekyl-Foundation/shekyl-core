@@ -220,14 +220,10 @@ impl std::fmt::Debug for BondPostMatch {
 /// and *is* the on-disk format gated by `PSCAN_STATE_VERSION` — changing it is a
 /// persisted-schema event (rule 142: version bump + snapshot check). This
 /// transform twin is the in-memory scan-extraction result crossing the actor
-/// boundary, version-free, so the live scan path can evolve without touching the
-/// frozen persisted format. That decoupling is also the seam along which the two
-/// are expected to **diverge** once the P posture settles post-GF-7 (a transient
-/// scan-time field the disk form should not carry, or vice-versa). The sibling
-/// [`BondPostMatch`]/`BondPostRecord` pair is twinned at the same boundary for
-/// the same reason. The duplication hazard is compiler-guarded: both `From`
-/// impls are exhaustive struct literals, so a field added to either type fails to
-/// compile until both types and both impls carry it.
+/// boundary, version-free. The sibling [`BondPostMatch`]/`BondPostRecord` pair
+/// is twinned at the same boundary for the same reason. Both `From` impls are
+/// exhaustive struct literals, so a field added to either type fails to compile
+/// until both types and both impls carry it.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct FundingOutputMatch {
     /// The owning persona's slot ordinal (selects the re-derivation keys).
@@ -265,10 +261,8 @@ pub(crate) struct FundingOutputMatch {
     /// carry a `BondPost` or emission input).
     pub(crate) lineage: MintLineageOutput,
     /// The height this output becomes spendable (its curve-tree insertion
-    /// height) — the shared `transfer::eligible_height` result, computed
-    /// here at the seam from the block height and the output's
-    /// `additional_timelock` (GF4b-6, `ARCHIVAL_GF4B_BACKING_LINEAGE.md`
-    /// §3.6). The GF-4b sweep filters on it.
+    /// height): `transfer::eligible_height` of the block height and the
+    /// output's `additional_timelock` (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.6).
     pub(crate) spendable_height: BlockHeight,
 }
 
