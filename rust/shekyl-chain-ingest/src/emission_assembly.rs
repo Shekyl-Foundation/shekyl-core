@@ -337,7 +337,7 @@ pub struct AssembledClaim {
 ///
 /// If the mint does not exceed `fee`: the public reward must be non-zero
 /// (CEN-H22's one loud output), and a claim is only sent when its reward
-/// covers its fee.
+/// exceeds its fee.
 // CLIPPY: the network id and the proof reference are separate inputs.
 // Pairing them held no invariant the two parameters do not name.
 #[allow(
@@ -573,7 +573,7 @@ fn assemble(
     let public_reward = total_reward
         .checked_sub(fee)
         .filter(|reward| *reward > 0)
-        .expect("the reward covers its fee: CEN-H22's one loud output is non-zero");
+        .expect("the reward exceeds its fee: CEN-H22's one loud output is non-zero");
     let change = backing
         .amount
         .to_raw()

@@ -157,8 +157,10 @@ pub enum MintLineageOutput {
     /// Rung 3 — everything else: raw pre-bond-post principal funding, the
     /// **forbidden** backing rung (its reveal newly identifies the funding tx
     /// and its timing — funding-height → off-chain-principal correlation).
-    /// The GF-4b sweep makes this rung structurally empty post-bond; the
-    /// `BackingSet` constructor makes it unrepresentable as backing.
+    /// The persona's own funding leaves it when its post spends it; any other
+    /// coin on it is a stray that nothing spends
+    /// (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.1). The `BackingSet`
+    /// constructor makes the rung unrepresentable as backing.
     ExternalTransfer,
 }
 
@@ -192,13 +194,8 @@ impl MintLineageOutput {
 /// public amount-delta gets.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
 pub struct BondPostRecord {
-    /// Height of the block carrying the post. **Live production reader**
-    /// (SA-4 census correction): `claim_orchestrator`'s
-    /// `last_confirmed_sweep_height` takes the max over this persona's posts
-    /// and hands it to `BackingSet::from_spendable` as the emission claim's
-    /// legal-tranche boundary — deleting this field silently moves the
-    /// spendable backing window. The 2d-2 SP-R0 reconcile GC is a *second*,
-    /// still-dormant consumer, not the only one.
+    /// Height of the block carrying the post. Read by the phantom GC's
+    /// reconcile, whose verdict on a persona that did post names it.
     pub height: BlockHeight,
     /// The matched persona's canonical id (a public on-chain pseudonym handle).
     pub p_canonical_id: PCanonicalId,
@@ -280,10 +277,9 @@ pub struct PFundingOutputRecord {
     /// The height at which this output's leaf is present in the curve tree
     /// and the output becomes spendable — **literally** the shared
     /// [`crate::transfer::eligible_height`] result, stored at the scan seam
-    /// (GF4b-6, `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.6). The GF-4b sweep
-    /// excludes records above its reference height: consuming an unspendable
-    /// output would deny bonding until maturity (the leaf is absent from the
-    /// tree, so no membership path exists), whether it arrived by ordinary
+    /// (GF4b-6, `ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.6). A spend
+    /// waits for its record to reach the tree at its reference height: before
+    /// that the leaf is absent and no membership path exists, whether it arrived by ordinary
     /// fresh funding (+`SPENDABLE_AGE`) or an adversarial coinbase-to-`P`
     /// (+60 via the consensus-enforced `unlock_time` shape).
     pub spendable_height: BlockHeight,

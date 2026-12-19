@@ -222,7 +222,11 @@ flowchart TD
 - **`shekyl-archival-bond-builder`** (PR 1, new crate): deterministic, no
   async, no actor -- builds the vin + RCT witness. Testable and KAT-able in
   isolation. Depends on `shekyl-archival-retention` (types) and
-  `shekyl-tx-builder` (RCT machinery).
+  `shekyl-tx-builder` (RCT machinery). It also designates a persona's pair
+  (`persona_pair.rs`, 2026-12-19): the two coins its claim, reinstatement,
+  release and exit drain spend, and which of them backs a claim. The wallet,
+  the ingest driver and the chain forge call that one function
+  ([`CHAIN_FORGE.md`](CHAIN_FORGE.md) `CF-R34`).
 - **`shekyl-rct-balance`** (PR 1, new crate): the **single-sourced** consensus
   balance equation and its typed-side cleartext terms (Section 7.2). Depends on
   `shekyl-units` (`AtomicUnits`) + `curve25519-dalek` + `shekyl-generators`;
@@ -427,10 +431,10 @@ carries fee inputs the same way — every bond post pays
 the standard tier's rate on its own weight; there is no fee-less class (gate-4
 §3.2 fee note). Three construction rules, all wallet-side:
 
-1. **Typed `P`-space pool.** Fee/funding-input selection on every `P`-lane
-   constructor draws from a typed source set — the JoinMarket **cover**
-   outputs plus **claim (earnings)** outputs, "cover + earnings, as
-   required". A principal output is unrepresentable in the selector's input
+1. **Typed `P`-space source.** A bond post spends the one output its
+   plan's funding paid; every later transaction of the persona spends its
+   two coins ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13). A
+   principal output is unrepresentable in the selector's input
    type (enforced invariant, not policy). FCMP++ hides the membership either
    way; the type is origin-edge hygiene at the wallet layer, the coin-pool
    sibling of `P`'s dedicated Arti client (§9's transport split).

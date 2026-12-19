@@ -1765,7 +1765,7 @@ branch (`blockchain.cpp:3801-4110`). The semantic battery is already Rust
 | E13 | Block-level per-(P, E) cross-tx dedup | `emission_block_claims_unique` (block path); `fill_block_template` dedup | **out of submit scope** — same pool-level scope-honesty posture as §8.7.1's bond note; block validation arbitrates |
 
 **Fee floor:** no SP-T4a analogue. An emission claim carries a real,
-weight-priced fee (Q11: with zero fee inputs it is paid out of the mint —
+weight-priced fee, paid out of the mint (`MARKET_STAKE_ENTRY.md` SL-D13;
 the balance closes through the debit slot), so the engine's standard
 `fee_meets_floor` arithmetic applies unchanged.
 

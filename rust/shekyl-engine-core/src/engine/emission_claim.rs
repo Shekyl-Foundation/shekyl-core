@@ -247,7 +247,7 @@ pub enum EmissionClaimError {
     #[error("epoch {epoch} shard {shard_id}: recomputed scarcity exceeds the u32 wire field")]
     ScarcityConversion { epoch: u64, shard_id: u64 },
     /// The whole candidate set is held because the claim's reward does not
-    /// cover its own fee — **a policy outcome, not a fault**
+    /// exceed its own fee — **a policy outcome, not a fault**
     /// (`ENGINE_CADENCE_DRIVER.md` §4 value-defer: claiming rewards worth
     /// less than the claim's fee converts a zero into a negative). The hold
     /// is all-or-nothing by construction — one claim tx carries every kept

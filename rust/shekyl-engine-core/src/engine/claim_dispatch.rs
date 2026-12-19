@@ -32,8 +32,8 @@
 //! holds them (pin P-2's sibling). The record carries the fee-gindex
 //! reservation (it feeds the shared
 //! [`reserved_gindexes`](shekyl_engine_state::PendingPostBlock::reserved_gindexes)
-//! union, so neither a bond sweep nor a second claim sweep can double-spend
-//! the fee inputs while the claim is in flight) and the claimed epochs; one
+//! union, so no post, release, drain or second claim can spend the claim's
+//! two coins while it is in flight) and the claimed epochs; one
 //! live claim per persona is the in-flight epoch dedup. Retirement
 //! (confirmation observe / terminal-reject prune, and byte-identical
 //! resubmit) is the claim dispatch driver — the WI-3 sibling slice this
@@ -144,7 +144,7 @@ pub(crate) enum EmissionClaimRequestError {
         "a pending emission claim already exists for this persona; one live claim per persona"
     )]
     ClaimPending,
-    /// This claim's fee inputs are no longer selectable, for either of the two
+    /// This claim's two coins are no longer selectable, for either of the two
     /// reasons the seal-time re-check can find:
     ///
     /// - a concurrent **bond post or drain** now reserves one of them
@@ -160,7 +160,7 @@ pub(crate) enum EmissionClaimRequestError {
     /// the message names both because naming only one sends a caller looking
     /// for a collision that may not exist.
     #[error(
-        "this claim's fee inputs are no longer current — another live record \
+        "this claim's inputs are no longer current — another live record \
          holds one, or a reservation was released mid-assembly; retry"
     )]
     InputRaced,
@@ -274,12 +274,9 @@ where
     /// refuted: the node already sees both reads as one client key (RT-W12).
     /// `estimates` is the live fee
     /// snapshot the claim is priced from, on its own weight
-    /// ([`orchestrate_emission_claim`]); the fee is funded from swept `ToKey`
-    /// inputs (structurally mandatory: the reward is fully consumed by the
-    /// loud vout). Go-live remains
-    /// compile-blocked on a production [`SpentRecordsDurablyPruned`] mint
-    /// (SP-R0), exactly as the bond path; tests pass
-    /// `SpentRecordsDurablyPruned::for_test`.
+    /// ([`orchestrate_emission_claim`]); the fee comes from the mint
+    /// (`MARKET_STAKE_ENTRY.md` SL-D13). [`SpentRecordsDurablyPruned`] is the
+    /// witness that a spent coin's record is gone, as on the bond path.
     ///
     /// The production caller is the cadence driver's epoch-claim leg
     /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 3) — the `claim` RPC method
@@ -313,7 +310,7 @@ where
         // actor projection — module docs; never a caller-supplied id that
         // could disagree with the slot), the sealed P-scan state, and the
         // live gindex reservations (outputs committed to in-flight bond
-        // posts OR live claims must not be swept as claim fee inputs —
+        // posts OR live claims must not be spent by this claim —
         // WI-2 F-1: an independent store over the engine-held write lock).
         // The seal basis is ONE ordered read — pending block, then pscan seal
         // (see `load_seal_basis`: reading them concurrently pairs stale funding

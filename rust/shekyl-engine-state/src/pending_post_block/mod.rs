@@ -335,8 +335,8 @@ impl std::fmt::Debug for PendingBondPost {
 /// network send).
 ///
 /// A live claim record means its `spent_gindexes` are reserved (they feed
-/// [`PendingPostBlock::reserved_gindexes`], so neither a bond sweep nor a
-/// second claim can double-spend them) and the persona has a claim
+/// [`PendingPostBlock::reserved_gindexes`], so no post, release,
+/// drain or second claim can spend them) and the persona has a claim
 /// in flight: the epoch-dedup is the **one-live-claim-per-persona** refusal
 /// (`has_live_claim_for`), because a second claim while one is live would
 /// re-derive and re-claim the same epochs by construction — the sealed tx
@@ -383,14 +383,12 @@ impl std::fmt::Debug for PendingEmissionClaim {
 /// retry re-sends these stored bytes, and the reservation exists durably
 /// before any network send).
 ///
-/// Unlike [`PendingEmissionClaim`] (whose backing gindex is *proven, not
-/// spent*, so only the swept fee inputs reserve), a drain **spends every one
-/// of its funding inputs** — so `funding_gindexes` is the whole input set and
-/// the whole reservation. It carries no `claimed_epochs`: a drain is a
+/// A drain spends every one of its funding inputs, so `funding_gindexes` is
+/// the whole input set and the whole reservation. It carries no `claimed_epochs`: a drain is a
 /// value-out crossing, not an epoch claim, so there is no epoch-dedup fact.
 /// A live drain record means those gindexes are reserved (they feed
-/// [`PendingPostBlock::reserved_gindexes`], so neither a bond sweep, a claim
-/// sweep, nor a second drain can double-spend an in-flight input).
+/// [`PendingPostBlock::reserved_gindexes`], so no post, claim, release
+/// or second drain can spend an in-flight input).
 ///
 /// Same redacted-`Debug` class as [`PendingBondPost`]: persona, funding
 /// placement, and drain timing are `P`-side behavioral history.
@@ -727,11 +725,11 @@ impl PendingPostBlock {
         self.releases.iter().any(|u| &u.persona == persona)
     }
 
-    /// Every funding gindex reserved by a live plan, a live post, a live claim's fee
-    /// sweep, a live drain's input set, **or a live `Release` exit's input
+    /// Every funding gindex reserved by a live plan, a live post, a live claim's
+    /// two coins, a live drain's input set, **or a live `Release` exit's input
     /// set** — the exclusion set for funding selection
-    /// (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.2 rule 1): no bond sweep, claim
-    /// fee sweep, drain, or exit may select an output an in-flight tx already
+    /// (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.2 rule 1): no post, claim, drain
+    /// or exit may select an output an in-flight tx already
     /// spends.
     pub fn reserved_gindexes(&self) -> std::collections::BTreeSet<GlobalOutputIndex> {
         self.plans

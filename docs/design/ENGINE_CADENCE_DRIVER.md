@@ -440,6 +440,15 @@ it. When it looks again is read off the seam's own refusal:
   and rendering, at debug after, and tried again on the next advance. No
   alarm is raised for a repeating fault.
 
+A persona that can still be owed a claim waits for it: the claim, the
+release and the exit drain spend the same two coins, so the order is the
+remaining claims, then the release, then the drain
+([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13, condition 1). The
+claim leg records that a persona is owed no claim
+(`PendingPostGate::record_no_claim_owed`), and both the exit and the drain
+ask for that evidence. A claim that keeps faulting holds the exit back, and
+the claim leg's own alarm names it.
+
 A persona whose exit is already sealed or confirmed is not a candidate. The
 leg is registered after leg 5 and before leg 3: it seals a pending record,
 as leg 3 does, so it runs before the claim's assembly reads the
