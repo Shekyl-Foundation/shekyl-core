@@ -265,9 +265,9 @@ where
                                     (Vec::new(), None)
                                 };
                                 for header in held {
-                                    self.tree.insert(header);
+                                    self.tree.insert(main, header)?;
                                 }
-                                self.tree.insert(header);
+                                self.tree.insert(main, header)?;
                                 if let Some((height, hash)) = frontier {
                                     if let Some(state) = self.peers.get_mut(&session) {
                                         state.frontier = Some((height, hash));

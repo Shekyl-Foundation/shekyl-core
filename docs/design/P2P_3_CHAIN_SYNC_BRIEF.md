@@ -265,8 +265,9 @@ ingest deciding forks.**
   - The best chain `H*`: the most cumulative work among the
     **reachable** chains in `T`, meaning those whose fork point with `L`
     lies within `D_max`. `T` hangs off main: a header main connected
-    leaves `T`, and when main pops a block (a chain switch demotes it),
-    every branch anchored at it leaves `T` with it
+    leaves `T`, one whose block connected while its proof ran does not
+    enter it (`HeaderTree::insert`), and when main pops a block (a chain
+    switch demotes it), every branch anchored at it leaves `T` with it
     (`HeaderTree::drop_orphans`, one `header_at` per branch on each
     tip). The peers on that chain serve those headers again, above a
     parent the node then holds. **Amended 2026-11-03 (#1237, the
