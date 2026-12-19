@@ -1,0 +1,165 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A market stake shows its terms and is agreed to before anything is saved
+//! (`docs/design/MARKET_STAKE_ENTRY.md` SL-D10).
+//!
+//! The shipped binary runs against a stand-in wallet server that answers the
+//! quote and the stake and keeps every request in order. `get_stake_quote`
+//! only reads, so the first `stake` request is the first thing that could
+//! save anything.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+mod common;
+
+/// What the stand-in quotes: shards and an amount the command never named,
+/// so a stake that carries them can only have read the quote.
+fn quote() -> Value {
+    json!({
+        "shard_ids": [3, 8],
+        "storage_bytes": 6_000_000,
+        "bond": "1500000000",
+        "post_fee": "20000000",
+        "release_fee": "30000000",
+        "amount": "1600000000",
+        "cover_min": "1",
+        "cover_max": "749999999",
+        "cooldown_epochs": 2,
+        "epoch_blocks": 10_000,
+        "slash_missed_epochs": 11,
+        "slash_window_epochs": 13,
+        "expected_pay": null,
+        "admissible_height": null,
+    })
+}
+
+struct WalletServer {
+    endpoint: String,
+    asked: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl WalletServer {
+    /// A server with a wallet open. Its thread ends with the test process.
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let endpoint = listener.local_addr().expect("bound").to_string();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.expect("a connection"));
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).expect("a header line") <= 2 {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().expect("a length");
+                        }
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("the body");
+                let request: Value = serde_json::from_slice(&body).expect("a JSON-RPC request");
+                let method = request["method"].as_str().expect("a method").to_owned();
+                let mut reply = json!({ "jsonrpc": "2.0", "id": request["id"] });
+                match method.as_str() {
+                    "get_stake_quote" => reply["result"] = quote(),
+                    "stake" => {
+                        reply["error"] = json!({ "code": -29546, "message": "far enough" });
+                    }
+                    _ => reply["result"] = json!({}),
+                }
+                kept.lock()
+                    .expect("kept")
+                    .push((method, request["params"].clone()));
+                let reply = reply.to_string();
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .expect("the reply");
+            }
+        });
+        Self { endpoint, asked }
+    }
+
+    /// The staking requests so far, in order.
+    fn staking(&self) -> Vec<(String, Value)> {
+        let asked = self.asked.lock().expect("asked");
+        asked
+            .iter()
+            .filter(|(method, _)| method.contains("stak"))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Run one staking command against `server`, and return what it printed.
+fn stake(server: &WalletServer, words: &[&str]) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let password = dir.path().join("password");
+    common::write_secret_file(&password, "script-password\n");
+    let config = common::empty_config();
+    let output = Command::new(env!("CARGO_BIN_EXE_shekyl-cli"))
+        .arg("--config-file")
+        .arg(config.path())
+        .args(["--wallet-rpc-endpoint", &server.endpoint])
+        .arg("--wallet-password-file")
+        .arg(&password)
+        .args(words)
+        .output()
+        .expect("spawn shekyl-cli");
+    assert!(!output.status.success(), "the stand-in never stakes");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// Without agreement the terms are on the screen and nothing but the quote
+/// was asked. With it, the stake is for exactly the shards and the amount
+/// that were shown, whichever way the user asked. Red edits: ask for the
+/// stake before `confirm_money`; send the user's own choice again in place
+/// of the quote's.
+#[test]
+fn a_stake_shows_its_terms_and_is_agreed_to_before_it_is_asked_for() {
+    for words in [
+        &["stake", "add", "1.7"][..],
+        &["stake", "add", "--archival-size", "6MiB"],
+        &["stake", "join", "8", "3"],
+    ] {
+        let server = WalletServer::start();
+        let said = stake(&server, words);
+        assert!(said.contains("2 shards: 3 8"), "{words:?}: {said}");
+        assert!(said.contains("is locked"), "{words:?}: {said}");
+        assert!(said.contains("--yes"), "{words:?}: {said}");
+        let asked = server.staking();
+        let methods: Vec<&str> = asked.iter().map(|(method, _)| method.as_str()).collect();
+        assert_eq!(methods, ["get_stake_quote"], "{words:?}");
+
+        let server = WalletServer::start();
+        let said = stake(&server, &[words, &["--yes"]].concat());
+        assert!(said.contains("2 shards: 3 8"), "{words:?}: {said}");
+        let asked = server.staking();
+        let methods: Vec<&str> = asked.iter().map(|(method, _)| method.as_str()).collect();
+        assert_eq!(methods, ["get_stake_quote", "stake"], "{words:?}: {said}");
+        let sent = &asked[1].1;
+        assert_eq!(sent["shard_ids"], json!([3, 8]), "{words:?}");
+        assert_eq!(sent["amount"], json!("1600000000"), "{words:?}");
+        assert!(sent.get("storage_bytes").is_none(), "{words:?}: {sent}");
+    }
+}
