@@ -408,6 +408,54 @@ fn slow_calls() -> (Arc<Semaphore>, impl FnOnce(axum::Router) -> axum::Router) {
     (answer, layer)
 }
 
+/// A node that completes the handshake and never answers does not hold the
+/// kept session's opener: no call stands behind that first request, and the
+/// channel sets no limit on a wait for an answer, so the pool bounds it
+/// itself.
+///
+/// The clock is paused once the node holds the request, so the bound passes
+/// without the wait. Red edit: await the `confirm` in `Pool::open_kept` with
+/// no timeout, and the opener is still waiting when the test's minute ends.
+#[tokio::test]
+async fn a_node_that_never_answers_does_not_hold_the_kept_session() {
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let heard = Arc::clone(&asked);
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        move |router| {
+            router.layer(axum::middleware::from_fn(
+                move |_: axum::extract::Request, _: axum::middleware::Next| {
+                    let heard = Arc::clone(&heard);
+                    async move {
+                        heard.notify_one();
+                        std::future::pending::<axum::response::Response>().await
+                    }
+                },
+            ))
+        },
+    )
+    .await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::View]);
+    let pool = pool_to(&served, key, Preset::View.grants());
+    let opening = tokio::spawn({
+        let pool = Arc::clone(&pool);
+        async move { pool.open_kept().await }
+    });
+    asked.notified().await;
+    tokio::time::pause();
+    let opened = tokio::time::timeout(Duration::from_secs(60), opening)
+        .await
+        .expect("the opener ends by its own bound")
+        .expect("the opener's task");
+    assert_eq!(
+        opened.expect_err("no answer came"),
+        client::ChannelFault::TimedOut
+    );
+    assert_eq!(pool.stopped(), None, "a silent node is not a refusal");
+}
+
 /// A call outlives its bound: a call the node answers only when the test
 /// lets it, and the pool abandons it. Three more lends fill the cap, and a
 /// fifth waits rather than being refused: the node is still answering the

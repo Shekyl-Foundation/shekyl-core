@@ -382,8 +382,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     /// From the last record this end sends to the first of the answer, the
     /// session is not idle and the stream sets no limit on the wait. How
     /// long an answer may take is the call's to say, and only the call
-    /// knows it; a path that has died is the transport's to give up. The
-    /// idle runs again from the answer's first record. The answering end
+    /// knows it, so every call must have an end of its own; a path that has
+    /// died is the transport's to give up. The idle runs again from the answer's first record. The answering end
     /// needs no such state: what it waits for after it has sent is the next
     /// question, which is the idle.
     pub fn await_answers(&mut self) {

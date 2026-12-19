@@ -1749,8 +1749,12 @@ full-access authority.
   stream's, one hour, and a record already started still fails after 4
   seconds without progress. Idle is a session with nothing asked of it. A
   client waiting for an answer sets no channel limit on the wait
-  (`RecordStream::await_answers`): the call's own bound ends it, or
-  `DEAD_PATH` does when the path has died. The node reads nothing while it
+  (`RecordStream::await_answers`): the call's own bound ends it, or the
+  transport does when the path has died. On a direct connection that is
+  `DEAD_PATH`. Through Tor the local proxy answers the keepalive, so
+  `DEAD_PATH` covers only the proxy, and past it the wait ends when Tor
+  closes the stream. The kept session's first request has no call behind
+  it, and the pool bounds it by `HANDSHAKE_DEADLINE`. The node reads nothing while it
   answers, so its idle does not run then either. A response write that makes no progress for
   4 seconds closes the connection, on every listener.
 - **Sessions per client key** (RT-O37, ruled 2026-11-15). One key holds at
