@@ -858,7 +858,7 @@ info:
   # STAKE_NOTHING_TO_BOND is new (data.cause, data.height; SL-D16) and
   # -29505 STAKE_NO_SHARDS_AVAILABLE is retired. `stake` also answers
   # -29534 and -29548 for a shard the caller named that has not closed or
-  # is not final. api_version stays 1.
+  # is not final, and -29534's data gains shard_id. api_version stays 1.
   version: 0.45.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -2206,7 +2206,7 @@ components:
                                           Also stake and get_stake_quote, for
                                           a shard the caller named: an open
                                           shard cannot be staked on.
-                                          data.detail names it
+                                          data is {shard_id, detail}
           -29535 SHARD_UNAVAILABLE        get_shard_view, and stake for a
                                           shard its node had discarded: the
                                           shard is final, holders were tried and none served
