@@ -1,16 +1,20 @@
 # RT-W14 — service mode: design and rule-126 pre-flight
 
-**Status: OPEN** — RT-W14 (RT-16's service mode). Authorized 2026-12-10;
-the design's six questions ruled 2026-12-10, the pre-flight's four
-on 2026-12-11, and presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library and
-`shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher, in
-#1823, with its NSIS section after WP-W5; step 3, side by side, in #1835; step 4,
-the tunnel on Windows and macOS, in #1888. Step 5, RT-W13 again and the stop under
-load, records the slice's acceptance in §5.1, item 1's GUI half from the
-GUI lane's run. The steps are in §6; each is its own pull request,
-merged in order. The node's default data directory (§2.5),
-which step 1 relies on, landed in #1806. See the [channel design](RPC_CHANNEL.md),
-RT-16 and §11.2.
+**Status: CLOSED 2026-12-18 (Rick).** RT-W14 (RT-16's service mode) is
+built and its acceptance recorded. Authorized 2026-12-10; the design's six
+questions ruled 2026-12-10, the pre-flight's four on 2026-12-11, and
+presence's outcomes on 2026-12-14 (Rick; §8). Step 1, the install library
+and `shekyl-cli service`, landed in #1809; step 2, the daemon's dispatcher,
+in #1823, with its NSIS section after WP-W5; step 3, side by side, in
+#1835; step 4, the tunnel on Windows and macOS, in #1888; step 5, RT-W13
+again and the stop under load, in #1900, which records the slice's
+acceptance in §5.1 (item 1's GUI half from the GUI lane's run). The
+rendezvous key's comparison (D3) landed in #1902, and a check queued at a
+stop reading the stop (§3.1) in #1897. §5.1's "not run" notes stand as
+written. The steps are in §6; each was its own pull request, merged in
+order. The node's default data directory (§2.5), which step 1 relies on,
+landed in #1806. See the [channel design](RPC_CHANNEL.md), RT-16 and
+§11.2.
 
 This is the design document rule 126 asks of the new crate, the install
 library (§2, D2).
@@ -408,6 +412,13 @@ Measured in step 5, under load (2026-12-18):
     FreeBSD and macOS a refusal with the live socket held), no state in
     time, or any other error the check cannot name.
     Never a fault, never absence, and it never stops a node.
+  - **A connection that ends with nothing said is looked at once more**
+    (Rick, 2026-12-18), and the second answer stands. A socket that closes
+    with a check still queued ends it so, a killed service's included. The
+    system may word that ending as an end with nothing read, a reset or a
+    broken pipe; all are the one ending, `presence.no-state` when the
+    second look meets it too. The second look finds the socket left with
+    nothing listening, which is absent.
   - **A fault** only for a denied access (on Windows only
     `ERROR_ACCESS_DENIED`), an account other than the service's at its
     place, or a state byte this build does not know.
@@ -419,7 +430,10 @@ Measured in step 5, under load (2026-12-18):
 - **Order:** the presence socket is bound before the store opens and the
   record is published. A stop says "stopping" first, then removes the
   record, closes the store, releases the data directory's lock, and
-  releases the presence last: the presence socket, then the live socket.
+  releases the presence last (`HeldToTheEnd::release`): the presence
+  socket's name, then a "stopping" to each check still queued on it, then
+  the socket, then the live socket. A check queued at the stop reads the
+  stop, never a closed connection.
 - **The start** of a run-as-me node refuses beside any present service:
   `config.service.present` with the state it said, or the unconfirmed
   outcome's or the fault's own code.

@@ -428,6 +428,9 @@ Bandwidth is added to the disclosure once it has been measured.
   - `NotFinal` at the due becomes `PlanWait::NodeMismatch` (§3.10).
 - **The pending-post schema version bumps** (rule 142): the plan gains a
   stage with no funding, where its funding id is required today.
+  **Amended 2026-12-19 (Rick):** this bump is separate from the request
+  side's (SL-D17). The request side lands first; each takes the next
+  version after `dev`'s when it lands.
 - **`cancel` and `unstake`.** `cancel` applies until the funding is
   signed and recorded in the plan; `unstake` applies after that. Both
   take the plan's lock in turn. Each verb refuses outside its stage and
@@ -605,6 +608,9 @@ together with SL-D13's retired codes.
   SV-Q7.
 - Waiting for admissibility is a temporary reason with a known end, and
   does not count toward the plan's maximum.
+- **The pending-post schema version bumps** (rule 142; Rick, 2026-12-19):
+  the saved plan gains its first admissible block and the fresh draw. This
+  is the request side's own bump, before SL-D11's.
 - The first-admissible calculation moves to `shekyl-archival-retention`.
 - `shard_coverage`'s `served_count` is required and nullable (built in
   daemon RPC 4.18, §3.6, rule 43): null for an unpriced shard, `0` for a

@@ -16,11 +16,18 @@ height 736 of the alpha.13 testnet.
 
 Alpha.14 ships staking end to end: a user commits storage, an amount or a list of shards; the wallet gathers the shards and posts the bond; the persona serves and is paid; the user exits with one release and one drain. Alpha.13 (`v3.1.0-alpha.13`, genesis 2026-12-15) runs complete trees on the Foundation seeds, so the shards formed on its chain are kept for the pre-cut test.
 
-Alpha.14 is complete when three gates pass:
+**The cut has a criterion, not a date** (Rick, 2026-12-19): alpha.14
+waits until the wallet's shared state has proper owners. Alpha.14 is
+complete when four gates pass:
 
 - **Build:** every row of the build table below is merged, and the local walk (SL-D15, on a Chain L snapshot) passes through `shekyl-wallet-rpc` with no state made by hand.
 - **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc. Bond sizing is one of them; once it is ruled, its build joins the build table, so the Build gate covers it.
 - **Testnet:** the pre-cut market walk passes on the alpha.13 chain, including at least one shard fetched from a seed.
+- **Owners** (`OWNERSHIP_ROUND.md`; wallet packages 1 to 6 below):
+  - No lock wraps the engine in `shekyl-core` or `shekyl-gui-wallet`, and none wraps the GUI's session around it. `shekyl-wallet-rpc`'s registry and the GUI hold actor handles. A CI gate in each repository refuses the lock, and lands with package 6.
+  - Every inbox states its bound and what a full inbox does, and no owner waits on a send to an owner that can wait on it (`OW-R4`).
+  - Every owner that answers reads states its longest step, measured on the floor device (`OW-R2`).
+  - Not ruled: whether the node's packages (7 to 11) and `OW-R7`'s processor budget are part of this gate.
 
 The alpha.14 cut wipes the testnet (ruled 2026-12-16, `MARKET_STAKE_ENTRY.md` §4). SL-D13’s release rule refuses alpha.13’s releases on replay, and ABS-D1 changes the complete-tree bond, so the alpha.13 chain does not carry over. The pre-cut walk uses the development wallet and a daemon with the alpha.13 consensus rules, including replay of its 0.75 SKL tree posts. Stage any required RPC changes on that compatible daemon. Activate the 100 SKL rule at the new alpha.14 testnet genesis. Its seeds post their trees there.
 
@@ -28,7 +35,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 25 build items. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 26 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -38,7 +45,7 @@ The table has 25 build items. Three concern claim and release consensus rules. A
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Check each command’s own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1. | ABS-D1, SL-D10 | Wallet and CLI lane | Market entry and the separate tree constant |
 | Three ways in (named list, storage, amount) and the disclosure, in the wallet and the CLI | SL-D10 | Wallet lane | Nothing |
 | Default pick: random draw weighted by join scarcity over priced rows | SL-D9, SL-D17 | Wallet lane | Nothing |
-| Gather then fund: an unfunded plan, background gather, funding when every shard is held | SL-D11 | Wallet lane | Nothing: the handoff (`shard_show`, #1903) and the wallet sync leg (#1875) are built |
+| Gather then fund: an unfunded plan, background gather, funding when every shard is held. `StakeEngine` owns the plan and the gather from the start: `stake`, `cancel` and `unstake` are messages to it, the gather is a task whose result comes back as a message, and nothing in it holds the engine lock. It states its inbox's bound, what a full inbox does and its longest step | SL-D11, `OW-R2`, `OW-R4`; ruled 2026-12-19 | Wallet lane | The request side. The handoff (`shard_show`, #1903) and the wallet sync leg (#1875) are built |
 | `cancel` before funding is signed and recorded, `unstake` after | SL-D11 | Wallet lane | Gather then fund |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | SWR-Q5 |
 | Fresh delay draw after the first admissible block | SL-D17 | `ARCHIVAL_BOND_POST_DELAY.md` | Nothing |
@@ -49,13 +56,20 @@ The table has 25 build items. Three concern claim and release consensus rules. A
 | New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
 | No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
-| A pending-post schema bump (rule 142) and a wallet-RPC contract bump for the wallet rows above. The handoff took pending-post v19 and wallet RPC 0.44.0, so these are further bumps | SL-D11, SL-D16 | Wallet lane | The wallet rows above |
+| Pending-post schema bumps (rule 142), one with each change that alters the saved plan: the request side (SL-D9, SL-D10, SL-D12, SL-D16, SL-D17), then gather-then-fund (SL-D11). Each takes the next version after `dev`'s when it lands | `MARKET_STAKE_ENTRY.md` SL-D11 and SL-D17, each as amended 2026-12-19 | Wallet lane | Each lands with its change |
+| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Delete `FixtureStake::MarketBond` (rule 15) | SL-D15 | Wallet lane | The real path serving its claim |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
 | Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | Staking service on Windows: the per-user scheduled task | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |
 | GUI wallet: the picker, the disclosure, the drain control removed | SL-D10, SL-D13 | GUI sync lane | The contract bump |
+| **Owners, package 1:** the ledger owner. Merges are messages, and saves follow `OW-R6` | `OW-R5` | Wallet lane | Gather then fund |
+| **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3` | Wallet lane | Package 1 |
+| **Owners, package 2:** the persistence owner | `OW-R5` | Wallet lane | Package 3 |
+| **Owners, package 4:** the curve tree on its own thread | `OW-R5`, `OW-R2`, `OW-R3` | Wallet lane | Package 2 |
+| **Owners, package 5:** the pending-tx owner with the submit driver | `OW-R5` | Wallet lane | Package 4 |
+| **Owners, package 6:** the engine lock goes. `shekyl-wallet-rpc` holds actor handles, the GUI converts in a paired pull request, and the CI gate lands | `OW-R5` | Wallet lane; GUI sync lane for the paired pull request | Package 5 |
 | Record edits: `MARKET_STAKE_ENTRY.md` §7’s document sweep, with the build. The fee tier, the wipe, the restake closure and their FOLLOWUPS rows were recorded on 2026-12-16 | SL-D13 | The market stake record | The build |
 
 Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
@@ -89,7 +103,7 @@ A separate staking service holding only persona keys (Rick, 2026-12-14) is explo
 
 ## Waiting on the chain and the cut gates
 
-The earliest alpha.14 cut is late January 2027. Genesis was 2026-12-15, and an epoch is 10,000 blocks, about 14 days at 120-second blocks. A shard's bodies are discarded at the first block of `close_epoch + 2`, so the fetch from the seeds first runs at block 20,000 (about 2027-01-12), on shards that closed in epoch 0. The pre-cut walk then needs one more epoch to serve and settle, which reaches block 30,000 (about 2027-01-26).
+The chain alone holds the cut until late January 2027; the owners gate may hold it longer. Genesis was 2026-12-15, and an epoch is 10,000 blocks, about 14 days at 120-second blocks. A shard's bodies are discarded at the first block of `close_epoch + 2`, so the fetch from the seeds first runs at block 20,000 (about 2027-01-12), on shards that closed in epoch 0. The pre-cut walk then needs one more epoch to serve and settle, which reaches block 30,000 (about 2027-01-26).
 
 | Run | Where | What it covers | Earliest |
 | --- | --- | --- | --- |
@@ -105,11 +119,11 @@ A shard closes every 3,000,000 archival bytes, so a quiet chain closes few. With
 
 The testnet is wiped whenever a test needs it. The one cost to weigh: the pre-cut walk needs shards two epochs old, so a wipe of the alpha.13 chain before that walk finishes restarts the 28-day wait. The alpha.14 testnet needs its own traffic source from its genesis.
 
-Three things gate the alpha.14 cut beyond the build: the local walk, the pre-cut market walk and the embargo derivation (FOLLOWUPS). If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
+Four things gate the alpha.14 cut beyond the staking build: the owners gate, the local walk, the pre-cut market walk and the embargo derivation (FOLLOWUPS). If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
 
 ## Order of work
 
-All four tracks can start now; the cut waits for the last of them. SV-Q7 goes first among the design rounds, because every restake passes through it.
+The four tracks can start now; the cut waits for the last of them. The owners' packages follow the wallet track, one at a time, in the order of the table (Rick, 2026-12-19). SV-Q7 goes first among the design rounds, because every restake passes through it.
 
 The longest path to the cut is the consensus one: the SL-D13 and ABS-D1 consensus PR, which carries the one Chain L re-forge, then the local Chain L walk. The drain deletion is not on it (Rick, 2026-12-19).
 
@@ -138,7 +152,10 @@ flowchart TB
     age["Chain two epochs old<br/>about 28 days, then walk"]
   end
   swr --> delayed
-  cut[["Alpha.14 cut<br/>gates: local Chain L walk, pre-cut testnet walk, embargo derivation"]]
+  owners["Owners, packages 1, 3, 2, 4, 5, 6<br/>the engine lock goes"]
+  gather --> owners
+  owners --> cut
+  cut[["Alpha.14 cut<br/>gates: owners, local Chain L walk, pre-cut testnet walk, embargo derivation"]]
   design --> cut
   wallet --> cut
   consensus --> cut
@@ -154,6 +171,7 @@ What runs after the cut, on the alpha.14 testnet from its new genesis: paid clai
 ## Sources
 
 - `docs/design/MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19), `docs/design/SINGLE_STAKE_ENTRY.md`, `docs/design/STAKING_WALLET_RESTART.md`, `docs/design/ARCHIVAL_BOND_SIZING.md`, `docs/design/ARCHIVAL_FIREWALL_GATE6.md` §12.5
+- `docs/design/OWNERSHIP_ROUND.md` (`OW-R1`…`OW-R7`) and the Path B entry of 2026-04-27 in `docs/V3_WALLET_DECISION_LOG.md`
 - `docs/FOLLOWUPS.md`: the exit readiness view, the single-stake walk's tail, the terminal bond rejection, persona rotation, the embargo
 - `rust/shekyl-engine-core/src/engine/p_lane_fee.rs`
 - shekyl-core `dev` at `2a3c211b68`, read 2026-12-16

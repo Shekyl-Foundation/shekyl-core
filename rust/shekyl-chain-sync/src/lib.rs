@@ -29,6 +29,8 @@ mod continuation_tests;
 mod earned_seed_tests;
 #[cfg(test)]
 mod harness;
+#[cfg(test)]
+mod late_proof_tests;
 #[cfg(all(test, feature = "cs2-long-run"))]
 mod long_run;
 #[cfg(test)]
