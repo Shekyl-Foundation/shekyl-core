@@ -7,20 +7,19 @@
 //! (`DAEMON_CONFIG_CUTOVER.md` DC-Q20).
 //!
 //! `rust/xtask/src/version.rs` is the one home of the build identity: the
-//! version, its tag, whether the build is a release, and the release name.
-//! It passes those to every cargo-built binary as three environment
+//! version, its tag, and whether the build is a release.
+//! It passes those to every cargo-built binary as two environment
 //! variables, read here at compile time and nowhere else:
 //!
 //! | Variable | Constant |
 //! | --- | --- |
 //! | `SHEKYL_VERSION_FULL` | [`VERSION_FULL`] |
-//! | `SHEKYL_RELEASE_NAME` | [`RELEASE_NAME`] |
 //! | `SHEKYL_VERSION_IS_RELEASE` (`true` / `false`) | [`IS_RELEASE`] |
 //!
-//! A bare `cargo build` sets none of them. It then cannot name its release
-//! and says so: the version is the crate's with `-unknown`, the release
-//! name is `unknown`, and the build is **not** a release. The absent case
-//! never passes itself off as a tagged build.
+//! A bare `cargo build` sets neither. It then cannot name its version
+//! and says so: the version is the crate's with `-unknown`, and the build
+//! is **not** a release. The absent case never passes itself off as a
+//! tagged build.
 //!
 //! [`PROTOCOL_VERSION`] is a Rust constant, not a build fact: it names the
 //! protocol the binary speaks, and changes only with the protocol
@@ -37,13 +36,6 @@
 pub const VERSION_FULL: &str = match option_env!("SHEKYL_VERSION_FULL") {
     Some(version) => version,
     None => concat!(env!("CARGO_PKG_VERSION"), "-unknown"),
-};
-
-/// The release name (`Shekyl`); `unknown` when the build did not pass
-/// one.
-pub const RELEASE_NAME: &str = match option_env!("SHEKYL_RELEASE_NAME") {
-    Some(name) => name,
-    None => "unknown",
 };
 
 /// Whether this build is a release: a tarball or tagged build. The same
@@ -86,7 +78,6 @@ mod tests {
     #[test]
     fn the_facts_are_never_empty() {
         assert!(!VERSION_FULL.is_empty());
-        assert!(!RELEASE_NAME.is_empty());
         assert_eq!(PROTOCOL_VERSION, 3);
     }
 }

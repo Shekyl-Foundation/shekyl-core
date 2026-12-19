@@ -86,9 +86,9 @@ wire's reply, so the sweep checks only its human lines' words against
    `^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.]+)?$`
    in full, and two matching tags on one commit are refused.
 
-   > **Version symbols:** `cargo xtask` sets `SHEKYL_VERSION_FULL`,
-   > `SHEKYL_RELEASE_NAME` and `SHEKYL_VERSION_IS_RELEASE`, and
-   > `rust/shekyl-version` reads them at compile time.
+   > **Version symbols:** `cargo xtask` sets `SHEKYL_VERSION_FULL`
+   > and `SHEKYL_VERSION_IS_RELEASE`, and `rust/shekyl-version` reads
+   > them at compile time.
 
    Summary of the ceremony (see SIGNING.md for full checks and
    failure modes — this is a *summary*, not a substitute):
