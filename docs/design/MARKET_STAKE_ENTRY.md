@@ -4,7 +4,8 @@
 **RULED** 2026-12-13 (Rick); the persona's fee tier and the cut's wipe
 **RULED** 2026-12-16 (§4, after SL-D19); SL-D18 is built (#1903),
 and so is the request side: SL-D9, SL-D10, SL-D12, SL-D16 and SL-D17
-(2026-12-19). SL-D11, SL-D13, SL-D15 and SL-D19 are not. The maintainer
+(2026-12-19); SL-D11 and SL-D19 follow in their own pull request.
+SL-D13 and SL-D15 are not built. The maintainer
 opened this round on 2026-12-12, when a market stake was refused before
 anything was read (`-29505`, retired). Target alpha.14; alpha.13 does not wait for it.
 
@@ -460,6 +461,35 @@ Bandwidth is added to the disclosure once it has been measured.
 - **In flight.** One stake is pending per wallet (`in_flight_refusal`).
   One persona serves at a time and carries one bond. Two personas coexist
   only during a handover.
+
+**As built (2026-12-19), SL-D11 and SL-D19.** `StakeEngine` owns the
+stake from the request to the funding (`stake_engine/open_stake.rs`).
+
+- **Saved.** The pending block holds one `UnfundedStake`: its persona, its
+  shards, the amount the owner approved, and the first admissible count.
+  Nothing is reserved for it and its slot is still the next one
+  (pending-post v21).
+- **Messages.** `RequestStake` saves and returns. One task gathers and
+  hands `StakeGathered` back; that handler prices, builds, records and
+  sends. `CancelStake`, `ConfirmStake` and `WithdrawPlan` are messages to
+  the same owner, so none meets a funding half made, and nothing in the
+  gather takes the engine's lock.
+- **The inbox** (`OW-R4`) is the stake engine's one mailbox: 64 messages,
+  and a sender waits for a place when it is full. Nothing a handler waits
+  on waits on the stake engine.
+- **The longest step** (`OW-R2`) is the funding: its proof, its confirmed
+  saves and its submit. A serving persona's receipt signatures wait behind
+  it. Its time on the floor device is measured before the alpha.14 cut.
+- **An approval is the session's and is not saved.** It covers the amount
+  the owner saw. A stake that has come to need more, because fees rose, is
+  not funded: it reads `ready_to_fund` until its owner agrees to the new
+  amount. A stake taken up at a later open gathers, and then waits the same
+  way.
+- **Endings.** Nobody holds a shard it owes: `ungathered`. The balance no
+  longer covers it: `balance_short`. The owner ended it: `cancelled`.
+  Nothing was set aside in any of the three, so nothing returns.
+  `PlanEnding::Unbondable` stays the ending of a stake that was funded.
+- **Surface.** Wallet RPC 0.46.0 (`INPUT_GRAMMAR.md` §16.10).
 
 ### SL-D12 — RULED 2026-12-13 — the posture mismatch (AF-1)
 

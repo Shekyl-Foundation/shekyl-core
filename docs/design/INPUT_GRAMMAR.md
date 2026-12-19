@@ -477,7 +477,7 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | label | make | a human label | |
 | expiry | create | how long a request stays valid: a duration | |
 | priority | send | `economy`, `standard` or `high` | |
-| yes | send, add, return, release, collect, join | confirm without a prompt | |
+| yes | send, add, return, release, collect, join, confirm | confirm without a prompt | |
 | full | address | the whole address, not the display form | |
 | count | input, output | how many | |
 | input | fee | a transaction input | |
@@ -522,6 +522,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | release | stake | *verb* — post the bond's exit | stake:verb |
 | collect | stake | *verb* — collect the released funds | stake:verb |
 | join | stake | *verb* — name the shards to serve | stake:verb |
+| confirm | stake | *verb* — agree to fund the stake that waits (SL-D19) | stake:verb |
+| cancel | stake | *verb* — end a stake before it is funded (SL-D11) | stake:verb |
 | fetch | shard | *verb* — fetch | shard:verb |
 | start | mine | *verb* — start | mine:verb |
 | payment | prove, check | *view* — a payment proof, or the verdict on one | prove:view, check:view |
@@ -609,6 +611,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `stake return <amount> [--yes]` | same | amount | `--yes` | K |
 | `stake release [--yes]`, `stake collect [--yes]` | same | | `--yes` | K |
 | `stake join <shard-id>... [--yes]` | same | integer… | `--amount` amount, the money to put on them; `--yes` (IG-Q126) | K; stakes on exactly those shards (`MARKET_STAKE_ENTRY.md` SL-D9). Without `--amount` the stake is what they need, as on the wallet RPC |
+| — | `stake confirm [--yes]` | | `--yes` | N (SL-D19): shows the terms of the stake that waits again, at today's fees, and agrees to fund it |
+| — | `stake cancel` | | | N (SL-D11): ends a stake before it is funded. `stake release` is for one that is |
 | — | `stake acknowledge <kind>` | one of `stake`, `claim`, `return`, `release` | | N, RULED 2026-10-17 (Rick, #1109). Clears the endings of that kind that `stake` showed, through the newest one shown (`acknowledge_staking_outcome { kind, through_height }`, `WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2, §7.3); the kind words are the ones `stake` prints |
 | `shard list`, `shard list all`, `shard list mine` | `shard list`, `shard list all`, `shard list held` | | | R (IG-Q22) |
 | `shard show <id>` | same | integer | | K |
@@ -877,6 +881,26 @@ A market stake says what it commits to in one of three ways, and a client shows 
 - **A shard list can carry an amount, on both surfaces.** The wallet RPC's `stake` takes `amount` beside `shard`, and `stake join` takes `--amount`. A client stakes the list and the amount its user was shown, so the list alone cannot be the whole request: a fee that rose since would be paid without asking.
 - **The wallet RPC.** The names are the table's. The slash rule is two counts under terms the tree had, `failure` and `epoch`; `window` keeps its one meaning, an observation window in seconds (§3). The cooldown is in blocks, the wire's unit for a length of chain.
 - **`padding`** is the random amount added to a stake's funding so the sum sent does not give the stake away. `cover` is relay traffic (§3).
+
+### 16.10 The wallet RPC's gather, then fund
+
+A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D19). Wallet RPC 0.46.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `stake` | `state` | value: `gathering` replaces `pending` | the keyword `staking_info` gives the same record (§16.5) |
+| `stake` | `funding_tx` | deleted | nothing is sent when `stake` answers |
+| `stake_confirm` | `amount` | new | the owner agrees, in this session, to fund the stake that waits, for up to this amount |
+| `stake_cancel` | — | new | ends a stake before it is funded |
+| `stake_quote` | no parameter | new | quotes the stake that waits |
+| `stake_quote` | `posture` | new | one keyword (IG-Q86), `stake`'s: `market`, `support_complete_tree` |
+| `staking_info` | `in_flight`'s `state` | keywords `gathering`, `ready_to_fund` | nothing is funded in either; `pending` stays the stake that is funded and not posted |
+| `staking_info` | `outcomes`' `outcome` | keywords `cancelled`, `ungathered`, `balance_short` | how a stake ended before it was funded |
+| `unstake` | — | refusal `-29551 STAKE_NOT_FUNDED` | `stake_cancel` ends that stake |
+| `stake_confirm`, `stake_cancel` | — | refusals `-29552 STAKE_ALREADY_FUNDED`, `-29553 STAKE_NONE_OPEN` | `unstake` withdraws a funded one |
+| `stake` | — | `-29538`, `-29540`, `-29542`, `-29543`, `-29547` retired, never reused | `stake` neither fetches a shard nor sends the funding. Each is now a reason or an outcome in `staking_info` |
+
+On the console, `stake cancel` and `stake confirm` (§12.3).
 
 ## 17. The method census
 
@@ -1181,7 +1205,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | scarcity | coverage, shard | the join scarcity (micro, IG-Q54) | |
 | profit | coverage, shard | the expected profit, an amount | |
 | hiding | daemon | an address-hiding session exists now, with no pin state: the class part of the hop-0 verdict (IG-Q67) | |
-| posture | daemon | the connector settings in force: `tor` and `clearnet` (IG-Q68) | |
+| posture | daemon, stake, quote | under `daemon`, the connector settings in force: `tor` and `clearnet` (IG-Q68); under `stake` and `quote`, the archival obligation the bond takes on: one-of `market`, `support_complete_tree` | |
 | origination | daemon | what happens to the node's own transactions (`OwnTx`), from the relay's two verdict parts (IG-Q68) | |
 | respawn | tor | a restart of the managed Tor; with `count`, how many | |
 | progress | tor | how far bootstrap has come, an integer from 0 to 100 | |
