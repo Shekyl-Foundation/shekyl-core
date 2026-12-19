@@ -327,7 +327,7 @@ fn disclosure(quote: &StakeQuoteResult) -> Vec<String> {
 
 /// A block count as whole days, rounded.
 fn days_of(blocks: u64) -> u64 {
-    let per_year = shekyl_economics::BLOCKS_PER_YEAR;
+    let per_year = shekyl_economics::economic_params().blocks_per_year();
     blocks
         .saturating_mul(365)
         .saturating_add(per_year / 2)

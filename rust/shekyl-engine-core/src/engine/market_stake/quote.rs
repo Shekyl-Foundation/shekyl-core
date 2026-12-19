@@ -97,7 +97,7 @@ impl StakeQuote {
             // `draw_cover_amount`'s range: strictly inside one bond floor.
             cover_min: AtomicUnits::from_raw(1),
             cover_max: AtomicUnits::from_raw(params.bond_floor_atomic.saturating_sub(1)),
-            cooldown_epochs: shekyl_archival_retention::RELEASE_COOLDOWN_EPOCHS,
+            cooldown_epochs: params.release_cooldown_epochs,
             epoch_blocks: AdmissionClock::effective().schedule.blocks().get(),
             slash_missed_epochs: params.failure_window_m,
             slash_window_epochs: params.failure_window_n,

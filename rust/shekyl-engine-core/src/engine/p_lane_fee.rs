@@ -376,7 +376,7 @@ impl StakeRequirement {
 /// fee and the exit's fee, both at today's rate on their own weight at
 /// `layers`.
 ///
-/// - **The bond** is `holdings`' own ([`bond_floor`]), so a bond-sizing change
+/// - **The bond** is `holdings`' own ([`bond_floor()`]), so a bond-sizing change
 ///   in consensus flows through unchanged. Each posture is checked against its
 ///   own collateral, never another's.
 /// - **The post** spends the one output the stake's funding creates, and its

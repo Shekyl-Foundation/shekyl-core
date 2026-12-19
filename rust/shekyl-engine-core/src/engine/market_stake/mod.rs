@@ -8,9 +8,9 @@
 //!
 //! A [`StakeRequest`] names the obligation. A market request picks its shards
 //! one of three ways ([`ShardChoice`]): a list, an amount of storage, or an
-//! amount of money. [`choose`] turns the choice into a set of shards, the
-//! money that set needs and the block it can first be bonded at. It is a
-//! function of values: the node's coverage, the price and the random source
+//! amount of money. `choose` turns the choice into a set of shards, the money
+//! that set needs and the block it can first be bonded at. It is a function of
+//! values: the node's coverage, the price and the random source
 //! are arguments, so the same body answers a quote and a stake.
 //!
 //! **Every set leaves here ascending.** The order of a bond's shard list is
