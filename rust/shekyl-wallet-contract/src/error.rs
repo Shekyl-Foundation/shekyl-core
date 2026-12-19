@@ -1299,7 +1299,7 @@ pub enum WalletRpcError {
     /// hold yet. Its own code because "fund and retry" is the wrong
     /// instruction for a wallet whose money is fine (rule 82): the remedy is
     /// to wait, and the cause says for what.
-    #[error("there is nothing to stake on yet: {0}; nothing was written")]
+    #[error("there is nothing to stake on yet: {0}. Nothing was sent")]
     StakeNothingToBond(NothingToBond),
 
     /// `stake` (`-29506`): posture `support_complete_tree` was requested
@@ -1480,6 +1480,8 @@ pub enum WalletRpcError {
     /// sentence, which names how far the open shard is from closing.
     #[error("this shard is still open: it has no view, and cannot be staked on, until it closes")]
     ShardStillOpen {
+        /// The shard asked for.
+        shard_id: u64,
         /// The daemon's message (secret-free by contract).
         detail: String,
     },
@@ -1604,8 +1606,10 @@ pub enum WalletRpcError {
     StakeFundsReturning,
     /// `stake` (`-29546`): the amount cannot bond.
     #[error(
-        "this amount cannot become a stake: a bond and its network fees need {required} \
-         atomic units at today's fee, {shortfall} more than the amount. Nothing was sent"
+        "this amount cannot become a stake: a bond and its network fees need {} SKL at \
+         today's fee, {} SKL more than the amount. Nothing was sent",
+        shekyl_units::AtomicUnits::from_raw(*required).to_skl_string(),
+        shekyl_units::AtomicUnits::from_raw(*shortfall).to_skl_string()
     )]
     StakeAmountCannotBond {
         /// The cheapest bond, its post's fee and the exit's fee at today's
@@ -1802,9 +1806,12 @@ impl WalletRpcError {
             | Self::DrainUnanchorable { detail }
             | Self::CollectSyncing { detail }
             | Self::CollectDaemonUnreachable { detail }
-            | Self::ShardStillOpen { detail }
             | Self::ShardViewBusy { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
+            Self::ShardStillOpen { shard_id, detail } => Some(json!({
+                "shard_id": shard_id,
+                "detail": detail,
+            })),
             Self::StakeAmountCannotBond {
                 required,
                 shortfall,
@@ -3401,6 +3408,7 @@ impl From<StakeError> for WalletRpcError {
 fn shard_not_ready(shard: ShardId, why: ShardNotReady) -> WalletRpcError {
     match why {
         ShardNotReady::NotClosed => WalletRpcError::ShardStillOpen {
+            shard_id: shard.to_raw(),
             detail: format!("shard {shard} {why}"),
         },
         ShardNotReady::NotFinal {
@@ -5311,6 +5319,26 @@ mod tests {
         }
     }
 
+    /// A shortfall reads in SKL, the unit the user typed; `data` keeps atomic
+    /// units for a program (SL-D10). Red edit: print the raw numbers.
+    #[test]
+    fn a_stake_that_falls_short_says_so_in_skl() {
+        let err: WalletRpcError = StakeError::AmountCannotBond {
+            amount: 500_000_000,
+            required: 1_600_000_000,
+        }
+        .into();
+        assert!(
+            err.message()
+                .contains("need 1.600000000 SKL at today's fee, 1.100000000 SKL more"),
+            "{err}"
+        );
+        assert_eq!(
+            err.data(),
+            Some(json!({ "required": "1600000000", "shortfall": "1100000000" }))
+        );
+    }
+
     /// A named shard that is not ready answers the codes `get_shard_view`
     /// gives for it, with the same data; a list no bond could hold is the
     /// caller's to correct (SL-D9).
@@ -5328,7 +5356,7 @@ mod tests {
         assert_eq!(open.code(), WalletRpcErrorCode::ShardStillOpen);
         assert_eq!(
             open.data(),
-            Some(json!({ "detail": "shard 7 has not closed yet" }))
+            Some(json!({ "shard_id": 7, "detail": "shard 7 has not closed yet" }))
         );
         let unfinal = refuse(ShardNotReady::NotFinal {
             closed_at: at(30),

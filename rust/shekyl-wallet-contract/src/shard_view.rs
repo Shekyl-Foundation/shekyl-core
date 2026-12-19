@@ -202,7 +202,10 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
         _ => None,
     };
     match read {
-        Some(ShardRefusal::Open { .. }) => WalletRpcError::ShardStillOpen { detail },
+        Some(ShardRefusal::Open { id, .. }) => WalletRpcError::ShardStillOpen {
+            shard_id: id,
+            detail,
+        },
         Some(ShardRefusal::Unfinal {
             id,
             closing_height,
@@ -306,7 +309,10 @@ mod tests {
         };
         let refused_open = by_method(&open);
         assert_eq!(refused_open.code(), WalletRpcErrorCode::ShardStillOpen);
-        assert_eq!(refused_open.data().unwrap()["detail"], open.message());
+        assert_eq!(
+            refused_open.data(),
+            Some(serde_json::json!({ "shard_id": 4, "detail": open.message() }))
+        );
 
         let unfinal = by_method(&ShardRefusal::Unfinal {
             id: 0,
