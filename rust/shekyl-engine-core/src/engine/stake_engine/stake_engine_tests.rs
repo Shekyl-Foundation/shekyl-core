@@ -1002,6 +1002,7 @@ async fn plan_bond_post_slot_mismatch_is_rejected() {
 async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
     use std::sync::{Arc, Mutex};
 
+    use crate::engine::stake_engine::actor::PlannedDelay;
     use crate::engine::stake_engine::types::StakeEngineArgs;
     use crate::engine::stake_persist::PersistedBondTicket;
     use kameo::actor::Spawn;

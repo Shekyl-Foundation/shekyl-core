@@ -144,10 +144,9 @@ impl StakeEngine {
         Ok(())
     }
 
-    /// Steps 1–2 shared by the [`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost)
-    /// and [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
-    /// handlers: validate the handle and cross-check it against the ticket's
-    /// slot. Returns the validated handle slot.
+    /// The [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
+    /// handler's first two steps: validate the handle and cross-check it
+    /// against the ticket's slot. Returns the validated handle slot.
     pub(crate) fn validate_bond_handle(
         &self,
         handle: &PersonaHandle,
@@ -168,10 +167,9 @@ impl StakeEngine {
         Ok(handle_slot)
     }
 
-    /// The bond-post delay draw, taken **once**, at the request
-    /// ([`PlanBondPost`](crate::engine::stake_engine::persona::PlanBondPost)),
-    /// after [`Self::validate_bond_handle`]: preflight the OS entropy source,
-    /// draw the guarded entry gap, and emit the GF-7 hooks. Returns the draw
+    /// The bond-post delay draw, taken **once**, when the stake is funded
+    /// ([`Self::plan_bond_post`]): preflight the OS entropy source, draw the
+    /// guarded entry gap, and emit the GF-7 hooks. Returns the draw
     /// `s ~ U[0, W]` the plan persists (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2).
     ///
     /// Assembly at the due block never draws: a second sample biases the post

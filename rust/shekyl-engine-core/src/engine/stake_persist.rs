@@ -30,7 +30,7 @@
 //!
 //! The only way to obtain a [`PersistedBondTicket`] is to call
 //! [`record_bond`], whose body goes through
-//! [`PersistenceEngine::save_state`] → `shekyl-engine-file`'s `atomic_write_file`
+//! [`PersistenceEngine::save_state`](super::traits::PersistenceEngine::save_state) → `shekyl-engine-file`'s `atomic_write_file`
 //! (`tmp → fsync → rename → fsync(parent)`). The ticket therefore witnesses a
 //! **durable, crash-atomic** commit, not merely an in-memory mutation — the
 //! persist-before-use guarantee is downstream of that write atomicity.
