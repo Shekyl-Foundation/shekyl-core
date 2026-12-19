@@ -4,8 +4,10 @@
 `SV-D9` **RULED** (Rick, 2026-10-08, in review of the shard-view plan);
 `SV-D4`…`SV-D8` **PROPOSED** with defaults, built as proposed and reopened on
 review. `SV-D10` **PROPOSED 2026-10-10** (byte-derived texture layer; default
-not now). `SV-D9` is **LIFTED 2026-11-12** (#1344): every node with a Tor
-serves the view through its fetch scheduler; a node with Tor off refuses it.
+not now). `SV-D11` **PROPOSED 2026-12-19** (one deadline for a whole fetch
+attempt, which is a floor on the holder's rate). `SV-D9` is **LIFTED
+2026-11-12** (#1344): every node with a Tor serves the view through its fetch
+scheduler; a node with Tor off refuses it.
 Landing order §4: steps 1, 2a, 2b, 3 and 4 **landed** (2026-10-08/09).
 2c's serve read landed 2026-10-10: `StoreShardProvider` over a
 `BodyStoreReader`, the writer owned by `StakeEngine` (`WSS-Q1`(a)).
@@ -13,7 +15,7 @@ Fill (`WSS-Q4`) remains open. Erase (`WSS-Q8`) runs when the pin-release gate cl
 decrypted, so `WSS-Q13` was not met, until 2026-11-02 (#1261): the provider
 now reads through a body-store actor that owns the store and its key, one
 chunk copy per message (`CURVE_TREE_CLIENT.md` §11.1). The round stays OPEN on `SV-D4`…`SV-D8`'s
-review and `SV-D10`. Visualization continuation
+review, `SV-D10` and `SV-D11`. Visualization continuation
 (entropy audit, CVD gate, candidate.v2 criteria) is in
 [`../V3_SHARD_VISUALIZATION.md`](../V3_SHARD_VISUALIZATION.md) *SV-D
 continuation*.
@@ -360,6 +362,98 @@ rust/shekyl-rpc-types rust/shekyl-wallet-contract rust/shekyl-shard-visual`
 returns a production field or renderer input before this question is
 RULED admit.
 
+### `SV-D11` — PROPOSED 2026-12-19: one deadline for a whole fetch attempt, which is a floor on the holder's rate
+
+**The question.** How slowly may a holder send a shard before the reader
+gives up on that attempt?
+
+**What happens today.** The body has two bounds (`Timeouts::DEFAULT`,
+`rust/shekyl-p-fetch/src/client.rs`): 30 s with no bytes, and 600 s in all.
+Any byte starts the 30 s again. A holder that sends one byte every 29 s is
+never silent, so it holds the attempt, its fetch slot and the waiting caller
+for the full ten minutes. With the dial and the head, one attempt can take
+720 s.
+
+**Default (proposed).**
+
+1. **One deadline for the whole attempt: 120 s**, from the start of the dial
+   to the close after the body. The dial, head and silence bounds stay. The
+   wait for a fetch slot is not counted.
+2. **It is the same for every read.** Timeouts are the same for a challenge
+   and any other read
+   ([`ARCHIVAL_SHARD_FETCH.md`](ARCHIVAL_SHARD_FETCH.md), one request
+   machinery, ruled 2026-10-07). A shorter deadline for views alone would
+   tell a holder which reads are graded: it could send slowly and see who
+   hangs up.
+3. **It is the rate floor.** A closed shard is 3,000,000 to 3,148,614 bytes,
+   so a holder has to average at least 26.2 KB/s over the attempt at the
+   largest. A separate bytes-per-second rule would move the deadline by
+   about 5 % between the smallest shard and the largest, and would need a
+   second number for the dial and the head.
+4. **It has an outcome word of its own, `too-slow`**: the body was arriving
+   and did not finish in time. `timeout` keeps meaning that nothing arrived
+   within a step's bound. The word is a new value on the wire, so it takes a
+   schema version.
+5. **The next move is a stall's**, as it is for `timeout`: the same retries
+   under `SF-D6`.
+
+**Why 120 s.** It is the line one attempt is already judged by. In the
+readings behind `W`, `p_attempt`, `L` and `SF-D6`'s retry budget, a fetch
+slower than 120 s is a miss
+([`ARCHIVAL_SHARD_T_DERIVATION.md`](../completed/ARCHIVAL_SHARD_T_DERIVATION.md)
+§10.1, §10.6, §10.7). `SF-D6`'s budget was ruled on three attempts taking at
+most six minutes; at the client's bounds they can take 36. A read that takes
+that long still files, because the producer's margin is built for it
+(`READ_CEILING_BLOCKS`), so nothing is wrong on the chain today. The client
+just waits longer than the rulings assumed.
+
+The five runs of that record fetched a 3,326,976-byte object, larger than any
+shard. These are the finished fetches each deadline would have cut:
+
+| Run | Finished | Over 90 s | Over 120 s | Over 150 s | Over 180 s | Slowest |
+|---|---:|---:|---:|---:|---:|---:|
+| 2026-09-30, the worst day | 397 | 14 | 6 | 1 | 1 | 196 s |
+| 2026-10-01, proof of work off | 303 | 6 | 2 | 1 | 0 | 152 s |
+| 2026-10-01, proof of work on | 307 | 2 | 1 | 0 | 0 | 130 s |
+| 2026-10-02, floor device serving | 608 | 8 | 4 | 2 | 2 | 210 s |
+| 2026-10-02, its control | 621 | 6 | 1 | 0 | 0 | 147 s |
+| **All** | **2,236** | **36** | **14** | **4** | **3** | |
+
+At 120 s that is 0.6 % of finished fetches, and 1.5 % on the worst day. Each
+of them is tried again.
+
+**What it costs.** A holder that cannot average 26.2 KB/s to one reader
+passes challenges today and would fail them. The same holds for one whose
+uplink is shared among many reads: to finish the serve side's cap of 64 at
+once inside 120 s takes 1.7 MB/s.
+
+**What the runs do not show.** They recorded the time of a whole attempt, not
+of its body. They ran before each read had a Tor circuit of its own
+(`SF-D3`), which adds to the dial, and they did not load a holder with many
+reads at once. The daemon's log now times each step of each attempt
+(`SV-D5`), so a ruling on the number can read `total_ms` and `body_ms` from
+real shards on the testnet first.
+
+**Considered.**
+
+- *A floor over a sliding window, such as the last 30 s.* It ends a trickle
+  sooner. It also ends an honest fetch that pauses and then recovers, and no
+  run recorded the pace inside a body. Not proposed without that record.
+- *A deadline for views and handoffs only.* Refused by item 2.
+- *Leave it.* A caller waits ten minutes on one holder while others hold the
+  shard, and `SF-D6`'s six-minute line stays unmet.
+
+**What this does not rule.** How long a holder keeps sending to a slow reader
+(`WRITE_TIMEOUT`, 600 s) is the serve side's and keeps its bound.
+
+**Decided by.** Rick, on the testnet's attempt times. Landing it amends
+`SF-D6`, whose challenge reads it reaches, and shortens the producer's read
+ceiling with it. The proposed number moves if more than 2 % of finished
+attempts on any measured day are over it.
+
+**Falsifier of a silent land.** `rg 'too-slow|TooSlow' rust/` returns a
+production symbol before this entry is RULED.
+
 ---
 
 ## 3. What the view does not add
@@ -416,3 +510,7 @@ gate clears it. The reader decrypted, so `WSS-Q13` was not met, until
 - `SV-D10` reopens only on the criterion above (ruled audit + named
   viewer job). A drive-by texture on `candidate.v1` is a defect, not a
   landing.
+- `SV-D11`, once ruled, reopens on a measured day with more than 2 % of
+  finished attempts over the deadline, on a change to `W`, or on a record of
+  the pace inside a body that shows a sliding floor would not cut honest
+  fetches.
