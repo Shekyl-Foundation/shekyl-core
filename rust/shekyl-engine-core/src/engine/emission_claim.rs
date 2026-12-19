@@ -214,7 +214,7 @@ use super::emission_source::{BondContext, EmissionClaimSource, EpochSnapshot};
 /// Builder refusals (CB-5 taxonomy, the arms this module constructs).
 ///
 /// A persona without its claim pair is not refused here: that is the
-/// selection-time refusal `backing_set::ClaimPairError`, raised by
+/// selection-time refusal `backing_set::PersonaPairError`, raised by
 /// `BackingSet::designate_pair` upstream of claim gathering.
 #[derive(Debug, thiserror::Error)]
 pub enum EmissionClaimError {

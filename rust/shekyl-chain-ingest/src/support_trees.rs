@@ -46,9 +46,9 @@ use shekyl_wire::Transaction;
 use crate::admitted_draws::{assert_issued_pair, serve_to, DriverWitness};
 use crate::archival_driver::{at_post, record_of, refused_at, ENDPOINT, FEE};
 use crate::chain_drive::{
-    catch_up, failure_window_epochs, priced_emission_claim, Driven, EmissionClaimParts, PersonaPair,
+    catch_up, failure_window_epochs, priced_emission_claim, Driven, EmissionClaimParts,
 };
-use crate::emission_assembly::ClaimTerms;
+use crate::emission_assembly::{pair_paid_by, ClaimTerms, PersonaPair};
 use crate::forged_fill::FIRST_POST_COINBASE;
 use crate::scenario::{FreeHash, Scenario};
 use crate::scenario_archival::{complete_tree, shard_set, Persona};
@@ -149,7 +149,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
         let PersonaPair {
             backing: backing_key,
             other: other_key,
-        } = PersonaPair::paid_by(&funding);
+        } = pair_paid_by(&funding);
         spender.own(backing_key);
         spender.own(other_key);
         let trees: Vec<Transaction> = [&released, &slashed]

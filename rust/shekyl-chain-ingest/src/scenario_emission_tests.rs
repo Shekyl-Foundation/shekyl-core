@@ -85,10 +85,11 @@ use shekyl_wire::Transaction;
 
 use crate::admitted_draws::{assert_issued_pair, mine_serving, DriverWitness};
 use crate::archival_driver::{refused_at, ENDPOINT, FEE};
-use crate::chain_drive::{block_at, catch_up, spender_owning_before, Driven, PersonaPair};
+use crate::chain_drive::{block_at, catch_up, spender_owning_before, Driven};
 use crate::chain_l;
 use crate::emission_assembly::{
-    assemble_emission_claim, assemble_emission_claim_breaking_spend_proof, ClaimTerms,
+    assemble_emission_claim, assemble_emission_claim_breaking_spend_proof, pair_paid_by,
+    ClaimTerms, PersonaPair,
 };
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario_archival::{shard_set, Persona};
@@ -189,7 +190,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     let PersonaPair {
         backing: backing_key,
         other: other_key,
-    } = PersonaPair::paid_by(&funding);
+    } = pair_paid_by(&funding);
     spender.own(backing_key);
     spender.own(other_key);
     let block = scenario
@@ -223,7 +224,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     let PersonaPair {
         backing: twin_backing_key,
         other: twin_other_key,
-    } = PersonaPair::paid_by(&twin_funding);
+    } = pair_paid_by(&twin_funding);
     assert_ne!(twin_other_key, other_key, "the twin's pair is its own");
     spender.own(twin_backing_key);
     spender.own(twin_other_key);

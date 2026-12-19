@@ -7,7 +7,7 @@
 //! of each kind. The runner appends them as it lists; the test reads them.
 //! A popped reorg branch's body stays here and the test skips it.
 
-use shekyl_chain_ingest::chain_drive::PersonaPair;
+use shekyl_chain_ingest::emission_assembly::PersonaPair;
 use shekyl_types::BlockHeight;
 
 /// A body the plan built, with what re-signing it takes

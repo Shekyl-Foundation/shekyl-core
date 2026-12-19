@@ -388,8 +388,8 @@ pub(crate) fn stake_requirement(
     let post = PLaneShape::new(post_leg, InputCount::clamped(1), layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
-    let exit_funding = InputCount::clamped(post_leg.outputs().get());
-    let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_funding, layers)
+    let exit_spends = InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_SPENDS);
+    let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_spends, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
     AtomicUnits::from_raw(bond)

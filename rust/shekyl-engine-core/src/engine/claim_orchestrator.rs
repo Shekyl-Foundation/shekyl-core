@@ -57,7 +57,7 @@
 //! then checked to be in the tree at the reference
 //! ([`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference)):
 //! a pair paid too recently refuses by name
-//! ([`ClaimPairError::NotYetProvable`]),
+//! ([`PersonaPairError::NotYetProvable`]),
 //! the same drained-at-reference rule the transfer fixture pins
 //! (`funded_ledger_and_tree`:
 //! `owned_block + SPENDABLE_AGE <= synced - REF_ANCHOR_AGE`).
@@ -74,7 +74,7 @@
 
 use std::collections::BTreeSet;
 
-use super::backing_set::{BackingSet, ClaimFundingError, ClaimPairError};
+use super::backing_set::{BackingSet, ClaimFundingError, PersonaPairError};
 use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::TimelineBreak;
@@ -129,10 +129,10 @@ pub(crate) enum ClaimOrchestrationError {
     #[error("no block hash at reference height {height}")]
     MissingBlockHash { height: u64 },
     /// The persona's two coins could not be designated (none yet, one in
-    /// flight, not two, or not yet provable — see [`ClaimPairError`]'s
+    /// flight, not two, or not yet provable — see [`PersonaPairError`]'s
     /// arms).
     #[error(transparent)]
-    Pair(#[from] ClaimPairError),
+    Pair(#[from] PersonaPairError),
     /// The designation-event seal refused to mint (a stale anchor or a
     /// path-count mismatch — see [`ClaimFundingError`]'s arms).
     #[error(transparent)]

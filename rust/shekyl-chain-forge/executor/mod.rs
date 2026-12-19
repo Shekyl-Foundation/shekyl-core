@@ -59,8 +59,9 @@ use shekyl_chain_ingest::admitted_draws::{
 };
 use shekyl_chain_ingest::archival_driver::ENDPOINT;
 use shekyl_chain_ingest::chain_drive::{
-    block_at, failure_window_epochs, spender_owning_before, Driven, PersonaPair,
+    block_at, failure_window_epochs, spender_owning_before, Driven,
 };
+use shekyl_chain_ingest::emission_assembly::{pair_paid_by, PersonaPair};
 use shekyl_chain_ingest::forged_snapshot::PrefixBlock;
 use shekyl_chain_ingest::metrics::Metrics;
 use shekyl_chain_ingest::pipeline::PipelineConfig;
@@ -1354,7 +1355,7 @@ impl Forge {
             &recipient,
         );
         assert_priced(&funding, &sized, rate);
-        let pair = PersonaPair::paid_by(&funding);
+        let pair = pair_paid_by(&funding);
         self.built.push(Built {
             body: funding.clone(),
             connecting: join_height,

@@ -29,7 +29,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use shekyl_chain_forge::{hosted, Action, BlocksTxt, Branch, EpochBlocks, Line, Plan};
-use shekyl_chain_ingest::chain_drive::PersonaPair;
+use shekyl_chain_ingest::emission_assembly::{pair_paid_by, PersonaPair};
 use shekyl_chain_ingest::forged_snapshot;
 use shekyl_chain_ingest::scenario::{FreeHash, Scenario};
 use shekyl_chain_ingest::scenario_shard::ClosedShard;
@@ -532,7 +532,7 @@ impl Forge {
                     joins.push(WalkedJoin {
                         slot,
                         height: h,
-                        pair: PersonaPair::paid_by(tx),
+                        pair: pair_paid_by(tx),
                     });
                 }
             }

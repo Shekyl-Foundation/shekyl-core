@@ -416,7 +416,7 @@ async fn identity_locks(forge: &mut Forge) {
                     regtest,
                     &chain[..usize::try_from(item.connecting.to_raw()).expect("fits")],
                     *join_height,
-                    &pair.keys(),
+                    &pair.into_spends(),
                 );
                 let backing = owned
                     .owned_input(&owner, pair.backing, item.connecting)

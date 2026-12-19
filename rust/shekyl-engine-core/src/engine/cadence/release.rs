@@ -32,6 +32,7 @@ use shekyl_engine_state::PendingPostBlock;
 use shekyl_operator_alarm::WatchedRows;
 use shekyl_types::PCanonicalId;
 
+use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
 use super::super::drain_dispatch::DrainRequestError;
 use super::super::drain_orchestrator::{DrainIntent, NoExitOwed};
@@ -58,8 +59,8 @@ enum NextLook {
     /// The cooldown has not elapsed. It counts settled epochs, so nothing
     /// changes before the next settlement close.
     NextClose,
-    /// A refusal that can lift at any block: a confirming bond post, a
-    /// sealed exit, a syncing daemon, a race with another record, or a user
+    /// A refusal that can lift at any block: a confirming bond post, a claim
+    /// that holds the persona's coins, a pair not yet mature, a sealed exit, a syncing daemon, a race with another record, or a user
     /// operation in flight.
     NextAdvance,
     /// A fault: a refusal no wait lifts by itself. Logged, and tried again on
@@ -77,6 +78,9 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
             BondAssemblyError::ReferenceResyncing { .. }
             | BondAssemblyError::OutputNotYetRegistered { .. },
         ))
+        | ReleaseRequestError::Pair(
+            PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
+        )
         | ReleaseRequestError::DaemonSyncing
         | ReleaseRequestError::ReleasePending
         | ReleaseRequestError::BondPostPending

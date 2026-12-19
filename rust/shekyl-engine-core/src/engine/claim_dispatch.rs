@@ -227,11 +227,20 @@ impl EmissionClaimRequestError {
 
     /// Map this refusal onto the claim tick's branches.
     pub(crate) fn tick_outcome(&self) -> ClaimTickOutcome {
+        use super::backing_set::PersonaPairError;
         use super::claim_orchestrator::ClaimOrchestrationError as O;
         use super::emission_claim::EmissionClaimError as C;
         use super::stake_engine::StakeEngineError as SE;
         match self {
-            Self::ClaimPending | Self::InputRaced | Self::ForegroundHold => ClaimTickOutcome::Yield,
+            Self::ClaimPending
+            | Self::InputRaced
+            | Self::ForegroundHold
+            // The persona's two coins are in a transaction not yet
+            // confirmed, or were paid too recently to be proved: blocks
+            // lift both, so the same close is tried again.
+            | Self::Claim(O::Pair(
+                PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
+            )) => ClaimTickOutcome::Yield,
             Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
                 C::NoClaimableEpochs => ClaimTickOutcome::Idle,
                 C::ValueDeferred { value_deferred, .. } => {

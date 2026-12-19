@@ -7,7 +7,7 @@
 //! one epoch, packed under the limit in force, each block filled with
 //! ballast to the design load.
 
-use shekyl_chain_ingest::chain_drive::PersonaPair;
+use shekyl_chain_ingest::emission_assembly::{pair_paid_by, PersonaPair};
 use shekyl_chain_ingest::priced::{assert_priced, fee_at, SIZING_FEE};
 use shekyl_chain_ingest::scenario_archival::shard_set;
 use shekyl_chain_ingest::scenario_shard::{first_admissible_compact_join, ClosedShard};
@@ -76,7 +76,7 @@ impl Forge {
             let funded: Vec<(u32, PersonaPair)> = joins
                 .iter()
                 .zip(next..)
-                .map(|(join, slot)| (slot, PersonaPair::paid_by(join)))
+                .map(|(join, slot)| (slot, pair_paid_by(join)))
                 .collect();
             recorded.extend(self.mine_ballasted(joins).await?);
             let block = self.last_mined();

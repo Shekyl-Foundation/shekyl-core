@@ -19,9 +19,9 @@ use shekyl_archival_retention::{
     ShardWorkEntry, WorkEpochClaim,
 };
 use shekyl_chain_ingest::chain_drive::{
-    priced_emission_claim, spender_owning_before, EmissionClaimParts, PersonaPair,
+    priced_emission_claim, spender_owning_before, EmissionClaimParts,
 };
-use shekyl_chain_ingest::emission_assembly::ClaimTerms;
+use shekyl_chain_ingest::emission_assembly::{pair_paid_by, ClaimTerms};
 use shekyl_chain_ingest::scenario_archival::shard_set;
 use shekyl_chain_ingest::scenario_shard::mine_to;
 use shekyl_chain_rules::SettlementSchedule;
@@ -201,7 +201,12 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
     });
 
     let network = forge.scenario().network_id();
-    let spender = spender_owning_before(network, forge.whole_chain(), join_height, &pair.keys());
+    let spender = spender_owning_before(
+        network,
+        forge.whole_chain(),
+        join_height,
+        &pair.into_spends(),
+    );
     let index = forge.claims;
     forge.claims += 1;
     let spend = forge.next_spend();
@@ -234,7 +239,7 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
         },
     });
     // The claim's two outputs are the persona's pair from here on.
-    forge.personas.get_mut(&slot).expect("checked").pair = PersonaPair::paid_by(&claim);
+    forge.personas.get_mut(&slot).expect("checked").pair = pair_paid_by(&claim);
     let block = forge
         .scenario()
         .mine_admitted(vec![claim])

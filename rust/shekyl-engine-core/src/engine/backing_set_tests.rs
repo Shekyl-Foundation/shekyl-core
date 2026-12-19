@@ -41,7 +41,7 @@ fn designate(
     records: &[PFundingOutputRecord],
     tip: u64,
     reserved: &BTreeSet<GlobalOutputIndex>,
-) -> Result<DesignatedPair, ClaimPairError> {
+) -> Result<DesignatedPair, PersonaPairError> {
     BackingSet::of_persona(records, PSlot::from_raw(0), BlockHeight::from_raw(tip)).designate_pair(
         &SpentRecordsDurablyPruned::for_test(),
         reserved,
@@ -172,13 +172,13 @@ fn the_pair_is_exactly_two_coins() {
     let none = vec![record(1, 150, 900, MintLineageOutput::ExternalTransfer)];
     assert!(matches!(
         designate(&none, FAR_TIP, &BTreeSet::new()),
-        Err(ClaimPairError::NoCoins { tip }) if tip == BlockHeight::from_raw(FAR_TIP)
+        Err(PersonaPairError::NoCoins { tip }) if tip == BlockHeight::from_raw(FAR_TIP)
     ));
 
     let one = vec![record(1, 90, 500, MintLineageOutput::BondPostChange)];
     assert!(matches!(
         designate(&one, FAR_TIP, &BTreeSet::new()),
-        Err(ClaimPairError::NotAPair { coins: 1 })
+        Err(PersonaPairError::NotAPair { coins: 1 })
     ));
 
     // Two mature coins and a third paid at the tip, immature there.
@@ -190,7 +190,7 @@ fn the_pair_is_exactly_two_coins() {
     ];
     assert!(matches!(
         designate(&three, tip, &BTreeSet::new()),
-        Err(ClaimPairError::NotAPair { coins: 3 })
+        Err(PersonaPairError::NotAPair { coins: 3 })
     ));
 }
 
@@ -209,12 +209,12 @@ fn a_reserved_or_immature_pair_refuses() {
             .collect();
         assert!(matches!(
             designate(&records, FAR_TIP, &held),
-            Err(ClaimPairError::InFlight)
+            Err(PersonaPairError::InFlight)
         ));
     }
     assert!(matches!(
         designate(&records, 95, &BTreeSet::new()),
-        Err(ClaimPairError::NotYetProvable { provable_at }) if provable_at == BlockHeight::from_raw(95)
+        Err(PersonaPairError::NotYetProvable { provable_at }) if provable_at == BlockHeight::from_raw(95)
     ));
 }
 

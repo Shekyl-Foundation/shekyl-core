@@ -122,7 +122,7 @@ fn provability_boundary_refuses_a_coin_maturing_at_the_reference_height() {
     assert!(
         matches!(
             designate(&[earlier.clone(), at], reference),
-            Err(ClaimPairError::NotYetProvable { .. })
+            Err(PersonaPairError::NotYetProvable { .. })
         ),
         "a coin maturing at the reference does not prove"
     );
@@ -439,7 +439,7 @@ mod end_to_end {
             );
             let no_backing = matches!(
                 err,
-                ClaimOrchestrationError::Pair(ClaimPairError::NoCoins { .. })
+                ClaimOrchestrationError::Pair(PersonaPairError::NoCoins { .. })
             );
             assert_eq!(
                 (nothing_to_claim, no_backing),

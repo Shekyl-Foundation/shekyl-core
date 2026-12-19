@@ -76,8 +76,32 @@ use shekyl_tx_builder::{
 };
 use shekyl_types::{HoldingsDescriptor, PCanonicalId, SigningPayloadHash, TxSignableHash};
 use shekyl_units::AtomicUnits;
-use shekyl_wire::Input;
+use shekyl_wire::{Input, Transaction};
 use zeroize::Zeroizing;
+
+/// A persona's two coins by output key, as the wallet designates them from
+/// its records ([`shekyl_archival_bond_builder::PersonaPair`], the one
+/// definition both use).
+pub type PersonaPair = shekyl_archival_bond_builder::PersonaPair<[u8; 32]>;
+
+/// The pair `tx` paid the persona: its two outputs.
+///
+/// # Panics
+///
+/// If `tx` does not issue exactly two outputs: every persona transaction
+/// does (CEN-H21, CEN-H22).
+#[must_use]
+pub fn pair_paid_by(tx: &Transaction) -> PersonaPair {
+    let placed = shekyl_archival_bond_builder::PersonaPair::designate(
+        tx.prefix.outputs.iter().enumerate(),
+        |(index, _)| *index,
+    )
+    .expect("a persona transaction issues exactly two outputs");
+    PersonaPair {
+        backing: placed.backing.1.key,
+        other: placed.other.1.key,
+    }
+}
 
 /// What the claim says — the vin's fields 2–4 and 6, as the engine's
 /// `AssembledClaims` carries them: the holdings descriptor the record

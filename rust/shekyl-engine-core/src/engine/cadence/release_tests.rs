@@ -151,9 +151,19 @@ fn only_the_cooldown_waits_for_the_close() {
         ReleaseRequestError::BondPostPending,
         ReleaseRequestError::DaemonSyncing,
         ReleaseRequestError::InputRaced,
+        ReleaseRequestError::Pair(PersonaPairError::InFlight),
+        ReleaseRequestError::Pair(PersonaPairError::NotYetProvable {
+            provable_at: shekyl_types::BlockHeight::from_raw(95),
+        }),
     ] {
         assert_eq!(next_look(&e), NextLook::NextAdvance, "{e:?}");
     }
+    assert_eq!(
+        next_look(&ReleaseRequestError::Pair(PersonaPairError::NotAPair {
+            coins: 3
+        })),
+        NextLook::Fault
+    );
     assert_eq!(
         next_look(&not_ready(ReleaseNotReady::NothingToRelease)),
         NextLook::Fault

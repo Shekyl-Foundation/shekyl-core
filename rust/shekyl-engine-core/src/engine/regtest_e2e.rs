@@ -7444,6 +7444,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a market-bond walk (close and price the shard, fund, stake, release)"]
 async fn e2e_release_accepted_and_connected() {
+    use super::backing_set::PersonaPairError;
     use super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
     use super::emission_source::fetch_claim_source_for;
     use super::release_dispatch::ReleaseRequestError;
@@ -7574,13 +7575,14 @@ async fn e2e_release_accepted_and_connected() {
                 receipt = Some(r);
                 break;
             }
-            Err(ReleaseRequestError::Stake(StakeEngineError::Assembly(
-                e @ (BondAssemblyError::ReferenceResyncing { .. }
-                | BondAssemblyError::NoSpendableFunding
-                | BondAssemblyError::OutputNotYetDrained { .. }
-                | BondAssemblyError::OutputNotYetRegistered { .. }
-                | BondAssemblyError::InsufficientFunding { .. }),
-            ))) => {
+            Err(
+                e @ (ReleaseRequestError::Pair(PersonaPairError::NotYetProvable { .. })
+                | ReleaseRequestError::Stake(StakeEngineError::Assembly(
+                    BondAssemblyError::ReferenceResyncing { .. }
+                    | BondAssemblyError::OutputNotYetDrained { .. }
+                    | BondAssemblyError::OutputNotYetRegistered { .. },
+                ))),
+            ) => {
                 eprintln!("release attempt {attempt}: {e}; mining more");
                 daemon.generate_blocks(10).await;
                 refresh(&fixture.arc).await;

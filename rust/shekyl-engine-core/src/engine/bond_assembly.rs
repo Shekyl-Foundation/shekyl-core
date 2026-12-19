@@ -179,13 +179,11 @@ pub(crate) use assembly_error::BondAssemblyError;
 // Funding (GF-4b §3.1)
 // ---------------------------------------------------------------------------
 
-// What the post and the exit spend of the persona's funding records, in the
-// `#[path]` sibling `bond_funding_selection.rs`.
+// What the post spends of the persona's funding records, in the `#[path]`
+// sibling `bond_funding_selection.rs`.
 #[path = "bond_funding_selection.rs"]
 mod funding_selection;
-pub(crate) use funding_selection::{
-    plan_funding, select_exit_funding, FundingCharge, PricedFunding,
-};
+pub(crate) use funding_selection::plan_funding;
 
 /// Witness that durable removal of confirmed-spent funding records has
 /// landed (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.2, GF4b-5 structural gate).
@@ -248,53 +246,6 @@ impl SpentRecordsDurablyPruned {
         Self { _sealed: () }
     }
 }
-
-/// The count headroom of the exit's selection:
-/// [`shekyl_tx_builder::MAX_INPUTS`] **minus the one non-funding vin** the
-/// transaction appends (CEN-I4 counts the whole `vin`).
-///
-/// This is the count cap, not the weight cap. A deep tree, or a heavy archival
-/// vin, admits fewer funding spends. Callers pass that answer from
-/// [`shekyl_tx_weight::max_spends_beside`]; the selection never passes this
-/// headroom either. The drain does not take this constant: a drain is
-/// transfer-shaped, so its selector caps at [`shekyl_tx_weight::max_buildable_inputs`].
-pub(crate) const MAX_RETENTION_FUNDING_INPUTS: usize = shekyl_tx_builder::MAX_INPUTS - 1;
-
-/// Funding spends beside one non-spend vin.
-///
-/// The count is at most [`MAX_RETENTION_FUNDING_INPUTS`]: the non-spend vin
-/// occupies one of [`shekyl_tx_builder::MAX_INPUTS`]'s slots.
-/// [`shekyl_tx_weight::max_spends_beside`] already returns a count inside
-/// that, so construction is the only check. The selection does not apply a
-/// second cap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FundingSpendLimit(usize);
-
-impl FundingSpendLimit {
-    /// The count cap: one slot reserved for the non-spend vin.
-    pub const CAP: Self = Self(MAX_RETENTION_FUNDING_INPUTS);
-
-    /// `count` when it is within [`Self::CAP`].
-    #[must_use]
-    pub const fn within_cap(count: usize) -> Option<Self> {
-        if count <= MAX_RETENTION_FUNDING_INPUTS {
-            Some(Self(count))
-        } else {
-            None
-        }
-    }
-
-    /// The count.
-    #[must_use]
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
-
-const _: () = assert!(
-    FundingSpendLimit::CAP.get() + 1 == shekyl_tx_builder::MAX_INPUTS,
-    "the retention headroom is the input cap minus the one non-spend vin"
-);
 
 // ---------------------------------------------------------------------------
 // D-A3 — assembly-flow types and the PBoundBytes mint site (§3.3)
@@ -361,22 +312,6 @@ mod tests {
     use super::*;
     use shekyl_engine_state::pending_post_block::PendingPostState;
     use shekyl_types::{ChainCount, PSlot};
-
-    /// The headroom is the consensus cap minus the one non-funding vin.
-    /// Every other test in this family measures relative to the constant, so
-    /// this is the one that goes red if the `- 1` is dropped. The cap is the
-    /// weight limit's derivation, so the headroom is not a second literal.
-    #[test]
-    fn vin_headroom_is_the_consensus_cap_minus_the_retention_vin() {
-        assert_eq!(
-            MAX_RETENTION_FUNDING_INPUTS + 1,
-            shekyl_tx_builder::MAX_INPUTS
-        );
-        assert_eq!(
-            shekyl_tx_builder::MAX_INPUTS,
-            shekyl_wire::transaction::MAX_FCMP_INPUTS
-        );
-    }
 
     /// `SpentRecordsDurablyPruned` has one production constructor, the SP-R0
     /// arm #1 attestation, and `for_test`: nothing else can attest that a

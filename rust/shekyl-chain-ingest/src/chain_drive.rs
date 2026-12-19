@@ -149,44 +149,6 @@ fn pop_keeps_the_floor(
     pop.get(floor) == connected.get(floor) && others(pop) == others(parent)
 }
 
-/// A persona's two coins (`MARKET_STAKE_ENTRY.md` SL-D13), by output key:
-/// the two outputs of the last transaction that paid it, its post or its
-/// claim. The next claim spends both and proves `backing`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PersonaPair {
-    /// The coin the claim proves as its backing: the later output, the
-    /// higher global index, as the wallet designates its most recent coin
-    /// (`BackingSet`, `shekyl-engine-core`).
-    pub backing: [u8; 32],
-    /// The pair's other coin.
-    pub other: [u8; 32],
-}
-
-impl PersonaPair {
-    /// The pair `tx` paid the persona.
-    ///
-    /// # Panics
-    ///
-    /// If `tx` does not issue exactly two outputs: every persona
-    /// transaction does (CEN-H21, CEN-H22).
-    #[must_use]
-    pub fn paid_by(tx: &Transaction) -> Self {
-        let [other, backing] = tx.prefix.outputs.as_slice() else {
-            panic!("a persona transaction issues exactly two outputs");
-        };
-        Self {
-            backing: backing.key,
-            other: other.key,
-        }
-    }
-
-    /// Both output keys, for a spender to own.
-    #[must_use]
-    pub fn keys(self) -> [[u8; 32]; 2] {
-        [self.backing, self.other]
-    }
-}
-
 /// What an emission claim is priced from. The terms stay with the caller:
 /// one chain prices every epoch from one share, another recomputes the
 /// share per epoch.

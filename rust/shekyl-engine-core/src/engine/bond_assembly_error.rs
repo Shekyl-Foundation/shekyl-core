@@ -46,20 +46,6 @@ pub(crate) enum BondAssemblyError {
         minimum: usize,
     },
 
-    /// The persona's eligible funding set is **empty** at the exit's
-    /// reference height: nothing discovered, or everything is immature or
-    /// reserved by in-flight posts. Structurally distinct from
-    /// [`Self::InsufficientFunding`] (records exist but sum short —
-    /// including all-zero-amount records, a representable CT state): the
-    /// remedies differ, and the claim path maps only *this* arm to its
-    /// structural no-fee-input refusal.
-    #[error(
-        "no spendable P-side funding outputs at the reference height: none discovered, \
-         or all are immature or reserved by in-flight posts; fund the persona or wait \
-         for maturity/confirmation"
-    )]
-    NoSpendableFunding,
-
     /// The output the plan's funding send paid is not among the persona's
     /// unspent outputs: it was spent, or the scan that read it is behind. The
     /// post spends that output and no other
@@ -88,13 +74,6 @@ pub(crate) enum BondAssemblyError {
     /// a bond post carries at least one real `txin_to_key` spend input, checked
     /// before any amount rule. This arm is what the producer raises when that
     /// predicate says no — the condition is not restated here.
-    ///
-    /// Distinct from [`Self::NoSpendableFunding`], which names what the *exit*
-    /// found eligible at its reference height. This arm is about the set a
-    /// caller actually presented — and it is the exit path that needs it,
-    /// because there the amount rules cannot see the difference: released
-    /// collateral alone covers the fee, so both the sufficiency check and the
-    /// balance equation close with an empty funding vector.
     #[error(
         "the transaction carries no funding input: consensus requires at least one \
          txin_to_key spend input on a bond post"

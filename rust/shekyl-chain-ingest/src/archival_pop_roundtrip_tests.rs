@@ -39,9 +39,9 @@ use crate::admitted_draws::{assert_issued_pair, mine_serving, DriverWitness};
 use crate::archival_driver::{record_of, ENDPOINT, FEE};
 use crate::archival_slash_tests::{run_slash_chain, ConnectMode};
 use crate::chain_drive::{
-    catch_up, priced_emission_claim, spender_owning_before, Driven, EmissionClaimParts, PersonaPair,
+    catch_up, priced_emission_claim, spender_owning_before, Driven, EmissionClaimParts,
 };
-use crate::emission_assembly::ClaimTerms;
+use crate::emission_assembly::{pair_paid_by, ClaimTerms, PersonaPair};
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario::{FreeHash, Mined, Scenario, StepOutcome};
 use crate::scenario_archival::{shard_set, Persona};
@@ -351,9 +351,9 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         Some(&persona.join(shard_set(vec![0]), ENDPOINT)),
         &recipient,
     );
-    let joined_pair = PersonaPair::paid_by(&funding);
+    let joined_pair = pair_paid_by(&funding);
     joined_pair
-        .keys()
+        .into_spends()
         .into_iter()
         .for_each(|key| spender.own(key));
     let block = scenario
@@ -404,9 +404,9 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
     )
     .await;
     // The first claim's outputs are the persona's pair from here on.
-    let claimed_pair = PersonaPair::paid_by(&first);
+    let claimed_pair = pair_paid_by(&first);
     claimed_pair
-        .keys()
+        .into_spends()
         .into_iter()
         .for_each(|key| spender.own(key));
     let block = scenario
@@ -489,7 +489,7 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
     // did. The spender is rebuilt over the surviving chain, watching the
     // persona's outputs from before the blocks that paid them.
     let again_claim = claim(claimed_pair, e_old, rebuilt, STRADDLE_AGAIN_TX_KEY);
-    let owned = [joined_pair.keys(), claimed_pair.keys()].concat();
+    let owned = [joined_pair.into_spends(), claimed_pair.into_spends()].concat();
     let spender = spender_owning_before(scenario.network_id(), &mined, join_height, &owned);
     let again = claim_of(&mut scenario, &spender, &mined, &again_claim).await;
     match scenario.mine_listing(vec![again]).await {
