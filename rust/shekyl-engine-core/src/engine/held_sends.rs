@@ -222,7 +222,7 @@ impl<
     /// first: every held send dispatched before this session, and every
     /// one the watchdog has alarmed on in it.
     pub fn list(&self) -> Vec<HeldSend> {
-        let host: &dyn WatchdogHost = &self.engine.pending;
+        let host: &dyn WatchdogHost = &*self.engine.pending;
         let mut sends: Vec<HeldSend> = host
             .held_send_facts()
             .into_iter()
@@ -266,7 +266,9 @@ impl<
     ///
     /// [`ResendError`]: not held, no saved bytes, a refusal, or no verdict.
     pub async fn resend(&self, tx_hash: TxHash) -> Result<SubmitReceipt, ResendError> {
-        self.engine.resend_held(&self.engine.pending, tx_hash).await
+        self.engine
+            .resend_held(&*self.engine.pending, tx_hash)
+            .await
     }
 }
 
@@ -314,7 +316,7 @@ impl<
                     kind: AmbiguousErrorKind::DaemonUnavailable,
                 }
             })?;
-        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         let recorded = self.submit_driver.lock().await.apply_reported_verdict(
             host,
             &commit,

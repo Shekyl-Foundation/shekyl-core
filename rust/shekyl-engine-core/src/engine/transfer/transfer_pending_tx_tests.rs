@@ -4060,6 +4060,56 @@ async fn outstanding_names_the_built_handles_and_counts_running_submits() {
     assert_eq!(pending.outstanding(), 2);
 }
 
+/// A build that has chosen its inputs and not yet made its proof blocks the
+/// rescan's wipe: its locks index the rows the wipe destroys. Nothing but the
+/// locks shows it, so the count a close reads does not see it, and neither
+/// did the rescan while the engine's lock kept the two apart.
+#[tokio::test]
+async fn a_build_still_proving_blocks_a_wipe() {
+    use std::future::Future as _;
+    use std::num::NonZeroUsize;
+
+    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+    let mut build = Box::pin(pending.build(standard_request(7_000)));
+    let locked = || !pending.state.lock().expect("state").output_locks.is_empty();
+    while !locked() {
+        let waiting =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(build.as_mut().poll(cx).is_pending()))
+                .await;
+        assert!(
+            waiting,
+            "the build waits for its membership paths after it locks its inputs"
+        );
+        tokio::task::yield_now().await;
+    }
+
+    let mut wiped = false;
+    assert_eq!(
+        pending.when_idle(|| wiped = true),
+        Err(NonZeroUsize::MIN),
+        "the build under way is one reservation"
+    );
+    assert!(!wiped, "a refused wipe does not run");
+    assert_eq!(pending.outstanding(), 0, "a close's count does not see it");
+
+    drop(build);
+    assert_eq!(pending.when_idle(|| wiped = true), Ok(()));
+    assert!(wiped, "an abandoned build lets its inputs go");
+}
+
+/// Each later stage of a reservation blocks the wipe too, once.
+#[tokio::test]
+async fn a_built_and_a_submitting_reservation_each_block_a_wipe() {
+    let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
+    let submitting = build_in_flight_mid_submit(&pending).await;
+    let refused = |pending: &TestPendingTx| pending.when_idle(|| ()).expect_err("blocked").get();
+    assert_eq!(refused(&pending), 1);
+    pending.test_hold_reservation();
+    assert_eq!(refused(&pending), 2);
+    pending.hand_over_to_journal(submitting.id);
+    assert_eq!(refused(&pending), 1, "the built one still blocks");
+}
+
 // ── C7 emission/return coherence ──────────────────────────────
 
 #[tokio::test]

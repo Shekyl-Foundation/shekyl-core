@@ -647,10 +647,14 @@ pub struct Engine<
 > {
     /// On-disk persistence: `.wallet.keys` (region 1) + `.wallet` (region 2).
     /// Stage 1 implementor: [`WalletFile`]; Stage 4: actor-backed `F`.
-    persistence: F,
+    ///
+    /// Shared, not owned: every save takes `&self`, so a caller that holds
+    /// this handle saves without the engine's lock. [`Self::release`] stops
+    /// each such holder before it returns, so the file closes with it.
+    persistence: Arc<F>,
 
     /// HKDF-derived `wrap_key_region_2` for steady-state ledger seals (F5(b)).
-    state_wrap_key: StateWrapKey,
+    state_wrap_key: Arc<StateWrapKey>,
 
     /// Handle to the wallet's [`KeyActor`](crate::engine::key_actor::KeyActor), which
     /// owns the full [`AllKeysBlob`](shekyl_crypto_pq::account::AllKeysBlob) inside its own task (Stage 2,
@@ -748,7 +752,7 @@ pub struct Engine<
     /// `outstanding_pending_txs()` and refuses with
     /// [`OpenError::OutstandingPendingTx`]
     /// when any reservation is in flight.
-    pub(crate) pending: P,
+    pub(crate) pending: Arc<P>,
 
     /// The §5.3 submit lifecycle driver's persistent overlay state
     /// (`docs/design/DAEMON_SUBMIT_VERDICT.md`): the escape-ladder wait
@@ -1266,7 +1270,7 @@ impl<
             curve_tree,
             merge_view_secret,
             ledger,
-            pending,
+            pending: Arc::new(pending),
             submit_driver,
             daemon,
             network,
@@ -1320,9 +1324,9 @@ impl<
     /// not implement the host contract do not expose this entry point.
     pub async fn run_submit_lifecycle_tick(&self) {
         let commit =
-            dispatch_durability::EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+            dispatch_durability::EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         let mut driver = self.submit_driver.lock().await;
-        driver.tick(&self.pending, &self.daemon, &commit).await;
+        driver.tick(&*self.pending, &self.daemon, &commit).await;
     }
 }
 

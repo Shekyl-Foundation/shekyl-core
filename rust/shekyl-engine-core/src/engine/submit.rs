@@ -62,7 +62,7 @@ impl<
         id: ReservationId,
         seen_gen: u64,
     ) -> Result<SubmitReceipt, SubmitError> {
-        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         self.pending.submit(id, seen_gen, &commit).await
     }
 
@@ -79,7 +79,7 @@ impl<
         seen_gen: u64,
         bound: TxHash,
     ) -> Result<SubmitReceipt, SubmitError> {
-        let commit = EngineLedgerCommit::new(&self.persistence, self.state_wrap_key());
+        let commit = EngineLedgerCommit::new(self.persistence(), self.state_wrap_key());
         self.pending
             .submit_bound(id, seen_gen, bound, &commit)
             .await

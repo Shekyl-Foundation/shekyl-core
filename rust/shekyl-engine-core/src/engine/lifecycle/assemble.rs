@@ -389,13 +389,13 @@ impl Engine<SoloSigner> {
             tokio::sync::Mutex::new(crate::engine::submit_lifecycle::SubmitLifecycleDriver::new());
 
         Ok(Self {
-            persistence: file,
-            state_wrap_key,
+            persistence: std::sync::Arc::new(file),
+            state_wrap_key: std::sync::Arc::new(state_wrap_key),
             key,
             curve_tree,
             merge_view_secret,
             ledger,
-            pending,
+            pending: std::sync::Arc::new(pending),
             submit_driver,
             daemon,
             network,
