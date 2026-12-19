@@ -29,7 +29,6 @@ DRS-D3c — root-and-frontier parity, daemon vs wallet.
 Round-2 stressnet re-pin of the failure-window `m`/`n` — must be JOINT with reopen (d)
 `sweep_all` — deleted in WI-RPC-2b, no Shekyl-native surface; decide whether a sweep primitive returns.
 Forfeited-claim record does not survive a wallet restart.
-Q11 zero-fee-input emission claim has no settlement evidence
 Enumerate the greenfield pending set: items whose only callers are tests
 Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.
 Wallet thin-market entry disclosure — the §13.2 re-disposition's build item.
