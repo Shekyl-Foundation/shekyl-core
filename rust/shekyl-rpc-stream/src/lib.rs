@@ -413,7 +413,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     /// is kept for the next read, its shape not yet admitted, so the claim
     /// the running call reads is still its own message's
     /// ([`InboundShape::message_is_submission`]); an end behind that record
-    /// is then seen by the read that follows it. No idle and no stall runs:
+    /// is then seen by the read that follows it. The wallet's side sends
+    /// nothing while it waits: its padding belongs to a submission, and its
+    /// next message follows the answer. No idle and no stall runs:
     /// the peer owes nothing while it waits for an answer.
     ///
     /// # Errors
