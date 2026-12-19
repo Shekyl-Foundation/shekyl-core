@@ -4719,7 +4719,7 @@ pub(super) async fn stake_wallet(
 /// the wallet expands its seed into. The production wallet derives the identical bundle
 /// at open (`prepare_stake_engine_if_staker` → `derive_archival_p_keys`); the
 /// harness takes only its public keys, for the one walk that pays a persona
-/// outside a stake's own funding (the emission claim's post-bond fee input).
+/// outside a stake's own funding (the unsolicited coin no claim may spend).
 pub(super) fn persona_destination(
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     slot: u32,
@@ -5141,9 +5141,8 @@ enum FixtureStake {
 /// caller owns the daemon spawn (and with it the SEB lever decision), the
 /// stake entry (see [`FixtureStake`] — the emission e2e needs a market
 /// bond), and the funding cushion: the cushion is (approximately) the
-/// persona's `BondPostChange` change output, so the emission caller sizes
-/// it to fund real ToKey claim-fee inputs where the bond caller only needs
-/// it non-zero.
+/// persona's `BondPostChange` change output, so every caller needs
+/// it non-zero: it is the persona's pair once the post confirms.
 ///
 /// Every step retries-until-ready (funding maturity, reference
 /// spendability, the Dandelion++ embargo), so the block geography is a
@@ -6486,13 +6485,10 @@ async fn e2e_emission_claim_accepted_and_applied() {
         reorg_cap: REORG_CAP,
     };
     const SHARD_ID: u64 = 0;
-    /// Persona funding above `floor + bond fee`: becomes the sweep-all
-    /// bond's `BondPostChange` change output (and the size of the second,
-    /// post-bond transfer). The claim's fee must be covered by the single
-    /// non-backing record alone (Q11 excludes the designated backing from
-    /// the fee set). The claim pays the standard rate on its own weight, and
-    /// this gives each record standalone headroom over that on a young
-    /// chain, where the rate is highest.
+    /// Persona funding above `floor + bond fee`: becomes the post's two
+    /// `BondPostChange` outputs, the pair the claim spends, and the size of
+    /// the unsolicited coin sent after it. The claim's fee comes from its
+    /// mint, so neither has to cover it.
     const CLAIM_FUNDING_CUSHION: u64 = 12_000_000_000;
 
     // (A1) Spawn the daemon FIRST — `start_with_regtest_schedule`
@@ -6874,7 +6870,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // (A3) Build and dispatch the claim through the production CB-3 path.
     // The claim pays the standard rate on its own weight, from the daemon's live
     // fee snapshot, read fresh each attempt (a retry mines a block, which can
-    // move the rate); the fee rides swept `ToKey` inputs.
+    // move the rate); the fee comes from the mint.
     refresh(&fixture.arc).await;
     let claim_rpc = fixture
         .arc
@@ -7149,7 +7145,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
     .await;
     let principal = fixture.principal.clone();
 
-    // The confirmed sweep-all bond leaves exactly TWO persona funding
+    // The confirmed bond leaves exactly TWO persona funding
     // records — the change's split halves (`change_lo`/`change_hi`). This
     // assertion said "exactly one" from its birth (2026-07-21) against an
     // assembly that has split the change since 2026-07-05, so the count it
@@ -7166,7 +7162,7 @@ async fn e2e_drain_wire_shape_matches_a_real_transfer() {
         .count();
     assert_eq!(
         persona_records, 2,
-        "the confirmed sweep-all bond must leave exactly the two split \
+        "the confirmed bond must leave exactly the two split \
          change halves as persona funding records"
     );
 
@@ -7718,7 +7714,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         reorg_cap: 2,
     };
     /// Cushion above `floor + bond fee` (the PR-B walk's shape): becomes the
-    /// bond's `BondPostChange` output, which the exit sweeps.
+    /// bond's two `BondPostChange` outputs, the pair the exit spends.
     const FUNDING_CUSHION: u64 = 12_000_000_000;
 
     // Arm the levered schedule BEFORE any wallet-side epoch arithmetic (the
