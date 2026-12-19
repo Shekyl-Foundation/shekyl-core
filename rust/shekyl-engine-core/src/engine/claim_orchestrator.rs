@@ -251,8 +251,8 @@ fn provable_records(
 /// actor's reply — the signed, wire-encoded claim plus its public facts —
 /// **unbroadcast** (CB-3).
 ///
-/// The claim pays the `P`-lane floor rate on its own weight (the P-lane fee
-/// ruling, 2026-11-23; `ENGINE_CADENCE_DRIVER.md` §4). The kept epochs, the
+/// The claim pays the `P`-lane fee on its own weight (ruled 2026-11-23 and
+/// 2026-12-16; `ENGINE_CADENCE_DRIVER.md` §4). The kept epochs, the
 /// emission input they complete into, and the eligible fee-spend count are
 /// known before any membership path is assembled. The claim is priced on
 /// that shape, swept once at that fee, and proved once. The stake engine

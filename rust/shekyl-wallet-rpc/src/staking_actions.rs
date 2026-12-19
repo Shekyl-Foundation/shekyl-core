@@ -37,7 +37,7 @@ use shekyl_engine_state::pending_post_block::RecordKind;
 
 /// Params for `drain`: `{ amount }` only — **no `fee`, no `destination`, no
 /// `p_slot`**, and `deny_unknown_fields` is what makes those absences
-/// enforced rather than prose (F-1). The fee is the canonical P-lane floor
+/// enforced rather than prose (F-1). The fee is the canonical P-lane fee
 /// quoted inside the Engine, the destination is engine-pinned to this
 /// wallet's primary address (T-DS-3), and the persona is the live active
 /// persona resolved from actor state.

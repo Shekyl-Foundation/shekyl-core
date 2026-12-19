@@ -229,7 +229,7 @@ pub(crate) struct AssembleRelease {
     /// The curve-tree reference context the paths were assembled against.
     pub tree_ctx: TreeContext,
     /// The exit priced over `funding`: the canonical weight-priced P-lane
-    /// floor fee, resolved engine-side, and the weight the built exit must
+    /// fee, resolved engine-side, and the weight the built exit must
     /// have.
     ///
     /// No knob, by contract (§3.5 rule 3): a tunable fee on a `P`-attributed
@@ -422,7 +422,7 @@ impl Message<AssembleRelease> for StakeEngine {
         )
         .await?;
 
-        // The fee was the floor rate on this shape. A built weight that is
+        // The fee was priced on this shape. A built weight that is
         // not that prediction is a defect; the exit is not rebuilt.
         msg.exit
             .confirm(assembled.bound_tx.bytes())

@@ -183,12 +183,12 @@ pub(crate) enum ReleaseRequestError {
     /// funding/construction failures.
     #[error("stake engine: {0}")]
     Stake(#[from] StakeEngineError),
-    /// The canonical P-lane floor fee could not be quoted — the daemon's
+    /// The canonical P-lane fee could not be quoted — the daemon's
     /// answer was refused ([`FeeEstimatorError::DaemonFeeUnreasonable`]) or
     /// malformed. The exit pays the same single fee decision every P-lane
-    /// spend quotes ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee)); there is no caller override to
+    /// spend quotes ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)); there is no caller override to
     /// fall back to.
-    #[error("P-lane floor fee: {0}")]
+    #[error("P-lane fee: {0}")]
     Fee(#[from] FeeEstimatorError),
     /// A **local** sealed-state read failed (the P-scan seal, the
     /// pending-post seal) — fail-closed, never an invented-empty set over a
@@ -382,7 +382,7 @@ where
     /// persona being exited is routinely *not* the active one).
     ///
     /// **Takes no fee** — the exit pays the canonical weight-priced P-lane
-    /// floor ([`p_lane_floor_fee`](super::p_lane_fee::p_lane_floor_fee), the same single fee decision the bond
+    /// fee ([`p_lane_fee`](super::p_lane_fee::p_lane_fee), the same single fee decision the bond
     /// post and drain quote; §3.5 rule 3: a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field).
     ///
@@ -554,7 +554,7 @@ where
                 .map_err(StakeEngineError::from)?;
         let reference_height = reference.height;
 
-        // The exit's fee is the `P`-lane floor fee on its own weight: the
+        // The exit's fee is the `P`-lane fee on its own weight: the
         // extra-input model over its `Release` vin. The fee grows with the
         // count, so the selection prices each count it weighs and returns
         // the records with the shape priced at their count. The actor
@@ -910,8 +910,8 @@ mod tests {
     ///    (`fetch_claim_source_for`) — never the bare
     ///    `fetch_emission_claim_source`, which returns facts with no record
     ///    of whose they are;
-    /// 2. the fee is ONLY the shared canonical P-lane floor quote
-    ///    (`p_lane_floor_fee`) — the fee-uniformity contract pin;
+    /// 2. the fee is ONLY the shared canonical P-lane quote
+    ///    (`p_lane_fee`) — the fee-uniformity contract pin;
     /// 3. the funding selection is ONLY the bond module's own
     ///    (`select_exit_funding`) — one eligibility definition, no local
     ///    re-derivation;
@@ -949,8 +949,8 @@ mod tests {
 
         let fee_quote = "PLaneShape::new(";
         assert!(
-            code.contains(fee_quote) && !code.contains("p_lane_floor_fee("),
-            "the fee must be the exit's own shape, priced at the shared P-lane floor"
+            code.contains(fee_quote) && !code.contains("p_lane_fee("),
+            "the fee must be the exit's own shape, priced at the shared P-lane fee"
         );
 
         let selection = "select_exit_funding(";

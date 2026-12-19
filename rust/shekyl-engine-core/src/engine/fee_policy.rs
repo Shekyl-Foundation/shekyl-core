@@ -249,24 +249,6 @@ impl ValidatedFeeEstimates {
         Ok(Self { inner: snapshot })
     }
 
-    /// Economy tier.
-    #[must_use]
-    pub fn economy(self) -> FeeRate {
-        self.inner.economy
-    }
-
-    /// Standard tier.
-    #[must_use]
-    pub fn standard(self) -> FeeRate {
-        self.inner.standard
-    }
-
-    /// High tier.
-    #[must_use]
-    pub fn high(self) -> FeeRate {
-        self.inner.high
-    }
-
     /// The rate a payer at `priority` pays: one of the three rungs.
     #[must_use]
     pub fn rate(self, priority: FeePriority) -> FeeRate {

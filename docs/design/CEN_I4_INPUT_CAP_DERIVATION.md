@@ -1192,7 +1192,7 @@ fee a `Release` actually pays is quantized up to it.
 - **Placement.** `shekyl-standoff` computes the reserve as
   `EXIT_RESERVE_WEIGHT` × the headroom rate, reading the wire's weight model
   and the fee lattice (`shekyl-wire`, `shekyl-economics`). No `P`-lane fee
-  reads that weight: each spend pays the floor rate on its own. The rung
+  reads that weight: each spend pays the standard rate on its own. The rung
   assertion stays in `shekyl-engine-core`, where the rung is visible.
 
 #### `ICD-R11` — the cap is checked before the weight (was `ICD-Q8`) — RULED

@@ -57,7 +57,7 @@ use super::SendError;
 use shekyl_engine_state::PendingPostBlock;
 
 /// The first-stake's fee snapshot, checked before anything is swept: the
-/// bond post pays the `P`-lane floor rate on its own weight
+/// bond post pays the `P`-lane fee on its own weight
 /// ([`PLaneLeg::BondPost`]), and the sweep prices it once it knows the
 /// funding count, so the snapshot is refused here, under the stake's own
 /// remedy, before the sweep meets it.
@@ -66,10 +66,10 @@ use shekyl_engine_state::PendingPostBlock;
 /// `get_fee_estimates` consumer that did **not** go through
 /// [`ValidatedFeeEstimates`](super::fee_policy::ValidatedFeeEstimates). The bond fee is charged to persona working
 /// capital and carries no user-facing control by design (the P-lane pin),
-/// so an inflated economy rate would be paid with nobody positioned to see
+/// so an inflated rate would be paid with nobody positioned to see
 /// it. That makes this the lane that most needs the ceiling, not the one
 /// that can do without it. The whole snapshot is validated, not just
-/// `economy`: a non-monotonic band is a defect or a lie whichever tier is
+/// the tier read: a non-monotonic band is a defect or a lie whichever tier is
 /// read.
 ///
 /// # Errors
@@ -800,7 +800,7 @@ where
                 "the reference tree has nothing to spend",
             )
         })?;
-        // The post pays the floor rate on its own weight (P-lane fee ruling,
+        // The post pays the `P`-lane fee on its own weight (ruled
         // 2026-11-23). It spends every eligible output, so the count is known
         // before the fee: count the eligible set, price that count at this
         // reference's depth, and sweep once for the floor and fee.
