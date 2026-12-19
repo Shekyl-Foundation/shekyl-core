@@ -29,7 +29,7 @@ use shekyl_chain_rules::{CenRow, Locus, TxSlot};
 use shekyl_types::{BlockCount, BlockHeight, ChainCount};
 
 use crate::archival_driver::{
-    at_post, first_spending_height, record_of, refused_at, ENDPOINT, FEE,
+    at_release, first_spending_height, record_of, refused_at, ENDPOINT, FEE,
 };
 use crate::scenario::{Mined, Scenario};
 use crate::scenario_archival::{complete_tree, Persona};
@@ -38,12 +38,13 @@ use shekyl_harness_spender::Spender;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_post_is_keyed_by_the_recompute_and_a_release_by_the_record_key() {
     let mut scenario = Scenario::open("slice-8-hint");
-    // The three posts below spend coinbases 0, 1 and 2, each at the next
-    // height, and a refused block does not advance the chain: mine to
-    // where coinbase 2, the latest, is mature, so every spend is.
+    // The two joins below spend coinbases 0 and 1 and the release 2 and 3,
+    // each at the next height, and a refused block does not advance the
+    // chain: mine to where coinbase 3, the latest, is mature, so every spend
+    // is.
     let mut chain: Vec<Mined> = scenario
         .mine(
-            ChainCount::from_next_height(first_spending_height() + BlockCount::from_raw(2))
+            ChainCount::from_next_height(first_spending_height() + BlockCount::from_raw(3))
                 .to_raw(),
         )
         .await;
@@ -119,17 +120,17 @@ async fn a_post_is_keyed_by_the_recompute_and_a_release_by_the_record_key() {
         assert_eq!(post.p_canonical_id, bonded.id());
         assert_eq!(post.hybrid_public_key, bonded.identity());
         assert_eq!(post.bond_debit, total);
-        let riding = spender.spend_coinbase_posting(
+        let riding = spender.spend_coinbases_posting(
             scenario.wallet(),
-            BlockHeight::from_raw(2),
+            &[BlockHeight::from_raw(2), BlockHeight::from_raw(3)],
             height,
             FEE,
-            Some(&signer.post_by_hand(post)),
+            &signer.post_by_hand(post),
         );
         refused_at(
             scenario.mine_listing(vec![riding]).await,
             CenRow::J13,
-            at_post(0),
+            at_release(0),
         );
     }
     let after = record_of(&scenario, &bonded).await;
