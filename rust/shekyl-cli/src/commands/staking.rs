@@ -515,7 +515,7 @@ pub fn cmd_collect_unstaked(
     require_open(rpc)?;
     presentation.say("This collects your released staking funds back into this wallet's");
     presentation.say("balance. The network fee is set automatically and paid from the");
-    presentation.say("collected funds; large collections may take more than one pass.");
+    presentation.say("collected funds.");
 
     super::confirm_money(
         presentation,

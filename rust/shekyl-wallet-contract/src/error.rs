@@ -474,6 +474,10 @@ wallet_rpc_error_codes! {
     /// Collect: the released collateral is not spendable yet — wait for
     /// maturity and retry.
     CollectNotSpendableYet = -29524 => "COLLECT_NOT_SPENDABLE_YET",
+    /// Collect: the exited persona may still be owed a claim, which spends
+    /// the coins the collection would. The wallet claims, then returns the
+    /// funds on its own.
+    CollectClaimsOwed = -29554 => "COLLECT_CLAIMS_OWED",
     /// Collect: the remaining residue cannot fund the fee plus a payable
     /// amount (the 2-atomic-unit two-output split floor) — the named dust
     /// residual; it stays in the persona's pool.
@@ -1398,6 +1402,12 @@ pub enum WalletRpcError {
     /// `collect_unstaked` (`-29524`): not spendable yet — wait for maturity.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     CollectNotSpendableYet,
+    /// `collect_unstaked` (`-29554`): the last claims come first.
+    #[error(
+        "the last rewards are still being claimed — the wallet returns them \
+         with the collateral once they confirm"
+    )]
+    CollectClaimsOwed,
     /// `collect_unstaked` (`-29525`): the dust residual, named (scalar-free).
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
@@ -1749,6 +1759,7 @@ impl WalletRpcError {
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
             Self::CollectNoExit => WalletRpcErrorCode::CollectNoExit,
             Self::CollectNotSpendableYet => WalletRpcErrorCode::CollectNotSpendableYet,
+            Self::CollectClaimsOwed => WalletRpcErrorCode::CollectClaimsOwed,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
             Self::CollectPassInFlight | Self::CollectInputRaced => {
                 WalletRpcErrorCode::CollectPassInFlight
@@ -3088,6 +3099,7 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
             E::NotStaker => Self::UnstakeNotStaker,
             E::NoExitToCollect => Self::CollectNoExit,
             E::NothingSpendableYet => Self::CollectNotSpendableYet,
+            E::ClaimsOwed => Self::CollectClaimsOwed,
             E::DustRemainder => Self::CollectDustRemainder,
             E::PassInFlight => Self::CollectPassInFlight,
             E::InputRaced => Self::CollectInputRaced,
@@ -4176,6 +4188,7 @@ mod tests {
             (E::NotStaker.into(), -29513),
             (E::NoExitToCollect.into(), -29523),
             (E::NothingSpendableYet.into(), -29524),
+            (E::ClaimsOwed.into(), -29554),
             (E::DustRemainder.into(), -29525),
             (E::PassInFlight.into(), -29526),
             (E::InputRaced.into(), -29526),

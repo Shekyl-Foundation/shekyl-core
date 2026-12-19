@@ -9,16 +9,21 @@
 //! (`SINGLE_STAKE_ENTRY.md` SV-Q5). This leg is the rest of the sequence: once
 //! consensus admits the exit (the CEN-J16 cooldown elapsed, the slashes through
 //! the persona's last-served epoch settled), it posts the `Release` through
-//! [`Engine::submit_release`]; once the `Release` is observed, it sweeps the
-//! persona's pool to the principal through [`Engine::submit_drain`], naming the
+//! [`Engine::submit_release`]; once the `Release` is observed, it sends the
+//! persona's two coins to the principal through [`Engine::submit_drain`], naming the
 //! stopped persona's slot. Nothing is asked of the user between the stop and
 //! the funds' return, so a refusal that only time lifts is a wait, never a
 //! fault.
 //!
-//! The drain waits for the exit, not for the claims: the epoch-claim leg claims
-//! a stopped persona's epochs while it is still bonded, and the cooldown runs
-//! at least one settlement close past its last served epoch, so every epoch it
-//! earned is claimable before its `Release` can be legal.
+//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1). The
+//! claim, the exit and the drain spend the same two coins, so each step waits
+//! for the claims the persona is owed: the cooldown runs at least one
+//! settlement close past its last served epoch, so every epoch it earned is
+//! claimable by the time its `Release` can be legal, and the epoch-claim leg
+//! fires before this one. What this leg waits for is that leg's finding that
+//! nothing is owed ([`NoClaimOwed`]), not only for a claim already sent: a
+//! claim the node refused is owed again. After the exit the order holds once
+//! more, for a wallet whose claim could not be sent before it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -38,6 +43,7 @@ use super::super::drain_dispatch::DrainRequestError;
 use super::super::drain_orchestrator::{DrainIntent, NoExitOwed};
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
+use super::super::pending_post_gate::NoClaimOwed;
 use super::super::release_dispatch::ReleaseRequestError;
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::{PSlot, ReleaseNotReady, StakeEngineError};
@@ -45,7 +51,6 @@ use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
-use super::super::unstake_facade::slot_has_maturing_rows;
 use super::super::Engine;
 use super::{CadenceLeg, WeakEngine};
 
@@ -90,21 +95,20 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
     }
 }
 
-/// When a drain refusal lifts, read off the seam's own arms. A dust pool with
-/// nothing maturing into it waits for the fee to fall, which the leg
-/// reads once per close.
-fn drain_next_look(err: &DrainRequestError, maturing: bool) -> NextLook {
+/// When a drain refusal lifts, read off the seam's own arms. Coins worth less
+/// than the drain's fee wait for the fee to fall, which the leg reads once per
+/// close: the drain spends all the persona has, so nothing else matures into
+/// it.
+fn drain_next_look(err: &DrainRequestError) -> NextLook {
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError as O};
     match err {
-        DrainRequestError::Drain(O::Plan(DrainError::SweepDustPool)) if !maturing => {
-            NextLook::NextClose
-        }
+        DrainRequestError::Drain(O::Plan(DrainError::SweepDustPool)) => NextLook::NextClose,
         DrainRequestError::DrainPending
         | DrainRequestError::InputRaced
         | DrainRequestError::DaemonUnreachable { .. }
         | DrainRequestError::Drain(
             O::ReferenceUnanchorable { .. }
-            | O::Plan(DrainError::SweepNothingSpendable | DrainError::SweepDustPool),
+            | O::Pair(PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. }),
         ) => NextLook::NextAdvance,
         _ => NextLook::Fault,
     }
@@ -149,16 +153,33 @@ fn release_candidates(
             }
             continue;
         }
-        if !pscan.pending_releases().contains_key(id) || pscan.own_coins(slot).next().is_none() {
+        if !exited_with_coins(pscan, slot, id) {
             continue;
         }
-        if pending.is_some_and(|p| p.has_live_drain_for(id)) {
-            out.draining += 1;
-        } else {
+        if drain_owed(pscan, pending, slot, id) {
             out.drain.push((slot, *id));
+        } else {
+            out.draining += 1;
         }
     }
     out
+}
+
+/// Whether the persona at `slot` has exited and still holds coins of its own.
+fn exited_with_coins(pscan: &PScanState, slot: PSlot, id: &PCanonicalId) -> bool {
+    pscan.pending_releases().contains_key(id) && pscan.own_coins(slot).next().is_some()
+}
+
+/// Whether the persona at `slot` has exited, still holds coins of its own, and
+/// has no drain sealed over them: its exit drain is owed, and until that is
+/// sent the epoch-claim leg can still claim for it.
+pub(super) fn drain_owed(
+    pscan: &PScanState,
+    pending: Option<&PendingPostBlock>,
+    slot: PSlot,
+    id: &PCanonicalId,
+) -> bool {
+    exited_with_coins(pscan, slot, id) && !pending.is_some_and(|p| p.has_live_drain_for(id))
 }
 
 /// Whether a stopped persona's funds are still owed back to the principal:
@@ -206,12 +227,15 @@ pub(super) struct ReleaseLegState {
 /// 4. **Candidates:** stopped slots whose persona is still bonded and has no
 ///    exit sealed (one live exit per persona; the outcome leg settles a
 ///    sealed one).
-/// 5. **Dispatch** through [`Engine::submit_release`] for each, lowest slot
+/// 5. **Claims first:** a persona the epoch-claim leg has not found owed
+///    nothing since the last close waits, whether for its exit or its drain
+///    (module docs).
+/// 6. **Dispatch** through [`Engine::submit_release`] for each, lowest slot
 ///    first.
-/// 6. **Return the funds:** a stopped persona whose exit is observed, whose
-///    pool still holds funding and which has no drain sealed is swept to the
-///    principal through [`Engine::submit_drain`] under a
-///    [`NoExitOwed::for_released`] witness, one capped pass per fire. The
+/// 7. **Return the funds:** a stopped persona whose exit is observed, whose
+///    pool still holds coins of its own and which has no drain sealed has
+///    them sent to the principal through [`Engine::submit_drain`] under a
+///    [`NoExitOwed::for_released`] witness. The
 ///    seam's seal refuses a second live drain and raced inputs, so a user
 ///    `collect_unstaked` and this sweep cannot both spend the pool.
 pub(super) struct StoppedReleaseLeg<S, D, L, E, R, P>
@@ -307,9 +331,25 @@ where
             let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
             let mut only_close_waits =
                 !unread && candidates.sealed == 0 && candidates.draining == 0;
+            // The claims-first evidence for one persona, or the wait for it.
+            let claims_settled = |slot: PSlot| -> Option<NoClaimOwed> {
+                let found = pending_gate.no_claim_owed(slot, settled);
+                if found.is_none() {
+                    tracing::debug!(
+                        p_slot = slot.index(),
+                        "stopped-release leg: the persona's claims come first"
+                    );
+                }
+                found
+            };
             for slot in candidates.owed {
+                let Some(claims) = claims_settled(slot) else {
+                    only_close_waits = false;
+                    continue;
+                };
                 let result =
-                    Engine::submit_release(Arc::clone(&engine), &release_rpc, slot, &witness).await;
+                    Engine::submit_release(Arc::clone(&engine), &release_rpc, claims, &witness)
+                        .await;
                 let err = match result {
                     Ok(receipt) => {
                         state
@@ -338,7 +378,15 @@ where
                 log_fault(&state, slot, &err.to_string(), "exit");
             }
 
-            if !candidates.drain.is_empty() {
+            let drains: Vec<_> = candidates
+                .drain
+                .iter()
+                .filter_map(|(slot, id)| Some((*slot, *id, claims_settled(*slot)?)))
+                .collect();
+            if drains.len() != candidates.drain.len() {
+                only_close_waits = false;
+            }
+            if !drains.is_empty() {
                 // One fee read for every sweep owed this fire; a node that
                 // cannot price one is a wait, read again on the next advance.
                 let estimates = match daemon.get_fee_estimates().await {
@@ -347,8 +395,8 @@ where
                 };
                 match estimates {
                     Ok(estimates) => {
-                        for (slot, id) in candidates.drain {
-                            let Some(exited) = NoExitOwed::for_released(&pscan, id) else {
+                        for (slot, id, claims) in drains {
+                            let Some(exited) = NoExitOwed::for_released(&pscan, id, claims) else {
                                 continue;
                             };
                             let result = Engine::submit_drain(
@@ -372,7 +420,7 @@ where
                                 only_close_waits = false;
                                 continue;
                             };
-                            let look = drain_next_look(&err, slot_has_maturing_rows(&pscan, slot));
+                            let look = drain_next_look(&err);
                             if look != NextLook::NextClose {
                                 only_close_waits = false;
                             }

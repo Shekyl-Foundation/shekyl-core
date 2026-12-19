@@ -462,13 +462,15 @@ where
     ]
 }
 
-/// The stopped persona's exit leg alone, as [`production_legs`] builds it,
-/// for a walk that drives the exit without the claim leg, which would race
-/// the walk's own collect.
+/// The epoch-claim leg and the stopped persona's exit leg, in the order and as
+/// [`production_legs`] builds them, for a walk that drives the exit itself. The
+/// exit waits for the claim leg's finding, so neither is given alone; the walk
+/// fires them apart when it makes its own collect.
 #[cfg(test)]
-pub(crate) fn release_leg<S, D, L, E, R, P>(
+pub(crate) fn exit_legs<S, D, L, E, R, P>(
     engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-) -> Box<dyn CadenceLeg>
+    alarms: &Arc<OperatorAlarms>,
+) -> [Box<dyn CadenceLeg>; 2]
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
@@ -478,10 +480,17 @@ where
     P: PendingTxEngine,
     Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
 {
-    Box::new(release::StoppedReleaseLeg {
-        engine,
-        state: Arc::default(),
-    })
+    [
+        Box::new(EpochClaimLeg {
+            engine: Weak::clone(&engine),
+            alarms: Arc::clone(alarms),
+            state: Arc::default(),
+        }),
+        Box::new(release::StoppedReleaseLeg {
+            engine,
+            state: Arc::default(),
+        }),
+    ]
 }
 
 /// Convenience for production spawns: the default fixed-rate poll.

@@ -112,6 +112,7 @@ use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSou
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::p_lane_fee::{PLaneLeg, PLaneShape};
+use super::pending_post_gate::NoClaimOwed;
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
@@ -119,7 +120,7 @@ use super::pscan::start::pending_post_store_for_engine;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
-    AssembleRelease, AssembledReleasePost, PSlot, ReleaseRecordState, StakeEngineError,
+    AssembleRelease, AssembledReleasePost, ReleaseRecordState, StakeEngineError,
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
@@ -373,8 +374,13 @@ where
     P: PendingTxEngine,
     Self: Send + Sync,
 {
-    /// Assemble and dispatch the terminal `Release` exit for the persona at
-    /// `p_slot` — the exit's request path (module docs).
+    /// Assemble and dispatch the terminal `Release` exit for the persona
+    /// `claims` names — the exit's request path (module docs).
+    ///
+    /// **Takes the claims-first evidence, which names the slot.** The exit
+    /// spends the coins a claim would, so it is built only for a persona the
+    /// epoch-claim leg found owed no claim (`MARKET_STAKE_ENTRY.md` SL-D13,
+    /// build condition 1; [`NoClaimOwed`]).
     ///
     /// **Takes a slot, not the active persona, on purpose** — the anti-shape
     /// is `drain_to_principal`'s `active_persona()` resolution, which is
@@ -411,9 +417,10 @@ where
     pub(crate) async fn submit_release<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         release_rpc: &T,
-        p_slot: PSlot,
+        claims: NoClaimOwed,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<ReleaseReceipt, ReleaseRequestError> {
+        let p_slot = claims.p_slot();
         // Brief read: clone the actor handles + the ledger snapshot the
         // assembly needs (same discipline as submit_drain). The exit anchors
         // off the wallet's own synced tip, like a bond post.

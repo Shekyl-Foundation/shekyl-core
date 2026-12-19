@@ -335,10 +335,7 @@ mod tests {
         // silently widen the region to the rest of the file.
         let impl_region = src
             .split_once("impl SpentRecordsDurablyPruned")
-            .and_then(|(_, rest)| {
-                rest.split_once("/// The count headroom of the exit's selection")
-                    .map(|(region, _)| region)
-            })
+            .and_then(|(_, rest)| rest.split_once("\n}\n").map(|(region, _)| region))
             .expect("SpentRecordsDurablyPruned impl region");
         assert!(
             impl_region.contains("fn arm1_watch_pruning_live()"),

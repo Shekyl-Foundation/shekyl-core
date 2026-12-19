@@ -7566,7 +7566,8 @@ async fn e2e_release_accepted_and_connected() {
         match super::Engine::submit_release(
             fixture.arc.clone(),
             &release_rpc,
-            slot,
+            // The persona never serves, so it is owed no claim.
+            super::pending_post_gate::NoClaimOwed::for_test(slot),
             &pruning_landed,
         )
         .await
@@ -7833,13 +7834,17 @@ async fn e2e_unstake_collect_retire_composed_arc() {
 
     // The cadence's release leg sends the exit on its own once consensus
     // admits it, mining between looks until the wallet's reference view can
-    // prove the funding (the bond path's reference-spendability ladder).
-    // The leg runs alone: the full cadence's claim leg would race step 4's
-    // collect.
-    let mut leg = super::cadence::release_leg(std::sync::Arc::downgrade(&fixture.arc));
+    // prove the funding (the bond path's reference-spendability ladder). The
+    // claim leg fires before it, as in production: the exit waits for its
+    // finding that the persona, which never served, is owed no claim.
+    let alarms = fixture.arc.read().await.operator_alarms();
+    let [mut claim_leg, mut release_leg] =
+        super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
     let mut sealed = false;
     for attempt in 0..24 {
-        leg.fire(daemon.status().await.height.0).await;
+        let tip = daemon.status().await.height.0;
+        claim_leg.fire(tip).await;
+        release_leg.fire(tip).await;
         let (_, pending) = fixture
             .arc
             .read()
@@ -7905,9 +7910,12 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     eprintln!("exit observed by pscan; {payout_rows} payout funding row(s) on the slot");
 
     // 4. The terminal sweep, through the product verb, with its own
-    //    maturity ladder (payouts must enter the reference tree).
+    //    maturity ladder (payouts must enter the reference tree). It waits
+    //    for the claim leg as the exit does; the release leg stays still, so
+    //    the sweep is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
+        claim_leg.fire(daemon.status().await.height.0).await;
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
             Ok(outcome) => {
                 swept_outcome = Some(outcome);
@@ -7915,6 +7923,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             }
             Err(
                 e @ (CollectUnstakedError::NothingSpendableYet
+                | CollectUnstakedError::ClaimsOwed
                 | CollectUnstakedError::Unanchorable { .. }),
             ) => {
                 eprintln!("collect attempt {attempt}: {e}; mining more");
