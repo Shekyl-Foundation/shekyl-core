@@ -27,7 +27,7 @@ table's cumulative emission field and the `tx_indices` table entry count:
 | Total transactions | 168,981 |
 | Non-coinbase transactions | 34 |
 | Total atomic units emitted | 2,745,081,907,831,749,734 |
-| Total whole coins (12-decimal basis) | ~2,745,081 SHEKYL |
+| Total whole coins (12-decimal basis) | ~2,745,081 SKL |
 | Chain start | ~January 2018 |
 | Chain end (last block) | ~March 2026 |
 
@@ -64,7 +64,7 @@ In CryptoNote-family code, `MONEY_SUPPLY` is expressed in **atomic units**.
 With 12-decimal precision, the effective whole-coin supply ceiling was:
 
 ```
-2^32 / 10^12 = 0.004294967296 SHEKYL
+2^32 / 10^12 = 0.004294967296 SKL
 ```
 
 This means the chain crossed its nominal supply ceiling almost immediately
@@ -183,25 +183,25 @@ genesis allocation:
 
 | Recipient | Amount | Notes |
 |---|---|---|
-| Founder 1 | 20,000 SHEKYL | Equal share |
-| Founder 2 | 20,000 SHEKYL | Equal share |
-| Founder 3 | 20,000 SHEKYL | Equal share |
-| Founder 4 | 20,000 SHEKYL | Equal share |
-| Founder 5 | 20,000 SHEKYL | Equal share |
-| Six Foundation seed nodes | 60 SHEKYL each, 360 in all | Archival bonds (below) |
-| **Total** | **100,360 SHEKYL** | **0.002337% of total supply** |
+| Founder 1 | 20,000 SKL | Equal share |
+| Founder 2 | 20,000 SKL | Equal share |
+| Founder 3 | 20,000 SKL | Equal share |
+| Founder 4 | 20,000 SKL | Equal share |
+| Founder 5 | 20,000 SKL | Equal share |
+| Six Foundation seed nodes | 60 SKL each, 360 in all | Archival bonds (below) |
+| **Total** | **100,360 SKL** | **0.002337% of total supply** |
 
 All five founder allocations are identical. There is no tiered or
 preferential distribution among founders.
 
 For context: the total genesis allocation represents less than 2.4 thousandths
-of one percent of the 2^32 whole SHEKYL supply ceiling. The remaining
-99.997663% of all SHEKYL that will ever exist must be earned through
+of one percent of the 2^32 whole SKL supply ceiling. The remaining
+99.997663% of all SKL that will ever exist must be earned through
 proof-of-work mining under the Four-Component emission model described in
 `DESIGN_CONCEPTS.md`.
 
-The Shekyl Foundation's only allocation at genesis is 60 SHEKYL for each
-of its six seed nodes, 360 SHEKYL in all, and it exists to fund their
+The Shekyl Foundation's only allocation at genesis is 60 SKL for each
+of its six seed nodes, 360 SKL in all, and it exists to fund their
 archival bonds. A daemon discards a shard's transaction bodies two epochs
 after the shard closes, so the chain's earliest history survives only if a
 CompleteTree archival server holds it from the start. A bond needs funds
@@ -211,7 +211,7 @@ reserved or earmarked for the Foundation.
 
 **Genesis shape and reproducibility.** Genesis pays one output to each
 recipient in its network's recipients file: on mainnet, stagenet and
-testnet the five 20,000 SHEKYL founder outputs and the six 60 SHEKYL seed-node
+testnet the five 20,000 SKL founder outputs and the six 60 SKL seed-node
 outputs; on regtest five published test wallets. The genesis coinbase is
 built by the Rust `geblock` tool (`rust/shekyl-genesis-tool`) from the
 committed recipients files `config/genesis_recipients.{mainnet,testnet,stagenet,regtest}.json`,

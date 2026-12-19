@@ -194,6 +194,37 @@ fn a_stop_request_runs_the_one_stop_path() {
     pool.shutdown_background();
 }
 
+/// **The run's last step lets the lock go, then the presence** (RT-W14
+/// §3.1; Rick, 2026-12-14): once the presence is gone a check finds no
+/// service, and a run-as-me daemon that starts then takes the lock. The
+/// teardown's release and a run's end by any other path keep that order.
+/// The store's close and the record's removal before it are
+/// `side_by_side`'s. Red edits: swap the two drops in
+/// `HeldToTheEnd::release`, and the release lets the presence go first;
+/// swap the fields' order, and the drop does.
+#[test]
+fn the_lock_goes_before_the_presence() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Gone(&'static str, Rc<RefCell<Vec<&'static str>>>);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+    let held = |order: &Rc<RefCell<Vec<&'static str>>>| HeldToTheEnd {
+        lock: Gone("lock", Rc::clone(order)),
+        presence: Gone("presence", Rc::clone(order)),
+    };
+    let released = Rc::default();
+    held(&released).release();
+    assert_eq!(*released.borrow(), ["lock", "presence"]);
+    let dropped = Rc::default();
+    drop(held(&dropped));
+    assert_eq!(*dropped.borrow(), ["lock", "presence"]);
+}
+
 /// The one test that starts a daemon: logging installs once per
 /// process, so this is the only test that reaches it. It locks, marks,
 /// logs, announces, opens the node and its network, runs until a stop
