@@ -181,18 +181,12 @@ impl Channel {
     pub fn open(setup: &ChannelSetup) -> Result<Arc<Self>, StartFault> {
         let dir = &setup.data_dir;
         let key_path = dir.join(files::KEY_FILE);
-        let key = match files::read_key(&key_path)? {
-            Some(key) => {
-                // A first start killed between the two steps of a create
-                // that links leaves the key under its staged name too.
-                shekyl_os_account::private_file::clear_staged(&key_path)
-                    .map_err(files::FileRefused::from)?;
-                key
-            }
+        let key = match files::read_created_key(&key_path)? {
+            Some(key) => key,
             None => {
                 let key = StaticKeypair::generate()
                     .map_err(|e| format!("the RPC channel's key could not be made: {e}"))?;
-                files::write_private(&key_path, &key.to_key_file())?;
+                files::create_private(&key_path, &key.to_key_file())?;
                 tracing::info!(
                     target: "global",
                     "the RPC channel's key was made at {}",

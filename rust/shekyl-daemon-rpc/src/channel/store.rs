@@ -9,7 +9,7 @@
 //! file to edit behind the daemon's back.
 //!
 //! The file is the account's alone, as the channel's key files are
-//! ([`super::files::write_private`]): created owner-only on a first start
+//! ([`super::files::create_private`]): created owner-only on a first start
 //! and refused, never repaired, when another account can read it. It is
 //! created whole: its first bytes are a complete store with both tables
 //! ([`shekyl_store_image`]), put in place in one step that never replaces a
@@ -224,13 +224,11 @@ impl Store {
     /// redb cannot open it.
     pub fn open(data_dir: &Path) -> Result<Self, StoreError> {
         let path = data_dir.join(STORE_FILE);
-        if super::files::existing_private_store(&path).map_err(StoreError::File)? {
-            // A first start killed between the two steps of a create that
-            // links leaves the store under its staged name too.
-            private_file::clear_staged(&path).map_err(|e| StoreError::File(e.into()))?;
+        if private_file::created_file(&path).map_err(|e| StoreError::File(e.into()))? {
+            private_file::check_private(&path).map_err(|e| StoreError::File(e.into()))?;
         } else {
             let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
-            super::files::write_private(&path, &bytes).map_err(StoreError::File)?;
+            super::files::create_private(&path, &bytes).map_err(StoreError::File)?;
         }
         judge_file(&path)?;
         let db = Database::open(&path).map_err(db_err)?;
@@ -528,13 +526,15 @@ mod tests {
     /// start: it opens a working store and leaves nothing beside it. The
     /// states are those of `private_file`'s create: nothing, a staged file
     /// empty, part-written or whole, the store alone, and the store under
-    /// both names (the link landing, Unix). Red edit: drop `clear_staged`
-    /// from `Store::open`, and the second name stays.
+    /// both names (the link landing, Unix). Red edit: skip `created_file`
+    /// in `Store::open` and only test that the path exists, and the second
+    /// name stays.
     #[test]
     fn a_start_after_a_kill_at_any_step_of_the_create_opens_a_whole_store() {
+        use shekyl_os_account::private_file::Create;
         let whole = new_store_bytes(&redb::Builder::new(), make_tables).unwrap();
         let half = &whole[..whole.len() / 2];
-        let staged = |dir: &Path| private_file::staged_path(&dir.join(STORE_FILE));
+        let staged = |dir: &Path| private_file::staged_file::<Create>(&dir.join(STORE_FILE));
         type Leave<'a> = Box<dyn Fn(&Path) + 'a>;
         let mut left: Vec<(&str, Leave<'_>)> = vec![
             ("nothing", Box::new(|_| {})),

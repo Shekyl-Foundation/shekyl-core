@@ -2097,7 +2097,12 @@ a demonstrated operator recovery need returns it as a ruled capability.
   `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on
   macOS, the creating handle's rename without replace-if-exists on
   Windows, and a link followed by an unlink on FreeBSD and on a file system
-  that does not take those flags. A first start killed at any point leaves
+  that does not take those flags. The staged name of that create is the
+  destination's file name plus `.creating`. It is not the console key's
+  journal, whose staged name is `.new`. A crash between the link and the
+  unlink leaves both names on one complete file; the next start that finds
+  the file (`created_file`) removes the `.creating` name and leaves a
+  `.new` beside that path untouched. A first start killed at any point leaves
   no file or a complete one. A file at the store's path that is not a store, an empty
   one included, refuses the start and is left as it is; the refusal names
   it and says to delete it, after which each client is enrolled again.

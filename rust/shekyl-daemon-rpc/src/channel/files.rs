@@ -127,18 +127,43 @@ where
 /// Create the file `path` holding `bytes`, readable by this account alone
 /// from the creating call, and whole in one step that never replaces a file
 /// (Rick, 2026-12-19): a start killed at any point leaves no file or a
-/// complete one. The caller holds the data directory's lock, and takes away
-/// what such a start left beside a file it finds
-/// ([`private_file::clear_staged`]).
+/// complete one. The caller holds the data directory's lock. A file already
+/// there is observed with [`read_created_key`] or
+/// [`private_file::created_file`], which removes the creating name beside
+/// it. This function does not.
 ///
 /// # Errors
 ///
 /// [`FileRefused::AlreadyThere`] when a file is at `path`, which is
 /// untouched; otherwise as [`replace_private`].
-pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
+pub fn create_private(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
     let durability = private_file::create_whole(path, bytes, Access::OwnerOnly)?;
     note_durability(path, &durability);
     Ok(())
+}
+
+/// The key [`create_private`] published at `path`, or `None` when there is
+/// no file. The creating name beside a file that is there is removed.
+/// A journal's staged name is not that name.
+///
+/// # Errors
+///
+/// [`FileRefused`], as [`read_key`]. A file that was present and is then
+/// gone is [`FileRefused::Io`].
+pub fn read_created_key(path: &Path) -> Result<Option<StaticKeypair>, FileRefused> {
+    if !private_file::created_file(path)? {
+        return Ok(None);
+    }
+    match read_key(path)? {
+        Some(key) => Ok(Some(key)),
+        None => Err(FileRefused::Io(
+            path.to_path_buf(),
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "the key file was removed while it was being read",
+            ),
+        )),
+    }
 }
 
 /// Replace the file at `path` with `bytes`, readable by this account alone.
@@ -207,24 +232,54 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    /// A key file is whole or absent: one part-written by a killed start is a
-    /// staged file, which the next write replaces, and a key in place is
-    /// never replaced by a write. Red edit: write through
-    /// `private_file::write_private`, and the staged file stays.
+    /// A key file is whole or absent: one part-written by a killed start is
+    /// the creating name, which the next create replaces, and a key in place
+    /// is never replaced by a create. A journal's name beside the same path
+    /// is left. Red edit: write through `private_file::write_private`, and
+    /// the part-written creating file stays; remove [`private_file::staged_path`]
+    /// instead, and the journal is the file that disappears.
     #[test]
     fn a_key_file_is_created_whole_and_never_replaced() {
+        use shekyl_os_account::private_file::Create;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(KEY_FILE);
-        std::fs::write(private_file::staged_path(&path), b"half a k").unwrap();
+        let creating = private_file::staged_file::<Create>(&path);
+        let journal = private_file::staged_path(&path);
+        std::fs::write(&creating, b"half a k").unwrap();
+        std::fs::write(&journal, b"a journal").unwrap();
         let key = StaticKeypair::generate().unwrap().to_key_file();
-        write_private(&path, &key).unwrap();
-        assert!(!private_file::staged_path(&path).exists());
+        create_private(&path, &key).unwrap();
+        assert!(!creating.exists());
+        assert_eq!(std::fs::read(&journal).unwrap(), b"a journal");
         let other = StaticKeypair::generate().unwrap().to_key_file();
         assert!(matches!(
-            write_private(&path, &other),
+            create_private(&path, &other),
             Err(FileRefused::AlreadyThere(there)) if there == path
         ));
         assert_eq!(std::fs::read(&path).unwrap(), key[..]);
+    }
+
+    /// A key left under its creating name as well is read, and that name
+    /// goes. The journal name beside it stays. Red edit: read with
+    /// `read_key` instead of `read_created_key`, and the creating name stays.
+    #[test]
+    fn a_key_left_under_both_names_is_read_and_the_journal_stays() {
+        use shekyl_os_account::private_file::Create;
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEY_FILE);
+        let key = StaticKeypair::generate().unwrap();
+        create_private(&path, &key.to_key_file()).unwrap();
+        let creating = private_file::staged_file::<Create>(&path);
+        let journal = private_file::staged_path(&path);
+        std::fs::hard_link(&path, &creating).unwrap();
+        std::fs::write(&journal, b"a journal").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().nlink(), 2);
+        let read = read_created_key(&path).unwrap().expect("the key");
+        assert_eq!(read.public().fingerprint(), key.public().fingerprint());
+        assert!(!creating.exists());
+        assert_eq!(std::fs::metadata(&path).unwrap().nlink(), 1);
+        assert_eq!(std::fs::read(&journal).unwrap(), b"a journal");
     }
 
     /// A key is written owner-only and reads back to the same identity; a
@@ -234,12 +289,12 @@ mod tests {
     fn a_key_file_is_the_accounts_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(KEY_FILE);
-        assert!(read_key(&path).unwrap().is_none());
+        assert!(read_created_key(&path).unwrap().is_none());
         let key = StaticKeypair::generate().unwrap();
-        write_private(&path, &key.to_key_file()).unwrap();
+        create_private(&path, &key.to_key_file()).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        let read = read_key(&path).unwrap().expect("the key");
+        let read = read_created_key(&path).unwrap().expect("the key");
         assert_eq!(read.public().fingerprint(), key.public().fingerprint());
 
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
@@ -251,7 +306,8 @@ mod tests {
     fn a_replacement_is_private_and_whole() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CONSOLE_KEY_FILE);
-        write_private(&path, &StaticKeypair::generate().unwrap().to_key_file()).unwrap();
+        private_file::write_private(&path, &StaticKeypair::generate().unwrap().to_key_file())
+            .unwrap();
         let new = StaticKeypair::generate().unwrap();
         replace_private(&path, &new.to_key_file()).unwrap();
         let read = read_key(&path).unwrap().expect("the new key");

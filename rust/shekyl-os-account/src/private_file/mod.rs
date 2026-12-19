@@ -20,25 +20,26 @@
 //! **A staged write** lands a file beside its destination and renames it
 //! over it ([`StagedWrite`]), and [`StagedWrite::commit`] is the one place
 //! that replaces a file (Rick, 2026-11-18). A reader sees the previous bytes
-//! or the new ones. The staged file's name is the destination's file name
-//! plus `.new`, one rule for every caller, and what
-//! becomes of it is its kind, in the type:
+//! or the new ones. What becomes of the staged file is its kind, in the
+//! type, and the kind names the staged file:
 //!
 //! - a [`Journal`] is named by a store transaction (the console key's), so
 //!   it stays until the rename: a start resumes it ([`StagedWrite::resume`])
-//!   and a failure never discards it;
+//!   and a failure never discards it. Its name is the destination's file
+//!   name plus [`REPLACING_SUFFIX`];
 //! - a [`Replace`] is named by nothing (a rendezvous record, the console
 //!   leg's name, the bundle, a key file), so one left behind is removed
 //!   when the next start writes that file again ([`StagedWrite::create`];
 //!   each is written at every start that uses it), and a failed commit
-//!   removes its own;
+//!   removes its own. It uses the same [`REPLACING_SUFFIX`] as a journal;
 //! - a [`Create`] is a new file (a store's first bytes), which never
-//!   replaces one (below).
+//!   replaces one (below). Its staged name is [`CREATING_SUFFIX`], so
+//!   removing it cannot discard a journal.
 //!
 //! **Create, never replace** (Rick, 2026-12-19). A file that must appear
 //! whole or not at all, where none may be lost, is a [`Create`]
-//! ([`create_whole`]): staged like the others, then put in place by a step
-//! the system itself refuses when anything is at the destination
+//! ([`create_whole`]): staged under [`CREATING_SUFFIX`], then put in place
+//! by a step the system itself refuses when anything is at the destination
 //! ([`CreateError::Exists`], the file there untouched). Its commit is not
 //! the replacing one, which its type does not have. The step is
 //! `renameat2(RENAME_NOREPLACE)` on Linux, `renamex_np(RENAME_EXCL)` on
@@ -46,9 +47,9 @@
 //! replace-if-exists. FreeBSD, and a Linux or macOS file system that does
 //! not take that flag, links the staged file at the destination and then
 //! removes the staged name. A crash between those two leaves both names on
-//! one complete file; a caller that finds its file in place removes the
-//! second name ([`clear_staged`]). A file system with neither (FAT on
-//! macOS) refuses the create.
+//! one complete file; [`created_file`] is how a caller finds that file, and
+//! it removes the [`CREATING_SUFFIX`] name. A file system with neither
+//! (FAT on macOS) refuses the create. The landing is the `create` module.
 //!
 //! **The creating handle on Windows** (Rick, 2026-11-18). A staged file
 //! this process writes is created write-through, with its descriptor, and
@@ -86,14 +87,51 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Write;
+#[cfg(not(windows))]
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-/// Appended to a destination's file name to name its staged file.
-const JOURNAL_SUFFIX: &str = ".new";
+mod create;
+
+pub use create::{create_whole, created_file, Create, CreateError};
+
+/// Appended to a destination's file name to name the staged file of a
+/// [`Journal`] or a [`Replace`].
+pub const REPLACING_SUFFIX: &str = ".new";
+
+/// Appended to a destination's file name to name the staged file of a
+/// [`Create`]. A different name from [`REPLACING_SUFFIX`], so the residue
+/// of a create is not a journal a later start must resume.
+pub const CREATING_SUFFIX: &str = ".creating";
+
+/// Whether `a` and `b` are the same suffix. Const pointer identity is not
+/// reliable, so the bytes are compared.
+const fn same_suffix(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// [`Journal`] and [`Replace`] share [`REPLACING_SUFFIX`]. [`Create`] uses
+/// [`CREATING_SUFFIX`] and no other.
+const _: () = {
+    assert!(same_suffix(Journal::STAGED_SUFFIX, REPLACING_SUFFIX));
+    assert!(same_suffix(Replace::STAGED_SUFFIX, REPLACING_SUFFIX));
+    assert!(same_suffix(Create::STAGED_SUFFIX, CREATING_SUFFIX));
+    assert!(!same_suffix(CREATING_SUFFIX, REPLACING_SUFFIX));
+};
 
 /// How long a replace waits for another program to let go of a file it
 /// needs (a leftover staged file, a resumed journal, the live file), 2 s. That a wait exists is Rick's ruling (2026-11-18);
@@ -164,37 +202,6 @@ pub enum Sharing {
     /// file the path is about to name. Read sharing alone refuses that
     /// open. Delete is still not shared.
     ReadWrite,
-}
-
-/// Why a file could not be created whole ([`create_whole`]).
-#[derive(Debug)]
-pub enum CreateError {
-    /// Something is already at this path. It was not touched, and the
-    /// staged file was removed.
-    Exists(PathBuf),
-    /// A step failed, as a replace's does.
-    Commit(CommitError),
-}
-
-impl std::fmt::Display for CreateError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Exists(path) => write!(
-                f,
-                "{} already exists, so it was not created; it was left as it is",
-                path.display()
-            ),
-            Self::Commit(error) => error.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for CreateError {}
-
-impl From<CommitError> for CreateError {
-    fn from(error: CommitError) -> Self {
-        Self::Commit(error)
-    }
 }
 
 /// What [`replace`] did.
@@ -535,43 +542,149 @@ pub enum Journal {}
 #[derive(Debug)]
 pub enum Replace {}
 
-/// A staged file that becomes a new file and never replaces one (a store's
-/// first bytes): its commit refuses when anything is at the destination. One
-/// left behind is removed by the next create, or by [`clear_staged`].
-#[derive(Debug)]
-pub enum Create {}
-
 mod sealed {
     pub trait Sealed {}
     impl Sealed for super::Journal {}
     impl Sealed for super::Replace {}
-    impl Sealed for super::Create {}
 }
 
 /// What a staged file is: [`Journal`], [`Replace`] or [`Create`].
 pub trait Kind: sealed::Sealed {
-    /// Whether a failed commit removes the staged file.
-    const REMOVED_ON_FAILURE: bool;
+    /// Appended to the destination's file name to name this kind's staged file.
+    const STAGED_SUFFIX: &'static str;
+
+    /// The Windows file this kind holds from the creating call until the commit.
+    ///
+    /// A [`Journal`] resumed from an earlier process holds no handle: that
+    /// file was not created here. A [`Replace`] and a [`Create`] hold the
+    /// handle that created the staged file, so a create cannot be resumed
+    /// and has no absent-handle state.
+    #[cfg(windows)]
+    type WindowsFile;
+
+    /// Wrap the handle that just created this kind's staged file.
+    #[cfg(windows)]
+    fn hold(file: shekyl_win_sec::replace::Staged) -> Self::WindowsFile;
+
+    /// Delete the staged file through the handle this kind holds.
+    ///
+    /// # Errors
+    ///
+    /// The staged file could not be removed.
+    #[cfg(windows)]
+    fn discard_windows(file: Self::WindowsFile, staged: &Path) -> std::io::Result<()>;
 }
 
 impl Kind for Journal {
-    const REMOVED_ON_FAILURE: bool = false;
+    const STAGED_SUFFIX: &'static str = REPLACING_SUFFIX;
+
+    #[cfg(windows)]
+    type WindowsFile = Option<shekyl_win_sec::replace::Staged>;
+
+    #[cfg(windows)]
+    fn hold(file: shekyl_win_sec::replace::Staged) -> Self::WindowsFile {
+        Some(file)
+    }
+
+    #[cfg(windows)]
+    fn discard_windows(file: Self::WindowsFile, staged: &Path) -> std::io::Result<()> {
+        match file {
+            Some(handle) => handle.discard(),
+            None => remove_if_present(staged),
+        }
+    }
 }
 
 impl Kind for Replace {
-    const REMOVED_ON_FAILURE: bool = true;
-}
+    const STAGED_SUFFIX: &'static str = REPLACING_SUFFIX;
 
-impl Kind for Create {
-    const REMOVED_ON_FAILURE: bool = true;
+    #[cfg(windows)]
+    type WindowsFile = shekyl_win_sec::replace::Staged;
+
+    #[cfg(windows)]
+    fn hold(file: shekyl_win_sec::replace::Staged) -> Self::WindowsFile {
+        file
+    }
+
+    #[cfg(windows)]
+    fn discard_windows(file: Self::WindowsFile, _staged: &Path) -> std::io::Result<()> {
+        file.discard()
+    }
 }
 
 /// The kinds whose commit replaces the destination. [`Create`] is not one,
 /// so the replacing commit cannot be called on it.
-pub trait Replacing: Kind {}
+pub trait Replacing: Kind {
+    /// Whether a failed commit removes the staged file. A [`Journal`] keeps
+    /// it for a later start; a [`Replace`] removes its own.
+    const REMOVED_ON_FAILURE: bool;
 
-impl Replacing for Journal {}
-impl Replacing for Replace {}
+    /// Rename through the handle this kind holds.
+    ///
+    /// # Errors
+    ///
+    /// [`CommitError`], as [`StagedWrite::commit`].
+    #[cfg(windows)]
+    fn commit_windows(
+        file: Self::WindowsFile,
+        live: &Path,
+        staged: &Path,
+        deadline: Instant,
+    ) -> Result<Durability, CommitError>;
+}
+
+impl Replacing for Journal {
+    const REMOVED_ON_FAILURE: bool = false;
+
+    #[cfg(windows)]
+    fn commit_windows(
+        file: Self::WindowsFile,
+        live: &Path,
+        staged: &Path,
+        deadline: Instant,
+    ) -> Result<Durability, CommitError> {
+        let Some(handle) = file else {
+            rename_over(staged, live, deadline)?;
+            return Ok(Durability::Unconfirmed(Unconfirmed::Reopened));
+        };
+        commit_held(handle, live, staged, deadline, Self::REMOVED_ON_FAILURE)
+    }
+}
+
+impl Replacing for Replace {
+    const REMOVED_ON_FAILURE: bool = true;
+
+    #[cfg(windows)]
+    fn commit_windows(
+        file: Self::WindowsFile,
+        live: &Path,
+        staged: &Path,
+        deadline: Instant,
+    ) -> Result<Durability, CommitError> {
+        commit_held(file, live, staged, deadline, Self::REMOVED_ON_FAILURE)
+    }
+}
+
+/// The replacing commit through a handle this process created.
+#[cfg(windows)]
+fn commit_held(
+    handle: shekyl_win_sec::replace::Staged,
+    live: &Path,
+    staged: &Path,
+    deadline: Instant,
+    removed_on_failure: bool,
+) -> Result<Durability, CommitError> {
+    use shekyl_win_sec::replace::OnFailure;
+    let on_failure = if removed_on_failure {
+        OnFailure::Remove
+    } else {
+        OnFailure::Keep
+    };
+    handle
+        .commit(live, deadline, on_failure)
+        .map(durability_of)
+        .map_err(|error| windows_fault(error, staged, live, Step::Rename))
+}
 
 /// Another program held a staged file or the live one open past
 /// [`REPLACE_WAIT`], so the staged file could not be renamed over its
@@ -699,10 +812,12 @@ pub struct StagedWrite<K: Kind> {
     /// The one deadline the leftover's removal, the source's open and the
     /// rename share: [`REPLACE_WAIT`] from the start of the replace.
     deadline: Instant,
-    /// The creating handle, write-through, held until the commit closes it;
-    /// `None` for a journal a previous process left ([`Self::resume`]).
+    /// The creating handle, write-through, held until the commit closes it.
+    /// What "held" means is `K`'s: a resumed [`Journal`] has none.
     #[cfg(windows)]
-    handle: Option<shekyl_win_sec::replace::Staged>,
+    handle: K::WindowsFile,
+    /// Unix has no handle, so the kind is carried here.
+    #[cfg(not(windows))]
     kind: PhantomData<K>,
 }
 
@@ -738,7 +853,7 @@ impl<K: Kind> StagedWrite<K> {
         sharing: Sharing,
     ) -> Result<Self, CommitError> {
         let deadline = Instant::now() + REPLACE_WAIT;
-        let staged = staged_path(live);
+        let staged = staged_file::<K>(live);
         remove_leftover(&staged, live, deadline)?;
         let failed = |step: Step| {
             let path = staged.clone();
@@ -755,13 +870,15 @@ impl<K: Kind> StagedWrite<K> {
             sync_dir(parent(&staged)).map_err(failed(Step::FolderSync))?;
         }
         #[cfg(windows)]
-        let handle = write_staged(&staged, bytes, access, sharing).map_err(failed(Step::Write))?;
+        let handle =
+            K::hold(write_staged(&staged, bytes, access, sharing).map_err(failed(Step::Write))?);
         Ok(Self {
             staged,
             live: live.to_path_buf(),
             deadline,
             #[cfg(windows)]
-            handle: Some(handle),
+            handle,
+            #[cfg(not(windows))]
             kind: PhantomData,
         })
     }
@@ -775,9 +892,10 @@ impl<K: Kind> StagedWrite<K> {
     /// The staged file could not be removed.
     pub fn discard(self) -> std::io::Result<()> {
         #[cfg(windows)]
-        if let Some(handle) = self.handle {
-            return handle.discard();
+        {
+            return K::discard_windows(self.handle, &self.staged);
         }
+        #[cfg(not(windows))]
         remove_if_present(&self.staged)
     }
 }
@@ -802,102 +920,24 @@ impl<K: Replacing> StagedWrite<K> {
     /// a Windows rename lands is never an error: it is the [`Durability`].
     pub fn commit(self) -> Result<Durability, CommitError> {
         #[cfg(windows)]
-        if let Some(handle) = self.handle {
-            use shekyl_win_sec::replace::OnFailure;
-            let on_failure = if K::REMOVED_ON_FAILURE {
-                OnFailure::Remove
-            } else {
-                OnFailure::Keep
-            };
-            return handle
-                .commit(&self.live, self.deadline, on_failure)
-                .map(durability_of)
-                .map_err(|error| windows_fault(error, &self.staged, &self.live, Step::Rename));
-        }
-        if let Err(error) = rename_over(&self.staged, &self.live, self.deadline) {
-            if K::REMOVED_ON_FAILURE {
-                // The reader that held the rename may hold the removal too;
-                // the next start's create is the cleanup that always runs.
-                drop(remove_if_present(&self.staged));
-            }
-            return Err(error);
-        }
-        #[cfg(windows)]
         {
-            Ok(Durability::Unconfirmed(Unconfirmed::Reopened))
+            return K::commit_windows(self.handle, &self.live, &self.staged, self.deadline);
         }
         #[cfg(unix)]
         {
+            if let Err(error) = rename_over(&self.staged, &self.live, self.deadline) {
+                if K::REMOVED_ON_FAILURE {
+                    // The reader that held the rename may hold the removal too;
+                    // the next start's create is the cleanup that always runs.
+                    drop(remove_if_present(&self.staged));
+                }
+                return Err(error);
+            }
             sync_dir(parent(&self.live))
                 .map(|()| Durability::Durable)
                 .map_err(|error| CommitError::Unsynced(self.live.clone(), error))
         }
     }
-}
-
-impl StagedWrite<Create> {
-    /// Put the staged file in place as a new file, and make that durable
-    /// where the platform can say so. The system refuses the step when
-    /// anything is at the destination, so a file that appeared after the
-    /// caller looked is never lost (module docs).
-    ///
-    /// # Errors
-    ///
-    /// [`CreateError::Exists`] when anything is at the destination, which is
-    /// untouched; [`CreateError::Commit`] as a replace's commit fails. The
-    /// staged file is removed, and a removal that fails too is left to the
-    /// next [`Self::create`] or [`clear_staged`].
-    pub fn commit(self) -> Result<Durability, CreateError> {
-        #[cfg(windows)]
-        {
-            let Some(handle) = self.handle else {
-                // Only `StagedWrite::<Journal>::resume` makes one without.
-                return Err(rename_failed(
-                    &self.live,
-                    std::io::Error::other("the staged file has no creating handle"),
-                )
-                .into());
-            };
-            handle
-                .commit_new(&self.live)
-                .map(durability_of)
-                .map_err(|error| landing_failed(&self.live, error))
-        }
-        #[cfg(unix)]
-        {
-            let landed = land_new(&self.staged, &self.live);
-            if landed.is_err() {
-                drop(remove_if_present(&self.staged));
-            }
-            landed.map(|()| Durability::Durable)
-        }
-    }
-}
-
-/// Create the file `live` whole, holding `bytes` with `access`: after this
-/// returns, or after a crash at any point in it, `live` is absent or
-/// complete. The caller holds whatever keeps a second writer of `live` out.
-///
-/// # Errors
-///
-/// [`CreateError`], as [`StagedWrite::create`] and the [`Create`] commit.
-pub fn create_whole(live: &Path, bytes: &[u8], access: Access) -> Result<Durability, CreateError> {
-    StagedWrite::<Create>::create(live, bytes, access)?.commit()
-}
-
-/// Remove the staged name a [`Create`] left beside `live`, which is in
-/// place; absent is done. After a crash between the link and the unlink
-/// (module docs) it is a second name of `live` itself, and removing it
-/// leaves `live` as it is. For a file only ever written by [`create_whole`]:
-/// a [`Journal`]'s staged file is not a leftover.
-///
-/// # Errors
-///
-/// [`CommitError::HeldOpen`] when another program held it past
-/// [`REPLACE_WAIT`] (Windows); [`CommitError::Io`] when it could not be
-/// removed.
-pub fn clear_staged(live: &Path) -> Result<(), CommitError> {
-    remove_leftover(&staged_path(live), live, Instant::now() + REPLACE_WAIT)
 }
 
 impl StagedWrite<Journal> {
@@ -915,7 +955,7 @@ impl StagedWrite<Journal> {
     ///
     /// The journal is not there, or it is not a file.
     pub fn resume(live: &Path) -> std::io::Result<Self> {
-        let staged = staged_path(live);
+        let staged = staged_file::<Journal>(live);
         let meta = std::fs::symlink_metadata(&staged)?;
         if !meta.file_type().is_file() {
             return Err(std::io::Error::new(
@@ -929,6 +969,7 @@ impl StagedWrite<Journal> {
             deadline: Instant::now() + REPLACE_WAIT,
             #[cfg(windows)]
             handle: None,
+            #[cfg(not(windows))]
             kind: PhantomData,
         })
     }
@@ -971,102 +1012,6 @@ fn remove_leftover(staged: &Path, live: &Path, deadline: Instant) -> Result<(), 
 )]
 fn rename_over(staged: &Path, live: &Path, _deadline: Instant) -> Result<(), CommitError> {
     std::fs::rename(staged, live).map_err(|error| rename_failed(live, error))
-}
-
-/// Put `staged` at `live`, which must not exist, and make it durable: by the
-/// rename that refuses an existing destination, and where the file system
-/// does not take that rename, by [`link_new`]. An existing entry of any
-/// kind, a dangling link included, is [`CreateError::Exists`].
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn land_new(staged: &Path, live: &Path) -> Result<(), CreateError> {
-    match rename_new(staged, live) {
-        Ok(()) => sync_new(live),
-        Err(error) if error.raw_os_error().is_some_and(is_flag_unsupported) => {
-            link_new(staged, live)
-        }
-        Err(error) => Err(landing_failed(live, error)),
-    }
-}
-
-/// Put `staged` at `live`, which must not exist, and make it durable:
-/// [`link_new`] (Rick, 2026-12-19).
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn land_new(staged: &Path, live: &Path) -> Result<(), CreateError> {
-    link_new(staged, live)
-}
-
-/// Make the new name `live` durable.
-#[cfg(unix)]
-fn sync_new(live: &Path) -> Result<(), CreateError> {
-    sync_dir(parent(live)).map_err(|error| CommitError::Unsynced(live.to_path_buf(), error).into())
-}
-
-/// Whether `code` is a kernel without `renameat2` (`ENOSYS`), or a file
-/// system that does not take `RENAME_NOREPLACE` (`EINVAL`).
-#[cfg(target_os = "linux")]
-fn is_flag_unsupported(code: i32) -> bool {
-    matches!(code, libc::ENOSYS | libc::EINVAL)
-}
-
-/// Whether `code` is a file system that does not take `RENAME_EXCL`.
-#[cfg(target_os = "macos")]
-fn is_flag_unsupported(code: i32) -> bool {
-    code == libc::ENOTSUP
-}
-
-/// Rename `staged` to `live`, refused when `live` exists.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[allow(
-    unsafe_code,
-    reason = "std has no stable rename that refuses to replace"
-)]
-fn rename_new(staged: &Path, live: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let c_path = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
-    let (staged, live) = (c_path(staged)?, c_path(live)?);
-    #[cfg(target_os = "linux")]
-    // SAFETY: both paths are NUL-terminated and outlive the call, which only
-    // reads them.
-    let renamed = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            staged.as_ptr(),
-            libc::AT_FDCWD,
-            live.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    #[cfg(target_os = "macos")]
-    // SAFETY: both paths are NUL-terminated and outlive the call, which only
-    // reads them.
-    let renamed = unsafe { libc::renamex_np(staged.as_ptr(), live.as_ptr(), libc::RENAME_EXCL) };
-    if renamed != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// Give `staged`'s file the name `live`, refused when `live` exists, and
-/// then take its staged name away. The new name is made durable before the
-/// old one goes, so a power loss leaves the file under at least one. Once
-/// `live` is linked the create has happened: a staged name that cannot be
-/// removed is a second name of the same file, left to [`clear_staged`].
-#[cfg(unix)]
-fn link_new(staged: &Path, live: &Path) -> Result<(), CreateError> {
-    std::fs::hard_link(staged, live).map_err(|error| landing_failed(live, error))?;
-    sync_new(live)?;
-    drop(remove_if_present(staged));
-    Ok(())
-}
-
-/// A create's landing that failed: [`CreateError::Exists`] when something
-/// is at `live`, else the rename's failure.
-fn landing_failed(live: &Path, error: std::io::Error) -> CreateError {
-    if error.kind() == std::io::ErrorKind::AlreadyExists {
-        CreateError::Exists(live.to_path_buf())
-    } else {
-        CreateError::Commit(rename_failed(live, error))
-    }
 }
 
 /// The rename to `live` failed with `error`.
@@ -1162,11 +1107,23 @@ fn windows_fault(
     }
 }
 
-/// Where `live`'s staged file is written.
+/// Where a [`Journal`] or a [`Replace`] stages `live`: its file name plus
+/// [`REPLACING_SUFFIX`].
 #[must_use]
 pub fn staged_path(live: &Path) -> PathBuf {
+    path_with_suffix(live, REPLACING_SUFFIX)
+}
+
+/// Where kind `K` stages `live`. A [`Create`]'s path is not [`staged_path`].
+#[must_use]
+pub fn staged_file<K: Kind>(live: &Path) -> PathBuf {
+    path_with_suffix(live, K::STAGED_SUFFIX)
+}
+
+/// `live`'s file name plus `suffix`.
+fn path_with_suffix(live: &Path, suffix: &str) -> PathBuf {
     let mut name = live.file_name().unwrap_or(OsStr::new("")).to_os_string();
-    name.push(JOURNAL_SUFFIX);
+    name.push(suffix);
     live.with_file_name(name)
 }
 
@@ -1971,167 +1928,5 @@ mod wait_tests {
             !staged_path(&live).exists(),
             "the failed replace removed its own staged file"
         );
-    }
-}
-
-/// A create lands whole or refuses, on every landing this platform has.
-#[cfg(test)]
-mod create_tests {
-    use super::*;
-
-    const OLD: &[u8] = b"a store already in place";
-    const NEW: &[u8] = b"the bytes of a new store";
-
-    /// A landing: the staged file, and where it goes.
-    #[cfg(unix)]
-    type Landing = fn(&Path, &Path) -> Result<(), CreateError>;
-
-    /// Every landing this platform can reach: its own, and the link where a
-    /// file system may call for it. Both run on every Unix, so the link is
-    /// not left to a FreeBSD host to test.
-    #[cfg(unix)]
-    const LANDINGS: &[(&str, Landing)] = &[("platform", land_new), ("link", link_new)];
-
-    /// The file is in place with its access, whole, and nothing is left
-    /// beside it.
-    #[test]
-    fn a_create_lands_whole_and_private() {
-        let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("store");
-        create_whole(&live, NEW, Access::OwnerOnly).expect("nothing is there");
-        check_private(&live).expect("the account's alone");
-        assert_eq!(std::fs::read(&live).unwrap(), NEW);
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    /// A create that finds a file in place refuses, leaves it
-    /// byte-identical, and removes its own staged file; so does one that
-    /// finds an empty file, which is a file. Red edit: rename over the
-    /// destination in the commit, and the old bytes are gone.
-    #[test]
-    fn a_create_refuses_a_file_in_place_and_leaves_it() {
-        for old in [OLD, &[]] {
-            let dir = tempfile::tempdir().unwrap();
-            let live = dir.path().join("store");
-            std::fs::write(&live, old).unwrap();
-            let before = std::fs::metadata(&live).unwrap().modified().unwrap();
-            let refused = create_whole(&live, NEW, Access::OwnerOnly);
-            assert!(
-                matches!(&refused, Err(CreateError::Exists(path)) if *path == live),
-                "{refused:?}"
-            );
-            assert_eq!(std::fs::read(&live).unwrap(), old);
-            assert_eq!(
-                std::fs::metadata(&live).unwrap().modified().unwrap(),
-                before
-            );
-            assert!(!staged_path(&live).exists());
-        }
-    }
-
-    /// The refusal is the system's at the last step, not a look beforehand:
-    /// a file that appears between the write and the commit is kept.
-    #[test]
-    fn a_file_that_appears_before_the_commit_is_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("store");
-        let staged = StagedWrite::<Create>::create(&live, NEW, Access::OwnerOnly).unwrap();
-        std::fs::write(&live, OLD).unwrap();
-        let refused = staged.commit();
-        assert!(
-            matches!(refused, Err(CreateError::Exists(_))),
-            "{refused:?}"
-        );
-        assert_eq!(std::fs::read(&live).unwrap(), OLD);
-        assert!(!staged_path(&live).exists());
-    }
-
-    /// A staged file a killed create left, part-written, is replaced by the
-    /// next create.
-    #[test]
-    fn a_leftover_staged_file_does_not_stop_the_next_create() {
-        let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("store");
-        std::fs::write(staged_path(&live), &NEW[..5]).unwrap();
-        create_whole(&live, NEW, Access::OwnerOnly).unwrap();
-        assert_eq!(std::fs::read(&live).unwrap(), NEW);
-        assert!(!staged_path(&live).exists());
-    }
-
-    /// Each landing puts the file in place, and refuses a file, a directory
-    /// and a dangling link at the destination, leaving each as it was. Red
-    /// edit: pass no flag to `rename_new`, and the file is replaced.
-    #[cfg(unix)]
-    #[test]
-    fn each_landing_creates_and_never_replaces() {
-        for (name, land) in LANDINGS {
-            let dir = tempfile::tempdir().unwrap();
-            let staged = dir.path().join("staged");
-            std::fs::write(&staged, NEW).unwrap();
-
-            let file = dir.path().join("file");
-            std::fs::write(&file, OLD).unwrap();
-            let folder = dir.path().join("folder");
-            std::fs::create_dir(&folder).unwrap();
-            let link = dir.path().join("link");
-            std::os::unix::fs::symlink(dir.path().join("nowhere"), &link).unwrap();
-            for there in [&file, &folder, &link] {
-                let refused = land(&staged, there);
-                assert!(
-                    matches!(&refused, Err(CreateError::Exists(path)) if path == there),
-                    "{name}, {}: {refused:?}",
-                    there.display()
-                );
-                assert_eq!(std::fs::read(&staged).unwrap(), NEW, "{name}");
-            }
-            assert_eq!(std::fs::read(&file).unwrap(), OLD, "{name}");
-            assert!(folder.is_dir(), "{name}");
-            assert!(link.is_symlink(), "{name}");
-
-            let live = dir.path().join("live");
-            land(&staged, &live).unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert_eq!(std::fs::read(&live).unwrap(), NEW, "{name}");
-            assert!(!staged.exists(), "{name}: the staged name is gone");
-        }
-    }
-
-    /// This host's temporary directory takes the platform's own rename, so
-    /// the test above ran that one and not the link twice. Red edit: list
-    /// the wrong flag in `rename_new`, and this is the file system's refusal.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn the_platforms_rename_is_the_one_tested() {
-        let dir = tempfile::tempdir().unwrap();
-        let staged = dir.path().join("staged");
-        std::fs::write(&staged, NEW).unwrap();
-        rename_new(&staged, &dir.path().join("live")).expect("the rename itself");
-        let refused = {
-            std::fs::write(&staged, NEW).unwrap();
-            rename_new(&staged, &dir.path().join("live")).expect_err("it is there")
-        };
-        assert_eq!(
-            refused.kind(),
-            std::io::ErrorKind::AlreadyExists,
-            "{refused}"
-        );
-    }
-
-    /// A crash between the link and the unlink leaves two names on one
-    /// file; clearing the staged name leaves the file as it was. Red edit:
-    /// clear by truncating, and the store is emptied through its other name.
-    #[cfg(unix)]
-    #[test]
-    fn clearing_a_second_name_leaves_the_file() {
-        use std::os::unix::fs::MetadataExt;
-        let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("store");
-        write_private(&live, NEW).unwrap();
-        std::fs::hard_link(&live, staged_path(&live)).unwrap();
-        assert_eq!(std::fs::metadata(&live).unwrap().nlink(), 2);
-        clear_staged(&live).unwrap();
-        assert_eq!(std::fs::metadata(&live).unwrap().nlink(), 1);
-        assert_eq!(std::fs::read(&live).unwrap(), NEW);
-        check_private(&live).unwrap();
-        clear_staged(&live).expect("absent is done");
     }
 }
