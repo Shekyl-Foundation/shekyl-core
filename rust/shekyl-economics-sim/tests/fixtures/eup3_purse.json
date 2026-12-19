@@ -19,6 +19,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 82804,
+          "spend_layers": 4,
           "emission_skl_per_epoch": 1139086.263934551,
           "fee_pool_skl_per_epoch": 533.743695469863,
           "penalty_skl_per_epoch": 0.0,
@@ -42,6 +44,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 77068,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 975061.5376867625,
           "fee_pool_skl_per_epoch": 1536.4777805016363,
           "penalty_skl_per_epoch": 0.0,
@@ -65,6 +69,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 71900,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 611579.6842410371,
           "fee_pool_skl_per_epoch": 3920.7660533116054,
           "penalty_skl_per_epoch": 0.0,
@@ -88,6 +94,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 62008,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 281064.7507315209,
           "fee_pool_skl_per_epoch": 6363.604248406203,
           "penalty_skl_per_epoch": 0.0,
@@ -111,6 +119,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 7260,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 73213.37936787073,
           "fee_pool_skl_per_epoch": 4527.039151578615,
           "penalty_skl_per_epoch": 0.0,
@@ -134,6 +144,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 3580,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 13637.361815524087,
           "fee_pool_skl_per_epoch": 2812.94324720742,
           "penalty_skl_per_epoch": 0.0,
@@ -157,6 +169,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 620,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 86.93119540098935,
           "fee_pool_skl_per_epoch": 606.9582463574201,
           "penalty_skl_per_epoch": 0.0,
@@ -180,6 +194,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 52,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 50.47213832587519,
           "penalty_skl_per_epoch": 0.0,
@@ -203,6 +219,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 11.27696177564688,
           "penalty_skl_per_epoch": 0.0,
@@ -234,6 +252,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 103708,
+          "spend_layers": 4,
           "emission_skl_per_epoch": 1415203.108408125,
           "fee_pool_skl_per_epoch": 1253.6228163638511,
           "penalty_skl_per_epoch": 0.0,
@@ -257,6 +277,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 96672,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1196332.5774819348,
           "fee_pool_skl_per_epoch": 3593.994546341286,
           "penalty_skl_per_epoch": 0.0,
@@ -280,6 +302,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 90344,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 722680.196707696,
           "fee_pool_skl_per_epoch": 9028.423695940448,
           "penalty_skl_per_epoch": 0.0,
@@ -303,6 +327,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 26784,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 311831.53032068675,
           "fee_pool_skl_per_epoch": 16505.71099440407,
           "penalty_skl_per_epoch": 0.0,
@@ -326,6 +352,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 4940,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 58121.49373058532,
           "fee_pool_skl_per_epoch": 3378.0430116558596,
           "penalty_skl_per_epoch": 0.0,
@@ -349,6 +377,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 2976,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 10827.318247619369,
           "fee_pool_skl_per_epoch": 2423.314468662291,
           "penalty_skl_per_epoch": 0.0,
@@ -372,6 +402,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 500,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 68.94182215730594,
           "fee_pool_skl_per_epoch": 484.98439900079904,
           "penalty_skl_per_epoch": 0.0,
@@ -395,6 +427,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 40,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 39.717443411605785,
           "penalty_skl_per_epoch": 0.0,
@@ -418,6 +452,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 11.440910610578388,
           "penalty_skl_per_epoch": 0.0,
@@ -449,6 +485,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 82804,
+          "spend_layers": 4,
           "emission_skl_per_epoch": 1139086.263934551,
           "fee_pool_skl_per_epoch": 533.743695469863,
           "penalty_skl_per_epoch": 0.0,
@@ -472,6 +510,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 77068,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 975061.5376867625,
           "fee_pool_skl_per_epoch": 1536.4777805016363,
           "penalty_skl_per_epoch": 0.0,
@@ -495,6 +535,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 71900,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 611579.6842410371,
           "fee_pool_skl_per_epoch": 3920.7660533116054,
           "penalty_skl_per_epoch": 0.0,
@@ -518,6 +560,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 62008,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 281064.7507315209,
           "fee_pool_skl_per_epoch": 6363.604248406203,
           "penalty_skl_per_epoch": 0.0,
@@ -541,6 +585,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 4968,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 93322.945124692,
           "fee_pool_skl_per_epoch": 5192.441987074391,
           "penalty_skl_per_epoch": 0.0,
@@ -564,6 +610,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 2504,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 14405.222177271384,
           "fee_pool_skl_per_epoch": 3759.729112690107,
           "penalty_skl_per_epoch": 0.0,
@@ -587,6 +635,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 328,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 52.18070307161339,
           "fee_pool_skl_per_epoch": 517.2800343003805,
           "penalty_skl_per_epoch": 0.0,
@@ -610,6 +660,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 21.382412951902584,
           "penalty_skl_per_epoch": 0.0,
@@ -633,6 +685,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 21.956566304414004,
           "penalty_skl_per_epoch": 0.0,
@@ -664,6 +718,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 2888,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1417697.9394960084,
           "fee_pool_skl_per_epoch": 79.0212634108828,
           "penalty_skl_per_epoch": 0.0,
@@ -687,6 +743,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 2696,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1194586.376568947,
           "fee_pool_skl_per_epoch": 228.31762364216132,
           "penalty_skl_per_epoch": 0.0,
@@ -710,6 +768,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 2592,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 721601.3438404383,
           "fee_pool_skl_per_epoch": 586.4182108200152,
           "penalty_skl_per_epoch": 0.0,
@@ -733,6 +793,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 2372,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 311928.5528938417,
           "fee_pool_skl_per_epoch": 927.5089092938736,
           "penalty_skl_per_epoch": 0.0,
@@ -756,6 +818,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 1524,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 58189.661054996264,
           "fee_pool_skl_per_epoch": 1013.0940623495434,
           "penalty_skl_per_epoch": 0.0,
@@ -779,6 +843,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 872,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 10836.240351610275,
           "fee_pool_skl_per_epoch": 732.3004906882802,
           "penalty_skl_per_epoch": 0.0,
@@ -802,6 +868,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 148,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 69.06252527343987,
           "fee_pool_skl_per_epoch": 146.4367884696347,
           "penalty_skl_per_epoch": 0.0,
@@ -825,6 +893,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 11.320023680745814,
           "penalty_skl_per_epoch": 0.0,
@@ -848,6 +918,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 4,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 3.8638063572298327,
           "penalty_skl_per_epoch": 0.0,
@@ -879,6 +951,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 2816,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1415202.480704137,
           "fee_pool_skl_per_epoch": 78.64321203824201,
           "penalty_skl_per_epoch": 0.0,
@@ -902,6 +976,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 2768,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1196330.650482982,
           "fee_pool_skl_per_epoch": 228.42826495376713,
           "penalty_skl_per_epoch": 0.0,
@@ -925,6 +1001,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 2588,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 722679.1761710898,
           "fee_pool_skl_per_epoch": 587.5508247304034,
           "penalty_skl_per_epoch": 0.0,
@@ -948,6 +1026,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 2220,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 311952.0098222785,
           "fee_pool_skl_per_epoch": 926.3508680865677,
           "penalty_skl_per_epoch": 0.0,
@@ -971,6 +1051,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 1464,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 58121.960976375456,
           "fee_pool_skl_per_epoch": 1010.436784130898,
           "penalty_skl_per_epoch": 0.0,
@@ -994,6 +1076,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 884,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 10826.752628085731,
           "fee_pool_skl_per_epoch": 730.0862601847792,
           "penalty_skl_per_epoch": 0.0,
@@ -1017,6 +1101,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 152,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 68.92597511579147,
           "fee_pool_skl_per_epoch": 145.54453008192542,
           "penalty_skl_per_epoch": 0.0,
@@ -1040,6 +1126,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 11.48217714718417,
           "penalty_skl_per_epoch": 0.0,
@@ -1063,6 +1151,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 4,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 3.8667078141171993,
           "penalty_skl_per_epoch": 0.0,
@@ -1094,6 +1184,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 3720,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1823058.1849354487,
           "fee_pool_skl_per_epoch": 304.9541312116058,
           "penalty_skl_per_epoch": 0.0,
@@ -1117,6 +1209,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 3712,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1512412.1043381828,
           "fee_pool_skl_per_epoch": 881.2130924621385,
           "penalty_skl_per_epoch": 0.0,
@@ -1140,6 +1234,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 3600,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 863524.2432008877,
           "fee_pool_skl_per_epoch": 2301.9631756097792,
           "penalty_skl_per_epoch": 0.0,
@@ -1163,6 +1259,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 3268,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 339310.80486209685,
           "fee_pool_skl_per_epoch": 3675.810179543455,
           "penalty_skl_per_epoch": 0.0,
@@ -1186,6 +1284,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 2292,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 52386.564910704496,
           "fee_pool_skl_per_epoch": 3842.6607647380515,
           "penalty_skl_per_epoch": 0.0,
@@ -1209,6 +1309,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 1336,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 8086.1997208358825,
           "fee_pool_skl_per_epoch": 2585.4092674087897,
           "penalty_skl_per_epoch": 0.0,
@@ -1232,6 +1334,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 148,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 29.29116776152968,
           "fee_pool_skl_per_epoch": 316.2884194462709,
           "penalty_skl_per_epoch": 0.0,
@@ -1255,6 +1359,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 8,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 17.940875745700154,
           "penalty_skl_per_epoch": 0.0,
@@ -1278,6 +1384,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 12,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 0.0,
           "fee_pool_skl_per_epoch": 24.817326480783866,
           "penalty_skl_per_epoch": 0.0,
@@ -1309,6 +1417,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 81368,
+          "spend_layers": 4,
           "emission_skl_per_epoch": 1198506.5536755521,
           "fee_pool_skl_per_epoch": 527.5724097812405,
           "penalty_skl_per_epoch": 0.0,
@@ -1332,6 +1442,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 74568,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1139916.5402973148,
           "fee_pool_skl_per_epoch": 1497.050510544863,
           "penalty_skl_per_epoch": 0.0,
@@ -1355,6 +1467,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 67056,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 980767.1665738934,
           "fee_pool_skl_per_epoch": 3675.9911732400305,
           "penalty_skl_per_epoch": 0.0,
@@ -1378,6 +1492,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 55616,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 763344.5134382918,
           "fee_pool_skl_per_epoch": 5725.833967786949,
           "penalty_skl_per_epoch": 0.0,
@@ -1401,6 +1517,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 37048,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 462412.88649553264,
           "fee_pool_skl_per_epoch": 6286.0728130455855,
           "penalty_skl_per_epoch": 0.0,
@@ -1424,6 +1542,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 21932,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 280116.8773568361,
           "fee_pool_skl_per_epoch": 4810.48197881328,
           "penalty_skl_per_epoch": 0.0,
@@ -1447,6 +1567,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 5276,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 62268.34119570975,
           "fee_pool_skl_per_epoch": 1424.8487580504566,
           "penalty_skl_per_epoch": 0.0,
@@ -1470,6 +1592,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 724,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 8385.030687938357,
           "fee_pool_skl_per_epoch": 204.50636750019027,
           "penalty_skl_per_epoch": 0.0,
@@ -1493,6 +1617,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 124,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 1450.732516611111,
           "fee_pool_skl_per_epoch": 35.171724805555556,
           "penalty_skl_per_epoch": 0.0,
@@ -1524,6 +1650,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 101908,
+          "spend_layers": 4,
           "emission_skl_per_epoch": 1488863.4414867733,
           "fee_pool_skl_per_epoch": 1239.1331828585614,
           "penalty_skl_per_epoch": 0.0,
@@ -1547,6 +1675,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 93536,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1398444.555109822,
           "fee_pool_skl_per_epoch": 3501.8112357776254,
           "penalty_skl_per_epoch": 0.0,
@@ -1570,6 +1700,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 84256,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1158807.5452677147,
           "fee_pool_skl_per_epoch": 8465.180025619025,
           "penalty_skl_per_epoch": 0.0,
@@ -1593,6 +1725,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 69436,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 847138.9466789358,
           "fee_pool_skl_per_epoch": 12755.751607925418,
           "penalty_skl_per_epoch": 0.0,
@@ -1616,6 +1750,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 4656,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 452711.17973117443,
           "fee_pool_skl_per_epoch": 3049.5022685492013,
           "penalty_skl_per_epoch": 0.0,
@@ -1639,6 +1775,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 2544,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 241955.8702152935,
           "fee_pool_skl_per_epoch": 2070.281113019368,
           "penalty_skl_per_epoch": 0.0,
@@ -1662,6 +1800,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 424,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 36938.506840156275,
           "fee_pool_skl_per_epoch": 411.4443913274353,
           "penalty_skl_per_epoch": 0.0,
@@ -1685,6 +1825,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 32,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 3013.9546335141176,
           "fee_pool_skl_per_epoch": 33.49163280669711,
           "penalty_skl_per_epoch": 0.0,
@@ -1708,6 +1850,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 8,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 900.0,
           "fee_pool_skl_per_epoch": 7.6432110695586,
           "penalty_skl_per_epoch": 0.0,
@@ -1739,6 +1883,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 81368,
+          "spend_layers": 4,
           "emission_skl_per_epoch": 1198506.5536755521,
           "fee_pool_skl_per_epoch": 527.5724097812405,
           "penalty_skl_per_epoch": 0.0,
@@ -1762,6 +1908,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 74568,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1139916.5402973148,
           "fee_pool_skl_per_epoch": 1497.050510544863,
           "penalty_skl_per_epoch": 0.0,
@@ -1785,6 +1933,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 67056,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 980767.1665738934,
           "fee_pool_skl_per_epoch": 3675.9911732400305,
           "penalty_skl_per_epoch": 0.0,
@@ -1808,6 +1958,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 55616,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 763344.5134382918,
           "fee_pool_skl_per_epoch": 5725.833967786949,
           "penalty_skl_per_epoch": 0.0,
@@ -1831,6 +1983,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 37048,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 462412.88649553264,
           "fee_pool_skl_per_epoch": 6286.0728130455855,
           "penalty_skl_per_epoch": 0.0,
@@ -1854,6 +2008,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 21932,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 280116.8773568361,
           "fee_pool_skl_per_epoch": 4810.48197881328,
           "penalty_skl_per_epoch": 0.0,
@@ -1877,6 +2033,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 5276,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 62268.34119570975,
           "fee_pool_skl_per_epoch": 1424.8487580504566,
           "penalty_skl_per_epoch": 0.0,
@@ -1900,6 +2058,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 724,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 8385.030687938357,
           "fee_pool_skl_per_epoch": 204.50636750019027,
           "penalty_skl_per_epoch": 0.0,
@@ -1923,6 +2083,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 124,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 1450.732516611111,
           "fee_pool_skl_per_epoch": 35.171724805555556,
           "penalty_skl_per_epoch": 0.0,
@@ -1954,6 +2116,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 2836,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1491454.900076795,
           "fee_pool_skl_per_epoch": 78.10422374444445,
           "penalty_skl_per_epoch": 0.0,
@@ -1977,6 +2141,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 2608,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1396488.2330054084,
           "fee_pool_skl_per_epoch": 222.4385998361111,
           "penalty_skl_per_epoch": 0.0,
@@ -2000,6 +2166,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 2416,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1157021.402110884,
           "fee_pool_skl_per_epoch": 549.7683698521689,
           "penalty_skl_per_epoch": 0.0,
@@ -2023,6 +2191,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 2128,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 847072.4558852332,
           "fee_pool_skl_per_epoch": 834.3670525579909,
           "penalty_skl_per_epoch": 0.0,
@@ -2046,6 +2216,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 1316,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 453208.5352449534,
           "fee_pool_skl_per_epoch": 877.9182345659817,
           "penalty_skl_per_epoch": 0.0,
@@ -2069,6 +2241,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 744,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 242165.6228953146,
           "fee_pool_skl_per_epoch": 626.4999701857306,
           "penalty_skl_per_epoch": 0.0,
@@ -2092,6 +2266,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 128,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 37005.53035587614,
           "fee_pool_skl_per_epoch": 124.24815788710046,
           "penalty_skl_per_epoch": 0.0,
@@ -2115,6 +2291,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 8,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 3017.5027111149166,
           "fee_pool_skl_per_epoch": 8.098861560768645,
           "penalty_skl_per_epoch": 0.0,
@@ -2138,6 +2316,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 4,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 899.9934913687595,
           "fee_pool_skl_per_epoch": 3.8641534039193304,
           "penalty_skl_per_epoch": 0.0,
@@ -2169,6 +2349,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 2768,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1488862.7404471799,
           "fee_pool_skl_per_epoch": 77.72944302671233,
           "penalty_skl_per_epoch": 0.0,
@@ -2192,6 +2374,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 2680,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1398442.3035968132,
           "fee_pool_skl_per_epoch": 222.5507185075723,
           "penalty_skl_per_epoch": 0.0,
@@ -2215,6 +2399,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 2412,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1158805.910456128,
           "fee_pool_skl_per_epoch": 550.8290148627092,
           "penalty_skl_per_epoch": 0.0,
@@ -2238,6 +2424,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 1988,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 847138.2400866152,
           "fee_pool_skl_per_epoch": 833.3317945996955,
           "penalty_skl_per_epoch": 0.0,
@@ -2261,6 +2449,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 1268,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 452732.7216921688,
           "fee_pool_skl_per_epoch": 875.6049086303274,
           "penalty_skl_per_epoch": 0.0,
@@ -2284,6 +2474,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 756,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 241950.62161275122,
           "fee_pool_skl_per_epoch": 624.593621315449,
           "penalty_skl_per_epoch": 0.0,
@@ -2307,6 +2499,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 128,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 36931.14910744966,
           "fee_pool_skl_per_epoch": 123.48131808443684,
           "penalty_skl_per_epoch": 0.0,
@@ -2330,6 +2524,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 8,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 3012.660383731278,
           "fee_pool_skl_per_epoch": 7.676271774923897,
           "penalty_skl_per_epoch": 0.0,
@@ -2353,6 +2549,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 4,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 899.9934913687595,
           "fee_pool_skl_per_epoch": 3.8670547581811268,
           "penalty_skl_per_epoch": 0.0,
@@ -2384,6 +2582,8 @@
       "snapshots": [
         {
           "year": 1,
+          "standard_rate_atomic": 3656,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1917631.111902596,
           "fee_pool_skl_per_epoch": 301.3958589730593,
           "penalty_skl_per_epoch": 0.0,
@@ -2407,6 +2607,8 @@
         },
         {
           "year": 2,
+          "standard_rate_atomic": 3592,
+          "spend_layers": 5,
           "emission_skl_per_epoch": 1767632.2783643096,
           "fee_pool_skl_per_epoch": 858.5095401041095,
           "penalty_skl_per_epoch": 0.0,
@@ -2430,6 +2632,8 @@
         },
         {
           "year": 5,
+          "standard_rate_atomic": 3356,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 1384420.9418087215,
           "fee_pool_skl_per_epoch": 2158.1606102910196,
           "penalty_skl_per_epoch": 0.0,
@@ -2453,6 +2657,8 @@
         },
         {
           "year": 10,
+          "standard_rate_atomic": 2932,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 921281.2662400664,
           "fee_pool_skl_per_epoch": 3306.957150015259,
           "penalty_skl_per_epoch": 0.0,
@@ -2476,6 +2682,8 @@
         },
         {
           "year": 20,
+          "standard_rate_atomic": 1984,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 407988.08063266485,
           "fee_pool_skl_per_epoch": 3331.137122917656,
           "penalty_skl_per_epoch": 0.0,
@@ -2499,6 +2707,8 @@
         },
         {
           "year": 30,
+          "standard_rate_atomic": 1144,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 180676.94611772502,
           "fee_pool_skl_per_epoch": 2213.791714193569,
           "penalty_skl_per_epoch": 0.0,
@@ -2522,6 +2732,8 @@
         },
         {
           "year": 60,
+          "standard_rate_atomic": 124,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 15691.64923820548,
           "fee_pool_skl_per_epoch": 268.4464582862633,
           "penalty_skl_per_epoch": 0.0,
@@ -2545,6 +2757,8 @@
         },
         {
           "year": 100,
+          "standard_rate_atomic": 8,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 899.9750147870243,
           "fee_pool_skl_per_epoch": 16.633586095776256,
           "penalty_skl_per_epoch": 0.0,
@@ -2568,6 +2782,8 @@
         },
         {
           "year": 135,
+          "standard_rate_atomic": 8,
+          "spend_layers": 6,
           "emission_skl_per_epoch": 899.9751375429224,
           "fee_pool_skl_per_epoch": 16.631568210007607,
           "penalty_skl_per_epoch": 0.0,
