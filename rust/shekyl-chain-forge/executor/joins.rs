@@ -19,13 +19,17 @@ use shekyl_wire::transaction::COINBASE_RESERVE;
 use shekyl_wire::Transaction;
 
 use super::ballast::no_ballast;
-use super::{Built, BuiltKind, Forge, ForgeFault, Joined, ENDPOINT};
+use super::{Built, BuiltKind, Forge, ForgeFault, JoinSpend, Joined, ENDPOINT};
 
 impl Forge {
     /// [`Action::JoinAll`]: personas `0..personas` join `shards`, from the
     /// first height every held shard is admissible, as many to a block as
     /// fit under the limit in force, ballast filling each to the design
     /// load. Every join lands in one epoch, with the block after the last.
+    ///
+    /// Each join spends a kept coinbase, not a funding output: the pinned
+    /// Chain M, whose prefix a resumed forging reads, is built so
+    /// (`CHAIN_FORGE.md` `CF-R34`).
     ///
     /// [`Action::JoinAll`]: shekyl_chain_forge::Action::JoinAll
     pub(super) async fn join_all(
@@ -93,7 +97,7 @@ impl Forge {
                         shards: closes.clone(),
                         join_epoch,
                         pair,
-                        join_height: connecting,
+                        paid_at: connecting,
                         released: None,
                     },
                 );
@@ -219,7 +223,7 @@ impl Forge {
                 body: body.clone(),
                 connecting,
                 kind: BuiltKind::Join {
-                    coinbase: *coinbase,
+                    spends: JoinSpend::Coinbase(*coinbase),
                     slot: *slot,
                     shards: held.clone(),
                 },

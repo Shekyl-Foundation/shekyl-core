@@ -37,9 +37,9 @@ const BODY_FILL_ROOM: u64 = 20;
 const BODY_FILL_AFTER_CLOSE: u64 = 6;
 /// What the walk's confirm step needs above the floor and the fee, so the
 /// bond post leaves a change output (the walk's `FUNDING_CUSHION`).
-const BODY_FILL_CUSHION: u64 = 12_000_000_000;
+pub(super) const BODY_FILL_CUSHION: u64 = 12_000_000_000;
 /// A weight no bond post reaches: the bound the funding's fee is priced at.
-const BODY_FILL_POST_WEIGHT: u64 = 1 << 20;
+pub(super) const BODY_FILL_POST_WEIGHT: u64 = 1 << 20;
 
 /// The last reorg the plan made.
 #[derive(Clone, Copy, Debug)]
@@ -54,15 +54,6 @@ pub(super) struct LastReorg {
     pub leaves_above_tip: u64,
     /// The rewind left the fork's leaf count, depth and root as they were.
     pub restored: bool,
-}
-
-/// The harness persona's funding output.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct HarnessFunding {
-    /// Its one-time key.
-    pub output_key: [u8; 32],
-    /// The block that listed it.
-    pub paid_at: BlockHeight,
 }
 
 /// The persona a wallet restored from the harness seed derives at slot 0.
@@ -171,7 +162,7 @@ impl Forge {
                 let released = self
                     .personas
                     .values()
-                    .any(|joined| joined.released.is_some_and(|(_, listed)| listed == tip));
+                    .any(|joined| joined.released == Some(tip));
                 if released {
                     Ok(None)
                 } else {
@@ -213,7 +204,7 @@ impl Forge {
                 format!("the proof's depth is {}", prunable.tree_depth),
             ));
         }
-        let reference = shekyl_chain_rules::newest_admissible_reference(tip)
+        let reference = shekyl_harness_spender::wallet_reference(tip)
             .ok_or_else(|| failed(what, "no reference below the tip"))?;
         let depth = self
             .scenario()
@@ -457,7 +448,8 @@ impl Forge {
             self.whole_chain(),
             funding.paid_at,
             &[funding.output_key],
-        );
+        )
+        .anchored_as_a_wallet();
         let persona = harness_persona();
         let amount = spender
             .owned_input(

@@ -393,7 +393,7 @@ impl Forge {
                         shards: closes.clone(),
                         join_epoch,
                         pair: join.pair,
-                        join_height: join.height,
+                        paid_at: join.height,
                         released: None,
                     },
                 );
@@ -470,7 +470,8 @@ impl Forge {
         let network = self.scenario().network_id();
         let wallet = MinerWallet::harness_regtest();
         let owner = Owner::miner(wallet);
-        let spender = Spender::on::<shekyl_harness_spender::Linked<'_>>(network, &[]);
+        let spender =
+            Spender::on::<shekyl_harness_spender::Linked<'_>>(network, &[]).anchored_as_a_wallet();
         let mut ballast = Ballast::started(outputs, spender);
         let mut kept: std::collections::HashMap<[u8; 32], u64> = std::collections::HashMap::new();
         let mut joins: Vec<WalkedJoin> = Vec::new();

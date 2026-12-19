@@ -140,7 +140,7 @@ pub fn terms(served: &Served) -> ClaimTerms {
 ///
 /// [`ForgeFault`] when `slot` has not joined.
 pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault> {
-    let (served, held, persona_id, join_epoch, pair, join_height) = {
+    let (served, held, persona_id, join_epoch, pair, paid_at) = {
         let joined = forge
             .personas
             .get(&slot)
@@ -151,7 +151,7 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
             joined.persona.id(),
             joined.join_epoch,
             joined.pair,
-            joined.join_height,
+            joined.paid_at,
         )
     };
     let at_pass = BlockHeight::from_raw(forge.schedule.slash_deadline_height(served.to_raw()));
@@ -201,12 +201,8 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
     });
 
     let network = forge.scenario().network_id();
-    let spender = spender_owning_before(
-        network,
-        forge.whole_chain(),
-        join_height,
-        &pair.into_spends(),
-    );
+    let spender = spender_owning_before(network, forge.whole_chain(), paid_at, &pair.into_spends())
+        .anchored_as_a_wallet();
     let index = forge.claims;
     forge.claims += 1;
     let spend = forge.next_spend();
@@ -234,12 +230,14 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
         connecting,
         kind: BuiltKind::Claim {
             slot,
-            join_height,
+            paid_at,
             pair,
         },
     });
     // The claim's two outputs are the persona's pair from here on.
-    forge.personas.get_mut(&slot).expect("checked").pair = pair_paid_by(&claim);
+    let joined = forge.personas.get_mut(&slot).expect("checked");
+    joined.pair = pair_paid_by(&claim);
+    joined.paid_at = connecting;
     let block = forge
         .scenario()
         .mine_admitted(vec![claim])

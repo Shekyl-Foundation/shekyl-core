@@ -35,11 +35,12 @@ mod checks;
 pub mod claim;
 mod joins;
 pub mod measured;
+mod posts;
 pub mod produce;
 mod resume;
 pub mod seeds;
 
-pub use built::{Built, BuiltKind};
+pub use built::{Built, BuiltKind, JoinSpend};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -48,7 +49,6 @@ use std::num::{NonZeroU128, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
 
-use shekyl_archival_retention::archival_params;
 use shekyl_bundle_producer::DrawTarget;
 use shekyl_chain_forge::{
     close_event, sha256_hex, Action, BlocksTxt, Branch, Difference, EpochBlocks, EventRecord,
@@ -61,7 +61,7 @@ use shekyl_chain_ingest::archival_driver::ENDPOINT;
 use shekyl_chain_ingest::chain_drive::{
     block_at, failure_window_epochs, spender_owning_before, Driven,
 };
-use shekyl_chain_ingest::emission_assembly::{pair_paid_by, PersonaPair};
+use shekyl_chain_ingest::emission_assembly::PersonaPair;
 use shekyl_chain_ingest::forged_snapshot::PrefixBlock;
 use shekyl_chain_ingest::metrics::Metrics;
 use shekyl_chain_ingest::pipeline::PipelineConfig;
@@ -81,12 +81,13 @@ use shekyl_chain_rules::{
     CappedEpoch, CenRow, ChainView as _, SettlementEpochBlocks, SettlementSchedule,
 };
 use shekyl_corpus::{CorpusFault, CorpusWriter, CORPUS_FORMAT_VERSION};
-use shekyl_harness_spender::{Linked, MinerWallet, Owner, Persona, PostedBond, Recipient, Spender};
+use shekyl_harness_spender::{Linked, MinerWallet, Owner, Persona, Recipient, Spender};
 use shekyl_network::Network;
 use shekyl_types::archival::SettlementOutcome;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 
-use checks::{harness_persona, HarnessFunding, LastReorg};
+use checks::LastReorg;
+use posts::PersonaFunding;
 use seeds::{PlanDraws, Seeds, Source};
 
 /// The corpus's file name in a forged chain's directory.
@@ -288,12 +289,13 @@ struct Joined {
     /// The closed shards it holds, ascending; none for a complete tree.
     shards: Vec<ClosedShard>,
     join_epoch: SettlementEpoch,
-    /// Its two coins: the outputs of the last transaction that paid it —
-    /// its join, then each claim (SL-D13). The next claim spends both.
+    /// Its two coins: the outputs of the last transaction that paid it, its
+    /// join and then each claim and post (SL-D13). The next spends both.
     pair: PersonaPair,
-    join_height: BlockHeight,
-    /// The output its release paid it, and the block that listed it.
-    released: Option<([u8; 32], BlockHeight)>,
+    /// The block that paid them.
+    paid_at: BlockHeight,
+    /// The block that listed its release.
+    released: Option<BlockHeight>,
 }
 
 impl Joined {
@@ -413,7 +415,9 @@ pub struct Forge {
     /// The last reorg the plan made.
     last_reorg: Option<LastReorg>,
     /// The harness persona's funding output.
-    harness_funding: Option<HarnessFunding>,
+    harness_funding: Option<PersonaFunding>,
+    /// Each funded persona's output, until its join spends it.
+    funded: BTreeMap<u32, PersonaFunding>,
     /// The block before the first admissible join a step mined to.
     join_eve: Option<BlockHeight>,
     closed: Vec<ClosedShard>,
@@ -549,6 +553,7 @@ impl Forge {
             event_at: None,
             last_reorg: None,
             harness_funding: None,
+            funded: BTreeMap::new(),
             join_eve: None,
             closed: started.closed,
             personas: BTreeMap::new(),
@@ -759,7 +764,7 @@ impl Forge {
             .iter()
             .map(|block| Linked::new(&block.block, &block.listed))
             .collect();
-        let mut spender = Spender::on(network, &linked);
+        let mut spender = Spender::on(network, &linked).anchored_as_a_wallet();
         for block in &self.chain {
             spender.push(block);
         }
@@ -917,6 +922,7 @@ impl Forge {
             }
             Action::MineBeforeJoin { shards } => self.mine_before_join(shards).await?,
             Action::FundHarness => self.fund_harness().await?,
+            Action::Fund { persona, shards } => self.fund(*persona, shards.as_deref()).await?,
             Action::FillBlock { to } => self.fill_block(*to).await?,
             Action::ServeTo {
                 persona,
@@ -950,7 +956,7 @@ impl Forge {
             Action::Slash { persona, shard } => self.slash(*persona, *shard).await?,
             Action::Reinstate { persona } => self.reinstate(*persona).await?,
             Action::Release { persona } => self.release(*persona).await?,
-            Action::Collect { persona } => self.collect(*persona).await?,
+            Action::ExitDrain { persona } => self.exit_drain(*persona).await?,
             Action::SpendDiscarded { shard } => self.spend_discarded(*shard).await?,
             Action::FanOut { outputs } => closes = self.fan_out(*outputs).await?,
             Action::Ballast { shards } => closes = self.ballast_to(*shards).await?,
@@ -1090,53 +1096,6 @@ impl Forge {
         Ok(())
     }
 
-    /// [`Action::FundHarness`].
-    async fn fund_harness(&mut self) -> Result<(), ForgeFault> {
-        if self.harness_funding.is_some() {
-            return Err(ForgeFault::Plan(
-                "the harness persona is funded once: its bond post consumes every funding output"
-                    .into(),
-            ));
-        }
-        let connecting = self.connecting();
-        let coinbase = self.reserve(connecting)?;
-        let spend = self.next_spend();
-        let seeds = self.seeds.spend(spend);
-        let rate = self.scenario().connecting_default_rate().await;
-        let spender = self.spender();
-        let wallet = self.scenario().wallet();
-        let harness = harness_persona();
-        let recipient = Recipient::persona(harness.keys());
-        let sized =
-            spender.spend_coinbase_to(wallet, coinbase, connecting, SIZING_FEE, None, &recipient);
-        let body = spender.drawing(seeds).spend_coinbase_to(
-            wallet,
-            coinbase,
-            connecting,
-            fee_at(&sized, rate),
-            None,
-            &recipient,
-        );
-        assert_priced(&body, &sized, rate);
-        let output_key = body.prefix.outputs[0].key;
-        self.built.push(Built {
-            body: body.clone(),
-            connecting,
-            kind: BuiltKind::Funding { coinbase },
-        });
-        let block = self
-            .scenario()
-            .mine_admitted(vec![body])
-            .await
-            .unwrap_or_else(|fault| panic!("the harness funding connects: {fault}"));
-        self.chain.push(block);
-        self.harness_funding = Some(HarnessFunding {
-            output_key,
-            paid_at: connecting,
-        });
-        Ok(())
-    }
-
     /// [`Action::FillBlock`]: real spends of kept coinbases, as many as
     /// reach the weight `to` names over the median the tip was judged at.
     /// The block's own verdict then holds the count to it.
@@ -1269,7 +1228,7 @@ impl Forge {
         filled.closed
     }
 
-    /// Persona `slot` joins `shards`, funded by a kept coinbase.
+    /// Persona `slot` joins `shards`, from the output its fund step paid.
     async fn join(&mut self, slot: u32, shards: &[u64]) -> Result<(), ForgeFault> {
         let closes: Vec<ClosedShard> = shards
             .iter()
@@ -1281,12 +1240,15 @@ impl Forge {
                     .ok_or_else(|| ForgeFault::Plan(format!("shard {id} is not closed")))
             })
             .collect::<Result<_, _>>()?;
-        // Admissible once every held shard is: the latest of their heights.
+        // Admissible once every held shard is and the funding is spendable:
+        // the latest of their heights.
+        let spendable = self.funding_of(slot)?.paid_at + BlockCount::from_raw(maturity());
         let admissible = closes
             .iter()
             .map(|close| first_admissible_compact_join(&self.rules, *close))
             .max()
-            .ok_or_else(|| ForgeFault::Plan("a compact join holds a closed shard".into()))?;
+            .ok_or_else(|| ForgeFault::Plan("a compact join holds a closed shard".into()))?
+            .max(spendable);
         // The join and the block after it sit in one epoch, neither a close.
         let join_height = inside_one_epoch_of(self.schedule, admissible, 1);
         self.post_join(slot, shard_set(shards.to_vec()), closes, join_height)
@@ -1296,13 +1258,14 @@ impl Forge {
     /// Persona `slot` joins as a complete tree at the next height that
     /// sits, with the block after it, inside one epoch.
     async fn join_tree(&mut self, slot: u32) -> Result<(), ForgeFault> {
-        let join_height = inside_one_epoch_of(self.schedule, self.connecting(), 1);
+        let spendable = self.funding_of(slot)?.paid_at + BlockCount::from_raw(maturity());
+        let join_height = inside_one_epoch_of(self.schedule, self.connecting().max(spendable), 1);
         self.post_join(slot, complete_tree(), Vec::new(), join_height)
             .await
     }
 
-    /// The join block: persona `slot` funded by a kept coinbase whose spend
-    /// carries its join of `holdings`, at `join_height`.
+    /// The join block: persona `slot`'s join of `holdings` at `join_height`,
+    /// spending the one output its funding paid.
     async fn post_join(
         &mut self,
         slot: u32,
@@ -1310,6 +1273,7 @@ impl Forge {
         closes: Vec<ClosedShard>,
         join_height: BlockHeight,
     ) -> Result<(), ForgeFault> {
+        let funding = self.funding_of(slot)?;
         let shards: Vec<u64> = closes.iter().map(|close| close.shard.to_raw()).collect();
         let mut chain = std::mem::take(&mut self.chain);
         mine_to(
@@ -1326,56 +1290,29 @@ impl Forge {
         let persona =
             Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot)
                 .with_signing_seed(&self.seeds.persona_signing(slot));
-        let recipient = Recipient::persona(persona.keys());
-        let coinbase = self.reserve(join_height)?;
-        let spend = self.next_spend();
-        let seeds = self.seeds.spend(spend);
-        let rate = self.scenario().connecting_default_rate().await;
-        let spender = self.spender();
-        let wallet = self.scenario().wallet();
-        // The sizing build's post is signed from the OS's randomness, by the
-        // same persona's keys: the seeded persona signs one post, the one
-        // listed (`crate::priced`'s reason).
-        let sizing = Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot);
-        let sized = spender.spend_coinbase_to(
-            wallet,
-            coinbase,
-            join_height,
-            SIZING_FEE,
-            Some(&sizing.join(holdings.clone(), ENDPOINT)),
-            &recipient,
-        );
-        let join = persona.join(holdings, ENDPOINT);
-        let funding = spender.drawing(seeds).spend_coinbase_to(
-            wallet,
-            coinbase,
-            join_height,
-            fee_at(&sized, rate),
-            Some(&join),
-            &recipient,
-        );
-        assert_priced(&funding, &sized, rate);
-        let pair = pair_paid_by(&funding);
-        self.built.push(Built {
-            body: funding.clone(),
-            connecting: join_height,
-            kind: BuiltKind::Join {
-                coinbase,
+        let pair = self
+            .persona_post(
                 slot,
-                shards,
-            },
-        });
-        let block = self
-            .scenario()
-            .mine_admitted(vec![funding])
-            .await
-            .unwrap_or_else(|fault| panic!("the join connects: {fault}"));
+                &persona,
+                (&[funding.output_key], funding.paid_at),
+                BuiltKind::Join {
+                    spends: JoinSpend::Funding {
+                        output_key: funding.output_key,
+                        paid_at: funding.paid_at,
+                    },
+                    slot,
+                    shards,
+                },
+                |persona| persona.join(holdings.clone(), ENDPOINT),
+            )
+            .await?;
+        self.funded.remove(&slot);
+        let block = self.last_mined();
         assert_eq!(block.height, join_height);
         assert!(
             block.judged_by.contains(&CenRow::J15),
             "J15 judged the join"
         );
-        self.chain.push(block);
         let join_epoch = self.schedule.epoch_at(join_height);
         self.personas.insert(
             slot,
@@ -1384,11 +1321,20 @@ impl Forge {
                 shards: closes,
                 join_epoch,
                 pair,
-                join_height,
+                paid_at: join_height,
                 released: None,
             },
         );
         Ok(())
+    }
+
+    /// The output persona `slot`'s join spends.
+    fn funding_of(&self, slot: u32) -> Result<PersonaFunding, ForgeFault> {
+        self.funded.get(&slot).copied().ok_or_else(|| {
+            ForgeFault::Plan(format!(
+                "a fund step for persona {slot} comes before its join"
+            ))
+        })
     }
 
     /// Mine through the first epoch persona `slot` is drawn in, with the
@@ -1511,68 +1457,6 @@ impl Forge {
         )))
     }
 
-    /// A kept coinbase's spend carrying the post `make` builds for persona
-    /// `slot`, in the next block, paying the persona when `pays_persona`.
-    async fn post(
-        &mut self,
-        slot: u32,
-        pays_persona: bool,
-        make: impl for<'p> Fn(&'p Persona) -> PostedBond<'p>,
-    ) -> Result<shekyl_wire::Transaction, ForgeFault> {
-        if !self.personas.contains_key(&slot) {
-            return Err(ForgeFault::Plan(format!("persona {slot} has not joined")));
-        }
-        let connecting = self.connecting();
-        let coinbase = self.reserve(connecting)?;
-        let spend = self.next_spend();
-        let seeds = self.seeds.spend(spend);
-        let rate = self.scenario().connecting_default_rate().await;
-        let spender = self.spender();
-        let body = {
-            let wallet = self.scenario.as_ref().expect("home").wallet();
-            let persona = &self.personas[&slot].persona;
-            let recipient = if pays_persona {
-                Recipient::persona(persona.keys())
-            } else {
-                wallet.recipient().clone()
-            };
-            // The sizing post is signed from the OS's randomness, by the
-            // same persona's keys (`crate::priced`'s reason).
-            let sizing =
-                Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot);
-            let sized = spender.spend_coinbase_to(
-                wallet,
-                coinbase,
-                connecting,
-                SIZING_FEE,
-                Some(&make(&sizing)),
-                &recipient,
-            );
-            let body = spender.drawing(seeds).spend_coinbase_to(
-                wallet,
-                coinbase,
-                connecting,
-                fee_at(&sized, rate),
-                Some(&make(persona)),
-                &recipient,
-            );
-            assert_priced(&body, &sized, rate);
-            body
-        };
-        self.built.push(Built {
-            body: body.clone(),
-            connecting,
-            kind: BuiltKind::Post { coinbase, slot },
-        });
-        let block = self
-            .scenario()
-            .mine_admitted(vec![body.clone()])
-            .await
-            .unwrap_or_else(|fault| panic!("persona {slot}'s post connects: {fault}"));
-        self.chain.push(block);
-        Ok(body)
-    }
-
     /// Persona `id`'s stored bond record, which must exist.
     async fn bond_record(&self, id: PCanonicalId) -> shekyl_types::archival::BondRecord {
         self.scenario
@@ -1582,50 +1466,6 @@ impl Forge {
             .await
             .expect("the store answers")
             .expect("the persona has a record")
-    }
-
-    /// [`Action::Reinstate`].
-    async fn reinstate(&mut self, slot: u32) -> Result<(), ForgeFault> {
-        let joined = self
-            .personas
-            .get(&slot)
-            .ok_or_else(|| ForgeFault::Plan(format!("persona {slot} has not joined")))?;
-        let id = joined.persona.id();
-        let record = self.bond_record(id).await;
-        self.post(slot, false, |persona| persona.reinstate(&record))
-            .await?;
-        Ok(())
-    }
-
-    /// [`Action::Release`].
-    async fn release(&mut self, slot: u32) -> Result<(), ForgeFault> {
-        let last = self
-            .last_served
-            .ok_or_else(|| ForgeFault::Plan("a release follows a served epoch".into()))?;
-        let opens = BlockHeight::from_raw(
-            self.schedule
-                .open_height(last.to_raw() + archival_params().release_cooldown_epochs),
-        );
-        let mut chain = std::mem::take(&mut self.chain);
-        mine_to(self.scenario.as_mut().expect("home"), &mut chain, opens).await;
-        self.chain = chain;
-        self.write_new()?;
-        if self.stopped.is_some() {
-            return Ok(());
-        }
-        let joined = self
-            .personas
-            .get(&slot)
-            .ok_or_else(|| ForgeFault::Plan(format!("persona {slot} has not joined")))?;
-        let id = joined.persona.id();
-        let bonded = self.bond_record(id).await.bonded_total.to_raw();
-        let connecting = self.connecting();
-        let body = self
-            .post(slot, true, |persona| persona.release(bonded))
-            .await?;
-        let paid = body.prefix.outputs[0].key;
-        self.personas.get_mut(&slot).expect("checked").released = Some((paid, connecting));
-        Ok(())
     }
 
     /// One owned output spent in the next block once it is spendable.
@@ -1638,7 +1478,8 @@ impl Forge {
     ) {
         let connecting = self.connecting();
         let network = self.scenario().network_id();
-        let spender = spender_owning_before(network, self.whole_chain(), paid_at, &[output_key]);
+        let spender = spender_owning_before(network, self.whole_chain(), paid_at, &[output_key])
+            .anchored_as_a_wallet();
         let sized = spender.spend_owned(
             vec![spender.owned_input(owner, output_key, connecting)],
             connecting,
@@ -1665,33 +1506,6 @@ impl Forge {
             .await
             .unwrap_or_else(|fault| panic!("the owned spend connects: {fault}"));
         self.chain.push(block);
-    }
-
-    /// [`Action::Collect`].
-    async fn collect(&mut self, slot: u32) -> Result<(), ForgeFault> {
-        let joined = self
-            .personas
-            .get(&slot)
-            .ok_or_else(|| ForgeFault::Plan(format!("persona {slot} has not joined")))?;
-        let (paid, listed) = joined
-            .released
-            .ok_or_else(|| ForgeFault::Plan(format!("persona {slot} has not released")))?;
-        let spendable = listed + BlockCount::from_raw(maturity());
-        let mut chain = std::mem::take(&mut self.chain);
-        mine_to(self.scenario.as_mut().expect("home"), &mut chain, spendable).await;
-        self.chain = chain;
-        self.write_new()?;
-        if self.stopped.is_some() {
-            return Ok(());
-        }
-        // The persona's keys are read through a copy of its master: the
-        // spend borrows the forge mutably while it signs.
-        let persona =
-            Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot);
-        let owner = Owner::persona(persona.keys());
-        let recipient = Recipient::persona(persona.keys());
-        self.spend_output(&owner, paid, listed, &recipient).await;
-        Ok(())
     }
 
     /// [`Action::SpendDiscarded`]: output 0 of the first spend in the block
