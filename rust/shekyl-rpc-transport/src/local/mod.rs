@@ -808,10 +808,12 @@ impl Write for Deadlined {
 /// thread of its own. At the deadline, or when the line is cut, the call
 /// cancels the I/O that thread is blocked in, and again until the thread
 /// reports back (a cancel that lands between two calls cancels nothing),
-/// then joins it: the thread and its connection end with the call.
+/// then joins it: the thread and its connection end with the call. The
+/// thread itself starts no write once the call is stopped ([`Stoppable`]),
+/// so a request it had not begun to send stays unsent.
 #[cfg(windows)]
 fn exchange(
-    mut stream: LocalStream,
+    stream: LocalStream,
     line: &line::Line,
     body: &[u8],
     deadline: Instant,
@@ -825,6 +827,11 @@ fn exchange(
     let body = Zeroizing::new(body.to_vec());
     let (send, receive) = std::sync::mpsc::channel();
     let _under_way = line.open(send.clone()).map_err(hung_up)?;
+    let mut stream = Stoppable {
+        stream,
+        line: line.clone(),
+        deadline,
+    };
     let worker = std::thread::Builder::new()
         .name("shekyl-local-call".to_owned())
         .spawn(move || {
@@ -837,6 +844,8 @@ fn exchange(
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
     let left = deadline.saturating_duration_since(Instant::now());
     let outcome = match receive.recv_timeout(left) {
+        // The thread can see the deadline pass before this wait does.
+        Ok(Event::Reply(Err(_))) if Instant::now() >= deadline => Err(no_reply(within)),
         Ok(Event::Reply(result)) => result.map_err(LocalFault::Unreachable),
         Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => Err(LocalFault::Unreachable(
             "the call's thread ended without a reply".to_owned(),
@@ -867,6 +876,44 @@ fn exchange(
     // The thread has sent its result or ended; joining releases it.
     drop(worker.join());
     outcome
+}
+
+/// A pipe on which no write starts once its call is stopped.
+///
+/// Cancelling I/O reaches only what is in progress, so a stop that lands
+/// before the thread's first write cancels nothing, and the request would go
+/// out for a caller that has gone. A cut Unix socket refuses that write by
+/// itself; here the writer asks first. A read needs no such check: the stop
+/// cancels again until the thread reports back.
+#[cfg(windows)]
+struct Stoppable {
+    stream: LocalStream,
+    line: line::Line,
+    deadline: Instant,
+}
+
+#[cfg(windows)]
+impl Read for Stoppable {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+#[cfg(windows)]
+impl Write for Stoppable {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.line
+            .held()
+            .map_err(|line::Gone| std::io::ErrorKind::ConnectionAborted)?;
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// What a call on a pipe waits for.

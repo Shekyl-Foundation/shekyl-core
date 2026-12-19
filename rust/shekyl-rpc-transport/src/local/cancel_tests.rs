@@ -177,3 +177,49 @@ async fn a_call_cancelled_before_it_is_sent_sends_nothing() {
         .expect("the connection ended");
     assert_eq!(read.unwrap_or(0), 0, "a cancelled call sent its request");
 }
+
+/// **A call stopped with its connection open and its request not begun sends
+/// nothing.** On a pipe the stop finds no I/O to cancel there, so the thread
+/// has to ask before it writes. The stop is the cancel, then the deadline.
+/// Red edit: drop either check in `Stoppable::write`, and the request
+/// arrives.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_call_stopped_before_its_first_write_sends_nothing() {
+    use std::time::Instant;
+
+    for cancelled in [true, false] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let target = target_in(&dir);
+        let mut listener = listen(&target);
+        let mut accepting = std::pin::pin!(accept(&mut listener));
+        let (waiter, line) = line::Line::new();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let stream = target.dial().expect("the dial");
+            let (cut, _cuts) = std::sync::mpsc::channel();
+            let _under_way = line.open(cut).expect("somebody waits");
+            let deadline = if cancelled {
+                drop(waiter);
+                Instant::now() + BOUND
+            } else {
+                Instant::now()
+            };
+            let mut stream = super::Stoppable {
+                stream,
+                line: line.clone(),
+                deadline,
+            };
+            super::post_over(&mut stream, BODY)
+        });
+        let mut connection = tokio::time::timeout(SOON, accepting.as_mut())
+            .await
+            .expect("the dial arrived");
+        let mut got = [0u8; 16];
+        let read = tokio::time::timeout(SOON, connection.read(&mut got))
+            .await
+            .expect("the connection ended");
+        assert_eq!(read.unwrap_or(0), 0, "a stopped call sent its request");
+        let outcome = outcome.await.expect("the task");
+        assert!(outcome.is_err(), "cancelled: {cancelled}");
+    }
+}
