@@ -75,7 +75,7 @@ impl std::fmt::Display for Said {
             Self::OfSource(n) => write!(f, " ({n} more like it since the last such line)"),
             Self::AsOneOfMany(n) => write!(
                 f,
-                " ({n} more like it, from several addresses, since the last such line)"
+                " ({n} more like it, from several senders, since the last such line)"
             ),
         }
     }
@@ -117,8 +117,8 @@ impl Repeats {
             return place.turn(now).map(Said::OfSource);
         }
         if places.of_source.len() >= SOURCES {
-            // Only a full set is swept. A count that goes with its place is
-            // of a source that has been quiet since.
+            // Only a full set is swept, and a swept place takes its
+            // unwritten count with it: the source's next line is a first.
             places
                 .of_source
                 .retain(|_, place| now.saturating_duration_since(place.written) < REPEAT_AFTER);

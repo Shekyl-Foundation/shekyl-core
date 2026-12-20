@@ -1273,7 +1273,8 @@ below are limited: a message 1 not accepted, a busy answer, a deadline
 passed, and a request past the ceiling. The first from an address (for the
 last, from a client) is written at once. Later ones within a minute are
 counted, and the next line after that says how many. The node remembers 64
-such places; past them, the rest share one line a minute for each kind
+such places. When all are taken, one older than a minute is given up, its
+count with it; with none that old, the rest share one line a minute for each kind
 (`rust/shekyl-daemon-rpc` `channel/repeats.rs`). Over Tor every address is
 the local proxy's.
 
