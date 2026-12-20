@@ -1748,7 +1748,7 @@ branch (`blockchain.cpp:3801-4110`). The semantic battery is already Rust
 | --- | --- | --- | --- |
 | EV1 | `pqc_auths == vin` count; `pseudoOuts == ToKey subset`; `outPk == vout` | `tx_verification_utils.cpp` emission branch; `blockchain.cpp:3893` | **A** — `shekyl-wire` `validate()` couplings (every shape) |
 | EV2 | Loud vout amount sum does not overflow | same branch → `shekyl_checked_sum_amounts` | **A** — wire `check_money_overflow` parity sum |
-| EV3 | `total_reward > 0` (Σ loud vouts non-zero) | same branch | **A** — engine static (Phase A, emission kind) |
+| EV3 | One loud vout, so `total_reward > 0`; two outputs, two spends (SL-D13, `CEN-H22`) | same branch | **A** — engine static (Phase A, emission kind) |
 | EV4 | CT semantics: canonical Bp+ layout; balance `Σ pseudoOuts + total_reward = Σ out_masks + fee` (mint rides the debit slot); Bp+ verify | `verCtSemanticsEmission` → `verArchivalCtBalanceAndRange` | **C** — native `verify_bond_post_ct_balance` with `BondTerm::Debit(total_reward)` + the shared Bp+ leg |
 | E1 | Vin `canonical_bytes` parse → (`P_canonical_id`, claimed epochs, `1..=MAX`) | `blockchain.cpp:3812` → `shekyl_archival_emission_vin_extract` (deleted, `DEL-008`) | **C** — native `emission_wire` decode; Phase A pre-parses for the probe key (parse failure → `Malformed`) |
 | E2 | Emission slot's `pqc_auths` pubkey derives the vin's `P_canonical_id` | `:3830-3845` | **A** — structural cross-field (BP2/BP5 analogue, same canonical-id function); `Malformed` |

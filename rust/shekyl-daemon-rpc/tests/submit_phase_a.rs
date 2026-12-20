@@ -412,6 +412,66 @@ fn an_emission_claim_spends_exactly_the_personas_two_coins() {
     }
 }
 
+/// `tx`, of two outputs, with its last one once more in every per-output
+/// field and a range proof of the length three need.
+fn with_another_output(mut tx: Transaction) -> Transaction {
+    let last = tx.prefix.outputs.last().expect("an output").clone();
+    tx.prefix.outputs.push(last);
+    tx.prefix.extra = submit_fixtures::conforming_pqc_extra(tx.prefix.outputs.len());
+    if let Ct::Fcmp { base, prunable, .. } = &mut tx.ct {
+        base.enc_amounts
+            .push(*base.enc_amounts.last().expect("an amount"));
+        base.enc_labels
+            .push(*base.enc_labels.last().expect("a label"));
+        base.commitments
+            .push(*base.commitments.last().expect("a commitment"));
+        for proof in prunable.iter_mut().flat_map(|p| &mut p.bulletproofs) {
+            proof.l.push(proof.l[0]);
+            proof.r.push(proof.r[0]);
+        }
+    }
+    tx
+}
+
+#[test]
+fn a_persona_transaction_has_its_fixed_outputs() {
+    // SL-D13's shapes, refused here from the constants CEN-H21 and CEN-H22
+    // judge: a claim and a bond post issue two outputs, and one of a
+    // claim's is loud.
+    let reason = reject_reason(&tx_bytes(&with_another_output(emission_tx(1_000))));
+    assert!(
+        reason.contains("emission claim has 3 outputs, not 2"),
+        "unexpected reason: {reason}"
+    );
+    let mut two_loud = emission_tx(1_000);
+    for output in &mut two_loud.prefix.outputs {
+        output.amount = 7;
+    }
+    let reason = reject_reason(&tx_bytes(&two_loud));
+    assert!(
+        reason.contains("2 loud reward vouts, not 1"),
+        "unexpected reason: {reason}"
+    );
+    let reason = reject_reason(&tx_bytes(&with_another_output(bond_post_tx(1, 1))));
+    assert!(
+        reason.contains("bond-post has 3 outputs, not 2"),
+        "unexpected reason: {reason}"
+    );
+    let mut release = bond_post_tx(1, 1);
+    for input in &mut release.prefix.inputs {
+        if let Input::BondPost(post) = input {
+            post.kind = BondPostKind::Other(shekyl_archival_retention::BondPostKind::Release as u8);
+            post.bond_credit = 0;
+            post.bond_debit = post.bonded_total_atomic;
+        }
+    }
+    let reason = reject_reason(&tx_bytes(&release));
+    assert!(
+        reason.contains("release spends 1 txin_to_key inputs, not the persona's 2"),
+        "unexpected reason: {reason}"
+    );
+}
+
 #[test]
 fn an_emission_claim_carries_a_proof_over_its_spends() {
     // Spending-shaped like every other kind: spends with an empty FCMP++

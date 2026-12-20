@@ -24,7 +24,9 @@
 
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use curve25519_dalek::traits::IsIdentity;
-use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
+use shekyl_archival_retention::persona_shape::{
+    CLAIM_PUBLIC_OUTPUTS, PERSONA_OUTPUTS, PERSONA_SPENDS,
+};
 use shekyl_archival_retention::{
     p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
     BondPostKind as RetentionBondPostKind,
@@ -345,13 +347,19 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
              {PERSONA_SPENDS}"
         )));
     }
+    let n_outputs = tx.prefix.outputs.len();
+    if kind == SubmitTxKind::Emission && n_outputs != PERSONA_OUTPUTS {
+        return Err(PhaseAReject::new(format!(
+            "emission claim has {n_outputs} outputs, not {PERSONA_OUTPUTS}"
+        )));
+    }
 
     // Emission statics (§8.7.2). E1: the opaque vin must decode and
     // validate under the canonical `emission_wire` codec — the same reader
     // the deleted C++ oracle reached through `shekyl_archival_retention`'s emission-vin parse (`DEL-008`)
     // — parsed once here and carried on the submission. EV3: the loud
-    // reward vout sum must be non-zero (wire validate() already pinned it
-    // overflow-free).
+    // reward is one vout with a public amount (SL-D13, `CEN-H22`)
+    // beside the confidential change.
     let emission_vin = if kind == SubmitTxKind::Emission {
         let Some(bytes) = tx.prefix.inputs.iter().find_map(|input| match input {
             Input::ArchivalRewardEmission { canonical_bytes } => Some(canonical_bytes),
@@ -376,17 +384,11 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
         }
         vin.validate()
             .map_err(|e| PhaseAReject::new(format!("emission vin validation failed: {e:?}")))?;
-        if tx
-            .prefix
-            .outputs
-            .iter()
-            .map(|o| u128::from(o.amount))
-            .sum::<u128>()
-            == 0
-        {
-            return Err(PhaseAReject::new(
-                "emission tx must carry a non-zero loud reward vout sum",
-            ));
+        let loud = tx.prefix.outputs.iter().filter(|o| o.amount != 0).count();
+        if loud != CLAIM_PUBLIC_OUTPUTS {
+            return Err(PhaseAReject::new(format!(
+                "emission claim carries {loud} loud reward vouts, not {CLAIM_PUBLIC_OUTPUTS}"
+            )));
         }
         Some(Box::new(vin))
     } else {
@@ -455,6 +457,19 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
             return Err(PhaseAReject::new(
                 "bond-post: Reinstate has no submit path (rule-21)",
             ));
+        }
+        // The fixed shapes `CEN-H21` judges (SL-D13): a post and a release
+        // issue two outputs, and a release spends the persona's two coins.
+        if n_outputs != PERSONA_OUTPUTS {
+            return Err(PhaseAReject::new(format!(
+                "bond-post has {n_outputs} outputs, not {PERSONA_OUTPUTS}"
+            )));
+        }
+        let release = matches!(&bond.kind, BondPostKind::Other(_));
+        if release && n_to_key != PERSONA_SPENDS {
+            return Err(PhaseAReject::new(format!(
+                "release spends {n_to_key} txin_to_key inputs, not the persona's {PERSONA_SPENDS}"
+            )));
         }
     }
 
