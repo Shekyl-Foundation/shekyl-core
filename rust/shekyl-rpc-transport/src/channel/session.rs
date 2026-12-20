@@ -175,8 +175,8 @@ where
 
 /// `response`, or `None` once the task driving the connection has ended,
 /// when no response can come. hyper can report a connection ready as it
-/// shuts down, and a request sent in that moment is then never answered: the
-/// call would wait out its own bound, and one with none would never end. A
+/// shuts down, and a request sent in that moment is then never answered: on
+/// a session idle for up to an hour, the call would wait that long. A
 /// response already here is taken first, so a delivered answer is not lost
 /// to a connection that ends in the same poll.
 async fn unless_ended<F: Future>(response: F, end: &ConnectionEnd) -> Option<F::Output> {
@@ -211,10 +211,8 @@ impl Session {
     /// its request as the record. A caller that parks the session sends
     /// one first, with [`Self::confirm`].
     ///
-    /// `idle` is how long the session may go with no exchange under way
-    /// before the stream closes it; `None` keeps the stream's own limit. It
-    /// never ends a wait for an answer: the caller bounds that
-    /// (`RecordStream::await_answers`).
+    /// `idle` is how long the session may wait between records before the
+    /// stream closes it; `None` keeps the stream's own limit.
     ///
     /// # Errors
     ///

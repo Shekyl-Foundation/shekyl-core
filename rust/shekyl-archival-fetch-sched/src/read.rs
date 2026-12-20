@@ -35,7 +35,7 @@ use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, PassStream, CHALLENGE_READS, PASS_ANCHOR_DEPTH_BLOCKS,
 };
 use shekyl_p_fetch::{
-    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, TxSink,
+    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, Timeouts, TxSink,
     VerifiedShard,
 };
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
@@ -88,6 +88,16 @@ impl NeedBudget {
     #[must_use]
     pub const fn fetches_per_holder(self) -> u32 {
         self.stall_redials.saturating_add(2)
+    }
+
+    /// The longest a need can fetch for: every holder it allows, every fetch
+    /// each may take, and each of those to its limit under `timeouts`.
+    #[must_use]
+    pub fn ceiling(self, timeouts: &Timeouts) -> Option<Duration> {
+        let fetches = u32::try_from(self.holders.get())
+            .ok()?
+            .checked_mul(self.fetches_per_holder())?;
+        timeouts.fetch_ceiling().checked_mul(fetches)
     }
 }
 

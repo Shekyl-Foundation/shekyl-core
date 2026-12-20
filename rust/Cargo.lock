@@ -4131,6 +4131,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-relay",
+ "shekyl-rpc-stream",
  "shekyl-rpc-types",
  "shekyl-runtime",
  "shekyl-store-codec",

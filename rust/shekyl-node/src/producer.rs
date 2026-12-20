@@ -93,10 +93,18 @@ pub(crate) fn seat(
     ))
 }
 
-/// The budget each `shard_fetch` and `shard_show` fetch runs under. A
-/// caller of `shard_show` waits for all of it, and for the reply
-/// ([`shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT`]).
-pub(crate) const VIEW_BUDGET: NeedBudget = NeedBudget::DEFAULT;
+/// The budget each `shard_fetch` and `shard_show` fetch runs under: two
+/// holders, and a stall moves to the next at once (ruled 2026-12-18).
+///
+/// A caller of `shard_show` waits for all of it, and for the reply
+/// ([`shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT`]), on a channel that
+/// closes after an hour without a record. The scheduler's default, three
+/// holders with a redial each, takes longer than that. A caller refused
+/// here asks again, and its next fetch draws its holders anew.
+pub(crate) const VIEW_BUDGET: NeedBudget = NeedBudget {
+    holders: NonZeroUsize::new(2).expect("two is not zero"),
+    stall_redials: 0,
+};
 
 /// What `shard_fetch` and `shard_show` read: a view desk over the
 /// scheduler, or the Tor-off refusal when there is none (IG-Q90).
