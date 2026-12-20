@@ -212,7 +212,8 @@ pub enum PlanEnding {
     Unfunded,
     /// The signed post reached its end date and no block holds it, so no
     /// block ever can. Its funding is unspent and is drained. Written only
-    /// by [`PendingPostBlock::release_ended`], whose outcome says why.
+    /// by [`PendingPostBlock::release_ended`](super::PendingPostBlock::release_ended),
+    /// whose outcome says why.
     NeverLanded,
 }
 
