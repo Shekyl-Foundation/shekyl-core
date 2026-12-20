@@ -17,7 +17,8 @@ pub struct FetchTimes {
     /// the circuit and the rendezvous with `P`. `None` too when there was
     /// no proxy to dial.
     pub dial: Option<Duration>,
-    /// The request's bytes out, and the response head in.
+    /// The request's bytes out, and the response head in and checked: a
+    /// head that is refused ends the fetch here.
     pub head: Option<Duration>,
     /// The response after its head, to `P`'s close.
     pub body: Option<Duration>,
