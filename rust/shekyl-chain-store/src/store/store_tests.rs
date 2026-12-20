@@ -757,17 +757,53 @@ fn a_new_store_is_readable_by_its_account_alone() {
 }
 
 /// Owner-only is what a creation makes, not what an open requires: a store
-/// other accounts can read opens, and keeps the permissions it had.
-#[cfg(unix)]
+/// other accounts can read opens, and keeps the permissions it had. Red
+/// edit: call `private_file::check_private` on the path in `open_at`, and
+/// the open is refused.
 #[test]
 fn an_existing_store_is_opened_whatever_its_permissions() {
-    use std::os::unix::fs::PermissionsExt;
     let path = tmp("readable");
     drop(ChainStore::create(&path, EPOCH).expect("a new store"));
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let created = access_of(path.path());
+    let_others_read(path.path());
+    let shared = access_of(path.path());
+    assert_ne!(shared, created, "the grant changed the file's access");
+    private_file::check_private(path.path()).expect_err("others can read it");
     drop(open_pinned(path.path()).expect("it opens"));
-    let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
-    assert_eq!(mode & 0o777, 0o644);
+    assert_eq!(access_of(path.path()), shared);
+}
+
+/// Give other accounts read access to `path`.
+#[cfg(unix)]
+fn let_others_read(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+}
+
+/// Give other accounts read access to `path`: Authenticated Users, beside
+/// the entries it has.
+#[cfg(windows)]
+fn let_others_read(path: &std::path::Path) {
+    let granted = std::process::Command::new("icacls")
+        .arg(path)
+        .args(["/grant", "*S-1-5-11:R"])
+        .output()
+        .expect("run icacls");
+    assert!(granted.status.success(), "{granted:?}");
+}
+
+/// Who may do what with `path`: its mode.
+#[cfg(unix)]
+fn access_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path).expect("stat").permissions().mode();
+    mode & 0o777
+}
+
+/// Who may do what with `path`: its owner and access list, as SDDL.
+#[cfg(windows)]
+fn access_of(path: &std::path::Path) -> String {
+    shekyl_win_sec::install::path_sddl(path).expect("its descriptor")
 }
 
 /// Two opens of a path with nothing at it create one store. The creation
