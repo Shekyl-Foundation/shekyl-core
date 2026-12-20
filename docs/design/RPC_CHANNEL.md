@@ -2631,7 +2631,7 @@ the settings are written. The launch-recipe gate holds the macOS files
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
 | RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
-| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and how long a whole submission takes to upload. **Not run**; registered 2026-12-20 with `RT-O38`, and run only once that is ruled | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
+| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Not run**; registered 2026-12-20 with `RT-O38`, and run only once that is ruled | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
 
 ---
 
@@ -3114,8 +3114,13 @@ uses.
    idle it replaces for a wait. The limit starts when the client hands the
    question's last record to its transport, and the node's first interval
    starts only when the whole question has arrived, so the upload comes
-   out of the first `PROGRESS_MISSED`. The largest question is a
-   submission, four largest-class records, about 262 KB.
+   out of the first `PROGRESS_MISSED`. So the first silence is the
+   longest: what is left of the upload, then one `PROGRESS_INTERVAL`, then
+   the first progress record's own trip. A submission is four
+   largest-class records, about 262 KB. An ordinary request has no cap of
+   the channel's own: the channel's router takes a body up to
+   `DEFAULT_BODY_LIMIT`, 10 MiB. The inventory of item 4 also names the
+   largest request each client sends.
 4. **Every call's own limit** (constraint 2). With records arriving, the
    idle no longer ends a wait, so a call with no limit of its own would
    wait for as long as its node lives. The build therefore starts with an
@@ -3166,9 +3171,12 @@ seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
   **RT-P11** (registered here, not run): on an onion leg to the floor
   device, the gaps between records sent every `PROGRESS_INTERVAL` for
   several hours, from several client hosts, and the node's CPU for
-  sending them; and, the other way, how long a whole submission takes to
-  upload, since that time comes out of the first `PROGRESS_MISSED`.
-  `PROGRESS_MISSED` is set from the longest of both.
+  sending them; and the whole first silence, from the request's last
+  record handed to the transport to the first progress record's arrival,
+  for a submission and for the largest ordinary request a client sends.
+  `PROGRESS_MISSED` is the longer of the longest first silence and the
+  longest later gap, plus one `PROGRESS_INTERVAL` as margin. The margin is
+  fixed here, before the run.
 
 **Open question 2: the version bump.** An old client refuses a record it
 does not know, and that ends its session. An old node sends none, and a
