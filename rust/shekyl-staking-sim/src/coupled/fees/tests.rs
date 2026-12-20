@@ -19,7 +19,7 @@ fn online(policy: Policy) -> Arm {
     }
 }
 
-fn steady(n: usize, amount: u64) -> Persona {
+pub(super) fn steady(n: usize, amount: u64) -> Persona {
     Persona {
         key: 2,
         size: 1,
