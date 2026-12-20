@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use super::dispatch::{DispatchError, PendingPostStore, PendingSealStore, TickEvidence};
 pub(crate) use crate::engine::bond_plan::PlanAttempt;
 use crate::engine::bond_plan::{
-    canonical_reference, is_due, past_max_wait, plan_due, FundingPlace, SignSubject,
+    canonical_reference, is_due, landed_funding, past_max_wait, plan_due, FundingPlace, SignSubject,
 };
 
 /// The driver's signing seam: the engine assembles, proves and signs a due
@@ -353,15 +353,8 @@ pub(super) fn plan_pass(
     tip: ChainCount,
     at: BlockHeight,
 ) -> (bool, PlanPass) {
-    let mut landed: BTreeMap<(PSlot, TxHash), Vec<(GlobalOutputIndex, BlockHeight)>> =
-        BTreeMap::new();
-    for (gindex, place) in evidence.funding {
-        landed
-            .entry((place.p_slot, place.tx_hash))
-            .or_default()
-            .push((*gindex, place.height));
-    }
-    let (funding_changed, unfunded) = block.resolve_funding(&landed, fates, at);
+    let (funding_changed, unfunded) =
+        block.resolve_funding(&landed_funding(evidence.funding), fates, at);
     let spent_elsewhere = end_spent_elsewhere(block, evidence, at);
     let dropped = block.drop_retired_plans(evidence.retired);
     let changed = funding_changed || !spent_elsewhere.is_empty() || !dropped.is_empty();

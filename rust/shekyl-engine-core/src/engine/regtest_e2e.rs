@@ -5606,6 +5606,11 @@ async fn stake_persona_and_submit_bond(
     )
     .await;
 
+    // The driver's tick takes up the funding the scan found before it signs:
+    // a plan with none has no due. The sign below skips the driver, so it
+    // takes the funding up first.
+    take_up_plan_funding(&arc, &plan_persona).await;
+
     // Sign the plan as the dispatch driver does at its due block
     // (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), through the production
     // `sign_bond_at_due`, without waiting out the drawn delay: the delay's
@@ -5751,6 +5756,50 @@ async fn mine_until_funding_at_reference(
         refresh(arc).await;
     }
     panic!("the persona's funding did not reach the reference tree in {max_batches} batches");
+}
+
+/// Where each funding output the persona scan has sealed sits.
+async fn sealed_funding(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+) -> std::collections::BTreeMap<shekyl_types::GlobalOutputIndex, super::bond_plan::FundingPlace> {
+    super::pscan::start::load_pscan_state_for_engine(arc.clone())
+        .await
+        .expect("pscan seal")
+        .expect("the persona scan has sealed its state")
+        .funding_outputs()
+        .iter()
+        .map(|record| (record.gindex, super::bond_plan::FundingPlace::from(record)))
+        .collect()
+}
+
+/// Reserve for `persona`'s plan the output its own funding send paid, from
+/// the sealed scan, as the dispatch driver's tick does
+/// (`PendingPostBlock::resolve_funding`). The chain holds the send, so no
+/// send's fate is judged.
+async fn take_up_plan_funding(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: &shekyl_types::PCanonicalId,
+) {
+    let landed = super::bond_plan::landed_funding(&sealed_funding(arc).await);
+    let pending_gate = { arc.read().await.pending_gate.clone() };
+    let reserved = super::pscan::start::pending_post_store_for_engine(arc.clone(), pending_gate)
+        .mutate(|block| {
+            let (changed, ended) = block.resolve_funding(
+                &landed,
+                &std::collections::BTreeMap::new(),
+                shekyl_types::BlockHeight::from_raw(0),
+            );
+            assert!(ended.is_empty(), "no send's fate was judged");
+            let plan = block.plans().iter().find(|p| p.persona == *persona);
+            (changed, plan.map(|p| p.funding_gindexes.len()))
+        })
+        .await
+        .expect("pending-post write");
+    assert_eq!(
+        reserved,
+        Some(1),
+        "the plan reserves the one output its funding send paid"
+    );
 }
 
 /// The count `persona`'s plan is due at, as the dispatch driver computes it
