@@ -121,7 +121,7 @@ impl ShardViewFacts for ShardViewAbsent {
 ///
 /// - [`ShardViewRefusal::Shard`] → `RefusedByMethod`, under the refusal's
 ///   own code: `shard.open`, `shard.unfinal`, `shard.unheld`,
-///   `shard.unavailable` or `shard.tor-off`;
+///   `shard.unavailable`, `shard.tor-off` or `shard.tor-down`;
 /// - [`ShardViewRefusal::Busy`] → `OverResourceBound`, `bound.shard`;
 /// - [`ShardViewRefusal::Fault`] → the facts fault, as every native method
 ///   reports one;
@@ -382,6 +382,7 @@ mod tests {
                 codes::UNAVAILABLE,
             ),
             (ShardRefusal::TorOff, codes::TOR_OFF),
+            (ShardRefusal::TorDown, codes::TOR_DOWN),
         ];
         for (refusal, code) in cases {
             let facts = Scripted(Err(ShardViewRefusal::Shard(refusal.clone())));

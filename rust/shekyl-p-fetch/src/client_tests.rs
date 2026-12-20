@@ -1101,7 +1101,7 @@ async fn every_fetch_reports_the_time_of_each_step_it_reached() {
     let no_route = PFetchClient::with_route(Arc::new(|| None), fast())
         .fetch_timed(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await;
-    assert!(matches!(stall(no_route.outcome), Stall::NoRoute));
+    assert!(matches!(stall(no_route.outcome), Stall::NoRoute(None)));
     let times = no_route.times;
     assert_eq!(
         (times.dial, times.head, times.body),
@@ -1140,7 +1140,14 @@ async fn a_failed_fetch_names_how_it_ended_and_never_the_onion() {
     let out = PFetchClient::with_timeouts(closed, fast())
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await;
-    messages.push(out.expect_err("no proxy").to_string());
+    let no_proxy = out.expect_err("no proxy");
+    // Nobody answered at this node's own Tor: the same as no route, never
+    // this holder's failed dial.
+    assert!(
+        matches!(no_proxy, FetchError::Stall(Stall::NoRoute(Some(_)))),
+        "{no_proxy:?}"
+    );
+    messages.push(no_proxy.to_string());
 
     let onion = endpoint().onion_address();
     let host = onion.as_str();
@@ -1186,7 +1193,10 @@ async fn a_route_read_at_each_fetch_follows_the_route_as_it_moves() {
         .await
         .expect_err("no route");
     assert!(err.retries_same_p(), "nothing was sent: retry the same P");
-    assert!(matches!(err, FetchError::Stall(Stall::NoRoute)), "{err}");
+    assert!(
+        matches!(err, FetchError::Stall(Stall::NoRoute(None))),
+        "{err}"
+    );
     assert_eq!(reached().await, (0, 0), "no route: nothing was sent");
 
     publish(Some(first.proxy));
@@ -1212,7 +1222,10 @@ async fn a_route_read_at_each_fetch_follows_the_route_as_it_moves() {
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await
         .expect_err("the route was withdrawn");
-    assert!(matches!(err, FetchError::Stall(Stall::NoRoute)), "{err}");
+    assert!(
+        matches!(err, FetchError::Stall(Stall::NoRoute(None))),
+        "{err}"
+    );
     assert_eq!(reached().await, (0, 0), "a withdrawn route sends nothing");
 }
 

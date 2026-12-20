@@ -288,7 +288,8 @@ fill reads a shard only if the store lost its body after the gather.
   the shard is open (`shard.open`), closed and not final (`shard.unfinal`),
   final and held by nobody (`shard.unheld`), tried and not served
   (`shard.unavailable`, with the holders, the attempts and each attempt's
-  outcome), the node runs no Tor (`shard.tor-off`), the desk is busy
+  outcome), the node runs no Tor (`shard.tor-off`), its own Tor is down
+  (`shard.tor-down`), the desk is busy
   (`bound.shard`).
 - **No daemon method hands a discarded shard's bodies to the wallet.**
   That method is the handoff's daemon side. `check_p_fetch_dep_cut.py`
@@ -665,7 +666,8 @@ together with SL-D13's retired codes.
   authorization count and segment disagree, the one encoding the rows
   digest cannot see.
 - **Failures.** The plan reads the refusal as SL-D11 does: `shard.unheld`
-  ends it `Unbondable`; `shard.unavailable` and `shard.tor-off` are
+  ends it `Unbondable`; `shard.unavailable`, `shard.tor-off` and
+  `shard.tor-down` (`NodeTorDown`, pending-post schema v20) are
   limited waits; `bound.shard` is a temporary one; `shard.unfinal` and
   `shard.open` are `NodeMismatch`. The three new waits bump the
   pending-post schema to v19. `stake` answers the shard code

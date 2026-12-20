@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_archival_fetch_sched::{
-    challenge_read, BlockSpan, ChallengeDraw, ChallengeReadError, ClosedShard, DiscardTxs,
+    challenge_read, Attempt, BlockSpan, ChallengeDraw, ChallengeReadError, ClosedShard, DiscardTxs,
     FactsFault, FetchError, FetchScheduler, Holder, HolderSource, NeedBudget, PFetchClient,
-    ReadFailure, ShardClose, ShardFacts, ShardFinality, ShardStanding, SuppliedNonce, Timeouts,
-    ViewCaller, ViewDesk, ViewRefusal, VIEW_SLOTS,
+    ReadFailure, ShardClose, ShardFacts, ShardFinality, ShardStanding, Stall, SuppliedNonce,
+    Timeouts, ViewCaller, ViewDesk, ViewRefusal, VIEW_SLOTS,
 };
 use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, verify_receipt_transcript, PassStream,
@@ -27,7 +27,8 @@ use shekyl_archival_retention::{
 };
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_p_loopback::{
-    endpoint_and_client, fetch_target, fixture_body, fixture_expectation, FIXTURE_SHARD_ID,
+    endpoint_and_client, fetch_target, fixture_body, fixture_expectation, spawn_forwarder,
+    FIXTURE_SHARD_ID,
 };
 use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
@@ -259,6 +260,122 @@ async fn a_closed_shard_is_read_from_a_drawn_holder() {
     );
     assert_eq!(read.close.height, BlockHeight::from_raw(CLOSE_HEIGHT));
     assert!((1..=3).contains(&read.holder.to_bytes()[0]));
+}
+
+/// This node's own Tor down is one refusal and no holder's failure: the
+/// need ends before any dial, whatever its budget allows, and the log names
+/// nobody. It is the same with no Tor running and with
+/// one whose address takes no connection, for a drawn read, a view and a
+/// challenge's. Red edit: let the attempt loop count it as a stall.
+#[test]
+fn own_tor_down_is_one_refusal_and_no_holders_failure() {
+    let log = log_capture::log_text(tracing::Level::INFO, || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let s = stack(FIXTURE_SHARD_ID, 3).await;
+            let closed_port = {
+                let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                held.local_addr().unwrap()
+            };
+            let looked_up = Arc::new(AtomicUsize::new(0));
+            for route in [None, Some(closed_port)] {
+                let asked = Arc::clone(&looked_up);
+                let client = PFetchClient::with_route(
+                    Arc::new(move || {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        route
+                    }),
+                    Timeouts::DEFAULT,
+                );
+                let scheduler = Arc::new(FetchScheduler::new(
+                    Arc::clone(&s.facts),
+                    Arc::clone(&s.holders),
+                    client,
+                ));
+                let dials = || looked_up.swap(0, Ordering::SeqCst);
+
+                let read = scheduler
+                    .read(SHARD, Arc::new(DiscardTxs), budget(3, 2))
+                    .await;
+                assert!(matches!(read, Err(ReadFailure::TorDown)), "{read:?}");
+                assert_eq!(dials(), 1, "the need stops at the first");
+
+                let view = ViewDesk::new(Arc::clone(&scheduler), budget(3, 2))
+                    .view(SHARD, ViewCaller::Host)
+                    .await;
+                assert!(matches!(view, Err(ViewRefusal::TorDown)), "{view:?}");
+                assert_eq!(dials(), 1);
+
+                let assigned = s.holders.holders_of(SHARD).unwrap().remove(0);
+                let challenge = scheduler
+                    .read_from_nonce(
+                        &assigned,
+                        SHARD,
+                        SuppliedNonce {
+                            stream: PassStream::Economy,
+                            nonce: [7; 32],
+                        },
+                        Arc::new(DiscardTxs),
+                        budget(3, 2),
+                    )
+                    .await;
+                assert!(
+                    matches!(challenge, Err(ReadFailure::TorDown)),
+                    "{challenge:?}"
+                );
+                assert_eq!(dials(), 1);
+            }
+        });
+    });
+    assert_eq!(log.matches("this node's own Tor").count(), 6, "{log}");
+    assert!(
+        !log.contains("an attempt failed") && !log.contains("holder="),
+        "a holder was blamed for this node's Tor: {log}"
+    );
+}
+
+/// Tor lost while a need runs is one attempt, its last: the holder already
+/// dialled keeps what it answered, and the holders left are not tried.
+/// Red edit: go on to the next holder, or refuse as if nobody was dialled.
+#[tokio::test]
+async fn tor_lost_mid_fetch_is_the_last_attempt_and_the_only_one_of_its_kind() {
+    // Every holder answers 404 while Tor runs; it runs for one dial.
+    let s = stack(FIXTURE_SHARD_ID + 7, 5).await;
+    let proxy = spawn_forwarder(s.endpoint.addr()).await;
+    let looked_up = Arc::new(AtomicUsize::new(0));
+    let asked = Arc::clone(&looked_up);
+    let client = PFetchClient::with_route(
+        Arc::new(move || (asked.fetch_add(1, Ordering::SeqCst) == 0).then_some(proxy)),
+        ephemeral_timeouts(),
+    );
+    let scheduler = FetchScheduler::new(Arc::clone(&s.facts), Arc::clone(&s.holders), client);
+    let err = scheduler
+        .read(SHARD, Arc::new(DiscardTxs), budget(4, 2))
+        .await
+        .unwrap_err();
+    let ReadFailure::Exhausted { attempts } = err else {
+        panic!("expected exhaustion, got {err:?}");
+    };
+    assert!(
+        matches!(
+            attempts.as_slice(),
+            [
+                Attempt {
+                    error: FetchError::Miss,
+                    ..
+                },
+                Attempt {
+                    error: FetchError::Stall(Stall::NoRoute(None)),
+                    ..
+                },
+            ]
+        ),
+        "{attempts:?}"
+    );
+    assert_eq!(looked_up.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

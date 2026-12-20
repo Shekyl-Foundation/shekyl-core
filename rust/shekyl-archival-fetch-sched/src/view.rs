@@ -138,6 +138,10 @@ pub enum ViewRefusal {
     /// dialled.
     #[error("nobody holds shard {shard_id:?}")]
     Unheld { shard_id: ShardId },
+    /// This node's own Tor is down. Nothing was dialled, and it says
+    /// nothing about the shard or its holders.
+    #[error("this node's own Tor is down")]
+    TorDown,
     /// The shard is final, and every holder the budget allowed was tried
     /// and failed. Never empty. The attempts name their personas, so they
     /// are for the log (`SF-D12`); what crosses the wire is each one's
@@ -461,6 +465,7 @@ impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
                 Err(ViewRefusal::Unavailable { shard_id, attempts })
             }
             Err(ReadFailure::NoHolders { shard_id }) => Err(ViewRefusal::Unheld { shard_id }),
+            Err(ReadFailure::TorDown) => Err(ViewRefusal::TorDown),
             Err(ReadFailure::Open {
                 shard_id,
                 open_shard,

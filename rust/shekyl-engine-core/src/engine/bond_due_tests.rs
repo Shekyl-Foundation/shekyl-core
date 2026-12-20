@@ -88,6 +88,10 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
             PlanAttempt::Wait(PlanWait::NodeTorOff),
         ),
         (
+            refused(&ShardRefusal::TorDown),
+            PlanAttempt::Wait(PlanWait::NodeTorDown),
+        ),
+        (
             handoff(
                 ErrorClass::OverResourceBound,
                 Diagnostic::new(codes::BOUND, "one in flight"),
@@ -173,7 +177,7 @@ fn every_fill_failure_maps_to_its_class() {
 
 /// The classes the ruling asked for: only a shard nobody holds ends a plan
 /// at once; a node that disagrees with the scan, a store that cannot write,
-/// a failed fetch and a node without Tor are limited; the rest never limit
+/// a failed fetch and a node whose Tor is off or down are limited; the rest never limit
 /// the wait.
 #[test]
 fn only_limited_reasons_count_toward_the_maximum() {
@@ -189,6 +193,7 @@ fn only_limited_reasons_count_toward_the_maximum() {
         (PlanWait::ShardUnavailable, true),
         (PlanWait::ShardFetchBusy, false),
         (PlanWait::NodeTorOff, true),
+        (PlanWait::NodeTorDown, true),
     ] {
         assert_eq!(wait.is_limited(), limited, "{wait:?}");
     }
