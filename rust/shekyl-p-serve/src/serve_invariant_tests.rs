@@ -586,4 +586,12 @@ async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound(
         bounds_checked > 1,
         "the body outlasts the buffers, or nothing was checked"
     );
+    // The body was closed because it was served, not because it was given up.
+    s.read_to_end(&mut taken).await.expect("read the rest");
+    assert_eq!(
+        taken.len(),
+        bytes_ahead_of_the_body(full_body_bytes()) + full_body_bytes() + RECEIPT_ENVELOPE_LEN,
+        "the whole response arrived"
+    );
+    assert_eq!(ep.served_count(), 1);
 }
