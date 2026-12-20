@@ -69,20 +69,22 @@ pub(super) fn lines(quote: &StakeQuoteResult) -> Vec<String> {
             days_of(quote.cooldown_blocks)
         ),
         format!(
-            "Fees: {} SKL to post the bond, then {} SKL to release it and {} SKL to collect \
-             it when you stop, at today's rate.",
+            "Fees, at today's rate: {} SKL to post the bond, then {} SKL to release it and \
+             {} SKL to collect it when you stop. The stake carries all three, because your \
+             staking balance pays them.",
             money(&quote.post_fee),
             money(&quote.release_fee),
             money(&quote.collect_fee)
         ),
         format!(
             "Sent: {} SKL once those shards are on this computer, plus a privacy amount \
-             between {} and {} SKL and the network fee. The privacy amount is drawn at \
-             random. It stays yours, in your staking balance, as does anything the bond and \
-             the fees do not use.",
+             between {} and {} SKL. Sending it costs {} SKL at today's rate, or more if it \
+             takes several of your coins. The privacy amount is drawn at random. It stays \
+             yours, in your staking balance, as does anything the bond and the fees do not use.",
             money(&quote.amount),
             money(&quote.padding_min),
-            money(&quote.padding_max)
+            money(&quote.padding_max),
+            money(&quote.funding_fee)
         ),
         format!(
             "Your duty: stay online and serve these shards over Tor. A shard that misses {} of \
@@ -145,6 +147,7 @@ mod tests {
                 "post_fee": "20000000",
                 "release_fee": "30000000",
                 "collect_fee": "25000000",
+                "funding_fee": "15000000",
                 "amount": "1600000000",
                 "padding_min": "1",
                 "padding_max": "749999999",
@@ -168,6 +171,8 @@ mod tests {
             "Storage: 0.006 GB for as long as you stake",
             "1.600000000 SKL once those shards are on this computer, plus a privacy amount \
              between 0.000000001 and 0.749999999 SKL",
+            "Fees, at today's rate:",
+            "Sending it costs 0.015000000 SKL at today's rate",
             "stay online and serve these shards over Tor",
             "misses 11 of its last 13 checked epochs",
             "about 0.004000000 SKL an epoch (about 14 days)",

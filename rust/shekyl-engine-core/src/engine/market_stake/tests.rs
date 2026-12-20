@@ -171,7 +171,7 @@ fn the_draw_follows_scarcity_over_priced_rows() {
 fn a_quote_tells_its_lengths_in_blocks() {
     let table = coverage(vec![priced(1, 1), priced(2, 1)], Vec::new());
     let stake = chosen(&named(&[1, 2]), &table).expect("final and priced");
-    let quote = StakeQuote::of(&stake, clock());
+    let quote = StakeQuote::of(&stake, send_fee(), clock());
     let params = archival_params();
     let cover = shekyl_standoff::CoverBounds::of_rung(params.bond_floor_atomic)
         .expect("the bond floor admits a cover");
@@ -214,7 +214,7 @@ fn a_balance_must_cover_the_padding_and_the_fee() {
     assert!(fee > AtomicUnits::ZERO);
     let agreed = stake.amount;
     let required =
-        agreed.to_raw() + StakeQuote::of(&stake, clock()).padding_max.to_raw() + fee.to_raw();
+        agreed.to_raw() + StakeQuote::of(&stake, fee, clock()).padding_max.to_raw() + fee.to_raw();
     let funds = |raw| {
         authorize_stake_funding(
             agreed,
@@ -243,6 +243,33 @@ fn a_balance_must_cover_the_padding_and_the_fee() {
         ),
         Err(StakeError::AmountCannotBond { .. })
     ));
+}
+
+/// The quote names every fee of the stake's life at today's rate (Rick,
+/// 2026-12-19). The bond and the three the staking balance pays are what a
+/// bare list sends; the funding send's own fee is paid beside it. Red edit:
+/// leave one of the three out of the requirement's total.
+#[test]
+fn a_quote_names_every_fee_of_the_stake() {
+    let table = coverage(vec![priced(1, 1)], Vec::new());
+    let stake = chosen(&named(&[1]), &table).expect("final and priced");
+    let quote = StakeQuote::of(&stake, send_fee(), clock());
+    for fee in [
+        quote.post_fee,
+        quote.release_fee,
+        quote.collect_fee,
+        quote.funding_fee,
+    ] {
+        assert!(fee > AtomicUnits::ZERO);
+    }
+    assert_eq!(quote.funding_fee, send_fee());
+    assert_eq!(
+        quote.amount.to_raw(),
+        quote.bond_total.to_raw()
+            + quote.post_fee.to_raw()
+            + quote.release_fee.to_raw()
+            + quote.collect_fee.to_raw(),
+    );
 }
 
 /// A list is taken as given, with no draw: the set is exactly the user's,

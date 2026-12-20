@@ -59,7 +59,12 @@ pub struct StakeQuote {
     /// The fee of collecting the released bond at today's rate, carried so the
     /// bond can come back.
     pub collect_fee: AtomicUnits,
-    /// What is sent to fund the stake, before the padding.
+    /// The least fee of the send that funds the stake, at today's rate: a
+    /// send that spends one coin. It is paid beside [`Self::amount`], and is
+    /// more when the wallet has to spend several coins.
+    pub funding_fee: AtomicUnits,
+    /// What is sent to fund the stake, before the padding: the bond and the
+    /// three fees the staking balance pays, or more.
     pub amount: AtomicUnits,
     /// The least padding that can be added to [`Self::amount`].
     pub padding_min: AtomicUnits,
@@ -92,7 +97,11 @@ impl std::fmt::Debug for StakeQuote {
 impl StakeQuote {
     /// `clock` is the schedule that produced `chosen`. The cooldown and the
     /// epoch length are that same schedule, not a second read of the latch.
-    pub(super) fn of(chosen: &ChosenStake, clock: AdmissionClock) -> Self {
+    pub(super) fn of(
+        chosen: &ChosenStake,
+        funding_fee: AtomicUnits,
+        clock: AdmissionClock,
+    ) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
         let shard_count = u64::try_from(shard_ids.len()).expect("a bond's shard count fits in u64");
         let params = archival_params();
@@ -108,6 +117,7 @@ impl StakeQuote {
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
             collect_fee: chosen.requirement.collect_fee,
+            funding_fee,
             amount: chosen.amount,
             padding_min: AtomicUnits::from_raw(padding.least),
             padding_max: AtomicUnits::from_raw(padding.most),
@@ -156,7 +166,7 @@ impl StakePricer {
 
 /// Whether the owner may fund a stake of `agreed`.
 ///
-/// `agreed` must cover `needed`: the bond, its post and its exit, before the
+/// `agreed` must cover `needed`: the bond and its three fees, before the
 /// padding. The balance must cover `agreed`, the most padding the funding can
 /// draw, and `funding_fee`. The request and the later confirmation both
 /// authorize here, so a short balance is refused while the owner is present.
@@ -196,7 +206,7 @@ pub(crate) struct PreparedStake {
     pub(crate) posture: PlannedPosture,
     /// The stake, before the padding. At least [`Self::needed`].
     pub(crate) amount: AtomicUnits,
-    /// What the set costs before the padding: the bond, its post and its exit.
+    /// What the set costs before the padding: the bond and its three fees.
     pub(crate) needed: AtomicUnits,
     /// The least fee of the send that funds the persona
     /// ([`funding_send_fee`]).
@@ -248,7 +258,7 @@ where
         let clock = AdmissionClock::effective();
         let chosen =
             Self::choose_shards(&daemon, &choice, clock, |holdings| pricer.price(holdings)).await?;
-        Ok(StakeQuote::of(&chosen, clock))
+        Ok(StakeQuote::of(&chosen, pricer.funding_fee()?, clock))
     }
 
     /// What the saved stake of `amount` would commit the user to now, shown
@@ -264,6 +274,7 @@ where
             (g.daemon().clone(), g.curve_tree.clone())
         };
         let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let funding_fee = pricer.funding_fee()?;
         let clock = AdmissionClock::effective();
         let mut quote = match posture {
             PlannedPosture::Market { shard_ids } => {
@@ -274,7 +285,7 @@ where
                 let chosen =
                     Self::choose_shards(&daemon, &named, clock, |holdings| pricer.price(holdings))
                         .await?;
-                StakeQuote::of(&chosen, clock)
+                StakeQuote::of(&chosen, funding_fee, clock)
             }
             PlannedPosture::SupportCompleteTree => {
                 let held = daemon
@@ -297,6 +308,7 @@ where
                             profit: Some(AtomicUnits::ZERO),
                             admissible_from: None,
                         },
+                        funding_fee,
                         clock,
                     )
                 }
