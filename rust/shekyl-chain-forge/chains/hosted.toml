@@ -50,7 +50,9 @@ windows_amd64 = "ec3d19f386d5d2f0892288772d7b242475a05332aafa64b6773378ca771d76d
 # forged transaction pays the standard rung served for its block and
 # passed the daemon's pool; blocks 0 to 927 are the ones pinned at CF-4b's
 # 6bef7f0fbd (run 44932808209, digest sha256:8e9fb90d…e175), and the first
-# moved block is 928, the first spend.
+# moved block is 928, the first spend. Forged before CF-R34: its spends
+# anchor at the newest reference the rules admit. It replays whole under the
+# rules in force and no longer regenerates from its plan.
 [[chain]]
 name = "shard-fill"
 plan = "rust/shekyl-chain-forge/plans/shard-fill.toml"
@@ -114,7 +116,10 @@ sha256 = "224d2db4546dbf396796245a5276e1c112f056e138ba7a5220b56ade582b605c"
 # shekyl-test-chains' publish workflow, run 48408475653, at shekyl-core
 # bb8967f8ff (pull request #1645). 1,129 ledger lines, tip 1,124, 15,280
 # transactions, four controls on branches of their own. Corpus 514,671,626
-# bytes, trace 2,152,229 bytes.
+# bytes, trace 2,152,229 bytes. Forged before CF-R34: its spends anchor at
+# the newest reference the rules admit and its personas join on coinbases.
+# It replays whole under the rules in force and no longer regenerates from
+# its plan.
 [[chain]]
 name = "chain-m"
 plan = "rust/shekyl-chain-forge/plans/chain-m.toml"

@@ -366,9 +366,9 @@
 #                            -29507..-29511 live on `drain`
 #                            (WI-RPC-5); -29513..-29516 live on
 #                            `unstake` (-29517..-29522 and -29528 are
-#                            retired) and -29523..-29527 and -29529 on
-#                            `collect_unstaked` (PR-C; -29513 is shared by
-#                            the exit pair); -29530..-29533 are a staker's
+#                            retired) and -29523..-29527, -29529 and
+#                            -29554 on `collect_unstaked` (PR-C; -29513 is
+#                            shared by the exit pair); -29530..-29533 are a staker's
 #                            open-time refusals; -29534..-29537, -29548
 #                            and -29549 live on
 #                            `get_shard_view` (SV-D) and on `stake`; -29550
@@ -848,7 +848,17 @@ info:
   # STAKE_DAEMON_MISMATCH. shard_alarm's refill value discarded becomes
   # unheld (the node had discarded it and nobody holds it); the next pass
   # asks again, as for failed. api_version stays 1.
-  # 0.45.0 (follows 0.44.0): market staking. `stake` without the
+  #
+  # 0.47.0 (follows 0.44.0): an exit spends the persona's two coins and
+  # returns two (SL-D13), so collect_unstaked spends the whole of what the persona
+  # holds in one pass and SWEPT.remainder is always "0".
+  # -29554 COLLECT_CLAIMS_OWED is new: a claim spends the same two coins, so
+  # the collection waits until the wallet has made the persona's last claims.
+  # -29525 COLLECT_DUST_REMAINDER no longer waits for further value: nothing
+  # more reaches an exited persona, so only a lower fee moves it. A coin
+  # someone else sent to a persona is never collected. api_version stays 1.
+  #
+  # 0.48.0 (follows 0.47.0): market staking. `stake` without the
   # foundation posture chooses shards (MARKET_STAKE_ENTRY.md SL-D9,
   # SL-D10): its `amount` is now optional, beside two new optional fields,
   # `shard` (a list) and `archival_size`, and exactly one way of saying what to
@@ -859,7 +869,7 @@ info:
   # -29505 STAKE_NO_SHARDS_AVAILABLE is retired. `stake` also answers
   # -29534 and -29548 for a shard the caller named that has not closed or
   # is not final, and -29534's data gains shard_id. api_version stays 1.
-  version: 0.45.0
+  version: 0.48.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1320,6 +1330,7 @@ components:
         - -29548   # SHARD_NOT_FINAL
         - -29549   # SHARD_NO_HOLDER
         - -29550   # STAKE_NOTHING_TO_BOND
+        - -29554   # COLLECT_CLAIMS_OWED
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2128,21 +2139,20 @@ components:
                                           confirm and the wallet's own scan
                                           to observe it
           -29524 COLLECT_NOT_SPENDABLE_YET collect_unstaked: the exit is
-                                          observed but nothing in the pool
-                                          is spendable yet (payouts, or the
-                                          last pass's residue, not yet
-                                          mature at the reference height) —
-                                          wait and retry
-          -29525 COLLECT_DUST_REMAINDER   collect_unstaked: the spendable
-                                          residue is too small to move — it
+                                          observed but the persona's coins
+                                          are not spendable yet (not in the
+                                          tree at the reference height, or
+                                          held by a transaction still
+                                          settling) — wait and retry
+          -29525 COLLECT_DUST_REMAINDER   collect_unstaked: what the persona
+                                          holds is too small to move — it
                                           cannot fund the fee plus the
                                           2-atomic-unit minimum the
                                           two-output payment can carry.
                                           The NAMED dust residual:
                                           it stays in the persona's pool
                                           (and holds the funded retirement
-                                          gate) until further value matures
-                                          into the slot or the fee falls.
+                                          gate) until the fee falls.
                                           Scalar-free by the drain path's
                                           contract
           -29526 COLLECT_PASS_IN_FLIGHT   collect_unstaked: one live drain
@@ -2333,6 +2343,12 @@ components:
                                           and the first can be staked on
                                           from block height. Nothing was
                                           written; wait for that block
+          -29554 COLLECT_CLAIMS_OWED      collect_unstaked: the exited
+                                          persona may still be owed a claim,
+                                          and a claim spends the coins the
+                                          collection would. The wallet makes
+                                          the last claims, then returns the
+                                          funds itself; wait and retry
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -4783,13 +4799,13 @@ components:
         Sweep one pass of the released exit collateral to this wallet's
         own principal balance. NO parameters: the persona is
         engine-resolved (first slot with an observed confirmed exit and a
-        nonempty pool), and the pass's payment is an OUTPUT OF SELECTION —
-        `Σ selected − fee`, exactly zero change — because the funded
+        nonempty pool), and the pass's payment is what its two coins hold
+        less the fee, with no change, because the funded
         retirement gate needs the slot at zero and no caller-supplied
         amount can express that (the fee is an internal quote; this is
         the reachability finding recorded in the census above). One pass
-        spends at most the consensus input cap; re-invoke per the
-        remainder. The pin against caller steering is
+        returns everything the persona holds. A coin someone else sent to
+        the persona is not among them and is never spent. The pin against caller steering is
         deny_unknown_fields, as everywhere on this surface.
       properties: {}
 
@@ -4798,8 +4814,8 @@ components:
         Internally tagged (status). A SWEPT reply alone is NOT completion
         — the completion fact is TWO required fields on that arm.
         `remainder` is the SWEPT PERSONA's half: "0" means nothing remains
-        on that persona beyond this pass; nonzero means call again once
-        the residue matures or this pass confirms. `another_pool_remains`
+        on that persona beyond this pass, and one pass spends everything
+        the persona holds, so it is always "0". `another_pool_remains`
         is the LANE's half: true means another exited persona (a
         dust-skipped slot included) still holds an uncollected pool — call
         collect_unstaked again — so a per-persona "0" can never read as
@@ -4828,8 +4844,7 @@ components:
               $ref: "#/components/schemas/AtomicUnits"
               description: >
                 What the swept persona's pool still holds beyond this
-                pass (immature payouts plus mature overflow past the
-                input cap). "0" is THAT PERSONA's completion; see
+                pass: always "0", which is THAT PERSONA's completion; see
                 another_pool_remains for the lane.
             another_pool_remains:
               type: boolean

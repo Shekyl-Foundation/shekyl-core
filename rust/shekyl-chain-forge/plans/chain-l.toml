@@ -40,10 +40,20 @@ event = "first-spend-1in-2out"
 do = "spend"
 inputs = 1
 
-# One funding, paid once: a bond post consumes every funding output.
+# One funding, one output: the walk's bond post spends it and nothing else.
 [[step]]
 event = "wallet-outputs"
 do = "fund-harness"
+
+# The two personas' fundings, long before their joins, as a wallet's is.
+[[step]]
+do = "fund"
+persona = 0
+shards = [0, 1]
+
+[[step]]
+do = "fund"
+persona = 1
 
 [[step]]
 event = "first-spend-8in"
@@ -281,8 +291,8 @@ do = "check"
 what = "unstake"
 
 [[step]]
-event = "first-collect"
-do = "collect"
+event = "first-exit-drain"
+do = "exit-drain"
 persona = 0
 
 [[step]]

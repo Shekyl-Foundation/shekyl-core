@@ -42,6 +42,7 @@ fn step(start: u64, end: u64, deltas: &[(u64, u64)]) -> ScanStepResult {
 fn funding_match(gindex: u64, height: u64) -> FundingOutputMatch {
     FundingOutputMatch {
         p_slot: shekyl_types::PSlot::from_raw(0),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: shekyl_types::GlobalOutputIndex::from_raw(gindex),
         output_key: [0u8; 32],
@@ -513,6 +514,7 @@ fn to_state_then_from_state_round_trips() {
 fn funding_outputs_accumulate_and_round_trip_through_the_seal() {
     let record = FundingOutputMatch {
         p_slot: shekyl_types::PSlot::from_raw(3),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 1,
         gindex: shekyl_types::GlobalOutputIndex::from_raw(42),
         output_key: [0xBB; 32],

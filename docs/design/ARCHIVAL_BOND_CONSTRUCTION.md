@@ -222,7 +222,11 @@ flowchart TD
 - **`shekyl-archival-bond-builder`** (PR 1, new crate): deterministic, no
   async, no actor -- builds the vin + RCT witness. Testable and KAT-able in
   isolation. Depends on `shekyl-archival-retention` (types) and
-  `shekyl-tx-builder` (RCT machinery).
+  `shekyl-tx-builder` (RCT machinery). It also designates a persona's pair
+  (`persona_pair.rs`, 2026-12-19): the two coins its claim, reinstatement,
+  release and exit drain spend, and which of them backs a claim. The wallet,
+  the ingest driver and the chain forge call that one function
+  ([`CHAIN_FORGE.md`](CHAIN_FORGE.md) `CF-R34`).
 - **`shekyl-rct-balance`** (PR 1, new crate): the **single-sourced** consensus
   balance equation and its typed-side cleartext terms (Section 7.2). Depends on
   `shekyl-units` (`AtomicUnits`) + `curve25519-dalek` + `shekyl-generators`;
@@ -427,10 +431,10 @@ carries fee inputs the same way — every bond post pays
 the standard tier's rate on its own weight; there is no fee-less class (gate-4
 §3.2 fee note). Three construction rules, all wallet-side:
 
-1. **Typed `P`-space pool.** Fee/funding-input selection on every `P`-lane
-   constructor draws from a typed source set — the JoinMarket **cover**
-   outputs plus **claim (earnings)** outputs, "cover + earnings, as
-   required". A principal output is unrepresentable in the selector's input
+1. **Typed `P`-space source.** A bond post spends the one output its
+   plan's funding paid; every later transaction of the persona spends its
+   two coins ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13). A
+   principal output is unrepresentable in the selector's input
    type (enforced invariant, not policy). FCMP++ hides the membership either
    way; the type is origin-edge hygiene at the wallet layer, the coin-pool
    sibling of `P`'s dedicated Arti client (§9's transport split).
@@ -461,11 +465,11 @@ the standard tier's rate on its own weight; there is no fee-less class (gate-4
    (earnings accrue; the reserve releases at retirement; the destitute
    corner below). Destitute corner (pool below
    reserve): **SUPERSEDED 2026-12-13 by `SL-D13`**
-   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4). No relaxation
-   of the wallet's `ClaimFeeInputsRequired` refusal is built, and no
-   wallet path builds a claim with no fee inputs. `SL-D13` rules the fee
-   from the mint for every claim, the release's fee from the bond it
-   returns, and no reserve; the rest of this item is swept at that build.
+   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4). `SL-D13` rules
+   the fee from the mint for every claim, the release's fee from the bond
+   it returns, and no reserve. The claim is built that way: it spends the
+   persona's pair and nothing else, so no claim draws on this pool. The
+   rest of this item is swept with the release build.
 3. **No fee knob.** The fee is the standard tier's rate on the
    transaction's own weight at construction time (`P_LANE_TIER`) —
    deterministic given the weight and the daemon's rates, with no

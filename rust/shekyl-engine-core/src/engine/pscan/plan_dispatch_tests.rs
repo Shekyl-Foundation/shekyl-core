@@ -91,10 +91,11 @@ async fn one_per_tick_and_deterministic_ordering() {
 // -- BD-Q3: signing at due, and how a plan ends (ruled 2026-11-26) -------------
 
 /// The funding place of one output at `height` for `slot`: ordinary
-/// maturity, spendable ten blocks on.
+/// maturity, spendable ten blocks on, paid by that slot's own funding send.
 fn place(slot: u8, height: u64) -> FundingPlace {
     FundingPlace {
         p_slot: PSlot::from_raw(u32::from(slot)),
+        tx_hash: send_of(slot),
         height: shekyl_types::BlockHeight::from_raw(height),
         spendable_height: shekyl_types::BlockHeight::from_raw(height + 10),
     }
@@ -366,6 +367,44 @@ async fn a_withdrawn_plan_is_drained_once_and_its_persona_retired() {
         vec![PSlot::from_raw(0xA1)],
         "its slot leaves the live staking record"
     );
+}
+
+/// A coin somebody else sent to a withdrawn plan's persona, before its
+/// funding arrived and left there for good: the drain is owed only for the
+/// plan's own funding, and once that is spent the persona is retired
+/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3). Red edit: judge the slot
+/// drained by any output on it.
+#[tokio::test]
+async fn a_strangers_coin_neither_drains_nor_holds_an_ended_persona() {
+    let (mut driver, store, _broadcast, signer) =
+        driver_with_plans(vec![a_plan(0xA1, 1, 1_000)], vec![]);
+    let stranger = (
+        shekyl_types::GlobalOutputIndex::from_raw(40),
+        FundingPlace {
+            tx_hash: shekyl_types::TxHash::from_bytes([0x57; 32]),
+            ..place(0xA1, 900)
+        },
+    );
+    {
+        let mut guard = store.block.lock().expect("mem store");
+        assert!(matches!(
+            guard
+                .as_mut()
+                .expect("seeded")
+                .withdraw_plan(&persona(0xA1), shekyl_types::BlockHeight::from_raw(1_100)),
+            shekyl_engine_state::Withdrawal::Withdrawn(_)
+        ));
+    }
+    let mut funding = one_output();
+    funding.extend([stranger]);
+    let out = tick_funded(&mut driver, 1_200, &funding, &BTreeSet::new()).await;
+    assert_eq!(signer.drains().len(), 1, "its own funding is owed back");
+    assert!(out.retire.is_empty());
+
+    let left = BTreeMap::from([stranger]);
+    let out = tick_funded(&mut driver, 1_300, &left, &BTreeSet::new()).await;
+    assert_eq!(signer.drains().len(), 1, "nothing more is owed");
+    assert_eq!(out.retire.len(), 1, "the stranger's coin holds nothing");
 }
 
 /// A crash between the ending's save and the drain's send: the next open's

@@ -24,6 +24,7 @@
 
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use curve25519_dalek::traits::IsIdentity;
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
     p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
     BondPostKind as RetentionBondPostKind,
@@ -46,11 +47,10 @@ pub enum SubmitTxKind {
     /// Bond-post: one `bond_post` input plus ≥ 1 `txin_to_key` funding
     /// inputs (spending shape; runs the K battery over the funding inputs).
     BondPost,
-    /// Emission claim: one `reward_emission` input plus ≥ 0 `txin_to_key`
-    /// fee inputs (Q11 — with none, the fee is paid out of the mint).
-    /// Spending-shaped for the reference checks: the membership-only
-    /// backing proof verifies against the reference root even with zero
-    /// fee inputs (§8.7.2 row E3).
+    /// Emission claim: one `reward_emission` input plus the persona's two
+    /// `txin_to_key` spends (`MARKET_STAKE_ENTRY.md` SL-D13; refused here
+    /// and by `CEN-H22` otherwise). Spending-shaped like the other kinds: it
+    /// carries a non-empty FCMP++ proof over its spends.
     Emission,
 }
 
@@ -336,6 +336,15 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
             "bond-post tx requires at least one txin_to_key funding input",
         ));
     }
+    // Emission structural static: the claim's fixed shape
+    // (`MARKET_STAKE_ENTRY.md` SL-D13) spends exactly the persona's two
+    // coins; `CEN-H22` judges the same count from the same constant.
+    if kind == SubmitTxKind::Emission && n_to_key != PERSONA_SPENDS {
+        return Err(PhaseAReject::new(format!(
+            "emission claim spends {n_to_key} txin_to_key inputs, not the persona's \
+             {PERSONA_SPENDS}"
+        )));
+    }
 
     // Emission statics (§8.7.2). E1: the opaque vin must decode and
     // validate under the canonical `emission_wire` codec — the same reader
@@ -388,9 +397,8 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
     // static leg; `blockchain.cpp:3682-3687` and the regular-path
     // equivalent). validate() guarantees `prunable` is present whenever
     // key images exist; emptiness of the proof bytes is the engine's gate.
-    // The emission coupling (§8.7.2 row E11) is two-sided: fee inputs ⇒
-    // non-empty, no fee inputs ⇒ EMPTY (the backing proof lives inside the
-    // vin; `blockchain.cpp:4046-4056`).
+    // An emission claim always spends (SL-D13, the count static above), so
+    // it is spending-shaped too.
     let proof_empty = match &tx.ct {
         Ct::Fcmp {
             prunable: Some(prunable),
@@ -398,24 +406,8 @@ pub fn parse_submission(blob: &[u8]) -> Result<ParsedSubmission, PhaseAReject> {
         } => prunable.fcmp_proof.is_empty(),
         _ => true,
     };
-    match kind {
-        SubmitTxKind::Spend | SubmitTxKind::BondPost => {
-            if proof_empty {
-                return Err(PhaseAReject::new("spending tx has an empty FCMP++ proof"));
-            }
-        }
-        SubmitTxKind::Emission => {
-            if n_to_key > 0 && proof_empty {
-                return Err(PhaseAReject::new(
-                    "emission tx has fee inputs but an empty FCMP++ proof",
-                ));
-            }
-            if n_to_key == 0 && !proof_empty {
-                return Err(PhaseAReject::new(
-                    "emission tx with no fee inputs must not carry an FCMP++ proof",
-                ));
-            }
-        }
+    if proof_empty {
+        return Err(PhaseAReject::new("spending tx has an empty FCMP++ proof"));
     }
 
     // Key-image domain (row M8 thin-port of

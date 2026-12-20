@@ -524,6 +524,53 @@ async fn dispatch_defers_retire_while_the_slot_holds_unspent_funding() {
     assert!(accrual.retired_records().is_empty());
 }
 
+/// A coin somebody else sent does not keep a persona from retiring
+/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3): it is never spent, so a gate
+/// that waited for it would let anybody hold a persona open for the price of
+/// one output. Red edit: take every row of the slot as funded, and the
+/// persona is never retired.
+#[tokio::test]
+async fn a_strangers_coin_does_not_defer_the_retire() {
+    let p = persona(0);
+    let cursor_height = (MAX_CLAIM_AGE_W + 2) * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
+    let mut pending = BTreeMap::new();
+    pending.insert(canonical_id(&p), SettlementEpoch::from_raw(0));
+    let stray = vec![crate::engine::test_support::funding_record(
+        0, // p_slot — the retiring persona's slot
+        7, // gindex
+        5, // height
+        1_000,
+        shekyl_engine_state::pscan_state::MintLineageOutput::ExternalTransfer,
+    )];
+    let mut accrual = PScanAccrual::from_state(&PScanState::new(
+        PScanCursor::at(
+            BlockHeight::from_raw(cursor_height),
+            [0u8; 32],
+            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
+        ),
+        BTreeMap::new(),
+        pending,
+        Vec::new(),
+        stray,
+        Vec::new(),
+        BTreeMap::new(),
+    ));
+    let mut retired = BTreeSet::new();
+    let pruned = dispatch_retires(
+        &spawn_stake(&[0]),
+        &mut accrual,
+        &mut retired,
+        &CancellationToken::new(),
+        ChainCount::from_raw(u64::MAX), // fully corroborating tip
+        PScanConfig::production(),
+    )
+    .await
+    .expect("dispatch");
+    assert!(pruned, "the durable prune fires");
+    assert!(retired.contains(&canonical_id(&p)));
+    assert_eq!(accrual.retired_records().len(), 1);
+}
+
 /// SP-R0 arm #2, DQ-D: a source claiming a LOW tip defers the durable
 /// prune (the token clamp fails to corroborate the expiry) while the
 /// actor wipe still fires on the frontier basis — fail-safe, and the

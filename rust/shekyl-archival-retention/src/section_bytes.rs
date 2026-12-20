@@ -63,7 +63,8 @@ const SUPPORT_COUNT_BYTES: u64 = 4;
 const EPOCHS_PER_SECTION: u64 = 2;
 
 /// A count of drawable pairs or support members above what bonds can lock
-/// under the set's floor ([`ValidArchivalParams::bondable_max`]). A chain
+/// under the set's floor or tree bond ([`ValidArchivalParams::pairs_max`],
+/// [`ValidArchivalParams::support_max`]). A chain
 /// cannot hold it: on the main chain the store's records contradict
 /// consensus, and on a branch the claims do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -78,7 +79,7 @@ impl core::fmt::Display for PastBondable {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "{} is past the {} that bonds can lock at the floor",
+            "{} is past the {} that bonds can lock",
             self.count, self.max
         )
     }
@@ -112,14 +113,13 @@ impl ParamSet for Shipped {
 pub struct DrawablePairs<P: ParamSet = Shipped>(u64, PhantomData<P>);
 
 /// `M`: the support roster's members ([`crate::SupportRoster::members`]),
-/// at most what bonds can lock under `P`: every complete tree locks at
-/// least one floor. Zero when the epoch has no roster.
+/// at most what bonds can lock under `P`: every complete tree locks the
+/// tree bond. Zero when the epoch has no roster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SupportMembers<P: ParamSet = Shipped>(u64, PhantomData<P>);
 
-/// `count`, or [`PastBondable`] above `P`'s bondable maximum.
-const fn bonded<P: ParamSet>(count: u64) -> Result<u64, PastBondable> {
-    let max = P::SET.bondable_max();
+/// `count`, or [`PastBondable`] above `max`.
+const fn bonded(count: u64, max: u64) -> Result<u64, PastBondable> {
     if count > max {
         Err(PastBondable { count, max })
     } else {
@@ -135,9 +135,10 @@ impl<P: ParamSet> DrawablePairs<P> {
     ///
     /// # Errors
     ///
-    /// [`PastBondable`] above `P`'s bondable maximum.
+    /// [`PastBondable`] above `P`'s
+    /// [`pairs_max`](ValidArchivalParams::pairs_max).
     pub const fn new(count: u64) -> Result<Self, PastBondable> {
-        match bonded::<P>(count) {
+        match bonded(count, P::SET.pairs_max()) {
             Ok(count) => Ok(Self(count, PhantomData)),
             Err(past) => Err(past),
         }
@@ -158,9 +159,10 @@ impl<P: ParamSet> SupportMembers<P> {
     ///
     /// # Errors
     ///
-    /// [`PastBondable`] above `P`'s bondable maximum.
+    /// [`PastBondable`] above `P`'s
+    /// [`support_max`](ValidArchivalParams::support_max).
     pub const fn new(count: u64) -> Result<Self, PastBondable> {
-        match bonded::<P>(count) {
+        match bonded(count, P::SET.support_max()) {
             Ok(count) => Ok(Self(count, PhantomData)),
             Err(past) => Err(past),
         }
@@ -336,20 +338,23 @@ const fn bound_wide(references: u128, economy: u128, support: u128) -> (u128, u1
     (reference_bytes, body_bytes)
 }
 
-/// Whether the section bound fits [`SECTION_BYTES_MAX`] at `params`' bondable maximum for
-/// `D` and `M`, at one block an epoch, the shortest schedule a
-/// [`SettlementEpochBlocks`] admits. [`ArchivalParams::validate`] calls it
-/// after it has checked the floor (at least 2), the cap multiple (at most
+/// Whether the section bound fits [`SECTION_BYTES_MAX`] at `params`' bondable maxima,
+/// `D` at the floor's and `M` at the tree bond's, at one block an epoch, the
+/// shortest schedule a [`SettlementEpochBlocks`] admits.
+/// [`ArchivalParams::validate`] calls it after it has checked the floor and
+/// the tree bond (each at least 2), the cap multiple (at most
 /// 1000) and the section multiple (below `W₂`), so every term is inside
 /// `u128`. One bundle's bound is below a section's at the same sizes (one
 /// reference, its economy at most the budget, its support at most `S`), so
 /// this covers both.
 pub(crate) const fn fits_at_bondable_max(params: &ArchivalParams) -> bool {
-    let max = u64::MAX / params.bond_floor_atomic;
+    let pairs = u64::MAX / params.bond_floor_atomic;
+    let members = u64::MAX / params.tree_bond_atomic;
     let Some(one) = SettlementEpochBlocks::new(1) else {
         return false;
     };
-    let (references, budget, support) = section_terms(params, count_cap(params, max, one), max);
+    let (references, budget, support) =
+        section_terms(params, count_cap(params, pairs, one), members);
     let (reference_bytes, body_bytes) = bound_wide(references, budget, support);
     reference_bytes + body_bytes <= SECTION_BYTES_MAX as u128
 }

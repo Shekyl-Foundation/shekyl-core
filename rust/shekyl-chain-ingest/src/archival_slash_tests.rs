@@ -37,6 +37,7 @@
 //! (`cargo test -p shekyl-chain-ingest --features pipeline -- --ignored
 //! the_slash_chain`).
 
+use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
     verify_reinstate_bond_post, HoldingsKind, ARCHIVAL_BOND_FLOOR_ATOMIC, RELEASE_COOLDOWN_EPOCHS,
 };
@@ -47,7 +48,7 @@ use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
 use crate::admitted_draws::{serve_to, DriverWitness};
-use crate::archival_driver::{at_post, record_of, refused_at, ENDPOINT, FEE};
+use crate::archival_driver::{at_post, at_release, record_of, refused_at, ENDPOINT, FEE};
 use crate::chain_drive::{failure_window_epochs, Driven};
 use crate::forged_fill::{self, FIRST_POST_COINBASE};
 use crate::scenario::{FreeHash, Mined, Scenario};
@@ -58,6 +59,13 @@ use crate::scenario_shard::{
 use crate::schedule::ChainRules;
 use shekyl_harness_spender::Spender;
 use shekyl_network::Network;
+
+/// The two coinbases each release rides: a refused one never connects, so the
+/// next spends them again.
+const RELEASE_COINBASES: [BlockHeight; PERSONA_SPENDS] = [
+    BlockHeight::from_raw(FIRST_POST_COINBASE + 2),
+    BlockHeight::from_raw(FIRST_POST_COINBASE + 3),
+];
 
 /// The join this chain is about: two shards, one of them never served.
 struct Joined {
@@ -444,9 +452,9 @@ impl SlashChain {
         }
     }
 
-    /// J18's two belts, then J16's cooldown refusal. Every post rides the
-    /// third post coinbase at the same height; a refused block leaves the chain
-    /// where it was.
+    /// J18's two belts, then J16's cooldown refusal, all at the same height;
+    /// a refused block leaves the chain where it was. The reinstates ride
+    /// the third post coinbase and the release that one and the fourth.
     async fn assert_j18_belts_and_the_early_release(
         &mut self,
         join: &Joined,
@@ -485,8 +493,13 @@ impl SlashChain {
                 current < after_close + RELEASE_COOLDOWN_EPOCHS,
                 "the release lists inside the cooldown ({current} < {after_close} + {RELEASE_COOLDOWN_EPOCHS})"
             );
-            let early_release = riding(
-                join.persona
+            let early_release = spender.spend_coinbases_posting(
+                self.drive.scenario.wallet(),
+                &RELEASE_COINBASES,
+                height,
+                FEE,
+                &join
+                    .persona
                     .release(reinstated.stored.bonded_total.to_raw()),
             );
             (no_open_interval, holdings_changed, early_release)
@@ -504,7 +517,7 @@ impl SlashChain {
         refused_at(
             self.drive.connect(vec![early_release]).await,
             CenRow::J16,
-            at_post(0),
+            at_release(0),
         );
     }
 
@@ -554,17 +567,17 @@ impl SlashChain {
             .persona
             .release(reinstated.stored.bonded_total.to_raw());
         let at_deadline = Spender::on(self.drive.scenario.network_id(), &self.drive.chain)
-            .spend_coinbase_posting(
+            .spend_coinbases_posting(
                 self.drive.scenario.wallet(),
-                BlockHeight::from_raw(FIRST_POST_COINBASE + 2),
+                &RELEASE_COINBASES,
                 BlockHeight::from_raw(boundary),
                 FEE,
-                Some(&full_release),
+                &full_release,
             );
         refused_at(
             self.drive.connect(vec![at_deadline]).await,
             CenRow::J16,
-            at_post(0),
+            at_release(0),
         );
         let settling = self
             .drive
@@ -577,12 +590,12 @@ impl SlashChain {
             "nothing to slash at the anchor's deadline"
         );
         let past_boundary = Spender::on(self.drive.scenario.network_id(), &self.drive.chain)
-            .spend_coinbase_posting(
+            .spend_coinbases_posting(
                 self.drive.scenario.wallet(),
-                BlockHeight::from_raw(FIRST_POST_COINBASE + 2),
+                &RELEASE_COINBASES,
                 BlockHeight::from_raw(boundary + 1),
                 FEE,
-                Some(&full_release),
+                &full_release,
             );
         let released = self
             .drive

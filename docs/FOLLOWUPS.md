@@ -464,11 +464,8 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) (§3 leg 4)
   - Target: pre-genesis
 
-- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward covers its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
+- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward exceeds its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
   - Owner: [`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1 — EUP-5 G (FL-R13's round)
-  - Target: pre-genesis
-
-- **Q11 zero-fee-input emission claim has no settlement evidence** (destitute mint-pays-fee; named blocker: accrual has no claim-match set).
   - Target: pre-genesis
 
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
@@ -492,6 +489,14 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)**
+  - Target: pre-genesis
+
+- **A fully slashed persona has no exit.** SL-D13 rules that a persona whose whole bond was slashed stops its service and then makes the exit drain, with no release. The wallet's exit leg reads the node's `NothingToRelease` as a fault and tries again on every advance (`rust/shekyl-engine-core/src/engine/cadence/release.rs`), and the drain's witness exists only for a confirmed release or an ended plan (`NoExitOwed`, `drain_orchestrator.rs`), so the persona's two coins stay where they are. Found on #1908; older than it. Blocker: SL-D13's deletion of the mid-life drain rewrites that witness and the drain facade, and this is its third case. Falsify by: a test in which a persona slashed to zero stops, posts no release, and its drain pays the principal its two coins.
+  - Owner: the wallet lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, "A fully slashed persona exits with no release")
+  - Target: pre-genesis
+
+- **Reinstatement's shape is not fixed.** SL-D13 fixes the post (two outputs), the claim and the release (two spends, two outputs each), and consensus refuses any other count. A reinstatement is unchanged: its spend and output counts are whatever its builder chose, so one reinstatement can differ from another by shape (Rick, 2026-12-18: "add one open row naming it, rather than an unmarked gap"). Falsify by: a ruling fixing the reinstatement's shape, or one recording that it needs none.
+  - Owner: the archival consensus lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, fixed shapes)
   - Target: pre-genesis
 
 - **Daemon Axum: onion-as-remote-RPC docs + operator story** (added 2026-07-10, epee HTTP listener deletion).
@@ -732,9 +737,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **The wallet-RPC server parses every request into a `serde_json::Value`**
-  - Target: pre-genesis
-
-- **Q11 balance-exclusion KAT — blob-boundary invariant arm** [`EMISSION_CLAIM_BUILDER.md`](./design/EMISSION_CLAIM_BUILDER.md)
   - Target: pre-genesis
 
 - **Raw-import archival/burn bookkeeping parity** (surfaced 2026-07-09,

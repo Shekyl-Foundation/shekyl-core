@@ -89,31 +89,6 @@ fn funding_refusal_detail_is_amount_free() {
         "assemble-path amounts sanitized: {d}"
     );
     assert!(d.contains("bond assembly failed"));
-
-    // The funding-limit refusal: the wallet's record COUNT is P-activity
-    // volume (the redacted class); the public limit survives.
-    let d = super::funding_refusal_detail(&super::BondAssemblyError::TooManyFundingInputs {
-        count: 424_242,
-        max: a_post_funding_limit(),
-    });
-    assert!(!d.contains("424"), "no record count: {d}");
-    assert!(d.contains("fragmented"));
-}
-
-/// A bond post's funding limit, as production derives it: the cheapest
-/// bond's post at the shallowest legal depth. The refusals only carry the
-/// limit, so the tests read it rather than pin a value the wire model owns.
-fn a_post_funding_limit() -> usize {
-    super::bond_funding_limit(
-        shekyl_tx_weight::SpendLayers::SHALLOWEST.get(),
-        shekyl_wire::transaction::BondInputKind::JoinMarket,
-        &shekyl_archival_retention::HoldingsDescriptor {
-            kind: shekyl_archival_retention::HoldingsKind::CompleteTree,
-            shard_ids: shekyl_archival_retention::ShardSet::empty(),
-        },
-    )
-    .expect("the shallowest depth is a spend depth")
-    .get()
 }
 
 use super::*;
@@ -181,30 +156,6 @@ fn lagging_ingest_trips_should_reanchor_loud_resync_disposition() {
         err,
         BondAssemblyError::ReferenceResyncing { detail } if detail.contains("resync")
     ));
-}
-
-/// F-4 companion: orchestrator selects funding only via
-/// [`sweep_funding_outputs`](super::bond_assembly::sweep_funding_outputs).
-#[test]
-fn orchestrator_uses_sweep_as_sole_funding_path() {
-    // The workflow file is production-only since the test suite moved
-    // to this `#[path]` sibling — the old drop-the-trailing-`mod tests`
-    // split (the `wire.rs` tripwire shape) retired with the extraction:
-    // this file's assertion literals are no longer inside the included
-    // source, so they cannot self-match.
-    let orch = include_str!("bond_orchestrator.rs");
-    // Split the call-site needle so a production doc-comment mention of
-    // the symbol alone is not enough — the live call site must remain.
-    let sweep_call = concat!("sweep", "_funding_outputs(");
-    assert!(
-        orch.contains(sweep_call),
-        "orchestrator must select funding only via sweep_funding_outputs"
-    );
-    let retired = concat!("select", "_funding_outputs");
-    assert!(
-        !orch.contains(retired),
-        "retired subset selector must not reappear"
-    );
 }
 
 /// F-6 (ii): sweep reference height is taken from the same

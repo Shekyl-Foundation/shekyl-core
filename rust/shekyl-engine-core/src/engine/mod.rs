@@ -198,9 +198,8 @@ pub(crate) mod curve_tree_decode;
 // `BackingSet` constructor-mint gate — the sole enforcement layer for
 // backing-lineage eligibility (consensus is lineage-blind and spend-blind
 // for backing) — and the C-1 designated-backing selector
-// (`designate_backing`, most-recent-eligible, arity-1), which consumes
-// candidates exclusively through it and owns the Q11 fee-exclusion
-// (`DesignatedBacking::fee_sweep`).
+// (`designate_pair`: exactly the persona's two coins, the later of them
+// the backing; SL-D13), which consumes candidates exclusively through it.
 pub(crate) mod backing_set;
 pub mod balance_view;
 // F-D1 amount stage (`ARCHIVAL_FIREWALL_GATE6.md` §12.3): the drain amount

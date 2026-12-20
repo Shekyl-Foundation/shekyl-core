@@ -110,6 +110,7 @@ replay-cli = [
 # enabler that turns on this crate's harness alone must still compile.
 harness = [
     "shekyl-chain-rules/harness",
+    "dep:shekyl-archival-bond-builder",
     "dep:shekyl-crypto-pq",
     "dep:shekyl-tx-builder",
 
@@ -137,6 +138,7 @@ forge = [
     # another crate's TEST_ONLY feature from this TEST_ONLY one is the
     # accepted shape.
     "shekyl-chain-rules/harness",
+    "dep:shekyl-archival-bond-builder",
     "dep:shekyl-crypto-pq",
     "dep:shekyl-tx-builder",
 
@@ -349,9 +351,11 @@ shekyl-harness-wallet = { path = "../shekyl-harness-wallet", optional = true }
 shekyl-harness-spender = { path = "../shekyl-harness-spender", optional = true }
 shekyl-genesis-tool = { path = "../shekyl-genesis-tool", optional = true }
 
-# harness: what `emission_assembly.rs` signs and encodes with — the same
+# harness: what `emission_assembly.rs` signs and encodes with, and the
+# wallet's own choice of a persona's pair (`PersonaPair`) — the same
 # crates the [dev-dependencies] below name unconditionally for the rest of
-# the driver. Optional here, enabled by `harness` alone.
+# the driver. Optional here, enabled by `harness` and by `forge`.
+shekyl-archival-bond-builder = { path = "../shekyl-archival-bond-builder", optional = true }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq", optional = true }
 shekyl-tx-builder = { path = "../shekyl-tx-builder", optional = true }
 curve25519-dalek = { version = "4", default-features = false, features = ["alloc"], optional = true }
@@ -444,6 +448,8 @@ curve25519-dalek = { version = "4", default-features = false, features = ["alloc
 # The tests' witness seeds are `Zeroizing` cells, as the ring holds them
 # (rule 35).
 zeroize = { workspace = true }
+# The persona's pair (`emission_assembly.rs`, also behind `harness` above).
+shekyl-archival-bond-builder = { path = "../shekyl-archival-bond-builder" }
 # The emission claim's assembly (`emission_assembly.rs`): the production
 # tx-builder signs it and `open_spend` encodes it. Also behind `harness` above.
 shekyl-tx-builder = { path = "../shekyl-tx-builder" }

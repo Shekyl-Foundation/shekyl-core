@@ -71,6 +71,7 @@ pub mod persona;
 mod spender;
 
 use shekyl_chain_rules::{RuleSet, REFERENCE_BLOCK_MIN_AGE};
+use shekyl_curve_tree::REF_ANCHOR_AGE;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 use shekyl_wire::{Block, Input, Transaction};
 
@@ -180,9 +181,61 @@ pub const fn first_spending_height(rules: &RuleSet) -> BlockHeight {
     }
 }
 
+/// The block a wallet's spend connecting at `connecting` anchors at: the
+/// wallet builds it at the tip below and takes the canonical offset from
+/// there ([`shekyl_curve_tree::select_reference_height`]). `None` where the
+/// chain is too short for a wallet to anchor.
+///
+/// [`newest_admissible_reference`] is the newest the rules admit, two blocks
+/// above; a rule's test sits on that boundary, and a chain standing in for
+/// one wallets made uses this.
+#[must_use]
+pub fn wallet_reference(connecting: BlockHeight) -> Option<BlockHeight> {
+    shekyl_curve_tree::select_reference_height(connecting.checked_sub_count(BlockCount::ONE)?)
+}
+
+/// Blocks after a coinbase's height before a wallet's spend of it can
+/// connect: [`coinbase_maturity`] with the reference at
+/// [`wallet_reference`].
+#[must_use]
+pub const fn wallet_coinbase_maturity(rules: &RuleSet) -> BlockCount {
+    // The reference sits the anchor age below the tip, which is one below
+    // the block that lists the spend.
+    let (Some(unlocked), Some(age)) = (
+        rules
+            .mined_money_unlock_window()
+            .checked_add(BlockCount::ONE),
+        REF_ANCHOR_AGE.checked_add(BlockCount::ONE),
+    ) else {
+        panic!("an unlock window is a small span")
+    };
+    match unlocked.checked_add(age) {
+        Some(matured) => matured,
+        None => panic!("an unlock window is a small span"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first block that can list a wallet's spend of a coinbase anchors
+    /// at the first root holding its leaf; one block earlier, below it.
+    #[test]
+    fn a_wallets_first_spend_of_a_coinbase_anchors_at_the_first_root_that_holds_it() {
+        let rules = &RuleSet::GENESIS;
+        let first = BlockHeight::ZERO + wallet_coinbase_maturity(rules);
+        let holds = rules.mined_money_unlock_window().to_raw() + 1;
+        assert_eq!(wallet_reference(first).expect("anchors").to_raw(), holds);
+        let earlier = first
+            .checked_sub_count(BlockCount::ONE)
+            .expect("above genesis");
+        assert_eq!(
+            wallet_reference(earlier).expect("anchors").to_raw(),
+            holds - 1
+        );
+        assert!(wallet_reference(first) < newest_admissible_reference(first));
+    }
 
     #[test]
     fn the_first_spending_height_is_the_window_one_and_the_reference_age() {

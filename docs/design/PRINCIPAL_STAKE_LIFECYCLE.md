@@ -219,16 +219,13 @@ and "implement." Status per method is the §4a row's.
   one recipient to the persona being staked;
   `the_funding_is_one_output_to_the_persona_being_staked` (`bond_orchestrator_tests.rs`)
   asserts the shape, citing GF4b-2. *(As of 2026-09-19 the funding was `stake_in`,
-  `principal_stake.rs`, since deleted.)* The sweep half is `sweep_funding_outputs`
-  ([`bond_funding_selection.rs`](../../rust/shekyl-engine-core/src/engine/bond_funding_selection.rs) L211):
-  it takes `P`'s **whole** funding-record set as an iterator and filters only by slot,
-  reservation and spendability (`SpentRecordsDurablyPruned`-witness-gated) — there is
-  no subset parameter, so the non-sweep state is a function that was never written;
-  the consume-everything callers (bond post, claim fee sweep) refuse a pool past their
-  funding limit rather than leave a subset alive. Only the terminal exit, which owes no
-  consume-everything invariant, takes a subset, through its own selection
-  (`select_exit_funding`): the longest largest-first prefix that funds itself at its own
-  price. The change is constructor-minted
+  `principal_stake.rs`, since deleted.)* The selection half is `plan_funding`
+  ([`bond_funding_selection.rs`](../../rust/shekyl-engine-core/src/engine/bond_funding_selection.rs)):
+  the post spends exactly the output its plan's funding send paid, and
+  refuses by name if that output is gone
+  ([`ARCHIVAL_GF4B_BACKING_LINEAGE.md`](ARCHIVAL_GF4B_BACKING_LINEAGE.md) §3.1,
+  ruled 2026-12-19). A coin anyone else sent to the persona is never spent.
+  The change is constructor-minted
   (`JoinMarketVin` pattern,
   [`archival-bond-builder/lib.rs`](../../rust/shekyl-archival-bond-builder/src/lib.rs) L69–77).
   It lands beside the funding↔bond-post decorrelation reasoning at
@@ -744,8 +741,8 @@ this doc's DQ4 lean named: cold-start = **principal-funded** + ≥ 1-SEB-spaced 
 decorrelated; steady-state = `P`-local fund-from-earnings ramp (≥ 2 settlement epochs). The
 firewall *logic* is built + fixture-validated, and both real funding sources are now
 wired: the principal side by `stake_in` (SP-2.d; PR #350, 2026-07-21; `first_stake`'s funding since 2026-12-09) and the `P` side by
-the pscan funding ledger (`PFundingOutputRecord`, SP-2.e) that `sweep_funding_outputs`
-consumes (§3 GF-4b).
+the pscan funding ledger (`PFundingOutputRecord`, SP-2.e) that `plan_funding`
+reads (§3 GF-4b).
 
 **~~Convergence / "one author, three readers" / verify-when-2d-1-lands~~ — RETRACTED (see the
 Correction above).** Those paragraphs built a "the whole thread converges on the 2d-1

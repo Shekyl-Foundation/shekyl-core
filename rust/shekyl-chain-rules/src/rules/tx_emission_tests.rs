@@ -48,12 +48,22 @@ fn claim_with_vin(canonical_bytes: Vec<u8>) -> Transaction {
     balanced_emission(point(13), canonical_bytes, 5)
 }
 
-/// The emission slot's auth — index 1, after the fee spend.
+/// The emission input's position: after the claim's two spends.
+fn emission_at(tx: &Transaction) -> usize {
+    tx.prefix
+        .inputs
+        .iter()
+        .position(|input| matches!(input, Input::ArchivalRewardEmission { .. }))
+        .expect("a claim carries its emission input")
+}
+
+/// The emission slot's auth, at the emission input's position.
 fn slot_key(tx: &mut Transaction) -> &mut Vec<u8> {
+    let at = emission_at(tx);
     let Ct::Fcmp { pqc_auths, .. } = &mut tx.ct else {
         panic!("an emission is an Fcmp ct");
     };
-    &mut pqc_auths[1].hybrid_public_key
+    &mut pqc_auths[at].hybrid_public_key
 }
 
 /// The transaction's context at the pool's slot.
@@ -142,7 +152,8 @@ fn j20_the_slot_key_derives_the_vins_persona() {
         panic!("an emission is an Fcmp ct");
     };
     assert_eq!(
-        pqc_auths[1].hybrid_public_key, claimant.identity,
+        pqc_auths[emission_at(&signed_claim)].hybrid_public_key,
+        claimant.identity,
         "the signer keys the emission slot with the claimant's identity"
     );
     let mut coverage = RuleCoverage::EMPTY;
@@ -162,7 +173,7 @@ fn j22_the_signable_hash_is_the_prefix_without_the_vin() {
     let signable = J22::signable_hash(&lone(&tx, &mut coverage)).expect("an emission");
 
     let mut erased = tx.clone();
-    erased.prefix.inputs.remove(1);
+    erased.prefix.inputs.remove(emission_at(&tx));
     assert_eq!(
         signable,
         erased.prefix_hash(),
@@ -188,10 +199,12 @@ fn j22_the_signable_hash_is_the_prefix_without_the_vin() {
 /// CEN-J24: the reward commit set is the loud vouts in vout order as
 /// `(commitment, amount, one-time key)`, and the total is their checked
 /// sum. One loud vout gives one entry; making the second vout loud too
-/// (re-balanced) gives two, in order, summing to both. A missing
-/// commitment and an overflowing sum are refused — H17 (one mask per
-/// output) and H9 name those first through `tx_form`, so the row is asked
-/// alone. `None` off class.
+/// (re-balanced) gives two, in order, summing to both — the row's
+/// definition, asked alone, since CEN-H22 refuses a claim with two loud
+/// outputs first (SL-D13's fixed shape). A missing commitment and an
+/// overflowing sum are refused — H17 (one mask per output) and H9 name
+/// those first through `tx_form`, so the row is asked alone. `None` off
+/// class.
 #[test]
 fn j24_the_reward_commit_set_is_the_loud_vouts_in_order() {
     let mut coverage = RuleCoverage::EMPTY;
@@ -212,14 +225,15 @@ fn j24_the_reward_commit_set_is_the_loud_vouts_in_order() {
     );
     assert_eq!(sum, 5);
 
-    // Both vouts loud: `2·G + 5·H` and `3·G + 3·H` against the pseudo-out
-    // `5·G` with a reward of 8 — still balanced, so `tx_form` admits it.
+    // Both vouts loud: `2·G + 5·H` and `3·G + 3·H` against the pseudo-outs
+    // `5·G` with a reward of 8 — balanced, but not the claim's shape, so
+    // `tx_form` refuses it on H22 and J24 is asked alone.
     let mut two = claim(5);
     two.prefix.outputs[1].amount = 3;
     if let Ct::Fcmp { base, .. } = &mut two.ct {
         base.commitments[1] = mask_committing(3, 3);
     }
-    tx_form(&two, TxSlot::Lone, &RuleSet::GENESIS).expect("two loud vouts balance");
+    refused_lone(&two, CenRow::H22);
     let (commits, sum) = J24::reward_commits(&lone(&two, &mut coverage))
         .expect("well-defined")
         .expect("an emission");

@@ -21,7 +21,7 @@
 //! The read anchors through [`anchored_reference_block`] — the canonical
 //! send-path derivation (`min(tip, ingested) − REF_ANCHOR_AGE`, reorg-safe,
 //! resync-loud) the bond path already uses (`bond_orchestrator`'s
-//! `sweep_bond_funding`, which a stake request and signing at due share). So the "drainable" figure the
+//! `bond_funding_at`). So the "drainable" figure the
 //! UI shows is the balance measured at the very block a spend would be proven
 //! against, not a raw-tip figure that includes outputs no membership path can
 //! yet cover. Today that parity holds against the bond path; when DS-PR-2's
@@ -229,7 +229,7 @@ where
         // In-flight reservations: a funding output a live bond post / claim /
         // drain already commits (its gindex in the sealed persist-before-dispatch
         // `reserved_gindexes` union) is not drainable. Netting it out keeps this
-        // read consistent with the bond sweep's "spendable = unreserved mature"
+        // read consistent with the bond path's "spendable = unreserved mature"
         // definition and with the drain selection that excludes the same set. No
         // pending seal ⇒ nothing reserved.
         let reserved = load_pending_posts_for_engine(self_arc)

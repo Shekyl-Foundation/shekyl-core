@@ -305,8 +305,8 @@ fn emission_tx_classifies_and_carries_the_decoded_vin() {
     assert_eq!(parsed.kind, SubmitTxKind::Emission);
     assert_eq!(
         parsed.key_images.len(),
-        1,
-        "key images come from the fee inputs only"
+        shekyl_archival_retention::persona_shape::PERSONA_SPENDS,
+        "key images come from the claim's two spends only"
     );
     // E1: the vin decoded once at admission; the probe accessor exposes the
     // derived claimant id + claimed epochs for Phase B.
@@ -365,56 +365,57 @@ fn emission_with_zero_loud_vout_sum_rejects() {
 }
 
 #[test]
-fn zero_fee_input_emission_admits_with_empty_proof() {
-    // The Q11 mint-pays-fee form (§8.7.2 row E11): no ToKey inputs, a
-    // prunable with an EMPTY fcmp proof and empty pseudo-outs. Consensus
-    // admits it (the oracle skips the fee-subset verify), so Phase A must
-    // too — the wallet never builds it, but the submit surface tracks
-    // consensus, not the wallet.
-    let mut tx = emission_tx(1_000);
-    tx.prefix
-        .inputs
-        .retain(|i| !matches!(i, Input::ToKey { .. }));
+fn an_emission_claim_spends_exactly_the_personas_two_coins() {
+    // SL-D13: every claim spends the persona's two coins. The old Q11
+    // mint-pays-fee form (no spends, empty proof, empty pseudo-outs), the
+    // same with a proof, and a claim of one spend all refuse on the count.
+    let no_spends = |keep_proof: bool| {
+        let mut tx = emission_tx(1_000);
+        tx.prefix
+            .inputs
+            .retain(|i| !matches!(i, Input::ToKey { .. }));
+        if let Ct::Fcmp {
+            pqc_auths,
+            prunable: Some(prunable),
+            ..
+        } = &mut tx.ct
+        {
+            pqc_auths.truncate(1); // one slot: the emission vin
+            if !keep_proof {
+                prunable.fcmp_proof.clear();
+            }
+            prunable.pseudo_outs.clear();
+        }
+        tx
+    };
+    let mut one_spend = emission_tx(1_000);
+    one_spend.prefix.inputs.remove(1);
     if let Ct::Fcmp {
         pqc_auths,
         prunable: Some(prunable),
         ..
-    } = &mut tx.ct
+    } = &mut one_spend.ct
     {
-        pqc_auths.truncate(1); // one slot: the emission vin
-        prunable.fcmp_proof.clear();
-        prunable.pseudo_outs.clear();
+        pqc_auths.truncate(2);
+        prunable.pseudo_outs.truncate(1);
     }
-    let parsed = parse_submission(&tx_bytes(&tx)).expect("zero-fee emission clears Phase A");
-    assert_eq!(parsed.kind, SubmitTxKind::Emission);
-    assert!(parsed.key_images.is_empty());
-
-    // The converse coupling: no fee inputs + a NON-empty proof rejects.
-    let mut tx = emission_tx(1_000);
-    tx.prefix
-        .inputs
-        .retain(|i| !matches!(i, Input::ToKey { .. }));
-    if let Ct::Fcmp {
-        pqc_auths,
-        prunable: Some(prunable),
-        ..
-    } = &mut tx.ct
-    {
-        pqc_auths.truncate(1);
-        prunable.pseudo_outs.clear();
+    for (name, tx) in [
+        ("no spends, no proof", no_spends(false)),
+        ("no spends, a proof", no_spends(true)),
+        ("one spend", one_spend),
+    ] {
+        let reason = reject_reason(&tx_bytes(&tx));
+        assert!(
+            reason.contains("not the persona's 2"),
+            "{name}: unexpected reason: {reason}"
+        );
     }
-    let reason = reject_reason(&tx_bytes(&tx));
-    assert!(
-        reason.contains("must not carry"),
-        "unexpected reason: {reason}"
-    );
 }
 
 #[test]
-fn emission_proof_presence_couples_to_fee_inputs() {
-    // E11's static: fee inputs ⇒ non-empty FCMP++ proof (the converse —
-    // no fee inputs ⇒ empty proof — is the zero-fee admission test
-    // above).
+fn an_emission_claim_carries_a_proof_over_its_spends() {
+    // Spending-shaped like every other kind: spends with an empty FCMP++
+    // proof refuse.
     let mut tx = emission_tx(1_000);
     if let Ct::Fcmp {
         prunable: Some(prunable),
@@ -425,7 +426,7 @@ fn emission_proof_presence_couples_to_fee_inputs() {
     }
     let reason = reject_reason(&tx_bytes(&tx));
     assert!(
-        reason.contains("fee inputs but an empty"),
+        reason.contains("empty FCMP++ proof"),
         "unexpected reason: {reason}"
     );
 }
