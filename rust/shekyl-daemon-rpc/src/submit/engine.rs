@@ -117,7 +117,8 @@ fn cause_name(verdict: &Verdict) -> &'static str {
 /// so a daemon defect is not converted into a wallet rebuild.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum EngineFault {
-    /// The pool's owner has stopped: the daemon is shutting down.
+    /// The pool's owner has stopped, or the server has and no longer waits
+    /// for it: the daemon is shutting down.
     #[error("submit: the pool has stopped")]
     PoolStopped,
     /// The pool could not judge the offer (the chain was unreadable, or the

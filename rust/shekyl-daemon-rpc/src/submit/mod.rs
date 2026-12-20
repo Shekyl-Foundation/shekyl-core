@@ -41,6 +41,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use shekyl_mempool::owner::{DoorMaker, Outside};
+use tokio::sync::watch;
 
 /// Where one source's submits go: its door at the pool, the tier it is told
 /// as, and the turn its submits take. One at a time: a door's bound is one
@@ -70,6 +71,8 @@ struct Installed {
     /// one operator's bound.
     host: Arc<Place>,
     engine: Arc<SubmitEngine>,
+    /// Dropped with the installation, which ends every submit still waiting.
+    open: watch::Sender<()>,
 }
 
 fn installed() -> &'static Mutex<Option<Installed>> {
@@ -84,10 +87,15 @@ pub fn install_production(doors: DoorMaker, engine: SubmitEngine) {
         host: Place::new(doors.operator(), SubmitCaller::Owner),
         doors,
         engine: Arc::new(engine),
+        open: watch::Sender::new(()),
     });
 }
 
-/// Remove the installation (the node's stop).
+/// Remove the installation, and end every submit still waiting with
+/// [`EngineFault::PoolStopped`]. The server's stop does this before it
+/// drains: the pool may hold an offer until the node has caught up, which a
+/// stopping node may never do. The node's stop does it again for a node
+/// that served no RPC.
 pub fn clear_production() {
     *installed().lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
@@ -166,8 +174,14 @@ pub async fn tx_submit(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
-        .map(|installed| (Arc::clone(&installed.host), Arc::clone(&installed.engine)));
-    let Some((operator, engine)) = production else {
+        .map(|installed| {
+            (
+                Arc::clone(&installed.host),
+                Arc::clone(&installed.engine),
+                installed.open.subscribe(),
+            )
+        });
+    let Some((operator, engine, mut open)) = production else {
         return Err(fault("the pool is not open"));
     };
     let place = if host {
@@ -179,11 +193,20 @@ pub async fn tx_submit(
         Arc::clone(&conn.0)
     };
     let submit = tokio::spawn(async move {
-        let _turn = place.turn.lock().await;
-        let at = Arc::clone(&place);
-        let offered =
-            tokio::task::spawn_blocking(move || engine.offer(&tx, at.caller, &*at.door)).await?;
-        Ok(offered.answered().await)
+        let answered = async {
+            let _turn = place.turn.lock().await;
+            let at = Arc::clone(&place);
+            let offered =
+                tokio::task::spawn_blocking(move || engine.offer(&tx, at.caller, &*at.door))
+                    .await?;
+            Ok(offered.answered().await)
+        };
+        tokio::select! {
+            biased;
+            answered = answered => answered,
+            // It never changes: this is the installation going.
+            _gone = open.changed() => Ok(Err(EngineFault::PoolStopped)),
+        }
     });
     match submit.await.and_then(|submit| submit) {
         Ok(Ok(verdict)) => Ok(verdict),

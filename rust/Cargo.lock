@@ -3282,6 +3282,7 @@ dependencies = [
 name = "shekyl-daemon"
 version = "3.1.0"
 dependencies = [
+ "curve25519-dalek",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3293,6 +3294,7 @@ dependencies = [
  "sha2",
  "shekyl-address",
  "shekyl-archival-retention",
+ "shekyl-crypto-pq",
  "shekyl-daemon-config",
  "shekyl-daemon-rpc",
  "shekyl-difficulty",
@@ -3325,6 +3327,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-version",
  "shekyl-win-sec",
+ "shekyl-wire",
  "socket2",
  "tempfile",
  "tokio",

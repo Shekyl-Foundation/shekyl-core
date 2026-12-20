@@ -458,9 +458,10 @@ pub fn start(
 }
 
 impl Running {
-    /// Stops the server: no new connections, the in-flight handlers
-    /// drained, the runtime released. Blocks until the drain finishes;
-    /// `shutdown_background` would free the runtime under a running submit.
+    /// Stops the server: no new connections, the submits still waiting at
+    /// the pool ended, the in-flight handlers drained, the runtime released.
+    /// Blocks until the drain finishes; `shutdown_background` would free the
+    /// runtime under a running handler.
     pub fn stop(self) {
         let Self {
             shutdown,
@@ -491,6 +492,9 @@ impl Running {
         // Every acceptor observes this, polled yet or not (`watch` is
         // level-triggered; `notify_waiters` was not and could lose a stop).
         shutdown.send_replace(true);
+        // The drain waits for every running call, and the pool is stopped
+        // after it, so a submit the pool holds would keep the stop waiting.
+        crate::submit::clear_production();
         drop(rt.block_on(serve));
         // The console's leg after its last connection has ended; a later
         // start replaces a leg a crash left.
