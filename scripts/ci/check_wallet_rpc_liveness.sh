@@ -106,7 +106,7 @@ fi
 
 mapfile -t ARMS < <(
   printf '%s\n' "$TABLE" \
-    | grep -oE '^\s*[A-Za-z]+ = "[a-z0-9_]+" =>' \
+    | grep -oE '^\s*[A-Za-z]+ = "[a-z0-9_]+"\(' \
     | grep -oE '"[a-z0-9_]+"' \
     | tr -d '"'
 )
