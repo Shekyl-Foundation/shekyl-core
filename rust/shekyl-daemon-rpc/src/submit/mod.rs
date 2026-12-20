@@ -147,13 +147,13 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 ///
 /// Only the parse and the offer take a blocking thread. The wait for the
 /// pool's answer lasts as long as the node is behind, and every other read
-/// needs those threads. The submit is a task of its own, so a caller that
-/// hangs up does not cut it short.
+/// needs those threads. A caller that hangs up does not cut the submit short:
+/// the method finishes, and its connection is counted until it has
+/// (`RPC_CHANNEL.md` §6.3). The submit is a task of its own, so a revoked
+/// session's dropped call does not cut it short either.
 ///
 /// The pool's proof workers bound the verification, and the connection
-/// ceiling bounds the sources still connected (Step 0: the F39 gate is
-/// gone). A submit whose caller has gone is past that ceiling
-/// (`docs/FOLLOWUPS.md`).
+/// ceiling bounds the sources (Step 0: the F39 gate is gone).
 ///
 /// # Errors
 ///
