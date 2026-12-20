@@ -31,7 +31,7 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::open_stake::{
-    CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake,
+    CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake, ScanSwept,
     StakeProgress, StopPersona, WithdrawPlan,
 };
 use super::persona::{
@@ -524,6 +524,15 @@ impl StakeEngineHandle {
     pub(crate) async fn pause_gather(&self) {
         if let Err(not_running) = self.actor.ask(PauseGather).await {
             tracing::debug!(%not_running, "stake actor already stopped; nothing gathers");
+        }
+    }
+
+    /// The staking scan finished a sweep ([`ScanSwept`]). It never waits: the
+    /// scan's cadence does not depend on what the stake actor is doing, and a
+    /// gather that misses this looks again on its own timer.
+    pub(crate) fn scan_swept(&self) {
+        if let Err(not_sent) = self.actor.tell(ScanSwept).try_send() {
+            tracing::debug!(%not_sent, "the gather was not woken; it looks again on its timer");
         }
     }
 

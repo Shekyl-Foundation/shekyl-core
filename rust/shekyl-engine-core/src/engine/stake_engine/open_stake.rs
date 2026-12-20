@@ -551,8 +551,10 @@ async fn gather(
                 Ok(GatherNext::Done) | Err(_) => return,
             }
         }
-        // What a gather waits on (the node's tip, the scan's state, the fee)
-        // moves with the chain, so it looks again as often as the scan does.
+        // Most of what a gather waits on moves with the staking scan, which
+        // wakes it after each sweep ([`ScanSwept`]). The timer covers the
+        // rest (the fee, the balance, a shard's holders), and a wallet whose
+        // scan is not sweeping.
         tokio::select! {
             () = tokio::time::sleep(DEFAULT_PSCAN_CADENCE) => {}
             () = poke.notified() => {}
@@ -643,6 +645,29 @@ impl Message<PauseGather> for StakeEngine {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         self.stop_gather().await;
+    }
+}
+
+/// The staking scan finished a sweep and saved it: the gather looks again
+/// now.
+///
+/// A complete tree is gathered only while the scan is level with the node's
+/// finality horizon, and the horizon moves with every block. On a timer of its
+/// own the gather can keep reading the scan just before its next sweep, behind
+/// every time.
+pub(super) struct ScanSwept;
+
+impl Message<ScanSwept> for StakeEngine {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        _msg: ScanSwept,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        if let Some(gather) = self.open.as_ref().and_then(|open| open.gather.as_ref()) {
+            gather.poke.notify_one();
+        }
     }
 }
 
