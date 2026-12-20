@@ -21,7 +21,6 @@ use shekyl_engine_state::pending_post_block::OutcomeKind;
 use shekyl_engine_state::{
     PendingBondPost, PendingPostState, PlanEnding, PlannedPosture, SignAdmission,
 };
-
 use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_wire::Transaction;
 
