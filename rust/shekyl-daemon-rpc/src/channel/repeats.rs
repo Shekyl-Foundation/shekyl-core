@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// A kind of line is written at most once in this long for one source.
+/// A place writes its line at most once in this long. A source that moves from
+/// the shared place to one of its own may write once more.
 const REPEAT_AFTER: Duration = Duration::from_secs(60);
 
 /// How many sources are remembered, over every kind.

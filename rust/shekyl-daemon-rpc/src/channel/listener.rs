@@ -440,8 +440,8 @@ where
                 tracing::info!(
                     target: "global",
                     "unauthenticated channel handshake from {}: the sender does not hold this \
-                     node's current key, is on another network, or speaks another channel \
-                     version{said}",
+                     node's current key, is on another network, speaks another channel \
+                     version, or sent a message this node has seen before{said}",
                     peer.source
                 );
             }

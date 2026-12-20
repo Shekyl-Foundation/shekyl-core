@@ -82,7 +82,7 @@ impl tracing::Subscriber for Lines {
 
 /// **A client with a stale bundle finds its cause in the node's log.** The
 /// node closes without a word, and writes one line that names the address
-/// and the three causes. A second try inside the minute writes nothing.
+/// and every cause. A second try inside the minute writes nothing.
 /// Red edits: return without a line when message 1 is not accepted, and
 /// there is none; give `SocketAddr` no `source`, and each connection's port
 /// makes it a line of its own.
@@ -101,7 +101,8 @@ async fn a_message_1_not_accepted_is_one_line_with_every_cause() {
     assert_eq!(
         lines.one("unauthenticated channel handshake").await,
         "unauthenticated channel handshake from 127.0.0.1: the sender does not hold this node's \
-         current key, is on another network, or speaks another channel version"
+         current key, is on another network, speaks another channel version, or sent a message \
+         this node has seen before"
     );
 }
 
