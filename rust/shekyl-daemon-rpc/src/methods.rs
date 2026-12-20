@@ -27,8 +27,7 @@ pub mod codes {
     pub const BLOCK_MISSING: &str = "block.missing";
     /// A range whose start is past its end.
     pub const BLOCK_RANGE: &str = "block.range";
-    /// The node is not synchronized: it has no tip to report, and its pool
-    /// takes no submission.
+    /// The node is not synchronized, so it has no tip to report.
     pub const CHAIN_SYNCING: &str = "chain.syncing";
     /// The chain advanced on every attempt to read its tip.
     pub const CHAIN_MOVING: &str = "chain.moving";

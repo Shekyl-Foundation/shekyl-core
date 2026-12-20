@@ -222,11 +222,6 @@ pub enum Answer {
     Ignored,
     /// Its source closed, or was refused as malformed, while it waited.
     Dropped,
-    /// The node is behind the chain it knows of, and the offer is a
-    /// caller's submission, which is not held until it catches up (A4a).
-    /// Never a judgement about the transaction: it was not judged, and the
-    /// pool did not take it.
-    Behind,
     /// The owner could not judge it. Never a judgement about the
     /// transaction, so it releases nothing.
     Fault,

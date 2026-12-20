@@ -9,7 +9,7 @@
 //! which the owner's workers run.
 
 use shekyl_chain_rules::AdmissionPolicy;
-use shekyl_daemon_rpc::submit::{NoVerdict, OfferDoor, SubmitCaller, SubmitEngine};
+use shekyl_daemon_rpc::submit::{EngineFault, OfferDoor, SubmitCaller, SubmitEngine};
 use shekyl_mempool::owner::Outside;
 use shekyl_mempool::Pool;
 use shekyl_network::NetworkId;
@@ -39,7 +39,7 @@ pub(crate) async fn submit(
     door: &dyn OfferDoor,
     tx: &shekyl_wire::Transaction,
     caller: SubmitCaller,
-) -> Result<Verdict, NoVerdict> {
+) -> Result<Verdict, EngineFault> {
     engine.offer(&body(tx), caller, door).answered().await
 }
 

@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 
 use shekyl_chain_rules::{CenRow, InvalidBlock, Locus, PolicyRefused, PolicyRow};
 use shekyl_daemon_rpc::submit::{
-    classify, parse_submission, EngineFault, KeyImageConflict, NoVerdict, OfferDoor,
-    OriginPublication, ParsedSubmission, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
+    classify, parse_submission, EngineFault, KeyImageConflict, OfferDoor, OriginPublication,
+    ParsedSubmission, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
 };
 use shekyl_mempool::owner::{Answer, OfferReply};
 use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
@@ -86,7 +86,7 @@ fn verdict(
     baseline: &SubmitFacts,
     fresh: &SubmitFacts,
     caller: SubmitCaller,
-) -> Result<Verdict, NoVerdict> {
+) -> Result<Verdict, EngineFault> {
     classify(&spend(), answer, Some(baseline), Some(fresh), caller).0
 }
 
@@ -225,7 +225,7 @@ async fn an_unanswered_offer_is_the_pool_stopping() {
             .offer(&spend_bytes(), SubmitCaller::Owner, &door)
             .answered()
             .await,
-        Err(NoVerdict::Fault(EngineFault::PoolStopped))
+        Err(EngineFault::PoolStopped)
     );
     assert!(nudged.lock().unwrap().is_empty());
 }
@@ -241,7 +241,7 @@ async fn a_refusal_without_its_facts_is_a_fault() {
             .offer(&spend_bytes(), SubmitCaller::Owner, &door)
             .answered()
             .await,
-        Err(NoVerdict::Fault(EngineFault::FactsUnread))
+        Err(EngineFault::FactsUnread)
     );
     assert!(nudged.lock().unwrap().is_empty());
 }
@@ -256,29 +256,7 @@ fn answers_that_are_not_judgements_are_faults() {
     ] {
         assert_eq!(
             verdict(&answer, &facts, &facts, SubmitCaller::Owner),
-            Err(NoVerdict::Fault(fault))
-        );
-    }
-}
-
-/// **A node that is behind gives no verdict and no fault: it says it is
-/// behind** (`POOL_OWNER_ROUND.md` A4a). The pool did not take the
-/// transaction, so the caller may send it again once the node has caught
-/// up. Red edit: classify `Answer::Behind` as the pool's fault, and the
-/// caller is told `daemon.internal`.
-#[test]
-fn a_node_behind_says_so_and_is_no_fault() {
-    let facts = base_facts();
-    for caller in [SubmitCaller::Owner, SubmitCaller::Foreign] {
-        assert_eq!(
-            classify(
-                &spend(),
-                &Answer::Behind,
-                Some(&facts),
-                Some(&facts),
-                caller
-            ),
-            (Err(NoVerdict::NodeBehind), false)
+            Err(fault)
         );
     }
 }
@@ -350,7 +328,7 @@ fn on_chain_without_a_height_is_a_fault() {
             &base_facts(),
             SubmitCaller::Owner
         ),
-        Err(NoVerdict::Fault(EngineFault::FactsUnread))
+        Err(EngineFault::FactsUnread)
     );
 }
 
@@ -636,7 +614,7 @@ fn an_embargoed_conflict_is_the_owners_alone() {
                 &embargoed,
                 SubmitCaller::Foreign
             ),
-            Err(NoVerdict::Fault(EngineFault::Unexplained(_)))
+            Err(EngineFault::Unexplained(_))
         ),
         "a foreign caller is never told it"
     );
@@ -856,7 +834,7 @@ fn a_concealed_answer_to_the_owner_is_a_fault() {
             &stem,
             SubmitCaller::Owner
         ),
-        Err(NoVerdict::Fault(EngineFault::Unexplained(_)))
+        Err(EngineFault::Unexplained(_))
     ));
 }
 
@@ -875,7 +853,7 @@ fn an_unsealed_duplicate_to_conceal_is_a_fault() {
     assert!(
         matches!(
             verdict(&unsealed, &base_facts(), &stem, SubmitCaller::Foreign),
-            Err(NoVerdict::Fault(EngineFault::Unexplained(_)))
+            Err(EngineFault::Unexplained(_))
         ),
         "an unsealed stem duplicate was concealed"
     );

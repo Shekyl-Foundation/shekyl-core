@@ -170,9 +170,7 @@ impl OfferReply for RelayReply {
                 Admit::RefusedState(self.id)
             }
             Answer::Ignored => Admit::Ignored,
-            // A peer's offer waits while the node is behind (A4); only a
-            // caller's submission is answered `Behind`. Not a verdict.
-            Answer::Dropped | Answer::Fault | Answer::Behind => Admit::Fault,
+            Answer::Dropped | Answer::Fault => Admit::Fault,
         };
         (self.answered)(admit);
     }

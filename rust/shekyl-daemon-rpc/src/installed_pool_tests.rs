@@ -18,7 +18,6 @@ pub(crate) mod submit_fixtures;
 /// The installation is the process's, so one test has it at a time.
 pub(crate) struct InstalledPool {
     pub(crate) owner: Option<shekyl_mempool::owner::OwnerThread>,
-    budget: shekyl_processor_budget::Budget,
     _dir: tempfile::TempDir,
     _alone: std::sync::MutexGuard<'static, ()>,
 }
@@ -56,7 +55,7 @@ impl InstalledPool {
             events: Arc::new(|_| {}),
             source_budget,
             workers: Capacity::for_budget(&budget),
-            budget: budget.clone(),
+            budget,
         })
         .expect("the owner starts");
         crate::submit::install_production(
@@ -65,48 +64,10 @@ impl InstalledPool {
         );
         Self {
             owner: Some(owner),
-            budget,
             _dir: dir,
             _alone: alone,
         }
     }
-}
-
-impl InstalledPool {
-    /// The pool kept busy until the returned [`Busy`] drops: the chain holds
-    /// every permit of the node's processor, and a block's carried
-    /// transactions take every proof worker, each waiting for a permit. A
-    /// submission offered meanwhile waits for its turn at the pool, as one
-    /// does on a node busy connecting blocks.
-    pub(crate) fn busy(&self) -> Busy {
-        use shekyl_processor_budget::testing::{HeldElsewhere, FLOOR_PERMITS};
-        let permits = (0..FLOOR_PERMITS.get())
-            .map(|_| HeldElsewhere::acquire(&self.budget, shekyl_processor_budget::Class::Chain))
-            .collect();
-        let workers = shekyl_mempool::owner::Capacity::for_budget(&self.budget).workers();
-        let bodies = (1..=workers)
-            .map(|nth| submit_fixtures::spend_tx(u64::try_from(nth).expect("fits") * 7_000))
-            .collect();
-        let carried = self
-            .owner
-            .as_ref()
-            .expect("running")
-            .doors()
-            .node()
-            .carried(bodies)
-            .expect("the owner takes the carried bodies");
-        Busy {
-            _permits: permits,
-            _carried: carried,
-        }
-    }
-}
-
-/// The pool kept busy ([`InstalledPool::busy`]). Dropped, the processor is
-/// free and the carried transactions' proofs run, then the offers waiting.
-pub(crate) struct Busy {
-    _permits: Vec<shekyl_processor_budget::testing::HeldElsewhere>,
-    _carried: std::sync::mpsc::Receiver<shekyl_mempool::owner::CarriedAnswer>,
 }
 
 impl Drop for InstalledPool {

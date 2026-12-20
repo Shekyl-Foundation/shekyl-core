@@ -65,7 +65,7 @@ use shekyl_curve_tree::{
     Gindex, RawOutput, ReferenceBlock, TargetKind, TxLeafInputs,
 };
 use shekyl_daemon_rpc::submit::{
-    classify, parse_submission, BondProbe, EngineFault, KeyImageConflict, NoVerdict, OfferDoor,
+    classify, parse_submission, BondProbe, EngineFault, KeyImageConflict, OfferDoor,
     ParsedSubmission, ReferenceFacts, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
     SubmitTxKind,
 };
@@ -2151,7 +2151,7 @@ async fn the_engine_asks_the_debit_arms_question_for_an_release() {
         .await;
     assert_eq!(
         answered,
-        Err(NoVerdict::Fault(EngineFault::PoolStopped)),
+        Err(EngineFault::PoolStopped),
         "the counting door answers nothing: the pre-gate gave no verdict"
     );
     assert_eq!(
@@ -2163,7 +2163,7 @@ async fn the_engine_asks_the_debit_arms_question_for_an_release() {
 
 /// Submit `body` through an engine whose door counts and never answers:
 /// the verdict, and how many offers reached the pool.
-async fn pre_gated(body: &[u8]) -> (Result<Verdict, NoVerdict>, usize) {
+async fn pre_gated(body: &[u8]) -> (Result<Verdict, EngineFault>, usize) {
     let (engine, _) = engine();
     let door = CountingDoor::default();
     let verdict = engine
@@ -2328,7 +2328,7 @@ async fn a_valid_signature_by_the_wrong_key_still_reaches_the_gather() {
     );
     assert_eq!(
         verdict,
-        Err(NoVerdict::Fault(EngineFault::PoolStopped)),
+        Err(EngineFault::PoolStopped),
         "the counting door answers nothing; the pre-gate gave no verdict"
     );
     assert!(

@@ -187,12 +187,6 @@ impl Owner {
                 {
                     // The owner never runs a proof: step 1 runs again.
                     self.kept.remove(&tx.txid_parts().hash);
-                    // Not while the node is behind, for a caller's
-                    // submission: it is answered, not held (A4a).
-                    if self.behind && !source.waits_while_behind() {
-                        reply.answered(Answer::Behind, None);
-                        return;
-                    }
                     self.rerun.push_back(InFlight {
                         tx,
                         source,

@@ -9,8 +9,8 @@
 //! one thread every door waits on). Workers run step 1 and hand the result
 //! back as a message. The chain's lane is served first, and the node's own
 //! inbox is read before the outside one, so the chain's messages are not
-//! queued behind offers either (RV-4). While the node is behind, a peer's
-//! offers wait (A4), and a caller's submission is answered at once (A4a).
+//! queued behind offers either (RV-4). While the node is behind, relayed
+//! offers wait (A4).
 //!
 //! The owner ends when its handle stops it, through the node's inbox, after
 //! the node's messages sent before. It returns, and what it holds drops: an
@@ -300,7 +300,7 @@ impl Owner {
 
     fn handle_node(&mut self, message: NodeMsg) -> Arrived {
         match message {
-            NodeMsg::Behind(behind) => self.set_behind(behind),
+            NodeMsg::Behind(behind) => self.behind = behind,
             NodeMsg::Shown(txid) => self.note_shown(&txid),
             NodeMsg::Committed(change) => self.pool.note_committed(change),
             NodeMsg::TipMoved(reply) => self.tip_moved(reply),
@@ -331,7 +331,7 @@ impl Owner {
 
     fn handle_outside(&mut self, message: OutsideMsg) {
         match message {
-            OutsideMsg::Offer(offer) => self.take_in(*offer),
+            OutsideMsg::Offer(offer) => self.lane.offer(offer.source, *offer),
             OutsideMsg::SourceClosed(source) => self.drop_waiting(source),
             OutsideMsg::Read { latch, ask } => {
                 let read = self.read(ask.scope);
@@ -349,38 +349,6 @@ impl Owner {
     fn answer_read(&mut self, ask: ReadAsk) {
         let read = self.read(ask.scope);
         ask.answered(read);
-    }
-
-    /// Queue `offer` for its turn, or answer a caller's submission at once
-    /// while the node is behind (A4a).
-    fn take_in(&mut self, offer: Offer) {
-        if self.behind && !offer.source.waits_while_behind() {
-            offer.reply.answered(Answer::Behind, None);
-            return;
-        }
-        self.lane.offer(offer.source, offer);
-    }
-
-    /// The node is behind the chain it knows of, or has caught up (A4).
-    /// Turning behind, every caller's submission still waiting is answered
-    /// [`Answer::Behind`]: those in the lane, and those queued to be proved
-    /// again. A peer's offers wait. One a worker holds is judged when its
-    /// proof comes back, as before.
-    fn set_behind(&mut self, behind: bool) {
-        self.behind = behind;
-        if !behind {
-            return;
-        }
-        for offer in self.lane.close_where(|source| !source.waits_while_behind()) {
-            offer.reply.answered(Answer::Behind, None);
-        }
-        let (refused, kept) = std::mem::take(&mut self.rerun)
-            .into_iter()
-            .partition::<VecDeque<_>, _>(|again| !again.source.waits_while_behind());
-        self.rerun = kept;
-        for again in refused {
-            again.reply.answered(Answer::Behind, None);
-        }
     }
 
     fn drop_waiting(&mut self, source: Source) {

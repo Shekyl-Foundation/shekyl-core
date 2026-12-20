@@ -370,8 +370,7 @@ impl NodeDoor {
     }
 
     /// The node is behind the chain it knows of, or is synchronised again
-    /// (A4). While behind, a peer's offers wait and are not judged, and a
-    /// caller's submission is answered [`Answer::Behind`] at once (A4a).
+    /// (A4). While behind, relayed offers wait and are not judged.
     pub fn set_behind(&self, behind: bool) {
         let _stopped = self.inbox.send(NodeMsg::Behind(behind));
     }

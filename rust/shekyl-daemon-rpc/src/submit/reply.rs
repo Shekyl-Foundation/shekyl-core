@@ -19,7 +19,7 @@ use shekyl_rpc_types::wire::tx::Verdict;
 use shekyl_types::TxHash;
 use tokio::sync::oneshot;
 
-use crate::submit::engine::{classify, NoVerdict, SubmitCaller};
+use crate::submit::engine::{classify, EngineFault, SubmitCaller};
 use crate::submit::facts::{gather, FactsUnread, OriginPublication, Probes, SubmitFacts};
 use crate::submit::phase_a::ParsedSubmission;
 
@@ -35,7 +35,7 @@ pub(crate) struct SubmitReply {
     /// The first reading's facts: `None` until the owner took the offer,
     /// and when the chain could not be read then.
     pub(crate) baseline: Option<SubmitFacts>,
-    pub(crate) done: oneshot::Sender<(Result<Verdict, NoVerdict>, bool)>,
+    pub(crate) done: oneshot::Sender<(Result<Verdict, EngineFault>, bool)>,
 }
 
 impl SubmitReply {

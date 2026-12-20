@@ -101,18 +101,6 @@ pub enum Outside {
     Rpc(u64),
 }
 
-impl Source {
-    /// Whether this source's offers wait while the node is behind (A4). A
-    /// peer's relays wait to be judged once the node has caught up. A
-    /// caller's submission does not: its caller is waiting on the answer,
-    /// on a connection it has a few of, so it is answered
-    /// [`Answer::Behind`](super::reading::Answer::Behind) at once (A4a).
-    #[must_use]
-    pub const fn waits_while_behind(self) -> bool {
-        matches!(self, Self::Peer(_))
-    }
-}
-
 impl From<Outside> for Source {
     fn from(outside: Outside) -> Self {
         match outside {
@@ -287,21 +275,6 @@ impl<T> RelayedLane<T> {
             .remove(&source)
             .map(Vec::from)
             .unwrap_or_default()
-    }
-
-    /// What every source `which` names has waiting, dropped and handed
-    /// back, oldest first within each source.
-    pub fn close_where(&mut self, mut which: impl FnMut(Source) -> bool) -> Vec<T> {
-        let closing: Vec<Source> = self
-            .turns
-            .iter()
-            .copied()
-            .filter(|source| which(*source))
-            .collect();
-        closing
-            .into_iter()
-            .flat_map(|source| self.close(source))
-            .collect()
     }
 
     /// Whether anything is waiting.
