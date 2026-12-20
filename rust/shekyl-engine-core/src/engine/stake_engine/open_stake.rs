@@ -128,6 +128,14 @@ impl StakeProgress {
         self.phase = OpenStakePhase::Gathering { wait: Some(wait) };
     }
 
+    /// The owner has agreed, so a stake that was [`OpenStakePhase::Ready`]
+    /// asks nothing of them: the next pass checks its shards and funds it.
+    fn note_agreed(&mut self) {
+        if matches!(self.phase, OpenStakePhase::Ready { .. }) {
+            self.phase = OpenStakePhase::Gathering { wait: None };
+        }
+    }
+
     fn note_ready(&mut self, amount: AtomicUnits) {
         self.phase = OpenStakePhase::Ready { amount };
     }
@@ -730,6 +738,11 @@ impl Message<ConfirmStake> for StakeEngine {
                 ..
             }) if *persona == stake.persona => {
                 *approved = true;
+                self.progress.send_modify(|progress| {
+                    if let Some(progress) = progress {
+                        progress.note_agreed();
+                    }
+                });
                 gather.poke.notify_one();
             }
             _ => self.open_stake(msg.services, stake, true, ctx.actor_ref()),

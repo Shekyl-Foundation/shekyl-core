@@ -4566,7 +4566,8 @@ components:
             says how many are held and what it waits for. `ready`: a
             stake that has every shard and needs its owner's agreement
             (stake_confirm), because an earlier session saved it or because
-            the fees rose past what was agreed. `pending`: saved, not yet
+            the fees rose past what was agreed. Once they agree it reads
+            `gathering` until it is funded. `pending`: saved, not yet
             sent. A stake is `pending` from its funding until it is sent
             at its due block; while it is due and cannot yet be sent,
             `reason` says why (a fee above its funds, a node that cannot be

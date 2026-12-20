@@ -416,6 +416,34 @@ async fn a_resumed_stake_is_not_funded_until_its_owner_agrees_again() {
     stake.shutdown().await;
 }
 
+/// Once the owner has agreed, the stake no longer reads as waiting for them,
+/// even while the pass that funds it is still running.
+/// Red edit: leave the progress as it was in `ConfirmStake`'s handler.
+#[tokio::test(start_paused = true)]
+async fn an_agreed_stake_no_longer_asks_its_owner() {
+    let wallet = Wallet::with_passes([Pass::Hangs]);
+    let first = spawn_over(&[0, 1], &[], None);
+    request(&first, &wallet).await.expect("saved");
+    first.shutdown().await;
+
+    let stake = spawn_over(&[0, 1], &[], None);
+    stake
+        .resume_stake(wallet.services())
+        .await
+        .expect("taken up");
+    until(&stake, "every shard is held", |p| {
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Ready { .. }))
+    })
+    .await;
+
+    wallet.passes.lock().expect("passes").push_back(Pass::Hangs);
+    confirm(&stake, &wallet, AMOUNT).await.expect("agreed");
+    let shown = stake.stake_progress().expect("not funded yet");
+    assert_eq!(shown.phase, OpenStakePhase::Gathering { wait: None });
+    assert!(!wallet.steps().contains(&"build"), "{:?}", wallet.steps());
+    stake.shutdown().await;
+}
+
 /// A fee that rose while the shards were fetched withdraws the approval:
 /// nothing is sent until the owner agrees to the new amount, and agreeing to
 /// the old one refuses, naming what is needed.
