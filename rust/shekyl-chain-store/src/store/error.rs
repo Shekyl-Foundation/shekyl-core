@@ -33,8 +33,11 @@
 //! more of the *same* precondition (DRS-W1); there is no harmonization pass
 //! to owe later.
 
+use std::path::PathBuf;
+
 use crate::apply_policy::ArchivalFamily;
 use shekyl_chain_rules::{GenesisConflict, RuleSet};
+use shekyl_os_account::private_file::CommitError;
 use shekyl_types::{BlockHash, BlockHeight, TxHash};
 
 use crate::codec::{SchemaVersion, SettlementEpochBlocks};
@@ -128,8 +131,13 @@ impl core::error::Error for StoreError {
 /// was.
 #[derive(Debug)]
 pub enum EngineError {
-    /// The database file could not be opened or created.
+    /// The database file could not be opened.
     Open(redb::DatabaseError),
+    /// A new store could not be built in memory. Nothing was written.
+    Build(redb::Error),
+    /// A new store's bytes could not be put at its path, or a leftover of an
+    /// earlier creation could not be removed from beside it.
+    Place(CommitError),
     /// A write transaction could not be started.
     ///
     /// Also where a storage fault during a batch's abort-on-drop surfaces:
@@ -152,6 +160,8 @@ impl core::fmt::Display for EngineError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Open(e) => write!(f, "cannot open chain store: {e}"),
+            Self::Build(e) => write!(f, "cannot build a new chain store: {e}"),
+            Self::Place(e) => write!(f, "cannot create the chain store: {e}"),
             Self::BeginWrite(e) => write!(f, "cannot begin write transaction: {e}"),
             Self::BeginRead(e) => write!(f, "cannot begin read transaction: {e}"),
             Self::Durability(e) => write!(f, "engine refused the declared durability: {e}"),
@@ -166,6 +176,8 @@ impl core::error::Error for EngineError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Open(e) => Some(e),
+            Self::Build(e) => Some(e),
+            Self::Place(e) => Some(e),
             Self::BeginWrite(e) | Self::BeginRead(e) => Some(e),
             Self::Durability(e) => Some(e),
             Self::Commit(e) => Some(e),
@@ -184,6 +196,15 @@ impl core::error::Error for EngineError {
 /// onto either of the other two (C2-R8 §3.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StoreCannot {
+    /// The file at the store's path is not a sealed store: damaged, empty,
+    /// half-made, or something else. It was left byte for byte. No open
+    /// repairs it or moves it; the operator does.
+    NotAStore {
+        /// The file.
+        path: PathBuf,
+        /// What it lacks.
+        why: NotSealed,
+    },
     /// The file exists but carries no `schema_version` cell.
     ///
     /// **Not a store this binary wrote** — §11.1(a): *absent reads as
@@ -412,6 +433,25 @@ pub enum StoreCannot {
     Queue(QueueCannot),
 }
 
+/// What a file that is not a sealed store lacks ([`StoreCannot::NotAStore`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotSealed {
+    /// The engine does not read it as a database, and this is why.
+    Unreadable(String),
+    /// It is a database with no `schema_version` cell, so no store was ever
+    /// sealed in it.
+    NoSeal,
+}
+
+impl core::fmt::Display for NotSealed {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Unreadable(why) => f.write_str(why),
+            Self::NoSeal => f.write_str("it is a database with no chain store in it"),
+        }
+    }
+}
+
 /// The bundle queue's typed refusals — decisions, not faults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueCannot {
@@ -470,6 +510,13 @@ pub enum AltCannot {
 impl core::fmt::Display for StoreCannot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::NotAStore { path, why } => write!(
+                f,
+                "{} cannot be read as a chain store ({why}); it was left as it is. To start \
+                 without it, move it aside or delete it: the daemon makes a new one and \
+                 downloads the chain again",
+                path.display()
+            ),
             Self::SchemaVersionAbsent => write!(
                 f,
                 "chain store carries no schema_version cell: not a store this binary wrote; \

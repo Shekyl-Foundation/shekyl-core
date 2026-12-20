@@ -75,14 +75,14 @@
 //!
 //! # The header is checked before anything else (increment 2)
 //!
-//! A fresh file is **sealed** in its first transaction with the layout
-//! version and the creating session's provenance (the engine's own empty
-//! commit precedes it, so a file with no table at all is a creation that
-//! stopped before its seal, and a writable open finishes it); an existing file has
-//! both read back — in a read transaction, so a stale file is never
+//! A new store is **sealed** in its first transaction with the layout
+//! version and the creating session's provenance, in memory, before its
+//! file exists, so the file appears sealed or not at all; an existing file
+//! has both read back — in a read transaction, so a stale file is never
 //! stamped current in passing — before any table is opened. A file with no
-//! version cell is not one this binary wrote and is refused
-//! ([`StoreCannot::SchemaVersionAbsent`]); a file at another version is
+//! version cell is not one this binary wrote and is refused, as any file
+//! that is not a sealed store is ([`StoreCannot::NotAStore`], or
+//! [`StoreCannot::SchemaVersionAbsent`] from a read-only open); a file at another version is
 //! refused in both directions ([`StoreCannot::SchemaVersionMismatch`]). The
 //! answer to either is a rebuild from the block corpus
 //! (`DAEMON_REDB_STORE.md` §11), never a migrator.
@@ -133,8 +133,8 @@ pub use bundle_view::{BundleRows, StoreBundleView};
 pub use connect::Connected;
 pub use error::{
     AccrualFault, AltCannot, BodyHolderFault, CellFault, DigestFault, DrawRowFault, DrawableFault,
-    EdgeFault, EngineError, ErrorClass, HeldRegion, LeafCountFault, LeafDensity, QueueCannot,
-    SettlementFault, SlashFault, StoreCannot, StoreError, StoreInvariant, UndoFault,
+    EdgeFault, EngineError, ErrorClass, HeldRegion, LeafCountFault, LeafDensity, NotSealed,
+    QueueCannot, SettlementFault, SlashFault, StoreCannot, StoreError, StoreInvariant, UndoFault,
 };
 pub use halt::ConnectState;
 pub use keyed::{
@@ -153,7 +153,7 @@ pub use undo::{RawRows, Restorable};
 pub use view::BatchView;
 pub use write::{invariant_of, WriteBatch};
 
-pub use crate::creation::{CutShort, StoreCheck};
+pub use crate::creation::StoreCheck;
 
 use std::path::Path;
 
@@ -249,8 +249,8 @@ impl ChainStore {
     ///
     /// # Errors
     ///
-    /// [`EngineError::Open`] if the file cannot be created or opened; the
-    /// header refusals listed on [`with_apply_policy`](Self::with_apply_policy).
+    /// [`EngineError::Place`] if the file cannot be created and
+    /// [`EngineError::Open`] if it cannot be opened; the header refusals listed on [`with_apply_policy`](Self::with_apply_policy).
     pub fn create(
         path: impl AsRef<Path>,
         epoch: SettlementEpochBlocks,
@@ -306,21 +306,17 @@ impl ChainStore {
     /// # Errors
     ///
     /// [`StoreCannot::EmptyApplyStub`] if the policy stubs no families —
-    /// checked before the path is touched; [`EngineError::Open`] if the file
-    /// cannot be created or opened. An existing file the engine will not
-    /// open is refused unread and unwritten, except a creation whose
-    /// initialization did not finish ([`CutShort::Uninitialized`]): that
-    /// file is moved aside and a fresh store created. On an existing
-    /// database that holds any table, [`StoreCannot::SchemaVersionAbsent`],
-    /// [`StoreCannot::SchemaVersionMismatch`],
+    /// checked before the path is touched. With nothing at the path,
+    /// [`EngineError::Build`] or [`EngineError::Place`] if the store cannot
+    /// be created: it is created whole and readable by this account alone,
+    /// so a create that fails leaves no file there. [`EngineError::Open`]
+    /// if the engine fails to open the file.
+    /// [`StoreCannot::NotAStore`] if the file is not a sealed store, an
+    /// empty file and a database with no seal included: it is left byte for
+    /// byte, never repaired or moved. [`StoreCannot::SchemaVersionMismatch`],
     /// [`StoreCannot::SettlementEpochMismatch`] or
     /// [`StoreInvariant::CellCorrupt`] if its header is not one this binary
-    /// can vouch for. A fresh file the engine refuses to take, or that
-    /// cannot be sealed, is removed again, so a failed create does not
-    /// leave a headerless file the next open refuses. An existing file
-    /// with no table at all, a creation cut off before its seal
-    /// ([`CutShort::Unsealed`]), is sealed in place. This door discards
-    /// that report; [`with_genesis`](Self::with_genesis) returns it.
+    /// can vouch for. An existing file's permissions are not judged.
     pub fn with_horizons(
         path: impl AsRef<Path>,
         apply_policy: ApplyPolicy,
@@ -333,7 +329,6 @@ impl ChainStore {
             GenesisAdmission::Unpinned,
             &OpenProgress::none(),
         )
-        .map(|(store, _cut)| store)
     }
 
     /// The settlement-epoch schedule this file is pinned to — equal to the
@@ -403,10 +398,9 @@ impl ChainStore {
     /// # Errors
     ///
     /// [`EngineError::Open`] if the file is absent or cannot be opened; the
-    /// same header refusals as [`with_apply_policy`](Self::with_apply_policy).
-    /// A read-only open does not take the creation lock and does not finish
-    /// a creation a power loss cut short: it cannot seal, and it does not
-    /// move a file.
+    /// header refusals of [`with_horizons`](Self::with_horizons), with
+    /// [`StoreCannot::SchemaVersionAbsent`] for a database with no seal. A
+    /// read-only open does not take the creation lock.
     pub fn open_read_only(path: impl AsRef<Path>, horizons: Horizons) -> Result<Self, StoreError> {
         let epoch = horizons.epoch();
         let db = redb::Builder::new()
@@ -451,13 +445,9 @@ impl ChainStore {
     /// [`StoreCannot::ForeignGenesis`] when block 0 is not the pinned
     /// genesis; a read fault when the snapshot cannot answer.
     ///
-    /// The open also reports what it finished when the file was a creation
-    /// a power loss cut short ([`CutShort`]). `None` is an ordinary create
-    /// or reopen. The daemon logs the report; the unpinned doors drop it.
-    ///
-    /// While it opens an existing file, it reports its work to `progress`
-    /// ([`OpenProgress`]): a repair's marks, and each read and write of the
-    /// file. A node's open passes its start's; anything else passes
+    /// The open reports its work to `progress` ([`OpenProgress`]): a creation
+    /// not confirmed durable, a repair's marks, and each read and write of
+    /// the file. A node's open passes its start's; anything else passes
     /// [`OpenProgress::none`].
     pub fn with_genesis(
         path: impl AsRef<Path>,
@@ -465,12 +455,12 @@ impl ChainStore {
         horizons: Horizons,
         genesis: &GenesisPin,
         progress: &OpenProgress,
-    ) -> Result<(Self, Option<CutShort>), StoreError> {
+    ) -> Result<Self, StoreError> {
         // The filter admits an existing file on its read-only open, so a
         // store from another network is refused unwritten. This admission
         // is the one under the writable open's lock: the file can change
         // between the two opens.
-        let (store, cut) = open_at(
+        let store = open_at(
             path.as_ref(),
             apply_policy,
             horizons,
@@ -478,7 +468,7 @@ impl ChainStore {
             progress,
         )?;
         store.admit(genesis)?;
-        Ok((store, cut))
+        Ok(store)
     }
 
     /// The read-only check of the store at `path` under `genesis`: what
