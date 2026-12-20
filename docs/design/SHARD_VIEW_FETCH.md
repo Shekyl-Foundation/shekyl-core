@@ -385,10 +385,11 @@ for the full ten minutes. With the dial and the head, one attempt can take
    machinery, ruled 2026-10-07). A shorter deadline for views alone would
    tell a holder which reads are graded: it could send slowly and see who
    hangs up.
-3. **It is the rate floor.** A closed shard is 3,000,000 to 3,148,614 bytes,
-   so a holder has to average at least 26.2 KB/s over the attempt at the
-   largest. A separate bytes-per-second rule would move the deadline by
-   about 5 % between the smallest shard and the largest, and would need a
+3. **It is the rate floor.** A closed shard is within one transaction's
+   weight limit (148,614 bytes) of 3,000,000 bytes, either way. At the
+   largest, 3,148,614 bytes, a holder has to average at least 26.2 KB/s over
+   the attempt. A separate bytes-per-second rule would move the deadline by
+   about 10 % between the smallest shard and the largest, and would need a
    second number for the dial and the head.
 4. **It has an outcome word of its own, `too-slow`**: the body was arriving
    and did not finish in time. `timeout` keeps meaning that nothing arrived
@@ -405,7 +406,11 @@ slower than 120 s is a miss
 most six minutes; at the client's bounds they can take 36. A read that takes
 that long still files, because the producer's margin is built for it
 (`READ_CEILING_BLOCKS`), so nothing is wrong on the chain today. The client
-just waits longer than the rulings assumed.
+waits longer than the rulings assumed, and a very slow attempt also wastes
+its redial. A redial repeats the request header, anchor included (`SF-D6`),
+and a holder refuses an anchor more than `L` = 4 blocks from its own, which
+is about eight minutes. After an attempt longer than that, an honest holder
+answers the redial 400, and the reader spends its one fresh anchor there.
 
 The five runs of that record fetched a 3,326,976-byte object, larger than any
 shard. These are the finished fetches each deadline would have cut:
