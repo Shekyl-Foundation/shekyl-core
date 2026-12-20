@@ -218,6 +218,66 @@ fn every_leg_pays_the_standard_rate_and_the_drain_an_ordinary_sends_fee() {
     assert_eq!(drain.fee().to_raw(), send);
 }
 
+/// A claim prices at every mint, the ones at a step of its loud amount
+/// included. There a higher fee writes the public reward a byte shorter and
+/// asks for a lower fee, so no fee is exactly the rate on its own weight:
+/// the claim pays the wider side's fee, the least that covers its weight.
+/// Red edit: price a claim through `converge` on `weight_paying`, which
+/// swings between the two fees and panics.
+#[test]
+fn a_claim_prices_at_a_step_of_its_public_reward() {
+    use super::{p_lane_fee, PLaneLeg, PLaneShape};
+    use crate::engine::tx_fee_model::{InputCount, ProofLayers};
+
+    let estimates = estimates(27_306);
+    let layers = ProofLayers::new(7).expect("a legal proof depth");
+    let shape = |total_reward: u64| {
+        PLaneShape::new(
+            PLaneLeg::Claim {
+                emission_len: 4_000,
+                total_reward,
+            },
+            InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_SPENDS),
+            layers,
+        )
+    };
+    let rate_on = |weight: usize| p_lane_fee(estimates, weight).expect("a fee").to_raw();
+    let mut steps = 0;
+    for bits in [35u32, 42, 49] {
+        let step = 1u64 << bits;
+        // The mints around the step plus the fee: there the public reward
+        // sits within one byte's price of the step, on either side.
+        let above = shape(2 * step)
+            .price(estimates)
+            .expect("a price")
+            .fee()
+            .to_raw();
+        for mint in (step + above - 200_000..=step + above + 200_000).step_by(1_000) {
+            let shape = shape(mint);
+            let priced = shape.price(estimates).expect("every mint prices");
+            let fee = priced.fee().to_raw();
+            assert_eq!(Some(priced.weight), shape.weight_paying(fee), "mint {mint}");
+            let exact = rate_on(priced.weight);
+            if fee == exact {
+                continue;
+            }
+            steps += 1;
+            assert_eq!(
+                fee,
+                rate_on(priced.weight + 1),
+                "mint {mint}: one byte over"
+            );
+            assert!(mint - fee < step, "mint {mint}: the fee crossed the step");
+            let lower = shape.weight_paying(exact).expect("a weight");
+            assert!(
+                rate_on(lower) > exact,
+                "mint {mint}: the lower fee does not cover its own weight"
+            );
+        }
+    }
+    assert!(steps > 0, "the mints above cross a step with no exact fee");
+}
+
 /// A priced shape's weight is the shape's own at the fee it pays, so a fee
 /// that grows a varint byte grows the weight with it. Bites against the
 /// pricing caching a weight from a different fee than the one returned.

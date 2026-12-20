@@ -186,6 +186,24 @@ impl PLaneShape {
     /// confidential output's zero. `None` when the drain's model refuses the
     /// shape.
     pub(crate) fn weight_paying(self, fee: u64) -> Option<usize> {
+        // The loud vout writes the mint less the fee. A reward that does
+        // not exceed its fee is held by the value gate and never built, so
+        // its weight need only exist: it is read at zero.
+        let loud_width = match self.leg {
+            PLaneLeg::Claim { total_reward, .. } => {
+                shekyl_wire::varint::varint_len(total_reward.saturating_sub(fee))
+            }
+            PLaneLeg::Drain | PLaneLeg::BondPost { .. } | PLaneLeg::Exit { .. } => {
+                shekyl_wire::varint::varint_len(0)
+            }
+        };
+        self.weight_with_loud_width(fee, loud_width)
+    }
+
+    /// [`Self::weight_paying`] with the claim's loud amount written in
+    /// `loud_width` bytes. The other legs have no loud amount and do not
+    /// read it.
+    fn weight_with_loud_width(self, fee: u64, loud_width: usize) -> Option<usize> {
         let outputs = self.leg.outputs();
         let beside = |input_len: usize| {
             shekyl_tx_weight::predict_weight_with_extra_input(
@@ -209,22 +227,24 @@ impl PLaneShape {
             ),
             PLaneLeg::BondPost { join_market_len } => Some(beside(join_market_len)),
             PLaneLeg::Exit { release_len } => Some(beside(release_len)),
-            // The loud vout writes the mint less the fee. A reward that
-            // does not exceed its fee is held by the value gate and never
-            // built, so its weight need only exist: it is read at zero.
-            PLaneLeg::Claim {
-                emission_len,
-                total_reward,
-            } => Some(
-                beside(emission_len)
-                    + shekyl_wire::varint::varint_len(total_reward.saturating_sub(fee))
-                    - shekyl_wire::varint::varint_len(0),
-            ),
+            // The model counts a confidential output's zero, where the loud
+            // vout writes its amount.
+            PLaneLeg::Claim { emission_len, .. } => {
+                Some(beside(emission_len) + loud_width - shekyl_wire::varint::varint_len(0))
+            }
         }
     }
 
     /// The shape's own fee: [`p_lane_fee`] on its weight, converged on
     /// the fee's varint the way the send path converges a fee.
+    ///
+    /// A claim's fee also moves its loud amount, the mint less the fee, and
+    /// the other way: a higher fee can write that amount a byte shorter and
+    /// so ask for a lower fee. For a mint at such a step no fee is exactly
+    /// the rate on its own weight, and a loop on both would swing between
+    /// two. So the fee is converged at each width the amount can have, from
+    /// the shortest, and the claim pays the first that covers the width the
+    /// amount then has ([`Self::claim_fee`]).
     ///
     /// # Errors
     ///
@@ -234,18 +254,48 @@ impl PLaneShape {
         self,
         estimates: ValidatedFeeEstimates,
     ) -> Result<PricedShape, FeeEstimatorError> {
-        let fee = converge(estimates, |fee| {
-            u64::try_from(self.weight_paying(fee)?).ok()
-        })?;
+        let fee = match self.leg {
+            PLaneLeg::Claim { total_reward, .. } => self.claim_fee(estimates, total_reward)?,
+            PLaneLeg::Drain | PLaneLeg::BondPost { .. } | PLaneLeg::Exit { .. } => {
+                converge(estimates, |fee| {
+                    u64::try_from(self.weight_paying(fee)?).ok()
+                })?
+            }
+        };
         let weight = self
             .weight_paying(fee.to_raw())
             .ok_or_else(fee_does_not_fit)?;
         Ok(PricedShape { fee, weight })
     }
+
+    /// The least fee that covers a claim's own weight ([`Self::price`]).
+    ///
+    /// The fee rises with the width it is converged at, and the amount left
+    /// narrows as the fee rises. So the first width that holds its amount is
+    /// the exact fee where there is one, and otherwise the fee of the wider
+    /// side of the step, which pays for one byte the claim does not have.
+    /// The mint's own width always holds, so the search ends.
+    fn claim_fee(
+        self,
+        estimates: ValidatedFeeEstimates,
+        total_reward: u64,
+    ) -> Result<AtomicUnits, FeeEstimatorError> {
+        use shekyl_wire::varint::varint_len;
+        for loud_width in varint_len(0)..=varint_len(total_reward) {
+            let fee = converge(estimates, |fee| {
+                u64::try_from(self.weight_with_loud_width(fee, loud_width)?).ok()
+            })?;
+            if varint_len(total_reward.saturating_sub(fee.to_raw())) <= loud_width {
+                return Ok(fee);
+            }
+        }
+        Err(fee_does_not_fit())
+    }
 }
 
 /// A [`PLaneShape`] and the fee it pays: [`p_lane_fee`] on the weight the
-/// shape predicts at that fee. The leg builds at [`Self::fee`] and confirms
+/// shape predicts at that fee, or the least fee above it for a claim at a
+/// step of its loud amount ([`PLaneShape::price`]). The leg builds at [`Self::fee`] and confirms
 /// its bytes ([`Self::confirm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PricedShape {
