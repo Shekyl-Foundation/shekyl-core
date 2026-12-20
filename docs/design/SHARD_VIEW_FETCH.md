@@ -391,10 +391,10 @@ for the full ten minutes. With the dial and the head, one attempt can take
    the attempt. A separate bytes-per-second rule would move the deadline by
    about 10 % between the smallest shard and the largest, and would need a
    second number for the dial and the head.
-4. **It has an outcome word of its own, `too-slow`**: the body was arriving
-   and did not finish in time. `timeout` keeps meaning that nothing arrived
-   within a step's bound. The word is a new value on the wire, so it takes a
-   schema version.
+4. **It has an outcome word of its own, `too-slow`**: the whole attempt's
+   deadline ran out, whichever step it was in. `timeout` keeps meaning that
+   one step ran out its own bound: the dial, the head, or the silence inside
+   a body. The word is a new value on the wire, so it takes a schema version.
 5. **The next move is a stall's**, as it is for `timeout`: the same retries
    under `SF-D6`.
 
@@ -453,8 +453,9 @@ real shards on the testnet first.
 
 **Decided by.** Rick, on the testnet's attempt times. Landing it amends
 `SF-D6`, whose challenge reads it reaches, and shortens the producer's read
-ceiling with it. The proposed number moves if more than 2 % of finished
-attempts on any measured day are over it.
+ceiling with it. The proposed number moves if, on any day measured before the
+deadline is built, more than 2 % of the attempts that served took longer than
+it.
 
 **Falsifier of a silent land.** `rg 'too-slow|TooSlow' rust/` returns a
 production symbol before this entry is RULED.
@@ -515,7 +516,8 @@ gate clears it. The reader decrypted, so `WSS-Q13` was not met, until
 - `SV-D10` reopens only on the criterion above (ruled audit + named
   viewer job). A drive-by texture on `candidate.v1` is a defect, not a
   landing.
-- `SV-D11`, once ruled, reopens on a measured day with more than 2 % of
-  finished attempts over the deadline, on a change to `W`, or on a record of
-  the pace inside a body that shows a sliding floor would not cut honest
-  fetches.
+- `SV-D11`, once built, reopens on a measured day when `too-slow` is more
+  than 2 % of the attempts that either served or ended `too-slow`. The
+  deadline cuts the slow ones, so served times alone cannot show them. It
+  also reopens on a change to `W`, or on a record of the pace inside a body
+  that shows a sliding floor would not cut honest fetches.
