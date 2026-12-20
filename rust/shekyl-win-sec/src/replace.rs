@@ -100,11 +100,12 @@
 //! [`remove`], [`replace`] and [`Staged::commit`] takes how long to wait and
 //! starts the clock itself, so nothing its caller did before, the staged
 //! file's write and sync above all, spends it. [`replace`]'s open and rename
-//! share one wait. Each waits only on a reader that holds its file: a
-//! sharing violation, and on a file system that took the classic rename,
-//! the access denial a held destination gives there. The source's handle
-//! stays open across the rename's retries. Past the wait the failure names
-//! the file held ([`Held`]).
+//! share one wait. A slow attempt does not spend it either: the last attempt
+//! begins once the wait is over. Each waits only on a reader that holds its
+//! file: a sharing violation, and on a file system that took the classic
+//! rename, the access denial a held destination gives there. The source's
+//! handle stays open across the rename's retries. Past the wait the failure
+//! names the file held ([`Held`]).
 
 #![cfg(windows)]
 
@@ -209,15 +210,22 @@ pub enum Unconfirmed {
 }
 
 /// Run `step` until it succeeds, fails with something other than a held
-/// file, or `deadline` passes; past it, the last held failure's [`Held`].
+/// file, or finds the file held on an attempt that began once `deadline`
+/// had passed; then that attempt's [`Held`].
+///
+/// An attempt is the disk's time, and one can take longer than the whole
+/// wait (9.8 s for one rename on a busy disk, measured 2026-12-20). One that
+/// began within the wait says who held the file then, not at the end of the
+/// wait, so it is never the one given up on.
 fn waiting<T>(
     deadline: Instant,
     mut step: impl FnMut() -> Result<T, Fault>,
 ) -> Result<T, ReplaceError> {
     loop {
+        let last = Instant::now() >= deadline;
         match step() {
             Ok(value) => return Ok(value),
-            Err(Fault::Held(_)) if Instant::now() < deadline => std::thread::sleep(POLL),
+            Err(Fault::Held(_)) if !last => std::thread::sleep(POLL),
             Err(Fault::Held(held)) => return Err(ReplaceError::HeldOpen(held)),
             Err(Fault::Final(error)) => return Err(error),
         }
@@ -826,6 +834,38 @@ mod tests {
         let mut old = Vec::new();
         std::io::Read::read_to_end(&mut &reader, &mut old).unwrap();
         assert_eq!(old, b"old");
+    }
+
+    /// **One slow attempt does not spend the wait.** It found the file held
+    /// when it began; whoever held it may be gone when it returns, so one
+    /// more is made, and only an attempt that began after the wait is given
+    /// up on. Red edit: read the clock after the attempt, and the first
+    /// answer is `HeldOpen`, the file never asked for again.
+    #[test]
+    fn a_slow_attempt_is_not_the_one_given_up_on() {
+        let wait = Duration::from_millis(50);
+        let mut attempts = 0;
+        let landed = waiting(Instant::now() + wait, || {
+            attempts += 1;
+            if attempts == 1 {
+                std::thread::sleep(wait * 2);
+                return Err(Fault::Held(Held::Live));
+            }
+            Ok(attempts)
+        });
+        assert!(matches!(landed, Ok(2)), "{landed:?}");
+
+        let mut attempts = 0;
+        let refused = waiting(Instant::now() + wait, || {
+            attempts += 1;
+            std::thread::sleep(wait * 2);
+            Err::<(), _>(Fault::Held(Held::Live))
+        });
+        assert!(
+            matches!(refused, Err(ReplaceError::HeldOpen(Held::Live))),
+            "{refused:?}"
+        );
+        assert_eq!(attempts, 2, "one past the wait, and no more");
     }
 
     /// A reader of the staged file without delete sharing fails the open,

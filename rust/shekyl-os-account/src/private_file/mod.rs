@@ -136,10 +136,11 @@ const _: () = {
 
 /// How long a commit waits for another program to let go of a file it needs
 /// (the live file, a resumed journal), and as long again the removal of a
-/// leftover staged file: 2 s. The clock starts at the commit, after the
-/// staged file is written and synced, so a slow disk does not spend it
-/// (Rick, 2026-12-19). That a wait exists is Rick's ruling (2026-11-18); its
-/// length is this lane's **Assumption**. Basis: a reader
+/// leftover staged file: 2 s. It covers only waiting for another holder
+/// (Rick, 2026-12-19), so a slow disk does not spend it: the clock starts at
+/// the commit, after the staged file is written and synced, and the last
+/// attempt begins once it has run out. That a wait exists is Rick's ruling
+/// (2026-11-18); its length is this lane's **Assumption**. Basis: a reader
 /// that opens a fresh file without delete sharing (Defender's real-time
 /// scan, the Windows Search indexer, a backup agent) holds a file of a few
 /// hundred bytes for a single read. The reproduction that found the hazard
@@ -1690,15 +1691,23 @@ mod wait_tests {
 
     /// [`hold`], sharing `share`.
     fn hold_sharing(path: &Path, hold: Duration, share: u32) -> std::thread::JoinHandle<()> {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(share)
-            .open(path)
-            .unwrap();
+        let file = held(path, share);
         std::thread::spawn(move || {
             std::thread::sleep(hold);
             drop(file);
         })
+    }
+
+    /// `path` held open, sharing `share`, until the file is dropped. A reader
+    /// that outstays the wait is this one, dropped once the replace has given
+    /// up: one that lets go after a set time is past the wait only while the
+    /// disk is quick, since a rename can take seconds (measured 2026-12-20).
+    fn held(path: &Path, share: u32) -> File {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(share)
+            .open(path)
+            .unwrap()
     }
 
     /// A journal a previous process left is renamed through a reopened
@@ -1735,7 +1744,7 @@ mod wait_tests {
         let dir = tempfile::tempdir().unwrap();
         let live = dir.path().join("record");
         std::fs::write(staged_path(&live), b"new").unwrap();
-        let reader = hold(&staged_path(&live), REPLACE_WAIT * 2);
+        let reader = held(&staged_path(&live), FILE_SHARE_READ);
         let began = Instant::now();
         let failed = StagedWrite::<Journal>::resume(&live).unwrap().commit();
         assert!(began.elapsed() >= REPLACE_WAIT);
@@ -1743,7 +1752,7 @@ mod wait_tests {
             matches!(&failed, Err(CommitError::HeldOpen(held)) if held.held == staged_path(&live)),
             "{failed:?}"
         );
-        reader.join().unwrap();
+        drop(reader);
         assert_eq!(std::fs::read(staged_path(&live)).unwrap(), b"new");
     }
 
@@ -1815,11 +1824,11 @@ mod wait_tests {
         let live = dir.path().join("record");
         std::fs::write(&live, b"old").unwrap();
         let staged = staged_slowly(&live, b"new");
-        let reader = hold(&live, REPLACE_WAIT * 2);
+        let reader = held(&live, FILE_SHARE_READ);
         let began = Instant::now();
         let failed = staged.commit().expect_err("the reader outstays the wait");
         let waited = began.elapsed();
-        reader.join().unwrap();
+        drop(reader);
         assert!(waited >= REPLACE_WAIT, "it waited {waited:?}");
         let live_path = live.display();
         assert_eq!(
@@ -1931,13 +1940,13 @@ mod wait_tests {
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
 
         std::fs::write(staged_path(&live), b"left behind").unwrap();
-        let reader = hold(&staged_path(&live), REPLACE_WAIT * 2);
+        let reader = held(&staged_path(&live), FILE_SHARE_READ);
         let failed = StagedWrite::<Replace>::create(&live, b"newer", Access::WorldReadable);
         assert!(
             matches!(&failed, Err(CommitError::HeldOpen(held)) if held.held == staged_path(&live)),
             "{failed:?}"
         );
-        reader.join().unwrap();
+        drop(reader);
         assert_eq!(
             std::fs::read(&live).unwrap(),
             b"new",
@@ -1966,13 +1975,13 @@ mod wait_tests {
 
         let staged =
             StagedWrite::<Replace>::create(&live, b"newer", Access::WorldReadable).unwrap();
-        let reader = hold(&live, REPLACE_WAIT * 2);
+        let reader = held(&live, FILE_SHARE_READ);
         let failed = staged.commit();
         assert!(
             matches!(&failed, Err(CommitError::HeldOpen(held)) if held.held == live),
             "{failed:?}"
         );
-        reader.join().unwrap();
+        drop(reader);
         assert_eq!(
             std::fs::read(&live).unwrap(),
             b"new",

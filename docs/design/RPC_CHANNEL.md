@@ -2185,10 +2185,12 @@ shares delete keeps reading it. A program that opens the staged file
 without delete sharing (an antivirus scanner, a search indexer) fails its
 own open while that handle is held, so the staged file is never waited
 for; a program that holds the record without delete sharing is, for at most
-`REPLACE_WAIT`, 2 s, from the commit, so the staged file's own write does
-not spend the wait (Rick, 2026-12-19; the 2 s is an Assumption, basis at
-the constant). A leftover staged file being removed is waited for as long,
-before the write. Past the wait the start refuses with
+`REPLACE_WAIT`, 2 s (an Assumption, basis at the constant). The wait covers
+only waiting for another holder (Rick, 2026-12-19): it starts at the commit,
+and the last attempt begins once it has run out, so neither the staged
+file's own write nor a slow rename spends it. A leftover staged file being
+removed is waited for as long, before the write. Past the wait the start
+refuses with
 `config.replace.held-open`, naming the file held and the directory to
 exclude from scanning. A record whose read-only attribute is set refuses
 the rename at once, `config.replace.read-only`, which no wait changes
