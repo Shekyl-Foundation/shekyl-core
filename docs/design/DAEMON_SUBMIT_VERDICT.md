@@ -3,7 +3,7 @@
 **Status:** LIVING CONTRACT. §3 and §4 last verified 2026-11-28 against
 the pool's owner (#1581); their `path:line` citations are read at
 `71f5eea234`. The offer, the wait and the turns (§3.1, §4.1) were
-rewritten 2026-12-19 for shekyl-dev #41 and name functions instead. The
+rewritten 2026-12-19 and name functions instead. The
 wire contract (§2), the liveness hand-off (§5) and the threat model (§7) are the converged result of six adversarial design rounds
 and the 2c round (F40, F41); the rounds' decisions (D1–D5) and findings
 (F1–F41) are recorded in §1. §3 and §4 state the admission engine as built:
@@ -521,8 +521,8 @@ behind, so a submit holds nothing that other calls need while it waits. The
 parse and the offer run on a blocking thread and give it back. The wait for
 the answer, and for a turn, is a task's and holds no thread
 (`Offered::answered`, `tx_submit`). The RPC runtime has one blocking thread
-and every chain read needs it, so a wait there stops them all (shekyl-dev
-#41). The task is the submit's own: a caller that hangs up does not cut it
+and every chain read needs it, so a wait there stops them all. The
+task is the submit's own: a caller that hangs up does not cut it
 short.
 
 **The owner's order, for every offer from every source**

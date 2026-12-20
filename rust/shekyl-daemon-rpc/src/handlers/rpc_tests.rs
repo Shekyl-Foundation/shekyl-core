@@ -718,8 +718,7 @@ fn submit_paying(fee: u64) -> String {
     .to_string()
 }
 
-/// **A submission that waits at the pool does not stop a status read**
-/// (shekyl-dev #41). While the node is behind, the pool holds what will be
+/// **A submission that waits at the pool does not stop a status read.** While the node is behind, the pool holds what will be
 /// relayed and answers none of it, for as long as that lasts. More
 /// submissions wait here than the server has blocking threads, so a wider
 /// pool is not a pass.
