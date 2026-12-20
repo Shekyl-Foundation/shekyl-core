@@ -2,8 +2,9 @@
 
 **Status:** LIVING CONTRACT. §3 and §4 last verified 2026-11-28 against
 the pool's owner (#1581); their `path:line` citations are read at
-`71f5eea234`. The wire contract (§2), the liveness hand-off (§5) and the
-threat model (§7) are the converged result of six adversarial design rounds
+`71f5eea234`. The offer, the wait and the turns (§3.1, §4.1) were
+rewritten 2026-12-19 and name functions instead. The
+wire contract (§2), the liveness hand-off (§5) and the threat model (§7) are the converged result of six adversarial design rounds
 and the 2c round (F40, F41); the rounds' decisions (D1–D5) and findings
 (F1–F41) are recorded in §1. §3 and §4 state the admission engine as built:
 the engine parses, sends one offer through the caller's door, and names the
@@ -442,7 +443,8 @@ relative to `rust/`.
 | --- | --- | --- |
 | Phase A | Parse and static checks; a failure is `Rejected{Malformed}` before the pool | `shekyl-daemon-rpc/src/submit/phase_a.rs:222` |
 | Possession pre-gate | A Release's bond-slot signature, before the offer | `shekyl-daemon-rpc/src/submit/possession.rs:68` |
-| The offer | One offer through the caller's door, and a wait for its answer | `shekyl-daemon-rpc/src/submit/engine.rs:361-383` |
+| The offer | One offer through the caller's door | `SubmitEngine::offer`, `shekyl-daemon-rpc/src/submit/engine.rs` |
+| The wait | For the pool's answer, holding no thread | `Offered::answered`, `shekyl-daemon-rpc/src/submit/engine.rs` |
 | The facts | Read by the owner at two readings (§3.2) | `shekyl-daemon-rpc/src/submit/facts.rs:289-339`, `shekyl-daemon-rpc/src/submit/reply.rs:48-71` |
 | `classify` | The wire verdict from the answer and the two readings (§3.3) | `shekyl-daemon-rpc/src/submit/engine.rs:399-446` |
 
@@ -505,14 +507,25 @@ debit signature, a malleated funding signature and a vin the statics doom
 (`rust/shekyl-daemon-rpc/tests/submit_verifier.rs:2201`, `:2286`,
 `:2313`).
 
-**The offer.** The engine sends one offer and waits for its answer
-(`engine.rs:361-383`). Who is asking is the door's, never the caller's
-claim. The host's administrator (`shekyl-daemon-rpc/src/authority.rs:119`)
+**The offer.** The engine sends one offer (`SubmitEngine::offer`). Who is
+asking is the door's, never the caller's claim. The host's administrator (`shekyl-daemon-rpc/src/authority.rs:119`)
 offers through the `OperatorDoor`. Any other caller offers through its
-connection's own `OutsideDoor` (`Outside::Rpc`,
-`shekyl-daemon-rpc/src/submit/mod.rs:87-95`), one submit at a time per
-connection (`mod.rs:138-149`). Both doors carry the offer as a stem
+connection's own `OutsideDoor` (`Outside::Rpc`, made by
+`submit::connection`). Each takes one submit at a time, every host
+connection together and each other connection by itself, because a door's
+bound is one message's worth (§4.1). Both doors carry the offer as a stem
 (`engine.rs:251-262`): an admitted submission is this node's origin.
+
+**The wait.** The pool holds an offer unanswered for as long as the node is
+behind, so a submit holds nothing that other calls need while it waits. The
+parse and the offer run on a blocking thread and give it back. The wait for
+the answer, and for a turn, is a task's and holds no thread
+(`Offered::answered`, `tx_submit`). The RPC runtime has one blocking thread
+and every chain read needs it, so a wait there stops them all. The
+task is the submit's own: a caller that hangs up does not cut it short. The
+server's stop does. It drains every running call before the pool is
+stopped, so it first ends the submits still waiting
+(`submit::clear_production`), each with the fault `PoolStopped` (§4.2).
 
 **The owner's order, for every offer from every source**
 (`shekyl-mempool/src/owner/relayed.rs`, `take_offer` and `apply`;
@@ -847,8 +860,9 @@ submit's offer goes: the `OperatorDoor` for the host's administrator, the
 connection's `OutsideDoor` for anyone else (§3.1). A door is made for one
 source and one view (`shekyl-mempool/src/owner/doors.rs` module doc). It
 charges its source's own bound, one message's worth, before anything reaches
-the owner. An `OutsideDoor` is made per connection and dropped with it, and
-its waiting offers go with it (`shekyl-daemon-rpc/src/submit/mod.rs:76-95`).
+the owner. An `OutsideDoor` is made per connection and dropped with it, or
+with the connection's submit if one is still running then
+(`submit::SubmitConnection`).
 
 ### 4.2 The reply, the answer and faults
 
@@ -892,7 +906,8 @@ session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
 bound and no shared figure refuses anyone. An RPC caller is bounded by its
 connection's bound and its one-at-a-time turn, and the connection ceiling
-bounds the sources.
+bounds the sources still connected. A submission whose caller has gone runs
+on past that ceiling; its limit is open (`docs/FOLLOWUPS.md`).
 
 ---
 

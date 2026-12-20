@@ -30,11 +30,17 @@ use shekyl_network::Network;
 use shekyl_rpc_rendezvous::Instance;
 use shekyl_rpc_transport::local::LocalTarget;
 
+#[path = "../../shekyl-daemon-rpc/tests/submit_fixtures/mod.rs"]
+mod submit_fixtures;
+
 /// The child's working directory. Set only when this binary is a child.
 const CHILD_DIR: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DIR";
 /// The child's data directory's name under its working directory, so a
 /// second daemon can share the socket directory and not the data.
 const CHILD_DATA: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_DATA";
+/// The loopback address the child listens for peers on. Unset, the child
+/// has no network.
+const CHILD_CLEARNET: &str = "SHEKYL_TEST_OWNER_SOCKET_CHILD_CLEARNET";
 
 /// How long the owner's socket may take to answer: the daemon's start.
 const READY: Duration = shekyl_os_account::test_fixture::DAEMON_START;
@@ -53,12 +59,13 @@ fn run_child_if_requested() {
     let data_dir = dir.join(data);
     let log_file = data_dir.join("shekyld.log");
     let socket_dir = rendezvous_dir(&dir);
+    let clearnet = std::env::var(CHILD_CLEARNET).ok();
     let mut args: Vec<&str> = vec![
         "shekyld",
         "--network",
         "regtest",
         "--clearnet",
-        "off",
+        if clearnet.is_some() { "on" } else { "off" },
         "--tor",
         "off",
         "--data-dir",
@@ -66,6 +73,9 @@ fn run_child_if_requested() {
         "--log-file",
         log_file.to_str().expect("a UTF-8 path"),
     ];
+    if let Some(listen) = &clearnet {
+        args.extend(["--clearnet-listen", listen]);
+    }
     // Unix: a private socket directory, as every harness names. Windows
     // refuses one (its rendezvous directory is fixed); this run's account
     // root is the test's own directory, so the rendezvous is under it.
@@ -143,6 +153,17 @@ impl Node {
     /// Start this test binary again as `test_name`, the daemon child, in
     /// `dir` with the data directory `data`.
     fn spawn(test_name: &str, dir: &Path, data: &'static str) -> Self {
+        Self::spawn_listening(test_name, dir, data, None)
+    }
+
+    /// [`Self::spawn`], listening for peers on `clearnet`. None come, so
+    /// the node has no view of the network and is behind for its whole life.
+    fn spawn_listening(
+        test_name: &str,
+        dir: &Path,
+        data: &'static str,
+        clearnet: Option<std::net::SocketAddr>,
+    ) -> Self {
         std::fs::create_dir_all(dir.join(data)).expect("the data directory");
         owner_only(&dir.join(data));
         let stderr = File::create(dir.join(format!("{data}.stderr"))).expect("the stderr file");
@@ -154,6 +175,9 @@ impl Node {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(stderr));
+        if let Some(listen) = clearnet {
+            command.env(CHILD_CLEARNET, listen.to_string());
+        }
         let child =
             shekyl_spawn::spawn_lock::with(|| command.spawn()).expect("the daemon child starts");
         Self {
@@ -256,14 +280,19 @@ fn target(dir: &Path) -> LocalTarget {
 /// client resolved in the rendezvous's own directory; the reply's body, or
 /// `None` while nothing serves it.
 fn post(rendezvous: &Path, method: &str) -> Option<String> {
+    let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}"}}"#);
+    post_body(rendezvous, &body, Duration::from_secs(10))
+}
+
+/// [`post`], of a whole request, its reply waited for at most `within`.
+fn post_body(rendezvous: &Path, body: &str, within: Duration) -> Option<String> {
     let target = LocalTarget::test_override(
         Network::Regtest,
         &Instance::Default,
         rendezvous.parent(),
         None,
     );
-    let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}"}}"#);
-    let reply = target.post(body.as_bytes(), Duration::from_secs(10)).ok()?;
+    let reply = target.post(body.as_bytes(), within).ok()?;
     String::from_utf8(reply.to_vec()).ok()
 }
 
@@ -331,5 +360,59 @@ fn a_second_daemon_is_refused_and_a_clean_stop_removes_the_socket() {
     assert!(
         !socket.exists(),
         "a clean stop removes the owner's rendezvous"
+    );
+}
+
+/// **A submission the pool holds stops neither a read nor the daemon.** The
+/// node has no peers, so it is behind and the pool holds the submission.
+/// The reads beside it are answered, and the stop does not wait for a pool
+/// that is stopped after it: the submission ends with no verdict.
+///
+/// Red edits: wait for the pool's answer on the blocking thread, and no
+/// read is answered; leave the pool installed in `Running::stop`, and the
+/// daemon does not end.
+#[test]
+fn a_waiting_submission_stops_neither_a_read_nor_the_daemon() {
+    const NAME: &str = "a_waiting_submission_stops_neither_a_read_nor_the_daemon";
+    run_child_if_requested();
+    let dir = workdir();
+    let listen = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|free| free.local_addr())
+        .expect("a free port");
+    let mut node = Node::spawn_listening(NAME, dir.path(), "data", Some(listen));
+    let socket = node.wait_for_owner();
+
+    let tx = submit_fixtures::tx_bytes(&submit_fixtures::spend_tx(1_000_000));
+    let submit = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tx_submit",
+        "params": { "body": shekyl_rpc_types::kinds::Bytes(tx) },
+    })
+    .to_string();
+    let submitted = std::thread::spawn({
+        let socket = socket.clone();
+        move || post_body(&socket, &submit, STOP_ARRIVES * 2)
+    });
+    // Time for the offer to be made.
+    std::thread::sleep(Duration::from_millis(500));
+    for read in ["chain_height", "daemon_status"] {
+        let reply = post(&socket, read)
+            .unwrap_or_else(|| panic!("{read} had no answer\n{}", node.evidence()));
+        assert!(reply.contains("\"result\""), "{read}: {reply}");
+    }
+    assert!(!submitted.is_finished(), "the pool holds the submission");
+
+    Node::stop(&socket);
+    let status = node
+        .ended_within(STOP_ARRIVES)
+        .unwrap_or_else(|| panic!("the daemon kept running\n{}", node.evidence()));
+    assert!(status.success(), "{status}\n{}", node.evidence());
+    let reply = submitted.join().expect("the submitter");
+    assert!(
+        reply
+            .as_ref()
+            .is_some_and(|r| r.contains("daemon.internal")),
+        "told there is no verdict: {reply:?}"
     );
 }

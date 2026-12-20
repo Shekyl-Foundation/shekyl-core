@@ -90,16 +90,27 @@ async fn send(state: &Arc<AppState>, authority: Authority, request: &Value) -> V
 /// A pool owner over an empty chain, installed as the node's open installs
 /// it, so `tx_submit` reaches the engine through dispatch. Dropped, it
 /// clears the installation and stops the owner before its directory goes.
+/// The installation is the process's, so one test has it at a time.
 struct InstalledPool {
     owner: Option<shekyl_mempool::owner::OwnerThread>,
     _dir: tempfile::TempDir,
+    _alone: std::sync::MutexGuard<'static, ()>,
 }
 
 impl InstalledPool {
     fn start() -> Self {
+        Self::bounding(1 << 20)
+    }
+
+    /// Each source's waiting offers held to `source_budget` bytes.
+    fn bounding(source_budget: usize) -> Self {
         use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
         use shekyl_chain_store::store::{ChainStore, SnapshotView};
         use shekyl_mempool::owner::{Capacity, OwnerParts};
+        static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let alone = ALONE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().expect("a directory");
         let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("non-zero");
         let store =
@@ -117,7 +128,7 @@ impl InstalledPool {
             policy: AdmissionPolicy::GENESIS,
             wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
             events: Arc::new(|_| {}),
-            source_budget: 1 << 20,
+            source_budget,
             workers: Capacity::for_budget(&budget),
             budget,
         })
@@ -129,6 +140,7 @@ impl InstalledPool {
         Self {
             owner: Some(owner),
             _dir: dir,
+            _alone: alone,
         }
     }
 }
@@ -700,4 +712,203 @@ async fn an_unparseable_hash_is_a_params_refusal() {
         message.contains("\"zz\""),
         "quotes what was sent: {message}"
     );
+}
+
+#[path = "../../tests/submit_fixtures/mod.rs"]
+mod submit_fixtures;
+
+/// How long an answer that is coming may take.
+const SOON: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The server's runtime, at the budget it is built with.
+fn server() -> shekyl_runtime::Pool {
+    let name = shekyl_runtime::ThreadName::new("test-rpc").expect("a name");
+    shekyl_runtime::runtime(crate::run::daemon_rpc_budget(), &name).expect("runs")
+}
+
+/// `tx_submit` of a spend that pays `fee`: it parses, so it is offered.
+fn submit_paying(fee: u64) -> String {
+    let tx = submit_fixtures::tx_bytes(&submit_fixtures::spend_tx(fee));
+    call(
+        wire::TxSubmit::NAME,
+        json!({ "body": shekyl_rpc_types::kinds::Bytes(tx) }),
+    )
+    .to_string()
+}
+
+/// **A submission that waits at the pool does not stop a status read.**
+/// While the node is behind, the pool holds what will be relayed and
+/// answers none of it, for as long as that lasts. More submissions wait
+/// here than the server has blocking threads, so a wider pool is not a pass.
+///
+/// Red edit: wait for the pool's answer on the blocking thread that made
+/// the offer.
+#[test]
+fn a_status_read_answers_while_submissions_wait() {
+    let pool = InstalledPool::start();
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let waiting: Vec<_> = (0..=crate::run::daemon_rpc_budget().blocking.get())
+        .map(|nth| {
+            let (state, conn) = (Arc::clone(&state), crate::submit::connection());
+            assert!(conn.is_some(), "the pool is installed");
+            let body = submit_paying(1_000_000 + u64::try_from(nth).expect("fits"));
+            server.spawn(async move {
+                answer(&state, SUBMITTER, None, false, conn, body.as_bytes()).await
+            })
+        })
+        .collect();
+    // Time for the offers to be made.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let reads: Vec<_> = [wire::ChainHeight::NAME, wire::DaemonStatus::NAME]
+        .into_iter()
+        .map(|read| {
+            let asked = std::time::Instant::now();
+            let request = call(read, json!({}));
+            let answered = server
+                .block_on(async { tokio::time::timeout(SOON, send(&state, HOST, &request)).await });
+            (read, answered.is_ok(), asked.elapsed())
+        })
+        .collect();
+    let unanswered = waiting.iter().filter(|task| !task.is_finished()).count();
+    // Caught up before anything is asserted: a runtime with a thread still
+    // in the wait cannot end.
+    node.set_behind(false);
+    let offered = waiting.len();
+    let verdicts: Vec<_> = waiting
+        .into_iter()
+        .map(|task| {
+            let reply = server.block_on(task).expect("the submission's task");
+            serde_json::to_value(reply).expect("serializes")
+        })
+        .collect();
+    server.shutdown(SOON);
+
+    assert_eq!(unanswered, offered, "the pool held every submission");
+    for (read, answered, took) in reads {
+        assert!(answered, "{read} had no answer in {took:?}");
+    }
+    for verdict in verdicts {
+        assert_eq!(
+            refusal(&verdict),
+            None,
+            "a verdict, once caught up: {verdict}"
+        );
+    }
+}
+
+/// **The host's submissions take turns.** Every host connection offers
+/// through the operator's one bound, so two at once could pass it, and the
+/// second would be ignored: a fault for a good transaction. The bound here
+/// is one byte, so it holds one offer.
+///
+/// Red edit: take no turn for the host's submit.
+#[test]
+fn the_hosts_submissions_take_turns_at_the_operators_bound() {
+    let pool = InstalledPool::bounding(1);
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let submits: Vec<_> = (1..=2)
+        .map(|nth| {
+            let state = Arc::clone(&state);
+            let body = submit_paying(nth * 1_000_000);
+            server
+                .spawn(async move { answer(&state, HOST, None, true, None, body.as_bytes()).await })
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    node.set_behind(false);
+    let verdicts: Vec<_> = submits
+        .into_iter()
+        .map(|task| {
+            let reply = server.block_on(task).expect("the submission's task");
+            serde_json::to_value(reply).expect("serializes")
+        })
+        .collect();
+    server.shutdown(SOON);
+    for verdict in verdicts {
+        assert_eq!(refusal(&verdict), None, "a verdict, not a fault: {verdict}");
+    }
+}
+
+/// **A caller that hangs up does not cut its submission short.** The call
+/// is dropped while the pool holds the offer, and the submission still runs
+/// to the pool's answer: its turn is taken until then, and free after.
+///
+/// Red edit: wait for the answer in the call itself, not in a task.
+#[test]
+fn a_submission_outlives_a_caller_that_hangs_up() {
+    let pool = InstalledPool::start();
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let conn = crate::submit::connection().expect("the pool is installed");
+    let call = server.spawn({
+        let (conn, body) = (Arc::clone(&conn), submit_paying(1_000_000));
+        async move { answer(&state, SUBMITTER, None, false, Some(conn), body.as_bytes()).await }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    call.abort();
+    let dropped = server.block_on(call).is_err_and(|e| e.is_cancelled());
+    let running = conn.submitting();
+    node.set_behind(false);
+    let finished = server.block_on(async {
+        tokio::time::timeout(SOON, async {
+            while conn.submitting() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok()
+    });
+    server.shutdown(SOON);
+    assert!(dropped, "the caller left while the pool held its offer");
+    assert!(running, "the submission went on without its caller");
+    assert!(finished, "and ended with the pool's answer");
+}
+
+/// **The stop does not wait for the pool.** The server's stop drains every
+/// running call before the pool is stopped, so a submission the pool holds,
+/// and one waiting for its turn behind it, have to end when the installation
+/// goes. Each is told there is no verdict, never given one.
+///
+/// Red edit: do not end the wait when the installation goes.
+#[test]
+fn a_waiting_submission_ends_when_the_pool_is_withdrawn() {
+    let pool = InstalledPool::start();
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let submits: Vec<_> = (1..=2)
+        .map(|nth| {
+            let state = Arc::clone(&state);
+            let body = submit_paying(nth * 1_000_000);
+            server
+                .spawn(async move { answer(&state, HOST, None, true, None, body.as_bytes()).await })
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let waiting = submits.iter().filter(|task| !task.is_finished()).count();
+    crate::submit::clear_production();
+    let replies: Vec<_> = submits
+        .into_iter()
+        .map(|task| server.block_on(async { tokio::time::timeout(SOON, task).await }))
+        .collect();
+    node.set_behind(false);
+    server.shutdown(SOON);
+    assert_eq!(waiting, 2, "the pool held one and the other had no turn");
+    for reply in replies {
+        let reply = reply.expect("ended with the installation");
+        let reply = serde_json::to_value(reply.expect("the submission's task")).expect("json");
+        assert_eq!(
+            refusal(&reply),
+            Some((
+                ErrorClass::Internal.code(),
+                crate::methods::codes::DAEMON_INTERNAL.to_owned()
+            )),
+            "{reply}"
+        );
+    }
 }
