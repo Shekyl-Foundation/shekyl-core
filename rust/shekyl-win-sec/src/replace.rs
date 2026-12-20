@@ -89,6 +89,13 @@
 //! supported configuration: the commit lands and says it is unconfirmed, and
 //! the wallet refuses to send or stake from one (Rick, 2026-11-19).
 //!
+//! **Create, never replace** (Rick, 2026-12-19): [`Staged::commit_new`]
+//! renames through the same two classes without replace-if-exists, so a
+//! destination that exists fails the rename and is untouched, whatever its
+//! attributes and whoever holds it. Nothing is waited for: a collision is
+//! [`io::ErrorKind::AlreadyExists`] at once (NTFS and FAT32, Windows Server
+//! 2025, 2026-12-19).
+//!
 //! **One deadline** (Rick, 2026-11-18): the removal of a leftover staged
 //! file ([`remove`]), the source's open and the rename itself share the
 //! caller's deadline, `REPLACE_WAIT` in all, not per step. Each waits only
@@ -487,18 +494,49 @@ impl Staged {
         deadline: Instant,
         on_failure: OnFailure,
     ) -> Result<Durability, ReplaceError> {
-        let renamed = waiting(deadline, || attempt(&self.0, live));
-        let path = match renamed {
-            Ok(path) => path,
+        match waiting(deadline, || attempt(&self.0, live)) {
+            Ok(renamed) => Ok(self.landed(renamed)),
             Err(error) => {
                 if on_failure == OnFailure::Remove {
                     // Best effort: the next write of `live` removes a
                     // leftover the deletion missed.
                     drop(delete(&self.0));
                 }
-                return Err(error);
+                Err(error)
             }
+        }
+    }
+
+    /// Rename the staged file to `live`, which must not exist, through this
+    /// handle, then flush and close. A destination that exists is never
+    /// replaced (module docs), and nothing is waited for.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::AlreadyExists`] when anything is at `live`, which is
+    /// untouched; otherwise the rename's failure. The staged file is deleted
+    /// through the handle, best effort.
+    pub fn commit_new(self, live: &Path) -> io::Result<Durability> {
+        let posix = Rename::Ex(FILE_RENAME_FLAG_POSIX_SEMANTICS);
+        let renamed = match rename_with(&self.0, live, posix) {
+            Ok(()) => Ok(Renamed::Posix),
+            Err(error) if is_ex_unsupported(&error) => {
+                rename_with(&self.0, live, Rename::Classic { replace: false })
+                    .map(|()| Renamed::Classic)
+            }
+            Err(error) => Err(error),
         };
+        match renamed {
+            Ok(renamed) => Ok(self.landed(renamed)),
+            Err(error) => {
+                drop(delete(&self.0));
+                Err(error)
+            }
+        }
+    }
+
+    /// What is known of a rename that landed: flush, read the volume, close.
+    fn landed(self, renamed: Renamed) -> Durability {
         // The second layer (module docs): not what the claim rests on.
         let flushed = flush(&self.0);
         // A network drive first: it may report NTFS (module docs).
@@ -509,7 +547,7 @@ impl Staged {
             Ok((false, name)) if name != NTFS => {
                 Durability::Unconfirmed(Unconfirmed::FileSystem(name))
             }
-            Ok(_) if path == Renamed::Classic => {
+            Ok(_) if renamed == Renamed::Classic => {
                 Durability::Unconfirmed(Unconfirmed::ClassicRename)
             }
             Ok(_) => match flushed {
@@ -518,7 +556,7 @@ impl Staged {
             },
         };
         drop(self);
-        Ok(durability)
+        durability
     }
 
     /// Delete the staged file through this handle, and close it.
@@ -648,8 +686,8 @@ fn is_remote(file: &File) -> io::Result<bool> {
 enum Rename {
     /// `FileRenameInfoEx` with these `Flags`.
     Ex(u32),
-    /// The classic `FileRenameInfo` with `ReplaceIfExists`.
-    Classic,
+    /// The classic `FileRenameInfo`, its `ReplaceIfExists` as given.
+    Classic { replace: bool },
 }
 
 /// Which rename renamed the file.
@@ -666,9 +704,11 @@ fn attempt(file: &File, destination: &Path) -> Result<Renamed, Fault> {
     let posix = Rename::Ex(FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS);
     match rename_with(file, destination, posix) {
         Ok(()) => Ok(Renamed::Posix),
-        Err(error) if is_ex_unsupported(&error) => rename_with(file, destination, Rename::Classic)
-            .map(|()| Renamed::Classic)
-            .map_err(|error| destination_fault(error, destination, Renamed::Classic)),
+        Err(error) if is_ex_unsupported(&error) => {
+            rename_with(file, destination, Rename::Classic { replace: true })
+                .map(|()| Renamed::Classic)
+                .map_err(|error| destination_fault(error, destination, Renamed::Classic))
+        }
         Err(error) => Err(destination_fault(error, destination, Renamed::Posix)),
     }
 }
@@ -721,7 +761,7 @@ fn rename_with(file: &File, destination: &Path, rename: Rename) -> io::Result<()
         Rename::Ex(flags) => (FileRenameInfoEx, flags),
         // The classic class reads the union as `ReplaceIfExists`, a
         // BOOLEAN in its first byte: 1 is TRUE.
-        Rename::Classic => (FileRenameInfo, 1),
+        Rename::Classic { replace } => (FileRenameInfo, u32::from(replace)),
     };
     // SAFETY: `buffer` is at least `size` bytes, 8-byte aligned (the
     // structure's alignment), and zeroed. The writes stay inside it:
@@ -985,6 +1025,55 @@ mod tests {
     fn a_read_only_destination_on_fat_is_refused_at_once() {
         let dir = volume_dir("SHEKYL_TEST_FAT_DIR");
         a_read_only_destination_is_refused_at_once_in(dir.path());
+    }
+
+    /// A create in `dir` lands when nothing is there. When a file is there,
+    /// plain, read-only or held open by a reader that shares nothing
+    /// but reading, it is refused as a collision at once and the file keeps
+    /// its bytes; the staged file is gone either way.
+    fn a_create_never_replaces_in(dir: &Path) {
+        let live = dir.join("store");
+        let (staged, staged_path) = staged_in(dir, "store", b"new");
+        staged.commit_new(&live).expect("nothing is there");
+        assert_eq!(std::fs::read(&live).unwrap(), b"new");
+        assert!(!staged_path.exists());
+
+        std::fs::write(&live, b"old").unwrap();
+        let refused = |why: &str| {
+            let (staged, staged_path) = staged_in(dir, "store", b"new");
+            let error = staged.commit_new(&live).expect_err(why);
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists, "{why}: {error}");
+            assert!(!staged_path.exists(), "{why}");
+        };
+        refused("a file is there");
+        set_read_only(&live, true);
+        refused("a read-only file is there");
+        set_read_only(&live, false);
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&live)
+            .unwrap();
+        refused("a held file is there");
+        drop(reader);
+        assert_eq!(std::fs::read(&live).unwrap(), b"old");
+    }
+
+    /// On NTFS. Red edit: add `FILE_RENAME_FLAG_REPLACE_IF_EXISTS` in
+    /// `commit_new`, and the old bytes are replaced.
+    #[test]
+    fn a_create_on_ntfs_never_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        a_create_never_replaces_in(dir.path());
+    }
+
+    /// On FAT32, through the classic rename. Red edit: pass `replace: true`
+    /// in `commit_new`, and the old bytes are replaced.
+    #[test]
+    #[ignore = "needs SHEKYL_TEST_FAT_DIR: a directory on a FAT32 volume (a scratch VHD)"]
+    fn a_create_on_fat_never_replaces() {
+        let dir = volume_dir("SHEKYL_TEST_FAT_DIR");
+        a_create_never_replaces_in(dir.path());
     }
 
     /// On FAT32 a reader that holds the destination, whatever it shares,
