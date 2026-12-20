@@ -233,6 +233,18 @@ impl Service {
         ap: &mut AgentParams,
         record: bool,
     ) -> RewardEval {
+        self.settle_with(world, rp, ap, record, |_| {})
+    }
+
+    /// The claim's work rows must come from the very draws that paid it.
+    pub(super) fn settle_with(
+        &mut self,
+        world: &World,
+        rp: &RewardParams,
+        ap: &mut AgentParams,
+        record: bool,
+        inspect: impl FnOnce(&[Vec<bool>]),
+    ) -> RewardEval {
         let seats: usize = (0..world.actors.len())
             .map(|a| world.actor_shard_count(a))
             .sum();
@@ -268,6 +280,7 @@ impl Service {
                 }
             }
         }
+        inspect(&observed);
         let mut eval = evaluate_production(world, rp, Some(&observed));
         if self.mode == Mode::Issued {
             eval.egress_by_actor = Some(charges);

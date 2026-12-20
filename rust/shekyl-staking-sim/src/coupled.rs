@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 #[path = "coupled_domains.rs"]
 mod domains;
+pub(crate) mod fees;
 mod serving;
 
 const TABLE: &[u8] = include_bytes!("../../shekyl-economics-sim/tests/fixtures/eup3_purse.json");
@@ -62,6 +63,10 @@ enum FullStart {
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Snapshot {
     pub year: u64,
+    #[serde(skip_serializing)]
+    standard_rate_atomic: u64,
+    #[serde(skip_serializing)]
+    spend_layers: u8,
     emission_skl_per_epoch: f64,
     fee_pool_skl_per_epoch: f64,
     penalty_skl_per_epoch: f64,
@@ -156,6 +161,7 @@ fn project_by_band(means: [Option<f64>; 3], counts: [u64; 3]) -> [Option<f64>; 3
 struct Series {
     economy: String,
     zone: String,
+    zone_bytes: u64,
     emission_share_arm: String,
     snapshots: Vec<Snapshot>,
 }
@@ -1222,6 +1228,8 @@ mod tests {
         let epoch = 10;
         let y = Snapshot {
             year: 1,
+            standard_rate_atomic: 1,
+            spend_layers: 2,
             emission_skl_per_epoch: 1.,
             fee_pool_skl_per_epoch: 0.,
             penalty_skl_per_epoch: 0.,
