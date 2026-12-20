@@ -308,8 +308,9 @@ impl ChainStore {
     /// [`StoreCannot::EmptyApplyStub`] if the policy stubs no families —
     /// checked before the path is touched. With nothing at the path,
     /// [`EngineError::Build`] or [`EngineError::Place`] if the store cannot
-    /// be created: it is created whole and readable by this account alone,
-    /// so a create that fails leaves no file there. [`EngineError::Open`]
+    /// be created. It is created whole and readable by this account alone,
+    /// so a create that fails leaves no file there or, when only the
+    /// directory's sync failed, the complete store. [`EngineError::Open`]
     /// if the engine fails to open the file.
     /// [`StoreCannot::NotAStore`] if the file is not a sealed store, an
     /// empty file and a database with no seal included: it is left byte for

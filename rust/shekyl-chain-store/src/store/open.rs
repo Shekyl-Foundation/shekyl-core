@@ -145,7 +145,8 @@ pub(super) fn open_at(
 ///
 /// [`EngineError::Build`] or the seal's error when the store could not be
 /// built in memory, with nothing written; [`EngineError::Place`] when its
-/// bytes could not be put in place.
+/// bytes could not be put in place, or were and the directory could not be
+/// synced.
 fn create(
     builder: &redb::Builder,
     path: &Path,

@@ -55,7 +55,8 @@ pub use super::invariant::{
 /// `source` link of its own.
 #[derive(Debug)]
 pub enum StoreError {
-    /// The engine failed; the operation did not happen.
+    /// The engine failed; the operation did not happen, except that a new
+    /// store may be in place ([`EngineError::Place`]).
     Engine(EngineError),
     /// The store refused before writing; nothing is implied about the file
     /// or the block.
@@ -127,8 +128,8 @@ impl core::error::Error for StoreError {
     }
 }
 
-/// The redb layer failed. The operation did not happen; the store is as it
-/// was.
+/// The redb layer failed. The operation did not happen and the store is as
+/// it was, except that [`Place`](Self::Place) may leave a new store.
 #[derive(Debug)]
 pub enum EngineError {
     /// The database file could not be opened.
@@ -136,7 +137,9 @@ pub enum EngineError {
     /// A new store could not be built in memory. Nothing was written.
     Build(redb::Error),
     /// A new store's bytes could not be put at its path, or a leftover of an
-    /// earlier creation could not be removed from beside it.
+    /// earlier creation could not be removed from beside it. After
+    /// [`CommitError::Unsynced`] the complete store is at the path, its
+    /// survival of a power loss unconfirmed, and the next open takes it.
     Place(CommitError),
     /// A write transaction could not be started.
     ///
