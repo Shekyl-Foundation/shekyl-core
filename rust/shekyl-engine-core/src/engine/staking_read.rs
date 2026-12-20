@@ -610,13 +610,14 @@ mod tests {
         )
     }
 
+    /// A post in flight for a stake on one shard, so its bond is one floor.
     fn pending_post(id: u8) -> PendingBondPost {
         PendingBondPost {
             wait: None,
             p_slot: PSlot::from_raw(0),
             persona: persona(id),
             tx_bytes: vec![0xAB; 4],
-            posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+            posture: PlannedPosture::Market { shard_ids: vec![4] },
             due: ChainCount::from_raw(1),
             funded_through: shekyl_types::BlockHeight::from_raw(0),
             funding_gindexes: Vec::new(),
