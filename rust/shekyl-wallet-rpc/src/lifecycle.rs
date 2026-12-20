@@ -1415,8 +1415,12 @@ mod tests {
 
     /// An open aborted after the engine was built frees the wallet file before
     /// it answers, so trying again meets the same refusal and not a wallet
-    /// that is in use. Red edit: drop the engine without releasing it.
-    #[tokio::test(flavor = "multi_thread")]
+    /// that is in use.
+    ///
+    /// The lock is tried with no await after the answer, on a runtime of one
+    /// thread: an actor that was only told to stop has not run yet, and still
+    /// holds the file. Red edit: drop the engine without releasing it.
+    #[tokio::test(flavor = "current_thread")]
     async fn an_aborted_open_leaves_the_wallet_file_free() {
         let dir = tempfile::tempdir().expect("tempdir");
         let tenants = tenants_in(dir.path());
@@ -1440,6 +1444,13 @@ mod tests {
             let refused = open_wallet(&tenants, &wallet)
                 .await
                 .expect_err("a staker does not open without its scan");
+            let keys = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(dir.path().join("staker.wallet.keys"))
+                .expect("the keys file");
+            keys.try_lock().expect("the answer came with the file free");
+            drop(keys);
             assert_ne!(refused.code(), WalletRpcErrorCode::WalletLockedElsewhere);
             refusals.push(format!("{refused:?}"));
         }

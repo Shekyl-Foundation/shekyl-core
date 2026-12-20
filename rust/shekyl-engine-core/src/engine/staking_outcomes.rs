@@ -100,7 +100,7 @@ pub enum InFlightState {
     /// A stake whose shards are all held, waiting for its owner to agree to
     /// fund it (SL-D19). Nothing is funded.
     ReadyToFund {
-        /// What it would be funded with, before the privacy cover.
+        /// What it would be funded with, before the privacy padding.
         amount: AtomicUnits,
     },
     /// A stake that has not been sent (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3):
@@ -239,7 +239,8 @@ fn gather_wait(wait: GatherWait) -> &'static str {
                 "Your node is still catching up with the chain. The stake goes on once it has."
             }
             PlanWait::WalletBehind => {
-                "This wallet is still catching up with the chain. The stake goes on once it has."
+                "This wallet is still reading the chain for your stake. The stake goes on once \
+                 it has."
             }
             PlanWait::FeeAboveFunding => {
                 "Network fees are above what this stake can pay. It goes on when fees fall."
