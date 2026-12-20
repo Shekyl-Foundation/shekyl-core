@@ -11,7 +11,8 @@
 //! where `reward_a` is the realized servo share (`reward.rs`), `flow_costs_a` is the
 //! per-epoch storage + bond-carry + pseudonym-split cost, and the denominator is the
 //! capital the actor has actually deployed into bonds. An actor stays a
-//! bonded archiver only while `apr_a ≥ reservation_a` (its opportunity cost); it also
+//! bonded archiver only while `apr_a ≥ reservation_a` (its participation
+//! threshold, never deducted from cash flow). It also
 //! exits if it deploys *no* bond capital (it came to stake and couldn't — idle capital
 //! pursues its alternative). Exit is hysteretic (a `patience` window) to damp
 //! thrashing, mirroring the async-update damping the shard game uses.
@@ -158,7 +159,7 @@ fn flow_cost(
 /// Admit up to `entry_per_epoch` currently-inactive actors (lowest index first, so the
 /// dynamic is deterministic/reproducible). Newly admitted actors start with empty
 /// holdings and will best-respond this epoch. Call **before** `run_epoch`.
-pub fn admit_entrants(world: &mut World, pp: &ParticipationParams) {
+pub fn admit_entrants(world: &mut World, pp: &ParticipationParams) -> usize {
     let mut admitted = 0usize;
     for a in 0..world.actors.len() {
         if admitted >= pp.entry_per_epoch {
@@ -170,6 +171,7 @@ pub fn admit_entrants(world: &mut World, pp: &ParticipationParams) {
             admitted += 1;
         }
     }
+    admitted
 }
 
 /// Process exits after the epoch's reward is known. An active actor's realized yield
@@ -421,6 +423,9 @@ mod tests {
         let price = 0.25;
 
         let mut ap = baseline().agent_params();
+        let uncharged = flow_cost(&world, 0, &ap, 2, Some(0.019), &pp);
+        assert_eq!(uncharged.tokens, 0.);
+        assert_eq!(uncharged.fiat, 2.0 * ap.storage_unit_cost + 0.019 + 0.05);
         ap.carry = CarryShape::Split {
             capital_rate: 0.015,
             operating_per_shard: 0.002,
