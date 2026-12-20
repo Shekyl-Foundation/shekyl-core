@@ -11,6 +11,26 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
+  - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
+  - Target: pre-genesis
+
+- **Check the economics sim input census for drift (2026-12-19).** Build a CI check that rejects unrecorded changes and unclassified numerical inputs in both simulations and prove it fails on a changed assignment, an inline multiplier and a new default.
+  - Owner: economics sim lane, [input census](design/ECONOMICS_SIM_INPUTS.md#scope-and-a-falsifiable-check)
+  - Target: pre-genesis
+
+- **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.
+  - Owner: serving lane, [alpha.14 staking plan](design/ALPHA_14_STAKING_PLAN.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §9
+  - Target: pre-genesis (after market personas run on alpha.14)
+
+- **Fund and disclose the exit before posting (updated 2026-12-20).** Quote the Principal's funding send, post, release and drain at Standard, fund both exit legs without assuming rewards and disclose the margin needed if rates rise. The earlier bond-only check is superseded. Under #1920's historical shapes the year-one inherited release cost 0.885672 SKL against 0.75 and 76 of 80 one-floor wallets could not drain at year ten.
+  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
+  - Target: pre-genesis (market entry)
+
+- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule.
+  - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §11
+  - Target: pre-genesis (market claims)
+
 - **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
   - Target: pre-genesis (before the zone and maximum block weight are fixed)
@@ -121,9 +141,6 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Target: pre-genesis
 - **`rpc-connections-max` ships the inherited 25 until the RPC lane derives it under the resource policy (IG-Q12).** Today three options set one effective cap, the per-private-IP 25 (`INPUT_GRAMMAR.md` IG-F1), which nobody derived; the cutover collapses them into one option carrying that value. Blocked on RT-O9.4's resource policy assigning a cost to a connection — falsify by a ruled default derived in `RPC_CHANNEL.md`.
   - Owner: `RT-O9.4` — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md)
-  - Target: pre-genesis
-- **A submission whose caller has gone is not counted against any limit.** `tx_submit` runs on when its caller hangs up, so while the pool holds offers (the node is behind, or has no peers) a client that reconnects and submits again adds one held transaction each time. Only the host and an enrolled key with the `submit` grant can do it. Named blocker: the limit waits on what the node owes such a submission, to keep it, so a payment whose wallet timed out still goes out, or to withdraw it.
-  - Owner: `RT-O9.4` — [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) (the resource policy); the submission is [`DAEMON_SUBMIT_VERDICT.md`](design/DAEMON_SUBMIT_VERDICT.md) §4.4's
   - Target: pre-genesis
 - **Windows service mode has no stderr, so the IG-14 announcements need a home there (Rick's review of #1069, 2026-10-14).** A service under a dedicated account (RT-16) starts with invalid stdio handles, and Rust's standard error discards writes to an invalid handle without an error. The stderr sink then reports nothing lost and shows nothing: the effective-configuration line and the posture warnings that IG-14 sends to the log and standard error reach only the log. Falsify by: a daemon started as a Windows service shows its IG-14 lines somewhere other than the log file, named in the service round.
   - Owner: the Windows-service round, through [`RPC_CHANNEL.md`](design/RPC_CHANNEL.md) (RT-16, the service run mode) and [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-14)
