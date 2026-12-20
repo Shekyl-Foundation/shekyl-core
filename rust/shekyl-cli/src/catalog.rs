@@ -1569,6 +1569,55 @@ fn listed(id: CommandId) -> bool {
 mod tests {
     use super::*;
 
+    use std::path::PathBuf;
+
+    /// The committed list of the console's commands and their flags.
+    fn commands_file() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/generated/shekyl-cli_commands.tsv")
+    }
+
+    fn path_of(id: CommandId) -> String {
+        match meta(id).parent {
+            Some(parent) => format!("{} {}", path_of(parent), meta(id).word),
+            None => meta(id).word.to_owned(),
+        }
+    }
+
+    /// One line per command that runs and per flag it takes, in catalog
+    /// order. A word that only holds verbs is in its children's paths.
+    fn render_commands() -> String {
+        let mut out = String::from("# command\tkind\tholder\tname\n");
+        for id in IDS.iter().copied().filter(|id| listed(*id)) {
+            let path = path_of(id);
+            out.push_str(&format!("{path}\tcommand\t\t{path}\n"));
+            for flag in flags_of(id) {
+                let name = flag.name.trim_start_matches('-');
+                out.push_str(&format!("{path}\tflag\t{path}\t{name}\n"));
+            }
+        }
+        out
+    }
+
+    /// The committed list is this catalog's rendering, which the grammar's
+    /// walk gate reads (`INPUT_GRAMMAR.md` §16.11). After a change to a
+    /// command or a flag, run the ignored writer below.
+    #[test]
+    fn the_committed_commands_are_the_catalogs() {
+        let committed = std::fs::read_to_string(commands_file()).expect("the committed commands");
+        assert_eq!(
+            committed.replace("\r\n", "\n"),
+            render_commands(),
+            "run: cargo test -p shekyl-cli --lib -- --ignored write_the_commands"
+        );
+    }
+
+    #[test]
+    #[ignore = "writes docs/generated/; run on purpose after a change to a command"]
+    fn write_the_commands() {
+        std::fs::write(commands_file(), render_commands()).expect("write the commands");
+    }
+
     /// The listing opens with the run's network and the default: every
     /// command acts on the run's network. Red edit: drop the first line,
     /// and a testnet run's `help` no longer says where it is.
