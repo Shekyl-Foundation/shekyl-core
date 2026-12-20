@@ -23,8 +23,8 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane, [alpha.14 staking plan](design/ALPHA_14_STAKING_PLAN.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §9
   - Target: pre-genesis (after market personas run on alpha.14)
 
-- **Disclose an unaffordable exit before posting (2026-12-19).** Check the bond against Standard release and drain costs with margin at entry. In #1920 the year-one inherited release alone cost 0.885672 SKL against 0.75, and at year ten 76 of 80 one-floor wallets could not drain.
-  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §11
+- **Fund and disclose the exit before posting (updated 2026-12-20).** Quote the Principal's funding send, post, release and drain at Standard, fund both exit legs without assuming rewards and disclose the margin needed if rates rise. The earlier bond-only check is superseded. Under #1920's historical shapes the year-one inherited release cost 0.885672 SKL against 0.75 and 76 of 80 one-floor wallets could not drain at year ten.
+  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
   - Target: pre-genesis (market entry)
 
 - **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule.

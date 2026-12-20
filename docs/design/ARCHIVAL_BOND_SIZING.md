@@ -120,7 +120,7 @@ The bond series precedes EUP-4 and its ruling and build gate alpha.14. The sampl
 | Entry | Model the ruled SL-D9/D10/D17 automatic draw over priced final rows, weighted by scarcity at bonded count plus one. Fill offered storage or the affordable amount, subject to consensus admission. Retain value-ranking for an operator who names a list. Measure how a non-serving bond diverts honest stake. |
 | Draws and sections | Report settled pairs, draws per block, section bytes and the ceiling in §8. Support has its own stream and byte cost. A market seat buys service on one shard under each shape. State the support-roster size used for the section bound. Report all coverage as market holders only. |
 | Serving | Compute challenge demand as below. Sweep organic demand and elapsed serving time. The December 16 ruling supersedes the proposed pre-cut counter and seed measurement. |
-| Persona transactions | Use the named alpha.14 design arm for the Standard fee on the post, claim, release and exit drain, at each transaction’s own weight and snapshot rate. Claims pay out of the mint, releases out of returned collateral. Accumulate claimable rewards, apply the claim fee test and expire rewards at the claim-window floor. Report fees, delayed and expired rewards, net pay by persona size and operator concentration. |
+| Persona transactions | Price the Principal's funding send and the persona's post, claim, release and drain at Standard on their own weights. At entry fund both exit fees as described in §13. Claims pay from the mint. Accumulate claimable rewards, apply the claim fee test and expire rewards at the claim-window floor. Report fees, delayed and expired rewards, net pay by persona size and operator concentration. |
 | Incident exposure | Report unavailable seats and collateral lost under operator and provider failures. Copy counts remain incident diagnostics only. |
 
 For each shape and snapshot report market holders per shard by age band, deep undercoverage, annual net return per SKL of posted bond, share of circulating supply locked, and the covered cost points with the status of the next tested point. The year-10 reference covered 1/8 of the purse on all six reads. At 1/4 five were undercovered and one was unsettled.
@@ -395,6 +395,11 @@ This is the mapping §5 questions. It was recorded in the retired identity-set d
 **Reopen if** a survey of real storage and capital shifts the reference profile, the sim's endowment model moves, or `COIN` changes. §5's finding, that the scale was never set against the purse, is the question reopened for alpha.14.
 
 ## 11. Persona fees
+
+**Historical shapes, 2026-12-20.** Both this table and §12 omit the
+Principal's funding send and use the spendless release with four drain
+inputs on an ordinary exit. The [revised comparison](#funding-the-exit-at-entry-2026-12-20)
+will reprice these legs after the amended shapes land.
 
 **Population qualification, 2026-12-19.** The 76,621 projected
 personas, traffic, individual balances, recovery times and fee ratios
@@ -771,7 +776,7 @@ For each year, zone and grid cost, report the holders the purse
 supports. Invert the same calculation to report the greatest seat cost
 consistent with the target. If tested points only bracket it, publish
 the bracket. Use issued draws and zero organic fetches by default.
-Count all costs including post, claims, storage, serving and exit.
+Count the funding send, post, claims, storage, serving and exit.
 Test the next persona on the rewards **after** its own entry. Check
 that incumbents still cover costs. A missed claim threshold can change
 batch size, so check the boundary on either side and disclose any
@@ -779,6 +784,80 @@ non-monotone or unresolved cells. A fee-free, cost-free reading with
 no finite boundary must be marked as such. Measure per-pair service
 and pack sections for each projected population, reporting mean and
 peak bytes per block to SCS-P44 separately from economic support.
+
+### Funding the exit at entry, 2026-12-20
+
+**Revision to the plan, before the free-entry run.** The wallet lane's
+December 19 revision separates collateral from cash set aside for fees.
+The sim will model a single funding send from the Principal. No later
+top-up or reward is assumed to make the exit possible.
+
+| Basis | Principal funding send | Bond post | Claim | Release | Exit drain |
+| --- | --- | --- | --- | --- | --- |
+| Sections 11–12, including #1920 and the paired carry run | Omitted | 1 spend | 2 spends plus emission | Bond alone | 4 spends, 2 after full slash |
+| [#1908](https://github.com/Shekyl-Foundation/shekyl-core/pull/1908) at `ebecd967a9`, open when read | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
+
+The first row uses the earlier SL-D13 design recorded on `dev` at
+`5e71f7fa4d`. Preserve its numbers for reproduction. The amended wallet
+spends the persona's two coins on release. Its builder checks their
+sum **plus** the returned bond against the release fee
+(`stake_engine/release.rs`). A release fee above one floor alone no
+longer proves the stake is stranded. A fully slashed persona skips
+release. Report that loss separately.
+
+In #1908, `p_lane_fee::stake_requirement` prices the bond, post and
+release. `bond_orchestrator::funded_with_cover` adds cover.
+**The drain allowance is an additional design arm.** Recheck the landed
+code and reprice all legs before rerunning the fee tables. Show the
+landed funding rule alongside the fully funded arm on matched holdings.
+Count the funding send in offered traffic and use the Principal's actual
+input count, change and proof depth when pricing it. A single output
+to the persona fixes the post's input count. The Principal may need
+several coins for that send. Record the Standard quote and shapes with
+each result.
+
+For bond `B`, cover `C` and Standard fees quoted at entry, use
+
+`persona funding = B + C + post + release + drain`
+
+`Principal outlay = persona funding + funding send fee`
+
+The small persona has 7.5 SKL of bond capital (ten control floors)
+plus cover and all four fixed fees. Report separately what an all-in
+budget buys after repricing the chosen holdings. Claims pay their
+own fees from the mint. Make no provision for an unclaimable last
+reward. Return any unspent allowance to the Principal on drain. With
+zero carry, moving cash into the persona earlier leaves net unchanged
+for identical completed transactions. Adding the omitted send costs its
+fee once. Never deduct both the allowance and the fee it pays.
+
+**Predictions, 2026-12-20.** With the entry rate and shape held fixed,
+I expect no fee-stranded ordinary exits under full funding, even with
+zero claims. I expect a higher Standard rate to expose the smallest
+inherited-zone stakes first. I expect fixed fees to exceed the bond
+for a one-shard stake there in year one. Grade these predictions on
+the landed shapes. The wallet lane's approximate testnet prices need
+a dated quote and matching inputs before comparison with the snapshots.
+
+- At exit, reprice release and drain at 1, 1.5 and 2 times the entry
+  rate. Hold proof depth and other inputs fixed for the rate comparison.
+  Recompute encoded weights and quantised fees at each rate. Report
+  release and drain failures separately, with counts and denominators,
+  first with no claim income and then with actual proceeds. Treat a
+  weight refusal separately from a funding shortfall.
+- For each stress, report the extra atomic units at entry needed to
+  complete both legs and the margin relative to the quoted exit fees.
+  Test the smallest sufficient amount and one atomic unit less when
+  positive. Report the fee increase separately from the shortfall after
+  using spendable balances. A larger allowance may change funding input
+  selection, so reprice the send as well.
+- For each bond shape, size, year and zone, show the four fixed fees,
+  their sum, the bond and the ratio of fixed fees to bond. Flag where
+  fees dominate and show the change in total outlay across bond shapes.
+  For an unavailable quote report the reason. For each cost, lifetime,
+  claim rule and marginal population, report the smallest profitable
+  stake in shards and SKL, or none. Include break-even time. This
+  informs wallet disclosure without deciding refusal policy.
 
 **The claim batch has two limits.** The emission wire accepts at most
 15 settlement epochs even when the claim would be small. Separately,
@@ -847,10 +926,26 @@ native and operating views and per-SKL annual returns by size.
   net for claiming every epoch. Separate new issuance from ordinary
   pay the group would have received anyway. The frozen-purse traffic
   table alone cannot establish whether that strategy pays.
-- Predeclare the declining floor as the greater of a multiple of
-  trailing whole-shard payout and a margin times per-shard Standard
-  release and drain cost. Size the window, index grid and margin
-  against the rate sensitivity before the sweep. Hold each quote
-  fixed for its life. Measure re-posting costs, exposure to a slash,
+- Predeclare the adaptive floor and its named comparison below.
+  Set the trailing window and index grid before the sweep. Hold each
+  quote fixed for its life. Measure re-posting costs, losses on slash,
   manipulation of either input and which term binds by year and zone.
-  Keep the complete-tree guard separate.
+
+### Adaptive floor revision, 2026-12-20
+
+**Superseded by the wallet funding revision of 2026-12-19.** The
+earlier proposal made the bond at least a multiple of per-shard Standard
+release and drain cost. Keep that formula only as the **exit-cost floor**
+comparison. Use the rate stresses above to size its margin. Hold the
+funding policy fixed when comparing floors so the benefit of funding
+the exit is counted once.
+
+The adaptive arm uses `max(minimum, k × trailing whole-shard payout)`.
+I propose **one atomic unit per shard** as the minimum to test. It is
+the smallest positive representable quote and permits entry before
+payout history exists. This tests how far collateral can fall without
+assuming any particular security value. Measure the lost slash exposure
+and masking at that extreme before choosing a floor. Keep the wallet
+cover range separate as proposed in §8. An exclusive bound of one would
+leave the positive cover draw empty. The 0.75 SKL flat control and the
+100 SKL complete-tree guard remain separate.
