@@ -5,14 +5,13 @@
 
 //! EUP-3 snapshot reader. The population still best-responds and settles
 //! through the same epoch loop as the abstract-purse pin tests.
-use crate::agent::CarryShape;
 use crate::budget_throttle::COVERED_BAR;
 use crate::market_bond::{IndexedBonds, MarketBond};
 use crate::market_entry::{EntryPolicy, Timing, Wallet};
 use crate::model::{World, BOND_FLOOR};
 use crate::reward::RewardEval;
 use crate::rng::SplitMix64;
-use crate::scenarios::{baseline, run_observed, SimConfig, BASELINE_CAPITAL_CARRY_RATE};
+use crate::scenarios::{baseline, run_observed, CapitalCarry, SimConfig};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shekyl_archival_retention::{archival_params, shard_age_milli, ARCHIVAL_REORG_DEPTH_BLOCKS};
@@ -44,6 +43,7 @@ const SEEDS: [u64; 3] = [0x5EED_1234, 0x1111_1111, 0x2222_2222];
 
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Market {
+    carry: CapitalCarry,
     serving: serving::Mode,
     organic: u8,
     bond: MarketBond,
@@ -255,6 +255,8 @@ pub(crate) struct Observer<'a> {
     domains: Vec<domains::Stress>,
     prev_bonded: usize,
     last_bonded: usize,
+    admissions: usize,
+    voluntary_exits: usize,
     by_depth: [usize; 5],
     depth_samples: [usize; 5],
 }
@@ -279,6 +281,8 @@ impl<'a> Observer<'a> {
             domains: Vec::new(),
             prev_bonded: 0,
             last_bonded: 0,
+            admissions: 0,
+            voluntary_exits: 0,
             by_depth: [0; 5],
             depth_samples: [0; 5],
         }
@@ -413,9 +417,19 @@ impl<'a> Observer<'a> {
             self.at_ceiling |= n == world.actors.len();
         }
     }
-    pub(crate) fn end_epoch(&mut self, ep: usize, cfg: &SimConfig, bonded: usize, world: &World) {
+    pub(crate) fn end_epoch(
+        &mut self,
+        ep: usize,
+        cfg: &SimConfig,
+        bonded: usize,
+        world: &World,
+        admitted: usize,
+        exited: usize,
+    ) {
         if ep + cfg.churn_window >= cfg.epochs {
             self.last_bonded += bonded;
+            self.admissions += admitted;
+            self.voluntary_exits += exited;
         } else if ep + 2 * cfg.churn_window >= cfg.epochs {
             self.prev_bonded += bonded;
         }
@@ -441,6 +455,10 @@ struct Read {
     settled: bool,
     ceiling: bool,
     bonded_actors: f64,
+    /// Final-window flows, including repeated attempts by the same actor.
+    /// Admission to the active pool does not guarantee a funded post.
+    admissions_per_epoch: f64,
+    voluntary_exits_per_epoch: f64,
     c_deep_u: f64,
     o_umx: f64,
     holders: [Option<f64>; 3],
@@ -505,10 +523,8 @@ fn population(
     let total = y.per_shard() * cost_fraction;
     let prices = serving::Prices::new(total);
     c.storage_unit_cost = prices.storage();
-    c.carry = Some(CarryShape::Split {
-        capital_rate: BASELINE_CAPITAL_CARRY_RATE,
-        operating_per_shard: prices.read() * COUNTED_DRAWS as f64,
-    });
+    c.capital_carry = market.carry;
+    c.operating_per_shard = prices.read() * COUNTED_DRAWS as f64;
     c.epochs = 96;
     c.churn_window = 24;
     let diagnostic = capital == 32 && cost_fraction == 1. / 16.;
@@ -583,7 +599,7 @@ fn population(
         } else {
             total * o.posted as f64 / paid_collateral
         };
-        annual - epochs_per_year * (operating_rate + BASELINE_CAPITAL_CARRY_RATE)
+        annual - epochs_per_year * (operating_rate + market.carry.rate())
     });
     let capital_epochs = (c.churn_window * c.n_actors) as f64 * capital as f64;
     let deployed_fraction = if shape == MarketBond::Flat {
@@ -607,6 +623,8 @@ fn population(
             && o.prev_bonded.abs_diff(o.last_bonded) <= 2 * c.churn_window,
         ceiling: o.at_ceiling,
         bonded_actors: r.bonded_active,
+        admissions_per_epoch: o.admissions as f64 / c.churn_window as f64,
+        voluntary_exits_per_epoch: o.voluntary_exits as f64 / c.churn_window as f64,
         c_deep_u: r.committed_deep_under,
         o_umx: r.oldest_under_max,
         holders,
@@ -774,6 +792,7 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
         represented_supply_fraction: represented_skl / y.supply(),
         comparisons: if market
             == (Market {
+                carry: market.carry,
                 serving: market.serving,
                 ..Market::default()
             })
@@ -807,6 +826,7 @@ fn sweep(y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> CapitalRe
 
 #[derive(Serialize)]
 struct Report<'a> {
+    carry_per_epoch: f64,
     serving: serving::Mode,
     organic_fetches_per_pair_epoch: u8,
     digest: &'a str,
@@ -835,6 +855,7 @@ struct Report<'a> {
 fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Market) -> String {
     let capital = sweep(y, k, fractions, market);
     let row = Report {
+        carry_per_epoch: market.carry.rate(),
         serving: market.serving,
         organic_fetches_per_pair_epoch: market.organic,
         digest: DIGEST.split_whitespace().next().unwrap(),
@@ -866,9 +887,9 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
 }
 
 pub(crate) const CELL_USAGE: &str =
-    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10]";
+    "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10] [--capital-carry=off|baseline]";
 
-pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
+pub(crate) fn selected_report(args: &[String], carry: CapitalCarry) -> Result<String, String> {
     let [economy, zone, share, year, floors, extra @ ..] = args else {
         return Err(CELL_USAGE.into());
     };
@@ -954,6 +975,7 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
         return Err("the three-read control requires zero organic fetches".into());
     }
     let market = Market {
+        carry,
         serving,
         organic,
         bond: bond.unwrap_or_default(),
@@ -983,7 +1005,11 @@ pub(crate) fn selected_report(args: &[String]) -> Result<String, String> {
     Ok(report_row(s, y, floors.get() as usize, costs, market))
 }
 
-pub(crate) fn report() -> impl Iterator<Item = String> {
+pub(crate) fn report(carry: CapitalCarry) -> impl Iterator<Item = String> {
+    let market = Market {
+        carry,
+        ..Market::default()
+    };
     let t = table();
     let jobs: Vec<_> = t
         .series
@@ -1004,7 +1030,7 @@ pub(crate) fn report() -> impl Iterator<Item = String> {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&(s, y, k)) = jobs.get(i) else { break };
                 rows[i]
-                    .set(report_row(s, y, k, &COSTS, Market::default()))
+                    .set(report_row(s, y, k, &COSTS, market))
                     .expect("one output per work item");
             });
         }
@@ -1064,9 +1090,11 @@ mod tests {
     fn selected_cell_reports_the_requested_capital_cost_and_paired_seeds() {
         let args = ["A-honest", "inherited", "as-built", "1", "2", "0"].map(String::from);
         let json: serde_json::Value =
-            serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+            serde_json::from_str(&selected_report(&args, CapitalCarry::default()).unwrap())
+                .unwrap();
         assert_eq!(json["market_bond"]["shape"], "flat");
         assert_eq!(json["entry_policy"], "value_ranked");
+        assert_eq!(json["carry_per_epoch"], 0.);
         assert_eq!(json["empty_start_quote_skl"], BOND_FLOOR);
         assert_eq!(json["capital"]["floors"], 2);
         let costs = json["capital"]["costs"].as_array().unwrap();
@@ -1081,6 +1109,7 @@ mod tests {
             assert_eq!(json["organic_fetches_per_pair_epoch"], 0);
             assert!(service["issued_per_pair"].as_f64().unwrap() > COUNTED_DRAWS as f64);
             assert_eq!(service["operating_skl_per_pair_epoch"], 0.);
+            assert_eq!(read["gross_yearly_return"], read["net_yearly_return"]);
             assert_eq!(
                 service["unpaid_fraction_by_epoch"]
                     .as_array()
@@ -1107,7 +1136,7 @@ mod tests {
         for (index, value) in [(0, "missing"), (3, "3"), (4, "0"), (5, "NaN"), (5, "-1")] {
             let mut invalid = args.clone();
             invalid[index] = value.into();
-            assert!(selected_report(&invalid).is_err());
+            assert!(selected_report(&invalid, CapitalCarry::default()).is_err());
         }
     }
 
@@ -1122,9 +1151,11 @@ mod tests {
         ] {
             let mut args = vec!["A-honest", "inherited", "as-built", "1", "10", "0"];
             args.extend(flags);
-            assert!(
-                selected_report(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err()
-            );
+            assert!(selected_report(
+                &args.into_iter().map(String::from).collect::<Vec<_>>(),
+                CapitalCarry::default()
+            )
+            .is_err());
         }
     }
 
@@ -1142,7 +1173,9 @@ mod tests {
             "--bond=indexed:1",
         ]
         .map(String::from);
-        let j: serde_json::Value = serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+        let j: serde_json::Value =
+            serde_json::from_str(&selected_report(&args, CapitalCarry::default()).unwrap())
+                .unwrap();
         assert_eq!(j["full_start"], "policy");
         assert_eq!(j.get("incumbent_bond_skl"), Some(&serde_json::Value::Null));
         assert_eq!(j["entry_timing"], "concurrent");
@@ -1153,6 +1186,10 @@ mod tests {
             for r in pair {
                 assert_eq!(r["new_posts"], 0);
                 assert_eq!(r["bonded_actors"], 0.);
+                // With no price every attempt idles out after three
+                // epochs. The final window is in steady turnover.
+                assert_eq!(r["admissions_per_epoch"], 6.);
+                assert_eq!(r["voluntary_exits_per_epoch"], 6.);
                 assert_eq!(r.get("service"), Some(&serde_json::Value::Null));
             }
         }
@@ -1164,7 +1201,7 @@ mod tests {
         ] {
             let mut bad = args.clone();
             bad[6] = invalid.into();
-            assert!(selected_report(&bad).is_err());
+            assert!(selected_report(&bad, CapitalCarry::default()).is_err());
         }
     }
 
@@ -1182,7 +1219,8 @@ mod tests {
         ]
         .map(String::from);
         let json: serde_json::Value =
-            serde_json::from_str(&selected_report(&args).unwrap()).unwrap();
+            serde_json::from_str(&selected_report(&args, CapitalCarry::default()).unwrap())
+                .unwrap();
         assert_eq!(json["entry_policy"], "wallet");
         assert_eq!(json["sample_turnover_per_epoch"], 0.);
         assert_eq!(
@@ -1208,7 +1246,7 @@ mod tests {
             "1",
         ] {
             args[7] = invalid.into();
-            assert!(selected_report(&args).is_err());
+            assert!(selected_report(&args, CapitalCarry::default()).is_err());
         }
     }
 

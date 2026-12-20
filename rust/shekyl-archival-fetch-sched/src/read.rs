@@ -29,12 +29,14 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Duration;
 
 use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, PassStream, CHALLENGE_READS, PASS_ANCHOR_DEPTH_BLOCKS,
 };
 use shekyl_p_fetch::{
-    ExpectedShard, FetchError, NextMove, PFetchClient, RequestHeader, TxSink, VerifiedShard,
+    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, TxSink,
+    VerifiedShard,
 };
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 
@@ -323,7 +325,14 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     ) -> Result<Read, ReadFailure> {
         let closed = self.closed(shard_id)?;
         match self
-            .attempt(assigned, &closed.expected, sink, budget, Some(nonce))
+            .attempt(
+                assigned,
+                &closed.expected,
+                sink,
+                budget,
+                Some(nonce),
+                &mut 0,
+            )
             .await?
         {
             HolderOutcome::Served(shard, header) => Ok(Read {
@@ -368,6 +377,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
             support_urn.exclude(assigned.id);
         }
         let mut attempts = Vec::new();
+        let mut dials = 0usize;
         let mut tried = 0usize;
         // Dialled before the urn, then cleared so every later holder is drawn.
         let mut first = assigned.cloned();
@@ -386,7 +396,14 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
             };
             tried += 1;
             match self
-                .attempt(&holder, &closed.expected, Arc::clone(&sink), budget, nonce)
+                .attempt(
+                    &holder,
+                    &closed.expected,
+                    Arc::clone(&sink),
+                    budget,
+                    nonce,
+                    &mut dials,
+                )
                 .await?
             {
                 HolderOutcome::Served(shard, header) => {
@@ -444,7 +461,8 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     /// [`HolderOutcome::Spent`] is this holder done with, errors in dial
     /// order. `Err` is a fault of the requester's own (facts, entropy)
     /// that ends the need — a different type from a spent holder, so `?`
-    /// cannot turn one into the other.
+    /// cannot turn one into the other. `dials` counts the need's dials, and
+    /// each is logged as it ends ([`log_attempt`]).
     async fn attempt(
         &self,
         holder: &Holder,
@@ -452,16 +470,19 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         sink: Arc<dyn TxSink>,
         budget: NeedBudget,
         nonce: Option<SuppliedNonce>,
+        dials: &mut usize,
     ) -> Result<HolderOutcome, ReadFailure> {
         let mut header = self.fresh_header(nonce)?;
         let mut retries = HolderRetries::new(budget);
         let mut errors = Vec::new();
         loop {
-            let error = match self
+            let fetched = self
                 .client
-                .fetch(&holder.target, &header, expected, Arc::clone(&sink))
-                .await
-            {
+                .fetch_timed(&holder.target, &header, expected, Arc::clone(&sink))
+                .await;
+            *dials += 1;
+            log_attempt(expected.shard_id(), *dials, holder.id, &fetched);
+            let error = match fetched.outcome {
                 Ok(shard) => return Ok(HolderOutcome::Served(Box::new(shard), header)),
                 Err(error) => error,
             };
@@ -484,6 +505,41 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 Retry::Stop => return Ok(HolderOutcome::Spent(errors)),
             }
         }
+    }
+}
+
+/// One line for each attempt, written as it ends and whichever way it ended:
+/// the persona, the error as the client typed it, and how long each step
+/// took in milliseconds. A step the attempt never reached has no field. The
+/// times are for this log alone (`SF-D12`): nothing on the wire carries
+/// them.
+fn log_attempt(shard_id: ShardId, attempt: usize, holder: PCanonicalId, fetched: &Fetched) {
+    let ms = |took: Duration| u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+    let times = fetched.times;
+    let (dial, head, body) = (times.dial.map(ms), times.head.map(ms), times.body.map(ms));
+    let (shard, total) = (shard_id.to_raw(), ms(times.total));
+    match &fetched.outcome {
+        Ok(_) => tracing::info!(
+            shard,
+            attempt,
+            holder = %holder,
+            dial_ms = dial,
+            head_ms = head,
+            body_ms = body,
+            total_ms = total,
+            "shard fetch: an attempt served the shard"
+        ),
+        Err(error) => tracing::info!(
+            shard,
+            attempt,
+            holder = %holder,
+            error = %error,
+            dial_ms = dial,
+            head_ms = head,
+            body_ms = body,
+            total_ms = total,
+            "shard fetch: an attempt failed"
+        ),
     }
 }
 
