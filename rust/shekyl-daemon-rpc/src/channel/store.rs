@@ -9,18 +9,25 @@
 //! file to edit behind the daemon's back.
 //!
 //! The file is the account's alone, as the channel's key files are
-//! ([`super::files::private_store`]): created owner-only on a first start
-//! and refused, never repaired, when another account can read it.
+//! ([`super::files::create_private`]): created owner-only on a first start
+//! and refused, never repaired, when another account can read it. It is
+//! created whole: its first bytes are a complete store with both tables
+//! ([`shekyl_store_image`]), put in place in one step that never replaces a
+//! file, so a first start killed at any point leaves no store or a complete
+//! one (Rick, 2026-12-19). An open never makes a store out of a file it
+//! finds, an empty one included.
 //!
 //! One record per client fingerprint: its ceiling as expanded grants (never
 //! a preset's name, IG-Q87), when it was enrolled, and by whom. The console
 //! key, a service's, is not an enrollment: it sits in a cell of its own and
 //! is never listed, set or removed through the enrollment methods.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use shekyl_os_account::private_file;
 use shekyl_rpc_grants::GrantSet;
+use shekyl_store_image::new_store_bytes;
 
 /// The store's file in the data directory.
 pub const STORE_FILE: &str = "rpc-enrollments.redb";
@@ -113,6 +120,9 @@ impl Enrollment {
 pub enum StoreError {
     /// The store's file is exposed, or could not be created or read.
     File(super::files::FileRefused),
+    /// The file at this path is not a store redb reads, and why: it is
+    /// damaged, empty, or not a store.
+    NotAStore(PathBuf, String),
     /// redb refused.
     Db(String),
     /// A record this build does not read.
@@ -123,6 +133,14 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::File(e) => write!(f, "the enrollment store: {e}"),
+            Self::NotAStore(path, why) => write!(
+                f,
+                "the enrollment store at {} cannot be read ({why}); it was left as it is. To \
+                 start without it, delete that file, and also {} if there is one (its record was in \
+                 the store): the daemon makes new ones, and each client must be enrolled again",
+                path.display(),
+                path.with_file_name(super::files::CONSOLE_KEY_FILE).display()
+            ),
             Self::Db(e) => write!(f, "the enrollment store: {e}"),
             Self::Corrupt => {
                 f.write_str("the enrollment store holds a record this build does not read")
@@ -133,16 +151,18 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// What redb decides on the store's file, read-only: the one decision
-/// [`Store::check`] and [`Store::open`] share. An empty file is the one
-/// [`private_store`](super::files::private_store) makes and the writable
-/// open initializes; a file redb must repair first is the writable open's
-/// to repair. Anything else redb will not open is refused, and so is a
-/// file holding either table under another type.
-fn judge_file(path: &Path) -> Result<(), StoreError> {
-    if std::fs::metadata(path).map_err(db_err)?.len() == 0 {
-        return Ok(());
+impl From<redb::Error> for StoreError {
+    fn from(error: redb::Error) -> Self {
+        db_err(error)
     }
+}
+
+/// What redb decides on the store's file, read-only: the one decision
+/// [`Store::check`] and [`Store::open`] share. A file redb must repair
+/// first is the writable open's to repair. Anything else redb will not open
+/// is refused, an empty file included, and so is a file holding either
+/// table under another type.
+fn judge_file(path: &Path) -> Result<(), StoreError> {
     match redb::Builder::new().open_read_only(path) {
         Ok(read_only) => {
             let txn = read_only.begin_read().map_err(db_err)?;
@@ -150,8 +170,29 @@ fn judge_file(path: &Path) -> Result<(), StoreError> {
             table_fits(txn.open_table(SINGLES).map(drop))
         }
         Err(redb::DatabaseError::RepairAborted) => Ok(()),
+        Err(redb::DatabaseError::Storage(why)) if is_not_a_store(&why) => {
+            Err(StoreError::NotAStore(path.to_path_buf(), why.to_string()))
+        }
         Err(refused) => Err(db_err(refused)),
     }
+}
+
+/// Whether redb's refusal is about the file's contents (its magic number, an
+/// empty file, a header that does not add up), not about reading it.
+fn is_not_a_store(refused: &redb::StorageError) -> bool {
+    match refused {
+        redb::StorageError::Corrupted(_) => true,
+        redb::StorageError::Io(error) => error.kind() == std::io::ErrorKind::InvalidData,
+        _ => false,
+    }
+}
+
+/// Make both tables, when they are not there.
+fn make_tables(db: &Database) -> Result<(), StoreError> {
+    let txn = db.begin_write().map_err(db_err)?;
+    txn.open_table(ENROLLMENTS).map_err(db_err)?;
+    txn.open_table(SINGLES).map_err(db_err)?;
+    txn.commit().map_err(db_err)
 }
 
 /// A table's read-only open, judged: an absent table is the writable open's
@@ -173,22 +214,26 @@ pub struct Store {
 }
 
 impl Store {
-    /// Open the store in `data_dir`, creating it owner-only on a first
-    /// start.
+    /// Open the store in `data_dir`, creating it whole and owner-only on a
+    /// first start. The caller holds the data directory's lock.
     ///
     /// # Errors
     ///
     /// [`StoreError::File`] when its file is exposed or cannot be made;
-    /// [`StoreError::Db`] when redb cannot open or create it.
+    /// [`StoreError::NotAStore`] when the file there is not a store, an
+    /// empty file included, which is left as it is; [`StoreError::Db`] when
+    /// redb cannot open it.
     pub fn open(data_dir: &Path) -> Result<Self, StoreError> {
         let path = data_dir.join(STORE_FILE);
-        super::files::private_store(&path).map_err(StoreError::File)?;
+        if private_file::created_file(&path).map_err(|e| StoreError::File(e.into()))? {
+            private_file::check_private(&path).map_err(|e| StoreError::File(e.into()))?;
+        } else {
+            let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
+            super::files::create_private(&path, &bytes).map_err(StoreError::File)?;
+        }
         judge_file(&path)?;
-        let db = Database::create(&path).map_err(db_err)?;
-        let txn = db.begin_write().map_err(db_err)?;
-        txn.open_table(ENROLLMENTS).map_err(db_err)?;
-        txn.open_table(SINGLES).map_err(db_err)?;
-        txn.commit().map_err(db_err)?;
+        let db = Database::open(&path).map_err(db_err)?;
+        make_tables(&db)?;
         Ok(Self { db })
     }
 
@@ -204,7 +249,8 @@ impl Store {
     /// # Errors
     ///
     /// [`StoreError::File`] when the file is exposed, or cannot be read or
-    /// written; [`StoreError::Db`] when redb refuses it.
+    /// written; [`StoreError::NotAStore`] or [`StoreError::Db`] when redb
+    /// refuses it.
     pub fn check(data_dir: &Path) -> Result<(), StoreError> {
         let path = data_dir.join(STORE_FILE);
         if super::files::existing_private_store(&path).map_err(StoreError::File)? {
@@ -391,13 +437,13 @@ mod tests {
         const OTHER_TYPE: TableDefinition<'static, u64, u64> = TableDefinition::new("singles");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(STORE_FILE);
-        super::super::files::private_store(&path).unwrap();
-        {
-            let db = Database::create(&path).unwrap();
-            let txn = db.begin_write().unwrap();
-            txn.open_table(OTHER_TYPE).unwrap();
-            txn.commit().unwrap();
-        }
+        let other = new_store_bytes(&redb::Builder::new(), |db| -> Result<(), redb::Error> {
+            let txn = db.begin_write()?;
+            txn.open_table(OTHER_TYPE)?;
+            Ok(txn.commit()?)
+        })
+        .unwrap();
+        private_file::write_private(&path, &other).unwrap();
         let before = (
             std::fs::read(&path).unwrap(),
             std::fs::metadata(&path).unwrap().modified().unwrap(),
@@ -475,6 +521,87 @@ mod tests {
             opened.to_string(),
             "the check and the open differ"
         );
+    }
+
+    /// What a first start killed at each of its steps leaves, and the next
+    /// start: it opens a working store and leaves nothing beside it. The
+    /// states are those of `private_file`'s create: nothing, a staged file
+    /// empty, part-written or whole, the store alone, and the store under
+    /// both names (the link landing, Unix). Red edit: skip `created_file`
+    /// in `Store::open` and only test that the path exists, and the second
+    /// name stays.
+    #[test]
+    fn a_start_after_a_kill_at_any_step_of_the_create_opens_a_whole_store() {
+        use shekyl_os_account::private_file::Create;
+        let whole = new_store_bytes(&redb::Builder::new(), make_tables).unwrap();
+        let half = &whole[..whole.len() / 2];
+        let staged = |dir: &Path| private_file::staged_file::<Create>(&dir.join(STORE_FILE));
+        type Leave<'a> = Box<dyn Fn(&Path) + 'a>;
+        let mut left: Vec<(&str, Leave<'_>)> = vec![
+            ("nothing", Box::new(|_| {})),
+            (
+                "an empty staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), &[]).unwrap()),
+            ),
+            (
+                "a part-written staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), half).unwrap()),
+            ),
+            (
+                "a whole staged file",
+                Box::new(|dir| private_file::write_private(&staged(dir), &whole).unwrap()),
+            ),
+            (
+                "the store",
+                Box::new(|dir| {
+                    private_file::write_private(&dir.join(STORE_FILE), &whole).unwrap();
+                }),
+            ),
+        ];
+        if cfg!(unix) {
+            left.push((
+                "the store under both names",
+                Box::new(|dir| {
+                    private_file::write_private(&dir.join(STORE_FILE), &whole).unwrap();
+                    std::fs::hard_link(dir.join(STORE_FILE), staged(dir)).unwrap();
+                }),
+            ));
+        }
+        for (what, leave) in left {
+            let dir = tempfile::tempdir().unwrap();
+            leave(dir.path());
+            Store::check(dir.path()).unwrap_or_else(|e| panic!("{what}: the check: {e}"));
+            let store = Store::open(dir.path()).unwrap_or_else(|e| panic!("{what}: {e}"));
+            store.commit_console(&[3u8; 32], None).unwrap();
+            drop(store);
+            assert!(!staged(dir.path()).exists(), "{what}: a staged file stayed");
+            let store = Store::open(dir.path()).unwrap_or_else(|e| panic!("{what}, again: {e}"));
+            assert_eq!(store.console().unwrap(), Some([3u8; 32]), "{what}");
+        }
+    }
+
+    /// A file at the store's path that is not a store, empty or not, is
+    /// refused by the check and the open in the same words, which name the
+    /// file and what to do, and is left byte-identical. Red edit: admit an
+    /// empty file in `judge_file`, and the check passes it.
+    #[test]
+    fn a_file_that_is_not_a_store_is_refused_and_left_as_it_is() {
+        let zeros = vec![0u8; 73_728];
+        for bytes in [&[][..], b"never a store", &zeros] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(STORE_FILE);
+            private_file::write_private(&path, bytes).unwrap();
+            let checked = Store::check(dir.path()).expect_err("the check");
+            let Err(opened) = Store::open(dir.path()) else {
+                panic!("the open took {} bytes that are no store", bytes.len());
+            };
+            assert!(
+                matches!(&opened, StoreError::NotAStore(named, _) if *named == path),
+                "{opened:?}"
+            );
+            assert_eq!(checked.to_string(), opened.to_string());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
     }
 
     /// Windows: the store is created with the owner-only, no-read-up

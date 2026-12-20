@@ -1,0 +1,24 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-store-image"
+description = "The bytes of a new, empty redb store, built in memory for the caller to put in place whole (DRS-D3d)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# The only one, by ruling (DAEMON_REDB_STORE.md DRS-D3d): a schema, an error
+# type or a file operation here would need another, and is refused there.
+redb = { workspace = true }
+
+[dev-dependencies]
+# The complete-store test opens the bytes as a file, read-only. Dev edge only.
+tempfile = "3"
+
+[lints]
+workspace = true

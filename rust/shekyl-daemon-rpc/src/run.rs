@@ -168,9 +168,10 @@ impl From<crate::channel::files::FileRefused> for StartFault {
         match error {
             FileRefused::HeldOpen(held) => Self::HeldOpen(held),
             FileRefused::ReadOnly(path) => Self::ReadOnly(path),
-            other @ (FileRefused::Io(..) | FileRefused::Exposed(..) | FileRefused::Key(..)) => {
-                Self::Refused(other.to_string())
-            }
+            other @ (FileRefused::Io(..)
+            | FileRefused::Exposed(..)
+            | FileRefused::Key(..)
+            | FileRefused::AlreadyThere(..)) => Self::Refused(other.to_string()),
         }
     }
 }
