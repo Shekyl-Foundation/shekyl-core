@@ -526,9 +526,9 @@ wallet_rpc_error_codes! {
     /// `data.cause` says which; the remedy is another daemon, not a retry.
     ShardViewNotOffered = -29536 => "SHARD_VIEW_NOT_OFFERED",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
-    /// daemon is already running as many shard fetches as it may, one for
-    /// bounded callers and two in all (`bound.shard`). Transient; retry
-    /// shortly.
+    /// daemon is already running as many shard fetches as it may: one for
+    /// its bounded callers, and one handoff whoever asks (`bound.shard`).
+    /// Transient; retry shortly.
     ShardViewBusy = -29537 => "SHARD_VIEW_BUSY",
     /// Stake: the persona scan has not yet verified the chain up to the
     /// finality horizon, so the shards a `CompleteTree` bond owes are not

@@ -49,8 +49,8 @@ pub enum ShardViewRefusal {
     /// a shard (`SL-D18`), and it has no field for who was dialled.
     Shard(ShardRefusal),
     /// `bound` shard fetches may run at once for this call and `bound`
-    /// are running: the bounded callers' one (IG-Q90), or the view lane's
-    /// slots for a handoff. Nothing was fetched or queued.
+    /// are running: the bounded callers' (IG-Q90), or the handoffs'.
+    /// Nothing was fetched or queued.
     Busy {
         shard_id: ShardId,
         bound: NonZeroUsize,
@@ -400,8 +400,7 @@ mod tests {
             assert_eq!(shown, error, "{refusal:?}");
         }
         // A fetch over a bound is the bound's refusal, not the method's,
-        // and names the bound it met: the bounded callers' one, or the
-        // node's two.
+        // and names the bound it met, whatever the desk says it is.
         for (bound, asked) in [(1, "2"), (2, "3")] {
             let facts = Scripted(Err(ShardViewRefusal::Busy {
                 shard_id: ShardId::from_raw(3),

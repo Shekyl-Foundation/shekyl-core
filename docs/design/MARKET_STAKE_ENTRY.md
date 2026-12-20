@@ -645,12 +645,15 @@ together with SL-D13's retired codes.
   (`rust/shekyl-archival-fetch-sched/src/view.rs`). It refuses with
   `shard_fetch`'s codes, `shard.open` and `shard.tor-off` and
   `bound.shard` among them.
-- **The wait.** `SHARD_SHOW_WAIT` is the scheduler's whole budget (three
-  holders, three fetches each, 720 seconds a fetch: 108 minutes) and 10
-  minutes for the reply, what a holder is given to send the same body. A
-  handoff never queues for a fetch slot: with none free it is refused
-  `bound.shard`, and the plan asks again. The channel's one-hour idle does
-  not cut the wait (`RPC_CHANNEL.md` §6.3). A wallet that gives up on the
+- **The wait** (ruled 2026-12-18). `SHARD_SHOW_WAIT` is the view desk's
+  whole budget and the reply's delivery. The budget is computed: two
+  holders, two fetches each (no redial after a stall), 720 seconds a fetch,
+  so 48 minutes. The delivery is the 10 minutes a holder is given to send
+  the same body. The 58 minutes stay inside the channel's one-hour idle
+  (`RPC_CHANNEL.md` §6.3), and a test holds them there. A handoff never
+  queues for a fetch slot. One of the lane's two is reserved for it, so no
+  view can keep it waiting, and with another handoff running it is refused
+  `bound.shard`, and the plan asks again. A wallet that gives up on the
   call ends the fetch at the node, and the bounded callers' permit is free
   again: over a channel by its session's close, on the same machine by
   closing the call's connection (ruled 2026-12-19). The
