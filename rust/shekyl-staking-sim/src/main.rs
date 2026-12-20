@@ -918,6 +918,13 @@ fn print_budget_throttle_report() {
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--persona-fees") {
+        if let Err(message) = coupled::fees::run(&args[1..]) {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+        return;
+    }
     if args.len() > 1 && args[0] == "--coupled" {
         match coupled::selected_report(&args[1..]) {
             Ok(row) => println!("{row}"),

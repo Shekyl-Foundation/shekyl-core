@@ -15,6 +15,10 @@ description = "Agent-based staker-archival coverage simulation (docs/design/STAK
 # the economics sim is.
 
 [dependencies]
+shekyl-archival-bond-builder = { path = "../shekyl-archival-bond-builder" }
+shekyl-fcmp-proofs = { path = "../shekyl-fcmp-proofs" }
+shekyl-tx-weight = { path = "../shekyl-tx-weight" }
+shekyl-wire = { path = "../shekyl-wire" }
 sha2.workspace = true
 serde = { workspace = true }
 # The handoff is a decimal rendering of the writer's f64 epoch means.
