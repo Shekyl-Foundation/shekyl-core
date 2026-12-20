@@ -38,11 +38,13 @@ fn key() -> Vec<u8> {
 
 impl Prices {
     pub fn new(y: &Snapshot, rate: u64) -> Self {
+        Self::at_depth(y.spend_layers, rate)
+    }
+
+    fn at_depth(layers: u8, rate: u64) -> Self {
         Self {
             rate,
-            layers: SpendLayers::at_least_shallowest(y.spend_layers)
-                .unwrap()
-                .as_proof(),
+            layers: SpendLayers::at_least_shallowest(layers).unwrap().as_proof(),
         }
     }
 
@@ -88,8 +90,12 @@ impl Prices {
     }
 
     pub fn drain(self, slashed: bool) -> Tx {
+        self.ordinary(if slashed { 2 } else { 4 })
+    }
+
+    fn ordinary(self, spends: usize) -> Tx {
         let shape = SpendShape {
-            n_in: InputCount::clamped(if slashed { 2 } else { 4 }),
+            n_in: InputCount::clamped(spends),
             n_out: OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS),
             layers: self.layers,
             signer: Signer::Solo,
@@ -113,7 +119,7 @@ impl Prices {
         })
     }
 
-    pub fn claim(self, holdings: &HoldingsDescriptor, batch: &[&Earned], gross: u64) -> Option<Tx> {
+    fn emission_len(self, holdings: &HoldingsDescriptor, batch: &[&Earned]) -> usize {
         use shekyl_fcmp_proofs::FcmpMembershipOnly;
         let depth = self.layers.get();
         let vin = ArchivalRewardEmissionVin {
@@ -131,11 +137,15 @@ impl Prices {
             auth_backing: vec![0; SIG],
             auth_claim: vec![0; SIG],
         };
-        let len = Input::ArchivalRewardEmission {
+        Input::ArchivalRewardEmission {
             canonical_bytes: vin.serialize().unwrap(),
         }
         .serialized_len()
-        .unwrap();
+        .unwrap()
+    }
+
+    pub fn claim(self, holdings: &HoldingsDescriptor, batch: &[&Earned], gross: u64) -> Option<Tx> {
+        let len = self.emission_len(holdings, batch);
         // The loud output contains the net mint. At a varint boundary
         // net can shrink as fee grows. Price each possible width with
         // the ordinary fixed point and require agreement with the net.
@@ -149,4 +159,56 @@ impl Prices {
         }
         None
     }
+}
+
+/// §5.42, alpha.13 tip 3503. One funded coin and one hypothetical claim.
+#[test]
+fn alpha13_tip_prices_built_and_proposed_persona_shapes() {
+    let prices = Prices::at_depth(3, 92_804);
+    let gross = 10 * shekyl_units::ATOMIC_UNITS_PER_SKL;
+    let persona = super::tests::steady(1, gross);
+    let bond = persona.bond();
+    let holdings = &persona.holdings;
+    let batch = [&persona.earned[0]];
+    let emission = prices.emission_len(holdings, &batch);
+    // DesignatedBacking::fee_exclusion keeps one of the post's coins.
+    // Only the other pays the claim. The whole mint, two change outputs
+    // and the backing are all eligible for select_exit_funding.
+    let claim = prices.price(|fee| {
+        predict_weight_with_extra_input(
+            InputCount::clamped(1),
+            OutputCount::clamped(MIN_NON_COINBASE_OUTPUTS + 1),
+            prices.layers,
+            fee,
+            emission,
+        ) + varint_len(gross)
+            - varint_len(0)
+    });
+    let release =
+        |coins| prices.price(|fee| prices.beside(coins, weight::release_input_len(bond), fee));
+    let legs = [
+        prices.ordinary(1),
+        prices.post(holdings, bond),
+        claim,
+        release(4),
+        prices.ordinary(2),
+        release(2),
+        prices.claim(holdings, &batch, gross).unwrap(),
+        prices.release(bond),
+        prices.drain(false),
+    ];
+    assert_eq!(
+        legs.map(|tx| (tx.weight, tx.fee)),
+        [
+            (13_619, 1_263_898_000), // Funding send
+            (24_923, 2_312_955_000), // Market post
+            (36_238, 3_363_032_000), // Whole mint
+            (41_289, 3_831_785_000), // Release after one claim
+            (20_387, 1_891_996_000), // Two-input drain
+            (27_817, 2_581_529_000), // Release before any claim
+            (41_213, 3_824_732_000), // SL-D13 net mint
+            (10_696, 992_632_000),   // SL-D13 spendless release
+            (33_859, 3_142_251_000), // SL-D13 four-input drain
+        ]
+    );
 }

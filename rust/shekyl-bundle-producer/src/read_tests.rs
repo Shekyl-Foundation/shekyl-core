@@ -253,6 +253,7 @@ fn a_failure_with_no_exchange_is_stall_class() {
         classify(&ReadFailure::Facts(FactsFault::NotReady)),
         ReadOutcome::Stall
     );
+    assert_eq!(classify(&ReadFailure::TorDown), ReadOutcome::Stall);
 }
 
 /// A listener in front of `target` that records the request head of every

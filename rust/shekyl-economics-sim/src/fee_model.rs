@@ -427,6 +427,9 @@ fn ladder_at(at: &FeePoint<'_>) -> FeeLadder {
 }
 
 #[cfg(test)]
+mod testnet;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::burden::ordinary_tx_weight;

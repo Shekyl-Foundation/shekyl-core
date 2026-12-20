@@ -151,7 +151,7 @@ fn sweep(root: &Path) {
         let Some(pid) = name.to_str().and_then(fixture_pid) else {
             continue;
         };
-        if !process_is_running(pid) {
+        if !crate::process_is_running(pid) {
             // Another run's sweep may have got there first.
             drop(std::fs::remove_dir_all(entry.path()));
         }
@@ -160,23 +160,12 @@ fn sweep(root: &Path) {
 
 /// The pid in a fixture's name.
 #[cfg(unix)]
-fn fixture_pid(name: &str) -> Option<i32> {
+fn fixture_pid(name: &str) -> Option<u32> {
     let (pid, rest) = name.split_once('-')?;
     if rest.is_empty() || !pid.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     pid.parse().ok().filter(|pid| *pid > 0)
-}
-
-/// Whether a process with this pid exists. A process another account owns
-/// answers `EPERM`, which is still a running process.
-#[cfg(unix)]
-#[allow(unsafe_code, reason = "kill has no safe wrapper in std")]
-fn process_is_running(pid: i32) -> bool {
-    // SAFETY: signal 0 delivers nothing; the call only checks the pid, which
-    // `fixture_pid` guarantees is positive, so it names one process.
-    let answered = unsafe { libc::kill(pid, 0) };
-    answered == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 #[cfg(all(test, unix))]
@@ -225,10 +214,7 @@ mod tests {
             .expect("a name")
             .to_str()
             .expect("utf8");
-        assert_eq!(
-            fixture_pid(name),
-            Some(i32::try_from(std::process::id()).unwrap())
-        );
+        assert_eq!(fixture_pid(name), Some(std::process::id()));
         let root = crate::account_home()
             .expect("a home")
             .join(FIXTURE_ROOT_NAME);
