@@ -560,6 +560,10 @@ exit drain spends exactly two.
    still spends one funding input, and before its exit, where the drain
    stays at two inputs.
 
+   A post that never lands leaves that one output unspent. At the post's
+   end date the persona ends and a drain returns it to the principal
+   ([`ARCHIVAL_BOND_POST_DELAY.md`](ARCHIVAL_BOND_POST_DELAY.md) §3.6).
+
    **A stray coin is never recovered.** Reopening criterion (rule 21): any
    path that sends value to a persona other than its plan's funding.
 

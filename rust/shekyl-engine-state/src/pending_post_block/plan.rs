@@ -187,8 +187,8 @@ impl std::fmt::Debug for PendingBondPlan {
     }
 }
 
-/// How a plan ended without a bond (BD-Q3 as ruled 2026-11-26). A persona
-/// sees at most one funding and one drain, so a plan that ends without a
+/// How a stake ended without a bond (BD-Q3 as ruled 2026-11-26). A persona
+/// sees at most one funding and one drain, so a stake that ends without a
 /// bond ends the persona: its funding is drained to the principal, its slot
 /// is retired, and staking again is a new persona.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
@@ -210,6 +210,10 @@ pub enum PlanEnding {
     /// never saved as dispatched. Nothing reached the persona, so there is
     /// nothing to drain, and its slot retires.
     Unfunded,
+    /// The signed post reached its end date and no block holds it, so no
+    /// block ever can. Its funding is unspent and is drained. Written only
+    /// by [`PendingPostBlock::release_ended`], whose outcome says why.
+    NeverLanded,
 }
 
 /// Where a plan's funding send stands, read from the send journal
@@ -260,9 +264,9 @@ impl FundingFate {
     }
 }
 
-/// A plan that ended without a bond and whose persona still holds funding
+/// A stake that ended without a bond and whose persona still holds funding
 /// to drain (v15): "ended, drain owed". It is written in the same seal that
-/// removes the plan, so a crash between the ending and the drain leaves a
+/// removes the plan or the post, so a crash between the ending and the drain leaves a
 /// record the next open acts on, never a funded persona with no record.
 ///
 /// It reserves nothing: the drain spends exactly the plan's own funding, and

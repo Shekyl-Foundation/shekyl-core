@@ -8995,3 +8995,6 @@ mod dust;
 
 #[path = "regtest_e2e_genesis.rs"]
 mod genesis;
+
+#[path = "regtest_e2e_never_landed.rs"]
+mod never_landed;

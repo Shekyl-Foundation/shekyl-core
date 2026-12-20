@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
 
-use super::{PendingBondPost, PendingPostBlock, PendingPostState, TerminalCause};
+use super::{
+    EndedPlan, PendingBondPost, PendingPostBlock, PendingPostState, PlanEnding, TerminalCause,
+};
 
 /// Which kind of pending record an outcome is about. Public, unlike the
 /// seal classifier's private kind: the seal methods still choose the kind,
@@ -94,6 +96,7 @@ impl From<super::PlanEnding> for OutcomeKind {
             super::PlanEnding::Unbondable => Self::Unbondable,
             super::PlanEnding::WaitedOut => Self::WaitedOut,
             super::PlanEnding::Unfunded => Self::Unfunded,
+            super::PlanEnding::NeverLanded => Self::Expired,
         }
     }
 }
@@ -434,6 +437,12 @@ impl PendingPostBlock {
     /// The read's hold uses the ledger tip instead, and can name a post
     /// while this method is still waiting for the frontier.
     ///
+    /// **A released post ends its persona.** It never bonded, so nothing
+    /// else will ever spend its funding: an [`EndedPlan`] takes the post's
+    /// place in this same mutation, and the ended plan's drain returns the
+    /// funding to the principal with nothing asked of the owner
+    /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, ending 1).
+    ///
     /// Releasing is safe at the end date because no block above it can
     /// include the transaction and every block at or below it is inside the
     /// sealed, reorg-deep scan the evidence came from.
@@ -453,7 +462,7 @@ impl PendingPostBlock {
                         terminal: Option<TerminalCause>,
                         reserved: &[GlobalOutputIndex]| {
             if scanned_through < end_date(reference_height, max_age) {
-                return false;
+                return None;
             }
             match end_date_disposition(kind, reserved, terminal, live_funding) {
                 EndDateDisposition::Release(outcome) => {
@@ -463,23 +472,39 @@ impl PendingPostBlock {
                         outcome,
                         sent: record_was_sent(state, terminal),
                     });
-                    true
+                    Some(outcome)
                 }
-                EndDateDisposition::Hold | EndDateDisposition::Settled => false,
+                EndDateDisposition::Hold | EndDateDisposition::Settled => None,
             }
         };
+        let ended_plans = &mut self.ended_plans;
         self.posts.retain(|record| {
-            !take(
+            let Some(outcome) = take(
                 RecordKind::Post,
                 record.persona,
                 record.state,
                 record.reference_height,
                 record.terminal,
                 &record.funding_gindexes,
-            )
+            ) else {
+                return true;
+            };
+            ended_plans.push(EndedPlan {
+                p_slot: record.p_slot,
+                persona: record.persona,
+                ending: if outcome == OutcomeKind::SpentElsewhere {
+                    PlanEnding::SpentElsewhere
+                } else {
+                    PlanEnding::NeverLanded
+                },
+                funding_gindexes: record.funding_gindexes.clone(),
+                funded_through: record.funded_through,
+                awaiting_funding: None,
+            });
+            false
         });
         self.claims.retain(|record| {
-            !take(
+            take(
                 RecordKind::Claim,
                 record.persona,
                 record.state,
@@ -487,9 +512,10 @@ impl PendingPostBlock {
                 record.terminal,
                 &record.spent_gindexes,
             )
+            .is_none()
         });
         self.drains.retain(|record| {
-            !take(
+            take(
                 RecordKind::Drain,
                 record.persona,
                 record.state,
@@ -497,9 +523,10 @@ impl PendingPostBlock {
                 record.terminal,
                 &record.funding_gindexes,
             )
+            .is_none()
         });
         self.releases.retain(|record| {
-            !take(
+            take(
                 RecordKind::Release,
                 record.persona,
                 record.state,
@@ -507,6 +534,7 @@ impl PendingPostBlock {
                 record.terminal,
                 &record.funding_gindexes,
             )
+            .is_none()
         });
         if !out.is_empty() {
             self.generation += 1;
@@ -827,6 +855,20 @@ mod tests {
         assert!(
             !block.has_live_claim_for(&p(0x12)),
             "the zero-fee claim's gate reopens"
+        );
+        // Each stake that ended leaves its persona's drain owed, over that
+        // stake's own funding and no other record's.
+        let owed: Vec<_> = block
+            .ended_plans()
+            .iter()
+            .map(|e| (e.persona, e.ending, e.funding_gindexes.clone()))
+            .collect();
+        assert_eq!(
+            owed,
+            vec![
+                (p(0x10), PlanEnding::NeverLanded, gindexes(&[1])),
+                (p(0x11), PlanEnding::SpentElsewhere, gindexes(&[2, 3])),
+            ]
         );
         assert_eq!(block.outcomes().len(), 6);
         // Sent: the exit (sealed as dispatched, seal-before-send) and the two

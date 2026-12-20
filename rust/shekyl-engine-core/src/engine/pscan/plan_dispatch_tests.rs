@@ -17,11 +17,12 @@ use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    accepted, driver_with_posts, persona, post, test_config, test_lock, tick, DispatchDriver,
-    DispatchTick, MemStore, PlanAttempt, PlanEnding, PlanWait, ScriptedBroadcast, ScriptedSigner,
-    TestDriver, TickEvidence, TickOutcome, Verdict,
+    accepted, ambiguous, driver_with_posts, persona, post, test_config, test_lock, tick,
+    DispatchDriver, DispatchTick, MemStore, PlanAttempt, PlanEnding, PlanWait, ScriptedBroadcast,
+    ScriptedSigner, TestDriver, TickEvidence, TickOutcome, Verdict, REFERENCE_MAX_AGE,
 };
 use crate::engine::bond_plan::FundingPlace;
+use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitterError};
 
 // -- gate 1: due-check boundaries ----------------------------------------
 
@@ -366,6 +367,66 @@ async fn a_withdrawn_plan_is_drained_once_and_its_persona_retired() {
         vec![PSlot::from_raw(0xA1)],
         "its slot leaves the live staking record"
     );
+}
+
+/// A sent post that never lands has its coin back with the principal: at the
+/// end date the post ends, and the same tick sends the drain of its funding
+/// with nobody asking. Once the drain confirms the persona is retired. Run
+/// for a post every daemon took and none mined, and for one a daemon refused.
+/// Red edit: release the post without its ended plan.
+#[tokio::test]
+async fn a_sent_post_that_never_lands_is_drained_once_and_its_persona_retired() {
+    use shekyl_engine_state::pending_post_block::TerminalCause;
+    for (verdict, outcome) in [
+        (ambiguous(), OutcomeKind::Expired),
+        (
+            Err(BroadcastSubmitError::Submit(
+                SubmitterError::RejectedTerminal {
+                    kind: crate::engine::error::TerminalErrorKind::DoubleSpend,
+                },
+            )),
+            OutcomeKind::Rejected(TerminalCause::DoubleSpend),
+        ),
+    ] {
+        let (mut driver, store, broadcast, signer) =
+            driver_with_plans(vec![a_plan(0xA1, 1, 0)], vec![verdict]);
+        let funding = one_output();
+        tick_funded(&mut driver, 1_721, &funding, &BTreeSet::new()).await;
+        assert_eq!(broadcast.sent().len(), 1, "signed and sent at its due");
+        let end = shekyl_engine_state::pending_post_block::end_date(
+            block_of(&store).posts()[0].reference_height,
+            REFERENCE_MAX_AGE,
+        )
+        .to_raw();
+
+        // `tick_funded` scans through one below the tip it is given.
+        tick_funded(&mut driver, end, &funding, &BTreeSet::new()).await;
+        assert_eq!(block_of(&store).posts().len(), 1, "it can still land");
+        assert!(signer.drains().is_empty(), "so nothing is returned yet");
+
+        let out = tick_funded(&mut driver, end + 1, &funding, &BTreeSet::new()).await;
+        let block = block_of(&store);
+        assert!(block.posts().is_empty());
+        assert_eq!(block.outcomes()[0].outcome, outcome);
+        assert!(block.outcomes()[0].sent);
+        assert_eq!(block.ended_plans()[0].ending, PlanEnding::NeverLanded);
+        assert_eq!(
+            signer.drains(),
+            vec![(PSlot::from_raw(0xA1), persona(0xA1))],
+            "its coin goes back in the tick that ended it"
+        );
+        assert_eq!(signer.ended(), vec![PSlot::from_raw(0xA1)]);
+        assert!(out.retire.is_empty(), "still funded");
+
+        // The drain confirmed.
+        let out = tick_funded(&mut driver, end + 100, &BTreeMap::new(), &BTreeSet::new()).await;
+        assert_eq!(signer.drains().len(), 1, "one drain");
+        assert_eq!(out.retire.len(), 1);
+        let retired = BTreeSet::from([persona(0xA1)]);
+        tick_funded(&mut driver, end + 101, &BTreeMap::new(), &retired).await;
+        assert!(block_of(&store).ended_plans().is_empty());
+        assert_eq!(signer.retired(), vec![PSlot::from_raw(0xA1)]);
+    }
 }
 
 /// A coin somebody else sent to a withdrawn plan's persona, before its

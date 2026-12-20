@@ -150,8 +150,11 @@ pub use plan::{
 /// gives [`EndedPlan`] its plan's `funding_gindexes`: its drain spends those
 /// and nothing else at the persona's address (condition 3). A v19 file is
 /// refused.
+/// **v21** gives [`PlanEnding`] `NeverLanded`: a post that reaches its end
+/// date without landing leaves an [`EndedPlan`], so its funding is drained
+/// to the principal. A v20 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 20;
+pub const PENDING_POST_VERSION: u32 = 21;
 
 /// Dispatch state of a pending bond post. The WI-2 assemble path writes only
 /// [`Self::Pending`]; WI-3's block-timed dispatch driver owns the
