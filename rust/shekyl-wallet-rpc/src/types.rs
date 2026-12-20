@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use shekyl_engine_core::{Capability, Network};
 use shekyl_rpc_types::Nullable;
+use shekyl_wallet_contract::{wire_names, wire_values};
 
 use crate::error::WalletRpcError;
 
@@ -198,6 +199,7 @@ pub struct GetVersionResult {
     /// Monotonic API contract version (see [`API_VERSION`]).
     pub api_version: u32,
 }
+wire_names!(["version"] struct GetVersionResult { version, api_version });
 
 /// OpenAPI `CapabilityMode` for FULL wallets (Phase 4b create/open).
 pub const CAPABILITY_FULL: &str = "FULL";
@@ -241,6 +243,43 @@ pub struct WalletHandle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_height_hint: Option<i64>,
 }
+wire_names!(["wallet"] struct WalletHandle { name, capability, network, restore_height_hint });
+
+/// `create_wallet`'s reply. The handler adds `mnemonic`, the words of a new
+/// wallet's seed, to the encoded reply itself: they are moved there, never
+/// copied through a second string.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CreateWalletResult {
+    /// The wallet, now open.
+    pub wallet: WalletHandle,
+    /// The height its scan starts at.
+    pub restore_height: u32,
+}
+
+wire_names!(["wallet"] struct CreateWalletResult { wallet, restore_height } inserted { mnemonic });
+
+/// The reply of `open_wallet` and `restore_wallet`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenWalletResult {
+    /// The wallet, now open.
+    pub wallet: WalletHandle,
+}
+
+wire_names!(["wallet"] struct OpenWalletResult { wallet });
+
+/// `stake`'s reply: the stake is saved and nothing has been sent.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StakeResult {
+    /// The persona slot the stake is saved for.
+    pub slot: u32,
+    /// The shards the bond will hold (`MARKET_STAKE_ENTRY.md` SL-D9); empty
+    /// for a complete tree.
+    pub shard: Vec<u64>,
+    /// The saved stake's state, the word `staking_info` reads for it.
+    pub state: String,
+}
+
+wire_names!(["stake"] struct StakeResult { slot, shard, state });
 
 /// Atomic-units amount as a decimal string (OpenAPI `AtomicUnits`): the
 /// one wire newtype, shared with the desktop wallet's Tauri edge.
@@ -297,6 +336,10 @@ pub struct GetBalanceResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claimable_rewards: Option<AtomicUnitsString>,
 }
+wire_names!(["balance"] struct GetBalanceResult {
+    balance, spendable, syncing, incoming, incoming_wait, outgoing, unspendable, staked,
+    claimable_rewards,
+});
 
 /// `get_primary_address` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -304,6 +347,7 @@ pub struct GetPrimaryAddressResult {
     /// Canonical Shekyl address string.
     pub address: String,
 }
+wire_names!(["wallet"] struct GetPrimaryAddressResult { address });
 
 /// `sign_message` result (PR-SM-2).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -312,6 +356,7 @@ pub struct SignMessageResult {
     /// ~21.7 KB for the ratified SLH-DSA-192s scheme (SM-R-5/R-8).
     pub signature: String,
 }
+wire_names!(["sign"] struct SignMessageResult { signature });
 
 /// Marker that `verify_message` succeeded. The contract field is
 /// `const: true`; this type cannot represent `verified: false`.
@@ -352,6 +397,7 @@ pub struct VerifyMessageResult {
     /// field rather than inferring success from an empty object.
     pub verified: Verified,
 }
+wire_names!(["verify"] struct VerifyMessageResult { verified });
 
 /// `get_height` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -365,6 +411,7 @@ pub struct GetHeightResult {
     /// node does not hide the wallet's own status.
     pub daemon_height: Option<i64>,
 }
+wire_names!(["wallet"] struct GetHeightResult { wallet_height, daemon_height });
 
 /// Transfer direction (OpenAPI `Transfer.direction`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,6 +463,9 @@ pub struct ReceiveAttributionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispute_reason: Option<String>,
 }
+wire_names!(["tx"] struct ReceiveAttributionView {
+    kind, request_id, echoed_label_hash, dispute_reason,
+});
 
 /// Optional `get_transfers` filter on receive attribution (WI-RPC-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,6 +551,10 @@ pub struct TransferView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+wire_names!(["tx"] struct TransferView {
+    id, direction, tx_hash, amount, fee, block_height, state, spent_height, unspendable_reason,
+    attribution, note,
+});
 
 /// `get_wallet_info` result — one-round-trip aggregate of live read surfaces
 /// (WI-RPC-4). CLI `engine_info` projects this.
@@ -530,6 +584,10 @@ pub struct GetWalletInfoResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staking: Option<StakingInfoResult>,
 }
+wire_names!(["wallet"] struct GetWalletInfoResult {
+    name, capability, network, address, wallet_height, daemon_height, restore_height, balance,
+    staking,
+});
 
 /// `get_transfers` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -537,6 +595,7 @@ pub struct GetTransfersResult {
     /// Matching transfers.
     pub transfers: Vec<TransferView>,
 }
+wire_names!(["tx"] struct GetTransfersResult { transfers });
 
 /// `get_transfer_by_id` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -544,6 +603,7 @@ pub struct GetTransferByIdResult {
     /// The matching transfer.
     pub transfer: TransferView,
 }
+wire_names!(["tx"] struct GetTransferByIdResult { transfer });
 
 /// `refresh` result (OpenAPI `RefreshResult`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -559,6 +619,9 @@ pub struct RefreshResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reorg_fork_height: Option<i64>,
 }
+wire_names!(["wallet"] struct RefreshResult {
+    blocks_processed, transfers_detected, synced_height, reorg_fork_height,
+});
 
 /// `rescan_blockchain` result (OpenAPI `RescanBlockchainResult`).
 ///
@@ -581,6 +644,9 @@ pub struct RescanBlockchainResult {
     /// `wallet_height`.
     pub synced_height: i64,
 }
+wire_names!(["wallet"] struct RescanBlockchainResult {
+    blocks_processed, transfers_detected, synced_height,
+});
 
 /// `build_pending_tx` result (OpenAPI `BuildPendingTxResult`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -596,6 +662,9 @@ pub struct BuildPendingTxResult {
     /// CT-5d content generation; pass back as `seen_gen` on submit.
     pub content_gen: i64,
 }
+wire_names!(["tx"] struct BuildPendingTxResult {
+    pending_tx_id, built_at_height, built_at_tip_hash, fee, content_gen,
+});
 
 /// Success verdict projection for `submit_pending_tx` — the client image
 /// of the Engine's [`shekyl_engine_core::SubmitOutcome`], 1:1 with the
@@ -635,6 +704,9 @@ pub struct SubmitPendingTxResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_height: Option<i64>,
 }
+wire_names!(["tx"] struct SubmitPendingTxResult {
+    tx_hash, verdict_saved, verdict, confirmed_height,
+});
 
 /// Why a held send needs the user's decision (`tx_alarm`; A19,
 /// `DAEMON_SUBMIT_VERDICT.md` §5.3 rung 2). Keywords per IG-Q86.
@@ -672,6 +744,7 @@ pub struct TxAlarmView {
     /// The wallet's synced height when the send left.
     pub sent_height: i64,
 }
+wire_names!(["tx"] struct TxAlarmView { id, alarm, sent_height });
 
 /// What the reconcile found wrong with a shard the bond owes (`shard_alarm`,
 /// `WSS-Q17`). Keywords per IG-Q86.
@@ -711,6 +784,7 @@ pub struct ShardAlarmView {
     /// What the refill did about it.
     pub refill: ShardRefillView,
 }
+wire_names!(["shard"] struct ShardAlarmView { shard, alarm, refill });
 
 /// The last check of the body store that completed this session
 /// (`shard_alarm`): every shard the bond owed, read and verified.
@@ -721,6 +795,7 @@ pub struct ShardCheckView {
     /// How many shards the bond owed, every one of them read.
     pub shards: u64,
 }
+wire_names!(["shard"] struct ShardCheckView { height, shards });
 
 /// `shard_alarm` result (`WSS-Q17`): the last completed check and the
 /// session's alarms. An empty `alarms` says nothing on its own; `last_check`
@@ -733,6 +808,7 @@ pub struct ShardAlarmResult {
     /// The alarms, ascending by shard.
     pub alarms: Vec<ShardAlarmView>,
 }
+wire_names!(["shard"] struct ShardAlarmResult { last_check, alarms });
 
 /// A condition the wallet watches on the operator's behalf (`operator_alarm`,
 /// OA-1). One row per condition, every condition, in this order.
@@ -805,6 +881,10 @@ pub enum ArmingView {
     /// Not checked, and why.
     Disarmed(DisarmedReasonView),
 }
+wire_names!(["operator alarm"] enum ArmingView {
+    Armed(held),
+    Disarmed(held),
+});
 
 /// Why the persona's Tor is degraded (`operator_alarm`, `transport-degraded`):
 /// one key, its value `null`. Where the fault is one `daemon_status` names
@@ -851,6 +931,25 @@ pub enum TransportCauseView {
     /// wallet starts no other until the program is restarted.
     Unproven(()),
 }
+wire_names!(["operator alarm"] enum TransportCauseView {
+    OutboundBlocked(held),
+    DirectoryUnreachable(held),
+    ClockSkew(held),
+    DescriptorLimit(held),
+    Exited(held),
+    Unanswered(held),
+    LaunchFailed(held),
+    InstallDefect(held),
+    Missing(held),
+    Unavailable(held),
+    Unusable(held),
+    OnionRefused(held),
+    Stranded(held),
+    Internal(held),
+    HeldElsewhere(held),
+    Exposed(held),
+    Unproven(held),
+});
 
 /// What is wrong (`operator_alarm`): one key, the alarm, its value the
 /// payload object or `null`.
@@ -1000,6 +1099,31 @@ pub enum AlarmView {
         epoch: Nullable<u64>,
     },
 }
+wire_names!(["operator alarm"] enum AlarmView {
+    TransportDegraded { cause },
+    VanguardStateRedrawn(held),
+    VanguardStateUnpersisted(held),
+    VanguardViewIncomplete { decoded, announced },
+    ServeSetStale { block_count },
+    ServeSetRefreshFailing { count },
+    ServeSetPinsDropped { dropped_count, member_count },
+    ServeSetPostureLost { frozen_count },
+    ServeSetRolledBack { minted_height, height },
+    ServeSetBytesPruned { member_count },
+    ServeDiskLow { free, free_min },
+    ChainProgressStalled { height, age },
+    EpochUnclaimed { epoch, epoch_count },
+    ClaimForfeited { epoch, amount },
+    ReservationSpentElsewhere { record_count, held_count },
+    ServeSigningRefused { pre_flight, late },
+    ServeLookupFailing { count },
+    ServeListenerFailing { count },
+    ServeCapacityFull { count },
+    OnionUnreachable { cause, age },
+    ServePersonaAmbiguous { persona_count },
+    ServeHeld { cause },
+    ServeSlept { epoch },
+});
 
 /// Why the serving host's start is held (`operator_alarm`, `serve-held`):
 /// one key, its value `null`. `offline` and `degraded` are `daemon_status`'s
@@ -1019,6 +1143,13 @@ pub enum ServeHoldCauseView {
     /// The wallet could not read its node.
     Unread(()),
 }
+wire_names!(["operator alarm"] enum ServeHoldCauseView {
+    Offline(held),
+    Degraded(held),
+    Behind(held),
+    Peerless(held),
+    Unread(held),
+});
 
 /// A fault and the incident it belongs to (`operator_alarm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1030,6 +1161,7 @@ pub struct AlarmIncidentView {
     /// What is wrong.
     pub alarm: AlarmView,
 }
+wire_names!(["operator alarm"] struct AlarmIncidentView { incident, alarm });
 
 /// One condition's row (`operator_alarm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1042,6 +1174,7 @@ pub struct AlarmRowView {
     /// disarmed, `null` means unknown, not healthy.
     pub fault: Nullable<AlarmIncidentView>,
 }
+wire_names!(["operator alarm"] struct AlarmRowView { condition, arming, fault });
 
 /// A fault whose condition has cleared but whose damage stands, waiting for
 /// the operator's acknowledgment (`operator_alarm`).
@@ -1054,6 +1187,7 @@ pub struct AlarmOutstandingView {
     /// What was wrong.
     pub alarm: AlarmView,
 }
+wire_names!(["operator alarm"] struct AlarmOutstandingView { incident, condition, alarm });
 
 /// `operator_alarm` result (OA-1): every condition the wallet watches for
 /// the operator, and the faults awaiting acknowledgment. It carries no onion
@@ -1065,6 +1199,7 @@ pub struct OperatorAlarmResult {
     /// Oldest incident first.
     pub unacknowledged: Vec<AlarmOutstandingView>,
 }
+wire_names!(["operator alarm"] struct OperatorAlarmResult { conditions, unacknowledged });
 
 /// `operator_alarm_acknowledge` params.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1073,6 +1208,7 @@ pub struct OperatorAlarmAcknowledgeParams {
     /// The incident the operator was shown.
     pub incident: u64,
 }
+wire_names!(["operator alarm"] struct OperatorAlarmAcknowledgeParams { incident });
 
 /// `operator_alarm_acknowledge` result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1081,10 +1217,12 @@ pub struct OperatorAlarmAcknowledgeResult {
     /// `false` changes nothing, so repeating an acknowledgment is harmless.
     pub acknowledged: bool,
 }
+wire_names!(["operator alarm"] struct OperatorAlarmAcknowledgeResult { acknowledged });
 
 /// `discard_pending_tx` result (empty object).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct DiscardPendingTxResult {}
+wire_names!(["tx"] struct DiscardPendingTxResult {});
 
 /// `abandon_tx` result (PR-SJ-3): the row's resulting state — always
 /// `ABANDONED` on success (fresh abandon and idempotent re-abandon
@@ -1094,6 +1232,7 @@ pub struct AbandonTxResult {
     /// Resulting journal state, in `get_transfers` vocabulary.
     pub state: TransferState,
 }
+wire_names!(["tx"] struct AbandonTxResult { state });
 
 /// `set_tx_note` result (SJ-DQ-7): the note as stored after the write.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1107,6 +1246,7 @@ pub struct SetTxNoteResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+wire_names!(["tx"] struct SetTxNoteResult { tx_hash, note });
 
 /// `get_tx_note` result (SJ-DQ-7): the note currently stored for a txid.
 ///
@@ -1122,6 +1262,7 @@ pub struct GetTxNoteResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
+wire_names!(["tx"] struct GetTxNoteResult { tx_hash, note });
 
 /// Payment-request lifecycle state (WI-RPC-1 receiving).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1160,6 +1301,9 @@ pub struct PaymentRequestView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_output_index: Option<i64>,
 }
+wire_names!(["request"] struct PaymentRequestView {
+    id, label, amount, created_at, expiry, state, matched_tx_hash, matched_output_index,
+});
 
 /// `create_payment_request` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1170,6 +1314,7 @@ pub struct CreatePaymentRequestResult {
     /// (composed from the stored request, so the two cannot drift).
     pub uri: String,
 }
+wire_names!(["request"] struct CreatePaymentRequestResult { id, uri });
 
 /// `list_payment_requests` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1177,6 +1322,7 @@ pub struct ListPaymentRequestsResult {
     /// Matching requests, in creation order.
     pub payment_requests: Vec<PaymentRequestView>,
 }
+wire_names!(["request"] struct ListPaymentRequestsResult { payment_requests });
 
 /// `make_uri` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1184,6 +1330,7 @@ pub struct MakeUriResult {
     /// The composed `shekyl:` payment URI.
     pub uri: String,
 }
+wire_names!(["uri"] struct MakeUriResult { uri });
 
 /// `parse_uri` result (the parsed query components; address format is not
 /// validated at parse time, mirroring `shekyl_address::parse_payment_uri`).
@@ -1204,6 +1351,7 @@ pub struct ParseUriResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expiry: Option<i64>,
 }
+wire_names!(["uri"] struct ParseUriResult { address, amount, label, rid, expiry });
 
 /// `estimate_tx_size_and_weight` result (WI-RPC-1 fees).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1216,6 +1364,7 @@ pub struct EstimateTxSizeAndWeightResult {
     /// Curve-tree depth the FCMP++ proof-size term was evaluated at.
     pub tree_depth: i64,
 }
+wire_names!(["tx"] struct EstimateTxSizeAndWeightResult { size, weight, tree_depth });
 
 /// `get_default_fee_priority` result (WI-RPC-1 fees).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1229,6 +1378,7 @@ pub struct GetDefaultFeePriorityResult {
     /// Curve-tree depth the quotes were evaluated at.
     pub tree_depth: i64,
 }
+wire_names!(["fee"] struct GetDefaultFeePriorityResult { economy, standard, high, tree_depth });
 
 /// Staked-balance breakdown (WI-RPC-1 staking; fields never conflated).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1241,6 +1391,9 @@ pub struct GetStakedBalanceResult {
     /// outputs. Not "accrued but unclaimed" — that is a separate surface.
     pub rewards_received_unspent: AtomicUnitsString,
 }
+wire_names!(["stake balance"] struct GetStakedBalanceResult {
+    bonded_principal_confirmed, bonded_principal_pending, rewards_received_unspent,
+});
 
 /// One staked (unspent staking-side) output (WI-RPC-1 staking).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1257,6 +1410,7 @@ pub struct StakedOutputView {
     /// staking scan records outputs only behind the finality horizon).
     pub confirmed: bool,
 }
+wire_names!(["stake"] struct StakedOutputView { gindex, amount, p_slot, unlock_height, confirmed });
 
 /// `get_staked_outputs` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1264,6 +1418,7 @@ pub struct GetStakedOutputsResult {
     /// Unspent staking-side outputs, in scan order.
     pub staked_outputs: Vec<StakedOutputView>,
 }
+wire_names!(["stake"] struct GetStakedOutputsResult { staked_outputs });
 
 /// `staking_info` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1311,6 +1466,10 @@ pub struct StakingInfoResult {
     /// Required, and `null` when no serving process is running (rule 43).
     pub serving_priority_not_lowered: Nullable<u32>,
 }
+wire_names!(["stake"] struct StakingInfoResult {
+    staking_enabled, balance, staked_output_count, pscan_synced_height, recovery_pending_reopen,
+    in_flight, outcomes, posture, serving_priority_not_lowered,
+});
 
 /// One `staking_info.in_flight` entry (WR-Q1). `kind` and `state` are open
 /// strings: a reader renders an unknown value as-is (the `posture`
@@ -1343,6 +1502,9 @@ pub struct InFlightEntry {
     /// user sentence. `null` otherwise.
     pub reason: Nullable<String>,
 }
+wire_names!(["stake"] struct InFlightEntry {
+    kind, state, dispatched_at_height, attempts, funds_return_at, reserved, reason,
+});
 
 /// One `staking_info.outcomes` entry (WR-Q2): how a record ended. Open
 /// strings, as [`InFlightEntry`].
@@ -1359,6 +1521,7 @@ pub struct StakingOutcomeEntry {
     /// `returned`, or `none_held` when the record held no funds.
     pub funds: String,
 }
+wire_names!(["stake"] struct StakingOutcomeEntry { kind, outcome, reason, at_height, funds });
 
 /// `acknowledge_staking_outcome` params (WR-Q2, ruled 2026-10-17): clear
 /// every ending of `kind`, for every staking identity the wallet holds,
@@ -1373,6 +1536,7 @@ pub struct AcknowledgeStakingOutcomeParams {
     /// after it is never cleared unseen.
     pub through_height: u64,
 }
+wire_names!(["stake"] struct AcknowledgeStakingOutcomeParams { kind, through_height });
 
 /// A staking record kind, as a request names it. Closed: an unknown kind in
 /// a request is an error, not something to ignore.
@@ -1396,6 +1560,7 @@ pub struct AcknowledgeStakingOutcomeResult {
     /// repeated acknowledgement is harmless.
     pub cleared: u64,
 }
+wire_names!(["stake"] struct AcknowledgeStakingOutcomeResult { cleared });
 
 /// `get_drain_balance` result (WI-RPC-5 archival staking actions).
 ///
@@ -1420,6 +1585,10 @@ pub enum GetDrainBalanceResult {
         detail: String,
     },
 }
+wire_names!(["stake"] enum GetDrainBalanceResult tag "status" {
+    Ready { spendable },
+    Syncing { detail },
+});
 
 /// Success verdict projection for `drain` — the client image of the
 /// Engine's `DrainOutcome` (WI-RPC-5). A distinct vocabulary from
@@ -1449,6 +1618,7 @@ pub struct DrainResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_height: Option<i64>,
 }
+wire_names!(["stake"] struct DrainResult { tx_hash, verdict, confirmed_height });
 
 /// `unstake` result: the persona was stopped, or a stake that was still a
 /// plan was withdrawn (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
@@ -1471,6 +1641,10 @@ pub enum UnstakeResult {
     /// funds return to this wallet.
     Withdrawn,
 }
+wire_names!(["stake"] enum UnstakeResult tag "verdict" {
+    Stopped { onion_down },
+    Withdrawn,
+});
 
 /// `collect_unstaked` result (PR-C). Internally tagged to match
 /// [`shekyl_engine_core::CollectOutcome`]: a `SWEPT` arm *requires*
@@ -1503,6 +1677,10 @@ pub enum CollectUnstakedResult {
     /// funded-gated retirement proceeds on its own.
     NothingLeft,
 }
+wire_names!(["stake"] enum CollectUnstakedResult tag "status" {
+    Swept { tx_hash, swept, remainder, another_pool_remains },
+    NothingLeft,
+});
 
 /// `get_tx_proof` result (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1514,6 +1692,7 @@ pub struct GetTxProofResult {
     /// `OUTBOUND` / `INBOUND`, selected by decoded-address ownership.
     pub direction: String,
 }
+wire_names!(["tx"] struct GetTxProofResult { proof, direction });
 
 /// One verified output in a valid `check_tx_proof` (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1523,6 +1702,7 @@ pub struct TxProofOutputView {
     /// The output's decrypted amount.
     pub amount: AtomicUnitsString,
 }
+wire_names!(["tx output"] struct TxProofOutputView { output_index, amount });
 
 /// `check_tx_proof` result (WI-RPC-3 proofs). `valid: false` means the
 /// proof parsed but its cryptographic content does not verify against
@@ -1549,6 +1729,9 @@ pub struct CheckTxProofResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmations: Option<u64>,
 }
+wire_names!(["tx"] struct CheckTxProofResult {
+    valid, direction, received, outputs, in_pool, confirmations,
+});
 
 /// `get_reserve_proof` result (WI-RPC-3 proofs).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1563,6 +1746,7 @@ pub struct GetReserveProofResult {
     /// Number of outputs disclosed.
     pub output_count: u64,
 }
+wire_names!(["balance"] struct GetReserveProofResult { proof, total, output_count });
 
 /// `check_reserve_proof` result (WI-RPC-3 proofs). Same valid/invalid
 /// contract as [`CheckTxProofResult`]; the provable live reserve is
@@ -1582,6 +1766,23 @@ pub struct CheckReserveProofResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_count: Option<u64>,
 }
+wire_names!(["balance"] struct CheckReserveProofResult { valid, total, spent, output_count });
+
+wire_values!(
+    Verified,
+    TransferDirection,
+    ReceiveAttributionKind,
+    ReceiveAttributionFilter,
+    SubmitVerdictView,
+    TxAlarmCause,
+    ShardAlarmCauseView,
+    ShardRefillView,
+    AlarmConditionView,
+    DisarmedReasonView,
+    PaymentRequestStateView,
+    DrainVerdictView,
+    StakingRecordKind,
+);
 
 #[cfg(test)]
 mod tests {

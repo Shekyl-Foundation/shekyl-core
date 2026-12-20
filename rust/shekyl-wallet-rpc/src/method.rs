@@ -10,6 +10,23 @@
 //! dispatch. [`crate::handlers::dispatch`] matches on [`Method`] without a
 //! catch-all, so a method in the table with no handler does not compile
 //! either.
+//!
+//! A row also names the method's parameter and reply types, so every name on
+//! this wire is reachable from the table. The committed list of them,
+//! `docs/generated/wallet_rpc_names.tsv`, is this table's rendering, and the
+//! grammar's walk gate reads it (`INPUT_GRAMMAR.md` §16.11).
+
+#[cfg(test)]
+use crate::{
+    fees, lifecycle, message_signing, notes, proofs, queries, receiving, send, staking,
+    staking_actions, types::*,
+};
+#[cfg(test)]
+use shekyl_wallet_contract::{
+    names::Names,
+    shard_view::{GetShardViewParams, ShardViewResult},
+    stake_request::{StakeChoiceParams, StakeConfirmParams, StakeQuoteResult},
+};
 
 /// Whether a method answers from chain state, and so meets the gate. The
 /// column states the contract; the handlers carry it, each gated one taking
@@ -31,7 +48,7 @@ pub(crate) enum Gate {
 }
 
 macro_rules! methods {
-    ($($variant:ident = $name:literal => $gate:ident,)*) => {
+    ($($variant:ident = $name:literal ($params:ty) -> $reply:ty => $gate:ident,)*) => {
         /// A wallet-RPC method.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(crate) enum Method {
@@ -59,6 +76,14 @@ macro_rules! methods {
                 }
             }
 
+            /// The names of the method's parameters and of its reply.
+            #[cfg(test)]
+            pub(crate) fn wire_names(self) -> (Names, Names) {
+                match self {
+                    $(Self::$variant => (Names::of::<$params>(), Names::of::<$reply>()),)*
+                }
+            }
+
             /// Whether the method meets the catch-up gate.
             #[cfg(test)]
             pub(crate) const fn gate(self) -> Gate {
@@ -71,61 +96,124 @@ macro_rules! methods {
 }
 
 methods! {
-    GetVersion = "get_version" => None,
-    CreateWallet = "create_wallet" => None,
-    RestoreWallet = "restore_wallet" => None,
-    OpenWallet = "open_wallet" => None,
-    CloseWallet = "close_wallet" => None,
-    ChangePassword = "change_password" => None,
-    GetBalance = "get_balance" => AtTip,
-    GetPrimaryAddress = "get_primary_address" => None,
-    GetWalletInfo = "get_wallet_info" => None,
-    GetTransfers = "get_transfers" => AtTip,
-    GetTransferById = "get_transfer_by_id" => AtTip,
-    GetHeight = "get_height" => None,
-    Refresh = "refresh" => None,
-    RescanBlockchain = "rescan_blockchain" => None,
-    BuildPendingTx = "build_pending_tx" => AtTip,
-    StakeQuote = "stake_quote" => AtTip,
-    Stake = "stake" => AtTip,
-    StakeConfirm = "stake_confirm" => AtTip,
-    StakeCancel = "stake_cancel" => None,
-    SubmitPendingTx = "submit_pending_tx" => None,
-    DiscardPendingTx = "discard_pending_tx" => None,
-    AbandonTx = "abandon_tx" => None,
-    TxAlarm = "tx_alarm" => None,
-    TxResend = "tx_resend" => None,
-    SetTxNote = "set_tx_note" => None,
-    GetTxNote = "get_tx_note" => None,
-    CreatePaymentRequest = "create_payment_request" => None,
-    ListPaymentRequests = "list_payment_requests" => None,
-    MakeUri = "make_uri" => None,
-    ParseUri = "parse_uri" => None,
-    EstimateTxSizeAndWeight = "estimate_tx_size_and_weight" => None,
-    GetDefaultFeePriority = "get_default_fee_priority" => None,
-    GetStakedBalance = "get_staked_balance" => AtTip,
-    GetStakedOutputs = "get_staked_outputs" => AtTip,
-    StakingInfo = "staking_info" => AtTip,
-    ShardAlarm = "shard_alarm" => None,
-    OperatorAlarm = "operator_alarm" => None,
-    OperatorAlarmAcknowledge = "operator_alarm_acknowledge" => None,
-    GetDrainBalance = "get_drain_balance" => AtTip,
-    Drain = "drain" => AtTip,
-    Unstake = "unstake" => AtTip,
-    CollectUnstaked = "collect_unstaked" => AtTip,
-    AcknowledgeStakingOutcome = "acknowledge_staking_outcome" => None,
-    GetTxProof = "get_tx_proof" => AtTip,
-    CheckTxProof = "check_tx_proof" => None,
-    GetReserveProof = "get_reserve_proof" => AtTip,
-    CheckReserveProof = "check_reserve_proof" => None,
-    SignMessage = "sign_message" => None,
-    VerifyMessage = "verify_message" => None,
-    GetShardView = "get_shard_view" => None,
+    GetVersion = "get_version"(()) -> GetVersionResult => None,
+    CreateWallet = "create_wallet"(lifecycle::CreateWalletParams) -> CreateWalletResult => None,
+    RestoreWallet = "restore_wallet"(lifecycle::RestoreWalletParams) -> OpenWalletResult => None,
+    OpenWallet = "open_wallet"(lifecycle::OpenWalletParams) -> OpenWalletResult => None,
+    CloseWallet = "close_wallet"(()) -> () => None,
+    ChangePassword = "change_password"(lifecycle::ChangePasswordParams) -> () => None,
+    GetBalance = "get_balance"(()) -> GetBalanceResult => AtTip,
+    GetPrimaryAddress = "get_primary_address"(()) -> GetPrimaryAddressResult => None,
+    GetWalletInfo = "get_wallet_info"(()) -> GetWalletInfoResult => None,
+    GetTransfers = "get_transfers"(queries::GetTransfersParams) -> GetTransfersResult => AtTip,
+    GetTransferById = "get_transfer_by_id"(queries::GetTransferByIdParams)
+        -> GetTransferByIdResult => AtTip,
+    GetHeight = "get_height"(()) -> GetHeightResult => None,
+    Refresh = "refresh"(()) -> RefreshResult => None,
+    RescanBlockchain = "rescan_blockchain"(()) -> RescanBlockchainResult => None,
+    BuildPendingTx = "build_pending_tx"(send::BuildPendingTxParams)
+        -> BuildPendingTxResult => AtTip,
+    StakeQuote = "stake_quote"(StakeChoiceParams) -> StakeQuoteResult => AtTip,
+    Stake = "stake"(lifecycle::StakeParams) -> StakeResult => AtTip,
+    StakeConfirm = "stake_confirm"(StakeConfirmParams) -> () => AtTip,
+    StakeCancel = "stake_cancel"(()) -> () => None,
+    SubmitPendingTx = "submit_pending_tx"(send::SubmitPendingTxParams)
+        -> SubmitPendingTxResult => None,
+    DiscardPendingTx = "discard_pending_tx"(send::DiscardPendingTxParams)
+        -> DiscardPendingTxResult => None,
+    AbandonTx = "abandon_tx"(send::AbandonTxParams) -> AbandonTxResult => None,
+    TxAlarm = "tx_alarm"(()) -> Vec<TxAlarmView> => None,
+    TxResend = "tx_resend"(send::TxResendParams) -> SubmitPendingTxResult => None,
+    SetTxNote = "set_tx_note"(notes::SetTxNoteParams) -> SetTxNoteResult => None,
+    GetTxNote = "get_tx_note"(notes::GetTxNoteParams) -> GetTxNoteResult => None,
+    CreatePaymentRequest = "create_payment_request"(receiving::CreatePaymentRequestParams)
+        -> CreatePaymentRequestResult => None,
+    ListPaymentRequests = "list_payment_requests"(receiving::ListPaymentRequestsParams)
+        -> ListPaymentRequestsResult => None,
+    MakeUri = "make_uri"(receiving::MakeUriParams) -> MakeUriResult => None,
+    ParseUri = "parse_uri"(receiving::ParseUriParams) -> ParseUriResult => None,
+    EstimateTxSizeAndWeight = "estimate_tx_size_and_weight"(fees::EstimateTxSizeAndWeightParams)
+        -> EstimateTxSizeAndWeightResult => None,
+    GetDefaultFeePriority = "get_default_fee_priority"(fees::GetDefaultFeePriorityParams)
+        -> GetDefaultFeePriorityResult => None,
+    GetStakedBalance = "get_staked_balance"(()) -> GetStakedBalanceResult => AtTip,
+    GetStakedOutputs = "get_staked_outputs"(staking::GetStakedOutputsParams)
+        -> GetStakedOutputsResult => AtTip,
+    StakingInfo = "staking_info"(()) -> StakingInfoResult => AtTip,
+    ShardAlarm = "shard_alarm"(()) -> ShardAlarmResult => None,
+    OperatorAlarm = "operator_alarm"(()) -> OperatorAlarmResult => None,
+    OperatorAlarmAcknowledge = "operator_alarm_acknowledge"(OperatorAlarmAcknowledgeParams)
+        -> OperatorAlarmAcknowledgeResult => None,
+    GetDrainBalance = "get_drain_balance"(staking_actions::GetDrainBalanceParams)
+        -> GetDrainBalanceResult => AtTip,
+    Drain = "drain"(staking_actions::DrainParams) -> DrainResult => AtTip,
+    Unstake = "unstake"(staking_actions::ExitParams) -> UnstakeResult => AtTip,
+    CollectUnstaked = "collect_unstaked"(staking_actions::ExitParams)
+        -> CollectUnstakedResult => AtTip,
+    AcknowledgeStakingOutcome = "acknowledge_staking_outcome"(AcknowledgeStakingOutcomeParams)
+        -> AcknowledgeStakingOutcomeResult => None,
+    GetTxProof = "get_tx_proof"(proofs::GetTxProofParams) -> GetTxProofResult => AtTip,
+    CheckTxProof = "check_tx_proof"(proofs::CheckTxProofParams) -> CheckTxProofResult => None,
+    GetReserveProof = "get_reserve_proof"(proofs::GetReserveProofParams)
+        -> GetReserveProofResult => AtTip,
+    CheckReserveProof = "check_reserve_proof"(proofs::CheckReserveProofParams)
+        -> CheckReserveProofResult => None,
+    SignMessage = "sign_message"(message_signing::SignMessageParams) -> SignMessageResult => None,
+    VerifyMessage = "verify_message"(message_signing::VerifyMessageParams)
+        -> VerifyMessageResult => None,
+    GetShardView = "get_shard_view"(GetShardViewParams) -> ShardViewResult => None,
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Gate, Method};
+    use std::path::PathBuf;
+
+    /// The committed list of the names on this wire.
+    fn names_file() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/generated/wallet_rpc_names.tsv")
+    }
+
+    /// One line per method, parameter and reply field, in table order, and
+    /// every type whose listed names are not the ones serde reads.
+    fn render_names() -> (String, Vec<String>) {
+        let mut out = String::from("# method\tkind\tholder\tname\n");
+        let mut faults = Vec::new();
+        for method in Method::ALL {
+            let name = method.name();
+            out.push_str(&format!("{name}\tmethod\t\t{name}\n"));
+            let (parameters, fields) = method.wire_names();
+            for (kind, names) in [("parameter", parameters), ("field", fields)] {
+                for row in names.rows {
+                    out.push_str(&format!("{name}\t{kind}\t{}\t{}\n", row.holder, row.name));
+                }
+                faults.extend(names.faults);
+            }
+        }
+        (out, faults)
+    }
+
+    /// The committed list is this table's rendering. After a change to a
+    /// wire type, run the ignored writer below.
+    #[test]
+    fn the_committed_names_are_the_tables() {
+        let (rendered, faults) = render_names();
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+        let committed = std::fs::read_to_string(names_file()).expect("the committed names");
+        assert_eq!(
+            committed.replace("\r\n", "\n"),
+            rendered,
+            "run: cargo test -p shekyl-wallet-rpc --lib -- --ignored write_the_names"
+        );
+    }
+
+    #[test]
+    #[ignore = "writes docs/generated/; run on purpose after a change to a wire type"]
+    fn write_the_names() {
+        let (rendered, faults) = render_names();
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+        std::fs::write(names_file(), rendered).expect("write the names");
+    }
 
     /// The gated set is the one the design names (`ENGINE_CADENCE_DRIVER.md`
     /// §3 leg 7, "On the wire"), and the contract lists both refusals for

@@ -19,6 +19,8 @@ use shekyl_rpc_types::Nullable;
 use shekyl_types::BlockHeight;
 use shekyl_units::AtomicUnitsString;
 
+use crate::wire_names;
+
 use crate::error::WalletRpcError;
 
 /// The quote's name in the contract.
@@ -50,6 +52,7 @@ pub struct StakeConfirmParams {
     /// The `amount` the owner was shown by `stake_quote`.
     pub amount: AtomicUnitsString,
 }
+wire_names!(["stake"] struct StakeConfirmParams { amount });
 
 /// How a market stake says what to commit to. Exactly one of three: a list
 /// of shards, an amount of storage, or an amount of money. A list may carry
@@ -66,6 +69,7 @@ pub struct StakeChoiceParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archival_size: Option<u64>,
 }
+wire_names!(["stake"] struct StakeChoiceParams { amount, shard, archival_size });
 
 impl std::fmt::Debug for StakeChoiceParams {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -173,6 +177,11 @@ pub struct StakeQuoteResult {
     /// price yet. `null`: it can be carried now.
     pub admissible_height: Nullable<u64>,
 }
+wire_names!(["stake quote"] struct StakeQuoteResult {
+    posture, shard, archival_size, bond_total, post_fee, release_fee, collect_fee, funding_fee,
+    amount, padding_min, padding_max, cooldown_blocks, epoch_blocks, slash_failure_count,
+    slash_epoch_count, profit, admissible_height,
+});
 
 impl std::fmt::Debug for StakeQuoteResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

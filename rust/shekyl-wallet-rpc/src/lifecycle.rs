@@ -26,6 +26,7 @@ use shekyl_engine_core::{
 use shekyl_engine_file::paths::keys_path_from;
 use shekyl_engine_file::SafetyOverrides;
 use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
+use shekyl_wallet_contract::wire_names;
 use shekyl_wallet_contract::StakingRecordState;
 use tokio::sync::RwLock;
 use zeroize::Zeroizing;
@@ -35,16 +36,19 @@ use crate::params::{parse_required_object, require_empty_object};
 use crate::tenant::{
     require_open_engine, AtTip, DaemonTarget, OpenTasks, SharedEngine, TenantState,
 };
-use crate::types::{capability_mode_str, WalletHandle};
+use crate::types::{
+    capability_mode_str, CreateWalletResult, OpenWalletResult, StakeResult, WalletHandle,
+};
 
 /// Params for `create_wallet`.
 #[derive(Debug, Deserialize)]
-struct CreateWalletParams {
+pub(crate) struct CreateWalletParams {
     name: String,
     password: String,
     #[serde(default = "default_language")]
     language: String,
 }
+wire_names!(["wallet"] struct CreateWalletParams { name, password, language });
 
 fn default_language() -> String {
     "en".to_owned()
@@ -52,7 +56,7 @@ fn default_language() -> String {
 
 /// Params for `restore_wallet`.
 #[derive(Debug, Deserialize)]
-struct RestoreWalletParams {
+pub(crate) struct RestoreWalletParams {
     name: String,
     password: String,
     mnemonic: String,
@@ -63,20 +67,25 @@ struct RestoreWalletParams {
     #[serde(default = "default_language")]
     language: String,
 }
+wire_names!(["wallet"] struct RestoreWalletParams {
+    name, password, mnemonic, restore_height, language,
+});
 
 /// Params for `open_wallet`.
 #[derive(Debug, Deserialize)]
-struct OpenWalletParams {
+pub(crate) struct OpenWalletParams {
     name: String,
     password: String,
 }
+wire_names!(["wallet"] struct OpenWalletParams { name, password });
 
 /// Params for `change_password`.
 #[derive(Debug, Deserialize)]
-struct ChangePasswordParams {
+pub(crate) struct ChangePasswordParams {
     old_password: String,
     new_password: String,
 }
+wire_names!(["wallet"] struct ChangePasswordParams { old_password, new_password });
 
 pub(crate) async fn create_wallet(
     tenants: &tokio::sync::Mutex<TenantState>,
@@ -143,7 +152,10 @@ pub(crate) async fn create_wallet(
     };
     tenants.lock().await.tenant.set_open(p.name, shared, tasks);
 
-    let mut result = json!({ "wallet": handle, "restore_height": restore_height });
+    let mut result = encode(&CreateWalletResult {
+        wallet: handle,
+        restore_height,
+    })?;
     // Move the String out (leave empty behind for Zeroizing to wipe): no
     // intermediate twin of the seed-backup material in memory. zeroize 1.x
     // has no into_inner; mem::take is the house pattern.
@@ -276,7 +288,7 @@ pub(crate) async fn restore_wallet(
     tenants.lock().await.tenant.set_open(p.name, shared, tasks);
 
     // No seed backup in the result: the caller supplied the mnemonic.
-    Ok(json!({ "wallet": handle }))
+    encode(&OpenWalletResult { wallet: handle })
 }
 
 /// Slow half of restore: mnemonic derivation + Argon2
@@ -328,7 +340,7 @@ pub(crate) async fn open_wallet(
     // Zeroizing before daemon connect / Argon2.
     let password = Zeroizing::new(p.password.into_bytes());
     let handle = open_named(tenants, p.name, &password).await?;
-    Ok(json!({ "wallet": handle }))
+    encode(&OpenWalletResult { wallet: handle })
 }
 
 /// Open the wallet `name` in the wallet directory as this server's tenant:
@@ -748,11 +760,17 @@ async fn wrap_and_start_tasks(
     ))
 }
 
+/// A reply as the value the server sends.
+fn encode<T: serde::Serialize>(reply: &T) -> Result<Value, WalletRpcError> {
+    serde_json::to_value(reply)
+        .map_err(|e| WalletRpcError::InternalError(format!("encode the reply: {e}")))
+}
+
 /// Params for `stake`, the one staking entry (`SINGLE_STAKE_ENTRY.md`
 /// SV-Q1; `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` SA-R1-d for the password).
 /// The cover is the protocol's and never a parameter.
 #[derive(serde::Deserialize)]
-struct StakeParams {
+pub(crate) struct StakeParams {
     /// What to commit to: `amount`, `shard` or `archival_size`, read as
     /// `stake_quote` reads them (`MARKET_STAKE_ENTRY.md` SL-D10).
     #[serde(flatten)]
@@ -782,6 +800,9 @@ struct StakeParams {
     #[serde(default)]
     acknowledge_non_earning_unbounded: bool,
 }
+wire_names!(["stake"] struct StakeParams {
+    password, posture, acknowledge_non_earning_unbounded,
+} flat { choice });
 
 /// `stake` — stake at the next persona (`SINGLE_STAKE_ENTRY.md` SV-Q1), on
 /// the shards the caller named or the ones drawn for the storage or amount
@@ -900,13 +921,11 @@ pub(crate) async fn stake(
         .await
         .map_err(WalletRpcError::from)?;
 
-    Ok(json!({
-        "slot": outcome.p_slot,
-        // The shards the bond will hold (SL-D9); empty for a complete tree.
-        "shard": outcome.shard_ids,
-        // The saved stake's state, the word `staking_info` reads for it.
-        "state": StakingRecordState::Gathering.as_str(),
-    }))
+    encode(&StakeResult {
+        slot: outcome.p_slot,
+        shard: outcome.shard_ids,
+        state: StakingRecordState::Gathering.as_str().to_owned(),
+    })
 }
 
 /// The SA-R1-a credentialed reopen: close the open tenant (the full

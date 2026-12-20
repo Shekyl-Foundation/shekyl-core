@@ -37,6 +37,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_state::check_tx_note_len;
 use shekyl_types::TxHash;
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_hex32, parse_required_object};
@@ -45,16 +46,18 @@ use crate::types::{GetTxNoteResult, SetTxNoteResult};
 
 /// Params for `set_tx_note` (SJ-DQ-7). An empty `note` clears the entry.
 #[derive(Debug, Deserialize)]
-struct SetTxNoteParams {
+pub(crate) struct SetTxNoteParams {
     tx_hash: String,
     note: String,
 }
+wire_names!(["tx"] struct SetTxNoteParams { tx_hash, note });
 
 /// Params for `get_tx_note` (SJ-DQ-7).
 #[derive(Debug, Deserialize)]
-struct GetTxNoteParams {
+pub(crate) struct GetTxNoteParams {
     tx_hash: String,
 }
+wire_names!(["tx"] struct GetTxNoteParams { tx_hash });
 
 /// Parse the `tx_hash` param shared by both methods.
 fn parse_txid(tx_hash: &str) -> Result<TxHash, WalletRpcError> {

@@ -15,6 +15,7 @@ use serde_json::Value;
 use shekyl_engine_state::{SendJournalBlock, TransferDetails};
 use shekyl_rpc_client::Rpc;
 use shekyl_types::TxHash;
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object, require_empty_object};
@@ -32,12 +33,13 @@ use crate::types::{
 
 /// Optional filters for `get_transfers`.
 #[derive(Debug, Default, Deserialize)]
-struct GetTransfersParams {
+pub(crate) struct GetTransfersParams {
     direction: Option<TransferDirection>,
     state: Option<TransferState>,
     since_height: Option<i64>,
     attribution: Option<ReceiveAttributionFilter>,
 }
+wire_names!(["tx"] struct GetTransfersParams { direction, state, since_height, attribution });
 
 /// Deterministic order of the merged INCOMING/OUTGOING history list.
 ///
@@ -181,9 +183,10 @@ fn collect_transfers(
 
 /// Params for `get_transfer_by_id`.
 #[derive(Debug, Deserialize)]
-struct GetTransferByIdParams {
+pub(crate) struct GetTransferByIdParams {
     id: String,
 }
+wire_names!(["tx"] struct GetTransferByIdParams { id });
 
 pub(crate) async fn get_balance(
     params: &Value,

@@ -25,6 +25,7 @@ use shekyl_engine_core::{
 };
 
 use shekyl_units::AtomicUnitsString;
+use shekyl_wallet_contract::wire_names;
 
 use crate::error::WalletRpcError;
 use crate::params::{parse_optional_object, parse_required_object};
@@ -43,18 +44,20 @@ use shekyl_engine_state::pending_post_block::RecordKind;
 /// persona resolved from actor state.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DrainParams {
+pub(crate) struct DrainParams {
     /// Decimal atomic-units string — the payment (user intent, F-D2: never
     /// pre-filled from a reward vector).
     amount: AtomicUnitsString,
 }
+wire_names!(["stake"] struct DrainParams { amount });
 
 /// Params for `get_drain_balance`: none. Deserialized through serde (rather
 /// than `require_empty_object`) so the rejection mechanism is the same
 /// `deny_unknown_fields` gate the other two methods use.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct GetDrainBalanceParams {}
+pub(crate) struct GetDrainBalanceParams {}
+wire_names!(["stake"] struct GetDrainBalanceParams {});
 
 /// `get_drain_balance` — the aggregate drainable `P` scalar, **scoped to
 /// the live active persona** (the same slot-scoped set `drain` can spend,
@@ -205,7 +208,8 @@ fn drain_result(outcome: &DrainOutcome) -> DrainResult {
 /// steering with `p_slot` / `amount` / `fee` gets `-32602`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ExitParams {}
+pub(crate) struct ExitParams {}
+wire_names!(["stake"] struct ExitParams {});
 
 /// `unstake` — stop the first live-bonded persona not already stopped
 /// (`SINGLE_STAKE_ENTRY.md` SV-Q5). **The irreversible step**: a stopped
