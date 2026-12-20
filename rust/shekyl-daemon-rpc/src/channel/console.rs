@@ -215,7 +215,10 @@ fn seen(path: &Path) -> Seen {
         // A read waits on nothing; only a commit is held open or refused
         // for a read-only file.
         Err(
-            error @ (FileRefused::Io(..) | FileRefused::HeldOpen(..) | FileRefused::ReadOnly(..)),
+            error @ (FileRefused::Io(..)
+            | FileRefused::HeldOpen(..)
+            | FileRefused::ReadOnly(..)
+            | FileRefused::AlreadyThere(..)),
         ) => Seen {
             material: KeyMaterial::Bad(BadKey::Unreadable),
             fault: Some(error),
@@ -434,8 +437,8 @@ mod tests {
 
         let other = StaticKeypair::generate().unwrap();
         std::fs::remove_file(&live).unwrap();
-        files::write_private(&live, &other.to_key_file()).unwrap();
-        files::write_private(&private_file::staged_path(&live), &record).unwrap();
+        private_file::write_private(&live, &other.to_key_file()).unwrap();
+        private_file::write_private(&private_file::staged_path(&live), &record).unwrap();
         assert_eq!(
             reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap(),
             Reconcile::Placed
@@ -447,7 +450,8 @@ mod tests {
         );
 
         let stray = StaticKeypair::generate().unwrap();
-        files::write_private(&private_file::staged_path(&live), &stray.to_key_file()).unwrap();
+        private_file::write_private(&private_file::staged_path(&live), &stray.to_key_file())
+            .unwrap();
         assert_eq!(
             reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap(),
             Reconcile::Consistent
@@ -455,7 +459,7 @@ mod tests {
         assert!(!private_file::staged_path(&live).exists());
 
         std::fs::remove_file(&live).unwrap();
-        files::write_private(&live, &other.to_key_file()).unwrap();
+        private_file::write_private(&live, &other.to_key_file()).unwrap();
         let refused = reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap_err();
         assert!(refused.to_string().contains("does not match"), "{refused}");
         assert_eq!(store.console().unwrap(), Some(cell));
@@ -475,13 +479,14 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let live = dir.path().join(files::CONSOLE_KEY_FILE);
         let planted = StaticKeypair::generate().unwrap();
-        files::write_private(&live, &planted.to_key_file()).unwrap();
+        private_file::write_private(&live, &planted.to_key_file()).unwrap();
         let refused = reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap_err();
         assert!(refused.to_string().contains("no console key"), "{refused}");
         assert!(store.console().unwrap().is_none());
 
         std::fs::remove_file(&live).unwrap();
-        files::write_private(&private_file::staged_path(&live), &planted.to_key_file()).unwrap();
+        private_file::write_private(&private_file::staged_path(&live), &planted.to_key_file())
+            .unwrap();
         assert_eq!(
             reconcile(dir.path(), &store, shekyl_network::Network::Regtest).unwrap(),
             Reconcile::Absent

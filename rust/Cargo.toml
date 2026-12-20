@@ -280,6 +280,12 @@ members = [
     # that stays with `shekyl-chain-store` (DAEMON_REDB_STORE.md §11.1(b), (f)).
     "shekyl-store-codec",
 
+    # The bytes of a new, empty redb store, built in memory so that a store's
+    # first file is put in place whole. Its one dependency is `redb`; opening,
+    # transactions, durability, schema and error types stay with each store
+    # (DAEMON_REDB_STORE.md DRS-D3d, which refuses anything more here).
+    "shekyl-store-image",
+
     # Consensus validation (DRS-E6, CONSENSUS_C2_R8_STORE_PLACEMENT.md §9):
     # candidate + ChainView + RuleSet → ChainValid<'id, V> | InvalidBlock. Shares
     # no Rust with shekyl-chain-store and must never reach it or redb — the
