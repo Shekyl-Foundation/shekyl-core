@@ -11,17 +11,25 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::{bytes, pair, RecordStream};
+use super::{bytes, pair, PeerEnd, RecordStream};
 use crate::RECORD_IDLE;
 
-/// The watch, for as long as `within`; `None` while the peer is there.
+/// The watch, for as long as `within`. `None` while the peer is still
+/// there and no record is ahead: the socket has not woken the watch.
 async fn peer_end<T: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut RecordStream<T>,
     within: Duration,
-) -> Option<std::io::Result<()>> {
+) -> Option<std::io::Result<PeerEnd>> {
     tokio::time::timeout(within, poll_fn(|cx| stream.poll_peer_end(cx)))
         .await
         .ok()
+}
+
+/// The watch finished, and this is what it found.
+fn found(watched: Option<std::io::Result<PeerEnd>>) -> PeerEnd {
+    watched
+        .expect("the watch finished")
+        .expect("the stream is open")
 }
 
 const A_MOMENT: Duration = Duration::from_millis(50);
@@ -33,11 +41,11 @@ async fn a_close_record_and_a_cut_transport_are_both_the_peers_end() {
     let (mut client, mut daemon) = pair(1 << 20);
     assert!(peer_end(&mut daemon, A_MOMENT).await.is_none());
     client.shutdown().await.unwrap();
-    assert!(peer_end(&mut daemon, A_MOMENT).await.unwrap().is_ok());
+    assert_eq!(found(peer_end(&mut daemon, A_MOMENT).await), PeerEnd::Ended);
 
     let (client, mut daemon) = pair(1 << 20);
     drop(client);
-    assert!(peer_end(&mut daemon, A_MOMENT).await.unwrap().is_ok());
+    assert_eq!(found(peer_end(&mut daemon, A_MOMENT).await), PeerEnd::Ended);
 }
 
 /// A quiet peer is waited for past the idle, and the stream is as good as
@@ -73,7 +81,7 @@ async fn an_early_record_is_kept_and_leaves_the_claim_as_it_was() {
         client.write_all(early).await.unwrap();
         client.flush().await.unwrap();
     }
-    assert!(peer_end(&mut daemon, A_MOMENT).await.is_none());
+    assert_eq!(found(peer_end(&mut daemon, A_MOMENT).await), PeerEnd::Ahead);
     assert!(shape.ends_in_submission(), "the claim moved");
 
     let mut got = [0; 6];
@@ -92,9 +100,10 @@ async fn the_watch_buffers_one_record_and_no_more() {
         client.flush().await.unwrap();
         client
     });
-    assert!(peer_end(&mut daemon, Duration::from_millis(500))
-        .await
-        .is_none());
+    assert_eq!(
+        found(peer_end(&mut daemon, Duration::from_millis(500)).await),
+        PeerEnd::Ahead
+    );
     assert!(!sending.is_finished(), "the daemon took it all in");
     let mut got = vec![0; 4 << 20];
     daemon.read_exact(&mut got).await.unwrap();

@@ -1761,7 +1761,11 @@ full-access authority.
 - **A caller that hangs up** (ruled 2026-12-19). The node watches each
   connection for its caller's end while a call runs, on every listener. The
   end is the close record or the transport's end on a channel, and the
-  transport's end on a plaintext connection. What it does to the call is the
+  transport's end on a plaintext connection. On a channel, that watch opens
+  at most one record and does not admit it. A data record stops the watch:
+  the record, and an end behind it, belong to the next read. The wallet
+  sends nothing while it waits for an answer, so its hang-up arrives with
+  nothing ahead of it. What it does to the call is the
   method's own mark in the method table (`OnHangUp`,
   `rust/shekyl-rpc-types/src/method.rs`), which every row states:
   - **`Ends`**: the node drops the call, and what the call held is free.
