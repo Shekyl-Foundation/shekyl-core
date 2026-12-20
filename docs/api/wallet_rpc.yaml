@@ -852,7 +852,13 @@ info:
   # fetch ran, and is the last one. -29535's detail says a failure that
   # ended several attempts once, with its count; outcomes still lists every
   # attempt. api_version stays 1.
-  version: 0.45.0
+  # 0.46.0: create_payment_request's and make_uri's label is at most 256
+  # characters (maxLength), refused with -32602 beyond it, the bound the
+  # wallet file and the link are read back with. sign_message refuses a
+  # message too long for a verify_message request to carry (-32602, about
+  # 160 KB). Signature and proof readers drop one UTF-8 byte-order mark
+  # at the very start. api_version stays 1.
+  version: 0.46.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
