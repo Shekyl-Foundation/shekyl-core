@@ -147,11 +147,13 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 ///
 /// Only the parse and the offer take a blocking thread. The wait for the
 /// pool's answer lasts as long as the node is behind, and every other read
-/// needs those threads. The submit is a task of its own,
-/// so a caller that hangs up does not cut it short.
+/// needs those threads. The submit is a task of its own, so a caller that
+/// hangs up does not cut it short.
 ///
 /// The pool's proof workers bound the verification, and the connection
-/// ceiling bounds the sources (Step 0: the F39 gate is gone).
+/// ceiling bounds the sources still connected (Step 0: the F39 gate is
+/// gone). A submit whose caller has gone is past that ceiling
+/// (`docs/FOLLOWUPS.md`).
 ///
 /// # Errors
 ///
