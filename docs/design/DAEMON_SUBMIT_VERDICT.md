@@ -135,6 +135,12 @@ pub enum SubmitVerdict {
     AlreadyInChain { height: u64 },
     /// Not in pool, not in chain, and not admitted — `cause` says why.
     Rejected { cause: RejectCause },
+    /// Delivered, verdict pending (Rick, 2026-12-20): the daemon is behind
+    /// the chain, or no proof worker is free for it. The pool holds the
+    /// bytes and judges them in their turn; the call never waits for that
+    /// turn. Offering the same bytes again answers `Queued` until then, and
+    /// the verdict after (one pending offer per txid, §4.2).
+    Queued,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -187,6 +193,8 @@ The client-side type is `Result<SubmitVerdict, RpcError>`:
 - **`Err(RpcError)` is the only irreducible ambiguity** (Two Generals:
   transport drop after send). Handled by TTL-then-resubmit; any subsequent
   definite verdict resolves it.
+- **`Queued` is a delivery, not a judgement**: the bytes reached the pool,
+  and the verdict is collected by offering them again (§2.5).
 
 The three-bucket relay partition (definitely-relayed / definitely-not /
 ambiguous) is **retired as a designed artifact**. What remains of it is the
@@ -318,6 +326,18 @@ natively by the axum server in `shekyl-daemon-rpc`; never proxied to the C++
 HTTP stack. The legacy `/send_raw_transaction` + `/sendrawtransaction` routes
 dual-serve within the PR series only and are deleted in PR-5 (§9).
 
+**The call is held only while its offer is being judged** (Rick,
+2026-12-20). The pool judges an offer at once when the node is current and
+a proof worker is free for it; otherwise it queues the offer and the call
+answers `queued` at once (§4.2). A session is never spent waiting for
+capacity, so a wallet's sends cannot take every session it holds to a node
+while that node catches up on a block or its workers are busy. A caller
+whose queued offers already hold its source's bound (one message's worth,
+§4.4) is refused at once with `submit.too-many-pending`, class
+`OverResourceBound`: no verdict, and the client offers the bytes again
+later. A peer's transactions are unchanged: they wait at the pool as
+before.
+
 Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 
 - **`do_sanity_checks` deleted.** `tx_sanity_check` is deleted (§8 rows
@@ -337,6 +357,7 @@ Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 | --- | --- |
 | `Accepted` | Pending-tx enters *awaiting confirmation*; watchdog (§5.3) takes over. Outputs move to the awaiting-confirmation lock state (§2.6: persisted, dual release paths) — **not** marked spent at submit-accept (the current `local_pending_tx.rs:775-807` behavior moves to refresh-authoritative confirmation; PR-4). |
 | `AlreadyInPool` | Same as `Accepted` (identity fact: the bytes are held). Resolves prior transport ambiguity for this txid. |
+| `Queued` | Same as `Accepted`: the bytes reached the daemon, which holds them and has not judged them yet. The awaiting-confirmation lock is placed, and the watchdog's resubmit-same-bytes (§5.3) collects the verdict. A probe answered `Queued` changes no sight and raises no alarm; the next chain advance offers the bytes again, as for `ReferenceNotFound`. No new wallet state: a restart while queued is a send from an earlier session. An offer the pool loses (its connection closed, or the node stopped) is queued again by the next offer, and one whose reference ages out comes back `Rejected` on it. |
 | `AlreadyInChain{height}` | Confirmation observed by verdict; refresh remains the settlement authority (reorgs happen — the verdict authorizes lock-lifecycle transitions only). Outputs enter the awaiting-confirmation lock in **both** height cases (fund safety first: no selectable window either way); `height` decides the **release path** (F40). *(a) `height` > wallet synced height:* the ordinary §2.6 path-1 release — refresh reaches the confirming block and settles spent-marking; baseline the lock at `height`, not at current daemon height — **clamped to the wallet's own synced height** (amended 2026-08-04, `feat/w4b-submit-verdict`). The claim is untrusted (§7.2). A fresh projection is unread, and an unread sight is asked on the next chain advance without reading the baseline, so an unreachable claim (a lying remote node, a reorg-confused daemon, `u64::MAX`) cannot park the status probe. The clamp keeps that height out of the journal. An in-chain sight counts the proof-life ceiling from the baseline a probe records, and a baseline the wallet has not reached would make that wait unmeasurable if it were the one recorded. Only the persisted baseline is bounded; the raw claim still selects between (a) and (b), still rides `RescanRequest.claimed_height`, and still reaches the consumer on the verdict. *(b) `height` ≤ wallet synced height:* refresh already passed that height without observing the spend — path-1 release is unreachable by construction (the FOLLOWUPS stranded-lock wedge). Enqueue a **targeted re-scan** of the window around `height` (the reorg-heal machinery — the wallet's view of that height is stale or divergent); the re-scan re-observes the spend and settles refresh-authoritatively. A failed re-scan **never releases** (F40-R1: release is refresh- or watchdog-authoritative only); it falls through to the F31 resubmit-as-status-query for a fresh definite verdict, and consecutive fruitless daemon-directed re-scans are breaker-bounded (F40-R2, F28/F37 family) → operator alarm. Every exit is verdict, confirmation, or operator alarm — no silent strand, no daemon-steered release. |
 | `Rejected{Malformed}` | Release locks, surface, **one-shot rebuild**: if the rebuilt tx also returns `Malformed`, escalate to operator alarm — two independent builds rejected as malformed is a systematic wallet/daemon rule disagreement, not a bad tx; a third silent build burns fees and multiplies linking-tag artifacts (§7.1). Never loop. |
 | `Rejected{FeeTooLow}` | Release, re-estimate fee, rebuild — **once** (F37; the F28 logic applies verbatim): a second consecutive `FeeTooLow` on the rebuilt tx is a systematic fee-model disagreement (a KAT gap on P2, or sustained pool pressure the wallet's estimate never meets) → operator alarm, never loop. The bound is privacy-load-bearing, not just liveness hygiene: unlike `Malformed`, a fee-driven rebuild can *change the input set* — covering a higher fee may pull in an additional input, so each iteration broadcasts a new tx sharing the original key image **and** revealing a newly co-owned input (F30 linkage plus wallet-clustering, once per loop, under the malicious-relay case of §7.1). Covers the relay floor when the offer is taken, the floor re-checked at admission, and the full pool; under single-egress this verdict carries proof the tx is in neither pool nor chain, so release is safe. |
@@ -352,7 +373,7 @@ Request-surface trims relative to `COMMAND_RPC_SEND_RAW_TX`:
 ordering, resubmitting held bytes yields a definite verdict for every stable
 state — a relayed-and-mined tx answers `AlreadyInChain`, a pool-resident tx
 answers `AlreadyInPool`, a competing spend answers `DoubleSpendConflict`, a
-dead tx re-offers and re-verifies. It requires possessing the full tx bytes,
+dead tx re-offers and re-verifies, and a tx still queued answers `Queued`. It requires possessing the full tx bytes,
 so it adds **no txid-probe oracle** to the public RPC surface; the dedicated
 txid-status RPC stays rejected (§7.3).
 
@@ -868,23 +889,40 @@ with the connection's submit if one is still running then
 
 ### 4.2 The reply, the answer and faults
 
-The offer carries an `OfferReply` (`shekyl-mempool/src/owner/reading.rs:231`). The owner calls
+The offer carries an `OfferReply` (`shekyl-mempool/src/owner/reading.rs`). The owner calls
 `first_reading` when it takes the offer and `answered` with the `Answer` and
 the second reading (§3.2). The submit's reply names the verdict through
 `classify` and sends it back to the waiting engine
-(`shekyl-daemon-rpc/src/submit/reply.rs:48-71`).
+(`shekyl-daemon-rpc/src/submit/reply.rs`).
 
-An internal fault is never a verdict (`EngineFault`, `engine.rs:118-139`):
-the pool stopped, the pool could not judge the offer, the offer was past its
-connection's bound, the facts could not be read, or the answer was a refusal
-carrying an admission. The handler surfaces it as `daemon.internal`, stage
-`submit` (`mod.rs:122-161`), the client's `Err` arm. A daemon defect is
-never converted into a wallet rebuild.
+A caller's offer the owner cannot judge at once is told so through
+`queued`, once, as the owner goes idle with the offer still waiting: in its
+lane while the node is behind or no worker is free for it, or waiting to be
+proved again because its claim moved (`tell_callers_queued`,
+`shekyl-mempool/src/owner/core.rs`). The owner asks at the wait, not on
+arrival, because chain work or a rerun can take a worker that was free when
+the offer arrived. The call then answers `queued`, and the reply keeps the
+txid in the engine's `PendingTxids` until its verdict: a second offer of
+the same bytes answers `queued` without reaching the pool. The reply pays
+what it owes at the verdict on whichever path the offer ends: the txid
+leaves the set, an admission nudges the relay (§4.3), and the verdict goes
+to the call, or to the log when the call already answered. A queued offer
+still goes with its connection (A5) and with the node's stop.
+
+An internal fault is never a verdict (`EngineFault`, `engine.rs`): the
+pool stopped, the pool could not judge the offer, the facts could not be
+read, or the answer was a refusal carrying an admission. The handler
+surfaces it as `daemon.internal`, stage `submit` (`mod.rs`), the client's
+`Err` arm. A daemon defect is never converted into a wallet rebuild. An
+offer past its source's bound is not a fault: its queued offers hold the
+bound, and it is refused `submit.too-many-pending` (`NoVerdict`).
 
 ### 4.3 The relay nudge
 
-The engine calls `RelayNudge` (`engine.rs:264-267`) with the txid and bytes
-of a submission the pool admitted, and only then (`engine.rs:378-382`). The
+The submit's reply calls `RelayNudge` (`engine.rs`) with the txid and bytes
+of a submission the pool admitted, and only then, as the verdict is given
+(`reply.rs`): a queued submission's call has already answered, and its
+admission is nudged all the same. The
 node supplies the nudge (`install_submit`,
 `shekyl-node/src/open_network.rs:288`). The nudge is latency only: the
 owner also emits `PoolEvent::Admitted` with its source and carriage, and the
@@ -908,7 +946,9 @@ session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
 bound and no shared figure refuses anyone. An RPC caller is bounded by its
 connection's bound and its one-at-a-time turn, and the connection ceiling
-bounds the sources.
+bounds the sources. A queued offer keeps its bytes charged to that bound
+until it is judged, so the bound is also the cap on a caller's queued
+offers: memory stays what it was, one message's worth per source.
 
 ---
 

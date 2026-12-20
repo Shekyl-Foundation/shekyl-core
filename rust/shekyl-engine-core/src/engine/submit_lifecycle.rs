@@ -792,6 +792,8 @@ enum ProbeVerdict {
     /// A reference too recent, or unknown, to this daemon: it has not
     /// caught up to the bytes. The same bytes can be admitted once it does.
     ReferenceNotYetServed,
+    /// The daemon holds the bytes and has not judged them yet (`queued`).
+    NotYetJudged,
 }
 
 /// Project the daemon [`TxSubmitOutcome`] onto the kernel's presence
@@ -808,6 +810,10 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
         TxSubmitOutcome::AlreadyInChain { .. } => {
             ProbeVerdict::Kernel(ProbeOutcome::ConfirmedInChain)
         }
+        // The daemon holds the bytes and has not judged them: as a daemon
+        // that has not reached the reference, it is offered them again on
+        // the next tick, with no sight change and no alarm.
+        TxSubmitOutcome::Queued { .. } => ProbeVerdict::NotYetJudged,
         // One map from the daemon's cause. A retryable cause answers the probe.
         TxSubmitOutcome::Rejected { cause, .. } => match classify_rejection(&cause) {
             ClassifiedRejection::Terminal(_) => {
@@ -835,7 +841,9 @@ fn settle_classified(
             stop_resubmits(host, tx_hash);
             ClassifiedProbe::StaleRoot
         }
-        ProbeVerdict::ReferenceNotYetServed => ClassifiedProbe::NotYetServed,
+        ProbeVerdict::ReferenceNotYetServed | ProbeVerdict::NotYetJudged => {
+            ClassifiedProbe::NotYetServed
+        }
         ProbeVerdict::Kernel(outcome) => ClassifiedProbe::Kernel(outcome),
     }
 }
@@ -858,6 +866,7 @@ fn probe_trace(verdict: &ProbeVerdict) -> WatchdogProbeOutcome {
         ProbeVerdict::ReferenceStale | ProbeVerdict::ReferenceNotYetServed => {
             WatchdogProbeOutcome::RejectedRetryable
         }
+        ProbeVerdict::NotYetJudged => WatchdogProbeOutcome::Queued,
     }
 }
 

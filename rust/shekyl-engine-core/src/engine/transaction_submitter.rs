@@ -78,6 +78,9 @@ pub(crate) enum BroadcastKind {
     /// also resolves prior transport ambiguity — the earlier attempt
     /// did reach the network.
     AlreadyInPool,
+    /// The daemon holds these bytes and has not judged them yet: the
+    /// watchdog's resubmit collects the verdict.
+    Queued,
 }
 
 impl BroadcastKind {
@@ -94,6 +97,7 @@ impl BroadcastKind {
         match self {
             Self::Accepted => super::pending::SubmitOutcome::Accepted { hash },
             Self::AlreadyInPool => super::pending::SubmitOutcome::AlreadyInPool { hash },
+            Self::Queued => super::pending::SubmitOutcome::Queued { hash },
         }
     }
 }
@@ -206,6 +210,7 @@ pub(crate) fn submit_outcome_from_verdict(verdict: &Verdict, hash: TxHash) -> Tx
         Verdict::Rejected { cause } => TxSubmitOutcome::Rejected {
             cause: cause.clone(),
         },
+        Verdict::Queued => TxSubmitOutcome::Queued { hash },
     }
 }
 
@@ -242,6 +247,12 @@ pub(crate) fn outcome_to_result(outcome: TxSubmitOutcome) -> Result<SubmitSucces
         TxSubmitOutcome::AlreadyInPool { hash, .. } => Ok(SubmitSuccess::Broadcast {
             hash,
             kind: BroadcastKind::AlreadyInPool,
+        }),
+        // Delivered, verdict pending: the bytes are network-exposed as an
+        // accept's are, so the disposition is an accept's (§2.5).
+        TxSubmitOutcome::Queued { hash } => Ok(SubmitSuccess::Broadcast {
+            hash,
+            kind: BroadcastKind::Queued,
         }),
         TxSubmitOutcome::AlreadyInChain { hash, height } => {
             Ok(SubmitSuccess::AlreadyInChain { hash, height })
@@ -356,6 +367,7 @@ where
         #[cfg(debug_assertions)]
         if let TxSubmitOutcome::Submitted { hash }
         | TxSubmitOutcome::AlreadyInPool { hash, .. }
+        | TxSubmitOutcome::Queued { hash }
         | TxSubmitOutcome::AlreadyInChain { hash, .. } = &outcome
         {
             debug_assert_eq!(

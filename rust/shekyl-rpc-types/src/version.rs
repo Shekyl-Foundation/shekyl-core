@@ -191,7 +191,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// fetches the shard as `shard_fetch` does and answers with the frame it
 /// verified. It refuses with `shard_fetch`'s codes. A 4.18 daemon does not
 /// serve the method.
-pub const CORE_RPC_VERSION_MINOR: u32 = 19;
+///
+/// 4.20: `tx_submit` answers `queued` (`DAEMON_SUBMIT_VERDICT.md` §2.1;
+/// Rick, 2026-12-20). A submission the node cannot judge at once, because
+/// it is behind the chain or no proof worker is free, is delivered and not
+/// judged: the pool holds it in its turn, and the call answers at once.
+/// Offering the same bytes again answers `queued` until the verdict, then
+/// the verdict. A caller whose queued offers fill its share of the pool is
+/// refused with `submit.too-many-pending`. A 4.19 reader parses `queued`
+/// as an unknown verdict, its ambiguous arm, and offers the bytes again.
+pub const CORE_RPC_VERSION_MINOR: u32 = 20;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 

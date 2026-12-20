@@ -12,6 +12,13 @@
 //! queued behind offers either (RV-4). While the node is behind, relayed
 //! offers wait (A4).
 //!
+//! A caller's offer is judged at once when a proof worker is free for it
+//! and the node is current. Otherwise it waits its turn as any offer does,
+//! and the owner tells it so as it goes idle ([`OfferReply::queued`]): the
+//! call answers queued, holds nothing while it waits, and the verdict
+//! comes when the turn does. So a session is held only while its offer is
+//! being judged, never while the node catches up or the workers are busy.
+//!
 //! The owner ends when its handle stops it, through the node's inbox, after
 //! the node's messages sent before. It returns, and what it holds drops: an
 //! offer still owed an answer is answered as a fault as it drops, the ones
@@ -21,7 +28,7 @@
 //! process: the daemon is built with `panic = "abort"`, so nothing here
 //! tries to catch one.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 #[cfg(feature = "owner-test-seams")]
@@ -42,6 +49,8 @@ use super::doors::{
 };
 use super::lanes::{Capacity, RelayedLane, Source, SourceBound, WorkClass};
 use super::proof::{Job, Judge, ProofDone, Worker};
+#[cfg(doc)]
+use super::reading::OfferReply;
 use super::reading::{
     Answer, CarriedAnswer, EventSink, EvictAnswer, PoolEvent, PoolRead, PoolRow, RulesAt,
     ShownAnswer, TipDone, Wall,
@@ -222,6 +231,9 @@ pub(super) struct Owner {
     pub(super) rows: Option<Arc<[PoolRow]>>,
     pub(super) shown_rows: Option<Arc<[PoolRow]>>,
     pub(super) behind: bool,
+    /// The callers whose offers arrived since the owner last went idle:
+    /// what of theirs is still waiting then is told it waits.
+    pub(super) arrived_callers: HashSet<Source>,
 }
 
 impl Owner {
@@ -331,7 +343,12 @@ impl Owner {
 
     fn handle_outside(&mut self, message: OutsideMsg) {
         match message {
-            OutsideMsg::Offer(offer) => self.lane.offer(offer.source, *offer),
+            OutsideMsg::Offer(offer) => {
+                if offer.source.answers_queued() {
+                    self.arrived_callers.insert(offer.source);
+                }
+                self.lane.offer(offer.source, *offer);
+            }
             OutsideMsg::SourceClosed(source) => self.drop_waiting(source),
             OutsideMsg::Read { latch, ask } => {
                 let read = self.read(ask.scope);
@@ -448,13 +465,48 @@ impl Owner {
         gone
     }
 
+    /// Give free workers their next job ([`Self::serve_pass`]). A pass
+    /// that leaves the owner to wait tells the callers' offers still
+    /// waiting that they wait ([`Self::tell_callers_queued`]).
+    fn serve(&mut self) -> Served {
+        let served = self.serve_pass();
+        if served == Served::Wait {
+            self.tell_callers_queued();
+        }
+        served
+    }
+
+    /// The owner is about to wait, and what a caller offered is still
+    /// waiting: in the lane, or to be proved again because its claim moved.
+    /// Each is told it waits, once, so its call answers queued. Only a
+    /// pass that ends in a wait tells: a pass the cap ended serves again
+    /// after reading the inbox, without waiting, and whatever a worker can
+    /// still take is taken then.
+    ///
+    /// Asked here, not when the offer arrives: the chain's work, or a
+    /// rerun, can take the worker that was free then before the offer's
+    /// turn comes, and a block can put the node behind. The wait is the
+    /// one moment the owner knows the offer is not being judged.
+    fn tell_callers_queued(&mut self) {
+        for source in self.arrived_callers.drain() {
+            for offer in self.lane.waiting_mut(source) {
+                offer.reply.queued();
+            }
+        }
+        for again in &mut self.rerun {
+            if again.source.answers_queued() {
+                again.reply.queued();
+            }
+        }
+    }
+
     /// Give free workers their next job: the chain's first, then at most
     /// [`OFFERS_PER_SERVE`] relayed offers.
     ///
     /// A rerun takes a worker and does not count toward that cap. It is a
     /// dispatch; the cap bounds the form checks an early answer runs on
     /// this thread, which hold no worker.
-    fn serve(&mut self) -> Served {
+    fn serve_pass(&mut self) -> Served {
         while self.capacity.can_take(WorkClass::Chain) {
             let Some((holder, tx)) = self.chain_queue.pop_front() else {
                 break;
@@ -729,6 +781,7 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
         rows: None,
         shown_rows: None,
         behind: false,
+        arrived_callers: HashSet::new(),
     };
     let thread = thread::Builder::new()
         .name("pool-owner".to_string())

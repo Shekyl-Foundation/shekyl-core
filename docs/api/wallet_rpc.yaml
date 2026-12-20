@@ -2864,12 +2864,16 @@ components:
             reopens (cause earlier-session).
         verdict:
           type: string
-          enum: [ACCEPTED, ALREADY_IN_POOL, ALREADY_IN_CHAIN]
+          enum: [ACCEPTED, ALREADY_IN_POOL, ALREADY_IN_CHAIN, QUEUED]
           description: >
             Success projection of the wire `SubmitVerdict`
             (`shekyl_rpc_types::SubmitVerdict`; DAEMON_SUBMIT_VERDICT.md
-            §2.5). Rejections surface as error -29106 with the verdict
-            detail in `error.data`; transport ambiguity as -29107.
+            §2.5). QUEUED is delivered with the verdict pending: the daemon
+            is behind the chain or busy, holds the bytes, and judges them in
+            their turn. The send is held as an ACCEPTED one is, and the
+            wallet collects the verdict by offering the same bytes again.
+            Rejections surface as error -29106 with the verdict detail in
+            `error.data`; transport ambiguity as -29107.
         confirmed_height:
           type: integer
           format: int64

@@ -19,6 +19,9 @@
 //!   reads the facts when it takes the offer (keyed lookups only) and again
 //!   when it applies the door's verdict, and the engine names the wire
 //!   verdict from the answer and both readings ([`engine`]).
+//! - **Queued**: an offer the pool cannot judge at once is answered
+//!   `queued` at once, and judged in its turn. One pending offer per txid:
+//!   the same bytes offered again answer `queued` until the verdict.
 
 pub mod engine;
 pub mod facts;
@@ -27,7 +30,7 @@ mod possession;
 pub mod reply;
 pub mod verify;
 pub use engine::{
-    classify, EngineFault, OfferDoor, Offered, RelayNudge, SubmitCaller, SubmitEngine,
+    classify, EngineFault, NoVerdict, OfferDoor, Offered, RelayNudge, SubmitCaller, SubmitEngine,
 };
 pub use facts::{
     BondProbe, FactsUnread, KeyImageConflict, OriginPublication, Probes, ReferenceFacts,
@@ -44,9 +47,11 @@ use shekyl_mempool::owner::{DoorMaker, Outside};
 use tokio::sync::watch;
 
 /// Where one source's submits go: its door at the pool, the tier it is told
-/// as, and the turn its submits take. One at a time: a door's bound is one
-/// message's worth, so a source's second submit waits for its first rather
-/// than being ignored past the bound. Both waits are a task's and hold no
+/// as, and the turn its submits take. One at a time: a source's second
+/// submit waits for its first one's answer, which comes once the pool has
+/// judged it or said it waits. A queued offer keeps its bytes charged to
+/// the door's bound, one message's worth, until it is judged; an offer past
+/// that bound is refused, never held. Both waits are a task's and hold no
 /// thread, so one source's wait is no other call's.
 struct Place {
     door: Box<dyn OfferDoor>,
@@ -93,9 +98,9 @@ pub fn install_production(doors: DoorMaker, engine: SubmitEngine) {
 
 /// Remove the installation, and end every submit still waiting with
 /// [`EngineFault::PoolStopped`]. The server's stop does this before it
-/// drains: the pool may hold an offer until the node has caught up, which a
-/// stopping node may never do. The node's stop does it again for a node
-/// that served no RPC.
+/// drains, so no call outlives the server for an answer the pool owes. The
+/// node's stop does it again for a node that served no RPC. A queued offer
+/// has no call waiting: the pool's stop drops it.
 pub fn clear_production() {
     *installed().lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
@@ -110,6 +115,22 @@ impl SubmitConnection {
     pub(crate) fn submitting(&self) -> bool {
         self.0.turn.try_lock().is_err()
     }
+
+    /// Take the connection's turn, as a submit the pool is judging holds
+    /// it: the connection's next submit waits for it.
+    pub(crate) fn hold_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.0.turn.try_lock().expect("no submit holds the turn")
+    }
+}
+
+/// Whether the installed engine holds `txid` as queued and not judged.
+#[cfg(test)]
+pub(crate) fn pending(txid: &shekyl_types::TxHash) -> bool {
+    installed()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|installed| installed.engine.pending(txid))
 }
 
 /// A door for a new RPC connection, when the node has installed its pool.
@@ -145,10 +166,12 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 /// door; anyone else through their connection's own; each one submit at a
 /// time.
 ///
-/// Only the parse and the offer take a blocking thread. The wait for the
-/// pool's answer lasts as long as the node is behind, and every other read
-/// needs those threads. A caller that hangs up does not cut the submit short:
-/// the method finishes, and its connection is counted until it has
+/// Only the parse and the offer take a blocking thread. The call waits for
+/// the pool only while the offer is being judged: the node current and a
+/// proof worker free for it. Otherwise the pool keeps the offer and the call
+/// answers `queued` at once; the same bytes offered again collect the
+/// verdict. A caller that hangs up does not cut the submit short: the
+/// method finishes, and its connection is counted until it has
 /// (`RPC_CHANNEL.md` §6.3). The submit is a task of its own, so a revoked
 /// session's dropped call does not cut it short either.
 ///
@@ -157,6 +180,8 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 ///
 /// # Errors
 ///
+/// `submit.too-many-pending` (`OverResourceBound`) when the caller's
+/// queued offers already hold its share of the pool.
 /// `daemon.internal` (stage `submit`) for an engine fault, a pool not yet
 /// installed, or a lost task; the specifics are in the daemon's log.
 pub async fn tx_submit(
@@ -207,12 +232,20 @@ pub async fn tx_submit(
             biased;
             answered = answered => answered,
             // It never changes: this is the installation going.
-            _gone = open.changed() => Ok(Err(EngineFault::PoolStopped)),
+            _gone = open.changed() => Ok(Err(EngineFault::PoolStopped.into())),
         }
     });
     match submit.await.and_then(|submit| submit) {
         Ok(Ok(verdict)) => Ok(verdict),
-        Ok(Err(engine_fault)) => {
+        Ok(Err(NoVerdict::TooManyPending)) => Err(RpcError::new(
+            ErrorClass::OverResourceBound,
+            Diagnostic::new(
+                crate::methods::codes::SUBMIT_TOO_MANY_PENDING,
+                "this connection's submissions waiting for a verdict already hold its share \
+                 of the pool: send it again once one of them is judged",
+            ),
+        )),
+        Ok(Err(NoVerdict::Fault(engine_fault))) => {
             tracing::error!(%engine_fault, "submit engine internal fault");
             Err(fault("the submission engine faulted"))
         }

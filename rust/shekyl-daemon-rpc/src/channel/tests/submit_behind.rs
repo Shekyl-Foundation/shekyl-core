@@ -3,8 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A wallet's submissions to a node that is behind, through the wallet's
-//! own connection: the node's answer comes at once, and the wallet keeps
+//! A wallet's submissions to a node that cannot judge them at once (it is
+//! behind the chain, or its proof workers are busy), through the wallet's
+//! own connection: the node answers `queued` at once, and the wallet keeps
 //! its sessions for everything else it has to ask.
 
 use shekyl_rpc_types::method::RpcMethod;
@@ -31,22 +32,15 @@ fn submission(fee: u64) -> Vec<u8> {
     .into_bytes()
 }
 
-/// **Four sends to a node that is behind do not lock the wallet out.**
-/// The wallet holds at most `SESSIONS_PER_CLIENT` sessions to a node, and a
-/// call that runs out of time keeps its session's place until the node
-/// closes its end. A node that held each submission until it caught up
-/// kept all four places taken, and the wallet's next status read found no
-/// session: a stressnet run saw it for three minutes. A node that is
-/// behind answers each submission at once, with the code that says it is
-/// syncing, and the status read that follows is answered.
-///
-/// Red edit: let the pool hold a submission while the node is behind, and
-/// each send runs out of time and the status read is refused `PoolFull`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn four_sends_to_a_node_behind_leave_the_wallet_its_sessions() {
+/// A pool that cannot judge a submission at once, held so until dropped.
+type Hold = Box<dyn std::any::Any + Send>;
+
+/// Four sends through one wallet's sessions to a node whose pool `hold`
+/// keeps from judging them, then a status read. Each send must answer
+/// `queued` at once, and the status read must be answered.
+async fn four_sends_leave_the_wallet_its_sessions(hold: impl FnOnce(&InstalledPool) -> Hold) {
     let pool = InstalledPool::start();
-    let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    let held = hold(&pool);
     let served = Served::start(false).await;
     let key = StaticKeypair::generate().unwrap();
     served.enroll(&key, &[CeilingWord::Wallet]);
@@ -83,7 +77,7 @@ async fn four_sends_to_a_node_behind_leave_the_wallet_its_sessions() {
             .into_bytes(),
         )
         .await;
-    node.set_behind(false);
+    drop(held);
 
     assert!(
         status.is_ok(),
@@ -92,10 +86,49 @@ async fn four_sends_to_a_node_behind_leave_the_wallet_its_sessions() {
     for send in answered {
         let reply: Value = serde_json::from_slice(&send.expect("the node answered the send"))
             .expect("a JSON reply");
-        assert_eq!(
-            code(&reply),
-            Some(crate::methods::codes::CHAIN_SYNCING),
-            "{reply}"
-        );
+        assert_eq!(code(&reply), None, "{reply}");
+        assert_eq!(reply["result"], json!({"verdict": "queued"}), "{reply}");
+    }
+}
+
+/// **Four sends to a node that is behind do not lock the wallet out.**
+/// The wallet holds at most `SESSIONS_PER_CLIENT` sessions to a node, and a
+/// call that runs out of time keeps its session's place until the node
+/// closes its end. A node that held each submission until it caught up
+/// kept all four places taken, and the wallet's next status read found no
+/// session: a stressnet run saw it for three minutes. The pool keeps each
+/// submission in its turn and the call answers `queued` at once, so the
+/// status read that follows is answered.
+///
+/// Red edit: drop the owner's `tell_callers_queued` as it goes idle, and
+/// each send runs out of time and the status read is refused `PoolFull`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn four_sends_to_a_node_behind_leave_the_wallet_its_sessions() {
+    four_sends_leave_the_wallet_its_sessions(|pool| {
+        let node = pool.owner.as_ref().expect("running").doors().node();
+        node.set_behind(true);
+        Box::new(Caught(node))
+    })
+    .await;
+}
+
+/// **Four sends to a node whose proof workers are all busy do not lock the
+/// wallet out**: the second cause of the same lockout. A block's carried
+/// transactions hold every worker while the chain holds the processor, and
+/// a submission waits its turn at the pool. The call answers `queued` at
+/// once rather than holding its session for that turn.
+///
+/// Red edit: as above; each send runs out of time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn four_sends_to_a_busy_node_leave_the_wallet_its_sessions() {
+    four_sends_leave_the_wallet_its_sessions(|pool| Box::new(pool.busy())).await;
+}
+
+/// The node behind until dropped: then it has caught up.
+struct Caught(shekyl_mempool::owner::NodeDoor);
+
+impl Drop for Caught {
+    fn drop(&mut self) {
+        self.0.set_behind(false);
     }
 }

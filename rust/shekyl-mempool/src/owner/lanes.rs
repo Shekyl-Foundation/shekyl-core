@@ -91,6 +91,20 @@ pub enum Source {
     Operator,
 }
 
+impl Source {
+    /// Whether an offer from this source that the owner cannot judge at
+    /// once is told so ([`OfferReply::queued`](super::reading::OfferReply::queued)):
+    /// a caller's, whose call answers at once and collects the verdict by
+    /// offering the same bytes again. A peer's offer waits as it always has.
+    #[must_use]
+    pub const fn answers_queued(self) -> bool {
+        match self {
+            Self::Rpc(_) | Self::Operator => true,
+            Self::Peer(_) => false,
+        }
+    }
+}
+
 /// A source from outside this node: what a door for a peer's session or a
 /// foreign caller's connection is made for. The operator is not one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -275,6 +289,11 @@ impl<T> RelayedLane<T> {
             .remove(&source)
             .map(Vec::from)
             .unwrap_or_default()
+    }
+
+    /// What `source` has waiting, oldest first.
+    pub fn waiting_mut(&mut self, source: Source) -> impl Iterator<Item = &mut T> {
+        self.sources.get_mut(&source).into_iter().flatten()
     }
 
     /// Whether anything is waiting.
