@@ -5991,6 +5991,13 @@ Each of these three rows lies within about 5 % of a regime edge in zone size.
 
 ### 5.41 Draw demand and section capacity, 2026-12-17
 
+**Scope update, 2026-12-19.** The projected 1.19–1.31 million pairs
+and 604–662 kB per block depend on §6.5's finite population. The three
+traces give about 5,068–5,072 section bytes per market pair per epoch
+including support. Packing and roster affect this ratio. The
+[input census](ECONOMICS_SIM_INPUTS.md) gives the calculation. Repack
+the economic populations for SCS-P44.
+
 **Predictions before the run.** Reuse §5.18's honest filing with a 30-block margin, zero dropout and no reorg, drawing from a single epoch. With 324,000 market pairs and 100 complete trees I expect about 3.61 issued draws per market pair, some retries for space, a charge budget of 584 and a peak below the production ceiling of 5,247,545 bytes for references and bodies. The support roster should add 1,000 issued support draws without moving market issuance. At year 10 the inherited A-honest flat reference (as built, 32 floors, cost 1/16) should project more pairs than this control and raise mean section bytes. Even with all passes I expect some market pairs to receive fewer than three draws.
 
 **Method.** The coupled reader adds `projected_market_pairs` to each read. Multiply post-exit mean market holders in each age band by that band's real closed shard count and round the total once. An unsampled populated band leaves it unknown. Carry the seed, settlement and ceiling flags with the estimate. Only use settled, uncensored estimates for comparisons. This approximates a fixed drawable population. It does not reconstruct each pair's eligibility history.
@@ -6016,6 +6023,181 @@ The population, mean-byte and short-pair predictions held. Every market draw was
 **Support carry correction, predicted 2026-12-17 before rerunning.** The first implementation counted scheduled support seats only. Under SO-D12, if the section omits a seat through its last admissible block, production can seat that tree again from the next block in the same epoch. The correction uses the production support step. Expect the eight controls, paired roster check and three year-10 projections to reproduce their draw and byte measurements exactly because none expired. With a deliberately blocked section, expect more attempts than scheduled slots and no issued seats.
 
 **Rerun, 2026-12-17.** Both predictions held. With `bcad90afc4` merged, the six coupled projections, purse and digest agreed with the original run. All twelve capacity reports matched field for field. In the zero-budget test a tree was seated again on the first block after its original window closed. Attempts exceeded ten, none issued and seating stopped before a window would cross the epoch boundary.
+
+### 5.42 Standard fees on alpha.13
+
+**Predictions, 2026-12-20, before collecting the series.** Read `dev`
+at `3d97e39fa3` and `v3.1.0-alpha.13`. I expect the purse pricer to
+match the daemon's Standard rate exactly at identical operands.
+For the hypothetical price of block zero I expect a correction of
+0.8. The empty window has ratio zero (`TxVolume::ratio_scaled`) and
+`calc_release_multiplier` clamps it to the lower rail. The first
+quote a node with genesis installed can serve is for block one.
+The staker share starts there at 15%, so I expect a correction near
+0.68 immediately. At 50 transactions per block in the window the
+release factor returns to one. The staker share still applies.
+
+I expect fewer than 50 ordinary transactions per block on average,
+a long-term effective median at the 300,000-byte zone and no sharp
+Standard rate drop near height 3,000 from the 720-block window alone.
+Compare the window on both sides of 3,000 and check the long-term
+median separately. Attribute rate changes to parent issuance,
+correction and median at fixed policy. Compare actual block weights
+and miner rewards with the neutral base reward used in the fee floor.
+
+Sample genesis, the first few blocks, both sides of 720 and 3,000,
+intervening heights and the last complete tip. Label each quote
+by its parent hash and height. The tip-only `fee` RPC prices the
+successor. Label historical replays separately from live observations.
+For one held shard I expect the Standard drain to cost more than the
+0.75 SKL bond and the four fixed fees to exceed it several times.
+Check the wallet estimates of 2.6 and 10 SKL against the encoded
+shapes, keeping the claim separate from the four fixed fees.
+
+**Result, 2026-12-20.** All 25 parent states agree between the
+sim and the daemon's ladder. Four also have live quotes. **Four of
+four match exactly.** Standard fell from 92,840 after genesis to
+92,804 at the capture tip, down 36 atomic units per weight unit
+(0.039%). We found no sharp fall near block 3,000.
+
+#### What was measured
+
+The [derived series](../../rust/shekyl-economics-sim/tests/fixtures/testnet-fees-alpha13.json)
+gives the full hash, header reward in atomic units, non-coinbase
+transaction count and weight for each parent. Height zero's reward
+is the genesis allocation. Each quote applies to **the next block**.
+The RPC `fee` takes no height. We cannot know what a particular
+wallet saw in the past. The first 21 rows replay the daemon's pricing
+function. Only the last four have an observed `served_standard`.
+
+We read a synchronized alpha.13 node at 15:12:33 UTC, bracketing
+`curve_show` and `fee` with matching `daemon_status` reads at
+height 3,503. The public testnet statistics supplied three earlier
+observations at 15:05:40, 15:07:07 and 15:08:47 UTC. Their status
+and header hashes matched the captured chain. Those calls were
+separate. The High rung distinguishes these consecutive states even
+where Standard is unchanged. It matched all four times, falling by
+one each block from 4,640,388 to 4,640,385.
+
+To repeat the check on that prefix, verify the last hash, then read
+`block_header_list` from zero through 3,503 inclusive. Check heights
+and parent links, and read `curve_show` at the sample heights.
+Sum `chain_coinbase_sum` emission over disjoint ranges through each
+sample to get `generated_atomic`. The `range_` columns cover the
+blocks after the preceding sample through this one, starting at zero.
+They give the fees actually paid, transaction count and block weight.
+Totals matched status at 9,674 transactions and 2,967,752,197,313,643
+atomic units issued. Recheck the tip hash at the recorded height.
+
+For each parent take the last 720 counts, 100 block weights and
+100,000 long-term weights respectively, including that parent and
+using the whole available prefix for a short window. Sum the counts
+and take the two integer medians (round down). The largest raw long
+median was 176,470. Its effective value stayed at 300,000 bytes.
+The short median reached 310,286. It affects block capacity. Only
+the long-term effective median enters the fee ladder.
+
+Historical cumulative burn is unavailable from these calls. Total
+destruction is monotone, so bound it between zero and the observed
+total (1,566,230,156 atomic units at the tip, or the earlier live
+total where available). `calc_burn_pct_at` is monotone in net supply
+at fixed traffic. Both endpoints give identical integer factors on
+every row. This establishes the exact prices without inventing a
+historical burn series.
+
+Run `cargo test --locked -p shekyl-economics-sim -p shekyl-staking-sim alpha13_`
+in `rust`. The economics test prices the child with the daemon's
+`fee_ladder_from` and the purse's `FeeModel::PRODUCTION_DEFAULT`.
+Both use the production economics crate. The live quotes check that
+shared calculation against the chain. The fixture pins the replay,
+the neutral reward and correction independently of later code changes.
+
+#### What moved
+
+| Parent | Window transactions | Neutral reward, SKL | Correction, millionths | Daemon Standard | Sim Standard |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 1,023.976072 | 680,000 | 92,840 | 92,840 |
+| 719 | 12 | 1,023.835656 | 680,033 | 92,832 | 92,832 |
+| 720 | 12 | 1,023.835460 | 680,033 | 92,832 | 92,832 |
+| 1,500 | 2,460 | 1,023.683231 | 680,095 | 92,824 | 92,824 |
+| 2,900 | 2,798 | 1,023.410070 | 680,186 | 92,812 | 92,812 |
+| 2,999 | 2,688 | 1,023.390750 | 680,191 | 92,812 | 92,812 |
+| 3,000 | 2,687 | 1,023.390556 | 680,191 | 92,812 | 92,812 |
+| 3,001 | 2,690 | 1,023.390361 | 680,191 | 92,812 | 92,812 |
+| 3,100 | 2,548 | 1,023.371044 | 680,195 | 92,812 | 92,812 |
+| 3,503 (live) | 1,992 | 1,023.292433 | 680,214 | 92,804 | 92,804 |
+
+The predictions held. The hypothetical block-zero calculation has
+no parent and no stake share. Even then its release factor is 0.8,
+giving Standard 109,224. Genesis is installed before the first live
+quote. At block one the stake share takes the correction to 0.68,
+a 15% step from that hypothetical price. The proposed fall from
+unity to 0.68 never occurs in the quoted series. The highest rolling
+count over the entire prefix was 4.303 transactions per block.
+The release factor stayed at 0.8 throughout. At a window mean of
+50 it would reach one, leaving the stake and burn terms in
+`(1 − stake share) × release / (1 − burn)`.
+
+Use the neutral curve reward on gross issuance, before the release
+multiplier, fee split and block penalty. At the final reward, holding
+the initial 0.68 correction fixed, the rate would be 92,776 (−64).
+The declining stake share and rising burn fraction together restore
+28 on the integer ladder. Median contribution was zero. This
+accounts for all 36 units of the sampled decline.
+
+The same one-input, two-output send cost 1.264007 SKL at all sampled
+parents from 2,900 through 3,100, at three layers. Actual fees across
+all transaction types also give no evidence of a sustained drop.
+Blocks 2,901–3,000 carried 391 transactions paying 1,343.379936 SKL
+(3.436 each). Blocks 3,001–3,100 carried 269 paying 1,324.049571
+(4.922 each). The two groups weighed 14.61 and 14.40 MB respectively.
+These averages mix shapes and tiers. A specific wallet payment would
+need its own tier, weight and inputs to explain the difference.
+
+#### What one shard would cost at the tip
+
+Parent 3,503 had 65,027 leaves and Standard 92,804. The wallet's
+reference block six heights back had 64,535 leaves and the same
+three layers. The six sampled parents from 2,900 through 3,100
+also had three layers at their reference blocks.
+Use one consolidated funding input, one compact shard (id 1), a
+0.75 SKL bond and one epoch with a hypothetical 10 SKL gross claim.
+Assume enough funding for the fee spends and mature outputs at
+each step. Each fee converges on its own
+encoded weight, including the fee's varint. These are shape quotes.
+No market claim has settled at this height.
+
+| Leg | On `dev`, ordinary inputs → outputs | Weight | SKL | #1920 model, ordinary inputs → outputs | Weight | SKL |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| Funding send | 1 → 2 | 13,619 | 1.263898 | 1 → 2 | 13,619 | 1.263898 |
+| Market post | 1 → 2 | 24,923 | 2.312955 | 1 → 2 | 24,923 | 2.312955 |
+| Claim | 1 → 3 | 36,238 | 3.363032 | 2 → 2 | 41,213 | 3.824732 |
+| Release after that claim | 4 → 2 | 41,289 | 3.831785 | 0 → 2 | 10,696 | 0.992632 |
+| Drain | 2 → 2 | 20,387 | 1.891996 | 4 → 2 | 33,859 | 3.142251 |
+| Four fixed fees excluding claim | | | **9.300634** | | | **7.711736** |
+
+The first column uses the wallet's `PLaneShape` conventions for a
+market stake. The alpha.13 entry command selects a complete tree.
+On this path
+`DesignatedBacking::fee_exclusion` keeps one of the two post outputs
+out of the fee spend. The claim pays the whole mint and makes two
+change outputs. With sufficient funds, `select_exit_funding` then
+takes all four coins including the unspent backing.
+With no claim the release spends just the post's two outputs
+(27,817 weight, 2.581529 SKL), bringing the fixed total to 8.050378.
+The second column adds the same funding send to #1920's proposed
+SL-D13 legs. That claim deducts its fee from the mint. Its release
+fee alone exceeds one floor, so this quote cannot execute from the
+bond alone. #1908 was open at this read. Its revised shapes await
+the free-entry run.
+
+Both drains exceed one floor. The wallet's approximate 2.6 SKL
+lies between these two drain quotes. The four fixed fees are below
+the estimated 10 SKL in both cases, yet exceed the bond by factors
+of 12.40 and 10.28. These comparisons depend on input counts.
+They say nothing about how long a serving persona needs to afford
+exit. See the [input census](ECONOMICS_SIM_INPUTS.md) for the limits
+of applying this traffic to year one.
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
@@ -6320,6 +6502,24 @@ SHEKYL_PINNED_REGEN_DECISION='2026-12-19 persona fee snapshots' cargo test --loc
 ```
 
 ### 6.5 EUP-3 staking population on the economy’s purse
+
+**Population qualification, 2026-12-19.** The purse and production
+reward arithmetic stand independently of actor supply. Year-one
+capital binding, year-ten coverage, year-thirty loss of coverage,
+per-seat net, incident losses and aggregate pair and lock projections
+below are conditional on 80 actors, 240 sampled slots, assigned storage,
+exit assumptions and the cost grid. At 32 floors expected storage is
+1,280 seats. The realised mix varies by seed.
+See the [input census](ECONOMICS_SIM_INPUTS.md). The 5% line is
+superseded for the bond series. ABS-D2 retains the historical
+classifier for reproduction.
+
+**Capital carry, 2026-12-19.** The December 8 record below includes an
+assumed 1.5% per epoch on committed bonds. The [paired
+re-read](ARCHIVAL_BOND_SIZING.md#12-removing-the-assumed-yield-on-idle-skl)
+uses zero by default and retains `--capital-carry=baseline` for that
+assumption. Use the historical reader for the original digest. Sampling,
+service and the purse schema have also changed since that run.
 
 #### Review predictions recorded 2026-12-08 before the corrected coupled run
 

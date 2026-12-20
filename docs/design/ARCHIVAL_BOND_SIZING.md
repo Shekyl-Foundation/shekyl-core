@@ -2,6 +2,11 @@
 
 **Status: OPEN, Round 0 — reopened 2026-12-16 (Rick): the alpha.14 cut waits for this round's ruling and its build** ([`ALPHA_14_STAKING_PLAN.md`](ALPHA_14_STAKING_PLAN.md)). The market bond’s shape and price remain open. ABS-D2 sets the interim coverage criterion for the run in §9. ABS-D1 fixes the separate complete-tree bond for the alpha.14 wipe. The build is pending. The original market analysis read `dev` at `27a832cf81`; the reader inventory below uses `fba5e34581`. The economy figures are from #1476's derived table (`economies_table.csv`) at `920594b8e4`, its A-honest rows at N = 90 on the baseline; section 5 restates every figure it uses, so the note does not depend on that table.
 
+**Update 2026-12-19.** The [input census](ECONOMICS_SIM_INPUTS.md)
+traces the old holder and fee projections to fixed populations. The
+market-bond decision now uses the worst-covered pruned shards and the
+gap between small and large entrants. ABS-D2's pass line is superseded.
+
 **Identifier family:** `ABS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. ABS-D1 records the first ruling.
 
 ## 1. Rick's question
@@ -111,16 +116,43 @@ The bond series precedes EUP-4 and its ruling and build gate alpha.14. The sampl
 | Input | What the run compares or reports |
 | --- | --- |
 | Bond per shard | Shipped flat floor (default), `k` epochs of the **whole shard’s** last closed payout fixed at post, and the greater of the two. Keep actor capital in SKL across shapes. Show any zero-price bootstrap explicitly. |
-| Coverage limit for `k` | ABS-D2 bounds the viable range. Compare accessibility and masking separately. Keep the shipped flat bond as the control. |
+| Coverage by `k` | Show the minimum and the counts at zero, one and two bonded market holders over all pruned shards. See the December 19 ruling below. |
 | Entry | Model the ruled SL-D9/D10/D17 automatic draw over priced final rows, weighted by scarcity at bonded count plus one. Fill offered storage or the affordable amount, subject to consensus admission. Retain value-ranking for an operator who names a list. Measure how a non-serving bond diverts honest stake. |
 | Draws and sections | Report settled pairs, draws per block, section bytes and the ceiling in §8. Support has its own stream and byte cost. A market seat buys service on one shard under each shape. State the support-roster size used for the section bound. Report all coverage as market holders only. |
 | Serving | Compute challenge demand as below. Sweep organic demand and elapsed serving time. The December 16 ruling supersedes the proposed pre-cut counter and seed measurement. |
-| Persona transactions | Use the named alpha.14 design arm for the Standard fee on the post, claim, release and exit drain, at each transaction’s own weight and snapshot rate. Claims pay out of the mint, releases out of returned collateral. Accumulate claimable rewards, apply the claim fee test and expire rewards at the claim-window floor. Report fees, delayed and expired rewards, net pay by persona size and operator concentration. |
+| Persona transactions | Price the Principal's funding send and the persona's post, claim, release and drain at Standard on their own weights. At entry fund both exit fees as described in §13. Claims pay from the mint. Accumulate claimable rewards, apply the claim fee test and expire rewards at the claim-window floor. Report fees, delayed and expired rewards, net pay by persona size and operator concentration. |
 | Incident exposure | Report unavailable seats and collateral lost under operator and provider failures. Copy counts remain incident diagnostics only. |
 
 For each shape and snapshot report market holders per shard by age band, deep undercoverage, annual net return per SKL of posted bond, share of circulating supply locked, and the covered cost points with the status of the next tested point. The year-10 reference covered 1/8 of the purse on all six reads. At 1/4 five were undercovered and one was unsettled.
 
 ### ABS-D2 — Interim coverage criterion for the market bond (D-3, accepted 2026-12-17)
+
+**Superseded 2026-12-19 by Rick.** Retire the 5% pass line and the
+qualifying set. Retain the text through the December 17 controls below
+as the record of those runs. The flat target replaces that day's
+provisional age gradient. The concurrent full start remains ungraded.
+
+At each post-exit observation count **all pruned shards**, including
+those with no seats. The store's `Horizons::discard_window` in
+`shekyl-chain-store/src/store/prune.rs` ends at the start of the
+preceding epoch. At boundary E ≥ 2, use shards closed before (E−1)
+times the settlement epoch length. Separate an empty pruned set from
+zero holders. Report the denominator, minimum bonded market holders and
+numbers with exactly zero, one and two by year and zone. Keep the worst
+observation visible. Complete trees sit above this target. Depth
+remains useful for diagnosis only.
+
+**Goal confirmed by Rick, 2026-12-19.** Aim for **three bonded market
+holders per pruned shard** at every age. Use two and four for sensitivity
+on the reference cell. The goal introduces no pass line.
+The old 3-to-6 curve and older-half cutoff
+belong to the historical control. Under free entry use positive net after
+fees and costs, zero reservation and zero capital carry. Preserve 2%
+reservation as a sensitivity and the 80-actor run as an ungraded thin
+market. The [census](ECONOMICS_SIM_INPUTS.md) describes which controls
+are implemented at the audited head.
+
+**Historical criterion, 2026-12-17.**
 
 Rick accepted this criterion for the first sweep. For each shape and tested multiple `k`, report all 36 baseline traffic readings across years 1, 10 and 30, the inherited and N = 90 zones, empty and full starts, and three seeds. For each reading, average the fraction of deep shards below their bonded market-holder target after exits over the observation window. A multiple qualifies only if **every reading is settled, uncensored and strictly below 5%**.
 
@@ -187,6 +219,11 @@ Both entry policies use the reward close as the parent height. The previous bloc
 The full starts retained their original random portfolios throughout. Their coverage measures the initial allocation. Only the empty starts exercised the two entry rules in this control. The gap appeared at the shipped flat price, before varying the bond or charging persona fees.
 
 ### Entry timing results, 2026-12-17
+
+**Scope, 2026-12-19.** Every shortfall and overlap percentage here
+and in the selection controls uses the fixed market. The idle-bond
+experiment isolates a change in the wallet's operand. Its direction
+does not require 80 actors. The effect size depends on competing shards.
 
 **Scope.** The immediate visibility and random incumbents above are historical controls. On the coupled reader based on `2ca44dfcb8`, repeat the year-10 inherited A-honest as-built flat control at 32 floors and 1/16 cost. The sample purse was 300.102692 SKL per epoch, digest prefix `f4d77928ba59`. The old wallet control with `--full-start=random` reproduced every shared field.
 
@@ -358,6 +395,24 @@ This is the mapping §5 questions. It was recorded in the retired identity-set d
 **Reopen if** a survey of real storage and capital shifts the reference profile, the sim's endowment model moves, or `COIN` changes. §5's finding, that the scale was never set against the purse, is the question reopened for alpha.14.
 
 ## 11. Persona fees
+
+**Historical shapes, 2026-12-20.** Both this table and §12 omit the
+Principal's funding send and use the spendless release with four drain
+inputs on an ordinary exit. The [revised comparison](#funding-the-exit-at-entry-2026-12-20)
+will reprice these legs after the amended shapes land.
+
+**Population qualification, 2026-12-19.** The 76,621 projected
+personas, traffic, individual balances, recovery times and fee ratios
+below assume 80 actors on 240 slots with a rotating size mix. Even the
+claim ranking can move when smaller rewards hit the batch ceiling.
+The encoded weights at fixed shape and depth, the 15-epoch wire limit
+and the year-one inherited release shortfall at the recorded rate hold
+independently of that mix.
+
+**Historical sensitivity.** The 1.5% capital charge in this section
+was superseded on 2026-12-19. See [§12](#12-removing-the-assumed-yield-on-idle-skl)
+for the zero-charge default and revised break-even readings. All claim,
+traffic and exit funding observations in §11 still apply.
 
 ### Predictions, 2026-12-19, before the run
 
@@ -545,8 +600,8 @@ peak is for that same epoch, with the complete claims-per-block histogram
 in each row. Oversubscribed offers make immediate inclusion optimistic.
 
 From the Rust workspace run `cargo build --locked --release -p shekyl-staking-sim`
-and then `target/release/shekyl-staking-sim --persona-fees`. Append
-`--zero` for the control. Each JSON line identifies the [purse and
+and then `target/release/shekyl-staking-sim --persona-fees --capital-carry=baseline`.
+Append `--zero` for the control. Each JSON line identifies the [purse and
 digest](ECONOMICS_SIM_PRODUCTION_REBASE.md#64-eup-3-purse-table-2026-12-07),
 rate, depth, clock, seeds, arm and lifetime. The 864 priced and 648 zero
 rows include every size and grid point. The SHA-256 digests cover each
@@ -560,3 +615,337 @@ uncharged population reproduced all shared fields except the deliberate
 digest change in 36 `--coupled` comparisons against #1911 at `fe7f69ad94`
 (both zones, three years, three sizes, 1/16, rolling and staggered wallet
 with policy-built starts). These controls carry no new wallet setting.
+
+## 12. Removing the assumed yield on idle SKL
+
+**Scope, 2026-12-19.** The paired change isolates carry on the two
+old populations. The coverage, exit, participation and net results
+remain conditional on those populations and the selected cost.
+The paired result does not estimate the market size under free entry.
+
+**Ruling, 2026-12-19.** Holding SKL earns no fixed yield. Production
+charges no percentage on locked SKL. Use zero capital carry by default
+on both bond and cover. Keep the old 1.5% per epoch as the
+`--capital-carry=baseline` sensitivity. The lock still limits entry.
+The release still waits two epochs, a slash still burns collateral and
+the fees and operating expenses still accrue. The registered plateau
+control retains its historical flat expense.
+
+### Predictions, 2026-12-19, before the paired runs
+
+Base `dev` at `df4755fed9` plus #1920 at `02a3ee058e`. Keep §11's
+fixed portfolios, fee sources, issuance and zero organic fetches.
+
+- Year 30 first. I expect some 32-floor personas to recover within five
+  years before operations, at least in the inherited zone under Scheduled
+  12. I expect median recovery at one floor to remain `never` in both
+  zones. At ten floors I expect the inherited five-year Scheduled median
+  to recover before operations but fail at 1/16.
+- At year 10 the two-year inherited ten-floor Covered mean should remain
+  negative at 1/16. At year 1 removing carry cannot fund the one-floor
+  release. On a fixed lifetime the gain at every grid point should equal
+  the old charge on bond plus cover through cooldown. Claims, expiry,
+  service and traffic should match exactly. The sensitivity should replay
+  both §11 digests.
+- For the [§6.5 population](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse),
+  I expect the year-1 zero-operating-cost one- and ten-floor capital limits
+  to hold. At 32 floors and 1/16 I expect zero deep undercoverage among
+  market holders at year 10 in both zones under rolling entry. At year 30
+  I expect more bonded actors, less deep undercoverage and positive
+  mean annual seat returns before persona fees in both zones. I expect
+  the reservation threshold still to constrain entry at N = 90.
+  Compare at matched seeds and starts, with issued service and the
+  historical three-read control separately.
+
+### Paired comparison
+
+Run §11's priced and zero-fee commands with and without
+`--capital-carry=baseline`. Omitting the flag selects zero, as does
+`--capital-carry=off`. For a fixed portfolio the difference in
+mean net SKL at each lifetime must be
+`0.015 × mean_locked_skl × (service_epochs + cooldown_epochs)`.
+This identity checks the means. Recovery needs each persona's cash at
+every possible exit. A positive mean alone cannot establish its median.
+
+For the population, run `--coupled A-honest inherited as-built 10 32 0.0625`
+in both modes. Substitute the zone `"N = 90"` and years 1 and 30 as
+well. Repeat with `--serving=counted` to isolate the old three-read
+assumption. At year 1 also compare 1, 10 and 32 floors at zero cost
+for both service modes. Add `--entry=wallet --timing=staggered` at
+32 floors and 1/16 with issued service for the fixed-list comparison.
+Each row reports the rate as `carry_per_epoch`. Use the final 24 epochs
+of each 96-epoch run. Count admissions to the active pool and voluntary
+exits per epoch, including repeat attempts. An admission can fail to
+acquire any shard. Report bonded market actors and deep market
+undercoverage after exits. The population still uses its 2% reservation
+threshold for the decision to stay. It deducts no such payment from
+returns. The population model predates persona fees. The lifetime
+experiment prices them separately.
+
+### Results, 2026-12-19
+
+**Year 30.** The universal `never` in §11 depended on the capital charge.
+For Scheduled 12, online for five years, W = 26, each cell below gives
+mean lifetime net SKL / median elapsed epochs to break even. The final
+column counts personas with no recovery at 1/16. All readings use the
+snapshot Standard rate, issued draws and zero organic fetches.
+
+| Zone | Floors | Native | Operating 1/16 | Never / 80 |
+| --- | ---: | ---: | ---: | ---: |
+| Inherited | 1 | −0.260 / never | −0.413 / never | 80 |
+| Inherited | 10 | 2.040 / 24 | 0.506 / 51 | 10 |
+| Inherited | 32 | 11.077 / 12 | 6.169 / 15 | 0 |
+| N = 90 | 1 | −0.062 / never | −0.132 / never | 80 |
+| N = 90 | 10 | 1.325 / 14 | 0.623 / 23 | 0 |
+| N = 90 | 32 | 5.547 / 11 | 3.300 / 12 | 0 |
+
+The one- and 32-floor predictions held. At one floor at most one of
+80 ever recovered in any year-30 priced cell. I underestimated the
+ten-floor result in the inherited zone. The median recovered even at
+1/16. At 1/8 both zones read `never` (74 and 49 of 80 did not recover).
+At two years and 1/16 the inherited mean was −0.017 even though 43 of
+80 had reached break-even at least once. The first profitable exit and
+cash at a fixed exit date answer different questions.
+
+At ten floors the two-year online comparison from §11 becomes the
+following at 1/16, W = 26, zero organic fetches. Each entry again gives
+mean net SKL / median recovery epochs.
+
+| Claim policy | Inherited 30 | N = 90 at 30 | Inherited 10 | N = 90 at 10 |
+| --- | ---: | ---: | ---: | ---: |
+| Covered | −0.732 / never | −0.233 / never | −10.317 / never | 34.658 / 3 |
+| Share 10% | −0.869 / never | −0.342 / never | 58.899 / 13 | 35.115 / 3 |
+| Share 25% | −0.785 / never | 0.175 / 24 | 48.378 / 7 | 34.658 / 3 |
+| Window, last | −0.233 / never | 0.012 / 42 | 19.230 / 27 | 12.975 / 27 |
+| Window, two early | −0.233 / never | 0.012 / 40 | 19.230 / 25 | 12.975 / 25 |
+| Scheduled 12 | −0.017 / 51 | 0.173 / 23 | 56.875 / 14 | 33.289 / 9 |
+
+The year-10 Covered prediction held. So did the entry-year prediction.
+The year-1 inherited release still costs 0.885672 SKL against a single
+0.75 SKL bond. Ten-floor Covered recovery still took three epochs in
+both zones at 1/16. The add-back identity held within 10⁻⁸ SKL on all
+49,896 matched balances. A fixed size and lifetime gains the same mean
+amount across policies and operating prices. Earned, claimed, expired,
+pending, fee and traffic fields matched exactly.
+
+**Population.** All 360 primary reads settled. Ranges below span both
+starts and three seeds. At zero operating cost in year 1, the capital
+prediction held across zones and carry settings. One, ten and 32 floors
+produced 0.333, 3.333 and 5.18–5.68 bonded market holders per shard.
+At 32 floors and 1/16 in year 10 all 80 actors remained bonded. The
+final window had zero admissions and exits. Deep market undercoverage
+was zero under rolling entry as predicted, versus 15–33.3% inherited
+and 8.3–35% at N = 90 under staggered wallet entry. Turning carry off
+did not change these readings.
+
+Year 30, 32 floors, 1/16, issued draws and zero organic fetches.
+Returns are annual SKL per SKL bonded, after operating expenses and any
+imputed charge, before persona fees. Each pair goes from 1.5% to zero.
+
+| Zone and entry | Bonded actors | Annual return | Deep market undercoverage |
+| --- | ---: | ---: | ---: |
+| Inherited rolling | 9.38–11.92 → 12.83–15.46 | 0.127–0.133 → 0.382–0.412 | 100% → 100% |
+| N = 90 rolling | 6.00–6.17 → 12.00 | −0.235 to −0.152 → 0.192–0.235 | 100% → 100% |
+| Inherited wallet | 12.00 → 14.04–16.71 | 0.072–0.155 → 0.379–0.418 | 99.97–100% → 99.90–100% |
+| N = 90 wallet | 12.00 → 12.00 | −0.181 to −0.143 → 0.213–0.251 | 100% → 100% |
+
+The rolling population and return predictions held. The historical
+sign change was at N = 90 only. With three counted reads the year-30
+rolling return at N = 90 moved from −0.231 to −0.183 with carry to
+0.195–0.238 without it. The coverage prediction missed. All rolling
+reads still admitted six actors per epoch, with 5.92–6.08 exits in the
+inherited zone and six at N = 90 without carry. Even a positive average
+annual return can fall short of the actor's 2% per-epoch threshold
+(0.5256 annually without compounding). These runs hold that behavioral
+assumption fixed. They do not establish what return operators require.
+
+The sensitivity reproduced both §11 digests. SHA-256 for the default
+outputs in §11 command order follows.
+
+- Priced `968c50670ae88ce31afc3fd9e9d1916dd55514fa5eb3dc822967e9caa02c2e72`
+- Zero `559eff1de70af39adb102877e61d9e4d0a0a8a5ad431c30c5246a8b2cb9480ea`
+
+## 13. Free entry and the next comparison, 2026-12-19
+
+**Plan before the run.** The [census](ECONOMICS_SIM_INPUTS.md) marks
+the #1920 tables conditional in this PR. Re-run the fee, traffic and
+capacity readings after free entry is validated. The old run remains
+the thin-market control. No sweep runs before its predeclaration lands.
+
+For each year, zone and grid cost, report the holders the purse
+supports. Invert the same calculation to report the greatest seat cost
+consistent with the target. If tested points only bracket it, publish
+the bracket. Use issued draws and zero organic fetches by default.
+Count the funding send, post, claims, storage, serving and exit.
+Test the next persona on the rewards **after** its own entry. Check
+that incumbents still cover costs. A missed claim threshold can change
+batch size, so check the boundary on either side and disclose any
+non-monotone or unresolved cells. A fee-free, cost-free reading with
+no finite boundary must be marked as such. Measure per-pair service
+and pack sections for each projected population, reporting mean and
+peak bytes per block to SCS-P44 separately from economic support.
+
+### Funding the exit at entry, 2026-12-20
+
+**Revision to the plan, before the free-entry run.** The wallet lane's
+December 19 revision separates collateral from cash set aside for fees.
+The sim will model a single funding send from the Principal. No later
+top-up or reward is assumed to make the exit possible.
+
+| Basis | Principal funding send | Bond post | Claim | Release | Exit drain |
+| --- | --- | --- | --- | --- | --- |
+| Sections 11–12, including #1920 and the paired carry run | Omitted | 1 spend | 2 spends plus emission | Bond alone | 4 spends, 2 after full slash |
+| [#1908](https://github.com/Shekyl-Foundation/shekyl-core/pull/1908) at `ebecd967a9`, open when read | Ordinary Standard send to one persona | 1 spend | 2 spends plus emission | 2 spends plus bond | 2 spends, including after full slash |
+
+The first row uses the earlier SL-D13 design recorded on `dev` at
+`5e71f7fa4d`. Preserve its numbers for reproduction. The amended wallet
+spends the persona's two coins on release. Its builder checks their
+sum **plus** the returned bond against the release fee
+(`stake_engine/release.rs`). A release fee above one floor alone no
+longer proves the stake is stranded. A fully slashed persona skips
+release. Report that loss separately.
+
+In #1908, `p_lane_fee::stake_requirement` prices the bond, post and
+release. `bond_orchestrator::funded_with_cover` adds cover.
+**The drain allowance is an additional design arm.** Recheck the landed
+code and reprice all legs before rerunning the fee tables. Show the
+landed funding rule alongside the fully funded arm on matched holdings.
+Count the funding send in offered traffic and use the Principal's actual
+input count, change and proof depth when pricing it. A single output
+to the persona fixes the post's input count. The Principal may need
+several coins for that send. Record the Standard quote and shapes with
+each result.
+
+For bond `B`, cover `C` and Standard fees quoted at entry, use
+
+`persona funding = B + C + post + release + drain`
+
+`Principal outlay = persona funding + funding send fee`
+
+The small persona has 7.5 SKL of bond capital (ten control floors)
+plus cover and all four fixed fees. Report separately what an all-in
+budget buys after repricing the chosen holdings. Claims pay their
+own fees from the mint. Make no provision for an unclaimable last
+reward. Return any unspent allowance to the Principal on drain. With
+zero carry, moving cash into the persona earlier leaves net unchanged
+for identical completed transactions. Adding the omitted send costs its
+fee once. Never deduct both the allowance and the fee it pays.
+
+**Predictions, 2026-12-20.** With the entry rate and shape held fixed,
+I expect no fee-stranded ordinary exits under full funding, even with
+zero claims. I expect a higher Standard rate to expose the smallest
+inherited-zone stakes first. I expect fixed fees to exceed the bond
+for a one-shard stake there in year one. Grade these predictions on
+the landed shapes. The wallet lane's approximate testnet prices need
+a dated quote and matching inputs before comparison with the snapshots.
+
+- At exit, reprice release and drain at 1, 1.5 and 2 times the entry
+  rate. Hold proof depth and other inputs fixed for the rate comparison.
+  Recompute encoded weights and quantised fees at each rate. Report
+  release and drain failures separately, with counts and denominators,
+  first with no claim income and then with actual proceeds. Treat a
+  weight refusal separately from a funding shortfall.
+- For each stress, report the extra atomic units at entry needed to
+  complete both legs and the margin relative to the quoted exit fees.
+  Test the smallest sufficient amount and one atomic unit less when
+  positive. Report the fee increase separately from the shortfall after
+  using spendable balances. A larger allowance may change funding input
+  selection, so reprice the send as well.
+- For each bond shape, size, year and zone, show the four fixed fees,
+  their sum, the bond and the ratio of fixed fees to bond. Flag where
+  fees dominate and show the change in total outlay across bond shapes.
+  For an unavailable quote report the reason. For each cost, lifetime,
+  claim rule and marginal population, report the smallest profitable
+  stake in shards and SKL, or none. Include break-even time. This
+  informs wallet disclosure without deciding refusal policy.
+
+**The claim batch has two limits.** The emission wire accepts at most
+15 settlement epochs even when the claim would be small. Separately,
+CEN-H3 caps each non-coinbase transaction at `TX_WEIGHT_LIMIT`, currently
+148,614. The 26-epoch claim window changes neither bound.
+
+For a fully credited 4,096-shard persona, even the cheapest distinct
+shard identifiers require 128 one-byte and 3,968 two-byte varints.
+Each work entry also carries a serve bit in one byte and at least one
+byte of scarcity. The lower bound per epoch is therefore
+128 × 3 + 3,968 × 4 = 16,256 bytes. Twelve such epochs require at least
+**195,072 bytes** before counts, holdings, spends, proofs or signatures.
+See `write_work_claim` in `shekyl-archival-retention/src/emission_wire.rs`
+and `TX_WEIGHT_LIMIT` in `shekyl-wire/src/transaction.rs`.
+This bound assumes a full set of credits in each epoch. The #1920
+samples stopped at 32 holdings.
+
+Consequently a 12-epoch schedule cannot be assumed to clear a large
+persona's backlog in one transaction at the shipped limit. Price the
+actual encoded batches that fit, charge each submission separately,
+and report pending and expired work. Distinguish a wallet that sends
+once per slot from an explicit split policy. Keep the shipped weight
+limit visible even when a snapshot changes the fee zone. If testing a
+different consensus limit, name it as a separate arm.
+
+**Accessibility prediction, before the run.** I expect the zone's
+Standard rate to dominate the gap, with claim timing second. Larger
+portfolios spread the fixed part of each claim across more shards.
+Every credited shard still adds work bytes each epoch, and splitting a
+batch incurs the fixed cost again. Report claim fees per credited
+shard-epoch and submissions per persona alongside the share of pay spent
+on fees. Show expired and pending pay so a missed claim cannot appear
+to be a saving.
+
+With carry off, bond size affects the affordable portfolio and whether
+release and drain can be funded. I expect it to dominate where the
+exit fails. Compare paired changes holding the other two axes fixed.
+
+For each bond and claim rule clear the market twice, first with the
+largest legal persona (4,096 holdings maximum), then with the capital
+of ten control floors plus fees and cover. Verify that the actual post,
+claims and exit fit. A wire or weight refusal is a feasibility result.
+Show holders per shard in both markets, their difference and the small
+persona's net at the large-entrant equilibrium. Show recovery time
+alongside it, including `never` within each stated lifetime. Keep the
+native and operating views and per-SKL annual returns by size.
+
+**Work assigned to the sweep predeclaration (PR C).**
+
+- Use those two equilibria for accessibility. Compare the provisional
+  keyed 12-epoch schedule with a 10% threshold on the reference cell.
+  The threshold has a backstop at 15 epochs or two epochs before expiry,
+  always requiring that the fee be covered. Test half, actual and
+  double rates with independently keyed block offsets.
+- Compare ordinary exit against claiming all still-covered batches
+  before release. Report fees, pending and expired amounts and whether
+  the exit completes. The inherited two-year scheduled trace left
+  13.47 SKL pending in §11. Pass the result to the wallet lane.
+- Compare waiting a full period after a missed slot with retrying at
+  the next close. Keep offline draws matched. Account for expiries
+  before retry and avoid claiming the same batch twice.
+- Record the volume feedback for EUP-4, finding J. Replay each rule
+  with and without **included** persona transactions in the production
+  volume window, keeping ordinary offered traffic paired. Measure
+  displacement, emission, staker pay, fees and the group's incremental
+  net for claiming every epoch. Separate new issuance from ordinary
+  pay the group would have received anyway. The frozen-purse traffic
+  table alone cannot establish whether that strategy pays.
+- Predeclare the adaptive floor and its named comparison below.
+  Set the trailing window and index grid before the sweep. Hold each
+  quote fixed for its life. Measure re-posting costs, losses on slash,
+  manipulation of either input and which term binds by year and zone.
+
+### Adaptive floor revision, 2026-12-20
+
+**Superseded by the wallet funding revision of 2026-12-19.** The
+earlier proposal made the bond at least a multiple of per-shard Standard
+release and drain cost. Keep that formula only as the **exit-cost floor**
+comparison. Use the rate stresses above to size its margin. Hold the
+funding policy fixed when comparing floors so the benefit of funding
+the exit is counted once.
+
+The adaptive arm uses `max(minimum, k × trailing whole-shard payout)`.
+I propose **one atomic unit per shard** as the minimum to test. It is
+the smallest positive representable quote and permits entry before
+payout history exists. This tests how far collateral can fall without
+assuming any particular security value. Measure the lost slash exposure
+and masking at that extreme before choosing a floor. Keep the wallet
+cover range separate as proposed in §8. An exclusive bound of one would
+leave the positive cover draw empty. The 0.75 SKL flat control and the
+100 SKL complete-tree guard remain separate.

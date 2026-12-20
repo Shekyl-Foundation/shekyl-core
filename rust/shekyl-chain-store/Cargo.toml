@@ -20,6 +20,10 @@ redb = { workspace = true }
 # this store's own column codecs, §11.1(b)'s bump obligation, the fixture
 # snapshots and the `impl Canonical` source scan.
 shekyl-store-codec = { path = "../shekyl-store-codec" }
+# A new chain file's bytes, built in memory, and the step that puts them in
+# place whole and never replaces a file (`store/open.rs`).
+shekyl-store-image = { path = "../shekyl-store-image" }
+shekyl-os-account = { path = "../shekyl-os-account" }
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 # S-CHAIN-W (SCW-14): the store implements the validator's `ChainView` and
 # takes its `ChainValid`; the direction is store → rules and never the
@@ -114,3 +118,8 @@ tempfile = { workspace = true }
 # C++ unit test that still owns the decoder; read with the workspace's
 # serde_json (rule 17: already a workspace dependency, no new crate).
 serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Reads a store file's access list back, for the test that an open leaves it
+# as it was (`store/store_tests.rs`).
+shekyl-win-sec = { path = "../shekyl-win-sec" }

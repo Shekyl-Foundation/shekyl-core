@@ -263,7 +263,7 @@ fn a_sealed_file_missing_a_sealed_table_is_refused_as_si7() {
     assert!(!matches!(
         refused,
         StoreError::Cannot(
-            StoreCannot::SchemaVersionAbsent | StoreCannot::SchemaVersionMismatch { .. }
+            StoreCannot::NotAStore { .. } | StoreCannot::SchemaVersionMismatch { .. }
         )
     ));
 }

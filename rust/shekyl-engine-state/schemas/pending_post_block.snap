@@ -461,6 +461,10 @@
                               {
                                 "name": "NodeTorOff",
                                 "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "NodeTorDown",
+                                "ty": "UnitVariant"
                               }
                             ]
                           }
@@ -1370,6 +1374,10 @@
                               },
                               {
                                 "name": "NodeTorOff",
+                                "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "NodeTorDown",
                                 "ty": "UnitVariant"
                               }
                             ]

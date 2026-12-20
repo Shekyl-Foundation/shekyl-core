@@ -159,12 +159,14 @@ fn engine() -> (SubmitEngine, Nudged) {
 
 // ── Control flow ────────────────────────────────────────────────────────
 
-#[test]
-fn phase_a_failure_never_reaches_the_door() {
+#[tokio::test]
+async fn phase_a_failure_never_reaches_the_door() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(admitted));
     let verdict = engine
-        .submit(b"not a transaction", SubmitCaller::Owner, &door)
+        .offer(b"not a transaction", SubmitCaller::Owner, &door)
+        .answered()
+        .await
         .expect("verdict, not fault");
     assert_eq!(verdict, rejected(Rejection::Malformed));
     assert!(
@@ -176,13 +178,16 @@ fn phase_a_failure_never_reaches_the_door() {
 
 /// The one offer carries exactly the submitted bytes, and an admission
 /// nudges the relay with exactly this txid and these bytes (§4.3).
-#[test]
-fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
+#[tokio::test]
+async fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(admitted));
     let parsed = spend();
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Ok(Verdict::Accepted)
     );
     assert_eq!(
@@ -195,12 +200,15 @@ fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
 
 /// F23 / defect 0.7: a pool full at this rate is `FeeTooLow`, and what the
 /// pool did not admit is never nudged.
-#[test]
-fn a_full_pool_is_fee_too_low_and_never_nudged() {
+#[tokio::test]
+async fn a_full_pool_is_fee_too_low_and_never_nudged() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(|| Answer::Settled(Admission::PoolFull)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Ok(rejected(Rejection::FeeTooLow))
     );
     assert!(nudged.lock().unwrap().is_empty());
@@ -208,12 +216,15 @@ fn a_full_pool_is_fee_too_low_and_never_nudged() {
 
 /// A door that drops the reply unanswered has stopped: a fault, never a
 /// verdict, and nothing is nudged.
-#[test]
-fn an_unanswered_offer_is_the_pool_stopping() {
+#[tokio::test]
+async fn an_unanswered_offer_is_the_pool_stopping() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Drop);
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Err(EngineFault::PoolStopped)
     );
     assert!(nudged.lock().unwrap().is_empty());
@@ -221,12 +232,15 @@ fn an_unanswered_offer_is_the_pool_stopping() {
 
 /// A refusal answered with no facts read cannot be named: a fault, never
 /// a guessed verdict (§3.4's loud failure), and nothing is nudged.
-#[test]
-fn a_refusal_without_its_facts_is_a_fault() {
+#[tokio::test]
+async fn a_refusal_without_its_facts_is_a_fault() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(|| chain(CenRow::I7)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Err(EngineFault::FactsUnread)
     );
     assert!(nudged.lock().unwrap().is_empty());

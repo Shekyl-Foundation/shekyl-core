@@ -133,11 +133,7 @@ pub fn create_whole(
 pub fn created_file(live: &Path) -> Result<bool, CommitError> {
     match std::fs::symlink_metadata(live) {
         Ok(_) => {
-            super::remove_leftover(
-                &super::staged_file::<Create>(live),
-                live,
-                std::time::Instant::now() + super::REPLACE_WAIT,
-            )?;
+            super::remove_leftover(&super::staged_file::<Create>(live), live)?;
             Ok(true)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),

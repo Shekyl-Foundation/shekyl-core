@@ -107,6 +107,12 @@ shekyl-onion-v3 = { path = "../shekyl-onion-v3" }
 # tests/side_by_side.rs asks whether a service's chain store is closed when
 # its presence goes: a read-only open, which fails while the store is open.
 redb = { workspace = true }
+# tests/owner_socket.rs submits the submit suites' fixture spend
+# (`shekyl-daemon-rpc/tests/submit_fixtures`), which names these. Already in
+# the daemon's graph.
+curve25519-dalek = { version = "4", default-features = false, features = ["alloc", "zeroize"] }
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
+shekyl-wire = { path = "../shekyl-wire" }
 # The notify driver's tests build chain tips.
 shekyl-types = { path = "../shekyl-types" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
