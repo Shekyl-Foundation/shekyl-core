@@ -33,7 +33,7 @@ use tokio::sync::RwLock;
 use super::local_ledger::LocalLedger;
 use super::pscan::end_date::REFERENCE_MAX_AGE;
 use super::signer::EngineSignerKind;
-use super::stake_engine::{GatherWait, StakeProgress};
+use super::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
 use super::stake_facade::StakeFacade;
 use super::stake_services::ShardProgress;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
@@ -747,15 +747,21 @@ pub(crate) fn in_flight(
     // records.
     let unfunded = block.unfunded().map(|stake| {
         let open = open.filter(|open| open.persona == stake.persona);
+        let state = match open.map(|open| (open.shards, open.phase)) {
+            Some((_, OpenStakePhase::ReadyToFund { amount })) => {
+                InFlightState::ReadyToFund { amount }
+            }
+            Some((shards, OpenStakePhase::Gathering { wait })) => {
+                InFlightState::Gathering { shards, wait }
+            }
+            None => InFlightState::Gathering {
+                shards: None,
+                wait: None,
+            },
+        };
         Ok(InFlightRecord {
             kind: RecordKind::Post,
-            state: match open.and_then(|open| open.ready_to_fund) {
-                Some(amount) => InFlightState::ReadyToFund { amount },
-                None => InFlightState::Gathering {
-                    shards: open.and_then(|open| open.shards),
-                    wait: open.and_then(|open| open.wait),
-                },
-            },
+            state,
             sends: None,
             reserved: Some(AtomicUnits::ZERO),
         })

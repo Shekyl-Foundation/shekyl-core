@@ -764,7 +764,7 @@ fn an_expired_record_reads_the_same_after_a_reload() {
 /// Red edit: drop the persona filter in [`super::in_flight`].
 #[test]
 fn an_unfunded_stake_shows_how_far_it_is() {
-    use crate::engine::stake_engine::{GatherWait, StakeProgress};
+    use crate::engine::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
     use crate::engine::stake_services::ShardProgress;
 
     let mut block = PendingPostBlock::empty();
@@ -787,8 +787,9 @@ fn an_unfunded_stake_shows_how_far_it_is() {
     let open = StakeProgress {
         persona: persona(1),
         shards,
-        wait: Some(GatherWait::Blocked(PlanWait::NodeUnreachable)),
-        ready_to_fund: None,
+        phase: OpenStakePhase::Gathering {
+            wait: Some(GatherWait::Blocked(PlanWait::NodeUnreachable)),
+        },
     };
 
     let unread = state(None);
@@ -813,7 +814,7 @@ fn an_unfunded_stake_shows_how_far_it_is() {
 
     let amount = shekyl_units::AtomicUnits::from_raw(12);
     let ready = state(Some(StakeProgress {
-        ready_to_fund: Some(amount),
+        phase: OpenStakePhase::ReadyToFund { amount },
         ..open
     }));
     assert_eq!(ready, InFlightState::ReadyToFund { amount });

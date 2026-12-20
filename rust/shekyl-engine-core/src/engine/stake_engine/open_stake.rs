@@ -33,6 +33,7 @@
 //! proof alone takes 6.05 s for two inputs on the floor device
 //! (`BENCHMARK_ALIGNMENT.md` BA-I98).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kameo::actor::{ActorRef, WeakActorRef};
@@ -47,8 +48,7 @@ use tokio::task::JoinHandle;
 use super::actor::{persona_canonical_id, StakeEngine};
 use super::types::{ScanSetupError, StakeEngineError};
 use crate::engine::bond_due::DueBlock;
-use crate::engine::bond_orchestrator::StakeError;
-use crate::engine::cadence::stopped_drain_owed;
+use crate::engine::bond_orchestrator::{funds_still_returning, StakeError};
 use crate::engine::error::{PersistenceError, SendError};
 use crate::engine::pending::PendingTx;
 use crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE;
@@ -72,21 +72,60 @@ pub enum GatherWait {
     FundsReturning,
 }
 
+/// Where an open stake is between passes. A wait and a ready amount cannot
+/// both hold: ready means the last pass held every shard and nothing is
+/// blocking the funding except the owner's agreement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OpenStakePhase {
+    /// A pass has not held every shard, or it is still walking them.
+    Gathering {
+        /// Why the last pass did not finish. `None` while one is in progress
+        /// or before the first.
+        wait: Option<GatherWait>,
+    },
+    /// Every shard is held. Funded with `amount` once the owner has agreed
+    /// to it, before the cover.
+    ReadyToFund {
+        /// What the stake would be funded with, before the cover.
+        amount: AtomicUnits,
+    },
+}
+
 /// How far the open stake is, for the readers that ask no message of the
 /// actor (`staking_info`).
 ///
 /// It carries its persona so a reader matches it to the saved stake, and no
-/// shard: nothing that names a bond's set leaves here (SL-D12).
+/// shard id: nothing that names a bond's set leaves here (SL-D12). The
+/// counts in [`Self::shards`] are how many, not which.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StakeProgress {
     pub(crate) persona: PCanonicalId,
     /// `None` until the first pass has read which shards are owed.
     pub(crate) shards: Option<ShardProgress>,
-    /// Why the last pass did not finish, if it did not.
-    pub(crate) wait: Option<GatherWait>,
-    /// Set when every shard is held and the owner's agreement is needed: what
-    /// the stake would be funded with, before the cover.
-    pub(crate) ready_to_fund: Option<AtomicUnits>,
+    /// Gathering, or ready for the owner's agreement.
+    pub(crate) phase: OpenStakePhase,
+}
+
+impl StakeProgress {
+    fn start(persona: PCanonicalId) -> Self {
+        Self {
+            persona,
+            shards: None,
+            phase: OpenStakePhase::Gathering { wait: None },
+        }
+    }
+
+    fn note_shards(&mut self, shards: ShardProgress) {
+        self.shards = Some(shards);
+    }
+
+    fn note_wait(&mut self, wait: GatherWait) {
+        self.phase = OpenStakePhase::Gathering { wait: Some(wait) };
+    }
+
+    fn note_ready(&mut self, amount: AtomicUnits) {
+        self.phase = OpenStakePhase::ReadyToFund { amount };
+    }
 }
 
 /// Why the owner's `cancel` or `confirm` was refused.
@@ -156,12 +195,8 @@ impl StakeEngine {
         actor: &ActorRef<Self>,
     ) {
         let persona = stake.persona;
-        self.progress.send_replace(Some(StakeProgress {
-            persona,
-            shards: None,
-            wait: None,
-            ready_to_fund: None,
-        }));
+        self.progress
+            .send_replace(Some(StakeProgress::start(persona)));
         let poke = Arc::new(Notify::new());
         let task = tokio::spawn(gather(
             actor.downgrade(),
@@ -200,8 +235,7 @@ impl StakeEngine {
     fn wait_on(&self, wait: GatherWait) -> GatherNext {
         self.progress.send_modify(|progress| {
             if let Some(progress) = progress {
-                progress.wait = Some(wait);
-                progress.ready_to_fund = None;
+                progress.note_wait(wait);
             }
         });
         GatherNext::Again
@@ -215,28 +249,32 @@ impl StakeEngine {
         self.wait_on(wait_for(error))
     }
 
-    /// Whether a stopped persona's funds are still returning. A stopped
-    /// persona this actor does not hold refuses rather than being taken as
-    /// drained.
+    /// Whether a stopped persona's funds are still returning. The same
+    /// function answers the request. An id this actor does not hold refuses
+    /// rather than being taken as drained; the stake stays unfunded and the
+    /// gather looks again, because ending it would guess.
     fn funds_returning(&self, records: Option<&StoppedRecords>) -> Result<bool, StakeError> {
         let Some(records) = records else {
             return Ok(false);
         };
-        let ids = records
-            .slots
-            .iter()
-            .map(|raw| {
-                let slot = PSlot::from_raw(*raw);
-                self.canonical_id(slot)
-                    .map(|id| (slot, id))
-                    .map_err(|e| StakeError::Engine(e.to_string()))
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(stopped_drain_owed(
-            &ids,
-            &records.pscan,
-            Some(&records.pending),
-        ))
+        let mut ids = BTreeMap::new();
+        for raw in &records.slots {
+            let slot = PSlot::from_raw(*raw);
+            match self.canonical_id(slot) {
+                Ok(id) => {
+                    ids.insert(slot, id);
+                }
+                Err(error) => {
+                    return funds_still_returning(
+                        &ids,
+                        Some(&error),
+                        &records.pscan,
+                        &records.pending,
+                    );
+                }
+            }
+        }
+        funds_still_returning(&ids, None, &records.pscan, &records.pending)
     }
 
     /// The canonical id of the held persona at `slot`.
@@ -279,8 +317,7 @@ impl StakeEngine {
             let amount = stake.amount.max(terms.needed);
             self.progress.send_modify(|progress| {
                 if let Some(progress) = progress {
-                    progress.wait = None;
-                    progress.ready_to_fund = Some(amount);
+                    progress.note_ready(amount);
                 }
             });
             return GatherNext::Again;
@@ -447,14 +484,11 @@ async fn gather(
         });
     };
     let blocked = |wait| {
-        update(&|p| {
-            p.wait = Some(wait);
-            p.ready_to_fund = None;
-        });
+        update(&|p| p.note_wait(wait));
     };
     loop {
         let pass = services
-            .gather(&posture, &|shards| update(&|p| p.shards = Some(shards)))
+            .gather(&posture, &|shards| update(&|p| p.note_shards(shards)))
             .await;
         let result = match pass {
             Err(DueBlock::Unbondable) => Some(GatherResult::Unheld),

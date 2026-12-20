@@ -29,7 +29,7 @@ use tokio::sync::RwLock;
 use super::bond_orchestrator::{StakeError, StakeOutcome};
 use super::drain_facade::{DrainOutcome, DrainToPrincipalError};
 use super::drain_read::DrainBalanceReadError;
-use super::market_stake::{ShardChoice, StakeQuote, StakeRequest};
+use super::market_stake::{authorize_stake_funding, ShardChoice, StakeQuote, StakeRequest};
 use super::pscan::start::{PScanHandle, PScanStartError};
 use super::stake_engine::serving::{ServingHandle, ServingStartError};
 use super::stake_engine::{ConfirmStake, OpenStakeError, StakeEngineHandle};
@@ -237,13 +237,20 @@ where
         let (stake, services) = Self::open_stake_parts(&engine).await?;
         let saved = services.saved_stake().await?.unfunded()?;
         // The node is asked here, not in the stake engine's handler, which
-        // every other staking message waits behind.
-        let needed = services.terms(&saved.posture).await?.needed;
+        // every other staking message waits behind. The balance check is the
+        // same one the request made: amount, most padding, least funding fee.
+        let terms = services.terms(&saved.posture).await?;
+        authorize_stake_funding(
+            amount,
+            terms.needed,
+            terms.funding_fee,
+            services.ledger.balance().balance(),
+        )?;
         stake
             .confirm_stake(ConfirmStake {
                 services,
                 amount,
-                needed,
+                needed: terms.needed,
             })
             .await
     }

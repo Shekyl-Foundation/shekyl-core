@@ -46,6 +46,7 @@ use super::error::{PersistenceError, ReservationAfterSubmit, SubmitError};
 use super::fee_estimator::FeePriority;
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::holdings_fill::{fill_context, CompleteTreeFillError};
+use super::p_lane_fee::funding_send_fee;
 use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
@@ -78,6 +79,9 @@ pub(crate) struct FundingTerms {
     /// The bond, its post's fee and the exit's fee at today's rate, before
     /// the cover.
     pub(crate) needed: AtomicUnits,
+    /// The least fee of the send that funds the persona. It does not depend
+    /// on the set.
+    pub(crate) funding_fee: AtomicUnits,
     /// The count the wallet's node claims.
     pub(crate) claimed: ChainCount,
 }
@@ -487,6 +491,8 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
             })?;
             Ok(FundingTerms {
                 needed: price_stake(&holdings, estimates, layers)?.total(),
+                funding_fee: funding_send_fee(estimates, layers)
+                    .map_err(StakeError::FeeEstimate)?,
                 claimed,
             })
         })

@@ -490,10 +490,12 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   not funded: it reads `ready_to_fund` until its owner agrees to the new
   amount. A stake taken up at a later open gathers, and then waits the same
   way.
-- **The balance is checked at the request too:** it must cover the amount,
-  the most padding that can be drawn, and the least fee the funding can
-  pay. A stake saved on less would gather every shard and then end for want
-  of money.
+- **The balance is checked when the owner authorizes it,** at the request
+  and again at `stake confirm`: it must cover the amount, the most padding
+  that can be drawn, and the least fee the funding can pay. A stake
+  authorized on less would gather every shard and then end for want of
+  money. The funding fee does not depend on the shard set, so it is priced
+  once per fee snapshot, beside the bond's own requirement.
 - **Endings.** Nobody holds a shard it owes: `ungathered`. The balance no
   longer covers it: `balance_short`. The owner ended it: `cancelled`.
   Nothing was set aside in any of the three, so nothing returns.

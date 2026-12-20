@@ -11,6 +11,7 @@
 //! paths, `AssembleBond` ask, checked seal via an independently constructed
 //! [`PendingPostStore`]). Secrets stay inside the stake actor (rule 36).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::local_ledger::LocalLedger;
@@ -23,7 +24,8 @@ use shekyl_curve_tree::{
 };
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{PlannedPosture, StakeStage};
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot, ShardId};
+use shekyl_engine_state::pscan_state::PScanState;
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, ShardId};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -34,7 +36,8 @@ use super::bond_assembly::{
 use super::curve_tree_actor::CurveTreeHandle;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
 use super::market_stake::{
-    balance_funds, InvalidShardChoice, NothingToBond, PreparedStake, ShardNotReady, StakeRequest,
+    authorize_stake_funding, InvalidShardChoice, NothingToBond, PreparedStake, ShardNotReady,
+    StakeRequest,
 };
 use super::p_lane_fee::{
     p_lane_estimates, stake_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
@@ -160,7 +163,7 @@ impl std::fmt::Debug for StakeOutcome {
 /// numeric arms are reduced to their names. The **single** sanitizer for
 /// every `BondAssemblyError` that reaches the first-stake surface — the
 /// preflight refusal, the preflight's internal arms, and (via
-/// [`engine_failure_detail`]) the post-persist assemble/sign path.
+/// [`engine_failure_detail`]) an actor error that wraps one.
 fn funding_refusal_detail(e: &BondAssemblyError) -> String {
     match e {
         BondAssemblyError::InsufficientFunding { .. } => {
@@ -203,6 +206,23 @@ fn engine_failure_detail(e: &StakeEngineError) -> String {
         }
         other => other.to_string(),
     }
+}
+
+/// Whether stopped personas still owe funds back to the balance.
+///
+/// One answer for the request and for the funding. An id the actor did not
+/// give is a refusal: absence is not "drained", and the amount-bearing arms
+/// of that error stay behind [`engine_failure_detail`].
+pub(crate) fn funds_still_returning(
+    ids: &BTreeMap<PSlot, PCanonicalId>,
+    unread: Option<&StakeEngineError>,
+    pscan: &PScanState,
+    pending: &PendingPostBlock,
+) -> Result<bool, StakeError> {
+    if let Some(error) = unread {
+        return Err(StakeError::Engine(engine_failure_detail(error)));
+    }
+    Ok(stopped_drain_owed(ids, pscan, Some(pending)))
 }
 
 /// The first-stake refusal the pending-post block owes, if any. Any stake
@@ -393,7 +413,7 @@ pub(crate) fn planned_holdings(
 use super::cadence::stopped_drain_owed;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{RequestStake, StakeEngineError, StakeEngineHandle};
-use super::stake_services::EngineStakeServices;
+use super::stake_services::{EngineStakeServices, StakeServices as _};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
 
@@ -662,7 +682,7 @@ where
         if let Some(refusal) = refusal {
             return Err(refusal);
         }
-        if Self::stopped_drain_pending(&self_arc, &stake).await? {
+        if Self::returning_funds(&services, &stake).await? {
             return Err(StakeError::EndedStakeReturning);
         }
         // A stake funds only the monotone cursor: a lower slot would
@@ -684,13 +704,20 @@ where
             holdings,
             posture,
             amount,
+            needed,
             funding_fee,
             admissible_from,
         } = Self::prepare_stake(&services.daemon, &services.curve_tree, request).await?;
 
         // The whole balance, spendable yet or not: what cannot be spent yet
-        // will be by the time the shards are here.
-        balance_funds(services.ledger.balance().balance(), amount, funding_fee)?;
+        // will be by the time the shards are here. The same authorization
+        // runs again when a later session confirms the stake.
+        authorize_stake_funding(
+            amount,
+            needed,
+            funding_fee,
+            services.ledger.balance().balance(),
+        )?;
 
         stake
             .request_stake(RequestStake {
@@ -729,31 +756,23 @@ where
     }
 
     /// Whether a stopped persona's funds are still returning
-    /// ([`stopped_drain_owed`]): the drain the stopped-release leg owes runs
-    /// before a new funding. A stopped persona whose id cannot be read
-    /// refuses rather than being taken as drained.
-    async fn stopped_drain_pending(
-        self_arc: &Arc<RwLock<Self>>,
+    /// ([`funds_still_returning`]). The drain the stopped-release leg owes
+    /// runs before a new funding. The same read answers the request and the
+    /// funding, so the two cannot disagree about an unreadable id.
+    async fn returning_funds(
+        services: &EngineStakeServices<D, P>,
         stake: &StakeEngineHandle,
     ) -> Result<bool, StakeError> {
-        let (stopped, records) = {
-            let g = self_arc.read().await;
-            let stopped = g.ledger.stopped_slots();
-            if stopped.is_empty() {
-                return Ok(false);
-            }
-            (stopped, g.sealed_staking_records())
-        };
-        let (pscan, pending) =
-            records.map_err(|e| StakeError::State(format!("staking records read: {e}")))?;
-        let Some(pscan) = pscan else {
+        let Some(records) = services.stopped_records().await? else {
             return Ok(false);
         };
-        let read = stake.read_canonical_ids(&stopped).await;
-        if let Some((_, error)) = read.unread.first() {
-            return Err(StakeError::Engine(engine_failure_detail(error)));
-        }
-        Ok(stopped_drain_owed(&read.ids, &pscan, pending.as_ref()))
+        let read = stake.read_canonical_ids(&records.slots).await;
+        funds_still_returning(
+            &read.ids,
+            read.unread.first().map(|(_, error)| error),
+            &records.pscan,
+            &records.pending,
+        )
     }
 }
 

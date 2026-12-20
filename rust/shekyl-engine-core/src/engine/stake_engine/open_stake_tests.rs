@@ -179,6 +179,7 @@ impl StakeServices for Wallet {
         Box::pin(async move {
             Ok(FundingTerms {
                 needed: AtomicUnits::from_raw(self.needed.load(Ordering::SeqCst)),
+                funding_fee: AtomicUnits::ZERO,
                 claimed: ChainCount::from_raw(TIP + 1),
             })
         })
@@ -358,12 +359,15 @@ async fn a_stake_is_saved_at_once_and_funded_when_its_shards_are_held() {
     assert!(!wallet.steps().contains(&"build"));
 
     let waiting = until(&stake, "the failed pass shows", |p| {
-        p.is_some_and(|p| p.wait.is_some())
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Gathering { wait: Some(_) }))
     })
     .await
     .expect("open");
     assert_eq!(
-        waiting.wait,
+        match waiting.phase {
+            OpenStakePhase::Gathering { wait } => wait,
+            OpenStakePhase::ReadyToFund { .. } => None,
+        },
         Some(GatherWait::Blocked(PlanWait::ShardUnavailable))
     );
     assert_eq!(waiting.shards, Some(ShardProgress { held: 1, owed: 2 }));
@@ -394,11 +398,16 @@ async fn a_resumed_stake_is_not_funded_until_its_owner_agrees_again() {
         .await
         .expect("taken up");
     let ready = until(&stake, "every shard is held", |p| {
-        p.is_some_and(|p| p.ready_to_fund.is_some())
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::ReadyToFund { .. }))
     })
     .await
     .expect("open");
-    assert_eq!(ready.ready_to_fund, Some(AtomicUnits::from_raw(AMOUNT)));
+    assert_eq!(
+        ready.phase,
+        OpenStakePhase::ReadyToFund {
+            amount: AtomicUnits::from_raw(AMOUNT)
+        }
+    );
     assert!(!wallet.steps().contains(&"build"), "{:?}", wallet.steps());
 
     confirm(&stake, &wallet, AMOUNT).await.expect("agreed");
@@ -418,13 +427,15 @@ async fn a_stake_that_came_to_need_more_asks_again() {
     let stake = spawn_over(&[0, 1], &[], None);
     request(&stake, &wallet).await.expect("saved");
     let ready = until(&stake, "it asks again", |p| {
-        p.is_some_and(|p| p.ready_to_fund.is_some())
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::ReadyToFund { .. }))
     })
     .await
     .expect("open");
     assert_eq!(
-        ready.ready_to_fund,
-        Some(AtomicUnits::from_raw(AMOUNT + 500))
+        ready.phase,
+        OpenStakePhase::ReadyToFund {
+            amount: AtomicUnits::from_raw(AMOUNT + 500)
+        }
     );
     assert!(!wallet.steps().contains(&"build"));
 
@@ -519,7 +530,7 @@ async fn a_funding_that_cannot_be_recorded_is_released_and_tried_again() {
     let stake = spawn_over(&[0, 1], &[], None);
     request(&stake, &wallet).await.expect("saved");
     until(&stake, "the failed save shows", |p| {
-        p.is_some_and(|p| p.wait.is_some())
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Gathering { wait: Some(_) }))
     })
     .await;
     assert_eq!(
@@ -594,6 +605,7 @@ async fn a_result_queued_behind_a_pause_funds_nothing() {
             persona,
             result: GatherResult::Held(FundingTerms {
                 needed: AtomicUnits::from_raw(AMOUNT),
+                funding_fee: AtomicUnits::ZERO,
                 claimed: ChainCount::from_raw(TIP + 1),
             }),
         })
@@ -654,11 +666,16 @@ async fn a_funding_waits_for_an_earlier_stakes_funds() {
     *wallet.stopped.lock().expect("stopped") = Some((1, exited));
     request(&stake, &wallet).await.expect("saved");
     let waiting = until(&stake, "it waits for the funds", |p| {
-        p.is_some_and(|p| p.wait.is_some())
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Gathering { wait: Some(_) }))
     })
     .await
     .expect("open");
-    assert_eq!(waiting.wait, Some(GatherWait::FundsReturning));
+    assert_eq!(
+        waiting.phase,
+        OpenStakePhase::Gathering {
+            wait: Some(GatherWait::FundsReturning)
+        }
+    );
     assert!(!wallet.steps().contains(&"build"));
 
     *wallet.stopped.lock().expect("stopped") = None;

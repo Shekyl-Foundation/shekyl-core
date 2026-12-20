@@ -126,7 +126,9 @@ pub(crate) use bond::AssembledBondPost;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 pub(crate) use handle::StakeEngineHandle;
 pub(crate) use helpers::{prepare_funding_inputs, split_across_minimum_outputs};
-pub(crate) use open_stake::{ConfirmStake, RequestStake, StakeProgress, WithdrawPlan};
+pub(crate) use open_stake::{
+    ConfirmStake, OpenStakePhase, RequestStake, StakeProgress, WithdrawPlan,
+};
 pub use open_stake::{GatherWait, OpenStakeError};
 
 // `derive_funding_key_image` crosses the boundary for exactly one consumer,

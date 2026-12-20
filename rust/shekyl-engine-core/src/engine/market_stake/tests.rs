@@ -16,12 +16,12 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId};
 use shekyl_units::AtomicUnits;
 
 use super::{
-    balance_funds, choose, AdmissionClock, ChosenStake, InvalidShardChoice, NothingToBond,
-    ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
+    authorize_stake_funding, choose, AdmissionClock, ChosenStake, InvalidShardChoice,
+    NothingToBond, ShardChoice, ShardNotReady, StakeQuote, StakeRequest,
 };
 use crate::engine::bond_orchestrator::{bond_fee_estimates, price_stake, StakeError};
 use crate::engine::error::SendError;
-use crate::engine::p_lane_fee::StakeRequirement;
+use crate::engine::p_lane_fee::{funding_send_fee, StakeRequirement};
 use crate::engine::traits::daemon::UnfinalRow;
 use crate::engine::traits::{CoverageRow, FeeEstimates, ShardCoverage};
 
@@ -185,29 +185,60 @@ fn a_quote_tells_its_lengths_in_blocks() {
     assert!(quote.padding_min < quote.padding_max);
 }
 
+/// The least fee of the funding send, at the same rate the price uses.
+fn send_fee() -> AtomicUnits {
+    let rate = shekyl_rpc_client::FeeRate::new(27_306).expect("a non-zero rate");
+    let estimates = bond_fee_estimates(FeeEstimates {
+        economy: rate,
+        standard: rate,
+        high: rate,
+    })
+    .expect("the rate validates");
+    funding_send_fee(estimates, shekyl_tx_weight::ProofLayers::ONE).expect("the fee fits")
+}
+
 /// A balance that covers the stake and not the padding it may draw, or not
-/// the fee that sends it, is refused at the request: the padding is drawn
-/// after the shards are here, and a stake saved on such a balance would
-/// gather them all and then end for want of money. Red edits: check the
-/// amount alone; leave out the fee.
+/// the fee that sends it, is refused: the padding is drawn after the shards
+/// are here, and a stake saved or confirmed on such a balance would gather
+/// them all and then end for want of money. An agreed amount below what the
+/// set costs is that refusal, not a short balance. Red edits: check the
+/// amount alone; leave out the fee; skip the amount check.
 #[test]
 fn a_balance_must_cover_the_padding_and_the_fee() {
     let table = coverage(vec![priced(1, 1)], Vec::new());
     let stake = chosen(&named(&[1]), &table).expect("final and priced");
-    let fee = stake.requirement.funding_fee;
+    let fee = send_fee();
     assert!(fee > AtomicUnits::ZERO);
-    let needed = stake.amount.to_raw() + StakeQuote::of(&stake).padding_max.to_raw() + fee.to_raw();
-    let funds = |raw| balance_funds(AtomicUnits::from_raw(raw), stake.amount, fee);
-    assert!(funds(needed).is_ok());
-    for short in [needed - 1, needed - fee.to_raw(), stake.amount.to_raw()] {
+    let agreed = stake.amount;
+    let required = agreed.to_raw() + StakeQuote::of(&stake).padding_max.to_raw() + fee.to_raw();
+    let funds = |raw| {
+        authorize_stake_funding(
+            agreed,
+            stake.requirement.total(),
+            fee,
+            AtomicUnits::from_raw(raw),
+        )
+    };
+    assert!(funds(required).is_ok());
+    for short in [required - 1, required - fee.to_raw(), agreed.to_raw()] {
         match funds(short) {
             Err(StakeError::FundingBuild(SendError::InsufficientFunds {
                 needed: told,
                 available,
-            })) => assert_eq!((told, available), (needed, short)),
+            })) => assert_eq!((told, available), (required, short)),
             other => panic!("a balance of {short} is short: {other:?}"),
         }
     }
+    let short_agreed = AtomicUnits::from_raw(agreed.to_raw() - 1);
+    assert!(matches!(
+        authorize_stake_funding(
+            short_agreed,
+            stake.requirement.total(),
+            fee,
+            AtomicUnits::from_raw(required)
+        ),
+        Err(StakeError::AmountCannotBond { .. })
+    ));
 }
 
 /// A list is taken as given, with no draw: the set is exactly the user's,

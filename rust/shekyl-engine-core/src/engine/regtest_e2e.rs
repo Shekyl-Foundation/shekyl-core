@@ -6446,6 +6446,7 @@ async fn gather_again(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     amount: shekyl_units::AtomicUnits,
 ) -> Option<super::GatherWait> {
+    use super::stake_engine::OpenStakePhase;
     use super::OpenStakeError;
 
     let stake = { arc.read().await.stake_handle() }.expect("a stake engine");
@@ -6460,8 +6461,12 @@ async fn gather_again(
     for _ in 0..1_200 {
         match stake.stake_progress() {
             None => return None,
-            Some(progress) if progress.wait.is_some() => return progress.wait,
-            Some(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Some(progress) => match progress.phase {
+                OpenStakePhase::Gathering { wait: Some(wait) } => return Some(wait),
+                OpenStakePhase::Gathering { wait: None } | OpenStakePhase::ReadyToFund { .. } => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
         }
     }
     panic!(
