@@ -33,6 +33,9 @@ use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 use tokio::net::TcpListener;
 
+#[path = "../../shekyl-dialer/tests/support/log_capture.rs"]
+mod log_capture;
+
 const OWN_HEIGHT: u64 = 10_000;
 const CLOSE_HEIGHT: u64 = 9_000;
 const SHARD: ShardId = ShardId::from_raw(FIXTURE_SHARD_ID);
@@ -625,6 +628,127 @@ async fn a_challenge_rejection_retries_the_same_holder_only() {
                 && attempt.holder == assigned.id),
         "{attempts:?}"
     );
+}
+
+/// Every attempt is one log line with the time of each of its steps, the one
+/// that served included, and a fetch that served in the end still shows
+/// what failed before it. The drawn holder's receipt is another key's; the
+/// support holder serves. Red edit: log only an attempt that failed, or
+/// only a need that did.
+#[test]
+fn every_attempt_is_logged_with_its_times() {
+    let log = log_capture::log_text(tracing::Level::INFO, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let s = stack(FIXTURE_SHARD_ID, 1).await;
+                let serving = s.holders.holders_of(SHARD).unwrap()[0].target.clone();
+                let stranger = TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(OWN_HEIGHT))
+                    .public_key()
+                    .clone();
+                s.holders.holders.lock().unwrap()[0].target = fetch_target(stranger);
+                s.holders.set_support(vec![Holder {
+                    id: PCanonicalId::from_bytes([9; 32]),
+                    target: serving,
+                }]);
+                ViewDesk::new(Arc::clone(&s.scheduler), budget(2, 0))
+                    .view(SHARD, ViewCaller::Host)
+                    .await
+                    .expect("the support holder serves");
+            });
+    });
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("shard fetch: an attempt"))
+        .collect();
+    let [failed, served] = lines[..] else {
+        panic!("one line for each attempt: {log}");
+    };
+    assert!(failed.contains("an attempt failed"), "{failed}");
+    assert!(failed.contains(" attempt=1 "), "{failed}");
+    assert!(failed.contains(" error="), "{failed}");
+    assert!(served.contains("an attempt served the shard"), "{served}");
+    assert!(served.contains(" attempt=2 "), "{served}");
+    for line in [failed, served] {
+        for field in [
+            "lane=\"view\"",
+            "holder=",
+            "dial_ms=",
+            "head_ms=",
+            "body_ms=",
+            "total_ms=",
+        ] {
+            assert!(line.contains(field), "no {field} in: {line}");
+        }
+    }
+}
+
+/// The log level an operator raises while a fetch runs shows the rest of its
+/// attempts with the caller they are for. The fetch starts at `warn`, parks
+/// on a holder that does not answer, and fails after the level is `info`.
+/// Red edit: make the caller's span an `info` one.
+#[test]
+fn a_level_raised_during_a_fetch_still_names_the_caller() {
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    log_capture::install();
+    let log = SharedLog::default();
+    let (level, raise) = tracing_subscriber::reload::Layer::new(LevelFilter::WARN);
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::registry().with(level).with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(move || writer.clone()),
+    );
+    tracing::subscriber::with_default(subscriber, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let mut g = gated(0, None).await;
+                let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
+                let fetch = tokio::spawn(async move { desk.view(SHARD, ViewCaller::Host).await });
+                assert_eq!(g.gate.settled_at(1).await, 1, "the fetch is under way");
+                raise
+                    .reload(LevelFilter::INFO)
+                    .expect("the subscriber is installed");
+                g.gate.release();
+                fetch
+                    .await
+                    .expect("the fetch did not panic")
+                    .expect_err("the holder never answered");
+            });
+    });
+    let log = log.text();
+    let attempt = log
+        .lines()
+        .find(|line| line.contains("shard fetch: an attempt failed"))
+        .unwrap_or_else(|| panic!("the attempt is logged: {log}"));
+    assert!(attempt.contains("lane=\"view\""), "{attempt}");
+}
+
+/// A log several writers append to and the test reads back.
+#[derive(Clone, Default)]
+struct SharedLog(Arc<Mutex<Vec<u8>>>);
+
+impl SharedLog {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).expect("utf-8")
+    }
+}
+
+impl std::io::Write for SharedLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 #[tokio::test]

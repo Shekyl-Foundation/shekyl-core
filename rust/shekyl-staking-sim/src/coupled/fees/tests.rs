@@ -197,17 +197,56 @@ fn first_recovery_includes_exit_and_is_censored_at_each_lifetime() {
     a.post.fee = 120_000_000;
     let mut demand = Demand::new(3);
     let arm = online(Policy::Covered);
-    let short = measure(std::slice::from_mut(&mut a), arm, 1, &mut demand);
+    let short = measure(
+        std::slice::from_mut(&mut a),
+        arm,
+        1,
+        &mut demand,
+        CapitalCarry::default(),
+    );
     assert!(matches!(
         short.native.median_break_even_epochs,
         Recovery::Never("never")
     ));
-    let full = measure(&mut [a], arm, 3, &mut demand);
+    let full = measure(&mut [a], arm, 3, &mut demand, CapitalCarry::default());
     assert!(matches!(
         full.native.median_break_even_epochs,
         Recovery::Epochs(4)
     ));
     assert_eq!(full.native.never, 0);
+}
+
+#[test]
+fn carry_prices_bond_and_cover_through_release_without_changing_cash_flows() {
+    let mut p = steady(3, 1);
+    p.cover = p.bond() / 2;
+    p.operating.fill(1.);
+    let read = |carry| {
+        let a = Account::new(&p, price::Prices::new(reference(), 0));
+        measure(
+            &mut [a],
+            online(Policy::Covered),
+            3,
+            &mut Demand::new(3),
+            carry,
+        )
+    };
+    let free = read(CapitalCarry::default());
+    let old = read(CapitalCarry::Baseline);
+    assert_eq!(
+        serde_json::to_value(&free.amounts).unwrap(),
+        serde_json::to_value(&old.amounts).unwrap()
+    );
+    assert_eq!(free.native.never, 0);
+    assert_eq!(old.native.never, 1);
+    let charge = skl(p.bond() + p.cover) * 0.015 * 5.;
+    assert!((free.native.mean_net_skl - skl(3)).abs() < 1e-12);
+    for (a, b) in std::iter::once((&free.native, &old.native))
+        .chain(free.with_operations.iter().zip(&old.with_operations))
+    {
+        assert!((a.mean_net_skl - b.mean_net_skl - charge).abs() < 1e-12);
+        assert_eq!(a.mean_operating_skl, 3. * a.operating_fraction);
+    }
 }
 
 #[test]
@@ -222,7 +261,7 @@ fn capped_batches_can_cover_the_fee_but_never_reach_a_share_threshold() {
 #[test]
 fn matched_cohort_preserves_the_purse_and_rekeys_only_the_arrivals() {
     let y = reference();
-    let people = cohort::sample(y, 3);
+    let people = cohort::sample(y, 3, CapitalCarry::default());
     let prices = price::Prices::new(y, 0);
     let mut demand = Demand::new(3);
     let mut earned = 0;
