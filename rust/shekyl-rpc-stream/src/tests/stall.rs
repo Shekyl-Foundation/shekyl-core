@@ -291,57 +291,6 @@ async fn an_untouched_stream_waits_out_its_idle() {
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
 }
 
-/// The asking end sets no limit while its answer is owed, and idles again
-/// once it has it: an answer three idles late is read, and the quiet after
-/// it closes the stream at one idle. The answering end is not excused: what
-/// follows its answer is the idle.
-///
-/// Red edits: drop `await_answers`, and the wait ends at the idle; leave
-/// `answer_owed` set in `admit_shape`, and the quiet after never ends.
-#[tokio::test(start_paused = true)]
-async fn a_wait_for_an_answer_is_not_an_idle() {
-    let (mut client, mut daemon) = super::pair(1 << 17);
-    client.await_answers();
-    let idle = MESSAGE1_DEADLINE.checked_mul(2).expect("the idle fits");
-    client.set_idle(idle);
-    daemon.set_idle(idle);
-
-    client.write_all(b"question").await.expect("asked");
-    client.flush().await.expect("asked");
-    let asking = tokio::spawn(async move {
-        let mut answer = [0u8; 6];
-        client.read_exact(&mut answer).await.expect("answered late");
-        assert_eq!(&answer, b"answer");
-        let answered = tokio::time::Instant::now();
-        let quiet = client.read(&mut answer).await;
-        (quiet, answered.elapsed())
-    });
-    let mut question = [0u8; 8];
-    daemon
-        .read_exact(&mut question)
-        .await
-        .expect("the question");
-    tokio::time::sleep(idle * 3).await;
-    assert!(!asking.is_finished(), "the answer is still owed");
-    daemon.write_all(b"answer").await.expect("answer");
-    daemon.flush().await.expect("answer");
-
-    let closed = daemon.read(&mut question).await;
-    assert_eq!(
-        closed.expect_err("the answering end idles").kind(),
-        io::ErrorKind::TimedOut
-    );
-    let (quiet, after) = tokio::time::timeout(idle * 3, asking)
-        .await
-        .expect("the idle runs again once the answer has come")
-        .expect("the asking end");
-    assert_eq!(
-        quiet.expect_err("an answered end idles").kind(),
-        io::ErrorKind::TimedOut
-    );
-    assert!(after >= idle && after < idle * 2, "{after:?}");
-}
-
 /// Shutdown writes the close record through the same drain as a response.
 /// No accepted byte for four seconds is the write stall.
 #[tokio::test(start_paused = true)]

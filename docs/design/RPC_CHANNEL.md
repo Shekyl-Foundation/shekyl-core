@@ -1747,15 +1747,27 @@ full-access authority.
   keeps, sends on one as the listener closes it and loses the request
   unanswered, which makes a submit ambiguous. A channel connection does not set that timer: idle is the record
   stream's, one hour, and a record already started still fails after 4
-  seconds without progress. Idle is a session with nothing asked of it. A
-  client waiting for an answer sets no channel limit on the wait
-  (`RecordStream::await_answers`): the call's own bound ends it, or the
-  transport does when the path has died. On a direct connection that is
-  `DEAD_PATH`. Through Tor the local proxy answers the keepalive, so
-  `DEAD_PATH` covers only the proxy, and past it the wait ends when Tor
-  closes the stream. The kept session's first request has no call behind
-  it, and the pool bounds it by `HANDSHAKE_DEADLINE`. The node takes no next request while it
-  answers, and its idle does not run then either: it watches the stream only for the
+  seconds without progress. A client waiting for an answer waits under the
+  same idle, so a call's own bound has to be shorter: the longest, a
+  `shard_show`, is 58 minutes (`SHARD_SHOW_WAIT`), and a test holds it
+  below `RECORD_IDLE`. The idle counts from the last record this end
+  received, not from the question. The wallet asks for a `shard_show` right
+  after the node's answer that the shard is archived, so its wait starts
+  with the idle.
+  *Tried and withdrawn: no idle while an answer is owed* (`ffacc9c28`,
+  withdrawn 2026-12-20). The client's end ran no idle from its question to
+  the first record of the answer, so that a `shard_show` could outlast the
+  hour. With the exemption, every call has to end itself or its session
+  hangs for good: the pool's own first request did not, and held the
+  tunnel's start and the pool's upkeep until it was given a bound
+  (`b4cd1f044`). That bound stays.
+  A path that has died ends the wait sooner. On a
+  direct connection that is `DEAD_PATH`. Through Tor the local proxy
+  answers the keepalive, so `DEAD_PATH` covers only the proxy, and past it
+  the wait ends when Tor closes the stream. The kept session's first
+  request has no call behind it, and the pool bounds it by
+  `HANDSHAKE_DEADLINE`. The node takes no next request while it
+  answers, and its idle does not run then: it watches the stream only for the
   caller's end (*A caller that hangs up*, below). A response write that makes no progress for
   4 seconds closes the connection, on every listener.
 - **A caller that hangs up** (ruled 2026-12-19). The node watches each
@@ -2903,7 +2915,7 @@ each other row says why the device does not enter it.
 | `MESSAGE1_DEADLINE` | 4 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to message 1 (1,803.4 ms), rounded up. It is also the plaintext listeners' header read, the tunnel's request-body read, and the stall of a record already started on a channel session: the record stream does not depend on the handshake (RT-O19), so each caller hands it this bound |
 | `HANDSHAKE_DEADLINE` | 11 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to the first record (5,231.9 ms), rounded up |
 | `WRITE_STALL` | 4 s | `shekyl-rpc-stream` | No device measurement: it runs only while the transport takes no bytes, and a byte taken starts it again, so it times the peer and the path, never the node's work |
-| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work, and a session waiting for an answer is not idle. What it holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
+| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. It also bounds a client's wait for an answer, so the longest call's own bound, `SHARD_SHOW_WAIT`, stays below it. What an idle session holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
 | `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measures the pool under load (§8) |
 | `KEEPALIVE_IDLE`, `KEEPALIVE_INTERVAL`, `KEEPALIVE_PROBES`, and `DEAD_PATH` from them | 60 s, 10 s, 3; 90 s | `shekyl-rpc-transport` (`channel`) | No device measurement: the kernel answers a probe whatever the node is doing, and a peer that answers keeps its session however long its own answer takes. The lengths decide only how soon a dead path's place is given back. The plaintext HTTP client takes `KEEPALIVE_IDLE` as its keepalive idle |
 | `POOLED_CONNECTION_IDLE` | 60 s | `shekyl-rpc-transport` (HTTP client) | No device measurement: an idle pooled connection does no work, and a node's plaintext listeners close each connection once they have answered, so against a node the pool holds none |

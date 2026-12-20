@@ -84,10 +84,10 @@ pub const WRITE_STALL: Duration = Duration::from_secs(4);
 /// Idle between records when the caller has not set one: the daemon's
 /// channel connections and a client pool's sessions (`RPC_CHANNEL.md`
 /// §6.3, ruled 2026-11-15). An hour is long enough that a session is not
-/// closed and opened again through a new handshake. It times a session
-/// nothing is asked of: an end that waits for its answer is not idle
-/// ([`RecordStream::await_answers`]). The plaintext listeners do not use
-/// this: their idle is the 4-second header timer.
+/// closed and opened again through a new handshake. A client waiting for an
+/// answer waits under it too, so no call may be one whose node can take
+/// this long to begin its answer. The plaintext listeners do not use this:
+/// their idle is the 4-second header timer.
 pub const RECORD_IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// How much the adapter asks of the transport at once when reading.
@@ -256,11 +256,6 @@ pub struct RecordStream<T> {
     peer_closed: bool,
     eof: bool,
     idle: Duration,
-    /// This end asks and the peer answers ([`Self::await_answers`]).
-    asks: bool,
-    /// This end asks, and has sent a record since the peer's last: the
-    /// peer owes the answer, and no idle runs.
-    answer_owed: bool,
     /// How long a record already started may go without a byte: the
     /// caller's, which is the handshake's message-1 deadline. The adapter
     /// does not depend on the handshake (RT-O19), so the caller names it.
@@ -342,8 +337,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             peer_closed: false,
             eof: false,
             idle: RECORD_IDLE,
-            asks: false,
-            answer_owed: false,
             read_stall,
             read_wait: None,
             read_wait_for: RECORD_IDLE,
@@ -388,24 +381,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     }
 
     /// An idle other than [`RECORD_IDLE`]. A session waits this long with
-    /// no record in progress and no answer owed before it is closed. A
-    /// record already started still fails at the read stall the stream was
-    /// given.
+    /// no record in progress before it is closed. A record already started
+    /// still fails at the read stall the stream was given.
     pub fn set_idle(&mut self, idle: Duration) {
         self.idle = idle;
-    }
-
-    /// This end asks and the peer answers: the client's end of a channel.
-    ///
-    /// From the last record this end sends to the first of the answer, the
-    /// session is not idle and the stream sets no limit on the wait. How
-    /// long an answer may take is the call's to say, and only the call
-    /// knows it, so every call must have an end of its own; a path that has
-    /// died is the transport's to give up. The idle runs again from the answer's first record. The answering end
-    /// needs no such state: what it waits for after it has sent is the next
-    /// question, which is the idle.
-    pub fn await_answers(&mut self) {
-        self.asks = true;
     }
 
     /// The transport, once this stream's session is over. Nothing more is
@@ -590,7 +569,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         );
         self.out = wire;
         self.out_pos = 0;
-        self.answer_owed = self.asks;
         // Whatever this side sends ends the peer's message before it.
         self.frame.sent();
     }
@@ -742,7 +720,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         match self.frame.admit(class, empty, largest) {
             Ok(Admit::Close) => Ok(true),
             Ok(Admit::Data) => {
-                self.answer_owed = false;
                 if payload_len > 0 && opens {
                     self.origin = self.queued;
                 }
@@ -889,15 +866,11 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         }
     }
 
-    /// How long the next byte may take, or `None` while the peer owes an
-    /// answer it has not begun.
-    fn read_limit(&self) -> Option<Duration> {
+    fn read_limit(&self) -> Duration {
         if self.wire_len > 0 || self.next_len.is_some() {
-            Some(self.read_stall)
-        } else if self.answer_owed {
-            None
+            self.read_stall
         } else {
-            Some(self.idle)
+            self.idle
         }
     }
 }
@@ -971,10 +944,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for RecordStream<T> {
         let this = self.get_mut();
         let result = this.read_step(cx, buf);
         if matches!(result, Poll::Pending) {
-            let Some(limit) = this.read_limit() else {
-                this.read_wait = None;
-                return Poll::Pending;
-            };
+            let limit = this.read_limit();
             if let Poll::Ready(timed_out) = poll_deadline(
                 &mut this.read_wait,
                 &mut this.read_wait_for,

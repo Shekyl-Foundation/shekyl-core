@@ -410,8 +410,8 @@ fn slow_calls() -> (Arc<Semaphore>, impl FnOnce(axum::Router) -> axum::Router) {
 
 /// A node that completes the handshake and never answers does not hold the
 /// kept session's opener: no call stands behind that first request, and the
-/// channel sets no limit on a wait for an answer, so the pool bounds it
-/// itself.
+/// channel's own limit on the wait is its one-hour idle, so the pool bounds
+/// it itself.
 ///
 /// The clock is paused once the node holds the request, so the bound passes
 /// without the wait. Red edit: await the `confirm` in `Pool::open_kept` with
@@ -692,13 +692,10 @@ async fn the_node_closes_a_sessions_connection_only_once_it_has_left_the_count()
 }
 
 /// A TCP connection that says when it has been dropped: when the task that
-/// drives a session over it has ended. Its first read after `fault` fails,
-/// once, which fails the record stream above it; the connection itself is
-/// as good as before.
+/// drives a session over it has ended.
 struct Watched {
     io: TcpStream,
     dropped: Arc<std::sync::atomic::AtomicBool>,
-    fault: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
 }
 
 impl Drop for Watched {
@@ -714,14 +711,6 @@ impl tokio::io::AsyncRead for Watched {
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        let due = self
-            .fault
-            .as_mut()
-            .is_some_and(|fault| std::future::Future::poll(fault.as_mut(), cx).is_ready());
-        if due {
-            self.fault = None;
-            return std::task::Poll::Ready(Err(std::io::ErrorKind::TimedOut.into()));
-        }
         std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
     }
 }
@@ -760,71 +749,9 @@ impl client::EndWrites for Watched {
     }
 }
 
-/// **An answer slower than the session's idle is still the answer**
-/// (Copilot on #1903). `shard_show` may take its node longer than
-/// `RECORD_IDLE` to answer, and the call says how long it waits, not the
-/// idle. The client's own handshake opens the session, with an idle far
-/// shorter than the node takes; the node answers, the session is good for
-/// another call, and left alone it then idles out. Red edit: in the
-/// client's handshake, drop `await_answers`: the session closes under the
-/// call.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_answer_slower_than_the_idle_is_read() {
-    const IDLE: Duration = Duration::from_millis(300);
-    let (answer, slow) = slow_calls();
-    let served = Served::start_with(
-        false,
-        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
-        slow,
-    )
-    .await;
-    let key = StaticKeypair::generate().unwrap();
-    served.enroll(&key, &[CeilingWord::View]);
-    let tcp = TcpStream::connect(served.addr).await.expect("connect");
-    let (stream, ceiling) = open_over(tcp, &served.bundle(), &key, GrantSet::ALL)
-        .await
-        .expect("the handshake");
-    let mut session = client::Session::start(
-        client::Opened {
-            stream,
-            ceiling,
-            granted: ceiling,
-        },
-        Some(IDLE),
-    )
-    .await
-    .expect("http");
-
-    let asked = Instant::now();
-    tokio::spawn(async move {
-        tokio::time::sleep(IDLE * 5).await;
-        answer.add_permits(1);
-    });
-    session
-        .post(SLOW_CALL.to_vec())
-        .await
-        .expect("the late answer is read");
-    assert!(asked.elapsed() >= IDLE * 5);
-    let version = serde_json::to_vec(&json!({
-        "jsonrpc": "2.0", "id": 1, "method": "version", "params": {},
-    }))
-    .unwrap();
-    session
-        .post(version)
-        .await
-        .expect("the session still serves");
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !session.is_closed() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("with nothing asked of it, the session idles out");
-}
-
 /// **A session whose stream has failed is still read until the node has
-/// closed its end** (Bugbot on #1642). The stream fails at a read while
-/// the node answers a slow call, so it cannot send its close record.
+/// closed its end** (Bugbot on #1642). The stream fails at its own idle
+/// while the node answers a slow call, so it cannot send its close record.
 /// Its connection ends the transport's writing side instead and reads on:
 /// the transport, and with it a pool's place, is held while the node
 /// counts the session, and goes only once the node has answered, read the
@@ -850,25 +777,26 @@ async fn a_failed_streams_connection_is_read_until_the_node_has_closed() {
     let io = Watched {
         io: TcpStream::connect(served.addr).await.expect("connect"),
         dropped: Arc::clone(&dropped),
-        fault: Some(Box::pin(tokio::time::sleep(Duration::from_secs(1)))),
     };
     let (stream, ceiling) = open_over(io, &served.bundle(), &key, GrantSet::ALL)
         .await
         .expect("the handshake");
+    // The stream's idle is shorter than the node's answer, so the stream
+    // fails under the call.
     let mut session = client::Session::start(
         client::Opened {
             stream,
             ceiling,
             granted: ceiling,
         },
-        None,
+        Some(Duration::from_millis(300)),
     )
     .await
     .expect("http");
     session
         .post(SLOW_CALL.to_vec())
         .await
-        .expect_err("the stream fails under the call");
+        .expect_err("the stream fails at its idle, under the call");
     drop(session);
 
     tokio::time::sleep(Duration::from_secs(1)).await;
