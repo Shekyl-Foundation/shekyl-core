@@ -118,3 +118,8 @@ tempfile = { workspace = true }
 # C++ unit test that still owns the decoder; read with the workspace's
 # serde_json (rule 17: already a workspace dependency, no new crate).
 serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Reads a store file's access list back, for the test that an open leaves it
+# as it was (`store/store_tests.rs`).
+shekyl-win-sec = { path = "../shekyl-win-sec" }
