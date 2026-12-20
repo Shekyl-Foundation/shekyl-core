@@ -518,14 +518,16 @@ async fn a_requester_that_reads_half_and_closes_costs_about_half_and_no_signatur
 /// be reading inside one stall bound, so the stall clock never runs out on
 /// it. No clock here: what is checked is that the persona's next write goes
 /// through once the requester has taken what that pace takes in the bound.
-/// The requester keeps the receive buffer the system gave it. Left to grow,
+/// The requester's receive buffer stays at a fixed size. Left to grow,
 /// as a reader that takes a great deal at once makes it, that buffer opens
 /// its window only after a share of its own size has been read, which this
 /// end neither sees nor sets.
 ///
 /// Red edit: drop `set_send_buffer_size`, which leaves the send buffer to
 /// the kernel. Linux then accepts most of the shard at once and reports no
-/// room until about a third of that has drained.
+/// room until about a third of that has drained. The edit is red on Linux
+/// only: Windows gives a socket 64 KiB to begin with, and reports room as
+/// soon as any of it drains.
 #[tokio::test]
 async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound() {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
@@ -539,10 +541,11 @@ async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound(
     .expect("bind");
     let socket = tokio::net::TcpSocket::new_v4().expect("socket");
     let given = socket.recv_buffer_size().expect("read it back");
-    // Linux doubles what is asked for, so half of it asks for the same.
+    // Linux doubles what is asked for, so half asks for the size it gave.
+    // Elsewhere the requester runs with half.
     socket
         .set_recv_buffer_size(given / 2)
-        .expect("keep the receive buffer");
+        .expect("fix the receive buffer");
     let mut s = socket.connect(ep.addr()).await.expect("connect");
     s.write_all(good_get_shard_0().as_bytes())
         .await
