@@ -683,18 +683,54 @@ async fn submit_as(
     answer(state, authority, caller, body.as_bytes()).await
 }
 
+/// **A node that is behind refuses a submission at once, and says why.**
+/// Its pool takes nothing while it is behind (`POOL_OWNER_ROUND.md` A4a),
+/// from the host and from a connection alike, so neither waits for the node
+/// to catch up: each is refused `chain.syncing`, not told of a fault.
+///
+/// Red edit: let the pool hold a caller's offer while the node is behind,
+/// and neither submission is answered in time.
+#[test]
+fn a_node_behind_refuses_a_submission_at_once() {
+    let pool = InstalledPool::start();
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let conn = crate::submit::connection().expect("the pool is installed");
+    let (host_body, foreign_body) = (submit_paying(1_000_000), submit_paying(2_000_000));
+    let replies = server.block_on(async {
+        let host = submit_as(&state, HOST, None, &host_body);
+        let foreign = submit_as(&state, SUBMITTER, Some(conn), &foreign_body);
+        tokio::time::timeout(SOON, async { tokio::join!(host, foreign) }).await
+    });
+    node.set_behind(false);
+    server.shutdown(SOON);
+    let (host, foreign) = replies.expect("both answered while the node is behind");
+    for reply in [host, foreign] {
+        let reply = serde_json::to_value(reply).expect("serializes");
+        assert_eq!(
+            refusal(&reply),
+            Some((
+                ErrorClass::NotReady.code(),
+                crate::methods::codes::CHAIN_SYNCING.to_owned()
+            )),
+            "{reply}"
+        );
+    }
+}
+
 /// **A submission that waits at the pool does not stop a status read.**
-/// While the node is behind, the pool holds what will be relayed and
-/// answers none of it, for as long as that lasts. More submissions wait
-/// here than the server has blocking threads, so a wider pool is not a pass.
+/// While the node is busy, here proving a block's transactions with its
+/// processor held by the chain, every submission offered waits its turn. More
+/// submissions wait here than the server has blocking threads, so a wider
+/// pool is not a pass.
 ///
 /// Red edit: wait for the pool's answer on the blocking thread that made
 /// the offer.
 #[test]
 fn a_status_read_answers_while_submissions_wait() {
     let pool = InstalledPool::start();
-    let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    let busy = pool.busy();
     let (server, state) = (server(), state());
     let waiting: Vec<_> = (0..=crate::run::daemon_rpc_budget().blocking.get())
         .map(|nth| {
@@ -717,9 +753,9 @@ fn a_status_read_answers_while_submissions_wait() {
         })
         .collect();
     let unanswered = waiting.iter().filter(|task| !task.is_finished()).count();
-    // Caught up before anything is asserted: a runtime with a thread still
-    // in the wait cannot end.
-    node.set_behind(false);
+    // The processor free before anything is asserted: a runtime with a
+    // thread still in the wait cannot end.
+    drop(busy);
     let offered = waiting.len();
     let verdicts: Vec<_> = waiting
         .into_iter()
@@ -738,7 +774,7 @@ fn a_status_read_answers_while_submissions_wait() {
         assert_eq!(
             refusal(&verdict),
             None,
-            "a verdict, once caught up: {verdict}"
+            "a verdict, once the processor is free: {verdict}"
         );
     }
 }
@@ -752,8 +788,7 @@ fn a_status_read_answers_while_submissions_wait() {
 #[test]
 fn the_hosts_submissions_take_turns_at_the_operators_bound() {
     let pool = InstalledPool::bounding(1);
-    let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    let busy = pool.busy();
     let (server, state) = (server(), state());
     let submits: Vec<_> = (1..=2)
         .map(|nth| {
@@ -763,7 +798,7 @@ fn the_hosts_submissions_take_turns_at_the_operators_bound() {
         })
         .collect();
     std::thread::sleep(std::time::Duration::from_millis(300));
-    node.set_behind(false);
+    drop(busy);
     let verdicts: Vec<_> = submits
         .into_iter()
         .map(|task| {
@@ -786,8 +821,7 @@ fn the_hosts_submissions_take_turns_at_the_operators_bound() {
 #[test]
 fn a_submission_outlives_its_dropped_call() {
     let pool = InstalledPool::start();
-    let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    let busy = pool.busy();
     let (server, state) = (server(), state());
     let conn = crate::submit::connection().expect("the pool is installed");
     let call = server.spawn({
@@ -798,7 +832,7 @@ fn a_submission_outlives_its_dropped_call() {
     call.abort();
     let dropped = server.block_on(call).is_err_and(|e| e.is_cancelled());
     let running = conn.submitting();
-    node.set_behind(false);
+    drop(busy);
     let finished = server.block_on(async {
         tokio::time::timeout(SOON, async {
             while conn.submitting() {
@@ -826,8 +860,7 @@ fn a_submission_outlives_its_dropped_call() {
 #[test]
 fn a_waiting_submission_ends_when_the_pool_is_withdrawn() {
     let pool = InstalledPool::start();
-    let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    let busy = pool.busy();
     let (server, state) = (server(), state());
     let submits: Vec<_> = (1..=2)
         .map(|nth| {
@@ -843,7 +876,7 @@ fn a_waiting_submission_ends_when_the_pool_is_withdrawn() {
         .into_iter()
         .map(|task| server.block_on(async { tokio::time::timeout(SOON, task).await }))
         .collect();
-    node.set_behind(false);
+    drop(busy);
     server.shutdown(SOON);
     assert_eq!(waiting, 2, "the pool held one and the other had no turn");
     for reply in replies {

@@ -15,7 +15,7 @@
 //! them, and is the callers' conversion's to test.
 
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::record::{PoolRecord, ReceivedHour};
@@ -63,6 +63,7 @@ const fn name(answer: &Answer) -> &'static str {
         Answer::Ignored => "ignored",
         Answer::Dropped => "dropped",
         Answer::Fault => "fault",
+        Answer::Behind => "behind",
     }
 }
 
@@ -423,14 +424,15 @@ fn an_outside_caller_never_sees_an_entry_held_unpublished() {
     assert_eq!(seen.recv_timeout(WAIT), Ok((true, true)), "the operator");
 }
 
-/// A4: while the node is behind, offers that will be relayed wait at the
-/// owner and are not judged, the operator's among them (A1: one source
-/// among the others); reads are still answered. Once it is synchronised
-/// again they are served. A held offer never answers while behind, so the
-/// wait below cannot pass by chance.
-/// Red edit: serve the relayed lane while behind.
+/// A4: while the node is behind, a peer's offers wait at the owner and are
+/// not judged; reads are still answered. Once it is synchronised again they
+/// are served. A4a: a caller's submission, the operator's or a connection's,
+/// is answered `Behind` at once, never held. A held offer never answers
+/// while behind, so the wait below cannot pass by chance.
+/// Red edits: serve the relayed lane while behind, and the peer is answered;
+/// queue a caller's offer while behind, and neither caller is.
 #[test]
-fn relayed_offers_wait_while_the_node_is_behind() {
+fn a_peers_offers_wait_while_behind_and_a_callers_are_answered_at_once() {
     let chain = spendable_chain();
     let rig = rig("behind", Vec::new(), &judge(Vec::new()));
     let node = rig.owner.node();
@@ -445,20 +447,134 @@ fn relayed_offers_wait_while_the_node_is_behind() {
     rig.owner.operator().offer(
         listed_on(&chain, [0x72; 32]),
         Carriage::Stem,
+        Box::new(Told(told.clone())),
+    );
+    let caller = rig.owner.outside(Outside::Rpc(4));
+    caller.offer(
+        listed_on(&chain, [0x73; 32]),
+        Carriage::Stem,
         Box::new(Told(told)),
     );
+    for _ in 0..2 {
+        assert_eq!(
+            answers.recv_timeout(WAIT),
+            Ok("behind"),
+            "a caller's, at once"
+        );
+    }
     assert!(rig.held().is_empty(), "a read is answered while behind");
     assert_eq!(
         answers.recv_timeout(Duration::from_millis(300)),
         Err(mpsc::RecvTimeoutError::Timeout),
-        "nothing relayed is judged while behind"
+        "a peer's offer is not judged while behind"
     );
     node.set_behind(false);
-    for _ in 0..2 {
+    assert_ne!(
         answers
             .recv_timeout(WAIT)
-            .expect("served once synchronised");
+            .expect("served once synchronised"),
+        "behind"
+    );
+}
+
+/// A judge that waits until its gate opens, telling `entered` each time it
+/// starts, then refuses.
+fn gated_judge(gate: &Arc<(Mutex<bool>, Condvar)>, entered: mpsc::Sender<()>) -> Judge {
+    let (gate, entered) = (Arc::clone(gate), Mutex::new(entered));
+    Arc::new(move |_tx: &Transaction, _view, _rules, _network| {
+        let _gone = entered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(());
+        let (open, opened) = &*gate;
+        let mut open = open.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*open {
+            open = opened.wait(open).unwrap_or_else(PoisonError::into_inner);
+        }
+        Ok(Err(InvalidBlock::new(
+            CenRow::C1,
+            Locus::Tx { slot: TxSlot::Lone },
+        )))
+    })
+}
+
+/// A4a, turning behind: callers' submissions waiting their turn in the lane
+/// are answered `Behind` as the node turns behind, and a peer's waits on.
+/// A block's carried bodies hold every worker in their proofs, so the three
+/// offers after them wait in the lane while the node is still synchronised.
+/// Red edit: leave the lane as it is when the node turns behind, and the
+/// callers are not answered until it catches up.
+#[test]
+fn turning_behind_answers_the_callers_waiting_and_keeps_a_peers() {
+    let chain = spendable_chain();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (entered, started) = mpsc::channel();
+    let rig = rig("turning-behind", Vec::new(), &gated_judge(&gate, entered));
+    let workers = Capacity::for_budget(&shekyl_processor_budget::testing::floor_budget()).workers();
+    let node = rig.owner.node();
+    let carried = node
+        .carried(
+            (0..workers)
+                .map(|nth| listed_on(&chain, [0x80 + u8::try_from(nth).expect("a few"); 32]))
+                .collect(),
+        )
+        .expect("running");
+    for _ in 0..workers {
+        started.recv_timeout(WAIT).expect("every worker is held");
     }
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(9));
+    peer.offer(
+        listed_on(&chain, [0x90; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told.clone())),
+    );
+    rig.owner.operator().offer(
+        listed_on(&chain, [0x91; 32]),
+        Carriage::Stem,
+        Box::new(Told(told.clone())),
+    );
+    let caller = rig.owner.outside(Outside::Rpc(5));
+    caller.offer(
+        listed_on(&chain, [0x92; 32]),
+        Carriage::Stem,
+        Box::new(Told(told)),
+    );
+    // The read comes through the outside inbox behind the three offers:
+    // once it is answered, all three wait in the lane.
+    let read = rig.owner.operator().read_held().expect("running");
+    assert!(read.recv_timeout(WAIT).expect("answered").is_empty());
+    assert_eq!(
+        answers.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "nothing is answered while the workers are held"
+    );
+
+    node.set_behind(true);
+    for _ in 0..2 {
+        assert_eq!(
+            answers.recv_timeout(WAIT),
+            Ok("behind"),
+            "a caller's, as the node turns behind"
+        );
+    }
+    {
+        let (open, opened) = &*gate;
+        *open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        opened.notify_all();
+    }
+    let _carried = carried.recv_timeout(WAIT).expect("the carried bodies");
+    assert_eq!(
+        answers.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Timeout),
+        "the waiting peer's offer is not judged while behind"
+    );
+    node.set_behind(false);
+    assert_eq!(
+        answers.recv_timeout(WAIT),
+        Ok("settled"),
+        "the peer's, once caught up"
+    );
 }
 
 /// RV-4 at the inbox: the owner reads the node's inbox before the outside
@@ -560,7 +676,7 @@ fn an_offer_left_in_the_outside_inbox_when_the_owner_stops_is_answered_as_a_faul
 }
 
 /// A stopped owner answers every relayed offer it holds as a fault: here,
-/// two waiting in the lane while the node is behind.
+/// two peers' waiting in the lane while the node is behind.
 /// Red edit: let an `OwedReply` drop without answering.
 #[test]
 fn a_stopped_owner_answers_the_offers_it_holds_as_faults() {
@@ -574,7 +690,8 @@ fn a_stopped_owner_answers_the_offers_it_holds_as_faults() {
         Carriage::Broadcast,
         Box::new(Told(told.clone())),
     );
-    rig.owner.operator().offer(
+    let other = rig.owner.outside(Outside::Peer(5));
+    other.offer(
         listed_on(&chain, [0x78; 32]),
         Carriage::Stem,
         Box::new(Told(told)),

@@ -139,6 +139,21 @@ pub enum EngineFault {
     Unexplained(&'static str),
 }
 
+/// Why a submission has no verdict. Neither arm is a verdict: the call is
+/// refused, and the client reads the refusal's code (§2.1).
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum NoVerdict {
+    /// The node is behind the chain it knows of, so its pool did not take
+    /// the transaction and did not judge it (`POOL_OWNER_ROUND.md` A4a). The
+    /// call is refused at once with `chain.syncing`, and the caller sends
+    /// the same bytes again once the node has caught up.
+    #[error("submit: the node is behind, so the pool did not take the transaction")]
+    NodeBehind,
+    /// A fault in this node.
+    #[error(transparent)]
+    Fault(#[from] EngineFault),
+}
+
 /// The trust tier of the transport endpoint a submission arrived on — the
 /// disclosure boundary for Dandelion++ embargo state (§3.1 identity-category
 /// pin).
@@ -376,7 +391,7 @@ enum Stage {
     Judged(Verdict),
     /// The pool has the offer.
     AtPool {
-        wait: oneshot::Receiver<(Result<Verdict, EngineFault>, bool)>,
+        wait: oneshot::Receiver<(Result<Verdict, NoVerdict>, bool)>,
         txid: TxHash,
         blob: Vec<u8>,
         nudge: Option<RelayNudge>,
@@ -384,17 +399,17 @@ enum Stage {
 }
 
 impl Offered {
-    /// The verdict, once the pool has answered. The pool answers nothing
-    /// while the node is behind, so this can wait for as long as that
-    /// lasts: it is a future, and the wait holds no thread.
+    /// The verdict, once the pool has answered. A node that is behind
+    /// answers at once that it is ([`NoVerdict::NodeBehind`]); otherwise
+    /// the wait is the offer's turn and its proofs. It is a future, and the
+    /// wait holds no thread.
     ///
-    /// `Ok(verdict)` is the atomic wire verdict; `Err(EngineFault)` is the
-    /// transport-level internal-fault arm, never a verdict.
+    /// `Ok(verdict)` is the atomic wire verdict; `Err` is never a verdict.
     ///
     /// # Errors
     ///
-    /// [`EngineFault`].
-    pub async fn answered(self) -> Result<Verdict, EngineFault> {
+    /// [`NoVerdict`].
+    pub async fn answered(self) -> Result<Verdict, NoVerdict> {
         let Self {
             stage,
             mut clock,
@@ -415,7 +430,7 @@ impl Offered {
                     }
                     verdict
                 }
-                Err(_) => Err(EngineFault::PoolStopped),
+                Err(_) => Err(EngineFault::PoolStopped.into()),
             },
         };
         let total_ms = clock.elapsed().as_millis();
@@ -428,7 +443,12 @@ impl Offered {
                 phases = %clock,
                 "submit answered"
             ),
-            Err(fault) => tracing::warn!(
+            Err(NoVerdict::NodeBehind) => tracing::info!(
+                bytes,
+                total_ms,
+                "submit refused: this node is behind, so its pool took nothing"
+            ),
+            Err(NoVerdict::Fault(fault)) => tracing::warn!(
                 %fault,
                 bytes,
                 total_ms,
@@ -450,15 +470,16 @@ fn rejected(cause: Rejection) -> Verdict {
 ///
 /// # Errors
 ///
-/// [`EngineFault`] for an answer that is not a judgement, a fact that could
-/// not be read, or a refusal no fact explains.
+/// [`NoVerdict::NodeBehind`] for an offer the pool did not take because the
+/// node is behind; [`EngineFault`] for any other answer that is not a
+/// judgement, a fact that could not be read, or a refusal no fact explains.
 pub fn classify(
     parsed: &ParsedSubmission,
     answer: &Answer,
     baseline: Option<&SubmitFacts>,
     fresh: Option<&SubmitFacts>,
     caller: SubmitCaller,
-) -> (Result<Verdict, EngineFault>, bool) {
+) -> (Result<Verdict, NoVerdict>, bool) {
     let verdict = match answer {
         Answer::Settled(Admission::Admitted { .. }) => return (Ok(Verdict::Accepted), true),
         Answer::Settled(Admission::PoolFull) => Ok(rejected(Rejection::FeeTooLow)),
@@ -497,8 +518,9 @@ pub fn classify(
             .and_then(|fresh| refused(parsed, judged, baseline, fresh, caller)),
         Answer::Ignored => Err(EngineFault::PastBound),
         Answer::Dropped | Answer::Fault => Err(EngineFault::PoolFault),
+        Answer::Behind => return (Err(NoVerdict::NodeBehind), false),
     };
-    (verdict, false)
+    (verdict.map_err(NoVerdict::Fault), false)
 }
 
 /// The proof rows: a proof the door could not verify.

@@ -363,17 +363,18 @@ fn a_second_daemon_is_refused_and_a_clean_stop_removes_the_socket() {
     );
 }
 
-/// **A submission the pool holds stops neither a read nor the daemon.** The
-/// node has no peers, so it is behind and the pool holds the submission.
-/// The reads beside it are answered, and the stop does not wait for a pool
-/// that is stopped after it: the submission ends with no verdict.
+/// **A node without peers refuses a submission at once, and stops.** It is
+/// behind, so its pool takes no submission (`POOL_OWNER_ROUND.md` A4a): the
+/// call is refused `chain.syncing` well inside a wallet's own time limit,
+/// the reads beside it are answered, and the stop is not held up.
 ///
-/// Red edits: wait for the pool's answer on the blocking thread, and no
-/// read is answered; leave the pool installed in `Running::stop`, and the
-/// daemon does not end.
+/// Red edit: let the pool hold a caller's submission while the node is
+/// behind, and the submission has no answer before the stop.
 #[test]
-fn a_waiting_submission_stops_neither_a_read_nor_the_daemon() {
-    const NAME: &str = "a_waiting_submission_stops_neither_a_read_nor_the_daemon";
+fn a_node_without_peers_refuses_a_submission_at_once_and_stops() {
+    const NAME: &str = "a_node_without_peers_refuses_a_submission_at_once_and_stops";
+    /// Far inside a wallet's 30 s limit for one call.
+    const AT_ONCE: Duration = Duration::from_secs(5);
     run_child_if_requested();
     let dir = workdir();
     let listen = std::net::TcpListener::bind("127.0.0.1:0")
@@ -390,29 +391,21 @@ fn a_waiting_submission_stops_neither_a_read_nor_the_daemon() {
         "params": { "body": shekyl_rpc_types::kinds::Bytes(tx) },
     })
     .to_string();
-    let submitted = std::thread::spawn({
-        let socket = socket.clone();
-        move || post_body(&socket, &submit, STOP_ARRIVES * 2)
-    });
-    // Time for the offer to be made.
-    std::thread::sleep(Duration::from_millis(500));
+    let reply = post_body(&socket, &submit, AT_ONCE);
+    assert!(
+        reply.as_ref().is_some_and(|r| r.contains("chain.syncing")),
+        "refused as not synchronized, at once: {reply:?}\n{}",
+        node.evidence()
+    );
     for read in ["chain_height", "daemon_status"] {
         let reply = post(&socket, read)
             .unwrap_or_else(|| panic!("{read} had no answer\n{}", node.evidence()));
         assert!(reply.contains("\"result\""), "{read}: {reply}");
     }
-    assert!(!submitted.is_finished(), "the pool holds the submission");
 
     Node::stop(&socket);
     let status = node
         .ended_within(STOP_ARRIVES)
         .unwrap_or_else(|| panic!("the daemon kept running\n{}", node.evidence()));
     assert!(status.success(), "{status}\n{}", node.evidence());
-    let reply = submitted.join().expect("the submitter");
-    assert!(
-        reply
-            .as_ref()
-            .is_some_and(|r| r.contains("daemon.internal")),
-        "told there is no verdict: {reply:?}"
-    );
 }

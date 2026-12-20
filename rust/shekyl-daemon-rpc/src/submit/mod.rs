@@ -27,7 +27,7 @@ mod possession;
 pub mod reply;
 pub mod verify;
 pub use engine::{
-    classify, EngineFault, OfferDoor, Offered, RelayNudge, SubmitCaller, SubmitEngine,
+    classify, EngineFault, NoVerdict, OfferDoor, Offered, RelayNudge, SubmitCaller, SubmitEngine,
 };
 pub use facts::{
     BondProbe, FactsUnread, KeyImageConflict, OriginPublication, Probes, ReferenceFacts,
@@ -145,8 +145,13 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 /// door; anyone else through their connection's own; each one submit at a
 /// time.
 ///
+/// A node that is behind takes no submission: the pool answers at once, and
+/// the call is refused `chain.syncing` (`POOL_OWNER_ROUND.md` A4a). Holding
+/// it until the node caught up held the caller's session for as long, and a
+/// wallet has four.
+///
 /// Only the parse and the offer take a blocking thread. The wait for the
-/// pool's answer lasts as long as the node is behind, and every other read
+/// pool's answer is the offer's turn and its proofs, and every other read
 /// needs those threads. A caller that hangs up does not cut the submit short:
 /// the method finishes, and its connection is counted until it has
 /// (`RPC_CHANNEL.md` §6.3). The submit is a task of its own, so a revoked
@@ -157,8 +162,9 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 ///
 /// # Errors
 ///
-/// `daemon.internal` (stage `submit`) for an engine fault, a pool not yet
-/// installed, or a lost task; the specifics are in the daemon's log.
+/// `chain.syncing` while the node is behind; `daemon.internal` (stage
+/// `submit`) for an engine fault, a pool not yet installed, or a lost task,
+/// the specifics in the daemon's log.
 pub async fn tx_submit(
     host: bool,
     conn: Option<Arc<SubmitConnection>>,
@@ -207,12 +213,20 @@ pub async fn tx_submit(
             biased;
             answered = answered => answered,
             // It never changes: this is the installation going.
-            _gone = open.changed() => Ok(Err(EngineFault::PoolStopped)),
+            _gone = open.changed() => Ok(Err(EngineFault::PoolStopped.into())),
         }
     });
     match submit.await.and_then(|submit| submit) {
         Ok(Ok(verdict)) => Ok(verdict),
-        Ok(Err(engine_fault)) => {
+        Ok(Err(NoVerdict::NodeBehind)) => Err(RpcError::new(
+            ErrorClass::NotReady,
+            Diagnostic::new(
+                crate::methods::codes::CHAIN_SYNCING,
+                "this node is not synchronized with the network, so it takes no \
+                 transaction until it is: send it again once it has caught up",
+            ),
+        )),
+        Ok(Err(NoVerdict::Fault(engine_fault))) => {
             tracing::error!(%engine_fault, "submit engine internal fault");
             Err(fault("the submission engine faulted"))
         }
