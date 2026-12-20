@@ -522,8 +522,10 @@ parse and the offer run on a blocking thread and give it back. The wait for
 the answer, and for a turn, is a task's and holds no thread
 (`Offered::answered`, `tx_submit`). The RPC runtime has one blocking thread
 and every chain read needs it, so a wait there stops them all. The
-task is the submit's own: a caller that hangs up does not cut it short. The
-server's stop does. It drains every running call before the pool is
+method finishes when its caller hangs up, and its connection is counted until
+it has ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) §6.3). The task is the submit's own,
+so a revoked session's dropped call does not cut it short either. The server's
+stop does. It drains every running call before the pool is
 stopped, so it first ends the submits still waiting
 (`submit::clear_production`), each with the fault `PoolStopped` (§4.2).
 
