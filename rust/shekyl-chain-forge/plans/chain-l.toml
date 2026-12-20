@@ -291,7 +291,7 @@ do = "check"
 what = "unstake"
 
 [[step]]
-event = "first-collect"
+event = "first-exit-drain"
 do = "exit-drain"
 persona = 0
 
