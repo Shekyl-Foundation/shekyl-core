@@ -803,8 +803,9 @@ shard, so the smallest is one shard's bond plus the network fees
 complete-tree stake, which earns nothing, posts a single 0.75 SKL bond. Your
 principal stays yours the whole time; the bond is an honesty anchor
 (slashable for misbehavior), not a custody transfer.
-When you are done staking, `stake release` posts the permanent release and
-`stake collect` returns the released collateral to your balance.
+When you are done staking, `stake release` stops the stake. While it is open,
+the wallet then posts the release and returns the collateral to your balance by
+itself.
 
 For the economic model, see
 [`DESIGN_CONCEPTS.md`](DESIGN_CONCEPTS.md) §Component 3–4 and the canonical
@@ -868,8 +869,10 @@ or any staking command's name — for usage):
   reward` in a script. Unbounded disk, no reward. No startup option stakes.
 - **Principal movement:** `stake available` shows what can move back;
   `stake return <amount>` moves it back (fee and destination are automatic).
-- **Release:** `stake release` posts the permanent release and `stake collect`
-  returns the released collateral. `stake exit` and `unstake` name `stake release`
+- **Release:** `stake release` stops the stake for good. While it is open, the
+  wallet posts the release once the waiting period ends and then returns the
+  collateral by itself; `stake collect` does that last step on request.
+  `stake exit` and `unstake` name `stake release`
   and do not run. The wallet-rpc method is still `unstake`.
 - **Work in progress and endings:** `stake` also lists each stake, reward
   claim, return or release still in progress, and how each last ended if it

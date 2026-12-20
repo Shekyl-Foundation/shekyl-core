@@ -565,8 +565,8 @@ pub fn cmd_unstake(rpc: &RpcSession, presentation: &Presentation, yes: bool) -> 
     presentation.say("Release stops this wallet's stake for good: it stops earning now.");
     presentation.say("This cannot be undone: the wallet then posts the release by itself once");
     presentation.say("the stake's waiting period ends, and staking again later means a whole");
-    presentation.say("new bond. The released funds return to your staking balance first;");
-    presentation.say("collect them to this wallet afterwards with \"stake collect\".");
+    presentation.say("new bond. After the release the wallet brings the money back to this");
+    presentation.say("balance by itself, while it is open.");
     presentation.say("If your stake has not been sent yet, this withdraws it instead:");
     presentation.say("nothing is posted, and its funds come back to this wallet by themselves.");
 
@@ -588,10 +588,8 @@ pub(crate) fn show_release(val: &Value) {
                     crate::out_line!("once this wallet is next opened.");
                 }
                 crate::out_line!("The wallet posts the release by itself when the waiting period");
-                crate::out_line!("ends, and \"stake info\" shows it on the way. Once it confirms,");
-                crate::out_line!(
-                    "run \"stake collect\" to move the released funds into this wallet."
-                );
+                crate::out_line!("ends, then brings the money back to this balance. Keep it open");
+                crate::out_line!("from time to time; \"stake info\" shows how far it is.");
             }
             UnstakeResult::Withdrawn => {
                 crate::out_line!("Your stake had not been sent yet, so it was withdrawn.");
