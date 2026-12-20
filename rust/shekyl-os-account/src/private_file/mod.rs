@@ -57,8 +57,9 @@
 //! closed it (`shekyl_win_sec::replace::Staged`). Another program that
 //! opens it without delete sharing (an antivirus scanner, a search indexer)
 //! fails its own open while the handle is held, so the commit never waits
-//! on the staged file. It waits, until [`REPLACE_WAIT`], only on a reader
-//! that holds the live file, and on a leftover staged file being removed;
+//! on the staged file. It waits, at most [`REPLACE_WAIT`] from the commit,
+//! only on a reader that holds the live file. Before the staged file is
+//! written, a reader of a leftover one being removed is waited for as long;
 //! a journal a previous process left ([`StagedWrite::resume`]) is reopened
 //! for its rename, and that open waits too. Past the wait the commit is
 //! [`CommitError::HeldOpen`]. A live file whose read-only attribute is set
@@ -90,7 +91,7 @@ use std::io::Write;
 #[cfg(not(windows))]
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use zeroize::Zeroizing;
 
@@ -133,9 +134,12 @@ const _: () = {
     assert!(!same_suffix(CREATING_SUFFIX, REPLACING_SUFFIX));
 };
 
-/// How long a replace waits for another program to let go of a file it
-/// needs (a leftover staged file, a resumed journal, the live file), 2 s. That a wait exists is Rick's ruling (2026-11-18);
-/// its length is this lane's **Assumption**. Basis: a reader
+/// How long a commit waits for another program to let go of a file it needs
+/// (the live file, a resumed journal), and as long again the removal of a
+/// leftover staged file: 2 s. The clock starts at the commit, after the
+/// staged file is written and synced, so a slow disk does not spend it
+/// (Rick, 2026-12-19). That a wait exists is Rick's ruling (2026-11-18); its
+/// length is this lane's **Assumption**. Basis: a reader
 /// that opens a fresh file without delete sharing (Defender's real-time
 /// scan, the Windows Search indexer, a backup agent) holds a file of a few
 /// hundred bytes for a single read. The reproduction that found the hazard
@@ -629,7 +633,6 @@ pub trait Replacing: Kind {
         file: Self::WindowsFile,
         live: &Path,
         staged: &Path,
-        deadline: Instant,
     ) -> Result<Durability, CommitError>;
 }
 
@@ -641,13 +644,12 @@ impl Replacing for Journal {
         file: Self::WindowsFile,
         live: &Path,
         staged: &Path,
-        deadline: Instant,
     ) -> Result<Durability, CommitError> {
         let Some(handle) = file else {
-            rename_over(staged, live, deadline)?;
+            rename_over(staged, live)?;
             return Ok(Durability::Unconfirmed(Unconfirmed::Reopened));
         };
-        commit_held(handle, live, staged, deadline, Self::REMOVED_ON_FAILURE)
+        commit_held(handle, live, staged, Self::REMOVED_ON_FAILURE)
     }
 }
 
@@ -659,9 +661,8 @@ impl Replacing for Replace {
         file: Self::WindowsFile,
         live: &Path,
         staged: &Path,
-        deadline: Instant,
     ) -> Result<Durability, CommitError> {
-        commit_held(file, live, staged, deadline, Self::REMOVED_ON_FAILURE)
+        commit_held(file, live, staged, Self::REMOVED_ON_FAILURE)
     }
 }
 
@@ -671,7 +672,6 @@ fn commit_held(
     handle: shekyl_win_sec::replace::Staged,
     live: &Path,
     staged: &Path,
-    deadline: Instant,
     removed_on_failure: bool,
 ) -> Result<Durability, CommitError> {
     use shekyl_win_sec::replace::OnFailure;
@@ -681,7 +681,7 @@ fn commit_held(
         OnFailure::Keep
     };
     handle
-        .commit(live, deadline, on_failure)
+        .commit(live, REPLACE_WAIT, on_failure)
         .map(durability_of)
         .map_err(|error| windows_fault(error, staged, live, Step::Rename))
 }
@@ -809,9 +809,6 @@ impl From<CommitError> for std::io::Error {
 pub struct StagedWrite<K: Kind> {
     staged: PathBuf,
     live: PathBuf,
-    /// The one deadline the leftover's removal, the source's open and the
-    /// rename share: [`REPLACE_WAIT`] from the start of the replace.
-    deadline: Instant,
     /// The creating handle, write-through, held until the commit closes it.
     /// What "held" means is `K`'s: a resumed [`Journal`] has none.
     #[cfg(windows)]
@@ -852,9 +849,8 @@ impl<K: Kind> StagedWrite<K> {
         access: Access,
         sharing: Sharing,
     ) -> Result<Self, CommitError> {
-        let deadline = Instant::now() + REPLACE_WAIT;
         let staged = staged_file::<K>(live);
-        remove_leftover(&staged, live, deadline)?;
+        remove_leftover(&staged, live)?;
         let failed = |step: Step| {
             let path = staged.clone();
             move |error| CommitError::Io { step, path, error }
@@ -875,7 +871,6 @@ impl<K: Kind> StagedWrite<K> {
         Ok(Self {
             staged,
             live: live.to_path_buf(),
-            deadline,
             #[cfg(windows)]
             handle,
             #[cfg(not(windows))]
@@ -904,9 +899,9 @@ impl<K: Replacing> StagedWrite<K> {
     /// Rename the staged file over the destination, and make the rename
     /// durable where the platform can say so. The one place a file is
     /// replaced: on Windows a reader that holds the live file without
-    /// delete sharing is waited for until the replace's one deadline (and,
-    /// for a resumed journal, one that holds the journal), and nothing else
-    /// is retried.
+    /// delete sharing is waited for (and, for a resumed journal, one that
+    /// holds the journal), at most [`REPLACE_WAIT`] from this call, and
+    /// nothing else is retried.
     ///
     /// # Errors
     ///
@@ -921,11 +916,11 @@ impl<K: Replacing> StagedWrite<K> {
     pub fn commit(self) -> Result<Durability, CommitError> {
         #[cfg(windows)]
         {
-            K::commit_windows(self.handle, &self.live, &self.staged, self.deadline)
+            K::commit_windows(self.handle, &self.live, &self.staged)
         }
         #[cfg(unix)]
         {
-            if let Err(error) = rename_over(&self.staged, &self.live, self.deadline) {
+            if let Err(error) = rename_over(&self.staged, &self.live) {
                 if K::REMOVED_ON_FAILURE {
                     // The reader that held the rename may hold the removal too;
                     // the next start's create is the cleanup that always runs.
@@ -966,7 +961,6 @@ impl StagedWrite<Journal> {
         Ok(Self {
             staged,
             live: live.to_path_buf(),
-            deadline: Instant::now() + REPLACE_WAIT,
             #[cfg(windows)]
             handle: None,
             #[cfg(not(windows))]
@@ -986,7 +980,7 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 
 /// Remove a leftover staged file before a new one is written.
 #[cfg(unix)]
-fn remove_leftover(staged: &Path, _live: &Path, _deadline: Instant) -> Result<(), CommitError> {
+fn remove_leftover(staged: &Path, _live: &Path) -> Result<(), CommitError> {
     remove_if_present(staged).map_err(|error| CommitError::Io {
         step: Step::Write,
         path: staged.to_path_buf(),
@@ -994,12 +988,12 @@ fn remove_leftover(staged: &Path, _live: &Path, _deadline: Instant) -> Result<()
     })
 }
 
-/// Remove a leftover staged file before a new one is written, waiting
-/// until `deadline` for a reader that holds it
+/// Remove a leftover staged file before a new one is written, waiting at
+/// most [`REPLACE_WAIT`] for a reader that holds it
 /// ([`shekyl_win_sec::replace::remove`]).
 #[cfg(windows)]
-fn remove_leftover(staged: &Path, live: &Path, deadline: Instant) -> Result<(), CommitError> {
-    shekyl_win_sec::replace::remove(staged, deadline)
+fn remove_leftover(staged: &Path, live: &Path) -> Result<(), CommitError> {
+    shekyl_win_sec::replace::remove(staged, REPLACE_WAIT)
         .map_err(|error| windows_fault(error, staged, live, Step::Write))
 }
 
@@ -1010,7 +1004,7 @@ fn remove_leftover(staged: &Path, live: &Path, deadline: Instant) -> Result<(), 
     clippy::disallowed_methods,
     reason = "the one Unix file replace: rename(2) over the destination, which every replace in the tree goes through (Rick, 2026-11-18)"
 )]
-fn rename_over(staged: &Path, live: &Path, _deadline: Instant) -> Result<(), CommitError> {
+fn rename_over(staged: &Path, live: &Path) -> Result<(), CommitError> {
     std::fs::rename(staged, live).map_err(|error| rename_failed(live, error))
 }
 
@@ -1025,10 +1019,10 @@ fn rename_failed(live: &Path, error: std::io::Error) -> CommitError {
 
 /// Rename a resumed journal `staged` over `live` through the one Windows
 /// file replace's reopening path ([`shekyl_win_sec::replace::replace`]),
-/// which waits until `deadline` for a reader that holds either file.
+/// which waits at most [`REPLACE_WAIT`] for a reader that holds either file.
 #[cfg(windows)]
-fn rename_over(staged: &Path, live: &Path, deadline: Instant) -> Result<(), CommitError> {
-    shekyl_win_sec::replace::replace(staged, live, deadline)
+fn rename_over(staged: &Path, live: &Path) -> Result<(), CommitError> {
+    shekyl_win_sec::replace::replace(staged, live, REPLACE_WAIT)
         .map_err(|error| windows_fault(error, staged, live, Step::Rename))
 }
 
@@ -1439,7 +1433,7 @@ mod tests {
             drop(done.send(replace(&target, b"trace", Access::Default)));
         });
         let staged = staged_path(&live);
-        let deadline = Instant::now() + WITHIN;
+        let deadline = std::time::Instant::now() + WITHIN;
         let replaced = loop {
             match finished.recv_timeout(POLL) {
                 Ok(result) => break result.expect("the replace"),
@@ -1451,7 +1445,7 @@ mod tests {
                     let past = staged.exists()
                         || !std::fs::symlink_metadata(&live).is_ok_and(|m| m.file_type().is_fifo());
                     assert!(
-                        past || Instant::now() < deadline,
+                        past || std::time::Instant::now() < deadline,
                         "the replace hung on the FIFO"
                     );
                 }
@@ -1920,9 +1914,9 @@ mod wait_tests {
     }
 
     /// A leftover staged file a reader holds at the next start is waited
-    /// for within the replace's deadline, and past it is `HeldOpen` naming
-    /// the staged file. Red edit: remove the leftover with a bare
-    /// `remove_file`, and a scanner holding it fails the start at once.
+    /// for, and past the wait is `HeldOpen` naming the staged file. Red
+    /// edit: remove the leftover with a bare `remove_file`, and a scanner
+    /// holding it fails the start at once.
     #[test]
     fn a_held_leftover_is_waited_for_and_past_the_wait_named() {
         let dir = tempfile::tempdir().unwrap();
@@ -1953,7 +1947,7 @@ mod wait_tests {
 
     /// A reader that holds the live file without delete sharing fails the
     /// rename with a sharing violation (measured 2026-11-18). One that lets
-    /// go within the deadline is waited for and the commit lands; one that
+    /// go within the wait is waited for and the commit lands; one that
     /// outstays it is `HeldOpen` naming the live file, which keeps its old
     /// bytes. Red edit: return the rename's sharing violation at once, and
     /// a scanner reading the published record fails the next start.

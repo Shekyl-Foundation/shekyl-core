@@ -1,0 +1,1 @@
+- **Windows: a slow disk no longer makes a save fail as "held open by another program".** A replaced file waits up to two seconds for a scanner or indexer to let go. That time also counted Shekyl's own write of the new file, so on a slow disk the save could be refused without waiting. The two seconds now start once the new file is written.
