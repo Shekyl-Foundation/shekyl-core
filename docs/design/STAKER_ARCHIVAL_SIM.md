@@ -33,6 +33,17 @@ flat-vs-age-scaled-bond fork (L4)*, the bond-duration + co-location work in §*I
 — bond duration (L9) and co-location (L8)*, the backfill-lag work in §*L10 — the
 backfill-lag model*, and the forward worklist in §*Adjustment ledger* at the end of this doc.
 
+**Scope update, 2026-12-19.** The [input census](ECONOMICS_SIM_INPUTS.md)
+qualifies the population headlines below. Endogenous exits still leave
+a finite pool of potential actors with assigned storage and capital.
+The fixed population, deep cutoff and age gradient affect holder levels,
+shortfalls and returns. Retain them for historical comparisons.
+The bond series now asks for free entry at positive net and the minimum
+and counts at zero, one and two market holders across all pruned shards.
+The provisional flat target is three. Complete trees are additional.
+The linear-credit arithmetic and the sampling order can be tested
+independently of the chosen population.
+
 **Reward arms (2026-11-08).** The default reward is production's: linear
 credited work on its integer operands (§*EUP-3 check half*). Every
 population figure in this document dated before 2026-11-08 was taken on
@@ -3035,6 +3046,10 @@ sync does). Rendezvous is the slowest configuration Tor has. The consequence for
   not change the sim. See ledger item L16.
 
 ## Market coverage sampling for bond sizing
+
+**Scope update, 2026-12-19.** The post-exit sampling correction stands.
+The twelve zero shortfalls below are observations on the 80-actor
+control, with a 2% exit reservation and an assumed operating cost.
 
 **Predictions, 2026-12-16, before the sampling check.** At the same epoch and seed, voluntary exits can only remove committed or serving copies. I expect the mean of post-exit deep shortfalls to equal or exceed the historical pre-exit mean. An immediate forced exit of all market holders should expose a complete deep shortfall and zero bonded actors even if entrants restore seats within that epoch. The windowed peaks should include that instant. The historical L11/L13 midpoint control and the post-exit incident function should reproduce at the same inputs. These are sampling checks on fixed traffic and purses. The bond sweep follows their verification.
 

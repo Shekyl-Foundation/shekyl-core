@@ -11,6 +11,18 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.
+  - Owner: serving lane, [alpha.14 staking plan](design/ALPHA_14_STAKING_PLAN.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §9
+  - Target: pre-genesis (after market personas run on alpha.14)
+
+- **Disclose an unaffordable exit before posting (2026-12-19).** Check the bond against Standard release and drain costs with margin at entry. In #1920 the year-one inherited release alone cost 0.885672 SKL against 0.75, and at year ten 76 of 80 one-floor wallets could not drain.
+  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §11
+  - Target: pre-genesis (market entry)
+
+- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule.
+  - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §11
+  - Target: pre-genesis (market claims)
+
 - **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
   - Target: pre-genesis (before the zone and maximum block weight are fixed)
