@@ -17,7 +17,8 @@ use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding};
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_types::{BlockHash, TxHash};
+use shekyl_types::{BlockCount, BlockHash, TxHash};
+use tokio_util::sync::CancellationToken;
 
 use super::super::test_fixtures::spawn_over;
 use super::super::StakeEngineHandle;
@@ -25,6 +26,9 @@ use super::*;
 use crate::engine::error::PersistenceError;
 use crate::engine::pending::{ReservationId, SnapshotId};
 use crate::engine::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
+use crate::engine::pscan::block_source::{BlockSource, BlockSourceError};
+use crate::engine::pscan::cadence::ScanSchedule;
+use crate::engine::pscan::task::{run_pscan_task, PScanConfig, PScanSlot, PScanStore};
 use crate::engine::stake_persist::PersistedBondTicket;
 use crate::engine::stake_services::Boxed;
 use crate::engine::stake_stage::{StageNow, StageVerb};
@@ -379,6 +383,99 @@ async fn a_stake_is_saved_at_once_and_funded_when_its_shards_are_held() {
     assert_eq!(plan.planned_at, ChainCount::from_raw(TIP + 1));
     assert_eq!(plan.funded_through, BlockHeight::from_raw(TIP));
     assert!(!wallet.gate.foreground_in_flight());
+    stake.shutdown().await;
+}
+
+/// A node whose chain has no block past the reorg depth: a sweep finishes
+/// with nothing to scan.
+struct NothingFinal;
+
+impl BlockSource for NothingFinal {
+    async fn tip_height(&self) -> Result<ChainCount, BlockSourceError> {
+        Ok(ChainCount::from_raw(1))
+    }
+
+    async fn block_at(
+        &self,
+        height: BlockHeight,
+    ) -> Result<Option<shekyl_scanner::ScannableBlock>, BlockSourceError> {
+        panic!("no block is final, and {height:?} was asked for")
+    }
+}
+
+/// A scan file nothing is written to.
+struct NoScanFile;
+
+impl PScanStore for NoScanFile {
+    type Error = std::convert::Infallible;
+
+    async fn load(&self) -> Result<Option<PScanState>, Self::Error> {
+        Ok(None)
+    }
+
+    async fn save(&self, _state: &PScanState) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// One sweep at once, and no other.
+struct OneSweep(bool);
+
+impl ScanSchedule for OneSweep {
+    async fn next_tick(&mut self) {
+        if std::mem::replace(&mut self.0, true) {
+            std::future::pending().await
+        }
+    }
+}
+
+/// A gather that found the staking scan behind looks again as soon as the
+/// scan finishes a sweep, not at its own next look. On two timers of their
+/// own a complete tree's gather can read the scan one block behind every
+/// time.
+///
+/// Red edit: drop `stake.scan_swept()` from the scan loop, or the
+/// `notify_one` from [`ScanSwept`]'s handler.
+#[tokio::test(start_paused = true)]
+async fn a_finished_scan_sweep_wakes_the_gather() {
+    let wallet = Wallet::with_passes([Pass::Fails(DueBlock::Wait(PlanWait::WalletBehind))]);
+    let stake = spawn_over(&[0, 1], &[], None);
+    request(&stake, &wallet).await.expect("saved");
+    until(&stake, "the scan is behind", |p| {
+        p.is_some_and(|p| {
+            p.phase
+                == OpenStakePhase::Gathering {
+                    wait: Some(GatherWait::Blocked(PlanWait::WalletBehind)),
+                }
+        })
+    })
+    .await;
+
+    let behind = tokio::time::Instant::now();
+    let cancel = CancellationToken::new();
+    let scan = tokio::spawn(run_pscan_task(
+        NothingFinal,
+        stake.clone(),
+        NoScanFile,
+        OneSweep(false),
+        PScanConfig {
+            reorg_depth: BlockCount::from_raw(10),
+            batch_blocks: 1,
+        },
+        None,
+        (),
+        cancel.clone(),
+        PScanSlot::new().try_claim().expect("a fresh slot"),
+    ));
+    until_closed(&stake).await;
+    assert_eq!(wallet.steps(), [&["gather"], &FUNDED[..]].concat());
+    assert!(
+        behind.elapsed() < DEFAULT_PSCAN_CADENCE,
+        "funded {:?} after the sweep, on the gather's own timer",
+        behind.elapsed()
+    );
+    cancel.cancel();
+    scan.await.expect("the scan ends");
     stake.shutdown().await;
 }
 
