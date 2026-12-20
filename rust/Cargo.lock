@@ -3042,6 +3042,7 @@ dependencies = [
  "shekyl-transport-layer",
  "shekyl-types",
  "shekyl-wire",
+ "tempfile",
  "tokio",
  "tracing",
 ]
