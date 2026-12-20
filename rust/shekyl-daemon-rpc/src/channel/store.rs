@@ -136,9 +136,10 @@ impl std::fmt::Display for StoreError {
             Self::NotAStore(path, why) => write!(
                 f,
                 "the enrollment store at {} cannot be read ({why}); it was left as it is. To \
-                 start without it, delete that file: the daemon makes a new one, and each \
-                 client must be enrolled again",
-                path.display()
+                 start without it, delete that file, and also {} if there is one (its record was in \
+                 the store): the daemon makes new ones, and each client must be enrolled again",
+                path.display(),
+                path.with_file_name(super::files::CONSOLE_KEY_FILE).display()
             ),
             Self::Db(e) => write!(f, "the enrollment store: {e}"),
             Self::Corrupt => {

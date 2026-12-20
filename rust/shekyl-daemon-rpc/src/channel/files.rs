@@ -247,8 +247,8 @@ mod tests {
         let journal = private_file::staged_path(&path);
         std::fs::write(&creating, b"half a k").unwrap();
         std::fs::write(&journal, b"a journal").unwrap();
-        let key = StaticKeypair::generate().unwrap().to_key_file();
-        create_private(&path, &key).unwrap();
+        let key = StaticKeypair::generate().unwrap();
+        create_private(&path, &key.to_key_file()).unwrap();
         assert!(!creating.exists());
         assert_eq!(std::fs::read(&journal).unwrap(), b"a journal");
         let other = StaticKeypair::generate().unwrap().to_key_file();
@@ -256,7 +256,8 @@ mod tests {
             create_private(&path, &other),
             Err(FileRefused::AlreadyThere(there)) if there == path
         ));
-        assert_eq!(std::fs::read(&path).unwrap(), key[..]);
+        let kept = read_key(&path).unwrap().expect("the key");
+        assert_eq!(kept.public().fingerprint(), key.public().fingerprint());
     }
 
     /// A key left under its creating name as well is read, and that name

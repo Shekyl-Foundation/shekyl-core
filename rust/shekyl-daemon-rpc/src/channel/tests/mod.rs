@@ -938,6 +938,54 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
     );
 }
 
+/// **What a damaged store's refusal says to do gets a service started
+/// again.** The refusal names the store and the console key, whose record
+/// the store holds. Deleting the store alone is not enough: the console key
+/// is then a file with no record, and the start refuses it. Deleting both
+/// is. Red edit: name the store alone in `StoreError::NotAStore`, and the
+/// console key's name is missing from the advice.
+#[test]
+fn following_a_damaged_stores_refusal_starts_a_service_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = ChannelSetup {
+        data_dir: dir.path().to_path_buf(),
+        network: shekyl_network::Network::Regtest,
+        service: true,
+        service_rendezvous: None,
+        instance: shekyl_rpc_rendezvous::Instance::Default,
+    };
+    let refusal = |when: &str| match Channel::open(&setup) {
+        Ok(_) => panic!("{when}: the start was not refused"),
+        Err(refused) => refused.to_string(),
+    };
+    let store = dir.path().join(super::store::STORE_FILE);
+    let console = dir.path().join(super::files::CONSOLE_KEY_FILE);
+    drop(Channel::open(&setup).expect("the first start"));
+    std::fs::write(&store, b"damaged").unwrap();
+
+    let said = refusal("a damaged store");
+    for named in [&store, &console] {
+        assert!(said.contains(&named.display().to_string()), "{said}");
+    }
+
+    std::fs::remove_file(&store).unwrap();
+    let said = refusal("the store deleted alone");
+    assert!(said.contains("has no console key"), "{said}");
+
+    std::fs::remove_file(&store).unwrap();
+    std::fs::remove_file(&console).unwrap();
+    let channel = Channel::open(&setup).expect("both deleted");
+    let key = super::files::read_console_key(&console)
+        .unwrap()
+        .expect("a new console key");
+    assert_eq!(
+        channel
+            .admitted(key.public().fingerprint().as_bytes())
+            .unwrap(),
+        Some(super::Admitted::Console)
+    );
+}
+
 mod handshake_close;
 mod pool;
 mod shard_show;

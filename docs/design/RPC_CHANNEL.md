@@ -2104,8 +2104,10 @@ a demonstrated operator recovery need returns it as a ruled capability.
   the file (`created_file`) removes the `.creating` name and leaves a
   `.new` beside that path untouched. A first start killed at any point leaves
   no file or a complete one. A file at the store's path that is not a store, an empty
-  one included, refuses the start and is left as it is; the refusal names
-  it and says to delete it, after which each client is enrolled again.
+  one included, refuses the start and is left as it is. The refusal says to
+  delete it, and a service's console key with it, whose record it held: a
+  console key with no record refuses the next start. The daemon then makes
+  both anew, and each client is enrolled again.
 - **A service's console leg (RT-O37, ruled 2026-11-15).** A service
   listens on the channel at a leg only its account and an administrator
   can open, as the owner reaches a run-as-me daemon on one only it can
