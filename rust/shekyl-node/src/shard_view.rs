@@ -94,6 +94,7 @@ fn into_refusal(refusal: ViewRefusal) -> ShardViewRefusal {
         ViewRefusal::Unheld { shard_id } => ShardRefusal::Unheld {
             id: shard_id.to_raw(),
         },
+        ViewRefusal::TorDown => ShardRefusal::TorDown,
         ViewRefusal::Unavailable { shard_id, attempts } => {
             let holders: BTreeSet<_> = attempts.iter().map(|attempt| attempt.holder).collect();
             let outcomes = attempts
@@ -134,7 +135,7 @@ fn outcome_of(error: &FetchError) -> AttemptOutcome {
             Stall::ClosedBeforeHead | Stall::Truncated { .. } | Stall::Io(_) => {
                 AttemptOutcome::CutShort
             }
-            Stall::NoRoute => AttemptOutcome::TorDown,
+            Stall::NoRoute(_) => AttemptOutcome::TorDown,
         },
         FetchError::Miss => AttemptOutcome::Missing,
         FetchError::Rejected => AttemptOutcome::Refused,
@@ -236,9 +237,10 @@ mod tests {
         }
     }
 
-    /// The three states a closed shard can be refused in stay three.
+    /// The three states a closed shard can be refused in stay three, and
+    /// this node's own Tor being down is none of them.
     #[test]
-    fn unfinal_unheld_and_failed_are_told_apart() {
+    fn unfinal_unheld_failed_and_tor_down_are_told_apart() {
         let shard_id = ShardId::from_raw(0);
         assert_eq!(
             into_refusal(ViewRefusal::Unfinal {
@@ -259,6 +261,10 @@ mod tests {
         assert_eq!(
             into_refusal(ViewRefusal::Unheld { shard_id }),
             ShardViewRefusal::Shard(ShardRefusal::Unheld { id: 0 })
+        );
+        assert_eq!(
+            into_refusal(ViewRefusal::TorDown),
+            ShardViewRefusal::Shard(ShardRefusal::TorDown)
         );
         // A failure with no attempt behind it is this daemon's defect, not
         // a fact about the shard.

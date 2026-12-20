@@ -488,13 +488,15 @@ impl PFetchClient {
         let host = endpoint.onion_address();
         let credentials = header.socks_credentials();
         let Some(proxy) = self.proxy.now() else {
-            return Err(FetchError::Stall(Stall::NoRoute));
+            return Err(FetchError::Stall(Stall::NoRoute(None)));
         };
         clock.enter(Step::Dial);
         let connect = async {
+            // The proxy is this node's Tor: an address that takes no
+            // connection says nothing about `P`.
             let mut stream = TcpStream::connect(proxy)
                 .await
-                .map_err(|err| FetchError::Stall(Stall::Dial(err.to_string())))?;
+                .map_err(|err| FetchError::Stall(Stall::NoRoute(Some(Arc::new(err)))))?;
             socks_connect(
                 &mut stream,
                 Isolation::Persona(&credentials),

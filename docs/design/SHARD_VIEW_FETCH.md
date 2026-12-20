@@ -205,9 +205,20 @@ operand CEN-J15 admits a join by. `holders` is how many holders were tried
 and `attempts` how many attempts that took: a redial is another attempt on
 the same holder. `outcomes` is one word for each attempt, in dial order,
 joined by commas: `timeout`, `unreachable`, `cut-short`, `tor-down` (this
-node's own), `missing` (404), `refused` (400), `faulted` (503), `unsigned`,
-`malformed`, `bad-countersignature`, `mismatch` (the body is not the `R_k`
-the chain records). The message says the same in plain words.
+node's own, lost while the fetch ran), `missing` (404), `refused` (400),
+`faulted` (503), `unsigned`, `malformed`, `bad-countersignature`, `mismatch` (the body is not the `R_k` the chain
+records). The message says the same in plain words, each way an attempt
+ended once, with how many it ended.
+
+**This node's own Tor down is no state of the shard** (Rick, 2026-12-20).
+A fetch that finds it down before any dial refuses `shard.tor-down`, with no
+parameters, and no attempt is recorded against a holder: not on the wire,
+not in the attempts' log lines. Tor lost while the fetch runs ends it with
+one `tor-down`, the last outcome of its `shard.unavailable`. Neither goes on
+to another holder, whose dial the same Tor would carry. The client reads it
+two ways, the managed Tor having no address or Tor's address taking no
+connection (`Stall::NoRoute`). A holder the proxy answered for and could not
+reach is `unreachable`. `shard.tor-off` is a node configured to run no Tor.
 
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
 The persona's id, its onion address and an attempt's times never cross,
@@ -383,12 +394,13 @@ branch.
 | 2b | the scheduler: `shekyl-archival-fetch-sched` as a real `fetch()` scheduler (holder draw `SF-D10`, `MAX_INFLIGHT = 8`, `SF-D6` outcomes), the view caller folding `SV-D1`/`SV-D4`, the `SV-D5` cache | this round | 2a |
 | 2c | the serve read: `StoreShardProvider` over a `BodyStoreReader` streams the tx-range frame. The writer is `StakeEngine`'s (`WSS-Q1`(a)). Fill (`WSS-Q4`) is not written, so an empty store answers 404 until fill. Erase (`WSS-Q8`) runs when the pin-release gate clears a shard. The reader decrypted (`WSS-Q13` unmet) until 2026-11-02, when the reads moved to the store's owning actor (#1261) | the wallet lane (`WSS-`) | fill `WSS-Q4`, erase `WSS-Q8` |
 | 3 | the method natively in `shekyl-daemon-rpc` (`shard_fetch` since 4.0); C++ deleted (`SV-D3`); `close_height` on the wire — **landed 2026-10-08** over the interim refusing facts (deleted 2026-11-12); the `ViewDesk` adapter in `rust/shekyl-node` — **landed 2026-11-12** (#1344, `SV-D9` lifted) | this round | 2b |
-| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
+| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes; 0.45.0 adds `-29558` `SHARD_NODE_TOR_DOWN` for `shard.tor-down`), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
 
 **What a viewer shows today.** A daemon with a Tor fetches the view, so a
 viewer shows the picture or one of the states below. A daemon with Tor off
 answers `shard.tor-off`, and the viewer shows *not offered by this
-daemon*. A bounded caller turned away while another's flight is out sees
+daemon*. One whose Tor is on and not running answers `shard.tor-down`
+(`-29558`), to retry once it is. A bounded caller turned away while another's flight is out sees
 `-29537`, a transient state to retry.
 
 A fetch against the serve reads the tx-range frame from `P`'s body store
