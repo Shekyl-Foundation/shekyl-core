@@ -117,6 +117,9 @@ shekyl-noise = { path = "../shekyl-noise" }
 # same crate (RPC_CHANNEL.md RT-15, §7.1).
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 redb = { workspace = true }
+# The bytes of a new enrollment store, which `private_file::create_whole`
+# puts in place in one step (DAEMON_REDB_STORE.md DRS-D3d).
+shekyl-store-image = { path = "../shekyl-store-image" }
 # The channel's files are this account's alone, written and checked by the
 # rule the tunnel's and a remote CLI's keys follow too (`private_file`).
 shekyl-os-account = { path = "../shekyl-os-account" }

@@ -577,8 +577,11 @@ mod tests {
     #[test]
     fn one_resolution_enters_both_legs_and_a_cycle_spends_the_bound() {
         let base = tempfile::tempdir().expect("a directory");
-        let safe = base.path().join("safe");
-        let writable = base.path().join("writable");
+        // The walk names resolved directories, and macOS's temporary
+        // directory is under `/var`, a link to `/private/var`.
+        let base = base.path().canonicalize().expect("resolved");
+        let safe = base.join("safe");
+        let writable = base.join("writable");
         std::fs::create_dir(&safe).expect("safe");
         std::fs::create_dir(&writable).expect("writable");
         let target = writable.join("target");

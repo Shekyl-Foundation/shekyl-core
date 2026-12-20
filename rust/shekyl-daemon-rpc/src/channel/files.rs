@@ -14,7 +14,9 @@
 
 use std::path::{Path, PathBuf};
 
-use shekyl_os_account::private_file::{self, CommitError, HeldOpen, PrivateFileError};
+use shekyl_os_account::private_file::{
+    self, Access, CommitError, CreateError, HeldOpen, PrivateFileError,
+};
 use shekyl_rpc_channel::handshake::{KeyFileError, StaticKeypair};
 
 /// The files' names: `shekyl-rpc-rendezvous`'s, which the clients that read
@@ -37,6 +39,9 @@ pub enum FileRefused {
     HeldOpen(HeldOpen),
     /// Its read-only attribute is set, which refused its replace.
     ReadOnly(PathBuf),
+    /// It was to be a new file, and one appeared there first. That one is
+    /// untouched.
+    AlreadyThere(PathBuf),
 }
 
 impl std::fmt::Display for FileRefused {
@@ -51,6 +56,7 @@ impl std::fmt::Display for FileRefused {
             Self::Key(path, e) => write!(f, "{}: {e}", path.display()),
             Self::HeldOpen(held) => held.fmt(f),
             Self::ReadOnly(path) => PrivateFileError::ReadOnly(path.clone()).fmt(f),
+            Self::AlreadyThere(path) => CreateError::Exists(path.clone()).fmt(f),
         }
     }
 }
@@ -71,6 +77,15 @@ impl From<PrivateFileError> for FileRefused {
 impl From<CommitError> for FileRefused {
     fn from(error: CommitError) -> Self {
         PrivateFileError::from(error).into()
+    }
+}
+
+impl From<CreateError> for FileRefused {
+    fn from(error: CreateError) -> Self {
+        match error {
+            CreateError::Exists(path) => Self::AlreadyThere(path),
+            CreateError::Commit(error) => error.into(),
+        }
     }
 }
 
@@ -109,14 +124,46 @@ where
         .map_err(|e| FileRefused::Key(path.to_path_buf(), e))
 }
 
-/// Write `bytes` to a new file at `path`, readable by this account alone,
-/// created that way in one call. Refuses a path that already exists.
+/// Create the file `path` holding `bytes`, readable by this account alone
+/// from the creating call, and whole in one step that never replaces a file
+/// (Rick, 2026-12-19): a start killed at any point leaves no file or a
+/// complete one. The caller holds the data directory's lock. A file already
+/// there is observed with [`read_created_key`] or
+/// [`private_file::created_file`], which removes the creating name beside
+/// it. This function does not.
 ///
 /// # Errors
 ///
-/// [`FileRefused::Io`] when the create or the write fails.
-pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
-    Ok(private_file::write_private(path, bytes)?)
+/// [`FileRefused::AlreadyThere`] when a file is at `path`, which is
+/// untouched; otherwise as [`replace_private`].
+pub fn create_private(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
+    let durability = private_file::create_whole(path, bytes, Access::OwnerOnly)?;
+    note_durability(path, &durability);
+    Ok(())
+}
+
+/// The key [`create_private`] published at `path`, or `None` when there is
+/// no file. The creating name beside a file that is there is removed.
+/// A journal's staged name is not that name.
+///
+/// # Errors
+///
+/// [`FileRefused`], as [`read_key`]. A file that was present and is then
+/// gone is [`FileRefused::Io`].
+pub fn read_created_key(path: &Path) -> Result<Option<StaticKeypair>, FileRefused> {
+    if !private_file::created_file(path)? {
+        return Ok(None);
+    }
+    match read_key(path)? {
+        Some(key) => Ok(Some(key)),
+        None => Err(FileRefused::Io(
+            path.to_path_buf(),
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "the key file was removed while it was being read",
+            ),
+        )),
+    }
 }
 
 /// Replace the file at `path` with `bytes`, readable by this account alone.
@@ -159,31 +206,16 @@ pub fn note_replaced(path: &Path, replaced: &private_file::Replaced) {
     }
 }
 
-/// The enrolled set's store at `path`, made ready for redb: created empty
-/// and owner-only on a first start, in the creating call as a key file is,
-/// and checked before it is opened. The ceilings and the console cell are
-/// what admission trusts, so a store anyone else can read or write is
-/// refused, not repaired.
-///
-/// # Errors
-///
-/// [`FileRefused::Io`] when it cannot be created or read;
-/// [`FileRefused::Exposed`] when another account can read it, it is not
-/// this account's, or it is a link.
-pub fn private_store(path: &Path) -> Result<(), FileRefused> {
-    if existing_private_store(path)? {
-        return Ok(());
-    }
-    write_private(path, &[])?;
-    Ok(private_file::check_private(path)?)
-}
-
 /// The store file at `path` judged without writing: `false` when there is
 /// none (a first start makes it), `true` when it is this account's alone.
+/// The ceilings and the console cell are what admission trusts, so a store
+/// anyone else can read or write is refused, not repaired.
 ///
 /// # Errors
 ///
-/// As [`private_store`], for a file that is there.
+/// [`FileRefused::Io`] when it cannot be read; [`FileRefused::Exposed`]
+/// when another account can read it, it is not this account's, or it is a
+/// link.
 pub fn existing_private_store(path: &Path) -> Result<bool, FileRefused> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => {
@@ -200,6 +232,57 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// A key file is whole or absent: one part-written by a killed start is
+    /// the creating name, which the next create replaces, and a key in place
+    /// is never replaced by a create. A journal's name beside the same path
+    /// is left. Red edit: write through `private_file::write_private`, and
+    /// the part-written creating file stays; remove [`private_file::staged_path`]
+    /// instead, and the journal is the file that disappears.
+    #[test]
+    fn a_key_file_is_created_whole_and_never_replaced() {
+        use shekyl_os_account::private_file::Create;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEY_FILE);
+        let creating = private_file::staged_file::<Create>(&path);
+        let journal = private_file::staged_path(&path);
+        std::fs::write(&creating, b"half a k").unwrap();
+        std::fs::write(&journal, b"a journal").unwrap();
+        let key = StaticKeypair::generate().unwrap();
+        create_private(&path, &key.to_key_file()).unwrap();
+        assert!(!creating.exists());
+        assert_eq!(std::fs::read(&journal).unwrap(), b"a journal");
+        let other = StaticKeypair::generate().unwrap().to_key_file();
+        assert!(matches!(
+            create_private(&path, &other),
+            Err(FileRefused::AlreadyThere(there)) if there == path
+        ));
+        let kept = read_key(&path).unwrap().expect("the key");
+        assert_eq!(kept.public().fingerprint(), key.public().fingerprint());
+    }
+
+    /// A key left under its creating name as well is read, and that name
+    /// goes. The journal name beside it stays. Red edit: read with
+    /// `read_key` instead of `read_created_key`, and the creating name stays.
+    #[test]
+    fn a_key_left_under_both_names_is_read_and_the_journal_stays() {
+        use shekyl_os_account::private_file::Create;
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEY_FILE);
+        let key = StaticKeypair::generate().unwrap();
+        create_private(&path, &key.to_key_file()).unwrap();
+        let creating = private_file::staged_file::<Create>(&path);
+        let journal = private_file::staged_path(&path);
+        std::fs::hard_link(&path, &creating).unwrap();
+        std::fs::write(&journal, b"a journal").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().nlink(), 2);
+        let read = read_created_key(&path).unwrap().expect("the key");
+        assert_eq!(read.public().fingerprint(), key.public().fingerprint());
+        assert!(!creating.exists());
+        assert_eq!(std::fs::metadata(&path).unwrap().nlink(), 1);
+        assert_eq!(std::fs::read(&journal).unwrap(), b"a journal");
+    }
+
     /// A key is written owner-only and reads back to the same identity; a
     /// key file another account can read is refused. Red edit: drop the
     /// mode test in `private`, and the 0640 key is read.
@@ -207,12 +290,12 @@ mod tests {
     fn a_key_file_is_the_accounts_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(KEY_FILE);
-        assert!(read_key(&path).unwrap().is_none());
+        assert!(read_created_key(&path).unwrap().is_none());
         let key = StaticKeypair::generate().unwrap();
-        write_private(&path, &key.to_key_file()).unwrap();
+        create_private(&path, &key.to_key_file()).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        let read = read_key(&path).unwrap().expect("the key");
+        let read = read_created_key(&path).unwrap().expect("the key");
         assert_eq!(read.public().fingerprint(), key.public().fingerprint());
 
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
@@ -224,7 +307,8 @@ mod tests {
     fn a_replacement_is_private_and_whole() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CONSOLE_KEY_FILE);
-        write_private(&path, &StaticKeypair::generate().unwrap().to_key_file()).unwrap();
+        private_file::write_private(&path, &StaticKeypair::generate().unwrap().to_key_file())
+            .unwrap();
         let new = StaticKeypair::generate().unwrap();
         replace_private(&path, &new.to_key_file()).unwrap();
         let read = read_key(&path).unwrap().expect("the new key");
