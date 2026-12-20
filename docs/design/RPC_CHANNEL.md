@@ -740,8 +740,7 @@ of four bounds on who could use it:
 - **Only a bundle holder reaches decapsulation.** mac1 is checked first,
   so a stranger is refused before the static key is used, and the bundle
   goes only to clients that are enrolled (§5).
-- **The budget caps the rate** at about 115 handshakes a second, each one
-  logged.
+- **The budget caps the rate** at about 115 handshakes a second.
 - **The key is hybrid.** Recovering the ML-KEM-768 key alone breaks the
   post-quantum half only. Reading a session or impersonating the daemon
   also takes the X25519 key, which only a quantum computer gives.
@@ -1269,19 +1268,28 @@ log**; the client's message names the possible causes it cannot tell
 apart and points there. End-user wording follows rule 81 (no protocol
 internals); the log may be specific.
 
+A sender can fail a handshake as often as it likes, so four of the lines
+below are limited: a message 1 not accepted, a busy answer, a deadline
+passed, and a request past the ceiling. The first from an address (for the
+last, from a client) is written at once. Later ones within a minute are
+counted, and the next line after that says how many. The node remembers 64
+such places; past them, the rest share one line a minute for each kind
+(`rust/shekyl-daemon-rpc` `channel/repeats.rs`). Over Tor every address is
+the local proxy's.
+
 | Failure | Client can distinguish? | Client says | Daemon log says |
 |---|---|---|---|
-| Client holds a stale or wrong daemon bundle; client is on another network; version mismatch | No — all close after message 1, no reply | "The node at ADDRESS closed the connection before sending its proof. Check daemon-bundle-file, the network, and the channel version against that node. The node's log records which." | Rate-limited, aggregated per source: "unauthenticated channel handshake from IP: the sender does not hold this node's current key, is on another network, or speaks another channel version" |
+| Client holds a stale or wrong daemon bundle; client is on another network; version mismatch | No — all close after message 1, no reply | "The node closed before sending its proof. Check daemon-bundle-file, the network and the channel version against your node." and the address | "unauthenticated channel handshake from IP: the sender does not hold this node's current key, is on another network, or speaks another channel version". One line for every cause: §4.3 lets the log say no more |
 | Client fingerprint not enrolled | Yes — daemon answered, then closed after message 3 | "The node answered but has not enrolled this client. Enroll it on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "refused unenrolled client FINGERPRINT from IP" — the fingerprint is printed so the operator can enroll it |
 | Client fails the post-quantum confirmation (first record does not decrypt) | Yes — closed after message 4 | "The node rejected this client's identity. Its key files may be damaged; regenerate and re-enroll." | **Warning:** "client FINGERPRINT from IP passed classical authentication and failed post-quantum confirmation" — security-significant |
 | Message 2 does not decrypt at the client | Yes | "Something answered at ADDRESS that is not the node in daemon-bundle-file. Do not connect; check the address and obtain the bundle from your node." No retry | Nothing — a daemon with a different key never sends message 2 |
-| Requested grant exceeds the ceiling | Yes — message 4 carries the ceiling, and the client clamps its request to it | "Connected with GRANT; this client is enrolled for at most CEILING." | "client FINGERPRINT requested REQUEST, granted GRANT" |
+| Requested grant exceeds the ceiling | Yes — message 4 carries the ceiling, and the client clamps its request to it | "Connected with GRANT; this client is enrolled for at most CEILING." | "client FINGERPRINT from IP requested REQUEST, granted GRANT" |
 | A call for host-only data or an armed test lever from an enrolled key, whatever its ceiling | Yes | "METHOD is served only on the node's own computer, to its administrator." | — |
 | A request over a resource bound (§6.3) | Yes | "This request asks for N; the node serves at most LIMIT per request." Never truncated | — |
 | A session past its key's cap, `SESSIONS_PER_CLIENT` (§6.3, RT-O37) | Yes — the session's first request is answered `bound.sessions`, then the connection closes | "This client already holds N connections to the node, the most one client may hold." | "refused client FINGERPRINT from IP: it already holds N sessions" |
 | A call outside the connection's grant | Yes | "This connection is not granted METHOD (granted: GRANT)." — never "method not found" | — |
-| Handshake deadline expired | Yes, after one retry with a fresh ephemeral that also ran out (§4.3) | "The node did not complete the handshake in time." | Timeout, with the stage reached |
-| The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | Aggregated: "answered N handshakes busy in the last minute (budget: B a second)" |
+| Handshake deadline expired | Yes, after one retry with a fresh ephemeral that also ran out (§4.3) | "The node did not complete the handshake in time." | "channel handshake from IP not finished in time: this node was waiting for" its first message, its proof (message 3), or its first request |
+| The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | "answered a channel handshake from IP busy: this node's budget of B handshakes a second is spent" |
 | Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — the service is present and both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
 | Starting a run-as-me default daemon while a service default instance is present for its network | Yes — presence | (Daemon, at start, `config.service.present`) "a Shekyl node is already running on this computer as a service for NETWORK (STATE); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`". Refuses to start, exit 2 | Same line |
 | The service says it serves no client now (starting, stopping, or on Windows another state but stopped and running) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service and is starting. Try again shortly." (or stopping, or not serving clients). The client tries nothing else | — |

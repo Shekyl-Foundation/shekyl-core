@@ -18,8 +18,8 @@ pub enum ChannelFault {
     },
     /// The node closed the connection after message 1 without answering:
     /// it does not hold this client's copy of its key, is on another
-    /// network, or speaks another channel version. The node's log says
-    /// which.
+    /// network, or speaks another channel version. The node's log has a
+    /// line for it, which names the same causes and not which it was.
     NotRecognised {
         /// The leg.
         at: String,
