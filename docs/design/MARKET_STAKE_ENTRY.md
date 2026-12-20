@@ -650,7 +650,12 @@ together with SL-D13's retired codes.
   holders, two fetches each (no redial after a stall), 720 seconds a fetch,
   so 48 minutes. The delivery is the 10 minutes a holder is given to send
   the same body. The 58 minutes stay inside the channel's one-hour idle
-  (`RPC_CHANNEL.md` §6.3), and a test holds them there. A handoff never
+  (`RPC_CHANNEL.md` §6.3), and a test holds them there. That idle counts
+  from the last record the wallet's session received. A handoff sent on a
+  session that had already been quiet for a while can therefore be cut off
+  before the 58 minutes are up; the node drops the fetch, the plan waits as
+  for a node it could not reach, and its next pass asks again (ruled
+  2026-12-20; `RPC_CHANNEL.md` §6.3 says when). A handoff never
   queues for a fetch slot. One of the lane's two is reserved for it, so no
   view can keep it waiting, and with another handoff running it is refused
   `bound.shard`, and the plan asks again. A wallet that gives up on the

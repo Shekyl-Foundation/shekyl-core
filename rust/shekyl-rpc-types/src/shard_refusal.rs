@@ -41,7 +41,10 @@ const DELIVERY_SECS: u64 = 600;
 /// fetch budget for one shard, so a caller never gives up on a fetch the
 /// daemon is still allowed to finish, and then the reply's delivery. That is
 /// 48 minutes and 10, inside the hour after which a channel with no record
-/// on it closes (`shekyl_rpc_stream::RECORD_IDLE`).
+/// on it closes (`shekyl_rpc_stream::RECORD_IDLE`). That hour counts from
+/// the last record the session received, so a handoff sent on a session
+/// already quiet can be cut off sooner, and is then asked for again
+/// (`RPC_CHANNEL.md` §6.3).
 ///
 /// The figures are the node's `VIEW_BUDGET` and the fetch client's
 /// `Timeouts::DEFAULT`, which this crate may not reach

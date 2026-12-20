@@ -85,8 +85,9 @@ pub const WRITE_STALL: Duration = Duration::from_secs(4);
 /// channel connections and a client pool's sessions (`RPC_CHANNEL.md`
 /// §6.3, ruled 2026-11-15). An hour is long enough that a session is not
 /// closed and opened again through a new handshake. A client waiting for an
-/// answer waits under it too, so no call may be one whose node can take
-/// this long to begin its answer. The plaintext listeners do not use this:
+/// answer waits under it too, counted from the last record received and
+/// not from its question, so no call may be one whose node can take this
+/// long to begin its answer. The plaintext listeners do not use this:
 /// their idle is the 4-second header timer.
 pub const RECORD_IDLE: Duration = Duration::from_secs(60 * 60);
 

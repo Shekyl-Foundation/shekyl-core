@@ -1752,8 +1752,18 @@ full-access authority.
   `shard_show`, is 58 minutes (`SHARD_SHOW_WAIT`), and a test holds it
   below `RECORD_IDLE`. The idle counts from the last record this end
   received, not from the question. The wallet asks for a `shard_show` right
-  after the node's answer that the shard is archived, so its wait starts
-  with the idle.
+  after the node's answer that the shard is archived, and its pool lends
+  the session used last, so the wait usually starts with the idle.
+  **A handoff on a session that was already quiet can be cut off before
+  `SHARD_SHOW_WAIT`** (ruled 2026-12-20: documented, and the timer is not
+  changed for it). It needs another of the wallet's calls to take the
+  session used last, so that the handoff goes out on the pool's kept
+  session, the only one that can have been quiet for long: an extra closes
+  after 30 seconds. The client's end then closes once that session's quiet
+  before the question and the handoff's wait together reach the hour. The
+  node hears the close and drops the fetch, the wallet's plan records that
+  its node could not be reached, and its next pass asks again, on
+  another session. The same-machine leg has no record stream and no such idle.
   *Tried and withdrawn: no idle while an answer is owed* (`ffacc9c28`,
   withdrawn 2026-12-20). The client's end ran no idle from its question to
   the first record of the answer, so that a `shard_show` could outlast the
@@ -2915,7 +2925,7 @@ each other row says why the device does not enter it.
 | `MESSAGE1_DEADLINE` | 4 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to message 1 (1,803.4 ms), rounded up. It is also the plaintext listeners' header read, the tunnel's request-body read, and the stall of a record already started on a channel session: the record stream does not depend on the handshake (RT-O19), so each caller hands it this bound |
 | `HANDSHAKE_DEADLINE` | 11 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to the first record (5,231.9 ms), rounded up |
 | `WRITE_STALL` | 4 s | `shekyl-rpc-stream` | No device measurement: it runs only while the transport takes no bytes, and a byte taken starts it again, so it times the peer and the path, never the node's work |
-| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. It also bounds a client's wait for an answer, so the longest call's own bound, `SHARD_SHOW_WAIT`, stays below it. What an idle session holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
+| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. It also bounds a client's wait for an answer, counted from the last record received, so the longest call's own bound, `SHARD_SHOW_WAIT`, stays below it; a call sent on a session already quiet has less (§6.3). What an idle session holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
 | `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measures the pool under load (§8) |
 | `KEEPALIVE_IDLE`, `KEEPALIVE_INTERVAL`, `KEEPALIVE_PROBES`, and `DEAD_PATH` from them | 60 s, 10 s, 3; 90 s | `shekyl-rpc-transport` (`channel`) | No device measurement: the kernel answers a probe whatever the node is doing, and a peer that answers keeps its session however long its own answer takes. The lengths decide only how soon a dead path's place is given back. The plaintext HTTP client takes `KEEPALIVE_IDLE` as its keepalive idle |
 | `POOLED_CONNECTION_IDLE` | 60 s | `shekyl-rpc-transport` (HTTP client) | No device measurement: an idle pooled connection does no work, and a node's plaintext listeners close each connection once they have answered, so against a node the pool holds none |
