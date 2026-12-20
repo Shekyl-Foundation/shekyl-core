@@ -677,7 +677,14 @@ start_spread_ms = 50
             }
         );
         assert_eq!(plan.steps[1].event.as_deref(), Some("first-two-in-spend"));
-        assert_eq!(plan.steps[6].action, Action::Reorg { depth: 2 });
+        assert_eq!(
+            plan.steps[2].action,
+            Action::Fund {
+                persona: 0,
+                shards: Some(vec![0])
+            }
+        );
+        assert_eq!(plan.steps[7].action, Action::Reorg { depth: 2 });
         let written = PLAN.replace("\"settled\"", "20");
         let plan = Plan::parse(&written).expect("a written length parses");
         assert_eq!(
