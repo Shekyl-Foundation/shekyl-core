@@ -374,8 +374,8 @@ The bond is collateral, and the pay is for archiving.
 - a named list;
 - offered storage, converted to shards at `archival_shard_length_bytes`
   and filled by SL-D9's draw;
-- an amount: the most shards the amount covers after the bond and the
-  post fee. The padding is drawn on top, and whatever is left stays with
+- an amount: the most shards the amount covers after the bond and its
+  three fees. The padding is drawn on top, and whatever is left stays with
   the persona as fee money.
 
 **Price.** The requirement comes from consensus (`stake_requirement`,
@@ -383,8 +383,13 @@ The bond is collateral, and the pay is for archiving.
 change flows through unchanged. The FOLLOWUPS row's "sized for the whole
 assigned set" closes on this.
 
-**Funding.** The bond, the padding and the post fee, with no separate
-reserve (SL-D13).
+**Funding.** The bond, the padding and three fees at today's rate: the
+post's, the release's and the collect's (Rick, 2026-12-19). The persona is
+the only payer of all three, and nothing adds money to it later, so a fee
+the stake does not carry can strand the bond. On a young chain each fee is
+more than one shard's bond. Nothing is held back on their account once the
+persona is funded (SL-D13), and what they do not use comes back with the
+bond.
 
 **Shortfall.** Refused with the requirement and the shortfall named, as
 `-29546` does today.
@@ -395,7 +400,7 @@ all three ways in:
 - the storage committed, in shards and gigabytes;
 - the bond locked, and that it returns only after release plus the
   cooldown;
-- the post fee, and the padding's range;
+- the three fees, and the padding's range;
 - the duty: stay online and serve over Tor, and the slash rule;
 - the profit to expect per epoch, or "not known yet".
 
@@ -801,9 +806,9 @@ limited waits start at that block (`engine/bond_plan.rs`).
   the membership proof.
 - Three things follow. SL-D13 sends a claim only when its reward covers
   its fee, so the higher tier makes a small reward wait longer. SL-D10's
-  disclosure quotes the post fee at this tier. And what a stake must
-  carry (`stake_requirement`) includes the post's and the release's fees
-  at this tier. On a young chain those fees are several times the market
+  disclosure quotes the three fees at this tier. And what a stake must
+  carry (`stake_requirement`) includes the post's, the release's and the
+  collect's fees at this tier. On a young chain those fees are several times the market
   bond: at the neutral genesis rate a release's fee is about 4 SKL beside
   a 0.75 SKL bond. The rate falls as the block reward does.
 

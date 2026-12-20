@@ -69,9 +69,11 @@ pub(super) fn lines(quote: &StakeQuoteResult) -> Vec<String> {
             days_of(quote.cooldown_blocks)
         ),
         format!(
-            "Fees: {} SKL to post the bond and {} SKL to release it later, at today's rate.",
+            "Fees: {} SKL to post the bond, then {} SKL to release it and {} SKL to collect \
+             it when you stop, at today's rate.",
             money(&quote.post_fee),
-            money(&quote.release_fee)
+            money(&quote.release_fee),
+            money(&quote.collect_fee)
         ),
         format!(
             "Sent: {} SKL once those shards are on this computer, plus a privacy amount \
@@ -142,6 +144,7 @@ mod tests {
                 "bond_total": "1500000000",
                 "post_fee": "20000000",
                 "release_fee": "30000000",
+                "collect_fee": "25000000",
                 "amount": "1600000000",
                 "padding_min": "1",
                 "padding_max": "749999999",
@@ -160,7 +163,8 @@ mod tests {
             "2 shards: 3 8",
             "1.500000000 SKL is locked",
             "after you release the stake and a cooldown of 20000 blocks (about 28 days)",
-            "0.020000000 SKL to post the bond and 0.030000000 SKL to release it",
+            "0.020000000 SKL to post the bond, then 0.030000000 SKL to release it and \
+             0.025000000 SKL to collect it",
             "Storage: 0.006 GB for as long as you stake",
             "1.600000000 SKL once those shards are on this computer, plus a privacy amount \
              between 0.000000001 and 0.749999999 SKL",

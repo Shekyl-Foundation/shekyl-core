@@ -369,7 +369,7 @@ fn storage_takes_the_shards_it_holds() {
     }
 }
 
-/// An amount takes the most shards it covers after the bond and both fees.
+/// An amount takes the most shards it covers after the bond and its fees.
 /// What is left under one more shard's cost stays with the stake; when the
 /// shards run out first, only what they need is funded (SL-D10). Red edit:
 /// price a complete tree, and an amount for three shards is refused.

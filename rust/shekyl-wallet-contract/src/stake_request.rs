@@ -144,6 +144,9 @@ pub struct StakeQuoteResult {
     /// The fee of releasing it, at today's rate, carried so the stake can
     /// end.
     pub release_fee: AtomicUnitsString,
+    /// The fee of collecting the released bond, at today's rate, carried so
+    /// the bond can come back.
+    pub collect_fee: AtomicUnitsString,
     /// What is sent to fund the stake, before the padding and the network fee
     /// of the send itself.
     pub amount: AtomicUnitsString,
@@ -188,6 +191,7 @@ impl From<StakeQuote> for StakeQuoteResult {
             bond_total: quote.bond_total.into(),
             post_fee: quote.post_fee.into(),
             release_fee: quote.release_fee.into(),
+            collect_fee: quote.collect_fee.into(),
             amount: quote.amount.into(),
             padding_min: quote.padding_min.into(),
             padding_max: quote.padding_max.into(),

@@ -560,7 +560,7 @@ wallet_rpc_error_codes! {
     /// arrive (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
     StakeFundsReturning = -29545 => "STAKE_FUNDS_RETURNING",
     /// `stake`: the amount cannot bond — it is below the cheapest bond
-    /// plus its post's fee and the exit's fee at today's network fee
+    /// plus the fees of its post, its exit and the collect at today's rate
     /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). Local; nothing was built.
     StakeAmountCannotBond = -29546 => "STAKE_AMOUNT_CANNOT_BOND",
     /// `get_shard_view`, and `stake` or `stake_quote` for a shard the
@@ -1616,8 +1616,8 @@ pub enum WalletRpcError {
         shekyl_units::AtomicUnits::from_raw(*shortfall).to_skl_string()
     )]
     StakeAmountCannotBond {
-        /// The cheapest bond, its post's fee and the exit's fee at today's
-        /// fee, atomic units.
+        /// The cheapest bond and the fees of its post, its exit and the
+        /// collect at today's rate, atomic units.
         required: u64,
         /// How far the amount falls short of `required`, atomic units.
         shortfall: u64,
@@ -3377,7 +3377,7 @@ impl From<StakeError> for WalletRpcError {
         match error {
             E::BondInFlight => WalletRpcError::StakeInFlight,
             E::EndedStakeReturning => WalletRpcError::StakeFundsReturning,
-            // The amount cannot pay the cheapest bond and its two fees:
+            // The amount cannot pay the cheapest bond and its three fees:
             // `-29546`, which names the shortfall (§3.7).
             E::AmountCannotBond { amount, required } => WalletRpcError::StakeAmountCannotBond {
                 required,

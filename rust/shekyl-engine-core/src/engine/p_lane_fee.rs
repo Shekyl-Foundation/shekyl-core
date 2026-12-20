@@ -362,19 +362,24 @@ pub(crate) struct StakeRequirement {
     pub(crate) post_fee: AtomicUnits,
     /// The exit's fee.
     pub(crate) exit_fee: AtomicUnits,
+    /// The fee of collecting the released bond.
+    pub(crate) collect_fee: AtomicUnits,
     total: AtomicUnits,
 }
 
 impl StakeRequirement {
-    /// The bond and both fees.
+    /// The bond and the three fees.
     pub(crate) const fn total(&self) -> AtomicUnits {
         self.total
     }
 }
 
-/// The [`StakeRequirement`] of `holdings`: the bond it will post, its post's
-/// fee and the exit's fee, both at today's rate on their own weight at
-/// `layers`.
+/// The [`StakeRequirement`] of `holdings`: the bond it will post, and the fees
+/// of its post, its exit and the collect that follows, each at today's rate on
+/// its own weight at `layers`.
+///
+/// The persona pays all three and nothing adds money to it later, so a fee the
+/// stake does not carry can strand the bond.
 ///
 /// - **The bond** is `holdings`' own ([`bond_floor()`]), so a bond-sizing change
 ///   in consensus flows through unchanged. Each posture is checked against its
@@ -384,6 +389,9 @@ impl StakeRequirement {
 /// - **The exit** is a `Release` of that bond. It sweeps every eligible `P`
 ///   record, and after the post those are the post's outputs, all change to
 ///   `P`, so it spends as many funding inputs as the post has outputs.
+/// - **The collect** is the drain that empties the persona after the exit. It
+///   spends the exit's outputs. Rewards add an input each, and the wallet
+///   claims one only when it is worth more than it costs.
 ///
 /// # Errors
 ///
@@ -405,15 +413,21 @@ pub(crate) fn stake_requirement(
     let exit = PLaneShape::new(PLaneLeg::exit(bond), exit_funding, layers)
         .price(estimates)
         .map_err(BondPostFeeError::Fee)?;
+    let collect_funding = InputCount::clamped(PLaneLeg::exit(bond).outputs().get());
+    let collect = PLaneShape::new(PLaneLeg::Drain, collect_funding, layers)
+        .price(estimates)
+        .map_err(BondPostFeeError::Fee)?;
     let bond = AtomicUnits::from_raw(bond);
     let total = bond
         .checked_add(post.fee())
         .and_then(|sum| sum.checked_add(exit.fee()))
+        .and_then(|sum| sum.checked_add(collect.fee()))
         .ok_or_else(|| BondPostFeeError::Fee(fee_does_not_fit()))?;
     Ok(StakeRequirement {
         bond,
         post_fee: post.fee(),
         exit_fee: exit.fee(),
+        collect_fee: collect.fee(),
         total,
     })
 }

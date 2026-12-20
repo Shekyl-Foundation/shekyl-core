@@ -5123,16 +5123,17 @@ enum FixtureStake {
     /// market.
     Stake,
     /// A **market** bond (`ShardSetCompact`), the shape the emission-claim e2e
-    /// earns from, asked for with an amount (`MARKET_STAKE_ENTRY.md`
-    /// SL-D10). `holdings` is what the request must come to: the shards it
-    /// names, or every priced shard its amount covers.
+    /// earns from, asked for one of the three ways a user can
+    /// (`MARKET_STAKE_ENTRY.md` SL-D10). `holdings` is what the request must
+    /// come to: the shards it names, or every priced shard its storage or its
+    /// amount covers.
     ///
     /// [`Engine::stake_entry`] does not branch on the way. It calls
     /// [`Engine::prepare_stake`], and that call is where the way is read.
-    /// The live walks drive the entry with a named list, which is the way
-    /// that sends the persona the fixture's whole amount: the two ways that
-    /// draw send what the drawn set needs once no further shard is left.
-    /// Storage is read live by the unstake walk's quote.
+    /// The live walks drive the entry with a named list, which sends the
+    /// persona the fixture's whole amount, and with storage, which sends
+    /// only what the bond needs: the unstake walk shows that this is enough
+    /// to bring the bond home.
     /// A funding already on the chain ([`PersonaFunding::OnChain`]) cannot
     /// take the entry: the entry would build a second funding, so that
     /// fixture calls `prepare_stake` itself. The body-fill walk is that
@@ -5149,6 +5150,8 @@ enum FixtureStake {
 enum MarketWay {
     /// The shards by id, with the fixture's amount on them.
     Named,
+    /// Storage for as many shards as `holdings` names, and no amount.
+    Storage,
     /// The fixture's amount, for as many shards as it covers.
     Amount,
 }
@@ -5164,9 +5167,25 @@ impl FixtureStake {
                     shard_ids: holdings.shard_ids.as_slice().to_vec(),
                     amount: Some(amount),
                 },
+                MarketWay::Storage => ShardChoice::Storage {
+                    bytes: shekyl_types::archival::SHARD_LENGTH.to_raw()
+                        * holdings.shard_ids.as_slice().len() as u64,
+                },
                 MarketWay::Amount => ShardChoice::Amount(amount),
             }),
         }
+    }
+
+    /// Whether the request carries the amount, so one that is too small is
+    /// refused for it.
+    fn carries_an_amount(&self) -> bool {
+        !matches!(
+            self,
+            Self::Market {
+                way: MarketWay::Storage,
+                ..
+            }
+        )
     }
 }
 
@@ -5381,26 +5400,28 @@ async fn plan_persona_stake(
             // that cannot bond is refused before anything is built, naming
             // what a bond and its fees need, and the fixture's amount
             // clears it.
-            let too_little = stake_entry.request(AtomicUnits::from_raw(1));
-            match super::Engine::stake_entry(arc.clone(), slot_raw, too_little).await {
-                Err(StakeError::AmountCannotBond {
-                    amount: refused_amount,
-                    required,
-                }) => {
-                    assert_eq!(refused_amount, 1);
-                    assert!(
-                        required > floor,
-                        "the requirement carries the bond and its fees"
-                    );
-                    assert!(
-                        amount.to_raw() >= required,
-                        "the fixture stakes at least what a bond needs"
-                    );
+            if stake_entry.carries_an_amount() {
+                let too_little = stake_entry.request(AtomicUnits::from_raw(1));
+                match super::Engine::stake_entry(arc.clone(), slot_raw, too_little).await {
+                    Err(StakeError::AmountCannotBond {
+                        amount: refused_amount,
+                        required,
+                    }) => {
+                        assert_eq!(refused_amount, 1);
+                        assert!(
+                            required > floor,
+                            "the requirement carries the bond and its fees"
+                        );
+                        assert!(
+                            amount.to_raw() >= required,
+                            "the fixture stakes at least what a bond needs"
+                        );
+                    }
+                    other => daemon.panic_with_log(
+                        "the bond gate refuses one atomic unit",
+                        format!("{other:?}"),
+                    ),
                 }
-                other => daemon.panic_with_log(
-                    "the bond gate refuses one atomic unit",
-                    format!("{other:?}"),
-                ),
             }
             let outcome = match super::Engine::stake_entry(
                 arc.clone(),
@@ -7875,8 +7896,8 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         seb: SEB,
         reorg_cap: 2,
     };
-    /// Cushion above `floor + bond fee` (the PR-B walk's shape): becomes the
-    /// bond's `BondPostChange` output, which the exit sweeps.
+    /// What the principal holds beyond its own needs. A storage stake names
+    /// no amount, so none of this reaches the persona.
     const FUNDING_CUSHION: u64 = 12_000_000_000;
 
     // Arm the levered schedule BEFORE any wallet-side epoch arithmetic (the
@@ -7942,15 +7963,19 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     assert_eq!(offered.bond_total.to_raw(), expected_bonded);
     assert_eq!(
         offered.amount.to_raw(),
-        expected_bonded + offered.post_fee.to_raw() + offered.release_fee.to_raw(),
-        "storage sends the bond and the two fees the quote names"
+        expected_bonded
+            + offered.post_fee.to_raw()
+            + offered.release_fee.to_raw()
+            + offered.collect_fee.to_raw(),
+        "storage sends the bond and the three fees the quote names"
     );
     assert_eq!(offered.admissible_at, None, "the shard has its price");
     eprintln!(
-        "one shard of storage: bond {}, post fee {}, release fee {}",
+        "one shard of storage: bond {}, post fee {}, release fee {}, collect fee {}",
         offered.bond_total.to_raw(),
         offered.post_fee.to_raw(),
-        offered.release_fee.to_raw()
+        offered.release_fee.to_raw(),
+        offered.collect_fee.to_raw()
     );
     let fixture = stake_persona_to_confirmed_bond(
         &daemon,
@@ -7959,11 +7984,13 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         PersonaFunding::Live {
             cushion: FUNDING_CUSHION,
         },
-        // By name, so the cushion reaches the persona: the collect pays its
-        // fee from what the persona holds, and on this chain one shard's
-        // bond is worth less than that fee.
+        // By storage, so the persona gets the bond, its three fees and the
+        // padding, and nothing more. On this chain one shard's bond is worth
+        // less than the collect's fee, so the collect below succeeds only
+        // because the stake carried that fee. Red edit: leave it out of
+        // `stake_requirement`, and the collect answers `DustRemainder`.
         FixtureStake::Market {
-            way: MarketWay::Named,
+            way: MarketWay::Storage,
             holdings: market_holdings,
         },
         Some(wallet),
