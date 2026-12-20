@@ -1032,7 +1032,7 @@ async fn every_incomplete_exchange_is_a_stall_that_retries_the_same_p() {
 }
 
 #[tokio::test]
-async fn a_proxy_that_is_not_listening_is_a_dial_stall() {
+async fn a_proxy_that_is_not_listening_is_this_nodes_own_tor() {
     let keys = keys();
     // Bind and drop: the port is now closed.
     let closed = {
@@ -1043,7 +1043,7 @@ async fn a_proxy_that_is_not_listening_is_a_dial_stall() {
     let out = client
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await;
-    assert!(matches!(stall(out), Stall::Dial(_)));
+    assert!(matches!(stall(out), Stall::NoRoute(Some(_))));
 }
 
 /// Each step's time is reported whichever way the fetch ended: a step it
