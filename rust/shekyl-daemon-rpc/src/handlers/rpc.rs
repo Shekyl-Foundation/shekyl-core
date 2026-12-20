@@ -170,10 +170,10 @@ async fn answer(
         return refused(id, error);
     }
     note_admitted(authority, row);
-    // Said before the method's first wait, so a submission that has started
-    // is never dropped by a hang-up.
-    let _running = caller.watch.map(|watch| watch.begin(row.on_hang_up));
-    match dispatch(state, authority, caller, called, params).await {
+    // Held across the call, so a hang-up sees this method's mark. Dropping
+    // it tells the connection the call is done.
+    let running = caller.watch.map(|watch| watch.begin(row.on_hang_up));
+    let response = match dispatch(state, authority, caller, called, params).await {
         Ok(result) => JsonRpcResponse::success(id, result),
         Err(Failure::Error(error)) => {
             if matches!(error.class, ErrorClass::Internal | ErrorClass::StoreFault) {
@@ -185,7 +185,9 @@ async fn answer(
             let (class, message, data) = fault.into_parts();
             JsonRpcResponse::error_with_data(id, class.code(), message, Some(data))
         }
-    }
+    };
+    drop(running);
+    response
 }
 
 /// The envelope's three parts, strictly (RW-Q2), or the refusal with the
@@ -654,6 +656,9 @@ async fn dispatch(
         Id::DevBlockGenerate => {
             let req = request::<wire::DevBlockGenerate>(params)?;
             let armed = admit_armed(called.row(), authority.armed_switch())?;
+            // The connection's watch, or one nobody stops when the call has
+            // no connection. The listener stops the connection's.
+            let stopping = watch.cloned().unwrap_or_default();
             framed(
                 crate::mining_methods::dev_block_generate(
                     &state.handles.mining,
@@ -661,12 +666,7 @@ async fn dispatch(
                     state.handles.chain.as_chain_facts(),
                     armed,
                     req,
-                    async {
-                        match watch {
-                            Some(watch) => watch.stopping().await,
-                            None => std::future::pending().await,
-                        }
-                    },
+                    &stopping,
                 )
                 .await?,
             )

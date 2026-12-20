@@ -63,7 +63,6 @@ struct Watched {
 impl CallWatch {
     /// A call of this kind runs on the connection until the value returned
     /// is dropped.
-    #[must_use]
     pub(crate) fn begin(&self, on_hang_up: OnHangUp) -> RunningCall {
         self.update(|watched| watched.running = Some(on_hang_up));
         RunningCall(self.clone())
@@ -115,6 +114,10 @@ impl CallWatch {
 }
 
 /// A call in progress on a connection. Dropped when the call is done.
+///
+/// Hold it until the answer is built. Dropping it at the `let` tells the
+/// connection the call has already finished.
+#[must_use = "hold this until the call is done; dropping it ends the watch"]
 #[derive(Debug)]
 pub(crate) struct RunningCall(CallWatch);
 
