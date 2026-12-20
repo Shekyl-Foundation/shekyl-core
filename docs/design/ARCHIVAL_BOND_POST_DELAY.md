@@ -515,15 +515,17 @@ refuses the amount before anything is built.
   which skews the cover distribution; the cover design already guards
   against that.
 - **The amount required** is the bond on the holdings the request names,
-  the bond post's fee at today's standard rate, and the exit fee
-  (`stake_requirement`). The bond is consensus's (`bond_floor_of`): one
-  floor a shard for a market set, so it grows with the set, and the post's
-  fee grows with its shard list. The post spends the
-  one output the funding creates. The post splits its change across the
+  and the fees of the bond post, the exit and the collect at today's
+  standard rate (`stake_requirement`). The bond is consensus's
+  (`bond_floor_of`): one floor a shard for a market set, so it grows with
+  the set, and the post's fee grows with its shard list. The post spends
+  the one output the funding creates. The post splits its change across the
   consensus minimum of outputs, and the exit sweeps every eligible record,
   so the exit is a `Release` of that bond beside the post's change outputs
-  as its funding inputs. Both fees are the lane's fee on each
-  transaction's own weight at today's tree depth.
+  as its funding inputs. The collect then sweeps the exit's own outputs
+  (its fee added by Rick, 2026-12-19: the persona pays it, and nothing else
+  could). Each fee is the lane's fee on the transaction's own weight at
+  today's tree depth.
 - **A persona is funded once,** so the gate is sized for the whole set the
   request chose ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
   `SL-D10`).

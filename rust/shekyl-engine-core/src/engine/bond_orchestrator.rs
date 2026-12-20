@@ -342,9 +342,9 @@ pub enum StakeError {
         /// The monotone cursor in the wallet's current state.
         expected: u32,
     },
-    /// `amount` cannot bond: it is below the cheapest bond plus its post's
-    /// fee and the exit's fee at today's rate (`ARCHIVAL_BOND_POST_DELAY.md`
-    /// §3.7). A persona funded below that never bonds, and its owner pays
+    /// `amount` cannot bond: it is below the cheapest bond plus the fees of
+    /// its post, its exit and the collect at today's rate
+    /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). A persona funded below that never bonds, and its owner pays
     /// for the funding and then for the drain. Nothing was built.
     #[error(
         "stake amount {amount} cannot bond: a bond and its fees need {required} at today's \
@@ -354,7 +354,7 @@ pub enum StakeError {
     AmountCannotBond {
         /// The amount the caller asked to stake.
         amount: u64,
-        /// The cheapest bond, its post's fee and the exit's fee.
+        /// The cheapest bond and the fees of its post, its exit and the collect.
         required: u64,
     },
     /// The OS entropy source failed the pre-draw probe for the funding's

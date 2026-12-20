@@ -2590,6 +2590,7 @@ components:
         - bond_total
         - post_fee
         - release_fee
+        - collect_fee
         - amount
         - padding_min
         - padding_max
@@ -2619,6 +2620,11 @@ components:
         release_fee:
           type: string
           description: The release's fee at today's rate, carried so the stake can end.
+        collect_fee:
+          type: string
+          description: >
+            The fee of collecting the released bond at today's rate, carried
+            so the bond can come back.
         amount:
           type: string
           description: What is sent to fund the stake, before the padding and the send's own fee.
@@ -2698,8 +2704,8 @@ components:
             most shards it covers; what is left, less than one more shard
             costs, stays in the staking balance for fees, and when the chain
             has fewer shards than it covers, only what they need is sent.
-            Below the bond plus its post's fee and the exit's fee at today's
-            network fee, for the shards named or for one shard, the call
+            Below the bond plus the fees of posting, releasing and collecting
+            it at today's rate, for the shards named or for one shard, the call
             refuses -29546 and builds nothing. The
             test reads `amount` alone, never the padding
             (ARCHIVAL_BOND_POST_DELAY.md §3.7), and it is not a guarantee:

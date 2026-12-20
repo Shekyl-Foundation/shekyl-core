@@ -51,6 +51,9 @@ pub struct StakeQuote {
     pub post_fee: AtomicUnits,
     /// The release's fee at today's rate, carried so the stake can end.
     pub release_fee: AtomicUnits,
+    /// The fee of collecting the released bond at today's rate, carried so the
+    /// bond can come back.
+    pub collect_fee: AtomicUnits,
     /// What is sent to fund the stake, before the padding.
     pub amount: AtomicUnits,
     /// The least padding that can be added to [`Self::amount`].
@@ -99,6 +102,7 @@ impl StakeQuote {
             bond_total: chosen.requirement.bond,
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
+            collect_fee: chosen.requirement.collect_fee,
             amount: chosen.amount,
             padding_min: AtomicUnits::from_raw(cover.least),
             padding_max: AtomicUnits::from_raw(cover.most),

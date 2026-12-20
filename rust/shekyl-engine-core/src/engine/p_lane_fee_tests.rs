@@ -86,11 +86,12 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
 /// the `Release`, each the lane's own-weight fee at that rate and depth. The
 /// post splits its change across the consensus minimum of outputs
 /// (`AssembleBond`'s `amounts`), and the exit sweeps every eligible record,
-/// so the exit spends that many funding inputs. Bites against a term being
+/// so the exit spends that many funding inputs. The collect then sweeps the
+/// exit's own outputs (Rick, 2026-12-19). Bites against a term being
 /// dropped, any holdings being priced as a complete tree (SL-D10), or the
 /// exit being priced over one funding input (Bugbot, #1570).
 #[test]
-fn a_stake_must_carry_its_own_bond_and_both_fees() {
+fn a_stake_must_carry_its_own_bond_and_all_three_fees() {
     use super::{stake_requirement, PLaneLeg, PLaneShape};
     use crate::engine::tx_fee_model::{InputCount, ProofLayers};
 
@@ -105,6 +106,7 @@ fn a_stake_must_carry_its_own_bond_and_both_fees() {
     };
     let one = InputCount::clamped(1);
     let post_change = InputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
+    let exit_change = InputCount::clamped(shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS);
     let fee = |leg: PLaneLeg, funding: InputCount, layers: ProofLayers| {
         PLaneShape::new(leg, funding, layers)
             .price(estimates)
@@ -131,8 +133,16 @@ fn a_stake_must_carry_its_own_bond_and_both_fees() {
                 "depth {depth}"
             );
             assert_eq!(
+                required.collect_fee,
+                fee(PLaneLeg::Drain, exit_change, layers),
+                "depth {depth}"
+            );
+            assert_eq!(
                 required.total().to_raw(),
-                floor + required.post_fee.to_raw() + required.exit_fee.to_raw(),
+                floor
+                    + required.post_fee.to_raw()
+                    + required.exit_fee.to_raw()
+                    + required.collect_fee.to_raw(),
                 "depth {depth}"
             );
             assert!(
