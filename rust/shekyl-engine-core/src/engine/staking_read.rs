@@ -710,6 +710,23 @@ mod tests {
         );
     }
 
+    /// A complete tree locks its own bond, whatever the archive holds.
+    ///
+    /// Red edit: price it as one shard's floor.
+    #[test]
+    fn a_complete_tree_s_pending_principal_is_the_tree_bond() {
+        let mut block = PendingPostBlock::empty();
+        let g = block.generation();
+        let mut post = pending_post(1);
+        post.posture = PlannedPosture::SupportCompleteTree;
+        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        let b = staked_balance_from_records(None, Some(&block)).expect("balance");
+        assert_eq!(
+            b.bonded_principal_pending,
+            AtomicUnits::from_raw(shekyl_archival_retention::ARCHIVAL_TREE_BOND_ATOMIC)
+        );
+    }
+
     /// Reconcile-window disjointness: a bond whose post has confirmed on-chain
     /// (a JoinMarket match in the pscan seal) but whose `PendingPostBlock`
     /// record is still live (the removal-ordering GC bridge) is counted as
