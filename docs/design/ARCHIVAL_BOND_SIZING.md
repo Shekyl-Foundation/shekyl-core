@@ -142,8 +142,10 @@ numbers with exactly zero, one and two by year and zone. Keep the worst
 observation visible. Complete trees sit above this target. Depth
 remains useful for diagnosis only.
 
-Use **3 provisionally**, with 2 and 4 on the reference cell. The number
-awaits separate confirmation. The old 3-to-6 curve and older-half cutoff
+**Goal confirmed by Rick, 2026-12-19.** Aim for **three bonded market
+holders per pruned shard** at every age. Use two and four for sensitivity
+on the reference cell. The goal introduces no pass line.
+The old 3-to-6 curve and older-half cutoff
 belong to the historical control. Under free entry use positive net after
 fees and costs, zero reservation and zero capital carry. Preserve 2%
 reservation as a sensitivity and the 80-actor run as an ungraded thin
@@ -803,11 +805,17 @@ limit visible even when a snapshot changes the fee zone. If testing a
 different consensus limit, name it as a separate arm.
 
 **Accessibility prediction, before the run.** I expect the zone's
-Standard rate to dominate the gap, with claim timing second. A fixed
-transaction cost spread across few shards matters most in the inherited
-zone. With carry off, bond size affects the affordable portfolio and
-whether release and drain can be funded. I expect it to dominate where
-the exit fails. Compare paired changes holding the other two axes fixed.
+Standard rate to dominate the gap, with claim timing second. Larger
+portfolios spread the fixed part of each claim across more shards.
+Every credited shard still adds work bytes each epoch, and splitting a
+batch incurs the fixed cost again. Report claim fees per credited
+shard-epoch and submissions per persona alongside the share of pay spent
+on fees. Show expired and pending pay so a missed claim cannot appear
+to be a saving.
+
+With carry off, bond size affects the affordable portfolio and whether
+release and drain can be funded. I expect it to dominate where the
+exit fails. Compare paired changes holding the other two axes fixed.
 
 For each bond and claim rule clear the market twice, first with the
 largest legal persona (4,096 holdings maximum), then with the capital

@@ -42,7 +42,7 @@ the network requires separate evidence.
 | 32 floors, cost 1/16 as typical | S coupled:530,795–817, Rebase `5.41,6.5 | Unsourced | Supersede headline estimates with the cost curve and inverse cost at target. Keep the reproducible comparisons. |
 | Abstract budget 100, age coefficient 0, no cooldown, two-epoch fetch and flat or age-scaled term | S scenarios:2074, coupled:487–496,531–546 | Design candidate, Rebase §6.5 ablations | Attribution controls only. The normal purse is the snapshot total divided by closed shards times sampled slots. |
 | Hot 3 to deep 6, nearest integer with minimum 1, deep threshold 0.5 | S scenarios:2054,2194–2195, model:528–531 | Ruled provisional 2026-12-17, ABS §9, superseded 2026-12-19 | Old coverage, age order and shortfall weights. Preserve as the historical control. No evidence that this gradient is required. |
-| All pruned shards, 3 bonded market holders, 2 and 4 for sensitivity | ABS §9 update of 2026-12-19 | Ruled provisional 2026-12-19, pending confirmation of 3 | One target across ages. Complete trees are additional. Count actual minima and frequencies before comparing with any target. |
+| All pruned shards, 3 bonded market holders, 2 and 4 for sensitivity | ABS §9 update of 2026-12-19 | Ruled 2026-12-19, ABS §9 | Three is the goal across ages. Report the distribution without a pass line. Complete trees are additional. Count actual minima and frequencies before comparing with any target. |
 | 5% deep undercoverage on all 36 reads | S budget_throttle:60, coupled:700–730, ABS-D2 | Ruled interim 2026-12-17, superseded 2026-12-19 | Retire qualification. Publish counts including missing and indeterminate observations. |
 | 10% cooldown and 5% oldest-band margins | S coupled:646–648 | Unsourced as bond criteria | Keep as historical diagnostics only. Replace with actual post-exit counts and observed recovery. |
 | Cap 8 and extra pseudonym cost 0.05 | S scenarios:2075–2076, reward:297–383, participation:140–155 | Unsourced | Inert on the production arm. Linear credit bypasses the plateau and one pseudonym makes the extra cost zero. Keep out of calibration. |
@@ -165,7 +165,8 @@ table. The [rebase appendices](ECONOMICS_SIM_PRODUCTION_REBASE.md) track
 the wider production comparison. A production match does not validate a
 traffic forecast or a reference cost.
 
-A gate can check drift. Parse the non-test Rust items for the two report
+**Open, 2026-12-19.** The economics sim lane owns the input drift check in
+[FOLLOWUPS](../FOLLOWUPS.md). Parse the non-test Rust items for the two report
 entry points and their input modules, record numeric literals by
 enclosing item and field, and compare with a reviewed manifest linking
 each to a census row or to a documented mechanical exclusion. Include

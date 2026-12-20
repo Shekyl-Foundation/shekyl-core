@@ -40,7 +40,8 @@ The fixed population, deep cutoff and age gradient affect holder levels,
 shortfalls and returns. Retain them for historical comparisons.
 The bond series now asks for free entry at positive net and the minimum
 and counts at zero, one and two market holders across all pruned shards.
-The provisional flat target is three. Complete trees are additional.
+The confirmed goal is three bonded market holders per pruned shard.
+Complete trees are additional.
 The linear-credit arithmetic and the sampling order can be tested
 independently of the chosen population.
 
