@@ -1755,9 +1755,9 @@ mod wait_tests {
 
     /// A staged file this process writes is held by its creating handle
     /// until the commit: a watcher that opens it without delete sharing
-    /// fails its own open, and the commit does not wait. Red edit: close
-    /// the creating handle after the write and rename through a reopened
-    /// one, and the watcher holds the commit until the wait ends.
+    /// fails its own open, so the commit has no one to wait for. Red edit:
+    /// close the creating handle after the write and rename through a
+    /// reopened one, and the watcher opens the file.
     #[test]
     fn a_watcher_of_a_staged_write_fails_its_own_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -1772,10 +1772,70 @@ mod wait_tests {
             shekyl_win_sec::replace::is_sharing_violation(&watcher),
             "{watcher}"
         );
-        let began = Instant::now();
+        // It holds nothing, so there is no one to wait for. How long the
+        // commit takes is the disk's, and not asserted.
         staged.commit().unwrap();
-        assert!(began.elapsed() < REPLACE_WAIT / 2, "{:?}", began.elapsed());
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
+    }
+
+    /// Stage `bytes` for `live` and be slow about it: past the whole wait
+    /// before the commit, as a slow disk is, or a caller with work of its
+    /// own to do on the staged file.
+    fn staged_slowly(live: &Path, bytes: &[u8]) -> StagedWrite<Replace> {
+        let staged = StagedWrite::create(live, bytes, Access::WorldReadable).unwrap();
+        std::thread::sleep(REPLACE_WAIT + REPLACE_WAIT / 4);
+        staged
+    }
+
+    /// **The wait is for another program, never for this one's own write.**
+    /// After a staged write slower than the whole wait, a commit nobody
+    /// holds lands, and so does one whose reader lets go within the wait.
+    /// Red edit: start the clock when the write starts, and the second
+    /// commit is `HeldOpen` without having waited.
+    #[test]
+    fn a_slow_staged_write_does_not_spend_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("record");
+        std::fs::write(&live, b"old").unwrap();
+        staged_slowly(&live, b"new")
+            .commit()
+            .expect("nobody holds the live file");
+        assert_eq!(std::fs::read(&live).unwrap(), b"new");
+
+        let staged = staged_slowly(&live, b"newer");
+        let reader = hold(&live, REPLACE_WAIT / 4);
+        staged
+            .commit()
+            .expect("the reader let go within the wait, which began at the commit");
+        reader.join().unwrap();
+        assert_eq!(std::fs::read(&live).unwrap(), b"newer");
+    }
+
+    /// After a slow staged write too, a reader that outstays the wait is
+    /// `HeldOpen` in its own words, once the whole wait has passed at the
+    /// commit. Red edit: start the clock when the write starts, and the
+    /// commit fails at once, saying it waited.
+    #[test]
+    fn a_reader_past_the_wait_after_a_slow_write_is_held_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("record");
+        std::fs::write(&live, b"old").unwrap();
+        let staged = staged_slowly(&live, b"new");
+        let reader = hold(&live, REPLACE_WAIT * 2);
+        let began = Instant::now();
+        let failed = staged.commit().expect_err("the reader outstays the wait");
+        let waited = began.elapsed();
+        reader.join().unwrap();
+        assert!(waited >= REPLACE_WAIT, "it waited {waited:?}");
+        let live_path = live.display();
+        assert_eq!(
+            failed.to_string(),
+            format!(
+                "{live_path} was held open by another program for more than 2 s, \
+                 so {live_path} could not be written"
+            )
+        );
+        assert_eq!(std::fs::read(&live).unwrap(), b"old");
     }
 
     /// A daemon's staged file ([`StagedWrite::create`]'s default, read
