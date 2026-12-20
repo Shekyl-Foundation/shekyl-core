@@ -356,3 +356,207 @@ This is the mapping §5 questions. It was recorded in the retired identity-set d
 5. **Emitted as** `archival_bond_floor_atomic` in `config/consensus_constants.json`.
 
 **Reopen if** a survey of real storage and capital shifts the reference profile, the sim's endowment model moves, or `COIN` changes. §5's finding, that the scale was never set against the purse, is the question reopened for alpha.14.
+
+## 11. Persona fees
+
+### Predictions, 2026-12-19, before the run
+
+Read at `df4755fed9`. For A-honest baseline, as-built emission, flat
+0.75 SKL, issued draws, zero organic requests and operating cost 1/16
+of the purse per shard, I expect the following.
+
+- At year 1, ten floors should cover entry and exit sooner at N = 90
+  than in the inherited zone. The ordinary Standard fee averages about
+  0.04 versus 1.19 SKL. I expect both to recover within a year, with
+  the zone moving recovery time more than claim timing or the flat
+  bond's carry. This comparison holds the bond constant.
+- At year 10 with ten floors, two years online and no misses, I expect
+  Scheduled every 12 epochs to net most among the fixed rules. It
+  avoids paying on every close without exceeding the 15-epoch batch.
+  I expect a keyed block offset to lower the peak in either zone.
+- At year 30 I expect no recovery even in five years for 1, 10 or 32
+  floors after operations. I expect some recovery without operations.
+  Doubling the year-10 rate should hurt Covered most. A two-epoch
+  margin should lose less to outages than waiting for the last close.
+- Replaying with zero fees should leave every shared population field
+  unchanged. Predictions concern the fee experiment only. The bond
+  sweep requires a separate predeclaration.
+
+### What a persona can claim
+
+At `df4755fed9`, [the engine's claim builder](../../rust/shekyl-engine-core/src/engine/emission_claim.rs)
+takes the oldest **15** eligible positive rows at most. It can drop the
+youngest to fit the byte budget. Each row covers all credited shards of
+one persona for one earned epoch. Zero rewards leave gaps. The slash pass
+makes E claimable at E+2 and the window includes E+26. That gives 25
+opportunities, [reward emission §§3, 4.5 and 7](REWARD_EMISSION_LEG.md).
+Waiting 26 epochs cannot buy a 26-row claim.
+
+[Standard is live](../../rust/shekyl-engine-core/src/engine/p_lane_fee.rs)
+on every leg. The fee sources and fixed shapes in
+[SL-D13](MARKET_STAKE_ENTRY.md)
+are a **design arm**. [H21 and H22](../../rust/shekyl-chain-rules/src/rules/tx.rs)
+still require spends beside a release and balance the mint against the
+public reward sum. [Step 5](../../rust/shekyl-archival-retention/src/emission_verify.rs)
+still checks that sum against the full reward. Covered, online, W = 26
+is the design control. It cannot produce a valid alpha.13 transaction.
+
+The [pricer](../../rust/shekyl-staking-sim/src/coupled/fees/price.rs)
+uses the production wire encoders, spend model, fee convergence and
+quantization at the last priced block of each snapshot. The post assumes
+one consolidated Principal input and the selected holdings. A claim spends
+two inputs beside the emission, returning the net reward and change.
+Its public amount and fee must agree with their own encoded widths.
+A release returns two outputs from the bond alone, with no spend or
+membership proof. Drain spends four inputs, or two with no release after
+a full slash. The slash comparison keeps earlier net mints. Report both
+quoted and paid fees. A blocked leg pays nothing.
+
+### Experiment and limits
+
+The A-honest baseline uses as-built emission, staggered SL-D9 wallet
+entry, market holdings only, zero organic requests and the flat floor.
+Each of three seeds seats 80 funded personas on 240 sampled shards,
+rotating the three sizes to obtain 80 observations per size. A fixed
+portfolio earns the production share of the sampled purse on the actual
+observed pairs from §9's issued model. The population, snapshot prices,
+archive ages and reward environment stay fixed across policies. This
+isolates timing. It gives neither an equilibrium population nor the
+fee-adjusted capacity forecast owed to SCS-P44.
+
+One opportunity per close. Claim the oldest eligible batch when covered,
+when the fee is at most 10% or 25% of that batch, at the oldest row's
+last opportunity or two epochs earlier, or every 12 epochs at a
+persona-keyed phase. A missed Scheduled slot waits another 12. Offline
+draws (0%, 2%, 10%) affect submission alone. Waiting for cover charges no
+additional capital. Every rule can be uniform if the wallet ships exactly
+one, with fixed parameters and no user setting. A keyed block offset
+inside the submission epoch is a separate traffic comparison.
+
+The holding periods use 26, 52 and 131 whole service epochs (one, two
+and five years rounded down). Break-even is the first hypothetical stop
+whose drain returns the initial funds and all costs through the two-epoch
+cooldown. Count the cooldown in elapsed epochs. Apply the same claim rule
+through the last settled reward, with no special exit claim. Count delayed
+rewards once at first eligibility. Separate expired rewards from claims
+still pending at exit. A blocked exit returns zero in this cash view.
+Funds trapped at exit have not been burned. The slash check is separate.
+
+The native view charges actual fees and the coupled carry assumption of
+1.5% per epoch on bond plus random cover. The other views also charge
+storage and completed service on §9's grid, 1/256 through 2 times the
+purse per shard. No exchange rate enters. Returns annualize net cash over
+locked SKL and elapsed time. The median uses the upper middle observation,
+including `never` after all finite times. Each cell also counts individual
+non-recoveries. The never-cover fraction tests every contiguous positive
+batch up to 15 in the window on that trace, independently of policy and
+outages. It is conditional on the frozen snapshot and sampled lifetime.
+
+### Results and prediction grades, 2026-12-19
+
+Ten floors, year 10, two years, W = 26, online. Each pair gives mean
+net SKL and median elapsed epochs to recover. All operating columns use
+1/16. Claim fees below are a percentage of earned reward, including
+amounts still pending. These are ratios of totals.
+
+| Claim rule | Inherited native | Inherited operating | Claim % | N = 90 native | N = 90 operating | Claim % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Covered | 32.19 / 8 | −16.72 / never | 68.1 | 51.61 / 3 | 28.25 / 3 | 8.6 |
+| Share 10% | 101.41 / 13 | 52.49 / 13 | 8.8 | 52.06 / 3 | 28.71 / 3 | 7.8 |
+| Share 25% | 90.88 / 7 | 41.97 / 11 | 21.8 | 51.61 / 3 | 28.25 / 3 | 8.6 |
+| Window, last | 61.74 / 27 | 12.82 / 27 | 4.1 | 29.92 / 27 | 6.57 / 27 | 0.3 |
+| Window, two early | 61.74 / 25 | 12.82 / 25 | 4.1 | 29.92 / 25 | 6.57 / 25 | 0.3 |
+| Scheduled 12 | 99.38 / 12 | 50.47 / 14 | 8.7 | 50.24 / 9 | 26.88 / 9 | 0.7 |
+
+**The timing prediction missed.** Share 10% led Scheduled in both zones.
+In the inherited zone the two paid 11.87 and 11.80 SKL in claims but
+left 11.37 and 13.47 pending. At five years Scheduled led, 152.38 vs
+151.32 SKL in the inherited zone and 77.02 vs 72.97 at N = 90. The net
+ranking within a size holds across the grid because the same seats serve.
+Profitability changes. At two years Covered in the inherited zone stayed
+positive through 1/32, Share 10% and Scheduled through 1/8. At N = 90
+all three stayed positive through 1/8.
+
+**The rate prediction missed.** At half, actual and double the inherited
+year-10 rate, the two-year operating nets were 6.83, −16.72 and −37.98
+for Covered, 59.04, 52.49 and −62.31 for Share 10%, and 58.46, 50.47
+and 34.56 for Scheduled. At double, 79 of 80 Share 10% personas hit the
+batch cap and never submitted. All 80 could cover a fee. Of 135.51 SKL
+earned on average, 69.10 expired and 64.28 remained pending.
+
+**Zone alone did not decide recovery.** Year-1 Covered reached three
+epochs at ten floors in both zones. Policy moved that to 27 for Window
+at the last opportunity. Year 10 had a large zone effect on Covered and
+none on Window. Comparing the bond shapes awaits the sweep.
+
+Covered, online, two years, W = 26. Each triple is 1 / 10 / 32 floors.
+The fee share includes all four legs actually paid. Low fees can mean
+that the persona never claimed or could not leave.
+
+| Zone | Year | Fees / earned (%) | Mean net SKL at 1/16 | No affordable batch out of 80 |
+| --- | ---: | ---: | ---: | ---: |
+| Inherited | 1 | 35.5 / 3.5 / 1.1 | −203.51 / 3247.69 / 11302.43 | 0 / 0 / 0 |
+| Inherited | 10 | 97.5 / 71.4 / 33.7 | −8.44 / −16.72 / 113.24 | 13 / 0 / 0 |
+| Inherited | 30 | 151.9 / 102.3 / 81.7 | −1.22 / −7.14 / −20.71 | 80 / 0 / 0 |
+| N = 90 | 1 | 2.4 / 0.2 / 0.1 | 167.42 / 1943.98 / 6109.53 | 0 / 0 / 0 |
+| N = 90 | 10 | 73.5 / 8.8 / 2.7 | −1.58 / 28.25 / 109.41 | 0 / 0 / 0 |
+| N = 90 | 30 | 87.4 / 92.5 / 83.2 | −0.99 / −6.64 / −20.22 | 78 / 0 / 0 |
+
+One floor in the inherited zone cannot pay the year-1 release of
+0.885672 SKL, even with accumulated rewards. At year 10 the release
+fits, but 76 of 80 cannot pay the drain. After a full slash 73 of 80
+cannot pay the smaller drain. These are wallet funding and exit questions.
+At year 30 every sampled persona read `never` across all rules, lifetimes,
+windows and outage rates, even before operations. The operating prediction
+held and the native recovery prediction missed. This is an economy finding
+conditional on carry, including for larger operators.
+
+**Outages and retention.** At year 10 inherited, ten floors and five years,
+the last-opportunity rule lost 0 / 0.477 / 2.481 SKL per persona to expiry
+at 0 / 2 / 10% offline. Two epochs early lost zero in this sample, as
+predicted. Scheduled lost 0 / 0.473 / 5.229. Doubling W removed those
+Scheduled expiries, but left 28.47 pending at 10% offline against 23.51.
+Window two early left 106.87 pending instead of 28.66. With the store's
+boundary slack, 52 needs 53 retained epochs instead of 27, and the
+[claimed-epoch decode bound](../../rust/shekyl-types/src/archival/mod.rs)
+with six spare entries would rise from 32 to 58. The batch limit stays 15.
+
+### Offered traffic and controls
+
+Year 10 inherited, 76,621 projected personas of mixed size, two years,
+online, W = 26. Per-epoch averages amortize once-only legs over service.
+The added listed transactions per block would enter the volume signal if
+included. There is no feedback into the frozen purse. For the heaviest
+claim epoch compare all submissions in one block with independent keyed
+block offsets for projected personas. Peaks are claim weight divided by
+300,000 B. They exclude existing demand, archival sections and queueing.
+
+| Policy | Claims/epoch | All persona tx/epoch | Added tx/block | Weight/epoch (MB) | Mean zone % | Peak at close / keyed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Covered | 43,904 | 47,858 | 4.786 | 2,032.91 | 67.8 | 8,146 / 2.51 |
+| Share 10% | 8,712 | 12,641 | 1.264 | 480.38 | 16.0 | 4,643 / 1.80 |
+| Share 25% | 18,486 | 22,415 | 2.242 | 911.43 | 30.4 | 6,865 / 2.08 |
+| Either Window | 2,787 | 6,907 | 0.691 | 222.81 | 7.4 | 11,048 / 2.90 |
+| Scheduled 12 | 5,507 | 9,615 | 0.961 | 344.80 | 11.5 | 1,322 / 0.92 |
+
+The keyed peak fell in both zones as predicted. At N = 90, Covered
+and Scheduled reached 0.81 and 0.21 zones after spreading. The keyed
+peak is for that same epoch, with the complete claims-per-block histogram
+in each row. Oversubscribed offers make immediate inclusion optimistic.
+
+From the Rust workspace run `cargo build --locked --release -p shekyl-staking-sim`
+and then `target/release/shekyl-staking-sim --persona-fees`. Append
+`--zero` for the control. Each JSON line identifies the [purse and
+digest](ECONOMICS_SIM_PRODUCTION_REBASE.md#64-eup-3-purse-table-2026-12-07),
+rate, depth, clock, seeds, arm and lifetime. The 864 priced and 648 zero
+rows include every size and grid point. The SHA-256 digests cover each
+complete newline-delimited output in command order.
+
+- Priced `5d140a6506efec7a80742a08334cfda1f5b6610efa65d9b04faf8a60df87a05b`
+- Zero `91b555e6d5dd44322dc80ddb4200afb6a9bcec9cc60fa515c818baeb865962a8`
+
+Every zero-fee Covered online run claimed every positive reward. The
+uncharged population reproduced all shared fields except the deliberate
+digest change in 36 `--coupled` comparisons against #1911 at `fe7f69ad94`
+(both zones, three years, three sizes, 1/16, rolling and staggered wallet
+with policy-built starts). These controls carry no new wallet setting.
