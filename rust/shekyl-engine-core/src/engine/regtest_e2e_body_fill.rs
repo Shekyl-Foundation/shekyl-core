@@ -653,8 +653,9 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
 
 /// A market bond (`WSS-Q4`), from Chain L's `body-fill-market` cut: a shard
 /// set naming a shard that is not final is refused before anything is
-/// filled or posted; the final shard, filled while the node holds it, posts
-/// at its first admissible join (§6.5.2) and is served.
+/// filled or posted; the final shard, filled while the node holds it, is
+/// priced at its first admissible join (§6.5.2), and an amount that covers
+/// both priced shards bonds both and serves.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; stakes a market bond onto a shard closed on Chain L"]
 async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves() {
@@ -721,9 +722,12 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         at.main("first-compact-join").height.to_raw(),
         "the shard joins where the forge's first compact join did"
     );
+    // The same pass priced shard 1, and the fixture's amount covers both: an
+    // amount takes as many priced shards as it covers (SL-D10), and here that
+    // is every one, so the draw has one answer.
     let market = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
-        shard_ids: ShardSet::new(vec![0]).expect("one shard"),
+        shard_ids: ShardSet::new(vec![0, 1]).expect("two shards"),
     };
     let fixture = stake_persona_to_confirmed_bond(
         &daemon,
@@ -737,7 +741,9 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         Some(wallet),
     )
     .await;
-    assert!(holds_verified(&fixture.arc, shard(0)).await);
+    for held in [shard(0), shard(1)] {
+        assert!(holds_verified(&fixture.arc, held).await, "{held:?}");
+    }
     draw_and_check(&daemon, &fixture.arc, &seed, shard(0), zero_close, shard(5)).await;
 }
 

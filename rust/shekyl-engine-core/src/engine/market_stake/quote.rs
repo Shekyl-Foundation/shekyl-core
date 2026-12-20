@@ -51,11 +51,11 @@ pub struct StakeQuote {
     pub post_fee: AtomicUnits,
     /// The release's fee at today's rate, carried so the stake can end.
     pub release_fee: AtomicUnits,
-    /// What is sent to fund the stake, before the cover.
+    /// What is sent to fund the stake, before the padding.
     pub amount: AtomicUnits,
-    /// The least cover that can be added to [`Self::amount`].
+    /// The least padding that can be added to [`Self::amount`].
     pub padding_min: AtomicUnits,
-    /// The most cover that can be added to it.
+    /// The most padding that can be added to it.
     pub padding_max: AtomicUnits,
     /// The blocks, counted from the start of the last epoch served, before a
     /// release returns the bond.
@@ -121,7 +121,7 @@ pub(crate) struct PreparedStake {
     pub(crate) holdings: HoldingsDescriptor,
     /// The same obligation as the plan saves it.
     pub(crate) posture: PlannedPosture,
-    /// The stake, before the cover.
+    /// The stake, before the padding.
     pub(crate) amount: AtomicUnits,
     /// The first count the join is admissible at, when it waits for a price.
     pub(crate) admissible_from: Option<ChainCount>,

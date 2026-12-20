@@ -374,7 +374,7 @@ The bond is collateral, and the pay is for archiving.
 - offered storage, converted to shards at `archival_shard_length_bytes`
   and filled by SL-D9's draw;
 - an amount: the most shards the amount covers after the bond and the
-  post fee. The cover is drawn on top, and whatever is left stays with
+  post fee. The padding is drawn on top, and whatever is left stays with
   the persona as fee money.
 
 **Price.** The requirement comes from consensus (`stake_requirement`,
@@ -382,7 +382,7 @@ The bond is collateral, and the pay is for archiving.
 change flows through unchanged. The FOLLOWUPS row's "sized for the whole
 assigned set" closes on this.
 
-**Funding.** The bond, the cover and the post fee, with no separate
+**Funding.** The bond, the padding and the post fee, with no separate
 reserve (SL-D13).
 
 **Shortfall.** Refused with the requirement and the shortfall named, as
@@ -394,9 +394,9 @@ all three ways in:
 - the storage committed, in shards and gigabytes;
 - the bond locked, and that it returns only after release plus the
   cooldown;
-- the post fee, and the cover's range;
+- the post fee, and the padding's range;
 - the duty: stay online and serve over Tor, and the slash rule;
-- the expected pay per epoch, or "not known yet".
+- the profit to expect per epoch, or "not known yet".
 
 Bandwidth is added to the disclosure once it has been measured.
 
@@ -789,7 +789,7 @@ One line each, with the reason the ruling gave.
 |---|---|---|
 | SL-D9 | The strict top of the list as the default pick | Every wallet in the same window would pick the same rows, and a bond's set would reveal when it was chosen |
 | SL-D9 | The losing-row stop: the default pick ending at the first row whose pay is below its fee share | It compared one epoch's pay against a one-time fee share, so it stopped almost nothing, and any longer horizon would be a constant someone picks |
-| SL-D10 | Funding the whole amount, with the part no shard uses carried as a remainder | The bond is collateral, not capital, and the cover already makes the funding unprovable as a bond ([`ARCHIVAL_COVER_DRAW.md`](../completed/ARCHIVAL_COVER_DRAW.md) §2.3) |
+| SL-D10 | Funding the whole amount, with the part no shard uses carried as a remainder | The bond is collateral, not capital, and the padding already makes the funding unprovable as a bond ([`ARCHIVAL_COVER_DRAW.md`](../completed/ARCHIVAL_COVER_DRAW.md) §2.3) |
 | SL-D10 | An average-pay bar on the pick | It existed only to stop an amount being forced onto crowded shards. Storage or an amount as the input, plus the scarcity draw, remove that need. Pricing crowding is the bond-sizing round's job |
 | SL-D11 | A named maximum for the gather | Nothing is funded, so there is nothing to bound, and it would be a number someone picks |
 | SL-D11 | Signing the funding at the request | It goes stale against its reference block, it locks coins, and a stored signed transaction is close to a stored key |

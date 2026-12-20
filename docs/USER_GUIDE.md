@@ -856,7 +856,7 @@ or any staking command's name — for usage):
   first two the wallet picks the shards at random and favours the ones that
   most need holders.
   Each shows the storage, the bond, the fees, the rule for losing it and the
-  expected pay, and asks before anything is sent. It then sends the money,
+  profit to expect, and asks before anything is sent. It then sends the money,
   plus a randomized privacy amount that stays yours, to a new staking
   identity, and the bond is posted automatically once the network confirms
   the send. Each stake gets a new identity, and one can be starting at a time.

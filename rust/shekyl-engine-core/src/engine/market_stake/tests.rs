@@ -332,6 +332,37 @@ fn an_amount_takes_the_most_shards_it_covers() {
     assert_eq!(all.amount, cost_of(6), "the rest of the offer is not sent");
 }
 
+/// An amount draws no further than its bonds could reach: each draw reads the
+/// node's whole table, which grows with the chain. Red edit: draw as many as a
+/// bond can hold and cut the list afterwards.
+#[test]
+fn an_amount_draws_only_as_far_as_it_reaches() {
+    struct Counted(Seeded, u64);
+    impl GapRng for Counted {
+        fn next_u64(&mut self) -> u64 {
+            self.1 += 1;
+            self.0.next_u64()
+        }
+    }
+    let table = coverage((0..200).map(|s| priced(s, 5)).collect(), Vec::new());
+    let mut rng = Counted(Seeded(7), 0);
+    let two = choose(
+        &ShardChoice::Amount(cost_of(2)),
+        &table,
+        clock(),
+        price,
+        &mut rng,
+    )
+    .expect("covers two");
+    assert_eq!(ids(&two).len(), 2);
+    assert_eq!(two.amount, cost_of(2));
+    assert!(
+        rng.1 < 10,
+        "two shards are found in a few draws, not {}",
+        rng.1
+    );
+}
+
 /// A shortfall names the amount offered and what the named set needs, not
 /// what a complete tree would. Red edit: price a complete tree.
 #[test]

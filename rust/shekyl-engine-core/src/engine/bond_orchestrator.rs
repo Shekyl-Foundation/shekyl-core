@@ -361,7 +361,7 @@ pub enum StakeError {
     /// cover. Typed rather than left to the draw's panic backstop: a stake
     /// is user-initiated, so a dead entropy source refuses the call rather
     /// than felling the process (rule 82). Nothing was built.
-    #[error("OS entropy source unavailable for the cover draw: {0}")]
+    #[error("OS entropy source unavailable for the padding draw: {0}")]
     RngSourceFailed(#[source] rand_core::Error),
     /// `amount + cover` overflowed `AtomicUnits`. Unreachable for any real
     /// amount (the cover is one rung); loud rather than wrapping, because a

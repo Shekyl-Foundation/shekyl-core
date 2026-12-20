@@ -5125,7 +5125,8 @@ enum FixtureStake {
     /// A **market** bond (`ShardSetCompact`), the shape the emission-claim e2e
     /// earns from, asked for one of the three ways a user can
     /// (`MARKET_STAKE_ENTRY.md` SL-D10). `holdings` is what the request must
-    /// come to: with one priced shard on the chain, every way comes to it.
+    /// come to: with one priced shard on the chain, every way comes to it, and
+    /// an amount comes to every priced shard it covers.
     ///
     /// [`Engine::stake_entry`] does not branch on the way. It calls
     /// [`Engine::prepare_stake`], and that call is where the way is read.

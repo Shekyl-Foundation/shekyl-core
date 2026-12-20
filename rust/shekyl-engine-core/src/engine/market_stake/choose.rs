@@ -55,7 +55,7 @@ pub(crate) struct ChosenStake {
     pub(crate) holdings: HoldingsDescriptor,
     /// What the set needs.
     pub(crate) requirement: StakeRequirement,
-    /// What the persona is funded with, before the cover.
+    /// What the persona is funded with, before the padding.
     pub(crate) amount: AtomicUnits,
     /// The first count the join is admissible at, when a named shard is not
     /// priced yet. `None`: it is admissible now.

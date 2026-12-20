@@ -47,7 +47,7 @@ pub enum StakeRequest {
     /// holdings, outside the reward market and fully inside the penalty
     /// economy.
     SupportCompleteTree {
-        /// The stake, before the system-drawn cover.
+        /// The stake, before the system-drawn padding.
         amount: AtomicUnits,
     },
 }
