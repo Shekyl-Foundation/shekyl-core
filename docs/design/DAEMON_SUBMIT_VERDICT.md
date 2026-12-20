@@ -908,8 +908,7 @@ session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
 bound and no shared figure refuses anyone. An RPC caller is bounded by its
 connection's bound and its one-at-a-time turn, and the connection ceiling
-bounds the sources still connected. A submission whose caller has gone runs
-on past that ceiling; its limit is open (`docs/FOLLOWUPS.md`).
+bounds the sources.
 
 ---
 
