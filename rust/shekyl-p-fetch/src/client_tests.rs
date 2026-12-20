@@ -1046,6 +1046,70 @@ async fn a_proxy_that_is_not_listening_is_a_dial_stall() {
     assert!(matches!(stall(out), Stall::Dial(_)));
 }
 
+/// Each step's time is reported whichever way the fetch ended: a step it
+/// never reached has none, and the step it ended in has the time up to the
+/// end. Red edit: drop the `leave` in `StepClock::stop`, and the step a
+/// fetch failed in reports no time.
+#[tokio::test]
+async fn every_fetch_reports_the_time_of_each_step_it_reached() {
+    let keys = keys();
+    let timed = |script: Script| {
+        let keys = &keys;
+        async move {
+            let stub = Stub::start(script).await;
+            let fetched = PFetchClient::with_timeouts(stub.proxy, fast())
+                .fetch_timed(&target(keys), &header(), &expected(), Arc::new(DiscardTxs))
+                .await;
+            let times = fetched.times;
+            let steps = [times.dial, times.head, times.body];
+            let sum: Duration = steps.iter().flatten().sum();
+            assert!(sum <= times.total, "{times:?}");
+            (fetched.outcome, times)
+        }
+    };
+
+    let (out, times) = timed(Script::Respond(signed_response(&keys, &header()))).await;
+    out.expect("served");
+    assert!(times.dial.is_some() && times.head.is_some() && times.body.is_some());
+
+    let (out, times) = timed(Script::RefuseConnect).await;
+    assert!(matches!(stall(out), Stall::Dial(_)));
+    assert!(times.dial.is_some(), "{times:?}");
+    assert_eq!((times.head, times.body), (None, None));
+
+    let (out, times) = timed(Script::Silent).await;
+    assert!(matches!(stall(out), Stall::HeadTimeout));
+    assert!(times.dial.is_some(), "{times:?}");
+    assert!(times.head >= Some(fast().head), "{times:?}");
+    assert_eq!(times.body, None);
+
+    // A head that is refused: no body was read, so none is timed.
+    let (out, times) = timed(Script::Respond(head_only(
+        "HTTP/1.1 500 Oops",
+        "content-type: application/octet-stream\r\ncontent-length: 0",
+    )))
+    .await;
+    assert!(matches!(malformed(out), Malformed::Status(500)));
+    assert!(times.head.is_some(), "{times:?}");
+    assert_eq!(times.body, None);
+
+    // The whole body, and no close: the wait for it is the body's.
+    let (out, times) = timed(Script::RespondHoldOpen(signed_response(&keys, &header()))).await;
+    stall(out);
+    assert!(times.body >= Some(fast().body_stall), "{times:?}");
+
+    let no_route = PFetchClient::with_route(Arc::new(|| None), fast())
+        .fetch_timed(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
+        .await;
+    assert!(matches!(stall(no_route.outcome), Stall::NoRoute));
+    let times = no_route.times;
+    assert_eq!(
+        (times.dial, times.head, times.body),
+        (None, None, None),
+        "nothing was dialled"
+    );
+}
+
 /// A failed fetch's message is what the bundle producer logs at `info`
 /// for a challenge read that did not pass (`read_through` in
 /// `shekyl-chain-ingest`). It says how the exchange ended and never where

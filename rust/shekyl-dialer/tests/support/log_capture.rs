@@ -68,8 +68,11 @@ impl<'a> MakeWriter<'a> for ThreadRouting {
     }
 }
 
-/// Install the one subscriber, once per binary.
-fn install() {
+/// Install the one subscriber, once per binary. A test that scopes a
+/// subscriber of its own (`with_default`) calls this first: with this one
+/// also registered, a callsite's interest is worked out from both, not from
+/// whichever subscriber the thread that reaches it first happens to have.
+pub fn install() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
         let subscriber = tracing_subscriber::fmt()

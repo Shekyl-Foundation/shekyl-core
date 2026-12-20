@@ -5991,6 +5991,13 @@ Each of these three rows lies within about 5 % of a regime edge in zone size.
 
 ### 5.41 Draw demand and section capacity, 2026-12-17
 
+**Scope update, 2026-12-19.** The projected 1.19–1.31 million pairs
+and 604–662 kB per block depend on §6.5's finite population. The three
+traces give about 5,068–5,072 section bytes per market pair per epoch
+including support. Packing and roster affect this ratio. The
+[input census](ECONOMICS_SIM_INPUTS.md) gives the calculation. Repack
+the economic populations for SCS-P44.
+
 **Predictions before the run.** Reuse §5.18's honest filing with a 30-block margin, zero dropout and no reorg, drawing from a single epoch. With 324,000 market pairs and 100 complete trees I expect about 3.61 issued draws per market pair, some retries for space, a charge budget of 584 and a peak below the production ceiling of 5,247,545 bytes for references and bodies. The support roster should add 1,000 issued support draws without moving market issuance. At year 10 the inherited A-honest flat reference (as built, 32 floors, cost 1/16) should project more pairs than this control and raise mean section bytes. Even with all passes I expect some market pairs to receive fewer than three draws.
 
 **Method.** The coupled reader adds `projected_market_pairs` to each read. Multiply post-exit mean market holders in each age band by that band's real closed shard count and round the total once. An unsampled populated band leaves it unknown. Carry the seed, settlement and ceiling flags with the estimate. Only use settled, uncensored estimates for comparisons. This approximates a fixed drawable population. It does not reconstruct each pair's eligibility history.
@@ -6320,6 +6327,24 @@ SHEKYL_PINNED_REGEN_DECISION='2026-12-19 persona fee snapshots' cargo test --loc
 ```
 
 ### 6.5 EUP-3 staking population on the economy’s purse
+
+**Population qualification, 2026-12-19.** The purse and production
+reward arithmetic stand independently of actor supply. Year-one
+capital binding, year-ten coverage, year-thirty loss of coverage,
+per-seat net, incident losses and aggregate pair and lock projections
+below are conditional on 80 actors, 240 sampled slots, assigned storage,
+exit assumptions and the cost grid. At 32 floors expected storage is
+1,280 seats. The realised mix varies by seed.
+See the [input census](ECONOMICS_SIM_INPUTS.md). The 5% line is
+superseded for the bond series. ABS-D2 retains the historical
+classifier for reproduction.
+
+**Capital carry, 2026-12-19.** The December 8 record below includes an
+assumed 1.5% per epoch on committed bonds. The [paired
+re-read](ARCHIVAL_BOND_SIZING.md#12-removing-the-assumed-yield-on-idle-skl)
+uses zero by default and retains `--capital-carry=baseline` for that
+assumption. Use the historical reader for the original digest. Sampling,
+service and the purse schema have also changed since that run.
 
 #### Review predictions recorded 2026-12-08 before the corrected coupled run
 
