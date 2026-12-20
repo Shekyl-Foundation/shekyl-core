@@ -33,14 +33,14 @@ pub(crate) fn engine(network: NetworkId) -> SubmitEngine {
     SubmitEngine::new(network, None, None)
 }
 
-/// One submit of `tx` through `door`.
-pub(crate) fn submit(
+/// One submit of `tx` through `door`, to its verdict.
+pub(crate) async fn submit(
     engine: &SubmitEngine,
     door: &dyn OfferDoor,
     tx: &shekyl_wire::Transaction,
     caller: SubmitCaller,
 ) -> Result<Verdict, EngineFault> {
-    engine.submit(&body(tx), caller, door)
+    engine.offer(&body(tx), caller, door).answered().await
 }
 
 /// A spend paying the floor is accepted and held by the pool, not shown.
@@ -61,9 +61,9 @@ async fn the_engine_submits_through_the_pools_owner_and_its_door() {
     let pool = OnCopy::of(&mut scenario, "pool-submit-copy").await;
     let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
     let operator = pool.owner.operator();
-    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner);
-    let again = submit(&engine, &operator, &paid, SubmitCaller::Owner);
-    let below = submit(&engine, &operator, &cheap, SubmitCaller::Owner);
+    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
+    let again = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
+    let below = submit(&engine, &operator, &cheap, SubmitCaller::Owner).await;
     let held = pool
         .held()
         .iter()
@@ -108,8 +108,8 @@ async fn a_twin_of_an_accepted_spend_is_a_double_spend_conflict() {
     let pool = OnCopy::of(&mut scenario, "pool-submit-twin-copy").await;
     let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
     let operator = pool.owner.operator();
-    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner);
-    let second = submit(&engine, &operator, &twin, SubmitCaller::Owner);
+    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
+    let second = submit(&engine, &operator, &twin, SubmitCaller::Owner).await;
     drop(pool);
     assert_eq!(first.expect("no engine fault"), Verdict::Accepted);
     assert_eq!(
@@ -233,10 +233,10 @@ async fn join_posts_are_accepted_through_the_pools_owner() {
     .await;
     let engine = engine(network);
     let operator = pool.owner.operator();
-    let verdicts: Vec<_> = listed
-        .iter()
-        .map(|tx| engine.submit(&body(tx), SubmitCaller::Owner, &operator))
-        .collect();
+    let mut verdicts = Vec::new();
+    for tx in &listed {
+        verdicts.push(submit(&engine, &operator, tx, SubmitCaller::Owner).await);
+    }
     drop(pool);
     for verdict in verdicts {
         assert_eq!(verdict.expect("no engine fault"), Verdict::Accepted);
@@ -378,24 +378,32 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
     let foreign = pool.owner.outside(Outside::Rpc(1));
     // Each verdict with the proofs it cost, counted on the owner's workers
     // (never timed).
-    let told = |tx: &shekyl_wire::Transaction| {
+    let told = async |tx: &shekyl_wire::Transaction| {
         let before = pool.proofs_run();
-        let verdict =
-            submit(&engine, &foreign, tx, SubmitCaller::Foreign).expect("no engine fault");
+        let verdict = submit(&engine, &foreign, tx, SubmitCaller::Foreign)
+            .await
+            .expect("no engine fault");
         (verdict, pool.proofs_run() - before)
     };
     assert_eq!(
-        submit(&engine, &operator, &paid, SubmitCaller::Owner).expect("no engine fault"),
+        submit(&engine, &operator, &paid, SubmitCaller::Owner)
+            .await
+            .expect("no engine fault"),
         Verdict::Accepted
     );
-    let stem = (told(&paid), told(&twin), told(&fresh), told(&cheap).0);
+    let stem = (
+        told(&paid).await,
+        told(&twin).await,
+        told(&fresh).await,
+        told(&cheap).await.0,
+    );
     let rows = pool.held();
     let (held, twin_held) = (
         rows.len(),
         rows.iter().any(|row| row.id == twin.txid_parts().hash),
     );
     pool.owner.node().shown(paid.txid_parts().hash);
-    let after = (told(&paid), told(&twin));
+    let after = (told(&paid).await, told(&twin).await);
     drop(foreign);
     drop(pool);
     let (duplicate, conflict, accepted, below) = stem;
@@ -474,10 +482,15 @@ async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
     let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
     let operator = pool.owner.operator();
     let foreign = pool.owner.outside(Outside::Rpc(1));
-    let owned = submit(&engine, &operator, &held, SubmitCaller::Owner).expect("no engine fault");
-    let duplicate =
-        submit(&engine, &foreign, &held, SubmitCaller::Foreign).expect("no engine fault");
-    let fresh = submit(&engine, &foreign, &peer, SubmitCaller::Foreign).expect("no engine fault");
+    let owned = submit(&engine, &operator, &held, SubmitCaller::Owner)
+        .await
+        .expect("no engine fault");
+    let duplicate = submit(&engine, &foreign, &held, SubmitCaller::Foreign)
+        .await
+        .expect("no engine fault");
+    let fresh = submit(&engine, &foreign, &peer, SubmitCaller::Foreign)
+        .await
+        .expect("no engine fault");
     let unpublished = pool
         .held()
         .iter()
@@ -540,6 +553,7 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
             &paid,
             SubmitCaller::Owner
         )
+        .await
         .expect("no engine fault"),
         Verdict::Accepted
     );

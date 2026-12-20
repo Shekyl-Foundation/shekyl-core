@@ -83,6 +83,11 @@ struct InstalledPool {
 
 impl InstalledPool {
     fn start() -> Self {
+        Self::bounding(1 << 20)
+    }
+
+    /// Each source's waiting offers held to `source_budget` bytes.
+    fn bounding(source_budget: usize) -> Self {
         use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
         use shekyl_chain_store::store::{ChainStore, SnapshotView};
         use shekyl_mempool::owner::{Capacity, OwnerParts};
@@ -107,7 +112,7 @@ impl InstalledPool {
             policy: AdmissionPolicy::GENESIS,
             wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
             events: Arc::new(|_| {}),
-            source_budget: 1 << 20,
+            source_budget,
             workers: Capacity::for_budget(&budget),
             budget,
         })
@@ -774,4 +779,75 @@ fn a_status_read_answers_while_submissions_wait() {
             "a verdict, once caught up: {verdict}"
         );
     }
+}
+
+/// **The host's submissions take turns.** Every host connection offers
+/// through the operator's one bound, so two at once could pass it, and the
+/// second would be ignored: a fault for a good transaction. The bound here
+/// is one byte, so it holds one offer.
+///
+/// Red edit: take no turn for the host's submit.
+#[test]
+fn the_hosts_submissions_take_turns_at_the_operators_bound() {
+    let pool = InstalledPool::bounding(1);
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let submits: Vec<_> = (1..=2)
+        .map(|nth| {
+            let state = Arc::clone(&state);
+            let body = submit_paying(nth * 1_000_000);
+            server
+                .spawn(async move { answer(&state, HOST, None, true, None, body.as_bytes()).await })
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    node.set_behind(false);
+    let verdicts: Vec<_> = submits
+        .into_iter()
+        .map(|task| {
+            let reply = server.block_on(task).expect("the submission's task");
+            serde_json::to_value(reply).expect("serializes")
+        })
+        .collect();
+    server.shutdown(SOON);
+    for verdict in verdicts {
+        assert_eq!(refusal(&verdict), None, "a verdict, not a fault: {verdict}");
+    }
+}
+
+/// **A caller that hangs up does not cut its submission short.** The call
+/// is dropped while the pool holds the offer, and the submission still runs
+/// to the pool's answer: its turn is taken until then, and free after.
+///
+/// Red edit: wait for the answer in the call itself, not in a task.
+#[test]
+fn a_submission_outlives_a_caller_that_hangs_up() {
+    let pool = InstalledPool::start();
+    let node = pool.owner.as_ref().expect("running").doors().node();
+    node.set_behind(true);
+    let (server, state) = (server(), state());
+    let conn = crate::submit::connection().expect("the pool is installed");
+    let call = server.spawn({
+        let (conn, body) = (Arc::clone(&conn), submit_paying(1_000_000));
+        async move { answer(&state, SUBMITTER, None, false, Some(conn), body.as_bytes()).await }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    call.abort();
+    let dropped = server.block_on(call).is_err_and(|e| e.is_cancelled());
+    let running = conn.submitting();
+    node.set_behind(false);
+    let finished = server.block_on(async {
+        tokio::time::timeout(SOON, async {
+            while conn.submitting() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok()
+    });
+    server.shutdown(SOON);
+    assert!(dropped, "the caller left while the pool held its offer");
+    assert!(running, "the submission went on without its caller");
+    assert!(finished, "and ended with the pool's answer");
 }

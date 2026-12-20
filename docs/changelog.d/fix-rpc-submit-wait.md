@@ -1,0 +1,1 @@
+- **A submission that waits no longer stops the node answering other calls.** A node that falls behind the chain holds new submissions until it has caught up. Each one held the RPC server's one blocking thread while it waited, so `daemon_status`, `chain_height` and the wallet's refresh had no answer either. The wait now holds no thread.

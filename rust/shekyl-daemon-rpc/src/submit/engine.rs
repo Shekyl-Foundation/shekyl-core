@@ -17,7 +17,6 @@
 //! matched on the door's row, and the facts only split it. A refusal no fact
 //! explains is a fault, never a guessed verdict.
 
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{CenRow, PolicyRow};
@@ -28,6 +27,7 @@ use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_wire::Transaction;
+use tokio::sync::oneshot;
 
 use crate::consensus::{FCMP_REFERENCE_BLOCK_MAX_AGE, FCMP_REFERENCE_BLOCK_MIN_AGE};
 use crate::submit::facts::{KeyImageConflict, OriginPublication, SubmitFacts};
@@ -267,8 +267,10 @@ impl OfferDoor for OutsideDoor {
 /// guarantee.
 pub type RelayNudge = std::sync::Arc<dyn Fn(&TxHash, &[u8]) + Send + Sync>;
 
-/// The Rust admission engine (§3). One instance per daemon; `submit` is
-/// synchronous and waits for the pool's answer.
+/// The Rust admission engine (§3). One instance per daemon. [`offer`] works
+/// and never waits; [`Offered::answered`] waits and holds no thread.
+///
+/// [`offer`]: SubmitEngine::offer
 pub struct SubmitEngine {
     network: NetworkId,
     origins: Option<OriginHold>,
@@ -293,56 +295,33 @@ impl SubmitEngine {
         }
     }
 
-    /// Submit one transaction (its bytes) through `door`.
-    ///
-    /// `Ok(verdict)` is the atomic wire verdict; `Err(EngineFault)` is the
-    /// transport-level internal-fault arm, never a verdict.
-    ///
-    /// # Errors
-    ///
-    /// [`EngineFault`].
-    pub fn submit(
-        &self,
-        tx: &[u8],
-        caller: SubmitCaller,
-        door: &dyn OfferDoor,
-    ) -> Result<Verdict, EngineFault> {
+    /// Parse one transaction (its bytes) and offer it through `door`. The
+    /// parse and a Release's signature check are this thread's work; the
+    /// pool's answer is [`Offered::answered`]'s to wait for. Keep `door`
+    /// until then: a closed door's waiting offers are dropped.
+    pub fn offer(&self, tx: &[u8], caller: SubmitCaller, door: &dyn OfferDoor) -> Offered {
         let mut clock = SubmitClock::start();
-        let answer = self.submit_phased(tx, caller, door, &mut clock);
-        let total_ms = clock.elapsed().as_millis();
-        match &answer {
-            Ok(verdict) => tracing::info!(
-                verdict = verdict_name(verdict),
-                cause = cause_name(verdict),
-                bytes = tx.len(),
-                total_ms,
-                phases = %clock,
-                "submit answered"
-            ),
-            Err(fault) => tracing::warn!(
-                %fault,
-                bytes = tx.len(),
-                total_ms,
-                phases = %clock,
-                "submit faulted"
-            ),
+        let stage = self.offer_phased(tx, caller, door, &mut clock);
+        Offered {
+            stage,
+            clock,
+            bytes: tx.len(),
         }
-        answer
     }
 
-    fn submit_phased(
+    fn offer_phased(
         &self,
         tx: &[u8],
         caller: SubmitCaller,
         door: &dyn OfferDoor,
         clock: &mut SubmitClock,
-    ) -> Result<Verdict, EngineFault> {
+    ) -> Stage {
         // ── Phase A: parse, before anything reaches the pool (§3.1) ─────
         let parsed = match parse_submission(tx) {
             Ok(parsed) => parsed,
             Err(reject) => {
                 tracing::info!(reason = %reject.reason(), "submit rejected at Phase A");
-                return Ok(reject.verdict());
+                return Stage::Judged(reject.verdict());
             }
         };
         // ── The debit arm's possession pre-gate (§8.7.1.1 UB0) ──────────
@@ -352,14 +331,14 @@ impl SubmitEngine {
                     reason = %reject.reason(),
                     "submit rejected: release bond-post slot failed the possession pre-gate"
                 );
-                return Ok(Verdict::Rejected {
+                return Stage::Judged(Verdict::Rejected {
                     cause: reject.into(),
                 });
             }
         }
         clock.admitted = Some(clock.elapsed());
         // ── One offer at the pool's owner ──────────────────────────────
-        let (done, wait) = mpsc::channel();
+        let (done, wait) = oneshot::channel();
         let (txid, blob) = (parsed.txid, parsed.blob.clone());
         let offered = parsed.tx.clone();
         door.offer(
@@ -373,14 +352,90 @@ impl SubmitEngine {
                 done,
             }),
         );
-        let (verdict, admitted) = wait.recv().map_err(|_| EngineFault::PoolStopped)?;
-        clock.answered = Some(clock.elapsed());
-        if admitted {
-            if let Some(nudge) = &self.nudge {
-                nudge(&txid, &blob);
-            }
+        Stage::AtPool {
+            wait,
+            txid,
+            blob,
+            nudge: self.nudge.clone(),
         }
-        verdict
+    }
+}
+
+/// A submission the engine has done its work on: judged at Phase A, or
+/// offered at the pool and not answered yet.
+#[must_use = "the verdict is in `answered`"]
+pub struct Offered {
+    stage: Stage,
+    clock: SubmitClock,
+    bytes: usize,
+}
+
+enum Stage {
+    /// Refused before the pool.
+    Judged(Verdict),
+    /// The pool has the offer.
+    AtPool {
+        wait: oneshot::Receiver<(Result<Verdict, EngineFault>, bool)>,
+        txid: TxHash,
+        blob: Vec<u8>,
+        nudge: Option<RelayNudge>,
+    },
+}
+
+impl Offered {
+    /// The verdict, once the pool has answered. The pool answers nothing
+    /// while the node is behind, so this can wait for as long as that
+    /// lasts: it is a future, and the wait holds no thread.
+    ///
+    /// `Ok(verdict)` is the atomic wire verdict; `Err(EngineFault)` is the
+    /// transport-level internal-fault arm, never a verdict.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineFault`].
+    pub async fn answered(self) -> Result<Verdict, EngineFault> {
+        let Self {
+            stage,
+            mut clock,
+            bytes,
+        } = self;
+        let answer = match stage {
+            Stage::Judged(verdict) => Ok(verdict),
+            Stage::AtPool {
+                wait,
+                txid,
+                blob,
+                nudge,
+            } => match wait.await {
+                Ok((verdict, admitted)) => {
+                    clock.answered = Some(clock.elapsed());
+                    if let Some(nudge) = nudge.filter(|_| admitted) {
+                        nudge(&txid, &blob);
+                    }
+                    verdict
+                }
+                Err(_) => Err(EngineFault::PoolStopped),
+            },
+        };
+        let total_ms = clock.elapsed().as_millis();
+        match &answer {
+            Ok(verdict) => tracing::info!(
+                verdict = verdict_name(verdict),
+                cause = cause_name(verdict),
+                bytes,
+                total_ms,
+                phases = %clock,
+                "submit answered"
+            ),
+            Err(fault) => tracing::warn!(
+                %fault,
+                bytes,
+                total_ms,
+                phases = %clock,
+                "submit faulted"
+            ),
+        }
+        answer
     }
 }
 
