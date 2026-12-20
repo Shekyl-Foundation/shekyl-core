@@ -1450,7 +1450,10 @@ components:
           -29106 SUBMIT_REJECTED          submit: definite daemon rejection
                                           (data carries the SubmitVerdict
                                           projection per DAEMON_SUBMIT_VERDICT
-                                          §2.5)
+                                          §2.5; the message is the cause in
+                                          words, without what to do next,
+                                          which depends on what the client
+                                          did with the reservation)
           -29107 SUBMIT_AMBIGUOUS         submit: transport-level RpcError.
                                           The send may be on the network:
                                           the wallet holds its inputs,
