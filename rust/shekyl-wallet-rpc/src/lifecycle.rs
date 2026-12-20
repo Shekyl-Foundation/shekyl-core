@@ -1172,7 +1172,9 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
 #[cfg(test)]
 mod tests {
     use super::{
-        close_wallet, create_wallet, open_wallet, restore_wallet, stake, take_and_close_tenant,
+        close_wallet, create_wallet, keys_path_from, make_daemon, open_wallet, restore_wallet,
+        stake, take_and_close_tenant, wrap_and_start_tasks, Credentials, Engine, OpenedEngine,
+        SafetyOverrides, SoloSigner,
     };
     use crate::error::WalletRpcErrorCode;
     use crate::tenant::{AtTip, TenantState};
@@ -1413,51 +1415,95 @@ mod tests {
         assert_pscan(&tenants, false, "close clears the parked handle").await;
     }
 
-    /// An open aborted after the engine was built frees the wallet file before
-    /// it answers, so trying again meets the same refusal and not a wallet
-    /// that is in use.
+    /// An open aborted after the engine was built frees the wallet's files
+    /// before it answers, so an open tried again at once is not refused as in
+    /// use.
     ///
-    /// The lock is tried with no await after the answer, on a runtime of one
-    /// thread: an actor that was only told to stop has not run yet, and still
-    /// holds the file. Red edit: drop the engine without releasing it.
-    #[tokio::test(flavor = "current_thread")]
-    async fn an_aborted_open_leaves_the_wallet_file_free() {
+    /// The aborted open runs on a runtime of one thread, and the locks are
+    /// tried with no await after the answer. An owner that was only told to
+    /// stop has not run again by then, and still holds its file: the curve
+    /// tree's, for an engine that is dropped. Red edit: drop the engine
+    /// without releasing it.
+    #[test]
+    fn an_aborted_open_leaves_the_wallet_files_free() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let tenants = tenants_in(dir.path());
-        let wallet = json!({"name": "staker", "password": "pw"});
-        create_wallet(&tenants, &wallet, fast_kdf())
-            .await
-            .expect("create");
-        {
-            let shared = crate::tenant::require_open_engine(&tenants)
+        let base = dir.path().join("staker.wallet");
+        // Creating and closing a wallet need a runtime that can block.
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let tenants = tenants_in(dir.path());
+                create_wallet(
+                    &tenants,
+                    &json!({"name": "staker", "password": "pw"}),
+                    fast_kdf(),
+                )
                 .await
-                .expect("open after create");
-            let engine = shared.read().await;
-            make_staker_for_test(&engine, 3).expect("a staker");
-        }
-        close_wallet(&tenants, &json!({})).await.expect("close");
+                .expect("create");
+                {
+                    let shared = crate::tenant::require_open_engine(&tenants)
+                        .await
+                        .expect("open after create");
+                    let engine = shared.read().await;
+                    make_staker_for_test(&engine, 3).expect("a staker");
+                }
+                close_wallet(&tenants, &json!({})).await.expect("close");
+            });
         std::fs::write(dir.path().join("staker.wallet.pscan"), b"not a scan file")
             .expect("damage the scan file");
 
-        let mut refusals = Vec::new();
-        for _ in 0..4 {
-            let refused = open_wallet(&tenants, &wallet)
-                .await
-                .expect_err("a staker does not open without its scan");
-            let keys = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(dir.path().join("staker.wallet.keys"))
-                .expect("the keys file");
-            keys.try_lock().expect("the answer came with the file free");
-            drop(keys);
-            assert_ne!(refused.code(), WalletRpcErrorCode::WalletLockedElsewhere);
-            refusals.push(format!("{refused:?}"));
-        }
-        assert!(
-            refusals.iter().all(|refusal| *refusal == refusals[0]),
-            "{refusals:?}"
-        );
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let daemon =
+                    shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon();
+                let daemon = make_daemon(
+                    &tokio::runtime::Handle::current(),
+                    &daemon,
+                    Network::Testnet,
+                )
+                .expect("a daemon client");
+                let opened = Engine::<SoloSigner>::open_full(
+                    &base,
+                    &Credentials::password_only(b"pw"),
+                    Network::Testnet,
+                    daemon,
+                    SafetyOverrides::none(),
+                )
+                .expect("the engine opens");
+                let OpenedEngine::Loaded(engine) = opened else {
+                    panic!("the saved state loads");
+                };
+                let files = [
+                    keys_path_from(&base),
+                    shekyl_engine_file::paths::curve_tree_store_path_from(&base),
+                ];
+                let held = || {
+                    files.each_ref().map(|path| {
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(path)
+                            .expect("the wallet's file")
+                            .try_lock()
+                            .is_err()
+                    })
+                };
+                assert_eq!(held(), [true, true], "an open engine holds both files");
+
+                let refused =
+                    wrap_and_start_tasks(engine, &crate::server::TorFile::discover()).await;
+                let held_after = held();
+                assert_eq!(
+                    refused.err().map(|error| error.code()),
+                    Some(WalletRpcErrorCode::StakeStateUnreadable)
+                );
+                assert_eq!(held_after, [false, false], "the answer came with both free");
+            });
     }
 
     /// The `stake` handler end-to-end: the full SA-R1-a intent dance runs

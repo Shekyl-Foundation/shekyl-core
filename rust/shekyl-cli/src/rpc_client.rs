@@ -1133,7 +1133,10 @@ mod tests {
                 "commands/lifecycle.rs",
                 include_str!("commands/lifecycle.rs"),
             ),
-            ("commands/staking.rs", include_str!("commands/staking.rs")),
+            (
+                "commands/staking_ask.rs",
+                include_str!("commands/staking_ask.rs"),
+            ),
             ("commands/scripted.rs", include_str!("commands/scripted.rs")),
         ];
 
