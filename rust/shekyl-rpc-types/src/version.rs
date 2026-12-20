@@ -192,15 +192,21 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// verified. It refuses with `shard_fetch`'s codes. A 4.18 daemon does not
 /// serve the method.
 ///
-/// 4.20: `tx_submit` answers `queued` (`DAEMON_SUBMIT_VERDICT.md` §2.1;
+/// 4.20: `shard_fetch` and `shard_show` refuse `shard.tor-down` when the
+/// node's own Tor is down, before anybody is dialled
+/// (`SHARD_VIEW_FETCH.md` `SV-D5`; Rick, 2026-12-20). `tor-down` among
+/// `shard.unavailable`'s `outcomes` now means only a Tor lost while the
+/// fetch ran, and is the last. A 4.19 reader does not know the code.
+///
+/// 4.21: `tx_submit` answers `queued` (`DAEMON_SUBMIT_VERDICT.md` §2.1;
 /// Rick, 2026-12-20). A submission the node cannot judge at once, because
 /// it is behind the chain or no proof worker is free, is delivered and not
 /// judged: the pool holds it in its turn, and the call answers at once.
 /// Offering the same bytes again answers `queued` until the verdict, then
 /// the verdict. A caller whose queued offers fill its share of the pool is
-/// refused with `submit.too-many-pending`. A 4.19 reader parses `queued`
+/// refused with `submit.too-many-pending`. A 4.20 reader parses `queued`
 /// as an unknown verdict, its ambiguous arm, and offers the bytes again.
-pub const CORE_RPC_VERSION_MINOR: u32 = 20;
+pub const CORE_RPC_VERSION_MINOR: u32 = 21;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -214,15 +220,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 19)` is `(4 << 16) | 19` = 262163. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 20)` is `(4 << 16) | 20` = 262164. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_163);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 19);
+        assert_eq!(CORE_RPC_VERSION, 262_164);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 20);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 19);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.19");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 20);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.20");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

@@ -19,6 +19,10 @@
 //!   [`NeedBudget::stall_redials`] times across this need's attempts
 //!   against that `P` — nothing was decided, and a fresh nonce would mint
 //!   a pass record for an exchange that never happened;
+//! - **this node's own Tor down** ends the need at once, since it would
+//!   fail every holder alike: before any dial as [`ReadFailure::TorDown`],
+//!   no holder's attempt; after one, as the last attempt of
+//!   [`ReadFailure::Exhausted`];
 //! - a first **rejection** redials the same `P` once with a header built
 //!   from a freshly derived anchor; a second is a failed read;
 //! - a **miss** or a **failed read** draws the next holder.
@@ -35,8 +39,8 @@ use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, PassStream, CHALLENGE_READS, PASS_ANCHOR_DEPTH_BLOCKS,
 };
 use shekyl_p_fetch::{
-    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, Timeouts, TxSink,
-    VerifiedShard,
+    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, Stall, Timeouts,
+    TxSink, VerifiedShard,
 };
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 
@@ -213,7 +217,14 @@ pub enum ReadFailure {
     /// it. Nothing was dialled.
     #[error("no holder is bonded to shard {shard_id:?}")]
     NoHolders { shard_id: ShardId },
-    /// Every holder the budget allowed was tried. The message names the
+    /// This node's own Tor was down before the need dialled anybody. No
+    /// other holder could be reached either, so the need ends, and it is no
+    /// holder's attempt. Tor lost after a dial is the last attempt of
+    /// [`Self::Exhausted`] instead.
+    #[error("this node's own Tor is down, so no holder was dialled")]
+    TorDown,
+    /// Every holder the budget allowed was tried, or this node's own Tor was
+    /// lost on the way. The message names the
     /// last attempt's answer: on a nonce read the scheduler dials only the
     /// named persona, so that answer is how the read ended, and a log line
     /// built from this message says whether `P` was unreachable or
@@ -273,8 +284,8 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     /// # Errors
     ///
     /// [`ReadFailure`]: the shard is not closed, the skeleton or the draw
-    /// could not be read, no holder is bonded, or every holder the budget
-    /// allowed failed.
+    /// could not be read, no holder is bonded, this node's own Tor is down
+    /// before any dial, or every holder the budget allowed failed.
     pub async fn read(
         &self,
         shard_id: ShardId,
@@ -352,7 +363,9 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 close: closed.close,
                 span: closed.span,
             }),
-            HolderOutcome::Spent(attempts) => Err(ReadFailure::Exhausted { attempts }),
+            HolderOutcome::Spent(attempts) | HolderOutcome::TorLost(attempts) => {
+                Err(ReadFailure::Exhausted { attempts })
+            }
         }
     }
 
@@ -426,6 +439,10 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                     });
                 }
                 HolderOutcome::Spent(errors) => attempts.extend(errors),
+                HolderOutcome::TorLost(errors) => {
+                    attempts.extend(errors);
+                    break;
+                }
             }
         }
         Err(ReadFailure::Exhausted { attempts })
@@ -469,7 +486,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
     /// Every dial of one holder within this need.
     /// [`HolderOutcome::Served`] is a verified shard;
     /// [`HolderOutcome::Spent`] is this holder done with, errors in dial
-    /// order. `Err` is a fault of the requester's own (facts, entropy)
+    /// order. `Err` is a fault of the requester's own (facts, entropy, Tor)
     /// that ends the need — a different type from a spent holder, so `?`
     /// cannot turn one into the other. `dials` counts the need's dials, and
     /// each is logged as it ends ([`log_attempt`]).
@@ -490,6 +507,15 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 .client
                 .fetch_timed(&holder.target, &header, expected, Arc::clone(&sink))
                 .await;
+            let own_tor_down = matches!(fetched.outcome, Err(FetchError::Stall(Stall::NoRoute(_))));
+            if let (0, Err(error), true) = (*dials, &fetched.outcome, own_tor_down) {
+                tracing::info!(
+                    shard = expected.shard_id().to_raw(),
+                    error = %error,
+                    "shard fetch: refused before any dial, this node's own Tor is down"
+                );
+                return Err(ReadFailure::TorDown);
+            }
             *dials += 1;
             log_attempt(expected.shard_id(), *dials, holder.id, &fetched);
             let error = match fetched.outcome {
@@ -501,6 +527,9 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 holder: holder.id,
                 error,
             });
+            if own_tor_down {
+                return Ok(HolderOutcome::TorLost(errors));
+            }
             match next {
                 Retry::SameHeader => {}
                 Retry::FreshAnchor => {
@@ -667,6 +696,9 @@ enum HolderOutcome {
     Served(Box<VerifiedShard>, RequestHeader),
     /// This holder is done with. The attempts are in dial order.
     Spent(Vec<Attempt>),
+    /// This node's own Tor was lost after the need had dialled: the last
+    /// attempt says so, and nobody else is tried.
+    TorLost(Vec<Attempt>),
 }
 
 #[cfg(test)]

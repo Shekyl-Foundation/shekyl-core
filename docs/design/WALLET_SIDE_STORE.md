@@ -1201,7 +1201,7 @@ holds that set (`WSS-Q15`). The deadlines are §6.5.9.
   and the sealed rows digest and member count recomputed from the
   frame's own bytes, under a decode that refuses an entry whose
   authorization count and segment disagree. The node's refusals reach the
-  fill typed (`shard.unheld`, `shard.unavailable`, `shard.tor-off`,
+  fill typed (`shard.unheld`, `shard.unavailable`, `shard.tor-off`, `shard.tor-down`,
   `shard.unfinal`, `shard.open`, `bound.shard`) and keep their meaning:
   `stake` answers the shard code `get_shard_view` gives the same answer,
   and the reconcile's alarm records `unheld` for a shard nobody holds and

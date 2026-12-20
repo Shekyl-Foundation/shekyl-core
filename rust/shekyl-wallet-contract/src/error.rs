@@ -623,6 +623,11 @@ wallet_rpc_error_codes! {
     /// shard is final and no bonded persona holds it, so there is nobody to
     /// fetch it from (`shard.unheld`).
     ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
+    /// `get_shard_view`, and `stake` for a shard its node had discarded: the
+    /// daemon runs with Tor on and its own Tor was down, so it could not
+    /// fetch the shard (`shard.tor-down`). It says nothing about the shard
+    /// or its holders. Transient; retry once the node's Tor is back.
+    ShardNodeTorDown = -29558 => "SHARD_NODE_TOR_DOWN",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1577,6 +1582,16 @@ pub enum WalletRpcError {
         /// The daemon's message.
         detail: String,
     },
+    /// `get_shard_view` (`-29558`): the daemon's own Tor was down, so it
+    /// could not fetch the shard. Transient, and another daemon is not the
+    /// remedy: retry once this one's Tor is back.
+    #[error(
+        "your node's Tor is not running, so it could not fetch the shard — try again once it is"
+    )]
+    ShardNodeTorDown {
+        /// The daemon's message.
+        detail: String,
+    },
     /// `get_shard_view` (`-29537`): the daemon is already fetching a shard
     /// for a bounded caller and opens one such fetch at a time
     /// (`RPC_CHANNEL.md` §6.3, IG-Q90). A view it already holds would have
@@ -1813,6 +1828,7 @@ impl WalletRpcError {
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
+            Self::ShardNodeTorDown { .. } => WalletRpcErrorCode::ShardNodeTorDown,
             Self::StakeScanBehind { .. } => WalletRpcErrorCode::StakeScanBehind,
             Self::StakeDaemonMismatch { .. } => WalletRpcErrorCode::StakeDaemonMismatch,
             Self::StakeBodyStoreFailed { .. } => WalletRpcErrorCode::StakeBodyStoreFailed,
@@ -1856,6 +1872,7 @@ impl WalletRpcError {
             | Self::CollectDaemonUnreachable { detail }
             | Self::ShardStillOpen { detail }
             | Self::ShardViewBusy { detail }
+            | Self::ShardNodeTorDown { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
             Self::StakeAmountCannotBond {
                 required,

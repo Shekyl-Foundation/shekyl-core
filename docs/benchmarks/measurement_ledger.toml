@@ -804,6 +804,7 @@ stale_through = [
   { through = "e23b1b824697c39344582ca443e9c8182f06eac9", note = "A doc comment on SEND_BUFFER_BYTES in serve.rs says what the buffer does not bound. No executable code changed, so a served response costs what it did. Not re-measured." },
   { through = "0f224de42aac5f3758987a67b0ff3261a76feeeb", note = "shekyl-p-fetch times each step of a fetch: clock reads at the start and end of the dial, head and body steps (times.rs, client.rs), returned beside the outcome. No read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
   { through = "0341a8395dd5b4a71a43d62b5f6961e14d0d348e", note = "shekyl-p-fetch starts the body step's clock after the head's checks, not before them (client.rs). One clock read moves; no read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
+  { through = "4f5d9190fcf09b0cb535d86f35b949ff7e145af9", note = "shekyl-p-fetch calls a refused connection to this node's own Tor NoRoute instead of a failed dial (client.rs, error.rs). Only a fetch that reached nobody changes, and what changes is the error it returns. No read, hash, socket or signature operation is added, removed or reordered. Not re-measured; the stale rows stay stale." },
 ]
 
 [[constant]]
