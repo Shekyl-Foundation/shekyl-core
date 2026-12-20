@@ -170,21 +170,23 @@ mod tests {
     /// lives in the RPC crate, which may not see these, so this holds the
     /// two equal. Red edit: raise `VIEW_BUDGET`'s holders, or the client's
     /// body bound.
+    ///
+    /// The budget and the delivery together are shorter than the idle a
+    /// channel closes at, so the channel does not cut a fetch its node is
+    /// still allowed to finish. Red edit: raise `VIEW_BUDGET` and the wait
+    /// together.
     #[test]
-    fn a_handoff_caller_waits_out_the_whole_fetch_budget_and_the_reply() {
+    fn a_handoffs_budget_and_its_delivery_fit_the_channels_idle() {
         use shekyl_bundle_producer::read::CHALLENGE_TIMEOUTS;
         use shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT;
-        let budget = crate::producer::VIEW_BUDGET;
-        let fetches = u32::try_from(budget.holders.get())
-            .unwrap()
-            .checked_mul(budget.fetches_per_holder())
+        let fetching = crate::producer::VIEW_BUDGET
+            .ceiling(&CHALLENGE_TIMEOUTS)
             .unwrap();
-        assert_eq!(
-            CHALLENGE_TIMEOUTS
-                .fetch_ceiling()
-                .checked_mul(fetches)
-                .and_then(|fetching| fetching.checked_add(CHALLENGE_TIMEOUTS.body_total)),
-            Some(SHARD_SHOW_WAIT)
+        let delivery = CHALLENGE_TIMEOUTS.body_total;
+        assert_eq!(fetching + delivery, SHARD_SHOW_WAIT);
+        assert!(
+            fetching + delivery < shekyl_rpc_stream::RECORD_IDLE,
+            "the channel would close under a handoff: {SHARD_SHOW_WAIT:?}"
         );
     }
 

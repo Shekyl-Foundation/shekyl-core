@@ -1039,7 +1039,12 @@ async fn a_proxy_that_is_not_listening_is_this_nodes_own_tor() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap()
     };
-    let client = PFetchClient::with_timeouts(closed, fast());
+    // Windows takes about two seconds to refuse a closed port.
+    let refused_first = Timeouts {
+        dial: Duration::from_secs(10),
+        ..fast()
+    };
+    let client = PFetchClient::with_timeouts(closed, refused_first);
     let out = client
         .fetch(&target(&keys), &header(), &expected(), Arc::new(DiscardTxs))
         .await;

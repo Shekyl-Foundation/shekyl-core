@@ -54,6 +54,47 @@ pub enum RejectCause {
     Unrecognized,
 }
 
+impl RejectCause {
+    /// Why the node refused, in words for the person who sent the payment:
+    /// `-29106`'s message, and the only copy of these words. What to do
+    /// next is the client's to add, since it depends on what the client
+    /// did with the reservation.
+    ///
+    /// `row` is the consensus row beside [`Self::ConsensusRule`].
+    #[must_use]
+    pub fn reason(self, row: Option<&str>) -> String {
+        match self {
+            Self::Malformed => "the node could not accept the payment as it was built",
+            Self::FeeTooLow => "the fee is below what the network accepts now",
+            Self::DoubleSpendConflict => {
+                "some of the money in this payment is already being spent by another \
+                 transaction, either an earlier send of yours or one from another copy of this \
+                 wallet"
+            }
+            Self::StaleRoot => {
+                "this payment was prepared from an older view of the chain, which the node no \
+                 longer accepts"
+            }
+            Self::ReferenceTooRecent => {
+                "this payment was prepared from a block that is still too new for the node to \
+                 accept"
+            }
+            Self::ReferenceNotFound => {
+                "this payment was prepared from a block the node does not have"
+            }
+            Self::ConsensusRule => {
+                let rule = row.map_or_else(String::new, |row| format!(" (rule {row})"));
+                return format!("the network's rules do not allow this payment{rule}");
+            }
+            Self::Unrecognized => {
+                "the node refused this payment for a reason this version of the wallet does not \
+                 know"
+            }
+        }
+        .to_owned()
+    }
+}
+
 /// The Foundation CompleteTree terms, stated to the operator on the path
 /// that would take them on (`COMPLETETREE_ACTIVATION.md` §5).
 ///
@@ -526,9 +567,9 @@ wallet_rpc_error_codes! {
     /// `data.cause` says which; the remedy is another daemon, not a retry.
     ShardViewNotOffered = -29536 => "SHARD_VIEW_NOT_OFFERED",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
-    /// daemon is already running as many shard fetches as it may, one for
-    /// bounded callers and two in all (`bound.shard`). Transient; retry
-    /// shortly.
+    /// daemon is already running as many shard fetches as it may: one for
+    /// its bounded callers, and one handoff whoever asks (`bound.shard`).
+    /// Transient; retry shortly.
     ShardViewBusy = -29537 => "SHARD_VIEW_BUSY",
     /// Stake: the persona scan has not yet verified the chain up to the
     /// finality horizon, so the shards a `CompleteTree` bond owes are not
@@ -1202,12 +1243,18 @@ pub enum WalletRpcError {
         /// Current content generation the client must re-confirm.
         content_gen: u64,
     },
-    /// Submit: definite daemon rejection.
-    #[error("submit rejected")]
+    /// Submit: definite daemon rejection. The message is the reason
+    /// ([`RejectCause::reason`]).
+    #[error("{}", cause.reason(row.as_deref()))]
     SubmitRejected {
-        /// OpenAPI `error.data`: the `rejected` verdict with its [`RejectCause`]
-        /// (and `row` when a chain row refused it).
-        data: Value,
+        /// Why the daemon refused it.
+        cause: RejectCause,
+        /// The chain row that refused it, beside
+        /// [`RejectCause::ConsensusRule`].
+        row: Option<String>,
+        /// `tx_resend` only: whether the refusal ended the send and
+        /// released its inputs. `None` on a submit.
+        ended: Option<bool>,
     },
     /// Submit: transport-level ambiguity.
     #[error("submit ambiguous")]
@@ -1809,7 +1856,16 @@ impl WalletRpcError {
         match self {
             Self::AbandonStateForbids { state } => Some(json!({ "state": state.as_str() })),
             Self::ContentGenMismatch { content_gen } => Some(json!({ "content_gen": content_gen })),
-            Self::SubmitRejected { data } => Some(data.clone()),
+            Self::SubmitRejected { cause, row, ended } => {
+                let mut data = json!({ "verdict": "rejected", "cause": cause });
+                if let Some(row) = row {
+                    data["row"] = json!(row);
+                }
+                if let Some(ended) = ended {
+                    data["ended"] = json!(ended);
+                }
+                Some(data)
+            }
             Self::RescanBlocked { detail }
             | Self::DrainUnanchorable { detail }
             | Self::CollectSyncing { detail }
@@ -1974,21 +2030,21 @@ impl WalletRpcError {
     }
 
     fn submit_rejected(cause: RejectCause, row: Option<String>) -> Self {
-        let mut data = json!({ "verdict": "rejected", "cause": cause });
-        if let Some(row) = row {
-            data["row"] = json!(row);
+        Self::SubmitRejected {
+            cause,
+            row,
+            ended: None,
         }
-        Self::SubmitRejected { data }
     }
 
     /// `tx_resend`'s `-29106`: the submit's data, plus `ended`, whether the
     /// refusal ended the send and released its inputs.
     fn resend_rejected(cause: RejectCause, row: Option<String>, ended: bool) -> Self {
-        let mut rejected = Self::submit_rejected(cause, row);
-        if let Self::SubmitRejected { data } = &mut rejected {
-            data["ended"] = json!(ended);
+        Self::SubmitRejected {
+            cause,
+            row,
+            ended: Some(ended),
         }
-        rejected
     }
 
     /// Map a producer failure that arrives **after** `start_rescan` returned
@@ -3975,6 +4031,40 @@ mod tests {
         assert_eq!(
             data["row"], "CEN-J15",
             "the row rides to the wallet's caller"
+        );
+    }
+
+    /// The message says why, for every cause and in different words for
+    /// each: a client that shows only the message still gives the reason.
+    #[test]
+    fn a_refusals_message_is_its_reason() {
+        let message = |cause, row: Option<&str>| {
+            let submit = WalletRpcError::submit_rejected(cause, row.map(str::to_owned));
+            let resend = WalletRpcError::resend_rejected(cause, row.map(str::to_owned), false);
+            assert_eq!(submit.message(), resend.message());
+            submit.message()
+        };
+        let causes = [
+            RejectCause::Malformed,
+            RejectCause::FeeTooLow,
+            RejectCause::DoubleSpendConflict,
+            RejectCause::StaleRoot,
+            RejectCause::ReferenceTooRecent,
+            RejectCause::ReferenceNotFound,
+            RejectCause::ConsensusRule,
+            RejectCause::Unrecognized,
+        ];
+        let said: std::collections::BTreeSet<String> =
+            causes.iter().map(|cause| message(*cause, None)).collect();
+        assert_eq!(said.len(), causes.len(), "{said:?}");
+        assert!(message(RejectCause::StaleRoot, None).contains("an older view of the chain"));
+        assert_eq!(
+            message(RejectCause::ConsensusRule, Some("CEN-J15")),
+            "the network's rules do not allow this payment (rule CEN-J15)"
+        );
+        assert_eq!(
+            message(RejectCause::ConsensusRule, None),
+            "the network's rules do not allow this payment"
         );
     }
 

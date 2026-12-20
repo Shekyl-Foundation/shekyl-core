@@ -1193,7 +1193,9 @@ holds that set (`WSS-Q15`). The deadlines are §6.5.9.
   shard id, the daemon draws a holder and fetches the frame through its
   shard-fetch scheduler, and the reply is the frame in one message. The
   fill asks for it only after `archived`, waits up to the scheduler's
-  whole budget and the reply's way back (`SHARD_SHOW_WAIT`), and writes the frame through the one
+  whole budget and the reply's way back (`SHARD_SHOW_WAIT`; over a channel,
+  less on a session that was already quiet, and the fill then asks again:
+  `RPC_CHANNEL.md` §6.3), and writes the frame through the one
   put a built frame takes, once it has checked it as it checks a built
   one: the shard id, a length no longer than the members can frame to,
   and the sealed rows digest and member count recomputed from the

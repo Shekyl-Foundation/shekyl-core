@@ -45,10 +45,14 @@
 //! [`VIEW_SLOTS`] lane slots before it reads, so views never hold more of
 //! the fetch client than that: the client is sized to the bundle
 //! producer's reads plus this lane, and a producer read never waits
-//! behind a view. A view waits for its slot. A handoff ([`ViewDesk::body`])
-//! does not: its caller counts the fetch's whole budget from the moment it
-//! asks, so one with no slot free is refused ([`ViewRefusal::Busy`]) and
-//! asks again.
+//! behind a view.
+//!
+//! **One of the two slots is the handoff's** ([`ViewDesk::body`]), and no
+//! view takes it. A handoff's caller counts the fetch's whole budget from
+//! the moment it asks, so it never waits for a slot: views cannot fill the
+//! lane against it, and with another handoff running it is refused
+//! ([`ViewRefusal::Busy`]) and asks again. Views run one at a time on the
+//! other slot and wait for it.
 //!
 //! A view fetch is a real fetch — the point of the surface is that it
 //! generates shard-fetch traffic — so the body streams through a
@@ -90,14 +94,19 @@ fn assemble(read: &Read) -> ShardView {
     }
 }
 
-/// The fetch client's slots the shard view's flights may hold at once,
-/// the host's and the bounded caller's together: one for the bounded
-/// permit's flight and one the host's flight takes beside it, so the host
-/// does not wait behind a stranger. The node sizes its client to the
-/// producer's reads plus these.
-pub const VIEW_SLOTS: NonZeroUsize = match NonZeroUsize::new(2) {
+/// The handoffs that may run at once, whoever asks, and the slots no view
+/// takes.
+const HANDOFF_FLIGHTS: NonZeroUsize = NonZeroUsize::MIN;
+
+/// The view fetches that may run at once, whoever asks.
+const VIEW_FLIGHTS: NonZeroUsize = NonZeroUsize::MIN;
+
+/// The fetch client's slots the desk's flights may hold at once: the
+/// handoff's and the views'. The node sizes its client to the producer's
+/// reads plus these.
+pub const VIEW_SLOTS: NonZeroUsize = match HANDOFF_FLIGHTS.checked_add(VIEW_FLIGHTS.get()) {
     Some(slots) => slots,
-    None => panic!("the view lane has a slot"),
+    None => panic!("the view lane's slots fit a usize"),
 };
 
 /// The flights every bounded caller together may have open (IG-Q90).
@@ -158,8 +167,8 @@ pub enum ViewRefusal {
     Local(#[source] ReadFailure),
     /// The fetch this call needs would be one more than may run at once:
     /// `bound` of them are running. For a bounded caller that is the one
-    /// permit (IG-Q90); for a handoff, whoever asks, the lane's
-    /// [`VIEW_SLOTS`]. Nothing was fetched or queued.
+    /// permit (IG-Q90); for a handoff, whoever asks, the handoff's one
+    /// slot. Nothing was fetched or queued.
     #[error("the shard fetches running have reached the bound of {bound}")]
     Busy {
         shard_id: ShardId,
@@ -212,9 +221,10 @@ type SharedView = Arc<Result<ShardView, ViewRefusal>>;
 struct Fetches<F, H> {
     scheduler: Arc<FetchScheduler<F, H>>,
     budget: NeedBudget,
-    /// The fetch client's slots every view flight holds one of
-    /// ([`VIEW_SLOTS`]).
-    lane: Semaphore,
+    /// The slots a view's fetch waits for one of ([`VIEW_FLIGHTS`]).
+    view_slots: Semaphore,
+    /// The slots kept for handoffs ([`HANDOFF_FLIGHTS`]).
+    handoff_slots: Semaphore,
     cache: Mutex<HashMap<ShardId, Cached>>,
 }
 
@@ -243,7 +253,8 @@ impl<F: ShardFacts + 'static, H: HolderSource + 'static> ViewDesk<F, H> {
             fetches: Arc::new(Fetches {
                 scheduler,
                 budget,
-                lane: Semaphore::new(VIEW_SLOTS.get()),
+                view_slots: Semaphore::new(VIEW_FLIGHTS.get()),
+                handoff_slots: Semaphore::new(HANDOFF_FLIGHTS.get()),
                 cache: Mutex::new(HashMap::new()),
             }),
             bounded: Arc::new(Semaphore::new(BOUNDED_FLIGHTS.get())),
@@ -371,7 +382,7 @@ impl<F: ShardFacts + 'static, H: HolderSource + 'static> ViewDesk<F, H> {
     /// [`ViewRefusal`], as [`Self::view`]: the shard is open or not final,
     /// nobody holds it, no holder served it, the daemon could not form the
     /// request, or no more fetches may run now: the bounded permit is out
-    /// (a bounded `caller` only), or the lane has no slot free.
+    /// (a bounded `caller` only), or another handoff has the one slot.
     pub async fn body(
         &self,
         shard_id: ShardId,
@@ -434,8 +445,8 @@ impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
 
     /// Take a lane slot, then read the shard into `sink`. Called once a
     /// closed, final shard has to be fetched and the caller's permit, when
-    /// it needs one, is held. A view waits
-    /// for the slot; a handoff takes one that is free or is refused.
+    /// it needs one, is held. A view waits for its slot; a handoff takes
+    /// its own if it is free or is refused.
     async fn fetch(
         &self,
         shard_id: ShardId,
@@ -444,14 +455,17 @@ impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
     ) -> Result<Read, ViewRefusal> {
         let _slot = match lane {
             Lane::View => self
-                .lane
+                .view_slots
                 .acquire()
                 .await
-                .expect("the view lane is never closed"),
-            Lane::Handoff => self.lane.try_acquire().map_err(|_| ViewRefusal::Busy {
-                shard_id,
-                bound: VIEW_SLOTS,
-            })?,
+                .expect("the views' slots are never closed"),
+            Lane::Handoff => self
+                .handoff_slots
+                .try_acquire()
+                .map_err(|_| ViewRefusal::Busy {
+                    shard_id,
+                    bound: HANDOFF_FLIGHTS,
+                })?,
         };
         // The attempts' log lines say which caller they are for. The span
         // logs nothing itself. It is at `error` so that it exists at every

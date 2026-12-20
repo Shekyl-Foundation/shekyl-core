@@ -291,54 +291,36 @@ async fn an_untouched_stream_waits_out_its_idle() {
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
 }
 
-/// The asking end sets no limit while its answer is owed, and idles again
-/// once it has it: an answer three idles late is read, and the quiet after
-/// it closes the stream at one idle. The answering end is not excused: what
-/// follows its answer is the idle.
+/// A wait for an answer is under the idle, like any other quiet: a peer
+/// that takes the question and never answers ends the wait at the idle. The
+/// read stall is for a record already started, so it does not end it first.
 ///
-/// Red edits: drop `await_answers`, and the wait ends at the idle; leave
-/// `answer_owed` set in `admit_shape`, and the quiet after never ends.
+/// Red edits: return no idle once this end has sent, and the wait never
+/// ends; return the read stall for it, and it ends early.
 #[tokio::test(start_paused = true)]
-async fn a_wait_for_an_answer_is_not_an_idle() {
+async fn a_wait_for_an_answer_ends_at_the_idle() {
     let (mut client, mut daemon) = super::pair(1 << 17);
-    client.await_answers();
-    let idle = MESSAGE1_DEADLINE.checked_mul(2).expect("the idle fits");
+    let idle = MESSAGE1_DEADLINE.checked_mul(3).expect("the idle fits");
     client.set_idle(idle);
-    daemon.set_idle(idle);
 
+    let asked = tokio::time::Instant::now();
     client.write_all(b"question").await.expect("asked");
     client.flush().await.expect("asked");
-    let asking = tokio::spawn(async move {
-        let mut answer = [0u8; 6];
-        client.read_exact(&mut answer).await.expect("answered late");
-        assert_eq!(&answer, b"answer");
-        let answered = tokio::time::Instant::now();
-        let quiet = client.read(&mut answer).await;
-        (quiet, answered.elapsed())
-    });
     let mut question = [0u8; 8];
     daemon
         .read_exact(&mut question)
         .await
         .expect("the question");
-    tokio::time::sleep(idle * 3).await;
-    assert!(!asking.is_finished(), "the answer is still owed");
-    daemon.write_all(b"answer").await.expect("answer");
-    daemon.flush().await.expect("answer");
 
-    let closed = daemon.read(&mut question).await;
-    assert_eq!(
-        closed.expect_err("the answering end idles").kind(),
-        io::ErrorKind::TimedOut
-    );
-    let (quiet, after) = tokio::time::timeout(idle * 3, asking)
+    let mut answer = [0u8; 6];
+    let waited = tokio::time::timeout(idle * 2, client.read(&mut answer))
         .await
-        .expect("the idle runs again once the answer has come")
-        .expect("the asking end");
+        .expect("the wait ends by itself");
     assert_eq!(
-        quiet.expect_err("an answered end idles").kind(),
+        waited.expect_err("no answer came").kind(),
         io::ErrorKind::TimedOut
     );
+    let after = asked.elapsed();
     assert!(after >= idle && after < idle * 2, "{after:?}");
 }
 
