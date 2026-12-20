@@ -87,11 +87,10 @@ impl StagedWrite<Create> {
     pub fn commit(self) -> Result<super::Durability, CreateError> {
         #[cfg(windows)]
         {
-            return self
-                .handle
+            self.handle
                 .commit_new(&self.live)
                 .map(super::durability_of)
-                .map_err(|error| landing_failed(&self.live, error));
+                .map_err(|error| landing_failed(&self.live, error))
         }
         #[cfg(unix)]
         {
@@ -249,12 +248,14 @@ fn landing_failed(live: &Path, error: std::io::Error) -> CreateError {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_whole, created_file, Create, CreateError, StagedWrite};
+    use super::{create_whole, Create, CreateError, StagedWrite};
     #[cfg(unix)]
-    use super::{land_new, link_new};
+    use super::{created_file, land_new, link_new};
     use std::path::Path;
 
-    use crate::private_file::{check_private, staged_file, staged_path, write_private, Access};
+    #[cfg(unix)]
+    use crate::private_file::write_private;
+    use crate::private_file::{check_private, staged_file, staged_path, Access};
 
     const OLD: &[u8] = b"a store already in place";
     const NEW: &[u8] = b"the bytes of a new store";

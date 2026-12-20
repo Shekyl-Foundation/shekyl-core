@@ -893,7 +893,7 @@ impl<K: Kind> StagedWrite<K> {
     pub fn discard(self) -> std::io::Result<()> {
         #[cfg(windows)]
         {
-            return K::discard_windows(self.handle, &self.staged);
+            K::discard_windows(self.handle, &self.staged)
         }
         #[cfg(not(windows))]
         remove_if_present(&self.staged)
@@ -921,7 +921,7 @@ impl<K: Replacing> StagedWrite<K> {
     pub fn commit(self) -> Result<Durability, CommitError> {
         #[cfg(windows)]
         {
-            return K::commit_windows(self.handle, &self.live, &self.staged, self.deadline);
+            K::commit_windows(self.handle, &self.live, &self.staged, self.deadline)
         }
         #[cfg(unix)]
         {
