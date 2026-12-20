@@ -942,13 +942,19 @@ async fn an_unfinal_shard_is_refused_while_the_permit_and_the_lane_are_out() {
         .unwrap()
         .extend_from_slice(&[other, young]);
     let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
-    let park = |shard, caller| {
+    let view = {
         let desk = Arc::clone(&desk);
-        tokio::spawn(async move { desk.view(shard, caller).await })
+        tokio::spawn(async move { desk.view(SHARD, ViewCaller::Bounded).await.err() })
     };
-    let bounded = park(SHARD, ViewCaller::Bounded);
-    let host = park(other, ViewCaller::Host);
-    assert_eq!(g.gate.settled_at(2).await, 2, "both lane slots are held");
+    let handoff = {
+        let desk = Arc::clone(&desk);
+        tokio::spawn(async move { desk.body(other, ViewCaller::Host).await.err() })
+    };
+    assert_eq!(
+        g.gate.settled_at(VIEW_SLOTS.get()).await,
+        VIEW_SLOTS.get(),
+        "every lane slot is held"
+    );
     // The two flights in the air passed their own check already.
     *g.facts.final_height.lock().unwrap() = OWN_HEIGHT + 1;
 
@@ -961,12 +967,16 @@ async fn an_unfinal_shard_is_refused_while_the_permit_and_the_lane_are_out() {
             "{refused:?}"
         );
     }
-    assert_eq!(g.gate.settled_at(2).await, 2, "nobody was dialled");
+    assert_eq!(
+        g.gate.settled_at(VIEW_SLOTS.get()).await,
+        VIEW_SLOTS.get(),
+        "nobody was dialled"
+    );
     g.gate.release();
-    for flight in [bounded, host] {
+    for flight in [view, handoff] {
         assert!(matches!(
             flight.await.unwrap(),
-            Err(ViewRefusal::Unavailable { .. })
+            Some(ViewRefusal::Unavailable { .. })
         ));
     }
 }
@@ -1377,9 +1387,10 @@ async fn gated(forward: usize, slots: Option<std::num::NonZeroUsize>) -> Gated {
 /// bounded permit. While it is out, a second bounded caller that would
 /// open a flight is refused at once — no holder asked, no dial, nothing
 /// queued — while a bounded caller that joins the flight in the air and
-/// the host, who takes no permit, are not. The refusal is the refused
-/// caller's: the joiner takes the flight's own outcome. The permit is
-/// free again once the flight ends.
+/// the host, who takes no permit, are not: the host's view waits for the
+/// views' slot and then runs. The refusal is the refused caller's: the
+/// joiner takes the flight's own outcome. The permit is free again once the
+/// flight ends.
 ///
 /// Red edits: take no bounded permit; take it before the cache check (the
 /// joiner is refused).
@@ -1411,9 +1422,13 @@ async fn a_bounded_flight_takes_the_one_permit_and_a_second_is_refused_unqueued(
     let joiner = view(SHARD, ViewCaller::Bounded);
     let host = view(other, ViewCaller::Host);
     assert_eq!(
-        g.gate.settled_at(2).await,
-        2,
-        "the host opened its flight with the permit out; the joiner dialled nothing"
+        g.gate.settled_at(1).await,
+        1,
+        "the joiner dialled nothing, and the host waits for the views' slot"
+    );
+    assert!(
+        !host.is_finished(),
+        "the host is not refused for the permit"
     );
 
     g.gate.release();
