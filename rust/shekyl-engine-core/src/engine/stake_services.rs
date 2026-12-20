@@ -50,12 +50,14 @@ use super::p_lane_fee::funding_send_fee;
 use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
+use super::pscan::pending_file::WalletFilePendingSealStore;
 use super::pscan::pending_store::{PendingPostStore, SealError};
-use super::pscan::start::{load_pscan_state, SealedFiles, WalletFilePendingSealStore};
+use super::pscan::start::{load_pscan_state, SealedFiles};
 use super::signer::EngineSignerKind;
 use super::stake_engine::body_store_actor::BodyStoreHandle;
 use super::stake_engine::StakeEngineHandle;
 use super::stake_persist::{record_bond, record_stop, PersistedBondTicket};
+use super::stake_stage::StageMismatch;
 use super::stake_timing::OsRngGapAdapter;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::{Engine, LocalLedger};
@@ -91,20 +93,15 @@ pub(crate) struct FundingTerms {
 pub(crate) enum SavedStake {
     /// Saved at its request, and not funded.
     Unfunded(UnfundedStake),
-    /// Funded: a plan, or a post that has not left the pending block.
-    Funded,
-    /// None, or one that ended and whose funds are returning.
-    None,
+    /// No stake waits to be funded: this is what the wallet has.
+    Other(StageMismatch),
 }
 
 impl SavedStake {
     pub(crate) fn of(block: &PendingPostBlock) -> Self {
         match block.unfunded() {
             Some(stake) => Self::Unfunded(stake.clone()),
-            None if block.waiting_stakes().next().is_some() || !block.posts().is_empty() => {
-                Self::Funded
-            }
-            None => Self::None,
+            None => Self::Other(StageMismatch::of(block, None)),
         }
     }
 }
@@ -114,10 +111,8 @@ impl SavedStake {
 pub(crate) enum UnfundedEnd {
     /// It ended, and its outcome is written.
     Ended,
-    /// It was funded first: its persona has a stake past this stage.
-    Funded,
-    /// Its persona has no stake.
-    None,
+    /// It was not there to end: this is what the wallet has.
+    Other(StageMismatch),
 }
 
 /// What a stopped persona still owes, read together
@@ -402,10 +397,8 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
                 .mutate(|block| {
                     if block.end_unfunded(&persona, ending, at).is_some() {
                         (true, UnfundedEnd::Ended)
-                    } else if block.stake_stage(&persona).is_some() {
-                        (false, UnfundedEnd::Funded)
                     } else {
-                        (false, UnfundedEnd::None)
+                        (false, UnfundedEnd::Other(StageMismatch::of(block, None)))
                     }
                 })
                 .await

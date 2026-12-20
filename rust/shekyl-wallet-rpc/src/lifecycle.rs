@@ -1216,6 +1216,78 @@ mod tests {
         assert_eq!(tenants.lock().await.tenant.has_pscan(), expected, "{ctx}");
     }
 
+    /// A wallet with a claim in progress that another version wrote refuses
+    /// the open with its own code (Rick, 2026-12-19): the data names that
+    /// file, the sentence says to leave it where it is, and it is still there
+    /// afterwards. The wallet has no staking flag, which is not asked.
+    /// Red edit: map the open's refusal to `-29530`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stakes_in_progress_from_another_version_refuse_the_open_and_stay() {
+        use shekyl_engine_state::pending_post_block::SealAdmission;
+        use shekyl_engine_state::{
+            PendingEmissionClaim, PendingPostBlock, PendingPostState, PENDING_POST_VERSION,
+        };
+        use shekyl_types::{BlockHeight, ChainCount, PCanonicalId};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tenants = tenants_in(dir.path());
+        let named = json!({"name": "held", "password": "pw"});
+        create_wallet(&tenants, &named, fast_kdf())
+            .await
+            .expect("create");
+        close_wallet(&tenants, &json!({})).await.expect("close");
+
+        let mut block = PendingPostBlock::empty();
+        let claim = PendingEmissionClaim {
+            persona: PCanonicalId::from_bytes([7; 32]),
+            tx_bytes: vec![7; 4],
+            fee_gindexes: Vec::new(),
+            state: PendingPostState::Pending,
+            reference_height: BlockHeight::from_raw(1_000),
+            terminal: None,
+        };
+        let admitted = block.seal_claim(claim, ChainCount::from_raw(1_006), 0);
+        assert_eq!(admitted, SealAdmission::Admit);
+        let mut body = block.to_postcard_bytes().expect("encode");
+        // The format version is the body's first varint, one byte long.
+        assert_eq!(u32::from(body[0]), PENDING_POST_VERSION);
+        body[0] -= 1;
+        let path = {
+            let (file, _outcome) = shekyl_engine_file::WalletFile::open(
+                &dir.path().join("held.wallet"),
+                b"pw",
+                Network::Testnet,
+                SafetyOverrides::none(),
+            )
+            .expect("the wallet's file opens");
+            file.save_pending_posts(file.session_wrap_key_region_2(), &body) // pending-post-write-allow
+                .expect("write the claim as the last version did");
+            file.pending_path().to_path_buf()
+        };
+        let written = std::fs::read(&path).expect("the pending file");
+
+        let refused = open_wallet(&tenants, &named)
+            .await
+            .expect_err("the open refuses");
+        assert_eq!(refused.code().as_i32(), -29556);
+        assert_eq!(
+            refused.data(),
+            Some(json!({
+                "file": "held.wallet.pending",
+                "found": PENDING_POST_VERSION - 1,
+                "expected": PENDING_POST_VERSION,
+            }))
+        );
+        let says = refused.message();
+        assert!(says.contains("held.wallet.pending"), "{says}");
+        assert!(says.contains("Do not move or delete it"), "{says}");
+        assert!(says.contains("in the version that wrote it"), "{says}");
+        assert!(!says.contains("Move "), "{says}");
+        let directory = dir.path().display().to_string();
+        assert!(!says.contains(&directory), "{says}");
+        assert_eq!(std::fs::read(&path).expect("still there"), written);
+    }
+
     /// Non-staker lifecycle: neither create nor open parks a P-scan handle, and
     /// both close cleanly. The unconditional `start_pscan_if_staker` call is the
     /// quiet `Ok(None)` path here (the embedder never branches on staking state).

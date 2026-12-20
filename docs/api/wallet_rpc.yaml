@@ -870,12 +870,15 @@ info:
   # session or after the fees rose, to fund the stake that waits, and end it
   # before it is funded. stake_quote with no parameters quotes that stake,
   # and its result gains `posture` (required). staking_info's in_flight has
-  # two new states, `gathering` and `ready_to_fund`, and its outcomes three
-  # new words, `cancelled`, `ungathered` and `balance_short`. New refusals:
-  # -29551 STAKE_NOT_FUNDED (unstake), -29552 STAKE_ALREADY_FUNDED and
-  # -29553 STAKE_NONE_OPEN (stake_cancel, stake_confirm). -29554
-  # STAKE_SUPERSEDED (stake_confirm): the stake that was shown was replaced
-  # before the agreement was saved. `stake` no longer
+  # two new states, `gathering` and `ready`, and its outcomes three new
+  # words, `cancelled`, `unheld` and `balance-short`. New refusals:
+  # -29555 STAKE_STAGE_MISMATCH (unstake, stake_cancel, stake_confirm, and
+  # stake_quote with no parameters; data.stage, data.verb): a verb used
+  # outside its stage. -29554 STAKE_SUPERSEDED (stake_confirm): the stake
+  # that was shown was replaced before the agreement was saved. -29556
+  # STAKE_PENDING_VERSION_UNSUPPORTED (open_wallet; data.file, data.found,
+  # data.expected): another version of the wallet wrote its stakes in
+  # progress. `stake` no longer
   # answers for a shard that could not be fetched or a funding the node
   # refused: the first is a wait staking_info shows, the second an outcome.
   # So -29535, -29536, -29537 and -29549 are get_shard_view's alone again,
@@ -1353,10 +1356,12 @@ components:
         - -29548   # SHARD_NOT_FINAL
         - -29549   # SHARD_NO_HOLDER
         - -29550   # STAKE_NOTHING_TO_BOND
-        - -29551   # STAKE_NOT_FUNDED
-        - -29552   # STAKE_ALREADY_FUNDED
-        - -29553   # STAKE_NONE_OPEN
+        # -29551 STAKE_NOT_FUNDED, -29552 STAKE_ALREADY_FUNDED and -29553
+        # STAKE_NONE_OPEN are RETIRED (never reuse): each said a verb was
+        # used outside its stage, which -29555 says for all of them.
         - -29554   # STAKE_SUPERSEDED
+        - -29555   # STAKE_STAGE_MISMATCH
+        - -29556   # STAKE_PENDING_VERSION_UNSUPPORTED
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2359,20 +2364,40 @@ components:
                                           and the first can be staked on
                                           from block height. Nothing was
                                           written; wait for that block
-          -29551 STAKE_NOT_FUNDED         unstake: the stake has not been
-                                          funded yet, so there is nothing to
-                                          withdraw. Cancel it with
-                                          stake_cancel
-          -29552 STAKE_ALREADY_FUNDED     stake_cancel and stake_confirm:
-                                          the stake has been funded. unstake
-                                          withdraws it
-          -29553 STAKE_NONE_OPEN          stake_cancel, stake_confirm, and
-                                          stake_quote with no parameters: no
-                                          stake waits to be funded
           -29554 STAKE_SUPERSEDED         stake_confirm: the stake that was
                                           shown was replaced before the
                                           agreement was saved. Nothing was
                                           changed. Show the quote again
+          -29555 STAKE_STAGE_MISMATCH     unstake, stake_cancel,
+                                          stake_confirm, and stake_quote with
+                                          no parameters: the stake is in
+                                          another stage than the method is
+                                          for. Nothing was changed. data is
+                                          {stage, verb}. stage, one of "idle"
+                                          (no stake waits), "gathering" and
+                                          "ready" (not funded), "pending",
+                                          "dispatched" and "refused"
+                                          (funded), as staking_info's
+                                          in_flight says it. verb, the method
+                                          that applies: "stake",
+                                          "stake_cancel" or "unstake", or
+                                          null when none does yet
+          -29556 STAKE_PENDING_VERSION_UNSUPPORTED
+                                          open_wallet, at any wallet: its
+                                          file of stakes in progress was
+                                          written by another version of the
+                                          wallet. That file exists only while
+                                          a stake, a claim or a release in it
+                                          is unfinished, and nothing else
+                                          records them, so it must not be
+                                          moved or deleted: open the wallet
+                                          in the version that wrote it, and
+                                          finish or cancel them there. data
+                                          is {file, found, expected}: the
+                                          file's name (null when it is not
+                                          Unicode), the format version it
+                                          carries, and the one this wallet
+                                          reads
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -2618,7 +2643,7 @@ components:
         does: -32602, -29534, -29546, -29548, -29550, and the fee query's
         codes. With no parameters it quotes the stake that waits to be
         funded, at today's fees, so its owner can see the terms again before
-        stake_confirm; with none waiting it refuses -29553.
+        stake_confirm; with none waiting it refuses -29555.
       properties:
         amount: { type: string, description: "Decimal atomic units." }
         shard: { type: array, items: { type: integer, minimum: 0 }, minItems: 1 }
@@ -2722,7 +2747,7 @@ components:
         padding the protocol draws), plans the bond and sends the funding,
         without asking again while this session lasts. In a later session, or
         when the fees rose past what was agreed, staking_info shows the stake
-        `ready_to_fund` and stake_confirm agrees to it; stake_cancel ends it
+        `ready` and stake_confirm agrees to it; stake_cancel ends it
         before it is funded. One stake waits at a time (-29501). The engine entry is posture-mandatory,
         and this surface offers both: `posture` selects which obligation
         the bond takes on, and omitting it means market staking. The
@@ -2739,7 +2764,7 @@ components:
         from the wallet's own node and is checked against the chain the
         persona scan verified (WSS-Q4). A shard that cannot be had yet is a
         wait staking_info explains; one nobody holds ends the stake
-        (`ungathered`) with nothing sent.
+        (`unheld`) with nothing sent.
 
         GF-7 change-co-presence disclosure (clients MUST surface this
         before calling): the funding transaction also creates a change
@@ -2877,8 +2902,8 @@ components:
         (MARKET_STAKE_ENTRY.md SL-D19). A client shows stake_quote's answer
         to a call with no parameters first, and sends the `amount` it showed.
         An amount below what the stake needs now refuses -29546 with the
-        requirement: show the quote again. Also -29552, -29553 and -29554
-        when the stake that was shown has been replaced.
+        requirement: show the quote again. Also -29555 when no stake waits
+        for it, and -29554 when the stake that was shown has been replaced.
       properties:
         amount:
           type: string
@@ -2896,8 +2921,8 @@ components:
       description: >
         End the stake that waits, before it is funded (SL-D11). Nothing was
         set aside for it and nothing is sent. It asks the node nothing.
-        Refuses -29552 once the stake is funded, where unstake applies, and
-        -29553 when none waits.
+        Refuses -29555 once the stake is funded, where unstake applies, and
+        when none waits.
 
     StakeCancelResult:
       type: object
@@ -4538,7 +4563,7 @@ components:
           description: >
             Values at this contract version. `gathering`: a stake whose
             shards are being fetched; nothing has been sent, and `reason`
-            says how many are held and what it waits for. `ready_to_fund`: a
+            says how many are held and what it waits for. `ready`: a
             stake that has every shard and needs its owner's agreement
             (stake_confirm), because an earlier session saved it or because
             the fees rose past what was agreed. `pending`: saved, not yet
@@ -4603,7 +4628,7 @@ components:
           description: >
             What a node said, whenever one refused the record (`refused`,
             and `expired` after a refusal), and for `held` why the stake is
-            kept, and for a stake that waits (`gathering`, `ready_to_fund`,
+            kept, and for a stake that waits (`gathering`, `ready`,
             `pending`) what for, as a sentence for the user. `null`
             otherwise.
 
@@ -4638,8 +4663,8 @@ components:
             reached its persona, so the stake held no funds and nothing is
             drained (`funds` is `none_held`). Three endings come before a
             stake is funded, so it held nothing and nothing was sent:
-            `cancelled`, the owner cancelled it (stake_cancel); `ungathered`,
-            nobody holds a shard it names; `balance_short`, the balance no
+            `cancelled`, the owner cancelled it (stake_cancel); `unheld`,
+            nobody holds a shard it names; `balance-short`, the balance no
             longer covered it when its shards were held.
         reason:
           type: string
@@ -4658,7 +4683,7 @@ components:
             `spent_elsewhere`, the unspent rest), or, for a stake that
             ended before it was sent, are being returned to the principal
             balance. `none_held`: it held none (`ended_unconfirmed`,
-            `unfunded`, `cancelled`, `ungathered`, `balance_short`).
+            `unfunded`, `cancelled`, `unheld`, `balance-short`).
 
     AcknowledgeStakingOutcomeParams:
       type: object
@@ -4843,8 +4868,8 @@ components:
         signed is not withdrawn and answers -29515. A withdrawal while the
         wallet has scanned no block yet (a rescan under way) refuses -29110
         WALLET_NOT_SYNCED: nothing is written; let the wallet sync, then
-        unstake again. A stake that has not been funded yet refuses -29551:
-        stake_cancel ends it.
+        unstake again. A stake that has not been funded yet refuses -29555,
+        and its data.verb is `stake_cancel`, which ends it.
       oneOf:
         - type: object
           required: [verdict, onion_down]

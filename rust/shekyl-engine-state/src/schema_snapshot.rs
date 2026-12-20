@@ -12,7 +12,7 @@
 //! blocks [`LedgerBlock`], [`BookkeepingBlock`], [`TxMetaBlock`],
 //! [`SendJournalBlock`](crate::send_journal_block::SendJournalBlock),
 //! [`SyncStateBlock`], and [`StakingBlock`], plus the `P`-isolated
-//! [`PScanCursor`], [`PScanState`], and [`PendingPostBlock`] (separate sealed
+//! [`PScanCursor`], [`PScanState`], [`PendingPostBlock`], and [`StakingOutcomes`] (separate sealed
 //! records, not wallet-ledger sub-blocks) —
 //! derives [`postcard_schema::Schema`], producing a
 //! compile-time [`NamedType`] tree that captures every field's wire shape.
@@ -36,6 +36,7 @@
 //! - `pscan_cursor.snap`           ↔  [`PSCAN_CURSOR_VERSION`]
 //! - `pscan_state.snap`            ↔  [`PSCAN_STATE_VERSION`]
 //! - `pending_post_block.snap`     ↔  [`PENDING_POST_VERSION`]
+//! - `staking_outcomes.snap`       ↔  [`STAKING_OUTCOMES_VERSION`]
 //! - `group_wallet_ledger.snap`    ↔  [`GROUP_WALLET_LEDGER_FORMAT_VERSION`]
 //! - `group_ledger_block.snap`     ↔  [`GROUP_LEDGER_BLOCK_VERSION`]
 //! - `multisig_state.snap`         ↔  [`MULTISIG_STATE_VERSION`]
@@ -77,6 +78,7 @@
 //! [`PSCAN_CURSOR_VERSION`]: crate::pscan_cursor::PSCAN_CURSOR_VERSION
 //! [`PSCAN_STATE_VERSION`]: crate::pscan_state::PSCAN_STATE_VERSION
 //! [`PENDING_POST_VERSION`]: crate::pending_post_block::PENDING_POST_VERSION
+//! [`STAKING_OUTCOMES_VERSION`]: crate::pending_post_block::STAKING_OUTCOMES_VERSION
 //! [`GROUP_WALLET_LEDGER_FORMAT_VERSION`]: crate::group_ledger::GROUP_WALLET_LEDGER_FORMAT_VERSION
 //! [`GROUP_LEDGER_BLOCK_VERSION`]: crate::group_ledger::GROUP_LEDGER_BLOCK_VERSION
 //! [`MULTISIG_STATE_VERSION`]: crate::multisig_state::MULTISIG_STATE_VERSION
@@ -89,6 +91,7 @@
 //! [`PScanCursor`]: crate::pscan_cursor::PScanCursor
 //! [`PScanState`]: crate::pscan_state::PScanState
 //! [`PendingPostBlock`]: crate::pending_post_block::PendingPostBlock
+//! [`StakingOutcomes`]: crate::pending_post_block::StakingOutcomes
 
 #[cfg(test)]
 mod tests {
@@ -108,7 +111,7 @@ mod tests {
         group_ledger::{GroupLedgerBlock, GroupWalletLedger},
         ledger_block::LedgerBlock,
         multisig_state::MultisigState,
-        pending_post_block::PendingPostBlock,
+        pending_post_block::{PendingPostBody, StakingOutcomes},
         pscan_cursor::PScanCursor,
         pscan_state::PScanState,
         send_journal_block::SendJournalBlock,
@@ -290,7 +293,12 @@ mod tests {
 
     #[test]
     fn pending_post_block_schema_matches_snapshot() {
-        check_or_update_snapshot("pending_post_block", <PendingPostBlock as Schema>::SCHEMA);
+        check_or_update_snapshot("pending_post_block", <PendingPostBody as Schema>::SCHEMA);
+    }
+
+    #[test]
+    fn staking_outcomes_schema_matches_snapshot() {
+        check_or_update_snapshot("staking_outcomes", <StakingOutcomes as Schema>::SCHEMA);
     }
 
     /// Meta-guard against the dual-registry divergence: the version-bump CI

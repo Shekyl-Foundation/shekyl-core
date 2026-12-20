@@ -13,7 +13,7 @@
 //! `pending_dispatch` for the record `staking_info` calls `pending`
 //! (`INPUT_GRAMMAR.md` §16.5).
 
-use shekyl_engine_core::{InFlightState, ReportedOutcome};
+use shekyl_engine_core::{InFlightState, ReportedOutcome, StageNow, StageVerb};
 use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind};
 
 /// What a staking record does (`staking_info`'s `kind`).
@@ -61,7 +61,7 @@ pub enum StakingRecordState {
     /// A stake whose shards are being fetched. Nothing has been sent.
     Gathering,
     /// A stake whose shards are all held, waiting for its owner's agreement.
-    ReadyToFund,
+    Ready,
     /// Saved, not yet sent: a planned stake, or a sealed post. While it is
     /// due and cannot be sent, the record's reason says why.
     Pending,
@@ -82,7 +82,7 @@ impl StakingRecordState {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Gathering => "gathering",
-            Self::ReadyToFund => "ready_to_fund",
+            Self::Ready => "ready",
             Self::Pending => "pending",
             Self::Dispatched => "dispatched",
             Self::Refused => "refused",
@@ -96,13 +96,80 @@ impl From<InFlightState> for StakingRecordState {
     fn from(state: InFlightState) -> Self {
         match state {
             InFlightState::Gathering { .. } => Self::Gathering,
-            InFlightState::ReadyToFund { .. } => Self::ReadyToFund,
+            InFlightState::Ready { .. } => Self::Ready,
             // A plan not yet signed is `pending` (WR-Q1), as a sealed post is.
             InFlightState::Planned { .. } | InFlightState::Pending => Self::Pending,
             InFlightState::Dispatched => Self::Dispatched,
             InFlightState::Refused { .. } => Self::Refused,
             InFlightState::Expired { .. } => Self::Expired,
             InFlightState::Held => Self::Held,
+        }
+    }
+}
+
+/// Where the stake stands when a verb refuses outside its stage (`-29555`'s
+/// `stage`): `idle`, or the state [`StakingRecordState`] gives the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StakeStageWord {
+    /// No stake is on its way.
+    Idle,
+    /// A stake on its way, in this state.
+    InFlight(StakingRecordState),
+}
+
+impl StakeStageWord {
+    /// The wire keyword.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::InFlight(state) => state.as_str(),
+        }
+    }
+}
+
+impl From<StageNow> for StakeStageWord {
+    fn from(stage: StageNow) -> Self {
+        Self::InFlight(match stage {
+            StageNow::Idle => return Self::Idle,
+            StageNow::Gathering => StakingRecordState::Gathering,
+            StageNow::Ready => StakingRecordState::Ready,
+            StageNow::Pending => StakingRecordState::Pending,
+            StageNow::Dispatched => StakingRecordState::Dispatched,
+            StageNow::Refused => StakingRecordState::Refused,
+        })
+    }
+}
+
+/// The method that applies to the stake instead (`-29555`'s `verb`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StakeVerbWord {
+    /// Make a stake.
+    Stake,
+    /// End one that is not funded.
+    StakeCancel,
+    /// Withdraw one that is funded.
+    Unstake,
+}
+
+impl StakeVerbWord {
+    /// The method's name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stake => "stake",
+            Self::StakeCancel => "stake_cancel",
+            Self::Unstake => "unstake",
+        }
+    }
+}
+
+impl From<StageVerb> for StakeVerbWord {
+    fn from(verb: StageVerb) -> Self {
+        match verb {
+            StageVerb::Stake => Self::Stake,
+            StageVerb::Cancel => Self::StakeCancel,
+            StageVerb::Unstake => Self::Unstake,
         }
     }
 }
@@ -130,7 +197,7 @@ pub enum StakingOutcome {
     /// The owner cancelled a stake before it was funded.
     Cancelled,
     /// No one holds a shard the stake names, so it was never funded.
-    Ungathered,
+    Unheld,
     /// The balance no longer covered the stake when its shards were held.
     BalanceShort,
 }
@@ -149,8 +216,8 @@ impl StakingOutcome {
             Self::WaitedOut => "waited_out",
             Self::Unfunded => "unfunded",
             Self::Cancelled => "cancelled",
-            Self::Ungathered => "ungathered",
-            Self::BalanceShort => "balance_short",
+            Self::Unheld => "unheld",
+            Self::BalanceShort => "balance-short",
         }
     }
 }
@@ -167,7 +234,7 @@ impl From<OutcomeKind> for StakingOutcome {
             OutcomeKind::WaitedOut => Self::WaitedOut,
             OutcomeKind::Unfunded => Self::Unfunded,
             OutcomeKind::Cancelled => Self::Cancelled,
-            OutcomeKind::Ungathered => Self::Ungathered,
+            OutcomeKind::Unheld => Self::Unheld,
             OutcomeKind::BalanceShort => Self::BalanceShort,
         }
     }
@@ -239,7 +306,7 @@ mod tests {
         .map(StakingRecordKind::as_str);
         let states = [
             StakingRecordState::Gathering,
-            StakingRecordState::ReadyToFund,
+            StakingRecordState::Ready,
             StakingRecordState::Pending,
             StakingRecordState::Dispatched,
             StakingRecordState::Refused,
@@ -257,7 +324,7 @@ mod tests {
             StakingOutcome::WaitedOut,
             StakingOutcome::Unfunded,
             StakingOutcome::Cancelled,
-            StakingOutcome::Ungathered,
+            StakingOutcome::Unheld,
             StakingOutcome::BalanceShort,
         ]
         .map(StakingOutcome::as_str);

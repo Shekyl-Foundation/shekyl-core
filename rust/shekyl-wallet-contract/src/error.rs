@@ -6,6 +6,7 @@
 //! `WalletRpcError` and the stable JSON-RPC error-code table from
 //! `docs/api/wallet_rpc.yaml` (`WalletRpcErrorCode`).
 
+use crate::staking_wire::{StakeStageWord, StakeVerbWord};
 use serde_json::{json, Value};
 use shekyl_engine_core::engine::error::{
     FeeEstimatorError, FinalityBreach, FinalityStop, RetryableRejectCause, TerminalErrorKind,
@@ -15,7 +16,8 @@ use shekyl_engine_core::engine::{ResendError, SubmitError};
 use shekyl_engine_core::{
     CurveTreeIngestFault, DrainToPrincipalError, IoError, KeyError, NothingToBond, OpenError,
     PScanStartError, PendingTxError, PersistenceError, RefreshError, SendError, ServingStartError,
-    SetTxNoteError, ShardNotReady, SignFault, StakeError, StoreOpenFault, MAX_OUTPUTS,
+    SetTxNoteError, ShardNotReady, SignFault, StageMismatch, StageNow, StageVerb, StakeError,
+    StoreOpenFault, MAX_OUTPUTS,
 };
 use shekyl_engine_file::{PayloadError, WalletEnvelopeError, WalletFileError};
 use shekyl_engine_state::WalletLedgerError;
@@ -574,17 +576,25 @@ wallet_rpc_error_codes! {
     /// things is missing, and `data.height` the block that ends it. Nothing
     /// was written.
     StakeNothingToBond = -29550 => "STAKE_NOTHING_TO_BOND",
-    /// `unstake`: the stake has not been funded yet, so there is nothing to
-    /// withdraw. `stake_cancel` ends it (`MARKET_STAKE_ENTRY.md` SL-D11).
-    StakeNotFunded = -29551 => "STAKE_NOT_FUNDED",
-    /// `stake_cancel` and `stake_confirm`: the stake has been funded.
-    /// `unstake` withdraws it.
-    StakeAlreadyFunded = -29552 => "STAKE_ALREADY_FUNDED",
-    /// `stake_cancel` and `stake_confirm`: no stake waits to be funded.
-    StakeNoneOpen = -29553 => "STAKE_NONE_OPEN",
+    // -29551 STAKE_NOT_FUNDED, -29552 STAKE_ALREADY_FUNDED and -29553
+    // STAKE_NONE_OPEN are RETIRED (never reuse): each said a verb was used
+    // outside its stage, which -29555 STAKE_STAGE_MISMATCH says with the
+    // stage and the verb in its data. The numbers stay recorded in
+    // wallet_rpc.yaml so they are never reallocated.
     /// `stake_confirm`: the stake that was shown was replaced before the
     /// agreement was saved. Show the quote again.
     StakeSuperseded = -29554 => "STAKE_SUPERSEDED",
+    /// `unstake`, `stake_cancel`, `stake_confirm`, and `stake_quote` with no
+    /// parameters: the stake is in another stage than the verb is for
+    /// (`MARKET_STAKE_ENTRY.md` SL-D11). `data.stage` says which, and
+    /// `data.verb` the method that applies, or `null` when none does.
+    StakeStageMismatch = -29555 => "STAKE_STAGE_MISMATCH",
+    /// Opening a wallet: its file of stakes in progress was written by
+    /// another version of the wallet. The file exists only while something in
+    /// it is unfinished, so it is never to be moved or deleted; the stakes
+    /// are finished or cancelled in the version that wrote it. `data` names
+    /// the file and both format versions.
+    StakePendingVersionUnsupported = -29556 => "STAKE_PENDING_VERSION_UNSUPPORTED",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1312,19 +1322,10 @@ pub enum WalletRpcError {
     #[error("there is nothing to stake on yet: {0}. Nothing was sent")]
     StakeNothingToBond(NothingToBond),
 
-    /// `unstake` (`-29551`): the stake is still gathering its shards.
-    #[error(
-        "the stake has not been funded yet, so there is nothing to release; cancel it instead"
-    )]
-    StakeNotFunded,
-
-    /// `stake_cancel` and `stake_confirm` (`-29552`): too late for either.
-    #[error("the stake has been funded; release it instead")]
-    StakeAlreadyFunded,
-
-    /// `stake_cancel` and `stake_confirm` (`-29553`): nothing to act on.
-    #[error("no stake is waiting to be funded")]
-    StakeNoneOpen,
+    /// A staking verb used outside its stage (`-29555`). Nothing was
+    /// changed; the sentence names what applies instead.
+    #[error("{}", stage_mismatch_sentence(.0))]
+    StakeStageMismatch(StageMismatch),
 
     /// `stake_confirm` (`-29554`): the agreement was for a stake that has
     /// since been replaced. Nothing was changed. Show the quote again.
@@ -1491,6 +1492,25 @@ pub enum WalletRpcError {
     StakeStateVersionUnsupported {
         /// The scan state file's name (`<wallet>.wallet.pscan`).
         file: String,
+        /// The format version the file carries.
+        found: u32,
+        /// The format version this wallet reads.
+        expected: u32,
+    },
+    /// `-29556`: another version of the wallet wrote the file that holds the
+    /// wallet's stakes in progress (Rick, 2026-12-19). Not the `-29530`
+    /// remedy: that file is rebuilt from the chain, and this one is the only
+    /// record of what it holds.
+    #[error(
+        "the wallet will not open: {} holds stakes in progress and was written by another \
+         version of this wallet (file format {found}; this version reads format {expected}). \
+         Do not move or delete it: nothing else records those stakes. Open the wallet in the \
+         version that wrote it and finish or cancel them there",
+        .file.as_deref().unwrap_or("its file ending in .pending")
+    )]
+    StakePendingVersionUnsupported {
+        /// The file's name, or `None` when the name is not Unicode.
+        file: Option<String>,
         /// The format version the file carries.
         found: u32,
         /// The format version this wallet reads.
@@ -1748,9 +1768,10 @@ impl WalletRpcError {
             Self::ShardNotFinal { .. } => WalletRpcErrorCode::ShardNotFinal,
             Self::ShardNoHolder { .. } => WalletRpcErrorCode::ShardNoHolder,
             Self::StakeNothingToBond(_) => WalletRpcErrorCode::StakeNothingToBond,
-            Self::StakeNotFunded => WalletRpcErrorCode::StakeNotFunded,
-            Self::StakeAlreadyFunded => WalletRpcErrorCode::StakeAlreadyFunded,
-            Self::StakeNoneOpen => WalletRpcErrorCode::StakeNoneOpen,
+            Self::StakeStageMismatch(_) => WalletRpcErrorCode::StakeStageMismatch,
+            Self::StakePendingVersionUnsupported { .. } => {
+                WalletRpcErrorCode::StakePendingVersionUnsupported
+            }
             Self::StakeSuperseded => WalletRpcErrorCode::StakeSuperseded,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
@@ -1806,6 +1827,10 @@ impl WalletRpcError {
                 let (cause, height) = nothing_to_bond_data(why);
                 Some(json!({ "cause": cause, "height": height }))
             }
+            Self::StakeStageMismatch(at) => Some(json!({
+                "stage": StakeStageWord::from(at.stage).as_str(),
+                "verb": at.verb.map(|verb| StakeVerbWord::from(verb).as_str()),
+            })),
             Self::ShardNotFinal {
                 shard_id,
                 close_height,
@@ -1836,6 +1861,11 @@ impl WalletRpcError {
             // needs to show the remedy; the unreadable form carries nothing
             // (its cause is in the server log), so `data` is absent there.
             Self::StakeStateVersionUnsupported {
+                file,
+                found,
+                expected,
+            } => Some(json!({ "file": file, "found": found, "expected": expected })),
+            Self::StakePendingVersionUnsupported {
                 file,
                 found,
                 expected,
@@ -2057,6 +2087,23 @@ impl From<OpenError> for WalletRpcError {
             OpenError::DerivationSelfCheckFailed { platform } => {
                 Self::DerivationSelfCheckFailed { platform }
             }
+            OpenError::PendingStakeVersionUnsupported {
+                path,
+                found,
+                expected,
+            } => {
+                tracing::error!(
+                    path = %path.display(),
+                    found,
+                    expected,
+                    "the wallet's stakes in progress were written by another version"
+                );
+                Self::StakePendingVersionUnsupported {
+                    file: wallet_file_name(&path),
+                    found,
+                    expected,
+                }
+            }
         }
     }
 }
@@ -2170,8 +2217,7 @@ impl From<PScanStartError> for WalletRpcError {
             // A mid-session bond-watch recovery: a domain state with a
             // user-doable remedy (reopen), never an internal fault.
             PScanStartError::RecoveredPendingReopen => Self::StakeRecoveredPendingReopen,
-            // A corrupt seal, a pending-post version mismatch, or a nested
-            // cursor version. The boxed cause can carry a local path; it is
+            // A corrupt seal, or a nested cursor version. The boxed cause can carry a local path; it is
             // logged at the reachable call site (`lifecycle::wrap_and_start_tasks`),
             // not handed to the client.
             PScanStartError::LoadFailed(_source) => Self::StakeStateUnreadable,
@@ -2183,7 +2229,7 @@ impl From<PScanStartError> for WalletRpcError {
                 path,
                 found,
                 expected,
-            } => match staking_scan_file_name(&path) {
+            } => match wallet_file_name(&path) {
                 Some(file) => Self::StakeStateVersionUnsupported {
                     file,
                     found,
@@ -2195,9 +2241,9 @@ impl From<PScanStartError> for WalletRpcError {
     }
 }
 
-/// The scan-state file's name, for the client. `None` when the path has no
+/// A wallet file's name, for the client. `None` when the path has no
 /// final component, that component is empty, or it is not Unicode.
-fn staking_scan_file_name(path: &std::path::Path) -> Option<String> {
+fn wallet_file_name(path: &std::path::Path) -> Option<String> {
     path.file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
@@ -3059,7 +3105,7 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
-            E::NotFunded => Self::StakeNotFunded,
+            E::Stage(at) => Self::StakeStageMismatch(at),
             // A withdrawal waits for the wallet's first scanned block: the
             // shared not-synced refusal, the stake and send paths' code.
             E::NotSynced => Self::WalletNotSynced,
@@ -3293,13 +3339,29 @@ impl From<PendingTxError> for WalletRpcError {
     }
 }
 
+/// What a verb used outside its stage says (rule 81): where the stake stands,
+/// and what to do with it instead.
+fn stage_mismatch_sentence(at: &StageMismatch) -> &'static str {
+    match (at.verb, at.stage) {
+        (Some(StageVerb::Cancel), _) => {
+            "the stake has not been funded yet, so there is nothing to release; cancel it instead"
+        }
+        (Some(StageVerb::Unstake), _) => "the stake has been funded; release it instead",
+        (Some(StageVerb::Stake), _) => "no stake is waiting to be funded",
+        (None, StageNow::Idle) => {
+            "no stake is waiting to be funded; the last one's funds are still returning to your \
+             balance"
+        }
+        (None, _) => "the stake has been funded and signed; wait until it confirms or ends",
+    }
+}
+
 /// The answer for a refused `stake_cancel` or `stake_confirm`.
 impl From<shekyl_engine_core::OpenStakeError> for WalletRpcError {
     fn from(error: shekyl_engine_core::OpenStakeError) -> Self {
         use shekyl_engine_core::OpenStakeError as E;
         match error {
-            E::NoneOpen => Self::StakeNoneOpen,
-            E::AlreadyFunded => Self::StakeAlreadyFunded,
+            E::Stage(at) => Self::StakeStageMismatch(at),
             E::Superseded => Self::StakeSuperseded,
             E::Stake(e) => e.into(),
         }
@@ -4150,24 +4212,91 @@ mod tests {
         assert_eq!(wire.code().as_i32(), -32603);
     }
 
-    /// `stake_cancel` and `stake_confirm` each say which stage the stake is
-    /// in, and each sentence names the verb that applies (SL-D11).
+    /// One code refuses a staking verb outside its stage, and its data names
+    /// the stage and the verb that applies, or `null` when none does (SL-D11).
+    /// Red edit: name `unstake` for a stake that is not funded.
     #[test]
-    fn cancel_and_confirm_refuse_outside_their_stage() {
-        use shekyl_engine_core::OpenStakeError as E;
-        let funded = WalletRpcError::from(E::AlreadyFunded);
-        assert_eq!(funded.code().as_i32(), -29552);
-        assert!(funded.message().contains("release"), "{funded}");
-        assert_eq!(WalletRpcError::from(E::NoneOpen).code().as_i32(), -29553);
-        let replaced = WalletRpcError::from(E::Superseded);
+    fn a_verb_outside_its_stage_names_the_stage_and_the_verb_that_applies() {
+        use shekyl_engine_core::{OpenStakeError, UnstakeError};
+        let rows = [
+            (
+                StageNow::Idle,
+                Some(StageVerb::Stake),
+                "idle",
+                json!("stake"),
+                "no stake",
+            ),
+            (
+                StageNow::Gathering,
+                Some(StageVerb::Cancel),
+                "gathering",
+                json!("stake_cancel"),
+                "cancel",
+            ),
+            (
+                StageNow::Ready,
+                Some(StageVerb::Cancel),
+                "ready",
+                json!("stake_cancel"),
+                "cancel",
+            ),
+            (
+                StageNow::Pending,
+                Some(StageVerb::Unstake),
+                "pending",
+                json!("unstake"),
+                "release",
+            ),
+            (
+                StageNow::Pending,
+                None,
+                "pending",
+                serde_json::Value::Null,
+                "wait",
+            ),
+            (
+                StageNow::Dispatched,
+                None,
+                "dispatched",
+                serde_json::Value::Null,
+                "wait",
+            ),
+            (
+                StageNow::Refused,
+                None,
+                "refused",
+                serde_json::Value::Null,
+                "wait",
+            ),
+            (
+                StageNow::Idle,
+                None,
+                "idle",
+                serde_json::Value::Null,
+                "returning",
+            ),
+        ];
+        for (stage, verb, word, named, says) in rows {
+            let at = StageMismatch { stage, verb };
+            for refusal in [
+                WalletRpcError::from(OpenStakeError::from(at)),
+                WalletRpcError::from(UnstakeError::from(at)),
+            ] {
+                assert_eq!(refusal.code().as_i32(), -29555);
+                assert_eq!(
+                    refusal.data(),
+                    Some(json!({ "stage": word, "verb": named }))
+                );
+                assert!(refusal.message().contains(says), "{refusal}");
+            }
+        }
+        let replaced = WalletRpcError::from(OpenStakeError::Superseded);
         assert_eq!(replaced.code().as_i32(), -29554);
         assert!(
             replaced.message().contains("look at it again"),
             "{replaced}"
         );
-        let unfunded = WalletRpcError::from(shekyl_engine_core::UnstakeError::NotFunded);
-        assert!(unfunded.message().contains("cancel"), "{unfunded}");
-        let short = WalletRpcError::from(E::Stake(StakeError::AmountCannotBond {
+        let short = WalletRpcError::from(OpenStakeError::Stake(StakeError::AmountCannotBond {
             amount: 5,
             required: 7,
         }));
@@ -4210,7 +4339,14 @@ mod tests {
             (E::NothingStaked.into(), -29514),
             (E::BondConfirming.into(), -29515),
             (E::ExitInProgress.into(), -29516),
-            (E::NotFunded.into(), -29551),
+            (
+                E::Stage(StageMismatch {
+                    stage: StageNow::Gathering,
+                    verb: Some(StageVerb::Cancel),
+                })
+                .into(),
+                -29555,
+            ),
             (E::NotSynced.into(), -29110),
         ];
         for (err, code) in &cases {

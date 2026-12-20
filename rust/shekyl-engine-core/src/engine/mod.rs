@@ -406,6 +406,7 @@ pub mod stake_facade;
 // `record_bond`.
 pub(crate) mod stake_persist;
 pub(crate) mod stake_services;
+pub(crate) mod stake_stage;
 /// Bond-PR 2c-2b (Round 2): the typed timing seam — `BlockSpan`, `NetworkGap` and
 /// the bond-post delay's window (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2; the
 /// funding-to-bond floor was deleted under BD-Q5).
@@ -544,6 +545,7 @@ pub use signer::{
 };
 pub use stake_engine::{GatherWait, OpenStakeError};
 pub use stake_services::ShardProgress;
+pub use stake_stage::{StageMismatch, StageNow, StageVerb};
 pub use staking_outcomes::{
     AcknowledgeOutcomeError, InFlightRecord, InFlightState, ReportedOutcome,
 };

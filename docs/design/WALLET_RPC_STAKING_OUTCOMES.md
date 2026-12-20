@@ -381,8 +381,14 @@ entry with:
 - **`funds`**: `returned`, or `none_held` for `ended_unconfirmed`.
 
 **How it is written.** In the same `mutate` closure that removes the
-record, which for every outcome is the end-date release of WR-Q3: one
-seal, so the two cannot disagree after a crash. No daemon verdict removes
+record, which for every outcome is the end-date release of WR-Q3. The
+endings are in a file of their own, `.wallet.outcomes` (Rick, 2026-12-19),
+because `.wallet.pending` goes when nothing in it is live. The save writes
+the ending first and the record's removal second. A crash between the two
+leaves an ending beside a record that is still live, and the reader leaves
+that ending out, so the two never disagree: the record has not ended until
+its removal is saved. `spent_elsewhere` alone is shown beside its record,
+and is written over itself when the record ends again. No daemon verdict removes
 a submitted record (WR-Q3). A terminal verdict is recorded on the record
 when it is seen, its `TerminalErrorKind` in the shared v13 bump, so the
 end-date outcome can be `rejected` with its reason. The removal-ordering contract (`pending_post_block.rs:105-112`) is
@@ -398,8 +404,10 @@ gain a match (WR-Q3).
   `through_height`: the newest ending the owner was shown. No persona or
   handle is named (WR-Q5).
 
-**Schema.** `PENDING_POST_VERSION` 12 → 13, refuse-not-migrate, schema
-snapshot (rule 142), shared with WR-Q3's `reference_height`.
+**Schema.** `STAKING_OUTCOMES_VERSION`, its own word and snapshot (rule
+142). The file is history, so one this wallet cannot decode never stops an
+open or a stake: it is logged, reported as no ending, and replaced by the
+next one.
 
 **Falsifier.** `a_terminal_verdict_holds_the_post_and_never_resends`
 (`engine/pscan/dispatch_tests.rs`) and

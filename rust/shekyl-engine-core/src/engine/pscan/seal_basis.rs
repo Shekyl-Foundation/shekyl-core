@@ -22,10 +22,8 @@ use shekyl_types::{GlobalOutputIndex, PCanonicalId};
 use tokio::sync::RwLock;
 
 use super::dispatch::PendingPostStore;
-use super::start::{
-    load_pscan_state_for_engine, WalletFilePScanStoreError, WalletFilePendingSealStore,
-    WalletFilePendingStoreError,
-};
+use super::pending_file::{PendingFileError, WalletFilePendingSealStore};
+use super::start::{load_pscan_state_for_engine, WalletFilePScanStoreError};
 use crate::engine::{
     DaemonEngine, EconomicsEngine, Engine, EngineSignerKind, LedgerEngine, PendingTxEngine,
     RefreshEngine,
@@ -84,7 +82,7 @@ impl SealBasis {
 /// state refusal without inventing a shared error enum.
 pub(crate) enum SealBasisError {
     /// The pending-block read failed.
-    Pending(WalletFilePendingStoreError),
+    Pending(PendingFileError),
     /// The pscan-seal load failed.
     PScan(WalletFilePScanStoreError),
 }

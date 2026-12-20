@@ -13,6 +13,7 @@ use std::sync::Arc;
 use super::signer::EngineSignerKind;
 use super::stake_engine::WithdrawPlan;
 use super::stake_services::{StakeServices as _, WithdrawFailed};
+use super::stake_stage::StageMismatch;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::unstake_facade::{UnstakeError, UnstakeOutcome};
 use super::{Engine, LocalLedger};
@@ -50,6 +51,7 @@ where
         context: "withdraw the planned stake",
         detail,
     };
+    let progress = stake.stake_progress();
     let withdrawal = stake
         .withdraw_plan(WithdrawPlan {
             services,
@@ -66,7 +68,7 @@ where
     match withdrawal {
         Withdrawal::Withdrawn(_) => Ok(UnstakeOutcome::Withdrawn),
         Withdrawal::AlreadySigned => Err(UnstakeError::BondConfirming),
-        Withdrawal::NotFunded => Err(UnstakeError::NotFunded),
+        Withdrawal::NotFunded => Err(StageMismatch::unfunded(progress).into()),
         Withdrawal::NoPlan => Err(UnstakeError::ExitInProgress),
     }
 }

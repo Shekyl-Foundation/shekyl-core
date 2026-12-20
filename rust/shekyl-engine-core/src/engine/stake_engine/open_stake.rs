@@ -56,6 +56,7 @@ use crate::engine::stake_services::{
     FundingSent, FundingTerms, SavedStake, ShardProgress, StakeServices, StoppedRecords,
     UnfundedEnd, WithdrawFailed,
 };
+use crate::engine::stake_stage::StageMismatch;
 use crate::engine::transaction_submitter::canonical_tx_id;
 
 /// What an unfunded stake is waiting for.
@@ -85,7 +86,7 @@ pub(crate) enum OpenStakePhase {
     },
     /// Every shard is held. Funded with `amount` once the owner has agreed
     /// to it, before the padding.
-    ReadyToFund {
+    Ready {
         /// What the stake would be funded with, before the padding.
         amount: AtomicUnits,
     },
@@ -128,20 +129,16 @@ impl StakeProgress {
     }
 
     fn note_ready(&mut self, amount: AtomicUnits) {
-        self.phase = OpenStakePhase::ReadyToFund { amount };
+        self.phase = OpenStakePhase::Ready { amount };
     }
 }
 
 /// Why the owner's `cancel` or `confirm` was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenStakeError {
-    /// No stake is waiting to be funded.
-    #[error("no stake is waiting to be funded")]
-    NoneOpen,
-    /// The stake has been funded. `cancel` and `confirm` are for a stake that
-    /// has not; `unstake` withdraws this one.
-    #[error("the stake has been funded; unstake withdraws it")]
-    AlreadyFunded,
+    /// No stake waits to be funded, which `cancel` and `confirm` are for.
+    #[error(transparent)]
+    Stage(#[from] StageMismatch),
     /// `confirm` read one opening, and a cancel and a new request replaced
     /// it before the agreement was saved. The agreement is not applied.
     #[error("the stake is no longer the one that was shown; look at it again")]
@@ -190,8 +187,7 @@ impl SavedStake {
     pub(crate) fn unfunded(self) -> Result<UnfundedStake, OpenStakeError> {
         match self {
             Self::Unfunded(stake) => Ok(stake),
-            Self::Funded => Err(OpenStakeError::AlreadyFunded),
-            Self::None => Err(OpenStakeError::NoneOpen),
+            Self::Other(stage) => Err(stage.into()),
         }
     }
 }
@@ -677,7 +673,7 @@ impl Message<StakeGathered> for StakeEngine {
             Ok(SavedStake::Unfunded(stake)) if stake.persona == msg.persona => match msg.result {
                 GatherResult::Held(terms) => self.fund(&*services, stake, terms).await,
                 GatherResult::Unheld => {
-                    self.end_open(&*services, msg.persona, UnfundedEnding::Ungathered)
+                    self.end_open(&*services, msg.persona, UnfundedEnding::Unheld)
                         .await
                 }
             },
@@ -766,8 +762,7 @@ impl Message<CancelStake> for StakeEngine {
                 self.forget_open_stake().await;
                 Ok(())
             }
-            UnfundedEnd::Funded => Err(OpenStakeError::AlreadyFunded),
-            UnfundedEnd::None => Err(OpenStakeError::NoneOpen),
+            UnfundedEnd::Other(stage) => Err(stage.into()),
         }
     }
 }

@@ -139,7 +139,7 @@ fn in_flight_state_line(entry: &InFlightEntry) -> String {
             Some(reason) => format!("{kind}: fetching what it must keep. {reason}"),
             None => format!("{kind}: fetching what it must keep"),
         },
-        ("ready_to_fund", _) => format!(
+        ("ready", _) => format!(
             "{kind}: ready to fund. {} Use \"stake confirm\" or \"stake cancel\".",
             entry.reason.0.as_deref().unwrap_or("")
         ),

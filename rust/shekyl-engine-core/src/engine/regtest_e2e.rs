@@ -6462,7 +6462,7 @@ async fn gather_again(
     stake.pause_gather().await;
     match crate::StakeFacade::confirm_stake(arc.clone(), amount).await {
         Ok(()) => {}
-        Err(OpenStakeError::AlreadyFunded) => return None,
+        Err(OpenStakeError::Stage(at)) if at.stage != super::StageNow::Idle => return None,
         Err(e) => panic!("agree to the open stake again: {e}"),
     }
     for _ in 0..1_200 {
@@ -6470,7 +6470,7 @@ async fn gather_again(
             None => return None,
             Some(progress) => match progress.phase {
                 OpenStakePhase::Gathering { wait: Some(wait) } => return Some(wait),
-                OpenStakePhase::Gathering { wait: None } | OpenStakePhase::ReadyToFund { .. } => {
+                OpenStakePhase::Gathering { wait: None } | OpenStakePhase::Ready { .. } => {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             },

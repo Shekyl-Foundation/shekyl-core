@@ -478,10 +478,8 @@ fn the_bond_broadcast_seam_stays_on_the_local_choke_point() {
 
 /// A signing seam for a test that seeds no plan: it is never asked to sign,
 /// and answers `Raced` if it were.
-#[cfg(windows)]
 struct NoSigner;
 
-#[cfg(windows)]
 impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
     async fn sign_at_due(
         &self,
@@ -519,13 +517,11 @@ impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
 }
 
 /// Records every hand-off it is given and answers each as accepted.
-#[cfg(windows)]
 #[derive(Default)]
 struct CountingBroadcast {
     sent: std::sync::Mutex<usize>,
 }
 
-#[cfg(windows)]
 impl BondBroadcast for Arc<CountingBroadcast> {
     async fn submit_bound(
         &self,
@@ -706,7 +702,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
     );
     let broadcast = Arc::new(CountingBroadcast::default());
     let mut driver = DispatchDriver::new(
-        WalletFilePendingSealStore(arc.read().await.sealed_files()),
+        WalletFilePendingSealStore::new(arc.read().await.sealed_files()),
         broadcast.clone(),
         NoSigner,
         DispatchConfig {
@@ -748,4 +744,295 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
         .into_inner();
     engine.close(&creds).await.expect("close the wallet");
     tmp.close().expect("the wallet's directory is removed");
+}
+
+// -- the pending file's lifetime (Rick, 2026-12-19) ------------------------
+
+/// A persona for a lifetime test.
+fn who(byte: u8) -> PCanonicalId {
+    PCanonicalId::from_bytes([byte; 32])
+}
+
+/// A claim that reserves `fee_gindexes`, referenced at height 1,000.
+fn lifetime_claim(byte: u8, fee_gindexes: &[u64]) -> shekyl_engine_state::PendingEmissionClaim {
+    shekyl_engine_state::PendingEmissionClaim {
+        persona: who(byte),
+        tx_bytes: vec![byte; 4],
+        fee_gindexes: fee_gindexes
+            .iter()
+            .copied()
+            .map(shekyl_types::GlobalOutputIndex::from_raw)
+            .collect(),
+        state: shekyl_engine_state::PendingPostState::Pending,
+        reference_height: BlockHeight::from_raw(1_000),
+        terminal: None,
+    }
+}
+
+/// Rewrite the closed wallet at `base` as another version of it would have
+/// left it: whatever staking files are there carry the next format version.
+/// Returns whether a pending file was there.
+fn write_as_the_next_version(base: &std::path::Path, network: shekyl_address::Network) -> bool {
+    let (file, _outcome) = WalletFile::open(
+        base,
+        b"correct horse battery staple",
+        network,
+        shekyl_engine_file::SafetyOverrides::none(),
+    )
+    .expect("the wallet's file opens");
+    let key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
+    let key = key.as_bytes();
+    // The version is the first varint of both bodies, and one byte long.
+    let bump = |mut body: Vec<u8>| {
+        assert!(body[0] < 0x7f);
+        body[0] += 1;
+        body
+    };
+    if let Some(body) = file.open_staking_outcomes(key).expect("the endings open") {
+        file.save_staking_outcomes(key, &bump(body)) // pending-post-write-allow
+            .expect("write the endings");
+    }
+    let pending = file.open_pending_posts(key).expect("the records open");
+    let was_there = pending.is_some();
+    if let Some(body) = pending {
+        file.save_pending_posts(key, &bump(body)) // pending-post-write-allow
+            .expect("write the records");
+    }
+    was_there
+}
+
+/// The pending file exists only while it holds a live entry (Rick,
+/// 2026-12-19). A wallet whose stake has posted and whose claims are over,
+/// one settled and one that reserved nothing and reached its end date, has
+/// none; the endings are still reported; and after the format changes the
+/// wallet opens as before.
+///
+/// Red edit: keep writing the empty block (drop the `has_live_entry` test in
+/// `save_pending_records`). The file is then still there, and the reopen
+/// refuses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after_a_bump() {
+    use crate::engine::pscan::dispatch::DispatchTick;
+    use crate::engine::test_support::{staker_engine, test_creds};
+    use shekyl_engine_state::pending_post_block::{RecordKind, SealAdmission};
+    use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
+
+    let (tmp, engine) = staker_engine(3, 41).await;
+    let base = tmp.path().join("wallet");
+    let network = engine.network();
+    let arc = Arc::new(RwLock::new(engine));
+    let pending_path = arc.read().await.persistence().pending_path().to_path_buf();
+    assert!(!pending_path.exists(), "a staker with nothing in progress");
+
+    let store = arc.read().await.pending_store();
+    store
+        .mutate(|block| {
+            let post = shekyl_engine_state::PendingBondPost {
+                wait: None,
+                p_slot: PSlot::from_raw(3),
+                persona: who(1),
+                tx_bytes: vec![1; 4],
+                posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+                due: ChainCount::from_raw(1_005),
+                funded_through: BlockHeight::from_raw(990),
+                funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
+                state: shekyl_engine_state::PendingPostState::Dispatched {
+                    at: ChainCount::from_raw(1_006),
+                    attempts: 1,
+                },
+                reference_height: BlockHeight::from_raw(1_000),
+                terminal: None,
+            };
+            let g = block.generation();
+            assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+            for claim in [lifetime_claim(2, &[2]), lifetime_claim(3, &[])] {
+                assert_eq!(
+                    block.seal_claim(claim, ChainCount::from_raw(1_006), g),
+                    SealAdmission::Admit
+                );
+            }
+            (true, ())
+        })
+        .await
+        .expect("the records are saved");
+    assert!(pending_path.exists(), "a stake and two claims in progress");
+
+    let mut driver = DispatchDriver::new(
+        WalletFilePendingSealStore::new(arc.read().await.sealed_files()),
+        Arc::new(CountingBroadcast::default()),
+        NoSigner,
+        DispatchConfig {
+            alarm_horizon_blocks: BlockCount::from_raw(100),
+            dispersal_bound: Duration::ZERO,
+            reorg_depth: BlockCount::from_raw(720),
+        },
+        arc.read().await.pending_gate.clone(),
+    );
+    driver
+        .on_tick(
+            ChainCount::from_raw(2_000),
+            crate::engine::pscan::dispatch::TickEvidence {
+                confirmed_posts: &[who(1)].into(),
+                live_funding: &std::collections::BTreeSet::new(),
+                scanned_through: Some(BlockHeight::from_raw(1_100)),
+                funding: &BTreeMap::new(),
+                retired: &std::collections::BTreeSet::new(),
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the tick that ends all three");
+    assert!(
+        !pending_path.exists(),
+        "nothing is in progress, so there is no pending file"
+    );
+    let ended: Vec<_> = arc
+        .read()
+        .await
+        .sealed_staking_records()
+        .expect("the staking files read")
+        .1
+        .expect("the claim that did not land is reported")
+        .outcomes()
+        .iter()
+        .map(|o| (o.kind, o.persona))
+        .collect();
+    assert_eq!(ended, vec![(RecordKind::Claim, who(3))]);
+
+    drop((driver, store));
+    let engine = Arc::try_unwrap(arc)
+        .unwrap_or_else(|_| panic!("the test holds the only reference to the engine"))
+        .into_inner();
+    engine.close(&test_creds()).await.expect("close the wallet");
+
+    let pending_was_there = write_as_the_next_version(&base, network);
+    let reopened = Engine::<SoloSigner>::open_full(
+        &base,
+        &test_creds(),
+        network,
+        dummy_daemon(),
+        shekyl_engine_file::SafetyOverrides::none(),
+    )
+    .expect("a wallet with nothing in progress opens after a format change")
+    .into_wallet();
+    assert!(!pending_was_there);
+    assert!(
+        reopened
+            .sealed_staking_records()
+            .expect("endings of another version never fail a read")
+            .1
+            .is_none(),
+        "endings this version cannot read are reported as none"
+    );
+    reopened.close(&test_creds()).await.expect("close again");
+}
+
+/// An assembly that read its snapshot before the pending file went is still
+/// refused as stale after it: the release counter outlives the file.
+///
+/// Red edit: drop `raise_generation` in `PendingPostStore::load`. The absent
+/// file then reads as a block that never released anything, and the seal over
+/// inputs the settled claim spent is admitted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_from_before_the_pending_file_went_is_stale() {
+    use shekyl_engine_state::pending_post_block::SealAdmission;
+    use shekyl_types::ChainCount;
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 43).await;
+    let store = engine.pending_store();
+    let at = ChainCount::from_raw(1_006);
+    store
+        .mutate(|block| {
+            let g = block.generation();
+            (
+                block.seal_claim(lifetime_claim(2, &[2]), at, g) == SealAdmission::Admit,
+                (),
+            )
+        })
+        .await
+        .expect("the claim is saved");
+    let snapshot = store
+        .read(PendingPostBlock::generation)
+        .await
+        .expect("the assembly's snapshot");
+    store
+        .mutate(|block| (block.remove_claim(&who(2)).is_some(), ()))
+        .await
+        .expect("the claim settles");
+    assert!(!engine.persistence().pending_path().exists());
+
+    let stale = store
+        .mutate(|block| {
+            let admitted = block.seal_claim(lifetime_claim(4, &[2]), at, snapshot);
+            (admitted == SealAdmission::Admit, admitted)
+        })
+        .await
+        .expect("the store reads");
+    assert_eq!(stale, SealAdmission::Stale);
+}
+
+/// A save that stopped after the endings and before the records leaves both:
+/// the record is live, so it is not reported as ended, and when it does end
+/// there is one ending. Endings that do not read stop nothing, and the next
+/// one to be written replaces them.
+///
+/// Red edit: drop the filter in `PendingPostBlock::with_endings`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_that_stopped_between_the_two_files_reports_the_record_once() {
+    use shekyl_engine_state::pending_post_block::SealAdmission;
+    use shekyl_types::{BlockCount, ChainCount};
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 44).await;
+    let key = *engine.state_wrap_key().as_bytes();
+    let store = engine.pending_store();
+    let end = |block: &mut PendingPostBlock| {
+        block
+            .release_ended(
+                BlockHeight::from_raw(1_100),
+                &std::collections::BTreeSet::new(),
+                BlockCount::from_raw(100),
+                BlockHeight::from_raw(1_100),
+            )
+            .released
+            .len()
+    };
+    let mut ended = store
+        .mutate(|block| {
+            let g = block.generation();
+            assert_eq!(
+                block.seal_claim(lifetime_claim(2, &[]), ChainCount::from_raw(1_006), g),
+                SealAdmission::Admit
+            );
+            (true, block.clone())
+        })
+        .await
+        .expect("the claim is saved");
+    assert_eq!(end(&mut ended), 1);
+    engine
+        .persistence()
+        .save_staking_outcomes(&key, &ended.endings().to_postcard_bytes().expect("encode")) // pending-post-write-allow
+        .expect("the endings alone are saved");
+
+    let (live, reported) = store
+        .read(|block| (block.claims().len(), block.outcomes().len()))
+        .await
+        .expect("read");
+    assert_eq!((live, reported), (1, 0), "the claim has not ended");
+
+    let outcomes = engine.persistence().staking_outcomes_path().to_path_buf();
+    std::fs::write(outcomes, b"damaged").expect("damage the endings");
+    let released = store
+        .mutate(|block| (true, end(block)))
+        .await
+        .expect("unreadable endings stop no save");
+    assert_eq!(released, 1);
+    assert!(!engine.persistence().pending_path().exists());
+    let reported = store
+        .read(|block| block.outcomes().len())
+        .await
+        .expect("read");
+    assert_eq!(
+        reported, 1,
+        "the claim ended once, and the file reads again"
+    );
 }

@@ -581,7 +581,7 @@ mod tests {
         );
         fetching.reason = Some("3 of 7 are here.".to_owned()).into();
         assert!(in_flight_line(&fetching).contains("3 of 7"));
-        fetching.state = "ready_to_fund".to_owned();
+        fetching.state = "ready".to_owned();
         let ready = in_flight_line(&fetching);
         assert!(
             ready.contains("stake confirm") && ready.contains("stake cancel"),

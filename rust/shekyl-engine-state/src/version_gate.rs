@@ -100,7 +100,10 @@ mod tests {
     use crate::{
         bookkeeping_block::{BookkeepingBlock, BOOKKEEPING_BLOCK_VERSION},
         ledger_block::{LedgerBlock, LEDGER_BLOCK_VERSION},
-        pending_post_block::{PendingPostBlock, PENDING_POST_VERSION},
+        pending_post_block::{
+            PendingPostBlock, StakingOutcomes, PENDING_POST_VERSION, STAKING_OUTCOMES_BLOCK,
+            STAKING_OUTCOMES_VERSION,
+        },
         pscan_cursor::{PScanCursor, PSCAN_CURSOR_BLOCK, PSCAN_CURSOR_VERSION},
         pscan_state::{PScanState, PSCAN_STATE_BLOCK, PSCAN_STATE_VERSION},
         staking_block::{StakingBlock, STAKING_BLOCK_VERSION},
@@ -154,6 +157,13 @@ mod tests {
                     .to_postcard_bytes()
                     .expect("encode pending_post"),
                 PENDING_POST_VERSION,
+            ),
+            (
+                STAKING_OUTCOMES_BLOCK,
+                StakingOutcomes::none()
+                    .to_postcard_bytes()
+                    .expect("encode staking_outcomes"),
+                STAKING_OUTCOMES_VERSION,
             ),
             (
                 PSCAN_CURSOR_BLOCK,

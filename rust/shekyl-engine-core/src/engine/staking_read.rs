@@ -58,6 +58,7 @@ use shekyl_units::AtomicUnits;
 
 use super::bond_orchestrator::planned_holdings;
 use super::local_ledger::LocalLedger;
+use super::pscan::pending_file::{open_pending_records, PendingFileError};
 use super::signer::EngineSignerKind;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -206,6 +207,15 @@ pub enum StakingReadError {
     /// will lock cannot be priced: a corrupt record.
     #[error("staking read: a stake in flight names no valid set of shards")]
     InvalidHoldings,
+}
+
+impl From<PendingFileError> for StakingReadError {
+    fn from(error: PendingFileError) -> Self {
+        match error {
+            PendingFileError::File(file) => Self::File(file),
+            PendingFileError::Codec(codec) => Self::Codec(codec),
+        }
+    }
 }
 
 /// Compute the [`StakedBalance`] from the authoritative records. Pure —
@@ -380,10 +390,7 @@ impl<
             Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
             None => None,
         };
-        let pending = match self.persistence.open_pending_posts(wrap_key)? {
-            Some(body) => Some(PendingPostBlock::from_postcard_bytes(&body)?),
-            None => None,
-        };
+        let pending = open_pending_records(&self.persistence, wrap_key)?;
         Ok((pscan, pending))
     }
 }
@@ -499,10 +506,7 @@ impl<
             Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
             None => None,
         };
-        let pending = match self.persistence.open_pending_posts(wrap_key)? {
-            Some(body) => Some(PendingPostBlock::from_postcard_bytes(&body)?),
-            None => None,
-        };
+        let pending = open_pending_records(&self.persistence, wrap_key)?;
 
         let balance = staked_balance_from_records(pscan.as_ref(), pending.as_ref())?;
         let outputs = pscan

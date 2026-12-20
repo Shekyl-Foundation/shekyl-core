@@ -56,7 +56,7 @@ pub enum UnfundedEnding {
     Cancelled,
     /// Nobody serves a shard it names, and the wallet's node has discarded
     /// it, so the bond could never be kept.
-    Ungathered,
+    Unheld,
     /// Every shard was held, and the wallet's balance no longer covered the
     /// bond and its fees.
     BalanceShort,
@@ -66,7 +66,7 @@ impl From<UnfundedEnding> for OutcomeKind {
     fn from(ending: UnfundedEnding) -> Self {
         match ending {
             UnfundedEnding::Cancelled => Self::Cancelled,
-            UnfundedEnding::Ungathered => Self::Ungathered,
+            UnfundedEnding::Unheld => Self::Unheld,
             UnfundedEnding::BalanceShort => Self::BalanceShort,
         }
     }
@@ -143,8 +143,7 @@ impl super::PendingPostBlock {
         at_height: BlockHeight,
     ) -> Option<UnfundedStake> {
         let stake = self.unfunded.take_if(|stake| stake.persona == *persona)?;
-        self.replace_outcome(RecordKind::Post, persona);
-        self.outcomes.push(StakingOutcome {
+        self.write_ending(StakingOutcome {
             kind: RecordKind::Post,
             persona: *persona,
             outcome: OutcomeKind::from(ending),

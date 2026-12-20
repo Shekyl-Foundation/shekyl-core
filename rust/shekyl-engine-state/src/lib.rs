@@ -84,8 +84,9 @@ pub use payment_request::{
 pub use pending_post_block::{
     DrainedEndedPlan, EndedPlan, EntryGap, FundingFate, PendingBondPlan, PendingBondPost,
     PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostState, PendingRelease,
-    PlanEnding, PlanWait, PlannedPosture, SignAdmission, StakeStage, UnfundedEnding, UnfundedStake,
-    WaitingStake, Withdrawal, PENDING_POST_VERSION,
+    PlanEnding, PlanWait, PlannedPosture, SignAdmission, StakeStage, StakingOutcomes,
+    UnfundedEnding, UnfundedStake, WaitingStake, Withdrawal, PENDING_POST_BLOCK,
+    PENDING_POST_VERSION, STAKING_OUTCOMES_VERSION,
 };
 pub use safety_constants::{
     ReorgDepthBelowLockWindow, ReorgDepthOverride, WalletSafetyConstants, MIN_REORG_DEPTH,

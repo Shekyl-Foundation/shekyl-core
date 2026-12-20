@@ -34,6 +34,7 @@ use super::pscan::start::{PScanHandle, PScanStartError};
 use super::stake_engine::serving::{ServingHandle, ServingStartError};
 use super::stake_engine::{ConfirmStake, OpenStakeError, StakeEngineHandle};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
+use super::stake_stage::StageMismatch;
 use super::staking_read::{StakingLedgerSnapshot, StakingReadError, StakingReadView};
 use super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
@@ -295,7 +296,7 @@ where
     ) -> Result<(StakeEngineHandle, Arc<EngineStakeServices<D, P>>), OpenStakeError> {
         match engine.read().await.stake_parts() {
             Ok(parts) => Ok(parts),
-            Err(StakeError::NoStakeEngine) => Err(OpenStakeError::NoneOpen),
+            Err(StakeError::NoStakeEngine) => Err(StageMismatch::IDLE.into()),
             Err(e) => Err(e.into()),
         }
     }

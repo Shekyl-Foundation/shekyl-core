@@ -113,6 +113,7 @@ use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
 use super::stake_facade::StakeFacade;
+use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
 
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
@@ -161,8 +162,8 @@ pub enum UnstakeError {
     /// The stake has not been funded, so there is nothing to stop or to
     /// withdraw: cancelling ends it, and nothing was set aside
     /// (`MARKET_STAKE_ENTRY.md` SL-D11).
-    #[error("your stake has not been funded yet: cancel it instead of unstaking")]
-    NotFunded,
+    #[error(transparent)]
+    Stage(#[from] StageMismatch),
     /// The only bond activity is an in-flight bond **post** — its connect
     /// sets the balance the exit must debit exactly, so wait for it to
     /// confirm, then unstake.
@@ -677,17 +678,27 @@ where
                     // With that exit on its way by itself, a stake that is not
                     // funded yet is the one the caller can still act on.
                     return Err(if evidence.has_unfunded() {
-                        UnstakeError::NotFunded
+                        Self::unfunded_stage(&engine).await.into()
                     } else {
                         UnstakeError::ExitInProgress
                     });
                 }
-                UnstakeTarget::NotFunded => return Err(UnstakeError::NotFunded),
+                UnstakeTarget::NotFunded => {
+                    return Err(Self::unfunded_stage(&engine).await.into());
+                }
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
         let onion_down = Self::stop_serving_persona(&engine, slot).await?;
         Ok(UnstakeOutcome::Stopped { onion_down })
+    }
+
+    /// Where the stake that is not funded yet stands.
+    async fn unfunded_stage(
+        engine: &Arc<RwLock<Engine<S, D, LocalLedger, E, R, P, WalletFile>>>,
+    ) -> StageMismatch {
+        let stake = engine.read().await.stake_handle();
+        StageMismatch::unfunded(stake.and_then(|stake| stake.stake_progress()))
     }
 
     /// The persona at `slot` stops serving for good (`SINGLE_STAKE_ENTRY.md`

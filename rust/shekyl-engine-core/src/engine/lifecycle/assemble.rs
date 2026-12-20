@@ -16,9 +16,12 @@ use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
 use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::{LedgerIndexes, StakingBlock, WalletLedger};
+use shekyl_engine_state::{
+    LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
+};
 
 use crate::engine::error::{IoError, KeyError, OpenError};
+use crate::engine::pscan::pending_file::{open_pending_records, PendingFileError};
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
@@ -44,6 +47,7 @@ impl Engine<SoloSigner> {
         stake_intent: Option<StakeIntent>,
     ) -> Result<Self, OpenError> {
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
+        refuse_another_versions_stakes(&file, &state_wrap_key)?;
 
         // A19: a send whose verdict never arrived — the process ended
         // between its dispatch save and the verdict — may already be on the
@@ -735,20 +739,14 @@ fn load_open_staking_evidence(
         .map(|r| r.p_slot.to_raw())
         .collect();
     let live_bonded = crate::engine::staking_read::live_bonded_personas(&state);
-    let pending_slots: std::collections::BTreeSet<u32> = match file
-        .open_pending_posts(state_wrap_key.as_bytes())
-        .map_err(|e| format!("pending seal read failed: {e}"))?
-    {
-        Some(bytes) => {
-            shekyl_engine_state::pending_post_block::PendingPostBlock::from_postcard_bytes(&bytes)
-                .map_err(|e| format!("pending seal decode failed: {e}"))?
-                .stake_slots()
-                .into_iter()
-                .map(shekyl_types::PSlot::to_raw)
-                .collect()
-        }
-        None => std::collections::BTreeSet::new(),
-    };
+    let pending_slots: std::collections::BTreeSet<u32> =
+        open_pending_records(file, state_wrap_key.as_bytes())
+            .map_err(|e| format!("pending seal read failed: {e}"))?
+            .map(|block| block.stake_slots())
+            .unwrap_or_default()
+            .into_iter()
+            .map(shekyl_types::PSlot::to_raw)
+            .collect();
     Ok(Some(OpenStakingEvidence {
         evidence,
         pending_slots,
@@ -757,28 +755,44 @@ fn load_open_staking_evidence(
     }))
 }
 
+/// Refuse a wallet whose stakes in progress another version wrote (Rick,
+/// 2026-12-19). The file exists only while something in it is live, so this
+/// wallet can neither finish that nor see it, and going on as if it were not
+/// there would spend what it reserves. Every wallet is asked, not a staker's
+/// alone: a stake that is not funded yet has set no staking flag.
+///
+/// Any other fault of the file is left to the callers that read it.
+fn refuse_another_versions_stakes(
+    file: &WalletFile,
+    state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
+) -> Result<(), OpenError> {
+    match open_pending_records(file, state_wrap_key.as_bytes()) {
+        Err(PendingFileError::Codec(WalletLedgerError::UnsupportedBlockVersion {
+            block: PENDING_POST_BLOCK,
+            file: found,
+            binary: expected,
+        })) => Err(OpenError::PendingStakeVersionUnsupported {
+            path: file.pending_path().to_path_buf(),
+            found,
+            expected,
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// The slot of a stake an earlier session saved and did not fund
 /// (`MARKET_STAKE_ENTRY.md` SL-D11). Its persona is derived at this open, so
 /// the stake can gather, be confirmed and be funded; `staking_enabled` is not
 /// set until its funding is recorded.
 ///
-/// A pending file that cannot be read is logged and opens without the stake:
-/// the open never fails on it, and every staking call names that file's fault.
+/// A pending file that cannot be read is logged and opens without the stake,
+/// and every staking call names that file's fault. One of another version
+/// never reaches here ([`refuse_another_versions_stakes`]).
 fn unfunded_stake_intent(
     file: &WalletFile,
     state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
 ) -> Option<StakeIntent> {
-    use shekyl_engine_state::pending_post_block::PendingPostBlock;
-    let read = file
-        .open_pending_posts(state_wrap_key.as_bytes())
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| {
-            bytes
-                .map(|bytes| PendingPostBlock::from_postcard_bytes(&bytes))
-                .transpose()
-                .map_err(|e| e.to_string())
-        });
-    match read {
+    match open_pending_records(file, state_wrap_key.as_bytes()) {
         Ok(block) => block?
             .unfunded()
             .map(|stake| StakeIntent::for_slot(stake.p_slot)),

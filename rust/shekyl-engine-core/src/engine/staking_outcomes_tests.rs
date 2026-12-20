@@ -329,7 +329,6 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
     use crate::engine::test_support::staker_engine;
 
     let (_tmp, engine) = staker_engine(3, 21).await;
-    let wrap = *engine.state_wrap_key().as_bytes();
     let engine = Arc::new(RwLock::new(engine));
     assert_eq!(
         StakeFacade::acknowledge_staking_outcome(engine.clone(), RecordKind::Claim, END)
@@ -383,16 +382,13 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
     assert_eq!(ack(RecordKind::Claim).await.expect("ack twice"), 0);
     assert_eq!(ack(RecordKind::Post).await.expect("no stake outcome"), 0);
 
-    let reread = PendingPostBlock::from_postcard_bytes(
-        &engine
-            .read()
-            .await
-            .persistence()
-            .open_pending_posts(&wrap)
-            .expect("open")
-            .expect("sealed"),
-    )
-    .expect("decode");
+    let reread = engine
+        .read()
+        .await
+        .sealed_staking_records()
+        .expect("read")
+        .1
+        .expect("two endings are left");
     let left: Vec<_> = reread
         .outcomes()
         .iter()
@@ -815,9 +811,9 @@ fn an_unfunded_stake_shows_how_far_it_is() {
 
     let amount = shekyl_units::AtomicUnits::from_raw(12);
     let ready = state(Some(StakeProgress {
-        phase: OpenStakePhase::ReadyToFund { amount },
+        phase: OpenStakePhase::Ready { amount },
         ..open
     }));
-    assert_eq!(ready, InFlightState::ReadyToFund { amount });
+    assert_eq!(ready, InFlightState::Ready { amount });
     assert!(ready.reason().expect("a reason").contains("onfirm"));
 }

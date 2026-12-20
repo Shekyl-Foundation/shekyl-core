@@ -404,7 +404,9 @@ fn a_v18_block_round_trips_every_stake_stage() {
         Withdrawal::Withdrawn(_)
     ));
     let bytes = block.to_postcard_bytes().expect("encode");
-    let back = PendingPostBlock::from_postcard_bytes(&bytes).expect("decode");
+    let back = PendingPostBlock::from_postcard_bytes(&bytes)
+        .expect("decode")
+        .with_endings(block.endings());
     assert_eq!(back, block);
     assert_eq!(back.version(), super::super::PENDING_POST_VERSION);
 }

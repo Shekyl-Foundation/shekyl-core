@@ -74,9 +74,8 @@ use shekyl_engine_state::PendingPostBlock;
 
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
-use super::dispatch::{
-    BondBroadcast, DispatchConfig, DispatchDriver, PendingPostStore, PendingSealStore,
-};
+use super::dispatch::{BondBroadcast, DispatchConfig, DispatchDriver, PendingPostStore};
+use super::pending_file::{open_pending_records, PendingFileError, WalletFilePendingSealStore};
 use super::pending_store::OpenCover;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
 use crate::engine::dispatch_durability::EngineLedgerCommit;
@@ -141,9 +140,11 @@ pub enum PScanStartError {
     #[error("a P-scan task is already running for this wallet")]
     AlreadyRunning,
     /// A sealed state could not be loaded. That is a corrupt `.wallet.pscan`
-    /// or `.wallet.pending` body, a pending-post version mismatch, or a
-    /// nested cursor version inside a seal whose outer word this build
-    /// accepts. The outer `.wallet.pscan` schema word is
+    /// or `.wallet.pending` body, or a nested cursor version inside a seal
+    /// whose outer word this build accepts. A `.wallet.pending` of another
+    /// version refuses the open itself
+    /// ([`OpenError::PendingStakeVersionUnsupported`](crate::engine::error::OpenError::PendingStakeVersionUnsupported)),
+    /// so it reaches here only when the file changed under an open wallet. The outer `.wallet.pscan` schema word is
     /// [`StateFileVersionUnsupported`](Self::StateFileVersionUnsupported),
     /// not this variant. Surfaced before the spawn rather than as a silent
     /// task death: the caller learns the firewall scan / dispatch did not
@@ -254,7 +255,7 @@ impl SealedFiles {
         &self,
         gate: Arc<PendingPostGate>,
     ) -> PendingPostStore<WalletFilePendingSealStore> {
-        PendingPostStore::new(WalletFilePendingSealStore(self.clone()), gate)
+        PendingPostStore::new(WalletFilePendingSealStore::new(self.clone()), gate)
     }
 
     /// The ledger's save seam over this file.
@@ -263,7 +264,7 @@ impl SealedFiles {
     }
 
     /// Run `f`, synchronous file work, over the file and its key.
-    fn run<T>(&self, f: impl FnOnce(&WalletFile, &[u8; 32]) -> T) -> T {
+    pub(super) fn run<T>(&self, f: impl FnOnce(&WalletFile, &[u8; 32]) -> T) -> T {
         run_blocking_io(|| f(&self.file, self.key.as_bytes()))
     }
 }
@@ -386,80 +387,15 @@ pub(crate) async fn load_pscan_state(
     WalletFilePScanStore(files).load().await
 }
 
-/// The production [`PendingSealStore`] (WI-3 §3.3 / §5 gate 11), over
-/// [`WalletFile::save_pending_posts`] and [`WalletFile::open_pending_posts`],
-/// the **sole** writer of `.wallet.pending` and the sole
-/// `PayloadKind::PendingPostBlockPostcard` encode site. This type adds no
-/// second write path; it only carries bytes to that one.
-pub(crate) struct WalletFilePendingSealStore(SealedFiles);
-
-/// Failures of the file-backed pending-post store: the `.wallet.pending`
-/// seal/open layer, or postcard (de)serialization of the [`PendingPostBlock`]
-/// body (including the fail-closed version refusal — a v1 seal under the v2
-/// binary surfaces here, per the WI-3 schema-v2 discipline).
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum WalletFilePendingStoreError {
-    /// The `.wallet.pending` seal/open (envelope, atomic write, swap-refusal, I/O).
-    #[error("pending-post file: {0}")]
-    File(#[from] WalletFileError),
-    /// (De)serializing the `PendingPostBlock` body across the seal boundary.
-    #[error("pending-post block codec: {0}")]
-    Codec(WalletLedgerError),
-}
-
-impl PendingSealStore for WalletFilePendingSealStore {
-    type Error = WalletFilePendingStoreError;
-
-    fn load(
-        &self,
-    ) -> impl std::future::Future<Output = Result<Option<PendingPostBlock>, Self::Error>> + Send
-    {
-        let files = self.0.clone();
-        async move {
-            let body = files.run(WalletFile::open_pending_posts)?;
-            match body {
-                Some(b) => Ok(Some(
-                    PendingPostBlock::from_postcard_bytes(&b)
-                        .map_err(WalletFilePendingStoreError::Codec)?,
-                )),
-                None => Ok(None),
-            }
-        }
-    }
-
-    fn save(
-        &self,
-        block: &PendingPostBlock,
-    ) -> impl std::future::Future<Output = Result<shekyl_engine_file::Durability, Self::Error>> + Send
-    {
-        let files = self.0.clone();
-        let body = block.to_postcard_bytes();
-        async move {
-            let body = body.map_err(WalletFilePendingStoreError::Codec)?;
-            Ok(files.run(|wf, key| wf.save_pending_posts(key, &body))?)
-        }
-    }
-
-    fn save_cause(
-        error: Self::Error,
-    ) -> Result<crate::engine::error::PersistenceError, Self::Error> {
-        match error {
-            WalletFilePendingStoreError::File(file) => Ok(file.into()),
-            codec @ WalletFilePendingStoreError::Codec(_) => Err(codec),
-        }
-    }
-}
-
 /// Load the sealed [`PendingPostBlock`] — the read-only analog of
-/// [`load_pscan_state_for_engine`] for the `.wallet.pending` seal, reusing the
-/// same file-backed store ([`WalletFilePendingSealStore`]). `None` when no
-/// pending seal exists (a wallet with no in-flight posts); the caller reads
-/// that as "nothing reserved". Fail-closed on corrupt / version mismatch — a
+/// [`load_pscan_state_for_engine`], through the one reader
+/// ([`open_pending_records`]). `None` when the wallet has no staking record
+/// and no ending; the caller reads that as "nothing reserved". Fail-closed on corrupt / version mismatch — a
 /// balance read must not invent an empty reservation set over a bad seal.
 #[allow(clippy::type_complexity)]
 pub(crate) async fn load_pending_posts_for_engine<S, D, L, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-) -> Result<Option<PendingPostBlock>, WalletFilePendingStoreError>
+) -> Result<Option<PendingPostBlock>, PendingFileError>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
@@ -470,7 +406,7 @@ where
     Engine<S, D, L, E, R, P, WalletFile>: Send + Sync,
 {
     let files = engine.read().await.sealed_files();
-    WalletFilePendingSealStore(files).load().await
+    files.run(open_pending_records)
 }
 
 /// Dispatch a persisted bond transaction through this wallet's operator-owned daemon.
@@ -723,7 +659,7 @@ where
         // the send-time decorrelation must cover. The pending seal store is bound
         // separately so its seal can be validated up front (below) before it moves
         // into the driver.
-        let pending_seal = WalletFilePendingSealStore(files.clone());
+        let pending_seal = WalletFilePendingSealStore::new(files.clone());
 
         // Load both sealed states up front so a corrupt or version-mismatched
         // seal surfaces **here**, loudly — the outer pscan schema word as
@@ -748,7 +684,8 @@ where
             .load()
             .await
             .map_err(|e| pscan_load_failure(e, pscan_path))?;
-        match PendingPostStore::new(WalletFilePendingSealStore(files), pending_gate.clone())
+        match files
+            .pending_store(pending_gate.clone())
             .cover_at_open()
             .await
             .map_err(|e| PScanStartError::LoadFailed(Box::new(e)))?

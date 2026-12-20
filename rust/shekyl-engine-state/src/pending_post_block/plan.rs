@@ -756,8 +756,7 @@ impl super::PendingPostBlock {
             awaiting_funding,
         };
         self.ended_plans.push(ended.clone());
-        self.replace_outcome(RecordKind::Post, persona);
-        self.outcomes.push(StakingOutcome {
+        self.write_ending(StakingOutcome {
             kind: RecordKind::Post,
             persona: *persona,
             outcome: OutcomeKind::from(ending),

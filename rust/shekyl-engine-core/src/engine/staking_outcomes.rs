@@ -99,7 +99,7 @@ pub enum InFlightState {
     },
     /// A stake whose shards are all held, waiting for its owner to agree to
     /// fund it (SL-D19). Nothing is funded.
-    ReadyToFund {
+    Ready {
         /// What it would be funded with, before the privacy padding.
         amount: AtomicUnits,
     },
@@ -159,7 +159,7 @@ impl InFlightState {
                 funds_return_at, ..
             } => Some(*funds_return_at),
             Self::Gathering { .. }
-            | Self::ReadyToFund { .. }
+            | Self::Ready { .. }
             | Self::Planned { .. }
             | Self::Pending
             | Self::Dispatched
@@ -203,7 +203,7 @@ impl InFlightState {
                     (held, wait) => held.or(wait),
                 }
             }
-            Self::ReadyToFund { .. } => Some(
+            Self::Ready { .. } => Some(
                 "Everything this stake must keep is on this computer. Confirm it to \
                  fund it, or cancel it."
                     .to_owned(),
@@ -453,7 +453,7 @@ impl ReportedOutcome {
                 ),
                 false,
             ),
-            OutcomeKind::Ungathered => (
+            OutcomeKind::Unheld => (
                 format!(
                     "This {} could not be made: nobody could be found who still holds \
                      a shard it would have to keep. Nothing was set aside for it.",
@@ -486,7 +486,7 @@ impl ReportedOutcome {
             OutcomeKind::EndedUnconfirmed(_)
                 | OutcomeKind::Unfunded
                 | OutcomeKind::Cancelled
-                | OutcomeKind::Ungathered
+                | OutcomeKind::Unheld
                 | OutcomeKind::BalanceShort
         )
     }
@@ -749,9 +749,7 @@ pub(crate) fn in_flight(
     let unfunded = block.unfunded().map(|stake| {
         let open = open.filter(|open| open.persona == stake.persona);
         let state = match open.map(|open| (open.shards, open.phase)) {
-            Some((_, OpenStakePhase::ReadyToFund { amount })) => {
-                InFlightState::ReadyToFund { amount }
-            }
+            Some((_, OpenStakePhase::Ready { amount })) => InFlightState::Ready { amount },
             Some((shards, OpenStakePhase::Gathering { wait })) => {
                 InFlightState::Gathering { shards, wait }
             }

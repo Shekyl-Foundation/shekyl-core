@@ -487,7 +487,7 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   alpha.14 cut.
 - **An approval is the session's and is not saved.** It covers the amount
   the owner saw. A stake that has come to need more, because fees rose, is
-  not funded: it reads `ready_to_fund` until its owner agrees to the new
+  not funded: it reads `ready` until its owner agrees to the new
   amount. A stake taken up at a later open gathers, and then waits the same
   way.
 - **The balance is checked when the owner authorizes it,** at the request
@@ -496,10 +496,22 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   authorized on less would gather every shard and then end for want of
   money. The funding fee does not depend on the shard set, so it is priced
   once per fee snapshot, beside the bond's own requirement.
-- **Endings.** Nobody holds a shard it owes: `ungathered`. The balance no
-  longer covers it: `balance_short`. The owner ended it: `cancelled`.
+- **Endings.** Nobody holds a shard it owes: `unheld`. The balance no
+  longer covers it: `balance-short`. The owner ended it: `cancelled`.
   Nothing was set aside in any of the three, so nothing returns.
   `PlanEnding::Unbondable` stays the ending of a stake that was funded.
+- **Each verb refuses outside its stage and names the other,** with one
+  code: `-29555`, whose data carries the stage and the verb that applies,
+  or null when none does.
+- **`.wallet.pending` exists only while it holds a live entry** (Rick,
+  2026-12-19): a stake not yet funded, a plan, an ended plan still
+  draining, or a post, claim, drain or release not yet over. The save that
+  ends the last one removes the file. How each ended is kept in
+  `.wallet.outcomes`, a sealed file of its own with its own version
+  (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q2). So a wallet with nothing in
+  progress opens after any format change, and one with something in
+  progress refuses it with `-29556`, which names the file and says to leave
+  it where it is.
 - **Surface.** Wallet RPC 0.46.0 (`INPUT_GRAMMAR.md` §16.10).
 
 ### SL-D12 — RULED 2026-12-13 — the posture mismatch (AF-1)

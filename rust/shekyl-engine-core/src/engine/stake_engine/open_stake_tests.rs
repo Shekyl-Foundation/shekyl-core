@@ -27,6 +27,7 @@ use crate::engine::pending::{ReservationId, SnapshotId};
 use crate::engine::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use crate::engine::stake_persist::PersistedBondTicket;
 use crate::engine::stake_services::Boxed;
+use crate::engine::stake_stage::{StageNow, StageVerb};
 use crate::engine::test_support::{funding_record, wire_tx_bytes};
 
 const SLOT: PSlot = PSlot::from_raw(0);
@@ -143,10 +144,8 @@ impl StakeServices for Wallet {
             Ok(self.write(|block| {
                 if block.end_unfunded(&persona, ending, at).is_some() {
                     UnfundedEnd::Ended
-                } else if block.stake_stage(&persona).is_some() {
-                    UnfundedEnd::Funded
                 } else {
-                    UnfundedEnd::None
+                    UnfundedEnd::Other(StageMismatch::of(block, None))
                 }
             }))
         })
@@ -367,7 +366,7 @@ async fn a_stake_is_saved_at_once_and_funded_when_its_shards_are_held() {
     assert_eq!(
         match waiting.phase {
             OpenStakePhase::Gathering { wait } => wait,
-            OpenStakePhase::ReadyToFund { .. } => None,
+            OpenStakePhase::Ready { .. } => None,
         },
         Some(GatherWait::Blocked(PlanWait::ShardUnavailable))
     );
@@ -399,13 +398,13 @@ async fn a_resumed_stake_is_not_funded_until_its_owner_agrees_again() {
         .await
         .expect("taken up");
     let ready = until(&stake, "every shard is held", |p| {
-        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::ReadyToFund { .. }))
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Ready { .. }))
     })
     .await
     .expect("open");
     assert_eq!(
         ready.phase,
-        OpenStakePhase::ReadyToFund {
+        OpenStakePhase::Ready {
             amount: AtomicUnits::from_raw(AMOUNT)
         }
     );
@@ -428,13 +427,13 @@ async fn a_stake_that_came_to_need_more_asks_again() {
     let stake = spawn_over(&[0, 1], &[], None);
     request(&stake, &wallet).await.expect("saved");
     let ready = until(&stake, "it asks again", |p| {
-        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::ReadyToFund { .. }))
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Ready { .. }))
     })
     .await
     .expect("open");
     assert_eq!(
         ready.phase,
-        OpenStakePhase::ReadyToFund {
+        OpenStakePhase::Ready {
             amount: AtomicUnits::from_raw(AMOUNT + 500)
         }
     );
@@ -477,21 +476,29 @@ async fn cancel_ends_an_unfunded_stake_and_refuses_a_funded_one() {
     .expect("cancelled");
     assert_eq!(wallet.outcome(), Some(OutcomeKind::Cancelled));
     assert_eq!(stake.stake_progress(), None);
+    let idle = StageMismatch {
+        stage: StageNow::Idle,
+        verb: Some(StageVerb::Stake),
+    };
     assert!(matches!(
         stake.cancel_stake(wallet.services()).await,
-        Err(OpenStakeError::NoneOpen)
+        Err(OpenStakeError::Stage(at)) if at == idle
     ));
 
     request(&stake, &wallet)
         .await
         .expect("the slot is free again");
     until_closed(&stake).await;
+    let funded = StageMismatch {
+        stage: StageNow::Pending,
+        verb: Some(StageVerb::Unstake),
+    };
     for refused in [
         stake.cancel_stake(wallet.services()).await,
         confirm(&stake, &wallet, AMOUNT).await,
     ] {
         assert!(
-            matches!(refused, Err(OpenStakeError::AlreadyFunded)),
+            matches!(refused, Err(OpenStakeError::Stage(at)) if at == funded),
             "{refused:?}"
         );
     }
@@ -507,7 +514,7 @@ async fn a_stake_that_cannot_be_funded_ends_with_its_cause() {
     let short = Wallet::new();
     short.balance_short.store(true, Ordering::SeqCst);
     for (wallet, outcome) in [
-        (unheld, OutcomeKind::Ungathered),
+        (unheld, OutcomeKind::Unheld),
         (short, OutcomeKind::BalanceShort),
     ] {
         let stake = spawn_over(&[0, 1], &[], None);

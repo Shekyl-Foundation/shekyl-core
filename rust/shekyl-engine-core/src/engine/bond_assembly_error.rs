@@ -210,7 +210,7 @@ impl BondAssemblyError {
 // faults. Named here, beside the constructor, so the error module does not
 // depend on the stores that already depend on it.
 crate::engine::error::pipeline_detail!(
-    crate::engine::pscan::start::WalletFilePendingStoreError,
+    crate::engine::pscan::pending_file::PendingFileError,
     crate::engine::pscan::start::WalletFilePScanStoreError,
     crate::engine::pscan::block_source::BlockSourceError,
     shekyl_archival_retention::EmissionWireError,

@@ -134,7 +134,7 @@ fn a_cancelled_stake_is_not_funded() {
 fn an_unfunded_ending_owes_no_drain_and_frees_the_persona() {
     for (ending, outcome) in [
         (UnfundedEnding::Cancelled, OutcomeKind::Cancelled),
-        (UnfundedEnding::Ungathered, OutcomeKind::Ungathered),
+        (UnfundedEnding::Unheld, OutcomeKind::Unheld),
         (UnfundedEnding::BalanceShort, OutcomeKind::BalanceShort),
     ] {
         let mut block = gathering(0xA1);

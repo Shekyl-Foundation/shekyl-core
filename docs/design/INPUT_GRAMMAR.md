@@ -894,14 +894,15 @@ A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_
 | `stake_cancel` | — | new | ends a stake before it is funded |
 | `stake_quote` | no parameter | new | quotes the stake that waits |
 | `stake_quote` | `posture` | new | one keyword (IG-Q86), `stake`'s: `market`, `support_complete_tree` |
-| `staking_info` | `in_flight`'s `state` | keywords `gathering`, `ready_to_fund` | nothing is funded in either; `pending` stays the stake that is funded and not posted |
-| `staking_info` | `outcomes`' `outcome` | keywords `cancelled`, `ungathered`, `balance_short` | how a stake ended before it was funded |
+| `staking_info` | `in_flight`'s `state` | keywords `gathering`, `ready` | nothing is funded in either; `pending` stays the stake that is funded and not posted |
+| `staking_info` | `outcomes`' `outcome` | keywords `cancelled`, `unheld`, `balance-short` | how a stake ended before it was funded |
 | `build_pending_tx`, `stake` | — | refusal `-29101 INSUFFICIENT_FUNDS` gains `data`: `required`, `shortfall` (amounts) | `-29546`'s names (SL-D10): what it needs in all, and how far the balance falls short |
-| `unstake` | — | refusal `-29551 STAKE_NOT_FUNDED` | `stake_cancel` ends that stake |
-| `stake_confirm`, `stake_cancel` | — | refusals `-29552 STAKE_ALREADY_FUNDED`, `-29553 STAKE_NONE_OPEN`; `stake_confirm` also `-29554 STAKE_SUPERSEDED` | `unstake` withdraws a funded one; a replaced stake is shown again |
+| `unstake`, `stake_confirm`, `stake_cancel`, `stake_quote` | — | refusal `-29555 STAKE_STAGE_MISMATCH` | `data`: `stage`, one keyword: `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused`; `verb`, the method that applies, or null. `-29551`, `-29552` and `-29553` are retired, never reused: one fact, the stage, had three codes (Rick, 2026-12-19) |
+| `stake_confirm` | — | refusal `-29554 STAKE_SUPERSEDED` | a replaced stake is shown again |
+| `open_wallet` | — | refusal `-29556 STAKE_PENDING_VERSION_UNSUPPORTED` | `data`: `file`, `found`, `expected`, `-29530`'s names. Another version wrote the wallet's stakes in progress; the file is kept where it is (Rick, 2026-12-19) |
 | `stake` | — | `-29538`, `-29540`, `-29542`, `-29543`, `-29547` retired, never reused | `stake` neither fetches a shard nor sends the funding. Each is now a reason or an outcome in `staking_info` |
 
-On the console, `stake cancel` and `stake confirm` (§12.3).
+The new keywords of two parts join them with `-` (IG-Q86; Rick, 2026-12-19). On the console, `stake cancel` and `stake confirm` (§12.3).
 
 ## 17. The method census
 
@@ -1239,6 +1240,9 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | post | quote | the bond's posting; with `fee`, what it costs | |
 | admissible | quote | a block can carry the bond; with `height`, the first that can | |
 | padding | quote | the random amount added to a stake's funding for privacy, an amount; with `min` and `max`, its bounds | |
+| stage | stake | where a stake stands between its request and its bond, one keyword (§16.10) | |
+| verb | stake | the method that applies to a stake at its stage, or null | |
+| found | file | the format version a file carries | |
 | cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
 
 **Terms of §3, §11 and §14.2 that gain a parent:**
@@ -1287,9 +1291,10 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | failure | slash | an epoch the shard's service was checked and failed | |
 | profit | quote | the expected profit of the set over one epoch, an amount | |
 | cause | stake | why there is nothing to bond: what every shard still is | |
+| expected | file | beside `found`, the format version this binary reads | |
 | height | stake | beside `cause`, the block that ends it | |
 
-Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
+Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86.
 
 Every term of §3 and §11 used as a field (`height`, `hash`, `count`, `weight`, `fee`, `address`, `size`, `depth`, `seed`, `threads`, `difficulty`, `from`, `to`, `blocks`, `download`, `upload`, `inbound`, `local`, `endpoint`, `white`, `gray`, …) gains the object that holds it as a parent and keeps its one meaning; the schema RW-Q7's table generates lists those edges for the gate. The implementing PR builds the field table from the reply types (RW-Q7) and brings any term this census missed as a row for ruling in its review.
 
