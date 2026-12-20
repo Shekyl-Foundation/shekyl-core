@@ -236,7 +236,8 @@ SUPERSEDED: `shard_fetch` is in the `chain` grant (IG-Q91), so a wallet on
 the view listener reads a closed shard's view. The cost this section kept
 the method restricted for — a call spends an archivist's Tor bandwidth on a
 3 MB body — is bounded instead (IG-Q90, `RPC_CHANNEL.md` §6.3): bounded
-callers share one flight, a cached view and a joined flight are free, a
+callers share one flight, which ends when the last of them has left
+(ruled 2026-12-19), a cached view and a joined flight are free, a
 refused caller is `bound.shard` and is not queued, and the bundle
 producer's reads hold slots no view takes. Built 2026-11-12 (#1344).
 

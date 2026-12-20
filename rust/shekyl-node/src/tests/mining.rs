@@ -6,6 +6,7 @@
 //! The posted template, the miner, and the armed levers.
 
 use super::*;
+use shekyl_daemon_rpc::hangup::CallWatch;
 use shekyl_rpc_types::kinds::{Bytes, Count};
 use shekyl_rpc_types::method::admit_armed;
 use shekyl_rpc_types::wire::{self, block, node as wnode};
@@ -184,6 +185,7 @@ fn dev_block_generate_reaches_three_more_and_is_refused_unarmed() {
         &*handles.chain,
         armed,
         block::GenerateCount { count: Count(3) },
+        &CallWatch::default(),
     ));
     let generated = match generated {
         Ok(generated) => generated,
@@ -382,6 +384,7 @@ fn dev_block_generate_on_a_node_that_is_not_synced_is_refused_at_once() {
                 &*handles.chain,
                 admit_armed(row, true).expect("armed"),
                 block::GenerateCount { count: Count(1) },
+                &CallWatch::default(),
             ),
         )
         .await
@@ -407,6 +410,7 @@ fn a_job_withdrawn_mid_wait_ends_dev_block_generate() {
     let row = wire::Id::DevBlockGenerate.row();
     let handles = node.handles();
     let answered = a_runtime().block_on(async {
+        let watch = CallWatch::default();
         let withdraw = async {
             tokio::time::sleep(Duration::from_millis(300)).await;
             // The owner is the only publisher, and it is still waiting
@@ -422,6 +426,7 @@ fn a_job_withdrawn_mid_wait_ends_dev_block_generate() {
                     &*handles.chain,
                     admit_armed(row, true).expect("armed"),
                     block::GenerateCount { count: Count(1_000_000) },
+                    &watch,
                 ) => answered,
                 () = withdraw => unreachable!("pending"),
             }
@@ -449,6 +454,7 @@ fn dropping_dev_block_generate_stops_the_miner_it_started() {
     let handles = node.handles();
     let mining = node.mining();
     let saw_running = a_runtime().block_on(async {
+        let watch = CallWatch::default();
         let call = dev_block_generate(
             &handles.mining,
             &*handles.door,
@@ -457,6 +463,7 @@ fn dropping_dev_block_generate_stops_the_miner_it_started() {
             block::GenerateCount {
                 count: Count(1_000_000),
             },
+            &watch,
         );
         let watch_it = async {
             while !mining.running() {
@@ -709,6 +716,7 @@ fn dev_block_generate_after_dev_chain_pop_completes_on_a_lone_node() {
                     block::GenerateCount {
                         count: Count(count),
                     },
+                    &CallWatch::default(),
                 ),
             )
             .await

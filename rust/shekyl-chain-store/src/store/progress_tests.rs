@@ -85,7 +85,6 @@ fn reopen(path: &std::path::Path, progress: &OpenProgress) -> ChainStore {
         progress,
     )
     .expect("the store reopens")
-    .0
 }
 
 /// The open of a file the last process did not close repairs it, and reports
@@ -112,7 +111,7 @@ fn a_repairing_open_reports_its_work_until_it_returns() {
         .iter()
         .filter_map(|step| match step {
             OpenStep::Repair { done } => Some(*done),
-            OpenStep::Io => None,
+            OpenStep::Io | OpenStep::CreateUnconfirmed(_) => None,
         })
         .collect();
     assert!(marks.len() >= 2, "the repair's marks: {marks:?}");
@@ -129,7 +128,9 @@ fn a_repairing_open_reports_its_work_until_it_returns() {
         .position(|step| matches!(step, OpenStep::Repair { .. }))
         .expect("a mark");
     assert!(
-        steps[first_mark..].contains(&OpenStep::Io),
+        steps[first_mark..]
+            .iter()
+            .any(|step| matches!(step, OpenStep::Io)),
         "the repair's reads are reported"
     );
 
@@ -138,7 +139,8 @@ fn a_repairing_open_reports_its_work_until_it_returns() {
         !read_only_open_is_repair_aborted(&path),
         "the close was clean"
     );
-    assert_eq!(taken(&seen), Vec::new(), "nothing once the open returned");
+    let after = taken(&seen);
+    assert!(after.is_empty(), "once the open returned: {after:?}");
 }
 
 /// The open of a file a clean stop closed is no repair: it reports its
@@ -151,16 +153,14 @@ fn a_clean_open_reports_its_io_and_no_repair() {
     let (progress, seen) = recorder();
     let store = reopen(path.as_ref(), &progress);
     let steps = taken(&seen);
+    assert!(!steps.is_empty(), "the open's reads are reported");
     assert!(
-        steps.contains(&OpenStep::Io),
-        "the open's reads are reported"
-    );
-    assert!(
-        steps.iter().all(|step| *step == OpenStep::Io),
+        steps.iter().all(|step| matches!(step, OpenStep::Io)),
         "no repair: {steps:?}"
     );
     drop(store);
-    assert_eq!(taken(&seen), Vec::new(), "nothing once the open returned");
+    let after = taken(&seen);
+    assert!(after.is_empty(), "once the open returned: {after:?}");
 }
 
 /// A file emptied between the look and the writable open is refused, as

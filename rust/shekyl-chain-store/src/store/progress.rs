@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! What the writable open of an existing store reports while it works.
+//! What the writable open of a store reports while it works.
 //!
 //! The open of a file a stop did not close is a repair: the engine reads
 //! the whole file three times (`redb-4.6.0` `db.rs`, `do_repair`), so its
@@ -11,7 +11,9 @@
 //! beforehand holds on every machine. A caller that must show a supervisor
 //! it is not hung (the Windows service's start checkpoints, RT-W14) takes
 //! the work itself instead: each read and write the open makes of the file
-//! ([`OpenStep::Io`]), and the repair's marks ([`OpenStep::Repair`]). The
+//! ([`OpenStep::Io`]), and the repair's marks ([`OpenStep::Repair`]). An
+//! open that creates the file also says when the creation is not confirmed
+//! durable ([`OpenStep::CreateUnconfirmed`]), which the caller logs. The
 //! reports are made on the opening thread, by the work they report, and
 //! end when the open returns.
 
@@ -19,10 +21,12 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use shekyl_os_account::private_file::Unconfirmed;
+
 use crate::backend::Gate;
 
 /// One step of an open's work, as [`OpenProgress`] reports it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum OpenStep {
     /// The engine is repairing the file, which a stop did not close, and
     /// has done this fraction of it: `0.0` as it starts, then after each
@@ -33,6 +37,9 @@ pub enum OpenStep {
     },
     /// A read or a write of the file.
     Io,
+    /// The open created the file, and that it survives a power loss is not
+    /// confirmed, for this reason.
+    CreateUnconfirmed(Unconfirmed),
 }
 
 /// Where an open reports its [`OpenStep`]s.

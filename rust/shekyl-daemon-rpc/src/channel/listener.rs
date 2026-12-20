@@ -243,7 +243,8 @@ async fn connection<S>(
     // One HTTP message at a time. The submission claim is that message's
     // bytes, not the last record hyper would otherwise read ahead into.
     let shape = stream.inbound_shape();
-    let stream = super::message::OneMessage::new(stream, shape.clone());
+    let watch = crate::hangup::CallWatch::default();
+    let stream = super::message::OneMessage::new(stream, watch.clone());
     let call = ChannelCall {
         client: fingerprint,
         console,
@@ -253,7 +254,7 @@ async fn connection<S>(
         crate::authority::stamp_channel(authority, call.clone(), request, next)
     }));
     // The session's own door at the pool, dropped with the session.
-    let app = crate::submit::per_connection(app);
+    let app = crate::submit::per_connection(app).layer(axum::Extension(watch.clone()));
     // No hyper timer: the record stream owns the idle and the stalls (§6.3,
     // step 2), so a session is not opened again through a new handshake.
     let mut served =
@@ -270,6 +271,7 @@ async fn connection<S>(
             () = closing.closed() => break,
             _stopped = stop.wait_for(|&stopped| stopped), if !shutting_down => {
                 shutting_down = true;
+                watch.stop();
                 served.as_mut().graceful_shutdown();
             }
             result = served.as_mut() => {

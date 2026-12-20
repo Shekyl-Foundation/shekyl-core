@@ -60,6 +60,9 @@ SECTOR = 512
 _FLUSH_FLAGS = ("--next-flush", "--next-fua")
 # The mark after mkfs. Points before it judge an empty filesystem.
 MKFS_MARK = "mkfs"
+# The name a new store is staged under until it is whole
+# (`shekyl_os_account::private_file::CREATING_SUFFIX`).
+STAGED_SUFFIX = ".creating"
 
 
 def sh(*argv, check=True, capture=False):
@@ -218,12 +221,15 @@ def judge_point(point):
     rebuilt device held a store before the daemon reopened it; the digest
     is of the store after the reopen, whether it opened or created it, so
     a point before the first acknowledgement is still held to the clean
-    replay at the tip it reopens at."""
+    replay at the tip it reopens at. `staged` is whether the point held the
+    store's staged file, and `staged_left` whether the restart left one."""
     if point.get("error"):
         return point["error"]
     if point.get("acked") is not None and not point.get("store"):
         return (f"no store at a point after the subject published tip "
                 f"{point['acked']}: an acknowledged connect was lost")
+    if point.get("staged_left"):
+        return "the restart left the staged store file beside the store"
     return C.judge(dict(point, acked_tip=point["acked"]))
 
 
@@ -383,7 +389,9 @@ class Powerloss:
             sh("chown", "-R", f"{os.getuid()}:{os.getgid()}", self.mnt)
             subject = os.path.join(self.mnt, "subject")
             store = os.path.join(subject, "chain.db")
+            staged = store + STAGED_SUFFIX
             point["store"] = os.path.exists(store)
+            point["staged"] = os.path.exists(staged)
             B.owner_dir(subject)
             proc = session.spawn(f"reopen-{point['entry']}", subject, [], session.bp2p,
                                  session.brpc, offline=True)
@@ -391,6 +399,7 @@ class Powerloss:
                 if not ready.ready:
                     point["error"] = "the subject did not reopen the rebuilt store"
                     return point
+            point["staged_left"] = os.path.exists(staged)
             got = session.store_digest(store)
             point.update(reopened_tip=got["tip"], hash=got["hash"], digest=got["digest"])
             return point
@@ -571,6 +580,10 @@ def _selftest():
     check("a store created before any ack passes at the clean digest", judge_point(fresh), None)
     check("a torn digest before any ack fails",
           "torn" in (judge_point(dict(fresh, digest="b" * 64)) or ""), True)
+    check("a staged file the restart removed passes",
+          judge_point(dict(fresh, staged=True, staged_left=False)), None)
+    check("a staged file the restart left fails",
+          "staged" in (judge_point(dict(fresh, staged=True, staged_left=True)) or ""), True)
     check("a refused reopen fails", judge_point(dict(fresh, error="refused")), "refused")
     check("an intact point passes", judge_point(ok), None)
     check("a lost acknowledged connect fails",

@@ -43,8 +43,8 @@ impl<F, H> DeskViewFacts<F, H> {
 
 impl<F, H> ShardViewFacts for DeskViewFacts<F, H>
 where
-    F: ShardFacts,
-    H: HolderSource,
+    F: ShardFacts + 'static,
+    H: HolderSource + 'static,
 {
     fn view(&self, shard_id: ShardId, bounded: bool) -> ShardViewFuture<'_> {
         let caller = caller_of(bounded);

@@ -439,7 +439,7 @@ Marshal-tax remains qualitative; Path B stands on `RULE_40_FFI_DISCIPLINE`.
 | Row | Subject | Pass condition | How measured | Owner |
 | --- | --- | --- | --- | --- |
 | **PB-S1** | Process-crash consistency | 100 % of trials: every operation the daemon acknowledged before the fault survives the reopen (a connect it published as the tip is at or below the reopened tip; a submit it answered `Accepted` is in the reopened pool), every in-flight operation is whole or absent, and the chain's state digest equals a clean replay to the reopened tip. The pool is checked by its own listing against the acknowledged ids, since the chain digest does not fold it | at least 200 `SIGKILL` trials at random points spread across a sync commit, a switch (pop and replay), a pool commit and an idle tip; the harness records each acknowledgement as it arrives, then reopens, lists and digests | DRS line |
-| **PB-S2** | Power-loss consistency | PB-S1's condition at every replayed crash point. The acknowledgement is the daemon's report: once `get_info` has reported a tip, every point after that report holds the tip or a heavier chain it had seen; a point before it may hold the tip or the one before (§1.3a.8) | `dm-log-writes` capture of a sync and a switch, with a mark written right after each new tip `get_info` reports, replayed to every flush/FUA boundary and to points between them; reopen, list and digest each. A kill cannot test this: the kernel still flushes a killed process's buffered writes, a power cut loses them | DRS line |
+| **PB-S2** | Power-loss consistency | PB-S1's condition at every replayed crash point. The acknowledgement is the daemon's report: once `chain_height` has reported a tip, every point after that report holds the tip or a heavier chain it had seen; a point before it may hold the tip or the one before (§1.3a.8) | `dm-log-writes` capture of a sync and a switch, with a mark written right after each new tip `chain_height` reports, replayed to every flush/FUA boundary and to points between them; reopen, list and digest each. A kill cannot test this: the kernel still flushes a killed process's buffered writes, a power cut loses them | DRS line |
 | **PB-S3** | Recovery time after an unclean stop | open-to-serving ≤ **60 s** reference, ≤ **5 min** floor, on the **reference dataset**: the pruned steady-state store after PB-R3's simulated year of 120 s blocks at design load, the same dataset on both devices (a small fixture would pass without testing the at-size requirement) | time from process start to the first answered `get_info` after a PB-S1 kill and after a PB-S2 replay; redb's behaviour at size is unmeasured and the store sets no repair option | DRS line |
 | **PB-S4** | No unbounded growth | RSS slope and open-handle count flat over a 7-day soak at design load; file size follows §1.3a.4 | soak on both devices, sampled hourly | DRS line |
 | **PB-S5** | Reader pinning | §3.6.1's three mitigations are in force, and under the adversarial-reader workload the file grows by no more than **2×** what the same connects grow it with no reader (§3.6.1 picked the mechanisms and left the constants to BENCH; this ceiling and the workload are the budget's) | the workload: heavy reads held up to the read-transaction deadline, as many at once as the store's semaphore admits, renewed for the run, while the writer connects a week of design-load blocks; file size before and after, against the no-reader run | DRS line |
@@ -506,12 +506,16 @@ The builder for shapes 1–7 is the DRS line's tooling (rule 7; the FOLLOWUPS ro
 
 **§1.3a.8 PB-S2's acknowledgement (design review, 2026-11-03)**
 
-The oracle tests the daemon's promise, not the store's: once `get_info` has reported a tip, a crash after the report recovers that tip or a heavier chain the daemon had seen. The capture writes a `dm-log-writes` mark right after each new tip it reads, so the mark sits at the report. Every replay point from the mark onward must hold the tip or a known heavier chain. A point before it may hold the tip or the previous one, since nothing had been reported. Every point also meets the checks that need no report: its tip is on a known chain, and its digest is a clean replay's at that tip. A tip reported before its fsync finished still fails: the points after the mark and before the flush hold the older tip. Where redb's own flush falls is redb's property, and the oracle infers nothing about it.
+The oracle tests the daemon's promise, not the store's: once `chain_height` has reported a tip, a crash after the report recovers that tip or a heavier chain the daemon had seen. The capture writes a `dm-log-writes` mark right after each new tip it reads, so the mark sits at the report. Every replay point from the mark onward must hold the tip or a known heavier chain. A point before it may hold the tip or the previous one, since nothing had been reported. Every point also meets the checks that need no report: its tip is on a known chain, and its digest is a clean replay's at that tip. A tip reported before its fsync finished still fails: the points after the mark and before the flush hold the older tip. Where redb's own flush falls is redb's property, and the oracle infers nothing about it.
+
+The capture starts before the daemon's first start, so its earliest points cut the creation of the chain file. The store is created whole (§11.1), so each of those points holds no chain file or a complete one, and the daemon starts from either. A restart must also leave no staged file (`chain.db.creating`) beside the store. Eight of the 2026-12-20 points (five and three) held the staged file and no store.
 
 | Date | Binaries | Capture | Points | Failed |
 | --- | --- | --- | --- | --- |
 | 2026-11-03 | `d80e99ac62` (shekyld sha256 `cdcf245c735daf64…`) | main 30 / fork 32, 5 reports | 145 over 1,252 entries | 0 |
 | 2026-11-03 | `d80e99ac62` | main 60 / fork 62, 6 reports | 158 over 1,291 entries | 0 |
+| 2026-12-20 | `9987515969` (shekyld sha256 `85150658168765d4…`) | main 30 / fork 32, 4 reports | 415 over 1,293 entries: every entry after the file system was made | 0 |
+| 2026-12-20 | `9987515969` | main 60 / fork 62, 5 reports | 177 over 1,304 entries | 0 |
 
 On 2026-11-03, captures at the same heights judged by pinning each tip to the latest flush or FUA the live log showed failed 1 of 157 and 3 of 167. Each failure was that pin one step early: `dm-log-writes` rewrites its entry count only on a FUA or a mark (Linux `drivers/md/dm-log-writes.c`, the log thread's `super` flag), and redb's commit of a file that did not grow ends in a plain write and a bare flush, which the live count does not show. The 2026-11-01 captures are chain layout v33 and cannot be replayed by a v35 binary, which opens a fresh store over an older layout (§11.1).
 
@@ -619,6 +623,7 @@ cannot — and the failure mode is “wallet can’t spend.”
 | `data.mdb` compatibility | Pre-genesis |
 | Unify LeafStore | DRS-D3 — threat model, not LOC |
 | Shared redb-helpers crate — lifecycle, txn model, error taxonomy | DRS-D3d — threat model, not LOC. **Two admitted edges:** the *value contract* `shekyl-store-codec` (CTS-Q2, 2026-09-18) and `shekyl-store-image`, the bytes of a new, empty store (2026-12-19). The helpers this row names are neither, and remain refused — D3d states the bounds. |
+| Repairing a `chain.db` whose creation was cut off | No release that creates the store whole can leave one (§11.1); the repair was deleted in `b93abe7548` (Rick, 2026-12-19) |
 | Permanent FFI DB façade | DRS-D1 |
 | Port archival math | Already retention crate |
 | 1:1 rehost of archival marshal shell | E-7: delete marshal; cursor surface |
@@ -2399,8 +2404,8 @@ enrollment store read-only, so it takes no such probe. A refused start still
 writes two things, on purpose: the data-directory lock, which must be held for
 the check to mean anything, and its refusal, in the log file the configuration
 names, which may be inside the data directory. Also outside the guarantee,
-because only a writable open can act on them and it writes: a file redb must repair first, an unfinished initialization
-(moved aside), the older chain layout the pre-genesis wipe replaces, and a
+because only a writable open can act on them and it writes: a file redb must
+repair first, the older chain layout the pre-genesis wipe replaces, and a
 refusal after the stores have opened (a genesis that does not connect, a
 service that does not answer).
 
@@ -2573,36 +2578,30 @@ not change with its address:
 - (a) is `store/header.rs`: `seal` writes `schema_version` (and the
   `apply_policy` provenance cell — §7.1.1's sufficiency control, specified in
   [`ARCHIVAL_FORCING_CORPUS.md`](ARCHIVAL_FORCING_CORPUS.md) §"ApplyPolicy")
-  in a fresh file's **first** transaction, before any batch. Creation is three
-  durable steps (`create_new`, the engine's initialization, the seal), and a
-  power loss between any two leaves a file nothing was committed to: empty, the
-  engine's header flushed before its magic (redb writes the magic last; the
-  pre-magic image is the page size, the two-phase god byte, and two slots that
-  have never committed, at the length that flush writes — pinned flush by flush
-  against the engine in `Cargo.lock`), or a valid database with **no table at
-  all**. A reopen judges an existing file on a **read-only** open first, and
-  opens writable only a file it accepted: a writable open writes into the file
-  even with nothing committed (redb records its allocator state when it
-  closes), so a refused file is left byte for byte. The two opens are by path:
-  redb opens read-only only by path, and a directory entry replaced between
-  them is a different file, which a later refusal has already marked for
-  recovery. The writable open holds `<name>.creation-lock` from before the
-  decision until the engine holds the store file, shared by the chain and the
-  pool, so a second open cannot move a file the first one just sealed.
-  Accepted are a sealed file `verify` passes and a database with no table,
-  which the writable open then **seals in place** under the engine's exclusive
-  lock. A file the engine never finished initializing — empty, or that
-  pre-magic image — is moved aside as `<name>.unfinished-<unix seconds>`
-  (never deleted; the node logs where) and a fresh store created. A zero-filled
-  file of that length, a sealed file whose magic was cleared, and any other
-  bytes are not ones the node can prove it made and stay refused. The one
+  in a new store's **first** transaction, before any batch. The file is
+  **created whole**: that transaction is committed to a store in memory
+  (`shekyl_store_image::new_store_bytes`), and the bytes are put in place,
+  readable by the daemon's account alone, by
+  `shekyl_os_account::private_file::create_whole`, whose last step the system
+  refuses when anything is at the destination. A kill or a power loss at any
+  point leaves no chain file or a complete sealed one; the next open removes
+  what the creation staged beside it (`<name>.creating`). A new file is then
+  opened as an existing one is. An existing file is judged on a **read-only**
+  open first, and opened writable only when it was accepted: a writable open
+  writes into the file even with nothing committed (redb records its
+  allocator state when it closes), so a refused file is left byte for byte.
+  The two opens are by path: redb opens read-only only by path, and a
+  directory entry replaced between them is a different file, which a later
+  refusal has already marked for recovery. The writable open holds
+  `<name>.creation-lock` from before it looks for the file until the engine
+  holds it, so two first starts make one store. A file that is not a sealed
+  store — empty, zero-filled, damaged, a database with no table or with
+  tables and no seal — is refused (`StoreCannot::NotAStore`) and left as it
+  is, never repaired or moved: the refusal names the file and says to move it
+  aside or delete it. An existing file's permissions are not judged. The one
   exception to judging read-only is a file
   redb must repair, which a read-only open refuses (`RepairAborted`): it is
-  opened writable, repaired by redb, and judged after. A read-only open of the
-  store never seals and refuses an unsealed file. Found by PB-S2's power-loss
-  replay (2026-11-01, one capture of a first start, a sync and a switch: 9 of
-  58 rebuilt points, then 2 of 166, would not start again, all before the
-  first acknowledgement; the pool file the same way). `verify` returns
+  opened writable, repaired by redb, and judged after. `verify` returns
   `SchemaVersionAbsent` / `SchemaVersionMismatch { found, expected }` /
   `CellCorrupt` — never a default: a file with any table and no seal is not
   one this binary wrote. The key bytes are pinned by a

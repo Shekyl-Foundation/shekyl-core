@@ -160,7 +160,7 @@ async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
 
 /// The node's count of `fingerprint`'s sessions comes to `want` within five
 /// seconds.
-async fn open_comes_to(
+pub(super) async fn open_comes_to(
     sessions: &Arc<super::super::sessions::Sessions>,
     fingerprint: &[u8; 32],
     want: usize,
@@ -520,10 +520,12 @@ async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
 }
 
 /// **An abandoned slow call holds its place until the node has answered it
-/// and closed** (Rick's ruling on #1642, option 3), on a direct leg. Red
-/// edit: in `Connection::drive`, return once the close record is sent,
-/// before the transport is read, and the fifth lend dials while the node
-/// still counts the abandoned session, and is refused.
+/// and closed** (Rick's ruling on #1642, option 3), on a direct leg. The
+/// call is one that finishes; one that ends with its caller frees the place
+/// at the close (`super::hangup`). Red edit: in `Connection::drive`, return
+/// once the close record is sent, before the transport is read, and the
+/// fifth lend dials while the node still counts the abandoned session, and
+/// is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abandoned_slow_call_holds_its_place_until_the_node_has_closed() {
     an_abandoned_slow_call_holds_its_place(None).await;

@@ -43,7 +43,6 @@ fn released(path: impl AsRef<std::path::Path>, pin: &GenesisPin) -> Result<Chain
         pin,
         &OpenProgress::none(),
     )
-    .map(|(store, _cut)| store)
 }
 
 fn pin_of(pin: &GenesisPin) -> BlockHash {

@@ -96,14 +96,16 @@
 //! [`io::ErrorKind::AlreadyExists`] at once (NTFS and FAT32, Windows Server
 //! 2025, 2026-12-19).
 //!
-//! **One deadline** (Rick, 2026-11-18): the removal of a leftover staged
-//! file ([`remove`]), the source's open and the rename itself share the
-//! caller's deadline, `REPLACE_WAIT` in all, not per step. Each waits only
-//! on a reader that holds its file: a sharing violation, and on a file
-//! system that took the classic rename, the access denial a held
-//! destination gives there. The source's handle stays open across the
-//! rename's retries. Past the deadline the failure names the file held
-//! ([`Held`]).
+//! **The wait is another program's alone** (Rick, 2026-12-19): each of
+//! [`remove`], [`replace`] and [`Staged::commit`] takes how long to wait and
+//! starts the clock itself, so nothing its caller did before, the staged
+//! file's write and sync above all, spends it. [`replace`]'s open and rename
+//! share one wait. A slow attempt does not spend it either: the last attempt
+//! begins once the wait is over. Each waits only on a reader that holds its
+//! file: a sharing violation, and on a file system that took the classic
+//! rename, the access denial a held destination gives there. The source's
+//! handle stays open across the rename's retries. Past the wait the failure
+//! names the file held ([`Held`]).
 
 #![cfg(windows)]
 
@@ -147,7 +149,7 @@ const POLL: Duration = Duration::from_millis(50);
 /// name `GetVolumeInformationByHandleW` gives for it.
 const NTFS: &str = "NTFS";
 
-/// Which file another program held past the deadline.
+/// Which file another program held past the wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// The staged file (a leftover being removed, or the source's open).
@@ -161,7 +163,7 @@ pub enum Held {
 /// Why [`remove`], [`replace`] or [`Staged::commit`] failed.
 #[derive(Debug)]
 pub enum ReplaceError {
-    /// Another program held this file open past the deadline.
+    /// Another program held this file open past the wait.
     HeldOpen(Held),
     /// The live file's read-only attribute is set, and the rename was
     /// refused for it (module docs, step 4).
@@ -171,7 +173,7 @@ pub enum ReplaceError {
 }
 
 /// What one failed step of a replace says: a file another program holds,
-/// which the deadline waits for, or a failure no wait changes.
+/// which is waited for, or a failure no wait changes.
 enum Fault {
     Held(Held),
     Final(ReplaceError),
@@ -208,15 +210,31 @@ pub enum Unconfirmed {
 }
 
 /// Run `step` until it succeeds, fails with something other than a held
-/// file, or `deadline` passes; past it, the last held failure's [`Held`].
+/// file, or finds the file held on an attempt that began once `deadline`
+/// had passed; then that attempt's [`Held`].
+///
+/// An attempt is the disk's time, and one can take longer than the whole
+/// wait (9.8 s for one rename on a busy disk, measured 2026-12-20). One that
+/// began within the wait says who held the file then, not at the end of the
+/// wait, so it is never the one given up on.
 fn waiting<T>(
+    deadline: Instant,
+    step: impl FnMut() -> Result<T, Fault>,
+) -> Result<T, ReplaceError> {
+    waiting_by(Instant::now, deadline, step)
+}
+
+/// [`waiting`], by the clock `now`.
+fn waiting_by<T>(
+    now: impl Fn() -> Instant,
     deadline: Instant,
     mut step: impl FnMut() -> Result<T, Fault>,
 ) -> Result<T, ReplaceError> {
     loop {
+        let last = now() >= deadline;
         match step() {
             Ok(value) => return Ok(value),
-            Err(Fault::Held(_)) if Instant::now() < deadline => std::thread::sleep(POLL),
+            Err(Fault::Held(_)) if !last => std::thread::sleep(POLL),
             Err(Fault::Held(held)) => return Err(ReplaceError::HeldOpen(held)),
             Err(Fault::Final(error)) => return Err(error),
         }
@@ -233,24 +251,26 @@ fn staged_fault(error: io::Error) -> Fault {
     }
 }
 
-/// Remove the leftover staged file at `staged`, if there is one, waiting
-/// until `deadline` for a reader that holds it without delete sharing.
+/// Remove the leftover staged file at `staged`, if there is one, waiting at
+/// most `wait` for a reader that holds it without delete sharing.
 ///
 /// # Errors
 ///
-/// [`ReplaceError::HeldOpen`] past the deadline; [`ReplaceError::Io`]
+/// [`ReplaceError::HeldOpen`] past the wait; [`ReplaceError::Io`]
 /// when the removal failed otherwise.
-pub fn remove(staged: &Path, deadline: Instant) -> Result<(), ReplaceError> {
-    waiting(deadline, || match std::fs::remove_file(staged) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(staged_fault(error)),
+pub fn remove(staged: &Path, wait: Duration) -> Result<(), ReplaceError> {
+    waiting(Instant::now() + wait, || {
+        match std::fs::remove_file(staged) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(staged_fault(error)),
+        }
     })
 }
 
 /// Rename `staged` over `live` through a handle reopened on it, with POSIX
-/// semantics where the file system has them, waiting until `deadline` for a
-/// reader of either file. The handle stays open across the rename's
+/// semantics where the file system has them, waiting at most `wait` in all
+/// for a reader of either file. The handle stays open across the rename's
 /// retries.
 ///
 /// Only for a staged file this process did not create: a journal a previous
@@ -260,11 +280,12 @@ pub fn remove(staged: &Path, deadline: Instant) -> Result<(), ReplaceError> {
 ///
 /// # Errors
 ///
-/// [`ReplaceError::HeldOpen`] naming the file held past the deadline;
+/// [`ReplaceError::HeldOpen`] naming the file held past the wait;
 /// [`ReplaceError::ReadOnly`] when `live`'s read-only attribute refused the
 /// rename; [`ReplaceError::Io`] when the open or the rename failed
 /// otherwise.
-pub fn replace(staged: &Path, live: &Path, deadline: Instant) -> Result<(), ReplaceError> {
+pub fn replace(staged: &Path, live: &Path, wait: Duration) -> Result<(), ReplaceError> {
+    let deadline = Instant::now() + wait;
     let source = waiting(deadline, || open_source(staged).map_err(staged_fault))?;
     waiting(deadline, || attempt(&source.0, live)).map(drop)
 }
@@ -475,7 +496,7 @@ impl Staged {
     }
 
     /// Rename the staged file over `live` through this handle, waiting
-    /// until `deadline` for a reader that holds `live` (never for one of the
+    /// at most `wait` for a reader that holds `live` (never for one of the
     /// staged file: such a reader could not open it), then flush and close.
     ///
     /// Nothing after the rename lands is an error: what the flush and the
@@ -484,17 +505,17 @@ impl Staged {
     /// # Errors
     ///
     /// [`ReplaceError::HeldOpen`] naming the live file held past the
-    /// deadline; [`ReplaceError::ReadOnly`] when its read-only attribute
+    /// wait; [`ReplaceError::ReadOnly`] when its read-only attribute
     /// refused the rename; [`ReplaceError::Io`] when the rename failed
     /// otherwise. The staged file is then kept or deleted as `on_failure`
     /// says.
     pub fn commit(
         self,
         live: &Path,
-        deadline: Instant,
+        wait: Duration,
         on_failure: OnFailure,
     ) -> Result<Durability, ReplaceError> {
-        match waiting(deadline, || attempt(&self.0, live)) {
+        match waiting(Instant::now() + wait, || attempt(&self.0, live)) {
             Ok(renamed) => Ok(self.landed(renamed)),
             Err(error) => {
                 if on_failure == OnFailure::Remove {
@@ -816,12 +837,56 @@ mod tests {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .open(&live)
             .unwrap();
-        replace(&staged, &live, Instant::now()).unwrap();
+        replace(&staged, &live, Duration::ZERO).unwrap();
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
         assert!(!staged.exists());
         let mut old = Vec::new();
         std::io::Read::read_to_end(&mut &reader, &mut old).unwrap();
         assert_eq!(old, b"old");
+    }
+
+    /// **One slow attempt does not spend the wait.** It found the file held
+    /// when it began; whoever held it may be gone when it returns, so one
+    /// more is made, and only an attempt that began after the wait is given
+    /// up on. Red edit: read the clock after the attempt, and the first
+    /// answer is `HeldOpen`, the file never asked for again.
+    #[test]
+    fn a_slow_attempt_is_not_the_one_given_up_on() {
+        // The test's own clock, which only an attempt moves.
+        let clock = std::cell::Cell::new(Instant::now());
+        let wait = Duration::from_secs(2);
+        let slow = || clock.set(clock.get() + wait * 2);
+
+        let mut attempts = 0;
+        let landed = waiting_by(
+            || clock.get(),
+            clock.get() + wait,
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    slow();
+                    return Err(Fault::Held(Held::Live));
+                }
+                Ok(attempts)
+            },
+        );
+        assert!(matches!(landed, Ok(2)), "{landed:?}");
+
+        let mut attempts = 0;
+        let refused = waiting_by(
+            || clock.get(),
+            clock.get() + wait,
+            || {
+                attempts += 1;
+                slow();
+                Err::<(), _>(Fault::Held(Held::Live))
+            },
+        );
+        assert!(
+            matches!(refused, Err(ReplaceError::HeldOpen(Held::Live))),
+            "{refused:?}"
+        );
+        assert_eq!(attempts, 2, "one past the wait, and no more");
     }
 
     /// A reader of the staged file without delete sharing fails the open,
@@ -905,11 +970,7 @@ mod tests {
             "this test needs its temporary directory on NTFS"
         );
         let durability = staged
-            .commit(
-                &live,
-                Instant::now() + Duration::from_secs(2),
-                OnFailure::Remove,
-            )
+            .commit(&live, Duration::from_secs(2), OnFailure::Remove)
             .unwrap();
         assert!(matches!(durability, Durability::Durable), "{durability:?}");
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
@@ -925,11 +986,7 @@ mod tests {
         std::fs::write(&live, b"old").unwrap();
         let (staged, staged_path) = staged_in(dir.path(), "record", b"new");
         let durability = staged
-            .commit(
-                &live,
-                Instant::now() + Duration::from_secs(2),
-                OnFailure::Remove,
-            )
+            .commit(&live, Duration::from_secs(2), OnFailure::Remove)
             .unwrap();
         match &durability {
             Durability::Unconfirmed(Unconfirmed::FileSystem(name)) => assert!(
@@ -981,7 +1038,7 @@ mod tests {
     /// a reader, and the destination keeps its bytes.
     ///
     /// The refusal's kind is what says it was not waited for: a destination
-    /// taken for held is retried until the deadline and then refused as
+    /// taken for held is retried until the wait ends and then refused as
     /// [`ReplaceError::HeldOpen`]. The time the commit took says nothing
     /// more, and it is not this code's alone: another process that opens
     /// the file for a moment (a scanner, an indexer) is waited for, as it
@@ -991,11 +1048,7 @@ mod tests {
         std::fs::write(&live, b"old").unwrap();
         set_read_only(&live, true);
         let (staged, staged_path) = staged_in(dir, "record", b"new");
-        let refused = staged.commit(
-            &live,
-            Instant::now() + Duration::from_secs(2),
-            OnFailure::Remove,
-        );
+        let refused = staged.commit(&live, Duration::from_secs(2), OnFailure::Remove);
         set_read_only(&live, false);
         assert!(
             matches!(refused, Err(ReplaceError::ReadOnly)),
@@ -1078,7 +1131,7 @@ mod tests {
 
     /// On FAT32 a reader that holds the destination, whatever it shares,
     /// denies the classic rename; with the read-only attribute clear that is
-    /// the destination held, waited for until the deadline (Rick,
+    /// the destination held, waited for until the wait ends (Rick,
     /// 2026-11-18). Red edit: take every classic denial for a read-only
     /// file, and this is `ReadOnly` at once.
     #[test]
@@ -1093,11 +1146,7 @@ mod tests {
             .open(&live)
             .unwrap();
         let (staged, _) = staged_in(dir.path(), "record", b"new");
-        let refused = staged.commit(
-            &live,
-            Instant::now() + Duration::from_millis(300),
-            OnFailure::Remove,
-        );
+        let refused = staged.commit(&live, Duration::from_millis(300), OnFailure::Remove);
         drop(reader);
         assert!(
             matches!(refused, Err(ReplaceError::HeldOpen(Held::Live))),
@@ -1124,11 +1173,7 @@ mod tests {
             .unwrap_err();
         assert!(is_sharing_violation(&watcher), "{watcher}");
         staged
-            .commit(
-                &live,
-                Instant::now() + Duration::from_secs(5),
-                OnFailure::Remove,
-            )
+            .commit(&live, Duration::from_secs(5), OnFailure::Remove)
             .unwrap();
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
     }
@@ -1163,11 +1208,7 @@ mod tests {
                 .expect("a reader that shares everything opens the staged file"),
         );
         staged
-            .commit(
-                &live,
-                Instant::now() + Duration::from_secs(2),
-                OnFailure::Remove,
-            )
+            .commit(&live, Duration::from_secs(2), OnFailure::Remove)
             .unwrap();
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
     }
@@ -1197,11 +1238,7 @@ mod tests {
             .open(&staged_path)
             .expect("write sharing lets the writer open the staged file");
         staged
-            .commit(
-                &live,
-                Instant::now() + Duration::from_secs(2),
-                OnFailure::Remove,
-            )
+            .commit(&live, Duration::from_secs(2), OnFailure::Remove)
             .unwrap();
         drop(writer);
         assert_eq!(std::fs::read(&live).unwrap(), b"new");
@@ -1219,10 +1256,10 @@ mod tests {
         let live = dir.path().join("blocked");
         std::fs::create_dir(&live).unwrap();
         std::fs::write(live.join("entry"), b"x").unwrap();
-        let deadline = || Instant::now() + Duration::from_secs(2);
+        let wait = Duration::from_secs(2);
 
         let (kept, kept_path) = staged_in(dir.path(), "kept", b"journal");
-        assert!(kept.commit(&live, deadline(), OnFailure::Keep).is_err());
+        assert!(kept.commit(&live, wait, OnFailure::Keep).is_err());
         assert_eq!(std::fs::read(&kept_path).unwrap(), b"journal");
 
         let (removed, removed_path) = staged_in(dir.path(), "removed", b"replace");
@@ -1231,9 +1268,7 @@ mod tests {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .open(&removed_path)
             .unwrap();
-        assert!(removed
-            .commit(&live, deadline(), OnFailure::Remove)
-            .is_err());
+        assert!(removed.commit(&live, wait, OnFailure::Remove).is_err());
         assert!(!removed_path.exists(), "the deletion left the staged name");
         drop(watcher);
     }

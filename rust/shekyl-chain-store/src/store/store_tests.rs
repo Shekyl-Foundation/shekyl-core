@@ -8,11 +8,13 @@
 //! provenance tests are in `header_tests.rs`.
 
 use redb::TableDefinition;
+use shekyl_os_account::private_file;
 
 use super::*;
 use crate::apply_policy::{ApplyPolicy, ArchivalFamily};
 use crate::codec::SettlementEpochBlocks;
 use crate::family_set::FamilySet;
+use crate::redb_recovery::bytes_and_mtime;
 
 pub(super) const PROBE: TableDefinition<&str, u64> = TableDefinition::new("__e1_probe");
 
@@ -582,175 +584,221 @@ fn open_read_only_refuses_a_store_that_does_not_exist() {
     );
 }
 
-#[test]
-fn an_existing_file_that_is_not_a_store_is_refused_untouched() {
-    // A file at the path with bytes that are not a store, and not a
-    // creation the engine started (its magic slot is written), is refused
-    // as-is and never initialized.
-    let path = tmp("not-a-store");
-    let bytes: &[u8] = b"this is not a redb file, and it is somebody's";
-    std::fs::write(&path, bytes).expect("foreign file");
-    assert!(matches!(
-        ChainStore::with_apply_policy(&path, ApplyPolicy::Full, EPOCH),
-        Err(StoreError::Engine(EngineError::Open(_)))
-    ));
-    assert_eq!(
-        std::fs::read(&path).expect("still present"),
-        bytes,
-        "the reopen arm touched a file that is not a creation of its own"
-    );
+/// The names in `path`'s directory, sorted.
+fn beside(path: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(path.parent().expect("a directory"))
+        .expect("the directory")
+        .map(|entry| {
+            let name = entry.expect("an entry").file_name();
+            name.into_string().expect("UTF-8")
+        })
+        .collect();
+    names.sort();
+    names
 }
 
-/// The two shapes a power loss leaves before the engine has finished
-/// initializing the file: empty (a cut right after `create_new`) and the
-/// header the engine flushes before its magic (redb writes the magic
-/// last). Each is a creation nothing was committed to: the next open
-/// moves it aside, never deleting it, creates a fresh store, and reports
-/// where it went (`crate::creation`; PB-S2's first replay, 2026-11-01,
-/// found the second shape refusing a node's every later start). Red edit:
-/// drop the `set_aside_unfinished_init` arm from `open_at`.
+/// The pinned open of `path`, as a node makes it.
+fn open_pinned(path: &std::path::Path) -> Result<ChainStore, StoreError> {
+    ChainStore::with_genesis(
+        path,
+        ApplyPolicy::Full,
+        production_horizons(),
+        &GenesisPin::for_tests(None),
+        &OpenProgress::none(),
+    )
+}
+
+/// The length of a young redb file: what a creation made in place set its
+/// file to before writing anything in it.
+const YOUNG_FILE: usize = 73_728;
+
+/// Any file that is not a sealed store is refused by the check and by the
+/// open, in the same words. They name the file and what to do about it. The
+/// file keeps its bytes and its modification time, and nothing but the lock
+/// file appears beside it: it is not repaired, finished or moved. Red
+/// edits: seal a database with no table in place, or let the writable open
+/// initialize an empty file.
 #[test]
-fn a_file_the_engine_never_finished_initializing_is_created_by_the_next_open() {
-    for (label, bytes) in [
-        ("empty-at-path", Vec::new()),
-        ("magic-unwritten", crate::creation::pre_magic_image()),
-    ] {
+fn a_file_that_is_not_a_sealed_store_is_refused_untouched() {
+    let database = |tables: bool| {
+        let file = tmp("made-by-the-engine");
+        let db = redb::Database::create(&file).expect("a database");
+        if tables {
+            let txn = db.begin_write().expect("write");
+            txn.open_table(PROBE)
+                .expect("table")
+                .insert("k", 1u64)
+                .expect("row");
+            txn.commit().expect("commit");
+        }
+        drop(db);
+        std::fs::read(&file).expect("its bytes")
+    };
+    let mut magic_cleared = database(true);
+    magic_cleared[..9].fill(0);
+    let cases: [(&str, Vec<u8>, bool); 6] = [
+        ("empty", Vec::new(), false),
+        ("all-zeros", vec![0; YOUNG_FILE], false),
+        (
+            "foreign",
+            b"not a redb file, and somebody's".to_vec(),
+            false,
+        ),
+        ("magic-cleared", magic_cleared, false),
+        ("no-table", database(false), true),
+        ("another-table", database(true), true),
+    ];
+    for (label, bytes, is_database) in cases {
         let path = tmp(label);
-        std::fs::write(&path, &bytes).expect("the unfinished file");
-        let (store, cut) = open_at(
-            path.path(),
-            ApplyPolicy::Full,
+        std::fs::write(&path, &bytes).expect("the file");
+        let before = bytes_and_mtime(&path);
+        let checked = ChainStore::check_with_genesis(
+            &path,
             production_horizons(),
-            GenesisAdmission::Unpinned,
-            &OpenProgress::none(),
+            &GenesisPin::for_tests(None),
         )
-        .unwrap_or_else(|e| panic!("{label}: created: {e:?}"));
-        let Some(CutShort::Uninitialized { to }) = cut else {
-            panic!("{label}: {cut:?}");
+        .expect_err(label);
+        let opened = open_pinned(path.path()).expect_err(label);
+        let StoreError::Cannot(StoreCannot::NotAStore { path: named, why }) = &opened else {
+            panic!("{label}: {opened:?}");
         };
-        assert_eq!(
-            std::fs::read(&to).expect("aside"),
-            bytes,
-            "{label}: kept aside"
-        );
+        assert_eq!(named, path.path(), "{label}");
+        assert_eq!(*why == NotSealed::NoSeal, is_database, "{label}: {why:?}");
+        let said = opened.to_string();
+        assert_eq!(checked.to_string(), said, "{label}: the check and the open");
         assert!(
-            crate::creation::creation_lock_path(path.path()).is_file(),
-            "{label}: the path lock stays"
+            said.contains(&path.path().display().to_string())
+                && said.contains("move it aside or delete it"),
+            "{label}: {said}"
         );
-        drop(store);
-        let (_store, cut) = open_at(
-            path.path(),
-            ApplyPolicy::Full,
-            production_horizons(),
-            GenesisAdmission::Unpinned,
-            &OpenProgress::none(),
-        )
-        .unwrap_or_else(|e| panic!("{label}: reopens: {e:?}"));
-        assert!(cut.is_none(), "{label}: an ordinary reopen");
+        assert_eq!(bytes_and_mtime(&path), before, "{label}: left as it was");
+        assert_eq!(
+            beside(path.path()),
+            [
+                format!("{label}.redb"),
+                format!("{label}.redb.creation-lock")
+            ],
+            "{label}"
+        );
     }
 }
 
-/// Two opens of one empty file finish it once. The creation lock holds
-/// the second until the first's store exists, so the second is
-/// `DatabaseAlreadyOpen` while that store lives, and a later open is
-/// ordinary. Exactly one aside file, holding the original bytes. Red
-/// edit: drop [`PathGuard`](crate::creation::PathGuard) from `open_at`.
+/// The name a creation stages `path`'s file under.
+fn creating(path: &std::path::Path) -> std::path::PathBuf {
+    private_file::staged_file::<private_file::Create>(path)
+}
+
+/// What a creation stopped at each of its steps leaves, and the next open:
+/// it has a working store with nothing left beside it but the lock file.
+/// The states are `create_whole`'s: nothing, a staged file empty,
+/// part-written or whole, the store alone, and the store under both names
+/// (the link landing, Unix). Red edit: look for the file without
+/// `created_file`, and the second name stays.
 #[test]
-fn two_openers_of_one_unfinished_file_finish_it_once() {
+fn an_open_after_a_stop_at_any_step_of_the_creation_has_a_whole_store() {
+    let whole = {
+        let path = tmp("whole");
+        drop(open_pinned(path.path()).expect("a new store"));
+        std::fs::read(&path).expect("its bytes")
+    };
+    type Leave<'a> = Box<dyn Fn(&std::path::Path) + 'a>;
+    let write = |at: &std::path::Path, bytes: &[u8]| {
+        private_file::write_private(at, bytes).expect("write");
+    };
+    let mut left: Vec<(&str, Leave<'_>)> = vec![
+        ("nothing", Box::new(|_| {})),
+        ("staged-empty", Box::new(|path| write(&creating(path), &[]))),
+        (
+            "staged-part",
+            Box::new(|path| write(&creating(path), &whole[..whole.len() / 2])),
+        ),
+        (
+            "staged-whole",
+            Box::new(|path| write(&creating(path), &whole)),
+        ),
+        ("in-place", Box::new(|path| write(path, &whole))),
+    ];
+    if cfg!(unix) {
+        left.push((
+            "both-names",
+            Box::new(|path| {
+                write(path, &whole);
+                std::fs::hard_link(path, creating(path)).expect("link");
+            }),
+        ));
+    }
+    for (label, leave) in left {
+        let path = tmp(label);
+        leave(path.path());
+        let store = open_pinned(path.path()).unwrap_or_else(|e| panic!("{label}: {e}"));
+        store
+            .write(|batch| probe_row(batch, "k", 1))
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        drop(store);
+        assert_eq!(
+            beside(path.path()),
+            [
+                format!("{label}.redb"),
+                format!("{label}.redb.creation-lock")
+            ],
+            "{label}"
+        );
+        let again = open_pinned(path.path()).unwrap_or_else(|e| panic!("{label}, again: {e}"));
+        assert_eq!(probe_val(&again, "k"), Some(1), "{label}");
+    }
+}
+
+/// A new store's file is this account's alone.
+#[test]
+fn a_new_store_is_readable_by_its_account_alone() {
+    let path = tmp("private");
+    drop(ChainStore::create(&path, EPOCH).expect("a new store"));
+    private_file::check_private(path.path()).expect("owner-only");
+}
+
+/// Owner-only is what a creation makes, not what an open requires: a store
+/// other accounts can read opens, and keeps the permissions it had.
+#[cfg(unix)]
+#[test]
+fn an_existing_store_is_opened_whatever_its_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = tmp("readable");
+    drop(ChainStore::create(&path, EPOCH).expect("a new store"));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    drop(open_pinned(path.path()).expect("it opens"));
+    let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
+    assert_eq!(mode & 0o777, 0o644);
+}
+
+/// Two opens of a path with nothing at it create one store. The creation
+/// lock holds the second until the first's engine holds the file, so the
+/// second finds a store in use. Red edit: drop
+/// [`PathGuard`](crate::creation::PathGuard) from `open_at`, and the second
+/// can remove the file the first is staging.
+#[test]
+fn two_openers_of_an_absent_store_create_it_once() {
     use std::sync::{Arc, Barrier};
     use std::thread;
 
     let path = tmp("two-openers");
-    std::fs::write(&path, b"").expect("empty");
     let go = Arc::new(Barrier::new(2));
+    // Each opener hands its store back, so the first stays open until both
+    // have answered.
     let spawn = |path: std::path::PathBuf, go: Arc<Barrier>| {
         thread::spawn(move || {
             go.wait();
-            open_at(
-                &path,
-                ApplyPolicy::Full,
-                production_horizons(),
-                GenesisAdmission::Unpinned,
-                &OpenProgress::none(),
-            )
+            open_pinned(&path)
         })
     };
     let left = spawn(path.path().to_path_buf(), Arc::clone(&go));
     let right = spawn(path.path().to_path_buf(), go);
     let results = [left.join().expect("left"), right.join().expect("right")];
-    let mut finished = 0;
-    let mut busy = 0;
-    let mut aside = None;
-    for result in results {
-        match result {
-            Ok((store, Some(CutShort::Uninitialized { to }))) => {
-                finished += 1;
-                aside = Some(to);
-                drop(store);
-            }
-            Err(StoreError::Engine(EngineError::Open(
-                redb::DatabaseError::DatabaseAlreadyOpen,
-            ))) => busy += 1,
-            other => panic!("unexpected: {other:?}"),
-        }
-    }
-    assert_eq!((finished, busy), (1, 1), "one finish, one live writer");
-    let to = aside.expect("the aside");
-    assert_eq!(
-        std::fs::read(&to).expect("aside"),
-        b"",
-        "the original empty file"
-    );
-    let (_store, cut) = open_at(
-        path.path(),
-        ApplyPolicy::Full,
-        production_horizons(),
-        GenesisAdmission::Unpinned,
-        &OpenProgress::none(),
-    )
-    .expect("reopen");
-    assert!(cut.is_none(), "the file is a store now");
-}
-
-/// A zero-filled file of the initialization length, and a young store
-/// whose magic was cleared, are the two files a length bound would move
-/// aside. Both stay, byte for byte. Red edit: accept a clear magic slot
-/// at [`ENGINE_INIT_LEN`](crate::creation::ENGINE_INIT_LEN).
-#[test]
-fn a_file_that_only_looks_unfinished_is_refused_untouched() {
-    let zeroed = tmp("zeroed-init");
-    let zeros = vec![0u8; usize::try_from(crate::creation::ENGINE_INIT_LEN).unwrap()];
-    std::fs::write(&zeroed, &zeros).expect("zeros");
-
-    let cleared = tmp("magic-cleared");
-    {
-        let db = redb::Database::create(&cleared).expect("young store");
-        let txn = db.begin_write().expect("write");
-        {
-            let mut table = txn.open_table(PROBE).expect("table");
-            table.insert("k", 1u64).expect("row");
-        }
-        txn.commit().expect("commit");
-    }
-    let mut punched = std::fs::read(&cleared).expect("bytes");
-    assert_eq!(punched.len() as u64, crate::creation::ENGINE_INIT_LEN);
-    punched[..9].fill(0);
-    std::fs::write(&cleared, &punched).expect("cleared magic");
-
-    for (path, bytes) in [(&zeroed, zeros.as_slice()), (&cleared, punched.as_slice())] {
-        assert!(
-            matches!(
-                ChainStore::with_apply_policy(path, ApplyPolicy::Full, EPOCH),
-                Err(StoreError::Engine(EngineError::Open(_)))
-            ),
-            "{}",
-            path.path().display()
-        );
-        assert_eq!(
-            std::fs::read(path).expect("kept"),
-            bytes,
-            "{}",
-            path.path().display()
-        );
-    }
+    let opened = results.iter().filter(|result| result.is_ok()).count();
+    let busy = results
+        .iter()
+        .filter(|result| is_already_open(result))
+        .count();
+    assert_eq!((opened, busy), (1, 1), "{results:?}");
+    drop(results);
+    open_pinned(path.path()).expect("an ordinary reopen");
 }
