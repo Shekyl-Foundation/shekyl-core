@@ -112,9 +112,9 @@ where
 
 /// **A cancelled call ends its connection at once**, long before its bound:
 /// the node reads a hang-up, and stops a call that ends with its caller.
-/// Red edit: drop the waiter before the await in `LocalRpc::post` (the call
-/// then never starts), or leave `hang_up` empty, and the daemon waits out
-/// its time.
+/// Red edit: drop the waiter before `spawn_blocking` in `line::drive`
+/// (the call then never starts), or leave `hang_up` empty, and the daemon
+/// waits out its time.
 #[tokio::test]
 async fn a_cancelled_call_ends_its_connection() {
     cancelled(|rpc| async move { rpc.post(BODY.to_vec()).await }).await;
@@ -197,7 +197,7 @@ async fn a_call_stopped_before_its_first_write_sends_nothing() {
         let outcome = tokio::task::spawn_blocking(move || {
             let stream = target.dial().expect("the dial");
             let (cut, _cuts) = std::sync::mpsc::channel();
-            let _under_way = line.open(cut).expect("somebody waits");
+            let under_way = line.open(cut).expect("somebody waits");
             let deadline = if cancelled {
                 drop(waiter);
                 Instant::now() + BOUND
@@ -209,7 +209,9 @@ async fn a_call_stopped_before_its_first_write_sends_nothing() {
                 line: line.clone(),
                 deadline,
             };
-            super::post_over(&mut stream, BODY)
+            let sent = super::post_over(&mut stream, BODY);
+            drop(under_way);
+            sent
         });
         let mut connection = tokio::time::timeout(SOON, accepting.as_mut())
             .await

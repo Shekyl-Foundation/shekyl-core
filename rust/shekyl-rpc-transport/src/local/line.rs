@@ -8,12 +8,12 @@
 //!
 //! A blocking task is not a cancellation point: dropping the future leaves
 //! the task reading its connection until the reply or the deadline, and the
-//! node answering a caller that has gone. So the future holds a [`Waiter`]
-//! and the task a [`Line`]. When the waiter is dropped the line is cut: the
-//! connection the task is on ends, which the node reads as a hang-up, and a
-//! task that has not sent anything yet sends nothing. What the node then
-//! does with the call is the method's to say (`RPC_CHANNEL.md` §6.3): a
-//! submission it has read finishes.
+//! node answering a caller that has gone. [`drive`] holds the [`Waiter`]
+//! until that task returns, and the task holds the [`Line`]. Dropping the
+//! future cuts the line: the connection ends, which the node reads as a
+//! hang-up, and a task that has not sent anything yet sends nothing. What
+//! the node then does with the call is the method's to say
+//! (`RPC_CHANNEL.md` §6.3): a submission it has read finishes.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -41,6 +41,10 @@ enum State {
 pub(super) struct Line(Arc<Mutex<State>>);
 
 /// The future's end: dropping it cuts the line.
+///
+/// [`drive`] holds it until the blocking task returns. Dropping it at the
+/// `let` cuts the line before that task starts.
+#[must_use = "hold this until the call returns; dropping it cuts the line"]
 #[derive(Debug)]
 pub(super) struct Waiter(Line);
 
@@ -49,10 +53,19 @@ pub(super) struct Waiter(Line);
 pub(super) struct Gone;
 
 /// An exchange under way on a line. Dropped when the exchange is over.
+///
+/// It holds the cut. Dropping it at the `let` puts the line back to idle,
+/// and a later cancel does not reach the connection.
+#[must_use = "hold this until the exchange is over"]
 #[derive(Debug)]
 pub(super) struct Exchange<'a>(&'a Line);
 
 impl Line {
+    /// A line no waiter holds. A sync call uses one: nothing can cut it.
+    pub(super) fn uncut() -> Self {
+        Self::default()
+    }
+
     /// A line and the end that waits.
     pub(super) fn new() -> (Waiter, Self) {
         let line = Self::default();
@@ -110,4 +123,19 @@ fn hang_up(cut: &Cut) {
 fn hang_up(cut: &Cut) {
     // A task that has ended does not hear it, and its pipe is closed.
     let _over = cut.send(super::Event::HungUp);
+}
+
+/// Run `work` on the blocking pool, and hold its waiter until `work` returns.
+///
+/// Dropping the future before then cuts the line: `work` sends nothing it
+/// has not already started, and a connection it is on ends.
+pub(super) async fn drive<T, F>(work: F) -> Result<T, tokio::task::JoinError>
+where
+    T: Send + 'static,
+    F: FnOnce(Line) -> T + Send + 'static,
+{
+    let (waiter, line) = Line::new();
+    let joined = tokio::task::spawn_blocking(move || work(line)).await;
+    drop(waiter);
+    joined
 }

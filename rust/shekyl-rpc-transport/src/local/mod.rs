@@ -515,7 +515,7 @@ impl LocalTarget {
     /// [`LocalFault`], from the dial or the exchange; a call the deadline
     /// ends is [`LocalFault::Unreachable`].
     pub fn post(&self, body: &[u8], within: Duration) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
-        self.post_on(&line::Line::default(), body, within)
+        self.post_on(&line::Line::uncut(), body, within)
     }
 
     /// [`Self::post`] on a line its waiter can cut: nothing is sent once it
@@ -734,15 +734,17 @@ fn exchange(
     let cut = stream
         .try_clone()
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
-    let _under_way = line.open(cut).map_err(hung_up)?;
+    let under_way = line.open(cut).map_err(hung_up)?;
     let mut stream = Deadlined { stream, deadline };
-    post_over(&mut stream, body).map_err(|e| {
+    let reply = post_over(&mut stream, body).map_err(|e| {
         if Instant::now() >= deadline {
             no_reply(within)
         } else {
             LocalFault::Unreachable(e)
         }
-    })
+    });
+    drop(under_way);
+    reply
 }
 
 /// A Unix socket whose every read and write waits only for what is left of
@@ -826,7 +828,7 @@ fn exchange(
 
     let body = Zeroizing::new(body.to_vec());
     let (send, receive) = std::sync::mpsc::channel();
-    let _under_way = line.open(send.clone()).map_err(hung_up)?;
+    let under_way = line.open(send.clone()).map_err(hung_up)?;
     let mut stream = Stoppable {
         stream,
         line: line.clone(),
@@ -874,7 +876,9 @@ fn exchange(
         }
     };
     // The thread has sent its result or ended; joining releases it.
+    // The exchange stays open until then, so a cancel still has its cut.
     drop(worker.join());
+    drop(under_way);
     outcome
 }
 
@@ -1214,9 +1218,7 @@ impl Rpc for LocalRpc {
         let refused = self.refused.clone();
         async move {
             let ticket = refused.begin_meeting().map_err(rpc_error)?;
-            let (_waiter, line) = line::Line::new();
-            let joined =
-                tokio::task::spawn_blocking(move || target.post_on(&line, &body, within)).await;
+            let joined = line::drive(move |line| target.post_on(&line, &body, within)).await;
             let dialled = match joined {
                 Ok(dialled) => dialled,
                 Err(e) => {
@@ -1276,8 +1278,7 @@ impl LocalRpc {
         };
         let target = Arc::clone(&self.target);
         let within = self.within;
-        let (_waiter, line) = line::Line::new();
-        let joined = tokio::task::spawn_blocking(move || {
+        let joined = line::drive(move |line| {
             let dialled = target.post_on(&line, &body, within);
             let found = match &dialled {
                 Err(LocalFault::Service { .. }) => Some(crate::target::service_leg(&target)),
