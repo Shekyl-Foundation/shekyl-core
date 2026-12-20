@@ -595,11 +595,11 @@ fn commit(staged: Staged) -> io::Result<()> {
     #[cfg(windows)]
     {
         use shekyl_win_sec::replace::{Held, OnFailure, ReplaceError};
-        let deadline = std::time::Instant::now() + shekyl_os_account::private_file::REPLACE_WAIT;
-        match staged
-            .handle
-            .commit(&staged.dest, deadline, OnFailure::Remove)
-        {
+        match staged.handle.commit(
+            &staged.dest,
+            shekyl_os_account::private_file::REPLACE_WAIT,
+            OnFailure::Remove,
+        ) {
             Ok(_durability) => Ok(()),
             Err(ReplaceError::Io(error)) => Err(error),
             Err(ReplaceError::HeldOpen(held)) => Err(io::Error::other(
