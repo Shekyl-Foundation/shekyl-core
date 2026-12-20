@@ -218,6 +218,15 @@ impl FeeModel {
         }
     }
 
+    /// Snapshot the same Standard rate that priced the ordinary transaction.
+    #[cfg(test)]
+    pub(crate) fn standard_rate(self, at: &FeePoint<'_>) -> u64 {
+        let Self::Production { multiplier, .. } = self else {
+            panic!("the purse requires the production fee ladder")
+        };
+        standard_rate(ladder_at(at), multiplier)
+    }
+
     /// The ordinary transaction on `rung` at `at`, whatever the mix sends
     /// it: a producer's own body is priced here (`chain_cursor::OwnFee`).
     /// `None` on the control arm for any rung but Standard: its one flat fee
@@ -378,10 +387,13 @@ pub(crate) fn tx_paying(fee_atomic: u64, at: &FeePoint<'_>) -> OrdinaryTx {
 /// scales a rung; a scaled rate that does not fit is a refusal, not a rate of
 /// `u64::MAX`.
 fn standard_fee(ladder: FeeLadder, multiplier: StandardMultiplier, at: &FeePoint<'_>) -> u64 {
-    let scaled = multiplier
+    rung_fee(standard_rate(ladder, multiplier), at)
+}
+
+fn standard_rate(ladder: FeeLadder, multiplier: StandardMultiplier) -> u64 {
+    multiplier
         .scale(ladder.standard)
-        .expect("a scaled rung fits the per-byte rate");
-    rung_fee(scaled, at)
+        .expect("a scaled rung fits the per-byte rate")
 }
 
 /// A rung's fee at `rate_per_byte`: the fixed point of that rate on the

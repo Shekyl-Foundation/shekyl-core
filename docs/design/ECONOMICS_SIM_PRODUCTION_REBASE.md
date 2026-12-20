@@ -6296,7 +6296,17 @@ sampled ordinal even when bytes per block change during the scenario.
 
 From the Rust workspace, the command below regenerates the table and its
 [SHA-256](../../rust/shekyl-economics-sim/tests/fixtures/eup3_purse.sha256).
-The committed digest begins `f4d77928ba59`. The fast `whole_economy::purse` tests check the complete
+**2026-12-19 persona fee snapshots.** Supersede
+`f4d77928ba59e93d63f4518d872f9ac554745059e910d540f3883814e3c98301`
+by adding the Standard rate in atomic units per weight unit and the spend
+depth of the year's last priced block. Predict identical values for all
+previous fields in all 108 rows. Check the rate and depth by repricing
+that block's ordinary spend. Annual mean fees on ordinary transactions
+cannot price the persona's four different shapes.
+
+The prediction held for all 108 rows at `df4755fed9`. The new digest is
+`0951903fc1668055ba614038b00075e7bd3293704e7e1b70a1f2b3d50ead437f`.
+The fast `whole_economy::purse` tests check the complete
 matrix, digest, byte partition and whole-epoch closure counts.
 
 The year-one A-honest test independently accumulates each priced block's
@@ -6306,7 +6316,7 @@ against the inherited-zone as-built row. The held-share experiment sets
 both its initial 15% share and its decay multiplier of one explicitly.
 
 ```sh
-SHEKYL_PINNED_REGEN_DECISION='2026-12-08 C-1 production reward age' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
+SHEKYL_PINNED_REGEN_DECISION='2026-12-19 persona fee snapshots' cargo test --locked --release -p shekyl-economics-sim --bin shekyl-economics-sim whole_economy::purse::regenerate_eup3_purse -- --exact --ignored --nocapture
 ```
 
 ### 6.5 EUP-3 staking population on the economy’s purse
