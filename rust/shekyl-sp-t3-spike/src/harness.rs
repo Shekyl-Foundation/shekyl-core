@@ -1134,11 +1134,11 @@ fn classify(e: &FetchError) -> FailureKind {
         // emission site — `Stall::Io` is body-phase only.
         FetchError::Stall(Stall::Truncated { .. } | Stall::Io(_)) => FailureKind::Truncated,
         // A completed refusal is the apparatus. So is `NoRoute`: this
-        // harness builds every client with a fixed proxy, and a
-        // route-reading client that found none sent nothing, so Tor was
-        // not asked. Filing that stall under `Circuit` would record a
+        // harness builds every client with a fixed proxy, and one that
+        // takes no connection was sent nothing, so Tor was not asked.
+        // Filing that stall under `Circuit` would record a
         // failed rendezvous for a dial that never started.
-        FetchError::Stall(Stall::NoRoute)
+        FetchError::Stall(Stall::NoRoute(_))
         | FetchError::Miss
         | FetchError::Rejected
         | FetchError::Unavailable
@@ -1416,7 +1416,7 @@ mod tests {
         );
         // No proxy: the harness never dialled. That is the apparatus, not Tor.
         assert_eq!(
-            classify(&FetchError::Stall(Stall::NoRoute)),
+            classify(&FetchError::Stall(Stall::NoRoute(None))),
             FailureKind::Refused
         );
         assert_eq!(
