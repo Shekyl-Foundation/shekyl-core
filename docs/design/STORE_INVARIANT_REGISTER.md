@@ -105,8 +105,8 @@ Since DRS-E1 increment 2.5 the class is the **outer variant** of
 
 | `StoreError` arm | `class()` | Payload | Meaning |
 | --- | --- | --- | --- |
-| `Engine(EngineError)` | `Engine` | `Open`, `BeginWrite`, `BeginRead`, `Durability`, `Commit`, `Table`, `Storage` | the redb layer failed and the operation did not happen |
-| `Cannot(StoreCannot)` | `Cannot` | `SchemaVersionAbsent`, `SchemaVersionMismatch`, `PropertiesAreTyped`, `ReadOnly`, `WriteInProgress`, `EmptyApplyStub`, `FamilyStubbed` | a refusal before the write: not a verdict, not incoherence. An incompatible file is not an incoherent one — rebuild. Retryability is per variant; `WriteInProgress` is a contract violation and **must not** be retried, per its doc comment |
+| `Engine(EngineError)` | `Engine` | `Open`, `Build`, `Place`, `BeginWrite`, `BeginRead`, `Durability`, `Commit`, `Table`, `Storage` | the redb layer failed, or a new store's file could not be put in place, and the operation did not happen |
+| `Cannot(StoreCannot)` | `Cannot` | `NotAStore`, `SchemaVersionAbsent`, `SchemaVersionMismatch`, `PropertiesAreTyped`, `ReadOnly`, `WriteInProgress`, `EmptyApplyStub`, `FamilyStubbed` | a refusal before the write: not a verdict, not incoherence. An incompatible file is not an incoherent one — rebuild. Retryability is per variant; `WriteInProgress` is a contract violation and **must not** be retried, per its doc comment |
 | `InvariantViolated(StoreInvariant)` | `Invariant` | one variant per `built` row of §2 (the gate in §4 holds the bijection) | an `SI-` row broke; fatal |
 
 The payload columns above are a **reading** of the three enums, not a second

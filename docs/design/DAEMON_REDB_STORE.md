@@ -508,6 +508,8 @@ The builder for shapes 1–7 is the DRS line's tooling (rule 7; the FOLLOWUPS ro
 
 The oracle tests the daemon's promise, not the store's: once `get_info` has reported a tip, a crash after the report recovers that tip or a heavier chain the daemon had seen. The capture writes a `dm-log-writes` mark right after each new tip it reads, so the mark sits at the report. Every replay point from the mark onward must hold the tip or a known heavier chain. A point before it may hold the tip or the previous one, since nothing had been reported. Every point also meets the checks that need no report: its tip is on a known chain, and its digest is a clean replay's at that tip. A tip reported before its fsync finished still fails: the points after the mark and before the flush hold the older tip. Where redb's own flush falls is redb's property, and the oracle infers nothing about it.
 
+The capture starts before the daemon's first start, so its earliest points cut the creation of the chain file. The store is created whole (§11.1), so each of those points holds no chain file or a complete one, and the daemon starts from either.
+
 | Date | Binaries | Capture | Points | Failed |
 | --- | --- | --- | --- | --- |
 | 2026-11-03 | `d80e99ac62` (shekyld sha256 `cdcf245c735daf64…`) | main 30 / fork 32, 5 reports | 145 over 1,252 entries | 0 |
@@ -619,6 +621,7 @@ cannot — and the failure mode is “wallet can’t spend.”
 | `data.mdb` compatibility | Pre-genesis |
 | Unify LeafStore | DRS-D3 — threat model, not LOC |
 | Shared redb-helpers crate — lifecycle, txn model, error taxonomy | DRS-D3d — threat model, not LOC. **Two admitted edges:** the *value contract* `shekyl-store-codec` (CTS-Q2, 2026-09-18) and `shekyl-store-image`, the bytes of a new, empty store (2026-12-19). The helpers this row names are neither, and remain refused — D3d states the bounds. |
+| Repairing a `chain.db` whose creation was cut off | No release that creates the store whole can leave one (§11.1); the repair was deleted in `b93abe7548` (Rick, 2026-12-19) |
 | Permanent FFI DB façade | DRS-D1 |
 | Port archival math | Already retention crate |
 | 1:1 rehost of archival marshal shell | E-7: delete marshal; cursor surface |
@@ -2399,8 +2402,8 @@ enrollment store read-only, so it takes no such probe. A refused start still
 writes two things, on purpose: the data-directory lock, which must be held for
 the check to mean anything, and its refusal, in the log file the configuration
 names, which may be inside the data directory. Also outside the guarantee,
-because only a writable open can act on them and it writes: a file redb must repair first, an unfinished initialization
-(moved aside), the older chain layout the pre-genesis wipe replaces, and a
+because only a writable open can act on them and it writes: a file redb must
+repair first, the older chain layout the pre-genesis wipe replaces, and a
 refusal after the stores have opened (a genesis that does not connect, a
 service that does not answer).
 
@@ -2573,36 +2576,30 @@ not change with its address:
 - (a) is `store/header.rs`: `seal` writes `schema_version` (and the
   `apply_policy` provenance cell — §7.1.1's sufficiency control, specified in
   [`ARCHIVAL_FORCING_CORPUS.md`](ARCHIVAL_FORCING_CORPUS.md) §"ApplyPolicy")
-  in a fresh file's **first** transaction, before any batch. Creation is three
-  durable steps (`create_new`, the engine's initialization, the seal), and a
-  power loss between any two leaves a file nothing was committed to: empty, the
-  engine's header flushed before its magic (redb writes the magic last; the
-  pre-magic image is the page size, the two-phase god byte, and two slots that
-  have never committed, at the length that flush writes — pinned flush by flush
-  against the engine in `Cargo.lock`), or a valid database with **no table at
-  all**. A reopen judges an existing file on a **read-only** open first, and
-  opens writable only a file it accepted: a writable open writes into the file
-  even with nothing committed (redb records its allocator state when it
-  closes), so a refused file is left byte for byte. The two opens are by path:
-  redb opens read-only only by path, and a directory entry replaced between
-  them is a different file, which a later refusal has already marked for
-  recovery. The writable open holds `<name>.creation-lock` from before the
-  decision until the engine holds the store file, shared by the chain and the
-  pool, so a second open cannot move a file the first one just sealed.
-  Accepted are a sealed file `verify` passes and a database with no table,
-  which the writable open then **seals in place** under the engine's exclusive
-  lock. A file the engine never finished initializing — empty, or that
-  pre-magic image — is moved aside as `<name>.unfinished-<unix seconds>`
-  (never deleted; the node logs where) and a fresh store created. A zero-filled
-  file of that length, a sealed file whose magic was cleared, and any other
-  bytes are not ones the node can prove it made and stay refused. The one
+  in a new store's **first** transaction, before any batch. The file is
+  **created whole**: that transaction is committed to a store in memory
+  (`shekyl_store_image::new_store_bytes`), and the bytes are put in place,
+  readable by the daemon's account alone, by
+  `shekyl_os_account::private_file::create_whole`, whose last step the system
+  refuses when anything is at the destination. A kill or a power loss at any
+  point leaves no chain file or a complete sealed one; the next open removes
+  what the creation staged beside it (`<name>.creating`). A new file is then
+  opened as an existing one is. An existing file is judged on a **read-only**
+  open first, and opened writable only when it was accepted: a writable open
+  writes into the file even with nothing committed (redb records its
+  allocator state when it closes), so a refused file is left byte for byte.
+  The two opens are by path: redb opens read-only only by path, and a
+  directory entry replaced between them is a different file, which a later
+  refusal has already marked for recovery. The writable open holds
+  `<name>.creation-lock` from before it looks for the file until the engine
+  holds it, so two first starts make one store. A file that is not a sealed
+  store — empty, zero-filled, damaged, a database with no table or with
+  tables and no seal — is refused (`StoreCannot::NotAStore`) and left as it
+  is, never repaired or moved: the refusal names the file and says to move it
+  aside or delete it. An existing file's permissions are not judged. The one
   exception to judging read-only is a file
   redb must repair, which a read-only open refuses (`RepairAborted`): it is
-  opened writable, repaired by redb, and judged after. A read-only open of the
-  store never seals and refuses an unsealed file. Found by PB-S2's power-loss
-  replay (2026-11-01, one capture of a first start, a sync and a switch: 9 of
-  58 rebuilt points, then 2 of 166, would not start again, all before the
-  first acknowledgement; the pool file the same way). `verify` returns
+  opened writable, repaired by redb, and judged after. `verify` returns
   `SchemaVersionAbsent` / `SchemaVersionMismatch { found, expected }` /
   `CellCorrupt` — never a default: a file with any table and no seal is not
   one this binary wrote. The key bytes are pinned by a
