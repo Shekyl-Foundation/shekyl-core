@@ -2631,7 +2631,7 @@ the settings are written. The launch-recipe gate holds the macOS files
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
 | RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
-| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them. **Not run**; registered 2026-12-20 with `RT-O38`, and run only once that is ruled | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
+| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and how long a whole submission takes to upload. **Not run**; registered 2026-12-20 with `RT-O38`, and run only once that is ruled | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
 
 ---
 
@@ -3099,32 +3099,54 @@ uses.
    message has ended (`Frame::sent`), which is already so while a call
    runs.
 2. **What the client does with one.** The record stream consumes it below
-   HTTP: it yields no bytes and counts as a record received. A progress
-   record at any other place (inside an answer, or with no question asked)
-   is refused like any record out of place, and the session ends.
+   HTTP: it yields no bytes and starts the limit on silence again (item
+   3). It does not begin the answer: the stream knows that an answer is
+   owed from its question's last record until the answer's first, and only
+   the answer's first record ends that. Otherwise the limit on silence
+   would stop after the first progress record. A progress record at any
+   other place (inside an answer, or with no question asked) is refused
+   like any record out of place, and the session ends.
 3. **How a dead node is noticed.** A client that has asked, on a session
    whose node sends progress records, ends the session when no record of
    any kind has arrived for `PROGRESS_MISSED`. This is a limit on silence
    while an answer is owed. It is not the exemption withdrawn on
    2026-12-20: that took the limit away, and this one is shorter than the
-   idle it replaces for a wait.
+   idle it replaces for a wait. The limit starts when the client hands the
+   question's last record to its transport, and the node's first interval
+   starts only when the whole question has arrived, so the upload comes
+   out of the first `PROGRESS_MISSED`. The largest question is a
+   submission, four largest-class records, about 262 KB.
 4. **Every call's own limit** (constraint 2). With records arriving, the
    idle no longer ends a wait, so a call with no limit of its own would
    wait for as long as its node lives. The build therefore starts with an
    inventory: every way a client sends a request on a channel names a
-   limit, and a test fails when one does not. Read at `dev` `721140bf1d`:
+   limit, and a test fails when one does not. Read at `dev` `721140bf1d`
+   with #1935's change, which puts the idle back on a wait:
    - `Pool::post` takes the caller's limit (`within`) and holds to it;
    - the kept session's first request is bounded by `HANDSHAKE_DEADLINE`;
    - `Pool::send`, which the tunnel forwards a consumer's request with,
-     takes no limit. Today only the idle ends it. It needs one.
+     takes no limit. Its wait ends when the consumer hangs up, when the
+     transport ends, or at the idle. For a consumer that stays, the idle
+     is the only one of the three. It needs a limit of its own.
 5. **Hanging up** (constraint 5) is unchanged. The client still sends
    nothing while it waits, so the node's watch for the caller's end (§6.3)
    reads what it reads today. A progress record carries no state and the
    node keeps none for it.
 6. **A stalled write.** A progress record is written under `WRITE_STALL`
-   like any record. A session whose path takes no bytes for 4 seconds is
-   closed, and its call is dropped or finished as its mark in the method
-   table says. Today such a call learns that only when it answers.
+   like any record, so a path that takes no bytes for 4 seconds fails the
+   write. What follows is the call's mark in the method table (§6.3):
+   - a call that **ends** with its caller is dropped, and its session
+     closes. Today such a call learns of the dead path only when it
+     answers;
+   - a call that **finishes** is not dropped (ruled 2026-12-19). The
+     sender keeps the failed write from HTTP until the call is done, and
+     the connection, its session and its place stay counted until then.
+     The wrapper does not read the stream during such a call, so the
+     sender has a timer of its own there.
+
+   The build names a test for the second case: a call marked `Finishes`
+   whose progress write stalls still completes, and its session is counted
+   until it has.
 
 **Open question 1: the interval.** Proposed: `PROGRESS_INTERVAL` 30
 seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
@@ -3144,7 +3166,9 @@ seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
   **RT-P11** (registered here, not run): on an onion leg to the floor
   device, the gaps between records sent every `PROGRESS_INTERVAL` for
   several hours, from several client hosts, and the node's CPU for
-  sending them. `PROGRESS_MISSED` is set from its longest gaps.
+  sending them; and, the other way, how long a whole submission takes to
+  upload, since that time comes out of the first `PROGRESS_MISSED`.
+  `PROGRESS_MISSED` is set from the longest of both.
 
 **Open question 2: the version bump.** An old client refuses a record it
 does not know, and that ends its session. An old node sends none, and a
@@ -3154,8 +3178,9 @@ say what it does, before the first request.
 - *Proposed:* the prologue becomes `shekyl/rpc-channel-v2`, and every
   session of that version reads and sends progress records. A peer of the
   other version then fails at message 1, which §4.5 already has a row
-  for: the client is told to check the channel version, and the node's
-  log says which. A node and the wallets that reach it update together.
+  for: the client is told to check its bundle, the network and the
+  channel version, the three causes it cannot tell apart. A node and the
+  wallets that reach it update together.
   The cost is a new registered string and the handshake's known answers
   made again.
 - *Not proposed: a new version of the 16-byte payload alone* (messages 3
