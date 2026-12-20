@@ -1194,12 +1194,10 @@ async fn concurrent_unavailable_views_share_one_walk_and_the_refusal_is_not_cach
 
     // The refusal left with the flight. The next caller asks who holds
     // the shard again — a cached refusal would not — and the proxy is
-    // gone, so the dial fails without a second accept.
+    // gone, so what it hears is this node's own Tor, not the first answer,
+    // and there is no second accept.
     let again = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
-    assert!(
-        matches!(again, ViewRefusal::Unavailable { shard_id, .. } if shard_id == SHARD),
-        "{again:?}"
-    );
+    assert!(matches!(again, ViewRefusal::TorDown), "{again:?}");
     assert_eq!(holders.lookups.load(Ordering::SeqCst), 2);
     assert_eq!(accepts.load(Ordering::SeqCst), 1);
     assert_eq!(desk.cached_count(), 0);
