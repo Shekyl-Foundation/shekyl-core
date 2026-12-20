@@ -111,11 +111,6 @@ pub struct SubmitConnection(Arc<Place>);
 
 #[cfg(test)]
 impl SubmitConnection {
-    /// Whether one of the connection's submits is running.
-    pub(crate) fn submitting(&self) -> bool {
-        self.0.turn.try_lock().is_err()
-    }
-
     /// Take the connection's turn, as a submit the pool is judging holds
     /// it: the connection's next submit waits for it.
     pub(crate) fn hold_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {

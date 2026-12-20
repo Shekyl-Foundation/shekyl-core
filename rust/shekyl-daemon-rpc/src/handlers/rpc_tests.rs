@@ -778,7 +778,7 @@ fn a_caller_at_its_bound_is_refused_too_many_pending() {
     let node = pool.owner.as_ref().expect("running").doors().node();
     node.set_behind(true);
     let (server, state) = (server(), state());
-    let mut submit = |fee| {
+    let submit = |fee| {
         let reply = server.block_on(async {
             tokio::time::timeout(SOON, submit_as(&state, HOST, None, &submit_paying(fee))).await
         });
@@ -816,7 +816,7 @@ fn a_reoffer_collects_the_verdict_once_judged() {
     node.set_behind(true);
     let (server, state) = (server(), state());
     let conn = crate::submit::connection();
-    let mut submit = || {
+    let submit = || {
         let reply = server.block_on(async {
             tokio::time::timeout(
                 SOON,
