@@ -291,6 +291,39 @@ async fn an_untouched_stream_waits_out_its_idle() {
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
 }
 
+/// A wait for an answer is under the idle, like any other quiet: a peer
+/// that takes the question and never answers ends the wait at the idle. The
+/// read stall is for a record already started, so it does not end it first.
+///
+/// Red edits: return no idle once this end has sent, and the wait never
+/// ends; return the read stall for it, and it ends early.
+#[tokio::test(start_paused = true)]
+async fn a_wait_for_an_answer_ends_at_the_idle() {
+    let (mut client, mut daemon) = super::pair(1 << 17);
+    let idle = MESSAGE1_DEADLINE.checked_mul(3).expect("the idle fits");
+    client.set_idle(idle);
+
+    let asked = tokio::time::Instant::now();
+    client.write_all(b"question").await.expect("asked");
+    client.flush().await.expect("asked");
+    let mut question = [0u8; 8];
+    daemon
+        .read_exact(&mut question)
+        .await
+        .expect("the question");
+
+    let mut answer = [0u8; 6];
+    let waited = tokio::time::timeout(idle * 2, client.read(&mut answer))
+        .await
+        .expect("the wait ends by itself");
+    assert_eq!(
+        waited.expect_err("no answer came").kind(),
+        io::ErrorKind::TimedOut
+    );
+    let after = asked.elapsed();
+    assert!(after >= idle && after < idle * 2, "{after:?}");
+}
+
 /// Shutdown writes the close record through the same drain as a response.
 /// No accepted byte for four seconds is the write stall.
 #[tokio::test(start_paused = true)]
