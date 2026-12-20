@@ -5496,6 +5496,9 @@ async fn plan_persona_stake(
                     );
                 }
             }
+            // The choice prices its fees at the wallet's tree depth, so the
+            // wallet is synced first, as it is for any stake.
+            refresh(&arc).await;
             // The entry's own choice, over the node's live coverage: the
             // same set, posture and wait it would seal.
             let (client, curve_tree) = {
