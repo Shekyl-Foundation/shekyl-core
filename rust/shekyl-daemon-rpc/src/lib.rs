@@ -94,6 +94,8 @@ mod hangup_tests;
 pub mod hash_budget;
 pub mod info;
 pub mod info_facts;
+#[cfg(test)]
+mod installed_pool_tests;
 mod listener_http;
 pub mod methods;
 pub mod middleware;
