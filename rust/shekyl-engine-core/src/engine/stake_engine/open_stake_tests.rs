@@ -318,6 +318,7 @@ async fn confirm(
             services: wallet.services(),
             amount: AtomicUnits::from_raw(amount),
             needed: AtomicUnits::from_raw(wallet.needed.load(Ordering::SeqCst)),
+            opening: stake.stake_progress().map(|progress| progress.opening),
         })
         .await
 }
@@ -603,6 +604,7 @@ async fn a_result_queued_behind_a_pause_funds_nothing() {
         .actor
         .ask(StakeGathered {
             persona,
+            opening: stake.stake_progress().expect("still open").opening,
             result: GatherResult::Held(FundingTerms {
                 needed: AtomicUnits::from_raw(AMOUNT),
                 funding_fee: AtomicUnits::ZERO,
@@ -694,5 +696,82 @@ async fn a_second_stake_refuses_and_leaves_the_first_gathering() {
     let refused = request(&stake, &wallet).await.expect_err("one at a time");
     assert!(matches!(refused, StakeError::BondInFlight), "{refused:?}");
     assert!(stake.stake_progress().is_some());
+    stake.shutdown().await;
+}
+
+/// A gather result from an opening a cancel replaced does not fund or end
+/// the stake that took its persona. Red edit: match the result on the
+/// persona alone.
+#[tokio::test(start_paused = true)]
+async fn a_replaced_opening_ignores_the_gather_it_replaced() {
+    let wallet = Wallet::with_passes([Pass::Hangs, Pass::Hangs]);
+    let stake = spawn_over(&[0, 1], &[], None);
+    request(&stake, &wallet).await.expect("saved");
+    let first = stake.stake_progress().expect("open").opening;
+    stake
+        .cancel_stake(wallet.services())
+        .await
+        .expect("cancelled");
+    request(&stake, &wallet).await.expect("saved again");
+    let second = stake.stake_progress().expect("open").opening;
+    assert_ne!(first, second);
+    let persona = stake.stake_progress().expect("open").persona;
+
+    let stale = |result| async {
+        stake
+            .actor
+            .ask(StakeGathered {
+                persona,
+                opening: first,
+                result,
+            })
+            .await
+    };
+    let held = stale(GatherResult::Held(FundingTerms {
+        needed: AtomicUnits::from_raw(AMOUNT),
+        funding_fee: AtomicUnits::ZERO,
+        claimed: ChainCount::from_raw(TIP + 1),
+    }))
+    .await;
+    assert!(matches!(held, Ok(GatherNext::Done)));
+    assert!(!wallet.steps().contains(&"build"), "{:?}", wallet.steps());
+    assert!(wallet.read(|block| block.unfunded().is_some()));
+
+    let unheld = stale(GatherResult::Unheld).await;
+    assert!(matches!(unheld, Ok(GatherNext::Done)));
+    assert!(
+        wallet.read(|block| block.unfunded().is_some()),
+        "an old unheld result does not end the replacement"
+    );
+    stake.shutdown().await;
+}
+
+/// A confirm that read an opening the stake has since left does not write
+/// its amount onto the replacement. Red edit: approve on the persona alone.
+#[tokio::test(start_paused = true)]
+async fn a_confirm_for_an_opening_that_ended_does_not_approve_the_next() {
+    let wallet = Wallet::with_passes([Pass::Hangs, Pass::Hangs]);
+    let stake = spawn_over(&[0, 1], &[], None);
+    request(&stake, &wallet).await.expect("first");
+    let first = stake.stake_progress().expect("open").opening;
+    stake
+        .cancel_stake(wallet.services())
+        .await
+        .expect("cancelled");
+    request(&stake, &wallet).await.expect("second");
+    let saved = wallet.read(|block| block.unfunded().expect("the replacement").amount);
+    let refused = stake
+        .confirm_stake(ConfirmStake {
+            services: wallet.services(),
+            amount: AtomicUnits::from_raw(1),
+            needed: AtomicUnits::from_raw(1),
+            opening: Some(first),
+        })
+        .await;
+    assert!(matches!(refused, Err(OpenStakeError::Superseded)));
+    assert_eq!(
+        wallet.read(|block| block.unfunded().expect("untouched").amount),
+        saved
+    );
     stake.shutdown().await;
 }

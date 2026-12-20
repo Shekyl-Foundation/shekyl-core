@@ -235,6 +235,10 @@ where
         amount: AtomicUnits,
     ) -> Result<(), OpenStakeError> {
         let (stake, services) = Self::open_stake_parts(&engine).await?;
+        // Read before the node is asked. A cancel and a new request during
+        // that wait reuse the persona; the actor rejects this agreement
+        // unless the opening is still the one read here.
+        let opening = stake.stake_progress().map(|progress| progress.opening);
         let saved = services.saved_stake().await?.unfunded()?;
         // The node is asked here, not in the stake engine's handler, which
         // every other staking message waits behind. The balance check is the
@@ -251,6 +255,7 @@ where
                 services,
                 amount,
                 needed: terms.needed,
+                opening,
             })
             .await
     }

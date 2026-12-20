@@ -98,6 +98,10 @@ pub(crate) struct StakeEngine {
     /// The stake being gathered or waiting to be funded, if one is open
     /// ([`super::open_stake`]).
     pub(super) open: Option<OpenStake>,
+    /// The next [`OpenStake`] identity. A gather result and a confirm name
+    /// the opening they were started for, so a replacement that reuses the
+    /// persona does not inherit them.
+    pub(super) next_opening: u64,
     /// How far [`Self::open`] is. Readers hold the receiver
     /// (`StakeEngineHandle::stake_progress`), so a status read asks no
     /// message.
@@ -647,6 +651,7 @@ impl Actor for StakeEngine {
             observer: args.observer,
             network: args.network,
             open: None,
+            next_opening: 1,
             progress: args.progress,
         })
     }

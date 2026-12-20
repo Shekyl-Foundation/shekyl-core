@@ -898,7 +898,7 @@ A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_
 | `staking_info` | `outcomes`' `outcome` | keywords `cancelled`, `ungathered`, `balance_short` | how a stake ended before it was funded |
 | `build_pending_tx`, `stake` | — | refusal `-29101 INSUFFICIENT_FUNDS` gains `data`: `required`, `shortfall` (amounts) | `-29546`'s names (SL-D10): what it needs in all, and how far the balance falls short |
 | `unstake` | — | refusal `-29551 STAKE_NOT_FUNDED` | `stake_cancel` ends that stake |
-| `stake_confirm`, `stake_cancel` | — | refusals `-29552 STAKE_ALREADY_FUNDED`, `-29553 STAKE_NONE_OPEN` | `unstake` withdraws a funded one |
+| `stake_confirm`, `stake_cancel` | — | refusals `-29552 STAKE_ALREADY_FUNDED`, `-29553 STAKE_NONE_OPEN`; `stake_confirm` also `-29554 STAKE_SUPERSEDED` | `unstake` withdraws a funded one; a replaced stake is shown again |
 | `stake` | — | `-29538`, `-29540`, `-29542`, `-29543`, `-29547` retired, never reused | `stake` neither fetches a shard nor sends the funding. Each is now a reason or an outcome in `staking_info` |
 
 On the console, `stake cancel` and `stake confirm` (§12.3).

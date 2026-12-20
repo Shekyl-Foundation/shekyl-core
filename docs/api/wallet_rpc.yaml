@@ -873,7 +873,9 @@ info:
   # two new states, `gathering` and `ready_to_fund`, and its outcomes three
   # new words, `cancelled`, `ungathered` and `balance_short`. New refusals:
   # -29551 STAKE_NOT_FUNDED (unstake), -29552 STAKE_ALREADY_FUNDED and
-  # -29553 STAKE_NONE_OPEN (stake_cancel, stake_confirm). `stake` no longer
+  # -29553 STAKE_NONE_OPEN (stake_cancel, stake_confirm). -29554
+  # STAKE_SUPERSEDED (stake_confirm): the stake that was shown was replaced
+  # before the agreement was saved. `stake` no longer
   # answers for a shard that could not be fetched or a funding the node
   # refused: the first is a wait staking_info shows, the second an outcome.
   # So -29535, -29536, -29537 and -29549 are get_shard_view's alone again,
@@ -1354,6 +1356,7 @@ components:
         - -29551   # STAKE_NOT_FUNDED
         - -29552   # STAKE_ALREADY_FUNDED
         - -29553   # STAKE_NONE_OPEN
+        - -29554   # STAKE_SUPERSEDED
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2366,6 +2369,10 @@ components:
           -29553 STAKE_NONE_OPEN          stake_cancel, stake_confirm, and
                                           stake_quote with no parameters: no
                                           stake waits to be funded
+          -29554 STAKE_SUPERSEDED         stake_confirm: the stake that was
+                                          shown was replaced before the
+                                          agreement was saved. Nothing was
+                                          changed. Show the quote again
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -2870,7 +2877,8 @@ components:
         (MARKET_STAKE_ENTRY.md SL-D19). A client shows stake_quote's answer
         to a call with no parameters first, and sends the `amount` it showed.
         An amount below what the stake needs now refuses -29546 with the
-        requirement: show the quote again. Also -29552 and -29553.
+        requirement: show the quote again. Also -29552, -29553 and -29554
+        when the stake that was shown has been replaced.
       properties:
         amount:
           type: string

@@ -100,6 +100,9 @@ pub(crate) enum OpenStakePhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StakeProgress {
     pub(crate) persona: PCanonicalId,
+    /// Which opening this progress belongs to. A later opening of the same
+    /// persona has a different one.
+    pub(crate) opening: u64,
     /// `None` until the first pass has read which shards are owed.
     pub(crate) shards: Option<ShardProgress>,
     /// Gathering, or ready for the owner's agreement.
@@ -107,9 +110,10 @@ pub(crate) struct StakeProgress {
 }
 
 impl StakeProgress {
-    fn start(persona: PCanonicalId) -> Self {
+    fn start(persona: PCanonicalId, opening: u64) -> Self {
         Self {
             persona,
+            opening,
             shards: None,
             phase: OpenStakePhase::Gathering { wait: None },
         }
@@ -138,6 +142,10 @@ pub enum OpenStakeError {
     /// has not; `unstake` withdraws this one.
     #[error("the stake has been funded; unstake withdraws it")]
     AlreadyFunded,
+    /// `confirm` read one opening, and a cancel and a new request replaced
+    /// it before the agreement was saved. The agreement is not applied.
+    #[error("the stake is no longer the one that was shown; look at it again")]
+    Superseded,
     /// The wallet or its node refused.
     #[error(transparent)]
     Stake(#[from] StakeError),
@@ -147,6 +155,9 @@ pub enum OpenStakeError {
 pub(super) struct OpenStake {
     services: Arc<dyn StakeServices>,
     persona: PCanonicalId,
+    /// This opening. A gather result and a confirm name it, and a
+    /// replacement gets the next one ([`StakeEngine::take_opening`]).
+    opening: u64,
     /// The owner has agreed, in this session, to the amount the saved stake
     /// names (SL-D19).
     approved: bool,
@@ -195,23 +206,33 @@ impl StakeEngine {
         actor: &ActorRef<Self>,
     ) {
         let persona = stake.persona;
+        let opening = self.take_opening();
         self.progress
-            .send_replace(Some(StakeProgress::start(persona)));
+            .send_replace(Some(StakeProgress::start(persona, opening)));
         let poke = Arc::new(Notify::new());
         let task = tokio::spawn(gather(
             actor.downgrade(),
             Arc::clone(&services),
             stake.posture,
             persona,
+            opening,
             self.progress.clone(),
             Arc::clone(&poke),
         ));
         self.open = Some(OpenStake {
             services,
             persona,
+            opening,
             approved,
             gather: Some(Gather { task, poke }),
         });
+    }
+
+    /// The identity of the next opening. It is not reused in this process.
+    fn take_opening(&mut self) -> u64 {
+        let opening = self.next_opening;
+        self.next_opening = self.next_opening.wrapping_add(1);
+        opening
     }
 
     /// Stop the gather and wait until it is gone, keeping the open stake. The
@@ -470,12 +491,16 @@ async fn gather(
     services: Arc<dyn StakeServices>,
     posture: PlannedPosture,
     persona: PCanonicalId,
+    opening: u64,
     progress: watch::Sender<Option<StakeProgress>>,
     poke: Arc<Notify>,
 ) {
     let update = |change: &dyn Fn(&mut StakeProgress)| {
         progress.send_if_modified(|published| {
-            let Some(published) = published.as_mut().filter(|p| p.persona == persona) else {
+            let Some(published) = published
+                .as_mut()
+                .filter(|p| p.persona == persona && p.opening == opening)
+            else {
                 return false;
             };
             let before = *published;
@@ -509,7 +534,13 @@ async fn gather(
             let Some(owner) = actor.upgrade() else {
                 return;
             };
-            let next = owner.ask(StakeGathered { persona, result }).await;
+            let next = owner
+                .ask(StakeGathered {
+                    persona,
+                    opening,
+                    result,
+                })
+                .await;
             drop(owner);
             match next {
                 Ok(GatherNext::Again) => {}
@@ -614,6 +645,9 @@ impl Message<PauseGather> for StakeEngine {
 /// The gather's result (SL-D11: funding runs here).
 pub(super) struct StakeGathered {
     persona: PCanonicalId,
+    /// The opening whose gather produced this. A result from an earlier
+    /// opening is dropped, even when the persona was reused.
+    opening: u64,
     result: GatherResult,
 }
 
@@ -625,12 +659,15 @@ impl Message<StakeGathered> for StakeEngine {
         msg: StakeGathered,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // A result that was already queued when its gather was stopped is
-        // dropped: after a pause or an end, nothing is funded.
+        // A result queued for an opening that has since been replaced, or
+        // whose gather was stopped, is dropped. Persona is not enough: a
+        // cancel and a new request reuse it.
         let Some(services) = self
             .open
             .as_ref()
-            .filter(|open| open.persona == msg.persona && open.gather.is_some())
+            .filter(|open| {
+                open.opening == msg.opening && open.persona == msg.persona && open.gather.is_some()
+            })
             .map(|open| Arc::clone(&open.services))
         else {
             return Ok(GatherNext::Done);
@@ -663,6 +700,10 @@ pub(crate) struct ConfirmStake {
     pub(crate) amount: AtomicUnits,
     /// What the stake needs, read just before this message.
     pub(crate) needed: AtomicUnits,
+    /// The opening the caller read before it asked the node. `None`: there
+    /// was no open stake then. A replacement opened since then does not
+    /// take this agreement.
+    pub(crate) opening: Option<u64>,
 }
 
 impl Message<ConfirmStake> for StakeEngine {
@@ -673,6 +714,9 @@ impl Message<ConfirmStake> for StakeEngine {
         msg: ConfirmStake,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        if self.open.as_ref().map(|open| open.opening) != msg.opening {
+            return Err(OpenStakeError::Superseded);
+        }
         let stake = msg.services.saved_stake().await?.unfunded()?;
         if msg.amount < msg.needed {
             return Err(StakeError::AmountCannotBond {

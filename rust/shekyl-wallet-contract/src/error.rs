@@ -582,6 +582,9 @@ wallet_rpc_error_codes! {
     StakeAlreadyFunded = -29552 => "STAKE_ALREADY_FUNDED",
     /// `stake_cancel` and `stake_confirm`: no stake waits to be funded.
     StakeNoneOpen = -29553 => "STAKE_NONE_OPEN",
+    /// `stake_confirm`: the stake that was shown was replaced before the
+    /// agreement was saved. Show the quote again.
+    StakeSuperseded = -29554 => "STAKE_SUPERSEDED",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1323,6 +1326,11 @@ pub enum WalletRpcError {
     #[error("no stake is waiting to be funded")]
     StakeNoneOpen,
 
+    /// `stake_confirm` (`-29554`): the agreement was for a stake that has
+    /// since been replaced. Nothing was changed. Show the quote again.
+    #[error("the stake is no longer the one that was shown; look at it again")]
+    StakeSuperseded,
+
     /// `stake` (`-29506`): posture `support_complete_tree` was requested
     /// without `acknowledge_non_earning_unbounded`.
     ///
@@ -1743,6 +1751,7 @@ impl WalletRpcError {
             Self::StakeNotFunded => WalletRpcErrorCode::StakeNotFunded,
             Self::StakeAlreadyFunded => WalletRpcErrorCode::StakeAlreadyFunded,
             Self::StakeNoneOpen => WalletRpcErrorCode::StakeNoneOpen,
+            Self::StakeSuperseded => WalletRpcErrorCode::StakeSuperseded,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
@@ -3291,6 +3300,7 @@ impl From<shekyl_engine_core::OpenStakeError> for WalletRpcError {
         match error {
             E::NoneOpen => Self::StakeNoneOpen,
             E::AlreadyFunded => Self::StakeAlreadyFunded,
+            E::Superseded => Self::StakeSuperseded,
             E::Stake(e) => e.into(),
         }
     }
@@ -4149,6 +4159,12 @@ mod tests {
         assert_eq!(funded.code().as_i32(), -29552);
         assert!(funded.message().contains("release"), "{funded}");
         assert_eq!(WalletRpcError::from(E::NoneOpen).code().as_i32(), -29553);
+        let replaced = WalletRpcError::from(E::Superseded);
+        assert_eq!(replaced.code().as_i32(), -29554);
+        assert!(
+            replaced.message().contains("look at it again"),
+            "{replaced}"
+        );
         let unfunded = WalletRpcError::from(shekyl_engine_core::UnstakeError::NotFunded);
         assert!(unfunded.message().contains("cancel"), "{unfunded}");
         let short = WalletRpcError::from(E::Stake(StakeError::AmountCannotBond {

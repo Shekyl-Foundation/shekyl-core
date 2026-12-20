@@ -786,6 +786,7 @@ fn an_unfunded_stake_shows_how_far_it_is() {
     let shards = Some(ShardProgress { held: 3, owed: 7 });
     let open = StakeProgress {
         persona: persona(1),
+        opening: 1,
         shards,
         phase: OpenStakePhase::Gathering {
             wait: Some(GatherWait::Blocked(PlanWait::NodeUnreachable)),
