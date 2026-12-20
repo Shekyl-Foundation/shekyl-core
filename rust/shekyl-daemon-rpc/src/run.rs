@@ -39,7 +39,7 @@ use crate::tor_facts::TorHandle;
 /// Structural floor, the same pair the transport runtime is built with.
 /// Tokio's unset worker count and its 512 blocking cap are the defaults
 /// D5 refuses. These are not a measured budget; the D5 pin replaces them.
-fn daemon_rpc_budget() -> RuntimeBudget {
+pub(crate) fn daemon_rpc_budget() -> RuntimeBudget {
     RuntimeBudget {
         workers: NonZeroUsize::new(2).expect("workers"),
         blocking: NonZeroUsize::new(1).expect("blocking"),
