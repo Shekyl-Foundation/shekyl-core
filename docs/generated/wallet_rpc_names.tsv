@@ -1,0 +1,412 @@
+# method	kind	holder	name
+get_version	method		get_version
+get_version	field	version	version
+get_version	field	version	api_version
+create_wallet	method		create_wallet
+create_wallet	parameter	wallet	name
+create_wallet	parameter	wallet	password
+create_wallet	parameter	wallet	language
+create_wallet	field	wallet	wallet
+create_wallet	field	wallet	restore_height
+create_wallet	field	wallet	name
+create_wallet	field	wallet	capability
+create_wallet	field	wallet	network
+create_wallet	field	wallet	restore_height_hint
+create_wallet	field	wallet	mnemonic
+restore_wallet	method		restore_wallet
+restore_wallet	parameter	wallet	name
+restore_wallet	parameter	wallet	password
+restore_wallet	parameter	wallet	mnemonic
+restore_wallet	parameter	wallet	restore_height
+restore_wallet	parameter	wallet	language
+restore_wallet	field	wallet	wallet
+restore_wallet	field	wallet	name
+restore_wallet	field	wallet	capability
+restore_wallet	field	wallet	network
+restore_wallet	field	wallet	restore_height_hint
+open_wallet	method		open_wallet
+open_wallet	parameter	wallet	name
+open_wallet	parameter	wallet	password
+open_wallet	field	wallet	wallet
+open_wallet	field	wallet	name
+open_wallet	field	wallet	capability
+open_wallet	field	wallet	network
+open_wallet	field	wallet	restore_height_hint
+close_wallet	method		close_wallet
+change_password	method		change_password
+change_password	parameter	wallet	old_password
+change_password	parameter	wallet	new_password
+get_balance	method		get_balance
+get_balance	field	balance	balance
+get_balance	field	balance	spendable
+get_balance	field	balance	syncing
+get_balance	field	balance	incoming
+get_balance	field	balance	incoming_wait
+get_balance	field	balance	outgoing
+get_balance	field	balance	unspendable
+get_balance	field	balance	staked
+get_balance	field	balance	claimable_rewards
+get_primary_address	method		get_primary_address
+get_primary_address	field	wallet	address
+get_wallet_info	method		get_wallet_info
+get_wallet_info	field	wallet	name
+get_wallet_info	field	wallet	capability
+get_wallet_info	field	wallet	network
+get_wallet_info	field	wallet	address
+get_wallet_info	field	wallet	wallet_height
+get_wallet_info	field	wallet	daemon_height
+get_wallet_info	field	wallet	restore_height
+get_wallet_info	field	wallet	balance
+get_wallet_info	field	wallet	staking
+get_wallet_info	field	balance	balance
+get_wallet_info	field	balance	spendable
+get_wallet_info	field	balance	syncing
+get_wallet_info	field	balance	incoming
+get_wallet_info	field	balance	incoming_wait
+get_wallet_info	field	balance	outgoing
+get_wallet_info	field	balance	unspendable
+get_wallet_info	field	balance	staked
+get_wallet_info	field	balance	claimable_rewards
+get_wallet_info	field	stake	staking_enabled
+get_wallet_info	field	stake	balance
+get_wallet_info	field	stake	staked_output_count
+get_wallet_info	field	stake	pscan_synced_height
+get_wallet_info	field	stake	recovery_pending_reopen
+get_wallet_info	field	stake	in_flight
+get_wallet_info	field	stake	outcomes
+get_wallet_info	field	stake	posture
+get_wallet_info	field	stake	serving_priority_not_lowered
+get_wallet_info	field	stake balance	bonded_principal_confirmed
+get_wallet_info	field	stake balance	bonded_principal_pending
+get_wallet_info	field	stake balance	rewards_received_unspent
+get_wallet_info	field	stake	kind
+get_wallet_info	field	stake	state
+get_wallet_info	field	stake	dispatched_at_height
+get_wallet_info	field	stake	attempts
+get_wallet_info	field	stake	funds_return_at
+get_wallet_info	field	stake	reserved
+get_wallet_info	field	stake	reason
+get_wallet_info	field	stake	outcome
+get_wallet_info	field	stake	at_height
+get_wallet_info	field	stake	funds
+get_transfers	method		get_transfers
+get_transfers	parameter	tx	direction
+get_transfers	parameter	tx	state
+get_transfers	parameter	tx	since_height
+get_transfers	parameter	tx	attribution
+get_transfers	field	tx	transfers
+get_transfers	field	tx	id
+get_transfers	field	tx	direction
+get_transfers	field	tx	tx_hash
+get_transfers	field	tx	amount
+get_transfers	field	tx	fee
+get_transfers	field	tx	block_height
+get_transfers	field	tx	state
+get_transfers	field	tx	spent_height
+get_transfers	field	tx	unspendable_reason
+get_transfers	field	tx	attribution
+get_transfers	field	tx	note
+get_transfers	field	tx	kind
+get_transfers	field	tx	request_id
+get_transfers	field	tx	echoed_label_hash
+get_transfers	field	tx	dispute_reason
+get_transfer_by_id	method		get_transfer_by_id
+get_transfer_by_id	parameter	tx	id
+get_transfer_by_id	field	tx	transfer
+get_transfer_by_id	field	tx	id
+get_transfer_by_id	field	tx	direction
+get_transfer_by_id	field	tx	tx_hash
+get_transfer_by_id	field	tx	amount
+get_transfer_by_id	field	tx	fee
+get_transfer_by_id	field	tx	block_height
+get_transfer_by_id	field	tx	state
+get_transfer_by_id	field	tx	spent_height
+get_transfer_by_id	field	tx	unspendable_reason
+get_transfer_by_id	field	tx	attribution
+get_transfer_by_id	field	tx	note
+get_transfer_by_id	field	tx	kind
+get_transfer_by_id	field	tx	request_id
+get_transfer_by_id	field	tx	echoed_label_hash
+get_transfer_by_id	field	tx	dispute_reason
+get_height	method		get_height
+get_height	field	wallet	wallet_height
+get_height	field	wallet	daemon_height
+refresh	method		refresh
+refresh	field	wallet	blocks_processed
+refresh	field	wallet	transfers_detected
+refresh	field	wallet	synced_height
+refresh	field	wallet	reorg_fork_height
+rescan_blockchain	method		rescan_blockchain
+rescan_blockchain	field	wallet	blocks_processed
+rescan_blockchain	field	wallet	transfers_detected
+rescan_blockchain	field	wallet	synced_height
+build_pending_tx	method		build_pending_tx
+build_pending_tx	parameter	tx	recipients
+build_pending_tx	parameter	tx	priority
+build_pending_tx	parameter	tx	address
+build_pending_tx	parameter	tx	amount
+build_pending_tx	parameter	tx	rid
+build_pending_tx	field	tx	pending_tx_id
+build_pending_tx	field	tx	built_at_height
+build_pending_tx	field	tx	built_at_tip_hash
+build_pending_tx	field	tx	fee
+build_pending_tx	field	tx	content_gen
+stake_quote	method		stake_quote
+stake_quote	parameter	stake	amount
+stake_quote	parameter	stake	shard
+stake_quote	parameter	stake	archival_size
+stake_quote	field	stake quote	posture
+stake_quote	field	stake quote	shard
+stake_quote	field	stake quote	archival_size
+stake_quote	field	stake quote	bond_total
+stake_quote	field	stake quote	post_fee
+stake_quote	field	stake quote	release_fee
+stake_quote	field	stake quote	collect_fee
+stake_quote	field	stake quote	funding_fee
+stake_quote	field	stake quote	amount
+stake_quote	field	stake quote	padding_min
+stake_quote	field	stake quote	padding_max
+stake_quote	field	stake quote	cooldown_blocks
+stake_quote	field	stake quote	epoch_blocks
+stake_quote	field	stake quote	slash_failure_count
+stake_quote	field	stake quote	slash_epoch_count
+stake_quote	field	stake quote	profit
+stake_quote	field	stake quote	admissible_height
+stake	method		stake
+stake	parameter	stake	amount
+stake	parameter	stake	shard
+stake	parameter	stake	archival_size
+stake	parameter	stake	password
+stake	parameter	stake	posture
+stake	parameter	stake	acknowledge_non_earning_unbounded
+stake	field	stake	slot
+stake	field	stake	shard
+stake	field	stake	state
+stake_confirm	method		stake_confirm
+stake_confirm	parameter	stake	amount
+stake_cancel	method		stake_cancel
+submit_pending_tx	method		submit_pending_tx
+submit_pending_tx	parameter	tx	pending_tx_id
+submit_pending_tx	parameter	tx	seen_gen
+submit_pending_tx	field	tx	tx_hash
+submit_pending_tx	field	tx	verdict_saved
+submit_pending_tx	field	tx	verdict
+submit_pending_tx	field	tx	confirmed_height
+discard_pending_tx	method		discard_pending_tx
+discard_pending_tx	parameter	tx	pending_tx_id
+abandon_tx	method		abandon_tx
+abandon_tx	parameter	tx	tx_hash
+abandon_tx	field	tx	state
+tx_alarm	method		tx_alarm
+tx_alarm	field	tx	id
+tx_alarm	field	tx	alarm
+tx_alarm	field	tx	sent_height
+tx_resend	method		tx_resend
+tx_resend	parameter	tx	id
+tx_resend	field	tx	tx_hash
+tx_resend	field	tx	verdict_saved
+tx_resend	field	tx	verdict
+tx_resend	field	tx	confirmed_height
+set_tx_note	method		set_tx_note
+set_tx_note	parameter	tx	tx_hash
+set_tx_note	parameter	tx	note
+set_tx_note	field	tx	tx_hash
+set_tx_note	field	tx	note
+get_tx_note	method		get_tx_note
+get_tx_note	parameter	tx	tx_hash
+get_tx_note	field	tx	tx_hash
+get_tx_note	field	tx	note
+create_payment_request	method		create_payment_request
+create_payment_request	parameter	request	label
+create_payment_request	parameter	request	amount
+create_payment_request	parameter	request	expiry
+create_payment_request	field	request	id
+create_payment_request	field	request	uri
+list_payment_requests	method		list_payment_requests
+list_payment_requests	parameter	request	filter
+list_payment_requests	field	request	payment_requests
+list_payment_requests	field	request	id
+list_payment_requests	field	request	label
+list_payment_requests	field	request	amount
+list_payment_requests	field	request	created_at
+list_payment_requests	field	request	expiry
+list_payment_requests	field	request	state
+list_payment_requests	field	request	matched_tx_hash
+list_payment_requests	field	request	matched_output_index
+make_uri	method		make_uri
+make_uri	parameter	uri	address
+make_uri	parameter	uri	amount
+make_uri	parameter	uri	label
+make_uri	parameter	uri	rid
+make_uri	parameter	uri	expiry
+make_uri	field	uri	uri
+parse_uri	method		parse_uri
+parse_uri	parameter	uri	uri
+parse_uri	field	uri	address
+parse_uri	field	uri	amount
+parse_uri	field	uri	label
+parse_uri	field	uri	rid
+parse_uri	field	uri	expiry
+estimate_tx_size_and_weight	method		estimate_tx_size_and_weight
+estimate_tx_size_and_weight	parameter	tx	n_inputs
+estimate_tx_size_and_weight	parameter	tx	n_outputs
+estimate_tx_size_and_weight	parameter	tx	fee
+estimate_tx_size_and_weight	field	tx	size
+estimate_tx_size_and_weight	field	tx	weight
+estimate_tx_size_and_weight	field	tx	tree_depth
+get_default_fee_priority	method		get_default_fee_priority
+get_default_fee_priority	parameter	tx	n_inputs
+get_default_fee_priority	parameter	tx	n_outputs
+get_default_fee_priority	field	fee	economy
+get_default_fee_priority	field	fee	standard
+get_default_fee_priority	field	fee	high
+get_default_fee_priority	field	fee	tree_depth
+get_staked_balance	method		get_staked_balance
+get_staked_balance	field	stake balance	bonded_principal_confirmed
+get_staked_balance	field	stake balance	bonded_principal_pending
+get_staked_balance	field	stake balance	rewards_received_unspent
+get_staked_outputs	method		get_staked_outputs
+get_staked_outputs	parameter	stake	confirmed_only
+get_staked_outputs	field	stake	staked_outputs
+get_staked_outputs	field	stake	gindex
+get_staked_outputs	field	stake	amount
+get_staked_outputs	field	stake	p_slot
+get_staked_outputs	field	stake	unlock_height
+get_staked_outputs	field	stake	confirmed
+staking_info	method		staking_info
+staking_info	field	stake	staking_enabled
+staking_info	field	stake	balance
+staking_info	field	stake	staked_output_count
+staking_info	field	stake	pscan_synced_height
+staking_info	field	stake	recovery_pending_reopen
+staking_info	field	stake	in_flight
+staking_info	field	stake	outcomes
+staking_info	field	stake	posture
+staking_info	field	stake	serving_priority_not_lowered
+staking_info	field	stake balance	bonded_principal_confirmed
+staking_info	field	stake balance	bonded_principal_pending
+staking_info	field	stake balance	rewards_received_unspent
+staking_info	field	stake	kind
+staking_info	field	stake	state
+staking_info	field	stake	dispatched_at_height
+staking_info	field	stake	attempts
+staking_info	field	stake	funds_return_at
+staking_info	field	stake	reserved
+staking_info	field	stake	reason
+staking_info	field	stake	outcome
+staking_info	field	stake	at_height
+staking_info	field	stake	funds
+shard_alarm	method		shard_alarm
+shard_alarm	field	shard	last_check
+shard_alarm	field	shard	alarms
+shard_alarm	field	shard	height
+shard_alarm	field	shard	shards
+shard_alarm	field	shard	shard
+shard_alarm	field	shard	alarm
+shard_alarm	field	shard	refill
+operator_alarm	method		operator_alarm
+operator_alarm	field	operator alarm	conditions
+operator_alarm	field	operator alarm	unacknowledged
+operator_alarm	field	operator alarm	condition
+operator_alarm	field	operator alarm	arming
+operator_alarm	field	operator alarm	fault
+operator_alarm	field	operator alarm	incident
+operator_alarm	field	operator alarm	alarm
+operator_alarm	field	operator alarm	cause
+operator_alarm	field	operator alarm	decoded
+operator_alarm	field	operator alarm	announced
+operator_alarm	field	operator alarm	block_count
+operator_alarm	field	operator alarm	count
+operator_alarm	field	operator alarm	dropped_count
+operator_alarm	field	operator alarm	member_count
+operator_alarm	field	operator alarm	frozen_count
+operator_alarm	field	operator alarm	minted_height
+operator_alarm	field	operator alarm	height
+operator_alarm	field	operator alarm	free
+operator_alarm	field	operator alarm	free_min
+operator_alarm	field	operator alarm	age
+operator_alarm	field	operator alarm	epoch
+operator_alarm	field	operator alarm	epoch_count
+operator_alarm	field	operator alarm	amount
+operator_alarm	field	operator alarm	record_count
+operator_alarm	field	operator alarm	held_count
+operator_alarm	field	operator alarm	pre_flight
+operator_alarm	field	operator alarm	late
+operator_alarm	field	operator alarm	persona_count
+operator_alarm_acknowledge	method		operator_alarm_acknowledge
+operator_alarm_acknowledge	parameter	operator alarm	incident
+operator_alarm_acknowledge	field	operator alarm	acknowledged
+get_drain_balance	method		get_drain_balance
+get_drain_balance	field	stake	status
+get_drain_balance	field	stake	spendable
+get_drain_balance	field	stake	detail
+drain	method		drain
+drain	parameter	stake	amount
+drain	field	stake	tx_hash
+drain	field	stake	verdict
+drain	field	stake	confirmed_height
+unstake	method		unstake
+unstake	field	stake	verdict
+unstake	field	stake	onion_down
+collect_unstaked	method		collect_unstaked
+collect_unstaked	field	stake	status
+collect_unstaked	field	stake	tx_hash
+collect_unstaked	field	stake	swept
+collect_unstaked	field	stake	remainder
+collect_unstaked	field	stake	another_pool_remains
+acknowledge_staking_outcome	method		acknowledge_staking_outcome
+acknowledge_staking_outcome	parameter	stake	kind
+acknowledge_staking_outcome	parameter	stake	through_height
+acknowledge_staking_outcome	field	stake	cleared
+get_tx_proof	method		get_tx_proof
+get_tx_proof	parameter	tx	txid
+get_tx_proof	parameter	tx	address
+get_tx_proof	parameter	tx	message
+get_tx_proof	field	tx	proof
+get_tx_proof	field	tx	direction
+check_tx_proof	method		check_tx_proof
+check_tx_proof	parameter	tx	txid
+check_tx_proof	parameter	tx	address
+check_tx_proof	parameter	tx	proof
+check_tx_proof	parameter	tx	message
+check_tx_proof	field	tx	valid
+check_tx_proof	field	tx	direction
+check_tx_proof	field	tx	received
+check_tx_proof	field	tx	outputs
+check_tx_proof	field	tx	in_pool
+check_tx_proof	field	tx	confirmations
+check_tx_proof	field	tx output	output_index
+check_tx_proof	field	tx output	amount
+get_reserve_proof	method		get_reserve_proof
+get_reserve_proof	parameter	balance	amount
+get_reserve_proof	parameter	balance	message
+get_reserve_proof	field	balance	proof
+get_reserve_proof	field	balance	total
+get_reserve_proof	field	balance	output_count
+check_reserve_proof	method		check_reserve_proof
+check_reserve_proof	parameter	balance	address
+check_reserve_proof	parameter	balance	proof
+check_reserve_proof	parameter	balance	message
+check_reserve_proof	field	balance	valid
+check_reserve_proof	field	balance	total
+check_reserve_proof	field	balance	spent
+check_reserve_proof	field	balance	output_count
+sign_message	method		sign_message
+sign_message	parameter	sign	message
+sign_message	field	sign	signature
+verify_message	method		verify_message
+verify_message	parameter	verify	address
+verify_message	parameter	verify	message
+verify_message	parameter	verify	signature
+verify_message	field	verify	verified
+get_shard_view	method		get_shard_view
+get_shard_view	parameter	shard	shard_id
+get_shard_view	field	shard	shard_id
+get_shard_view	field	shard	shard_hash
+get_shard_view	field	shard	archival_len
+get_shard_view	field	shard	block_count
+get_shard_view	field	shard	tx_count
+get_shard_view	field	shard	output_count
+get_shard_view	field	shard	coinbase_output_count
+get_shard_view	field	shard	time_range_seconds
+get_shard_view	field	shard	close_height

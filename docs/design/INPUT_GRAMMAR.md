@@ -904,6 +904,14 @@ A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_
 
 The new keywords of two parts join them with `-` (IG-Q86; Rick, 2026-12-19). On the console, `stake cancel` and `stake confirm` (§12.3).
 
+### 16.11 The wallet's name tables
+
+The wallet RPC and the console publish the names they carry, as `shekyl-rpc-types` does, and the walk gate (IG-3) reads them (IG-Q126).
+
+- **The wallet RPC.** Each parameter and reply type states the object it describes and its names beside its definition (`shekyl-wallet-contract`, `names.rs`). A field cannot be added without being listed, and the list is held equal to the names serde reads the type by. The method table (`shekyl-wallet-rpc`, `method.rs`) names each method's two types. Its rendering is [`wallet_rpc_names.tsv`](../generated/wallet_rpc_names.tsv). A type that is a keyword or a scalar has no names, and an error's `data` is not in the table.
+- **The console.** Every command that runs, and each flag it takes, from `shekyl-cli`'s catalog: [`shekyl-cli_commands.tsv`](../generated/shekyl-cli_commands.tsv). The options are walked by each binary's own test (§12).
+- **Names from before the rename.** The wallet keeps its names until its own rename (§16.1). Those that are not glossary paths are listed in `scripts/ci/wallet_names_before_rename.tsv`, by surface, holder and name. The list only shrinks: the gate holds its length, and refuses a row whose name is gone or has become a path. A new name is never added to it; its terms get their §19 rows first.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
