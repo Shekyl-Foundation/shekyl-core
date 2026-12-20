@@ -736,6 +736,20 @@ fn submit_paying(fee: u64) -> String {
     .to_string()
 }
 
+/// One submission's reply, made through `conn`'s door; the host has none.
+async fn submit_as(
+    state: &Arc<AppState>,
+    authority: Authority,
+    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    body: &str,
+) -> super::JsonRpcResponse {
+    let caller = Caller {
+        conn,
+        ..Caller::default()
+    };
+    answer(state, authority, caller, body.as_bytes()).await
+}
+
 /// **A submission that waits at the pool does not stop a status read.**
 /// While the node is behind, the pool holds what will be relayed and
 /// answers none of it, for as long as that lasts. More submissions wait
@@ -754,9 +768,7 @@ fn a_status_read_answers_while_submissions_wait() {
             let (state, conn) = (Arc::clone(&state), crate::submit::connection());
             assert!(conn.is_some(), "the pool is installed");
             let body = submit_paying(1_000_000 + u64::try_from(nth).expect("fits"));
-            server.spawn(async move {
-                answer(&state, SUBMITTER, None, false, conn, body.as_bytes()).await
-            })
+            server.spawn(async move { submit_as(&state, SUBMITTER, conn, &body).await })
         })
         .collect();
     // Time for the offers to be made.
@@ -814,8 +826,7 @@ fn the_hosts_submissions_take_turns_at_the_operators_bound() {
         .map(|nth| {
             let state = Arc::clone(&state);
             let body = submit_paying(nth * 1_000_000);
-            server
-                .spawn(async move { answer(&state, HOST, None, true, None, body.as_bytes()).await })
+            server.spawn(async move { submit_as(&state, HOST, None, &body).await })
         })
         .collect();
     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -833,13 +844,14 @@ fn the_hosts_submissions_take_turns_at_the_operators_bound() {
     }
 }
 
-/// **A caller that hangs up does not cut its submission short.** The call
-/// is dropped while the pool holds the offer, and the submission still runs
-/// to the pool's answer: its turn is taken until then, and free after.
+/// **A dropped call does not cut its submission short.** A revoked
+/// session's running call is dropped at once, here while the pool holds the
+/// offer, and the submission still runs to the pool's answer: its turn is
+/// taken until then, and free after.
 ///
 /// Red edit: wait for the answer in the call itself, not in a task.
 #[test]
-fn a_submission_outlives_a_caller_that_hangs_up() {
+fn a_submission_outlives_its_dropped_call() {
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
     node.set_behind(true);
@@ -847,7 +859,7 @@ fn a_submission_outlives_a_caller_that_hangs_up() {
     let conn = crate::submit::connection().expect("the pool is installed");
     let call = server.spawn({
         let (conn, body) = (Arc::clone(&conn), submit_paying(1_000_000));
-        async move { answer(&state, SUBMITTER, None, false, Some(conn), body.as_bytes()).await }
+        async move { submit_as(&state, SUBMITTER, Some(conn), &body).await }
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
     call.abort();
@@ -864,8 +876,11 @@ fn a_submission_outlives_a_caller_that_hangs_up() {
         .is_ok()
     });
     server.shutdown(SOON);
-    assert!(dropped, "the caller left while the pool held its offer");
-    assert!(running, "the submission went on without its caller");
+    assert!(
+        dropped,
+        "the call was dropped while the pool held its offer"
+    );
+    assert!(running, "the submission went on without its call");
     assert!(finished, "and ended with the pool's answer");
 }
 
@@ -885,8 +900,7 @@ fn a_waiting_submission_ends_when_the_pool_is_withdrawn() {
         .map(|nth| {
             let state = Arc::clone(&state);
             let body = submit_paying(nth * 1_000_000);
-            server
-                .spawn(async move { answer(&state, HOST, None, true, None, body.as_bytes()).await })
+            server.spawn(async move { submit_as(&state, HOST, None, &body).await })
         })
         .collect();
     std::thread::sleep(std::time::Duration::from_millis(300));
