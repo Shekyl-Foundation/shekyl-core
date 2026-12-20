@@ -83,7 +83,11 @@ fn handle_connection<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let io = TokioIo::new(io);
+    // A hang-up reaches hyper, which drops the call, only when the call is
+    // one that ends with its caller.
+    let watch = crate::hangup::CallWatch::default();
+    let io = TokioIo::new(crate::hangup::HoldHangUp::new(io, watch.clone()));
+    let make_service = make_service.layer(axum::Extension(watch.clone()));
     // `Router<()>` serves `http::Request<Incoming>` directly: its body
     // bound accepts hyper's incoming body.
     // The connection's own door at the pool: its submits are charged to it
@@ -108,6 +112,7 @@ fn handle_connection<S>(
                 }
                 () = &mut signal_closed, if !shutting_down => {
                     shutting_down = true;
+                    watch.stop();
                     conn.as_mut().graceful_shutdown();
                 }
             }

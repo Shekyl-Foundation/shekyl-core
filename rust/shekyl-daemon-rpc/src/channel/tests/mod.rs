@@ -25,7 +25,7 @@ use super::store::Enroller;
 use super::{Channel, ChannelSetup};
 use crate::authority::Authority;
 use crate::conn_limit::{ConnLimits, ConnTracker, LimitedListener};
-use crate::handles::Handles;
+use crate::handles::{DoorHandle, Handles};
 use crate::hash_budget::HashBudget;
 use crate::options::OptionsAbsent;
 use crate::server::AppState;
@@ -100,6 +100,20 @@ impl Served {
 
     /// A listener whose node answers the shard methods from `shard_view`.
     async fn start_serving_shards(shard_view: ShardViewHandle) -> Self {
+        Self::start_serving((shard_view, Handles::absent().door)).await
+    }
+
+    /// A listener whose node holds its shard fetches and its offers until
+    /// the test lets them go.
+    async fn start_serving_held(held: &Arc<crate::hangup_tests::Held>) -> Self {
+        Self::start_serving((
+            Arc::clone(held) as ShardViewHandle,
+            Arc::clone(held) as DoorHandle,
+        ))
+        .await
+    }
+
+    async fn start_serving(facts: (ShardViewHandle, DoorHandle)) -> Self {
         let dir = tempfile::tempdir().expect("a directory");
         let at = "127.0.0.1:0".parse().expect("a loopback address");
         Self::serve_in(
@@ -109,7 +123,7 @@ impl Served {
             shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
             |router| router,
             |listener, _| listener,
-            shard_view,
+            facts,
         )
         .await
     }
@@ -148,7 +162,7 @@ impl Served {
     }
 
     /// The channel of the data directory `dir`, served at `at`, its node's
-    /// shard methods answered by `shard_view`.
+    /// shard methods answered by `shard_view` and its offers by `door`.
     async fn serve_in<L>(
         dir: tempfile::TempDir,
         at: SocketAddr,
@@ -156,7 +170,7 @@ impl Served {
         handshake_deadline: Duration,
         layer: impl FnOnce(axum::Router) -> axum::Router,
         wrap: impl FnOnce(crate::bind::ChannelListener, &Arc<Channel>) -> L,
-        shard_view: ShardViewHandle,
+        (shard_view, door): (ShardViewHandle, DoorHandle),
     ) -> Self
     where
         L: crate::conn_limit::AdmitAs<Addr = SocketAddr> + Send + 'static,
@@ -171,7 +185,7 @@ impl Served {
             instance: shekyl_rpc_rendezvous::Instance::Default,
         })
         .expect("the channel opens");
-        let state = app_state(Arc::clone(&channel), shard_view);
+        let state = app_state(Arc::clone(&channel), shard_view, door);
         let router = layer(crate::server::channel_router(state, &[]));
         let bound = crate::bind::bind_channel_listener(at).await.expect("bind");
         let addr = bound.local_addr();
@@ -216,19 +230,26 @@ impl Served {
     }
 }
 
-/// No shard facts: the shard methods answer not ready.
-fn absent() -> ShardViewHandle {
-    Arc::new(ShardViewAbsent)
+/// No shard facts and no door: the methods that read them answer not ready.
+fn absent() -> (ShardViewHandle, DoorHandle) {
+    (Arc::new(ShardViewAbsent), Handles::absent().door)
 }
 
 /// The state the router serves: every node handle absent but the shard
-/// facts, no submit engine installed, and `channel`.
-fn app_state(channel: Arc<Channel>, shard_view: ShardViewHandle) -> Arc<AppState> {
+/// facts and the door, no submit engine installed, and `channel`.
+fn app_state(
+    channel: Arc<Channel>,
+    shard_view: ShardViewHandle,
+    door: DoorHandle,
+) -> Arc<AppState> {
     Arc::new(AppState {
         conn_tracker: ConnTracker::new(ConnLimits::default()),
         shard_view,
         options: Arc::new(OptionsAbsent),
-        handles: Handles::absent(),
+        handles: Handles {
+            door,
+            ..Handles::absent()
+        },
         tor: Arc::new(crate::tor_facts::TorAbsent),
         hash_budget: Arc::new(HashBudget::new(Instant::now())),
         coinbase_reads: Arc::new(Semaphore::new(1)),
@@ -705,8 +726,13 @@ async fn the_console_leg_serves_the_console_key_alone_from_its_reserve() {
         .mode()
         & 0o777;
     assert_eq!(mode, 0o600);
-    let router =
-        crate::server::channel_router(app_state(Arc::clone(&served.channel), absent()), &[]);
+    let router = {
+        let (shard_view, door) = absent();
+        crate::server::channel_router(
+            app_state(Arc::clone(&served.channel), shard_view, door),
+            &[],
+        )
+    };
     let (stop, stopped) = watch::channel(false);
     let serving = tokio::spawn(crate::server::serve_bound(
         (axum::Router::new(), Vec::new()),
@@ -987,6 +1013,7 @@ fn following_a_damaged_stores_refusal_starts_a_service_again() {
 }
 
 mod handshake_close;
+mod hangup;
 mod pool;
 mod shard_show;
 mod this_computer;

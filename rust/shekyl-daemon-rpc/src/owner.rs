@@ -444,16 +444,12 @@ mod windows {
         async fn a_held_stale_record_is_waited_for_and_never_an_impostor() {
             use std::os::windows::fs::OpenOptionsExt;
             use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-            let hold = |path: &Path, hold: std::time::Duration| {
-                let file = std::fs::OpenOptions::new()
+            let held = |path: &Path| {
+                std::fs::OpenOptions::new()
                     .read(true)
                     .share_mode(FILE_SHARE_READ)
                     .open(path)
-                    .unwrap();
-                std::thread::spawn(move || {
-                    std::thread::sleep(hold);
-                    drop(file);
-                })
+                    .unwrap()
             };
             let wait = shekyl_os_account::private_file::REPLACE_WAIT;
             let base = tempfile::tempdir().unwrap();
@@ -466,7 +462,11 @@ mod windows {
             };
 
             crashed(&plan);
-            let reader = hold(&plan.path, wait / 4);
+            let reader = held(&plan.path);
+            let reader = std::thread::spawn(move || {
+                std::thread::sleep(wait / 4);
+                drop(reader);
+            });
             let (_listener, rendezvous) = OwnerSocket::bind(&plan, "regtest")
                 .expect("the reader let go within the wait")
                 .into_parts();
@@ -476,9 +476,10 @@ mod windows {
             drop(_listener);
 
             crashed(&plan);
-            let reader = hold(&plan.path, wait * 2);
+            // Held until the start has given up, however slow the disk is.
+            let reader = held(&plan.path);
             let refused = OwnerSocket::bind(&plan, "regtest").err().expect("refused");
-            reader.join().unwrap();
+            drop(reader);
             assert_eq!(refused.code, Code::ReplaceHeldOpen, "{}", refused.render());
         }
 

@@ -33,6 +33,18 @@ flat-vs-age-scaled-bond fork (L4)*, the bond-duration + co-location work in §*I
 — bond duration (L9) and co-location (L8)*, the backfill-lag work in §*L10 — the
 backfill-lag model*, and the forward worklist in §*Adjustment ledger* at the end of this doc.
 
+**Scope update, 2026-12-19.** The [input census](ECONOMICS_SIM_INPUTS.md)
+qualifies the population headlines below. Endogenous exits still leave
+a finite pool of potential actors with assigned storage and capital.
+The fixed population, deep cutoff and age gradient affect holder levels,
+shortfalls and returns. Retain them for historical comparisons.
+The bond series now asks for free entry at positive net and the minimum
+and counts at zero, one and two market holders across all pruned shards.
+The confirmed goal is three bonded market holders per pruned shard.
+Complete trees are additional.
+The linear-credit arithmetic and the sampling order can be tested
+independently of the chosen population.
+
 **Reward arms (2026-11-08).** The default reward is production's: linear
 credited work on its integer operands (§*EUP-3 check half*). Every
 population figure in this document dated before 2026-11-08 was taken on
@@ -2560,11 +2572,29 @@ and why getting its sizing/decay right (L5/L6) is the highest-leverage open item
 
 **EUP-3, 2026-12-08.** The [coupled run](ECONOMICS_SIM_PRODUCTION_REBASE.md#65-eup-3-staking-population-on-the-economys-purse) at `4f0dbac745` revisits `59f16037ce`. Both starting populations face the same purse and closure rate. The run reports the settled coverage and bonded population separately for each seed. At inherited year 1 under free operation, one and ten bond floors supported 0.333 and 3.333 holders per shard.
 
-**Current reading (2026-11-08).** The default reward arm is production's:
+**Capital carry prediction, 2026-12-19, before running the five seeds.**
+The [new default](ARCHIVAL_BOND_SIZING.md#12-removing-the-assumed-yield-on-idle-skl)
+imputes no yield on locked capital. The registered plateau and production
+with `--capital-carry=baseline` should reproduce both November vectors
+bit for bit. On linear work without carry I expect at least one different
+L11 lean population and higher mean bonded participation at
+`l13_decay_mid`. The historical pins retain their pre-exit observations.
+The coupled coverage readings use post-exit market holders.
+
+**Five-seed readings, 2026-12-19.** Both population predictions held.
+The mean number bonded in `l11_fill` rose from 86.376 to 125.624.
+In `l13_decay_mid` the mean rose from 55.94 to 80.94. At least one of
+the three pinned observations moved in each of the 55 production rows.
+The old production vector is still checked with the baseline sensitivity
+in `l11_l13_five_seed_production_pins`, alongside the new default. These
+are abstract-purse scenarios. Their populations are independent of the
+80-actor coupled sample.
+
+**Historical reading (2026-11-08).** The default reward arm is production's:
 linear credited work on its integer operands (§*EUP-3 check half*). Its
 lean point, five seeds, is the table in that section: `cDeepU`
 0.002–0.128 and `oUmx` 0 on four seeds of five. `bondA` 66.0–79.3.
-`l11_l13_five_seed_production_pins` holds it. The blocks below are the
+Later bond and cooldown changes superseded that vector. The blocks below are the
 registered plateau arm (`--reward-arm=registered-plateau`), on which the
 June figures and the 2026-10-22 five-seed reading were taken;
 `l11_l13_five_seed_pins` holds that arm.
@@ -3017,6 +3047,10 @@ sync does). Rendezvous is the slowest configuration Tor has. The consequence for
   not change the sim. See ledger item L16.
 
 ## Market coverage sampling for bond sizing
+
+**Scope update, 2026-12-19.** The post-exit sampling correction stands.
+The twelve zero shortfalls below are observations on the 80-actor
+control, with a 2% exit reservation and an assumed operating cost.
 
 **Predictions, 2026-12-16, before the sampling check.** At the same epoch and seed, voluntary exits can only remove committed or serving copies. I expect the mean of post-exit deep shortfalls to equal or exceed the historical pre-exit mean. An immediate forced exit of all market holders should expose a complete deep shortfall and zero bonded actors even if entrants restore seats within that epoch. The windowed peaks should include that instant. The historical L11/L13 midpoint control and the post-exit incident function should reproduce at the same inputs. These are sampling checks on fixed traffic and purses. The bond sweep follows their verification.
 

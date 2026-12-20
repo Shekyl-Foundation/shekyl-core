@@ -210,11 +210,19 @@ node's own), `missing` (404), `refused` (400), `faulted` (503), `unsigned`,
 the chain records). The message says the same in plain words.
 
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
-The persona's id, its onion address and the time of an attempt never cross,
+The persona's id, its onion address and an attempt's times never cross,
 because the caller has no use for them: it acts on the state and the
 outcomes, and minimal disclosure keeps the rest in the log.
-The log line for each attempt is written at `info` under the `archival`
-subsystem, and the base level is `warn`, so an operator turns it on with
+Each attempt writes one log line as it ends, the one that serves included:
+the shard, the caller's lane when it is a view or a handoff, the persona, the
+error if it failed, and how long it took in milliseconds. `dial_ms` is the
+proxy and the rendezvous, `head_ms` the request and the answer's head,
+`body_ms` the rest of the answer, and `total_ms` all of it with the receipt's
+check. A step the attempt never reached has no field, and the wait for a
+fetch slot is in none of them. The bundle producer's reads write the same
+line with no lane. An attempt whose caller has gone writes none.
+The line is at `info` under the `archival` subsystem, and the base level is
+`warn`, so an operator turns it on with
 `log-category = { archival = "info" }`, without a restart.
 When a shard has a single holder, the bond records say who that is, so an
 outcome for that shard is an outcome for that persona. That is accepted and
@@ -236,7 +244,8 @@ SUPERSEDED: `shard_fetch` is in the `chain` grant (IG-Q91), so a wallet on
 the view listener reads a closed shard's view. The cost this section kept
 the method restricted for — a call spends an archivist's Tor bandwidth on a
 3 MB body — is bounded instead (IG-Q90, `RPC_CHANNEL.md` §6.3): bounded
-callers share one flight, a cached view and a joined flight are free, a
+callers share one flight, which ends when the last of them has left
+(ruled 2026-12-19), a cached view and a joined flight are free, a
 refused caller is `bound.shard` and is not queued, and the bundle
 producer's reads hold slots no view takes. Built 2026-11-12 (#1344).
 

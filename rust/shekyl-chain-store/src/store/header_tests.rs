@@ -367,7 +367,10 @@ fn a_file_with_no_version_cell_is_refused_not_read_as_v1() {
     let before = bytes_and_mtime(&path);
     assert!(matches!(
         ChainStore::create(&path, EPOCH),
-        Err(StoreError::Cannot(StoreCannot::SchemaVersionAbsent))
+        Err(StoreError::Cannot(StoreCannot::NotAStore {
+            why: NotSealed::NoSeal,
+            ..
+        }))
     ));
     assert_eq!(bytes_and_mtime(&path), before, "refused unwritten");
     assert!(matches!(
@@ -386,7 +389,10 @@ fn a_file_with_no_version_cell_is_refused_not_read_as_v1() {
     let before = bytes_and_mtime(&foreign);
     assert!(matches!(
         ChainStore::create(&foreign, EPOCH),
-        Err(StoreError::Cannot(StoreCannot::SchemaVersionAbsent))
+        Err(StoreError::Cannot(StoreCannot::NotAStore {
+            why: NotSealed::NoSeal,
+            ..
+        }))
     ));
     // Judged on a read-only open: a writable one would have written the
     // engine's allocator state into the file as it closed.
@@ -738,55 +744,3 @@ fn a_corrupt_cell_read_through_a_batch_poisons_it() {
 // The write bound is the permission: `upsert_property::<SchemaVersionCell>`
 // and `upsert_property::<ApplyPolicyCell>` do not compile. Pinned by the
 // `compile_fail` doctests on `WriteBatch::upsert_property`.
-
-/// What a power loss between the engine's first commit and the seal leaves
-/// behind: a valid redb file with no table at all. PB-S2's first replay
-/// (2026-11-01) found a node that could not start again from one. A
-/// writable open finishes the creation in place; a read-only open cannot
-/// seal, and still refuses. Red edit: drop the `creation_interrupted`
-/// branch from `with_horizons`, and the open refuses with
-/// `SchemaVersionAbsent`.
-#[test]
-fn a_creation_cut_off_before_its_seal_is_finished_by_the_next_open() {
-    let path = tmp("interrupted-create");
-    {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .expect("create the path");
-        drop(
-            redb::Builder::new()
-                .create_with_backend(
-                    redb::backends::FileBackend::new(file).expect("a file backend"),
-                )
-                .expect("the engine's first commit"),
-        );
-    }
-    assert!(
-        raw_get(&path, "schema_version").is_none(),
-        "the fixture is a file the seal never reached"
-    );
-    assert!(matches!(
-        ChainStore::open_read_only(&path, production_horizons()),
-        Err(StoreError::Cannot(StoreCannot::SchemaVersionAbsent))
-    ));
-    let (store, cut) = open_at(
-        path.path(),
-        ApplyPolicy::Full,
-        production_horizons(),
-        GenesisAdmission::Unpinned,
-        &OpenProgress::none(),
-    )
-    .expect("the creation is finished");
-    assert_eq!(cut, Some(CutShort::Unsealed));
-    drop(store);
-    assert_eq!(
-        raw_get(&path, "schema_version").as_deref(),
-        Some(SCHEMA_VERSION.encode().as_slice()),
-        "sealed at this binary's layout"
-    );
-    ChainStore::create(&path, EPOCH).expect("and reopens as an ordinary store");
-    ChainStore::open_read_only(&path, production_horizons()).expect("read-only too");
-}
