@@ -27,9 +27,9 @@
 
 use std::io;
 use std::pin::Pin;
-use std::task::{Context, Poll, Waker};
+use std::task::{ready, Context, Poll, Waker};
 
-use shekyl_rpc_stream::{InboundShape, RecordStream, MAX_PAYLOAD};
+use shekyl_rpc_stream::{InboundShape, PeerEnd, RecordStream, MAX_PAYLOAD};
 use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -213,8 +213,15 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for OneMessage<T> {
         if this.hold {
             this.read_waker = Some(cx.waker().clone());
             if this.watch.running(cx) == Some(OnHangUp::Ends) {
-                // Nothing is put in `buf`, which is the end of the stream.
-                return this.inner.poll_peer_end(cx);
+                // `Ended` puts nothing in `buf`: the stream has ended, and
+                // hyper drops the call. `Ahead` is not an end. The waker
+                // stored above is the response write's, and that read takes
+                // the record.
+                return match ready!(this.inner.poll_peer_end(cx)) {
+                    Ok(PeerEnd::Ended) => Poll::Ready(Ok(())),
+                    Ok(PeerEnd::Ahead) => Poll::Pending,
+                    Err(error) => Poll::Ready(Err(error)),
+                };
             }
             return Poll::Pending;
         }

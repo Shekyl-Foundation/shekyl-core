@@ -685,6 +685,72 @@ fn every_attempt_is_logged_with_its_times() {
     }
 }
 
+/// The log level an operator raises while a fetch runs shows the rest of its
+/// attempts with the caller they are for. The fetch starts at `warn`, parks
+/// on a holder that does not answer, and fails after the level is `info`.
+/// Red edit: make the caller's span an `info` one.
+#[test]
+fn a_level_raised_during_a_fetch_still_names_the_caller() {
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    log_capture::install();
+    let log = SharedLog::default();
+    let (level, raise) = tracing_subscriber::reload::Layer::new(LevelFilter::WARN);
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::registry().with(level).with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(move || writer.clone()),
+    );
+    tracing::subscriber::with_default(subscriber, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let mut g = gated(0, None).await;
+                let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
+                let fetch = tokio::spawn(async move { desk.view(SHARD, ViewCaller::Host).await });
+                assert_eq!(g.gate.settled_at(1).await, 1, "the fetch is under way");
+                raise
+                    .reload(LevelFilter::INFO)
+                    .expect("the subscriber is installed");
+                g.gate.release();
+                fetch
+                    .await
+                    .expect("the fetch did not panic")
+                    .expect_err("the holder never answered");
+            });
+    });
+    let log = log.text();
+    let attempt = log
+        .lines()
+        .find(|line| line.contains("shard fetch: an attempt failed"))
+        .unwrap_or_else(|| panic!("the attempt is logged: {log}"));
+    assert!(attempt.contains("lane=\"view\""), "{attempt}");
+}
+
+/// A log several writers append to and the test reads back.
+#[derive(Clone, Default)]
+struct SharedLog(Arc<Mutex<Vec<u8>>>);
+
+impl SharedLog {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).expect("utf-8")
+    }
+}
+
+impl std::io::Write for SharedLog {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn the_view_is_assembled_cached_and_rekeyed_on_the_close_hash() {
     let s = stack(FIXTURE_SHARD_ID, 2).await;

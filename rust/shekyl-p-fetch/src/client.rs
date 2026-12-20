@@ -355,7 +355,6 @@ impl PFetchClient {
             .map_err(|_| FetchError::Stall(Stall::ClosedBeforeHead))?;
 
         let (head, carried) = read_head(&mut stream, self.timeouts.head).await?;
-        clock.enter(Step::Body);
         let head = parse_head(&head)?;
         // The one scheme this exchange can be: the target's key's.
         let envelope_len = u64::try_from(RECEIPT_ENVELOPE_LEN).expect("envelope fits u64");
@@ -391,6 +390,7 @@ impl PFetchClient {
         // bare answer, it is a `P` off the contract. And a 200 that stops
         // short is a stall at every offset: nothing is concluded about `P`
         // from where a stream ended.
+        clock.enter(Step::Body);
         let mut reader = BodyReader::new(
             &mut stream,
             carried,

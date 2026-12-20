@@ -449,8 +449,11 @@ impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
                 bound: VIEW_SLOTS,
             })?,
         };
-        // The attempts' log lines say which caller they are for.
-        let asked_for = tracing::info_span!("shard_fetch", lane = lane.word());
+        // The attempts' log lines say which caller they are for. The span
+        // logs nothing itself. It is at `error` so that it exists at every
+        // log level: a level raised while a fetch runs then shows the rest
+        // of its attempts with their caller.
+        let asked_for = tracing::error_span!("shard_fetch", lane = lane.word());
         let read = self.scheduler.read(shard_id, sink, self.budget);
         match read.instrument(asked_for).await {
             Ok(read) => Ok(read),

@@ -240,7 +240,8 @@ pub struct RecordStream<T> {
     /// The length of the record at the front of `wire`, once known.
     next_len: Option<usize>,
     /// One data record opened while the peer's end was watched for
-    /// ([`Self::poll_peer_end`]). Its shape is admitted when it is read.
+    /// ([`Self::poll_peer_end`]). Finding it answers [`PeerEnd::Ahead`] and
+    /// the watch stops; the record's shape is admitted when it is read.
     ahead: Option<(ClassId, Zeroizing<Vec<u8>>)>,
     /// An opened payload not yet read, from `plain_pos`.
     plain: Zeroizing<Vec<u8>>,
@@ -270,6 +271,19 @@ pub struct RecordStream<T> {
     write_wait_for: Duration,
     #[cfg(test)]
     counters: Arc<std::sync::Mutex<Counters>>,
+}
+
+/// What watching for the peer's end found, without reading a request.
+///
+/// [`Poll::Pending`] from [`RecordStream::poll_peer_end`] is only "the
+/// socket will wake this task". Both of these are ready answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerEnd {
+    /// The close record, or the transport's end.
+    Ended,
+    /// One data record is ahead. The watch stops; the next read takes the
+    /// record, and an end behind it.
+    Ahead,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
@@ -404,48 +418,58 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         self.io
     }
 
-    /// Whether the peer has ended the session, asked without reading from
-    /// it: ready once the peer's close record or the transport's end has
-    /// arrived, and an error when the stream has failed. The daemon asks
-    /// while it answers a call that ends with its caller.
+    /// Whether the peer has ended the session, asked without reading a
+    /// request from it. The daemon asks while it answers a call that ends
+    /// with its caller.
     ///
-    /// It looks at most one record ahead. A data record the peer sent early
-    /// is kept for the next read, its shape not yet admitted, so the claim
-    /// the running call reads is still its own message's
-    /// ([`InboundShape::message_is_submission`]); an end behind that record
-    /// is then seen by the read that follows it. The wallet's side sends
-    /// nothing while it waits: its padding belongs to a submission, and its
-    /// next message follows the answer. No idle and no stall runs:
-    /// the peer owes nothing while it waits for an answer.
+    /// [`Poll::Pending`] means the socket will wake this task: no record is
+    /// buffered yet. A finished watch is [`Poll::Ready`]:
+    ///
+    /// - [`PeerEnd::Ended`] — the close record, or the transport's end;
+    /// - [`PeerEnd::Ahead`] — one data record is held for the next read, and
+    ///   the watch stops. Its shape is not admitted, so the claim the
+    ///   running call reads is still its own message's
+    ///   ([`InboundShape::message_is_submission`]). An end behind that
+    ///   record is the next read's. The wallet sends nothing while it
+    ///   waits: its padding belongs to a submission, and its next message
+    ///   follows the answer.
+    ///
+    /// No idle and no stall runs. The peer owes nothing while it waits for
+    /// an answer.
     ///
     /// # Errors
     ///
     /// The transport's, or a record that does not open. The stream is then
     /// over, as after any error.
-    pub fn poll_peer_end(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    pub fn poll_peer_end(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<PeerEnd>> {
         let ended = self.peer_end_step(cx);
         self.guard(ended)
     }
 
-    fn peer_end_step(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn peer_end_step(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<PeerEnd>> {
         if let Some(error) = self.poisoned_error() {
             return Poll::Ready(Err(error));
         }
+        // Ready, not pending: the socket is not being watched. A later
+        // close stays buffered until the record ahead is read.
+        if self.ahead.is_some() {
+            return Poll::Ready(Ok(PeerEnd::Ahead));
+        }
         while !self.peer_closed && !self.eof {
-            if self.ahead.is_some() {
-                return Poll::Pending;
-            }
             match self.open_buffered()? {
                 // The close, where a sender may close. Anywhere else the
                 // shape refuses it, as a read would.
                 Some((CLOSE_CLASS, payload)) if payload.is_empty() => {
                     self.peer_closed = self.admit_shape(CLOSE_CLASS, 0)?;
                 }
-                Some(early) => self.ahead = Some(early),
+                Some(early) => {
+                    self.ahead = Some(early);
+                    return Poll::Ready(Ok(PeerEnd::Ahead));
+                }
                 None => ready!(self.poll_fill(cx))?,
             }
         }
-        Poll::Ready(Ok(()))
+        Poll::Ready(Ok(PeerEnd::Ended))
     }
 
     /// The switch that arms this stream's next unclassified message.

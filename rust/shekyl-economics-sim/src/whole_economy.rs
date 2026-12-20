@@ -741,6 +741,9 @@ impl FoldProbe for EconomyProbe<'_> {
         #[cfg(test)]
         if let Some(history) = &mut self.closure_history {
             history.observe(seen.block, seen.closed_shards);
+            if (seen.block + 1).is_multiple_of(self.blocks_per_year) {
+                history.price((seen.block + 1) / self.blocks_per_year, seen, self.params);
+            }
         }
         let priced = seen.priced;
         let params = self.params;

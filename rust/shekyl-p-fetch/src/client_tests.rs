@@ -1083,6 +1083,16 @@ async fn every_fetch_reports_the_time_of_each_step_it_reached() {
     assert!(times.head >= Some(fast().head), "{times:?}");
     assert_eq!(times.body, None);
 
+    // A head that is refused: no body was read, so none is timed.
+    let (out, times) = timed(Script::Respond(head_only(
+        "HTTP/1.1 500 Oops",
+        "content-type: application/octet-stream\r\ncontent-length: 0",
+    )))
+    .await;
+    assert!(matches!(malformed(out), Malformed::Status(500)));
+    assert!(times.head.is_some(), "{times:?}");
+    assert_eq!(times.body, None);
+
     // The whole body, and no close: the wait for it is the body's.
     let (out, times) = timed(Script::RespondHoldOpen(signed_response(&keys, &header()))).await;
     stall(out);

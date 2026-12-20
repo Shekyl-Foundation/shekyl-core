@@ -376,6 +376,9 @@ impl Drop for StartedMiner {
 /// and the wait ends when it becomes so: no miner can move the tip without
 /// a job. A posted job, and a withdrawal the next pass replaces, is waited
 /// out, before the wait as during it ([`MiningFacts::withdrawn`]).
+/// The wait also ends when `watch` is stopped, which a listener does as
+/// the node stops: the miner this call started is stopped, and the answer
+/// is `mine.stopping`.
 ///
 /// # Errors
 ///
@@ -393,7 +396,7 @@ pub async fn dev_block_generate(
     chain: &dyn ChainFacts,
     _armed: Armed,
     request: block::GenerateCount,
-    stopping: impl std::future::Future<Output = ()> + Send,
+    watch: &crate::hangup::CallWatch,
 ) -> Result<block::Generated, RpcError> {
     let count = request.count.0;
     if count == 0 {
@@ -445,7 +448,7 @@ pub async fn dev_block_generate(
             Ok(why) => RpcError::new(ErrorClass::NotReady, why),
             Err(fault) => RpcError::from(fault),
         }),
-        () = stopping => Err(RpcError::new(
+        () = watch.stopping() => Err(RpcError::new(
             ErrorClass::NotReady,
             Diagnostic::new(
                 codes::STOPPING,
@@ -523,6 +526,7 @@ pub async fn dev_chain_pop(
 mod tests {
     use super::*;
     use crate::handles::Handles;
+    use crate::hangup::CallWatch;
     use shekyl_rpc_types::method::{admit_armed, Row};
     use shekyl_rpc_types::wire;
 
@@ -645,9 +649,9 @@ mod tests {
         }
     }
 
-    /// The node is not stopping.
-    async fn never() {
-        std::future::pending().await
+    /// A watch the listener has not stopped.
+    fn quiet() -> CallWatch {
+        CallWatch::default()
     }
 
     struct Reached;
@@ -722,9 +726,10 @@ mod tests {
     #[tokio::test]
     async fn generateblocks_waits_out_a_reason_that_clears_itself() {
         let mining: MiningHandle = std::sync::Arc::new(Starting::new());
-        let generated = dev_block_generate(&mining, &Reached, &Genesis, armed(), count(1), never())
-            .await
-            .expect("waited out, not refused");
+        let generated =
+            dev_block_generate(&mining, &Reached, &Genesis, armed(), count(1), &quiet())
+                .await
+                .expect("waited out, not refused");
         // The double's chain holds genesis alone, so the tip is 0.
         assert_eq!(generated.height, Height(0));
     }
@@ -878,16 +883,28 @@ mod tests {
     #[tokio::test]
     async fn generateblocks_reads_the_chain_when_a_withdrawal_wins_the_race() {
         let mining: MiningHandle = std::sync::Arc::new(WithdrawnAtOnce);
-        let generated =
-            dev_block_generate(&mining, &Unwoken, &Grows::to(2), armed(), count(1), never())
-                .await
-                .expect("the block connected");
+        let generated = dev_block_generate(
+            &mining,
+            &Unwoken,
+            &Grows::to(2),
+            armed(),
+            count(1),
+            &quiet(),
+        )
+        .await
+        .expect("the block connected");
         assert_eq!(generated.height, Height(1), "the new tip, an ordinal");
         assert_eq!(generated.hash.len(), 1);
-        let refused =
-            dev_block_generate(&mining, &Unwoken, &Grows::to(1), armed(), count(1), never())
-                .await
-                .expect_err("no block connected");
+        let refused = dev_block_generate(
+            &mining,
+            &Unwoken,
+            &Grows::to(1),
+            armed(),
+            count(1),
+            &quiet(),
+        )
+        .await
+        .expect_err("no block connected");
         assert_eq!(refused.class, ErrorClass::NotReady);
     }
 
@@ -899,16 +916,11 @@ mod tests {
     async fn a_stopping_node_ends_the_wait_for_a_height() {
         let starting = std::sync::Arc::new(Starting::new());
         let mining: MiningHandle = starting.clone();
+        let watch = CallWatch::default();
+        watch.stop();
         let refused = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            dev_block_generate(
-                &mining,
-                &Unwoken,
-                &Genesis,
-                armed(),
-                count(3),
-                std::future::ready(()),
-            ),
+            dev_block_generate(&mining, &Unwoken, &Genesis, armed(), count(3), &watch),
         )
         .await
         .expect("the stop ends the wait")
@@ -1007,7 +1019,7 @@ mod tests {
             connected: CHAIN_ONCE_CONNECTED,
             stopped: std::sync::atomic::AtomicBool::new(false),
         });
-        let generated = dev_block_generate(&mining, &Unwoken, &chain, armed(), count(1), never())
+        let generated = dev_block_generate(&mining, &Unwoken, &chain, armed(), count(1), &quiet())
             .await
             .expect("the delivered block connected before the verdict");
         assert_eq!(generated.height, Height(1), "the new tip, an ordinal");
@@ -1024,7 +1036,7 @@ mod tests {
     async fn generateblocks_starts_its_miner_until_the_target() {
         let starting = std::sync::Arc::new(Starting::new());
         let mining: MiningHandle = starting.clone();
-        dev_block_generate(&mining, &Reached, &Genesis, armed(), count(3), never())
+        dev_block_generate(&mining, &Reached, &Genesis, armed(), count(3), &quiet())
             .await
             .expect("generated");
         assert_eq!(
@@ -1106,9 +1118,10 @@ mod tests {
     #[tokio::test]
     async fn generateblocks_refuses_a_miner_bound_short_of_the_target() {
         let mining: MiningHandle = std::sync::Arc::new(ShortOfTarget);
-        let refused = dev_block_generate(&mining, &Unreached, &Genesis, armed(), count(1), never())
-            .await
-            .expect_err("a miner that cannot reach the target is refused");
+        let refused =
+            dev_block_generate(&mining, &Unreached, &Genesis, armed(), count(1), &quiet())
+                .await
+                .expect_err("a miner that cannot reach the target is refused");
         assert_eq!(refused.class, ErrorClass::RefusedByMethod);
         assert_eq!(refused.diagnostic.code, codes::BOUND_SHORT);
     }
@@ -1188,7 +1201,7 @@ mod tests {
         let call = tokio::spawn({
             let mining = std::sync::Arc::clone(&mining);
             async move {
-                dev_block_generate(&mining, &Reached, &Genesis, armed(), count(1), never()).await
+                dev_block_generate(&mining, &Reached, &Genesis, armed(), count(1), &quiet()).await
             }
         });
         let entered_wait = std::sync::Arc::clone(&entered);
@@ -1316,9 +1329,10 @@ mod tests {
     #[tokio::test]
     async fn a_zero_count_is_refused_before_anything_is_read() {
         let mining: MiningHandle = std::sync::Arc::new(Starting::new());
-        let refused = dev_block_generate(&mining, &Unreached, &Genesis, armed(), count(0), never())
-            .await
-            .expect_err("a zero count");
+        let refused =
+            dev_block_generate(&mining, &Unreached, &Genesis, armed(), count(0), &quiet())
+                .await
+                .expect_err("a zero count");
         assert_eq!(refused.class, ErrorClass::BadParams);
         assert_eq!(refused.diagnostic.code, codes::COUNT_ZERO);
     }

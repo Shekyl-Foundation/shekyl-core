@@ -23,6 +23,8 @@ const TABLE: &str = "eup3_purse.json";
 #[derive(Serialize, Deserialize)]
 struct PurseRow {
     year: u64,
+    standard_rate_atomic: u64,
+    spend_layers: u8,
     emission_skl_per_epoch: f64,
     fee_pool_skl_per_epoch: f64,
     penalty_skl_per_epoch: f64,
@@ -84,6 +86,7 @@ fn reward_close(snapshot: u64, schedule: SettlementSchedule) -> u64 {
 /// At payout height H, age is at least k epochs if the shard closed by
 /// H − k × epoch_blocks. Count only shards in the frozen year-end archive.
 pub(super) struct ClosureHistory {
+    pricing: BTreeMap<u64, (u64, u8)>,
     pending: Vec<u64>,
     closed: BTreeMap<u64, u64>,
 }
@@ -103,9 +106,27 @@ impl ClosureHistory {
         pending.sort_unstable_by(|a, b| b.cmp(a));
         pending.dedup();
         Self {
+            pricing: BTreeMap::new(),
             pending,
             closed: BTreeMap::new(),
         }
+    }
+
+    pub(super) fn price(&mut self, year: u64, seen: &BlockSeen<'_, '_>, params: &SimParams) {
+        if !YEARS.contains(&year) {
+            return;
+        }
+        let at = &seen.priced.fee_point;
+        let rate = params.fee.standard_rate(at);
+        let layers = crate::calibration::spend_layers(crate::calibration::tree_depth_for_leaves(
+            at.chain_leaves,
+        ));
+        let tx = &seen.priced.tx;
+        assert_eq!(at.relay.quantize(tx.weight, rate), Some(tx.fee_atomic));
+        assert!(self
+            .pricing
+            .insert(year, (rate, layers.as_proof().get()))
+            .is_none());
     }
 
     pub(super) fn observe(&mut self, height: u64, closed: u64) {
@@ -180,6 +201,8 @@ fn series(base: &SimParams, place: &Place, economy: Economy, share: &str) -> Ser
             let year_end = y.year * params.blocks_per_year() - 1;
             snapshots.push(PurseRow {
                 year: y.year,
+                standard_rate_atomic: history.pricing[&y.year].0,
+                spend_layers: history.pricing[&y.year].1,
                 emission_skl_per_epoch: epoch * y.staker_emission,
                 fee_pool_skl_per_epoch: epoch * y.staker_pool,
                 penalty_skl_per_epoch: epoch * y.staker_penalty,
@@ -302,12 +325,14 @@ fn first_production_year_matches_block_payments_and_circulating_supply() {
         income: [u128; 3],
         closed: u64,
         by_age: Vec<u64>,
+        last_spend: Option<(u64, u64, u64)>,
         end_height: u64,
         epoch_blocks: u64,
     }
     impl FoldProbe for Ledger {
         fn seen(&mut self, block: &BlockSeen<'_, '_>) {
             let p = block.priced;
+            self.last_spend = Some((p.fee_point.chain_leaves, p.tx.weight, p.tx.fee_atomic));
             let age = (self.end_height - block.block) / self.epoch_blocks;
             self.by_age[usize::try_from(age).unwrap()] += block.closed_shards - self.closed;
             self.closed = block.closed_shards;
@@ -354,6 +379,14 @@ fn first_production_year_matches_block_payments_and_circulating_supply() {
     };
     let years = a1_year_aggs_probed(&params, &scenario, &mut ledger);
     assert_eq!(years.len(), 1);
+    let (leaves, weight, fee) = ledger.last_spend.unwrap();
+    let layers =
+        crate::calibration::spend_layers(crate::calibration::tree_depth_for_leaves(leaves));
+    assert_eq!(row.spend_layers, layers.as_proof().get());
+    assert_eq!(
+        params.relay().quantize(weight, row.standard_rate_atomic),
+        Some(fee)
+    );
     assert_eq!(row.closed_shards_in_year, years[0].n);
     let mut older = 0;
     for (count, &reported) in ledger
@@ -422,6 +455,13 @@ fn committed_purse_covers_every_arm_and_conserves_the_byte_partition() {
                 );
                 let mut previous = None;
                 for y in &s.snapshots {
+                    assert!(y.standard_rate_atomic > 0);
+                    assert_eq!(
+                        crate::calibration::spend_layers(y.spend_layers)
+                            .as_proof()
+                            .get(),
+                        y.spend_layers
+                    );
                     assert_eq!(y.bytes_by_age.iter().sum::<u64>(), y.archival_bytes);
                     assert_eq!(y.closed_shards, closed_shards(y.archival_bytes));
                     assert_eq!(y.closed_shards_by_age, band_counts(y.bytes_by_age));
