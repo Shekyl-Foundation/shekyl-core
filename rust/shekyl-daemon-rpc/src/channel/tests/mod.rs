@@ -1013,6 +1013,7 @@ fn following_a_damaged_stores_refusal_starts_a_service_again() {
 }
 
 mod handshake_close;
+mod handshake_log;
 mod hangup;
 mod pool;
 mod shard_show;
