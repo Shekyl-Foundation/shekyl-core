@@ -239,6 +239,8 @@ pub const SNAPSHOT_KEY_TREES: &[&str] = &[
     "rust/shekyl-socks/src",
     "rust/shekyl-store-codec/Cargo.toml",
     "rust/shekyl-store-codec/src",
+    "rust/shekyl-store-image/Cargo.toml",
+    "rust/shekyl-store-image/src",
     "rust/shekyl-thread-ledger/Cargo.toml",
     "rust/shekyl-thread-ledger/src",
     "rust/shekyl-thread-priority/Cargo.toml",
