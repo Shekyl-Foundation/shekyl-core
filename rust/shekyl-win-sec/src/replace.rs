@@ -219,10 +219,19 @@ pub enum Unconfirmed {
 /// wait, so it is never the one given up on.
 fn waiting<T>(
     deadline: Instant,
+    step: impl FnMut() -> Result<T, Fault>,
+) -> Result<T, ReplaceError> {
+    waiting_by(Instant::now, deadline, step)
+}
+
+/// [`waiting`], by the clock `now`.
+fn waiting_by<T>(
+    now: impl Fn() -> Instant,
+    deadline: Instant,
     mut step: impl FnMut() -> Result<T, Fault>,
 ) -> Result<T, ReplaceError> {
     loop {
-        let last = Instant::now() >= deadline;
+        let last = now() >= deadline;
         match step() {
             Ok(value) => return Ok(value),
             Err(Fault::Held(_)) if !last => std::thread::sleep(POLL),
@@ -843,24 +852,36 @@ mod tests {
     /// answer is `HeldOpen`, the file never asked for again.
     #[test]
     fn a_slow_attempt_is_not_the_one_given_up_on() {
-        let wait = Duration::from_millis(50);
+        // The test's own clock, which only an attempt moves.
+        let clock = std::cell::Cell::new(Instant::now());
+        let wait = Duration::from_secs(2);
+        let slow = || clock.set(clock.get() + wait * 2);
+
         let mut attempts = 0;
-        let landed = waiting(Instant::now() + wait, || {
-            attempts += 1;
-            if attempts == 1 {
-                std::thread::sleep(wait * 2);
-                return Err(Fault::Held(Held::Live));
-            }
-            Ok(attempts)
-        });
+        let landed = waiting_by(
+            || clock.get(),
+            clock.get() + wait,
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    slow();
+                    return Err(Fault::Held(Held::Live));
+                }
+                Ok(attempts)
+            },
+        );
         assert!(matches!(landed, Ok(2)), "{landed:?}");
 
         let mut attempts = 0;
-        let refused = waiting(Instant::now() + wait, || {
-            attempts += 1;
-            std::thread::sleep(wait * 2);
-            Err::<(), _>(Fault::Held(Held::Live))
-        });
+        let refused = waiting_by(
+            || clock.get(),
+            clock.get() + wait,
+            || {
+                attempts += 1;
+                slow();
+                Err::<(), _>(Fault::Held(Held::Live))
+            },
+        );
         assert!(
             matches!(refused, Err(ReplaceError::HeldOpen(Held::Live))),
             "{refused:?}"
