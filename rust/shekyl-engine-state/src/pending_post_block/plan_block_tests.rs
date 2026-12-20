@@ -370,7 +370,7 @@ fn a_plan_takes_one_gap_per_stop_it_awaited() {
     assert!(!block.start_entry_gap(&persona, gap_end));
 }
 
-/// A v20 block round-trips with a plan, a plan waiting for its funding, a
+/// A v21 block round-trips with a plan, a plan waiting for its funding, a
 /// post, an ended plan and an ended plan still waiting for its funding, and
 /// a plan's gap after another's stop.
 #[test]

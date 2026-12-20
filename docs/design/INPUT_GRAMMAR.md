@@ -862,7 +862,7 @@ No new name: the codes keep their names, and the shard codes are no longer `get_
 
 ### 16.9 The wallet RPC's market stake
 
-A market stake says what it commits to in one of three ways, and a client shows the terms before it is made (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10, SL-D16). Wallet RPC 0.45.0. Its names are glossary paths, as the daemon's are (IG-Q126).
+A market stake says what it commits to in one of three ways, and a client shows the terms before it is made (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10, SL-D16). Wallet RPC 0.46.0. Its names are glossary paths, as the daemon's are (IG-Q126).
 
 | Method | Field or parameter | Change | Notes |
 |---|---|---|---|
