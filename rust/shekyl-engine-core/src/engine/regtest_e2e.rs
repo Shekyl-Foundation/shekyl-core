@@ -5124,11 +5124,18 @@ enum FixtureStake {
     Stake,
     /// A **market** bond (`ShardSetCompact`), the shape the emission-claim e2e
     /// earns from, asked for one of the three ways a user can
-    /// (`MARKET_STAKE_ENTRY.md` SL-D10) through the same production entry.
-    /// `holdings` is what the request must come to: with one priced shard on
-    /// the chain, every way in comes to it. A funding already on the chain
-    /// ([`PersonaFunding::OnChain`]) has nothing to ask for, and its stake is
-    /// composed from the entry's own steps over `holdings`.
+    /// (`MARKET_STAKE_ENTRY.md` SL-D10). `holdings` is what the request must
+    /// come to: with one priced shard on the chain, every way comes to it, and
+    /// an amount comes to every priced shard it covers.
+    ///
+    /// [`Engine::stake_entry`] does not branch on the way. It calls
+    /// [`Engine::prepare_stake`], and that call is where the way is read.
+    /// The live walks drive the entry with a named list and with storage.
+    /// A funding already on the chain ([`PersonaFunding::OnChain`]) cannot
+    /// take the entry: the entry would build a second funding, so that
+    /// fixture calls `prepare_stake` itself. The body-fill walk is that
+    /// fixture and asks by amount, which runs the amount's choice against
+    /// the live node's coverage.
     Market {
         way: MarketWay,
         holdings: shekyl_archival_retention::HoldingsDescriptor,

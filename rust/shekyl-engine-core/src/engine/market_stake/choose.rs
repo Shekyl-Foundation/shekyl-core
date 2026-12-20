@@ -55,7 +55,7 @@ pub(crate) struct ChosenStake {
     pub(crate) holdings: HoldingsDescriptor,
     /// What the set needs.
     pub(crate) requirement: StakeRequirement,
-    /// What the persona is funded with, before the cover.
+    /// What the persona is funded with, before the padding.
     pub(crate) amount: AtomicUnits,
     /// The first count the join is admissible at, when a named shard is not
     /// priced yet. `None`: it is admissible now.
@@ -76,12 +76,14 @@ impl std::fmt::Debug for ChosenStake {
 /// - **A list** is used as given. Every shard must be final; one that is final
 ///   and not yet priced is taken, and the plan waits for its price (SL-D17).
 /// - **Storage** takes as many drawn shards as it holds.
-/// - **An amount** takes the most drawn shards it covers, and what is left
-///   over, less than another shard costs, stays with the persona as fee
-///   money. When the shards run out first, only what the set needs is funded:
-///   a bond is collateral, not a place to park the rest (SL-D10).
+/// - **An amount** draws priced shards until the next one does not fit, the
+///   pool is empty, or the set is full. What is left over, less than another
+///   shard costs, stays with the persona as fee money. When the shards run
+///   out first, only what the set needs is funded: a bond is collateral, not
+///   a place to park the rest (SL-D10). The requirement only grows as a shard
+///   is added, so the first shard that does not fit ends the set.
 ///
-/// The draw is [`draw_shards`], from priced rows only. A set never exceeds
+/// The draw is [`ScarcityDraw`], from priced rows only. A set never exceeds
 /// [`MAX_HOLDINGS_SHARDS`].
 ///
 /// Consensus also asks a joining set to earn at least one thousandth of a
@@ -105,24 +107,19 @@ pub(crate) fn choose<R: GapRng + ?Sized>(
     let (rows, offered) = match choice {
         ShardChoice::Named { shard_ids, amount } => (named_rows(shard_ids, coverage)?, *amount),
         ShardChoice::Storage { bytes } => {
-            let shards = bytes / SHARD_LENGTH.to_raw();
-            if shards == 0 {
+            let shard_count = bytes / SHARD_LENGTH.to_raw();
+            if shard_count == 0 {
                 return Err(InvalidShardChoice::StorageBelowOneShard {
                     offered: *bytes,
                     shard_bytes: SHARD_LENGTH.to_raw(),
                 }
                 .into());
             }
-            let shards = usize::try_from(shards).unwrap_or(MAX_HOLDINGS_SHARDS);
-            (draw_shards(coverage, clock, shards, rng)?, None)
+            let shard_count = usize::try_from(shard_count).unwrap_or(MAX_HOLDINGS_SHARDS);
+            let mut draw = ScarcityDraw::open(coverage, clock)?;
+            (draw.draw_up_to(shard_count, rng), None)
         }
-        ShardChoice::Amount(amount) => {
-            let mut drawn = draw_shards(coverage, clock, MAX_HOLDINGS_SHARDS, rng)?;
-            let covered = most_covered(&drawn, *amount, &price)?;
-            let ran_out = covered == drawn.len();
-            drawn.truncate(covered);
-            (drawn, (!ran_out).then_some(*amount))
-        }
+        ShardChoice::Amount(amount) => funded_by_amount(coverage, clock, *amount, &price, rng)?,
     };
     let holdings = holdings_of(&rows);
     let requirement = price(&holdings)?;
@@ -186,53 +183,128 @@ fn named_rows(shard_ids: &[u64], coverage: &ShardCoverage) -> Result<Vec<Coverag
         .collect()
 }
 
-/// Draw up to `limit` priced rows at random, each in proportion to its join
-/// scarcity, without replacement (SL-D9, SL-D17).
+/// Priced rows, drawn without replacement in proportion to join scarcity
+/// (SL-D9, SL-D17).
 ///
 /// Never the top of the list: every wallet in the same window would pick the
-/// same shards, and a bond's set would show when it was chosen. The weight is
-/// the node's `scarcity` for one more holder; at least one, so a priced shard
-/// can always be drawn, and capped so the weights always sum within `u64`.
-///
-/// # Errors
-///
-/// [`StakeError::NothingToBond`] when no row is priced: the one way a draw
-/// finds nothing (SL-D16).
-fn draw_shards<R: GapRng + ?Sized>(
-    coverage: &ShardCoverage,
-    clock: AdmissionClock,
-    limit: usize,
-    rng: &mut R,
-) -> Result<Vec<CoverageRow>, StakeError> {
-    let mut pool: Vec<CoverageRow> = coverage
-        .shards
-        .iter()
-        .filter(|row| row.priced)
-        .copied()
-        .collect();
-    let Some(heaviest) = u64::MAX.checked_div(pool.len() as u64) else {
-        return Err(nothing_to_bond(coverage, clock).into());
-    };
-    let weight = |row: &CoverageRow| row.scarcity.clamp(1, heaviest);
-    let mut total: u64 = pool.iter().map(weight).sum();
-    let mut drawn = Vec::new();
-    while drawn.len() < limit.min(MAX_HOLDINGS_SHARDS) && !pool.is_empty() {
-        let mut at = bounded_uniform(rng, total - 1);
-        let picked = pool
+/// same shards, and a bond's set would show when it was chosen. Each weight is
+/// the node's `scarcity` for one more holder, at least one so a priced shard
+/// can always be drawn, and capped once for the whole pool so the weights
+/// always sum within `u64`. The cap stays the opening one: loosening it as
+/// the pool shrinks would reweight the rows still in it.
+struct ScarcityDraw {
+    /// Priced rows not yet drawn.
+    rows: Vec<CoverageRow>,
+    /// The largest weight one row may carry.
+    weight_cap: u64,
+}
+
+impl ScarcityDraw {
+    /// The priced rows of `coverage`.
+    ///
+    /// # Errors
+    ///
+    /// [`StakeError::NothingToBond`] when no row is priced: the one way a draw
+    /// finds nothing (SL-D16).
+    fn open(coverage: &ShardCoverage, clock: AdmissionClock) -> Result<Self, StakeError> {
+        let rows: Vec<CoverageRow> = coverage
+            .shards
             .iter()
-            .position(|row| match at.checked_sub(weight(row)) {
+            .filter(|row| row.priced)
+            .copied()
+            .collect();
+        if rows.is_empty() {
+            return Err(nothing_to_bond(coverage, clock).into());
+        }
+        // `rows` is non-empty, so the divisor is at least one.
+        let count = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+        Ok(Self {
+            rows,
+            weight_cap: u64::MAX / count,
+        })
+    }
+
+    fn weight(&self, row: &CoverageRow) -> u64 {
+        row.scarcity.clamp(1, self.weight_cap)
+    }
+
+    /// One row, removed from the pool. `None` when the pool is empty.
+    fn draw_one<R: GapRng + ?Sized>(&mut self, rng: &mut R) -> Option<CoverageRow> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        // Each weight is at least one and at most `weight_cap`, and no more
+        // rows remain than the pool opened with, so the sum fits in `u64`.
+        let total: u64 = self.rows.iter().map(|row| self.weight(row)).sum();
+        let mut ticket = bounded_uniform(rng, total - 1);
+        let picked = self
+            .rows
+            .iter()
+            .position(|row| match ticket.checked_sub(self.weight(row)) {
                 Some(rest) => {
-                    at = rest;
+                    ticket = rest;
                     false
                 }
                 None => true,
             })
             .expect("the draw is below the pool's total weight");
-        let row = pool.swap_remove(picked);
-        total -= weight(&row);
-        drawn.push(row);
+        Some(self.rows.swap_remove(picked))
     }
-    Ok(drawn)
+
+    /// Up to `limit` rows, and never more than one bond holds.
+    fn draw_up_to<R: GapRng + ?Sized>(&mut self, limit: usize, rng: &mut R) -> Vec<CoverageRow> {
+        let cap = limit.min(MAX_HOLDINGS_SHARDS);
+        let mut drawn = Vec::new();
+        while drawn.len() < cap {
+            let Some(row) = self.draw_one(rng) else {
+                break;
+            };
+            drawn.push(row);
+        }
+        drawn
+    }
+}
+
+/// The shards `amount` covers, drawn until the next one does not fit.
+///
+/// The offer is returned beside the rows only when a further shard was drawn
+/// and did not fit: the remainder stays with the persona. When the pool or
+/// the cap runs out first, the offer is `None` and the caller funds exactly
+/// what the set needs.
+///
+/// # Errors
+///
+/// [`StakeError::NothingToBond`] when nothing is priced, and
+/// [`StakeError::AmountCannotBond`] when the first shard already costs more
+/// than `amount`.
+fn funded_by_amount<R: GapRng + ?Sized>(
+    coverage: &ShardCoverage,
+    clock: AdmissionClock,
+    amount: AtomicUnits,
+    price: &impl Fn(&HoldingsDescriptor) -> Result<StakeRequirement, StakeError>,
+    rng: &mut R,
+) -> Result<(Vec<CoverageRow>, Option<AtomicUnits>), StakeError> {
+    let mut draw = ScarcityDraw::open(coverage, clock)?;
+    let mut rows = Vec::new();
+    let mut unaffordable_further_shard = false;
+    while rows.len() < MAX_HOLDINGS_SHARDS {
+        let Some(next) = draw.draw_one(rng) else {
+            break;
+        };
+        rows.push(next);
+        let needed = price(&holdings_of(&rows))?;
+        if needed.total() > amount {
+            // The shard that did not fit was just pushed, so popping leaves
+            // either the prefix that fits or nothing.
+            if rows.pop().is_none() || rows.is_empty() {
+                return Err(cannot_bond(amount, &needed));
+            }
+            unaffordable_further_shard = true;
+            break;
+        }
+    }
+    let offered = unaffordable_further_shard.then_some(amount);
+    Ok((rows, offered))
 }
 
 /// Which of SL-D16's three states the chain is in when no row is priced.
@@ -253,29 +325,6 @@ fn nothing_to_bond(coverage: &ShardCoverage, clock: AdmissionClock) -> NothingTo
         .map_or(NothingToBond::NoneClosed, |final_at| {
             NothingToBond::NoneFinal { final_at }
         })
-}
-
-/// The longest prefix of `drawn` that `amount` covers. The requirement only
-/// grows with the set, so the prefix is found by halving.
-fn most_covered(
-    drawn: &[CoverageRow],
-    amount: AtomicUnits,
-    price: &impl Fn(&HoldingsDescriptor) -> Result<StakeRequirement, StakeError>,
-) -> Result<usize, StakeError> {
-    let one = price(&holdings_of(&drawn[..1]))?;
-    if amount < one.total() {
-        return Err(cannot_bond(amount, &one));
-    }
-    let (mut covered, mut beyond) = (1, drawn.len() + 1);
-    while beyond - covered > 1 {
-        let middle = covered + (beyond - covered) / 2;
-        if price(&holdings_of(&drawn[..middle]))?.total() <= amount {
-            covered = middle;
-        } else {
-            beyond = middle;
-        }
-    }
-    Ok(covered)
 }
 
 /// `rows` as the holdings a bond posts, ascending.

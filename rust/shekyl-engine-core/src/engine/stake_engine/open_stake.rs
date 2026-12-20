@@ -84,9 +84,9 @@ pub(crate) enum OpenStakePhase {
         wait: Option<GatherWait>,
     },
     /// Every shard is held. Funded with `amount` once the owner has agreed
-    /// to it, before the cover.
+    /// to it, before the padding.
     ReadyToFund {
-        /// What the stake would be funded with, before the cover.
+        /// What the stake would be funded with, before the padding.
         amount: AtomicUnits,
     },
 }

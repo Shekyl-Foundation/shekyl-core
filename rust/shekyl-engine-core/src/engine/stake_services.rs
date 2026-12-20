@@ -77,7 +77,7 @@ pub struct ShardProgress {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FundingTerms {
     /// The bond, its post's fee and the exit's fee at today's rate, before
-    /// the cover.
+    /// the padding.
     pub(crate) needed: AtomicUnits,
     /// The least fee of the send that funds the persona. It does not depend
     /// on the set.

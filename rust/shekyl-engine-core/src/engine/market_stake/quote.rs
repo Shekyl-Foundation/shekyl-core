@@ -11,6 +11,7 @@ use std::sync::Arc;
 use shekyl_archival_retention::{archival_params, HoldingsDescriptor, HoldingsKind, ShardSet};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::PlannedPosture;
+use shekyl_standoff::CoverBounds;
 use shekyl_types::archival::SHARD_LENGTH;
 use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_units::AtomicUnits;
@@ -55,11 +56,11 @@ pub struct StakeQuote {
     pub post_fee: AtomicUnits,
     /// The release's fee at today's rate, carried so the stake can end.
     pub release_fee: AtomicUnits,
-    /// What is sent to fund the stake, before the cover.
+    /// What is sent to fund the stake, before the padding.
     pub amount: AtomicUnits,
-    /// The least cover that can be added to [`Self::amount`].
+    /// The least padding that can be added to [`Self::amount`].
     pub padding_min: AtomicUnits,
-    /// The most cover that can be added to it.
+    /// The most padding that can be added to it.
     pub padding_max: AtomicUnits,
     /// The blocks, counted from the start of the last epoch served, before a
     /// release returns the bond.
@@ -86,24 +87,30 @@ impl std::fmt::Debug for StakeQuote {
 }
 
 impl StakeQuote {
-    pub(super) fn of(chosen: &ChosenStake) -> Self {
+    /// `clock` is the schedule that produced `chosen`. The cooldown and the
+    /// epoch length are that same schedule, not a second read of the latch.
+    pub(super) fn of(chosen: &ChosenStake, clock: AdmissionClock) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
-        let shards = shard_ids.len() as u64;
+        let shard_count = u64::try_from(shard_ids.len()).expect("a bond's shard count fits in u64");
         let params = archival_params();
-        let epoch_blocks = AdmissionClock::effective().schedule.blocks().get();
+        let epoch_blocks = clock.schedule.blocks().get();
+        let padding = padding_bounds();
         Self {
-            // A set holds at most `MAX_HOLDINGS_SHARDS` shards, so the
-            // product is far inside `u64`.
-            archival_size: shards.saturating_mul(SHARD_LENGTH.to_raw()),
+            archival_size: shard_count
+                .checked_mul(SHARD_LENGTH.to_raw())
+                .expect("shard count times shard length fits in u64"),
             complete_tree: chosen.holdings.kind == HoldingsKind::CompleteTree,
             shard_ids,
             bond_total: chosen.requirement.bond,
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
             amount: chosen.amount,
-            padding_min: PADDING_MIN,
-            padding_max: padding_max(),
-            cooldown_blocks: params.release_cooldown_epochs.saturating_mul(epoch_blocks),
+            padding_min: AtomicUnits::from_raw(padding.least),
+            padding_max: AtomicUnits::from_raw(padding.most),
+            cooldown_blocks: params
+                .release_cooldown_epochs
+                .checked_mul(epoch_blocks)
+                .expect("the cooldown in blocks fits in u64"),
             epoch_blocks,
             slash_failure_count: params.failure_window_m,
             slash_epoch_count: params.failure_window_n,
@@ -113,13 +120,11 @@ impl StakeQuote {
     }
 }
 
-/// The least padding `draw_cover_amount` adds.
-const PADDING_MIN: AtomicUnits = AtomicUnits::from_raw(1);
-
-/// The most padding `draw_cover_amount` adds: its range lies strictly inside
-/// one bond floor.
-fn padding_max() -> AtomicUnits {
-    AtomicUnits::from_raw(archival_params().bond_floor_atomic.saturating_sub(1))
+/// The padding a funding can draw: the two ends the quote shows, and the one
+/// the balance must cover.
+fn padding_bounds() -> CoverBounds {
+    CoverBounds::of_rung(archival_params().bond_floor_atomic)
+        .expect("the bond floor admits a cover strictly inside it")
 }
 
 /// The fee snapshot and the tree depth a stake is priced against, read once
@@ -148,7 +153,7 @@ impl StakePricer {
 /// Whether the owner may fund a stake of `agreed`.
 ///
 /// `agreed` must cover `needed`: the bond, its post and its exit, before the
-/// cover. The balance must cover `agreed`, the most padding the funding can
+/// padding. The balance must cover `agreed`, the most padding the funding can
 /// draw, and `funding_fee`. The request and the later confirmation both
 /// authorize here, so a short balance is refused while the owner is present.
 /// A stake saved on less would gather every shard and then end
@@ -168,7 +173,7 @@ pub(crate) fn authorize_stake_funding(
     // A sum past `u64` saturates, and no balance covers it.
     let required = agreed
         .to_raw()
-        .saturating_add(padding_max().to_raw())
+        .saturating_add(padding_bounds().most)
         .saturating_add(funding_fee.to_raw());
     if balance.to_raw() < required {
         return Err(StakeError::FundingBuild(SendError::InsufficientFunds {
@@ -185,12 +190,12 @@ pub(crate) struct PreparedStake {
     pub(crate) holdings: HoldingsDescriptor,
     /// The same obligation as the plan saves it.
     pub(crate) posture: PlannedPosture,
-    /// The stake, before the cover. At least [`Self::needed`].
+    /// The stake, before the padding. At least [`Self::needed`].
     pub(crate) amount: AtomicUnits,
-    /// What the set costs before the cover: the bond, its post and its exit.
+    /// What the set costs before the padding: the bond, its post and its exit.
     pub(crate) needed: AtomicUnits,
     /// The least fee of the send that funds the persona
-    /// ([`funding_send_fee`](crate::engine::p_lane_fee::funding_send_fee)).
+    /// ([`funding_send_fee`]).
     pub(crate) funding_fee: AtomicUnits,
     /// The first count the join is admissible at, when it waits for a price.
     pub(crate) admissible_from: Option<ChainCount>,
@@ -236,9 +241,10 @@ where
             (g.daemon().clone(), g.curve_tree.clone())
         };
         let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let clock = AdmissionClock::effective();
         let chosen =
-            Self::choose_shards(&daemon, &choice, |holdings| pricer.price(holdings)).await?;
-        Ok(StakeQuote::of(&chosen))
+            Self::choose_shards(&daemon, &choice, clock, |holdings| pricer.price(holdings)).await?;
+        Ok(StakeQuote::of(&chosen, clock))
     }
 
     /// What the saved stake of `amount` would commit the user to now, shown
@@ -254,16 +260,17 @@ where
             (g.daemon().clone(), g.curve_tree.clone())
         };
         let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let clock = AdmissionClock::effective();
         let mut quote = match posture {
             PlannedPosture::Market { shard_ids } => {
                 let named = ShardChoice::Named {
                     shard_ids,
                     amount: None,
                 };
-                StakeQuote::of(
-                    &Self::choose_shards(&daemon, &named, |holdings| pricer.price(holdings))
-                        .await?,
-                )
+                let chosen =
+                    Self::choose_shards(&daemon, &named, clock, |holdings| pricer.price(holdings))
+                        .await?;
+                StakeQuote::of(&chosen, clock)
             }
             PlannedPosture::SupportCompleteTree => {
                 let held = daemon
@@ -277,14 +284,17 @@ where
                 StakeQuote {
                     // What the whole set takes today; it grows with the chain.
                     archival_size: held.saturating_mul(SHARD_LENGTH.to_raw()),
-                    ..StakeQuote::of(&ChosenStake {
-                        amount: requirement.total(),
-                        holdings,
-                        requirement,
-                        // The complete tree is outside the reward market.
-                        profit: Some(AtomicUnits::ZERO),
-                        admissible_from: None,
-                    })
+                    ..StakeQuote::of(
+                        &ChosenStake {
+                            amount: requirement.total(),
+                            holdings,
+                            requirement,
+                            // The complete tree is outside the reward market.
+                            profit: Some(AtomicUnits::ZERO),
+                            admissible_from: None,
+                        },
+                        clock,
+                    )
                 }
             }
         };
@@ -319,7 +329,10 @@ where
             }
             StakeRequest::Market(choice) => {
                 let chosen =
-                    Self::choose_shards(daemon, &choice, |holdings| pricer.price(holdings)).await?;
+                    Self::choose_shards(daemon, &choice, AdmissionClock::effective(), |holdings| {
+                        pricer.price(holdings)
+                    })
+                    .await?;
                 Ok(PreparedStake {
                     posture: PlannedPosture::Market {
                         shard_ids: chosen.holdings.shard_ids.as_slice().to_vec(),
@@ -353,6 +366,7 @@ where
     async fn choose_shards(
         daemon: &D,
         choice: &ShardChoice,
+        clock: AdmissionClock,
         price: impl Fn(&HoldingsDescriptor) -> Result<StakeRequirement, StakeError>,
     ) -> Result<ChosenStake, StakeError> {
         let coverage = daemon
@@ -360,12 +374,6 @@ where
             .await
             .map_err(|e| coverage_unread(&e))?;
         probe_entropy()?;
-        choose(
-            choice,
-            &coverage,
-            AdmissionClock::effective(),
-            price,
-            &mut OsRngGapAdapter,
-        )
+        choose(choice, &coverage, clock, price, &mut OsRngGapAdapter)
     }
 }

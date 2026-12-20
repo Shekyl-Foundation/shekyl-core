@@ -856,7 +856,7 @@ or any staking command's name — for usage):
   first two the wallet picks the shards at random and favours the ones that
   most need holders.
   Each shows the storage, the bond, the fees, the rule for losing it and the
-  expected pay, and asks before anything is saved.
+  profit to expect, and asks before anything is saved.
   The wallet then collects everything the stake must keep, which can take a
   while, and `stake` shows how far it is. Once it has everything it sends
   the money, plus a randomized privacy amount that stays yours, to a new

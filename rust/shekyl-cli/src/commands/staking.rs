@@ -27,6 +27,8 @@ use shekyl_wallet_rpc::types::{
 use super::{format_amount, opt_amount, require_open};
 use crate::rpc_client::RpcSession;
 
+#[path = "staking_disclosure.rs"]
+mod staking_disclosure;
 #[path = "staking_lines.rs"]
 mod staking_lines;
 use staking_lines::{kind_word, print_staking_work};

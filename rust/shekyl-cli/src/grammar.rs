@@ -980,9 +980,12 @@ fn parse_stake_add(id: CommandId, args: &[&str]) -> ResolvedCommand {
         },
         ([], Some(raw)) => match shekyl_daemon_config::BYTES.parse_text(raw) {
             Ok(shekyl_options::Value::Bytes(bytes)) => StakeTarget::Storage(bytes),
-            _ => {
+            Err(fault) => {
+                return refused(&fault.at(catalog::ARCHIVAL_SIZE, shekyl_options::Source::Cli));
+            }
+            Ok(other) => {
                 return diag(format!(
-                    "{} expects a size such as 500GiB, got {raw:?}",
+                    "{} expects a size such as 500GiB, got {other:?}",
                     catalog::ARCHIVAL_SIZE
                 ))
             }
@@ -1830,6 +1833,21 @@ mod tests {
                     assert!(message.contains("config.value.conflict"), "{message}");
                     assert!(message.contains("`--archival-size`"), "{message}");
                     assert!(message.contains(beside), "{message}");
+                }
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        // A bad unit and a size below the byte kind's minimum keep the
+        // parser's own code (IG-11). Red edit: replace the fault with a
+        // usage line.
+        for (line, code) in [
+            ("stake add --archival-size 3MB", "config.value.unit"),
+            ("stake add --archival-size 0B", "config.value.range"),
+        ] {
+            match parse(line) {
+                ResolvedCommand::Diagnostic { message } => {
+                    assert!(message.contains(code), "{message}");
+                    assert!(message.contains("`--archival-size`"), "{message}");
                 }
                 other => panic!("{line}: {other:?}"),
             }

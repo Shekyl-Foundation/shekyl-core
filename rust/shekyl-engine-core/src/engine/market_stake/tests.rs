@@ -171,18 +171,21 @@ fn the_draw_follows_scarcity_over_priced_rows() {
 fn a_quote_tells_its_lengths_in_blocks() {
     let table = coverage(vec![priced(1, 1), priced(2, 1)], Vec::new());
     let stake = chosen(&named(&[1, 2]), &table).expect("final and priced");
-    let quote = StakeQuote::of(&stake);
+    let quote = StakeQuote::of(&stake, clock());
     let params = archival_params();
+    let cover = shekyl_standoff::CoverBounds::of_rung(params.bond_floor_atomic)
+        .expect("the bond floor admits a cover");
     assert_eq!(quote.archival_size, 2 * SHARD_LENGTH.to_raw());
     assert_eq!(quote.bond_total, stake.requirement.bond);
+    assert_eq!(quote.epoch_blocks, clock().schedule.blocks().get());
     assert_eq!(
-        quote.cooldown_blocks / quote.epoch_blocks,
-        params.release_cooldown_epochs
+        quote.cooldown_blocks,
+        params.release_cooldown_epochs * quote.epoch_blocks
     );
-    assert_eq!(quote.cooldown_blocks % quote.epoch_blocks, 0);
     assert!(quote.slash_failure_count <= quote.slash_epoch_count);
     assert_eq!(quote.slash_epoch_count, params.failure_window_n);
-    assert!(quote.padding_min < quote.padding_max);
+    assert_eq!(quote.padding_min.to_raw(), cover.least);
+    assert_eq!(quote.padding_max.to_raw(), cover.most);
 }
 
 /// The least fee of the funding send, at the same rate the price uses.
@@ -210,7 +213,8 @@ fn a_balance_must_cover_the_padding_and_the_fee() {
     let fee = send_fee();
     assert!(fee > AtomicUnits::ZERO);
     let agreed = stake.amount;
-    let required = agreed.to_raw() + StakeQuote::of(&stake).padding_max.to_raw() + fee.to_raw();
+    let required =
+        agreed.to_raw() + StakeQuote::of(&stake, clock()).padding_max.to_raw() + fee.to_raw();
     let funds = |raw| {
         authorize_stake_funding(
             agreed,
@@ -384,6 +388,37 @@ fn an_amount_takes_the_most_shards_it_covers() {
     let all = of(AtomicUnits::from_raw(cost_of(6).to_raw() * 10)).expect("covers every shard");
     assert_eq!(ids(&all).len(), 6);
     assert_eq!(all.amount, cost_of(6), "the rest of the offer is not sent");
+}
+
+/// An amount draws no further than its bonds could reach: each draw reads the
+/// node's whole table, which grows with the chain. Red edit: draw as many as a
+/// bond can hold and cut the list afterwards.
+#[test]
+fn an_amount_draws_only_as_far_as_it_reaches() {
+    struct Counted(Seeded, u64);
+    impl GapRng for Counted {
+        fn next_u64(&mut self) -> u64 {
+            self.1 += 1;
+            self.0.next_u64()
+        }
+    }
+    let table = coverage((0..200).map(|s| priced(s, 5)).collect(), Vec::new());
+    let mut rng = Counted(Seeded(7), 0);
+    let two = choose(
+        &ShardChoice::Amount(cost_of(2)),
+        &table,
+        clock(),
+        price,
+        &mut rng,
+    )
+    .expect("covers two");
+    assert_eq!(ids(&two).len(), 2);
+    assert_eq!(two.amount, cost_of(2));
+    assert!(
+        rng.1 < 10,
+        "two shards are found in a few draws, not {}",
+        rng.1
+    );
 }
 
 /// A shortfall names the amount offered and what the named set needs, not

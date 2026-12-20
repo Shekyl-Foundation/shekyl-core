@@ -3325,16 +3325,16 @@ impl From<StakeError> for WalletRpcError {
             // refusals answer the send path's codes (funds, fee, sync).
             E::FundingBuild(e) => e.into(),
             // Category-only on the wire: the overflow's Display carries the
-            // stake and its cover, which never leave the wallet's own log.
+            // stake and its padding, which never leave the wallet's own log.
             E::RngSourceFailed(e) => {
                 tracing::warn!(error = %e, "stake: entropy source unavailable");
                 WalletRpcError::InternalError(
-                    "entropy source unavailable for the cover draw".into(),
+                    "entropy source unavailable for the padding draw".into(),
                 )
             }
             e @ E::CoverOverflow { .. } => {
-                tracing::warn!(error = %e, "stake: cover arithmetic overflow");
-                WalletRpcError::InternalError("stake cover arithmetic overflow".into())
+                tracing::warn!(error = %e, "stake: padding arithmetic overflow");
+                WalletRpcError::InternalError("stake padding arithmetic overflow".into())
             }
             // A failed fee query: the build path's mapping, so the same
             // cause answers the same code — never the "fund and retry"
