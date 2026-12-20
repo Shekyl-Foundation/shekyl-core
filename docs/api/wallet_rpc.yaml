@@ -364,7 +364,7 @@
 #                            (WI-RPC-5); -29513..-29516 live on
 #                            `unstake` (-29517..-29522 and -29528 are
 #                            retired) and -29523..-29527, -29529 and
-#                            -29554 on `collect_unstaked` (PR-C; -29513 is
+#                            -29557 on `collect_unstaked` (PR-C; -29513 is
 #                            shared by the exit pair); -29530..-29533 are a staker's
 #                            open-time refusals; -29534..-29537, -29548
 #                            and -29549 live on
@@ -844,15 +844,16 @@ info:
   # unheld (the node had discarded it and nobody holds it); the next pass
   # asks again, as for failed. api_version stays 1.
   #
-  # 0.47.0 (0.45.0 is #1916's, 0.46.0 #1918's): an exit spends the persona's two coins and returns two
+  # 0.45.0: an exit spends the persona's two coins and returns two
   # (SL-D13), so collect_unstaked spends the whole of what the persona
   # holds in one pass and SWEPT.remainder is always "0".
-  # -29554 COLLECT_CLAIMS_OWED is new: a claim spends the same two coins, so
+  # -29557 COLLECT_CLAIMS_OWED is new (-29550 to -29556 are taken by the market
+  # stake's work): a claim spends the same two coins, so
   # the collection waits until the wallet has made the persona's last claims.
   # -29525 COLLECT_DUST_REMAINDER no longer waits for further value: nothing
   # more reaches an exited persona, so only a lower fee moves it. A coin
   # someone else sent to a persona is never collected. api_version stays 1.
-  version: 0.47.0
+  version: 0.45.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1308,7 +1309,7 @@ components:
         - -29547   # STAKE_FUNDING_REANCHORED
         - -29548   # SHARD_NOT_FINAL
         - -29549   # SHARD_NO_HOLDER
-        - -29554   # COLLECT_CLAIMS_OWED
+        - -29557   # COLLECT_CLAIMS_OWED
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2302,7 +2303,7 @@ components:
                                           there is nobody to fetch it from
                                           (the daemon's shard.unheld). data
                                           is {shard_id, detail}
-          -29554 COLLECT_CLAIMS_OWED      collect_unstaked: the exited
+          -29557 COLLECT_CLAIMS_OWED      collect_unstaked: the exited
                                           persona may still be owed a claim,
                                           and a claim spends the coins the
                                           collection would. The wallet makes

@@ -477,7 +477,7 @@ wallet_rpc_error_codes! {
     /// Collect: the exited persona may still be owed a claim, which spends
     /// the coins the collection would. The wallet claims, then returns the
     /// funds on its own.
-    CollectClaimsOwed = -29554 => "COLLECT_CLAIMS_OWED",
+    CollectClaimsOwed = -29557 => "COLLECT_CLAIMS_OWED",
     /// Collect: the remaining residue cannot fund the fee plus a payable
     /// amount (the 2-atomic-unit two-output split floor) — the named dust
     /// residual; it stays in the persona's pool.
@@ -1402,7 +1402,7 @@ pub enum WalletRpcError {
     /// `collect_unstaked` (`-29524`): not spendable yet — wait for maturity.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     CollectNotSpendableYet,
-    /// `collect_unstaked` (`-29554`): the last claims come first.
+    /// `collect_unstaked` (`-29557`): the last claims come first.
     #[error(
         "the last rewards are still being claimed — the wallet returns them \
          with the collateral once they confirm"
@@ -4188,7 +4188,7 @@ mod tests {
             (E::NotStaker.into(), -29513),
             (E::NoExitToCollect.into(), -29523),
             (E::NothingSpendableYet.into(), -29524),
-            (E::ClaimsOwed.into(), -29554),
+            (E::ClaimsOwed.into(), -29557),
             (E::DustRemainder.into(), -29525),
             (E::PassInFlight.into(), -29526),
             (E::InputRaced.into(), -29526),
