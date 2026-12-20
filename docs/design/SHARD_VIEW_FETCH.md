@@ -376,7 +376,7 @@ for the full ten minutes. With the dial and the head, one attempt can take
 
 **Default (proposed).**
 
-1. **One deadline for the whole attempt: 120 s**, from the start of the dial
+1. **One deadline for the whole attempt: 240 s**, from the start of the dial
    to the close after the body. The dial, head and silence bounds stay. The
    wait for a fetch slot is not counted.
 2. **It is the same for every read.** Timeouts are the same for a challenge
@@ -387,7 +387,7 @@ for the full ten minutes. With the dial and the head, one attempt can take
    hangs up.
 3. **It is the rate floor.** A closed shard is within one transaction's
    weight limit (148,614 bytes) of 3,000,000 bytes, either way. At the
-   largest, 3,148,614 bytes, a holder has to average at least 26.2 KB/s over
+   largest, 3,148,614 bytes, a holder has to average at least 13.1 KB/s over
    the attempt. A separate bytes-per-second rule would move the deadline by
    about 10 % between the smallest shard and the largest, and would need a
    second number for the dial and the head.
@@ -398,22 +398,31 @@ for the full ten minutes. With the dial and the head, one attempt can take
 5. **The next move is a stall's**, as it is for `timeout`: the same retries
    under `SF-D6`.
 
-**Why 120 s.** It is the line one attempt is already judged by. In the
-readings behind `W`, `p_attempt`, `L` and `SF-D6`'s retry budget, a fetch
-slower than 120 s is a miss
-([`ARCHIVAL_SHARD_T_DERIVATION.md`](../completed/ARCHIVAL_SHARD_T_DERIVATION.md)
-§10.1, §10.6, §10.7). `SF-D6`'s budget was ruled on three attempts taking at
-most six minutes; at the client's bounds they can take 36. A read that takes
-that long still files, because the producer's margin is built for it
-(`READ_CEILING_BLOCKS`), so nothing is wrong on the chain today. The client
-waits longer than the rulings assumed, and a very slow attempt also wastes
-its redial. A redial repeats the request header, anchor included (`SF-D6`),
-and a holder refuses an anchor more than `L` = 4 blocks from its own, which
-is about eight minutes. After an attempt longer than that, an honest holder
-answers the redial 400, and the reader spends its one fresh anchor there.
+**Why 240 s.** It cuts almost no honest fetch that has been measured, and a
+redial after it still has a fresh anchor. A redial repeats the request header,
+anchor included (`SF-D6`), and a holder refuses an anchor more than `L` = 4
+blocks from its own, which is about eight minutes. Today one attempt can
+outlast that. An honest holder then answers the redial 400, and the reader
+spends its one fresh anchor there.
 
-The five runs of that record fetched a 3,326,976-byte object, larger than any
-shard. These are the finished fetches each deadline would have cut:
+*The testnet, 2026-12-20.* One node fetched every closed shard three times,
+restarting between passes: 142 attempts that reached a holder's body. 123
+served. The other 19 were cut by the holder, whose send buffer hid a slow
+reader's progress (#1928). They are counted here at the time the whole shard
+would have taken at their own pace:
+
+| | Attempts | Over 120 s | Over 150 s | Over 180 s | Over 240 s | Over 300 s | Slowest |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Served | 123 | 8 | 5 | 2 | 1 | 0 | 292 s |
+| Cut, at their own pace | 19 | 14 | 8 | 3 | 0 | 0 | 206 s |
+| **Both** | **142** | **22** | **13** | **5** | **1** | **0** | |
+
+The typical fetch took 11 s. The slow ones came together: the first pass had
+21 of the 22 over 120 s. One node's Tor was slow for an hour, across all six
+holders, and the next two passes were not.
+
+*The record behind `W`.* Its five runs fetched a 3,326,976-byte object, larger
+than any shard:
 
 | Run | Finished | Over 90 s | Over 120 s | Over 150 s | Over 180 s | Slowest |
 |---|---:|---:|---:|---:|---:|---:|
@@ -424,20 +433,29 @@ shard. These are the finished fetches each deadline would have cut:
 | 2026-10-02, its control | 621 | 6 | 1 | 0 | 0 | 147 s |
 | **All** | **2,236** | **36** | **14** | **4** | **3** | |
 
-At 120 s that is 0.6 % of finished fetches, and 1.5 % on the worst day. Each
-of them is tried again.
+So 240 s cuts 1 fetch of the testnet's 142 and none of the record's 2,236.
 
-**What it costs.** A holder that cannot average 26.2 KB/s to one reader
+**Why not 120 s.** It is the line one attempt is already judged by. In the
+readings behind `W`, `p_attempt`, `L` and `SF-D6`'s retry budget, a fetch
+slower than 120 s is a miss
+([`ARCHIVAL_SHARD_T_DERIVATION.md`](../completed/ARCHIVAL_SHARD_T_DERIVATION.md)
+§10.1, §10.6, §10.7), and `SF-D6`'s budget was ruled on three attempts taking
+at most six minutes. The record puts 0.6 % of fetches over it. The testnet
+puts 15 % over it, and more than a third in the slow hour. At 240 s three
+attempts can take twelve minutes, against 36 at the client's bounds today.
+
+**What it costs.** A holder that cannot average 13.1 KB/s to one reader
 passes challenges today and would fail them. The same holds for one whose
 uplink is shared among many reads: to finish the serve side's cap of 64 at
-once inside 120 s takes 1.7 MB/s.
+once inside 240 s takes 0.84 MB/s.
 
-**What the runs do not show.** They recorded the time of a whole attempt, not
-of its body. They ran before each read had a Tor circuit of its own
-(`SF-D3`), which adds to the dial, and they did not load a holder with many
-reads at once. The daemon's log now times each step of each attempt
-(`SV-D5`), so a ruling on the number can read `total_ms` and `body_ms` from
-real shards on the testnet first.
+**What the runs do not show.** The testnet run is one node on one morning,
+reading six holders, and a slow spell of its Tor decides the count. The
+record's runs timed a whole attempt and not its body, and ran before each read
+had a Tor circuit of its own (`SF-D3`). Neither loaded a holder with many
+reads at once. The log's `total_ms` and `body_ms` (`SV-D5`), from several
+nodes over several days and from holders that run #1928, would settle the
+number.
 
 **Considered.**
 
@@ -445,8 +463,10 @@ real shards on the testnet first.
   sooner. It also ends an honest fetch that pauses and then recovers, and no
   run recorded the pace inside a body. Not proposed without that record.
 - *A deadline for views and handoffs only.* Refused by item 2.
+- *300 s.* It cuts none of the fetches measured. It allows 15 minutes for
+  three attempts, for one fetch in 142.
 - *Leave it.* A caller waits ten minutes on one holder while others hold the
-  shard, and `SF-D6`'s six-minute line stays unmet.
+  shard, and a redial can start with an anchor the holder refuses.
 
 **What this does not rule.** How long a holder keeps sending to a slow reader
 (`WRITE_TIMEOUT`, 600 s) is the serve side's and keeps its bound.
