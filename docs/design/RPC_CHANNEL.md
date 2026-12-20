@@ -1760,10 +1760,13 @@ full-access authority.
   session used last, so that the handoff goes out on the pool's kept
   session, the only one that can have been quiet for long: an extra closes
   after 30 seconds. The client's end then closes once that session's quiet
-  before the question and the handoff's wait together reach the hour. The
-  node hears the close and drops the fetch, the wallet's plan records that
-  its node could not be reached, and its next pass asks again, on
-  another session. The same-machine leg has no record stream and no such idle.
+  before the question and the node's fetch together reach the hour. The
+  answer's own records start the idle again, and the fetch takes 48 minutes
+  at most, so a session quiet for under 12 minutes is never cut. The node
+  hears the close and drops the fetch. The wallet reads it as a node it
+  could not reach: a plan waits and asks again at its next pass, on another
+  session, and a `stake` asked directly fails with that answer. The
+  same-machine leg has no record stream and no such idle.
   *Tried and withdrawn: no idle while an answer is owed* (`ffacc9c28`,
   withdrawn 2026-12-20). The client's end ran no idle from its question to
   the first record of the answer, so that a `shard_show` could outlast the
