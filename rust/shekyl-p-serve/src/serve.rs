@@ -222,8 +222,14 @@ const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// for minutes while a slow circuit drains it.
 ///
 /// It is also what keeps the persona from reading, hashing and signing a
-/// shard for a requester that has gone: what the kernel has accepted is at
-/// most this far ahead of the peer.
+/// shard for a requester that has gone: this end's kernel holds no more than
+/// this ahead of the peer's.
+///
+/// **What it does not bound.** The peer's receive buffer is the peer's. One
+/// that takes a great deal at once makes its kernel grow that buffer, which
+/// then opens its window only after about 260 KB has been read. Such a peer
+/// is still cut if it then reads slower than about 9 KB/s. A Tor held to
+/// 10 KB/s kept the buffer it started with (measured 2026-12-20, #1928).
 const SEND_BUFFER_BYTES: u32 = 64 * 1024;
 
 const _: () = {
