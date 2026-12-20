@@ -4852,13 +4852,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "shekyl-archival-bond-builder",
  "shekyl-archival-retention",
  "shekyl-chain-rules",
  "shekyl-difficulty",
  "shekyl-economics",
+ "shekyl-fcmp-proofs",
  "shekyl-standoff",
+ "shekyl-tx-weight",
  "shekyl-types",
  "shekyl-units",
+ "shekyl-wire",
 ]
 
 [[package]]
