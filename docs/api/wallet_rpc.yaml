@@ -2591,6 +2591,7 @@ components:
         - post_fee
         - release_fee
         - collect_fee
+        - funding_fee
         - amount
         - padding_min
         - padding_max
@@ -2625,9 +2626,15 @@ components:
           description: >
             The fee of collecting the released bond at today's rate, carried
             so the bond can come back.
+        funding_fee:
+          type: string
+          description: >
+            The least fee of the send that funds the stake at today's rate,
+            paid beside `amount`. It is more when the wallet has to spend
+            several coins.
         amount:
           type: string
-          description: What is sent to fund the stake, before the padding and the send's own fee.
+          description: What is sent to fund the stake, before the padding and `funding_fee`.
         padding_min: { type: string, description: The least privacy padding added on top. }
         padding_max: { type: string, description: The most privacy padding added on top. }
         cooldown_blocks:

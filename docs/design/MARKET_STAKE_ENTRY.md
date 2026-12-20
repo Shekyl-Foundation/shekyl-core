@@ -399,7 +399,8 @@ all three ways in:
 - the storage committed, in shards and gigabytes;
 - the bond locked, and that it returns only after release plus the
   cooldown;
-- the three fees, and the padding's range;
+- the three fees, the least fee of the funding send itself, all at today's
+  rate, and the padding's range;
 - the duty: stay online and serve over Tor, and the slash rule;
 - the profit to expect per epoch, or "not known yet".
 

@@ -108,8 +108,10 @@ pub struct StakeQuoteResult {
     /// The fee of collecting the released bond, at today's rate, carried so
     /// the bond can come back.
     pub collect_fee: AtomicUnitsString,
-    /// What is sent to fund the stake, before the padding and the network fee
-    /// of the send itself.
+    /// The least fee of the send that funds the stake, at today's rate, paid
+    /// beside `amount`. It is more when the wallet has to spend several coins.
+    pub funding_fee: AtomicUnitsString,
+    /// What is sent to fund the stake, before the padding and `funding_fee`.
     pub amount: AtomicUnitsString,
     /// The least privacy padding added on top of `amount`.
     pub padding_min: AtomicUnitsString,
@@ -148,6 +150,7 @@ impl From<StakeQuote> for StakeQuoteResult {
             post_fee: quote.post_fee.into(),
             release_fee: quote.release_fee.into(),
             collect_fee: quote.collect_fee.into(),
+            funding_fee: quote.funding_fee.into(),
             amount: quote.amount.into(),
             padding_min: quote.padding_min.into(),
             padding_max: quote.padding_max.into(),

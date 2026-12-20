@@ -20,7 +20,7 @@ use super::{
     ShardNotReady, StakeQuote, StakeRequest,
 };
 use crate::engine::bond_orchestrator::{bond_fee_estimates, price_stake, StakeError};
-use crate::engine::p_lane_fee::StakeRequirement;
+use crate::engine::p_lane_fee::{funding_send_fee, StakeRequirement};
 use crate::engine::traits::daemon::UnfinalRow;
 use crate::engine::traits::{CoverageRow, FeeEstimates, ShardCoverage};
 
@@ -170,7 +170,7 @@ fn the_draw_follows_scarcity_over_priced_rows() {
 fn a_quote_tells_its_lengths_in_blocks() {
     let table = coverage(vec![priced(1, 1), priced(2, 1)], Vec::new());
     let stake = chosen(&named(&[1, 2]), &table).expect("final and priced");
-    let quote = StakeQuote::of(&stake, clock());
+    let quote = StakeQuote::of(&stake, send_fee(), clock());
     let params = archival_params();
     let cover = shekyl_standoff::CoverBounds::of_rung(params.bond_floor_atomic)
         .expect("the bond floor admits a cover");
@@ -185,6 +185,45 @@ fn a_quote_tells_its_lengths_in_blocks() {
     assert_eq!(quote.slash_epoch_count, params.failure_window_n);
     assert_eq!(quote.padding_min.to_raw(), cover.least);
     assert_eq!(quote.padding_max.to_raw(), cover.most);
+}
+
+/// The least fee of the funding send, at the same rate the price uses.
+fn send_fee() -> AtomicUnits {
+    let rate = shekyl_rpc_client::FeeRate::new(27_306).expect("a non-zero rate");
+    let estimates = bond_fee_estimates(FeeEstimates {
+        economy: rate,
+        standard: rate,
+        high: rate,
+    })
+    .expect("the rate validates");
+    funding_send_fee(estimates, shekyl_tx_weight::ProofLayers::ONE).expect("the fee fits")
+}
+
+/// The quote names every fee of the stake's life at today's rate (Rick,
+/// 2026-12-19). The bond and the three the staking balance pays are what a
+/// bare list sends; the funding send's own fee is paid beside it. Red edit:
+/// leave one of the three out of the requirement's total.
+#[test]
+fn a_quote_names_every_fee_of_the_stake() {
+    let table = coverage(vec![priced(1, 1)], Vec::new());
+    let stake = chosen(&named(&[1]), &table).expect("final and priced");
+    let quote = StakeQuote::of(&stake, send_fee(), clock());
+    for fee in [
+        quote.post_fee,
+        quote.release_fee,
+        quote.collect_fee,
+        quote.funding_fee,
+    ] {
+        assert!(fee > AtomicUnits::ZERO);
+    }
+    assert_eq!(quote.funding_fee, send_fee());
+    assert_eq!(
+        quote.amount.to_raw(),
+        quote.bond_total.to_raw()
+            + quote.post_fee.to_raw()
+            + quote.release_fee.to_raw()
+            + quote.collect_fee.to_raw(),
+    );
 }
 
 /// A list is taken as given, with no draw: the set is exactly the user's,

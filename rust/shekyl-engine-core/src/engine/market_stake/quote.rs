@@ -23,16 +23,18 @@ use crate::engine::bond_orchestrator::{
     bond_fee_estimates, price_stake, probe_entropy, stake_layers, StakeError,
 };
 use crate::engine::curve_tree_actor::CurveTreeHandle;
+use crate::engine::fee_policy::ValidatedFeeEstimates;
 use crate::engine::fee_snapshot::map_daemon_engine_fee_error;
 use crate::engine::holdings_fill::{
     read_of_rpc, CompleteTreeFillError, FillFailure, MarketFillError,
 };
-use crate::engine::p_lane_fee::StakeRequirement;
+use crate::engine::p_lane_fee::{funding_send_fee, StakeRequirement};
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::stake_timing::OsRngGapAdapter;
 use crate::engine::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
+use crate::engine::tx_fee_model::ProofLayers;
 use crate::engine::Engine;
 
 /// What a market stake commits its user to: the disclosure shown before
@@ -54,7 +56,12 @@ pub struct StakeQuote {
     /// The fee of collecting the released bond at today's rate, carried so the
     /// bond can come back.
     pub collect_fee: AtomicUnits,
-    /// What is sent to fund the stake, before the padding.
+    /// The least fee of the send that funds the stake, at today's rate: a
+    /// send that spends one coin. It is paid beside [`Self::amount`], and is
+    /// more when the wallet has to spend several coins.
+    pub funding_fee: AtomicUnits,
+    /// What is sent to fund the stake, before the padding: the bond and the
+    /// three fees the staking balance pays, or more.
     pub amount: AtomicUnits,
     /// The least padding that can be added to [`Self::amount`].
     pub padding_min: AtomicUnits,
@@ -87,7 +94,11 @@ impl std::fmt::Debug for StakeQuote {
 impl StakeQuote {
     /// `clock` is the schedule that produced `chosen`. The cooldown and the
     /// epoch length are that same schedule, not a second read of the latch.
-    pub(super) fn of(chosen: &ChosenStake, clock: AdmissionClock) -> Self {
+    pub(super) fn of(
+        chosen: &ChosenStake,
+        funding_fee: AtomicUnits,
+        clock: AdmissionClock,
+    ) -> Self {
         let shard_ids = chosen.holdings.shard_ids.as_slice().to_vec();
         let shard_count = u64::try_from(shard_ids.len()).expect("a bond's shard count fits in u64");
         let params = archival_params();
@@ -103,6 +114,7 @@ impl StakeQuote {
             post_fee: chosen.requirement.post_fee,
             release_fee: chosen.requirement.exit_fee,
             collect_fee: chosen.requirement.collect_fee,
+            funding_fee,
             amount: chosen.amount,
             padding_min: AtomicUnits::from_raw(cover.least),
             padding_max: AtomicUnits::from_raw(cover.most),
@@ -116,6 +128,29 @@ impl StakeQuote {
             profit: chosen.profit,
             admissible_at: chosen.admissible_from.map(ChainCount::next_height),
         }
+    }
+}
+
+/// The fee snapshot and the tree depth a stake is priced against, read once
+/// so every set a choice considers, and the funding send, share one view.
+pub(crate) struct StakePricer {
+    estimates: ValidatedFeeEstimates,
+    layers: ProofLayers,
+}
+
+impl StakePricer {
+    /// What `holdings` must carry to bond.
+    pub(crate) fn price(
+        &self,
+        holdings: &HoldingsDescriptor,
+    ) -> Result<StakeRequirement, StakeError> {
+        price_stake(holdings, self.estimates, self.layers)
+    }
+
+    /// The least fee of the send that funds the persona. It does not depend
+    /// on the set, so a choice prices it once.
+    pub(crate) fn funding_fee(&self) -> Result<AtomicUnits, StakeError> {
+        funding_send_fee(self.estimates, self.layers).map_err(StakeError::FeeEstimate)
     }
 }
 
@@ -156,10 +191,11 @@ where
             let g = self_arc.read().await;
             (g.daemon().clone(), g.curve_tree.clone())
         };
-        let price = Self::stake_pricer(&daemon, &curve_tree).await?;
+        let pricer = Self::stake_pricer(&daemon, &curve_tree).await?;
         let clock = AdmissionClock::effective();
-        let chosen = Self::choose_shards(&daemon, &choice, clock, price).await?;
-        Ok(StakeQuote::of(&chosen, clock))
+        let chosen =
+            Self::choose_shards(&daemon, &choice, clock, |holdings| pricer.price(holdings)).await?;
+        Ok(StakeQuote::of(&chosen, pricer.funding_fee()?, clock))
     }
 
     /// Turn a request into the holdings, the money and the wait it comes to.
@@ -168,14 +204,14 @@ where
         curve_tree: &CurveTreeHandle,
         request: StakeRequest,
     ) -> Result<PreparedStake, StakeError> {
-        let price = Self::stake_pricer(daemon, curve_tree).await?;
+        let pricer = Self::stake_pricer(daemon, curve_tree).await?;
         match request {
             StakeRequest::SupportCompleteTree { amount } => {
                 let holdings = HoldingsDescriptor {
                     kind: HoldingsKind::CompleteTree,
                     shard_ids: ShardSet::empty(),
                 };
-                let requirement = price(&holdings)?;
+                let requirement = pricer.price(&holdings)?;
                 if amount < requirement.total() {
                     return Err(cannot_bond(amount, &requirement));
                 }
@@ -188,8 +224,10 @@ where
             }
             StakeRequest::Market(choice) => {
                 let chosen =
-                    Self::choose_shards(daemon, &choice, AdmissionClock::effective(), price)
-                        .await?;
+                    Self::choose_shards(daemon, &choice, AdmissionClock::effective(), |holdings| {
+                        pricer.price(holdings)
+                    })
+                    .await?;
                 Ok(PreparedStake {
                     posture: PlannedPosture::Market {
                         shard_ids: chosen.holdings.shard_ids.as_slice().to_vec(),
@@ -202,13 +240,12 @@ where
         }
     }
 
-    /// The price of a set at today's rate and the tree's depth, read once so
-    /// every set a choice considers is priced on one view.
+    /// Today's rate and the tree's depth, read once so every set a choice
+    /// considers is priced on one view.
     async fn stake_pricer(
         daemon: &D,
         curve_tree: &CurveTreeHandle,
-    ) -> Result<impl Fn(&HoldingsDescriptor) -> Result<StakeRequirement, StakeError>, StakeError>
-    {
+    ) -> Result<StakePricer, StakeError> {
         let estimates = bond_fee_estimates(
             daemon
                 .get_fee_estimates()
@@ -216,7 +253,7 @@ where
                 .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
         )?;
         let layers = stake_layers(curve_tree).await?;
-        Ok(move |holdings: &HoldingsDescriptor| price_stake(holdings, estimates, layers))
+        Ok(StakePricer { estimates, layers })
     }
 
     async fn choose_shards(

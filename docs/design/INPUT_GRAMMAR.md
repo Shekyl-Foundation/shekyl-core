@@ -869,7 +869,7 @@ A market stake says what it commits to in one of three ways, and a client shows 
 | `stake` | `shard` (a list of integers), `archival_size` (bytes) | new | exactly one of these and `amount`, except that a list may carry an amount, as `stake join` does; the reply gains `shard` |
 | `stake`, `stake_quote` | — | refusal `-29550 STAKE_NOTHING_TO_BOND` | `data`: `cause`, one keyword (IG-Q86), what every shard still is: `open`, `unfinal`, `unpriced`; `height`, null for `open` |
 | `stake` | — | `-29505 STAKE_NO_SHARDS_AVAILABLE` retired, never reused | a market stake chooses its shards |
-| `stake_quote` | `stake`'s three | new, a view | `shard`, `archival_size`, `bond_total`, `post_fee`, `release_fee`, `collect_fee`, `amount`, `padding_min`, `padding_max` (amounts), `cooldown_blocks`, `epoch_blocks` (blocks), `slash_failure_count`, `slash_epoch_count` (counts: a shard that fails that many of its last `slash_epoch_count` checked epochs loses its share of the bond), `profit` (amount an epoch, null when not known yet), `admissible_height` (height, null when a block can carry the bond now) |
+| `stake_quote` | `stake`'s three | new, a view | `shard`, `archival_size`, `bond_total`, `post_fee`, `release_fee`, `collect_fee`, `funding_fee`, `amount`, `padding_min`, `padding_max` (amounts), `cooldown_blocks`, `epoch_blocks` (blocks), `slash_failure_count`, `slash_epoch_count` (counts: a shard that fails that many of its last `slash_epoch_count` checked epochs loses its share of the bond), `profit` (amount an epoch, null when not known yet), `admissible_height` (height, null when a block can carry the bond now) |
 
 **IG-Q126 — the market stake's names — RULED 2026-12-19 (Rick).** Every new segment has a §19 row before it is used.
 
@@ -1213,6 +1213,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | quote | stake | *view* — what a market stake would commit to, shown before it is made (IG-Q126) | stake:view |
 | post | quote | the bond's posting; with `fee`, what it costs | |
 | admissible | quote | a block can carry the bond; with `height`, the first that can | |
+| funding | quote | the send that pays the stake's money to the staking balance; with `fee`, the least it costs | |
 | padding | quote | the random amount added to a stake's funding for privacy, an amount; with `min` and `max`, its bounds | |
 | cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
 
@@ -1256,7 +1257,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | weight | block, header, template, tx | a weight, in bytes | |
 | white | peer | the white peer list | |
 | amount | stake, quote | an amount (kind `amount`): the stake, before its padding | |
-| fee | post, release, collect | the network fee of what its parent names, an amount | |
+| fee | post, release, collect, funding | the network fee of what its parent names, an amount | |
 | release | quote | the bond's exit, with `fee` | |
 | collect | quote | bringing the released bond back to the wallet's balance, with `fee` | |
 | slash | quote | the rule that takes a shard's share of the bond: `slash_failure_count` failed epochs of the last `slash_epoch_count` checked | |

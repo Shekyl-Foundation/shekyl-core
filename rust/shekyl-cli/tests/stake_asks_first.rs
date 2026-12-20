@@ -30,6 +30,7 @@ fn quote() -> Value {
         "post_fee": "20000000",
         "release_fee": "30000000",
         "collect_fee": "25000000",
+        "funding_fee": "15000000",
         "amount": "1600000000",
         "padding_min": "1",
         "padding_max": "749999999",

@@ -35,7 +35,7 @@ use shekyl_units::AtomicUnits;
 use super::bond_assembly::{BondAssemblyError, FundingSelection};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::pending::FeePriority;
-use super::tx_fee_model::{InputCount, OutputCount, ProofLayers, Signer, SpendShape};
+use super::tx_fee_model::{converge_fee, InputCount, OutputCount, ProofLayers, Signer, SpendShape};
 
 /// The fee tier every `P`-lane transaction pays (`MARKET_STAKE_ENTRY.md` §4,
 /// ruled 2026-12-16): the bond post, the claim, the exit and the drain.
@@ -430,6 +430,32 @@ pub(crate) fn stake_requirement(
         collect_fee: collect.fee(),
         total,
     })
+}
+
+/// The least fee of the send that funds a persona: one input, the persona's
+/// output and the change, at the standard tier.
+///
+/// It does not depend on which shards the bond holds, so it is not a field of
+/// [`StakeRequirement`]. A caller prices it once for a fee snapshot and pays
+/// it on top of [`StakeRequirement::total`].
+///
+/// # Errors
+///
+/// [`fee_does_not_fit`] when the converged fee does not fit in `u64`.
+pub(crate) fn funding_send_fee(
+    estimates: ValidatedFeeEstimates,
+    layers: ProofLayers,
+) -> Result<AtomicUnits, FeeEstimatorError> {
+    converge_fee(
+        &estimates.rate(FeePriority::Standard),
+        InputCount::clamped(1),
+        OutputCount::clamped(2),
+        layers,
+        &[],
+        0,
+    )
+    .map(AtomicUnits::from_raw)
+    .ok_or_else(fee_does_not_fit)
 }
 
 /// What [`Engine::sweep_bond_funding`](super::Engine::sweep_bond_funding) hands back: the funding it took, the
