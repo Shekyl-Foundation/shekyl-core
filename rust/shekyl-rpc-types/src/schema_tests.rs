@@ -47,6 +47,7 @@ fn row() -> crate::method::Row {
     crate::method::Row {
         name: "block_header_list",
         policy: Policy::Grant(Grant::Chain),
+        on_hang_up: crate::method::OnHangUp::Finishes,
         request: Select::shape,
         reply: <Vec<Header>>::shape,
     }
@@ -56,6 +57,7 @@ fn pool_row() -> crate::method::Row {
     crate::method::Row {
         name: "txpool_stats",
         policy: Policy::Grant(Grant::Pool),
+        on_hang_up: crate::method::OnHangUp::Finishes,
         request: NoParams::shape,
         reply: Pool::shape,
     }
@@ -349,6 +351,7 @@ fn a_name_whose_kind_is_not_its_terms_is_refused() {
     let wrong = |reply: fn() -> Shape| crate::method::Row {
         name: "peer_connections",
         policy: Policy::Grant(Grant::Peers),
+        on_hang_up: crate::method::OnHangUp::Finishes,
         request: NoParams::shape,
         reply,
     };
@@ -458,6 +461,7 @@ fn an_optional_field_is_refused_in_a_reply() {
     let row = |request: fn() -> Shape, reply: fn() -> Shape| crate::method::Row {
         name: "block_header_show",
         policy: Policy::Grant(Grant::Chain),
+        on_hang_up: crate::method::OnHangUp::Finishes,
         request,
         reply,
     };

@@ -16,7 +16,7 @@ use shekyl_rpc_types::method::{Grant, GrantSet, RpcMethod, UNARMED};
 use shekyl_rpc_types::wire::{self, TABLE};
 use tokio::sync::Semaphore;
 
-use super::{answer, codes};
+use super::{answer, codes, Caller};
 use crate::authority::{codes as grant, Authority};
 use crate::conn_limit::{ConnLimits, ConnTracker};
 use crate::handles::Handles;
@@ -30,6 +30,22 @@ use crate::shard_view::{ShardViewAbsent, ShardViewHandle, TorOff};
 /// the same absence.
 pub(crate) fn state() -> Arc<AppState> {
     state_with(Arc::new(ShardViewAbsent))
+}
+
+/// `state`, its shard fetches and its ingest door held by the test.
+pub(crate) fn state_holding(held: &Arc<crate::hangup_tests::Held>) -> Arc<AppState> {
+    let mut state = Arc::into_inner(state_with(Arc::clone(held) as ShardViewHandle))
+        .expect("the state's one owner");
+    state.handles.door = Arc::clone(held) as crate::handles::DoorHandle;
+    Arc::new(state)
+}
+
+/// `state`, its chain reads the test's.
+pub(crate) fn state_reading(chain: crate::handles::ChainReadHandle) -> Arc<AppState> {
+    let mut state =
+        Arc::into_inner(state_with(Arc::new(ShardViewAbsent))).expect("the state's one owner");
+    state.handles.chain = chain;
+    Arc::new(state)
 }
 
 /// `state`, with the shard view the test names. A node that was not
@@ -57,7 +73,7 @@ fn call(method: &str, params: Value) -> Value {
 /// The reply to `body`, as JSON. Every reply is a result or an error,
 /// never both and never neither: a refusal is never a result.
 async fn reply_to(state: &Arc<AppState>, authority: Authority, body: &[u8]) -> Value {
-    let reply = serde_json::to_value(answer(state, authority, None, false, None, body).await)
+    let reply = serde_json::to_value(answer(state, authority, Caller::default(), body).await)
         .expect("serializes");
     assert_eq!(reply["jsonrpc"], "2.0", "{reply}");
     assert!(
@@ -303,9 +319,10 @@ async fn enrollment_is_refused_off_the_owners_leg_and_the_channel() {
         answer(
             &state,
             Authority::owner(false),
-            None,
-            true,
-            None,
+            Caller {
+                owner: true,
+                ..Caller::default()
+            },
             request.to_string().as_bytes(),
         )
         .await,
@@ -609,9 +626,10 @@ async fn one_refusal_per_class_through_dispatch() {
         answer(
             &state,
             SUBMITTER,
-            None,
-            false,
-            crate::submit::connection(),
+            Caller {
+                conn: crate::submit::connection(),
+                ..Caller::default()
+            },
             body.as_bytes(),
         )
         .await,

@@ -862,10 +862,10 @@ async fn concurrent_views_of_one_shard_share_one_fetch() {
     let (a, b) = (a.await.unwrap().unwrap(), b.await.unwrap().unwrap());
     assert_eq!(a, b);
     assert_eq!(s.endpoint.served_count(), 1);
-    // The leader reads the skeleton twice: the cache check, then the
-    // scheduler's own snapshot. A waiter that shares the flight adds
-    // none. A caller that arrives after the flight has ended adds the
-    // cache hit, which is the third read.
+    // The opener reads the skeleton twice: the cache check, then the
+    // scheduler's own snapshot. A caller that joins the flight adds none.
+    // One that arrives after the flight has ended adds the cache hit,
+    // which is the third read.
     let reads = *s.facts.shard_reads.lock().unwrap();
     assert!(
         reads == 2 || reads == 3,
@@ -964,10 +964,10 @@ async fn concurrent_unavailable_views_share_one_walk_and_the_refusal_is_not_cach
     assert_eq!(desk.cached_count(), 0);
 }
 
-/// Cancelling the leader removes the flight. The next caller dials; it
-/// does not wait on a sender nobody will publish to.
+/// The only caller of a flight leaves, and the flight goes with it. The
+/// next caller dials; it does not join a fetch that has been aborted.
 #[tokio::test]
-async fn a_cancelled_leader_frees_the_flight() {
+async fn a_flight_ends_with_its_only_caller() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = listener.local_addr().unwrap();
     let accepts = Arc::new(AtomicUsize::new(0));
@@ -1435,5 +1435,129 @@ async fn views_hold_their_lane_and_another_caller_reads_beside_it() {
     }
     for task in reads {
         assert!(task.await.unwrap().is_err());
+    }
+}
+
+/// **A shared fetch survives one waiter's cancel**, and the waiter here is
+/// the caller that opened it: the fetch belongs to whoever still waits. The
+/// one left takes the outcome of the one dial, the permit stays out while
+/// it waits, and it comes back with the flight.
+///
+/// Red edit: run the fetch inside the opener's own future, and the waiter
+/// has to dial again.
+#[tokio::test]
+async fn a_shared_fetch_outlives_the_caller_that_opened_it() {
+    let mut g = gated(0, None).await;
+    let other = ShardId::from_raw(FIXTURE_SHARD_ID - 1);
+    g.facts.also_closed.lock().unwrap().push(other);
+    let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
+    let view = || {
+        let desk = Arc::clone(&desk);
+        tokio::spawn(async move { desk.view(SHARD, ViewCaller::Bounded).await })
+    };
+    let opener = view();
+    assert_eq!(g.gate.settled_at(1).await, 1, "the opener's fetch dialled");
+    let joiner = view();
+    assert_eq!(g.gate.settled_at(1).await, 1, "the joiner dialled nothing");
+
+    opener.abort();
+    assert!(opener.await.unwrap_err().is_cancelled());
+    let busy = desk.view(other, ViewCaller::Bounded).await;
+    assert!(
+        matches!(busy, Err(ViewRefusal::Busy { .. })),
+        "the fetch still holds the permit: {busy:?}"
+    );
+
+    g.gate.release();
+    let outcome = joiner.await.unwrap();
+    assert!(
+        matches!(outcome, Err(ViewRefusal::Unavailable { .. })),
+        "the joiner takes the flight's outcome: {outcome:?}"
+    );
+    assert_eq!(
+        g.gate.accepts.load(Ordering::SeqCst),
+        1,
+        "the opener's cancel started the fetch again"
+    );
+}
+
+/// The last waiter's cancel ends a shared fetch: the bounded permit is free
+/// at once, and the lane slots come back, so a handoff that needs one is
+/// not refused for it.
+///
+/// Red edit: leave the abort out of `Flight`'s drop, and the lane stays
+/// full of fetches nobody waits for.
+#[tokio::test]
+async fn a_shared_fetch_ends_with_its_last_waiter() {
+    let g = gated(0, None).await;
+    let shards: Vec<ShardId> = (0..FIXTURE_SHARD_ID).map(ShardId::from_raw).collect();
+    g.facts.also_closed.lock().unwrap().extend(&shards);
+    let desk = Arc::new(ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0)));
+    let view = |shard, caller| {
+        let desk = Arc::clone(&desk);
+        tokio::spawn(async move { desk.view(shard, caller).await })
+    };
+    let waiting = [
+        view(SHARD, ViewCaller::Bounded),
+        view(SHARD, ViewCaller::Bounded),
+        view(shards[1], ViewCaller::Host),
+    ];
+    assert_eq!(
+        g.gate.settled_at(VIEW_SLOTS.get()).await,
+        VIEW_SLOTS.get(),
+        "two flights fill the lane"
+    );
+    for caller in waiting {
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+    }
+
+    // The permit is free with no wait between. The slots are the aborted
+    // tasks' own, so they come back when the runtime has dropped those.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                refused = desk.body(shards[0], ViewCaller::Bounded) => assert!(
+                    matches!(refused, Err(ViewRefusal::Busy { bound, .. }) if bound == VIEW_SLOTS),
+                    "the permit was free at once: {refused:?}"
+                ),
+                dialled = g.gate.settled_at(VIEW_SLOTS.get() + 1) => {
+                    assert_eq!(dialled, VIEW_SLOTS.get() + 1);
+                    return;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the slots came back");
+}
+
+/// **A cancelled handoff gives its permit and its slot back at once**: the
+/// next bounded handoff is asked with nothing awaited in between, and it
+/// dials.
+///
+/// Red edit: run the handoff's fetch in a task of its own with nothing to
+/// abort it, and the second is refused for the permit.
+#[tokio::test]
+async fn a_cancelled_handoff_frees_its_permit_at_once() {
+    let g = gated(0, None).await;
+    let desk = ViewDesk::new(Arc::clone(&g.scheduler), budget(1, 0));
+    let mut first = Box::pin(desk.body(SHARD, ViewCaller::Bounded));
+    tokio::select! {
+        ended = &mut first => panic!("the gate holds the dial: {ended:?}"),
+        dialled = g.gate.settled_at(1) => assert_eq!(dialled, 1),
+    }
+    let busy = desk.body(SHARD, ViewCaller::Bounded).await;
+    assert!(
+        matches!(busy, Err(ViewRefusal::Busy { bound, .. }) if bound.get() == 1),
+        "the first handoff holds the one permit: {busy:?}"
+    );
+
+    drop(first);
+    let mut second = Box::pin(desk.body(SHARD, ViewCaller::Bounded));
+    tokio::select! {
+        ended = &mut second => panic!("the second handoff did not start: {ended:?}"),
+        dialled = g.gate.settled_at(2) => assert_eq!(dialled, 2),
     }
 }

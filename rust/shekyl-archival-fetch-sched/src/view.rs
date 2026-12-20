@@ -28,17 +28,19 @@
 //!   and never the persona (`SV-D5`), so this is where an operator reads
 //!   who failed.
 //!
-//! Two callers of one shard share one flight. The leader publishes the
-//! outcome, view or refusal, and every waiter takes that outcome. When
-//! the leader drops — it finished, or its read was cancelled — the flight
-//! leaves the map. A refusal leaves with it.
+//! Two callers of one shard share one flight: a task of its own, held by
+//! the callers that wait for it and by nothing else. Every waiter takes the
+//! one outcome, view or refusal. A caller that stops waiting leaves the
+//! flight to the others, whoever opened it; when the last one leaves, the
+//! fetch is aborted and its permit and slot go back. A refusal is kept no
+//! longer than the flight.
 //!
 //! **What a flight may cost** (`INPUT_GRAMMAR.md` IG-Q90). A bounded
 //! caller that would open a flight takes the desk's one bounded permit; a
 //! cached view and a flight already in the air take none. While the
 //! permit is out, a bounded caller that would open another is refused
-//! ([`ViewRefusal::Busy`]) and nothing is queued; that refusal is the
-//! caller's, so it is never published to a flight's waiters. The host
+//! ([`ViewRefusal::Busy`]) and nothing is queued; the refusal comes before
+//! there is a flight, so it is that caller's alone. The host
 //! takes no permit. Every flight then takes one of the desk's
 //! [`VIEW_SLOTS`] lane slots before it reads, so views never hold more of
 //! the fetch client than that: the client is sized to the bundle
@@ -54,12 +56,13 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use shekyl_p_fetch::{DiscardTxs, TxSink, VerifiedTx};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, ShardId, ShardView};
 use shekyl_wire::shard_frame::{encode_frame, FrameTx};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::task::AbortHandle;
 
 use crate::facts::{
     ClosedShard, FactsFault, HolderSource, ShardFacts, ShardFinality, ShardStanding,
@@ -166,79 +169,86 @@ struct Cached {
     close_hash: BlockHash,
 }
 
-/// One view computation for a shard, shared by every caller that arrives
-/// while it runs. The outcome is published once — a view or a refusal —
-/// and the flight is forgotten when the leader drops, so a refusal is not
-/// kept and a cancelled leader does not leave the shard occupied.
+/// One view's fetch, shared by every caller that asks for the shard while
+/// it runs. The callers hold it and the desk does not, so it is dropped
+/// when the last of them stops waiting: the fetch is aborted, which gives
+/// back its lane slot, and the bounded permit is free at once.
 struct Flight {
-    outcome: watch::Sender<Option<SharedView>>,
+    outcome: watch::Receiver<Option<SharedView>>,
+    fetch: AbortHandle,
+    /// The permit of the bounded caller that opened the flight.
+    _permit: Option<OwnedSemaphorePermit>,
 }
 
-/// The leader's permit. Dropping it without [`Leader::publish`] removes
-/// the flight, which drops the sender; waiters see the close and one of
-/// them may lead the next flight.
-struct Leader {
-    shard_id: ShardId,
-    flight: Arc<Flight>,
-    flights: Arc<Mutex<HashMap<ShardId, Arc<Flight>>>>,
-}
-
-impl Leader {
-    fn publish(&self, shared: SharedView) {
-        // A late subscriber still reads the last value after the sender
-        // drops with the leader, so publishing before the flight is removed
-        // is the whole hand-off. `Err` means every waiter has gone; the
-        // leader still returns the outcome itself.
-        let _published = self.flight.outcome.send(Some(shared));
+impl Drop for Flight {
+    fn drop(&mut self) {
+        self.fetch.abort();
     }
 }
 
-impl Drop for Leader {
-    fn drop(&mut self) {
-        let mut flights = self.flights.lock().expect("view flight lock");
-        if flights
-            .get(&self.shard_id)
-            .is_some_and(|current| Arc::ptr_eq(current, &self.flight))
-        {
-            flights.remove(&self.shard_id);
+impl Flight {
+    /// Wait for the flight's one outcome.
+    async fn landed(&self) -> Result<ShardView, ViewRefusal> {
+        let mut outcome = self.outcome.clone();
+        let landed = outcome.wait_for(Option::is_some).await;
+        match landed.as_deref() {
+            Ok(Some(shared)) => owned_view(shared),
+            // The task ended without an outcome. It is aborted only once
+            // nobody waits, so it panicked.
+            Ok(None) | Err(_) => Err(local(FactsFault::Internal)),
         }
     }
 }
 
 type SharedView = Arc<Result<ShardView, ViewRefusal>>;
 
-/// The view desk: the cache in front of the scheduler, and one flight per
-/// shard currently being read.
-pub struct ViewDesk<F, H> {
+/// The desk's fetches: what a flight's task needs to run without the
+/// caller that opened it.
+struct Fetches<F, H> {
     scheduler: Arc<FetchScheduler<F, H>>,
     budget: NeedBudget,
-    /// The bounded callers' one flight (IG-Q90).
-    bounded: Semaphore,
     /// The fetch client's slots every view flight holds one of
     /// ([`VIEW_SLOTS`]).
     lane: Semaphore,
     cache: Mutex<HashMap<ShardId, Cached>>,
-    /// Flights in progress, shared with each [`Leader`] so a cancelled
-    /// read removes its own entry and no other shard's.
-    flights: Arc<Mutex<HashMap<ShardId, Arc<Flight>>>>,
 }
 
-impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
+/// The view desk: the cache in front of the scheduler, and one flight per
+/// shard currently being read.
+pub struct ViewDesk<F, H> {
+    fetches: Arc<Fetches<F, H>>,
+    /// The bounded callers' one flight (IG-Q90).
+    bounded: Arc<Semaphore>,
+    /// Flights in progress, each alive only while a caller waits for it.
+    flights: Mutex<HashMap<ShardId, Weak<Flight>>>,
+}
+
+/// What a caller that asks for a view gets without waiting.
+enum Asked {
+    /// The view, from the cache.
+    Kept(ShardView),
+    /// The flight to wait for: one already in the air, or a new one.
+    Flying(Arc<Flight>),
+}
+
+impl<F: ShardFacts + 'static, H: HolderSource + 'static> ViewDesk<F, H> {
     /// A desk over `scheduler`, opening each view's need with `budget`.
     pub fn new(scheduler: Arc<FetchScheduler<F, H>>, budget: NeedBudget) -> Self {
         Self {
-            scheduler,
-            budget,
-            bounded: Semaphore::new(BOUNDED_FLIGHTS.get()),
-            lane: Semaphore::new(VIEW_SLOTS.get()),
-            cache: Mutex::new(HashMap::new()),
-            flights: Arc::new(Mutex::new(HashMap::new())),
+            fetches: Arc::new(Fetches {
+                scheduler,
+                budget,
+                lane: Semaphore::new(VIEW_SLOTS.get()),
+                cache: Mutex::new(HashMap::new()),
+            }),
+            bounded: Arc::new(Semaphore::new(BOUNDED_FLIGHTS.get())),
+            flights: Mutex::new(HashMap::new()),
         }
     }
 
     /// The scheduler behind this desk.
     pub fn scheduler(&self) -> &FetchScheduler<F, H> {
-        &self.scheduler
+        &self.fetches.scheduler
     }
 
     /// The view of shard `shard_id`: from the cache when the block that
@@ -246,9 +256,9 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
     ///
     /// Concurrent calls for one shard share that read's outcome, including
     /// a refusal. The refusal is not cached: a caller that arrives after
-    /// the flight has ended leads a new one. A cache hit does not open a
-    /// flight's fetch — the leader's cache check is the one that decides,
-    /// and the read it then starts takes its own skeleton snapshot.
+    /// the flight has ended opens a new one. Dropping this future leaves
+    /// the read to the callers still waiting for it, and ends it when there
+    /// are none.
     ///
     /// # Errors
     ///
@@ -260,73 +270,83 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         shard_id: ShardId,
         caller: ViewCaller,
     ) -> Result<ShardView, ViewRefusal> {
-        loop {
-            let (leader, mut waiting) = self.enlist(shard_id);
-            let Some(leader) = leader else {
-                match shared_view(&mut waiting).await {
-                    Some(shared) => return owned_view(&shared),
-                    // The leader was cancelled, or refused for its own
-                    // permit, before it published. This caller may lead
-                    // the next flight.
-                    None => continue,
-                }
-            };
-            let outcome = self.view_uncontended(shard_id, caller).await;
-            if let Err(busy @ ViewRefusal::Busy { .. }) = outcome {
-                // The leader's own refusal: the flight ends unpublished,
-                // and a waiter leads it under its own permit.
-                return Err(busy);
-            }
-            let shared = Arc::new(outcome);
-            leader.publish(Arc::clone(&shared));
-            return owned_view(&shared);
+        if let Some(flight) = self.in_the_air(shard_id) {
+            return flight.landed().await;
         }
-    }
-
-    /// Join the flight for `shard_id`, or open one and return its leader.
-    fn enlist(&self, shard_id: ShardId) -> (Option<Leader>, watch::Receiver<Option<SharedView>>) {
-        let mut flights = self.flights.lock().expect("view flight lock");
-        if let Some(flight) = flights.get(&shard_id) {
-            return (None, flight.outcome.subscribe());
-        }
-        let (outcome, waiting) = watch::channel(None);
-        let flight = Arc::new(Flight { outcome });
-        flights.insert(shard_id, Arc::clone(&flight));
-        let leader = Leader {
-            shard_id,
-            flight,
-            flights: Arc::clone(&self.flights),
-        };
-        (Some(leader), waiting)
-    }
-
-    async fn view_uncontended(
-        &self,
-        shard_id: ShardId,
-        caller: ViewCaller,
-    ) -> Result<ShardView, ViewRefusal> {
         // This standing serves the cache check only. The read takes its own
         // snapshot and the view is assembled from that one, so a reorg
         // between here and the read costs at most a fetch the cache could
         // have answered — never a view with fields from two standings.
-        let closed = self.closed(shard_id)?;
-        if let Some(view) = self.cached(shard_id, closed.close.hash) {
-            return Ok(view);
+        let closed = self.fetches.closed(shard_id)?;
+        match self.ask(shard_id, caller, &closed)? {
+            Asked::Kept(view) => Ok(view),
+            Asked::Flying(flight) => flight.landed().await,
         }
-        refuse_unfinal(shard_id, &closed)?;
+    }
+
+    /// The flight for `shard_id`, when a caller is waiting for one.
+    fn in_the_air(&self, shard_id: ShardId) -> Option<Arc<Flight>> {
+        self.flights
+            .lock()
+            .expect("view flight lock")
+            .get(&shard_id)
+            .and_then(Weak::upgrade)
+    }
+
+    /// The kept view, the flight in the air, or a new flight: decided under
+    /// the flights' lock, and after the cache is read there, so a flight
+    /// that landed since the caller looked is not flown again.
+    fn ask(
+        &self,
+        shard_id: ShardId,
+        caller: ViewCaller,
+        closed: &ClosedShard,
+    ) -> Result<Asked, ViewRefusal> {
+        let mut flights = self.flights.lock().expect("view flight lock");
+        if let Some(flight) = flights.get(&shard_id).and_then(Weak::upgrade) {
+            return Ok(Asked::Flying(flight));
+        }
+        if let Some(view) = self.fetches.cached(shard_id, closed.close.hash) {
+            return Ok(Asked::Kept(view));
+        }
+        refuse_unfinal(shard_id, closed)?;
         // A flight opens here, and only here: the cache missed.
-        let read = self
-            .fetch(shard_id, caller, Arc::new(DiscardTxs), Lane::View)
-            .await?;
-        let view = assemble(&read);
-        self.cache.lock().expect("view cache lock").insert(
-            shard_id,
-            Cached {
-                view,
-                close_hash: read.close.hash,
-            },
-        );
-        Ok(view)
+        let permit = self.permit(shard_id, caller)?;
+        let (land, outcome) = watch::channel(None);
+        let fetches = Arc::clone(&self.fetches);
+        let fetch = tokio::spawn(async move {
+            let view = fetches.view(shard_id).await;
+            // Nobody left to hear it is a flight about to be aborted.
+            let _unheard = land.send(Some(Arc::new(view)));
+        })
+        .abort_handle();
+        let flight = Arc::new(Flight {
+            outcome,
+            fetch,
+            _permit: permit,
+        });
+        // The flights nobody waits for any more leave the map here.
+        flights.retain(|_, flight| flight.strong_count() > 0);
+        flights.insert(shard_id, Arc::downgrade(&flight));
+        Ok(Asked::Flying(flight))
+    }
+
+    /// The bounded permit for a fetch `caller` opens; the host takes none.
+    fn permit(
+        &self,
+        shard_id: ShardId,
+        caller: ViewCaller,
+    ) -> Result<Option<OwnedSemaphorePermit>, ViewRefusal> {
+        match caller {
+            ViewCaller::Host => Ok(None),
+            ViewCaller::Bounded => Arc::clone(&self.bounded)
+                .try_acquire_owned()
+                .map(Some)
+                .map_err(|_| ViewRefusal::Busy {
+                    shard_id,
+                    bound: BOUNDED_FLIGHTS,
+                }),
+        }
     }
 
     /// Shard `shard_id`'s whole body, as its frame (`shard_show`, `SL-D18`):
@@ -337,7 +357,9 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
     /// Nothing is cached and no flight is shared: a body is a shard's
     /// length, and the caller writes it once and does not ask again. The
     /// frame is the daemon's only copy, and it is dropped once it is
-    /// answered (`WSS-Q9`: the daemon retains nothing).
+    /// answered (`WSS-Q9`: the daemon retains nothing). The fetch is this
+    /// future's own, so dropping it ends the fetch and gives back its
+    /// permit and its slot at once.
     ///
     /// # Errors
     ///
@@ -350,13 +372,14 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         shard_id: ShardId,
         caller: ViewCaller,
     ) -> Result<Vec<u8>, ViewRefusal> {
-        let closed = self.closed(shard_id)?;
+        let closed = self.fetches.closed(shard_id)?;
         refuse_unfinal(shard_id, &closed)?;
+        let _permit = self.permit(shard_id, caller)?;
         let sink = Arc::new(CollectTxs::default());
         let read = self
+            .fetches
             .fetch(
                 shard_id,
-                caller,
                 Arc::clone(&sink) as Arc<dyn TxSink>,
                 Lane::Handoff,
             )
@@ -370,6 +393,29 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         })
     }
 
+    /// Views kept. For tests and the daemon's status line.
+    pub fn cached_count(&self) -> usize {
+        self.fetches.cache.lock().expect("view cache lock").len()
+    }
+}
+
+impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
+    /// One flight's work: read the shard, and keep its view.
+    async fn view(&self, shard_id: ShardId) -> Result<ShardView, ViewRefusal> {
+        let read = self
+            .fetch(shard_id, Arc::new(DiscardTxs), Lane::View)
+            .await?;
+        let view = assemble(&read);
+        self.cache.lock().expect("view cache lock").insert(
+            shard_id,
+            Cached {
+                view,
+                close_hash: read.close.hash,
+            },
+        );
+        Ok(view)
+    }
+
     /// The shard's standing, refused unless it is closed.
     fn closed(&self, shard_id: ShardId) -> Result<Box<ClosedShard>, ViewRefusal> {
         match self.scheduler.facts().shard(shard_id).map_err(local)? {
@@ -381,25 +427,16 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
         }
     }
 
-    /// Take the permit and a lane slot, then read the shard into `sink`.
-    /// Called once a closed, final shard has to be fetched. A view waits
+    /// Take a lane slot, then read the shard into `sink`. Called once a
+    /// closed, final shard has to be fetched and the caller's permit, when
+    /// it needs one, is held. A view waits
     /// for the slot; a handoff takes one that is free or is refused.
     async fn fetch(
         &self,
         shard_id: ShardId,
-        caller: ViewCaller,
         sink: Arc<dyn TxSink>,
         lane: Lane,
     ) -> Result<Read, ViewRefusal> {
-        let _permit = match caller {
-            ViewCaller::Host => None,
-            ViewCaller::Bounded => {
-                Some(self.bounded.try_acquire().map_err(|_| ViewRefusal::Busy {
-                    shard_id,
-                    bound: BOUNDED_FLIGHTS,
-                })?)
-            }
-        };
         let _slot = match lane {
             Lane::View => self
                 .lane
@@ -438,26 +475,6 @@ impl<F: ShardFacts, H: HolderSource> ViewDesk<F, H> {
                 None
             }
             None => None,
-        }
-    }
-
-    /// Views kept. For tests and the daemon's status line.
-    pub fn cached_count(&self) -> usize {
-        self.cache.lock().expect("view cache lock").len()
-    }
-}
-
-/// Wait until the flight publishes, or until its leader drops without
-/// publishing. `None` is the second case: the caller may lead next.
-async fn shared_view(waiting: &mut watch::Receiver<Option<SharedView>>) -> Option<SharedView> {
-    loop {
-        if let Some(shared) = waiting.borrow().clone() {
-            return Some(shared);
-        }
-        if waiting.changed().await.is_err() {
-            // The sender is gone. A publish that raced the drop is still
-            // the receiver's last value; an abandon leaves `None`.
-            return waiting.borrow().clone();
         }
     }
 }

@@ -650,9 +650,10 @@ together with SL-D13's retired codes.
   minutes for the reply, what a holder is given to send the same body. A
   handoff never queues for a fetch slot: with none free it is refused
   `bound.shard`, and the plan asks again. The channel's one-hour idle does
-  not cut the wait (`RPC_CHANNEL.md` §6.3). A wallet that gives up on a
-  call over the channel does not stop the node, which finishes the fetch
-  first; until then the bounded callers' permit is out. The
+  not cut the wait (`RPC_CHANNEL.md` §6.3). A wallet that gives up on the
+  call ends the fetch at the node, and the bounded callers' permit is free
+  again: over a channel by its session's close, on the same machine by
+  closing the call's connection (ruled 2026-12-19). The
   node composes its scheduler from the same constants, and a test holds
   the two equal.
 - **The fill.** `fill_shard` asks for the handoff only after the node
