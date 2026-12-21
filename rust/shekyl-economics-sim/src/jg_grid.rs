@@ -72,7 +72,7 @@ pub(crate) use shekyl_tx_weight::DESIGN_LOAD_SPENDS;
 /// The design load as ordinary transactions a block: its spends' weight
 /// over the ordinary 1-in/2-out's, rounded up, both at the shallowest
 /// spendable depth and the genesis Standard fee (§5.33: a count, as the fold carries).
-fn design_load_txs(base: &SimParams) -> u64 {
+pub(crate) fn design_load_txs(base: &SimParams) -> u64 {
     let ordinary = genesis_standard_tx(base).weight;
     (DESIGN_LOAD_SPENDS * reference_spend_weight(base)).div_ceil(ordinary)
 }

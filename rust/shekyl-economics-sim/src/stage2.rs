@@ -445,6 +445,9 @@ pub fn a1_year_aggs(params: &SimParams, config: &ScenarioConfig) -> Vec<A1YearAg
 /// One block a fold priced, as an instrument reads it
 /// (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.32).
 pub(crate) struct BlockSeen<'b, 'a> {
+    /// Test-only branch point after this block for matched window campaigns.
+    #[cfg(test)]
+    pub(crate) continuation: (&'b ChainCursor, HonestFold, u128),
     /// The block's index from the scenario's first block.
     pub(crate) block: u64,
     pub(crate) priced: &'b PricedBlock<'a>,
@@ -595,6 +598,12 @@ pub(crate) fn a1_year_aggs_probed(
         probe.seen(&BlockSeen {
             block,
             priced: &priced,
+            #[cfg(test)]
+            continuation: (
+                &chain,
+                fold,
+                total_burned + u128::from(priced.paid.burned().to_raw()),
+            ),
             #[cfg(test)]
             closed_shards: fold.closed_shard_count(),
             already_generated,

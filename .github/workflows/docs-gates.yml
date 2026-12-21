@@ -446,6 +446,10 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/test_rpc_capture.py
 
+      - name: Check zone table staking grid
+        if: '!cancelled()'
+        run: python3 scripts/bench/test_zone_table.py
+
       - name: Run benchmark comparator tests
         # `scripts/bench/compare.py` decides the per-PR benchmark gate: which
         # delta is a fail, which is a warn, and what a zero baseline means.
