@@ -52,7 +52,7 @@ The table has 20 staking items and the wallet's six ownership packages. Three co
 | Delete the mid-life drain: `drain`, `get_drain_balance`, DS-4's check, `EXIT_FEE_RESERVE_ATOMIC`, `-29507`…`-29511` | SL-D13 | Wallet lane, `wallet_rpc.yaml` | Nothing |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance | SL-D13 | Wallet lane | Nothing |
 | Pending-post schema bumps (rule 142), one with each change that alters the saved plan: #1908 took v21, #1932 v22, the request side v23 and gather-then-fund v24. Each takes the next version after `dev`'s when it lands | `MARKET_STAKE_ENTRY.md` SL-D11 and SL-D17, each as amended 2026-12-19 | Wallet lane | Each lands with its change |
-| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, #1908 0.47.0, #1932 0.47.1, the request side 0.48.0 and gather-then-fund 0.49.0 | SL-D16 | Wallet lane | The wallet rows above |
+| A wallet-RPC contract bump for the wallet rows above. The handoff took 0.44.0, #1908 0.47.0, #1932 0.47.1, #1944 0.48.0, the request side 0.49.0 and gather-then-fund 0.50.0 | SL-D16 | Wallet lane | The wallet rows above |
 | Wallet server follows its own network's schedule (finding §3.15) | SL-D15 | Wallet lane | Nothing |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
 | Staking service on macOS: the launchd agent | SWR-Q1, ruled 2026-12-16 (every platform is a cut goal) | RPC lane, `STAKING_WALLET_RESTART.md` | Nothing |

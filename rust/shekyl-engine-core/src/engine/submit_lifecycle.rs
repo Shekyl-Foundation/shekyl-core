@@ -705,11 +705,11 @@ impl SubmitLifecycleDriver {
         // the scan places a block there is no height to anchor the sight
         // at, so the resend's verdict is asked again later.
         let Some(synced) = host.synced_height().map(BlockHeight::to_raw) else {
-            return ReportedVerdict::Retryable;
+            return ReportedVerdict::Unrecorded;
         };
         match settle_classified(host, held.tx_hash, classify_probe(outcome)) {
             ClassifiedProbe::StaleRoot | ClassifiedProbe::NotYetServed => {
-                ReportedVerdict::Retryable
+                ReportedVerdict::Unrecorded
             }
             ClassifiedProbe::Kernel(kernel_outcome) => {
                 match self.record_verdict(host, commit, held, kernel_outcome, synced) {
@@ -738,9 +738,11 @@ pub(crate) enum ReportedVerdict {
     /// A terminal refusal. The persistence says whether the inputs are
     /// confirmed free.
     Released(ReleasePersistence),
-    /// A retryable refusal. The send stays held. A stale root has stopped
-    /// the watchdog's resubmits; a daemon behind the bytes has not.
-    Retryable,
+    /// Nothing was recorded, and the send stays held: a retryable refusal,
+    /// a queued offer whose verdict is pending, or any verdict while a
+    /// rescan leaves no height to anchor it at. A stale root has stopped
+    /// the watchdog's resubmits; otherwise the next tick asks again.
+    Unrecorded,
 }
 
 /// What [`settle_classified`] did with a [`ProbeVerdict`].
@@ -792,6 +794,8 @@ enum ProbeVerdict {
     /// A reference too recent, or unknown, to this daemon: it has not
     /// caught up to the bytes. The same bytes can be admitted once it does.
     ReferenceNotYetServed,
+    /// The daemon holds the bytes and has not judged them yet (`queued`).
+    NotYetJudged,
 }
 
 /// Project the daemon [`TxSubmitOutcome`] onto the kernel's presence
@@ -808,6 +812,10 @@ fn classify_probe(outcome: TxSubmitOutcome) -> ProbeVerdict {
         TxSubmitOutcome::AlreadyInChain { .. } => {
             ProbeVerdict::Kernel(ProbeOutcome::ConfirmedInChain)
         }
+        // The daemon holds the bytes and has not judged them: as a daemon
+        // that has not reached the reference, it is offered them again on
+        // the next tick, with no sight change and no alarm.
+        TxSubmitOutcome::Queued { .. } => ProbeVerdict::NotYetJudged,
         // One map from the daemon's cause. A retryable cause answers the probe.
         TxSubmitOutcome::Rejected { cause, .. } => match classify_rejection(&cause) {
             ClassifiedRejection::Terminal(_) => {
@@ -835,7 +843,9 @@ fn settle_classified(
             stop_resubmits(host, tx_hash);
             ClassifiedProbe::StaleRoot
         }
-        ProbeVerdict::ReferenceNotYetServed => ClassifiedProbe::NotYetServed,
+        ProbeVerdict::ReferenceNotYetServed | ProbeVerdict::NotYetJudged => {
+            ClassifiedProbe::NotYetServed
+        }
         ProbeVerdict::Kernel(outcome) => ClassifiedProbe::Kernel(outcome),
     }
 }
@@ -858,6 +868,7 @@ fn probe_trace(verdict: &ProbeVerdict) -> WatchdogProbeOutcome {
         ProbeVerdict::ReferenceStale | ProbeVerdict::ReferenceNotYetServed => {
             WatchdogProbeOutcome::RejectedRetryable
         }
+        ProbeVerdict::NotYetJudged => WatchdogProbeOutcome::Queued,
     }
 }
 

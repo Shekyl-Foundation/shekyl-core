@@ -232,6 +232,25 @@ pub enum Verdict {
         /// Why.
         cause: Rejection,
     },
+    /// Delivered, and not judged yet: the node is behind the chain, or no
+    /// proof worker is free for it. The pool holds the bytes and judges
+    /// them in their turn. Offering the same bytes again answers `queued`
+    /// until then, and the verdict after; the call never waits for the
+    /// turn. A node that stops first loses the offer, and the next offer
+    /// of the bytes queues them again.
+    #[serde(rename = "queued")]
+    Queued,
+}
+
+/// `tx_submit`'s refusals: no verdict, so the client holds the bytes and
+/// offers them again (`DAEMON_SUBMIT_VERDICT.md` §2.4).
+pub mod codes {
+    /// The caller's offers waiting for a verdict already hold all its
+    /// connection may hold at the pool (its source's bound, one message's
+    /// worth): the newest is refused, never held. Under class
+    /// `OverResourceBound`. Offering it again once one of them is judged
+    /// may succeed.
+    pub const TOO_MANY_PENDING: &str = "submit.too-many-pending";
 }
 
 impl Schema for Verdict {
@@ -255,6 +274,7 @@ impl Schema for Verdict {
                     vec![field("mined_height", Height::shape())],
                 ),
                 ("rejected", vec![field("cause", Rejection::shape())]),
+                ("queued", vec![]),
             ],
         }
     }

@@ -262,7 +262,91 @@ async fn a_resend_refused_stale_keeps_the_locks_and_stops_resubmits() {
             cause: Rejection::StaleRoot,
         },
     );
-    assert!(matches!(recorded, ReportedVerdict::Retryable));
+    assert!(matches!(recorded, ReportedVerdict::Unrecorded));
     assert!(host.released().is_empty());
     assert!(host.resubmits_are_stopped(&tx));
+}
+
+/// A resend the daemon has queued answers `Queued`: delivered, with the
+/// verdict pending. The driver records nothing, the locks stay, no alarm is
+/// raised and the resubmits go on, which is how the verdict is collected.
+/// This is the path of `tx_resend`, and of a stake funding's resubmit at
+/// open. Red edit: refuse a queued verdict in `resend_answer`.
+#[tokio::test]
+async fn a_resend_the_daemon_queues_answers_queued() {
+    let tx = txid(1);
+    let host = StubHost::new(1_000)
+        .with_held(held(1, 1_000))
+        .with_bytes(tx, vec![0xAB; 8]);
+    let mut d = driver();
+    let outcome = TxSubmitOutcome::Queued { hash: tx };
+    let recorded = d.apply_reported_verdict(&host, &NoSaveCommit, held(1, 1_000), outcome.clone());
+    let receipt = crate::engine::held_sends::resend_answer(tx, outcome, &recorded)
+        .expect("a queued offer is delivered");
+    assert_eq!(
+        receipt.outcome,
+        crate::engine::SubmitOutcome::Queued { hash: tx }
+    );
+    assert!(host.is_held(&tx), "the locks stay");
+    assert!(host.released().is_empty());
+    assert!(!host.resubmits_are_stopped(&tx));
+    assert!(alarm_reasons(&host.events()).is_empty());
+}
+
+/// A probe the daemon answers `queued` changes nothing and asks again: no
+/// sight, no alarm, no release, no stop, the trace says `Queued`, and each
+/// later tick offers the same bytes until the verdict. The send starts
+/// overdue, so a sight recorded from a queued answer would end the asking.
+/// Red edit: record a queued answer as a hold, or raise an alarm on it.
+#[tokio::test]
+async fn a_queued_probe_changes_nothing_and_is_asked_again() {
+    let tx = txid(1);
+    let host = StubHost::new(1_000 + CEILING)
+        .with_held(held(1, 1_000))
+        .with_bytes(tx, vec![0xAB; 8]);
+    let daemon = StubDaemon::new();
+    for _ in 0..2 {
+        daemon.push_submit(Ok(TxSubmitOutcome::Queued { hash: tx }));
+    }
+    daemon.push_submit(Ok(TxSubmitOutcome::AlreadyInPool {
+        hash: tx,
+        relay: Publication::Public,
+    }));
+    let mut d = driver();
+    let traces = || -> Vec<_> {
+        host.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                PendingTxDiagnostic::WatchdogProbeResolved { outcome, .. } => Some(outcome),
+                _ => None,
+            })
+            .collect()
+    };
+
+    for nth in 1..=2u64 {
+        host.set_synced(1_000 + CEILING + nth);
+        d.tick(&host, &daemon, &NoSaveCommit).await;
+        assert_eq!(
+            daemon.submit_calls(),
+            usize::try_from(nth).expect("small"),
+            "each tick offers the same bytes"
+        );
+        assert_eq!(
+            host.held_submits(),
+            vec![held(1, 1_000)],
+            "the baseline and the sight stand"
+        );
+        assert!(alarm_reasons(&host.events()).is_empty());
+        assert!(host.released().is_empty());
+        assert!(!host.resubmits_are_stopped(&tx));
+    }
+    assert_eq!(traces(), vec![WatchdogProbeOutcome::Queued; 2]);
+
+    host.set_synced(1_000 + CEILING + 3);
+    d.tick(&host, &daemon, &NoSaveCommit).await;
+    assert_eq!(
+        traces().last(),
+        Some(&WatchdogProbeOutcome::InPool(Publication::Public)),
+        "the verdict is collected by the same offer"
+    );
 }

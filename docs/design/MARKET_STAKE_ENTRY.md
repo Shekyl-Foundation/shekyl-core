@@ -439,7 +439,7 @@ Bandwidth is added to the disclosure once it has been measured.
   a set that credits less than one milli-unit of work. Only a shard
   already held by about a thousand others can fall under that alone, and
   the post then waits for a limited time like any refused post.
-- **`stake_quote`** (wallet RPC 0.48.0, names by IG-Q126) answers the disclosure. Each
+- **`stake_quote`** (wallet RPC 0.49.0, names by IG-Q126) answers the disclosure. Each
   call draws afresh, so a client stakes the shards and the amount it
   showed: the CLI sends the quote's own list and amount. If the fee rose in
   between, `stake` refuses `-29546`. A list the user names may carry an
@@ -528,7 +528,7 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   progress opens after any format change, and one with something in
   progress refuses it with `-29556`, which names the file and says to leave
   it where it is.
-- **Surface.** Wallet RPC 0.49.0 (`INPUT_GRAMMAR.md` §16.10).
+- **Surface.** Wallet RPC 0.50.0 (`INPUT_GRAMMAR.md` §16.10).
 
 ### SL-D12 — RULED 2026-12-13 — the posture mismatch (AF-1)
 
