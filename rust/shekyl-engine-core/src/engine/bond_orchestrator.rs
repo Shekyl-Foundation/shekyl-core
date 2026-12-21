@@ -27,7 +27,9 @@ use shekyl_engine_state::pending_post_block::{
     PendingBondPlan, PlannedPosture, SealAdmission, UnsentEnding,
 };
 use shekyl_standoff::draw_cover_amount;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+use shekyl_types::{
+    BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, ShardId, TxHash,
+};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -37,9 +39,12 @@ use super::curve_tree_actor::CurveTreeHandle;
 use super::error::{ReservationAfterSubmit, SubmitError};
 use super::fee_estimator::FeePriority;
 use super::fee_policy::{CeilingViolation, FeeEstimatorError};
-use super::fee_snapshot::map_daemon_engine_fee_error;
+use super::market_stake::{
+    InvalidShardChoice, NothingToBond, PreparedStake, ShardNotReady, StakeRequest,
+};
 use super::p_lane_fee::{
     p_lane_estimates, stake_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
+    StakeRequirement,
 };
 use super::pending::{TxDestination, TxRecipient, TxRequest};
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
@@ -75,7 +80,7 @@ use shekyl_engine_state::PendingPostBlock;
 /// the ceiling refused it; [`StakeError::FeeEstimate`] when the
 /// reply was malformed. The split is by remedy (rule 82), mirroring
 /// `-29109` vs `-29102` on the send path.
-fn bond_fee_estimates(
+pub(super) fn bond_fee_estimates(
     estimates: super::traits::FeeEstimates,
 ) -> Result<super::fee_policy::ValidatedFeeEstimates, StakeError> {
     p_lane_estimates(estimates).map_err(|e| match e {
@@ -84,16 +89,11 @@ fn bond_fee_estimates(
     })
 }
 
-/// Refuse an `amount` that cannot bond `holdings`
-/// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): its bond, its post's fee and the
-/// exit's fee at today's rate. The gate reads the caller's `amount` alone,
-/// never the cover, which is the protocol's and not the staker's.
-async fn refuse_unbondable(
+/// The proof layers a stake's fees are priced at: the curve tree's depth at
+/// the wallet's own tip (`ARCHIVAL_BOND_POST_DELAY.md` §3.7).
+pub(super) async fn stake_layers(
     curve_tree: &CurveTreeHandle,
-    holdings: &HoldingsDescriptor,
-    estimates: super::fee_policy::ValidatedFeeEstimates,
-    amount: AtomicUnits,
-) -> Result<(), StakeError> {
+) -> Result<shekyl_tx_weight::ProofLayers, StakeError> {
     // A wallet that has ingested no block yet is the not-synced refusal,
     // with its own remedy: let the wallet sync, then stake again (rule 82).
     // A tree that cannot be read is a fault of this wallet, never that.
@@ -113,21 +113,31 @@ async fn refuse_unbondable(
     // With no spend depth yet, the requirement is the one-layer formula,
     // as the transfer quotes a fee before a spend depth: the post it prices
     // cannot be built until the tree has something to spend.
-    let layers = shekyl_tx_weight::SpendLayers::new(depth).map_or(
+    Ok(shekyl_tx_weight::SpendLayers::new(depth).map_or(
         shekyl_tx_weight::ProofLayers::ONE,
         shekyl_tx_weight::SpendLayers::as_proof,
-    );
-    let required = stake_requirement(holdings, estimates, layers).map_err(|e| match e {
+    ))
+}
+
+/// What `holdings` needs to bond ([`stake_requirement`]), with its refusals
+/// as a stake answers them.
+pub(super) fn price_stake(
+    holdings: &HoldingsDescriptor,
+    estimates: super::fee_policy::ValidatedFeeEstimates,
+    layers: shekyl_tx_weight::ProofLayers,
+) -> Result<StakeRequirement, StakeError> {
+    stake_requirement(holdings, estimates, layers).map_err(|e| match e {
         BondPostFeeError::Fee(e) => StakeError::FeeEstimate(e),
         BondPostFeeError::Holdings(e) => StakeError::State(funding_refusal_detail(&e)),
-    })?;
-    if amount < required {
-        return Err(StakeError::AmountCannotBond {
-            amount: amount.to_raw(),
-            required: required.to_raw(),
-        });
-    }
-    Ok(())
+    })
+}
+
+/// The OS entropy source answers, so a draw from it will not panic for a
+/// source that is already dead (rule 82).
+pub(super) fn probe_entropy() -> Result<(), StakeError> {
+    rand_core::OsRng
+        .try_fill_bytes(&mut [0u8; 8])
+        .map_err(StakeError::RngSourceFailed)
 }
 
 /// `amount` plus the funding seam's cover (`ARCHIVAL_COVER_DRAW.md` §8).
@@ -142,10 +152,7 @@ async fn refuse_unbondable(
 /// draw's panic stays the backstop for a source dying between probe and
 /// draw, which must never yield a silent low-entropy cover.
 fn funded_with_cover(amount: AtomicUnits) -> Result<AtomicUnits, StakeError> {
-    let mut probe = [0u8; 8];
-    rand_core::OsRng
-        .try_fill_bytes(&mut probe)
-        .map_err(StakeError::RngSourceFailed)?;
+    probe_entropy()?;
     let cover = AtomicUnits::from_raw(draw_cover_amount(
         &mut OsRngGapAdapter,
         shekyl_archival_retention::archival_params().bond_floor_atomic,
@@ -173,7 +180,10 @@ fn stake_funding_request(destination: PersonaDestination, funded: AtomicUnits) -
 }
 
 /// What a stake reports back to its caller (public identity only).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `Debug` leaves the shards out: nothing that names a bond's shard set is
+/// logged (`MARKET_STAKE_ENTRY.md` SL-D12).
+#[derive(Clone, PartialEq, Eq)]
 pub struct StakeOutcome {
     /// The persona slot staked (raw — the pub boundary follows the
     /// `make_staker_for_test` precedent: no crate-internal newtype leaks to
@@ -182,6 +192,18 @@ pub struct StakeOutcome {
     /// The funding send's transaction id. The plan waits for the scan to
     /// find it (`SINGLE_STAKE_ENTRY.md` SV-Q2 W3).
     pub funding_tx: TxHash,
+    /// The shards the bond will hold, ascending (SL-D9). Empty for a complete
+    /// tree, which names none.
+    pub shard_ids: Vec<u64>,
+}
+
+impl std::fmt::Debug for StakeOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StakeOutcome")
+            .field("p_slot", &self.p_slot)
+            .field("funding_tx", &self.funding_tx)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Render a bond-assembly error for the `stake` error surface **without
@@ -264,53 +286,6 @@ pub(super) fn plan_seal_failure(e: StakeEngineError) -> StakeError {
     }
 }
 
-/// Which archival posture a first-stake bonds into
-/// (`COMPLETETREE_ACTIVATION.md` D-3).
-///
-/// **Mandatory on [`Engine::stake_entry`], with no default, deliberately.**
-/// A defaulted parameter is exactly the `ARCHIVAL_BOND_CONSTRUCTION.md`
-/// §9.1 footgun this round exists to close: it makes one posture reachable
-/// without anyone stating it, and the posture that would be reachable is
-/// the unbounded one. A mandatory enum forces every caller — RPC, CLI,
-/// e2e fixture, embedder — to say which obligation it is asking for.
-///
-/// This amends §9.1 items 1–2 (from "separately-named constructor; the
-/// standard entry takes no holdings argument" to "one entry, mandatory
-/// posture enum"). The property §9.1 was protecting is preserved and
-/// strengthened: opt-in by intent, no default to override, and no
-/// select-all affordance anywhere — a caller names a *posture*, never a
-/// shard set and never a raw [`HoldingsKind`].
-///
-/// The **warning** that must precede a foundation choice is not this
-/// type's job: D-4 puts it structurally at the RPC boundary (an
-/// acknowledgment field whose absence returns the warning text) and in the
-/// CLI's typed phrase. The engine trusts that its caller stated intent,
-/// because the engine has no user to warn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StakePosture {
-    /// Ordinary market archival staking: a per-shard bond over an assigned
-    /// subset of the corpus, inside the reward market.
-    ///
-    /// **A stub in this round** — shard assignment does not exist yet, so
-    /// this arm refuses with [`StakeError::NoShardsAvailable`] rather
-    /// than posting anything. The refusal is typed and names its remedy
-    /// (rule 22: scoped work lands where scoped, and a deferral is
-    /// disclosed, never silent). When the assignment round lands, this arm
-    /// assigns and posts; **the caller's shape does not change**, which is
-    /// why the parameter is a posture rather than a shard set.
-    Market,
-    /// The Foundation whole-corpus archival backstop: `CompleteTree`
-    /// holdings, outside the reward market by holdings shape and fully
-    /// inside the penalty economy.
-    ///
-    /// Never a default and never reachable without a caller naming it
-    /// here — the hardcode that used to produce it unconditionally was
-    /// deleted in the same change that made this arm opt-in, so no code
-    /// state ever existed where an ordinary staker silently owed the
-    /// corpus.
-    SupportCompleteTree,
-}
-
 /// Stake refusal/failure taxonomy (rule 82; `SINGLE_STAKE_ENTRY.md` SV-Q1,
 /// SV-Q2). Refusals are caller-recoverable states with user-meaning, each
 /// carrying the remedy that actually fixes it. Every arm but
@@ -358,9 +333,9 @@ pub enum StakeError {
         /// The monotone cursor in the wallet's current state.
         expected: u32,
     },
-    /// `amount` cannot bond: it is below the cheapest bond plus its post's
-    /// fee and the exit's fee at today's rate (`ARCHIVAL_BOND_POST_DELAY.md`
-    /// §3.7). A persona funded below that never bonds, and its owner pays
+    /// `amount` cannot bond: it is below the cheapest bond plus the fees of
+    /// its post, its exit and the collect at today's rate
+    /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.7). A persona funded below that never bonds, and its owner pays
     /// for the funding and then for the drain. Nothing was built.
     #[error(
         "stake amount {amount} cannot bond: a bond and its fees need {required} at today's \
@@ -370,14 +345,14 @@ pub enum StakeError {
     AmountCannotBond {
         /// The amount the caller asked to stake.
         amount: u64,
-        /// The cheapest bond, its post's fee and the exit's fee.
+        /// The cheapest bond and the fees of its post, its exit and the collect.
         required: u64,
     },
     /// The OS entropy source failed the pre-draw probe for the funding's
     /// cover. Typed rather than left to the draw's panic backstop: a stake
     /// is user-initiated, so a dead entropy source refuses the call rather
     /// than felling the process (rule 82). Nothing was built.
-    #[error("OS entropy source unavailable for the cover draw: {0}")]
+    #[error("OS entropy source unavailable for the padding draw: {0}")]
     RngSourceFailed(#[source] rand_core::Error),
     /// `amount + cover` overflowed `AtomicUnits`. Unreachable for any real
     /// amount (the cover is one rung); loud rather than wrapping, because a
@@ -438,28 +413,22 @@ pub enum StakeError {
     /// unsent (W1).
     #[error("stake engine failed: {0}")]
     Engine(String),
-    /// [`StakePosture::Market`] was requested and **no shard assignment
-    /// exists yet** (`COMPLETETREE_ACTIVATION.md` §10 item 1): market
-    /// staking bonds over an assigned subset of the corpus, and the
-    /// mechanism that picks that subset is its own design round.
-    ///
-    /// A typed refusal with a named remedy rather than a silent deferral
-    /// (rule 22), and W1-clean: it fires after the in-flight guard — so a
-    /// wallet with a stake in flight still gets *that* diagnosis, which is
-    /// the more specific one — but before the fee estimate, the funding
-    /// build, and every durable write. Nothing is written and no daemon
-    /// round trip is spent on a bond that cannot be assembled.
-    ///
-    /// **Not** an invitation to pass
-    /// [`StakePosture::SupportCompleteTree`] instead: that posture is a
-    /// permanent, non-earning, unbounded-storage obligation, and choosing
-    /// it to route around this refusal is precisely the mistake D-4's
-    /// warning gate exists to prevent.
-    #[error(
-        "market staking assigns a shard automatically, and shard assignment \
-         is not built yet: no shards are available to bond. Nothing was written"
-    )]
-    NoShardsAvailable,
+    /// The request does not describe a stake: an empty list, a repeated
+    /// shard, or less storage than one shard. The caller's to correct.
+    #[error("{0}; nothing was saved")]
+    InvalidShardChoice(#[from] InvalidShardChoice),
+    /// A shard the user named cannot be bonded yet
+    /// (`MARKET_STAKE_ENTRY.md` SL-D9). Nothing was saved.
+    #[error("shard {shard} {why}; nothing was saved")]
+    ShardNotReady {
+        /// The shard named.
+        shard: ShardId,
+        /// What it waits for.
+        why: ShardNotReady,
+    },
+    /// The draw found no shard to take (SL-D16). Nothing was saved.
+    #[error("{0}; nothing was saved")]
+    NothingToBond(#[from] NothingToBond),
     /// The persona body store could not be filled with every shard this
     /// bond owes (`WSS-Q4`, `WSS-Q15`; `WALLET_SIDE_STORE.md` §6.5.3).
     /// Fill comes before the durable point, so this is W1-clean: nothing
@@ -490,22 +459,10 @@ pub(crate) fn planned_holdings(
     })
 }
 
-impl StakePosture {
-    /// The posture as the plan persists it. [`Self::Market`] refuses here,
-    /// before anything is written: market staking assigns shards, and shard
-    /// assignment is not built.
-    pub(crate) fn planned(self) -> Result<PlannedPosture, StakeError> {
-        match self {
-            Self::Market => Err(StakeError::NoShardsAvailable),
-            Self::SupportCompleteTree => Ok(PlannedPosture::SupportCompleteTree),
-        }
-    }
-}
-
 use super::cadence::stopped_drain_owed;
 use super::holdings_fill::CompleteTreeFillError;
 use super::signer::EngineSignerKind;
-use super::stake_engine::{PersonaHandle, StakeEngineError, StakeEngineHandle};
+use super::stake_engine::{PersonaHandle, PlannedDelay, StakeEngineError, StakeEngineHandle};
 use super::stake_persist::PersistedBondTicket;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
@@ -606,6 +563,7 @@ where
         handle: PersonaHandle,
         ticket: PersistedBondTicket,
         posture: PlannedPosture,
+        admissible_from: Option<ChainCount>,
         funding_tx: TxHash,
     ) -> Result<PCanonicalId, StakeEngineError> {
         let p_slot = handle.p_slot();
@@ -656,8 +614,11 @@ where
         };
 
         // The delay, drawn once (BD-Q2). A refused seal discards it with the
-        // plan; an existing plan is never re-drawn.
-        let draw = stake.plan_bond_post(handle, ticket).await?;
+        // plan; an existing plan is never re-drawn. A plan that waits for a
+        // shard to be priced takes that wait's own draw here too (SL-D17).
+        let PlannedDelay { draw, admission } = stake
+            .plan_bond_post(handle, ticket, admissible_from)
+            .await?;
 
         let plan = PendingBondPlan {
             p_slot,
@@ -670,6 +631,7 @@ where
             funded_through,
             wait: None,
             entry_gap: None,
+            admission,
         };
         let (admission, durability) = store
             .seal_reporting(
@@ -852,10 +814,10 @@ where
     ///
     /// The gates run before anything is durable: a stake in flight or an
     /// owed drain refuses, the slot must be the monotone cursor, the
-    /// posture must be one a bond can post, `amount` must carry the
-    /// cheapest bond and its fees at today's rate, and the fill
+    /// request must come to a set of shards that can be bonded, the amount
+    /// must carry that set's bond and its fees at today's rate, and the fill
     /// (`WSS-Q4`) must complete. The funding is then built as one
-    /// structured output to the cursor persona, carrying `amount` plus the
+    /// structured output to the cursor persona, carrying the amount plus the
     /// system-drawn cover (GF-4b-2, `ARCHIVAL_COVER_DRAW.md` §8).
     ///
     /// The order is the crash story:
@@ -881,17 +843,12 @@ where
     /// Nothing is signed here. The dispatch driver signs the post at its
     /// due block ([`Self::sign_bond_at_due`]).
     ///
-    /// # The posture is the caller's, and it is mandatory
+    /// # What is staked is the caller's to say
     ///
-    /// `posture` names the obligation this bond takes on
-    /// ([`StakePosture`], `COMPLETETREE_ACTIVATION.md` D-3). There is no
-    /// default: the entry used to hardcode `CompleteTree` ("genesis
-    /// posture", the named PR-4c deviation), which made every staking
-    /// wallet owe the whole corpus without anyone asking for it. That
-    /// hardcode is deleted rather than re-anchored behind a default, so no
-    /// code state exists in which an ordinary staker silently owes the
-    /// corpus. The plan persists the posture (`PlannedPosture`) until the
-    /// due block, where it becomes the post's holdings.
+    /// `request` names the obligation this bond takes on ([`StakeRequest`],
+    /// `COMPLETETREE_ACTIVATION.md` D-3), with no default. A market request's
+    /// shards are chosen here, once (`MARKET_STAKE_ENTRY.md` SL-D9, SL-D10),
+    /// and the plan keeps the set it was given until its due block.
     ///
     /// This is the body of [`StakeFacade::stake`](super::stake_facade::StakeFacade::stake).
     /// [`Engine::stake`] is the façade
@@ -899,8 +856,7 @@ where
     pub(crate) async fn stake_entry(
         self_arc: Arc<RwLock<Self>>,
         slot: u32,
-        amount: AtomicUnits,
-        posture: StakePosture,
+        request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
         let slot = PSlot::from_raw(slot);
         let (daemon, stake, curve_tree, pending_gate, cursor) = {
@@ -962,30 +918,22 @@ where
             });
         }
 
-        // After the in-flight guard and before the fee estimate on purpose:
-        // a wallet with a stake in flight should hear `BondInFlight`, not
-        // "no shards available" (rule 82's misdiagnosis guard), and a
-        // refused posture costs no daemon round trip.
-        let planned = posture.planned()?;
-        let holdings = planned_holdings(&planned)
-            .map_err(|e| StakeError::State(format!("planned holdings: {e:?}")))?;
+        // After the in-flight guard on purpose: a wallet with a stake in
+        // flight should hear `BondInFlight`, not what the shards are waiting
+        // for (rule 82's misdiagnosis guard).
+        let PreparedStake {
+            holdings,
+            posture: planned,
+            amount,
+            admissible_from,
+        } = Self::prepare_stake(&daemon, &curve_tree, request).await?;
+        let shard_ids = holdings.shard_ids.as_slice().to_vec();
 
-        let estimates = bond_fee_estimates(
-            daemon
-                .get_fee_estimates()
-                .await
-                .map_err(|e| StakeError::FeeEstimate(map_daemon_engine_fee_error(e)))?,
-        )?;
-        refuse_unbondable(&curve_tree, &holdings, estimates, amount).await?;
-
-        // Fill at the request (WSS-Q4, WSS-Q15): the shards final now are in
-        // the persona body store before anything durable is written, so a
-        // wallet whose node cannot fill hears it here, W1-clean. The fill at
+        // Fill at the request (WSS-Q4, WSS-Q15): the shards the bond owes now
+        // are in the persona body store before anything durable is written, so
+        // a wallet whose node cannot fill hears it here, W1-clean. The fill at
         // due adds the shards that close while the plan waits.
-        Self::fill_complete_tree(self_arc.clone(), holdings)
-            .await
-            .map(drop)
-            .map_err(StakeError::Fill)?;
+        Self::fill_for_request(self_arc.clone(), holdings).await?;
 
         // The funding: one output to the cursor persona, `amount + cover`.
         let funded = funded_with_cover(amount)?;
@@ -1044,15 +992,22 @@ where
                 return Err(StakeError::Engine(engine_failure_detail(&e)));
             }
         };
-        let persona =
-            match Self::seal_bond_plan(self_arc.clone(), handle, ticket, planned, funding_tx).await
-            {
-                Ok(persona) => persona,
-                Err(e) => {
-                    discard(self_arc.clone(), pending.id).await;
-                    return Err(plan_seal_failure(e));
-                }
-            };
+        let persona = match Self::seal_bond_plan(
+            self_arc.clone(),
+            handle,
+            ticket,
+            planned,
+            admissible_from,
+            funding_tx,
+        )
+        .await
+        {
+            Ok(persona) => persona,
+            Err(e) => {
+                discard(self_arc.clone(), pending.id).await;
+                return Err(plan_seal_failure(e));
+            }
+        };
 
         // The plan names its funding by id, and the send must leave under
         // that id: a funding sent under another one is never found by the
@@ -1090,6 +1045,7 @@ where
             Ok(receipt) => Ok(StakeOutcome {
                 p_slot: slot.to_raw(),
                 funding_tx: receipt.hash(),
+                shard_ids,
             }),
             // The daemon may have it: the send journal holds it until a
             // verdict, and the plan waits for the scan (W3).
@@ -1098,6 +1054,7 @@ where
                 Ok(StakeOutcome {
                     p_slot: slot.to_raw(),
                     funding_tx: bound,
+                    shard_ids,
                 })
             }
             // Nothing reached the persona: release what is still held, and

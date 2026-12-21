@@ -31,9 +31,42 @@
 
 use crate::draw::{bounded_uniform, GapRng};
 
+/// The inclusive range [`draw_cover_amount`] draws from: strictly inside one rung.
+///
+/// The quote shows these two ends before anything is sent. They live here, beside
+/// the draw, so a change to the range changes both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoverBounds {
+    /// The least cover the draw returns. Never zero: zero is the reserved
+    /// opt-out sentinel.
+    pub least: u64,
+    /// The greatest cover the draw returns. Never the rung: the funded amount
+    /// must not land on the next rung boundary.
+    pub most: u64,
+}
+
+impl CoverBounds {
+    /// `least = 1`, `most = rung - 1`.
+    ///
+    /// `None` when `rung < 2`. A rung that small has no integer strictly inside
+    /// it, and the archival parameters refuse a bond floor that small.
+    #[must_use]
+    pub const fn of_rung(rung: u64) -> Option<Self> {
+        match rung.checked_sub(1) {
+            Some(most) if most >= 1 => Some(Self { least: 1, most }),
+            _ => None,
+        }
+    }
+}
+
+/// What a rung below 2 collapses to in a release build: one unit, over a
+/// zero-width span, so the draw still consumes one word (`U[0, 0]`).
+const RUNG_TOO_SMALL: CoverBounds = CoverBounds { least: 1, most: 1 };
+
 /// Draw the funding-seam cover, strictly `0 < cover < rung` — uniform over
-/// `[1, rung)`, `rung` one bond rung: the archival bond floor, which the
-/// caller passes (`shekyl_archival_retention::archival_params().bond_floor_atomic`;
+/// [`CoverBounds::of_rung`], `rung` one bond rung: the archival bond floor,
+/// which the caller passes
+/// (`shekyl_archival_retention::archival_params().bond_floor_atomic`;
 /// 750 000 000 at the gate-4 pin). This crate reads no consensus constant of
 /// its own: it is the dependency-free path a wallet ships.
 ///
@@ -66,15 +99,16 @@ use crate::draw::{bounded_uniform, GapRng};
 ///   never lands *on* the next rung boundary.
 #[must_use]
 pub fn draw_cover_amount<R: GapRng + ?Sized>(rng: &mut R, rung: u64) -> u64 {
-    // `cover ∈ [1, rung)`: `bounded_uniform` is inclusive of `max`, so
-    // `1 + U[0, rung-2]` gives `[1, rung-1]` — strictly `0 < cover < rung`.
+    // `bounded_uniform` is inclusive of `max`, so
+    // `least + U[0, most - least]` is every integer in the bounds.
     // A rung of 2 has the one cover 1; a rung below 2 has none, and the
     // archival parameters refuse a floor that small.
     debug_assert!(
-        rung >= 2,
+        CoverBounds::of_rung(rung).is_some(),
         "a cover rung below 2 has no cover strictly inside it"
     );
-    1 + bounded_uniform(rng, rung.saturating_sub(2))
+    let bounds = CoverBounds::of_rung(rung).unwrap_or(RUNG_TOO_SMALL);
+    bounds.least + bounded_uniform(rng, bounds.most - bounds.least)
 }
 
 #[cfg(test)]
@@ -90,6 +124,36 @@ mod tests {
             let v = self.0[self.1 % self.0.len()];
             self.1 += 1;
             v
+        }
+    }
+
+    /// The published ends are what the draw can return. Red edit: widen the
+    /// draw past [`CoverBounds`], or compute the ends anywhere else.
+    #[test]
+    fn every_draw_lands_on_the_published_bounds() {
+        let bounds = CoverBounds::of_rung(COVER_RUNG_ATOMIC).expect("the rung admits a cover");
+        assert_eq!(
+            bounds,
+            CoverBounds {
+                least: 1,
+                most: COVER_RUNG_ATOMIC - 1,
+            }
+        );
+        assert!(CoverBounds::of_rung(0).is_none());
+        assert!(CoverBounds::of_rung(1).is_none());
+        let only = CoverBounds::of_rung(2).expect("a rung of 2 has one cover");
+        assert_eq!(only.least, only.most);
+
+        let mut rng = Seq(
+            vec![0, 1, u64::MAX, u64::MAX / 2, 12_345, 999_999_999_999, 7],
+            0,
+        );
+        for _ in 0..64 {
+            let cover = draw_cover_amount(&mut rng, COVER_RUNG_ATOMIC);
+            assert!(
+                (bounds.least..=bounds.most).contains(&cover),
+                "cover {cover} is outside {bounds:?}"
+            );
         }
     }
 

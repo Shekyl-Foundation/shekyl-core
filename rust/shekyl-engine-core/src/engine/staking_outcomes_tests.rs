@@ -534,6 +534,7 @@ fn a_stake_with_every_input_spent_reads_held() {
         height: BlockHeight::from_raw(5_090),
         p_canonical_id: persona(0x82),
         post_kind: JOIN,
+        bonded_total: shekyl_units::AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
     };
     let state = |frontier: u64| {
         PScanState::new(

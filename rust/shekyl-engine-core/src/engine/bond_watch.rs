@@ -46,6 +46,8 @@ pub(crate) struct BondPostObservation {
     /// [`is_join_market_post_kind`](shekyl_wire::transaction::is_join_market_post_kind),
     /// never by comparing to the byte.
     pub(crate) post_kind: u8,
+    /// The post's `bonded_total_atomic`: for a JoinMarket, what the bond locks.
+    pub(crate) bonded_total: shekyl_units::AtomicUnits,
 }
 
 /// Iterate the bond-post observations in one transaction, in input order.
@@ -60,6 +62,7 @@ pub(crate) fn bond_post_observations(
         Input::BondPost(bp) => Some(BondPostObservation {
             p_canonical_id: bp.p_canonical_id,
             post_kind: post_kind_byte(&bp.kind),
+            bonded_total: shekyl_units::AtomicUnits::from_raw(bp.bonded_total_atomic),
         }),
         _ => None,
     })

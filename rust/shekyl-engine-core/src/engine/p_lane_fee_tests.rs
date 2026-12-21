@@ -82,74 +82,118 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
 }
 
 /// What a stake must carry (§3.7) is the bond it will post, its post's fee
-/// over one funding input, and the exit's fee over the post's two outputs
-/// beside the `Release`, each the lane's own-weight fee at that rate and
-/// depth. Each posture is priced on its own collateral: a CompleteTree stake
-/// carries the tree bond (`MARKET_STAKE_ENTRY.md` ABS-D1), a one-shard market
-/// stake one floor. Bites against a term being dropped, a posture being
-/// priced on another's bond (a tree stake on the market floor would pass the
-/// check and fail at its post), or the exit being priced over one funding
-/// input (Bugbot, #1570).
+/// over one funding input, and the fees of the exit and the collect over the
+/// persona's two coins (SL-D13; the collect by Rick, 2026-12-19), each the
+/// lane's own-weight fee at that rate and depth. Each posture is priced on its
+/// own collateral: a CompleteTree stake carries the tree bond
+/// (`MARKET_STAKE_ENTRY.md` ABS-D1), a market stake one floor a shard. Bites
+/// against a term being dropped, a posture being priced on another's bond, or
+/// the exit or the collect being priced over one funding input (Bugbot,
+/// #1570).
 #[test]
-fn a_stake_must_carry_its_own_bond_and_both_fees() {
+fn a_stake_must_carry_its_own_bond_and_all_three_fees() {
     use super::{stake_requirement, PLaneLeg, PLaneShape};
     use crate::engine::tx_fee_model::{InputCount, ProofLayers};
 
     let estimates = estimates(27_306);
     let params = shekyl_archival_retention::archival_params();
-    let one_shard = HoldingsDescriptor {
-        kind: HoldingsKind::ShardSetCompact,
-        shard_ids: ShardSet::new(vec![70_000]).expect("a shard set"),
-    };
     let tree = HoldingsDescriptor {
         kind: HoldingsKind::CompleteTree,
         shard_ids: ShardSet::empty(),
     };
-    assert_eq!(
-        shekyl_archival_retention::bond_floor(&one_shard, params),
-        params.bond_floor_atomic
-    );
-    assert_eq!(
-        shekyl_archival_retention::bond_floor(&tree, params),
-        params.tree_bond_atomic
-    );
+    let of = |ids: Vec<u64>| HoldingsDescriptor {
+        kind: HoldingsKind::ShardSetCompact,
+        shard_ids: ShardSet::new(ids).expect("a shard set"),
+    };
     let one = InputCount::clamped(1);
-    let post_change =
-        InputCount::clamped(shekyl_archival_retention::persona_shape::PERSONA_OUTPUTS);
+    let two = InputCount::clamped(2);
     let fee = |leg: PLaneLeg, funding: InputCount, layers: ProofLayers| {
         PLaneShape::new(leg, funding, layers)
             .price(estimates)
             .expect("a priced shape")
             .fee()
     };
-    for holdings in [&one_shard, &tree] {
-        let bond = shekyl_archival_retention::bond_floor(holdings, params);
+    for (holdings, bond) in [
+        (tree, params.tree_bond_atomic),
+        (of(vec![70_000]), params.bond_floor_atomic),
+        (of(vec![3, 70_000, 9]), 3 * params.bond_floor_atomic),
+    ] {
         let mut previous = None;
         for depth in [2u8, 7, 14] {
             let layers = ProofLayers::new(depth).expect("a legal proof depth");
-            let post_leg = PLaneLeg::bond_post(holdings).expect("the bond posts");
-            let post = fee(post_leg, one, layers);
-            let exit = fee(PLaneLeg::exit(bond), post_change, layers);
-            let required = stake_requirement(holdings, estimates, layers).expect("a requirement");
+            let post_leg = PLaneLeg::bond_post(&holdings).expect("the bond posts");
+            let exit_leg = PLaneLeg::exit(bond);
+            let required = stake_requirement(&holdings, estimates, layers).expect("a requirement");
+            let at = format!("{:?} at depth {depth}", holdings.kind);
+            assert_eq!(required.bond.to_raw(), bond, "{at}");
+            assert_eq!(required.post_fee, fee(post_leg, one, layers), "{at}");
+            assert_eq!(required.exit_fee, fee(exit_leg, two, layers), "{at}");
             assert_eq!(
-                required.to_raw(),
-                bond + post.to_raw() + exit.to_raw(),
-                "{:?} at depth {depth}",
-                holdings.kind
+                required.collect_fee,
+                fee(PLaneLeg::Drain, two, layers),
+                "{at}"
+            );
+            assert_eq!(
+                required.total().to_raw(),
+                bond + required.post_fee.to_raw()
+                    + required.exit_fee.to_raw()
+                    + required.collect_fee.to_raw(),
+                "{at}"
             );
             assert!(
-                exit > fee(PLaneLeg::exit(bond), one, layers),
-                "the exit over the post's change costs more than over one input at depth {depth}"
+                required.exit_fee > fee(exit_leg, one, layers)
+                    && required.collect_fee > fee(PLaneLeg::Drain, one, layers),
+                "two coins cost more than one, {at}"
             );
             if let Some(shallower) = previous {
                 assert!(
-                    required > shallower,
-                    "a deeper tree costs more at depth {depth}"
+                    required.total() > shallower,
+                    "a deeper tree costs more, {at}"
                 );
             }
-            previous = Some(required);
+            previous = Some(required.total());
         }
     }
+}
+
+/// A one-shard stake that earns nothing still brings its whole bond home: the
+/// post and the exit take their fees, and what is left is the bond and the
+/// collect's fee, which the sweep pays (Rick, 2026-12-19). The rate is a young
+/// chain's, where the fee is more than the bond, so a stake that left the fee
+/// out has its sweep refused. The unstake walk shows the same on a chain. Red
+/// edit: leave the collect out of the requirement's total.
+#[test]
+fn a_stake_with_no_rewards_collects_everything_but_the_fees() {
+    use super::stake_requirement;
+    use crate::engine::drain_orchestrator::{sweep_payment, DrainError};
+    use crate::engine::tx_fee_model::ProofLayers;
+
+    let one_shard = HoldingsDescriptor {
+        kind: HoldingsKind::ShardSetCompact,
+        shard_ids: ShardSet::new(vec![0]).expect("a shard set"),
+    };
+    let layers = ProofLayers::new(2).expect("a legal proof depth");
+    let required =
+        stake_requirement(&one_shard, estimates(273_060), layers).expect("a requirement");
+    let held = required
+        .total()
+        .checked_sub(required.post_fee)
+        .and_then(|left| left.checked_sub(required.exit_fee))
+        .expect("the stake carries both");
+    assert_eq!(
+        sweep_payment(held, required.collect_fee),
+        Ok(required.bond),
+        "the collect returns the whole bond"
+    );
+    assert!(
+        required.collect_fee > required.bond,
+        "the case this test is for: the bond alone cannot pay"
+    );
+    assert_eq!(
+        sweep_payment(required.bond, required.collect_fee),
+        Err(DrainError::SweepDustPool),
+        "without the fee the sweep is refused"
+    );
 }
 
 /// Every leg pays the standard rate on its own weight, and the drain pays

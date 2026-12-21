@@ -242,8 +242,8 @@ subject plus verb, product verb. Retired spellings diagnose and do not
 run. CompleteTree is the flag `--archival-complete-tree` on
 `stake add <amount>`, not `stake foundation` (moved from a startup option
 2026-12-09, `SINGLE_STAKE_ENTRY.md` SV-Q1). `shard list all` reads `shard_coverage`.
-`stake join` names shard ids and does not post until wallet-RPC `stake`
-accepts a shard set.
+`stake join` stakes on the shard ids it names, and `stake add` on shards the
+wallet draws; both print the terms and ask first.
 
 ## 6. Scripting and the release verb (2026-10-04)
 

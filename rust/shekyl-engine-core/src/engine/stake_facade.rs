@@ -26,9 +26,10 @@ use shekyl_engine_file::WalletFile;
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::bond_orchestrator::{StakeError, StakeOutcome, StakePosture};
+use super::bond_orchestrator::{StakeError, StakeOutcome};
 use super::drain_facade::{DrainOutcome, DrainToPrincipalError};
 use super::drain_read::DrainBalanceReadError;
+use super::market_stake::{ShardChoice, StakeQuote, StakeRequest};
 use super::pscan::start::{PScanHandle, PScanStartError};
 use super::stake_engine::serving::{ServingHandle, ServingStartError};
 use super::staking_read::{StakingLedgerSnapshot, StakingReadError, StakingReadView};
@@ -172,17 +173,30 @@ where
     P: PendingTxEngine,
     Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>: Send + Sync,
 {
-    /// Stake `amount` at the cursor persona: fund it and plan its bond
+    /// What a market stake would commit the user to
+    /// (`MARKET_STAKE_ENTRY.md` SL-D10). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// [`StakeError`]: the choice cannot be bonded, or the node or the
+    /// wallet's tree could not be read.
+    pub async fn stake_quote(
+        engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
+        choice: ShardChoice,
+    ) -> Result<StakeQuote, StakeError> {
+        Engine::stake_quote_entry(engine, choice).await
+    }
+
+    /// Stake `request` at the cursor persona: fund it and plan its bond
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q1). The fill reads the shards the bond
     /// owes from the wallet's own daemon before anything is durable
     /// (`WSS-Q4`).
     pub async fn stake(
         engine: Arc<RwLock<Engine<S, D, LocalLedger, E, LocalRefresh, P, WalletFile>>>,
         slot: u32,
-        amount: AtomicUnits,
-        posture: StakePosture,
+        request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
-        Engine::stake_entry(engine, slot, amount, posture).await
+        Engine::stake_entry(engine, slot, request).await
     }
 }
 

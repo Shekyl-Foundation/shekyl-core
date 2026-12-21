@@ -2,11 +2,10 @@
 
 **Status:** LIVING CONTRACT — last verified 2026-09-14. `SL-D1`…`SL-D8`
 **RULED**; implementation opened (profit-hint RPC + operator fetch-request
-RPC; GUI picker). `SL-D6` payout-floor filter stays FOLLOWUPS. Market
-`first_stake` posting stays a typed refusal this round.
+RPC; GUI picker). `SL-D6` payout-floor filter stays FOLLOWUPS.
 `SL-D9`…`SL-D19`, the round that posts a market stake over shards the
 user picks, are in [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
-(**RULED** 2026-12-12 and 2026-12-13; not built).
+(**RULED** 2026-12-12 and 2026-12-13), which says what is built.
 
 **Scope:** how a market staker's wallet decides which shards to bond. Nothing
 here is consensus-visible: no wire field moves, no admission rule changes, no
@@ -30,12 +29,12 @@ signature-alignment round (`SA-R-1`…`SA-R-7`).
 | # | Input | Verified at |
 |---|---|---|
 | 1 | Shard holdings are **operator-declared**, bounds-checked only | `bond_wire.rs:70`; `MAX_HOLDINGS_SHARDS = 4096` |
-| 2 | Consensus does **not** assign or constrain shards | `serve_eligibility.rs` is epoch-only (`E_first = E_join + 1`); no eligibility/overlap/ownership rule exists in `archival-retention` |
+| 2 | Consensus does **not** assign shards, and admits any set whose shards are closed, final and priced and that credits at least one milli-unit of work (`CEN-J15`, ruled 2026-09-19) | `serve_eligibility.rs` is epoch-only (`E_first = E_join + 1`); `check_admission`, `admission.rs`; no overlap or ownership rule exists in `archival-retention` |
 | 3 | Scarcity is **per shard** | `r_market_by_shard`, `consensus_state.rs:480–486` |
 | 4 | A holder earns `g(age_s) / r_market[s]` | `scarcity_micro`, `reward_arithmetic.rs:71–82`; `shard_contribution_micro`, `consensus_state.rs:536–556` |
 | 5 | `r_market` counts pairs that **served**, folded at epoch close | `r_market_count`, `consensus_state.rs:151`; a bond is invisible to it for a full `SETTLEMENT_EPOCH_BLOCKS = 10_000` |
-| 6 | Segments freeze **sequentially**, `⌊leaf_count / SEGMENT_LEAF_COUNT⌋` | `segment_freeze.rs:63–72` |
-| 7 | `SEGMENT_LEAF_COUNT = 25_992` (`38 × 18 × 38`; `LEAF_BYTES = 128`) | `segment_freeze.rs` (`SEGMENT_LEAF_COUNT` partition assert); `segment.rs` (`LEAF_BYTES`) |
+| 6 | Shards close **sequentially**: shard `k` holds the transactions whose cumulative archival length before them lies in `[k·W, (k+1)·W)` | `shekyl_types::shard_of` |
+| 7 | `W`, a shard's length, is 3,000,000 archival bytes (`archival_shard_length_bytes`) | `config/consensus_constants.json` |
 | 8 | CompleteTree is market-excluded from the gather | `bond.is_complete_tree()` membership filter, `consensus_state.rs:475–478` |
 
 ### 1.1 The identity that decides this round
@@ -286,16 +285,21 @@ an admission rule, an eligible-set, a persisted coverage table, or a consensus
 read of this list (`SL-D3`, `SL-D7`). A lying daemon can only steer a bond onto
 a worse-paying shard; payment still uses served `r_market`.
 
+What consensus does check of a join is `CEN-J15` (§1, input 2), which reads no
+part of this list. The list names the shards that are not final yet apart from
+its rows, and a row with no served count has no price yet, so a wallet can tell
+which shards a bond can name now (`MARKET_STAKE_ENTRY.md` `SL-D17`).
+
 **Rule-21 reopen:** a measured coverage failure the gradient does not correct
 that reading 1 cannot present (the `SL-D1` reopen), not a desire to make the
 list an admission gate.
 
 ### 10.1 Operator picker vs CompleteTree D-3
 
-`first_stake` still takes a **posture**, never a raw `HoldingsKind`. When the
-assignment follow-on lands, Market **posts the operator-selected `ShardSet`**.
-This round does **not** change `Engine::first_stake` and does **not** discharge
-`NoShardsAvailable`. Selection lives in GUI session state only.
+`stake` takes a **posture**, never a raw `HoldingsKind`. A market stake
+**posts the operator-selected `ShardSet`**, or one the wallet draws
+(`MARKET_STAKE_ENTRY.md` `SL-D9`). Until it is sent, a selection lives in GUI
+session state only.
 
 ### 10.2 GUI never fetches (`SF-D1`)
 
@@ -351,7 +355,7 @@ challenge/organic (`SF-D7`).
 | `SL-D6` | Payout threshold, not a coverage cap; advisory, no era table — filter stays FOLLOWUPS | **RULED** |
 | `SL-D7` | The hint never feeds a consensus-checked input | **RULED** |
 | `SL-D8` | Available set = all shards (reading 1); reading 2 rejected — RULED 2026-09-14 | **RULED** |
-| `SL-D9`…`SL-D19` | The market stake entry: who picks, the amount, the due, the fetch of a discarded shard, who sends the funding, the claim and release fees, the test — [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4 | **RULED** 2026-12-12 and 2026-12-13; not built |
+| `SL-D9`…`SL-D19` | The market stake entry: who picks, the amount, the due, the fetch of a discarded shard, who sends the funding, the claim and release fees, the test — [`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) §4 | **RULED** 2026-12-12 and 2026-12-13; that document says what is built |
 
 ---
 

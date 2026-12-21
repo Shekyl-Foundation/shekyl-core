@@ -247,11 +247,11 @@ is [`docs/CLI_PARITY_MATRIX.md`](CLI_PARITY_MATRIX.md).
 | `stake balance` | Staked-balance breakdown |
 | `stake outputs` | Unspent staking-side outputs |
 | `stake available` | How much staking money can be moved back to this wallet |
-| `stake add <amount> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]` | Stake that amount: funds a new persona and posts its bond automatically (prints a privacy note, then confirms). `--archival-complete-tree` is the Foundation posture, unbounded disk and no reward; it requires the phrase `serve without reward`, typed or, in a script, as `--archival-acknowledge` ending the line |
+| `stake add <amount>\|--archival-size <size> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]` | Stake that amount, or offer that much storage (such as `500GiB`): the wallet draws the shards, prints the terms, confirms, funds a new persona and posts its bond automatically. `--archival-complete-tree` is the Foundation posture, unbounded disk and no reward; it requires the phrase `serve without reward`, typed or, in a script, as `--archival-acknowledge` ending the line |
 | `stake return <amount> [--yes]` | Move staking funds back to this wallet (fee and destination automatic) |
 | `stake release [--yes]` | Post the permanent exit for the staked bond (irreversible; confirms first) |
 | `stake collect [--yes]` | Collect the released exit funds back into this wallet (one pass at a time) |
-| `stake join <shard-id>...` | Name the shards to serve; it does not post until wallet-RPC `stake` accepts a shard set |
+| `stake join <shard-id>... [--amount <amount>] [--yes]` | Stake on exactly the shards you name, with the amount given or with what they need (prints the terms, then confirms; the line is not kept in the history file) |
 
 **Shards and the chain**
 

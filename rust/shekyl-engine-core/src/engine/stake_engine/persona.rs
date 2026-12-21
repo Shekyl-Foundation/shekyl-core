@@ -13,6 +13,8 @@ use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
 use shekyl_p_host::OnionIdentity;
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
+use shekyl_engine_state::pending_post_block::AdmissionWait;
+use shekyl_types::ChainCount;
 
 use super::actor::StakeEngine;
 use super::types::*;
@@ -425,7 +427,7 @@ impl Message<PersonaPaymentDestination> for StakeEngine {
 /// ```text
 /// engine.persist_bond_record(slot) → ticket (durable; Engine, not actor)
 /// stake.mint_handle(slot)          → handle
-/// stake.plan_bond_post(handle, ticket) → draw (sealed in the plan)
+/// stake.plan_bond_post(handle, ticket, admissible_from) → delays (sealed in the plan)
 /// ```
 pub(crate) struct PlanBondPost {
     /// Operation-scoped capability proving the slot is currently held (typed
@@ -434,10 +436,23 @@ pub(crate) struct PlanBondPost {
     /// Proof that the live-bond record was durably persisted for this slot
     /// before the plan (typed contract #1). Must match `handle.p_slot()`.
     pub ticket: crate::engine::stake_persist::PersistedBondTicket,
+    /// The first count the join is admissible at, when a shard it names is
+    /// not priced yet (`MARKET_STAKE_ENTRY.md` SL-D17).
+    pub admissible_from: Option<ChainCount>,
+}
+
+/// The delays [`PlanBondPost`] drew, both sealed in the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlannedDelay {
+    /// The delay from the funding's anchor (BD-Q2).
+    pub draw: BlockCount,
+    /// The wait for admission and its own fresh draw from the same window,
+    /// when the request named an unpriced shard (SL-D17).
+    pub admission: Option<AdmissionWait>,
 }
 
 impl Message<PlanBondPost> for StakeEngine {
-    type Reply = Result<BlockCount, StakeEngineError>;
+    type Reply = Result<PlannedDelay, StakeEngineError>;
 
     async fn handle(
         &mut self,
@@ -452,6 +467,16 @@ impl Message<PlanBondPost> for StakeEngine {
         // measurement pipeline is the `gf7-hooks` observer seam the draw
         // emits to (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`).
         let handle_slot = self.validate_bond_handle(&msg.handle, msg.ticket.p_slot())?;
-        self.draw_bond_delay(handle_slot)
+        let draw = self.draw_bond_delay(handle_slot)?;
+        let admission = msg
+            .admissible_from
+            .map(|from| {
+                super::actor::draw_gap_from_os().map(|spread| AdmissionWait {
+                    from,
+                    draw: BlockCount::from_raw(spread),
+                })
+            })
+            .transpose()?;
+        Ok(PlannedDelay { draw, admission })
     }
 }

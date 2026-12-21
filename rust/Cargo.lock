@@ -5157,6 +5157,7 @@ dependencies = [
  "shekyl-rpc-client",
  "shekyl-rpc-types",
  "shekyl-types",
+ "shekyl-units",
  "thiserror",
  "tracing",
 ]
