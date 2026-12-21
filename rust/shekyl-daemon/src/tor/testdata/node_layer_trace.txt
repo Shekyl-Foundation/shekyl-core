@@ -5,12 +5,12 @@
 run managed-clearnet-a folds 2439 sha256 79a1251fd906a0e8200f05d4283db46bf1bf12adcf40debd874e478df6b3cccb
 run managed-clearnet-b folds 2318 sha256 ab84654114d57b9ffe144febea4717fab447c725858f98eb49192d694f4cae47
 run managed-clearnet-c folds 2143 sha256 be638bfc6f271ab095b9a4b1a7bc2de4d43d732301d8bea754c94cc0d6e2f55d
-run managed-tor-only-a folds 1918 sha256 c434fb470413f65abde996fd7b1ec77a0d60b53295ea12dfb598bea244ef7426
+run managed-tor-only-a folds 1918 sha256 dd1f849b581d91d2d6e75c68eb7819e3353d2d9e09fd5b3d1f5ce1d59f088280
 run managed-tor-only-b folds 2248 sha256 de833541b79313effd731337ce6246d3ba2680dff3c049f01e2159221ee081e5
-run managed-tor-only-c folds 2239 sha256 ecfb545ef60f3bda6348ab62c0c009b922d6a2c601034f16940dc611daae57e5
+run managed-tor-only-c folds 2239 sha256 6336b325f793a3f54fdb1571fc70b70f0f90078c84531423b3a57a700b8356e4
 run managed-clearnet-d folds 1887 sha256 fe510c4e681e88fc7232862a08fd956e1c12d81146509c9d43514cbddc6c24e2
 run managed-clearnet-e folds 2296 sha256 38604bc0dc183bf89a148d7a3f02697e5d5a5f287eb5f807ebba057959aac3f6
-run managed-tor-only-d folds 2207 sha256 88fe68b005dcedfd38001c7ef3e66387c3fe042813b8f855953e369c820f85bc
+run managed-tor-only-d folds 2207 sha256 17d39af9824ae5deebdcf29af8c8cf5dcd8789b702a385e6b8573aee5aac66b6
 run managed-tor-only-e folds 1888 sha256 515bf76fa7d6b79fc023fdd041b2bd6b567fc59b38d0882a9f6b01d767efff26
 run managed-persistent-a folds 2088 sha256 61acca585c6bdcec8d94060a4be674a17993fcd4c3d0605da2b5ea2b86f39597
 run managed-persistent-b folds 2194 sha256 a0b4b9f8455f97f1a71bbe4635cb010fcd99e337e8fe0896fe980d515301908e
@@ -24,7 +24,7 @@ reach node_fact_answers_want 73
 reach origin_said 27
 reach origin_unsaid 18
 reach quiet_line_said 1
-reach quiet_line_stands 178
+reach quiet_line_stands 222
 reach tor_unreachable_impairs 39
 reach unmanaged_path_reading 61
 reach wanted_while_unreachable 56
