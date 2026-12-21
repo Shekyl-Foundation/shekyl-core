@@ -253,7 +253,7 @@ pub enum PlanEnding {
     Unfunded,
     /// A post reached its end date and no block holds it, so no block ever
     /// can. Written only by the end-date release, through
-    /// [`PendingPostBlock::record_ended_stake`](PendingPostBlock::record_ended_stake).
+    /// [`PendingPostBlock::record_ended_stake`](super::PendingPostBlock::record_ended_stake).
     /// The outcome written with it is the end-date disposition: expired, or
     /// rejected when a daemon refused the post.
     NeverLanded,
@@ -308,7 +308,8 @@ impl FundingFate {
 }
 
 /// A stake that ended without a bond and whose persona still holds funding
-/// to drain (v15): "ended, drain owed". [`PendingPostBlock::record_ended_stake`]
+/// to drain (v15): "ended, drain owed".
+/// [`PendingPostBlock::record_ended_stake`](super::PendingPostBlock::record_ended_stake)
 /// writes it in the same seal that removes the plan or the post, so a crash
 /// between the ending and the drain leaves a record the next open acts on,
 /// never a funded persona with no record.
