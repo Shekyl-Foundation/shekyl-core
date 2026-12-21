@@ -5,7 +5,8 @@
 //! canonical in `docs/design/V3_STAKER_ARCHIVAL.md`; the test plan (sub-claims,
 //! sweeps, success/failure/finding) is `docs/design/STAKER_ARCHIVAL_SIM.md`.
 //!
-//! With no arguments (or `--coupled`), run the EUP-3 production snapshots
+//! With no arguments, run the balanced free-entry comparison. With `--coupled`,
+//! run the EUP-3 production snapshots
 //! and write one JSON object per snapshot and capital level. The named
 //! historical scenario axes run the iteration-1 sweep set and emit:
 //! - machine-readable JSON (the full per-scenario results) to **stdout**, and
@@ -933,14 +934,15 @@ fn take_capital_carry(args: &mut Vec<String>) -> Result<CapitalCarry, &'static s
     if args.iter().any(|s| s.starts_with("--capital-carry")) {
         return Err("specify --capital-carry only once");
     }
-    if !args
-        .first()
-        .is_some_and(|s| matches!(s.as_str(), "--coupled" | "--persona-fees"))
-        && !args.iter().all(|s| {
-            s.starts_with("--axis=")
-                || matches!(s.as_str(), "--budget-throttle" | "--reward-arm=production")
-        })
-    {
+    if !args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "--coupled" | "--persona-fees" | "--free-entry" | "--thin-market"
+        )
+    }) && !args.iter().all(|s| {
+        s.starts_with("--axis=")
+            || matches!(s.as_str(), "--budget-throttle" | "--reward-arm=production")
+    }) {
         return Err("--capital-carry requires a production population or persona fee run");
     }
     Ok(carry)
@@ -952,7 +954,19 @@ fn main() {
         eprintln!("{message}");
         std::process::exit(2);
     });
-    if args.first().is_some_and(|s| s == "--persona-fees") {
+    if args.is_empty() || args.first().is_some_and(|s| s == "--free-entry") {
+        if let Err(message) =
+            coupled::fees::free_entry::run(args.get(1..).unwrap_or_default(), carry)
+        {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "--persona-fees" | "--thin-market"))
+    {
         if let Err(message) = coupled::fees::run(&args[1..], carry) {
             eprintln!("{message}");
             std::process::exit(2);
@@ -969,8 +983,7 @@ fn main() {
         }
         return;
     }
-    if args.is_empty()
-        || matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
+    if matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
     {
         for row in coupled::report(carry) {
             println!("{row}");

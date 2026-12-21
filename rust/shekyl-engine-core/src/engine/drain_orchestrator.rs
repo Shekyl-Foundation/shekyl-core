@@ -303,8 +303,8 @@ impl NoExitOwed {
     ///
     /// [`DrainOrchestrationError::Pair`] when the persona's own coins are
     /// not a spendable pair, and [`DrainError::SweepNothingSpendable`] while
-    /// an ended plan's funding is not all spendable. Nothing is drained in
-    /// part.
+    /// what is left of an ended plan's funding is not all spendable. What is
+    /// owed back is never drained in part.
     fn coins(
         &self,
         pruning_landed: &SpentRecordsDurablyPruned,
@@ -319,13 +319,21 @@ impl NoExitOwed {
                 .designate_pair(pruning_landed, reserved, reference_height)?
                 .into_records()
                 .into()),
-            OwedCoins::PlanFunding(gindexes) => {
+            OwedCoins::PlanFunding(_) => {
                 let funding: Vec<PFundingOutputRecord> =
                     scoped_records(pruning_landed, records, slot, reserved)
                         .into_iter()
                         .filter(|r| self.covers(r) && is_mature(r, reference_height))
                         .collect();
-                if funding.is_empty() || funding.len() != gindexes.len() {
+                // A funding coin with no record left was spent elsewhere, and
+                // the rest is still owed back (`ARCHIVAL_BOND_POST_DELAY.md`
+                // §3.6). It is not one the scan has yet to reach: one
+                // transaction paid them all, so one block holds them all.
+                let left = records
+                    .iter()
+                    .filter(|r| r.p_slot == slot && self.covers(r))
+                    .count();
+                if funding.is_empty() || funding.len() != left {
                     return Err(DrainError::SweepNothingSpendable.into());
                 }
                 Ok(funding)

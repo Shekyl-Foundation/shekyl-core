@@ -740,6 +740,13 @@ const _: () = assert!(leaves_per_segment() == 25_992);
 // Scalar deserialization helpers
 // ---------------------------------------------------------------------------
 
+/// Whether `bytes` are a Selene scalar in its one canonical encoding: the
+/// test every child scalar passes before [`hash_grow_selene`] hashes it.
+#[must_use]
+pub fn is_canonical_selene_scalar(bytes: &[u8; 32]) -> bool {
+    deserialize_selene_scalar(bytes).is_some()
+}
+
 fn deserialize_selene_scalar(bytes: &[u8; 32]) -> Option<<Selene as Ciphersuite>::F> {
     let repr = <Selene as Ciphersuite>::F::from_repr(*bytes);
     if bool::from(repr.is_some()) {
