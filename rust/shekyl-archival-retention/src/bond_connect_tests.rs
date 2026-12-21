@@ -6,7 +6,7 @@
 //! Unit tests for bond-post connect/pop (`bond_connect.rs`).
 
 use super::*;
-use crate::bond_floor::{bond_floor, ARCHIVAL_BOND_FLOOR_ATOMIC};
+use crate::bond_floor::{bond_floor, ARCHIVAL_BOND_FLOOR_ATOMIC, ARCHIVAL_TREE_BOND_ATOMIC};
 use crate::consensus_state::good_through;
 
 const E_RELEASE: u64 = 42;
@@ -49,19 +49,41 @@ fn connect_full_release_effect() {
 
 #[test]
 fn connect_releases_complete_tree_record() {
-    // Foundation-shaped record: floor is one FLOOR regardless of shards.
+    // A complete tree's record holds the tree bond, whatever its shards
+    // (ABS-D1).
     let effect = release_connect(
-        ARCHIVAL_BOND_FLOOR_ATOMIC,
+        ARCHIVAL_TREE_BOND_ATOMIC,
         HoldingsKind::CompleteTree,
         0,
         0,
-        ARCHIVAL_BOND_FLOOR_ATOMIC,
+        ARCHIVAL_TREE_BOND_ATOMIC,
         E_RELEASE,
     )
     .expect("complete-tree release");
     // The exit shape is uniform: compact-and-empty, same as slash-to-zero.
     assert_eq!(effect.post_holdings.kind, HoldingsKind::ShardSetCompact);
     assert!(effect.post_holdings.shard_ids.is_empty());
+    assert_eq!(effect.refund_atomic, ARCHIVAL_TREE_BOND_ATOMIC);
+}
+
+/// A complete tree's record at the market floor breaks the floor invariant:
+/// the tree is priced by its own bond, not by one market rung.
+///
+/// Red edit: return `bond_floor_atomic` for `CompleteTree` in
+/// `bond_floor_of`; this record is then released.
+#[test]
+fn a_complete_tree_record_at_the_market_floor_is_refused() {
+    assert_eq!(
+        release_connect(
+            ARCHIVAL_BOND_FLOOR_ATOMIC,
+            HoldingsKind::CompleteTree,
+            0,
+            0,
+            ARCHIVAL_BOND_FLOOR_ATOMIC,
+            E_RELEASE,
+        ),
+        Err(ReleaseConnectError::RecordFloorInvariantBroken)
+    );
 }
 
 #[test]

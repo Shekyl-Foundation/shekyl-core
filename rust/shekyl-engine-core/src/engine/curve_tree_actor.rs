@@ -271,6 +271,10 @@ pub(crate) struct BlockHashAt {
 /// the rebuild leaves.
 pub(crate) struct Recover;
 
+/// Actor message for [`CurveTreeClient::persist`]: one sync to disk that
+/// makes every block ingested so far survive a crash.
+pub(crate) struct Persist;
+
 /// Actor message for the §3.3 ingest-time integrity verify (CT-5b): reconstruct
 /// the curve-tree root at `height` and require it to byte-equal the consensus
 /// header-committed `expected_root`. Replies [`ClientError::RootMismatch`] on
@@ -437,6 +441,18 @@ impl Message<Recover> for CurveTreeActor {
         let rebuilt = self.client().rebuild();
         let published = self.publish_readiness();
         rebuilt.and(published.map(drop))
+    }
+}
+
+impl Message<Persist> for CurveTreeActor {
+    type Reply = Result<(), ClientError>;
+
+    async fn handle(
+        &mut self,
+        _msg: Persist,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.client().persist()
     }
 }
 
@@ -811,6 +827,14 @@ impl CurveTreeHandle {
     ) -> Result<(), CurveTreeHandleError> {
         self.actor_ref()
             .ask(IngestBlock { link, txs })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Make every ingested block survive a crash — see [`Persist`].
+    pub(crate) async fn persist(&self) -> Result<(), CurveTreeHandleError> {
+        self.actor_ref()
+            .ask(Persist)
             .await
             .map_err(collapse_send_error)
     }

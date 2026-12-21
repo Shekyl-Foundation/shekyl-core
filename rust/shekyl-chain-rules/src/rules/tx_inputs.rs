@@ -45,7 +45,7 @@ use shekyl_wire::{Ct, Input, PqcAuth};
 // **Where an archival shape already states a count, the 4.I row is the
 // regular spend's.** H20 (serve-credit: no `pqc_auths`, no proof), H21
 // (bond post: `pqc_auths == vin`, `pseudoOuts == spends`, proof present) and
-// H22 (emission: the same, proof present iff fee spends) each fold their
+// H22 (emission: the same over its two spends, proof present) each fold their
 // counts into one shape rule, as the C++ does in each shape's arm. I8, I9
 // and I14 therefore judge `TxClass::Spend` and record as evaluated — the
 // premise checked, the count another row's — on the archival classes. The
@@ -235,7 +235,7 @@ impl TxRule for I9 {
 /// CEN-I14, the regular spend's arm: the FCMP++ membership proof is
 /// non-empty (`blockchain.cpp` *"has empty proof"*, step 4 of the regular
 /// arm). The archival shapes carry the same presence test inside H21
-/// (bond post: present) and H22 (emission: present iff fee spends); the
+/// (bond post: present) and H22 (emission: present, over its two spends); the
 /// serve-credit response must carry none (H20). Presence only — what the
 /// proof proves is CEN-I15's, in `tx_against` with the tree.
 pub(crate) struct I14;

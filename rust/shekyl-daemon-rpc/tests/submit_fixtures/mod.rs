@@ -173,7 +173,9 @@ pub fn emission_vin_bytes() -> Vec<u8> {
 /// vout, per-slot pqc_auths, `pseudoOuts == ToKey subset`, non-empty
 /// FCMP++ proof.
 pub fn emission_tx(fee: u64) -> Transaction {
-    let ki = valid_key_images(1);
+    // The claim's fixed shape (SL-D13): the persona's two spends beside the
+    // emission input.
+    let ki = valid_key_images(2);
     let (mut outputs, base) = two_outputs_base();
     // One loud reward vout (EV3's non-zero sum static).
     outputs[0].amount = 3_000_000;
@@ -182,6 +184,7 @@ pub fn emission_tx(fee: u64) -> Transaction {
             unlock_time: TxPrefix::NO_UNLOCK_TIME,
             inputs: vec![
                 Input::fcmp_spend(shekyl_types::KeyImage::from_bytes(ki[0])),
+                Input::fcmp_spend(shekyl_types::KeyImage::from_bytes(ki[1])),
                 Input::ArchivalRewardEmission {
                     canonical_bytes: emission_vin_bytes(),
                 },
@@ -193,13 +196,13 @@ pub fn emission_tx(fee: u64) -> Transaction {
             fee,
             reference_block: FIXTURE_REF_BLOCK,
             base,
-            pqc_auths: vec![pqc_auth(), pqc_auth()],
+            pqc_auths: vec![pqc_auth(), pqc_auth(), pqc_auth()],
             prunable: Some(Prunable {
                 // Spend fixture: no pass records (RF-D1).
                 bulletproofs: vec![bp_plus()],
                 tree_depth: u64::from(FIXTURE_TREE_DEPTH),
                 fcmp_proof: vec![0xEF; 2500],
-                pseudo_outs: vec![[0x30; 32]],
+                pseudo_outs: vec![[0x30; 32], [0x31; 32]],
             }),
         },
     }

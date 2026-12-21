@@ -284,10 +284,12 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 // Unreachable through this façade (it only ever sends a
                 // `Payment` intent — the structural test pins that); mapped
                 // for totality, as a defect rather than a user remedy.
-                e @ DrainOrchestrationError::SweepOnLivePersona => Self::State {
-                    context: "drain intent",
-                    detail: e.to_string(),
-                },
+                DrainOrchestrationError::SweepOnLivePersona | DrainOrchestrationError::Pair(_) => {
+                    Self::State {
+                        context: "drain intent",
+                        detail: "a payment was refused as an exit drain".to_owned(),
+                    }
+                }
             },
             DrainRequestError::Submit(
                 super::transaction_submitter::BroadcastSubmitError::SealNotSaved(error),

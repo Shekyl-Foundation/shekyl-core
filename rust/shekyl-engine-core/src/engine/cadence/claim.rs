@@ -26,6 +26,7 @@ use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
 use super::super::Engine;
+use super::release::drain_owed;
 use super::{CadenceLeg, WeakEngine};
 
 /// Consecutive claim-leg faults before
@@ -66,7 +67,10 @@ pub(crate) struct ClaimLegState {
     pub(crate) evaluated_at_epoch: Option<u64>,
     /// Per claimant, the settled epoch of its own last completed
     /// evaluation, so a fire retried because another claimant faulted or
-    /// yielded does not evaluate one that already completed this close.
+    /// yielded does not evaluate one that already completed this close. A
+    /// stopped persona completes only when no claim is owed: one that sent a
+    /// claim is evaluated again until the claim has settled, because its
+    /// exit and its drain wait for that.
     pub(crate) completed: BTreeMap<PSlot, u64>,
     /// Per persona, its last `ValueDeferred` set, `(epoch, reward)` — kept
     /// because the reward is recomputed inside derivation and is no longer
@@ -92,7 +96,7 @@ pub(crate) struct ClaimLegState {
 /// every staker wallet evaluates at every settlement close (plus its own
 /// poll phase), no per-wallet jitter, no grading. The *inclusion decision*
 /// is value-conditional (the §4 concession): the claim's total reward must
-/// cover its own fee at the current rate, or the whole set holds
+/// exceed its own fee at the current rate, or the whole set holds
 /// ([`EmissionClaimError::ValueDeferred`]), re-evaluated at every close,
 /// **evaluate-and-forfeit** at the window floor — never force a claim whose
 /// fee exceeds its reward.
@@ -105,8 +109,12 @@ pub(crate) struct ClaimLegState {
 /// 2. **Staker, and its claimants:** a non-staker produces no claim
 ///    observations at all (the board reads "not watched", honestly). The
 ///    claimants are the serving persona and every stopped persona still
-///    bonded (`SINGLE_STAKE_ENTRY.md` SV-Q5), each claimed by its own slot;
-///    one that already completed this close is not evaluated again. A
+///    bonded (`SINGLE_STAKE_ENTRY.md` SV-Q5) or exited and not yet drained
+///    (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1: a claim after the
+///    exit spends the exit's two outputs), each claimed by its own slot;
+///    one that already completed this close is not evaluated again. An
+///    evaluation that finds a stopped persona owed nothing is recorded on
+///    the engine's gate, which its exit and its drain wait for. A
 ///    staker with no claimant only sweeps what a departed persona held.
 /// 3. **User work always wins (§3):** user-initiated pending-post
 ///    operations hold the engine gate's [`ForegroundSession`] across their
@@ -162,26 +170,55 @@ pub(crate) fn claimant_complete(
     new_held: Vec<(u64, u64)>,
 ) {
     let mut s = state.lock().expect("claim leg state lock");
+    sweep_held(&mut s, alarms, settled, p_slot, claimed, new_held);
+    s.completed.insert(p_slot, settled);
+    s.warned.remove(&Some(p_slot));
+}
+
+/// A stopped claimant's claim was sent: its held set is swept as a completed
+/// evaluation's is, and it stays due. The persona's exit and drain wait for an
+/// evaluation that finds nothing owed, and a claim on its way is not one: if
+/// it is refused, what it claimed is still owed.
+pub(crate) fn stopped_claimant_claimed(
+    state: &std::sync::Mutex<ClaimLegState>,
+    alarms: &OperatorAlarms,
+    settled: u64,
+    p_slot: PSlot,
+    claimed: &[u64],
+) {
+    let mut s = state.lock().expect("claim leg state lock");
+    sweep_held(&mut s, alarms, settled, p_slot, claimed, Vec::new());
+    s.warned.remove(&Some(p_slot));
+}
+
+/// Replace `p_slot`'s held set, recording what it forfeited
+/// ([`claimant_complete`]'s rule).
+fn sweep_held(
+    s: &mut ClaimLegState,
+    alarms: &OperatorAlarms,
+    settled: u64,
+    p_slot: PSlot,
+    claimed: &[u64],
+    new_held: Vec<(u64, u64)>,
+) {
     let previously_held = s.held.remove(&p_slot).unwrap_or_default();
     for (epoch, reward) in previously_held {
         let still_present = claimed.contains(&epoch) || new_held.iter().any(|(e, _)| *e == epoch);
         if !still_present && claim_expired(epoch, settled) {
-            forfeit(&mut s, alarms, epoch, reward);
+            forfeit(s, alarms, epoch, reward);
         }
     }
     if !new_held.is_empty() {
         s.held.insert(p_slot, new_held);
     }
-    s.completed.insert(p_slot, settled);
-    s.warned.remove(&Some(p_slot));
 }
 
 /// Every claimant completed this close: sweep the held epochs of personas
 /// no longer claiming, advance the epoch cursor, clear the fault streak, and
 /// read healthy on the board.
 ///
-/// A persona stops claiming once its exit is observed, and its pool is then
-/// swept, so what it still held can never be claimed: each such epoch is
+/// A persona stops claiming once its exit drain is sent, which spends its
+/// coins, so what it still held can never be claimed: each such epoch is
 /// recorded as forfeited when it reaches the window floor, the same reading
 /// a serving persona's underwater epoch gets.
 pub(crate) fn evaluation_complete(
@@ -363,8 +400,8 @@ where
             };
 
             // The claimants: the serving persona, and every stopped persona
-            // still bonded, which keeps claiming the epochs it served until
-            // its exit is observed (SV-Q5).
+            // that still has coins of its own to claim with — bonded (SV-Q5),
+            // or exited with no drain sent (SL-D13, build condition 1).
             let mut claimants = BTreeSet::new();
             match stake.active_persona().await {
                 Ok(Some(identity)) => {
@@ -375,14 +412,14 @@ where
             }
             match records {
                 None | Some(Ok((None, _))) => {}
-                Some(Ok((Some(pscan), _))) => {
+                Some(Ok((Some(pscan), pending))) => {
                     let live = live_bonded_personas(&pscan);
                     let read = stake.read_canonical_ids(&stopped).await;
                     if let Some((slot, error)) = read.unread.first() {
                         return claim_fault(&state, &alarms, settled, Some(*slot), error);
                     }
                     for (slot, id) in read.ids {
-                        if live.contains(&id) {
+                        if live.contains(&id) || drain_owed(&pscan, pending.as_ref(), slot, &id) {
                             claimants.insert(slot);
                         }
                     }
@@ -450,20 +487,27 @@ where
                             verdict = ?receipt.submit,
                             "emission claim dispatched"
                         );
-                        claimant_complete(
-                            &state,
-                            &alarms,
-                            settled,
-                            p_slot,
-                            &receipt.claim.claimed_epochs,
-                            Vec::new(),
-                        );
+                        let claimed = &receipt.claim.claimed_epochs;
+                        if stopped.contains(&p_slot.index()) {
+                            stopped_claimant_claimed(&state, &alarms, settled, p_slot, claimed);
+                            every_one_completed = false;
+                        } else {
+                            claimant_complete(
+                                &state,
+                                &alarms,
+                                settled,
+                                p_slot,
+                                claimed,
+                                Vec::new(),
+                            );
+                        }
                         continue;
                     }
                     Err(e) => e,
                 };
                 match e.tick_outcome() {
                     ClaimTickOutcome::Idle => {
+                        pending_gate.record_no_claim_owed(p_slot, settled);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
                     }
                     ClaimTickOutcome::Deferred(held) => {
@@ -471,8 +515,11 @@ where
                             p_slot = p_slot.index(),
                             held = ?held,
                             "emission claim value-deferred: holding until the \
-                             accumulated set covers its own fee (§4)"
+                             accumulated set exceeds its own fee (§4)"
                         );
+                        // Not owed: a claim is sent only when its reward
+                        // exceeds its fee, so an exit does not wait for this.
+                        pending_gate.record_no_claim_owed(p_slot, settled);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], held);
                     }
                     ClaimTickOutcome::Yield => every_one_completed = false,

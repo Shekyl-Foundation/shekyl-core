@@ -220,7 +220,7 @@ impl Seeds {
         self.key(Role::TxKey, index)
     }
 
-    /// The seeds of the plan's `index`-th emission claim, whose fee side is
+    /// The seeds of the plan's `index`-th emission claim, whose spends are
     /// the plan's `spend`-th spend.
     #[must_use]
     pub fn claim(&self, index: u64, spend: u64) -> EmissionSeeds {
@@ -232,7 +232,7 @@ impl Seeds {
             },
             backing: Zeroizing::new(self.pick(Source::S4, Role::Backing, index)),
             backing_auth: Zeroizing::new(self.pick(Source::S5, Role::BackingAuth, index)),
-            fee_slots: Zeroizing::new(self.pick(Source::S5, Role::Slots, spend)),
+            spend_slots: Zeroizing::new(self.pick(Source::S5, Role::Slots, spend)),
             claim_auth: Zeroizing::new(self.pick(Source::S5, Role::ClaimAuth, index)),
             emission_slot: Zeroizing::new(self.pick(Source::S5, Role::EmissionSlot, index)),
         }

@@ -706,6 +706,23 @@
                     }
                   },
                   {
+                    "name": "funding_gindexes",
+                    "ty": {
+                      "name": "Vec<T>",
+                      "ty": {
+                        "Seq": {
+                          "name": "GlobalOutputIndex",
+                          "ty": {
+                            "NewtypeStruct": {
+                              "name": "u64",
+                              "ty": "U64"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
                     "name": "funded_through",
                     "ty": {
                       "name": "BlockHeight",
@@ -1540,7 +1557,7 @@
                     }
                   },
                   {
-                    "name": "fee_gindexes",
+                    "name": "spent_gindexes",
                     "ty": {
                       "name": "Vec<T>",
                       "ty": {

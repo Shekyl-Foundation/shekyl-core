@@ -51,6 +51,7 @@
 //! [`block_draws_chain_tests`]: a non-empty set's composition, the memo,
 //! and the faults a drifted journal or a missing digest raises.
 
+use shekyl_archival_retention::ARCHIVAL_BOND_FLOOR_ATOMIC;
 use shekyl_chain_rules::{
     drawable_epoch_walked_back, ChainView as _, DrawableEpoch, DrawableEpochFault, EpochFloor,
     ReleaseJournalFloor, Settling,
@@ -74,8 +75,10 @@ fn h_open(epoch: u64) -> u64 {
     RULES.settlement_schedule().open_height(epoch)
 }
 
-/// Every complete-tree record's balance: the floor of one bond.
-const BONDED: u64 = ARCHIVAL_BOND_FLOOR_ATOMIC;
+/// Every complete-tree record's balance.
+const TREE_BOND: u64 = ARCHIVAL_TREE_BOND_ATOMIC;
+/// The one-shard compact record's balance: the floor of one shard.
+const COMPACT_BOND: u64 = ARCHIVAL_BOND_FLOOR_ATOMIC;
 
 /// What block `h` lists after the harness's own join listing: the two
 /// Releases, and nothing else.
@@ -83,12 +86,12 @@ fn releases_at(h: u64) -> Vec<Listed> {
     if h == first_release() {
         vec![Listed::Release {
             slot: FIRST,
-            bonded_total: BONDED,
+            bonded_total: TREE_BOND,
         }]
     } else if h == h_open(shifted(3)) {
         vec![Listed::Release {
             slot: SECOND,
-            bonded_total: BONDED,
+            bonded_total: TREE_BOND,
         }]
     } else {
         Vec::new()
@@ -306,7 +309,7 @@ fn a_release_journals_the_record_it_replaced() {
     } in &rows
     {
         assert!(pre_image.is_complete_tree(), "the pre-image holds the tree");
-        assert_eq!(pre_image.bonded_total, AtomicUnits::from_raw(BONDED));
+        assert_eq!(pre_image.bonded_total, AtomicUnits::from_raw(TREE_BOND));
         let now = snap.bond_record(persona).expect("read").expect("kept");
         assert!(!now.is_complete_tree(), "the record at tip is emptied");
         assert_eq!(now.receipt_sign_pk, pre_image.receipt_sign_pk);

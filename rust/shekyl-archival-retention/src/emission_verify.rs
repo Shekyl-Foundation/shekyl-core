@@ -179,9 +179,19 @@ pub enum EmissionVerifyError {
     RewardTotalOverflow,
 
     /// Step 5 (loud inflation check): Σ `reward_amount_plain` differs from
-    /// the emission tx's reward vout sum.
-    #[error("reward total {reward_total} != vout sum {vout_sum}")]
-    VoutSumMismatch { reward_total: u64, vout_sum: u64 },
+    /// what the emission tx mints, its reward vout sum plus its fee
+    /// (SL-D13: the claim pays its fee from the mint).
+    #[error("reward total {reward_total} != vout sum {vout_sum} + fee {fee}")]
+    MintMismatch {
+        reward_total: u64,
+        vout_sum: u64,
+        fee: u64,
+    },
+
+    /// Step 5: the reward vout sum plus the fee overflows u64 (untrusted
+    /// input is rejected, not saturated).
+    #[error("vout sum {vout_sum} + fee {fee} overflows u64")]
+    MintOverflow { vout_sum: u64, fee: u64 },
 
     /// Step 6: membership-only proof rejected.
     #[error("membership-only backing rejected: {0}")]
@@ -241,9 +251,12 @@ pub struct EmissionVerifyContext<'a> {
     pub current_block_height: u64,
     /// The claimant's pre-block bond record; `None` = no record (reject).
     pub bond: Option<ClaimantBondRecord<'a>>,
-    /// Σ of the emission tx's reward vout `amount_plain`s — step 5's loud
-    /// zero-tolerance compare operand.
+    /// Σ of the emission tx's reward vout `amount_plain`s — with
+    /// [`Self::fee`], step 5's loud zero-tolerance compare operand.
     pub vout_reward_sum: u64,
+    /// The emission tx's fee, paid from the mint (SL-D13): step 5 requires
+    /// the rewards to equal the vout sum plus this.
+    pub fee: u64,
 }
 
 /// Sealed witness: §7.1 steps 1–5 passed. Minted only by
@@ -663,12 +676,23 @@ pub fn emission_vin_verify_claims_under(
             .ok_or(EmissionVerifyError::RewardTotalOverflow)?;
     }
 
-    // Step 5 (loud inflation check) — Σ rewards == reward vout sum,
-    // zero tolerance.
-    if total_reward != ctx.vout_reward_sum {
-        return Err(EmissionVerifyError::VoutSumMismatch {
+    // Step 5 (loud inflation check) — Σ rewards == reward vout sum + fee,
+    // zero tolerance: the claim pays its fee from the mint (SL-D13), so
+    // the mint is what its public outputs carry plus what it pays the
+    // miner. The CT balance cannot bound the fee (it enters both sides of
+    // CEN-H22's equation), so this compare is the only bound on it.
+    let stated_mint =
+        ctx.vout_reward_sum
+            .checked_add(ctx.fee)
+            .ok_or(EmissionVerifyError::MintOverflow {
+                vout_sum: ctx.vout_reward_sum,
+                fee: ctx.fee,
+            })?;
+    if total_reward != stated_mint {
+        return Err(EmissionVerifyError::MintMismatch {
             reward_total: total_reward,
             vout_sum: ctx.vout_reward_sum,
+            fee: ctx.fee,
         });
     }
 

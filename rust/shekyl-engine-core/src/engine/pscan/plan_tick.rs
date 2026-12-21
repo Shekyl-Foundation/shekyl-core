@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use super::dispatch::{DispatchError, PendingPostStore, PendingSealStore, TickEvidence};
 pub(crate) use crate::engine::bond_plan::PlanAttempt;
 use crate::engine::bond_plan::{
-    canonical_reference, is_due, past_max_wait, plan_due, FundingPlace, SignSubject,
+    canonical_reference, is_due, landed_funding, past_max_wait, plan_due, FundingPlace, SignSubject,
 };
 
 /// The driver's signing seam: the engine assembles, proves and signs a due
@@ -353,15 +353,8 @@ pub(super) fn plan_pass(
     tip: ChainCount,
     at: BlockHeight,
 ) -> (bool, PlanPass) {
-    let funded_slots: BTreeSet<PSlot> = evidence.funding.values().map(|f| f.p_slot).collect();
-    let mut landed: BTreeMap<PSlot, Vec<(GlobalOutputIndex, BlockHeight)>> = BTreeMap::new();
-    for (gindex, place) in evidence.funding {
-        landed
-            .entry(place.p_slot)
-            .or_default()
-            .push((*gindex, place.height));
-    }
-    let (funding_changed, unfunded) = block.resolve_funding(&landed, fates, at);
+    let (funding_changed, unfunded) =
+        block.resolve_funding(&landed_funding(evidence.funding), fates, at);
     let spent_elsewhere = end_spent_elsewhere(block, evidence, at);
     let dropped = block.drop_retired_plans(evidence.retired);
     let changed = funding_changed || !spent_elsewhere.is_empty() || !dropped.is_empty();
@@ -378,12 +371,12 @@ pub(super) fn plan_pass(
         .map(|post| post.p_slot)
         .collect();
     let drained: Vec<DrainedEndedPlan> = block
-        .drained_plans(&funded_slots, evidence.scanned_through)
+        .drained_plans(evidence.live_funding, evidence.scanned_through)
         .collect();
     let drain_owed = block
         .ended_plans()
         .iter()
-        .find(|e| funded_slots.contains(&e.p_slot) && !block.has_live_drain_for(&e.persona))
+        .find(|e| e.holds_funding(evidence.live_funding) && !block.has_live_drain_for(&e.persona))
         .map(|e| (e.p_slot, e.persona));
     let sign = covered
         .then(|| select_sign_target(block, evidence.funding, reorg_depth, tip))

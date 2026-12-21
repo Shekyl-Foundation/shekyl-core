@@ -7,13 +7,13 @@
 //! §5 row 9): every claimed epoch has a frozen close and its as-of-`E`
 //! snapshot is gathered (CEN-J23), the retention crate's verify decides
 //! the claim over those snapshots, the claimant's record, the reference's
-//! root and the statics' operands (CEN-J25), and the fee inputs' FCMP++
+//! root and the statics' operands (CEN-J25), and the claim's spends' FCMP++
 //! proof verifies as CEN-I15's over the `ToKey` subset (CEN-J26) —
 //! [`judge_emission_claim`] below, run in `tx_against` after the bond-post
 //! arms and before the signatures, where the C++ emission arm sits in
 //! `check_tx_inputs` (`blockchain.cpp`, the `is_archival_emission_tx`
 //! branch; the verify at `:4015`, the budget check at `:3935`, the
-//! fee-input proof at `:4046–4105`).
+//! spend proof at `:4046–4105`).
 //!
 //! **One gather for two readers.** The snapshot a claim is verified over is
 //! assembled by [`gather_epoch_snapshot`] — the same function the slash
@@ -50,9 +50,11 @@
 //! epochs from the vin, and the C++'s `total_reward` reaches no accumulator
 //! (`already_generated_coins` advances by `base_reward` alone,
 //! `blockchain.cpp:5936`; the value is only logged, `:4043`). The
-//! inflation-audit operand the census names is the sum J24 defines, bound
-//! here by the verify's equality with the claimed rewards
-//! (`VoutSumMismatch`).
+//! inflation-audit operand the census names is the sum J24 defines plus
+//! the transaction's fee, which the claim pays from the mint (SL-D13),
+//! bound here by the verify's equality with the claimed rewards
+//! (`MintMismatch`). That equality is the only bound on the fee: it
+//! cancels out of CEN-H22's balance.
 //!
 //! **Loci.** All three rows refuse at the transaction
 //! ([`TxContext::locus`]), as the statics do (J19–J24) and as J21 does:
@@ -619,10 +621,17 @@ impl J25 {
         // `connecting` is the height the C++ passes as `chain_height`: one
         // above the tip the block is judged against, the same height the
         // window was checked at.
+        // The claim pays its fee from the mint (SL-D13): step 5 ties the
+        // rewards to the loud sum plus this fee. A transaction with no fee
+        // field is H22's refusal before this runs.
+        let Some(fee) = cx.tx.fee() else {
+            return Ok(refuse());
+        };
         let ctx = EmissionVerifyContext {
             current_block_height: connecting.to_raw(),
             bond,
             vout_reward_sum,
+            fee,
         };
         let Ok(claims) = emission_vin_verify_claims_under(schedule, vin, &ctx, &sources) else {
             return Ok(refuse());
@@ -646,20 +655,21 @@ impl J25 {
     }
 }
 
-/// CEN-J26: the fee-input FCMP++ proof — absent iff the emission has no
-/// fee inputs; present, it verifies over the `txin_to_key` subset
-/// **exactly as CEN-I15** (`blockchain.cpp:4046–4105`, "§7.1 step 7 …
+/// CEN-J26: the claim's spend FCMP++ proof verifies over the
+/// `txin_to_key` subset **exactly as CEN-I15** (`blockchain.cpp:4046–4105`, "§7.1 step 7 …
 /// identical to bond-post funding inputs"). The body is [`I15::verify`](crate::rules::tx_against::I15::verify)
 /// over [`to_key_slots`](crate::rules::tx_against::to_key_slots) — the one derivation of which inputs are `ToKey`,
 /// shared with the spend's and the bond post's attributions — against
-/// J21's context; the absent⇔ clause is
-/// H22's shape, required in `tx_form` and refused again by I15's body
-/// rather than assumed. Refuses at the transaction, as the C++ does
+/// J21's context. The claim always spends
+/// (SL-D13: exactly two, H22's shape in `tx_form`), so the proof is always
+/// present; the row's absent arm — no spends, no proof — is a shape H22
+/// refuses first, and I15's body refuses an empty subset carrying a proof
+/// rather than assume H22 ran. Refuses at the transaction, as the C++ does
 /// (`reject_form`).
 ///
 /// The one row of the emission's sequence the backing proof does not
 /// cover: J25's membership-only proof is over the vin's backing output
-/// and J22's signable hash, this one over the fee spends and the full
+/// and J22's signable hash, this one over the claim's spends and the full
 /// prefix hash. A claim whose fee proof is corrupt passes J21, J23 and
 /// J25 and is refused here — the driver's second refusal for the row.
 pub(crate) struct J26;
@@ -669,12 +679,12 @@ impl Rule for J26 {
 }
 
 /// The rows this sequence records, in order. J26 left it on 2026-10-16:
-/// the fee-input proof reads no chain and runs in `form`
+/// the spend proof reads no chain and runs in `form`
 /// ([`crate::rules::proofs::judge_proofs`]), which records it, vacuous or judged.
 const CLAIM_ROWS: [CenRow; 2] = [CenRow::J23, CenRow::J25];
 
 /// The emission's view-bound sequence: J25's claim window (before any
-/// read), J23's gathers, J25's verify, then J26's fee-input proof. Off the
+/// read), J23's gathers, J25's verify, then J26's spend proof. Off the
 /// `Emission` class all three rows are recorded **vacuous**. On it,
 /// `reference` is J21's context from `judge_reference`; an emission the
 /// caller reached here without one is a sequence wired wrong, and the claim

@@ -2894,6 +2894,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shekyl-address",
+ "shekyl-archival-bond-builder",
  "shekyl-archival-fetch-sched",
  "shekyl-archival-retention",
  "shekyl-block-template",

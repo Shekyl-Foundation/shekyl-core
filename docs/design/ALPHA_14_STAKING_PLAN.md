@@ -35,7 +35,7 @@ The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), o
 
 ## Ruled and waiting to be built
 
-The table has 26 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `fba5e34581`. The Chain L replay dependency was verified at `46547457a0`.
+The table has 26 staking items and the wallet's six ownership packages. Three concern claim and release consensus rules. ABS-D1 adds a separate consensus bond and changes the testnet genesis allocations. The market bond ruling may add further work. The ABS-D1 reader inventory was checked at `96bb663e8a`. The Chain L replay dependency was verified at `46547457a0`.
 
 | Work | Ruled in | Owner | Blocked by |
 | --- | --- | --- | --- |
@@ -50,8 +50,8 @@ The table has 26 staking items and the wallet's six ownership packages. Three co
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | SWR-Q5 |
 | Fresh delay draw after the first admissible block | SL-D17 | `ARCHIVAL_BOND_POST_DELAY.md` | Nothing |
 | **Consensus:** claim fee from the mint (step 5, CEN-H22) | SL-D13 | `EMISSION_CLAIM_BUILDER.md` and the census rows | Nothing |
-| **Consensus:** release with no spends, fee from the returned bond (CEN-H21) | SL-D13 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
-| **Consensus:** only the fixed claim and release shapes accepted; Q11 re-run for every claim | SL-D13 | Census rows J24, H21, H22 | Nothing |
+| **Consensus:** release of exactly two spends (the persona's last reward and change) and two outputs, fee from the returned bond (CEN-H21) | SL-D13, amended 2026-12-18 | `ARCHIVAL_BOND_CONSTRUCTION.md` and the census rows | Nothing |
+| **Consensus:** only the fixed post, claim and release shapes accepted; Q11 re-run for every claim (recorded in `MARKET_STAKE_ENTRY.md` SL-D13, 2026-12-18) | SL-D13 | Census rows J24, H21, H22 | Nothing |
 | Delete the mid-life drain: `drain`, `get_drain_balance`, DS-4's check, `EXIT_FEE_RESERVE_ATOMIC`, `-29507`…`-29511` | SL-D13 | Wallet lane, `wallet_rpc.yaml` | Nothing |
 | New refusal when no shard can be bonded; retire `-29505` | SL-D16 | Wallet lane | Nothing |
 | No bond’s shard set is ever logged | SL-D12 | Wallet lane | Nothing |

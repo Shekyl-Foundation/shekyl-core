@@ -411,11 +411,10 @@ where
         )
         .await?
         {
-            // Re-snapshot the held-funding list the actor watches. The funded-gate
-            // keeps retire from ever pruning `funding_outputs` (it fires only for a
-            // drained slot), so this is defensive — but it guarantees the actor's
-            // key-image watch cache can never be handed a wiped persona's outputs
-            // even if a future path pruned funding at retire.
+            // Re-snapshot the held-funding list the actor watches: retiring a
+            // persona drops the rows of any coin somebody else sent it, and the
+            // actor's key-image watch cache must never be handed a wiped
+            // persona's outputs.
             held_funding = accrual.funding_outputs().into();
             store
                 .save(&accrual.to_state())
@@ -444,6 +443,7 @@ where
                 f.gindex,
                 crate::engine::bond_plan::FundingPlace {
                     p_slot: f.p_slot,
+                    tx_hash: f.tx_hash,
                     height: f.height,
                     spendable_height: f.spendable_height,
                 },
@@ -493,8 +493,19 @@ async fn retire_ended_personas<S: PScanStore>(
     if ended.is_empty() {
         return Ok(());
     }
+    // The funded gate over what is owed back: an ended plan's own funding.
+    // A coin anyone else sent to the persona is never spent, so it holds no
+    // slot (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
     let funded_slots = std::sync::Arc::new(FundedSlots::from_slots(
-        accrual.funding_outputs().iter().map(|f| f.p_slot),
+        accrual
+            .funding_outputs()
+            .iter()
+            .filter(|f| {
+                ended
+                    .iter()
+                    .any(|plan| plan.ended().funding_gindexes.contains(&f.gindex))
+            })
+            .map(|f| f.p_slot),
     ));
     let epoch = accrual
         .settled_epoch()
@@ -592,18 +603,24 @@ async fn dispatch_retires(
         .checked_sub(1)
         .map(SettlementEpoch::from_raw);
     let mut pruned_any = false;
-    // The funded-gate operand: the set of slots that still hold unspent funding.
-    // Never wipe one of these — the actor wipe is irreversible and the open path
+    // The funded-gate operand: the set of slots that still hold a coin of the
+    // persona's own, which its exit drain owes back to the principal. A coin
+    // anyone else sent there is never spent, and waiting for it would let
+    // anybody keep a persona from retiring (`MARKET_STAKE_ENTRY.md` SL-D13,
+    // condition 3). Never wipe a slot in this set — the actor wipe is irreversible and the open path
     // stops deriving a retired slot, so wiping a funded slot would strand
     // spendable `P` funds (the funding-output analog of the claim-window
     // stuck-funds guard the witness already enforces). Snapshotted once: nothing
-    // in this loop mutates `funding_outputs` (retire_persona only drops a
-    // *drained* slot's rows, of which there are none), so it stays consistent
-    // across the candidates.
+    // in this loop adds to `funding_outputs` (retire_persona only drops a
+    // *drained* slot's rows), so it stays consistent across the candidates.
     // Built once per retire pass; each candidate's message clones the
     // pointer, not the set (the sweep can carry thousands of candidates).
     let funded_slots = std::sync::Arc::new(FundedSlots::from_slots(
-        accrual.funding_outputs().iter().map(|f| f.p_slot),
+        accrual
+            .funding_outputs()
+            .iter()
+            .filter(|f| f.lineage.is_personas_own())
+            .map(|f| f.p_slot),
     ));
     // Snapshot the candidates so the await loop holds no borrow of `accrual`.
     let candidates: Vec<(PCanonicalId, SettlementEpoch)> = accrual
