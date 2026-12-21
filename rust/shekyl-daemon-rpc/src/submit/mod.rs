@@ -47,12 +47,13 @@ use shekyl_mempool::owner::{DoorMaker, Outside};
 use tokio::sync::watch;
 
 /// Where one source's submits go: its door at the pool, the tier it is told
-/// as, and the turn its submits take. One at a time: a source's second
-/// submit waits for its first one's answer, which comes once the pool has
-/// judged it or said it waits. A queued offer keeps its bytes charged to
-/// the door's bound, one message's worth, until it is judged; an offer past
-/// that bound is refused, never held. Both waits are a task's and hold no
-/// thread, so one source's wait is no other call's.
+/// as, and the turn its submits take to be parsed and offered, one at a
+/// time, so a source has one blocking thread at most. The turn ends with
+/// the offer. It never covers the wait for the pool: a submit being judged
+/// would then hold the source's next ones, which the pool has not seen and
+/// so cannot queue. An offer keeps its bytes charged to the door's bound,
+/// one message's worth, until it is judged; an offer past that bound is
+/// refused, never held.
 struct Place {
     door: Box<dyn OfferDoor>,
     caller: SubmitCaller,
@@ -111,8 +112,8 @@ pub struct SubmitConnection(Arc<Place>);
 
 #[cfg(test)]
 impl SubmitConnection {
-    /// Take the connection's turn, as a submit the pool is judging holds
-    /// it: the connection's next submit waits for it.
+    /// Take the connection's turn, as a submit being parsed and offered
+    /// holds it: the connection's next submit waits for it.
     pub(crate) fn hold_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.0.turn.try_lock().expect("no submit holds the turn")
     }
@@ -158,7 +159,7 @@ pub(crate) fn per_connection(app: axum::Router) -> axum::Router {
 /// The caller's tier is the Dandelion++ embargo boundary (§3.1): anyone but
 /// the host's administrator sees only what is public, so the call cannot
 /// probe a stem entry (RT-O9.3). The host offers through the operator's
-/// door; anyone else through their connection's own; each one submit at a
+/// door; anyone else through their connection's own; each one offer at a
 /// time.
 ///
 /// Only the parse and the offer take a blocking thread. The call waits for
@@ -216,11 +217,13 @@ pub async fn tx_submit(
     };
     let submit = tokio::spawn(async move {
         let answered = async {
-            let _turn = place.turn.lock().await;
-            let at = Arc::clone(&place);
-            let offered =
-                tokio::task::spawn_blocking(move || engine.offer(&tx, at.caller, &*at.door))
-                    .await?;
+            let offered = {
+                let _turn = place.turn.lock().await;
+                let at = Arc::clone(&place);
+                tokio::task::spawn_blocking(move || engine.offer(&tx, at.caller, &*at.door)).await?
+            };
+            // The turn is over: the source's next submit reaches the pool
+            // while this one is judged, and is queued there or judged too.
             Ok(offered.answered().await)
         };
         tokio::select! {

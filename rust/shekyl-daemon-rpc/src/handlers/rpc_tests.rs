@@ -648,7 +648,7 @@ async fn an_unparseable_hash_is_a_params_refusal() {
     );
 }
 
-use crate::installed_pool_tests::submit_fixtures;
+use crate::installed_pool_tests::{provable_spend, submit_fixtures};
 
 /// How long an answer that is coming may take.
 const SOON: std::time::Duration = std::time::Duration::from_secs(10);
@@ -661,7 +661,11 @@ fn server() -> shekyl_runtime::Pool {
 
 /// `tx_submit` of a spend that pays `fee`: it parses, so it is offered.
 fn submit_paying(fee: u64) -> String {
-    let tx = submit_fixtures::tx_bytes(&submit_fixtures::spend_tx(fee));
+    submission_of(submit_fixtures::tx_bytes(&submit_fixtures::spend_tx(fee)))
+}
+
+/// `tx_submit` of a transaction's bytes.
+fn submission_of(tx: Vec<u8>) -> String {
     call(
         wire::TxSubmit::NAME,
         json!({ "body": shekyl_rpc_types::kinds::Bytes(tx) }),
@@ -872,6 +876,61 @@ fn a_queued_offer_goes_with_its_connection() {
     assert_eq!(verdict_of(&reply), Some("queued"), "{reply}");
     assert!(held, "queued while the connection is open");
     assert!(gone, "dropped with the connection");
+}
+
+/// **Submissions behind one being judged are queued, not held.** The
+/// owner's connections all offer through the operator's one place. The
+/// chain holds the processor, so the workers take what they may and wait
+/// for it, and those calls wait as they are being judged. Every other call
+/// is answered `queued` at once, so a wallet on this machine never has all
+/// its sessions held.
+///
+/// Red edit: hold the place's turn until the pool's answer (`tx_submit`),
+/// and no call behind the first is answered.
+#[test]
+fn a_submission_being_judged_does_not_hold_the_owners_next_ones() {
+    let pool = InstalledPool::start();
+    let processor = pool.processor_held();
+    let judged = pool.relayed_workers();
+    let (server, state) = (server(), state());
+    let sends = u8::try_from(judged).expect("a few") + 2;
+    let submits: Vec<_> = (1..=sends)
+        .map(|nth| {
+            let state = Arc::clone(&state);
+            let tx = submit_fixtures::tx_bytes(&provable_spend(nth));
+            let body = submission_of(tx);
+            server.spawn(async move { submit_as(&state, HOST, None, &body).await })
+        })
+        .collect();
+    let queued = usize::from(sends) - judged;
+    let answered = || submits.iter().filter(|task| task.is_finished()).count();
+    let soon_enough = soon(|| answered() >= queued);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let at_once: Vec<_> = submits
+        .iter()
+        .map(tokio::task::JoinHandle::is_finished)
+        .collect();
+    drop(processor);
+    let replies: Vec<_> = submits
+        .into_iter()
+        .map(|task| server.block_on(async { tokio::time::timeout(SOON, task).await }))
+        .collect();
+    server.shutdown(SOON);
+
+    assert!(
+        soon_enough,
+        "answered while the processor is held: {at_once:?}"
+    );
+    assert_eq!(
+        at_once.iter().filter(|answered| !**answered).count(),
+        judged,
+        "only the ones a worker holds wait"
+    );
+    for (reply, at_once) in replies.into_iter().zip(at_once) {
+        let reply = reply.expect("answered").expect("the submission's task");
+        let reply = serde_json::to_value(reply).expect("json");
+        assert_eq!(verdict_of(&reply) == Some("queued"), at_once, "{reply}");
+    }
 }
 
 /// **A dropped call does not cut its submission short.** A revoked

@@ -370,9 +370,11 @@ fn a_second_daemon_is_refused_and_a_clean_stop_removes_the_socket() {
 /// them are answered, and the stop ends the queued offer with the pool
 /// rather than waiting for it.
 ///
-/// Red edits: let the pool hold a caller's submission while the node is
-/// behind, and the submission has no answer in time; leave the pool
-/// installed in `Running::stop`, and the daemon does not end.
+/// Red edit: let the pool hold a caller's submission while the node is
+/// behind, and the submission has no answer in time. A stop with a
+/// submission still being judged is `shekyl-daemon-rpc`'s own test
+/// (`the_stop_ends_a_submission_still_being_judged`): this daemon is behind,
+/// so none is.
 #[test]
 fn a_node_without_peers_queues_a_submission_at_once_and_stops() {
     const NAME: &str = "a_node_without_peers_queues_a_submission_at_once_and_stops";

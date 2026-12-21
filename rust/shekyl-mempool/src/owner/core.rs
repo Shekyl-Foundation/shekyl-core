@@ -237,6 +237,37 @@ pub(super) struct Owner {
 }
 
 impl Owner {
+    /// An owner over `parts`, its proofs sent to `jobs`, with nothing
+    /// waiting.
+    fn new(parts: OwnerParts, jobs: Sender<Job>) -> Self {
+        Self {
+            pool: parts.pool,
+            store: parts.store,
+            rules: parts.rules,
+            policy: parts.policy,
+            wall: parts.wall,
+            events: parts.events,
+            lane: RelayedLane::new(),
+            capacity: parts.workers,
+            jobs,
+            next_job: 0,
+            holders: HashMap::new(),
+            chain_queue: VecDeque::new(),
+            rerun: VecDeque::new(),
+            reconcile: None,
+            tip_waiting: Vec::new(),
+            at_tip: None,
+            kept: HashMap::new(),
+            carried: HashMap::new(),
+            next_round: 0,
+            parked: Vec::new(),
+            rows: None,
+            shown_rows: None,
+            behind: false,
+            arrived_callers: HashSet::new(),
+        }
+    }
+
     /// The tip's facts for a judgement on `view`, whose tip is `tip` under
     /// `rule_set`: the ones already read when the tip has not moved, else
     /// read now and kept until it does.
@@ -368,9 +399,19 @@ impl Owner {
         ask.answered(read);
     }
 
-    fn drop_waiting(&mut self, source: Source) {
+    /// `source` is gone, or refused as malformed: every offer of its that
+    /// waits is dropped (A5), in the lane or to be proved again. One a
+    /// worker holds finishes on its own.
+    pub(super) fn drop_waiting(&mut self, source: Source) {
         for offer in self.lane.close(source) {
             offer.reply.answered(Answer::Dropped, None);
+        }
+        let (gone, kept): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut self.rerun)
+            .into_iter()
+            .partition(|again| again.source == source);
+        self.rerun = kept;
+        for again in gone {
+            again.reply.answered(Answer::Dropped, None);
         }
     }
 
@@ -756,33 +797,9 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
                 .spawn(move || super::proof::work(&queue, &worker))?,
         );
     }
-    let budget = parts.budget;
-    let owner = Owner {
-        pool: parts.pool,
-        store: parts.store,
-        rules: parts.rules,
-        policy: parts.policy,
-        wall: parts.wall,
-        events: parts.events,
-        lane: RelayedLane::new(),
-        capacity: parts.workers,
-        jobs,
-        next_job: 0,
-        holders: HashMap::new(),
-        chain_queue: VecDeque::new(),
-        rerun: VecDeque::new(),
-        reconcile: None,
-        tip_waiting: Vec::new(),
-        at_tip: None,
-        kept: HashMap::new(),
-        carried: HashMap::new(),
-        next_round: 0,
-        parked: Vec::new(),
-        rows: None,
-        shown_rows: None,
-        behind: false,
-        arrived_callers: HashSet::new(),
-    };
+    let budget = parts.budget.clone();
+    let source_budget = parts.source_budget;
+    let owner = Owner::new(parts, jobs);
     let thread = thread::Builder::new()
         .name("pool-owner".to_string())
         .spawn(move || {
@@ -799,8 +816,8 @@ pub(super) fn spawn_judged(parts: OwnerParts, judge: &Judge) -> std::io::Result<
         doors: DoorMaker {
             node,
             outside,
-            source_budget: parts.source_budget,
-            operator: SourceBound::new(parts.source_budget),
+            source_budget,
+            operator: SourceBound::new(source_budget),
         },
         thread: Some(thread),
     })

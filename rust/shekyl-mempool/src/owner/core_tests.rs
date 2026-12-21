@@ -32,8 +32,11 @@ use super::super::reading::{
     Answer, Carriage, CarriedAnswer, EventSink, Facts, FirstReading, NotRead, NotReconciled,
     OfferReply, PoolEvent, PoolRead,
 };
-use super::{spawn_judged, Closed, Inbound, Inboxes, OwnerParts, OwnerThread, MESSAGES_PER_SERVE};
+use super::{
+    spawn_judged, Closed, Inbound, Inboxes, Owner, OwnerParts, OwnerThread, MESSAGES_PER_SERVE,
+};
 use crate::owner::lanes::{Capacity, Outside, Source};
+use crate::owner::relayed::InFlight;
 use crate::pool::Pool;
 use crate::pool::ReadScope;
 use crate::test_paths::{tmp, TestPath};
@@ -191,6 +194,21 @@ fn rig_told(
     events: EventSink,
     source_budget: usize,
 ) -> Rig {
+    let (parts, chain_path) = parts(name, planted, events, source_budget);
+    let owner = spawn_judged(parts, judge).expect("the owner starts");
+    Rig {
+        owner,
+        _chain_path: chain_path,
+    }
+}
+
+/// An owner's parts over an empty chain, its pool holding `planted`.
+fn parts(
+    name: &str,
+    planted: Vec<(Transaction, PoolRecord)>,
+    events: EventSink,
+    source_budget: usize,
+) -> (OwnerParts, TestPath) {
     let chain_path = tmp(&format!("{name}-chain"));
     let epoch = SettlementEpochBlocks::new(10_000).expect("non-zero");
     let store = ChainStore::create(&chain_path, epoch).expect("an empty chain");
@@ -204,25 +222,18 @@ fn rig_told(
         let _txid = pool.plant(tx, record);
     }
     let budget = shekyl_processor_budget::testing::floor_budget();
-    let owner = spawn_judged(
-        OwnerParts {
-            pool,
-            store: Arc::new(store),
-            rules: Arc::new(|_| RuleSet::GENESIS),
-            policy: AdmissionPolicy::GENESIS,
-            wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
-            events,
-            source_budget,
-            workers: Capacity::for_budget(&budget),
-            budget,
-        },
-        judge,
-    )
-    .expect("the owner starts");
-    Rig {
-        owner,
-        _chain_path: chain_path,
-    }
+    let parts = OwnerParts {
+        pool,
+        store: Arc::new(store),
+        rules: Arc::new(|_| RuleSet::GENESIS),
+        policy: AdmissionPolicy::GENESIS,
+        wall: Arc::new(|| UnixSeconds::from_raw(7_200)),
+        events,
+        source_budget,
+        workers: Capacity::for_budget(&budget),
+        budget,
+    };
+    (parts, chain_path)
 }
 
 impl Rig {
@@ -817,4 +828,49 @@ fn a_closed_outside_inbox_leaves_the_node_served() {
     ));
     drop(node);
     assert!(matches!(inboxes.wait(), Err(Closed)));
+}
+
+/// A closed source takes every offer of its that waits (A5): the one in its
+/// lane, and the one waiting to be proved again because its claim moved.
+/// Another source's stays where it is. The owner is built and not run, so
+/// what waits is set down as the owner holds it.
+/// Red edit: drop the lane's offers alone.
+#[test]
+fn a_closed_source_takes_its_offers_waiting_to_be_proved_again() {
+    let chain = spendable_chain();
+    let (parts, _chain_path) = parts("closed-again", Vec::new(), Arc::new(|_| {}), 0);
+    let (jobs, _queue) = mpsc::channel();
+    let mut owner = Owner::new(parts, jobs);
+    let (told, answers) = mpsc::channel();
+    let (gone, stays) = (Source::Rpc(1), Source::Rpc(2));
+    let offered = |source, who, key: u8| {
+        let (door, received) = door(source, ROOMY_SOURCE_BUDGET);
+        door.offer(
+            listed_on(&chain, [key; 32]),
+            Carriage::Stem,
+            Box::new(ToldWaiting(who, told.clone())),
+        );
+        match received.try_recv() {
+            Ok(OutsideMsg::Offer(offer)) => *offer,
+            _ => panic!("the door sends the offer"),
+        }
+    };
+    owner.lane.offer(gone, offered(gone, "waiting", 0x91));
+    for (source, who, key) in [(gone, "again", 0x92), (stays, "another's", 0x93)] {
+        let offer = offered(source, who, key);
+        owner.rerun.push_back(InFlight {
+            tx: Arc::new(offer.tx),
+            source: offer.source,
+            carriage: offer.carriage,
+            reply: offer.reply,
+        });
+    }
+
+    owner.handle_outside(OutsideMsg::SourceClosed(gone));
+
+    let mut dropped: Vec<_> = answers.try_iter().collect();
+    dropped.sort_unstable();
+    assert_eq!(dropped, [("again", "dropped"), ("waiting", "dropped")]);
+    let left: Vec<_> = owner.rerun.iter().map(|again| again.source).collect();
+    assert_eq!(left, [stays], "another source's offer still waits");
 }

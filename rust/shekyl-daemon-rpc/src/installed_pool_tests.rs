@@ -12,6 +12,22 @@ use std::sync::Arc;
 #[path = "../tests/submit_fixtures/mod.rs"]
 pub(crate) mod submit_fixtures;
 
+/// Far above the fee floor for a transaction of any size a test makes.
+const AMPLE_FEE: u64 = 1_000_000_000_000;
+
+/// The `nth` of up to `u8::MAX` spends whose form the pool admits: it
+/// pays its fee and spends a key image of its own, so the owner hands it to
+/// a proof worker. [`submit_fixtures::spend_tx`]'s is refused as malformed
+/// at its turn, before a worker, so it never waits to be proved.
+pub(crate) fn provable_spend(nth: u8) -> shekyl_wire::Transaction {
+    use shekyl_chain_rules::harness::fixture;
+    let key_image = submit_fixtures::valid_key_images(usize::from(nth))
+        .pop()
+        .expect("nth is not zero");
+    let spend = fixture::listed_on(&fixture::spendable_chain(), key_image);
+    fixture::paying_fee(spend, AMPLE_FEE)
+}
+
 /// A pool owner over an empty chain, installed as the node's open installs
 /// it, so `tx_submit` reaches the engine through dispatch. Dropped, it
 /// clears the installation and stops the owner before its directory goes.
@@ -79,10 +95,7 @@ impl InstalledPool {
     /// submission offered meanwhile waits for its turn at the pool, as one
     /// does on a node busy connecting blocks.
     pub(crate) fn busy(&self) -> Busy {
-        use shekyl_processor_budget::testing::{HeldElsewhere, FLOOR_PERMITS};
-        let permits = (0..FLOOR_PERMITS.get())
-            .map(|_| HeldElsewhere::acquire(&self.budget, shekyl_processor_budget::Class::Chain))
-            .collect();
+        let permits = self.processor_held();
         let workers = shekyl_mempool::owner::Capacity::for_budget(&self.budget).workers();
         let bodies = (1..=workers)
             .map(|nth| submit_fixtures::spend_tx(u64::try_from(nth).expect("fits") * 7_000))
@@ -99,6 +112,24 @@ impl InstalledPool {
             _permits: permits,
             _carried: carried,
         }
+    }
+}
+
+impl InstalledPool {
+    /// Every permit of the node's processor held by the chain until the
+    /// returned permits drop, and the proof workers free: a submission is
+    /// handed to a worker, which waits for a permit.
+    pub(crate) fn processor_held(&self) -> Vec<shekyl_processor_budget::testing::HeldElsewhere> {
+        use shekyl_processor_budget::testing::{HeldElsewhere, FLOOR_PERMITS};
+        (0..FLOOR_PERMITS.get())
+            .map(|_| HeldElsewhere::acquire(&self.budget, shekyl_processor_budget::Class::Chain))
+            .collect()
+    }
+
+    /// How many of one lane's submissions the workers hold at once: all of
+    /// them but the chain's one.
+    pub(crate) fn relayed_workers(&self) -> usize {
+        shekyl_mempool::owner::Capacity::for_budget(&self.budget).workers() - 1
     }
 }
 

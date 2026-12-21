@@ -325,50 +325,47 @@ impl<
     }
 }
 
-/// The answer to a resend, from the daemon's verdict and what the submit
-/// driver recorded of it.
+/// The answer to a resend: the daemon's verdict, as a submit's is.
 ///
-/// The record and the verdict are one classification. A continuation is an
-/// admission, a release is a terminal refusal, and a retryable record is a
-/// retryable refusal. A refusal does not end a send: the merge's end step
-/// does, and a resend of that id is [`ResendError::NotHeld`].
-fn resend_answer(
+/// `recorded` adds the one fact the verdict does not carry, whether a
+/// terminal refusal's release of the inputs is saved. It is never a second
+/// classification to agree with: the driver records nothing for a verdict
+/// that is still pending, or that arrives while a rescan leaves no height
+/// to anchor it at, and the daemon's answer is the user's either way. An
+/// admission or a queued offer writes nothing to the ledger here, so there
+/// is no save of it to fail.
+///
+/// A refusal does not end a send: the merge's end step does, and a resend
+/// of that id is [`ResendError::NotHeld`].
+pub(super) fn resend_answer(
     tx_hash: TxHash,
     outcome: TxSubmitOutcome,
     recorded: &ReportedVerdict,
 ) -> Result<SubmitReceipt, ResendError> {
-    let result = outcome_to_result(outcome);
-    match recorded {
-        // A continuation records an in-memory sight; there is no ledger
-        // write to fail.
-        ReportedVerdict::Continued => match result {
-            Ok(SubmitSuccess::Broadcast { kind, .. }) => Ok(SubmitReceipt {
-                outcome: kind.into_outcome(tx_hash),
-                verdict_saved: true,
-            }),
-            Ok(SubmitSuccess::AlreadyInChain { height, .. }) => Ok(SubmitReceipt {
-                outcome: SubmitOutcome::AlreadyInChain {
-                    hash: tx_hash,
-                    height,
-                },
-                verdict_saved: true,
-            }),
-            Err(error) => panic!("a recorded continuation is an admission, not {error:?}"),
+    let outcome = match outcome_to_result(outcome) {
+        Ok(SubmitSuccess::Broadcast { kind, .. }) => kind.into_outcome(tx_hash),
+        Ok(SubmitSuccess::AlreadyInChain { height, .. }) => SubmitOutcome::AlreadyInChain {
+            hash: tx_hash,
+            height,
         },
-        ReportedVerdict::Released(persistence) => match result {
-            Err(SubmitterError::RejectedTerminal { kind }) => Err(ResendError::RejectedTerminal {
+        Err(SubmitterError::RejectedTerminal { kind }) => {
+            return Err(ResendError::RejectedTerminal {
                 kind,
-                released: persistence.inputs_confirmed_free(),
-            }),
-            other => panic!("a recorded release is a terminal refusal, not {other:?}"),
-        },
-        ReportedVerdict::Retryable => match result {
-            Err(SubmitterError::RejectedRetryable { cause }) => {
-                Err(ResendError::RejectedRetryable { cause })
-            }
-            other => panic!("a recorded retryable refusal is retryable, not {other:?}"),
-        },
-    }
+                released: matches!(
+                    recorded,
+                    ReportedVerdict::Released(persistence) if persistence.inputs_confirmed_free()
+                ),
+            })
+        }
+        Err(SubmitterError::RejectedRetryable { cause }) => {
+            return Err(ResendError::RejectedRetryable { cause })
+        }
+        Err(SubmitterError::Ambiguous { kind }) => return Err(ResendError::Ambiguous { kind }),
+    };
+    Ok(SubmitReceipt {
+        outcome,
+        verdict_saved: true,
+    })
 }
 
 #[cfg(test)]
@@ -387,11 +384,54 @@ mod tests {
     #[test]
     fn a_stale_refusal_the_driver_kept_answers_retryable() {
         let tx = TxHash::from_bytes([7; 32]);
-        match resend_answer(tx, stale(), &ReportedVerdict::Retryable) {
+        match resend_answer(tx, stale(), &ReportedVerdict::Unrecorded) {
             Err(ResendError::RejectedRetryable { cause }) => {
                 assert_eq!(cause, RetryableRejectCause::StaleRoot);
             }
             other => panic!("expected RejectedRetryable, got {other:?}"),
+        }
+    }
+
+    /// The daemon's answer is the user's, whatever the driver recorded of
+    /// it: a verdict still pending, and any verdict that arrives while a
+    /// rescan leaves no height to anchor it at, are answers with nothing
+    /// recorded. Red edit: answer from the record, and refuse a pair the
+    /// two do not agree on.
+    #[test]
+    fn every_verdict_answers_with_nothing_recorded() {
+        let tx = TxHash::from_bytes([7; 32]);
+        let height = 9;
+        let relay = shekyl_rpc_client::Publication::Public;
+        for (verdict, answer) in [
+            (
+                TxSubmitOutcome::Queued { hash: tx },
+                SubmitOutcome::Queued { hash: tx },
+            ),
+            (
+                TxSubmitOutcome::Submitted { hash: tx },
+                SubmitOutcome::Accepted { hash: tx },
+            ),
+            (
+                TxSubmitOutcome::AlreadyInPool { hash: tx, relay },
+                SubmitOutcome::AlreadyInPool { hash: tx },
+            ),
+            (
+                TxSubmitOutcome::AlreadyInChain { hash: tx, height },
+                SubmitOutcome::AlreadyInChain { hash: tx, height },
+            ),
+        ] {
+            let receipt = resend_answer(tx, verdict, &ReportedVerdict::Unrecorded)
+                .expect("an admission or a queued offer");
+            assert_eq!(receipt.outcome, answer);
+        }
+        let refused = TxSubmitOutcome::Rejected {
+            cause: Rejection::Malformed,
+        };
+        match resend_answer(tx, refused, &ReportedVerdict::Unrecorded) {
+            Err(ResendError::RejectedTerminal { released, .. }) => {
+                assert!(!released, "nothing was released");
+            }
+            other => panic!("expected RejectedTerminal, got {other:?}"),
         }
     }
 

@@ -532,9 +532,13 @@ debit signature, a malleated funding signature and a vin the statics doom
 asking is the door's, never the caller's claim. The host's administrator (`shekyl-daemon-rpc/src/authority.rs:119`)
 offers through the `OperatorDoor`. Any other caller offers through its
 connection's own `OutsideDoor` (`Outside::Rpc`, made by
-`submit::connection`). Each takes one submit at a time, every host
-connection together and each other connection by itself, because a door's
-bound is one message's worth (§4.1). Both doors carry the offer as a stem
+`submit::connection`). Each parses and offers one submit at a time, every
+host connection together and each other connection by itself, so a source
+has one blocking thread at most. The turn ends with the offer and never
+covers the wait: held until the answer, one submit being judged would hold
+every later one before the pool saw it, and a wallet on the node's own host
+would lose all its sessions to it. A door's bound is one message's worth
+(§4.1), and it is what limits a source's offers. Both doors carry the offer as a stem
 (`engine.rs:251-262`): an admitted submission is this node's origin.
 
 **The wait.** The pool holds an offer unanswered for as long as the node is
@@ -655,7 +659,7 @@ held where its layer can hold it:
 | A data-dependent shortcut inside the proofs | Tested residual (necessary, not sufficient) | §10 item 9a |
 
 DoS relief is per source, never a cache. An RPC caller is bounded by its
-own per-source bound and its connection's one-at-a-time turn (§4.4). The
+own per-source bound and by the relayed lane's turns (§4.4). The
 operator is one source among the others, with no priority (A1).
 
 **After the proofs: one rule, sealed (Rick, 2026-11-29; `POOL_OWNER_ROUND.md`
@@ -907,7 +911,9 @@ the same bytes answers `queued` without reaching the pool. The reply pays
 what it owes at the verdict on whichever path the offer ends: the txid
 leaves the set, an admission nudges the relay (§4.3), and the verdict goes
 to the call, or to the log when the call already answered. A queued offer
-still goes with its connection (A5) and with the node's stop.
+still goes with its connection (A5), whether it waits in the lane or to be
+proved again, and with the node's stop. One a worker holds as its
+connection closes is judged.
 
 An internal fault is never a verdict (`EngineFault`, `engine.rs`): the
 pool stopped, the pool could not judge the offer, the facts could not be
@@ -945,7 +951,7 @@ one worker nothing else takes, and the relayed lane, where every peer
 session, RPC connection and the operator is one source and sources take
 turns, one transaction each (A1; `lanes.rs:6-29`). Each source has its own
 bound and no shared figure refuses anyone. An RPC caller is bounded by its
-connection's bound and its one-at-a-time turn, and the connection ceiling
+connection's bound and the lane's turns, and the connection ceiling
 bounds the sources. A queued offer keeps its bytes charged to that bound
 until it is judged, so the bound is also the cap on a caller's queued
 offers: memory stays what it was, one message's worth per source.
