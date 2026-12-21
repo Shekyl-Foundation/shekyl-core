@@ -149,7 +149,9 @@ whole_economy::tests::regen_economies_full_fixtures
 whole_economy::tests::regen_economies_table_fixture
 whole_economy::purse::regenerate_eup3_purse
 whole_economy::tests::regen_economies_full_narration_digest'
-on_demand='esr10::tests::esr10_narration_matches_the_committed_fixture
+# The decision table reads ZONE_CELL, one selected fold per invocation.
+on_demand='whole_economy::purse::zone::decision_cell
+esr10::tests::esr10_narration_matches_the_committed_fixture
 eup4::tests::eup4_narration_matches_the_committed_fixture
 jg_grid::tests::jg_grid_narration_matches_the_committed_fixture
 growth_trace::tests::growth_trace_narration_matches_the_committed_fixture
