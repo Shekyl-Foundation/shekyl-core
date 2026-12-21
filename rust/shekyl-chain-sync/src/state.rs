@@ -14,13 +14,17 @@ use shekyl_types::{BlockHeight, ChainCount};
 /// sessions, the operator's [`Declaration`], the opening and the fill. A
 /// claim's value never appears here: a claim can only hold the opening
 /// `NoView`, until the first session's header deadline. Past it, only the
-/// headers delivered by then hold it, until they are proven.
+/// headers delivered by then hold it, until they are proven. Headers not
+/// yet proven hold the node `Behind` only above proven ones that end at the
+/// local tip: the rest of a run the node is syncing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncState {
     /// No verified view of the network: an open network with no session,
     /// or sessions whose opening has not resolved.
     NoView,
-    /// `work(L)` is less than the best verified work.
+    /// `work(L)` is less than the best verified work, or equals it while
+    /// the run that proved `L` still has headers being proved: a long sync
+    /// between two proof jobs, where `have` equals `best`.
     Behind {
         /// Work through the local tip.
         have: CumulativeDifficulty,
@@ -35,7 +39,8 @@ pub enum SyncState {
         /// The fill's frontier.
         verified_to: BlockHeight,
     },
-    /// On the best verified chain, and the fill has reached its checkpoint.
+    /// On the best verified chain, with no more of the run that proved it
+    /// being proved, and the fill has reached its checkpoint.
     Synced,
 }
 

@@ -41,10 +41,15 @@ impl RelayRng for NoDraw {
 }
 
 /// A far wall clock, so no header is from the future.
-const WALL: Timestamp = Timestamp::from_raw(u64::MAX / 4);
+pub(crate) const WALL: Timestamp = Timestamp::from_raw(u64::MAX / 4);
 
 /// `count` headers chained on `parent`, each 120 s after the one before.
-fn headers_on(block: &mut Block, parent: BlockHash, mut when: u64, count: usize) -> Vec<Vec<u8>> {
+pub(crate) fn headers_on(
+    block: &mut Block,
+    parent: BlockHash,
+    mut when: u64,
+    count: usize,
+) -> Vec<Vec<u8>> {
     let mut previous = parent;
     let mut pows = Vec::with_capacity(count);
     for _ in 0..count {
@@ -58,7 +63,7 @@ fn headers_on(block: &mut Block, parent: BlockHash, mut when: u64, count: usize)
     pows
 }
 
-fn page(blobs: Vec<Vec<u8>>, more: bool) -> Vec<u8> {
+pub(crate) fn page(blobs: Vec<Vec<u8>>, more: bool) -> Vec<u8> {
     shekyl_levin::ResponseHeaders {
         blobs,
         tip_work: u128::MAX,
@@ -69,7 +74,7 @@ fn page(blobs: Vec<Vec<u8>>, more: bool) -> Vec<u8> {
 }
 
 /// Every proof job in `out`, in order.
-fn jobs(out: &[Command<u8>]) -> Vec<(Job, Vec<ProveItem>)> {
+pub(crate) fn jobs(out: &[Command<u8>]) -> Vec<(Job, Vec<ProveItem>)> {
     out.iter()
         .filter_map(|command| match command {
             Command::Prove { job, items, .. } => Some((*job, items.clone())),
@@ -79,7 +84,7 @@ fn jobs(out: &[Command<u8>]) -> Vec<(Job, Vec<ProveItem>)> {
 }
 
 /// The job's headers, formed as the executor forms them.
-fn answer(items: &[ProveItem]) -> Vec<Proved> {
+pub(crate) fn answer(items: &[ProveItem]) -> Vec<Proved> {
     let substrate = MockSubstrate {
         clock: WALL,
         ..MockSubstrate::default()

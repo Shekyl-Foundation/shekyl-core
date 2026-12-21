@@ -337,21 +337,38 @@ where
 
     /// The state with `local` as the local tip, in the ruled order: with no
     /// session, the declaration; verified headers heavier than `local`,
-    /// `Behind`; an unresolved opening, `NoView`; otherwise `Following` or
-    /// `Synced`. No network type enters (rule 171).
+    /// `Behind`; an unresolved opening, `NoView`; a run whose proven headers
+    /// end at `local` and whose next are being proved, `Behind`; otherwise
+    /// `Following` or `Synced`. No network type enters (rule 171).
+    ///
+    /// The run is compared with `local`, not with `H*`: a block that
+    /// outweighs `H*`, such as one this node mined, is judged before `H*`
+    /// is selected again, and no run's proven headers end there.
     fn state_at(&self, local: Local) -> SyncState {
         if self.peers.is_empty() {
             return self.declaration.state_without_sessions(self.following());
         }
+        let behind = || SyncState::Behind {
+            have: local.work,
+            best: self.star.work,
+            target: self.star_count(),
+        };
         if self.star.work > local.work {
-            return SyncState::Behind {
-                have: local.work,
-                best: self.star.work,
-                target: self.star_count(),
-            };
+            return behind();
         }
         if self.opening != Opening::Resolved {
             return SyncState::NoView;
+        }
+        // `local` has connected every header proven so far, and the run
+        // that proved them is still being proved: a sync between two proof
+        // jobs, not at its end.
+        if self
+            .peers
+            .values()
+            .filter_map(|peer| peer.run.as_ref())
+            .any(|run| run.proving_above(local.hash))
+        {
+            return behind();
         }
         match self.following() {
             Some(verified_to) => SyncState::Following { verified_to },

@@ -374,10 +374,7 @@ impl Run {
     /// hashed. That covers a run past the cap (an evidence check is not the
     /// node's sync) and a prefix kept only for its continuation.
     pub(crate) fn owed(&self) -> Option<Owed> {
-        if self.past_cap()
-            || self.proof().is_none()
-            || self.chain.proven >= self.chain.checked.len()
-        {
+        if !self.proving() {
             return None;
         }
         let last = self.chain.checked.last()?;
@@ -385,6 +382,28 @@ impl Run {
             height: last.height,
             hash: last.hash,
         })
+    }
+
+    /// Whether headers of this run are being proved for `H*`: a proof is in
+    /// flight and a header is still to prove. A run past the cap is not,
+    /// whatever is hashed: that is an evidence check.
+    fn proving(&self) -> bool {
+        !self.past_cap() && self.proof().is_some() && self.chain.proven < self.chain.checked.len()
+    }
+
+    /// Whether this run's proven headers end at `tip` and its next are
+    /// being proved: a node whose tip is `tip` has connected everything the
+    /// run has proven so far, and is still working through it (CS-Q2
+    /// step 8, amended 2026-12-21). The proven header is what lets the run
+    /// speak: a run with nothing proven is a claim, and says nothing.
+    pub(crate) fn proving_above(&self, tip: BlockHash) -> bool {
+        self.proving()
+            && self
+                .chain
+                .proven
+                .checked_sub(1)
+                .and_then(|last| self.chain.checked.get(last))
+                .is_some_and(|last| last.hash == tip)
     }
 
     /// Whether the run still holds `owed` unproven, with a proof in
