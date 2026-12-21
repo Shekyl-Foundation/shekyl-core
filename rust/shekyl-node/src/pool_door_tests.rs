@@ -493,3 +493,21 @@ fn a_blob_refused_for_its_form_gives_its_charge_back() {
     let next = offered(&session, spend);
     assert!(owner.still_waiting(&next), "the offer reached the owner");
 }
+
+/// A session that closes with an offer still waiting gets it back as
+/// dropped, not as a fault: the pool did as it should, and the relay logs
+/// a fault as an error.
+/// Red edit: answer `Admit::Fault` for `Answer::Dropped`.
+#[test]
+fn an_offer_whose_session_closed_is_dropped_not_a_fault() {
+    let spend = spend_shape(2, 2).serialize();
+    let owner = HeldBehind::new(spend.len());
+    let session = owner.session(3);
+    let first = offered(&session, spend);
+    assert!(owner.still_waiting(&first), "the offer waits at the owner");
+    drop(session);
+    let Offered::Waiting(answer) = first else {
+        panic!("the offer waited");
+    };
+    assert_eq!(answer.recv_timeout(ANSWER_WAIT), Ok(Admit::Dropped));
+}

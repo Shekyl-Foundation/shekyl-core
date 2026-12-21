@@ -1,0 +1,1 @@
+- **A peer that disconnects while its transaction waits at the pool no longer puts an error in the daemon's log.** The line "the pool could not judge a received transaction" was written for each such transaction, though nothing had gone wrong. It is now kept for a pool that really could not judge one; a disconnect is recorded at debug level.
