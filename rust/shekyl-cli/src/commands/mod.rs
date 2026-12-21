@@ -421,7 +421,7 @@ pub fn run(
                     &StakeTarget::Shards { shard_ids, amount },
                     yes,
                 ),
-                staking::show_stake_sent,
+                staking::show_stake_made,
             ),
             ResolvedCommand::StakedBalance => present(
                 &presentation,
@@ -439,7 +439,7 @@ pub fn run(
                 &presentation,
                 "stake add",
                 staking::cmd_stake(&rpc, &presentation, password, "stake add", &target, yes),
-                staking::show_stake_sent,
+                staking::show_stake_made,
             ),
             ResolvedCommand::DrainBalance => present(
                 &presentation,

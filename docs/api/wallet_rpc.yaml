@@ -2865,10 +2865,12 @@ components:
       type: object
       required: [slot, funding_tx, shard, state]
       description: >
-        The funding was sent and the bond is planned. The plan waits for
-        the funding to be found, and the bond post is signed and sent at
-        its due block (BD-Q2). A funding the daemon took but did not answer
-        for is held and resent; it is reported here as sent.
+        The daemon was given the funding and the bond is planned. The plan
+        waits for the funding to be found, and the bond post is signed and
+        sent at its due block (BD-Q2). A funding the daemon only queued, or
+        did not answer for, is held and offered again. This reply does not
+        tell those from one the daemon admitted, so a client must not show
+        the funding as sent.
       properties:
         slot:
           type: integer

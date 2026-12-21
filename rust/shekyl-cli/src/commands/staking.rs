@@ -263,9 +263,11 @@ fn quote_stake(
         .map_err(|_| nothing_sent("The wallet server's quote could not be read. Nothing was sent."))
 }
 
-pub(crate) fn show_stake_sent(val: &Value) {
+/// The reply does not say whether the node admitted the funding or only queued
+/// it, so the line does not call it sent.
+pub(crate) fn show_stake_made(val: &Value) {
     let funding = val.get("funding_tx").and_then(Value::as_str).unwrap_or("?");
-    crate::out_line!("Stake sent: {funding}");
+    crate::out_line!("Stake made. Its funding transaction: {funding}");
     let shards = val
         .get("shard")
         .and_then(Value::as_array)
