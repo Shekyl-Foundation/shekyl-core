@@ -499,16 +499,20 @@ async fn no_request_waits_past_its_limit_on_a_node_that_never_answers() {
             .body(hyper::body::Bytes::from_static(VERSION))
             .unwrap()
     };
-    /// The fault a path ended with, which it must reach well inside the
-    /// test's own bound.
+    /// The longest a path may take. It is under every other timer a path
+    /// could end at instead, the shortest being the handshake's message-1
+    /// deadline: a path that ends inside it ended at `LIMIT`.
+    const SOON: Duration = Duration::from_secs(3);
+    const { assert!(SOON.as_secs() < shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE.as_secs()) };
+    /// The fault a path ended with, which it must reach inside `SOON`.
     async fn ended<T>(
         path: &str,
         call: impl std::future::Future<Output = Result<T, client::ChannelFault>>,
     ) -> client::ChannelFault {
-        match tokio::time::timeout(Duration::from_secs(20), call).await {
+        match tokio::time::timeout(SOON, call).await {
             Ok(Err(fault)) => fault,
             Ok(Ok(_)) => panic!("{path}: a node that never answers answered"),
-            Err(_) => panic!("{path}: still waiting long after its limit"),
+            Err(_) => panic!("{path}: still waiting {SOON:?} in, at a limit of {LIMIT:?}"),
         }
     }
     let budget = client::ChannelFault::Budget;

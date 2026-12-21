@@ -783,6 +783,12 @@ impl Pool {
     /// the body is not sent again. A budget expiry is [`ChannelFault::Budget`]:
     /// the in-flight session is dropped and the pool does not dial.
     ///
+    /// `within` starts once a session is lent. The lend before it has a
+    /// bound and a fault of its own, the handshake deadline and
+    /// [`ChannelFault::PoolFull`], so a call ends
+    /// within the two together, and a full pool is never reported as a node
+    /// that was slow to answer.
+    ///
     /// # Errors
     ///
     /// [`ChannelFault`], from lending, the exchange, the budget, or the
@@ -969,7 +975,8 @@ impl Pool {
     ///
     /// The tunnel is the caller, and `within` is the limit of the method
     /// the request names (`shekyl_rpc_types::wire::within_of`,
-    /// `RPC_CHANNEL.md` `RT-O39`).
+    /// `RPC_CHANNEL.md` `RT-O39`). It starts once a session is lent, as
+    /// [`Self::post`]'s does: the lend has its own bound and its own fault.
     ///
     /// A hangup is not rechecked here. The tunnel is the caller, and its
     /// pool is asked to [`Self::keep`] a session: the upkeep opens the next
