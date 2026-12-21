@@ -30,7 +30,7 @@ use shekyl_types::{BlockHash, BlockHeight};
 use shekyl_wire::{BlockBody, PowBlob};
 
 use crate::claim::PeerClaim;
-use crate::model::{body_deadline, header_deadline};
+use crate::model::{body_deadline, header_deadline, HEADERS_PER_PROOF_JOB};
 
 /// What this peer has said about bodies, apart from any one run.
 #[derive(Default)]
@@ -148,7 +148,10 @@ impl EvidenceDraw {
 ///
 /// A received response answers the opening once the run holds no header
 /// still to prove. That is the run's cursor, read when the opening
-/// settles, so it is not copied onto this state.
+/// settles. A proof job does not write this state: admission records
+/// [`Self::Received`] before a job is armed, and one answered job is at
+/// most [`HEADERS_PER_PROOF_JOB`] headers, so it says nothing of the next
+/// (CS-Q2 step 8 (a)).
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum HeaderReply {
     /// No header response has arrived, and the deadline has not passed.
@@ -156,7 +159,7 @@ pub(crate) enum HeaderReply {
     Waiting,
     /// A header response arrived.
     Received,
-    /// The proof answered, or the header deadline passed.
+    /// The header deadline passed.
     Resolved,
 }
 
@@ -314,14 +317,138 @@ pub(crate) struct Chain {
 }
 
 impl Chain {
-    /// The index of the header at `height`, in O(1): `checked` is one
+    /// The index of the header at `height`, in O(1). `checked` is one
     /// chain, contiguous by height, so a height is its offset from the
     /// first header. `None` when the run does not hold that height.
-    pub(crate) fn index_at(&self, height: BlockHeight) -> Option<usize> {
-        crate::branch::count_pending_read();
+    fn position(&self, height: BlockHeight) -> Option<usize> {
         let first = self.checked.first()?.height.to_raw();
         let index = usize::try_from(height.to_raw().checked_sub(first)?).ok()?;
         (self.checked.get(index)?.height == height).then_some(index)
+    }
+
+    /// [`Self::position`], counted. The scaling test budgets the reads a
+    /// header's judgement makes. The opening settles after every event, so
+    /// it reads [`Self::position`] and does not count.
+    pub(crate) fn index_at(&self, height: BlockHeight) -> Option<usize> {
+        crate::branch::count_pending_read();
+        self.position(height)
+    }
+
+    /// How many unproven headers this chain holds through `owed`,
+    /// inclusive. `None` when `owed` is already proven, or the header at
+    /// that height is no longer `owed`'s hash.
+    fn unproven_through(&self, owed: Owed) -> Option<usize> {
+        let index = self.position(owed.height)?;
+        if index < self.proven {
+            return None;
+        }
+        (self.checked.get(index)?.hash == owed.hash).then_some(index - self.proven + 1)
+    }
+}
+
+/// The headers one proof job holds. They share [`Self::seed`]: one job
+/// borrows one cache. [`Run::proof_window`] ends the slice at the first of
+/// [`HEADERS_PER_PROOF_JOB`], a seed change, and the header the opening
+/// still waits for.
+pub(crate) struct ProofWindow<'a> {
+    /// The seed every header in [`Self::headers`] is hashed under.
+    pub seed: BlockHash,
+    /// Unproven headers, in chain order, that this job proves.
+    pub headers: &'a [Checked],
+}
+
+/// The last header a session had delivered and not proven when the
+/// opening's bound passed (CS-Q2 step 8 (b), amended 2026-12-20). The
+/// opening waits for it, and for nothing the session delivers later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Owed {
+    pub height: BlockHeight,
+    pub hash: BlockHash,
+}
+
+impl Run {
+    /// The header the opening waits for when its bound passes: this run's
+    /// last, while it holds a header still to prove and a proof of its
+    /// headers is in flight. A run that is not being hashed owes nothing:
+    /// no proof of it will answer, and only a later page could make it
+    /// hashed. That covers a run past the cap (an evidence check is not the
+    /// node's sync) and a prefix kept only for its continuation.
+    pub(crate) fn owed(&self) -> Option<Owed> {
+        if !self.proving() {
+            return None;
+        }
+        let last = self.chain.checked.last()?;
+        Some(Owed {
+            height: last.height,
+            hash: last.hash,
+        })
+    }
+
+    /// Whether headers of this run are being proved for `H*`: a proof is in
+    /// flight and a header is still to prove. A run past the cap is not,
+    /// whatever is hashed: that is an evidence check.
+    fn proving(&self) -> bool {
+        !self.past_cap() && self.proof().is_some() && self.chain.proven < self.chain.checked.len()
+    }
+
+    /// Whether this run's proven headers end at `tip` and its next are
+    /// being proved: a node whose tip is `tip` has connected everything the
+    /// run has proven so far, and is still working through it (CS-Q2
+    /// step 8, amended 2026-12-21). The proven header is what lets the run
+    /// speak: a run with nothing proven is a claim, and says nothing.
+    pub(crate) fn proving_above(&self, tip: BlockHash) -> bool {
+        self.proving()
+            && self
+                .chain
+                .proven
+                .checked_sub(1)
+                .and_then(|last| self.chain.checked.get(last))
+                .is_some_and(|last| last.hash == tip)
+    }
+
+    /// Whether the run still holds `owed` unproven, with a proof in
+    /// flight. A run that was cut back, replaced, moved past the cap, or
+    /// stopped hashing no longer does: those headers will not be proven
+    /// for this run, so the opening stops waiting.
+    pub(crate) fn still_owes(&self, owed: Owed) -> bool {
+        if self.past_cap() || self.proof().is_none() {
+            return false;
+        }
+        self.chain.unproven_through(owed).is_some()
+    }
+
+    /// The next proof job: the unproven headers that share one seed,
+    /// through at most [`HEADERS_PER_PROOF_JOB`], and not past `owed` when
+    /// that header is still unproven here.
+    ///
+    /// `None` when a proof is already in flight, nothing is left to prove,
+    /// or the next header's seed is not earned. A job answers all at once,
+    /// so a header delivered after the opening's mark must not share the
+    /// job that proves the mark (CS-Q2 step 8 (b)).
+    pub(crate) fn proof_window(&self, owed: Option<Owed>) -> Option<ProofWindow<'_>> {
+        if self.proof().is_some() || self.chain.proven >= self.chain.checked.len() {
+            return None;
+        }
+        let seed = seed_for(self, self.chain.proven)?;
+        let mut limit = HEADERS_PER_PROOF_JOB;
+        if let Some(through) = owed.and_then(|owed| self.chain.unproven_through(owed)) {
+            limit = limit.min(through);
+        }
+        let unproven = &self.chain.checked[self.chain.proven..];
+        let mut count = 0;
+        for (offset, _) in unproven.iter().take(limit).enumerate() {
+            if seed_for(self, self.chain.proven + offset) != Some(seed) {
+                break;
+            }
+            count += 1;
+        }
+        if count == 0 {
+            return None;
+        }
+        Some(ProofWindow {
+            seed,
+            headers: &unproven[..count],
+        })
     }
 }
 
@@ -674,8 +801,8 @@ pub(crate) fn seed_for(run: &Run, index: usize) -> Option<BlockHash> {
     }
     // A branch seed is earned once (CS-Q2 step 3): when the seed header
     // and the lag after it are proven, which is every header before the
-    // first one that names the seed. Every later header under that seed
-    // is hashed in the same job.
+    // first one that names the seed. Later headers under that seed name
+    // it. [`Run::proof_window`] batches them.
     let seed_at = seed_height(checked.height)?;
     let first_named = BlockHeight::from_raw(
         seed_at
@@ -741,6 +868,9 @@ pub(crate) struct Peer<K> {
     pub rate: Option<u64>,
     /// Where this session's header answer stands for the opening.
     pub reply: HeaderReply,
+    /// What the opening waits for from this session once its bound has
+    /// passed. Set only at the bound.
+    pub owed: Option<Owed>,
     /// The 2016s this session was sent and has not answered, oldest first
     /// (`runs::awaiting`). Counted apart from the waits: a wait can end
     /// while its ask is still out.
@@ -764,6 +894,7 @@ impl<K> Peer<K> {
             announced: Vec::new(),
             rate: None,
             reply: HeaderReply::Waiting,
+            owed: None,
             bundle_asks: Vec::new(),
         }
     }

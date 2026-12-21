@@ -22,7 +22,7 @@ use shekyl_types::{BlockCount, BlockHash, BlockHeight, PowHash, Timestamp};
 
 use crate::branch::{BranchView, Pending};
 use crate::model::{CloseCause, Command, HashClass, Job, ProveItem, Proved, Spent, Sync};
-use crate::peer::{seed_for, HeaderRequest, Run};
+use crate::peer::{HeaderRequest, Run};
 
 pub(crate) mod awaiting;
 mod bodies;
@@ -106,9 +106,15 @@ where
 
     pub(crate) fn on_deadline(&mut self, session: K, request: u64) {
         // The opening's bound: fixed from its first session, so it fires
-        // whether or not that session is still open.
+        // whether or not that session is still open. It bounds what the
+        // peers deliver, not this node's proving: each session's headers in
+        // hand and not yet proven are recorded, and the opening waits for
+        // those alone (CS-Q2 step 8 (b), amended 2026-12-20).
         if self.opening == (crate::model::Opening::Open { id: request }) {
-            self.opening = crate::model::Opening::Resolved;
+            for peer in self.peers.values_mut() {
+                peer.owed = peer.run.as_ref().and_then(crate::peer::Run::owed);
+            }
+            self.opening = crate::model::Opening::Proving;
             return;
         }
         // The evidence draw's wake: the step's draw follows this event.
@@ -178,11 +184,6 @@ where
         let Some(session) = self.session_for_job(job.raw()) else {
             return Ok(());
         };
-        // A proof answered for this session's headers: its request has
-        // resolved for the opening (CS-Q2 step 8), whatever the results.
-        if let Some(peer) = self.peers.get_mut(&session) {
-            peer.reply = crate::peer::HeaderReply::Resolved;
-        }
         for result in results {
             match result {
                 Proved::Refused(refused) => {
@@ -307,36 +308,35 @@ where
     }
 
     fn plan_proof(&mut self, session: K, class: HashClass, out: &mut Vec<Command<K>>) {
-        let Some(run) = self.peers.get(&session).and_then(|s| s.run.as_ref()) else {
-            return;
+        let (class, seed, items) = {
+            let Some(peer) = self.peers.get(&session) else {
+                return;
+            };
+            let Some(run) = peer.run.as_ref() else {
+                return;
+            };
+            let Some(window) = run.proof_window(peer.owed) else {
+                return;
+            };
+            let class = if run.is_evidence() {
+                HashClass::Evidence
+            } else {
+                class
+            };
+            let attempt = run.chain.attempt;
+            let items = window
+                .headers
+                .iter()
+                .map(|checked| ProveItem {
+                    pow: checked.pow.write(),
+                    seed: checked.seed,
+                    target: checked.target,
+                    attempt,
+                    rule_set: checked.rule,
+                })
+                .collect();
+            (class, window.seed, items)
         };
-        if run.proof().is_some() || run.chain.proven >= run.chain.checked.len() {
-            return;
-        }
-        let class = if run.is_evidence() {
-            HashClass::Evidence
-        } else {
-            class
-        };
-        let Some(seed) = seed_for(run, run.chain.proven) else {
-            return;
-        };
-        let attempt = run.chain.attempt;
-        let mut items = Vec::new();
-        for (offset, checked) in run.chain.checked[run.chain.proven..].iter().enumerate() {
-            // One job borrows one seed's cache: the batch ends where the
-            // seed changes, or where the next one is not earned yet.
-            if seed_for(run, run.chain.proven + offset) != Some(seed) {
-                break;
-            }
-            items.push(ProveItem {
-                pow: checked.pow.write(),
-                seed: checked.seed,
-                target: checked.target,
-                attempt,
-                rule_set: checked.rule,
-            });
-        }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let armed = self
