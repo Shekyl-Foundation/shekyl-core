@@ -154,9 +154,9 @@ pub(crate) enum HeaderReply {
     /// No header response has arrived, and the deadline has not passed.
     #[default]
     Waiting,
-    /// A header response arrived.
+    /// A header response arrived, or a proof answered for one.
     Received,
-    /// The proof answered, or the header deadline passed.
+    /// The header deadline passed.
     Resolved,
 }
 
@@ -322,6 +322,57 @@ impl Chain {
         let first = self.checked.first()?.height.to_raw();
         let index = usize::try_from(height.to_raw().checked_sub(first)?).ok()?;
         (self.checked.get(index)?.height == height).then_some(index)
+    }
+}
+
+/// The last header a session had delivered and not proven when the
+/// opening's bound passed (CS-Q2 step 8 (b), amended 2026-12-20). The
+/// opening waits for it, and for nothing the session delivers later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Owed {
+    pub height: BlockHeight,
+    pub hash: BlockHash,
+}
+
+impl Run {
+    /// The header the opening waits for when its bound passes: this run's
+    /// last, while it holds a header still to prove and is reachable. A run
+    /// past the cap is not hashed toward `H*` (an evidence check is not the
+    /// node's sync), so it owes the opening nothing.
+    pub(crate) fn owed(&self) -> Option<Owed> {
+        if self.past_cap() || self.chain.proven >= self.chain.checked.len() {
+            return None;
+        }
+        let last = self.chain.checked.last()?;
+        Some(Owed {
+            height: last.height,
+            hash: last.hash,
+        })
+    }
+
+    /// Whether the run still holds `owed` unproven. A run that was cut
+    /// back, replaced, or moved past the cap no longer does: those headers
+    /// will not be proven for this run, so the opening stops waiting.
+    pub(crate) fn still_owes(&self, owed: Owed) -> bool {
+        if self.past_cap() {
+            return false;
+        }
+        // `index_at`'s arithmetic, without its test-only read count: the
+        // opening reads this after every event.
+        let Some(first) = self.chain.checked.first() else {
+            return false;
+        };
+        let Some(offset) = owed.height.to_raw().checked_sub(first.height.to_raw()) else {
+            return false;
+        };
+        let Ok(index) = usize::try_from(offset) else {
+            return false;
+        };
+        self.chain
+            .checked
+            .get(index)
+            .is_some_and(|checked| checked.hash == owed.hash)
+            && index >= self.chain.proven
     }
 }
 
@@ -741,6 +792,9 @@ pub(crate) struct Peer<K> {
     pub rate: Option<u64>,
     /// Where this session's header answer stands for the opening.
     pub reply: HeaderReply,
+    /// What the opening waits for from this session once its bound has
+    /// passed. Set only at the bound.
+    pub owed: Option<Owed>,
     /// The 2016s this session was sent and has not answered, oldest first
     /// (`runs::awaiting`). Counted apart from the waits: a wait can end
     /// while its ask is still out.
@@ -764,6 +818,7 @@ impl<K> Peer<K> {
             announced: Vec::new(),
             rate: None,
             reply: HeaderReply::Waiting,
+            owed: None,
             bundle_asks: Vec::new(),
         }
     }

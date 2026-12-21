@@ -5,8 +5,9 @@
 
 //! A seed is earned once (CS-Q2 step 3; Rick, 2026-10-24). When the seed
 //! header and the lag after it are proven on the run's branch, the cache
-//! may be built, and every later header under that seed is proven in one
-//! job, spread across the budget's permits and answered in item order.
+//! may be built, and the later headers under that seed are proven in jobs
+//! of at most `HEADERS_PER_PROOF_JOB` (CS-Q2 step 3, amended 2026-12-20),
+//! each spread across the budget's permits and answered in item order.
 
 #![cfg(test)]
 
@@ -33,10 +34,10 @@ impl RelayRng for NoDraw {
 }
 
 /// 2,300 headers above a tip at height 7 cross into the first branch seed,
-/// block 2048: the headers from 2113 on name it. The first job proves the
+/// block 2048: the headers from 2113 on name it. The first jobs prove the
 /// headers under main's seed. Once those land, the seed header and the lag
-/// after it are proven, and one job proves every header under the branch
-/// seed. Red edit: earn a seed per header, one job each.
+/// after it are proven, and the 195 headers under the branch seed are one
+/// job, inside the cap. Red edit: earn a seed per header, one job each.
 #[test]
 fn every_header_under_an_earned_seed_is_proven_in_one_job() {
     const COUNT: usize = 2_300;

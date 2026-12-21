@@ -46,6 +46,39 @@ pub use crate::protocol::{
 /// logged by the owner, so a fault that persists is seen once a second.
 pub const ALARM_RETRY: Duration = Duration::from_secs(1);
 
+/// The most headers one header proof job holds (CS-Q2 step 3, amended
+/// 2026-12-20). A job answers all at once, and nothing in it counts as
+/// verified until it does, so this bounds how long a node waits for its
+/// first verified headers and how long the opening waits on a proof.
+///
+/// `Assumption` (Rick, 2026-12-20): written down, not derived. At 1.33 s
+/// of CPU per header on the floor device and its 4 permits, a job is about
+/// 85 s, so a new node is `Behind` about a minute and a half after its
+/// first headers arrive; HA-R8's worst wait for a cache place, one job plus
+/// one build, is about 87 s. It divides the seed epoch, and jobs are laid
+/// on the seed schedule ([`opens_proof_job`]), so each epoch is a whole
+/// number of jobs and a seed change never leaves a short one. Replaced by a
+/// derivation from the floor device's measured hash time
+/// (`docs/FOLLOWUPS.md`).
+pub const HEADERS_PER_PROOF_JOB: u64 = 256;
+
+const _: () = assert!(
+    shekyl_difficulty::SEEDHASH_EPOCH_BLOCKS.is_multiple_of(HEADERS_PER_PROOF_JOB),
+    "a proof job divides the seed epoch"
+);
+
+/// Whether a header proof job starts at `height`: every
+/// [`HEADERS_PER_PROOF_JOB`] heights from the first height a seed names,
+/// `SEEDHASH_EPOCH_LAG + 1`. Every seed change is such a height, since the
+/// job divides the epoch. The heights below it share the genesis seed and
+/// make the first job, so a new node's first job is that short one.
+pub(crate) fn opens_proof_job(height: BlockHeight) -> bool {
+    height
+        .to_raw()
+        .checked_sub(shekyl_difficulty::SEEDHASH_EPOCH_LAG + 1)
+        .is_some_and(|since| since.is_multiple_of(HEADERS_PER_PROOF_JOB))
+}
+
 /// The evidence a latch write carries ([`Command::RaiseAlarm`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Evidence {
@@ -160,8 +193,8 @@ pub struct Sync<K, R> {
     /// The operator's declaration of the node's network (CS-Q2 step 8).
     pub(crate) declaration: Declaration,
     /// The opening: from a session opening while none was, until its
-    /// sessions have answered for their claims or the first session's
-    /// header deadline has passed.
+    /// sessions have answered for their claims, or until the headers they
+    /// had delivered by the first session's header deadline are proven.
     pub(crate) opening: Opening,
 }
 
@@ -175,6 +208,13 @@ pub(crate) enum Opening {
         /// The opening deadline's id.
         id: u64,
     },
+    /// Past its deadline, waiting for the headers each session had
+    /// delivered by then to be proven (CS-Q2 step 8 (b), amended
+    /// 2026-12-20). The deadline bounds the peer's delivery, not this
+    /// node's proving. Each such session carries what it owes
+    /// ([`crate::peer::Peer::owed`]); headers delivered later, and sessions
+    /// opened later, never hold it.
+    Proving,
     /// Resolved: it stays so until the last session closes.
     Resolved,
 }
@@ -336,8 +376,25 @@ where
     /// claim: its claim does not exceed `work(L)`, or a header request to
     /// it has resolved. A session whose claim has not arrived has not
     /// answered; the handshake carries the claim, so that wait is one post.
-    /// The first session's header deadline resolves it otherwise.
+    /// Past the first session's header deadline, only what each session
+    /// had delivered by then is waited for ([`Opening::Proving`]): the
+    /// opening resolves once those headers are proven, cut from their run,
+    /// or their session has closed.
     pub(crate) fn settle_opening(&mut self) {
+        if self.opening == Opening::Proving {
+            for peer in self.peers.values_mut() {
+                let owing = peer
+                    .owed
+                    .is_some_and(|owed| peer.run.as_ref().is_some_and(|run| run.still_owes(owed)));
+                if !owing {
+                    peer.owed = None;
+                }
+            }
+            if self.peers.values().all(|peer| peer.owed.is_none()) {
+                self.opening = Opening::Resolved;
+            }
+            return;
+        }
         if !matches!(self.opening, Opening::Open { .. }) {
             return;
         }

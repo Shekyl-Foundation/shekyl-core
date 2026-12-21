@@ -106,9 +106,15 @@ where
 
     pub(crate) fn on_deadline(&mut self, session: K, request: u64) {
         // The opening's bound: fixed from its first session, so it fires
-        // whether or not that session is still open.
+        // whether or not that session is still open. It bounds what the
+        // peers deliver, not this node's proving: each session's headers in
+        // hand and not yet proven are recorded, and the opening waits for
+        // those alone (CS-Q2 step 8 (b), amended 2026-12-20).
         if self.opening == (crate::model::Opening::Open { id: request }) {
-            self.opening = crate::model::Opening::Resolved;
+            for peer in self.peers.values_mut() {
+                peer.owed = peer.run.as_ref().and_then(crate::peer::Run::owed);
+            }
+            self.opening = crate::model::Opening::Proving;
             return;
         }
         // The evidence draw's wake: the step's draw follows this event.
@@ -178,10 +184,16 @@ where
         let Some(session) = self.session_for_job(job.raw()) else {
             return Ok(());
         };
-        // A proof answered for this session's headers: its request has
-        // resolved for the opening (CS-Q2 step 8), whatever the results.
+        // A proof answered for this session's headers. The request has
+        // resolved for the opening once the run holds none still to prove
+        // (CS-Q2 step 8 (a)): a job is at most [`HEADERS_PER_PROOF_JOB`]
+        // headers, and one answered job says nothing of the next.
+        //
+        // [`HEADERS_PER_PROOF_JOB`]: crate::model::HEADERS_PER_PROOF_JOB
         if let Some(peer) = self.peers.get_mut(&session) {
-            peer.reply = crate::peer::HeaderReply::Resolved;
+            if peer.reply == crate::peer::HeaderReply::Waiting {
+                peer.reply = crate::peer::HeaderReply::Received;
+            }
         }
         for result in results {
             match result {
@@ -323,9 +335,19 @@ where
         };
         let attempt = run.chain.attempt;
         let mut items = Vec::new();
-        for (offset, checked) in run.chain.checked[run.chain.proven..].iter().enumerate() {
+        let unproven = &run.chain.checked[run.chain.proven..];
+        for (offset, checked) in unproven
+            .iter()
+            .take(usize::try_from(crate::model::HEADERS_PER_PROOF_JOB).unwrap_or(usize::MAX))
+            .enumerate()
+        {
             // One job borrows one seed's cache: the batch ends where the
-            // seed changes, or where the next one is not earned yet.
+            // seed changes, or where the next one is not earned yet. It
+            // holds at most `HEADERS_PER_PROOF_JOB` headers, laid on the
+            // seed schedule (CS-Q2 step 3).
+            if offset > 0 && crate::model::opens_proof_job(checked.height) {
+                break;
+            }
             if seed_for(run, run.chain.proven + offset) != Some(seed) {
                 break;
             }

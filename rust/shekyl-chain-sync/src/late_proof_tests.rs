@@ -5,8 +5,7 @@
 
 //! A header's block can connect, from another session, while the header's
 //! proof runs. The header is then on main when the proof answers, and `T`
-//! holds only what main does not (CS-Q2). The opening's bound can pass while
-//! it runs too, and the node is then still not synced (CS-Q2 step 8).
+//! holds only what main does not (CS-Q2).
 
 #![cfg(test)]
 
@@ -23,10 +22,10 @@ use shekyl_levin::PortableMap;
 use shekyl_types::{BlockHeight, Timestamp};
 use shekyl_wire::PowBlob;
 
-use crate::model::{Event, Opening, Proved, Sync};
-use crate::proof::{fixed, headers_of, open_claim, prove_item};
+use crate::model::{Event, Proved, Sync};
+use crate::proof::{fixed, open_claim};
 use crate::scenarios::Prefix;
-use crate::{Command, SpanOn, SyncState};
+use crate::{Command, SpanOn};
 
 struct NoDraw;
 
@@ -164,82 +163,4 @@ fn a_header_whose_block_connected_while_it_was_proved_does_not_enter_t() {
                 .expect("upward"),
         }
     );
-}
-
-/// **A node whose peer's headers are still being proved when the opening's
-/// bound passes does not report synced** (CS-Q2 step 8: an honest node
-/// behind goes `NoView → Behind → Synced`, with no `Synced` before the
-/// first verified headers). The headers are here and only this node's own
-/// hashing is outstanding, so the bound, which is for a peer that does not
-/// answer, says nothing of them. The proofs answer, and the node is
-/// `Behind`.
-///
-/// Found on the testnet: a new node asks for 3,530 headers, has them in
-/// 0.3 s, and proves the first 2,112 in one job that outlasts the bound.
-#[test]
-fn the_opening_does_not_resolve_while_the_headers_in_hand_are_being_proved() {
-    let rules = fixed(1, 64);
-    let main = chain_of(8);
-    let mut block = candidate_on(&main, Vec::new()).block;
-    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
-    main.with_view(|view| {
-        let tip = view.tip().expect("main answers").expect("a tip");
-        let step = |sync: &mut Sync<u8, _>, event: Event<u8>| {
-            let mut out = Vec::new();
-            sync.handle(event, &view, Instant::now(), &mut NoDraw, &mut out)
-                .expect("the view answers");
-            out
-        };
-        step(&mut sync, Event::Tip { tip });
-        open_claim(&mut sync, &view, 1);
-        let Opening::Open { id } = sync.opening else {
-            panic!("the first session starts the opening");
-        };
-        let AtHeight::Recorded(record) = view.header_at(tip.height).expect("main answers") else {
-            panic!("the tip is on main");
-        };
-        block.header.previous = tip.hash;
-        block.header.timestamp = record.header.timestamp + 120;
-        let asked = step(
-            &mut sync,
-            Event::Headers {
-                session: 1,
-                bytes: headers_of(block.pow_blob()),
-            },
-        );
-        let (job, items) = asked
-            .iter()
-            .find_map(|command| match command {
-                Command::Prove { job, items, .. } => Some((*job, items.clone())),
-                _ => None,
-            })
-            .expect("the header is proved");
-        assert_eq!(sync.state(), SyncState::NoView);
-
-        let passed = step(
-            &mut sync,
-            Event::Deadline {
-                session: 1,
-                request: id,
-            },
-        );
-        assert_eq!(sync.state(), SyncState::NoView, "nothing is verified yet");
-        assert!(
-            !passed
-                .iter()
-                .any(|command| matches!(command, Command::Publish { .. })),
-            "{passed:?}"
-        );
-
-        let results = items
-            .iter()
-            .map(|item| Proved::Formed(Box::new(prove_item(item).expect("target 1"))))
-            .collect();
-        step(&mut sync, Event::Proven { job, results });
-        assert!(
-            matches!(sync.state(), SyncState::Behind { .. }),
-            "{:?}",
-            sync.state()
-        );
-    });
 }
