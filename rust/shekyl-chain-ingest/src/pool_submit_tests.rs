@@ -9,7 +9,7 @@
 //! which the owner's workers run.
 
 use shekyl_chain_rules::AdmissionPolicy;
-use shekyl_daemon_rpc::submit::{EngineFault, OfferDoor, SubmitCaller, SubmitEngine};
+use shekyl_daemon_rpc::submit::{NoVerdict, OfferDoor, SubmitCaller, SubmitEngine};
 use shekyl_mempool::owner::Outside;
 use shekyl_mempool::Pool;
 use shekyl_network::NetworkId;
@@ -33,14 +33,14 @@ pub(crate) fn engine(network: NetworkId) -> SubmitEngine {
     SubmitEngine::new(network, None, None)
 }
 
-/// One submit of `tx` through `door`.
-pub(crate) fn submit(
+/// One submit of `tx` through `door`, to its verdict.
+pub(crate) async fn submit(
     engine: &SubmitEngine,
     door: &dyn OfferDoor,
     tx: &shekyl_wire::Transaction,
     caller: SubmitCaller,
-) -> Result<Verdict, EngineFault> {
-    engine.submit(&body(tx), caller, door)
+) -> Result<Verdict, NoVerdict> {
+    engine.offer(&body(tx), caller, door).answered().await
 }
 
 /// A spend paying the floor is accepted and held by the pool, not shown.
@@ -61,9 +61,9 @@ async fn the_engine_submits_through_the_pools_owner_and_its_door() {
     let pool = OnCopy::of(&mut scenario, "pool-submit-copy").await;
     let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
     let operator = pool.owner.operator();
-    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner);
-    let again = submit(&engine, &operator, &paid, SubmitCaller::Owner);
-    let below = submit(&engine, &operator, &cheap, SubmitCaller::Owner);
+    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
+    let again = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
+    let below = submit(&engine, &operator, &cheap, SubmitCaller::Owner).await;
     let held = pool
         .held()
         .iter()
@@ -91,6 +91,100 @@ async fn the_engine_submits_through_the_pools_owner_and_its_door() {
     scenario.close().await;
 }
 
+/// **A queued offer ends when its reference block ages out, the node still
+/// behind.** The bound holds one offer. The aging spend is queued and fills
+/// it, so a second spend is refused. One block later no block can hold the
+/// aging spend any more: the pool ends it and gives its bytes back, so the
+/// second spend is queued in its place. Offered again, the aged spend is
+/// told `rejected`, `stale-root`, at once: a node that is behind does not
+/// queue what it already knows is refused. No proof is run for it. Caught
+/// up, the node admits the second spend.
+///
+/// Red edits: do not ask the ages again when the tip moves, and the second
+/// spend is refused for good; do not ask them as an offer starts to wait,
+/// and the aged spend is queued again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_offer_ends_when_its_reference_ages_out() {
+    use crate::pool_lookup_tests::{aging_spend, reconcile, REFERENCE_SPAN};
+    use crate::pool_owner_support::{pool_owner_counted, WAIT};
+
+    let (mut scenario, mut mined) = matured("pool-submit-aged").await;
+    mined.extend(scenario.mine(REFERENCE_SPAN).await);
+    let connecting = h(AT + REFERENCE_SPAN);
+    let floor = scenario.connecting_relay_floor().await;
+    let (aging, standing) = {
+        let spender = shekyl_harness_spender::Spender::on(scenario.network_id(), &mined);
+        let wallet = scenario.wallet();
+        let sized = spender.spend_coinbase(wallet, h(1), connecting, SIZING_FEE);
+        (
+            aging_spend(&spender, wallet, connecting, floor),
+            spender.spend_coinbase(wallet, h(1), connecting, fee_at(&sized, floor)),
+        )
+    };
+    let store = scenario.store();
+    let (owner, probe) = pool_owner_counted(
+        &store,
+        UnixSeconds::from_raw(1),
+        &Under {
+            source_budget: aging.serialized_len(),
+            ..Under::harness()
+        },
+    );
+    let node = owner.node();
+    let operator = owner.operator();
+    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let told = async |tx| submit(&engine, &operator, tx, SubmitCaller::Owner).await;
+    // Asked until `done`: the pool's own thread ends the offer.
+    let until = async |tx, done: fn(&Result<Verdict, NoVerdict>) -> bool| {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let answer = told(tx).await;
+            if done(&answer) || std::time::Instant::now() > deadline {
+                break answer;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+
+    node.set_behind(true);
+    let queued = told(&aging).await;
+    let at_bound = told(&standing).await;
+    scenario.mine(1).await;
+    reconcile(&node);
+    let in_its_place = until(&standing, |answer| {
+        *answer != Err(NoVerdict::TooManyPending)
+    })
+    .await;
+    // The bound holds one offer: caught up, the second is judged and its
+    // bytes are back before the aged one is offered again.
+    node.set_behind(false);
+    let admitted = until(&standing, |answer| *answer != Ok(Verdict::Queued)).await;
+    node.set_behind(true);
+    let runs = probe.runs();
+    let aged = told(&aging).await;
+    let ran = probe.runs() - runs;
+    drop(operator);
+    owner.stop();
+    scenario.close().await;
+
+    assert_eq!(queued, Ok(Verdict::Queued));
+    assert_eq!(at_bound, Err(NoVerdict::TooManyPending));
+    assert_eq!(in_its_place, Ok(Verdict::Queued), "the bytes came back");
+    assert_eq!(
+        admitted,
+        Ok(Verdict::AlreadyInPool {
+            publication: Publication::Untracked,
+        })
+    );
+    assert_eq!(
+        aged,
+        Ok(Verdict::Rejected {
+            cause: Rejection::StaleRoot,
+        })
+    );
+    assert_eq!(ran, 0, "no proof was run for it");
+}
+
 /// The race arm: a twin spending the accepted spend's image is refused as
 /// a double spend — the door's CEN-I7, the facts classifying the image as
 /// another transaction's.
@@ -108,8 +202,8 @@ async fn a_twin_of_an_accepted_spend_is_a_double_spend_conflict() {
     let pool = OnCopy::of(&mut scenario, "pool-submit-twin-copy").await;
     let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
     let operator = pool.owner.operator();
-    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner);
-    let second = submit(&engine, &operator, &twin, SubmitCaller::Owner);
+    let first = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
+    let second = submit(&engine, &operator, &twin, SubmitCaller::Owner).await;
     drop(pool);
     assert_eq!(first.expect("no engine fault"), Verdict::Accepted);
     assert_eq!(
@@ -233,10 +327,10 @@ async fn join_posts_are_accepted_through_the_pools_owner() {
     .await;
     let engine = engine(network);
     let operator = pool.owner.operator();
-    let verdicts: Vec<_> = listed
-        .iter()
-        .map(|tx| engine.submit(&body(tx), SubmitCaller::Owner, &operator))
-        .collect();
+    let mut verdicts = Vec::new();
+    for tx in &listed {
+        verdicts.push(submit(&engine, &operator, tx, SubmitCaller::Owner).await);
+    }
     drop(pool);
     for verdict in verdicts {
         assert_eq!(verdict.expect("no engine fault"), Verdict::Accepted);
@@ -378,24 +472,32 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
     let foreign = pool.owner.outside(Outside::Rpc(1));
     // Each verdict with the proofs it cost, counted on the owner's workers
     // (never timed).
-    let told = |tx: &shekyl_wire::Transaction| {
+    let told = async |tx: &shekyl_wire::Transaction| {
         let before = pool.proofs_run();
-        let verdict =
-            submit(&engine, &foreign, tx, SubmitCaller::Foreign).expect("no engine fault");
+        let verdict = submit(&engine, &foreign, tx, SubmitCaller::Foreign)
+            .await
+            .expect("no engine fault");
         (verdict, pool.proofs_run() - before)
     };
     assert_eq!(
-        submit(&engine, &operator, &paid, SubmitCaller::Owner).expect("no engine fault"),
+        submit(&engine, &operator, &paid, SubmitCaller::Owner)
+            .await
+            .expect("no engine fault"),
         Verdict::Accepted
     );
-    let stem = (told(&paid), told(&twin), told(&fresh), told(&cheap).0);
+    let stem = (
+        told(&paid).await,
+        told(&twin).await,
+        told(&fresh).await,
+        told(&cheap).await.0,
+    );
     let rows = pool.held();
     let (held, twin_held) = (
         rows.len(),
         rows.iter().any(|row| row.id == twin.txid_parts().hash),
     );
     pool.owner.node().shown(paid.txid_parts().hash);
-    let after = (told(&paid), told(&twin));
+    let after = (told(&paid).await, told(&twin).await);
     drop(foreign);
     drop(pool);
     let (duplicate, conflict, accepted, below) = stem;
@@ -474,10 +576,15 @@ async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
     let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
     let operator = pool.owner.operator();
     let foreign = pool.owner.outside(Outside::Rpc(1));
-    let owned = submit(&engine, &operator, &held, SubmitCaller::Owner).expect("no engine fault");
-    let duplicate =
-        submit(&engine, &foreign, &held, SubmitCaller::Foreign).expect("no engine fault");
-    let fresh = submit(&engine, &foreign, &peer, SubmitCaller::Foreign).expect("no engine fault");
+    let owned = submit(&engine, &operator, &held, SubmitCaller::Owner)
+        .await
+        .expect("no engine fault");
+    let duplicate = submit(&engine, &foreign, &held, SubmitCaller::Foreign)
+        .await
+        .expect("no engine fault");
+    let fresh = submit(&engine, &foreign, &peer, SubmitCaller::Foreign)
+        .await
+        .expect("no engine fault");
     let unpublished = pool
         .held()
         .iter()
@@ -540,6 +647,7 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
             &paid,
             SubmitCaller::Owner
         )
+        .await
         .expect("no engine fault"),
         Verdict::Accepted
     );

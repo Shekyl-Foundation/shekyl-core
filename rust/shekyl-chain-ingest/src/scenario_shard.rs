@@ -28,23 +28,22 @@
 //! lane (`cargo test -p shekyl-chain-ingest --features pipeline -- --ignored`).
 //!
 //! The supply is coinbases: one per block, each spendable [`maturity`]
-//! blocks after its height ([`first_spending_height`] is coinbase 0's).
+//! blocks after its height (a wallet's spend of it anchors there).
 //! Filling at [`SPENDS_PER_BLOCK`] a block therefore mines the supply
 //! ahead first — empty blocks are cheap, proofs are not — sized from the
 //! first spend's own archival length rather than a number written down.
 
 use shekyl_archival_retention::{draw_count, draw_horizon};
-use shekyl_chain_rules::{CappedEpoch, SettlementEpochBlocks, SettlementSchedule};
+use shekyl_chain_rules::{CappedEpoch, RuleSet, SettlementEpochBlocks, SettlementSchedule};
 use shekyl_types::archival::COUNTED_DRAWS;
 use shekyl_types::archival::SHARD_LENGTH;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId};
 use shekyl_wire::Transaction;
 
-use crate::archival_driver::first_spending_height;
 use crate::priced::{assert_priced, fee_at, SIZING_FEE};
 use crate::scenario::{FreeHash, Mined, Scenario};
 use crate::schedule::ChainRules;
-use shekyl_harness_spender::{SpendSeeds, Spender};
+use shekyl_harness_spender::{wallet_coinbase_maturity, SpendSeeds, Spender};
 
 /// The levered settlement epoch, in blocks. The production epoch (10,000
 /// blocks) never prices a shard inside what a test mines; under this one
@@ -281,11 +280,11 @@ pub const FILL_FROM_COINBASE: u64 = 10;
 /// `2 × median` weight limit.
 pub const SPENDS_PER_BLOCK: usize = 16;
 
-/// Blocks after a coinbase's height before it may be spent: the unlock
-/// window, one, and the reference age — [`first_spending_height`]
-/// measured from coinbase 0.
+/// Blocks after a coinbase's height before a wallet's spend of it can
+/// connect ([`wallet_coinbase_maturity`]). The chains built here stand in
+/// for ones wallets made, so every spend anchors where a wallet's does.
 pub fn maturity() -> u64 {
-    first_spending_height().to_raw()
+    wallet_coinbase_maturity(&RuleSet::GENESIS).to_raw()
 }
 
 /// A shard the fill closed, and the block that closed it.
@@ -384,7 +383,7 @@ pub async fn close_shards_drawing(
         BlockHeight::from_raw(first_coinbase + maturity),
     )
     .await;
-    let mut spender = Spender::on(scenario.network_id(), chain);
+    let mut spender = Spender::on(scenario.network_id(), chain).anchored_as_a_wallet();
     let per_spend = spender
         .spend_coinbase(
             scenario.wallet(),

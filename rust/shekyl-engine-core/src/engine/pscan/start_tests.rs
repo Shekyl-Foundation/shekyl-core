@@ -418,7 +418,7 @@ async fn run_blocking_io_does_not_panic_on_a_current_thread_runtime() {
 async fn run_blocking_io_runs_on_a_multi_thread_runtime() {
     assert_eq!(run_blocking_io(|| 7), 7);
 }
-/// The fourth production submission seam — `LocalBondBroadcast` — rides the
+/// The fourth production submission seam — `LocalSealedBroadcast` — rides the
 /// same audited choke point its three siblings do (`claim_dispatch.rs`,
 /// `drain_dispatch.rs` and `release_dispatch.rs` carry the identical pin).
 ///
@@ -522,7 +522,7 @@ struct CountingBroadcast {
     sent: std::sync::Mutex<usize>,
 }
 
-impl BondBroadcast for Arc<CountingBroadcast> {
+impl SealedBroadcast for Arc<CountingBroadcast> {
     async fn submit_bound(
         &self,
         _handoff: crate::engine::transaction_submitter::BoundForSend,
@@ -610,7 +610,7 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
                     PendingEmissionClaim {
                         persona: persona(2),
                         tx_bytes: vec![2; 4],
-                        fee_gindexes: gindexes(2),
+                        spent_gindexes: gindexes(2),
                         state: PendingPostState::Pending,
                         reference_height,
                         terminal: None,
@@ -753,12 +753,12 @@ fn who(byte: u8) -> PCanonicalId {
     PCanonicalId::from_bytes([byte; 32])
 }
 
-/// A claim that reserves `fee_gindexes`, referenced at height 1,000.
-fn lifetime_claim(byte: u8, fee_gindexes: &[u64]) -> shekyl_engine_state::PendingEmissionClaim {
+/// A claim that reserves `spent_gindexes`, referenced at height 1,000.
+fn lifetime_claim(byte: u8, spent_gindexes: &[u64]) -> shekyl_engine_state::PendingEmissionClaim {
     shekyl_engine_state::PendingEmissionClaim {
         persona: who(byte),
         tx_bytes: vec![byte; 4],
-        fee_gindexes: fee_gindexes
+        spent_gindexes: spent_gindexes
             .iter()
             .copied()
             .map(shekyl_types::GlobalOutputIndex::from_raw)
@@ -767,6 +767,46 @@ fn lifetime_claim(byte: u8, fee_gindexes: &[u64]) -> shekyl_engine_state::Pendin
         reference_height: BlockHeight::from_raw(1_000),
         terminal: None,
     }
+}
+
+/// The stake of persona 1, sent and reserving output 1, referenced at height
+/// 1,000.
+fn lifetime_post() -> shekyl_engine_state::PendingBondPost {
+    use shekyl_types::{ChainCount, GlobalOutputIndex, PSlot};
+    shekyl_engine_state::PendingBondPost {
+        wait: None,
+        p_slot: PSlot::from_raw(3),
+        persona: who(1),
+        tx_bytes: vec![1; 4],
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        due: ChainCount::from_raw(1_005),
+        funded_through: BlockHeight::from_raw(990),
+        funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
+        state: shekyl_engine_state::PendingPostState::Dispatched {
+            at: ChainCount::from_raw(1_006),
+            attempts: 1,
+        },
+        reference_height: BlockHeight::from_raw(1_000),
+        terminal: None,
+    }
+}
+
+/// The dispatch driver over the wallet's own staking files.
+async fn lifetime_driver(
+    engine: &RwLock<Engine<SoloSigner>>,
+) -> DispatchDriver<WalletFilePendingSealStore, Arc<CountingBroadcast>, NoSigner> {
+    let engine = engine.read().await;
+    DispatchDriver::new(
+        WalletFilePendingSealStore::new(engine.sealed_files()),
+        Arc::new(CountingBroadcast::default()),
+        NoSigner,
+        DispatchConfig {
+            alarm_horizon_blocks: shekyl_types::BlockCount::from_raw(100),
+            dispersal_bound: Duration::ZERO,
+            reorg_depth: shekyl_types::BlockCount::from_raw(720),
+        },
+        engine.pending_gate.clone(),
+    )
 }
 
 /// Rewrite the closed wallet at `base` as another version of it would have
@@ -815,7 +855,7 @@ async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after
     use crate::engine::pscan::dispatch::DispatchTick;
     use crate::engine::test_support::{staker_engine, test_creds};
     use shekyl_engine_state::pending_post_block::{RecordKind, SealAdmission};
-    use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PSlot};
+    use shekyl_types::ChainCount;
 
     let (tmp, engine) = staker_engine(3, 41).await;
     let base = tmp.path().join("wallet");
@@ -827,24 +867,8 @@ async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after
     let store = arc.read().await.pending_store();
     store
         .mutate(|block| {
-            let post = shekyl_engine_state::PendingBondPost {
-                wait: None,
-                p_slot: PSlot::from_raw(3),
-                persona: who(1),
-                tx_bytes: vec![1; 4],
-                posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
-                due: ChainCount::from_raw(1_005),
-                funded_through: BlockHeight::from_raw(990),
-                funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
-                state: shekyl_engine_state::PendingPostState::Dispatched {
-                    at: ChainCount::from_raw(1_006),
-                    attempts: 1,
-                },
-                reference_height: BlockHeight::from_raw(1_000),
-                terminal: None,
-            };
             let g = block.generation();
-            assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+            assert_eq!(block.seal_post(lifetime_post(), g), SealAdmission::Admit);
             for claim in [lifetime_claim(2, &[2]), lifetime_claim(3, &[])] {
                 assert_eq!(
                     block.seal_claim(claim, ChainCount::from_raw(1_006), g),
@@ -857,17 +881,7 @@ async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after
         .expect("the records are saved");
     assert!(pending_path.exists(), "a stake and two claims in progress");
 
-    let mut driver = DispatchDriver::new(
-        WalletFilePendingSealStore::new(arc.read().await.sealed_files()),
-        Arc::new(CountingBroadcast::default()),
-        NoSigner,
-        DispatchConfig {
-            alarm_horizon_blocks: BlockCount::from_raw(100),
-            dispersal_bound: Duration::ZERO,
-            reorg_depth: BlockCount::from_raw(720),
-        },
-        arc.read().await.pending_gate.clone(),
-    );
+    let mut driver = lifetime_driver(&arc).await;
     driver
         .on_tick(
             ChainCount::from_raw(2_000),
@@ -925,6 +939,81 @@ async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after
         "endings this version cannot read are reported as none"
     );
     reopened.close(&test_creds()).await.expect("close again");
+}
+
+/// A stake that was sent and never landed is the only thing in progress: the
+/// pending file outlives the stake, because the drain of its funding is still
+/// owed, and goes only once that drain is recorded, with the persona retired.
+///
+/// Red edit: drop `ended_plans` from `has_live_entry`. The file goes in the
+/// tick that ends the stake, and with it the only record of the drain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stake_that_never_landed_keeps_the_pending_file_until_its_drain_is_recorded() {
+    use crate::engine::pscan::dispatch::{DispatchTick, TickEvidence};
+    use shekyl_engine_state::pending_post_block::{PlanEnding, RecordKind, SealAdmission};
+    use shekyl_types::{ChainCount, GlobalOutputIndex};
+    use std::collections::BTreeSet;
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 45).await;
+    let arc = Arc::new(RwLock::new(engine));
+    let pending_path = arc.read().await.persistence().pending_path().to_path_buf();
+    let store = arc.read().await.pending_store();
+    store
+        .mutate(|block| {
+            let g = block.generation();
+            assert_eq!(block.seal_post(lifetime_post(), g), SealAdmission::Admit);
+            (true, ())
+        })
+        .await
+        .expect("the stake is saved");
+    let mut driver = lifetime_driver(&arc).await;
+
+    // (the stake's coin is unspent, the persona is retired, what is left)
+    for (unspent, retired, ended_plans) in [(true, false, 1), (false, false, 1), (false, true, 0)] {
+        let live_funding: BTreeSet<_> = unspent
+            .then(|| GlobalOutputIndex::from_raw(1))
+            .into_iter()
+            .collect();
+        let retired: BTreeSet<_> = retired.then(|| who(1)).into_iter().collect();
+        driver
+            .on_tick(
+                ChainCount::from_raw(2_000),
+                TickEvidence {
+                    confirmed_posts: &BTreeSet::new(),
+                    live_funding: &live_funding,
+                    scanned_through: Some(BlockHeight::from_raw(1_100)),
+                    funding: &BTreeMap::new(),
+                    retired: &retired,
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the tick");
+        let block = store.read(Clone::clone).await.expect("the records read");
+        assert!(block.posts().is_empty(), "past its end date");
+        let owed: Vec<_> = block
+            .ended_plans()
+            .iter()
+            .map(|p| (p.persona, p.ending))
+            .collect();
+        assert_eq!(owed, vec![(who(1), PlanEnding::NeverLanded); ended_plans]);
+        assert_eq!(pending_path.exists(), ended_plans > 0);
+    }
+    let endings = arc
+        .read()
+        .await
+        .sealed_staking_records()
+        .expect("the staking files read")
+        .1
+        .expect("the ending outlives the file");
+    assert_eq!(
+        endings
+            .outcomes()
+            .iter()
+            .map(|o| (o.kind, o.persona))
+            .collect::<Vec<_>>(),
+        vec![(RecordKind::Post, who(1))]
+    );
 }
 
 /// An assembly that read its snapshot before the pending file went is still

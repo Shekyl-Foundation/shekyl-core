@@ -43,8 +43,8 @@ impl<F, H> DeskViewFacts<F, H> {
 
 impl<F, H> ShardViewFacts for DeskViewFacts<F, H>
 where
-    F: ShardFacts,
-    H: HolderSource,
+    F: ShardFacts + 'static,
+    H: HolderSource + 'static,
 {
     fn view(&self, shard_id: ShardId, bounded: bool) -> ShardViewFuture<'_> {
         let caller = caller_of(bounded);
@@ -94,6 +94,7 @@ fn into_refusal(refusal: ViewRefusal) -> ShardViewRefusal {
         ViewRefusal::Unheld { shard_id } => ShardRefusal::Unheld {
             id: shard_id.to_raw(),
         },
+        ViewRefusal::TorDown => ShardRefusal::TorDown,
         ViewRefusal::Unavailable { shard_id, attempts } => {
             let holders: BTreeSet<_> = attempts.iter().map(|attempt| attempt.holder).collect();
             let outcomes = attempts
@@ -134,7 +135,7 @@ fn outcome_of(error: &FetchError) -> AttemptOutcome {
             Stall::ClosedBeforeHead | Stall::Truncated { .. } | Stall::Io(_) => {
                 AttemptOutcome::CutShort
             }
-            Stall::NoRoute => AttemptOutcome::TorDown,
+            Stall::NoRoute(_) => AttemptOutcome::TorDown,
         },
         FetchError::Miss => AttemptOutcome::Missing,
         FetchError::Rejected => AttemptOutcome::Refused,
@@ -169,21 +170,23 @@ mod tests {
     /// lives in the RPC crate, which may not see these, so this holds the
     /// two equal. Red edit: raise `VIEW_BUDGET`'s holders, or the client's
     /// body bound.
+    ///
+    /// The budget and the delivery together are shorter than the idle a
+    /// channel closes at, so the channel does not cut a fetch its node is
+    /// still allowed to finish. Red edit: raise `VIEW_BUDGET` and the wait
+    /// together.
     #[test]
-    fn a_handoff_caller_waits_out_the_whole_fetch_budget_and_the_reply() {
+    fn a_handoffs_budget_and_its_delivery_fit_the_channels_idle() {
         use shekyl_bundle_producer::read::CHALLENGE_TIMEOUTS;
         use shekyl_rpc_types::shard_refusal::SHARD_SHOW_WAIT;
-        let budget = crate::producer::VIEW_BUDGET;
-        let fetches = u32::try_from(budget.holders.get())
-            .unwrap()
-            .checked_mul(budget.fetches_per_holder())
+        let fetching = crate::producer::VIEW_BUDGET
+            .ceiling(&CHALLENGE_TIMEOUTS)
             .unwrap();
-        assert_eq!(
-            CHALLENGE_TIMEOUTS
-                .fetch_ceiling()
-                .checked_mul(fetches)
-                .and_then(|fetching| fetching.checked_add(CHALLENGE_TIMEOUTS.body_total)),
-            Some(SHARD_SHOW_WAIT)
+        let delivery = CHALLENGE_TIMEOUTS.body_total;
+        assert_eq!(fetching + delivery, SHARD_SHOW_WAIT);
+        assert!(
+            fetching + delivery < shekyl_rpc_stream::RECORD_IDLE,
+            "the channel would close under a handoff: {SHARD_SHOW_WAIT:?}"
         );
     }
 
@@ -234,9 +237,10 @@ mod tests {
         }
     }
 
-    /// The three states a closed shard can be refused in stay three.
+    /// The three states a closed shard can be refused in stay three, and
+    /// this node's own Tor being down is none of them.
     #[test]
-    fn unfinal_unheld_and_failed_are_told_apart() {
+    fn unfinal_unheld_failed_and_tor_down_are_told_apart() {
         let shard_id = ShardId::from_raw(0);
         assert_eq!(
             into_refusal(ViewRefusal::Unfinal {
@@ -257,6 +261,10 @@ mod tests {
         assert_eq!(
             into_refusal(ViewRefusal::Unheld { shard_id }),
             ShardViewRefusal::Shard(ShardRefusal::Unheld { id: 0 })
+        );
+        assert_eq!(
+            into_refusal(ViewRefusal::TorDown),
+            ShardViewRefusal::Shard(ShardRefusal::TorDown)
         );
         // A failure with no attempt behind it is this daemon's defect, not
         // a fact about the shard.

@@ -19,8 +19,11 @@
 //! into the router, every request stamped with the connection's authority
 //! and its [`ChannelCall`] (RT-O32).
 //!
-//! What a failed handshake logs is uniform here: nothing, except an
-//! unenrolled claim, which §4.5 names.
+//! The client of a handshake that fails is told little or nothing, so the
+//! diagnosis is in this node's log (§4.5). A message 1 that is not accepted
+//! is one line with every cause in it: which check refused it is said
+//! nowhere (§4.3). What a sender can repeat at will is written at most once
+//! a minute for one address (`repeats`).
 //!
 //! **A stop waits for every connection**, as a plaintext listener's does:
 //! each connection task holds the stop's receiver, and [`serve`] returns
@@ -50,6 +53,7 @@ use tokio::sync::watch;
 use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 use shekyl_rpc_types::errors::RpcError;
 
+use super::repeats::{Awaited, Kind};
 use super::sessions::Registration;
 use super::{Admitted, Channel, ChannelCall};
 use crate::authority::Authority;
@@ -76,12 +80,27 @@ pub(crate) enum Leg {
 /// How a connection's peer is named in the node's log.
 pub(crate) trait PeerLabel {
     fn label(&self) -> String;
+
+    /// The label without what differs between one sender's connections.
+    fn source(&self) -> String {
+        self.label()
+    }
 }
 
 impl PeerLabel for SocketAddr {
     fn label(&self) -> String {
         self.to_string()
     }
+
+    fn source(&self) -> String {
+        self.ip().to_string()
+    }
+}
+
+/// A connection's peer, as the log names it.
+struct Peer {
+    label: String,
+    source: String,
 }
 
 #[cfg(unix)]
@@ -147,7 +166,10 @@ where
         tokio::spawn(connection(
             stop_rx.clone(),
             io,
-            peer.label(),
+            Peer {
+                label: peer.label(),
+                source: peer.source(),
+            },
             leg,
             accepted,
             Arc::clone(&channel),
@@ -174,7 +196,7 @@ struct Accepted {
 async fn connection<S>(
     mut stop: watch::Receiver<bool>,
     mut io: S,
-    peer: String,
+    peer: Peer,
     leg: Leg,
     accepted: Accepted,
     channel: Arc<Channel>,
@@ -182,15 +204,21 @@ async fn connection<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let mut awaited = Awaited::Message1;
     let handshaken = tokio::select! {
         result = tokio::time::timeout_at(
             accepted.handshake_by,
-            handshake(&mut io, &channel, accepted.at, &peer, leg),
+            handshake(&mut io, &channel, accepted.at, &peer, leg, &mut awaited),
         ) => result,
         _stopped = stop.wait_for(|&stopped| stopped) => return,
     };
-    let Ok(Some(handshaken)) = handshaken else {
-        return;
+    let handshaken = match handshaken {
+        Ok(Some(handshaken)) => handshaken,
+        Ok(None) => return,
+        Err(_elapsed) => {
+            note_out_of_time(&channel, &peer, awaited);
+            return;
+        }
     };
     let Handshaken {
         session,
@@ -203,27 +231,34 @@ async fn connection<S>(
     // or a lowered ceiling since message 4 is seen, and the session closed
     // as it would have been (§5). A raised ceiling keeps it: the grant it
     // holds still lies within.
-    let registering = Arc::clone(&channel);
-    let registered = match channel.sessions.register(fingerprint, move || {
-        registering
+    // The key's place at the pool is taken under the same lock, so a key
+    // being removed never gets one after it gave its up.
+    let console = admitted == Admitted::Console;
+    let mut place = None;
+    let registered = match channel.sessions.register(fingerprint, || {
+        let admitted = channel
             .admitted(&fingerprint)
             .ok()
             .flatten()
-            .is_some_and(|now| still_admitted(admitted, now))
+            .is_some_and(|now| still_admitted(admitted, now));
+        if admitted && !console {
+            place = crate::submit::client_place(fingerprint);
+        }
+        admitted
     }) {
         Registration::Registered(registered) => registered,
         Registration::NotAdmitted => return,
         Registration::AtCap => {
             tracing::info!(
                 target: "global",
-                "refused client {} from {peer}: it already holds {SESSIONS_PER_CLIENT} sessions",
-                hex::encode(fingerprint)
+                "refused client {} from {}: it already holds {SESSIONS_PER_CLIENT} sessions",
+                hex::encode(fingerprint),
+                peer.label
             );
             refuse_at_cap(io, session, first).await;
             return;
         }
     };
-    let console = admitted == Admitted::Console;
     let authority = Authority::channel(request.intersection(admitted.ceiling()), console);
     // The transport holds the session's place from here, and gives it up
     // before it is closed (`Counted`): at the record stream's shutdown, at
@@ -243,7 +278,8 @@ async fn connection<S>(
     // One HTTP message at a time. The submission claim is that message's
     // bytes, not the last record hyper would otherwise read ahead into.
     let shape = stream.inbound_shape();
-    let stream = super::message::OneMessage::new(stream, shape.clone());
+    let watch = crate::hangup::CallWatch::default();
+    let stream = super::message::OneMessage::new(stream, watch.clone());
     let call = ChannelCall {
         client: fingerprint,
         console,
@@ -252,8 +288,13 @@ async fn connection<S>(
     let app = router.layer(axum::middleware::from_fn(move |request, next| {
         crate::authority::stamp_channel(authority, call.clone(), request, next)
     }));
-    // The session's own door at the pool, dropped with the session.
-    let app = crate::submit::per_connection(app);
+    // The client key's one place at the pool, shared by its sessions. The
+    // console offers through the operator's.
+    let app = match place {
+        Some(place) => app.layer(axum::Extension(place)),
+        None => app,
+    }
+    .layer(axum::Extension(watch.clone()));
     // No hyper timer: the record stream owns the idle and the stalls (§6.3,
     // step 2), so a session is not opened again through a new handshake.
     let mut served =
@@ -270,6 +311,7 @@ async fn connection<S>(
             () = closing.closed() => break,
             _stopped = stop.wait_for(|&stopped| stopped), if !shutting_down => {
                 shutting_down = true;
+                watch.stop();
                 served.as_mut().graceful_shutdown();
             }
             result = served.as_mut() => {
@@ -335,24 +377,50 @@ fn still_admitted(then: Admitted, now: Admitted) -> bool {
     }
 }
 
+/// A handshake the client did not finish in time, and what the node was
+/// waiting for.
+fn note_out_of_time(channel: &Channel, peer: &Peer, awaited: Awaited) {
+    let kind = Kind::OutOfTime(awaited);
+    if let Some(said) = channel.repeats.say(kind, &peer.source, Instant::now()) {
+        tracing::info!(
+            target: "global",
+            "channel handshake from {} not finished in time: this node was waiting for \
+             {awaited}{said}",
+            peer.source
+        );
+    }
+}
+
+/// The names of the grants in `set`, as the enrollment commands spell them.
+fn grant_names(set: GrantSet) -> String {
+    let names: Vec<&str> = set.iter().map(shekyl_rpc_grants::Grant::name).collect();
+    if names.is_empty() {
+        return "nothing".to_owned();
+    }
+    names.join(", ")
+}
+
 /// The handshake, through the client's first record. `None` closes the
-/// connection: every refusal looks the same from outside.
+/// connection: every refusal looks the same from outside. `awaited` follows
+/// what the node is waiting for, for a deadline that ends it.
 async fn handshake<S>(
     io: &mut S,
     channel: &Channel,
     accepted_at: Instant,
-    peer: &str,
+    peer: &Peer,
     leg: Leg,
+    awaited: &mut Awaited,
 ) -> Option<Handshaken>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let message1_by = tokio::time::Instant::from_std(accepted_at + MESSAGE1_DEADLINE);
     let mut message1 = vec![0u8; MESSAGE1_WIRE_LEN];
-    tokio::time::timeout_at(message1_by, io.read_exact(&mut message1))
-        .await
-        .ok()?
-        .ok()?;
+    let Ok(read) = tokio::time::timeout_at(message1_by, io.read_exact(&mut message1)).await else {
+        note_out_of_time(channel, peer, *awaited);
+        return None;
+    };
+    read.ok()?;
     let daemon = match Daemon::new(&channel.network_id, &channel.key).read_message1(
         &message1,
         &channel.budget,
@@ -360,11 +428,38 @@ where
     ) {
         Ok(Message1Admission::Continue(daemon)) => daemon,
         Ok(Message1Admission::Busy(reply)) => {
+            if let Some(said) = channel
+                .repeats
+                .say(Kind::Busy, &peer.source, Instant::now())
+            {
+                tracing::info!(
+                    target: "global",
+                    "answered a channel handshake from {} busy: this node's budget of {} \
+                     handshakes a second is spent{said}",
+                    peer.source,
+                    channel.budget.burst_admissions()
+                );
+            }
             drop(io.write_all(&reply).await);
             return None;
         }
-        Err(_) => return None,
+        Err(_) => {
+            if let Some(said) = channel
+                .repeats
+                .say(Kind::NotAccepted, &peer.source, Instant::now())
+            {
+                tracing::info!(
+                    target: "global",
+                    "unauthenticated channel handshake from {}: the sender does not hold this \
+                     node's current key, is on another network, speaks another channel \
+                     version, or sent a message this node has seen before{said}",
+                    peer.source
+                );
+            }
+            return None;
+        }
     };
+    *awaited = Awaited::Message3;
     let (daemon, message2) = daemon.write_message2().ok()?;
     io.write_all(&message2).await.ok()?;
 
@@ -379,8 +474,9 @@ where
             // names it (§4.5).
             tracing::info!(
                 target: "global",
-                "refused unenrolled client {} from {peer}",
-                hex::encode(claim)
+                "refused unenrolled client {} from {}",
+                hex::encode(claim),
+                peer.label
             );
             return None;
         }
@@ -394,8 +490,9 @@ where
         // claim there gets no message 4, as an unenrolled one does not.
         tracing::info!(
             target: "global",
-            "refused client {} on {peer}: only the console key is served there",
-            hex::encode(claim)
+            "refused client {} on {}: only the console key is served there",
+            hex::encode(claim),
+            peer.label
         );
         return None;
     }
@@ -403,6 +500,7 @@ where
         .write_message4(&admitted.ceiling().to_payload())
         .ok()?;
     io.write_all(&message4).await.ok()?;
+    *awaited = Awaited::FirstRecord;
 
     // The first record: its header says its length; the rest follows.
     let (withheld, recv) = pending.lend();
@@ -421,13 +519,27 @@ where
     let Ok((session, first)) = withheld.release(recv, opened) else {
         tracing::warn!(
             target: "global",
-            "client {} from {peer} passed classical authentication and failed post-quantum \
+            "client {} from {} passed classical authentication and failed post-quantum \
              confirmation",
-            hex::encode(claim)
+            hex::encode(claim),
+            peer.label
         );
         return None;
     };
     let request = GrantSet::from_payload(&session.request).ok()?;
+    let ceiling = admitted.ceiling();
+    if !request.within(ceiling) {
+        let client = hex::encode(claim);
+        if let Some(said) = channel.repeats.say(Kind::Clamped, &client, Instant::now()) {
+            tracing::info!(
+                target: "global",
+                "client {client} from {} requested {}, granted {}{said}",
+                peer.label,
+                grant_names(request),
+                grant_names(request.intersection(ceiling))
+            );
+        }
+    }
     Some(Handshaken {
         session,
         first,

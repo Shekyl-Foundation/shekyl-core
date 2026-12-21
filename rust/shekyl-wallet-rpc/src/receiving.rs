@@ -15,7 +15,9 @@
 use serde::Deserialize;
 use serde_json::Value;
 use shekyl_engine_core::{format_payment_uri, parse_payment_uri, NewPaymentRequest};
-use shekyl_engine_state::{PaymentRequest, PaymentRequestId, PaymentRequestState};
+use shekyl_engine_state::{
+    check_payment_request_label, PaymentRequest, PaymentRequestId, PaymentRequestState,
+};
 use shekyl_units::{AtomicUnits, AtomicUnitsString};
 use shekyl_wallet_contract::wire_names;
 
@@ -130,6 +132,9 @@ pub(crate) async fn make_uri(
     params: &Value,
 ) -> Result<Value, WalletRpcError> {
     let p: MakeUriParams = parse_required_object(params, "make_uri")?;
+    if let Some(label) = p.label.as_deref() {
+        check_payment_request_label(label)?;
+    }
     let amount = p.amount.map(AtomicUnitsString::to_atomic_units);
     let rid = p
         .rid

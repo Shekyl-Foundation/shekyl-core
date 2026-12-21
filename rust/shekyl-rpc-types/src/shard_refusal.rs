@@ -24,22 +24,35 @@ use std::time::Duration;
 use crate::errors::Diagnostic;
 use crate::kinds::Height;
 
+/// The holders the daemon tries for one shard.
+const VIEW_HOLDERS: u64 = 2;
+/// The fetches one holder can take: the first, and one with a fresh anchor
+/// after a first 400.
+const FETCHES_PER_HOLDER: u64 = 2;
+/// The longest one fetch can take, in seconds: 60 to connect, 30 to send
+/// the request, 30 for the reply's head, 600 for the body.
+const ATTEMPT_LIMIT_SECS: u64 = 60 + 30 + 30 + 600;
+/// The time the reply is given on its way back, in seconds: what a holder is
+/// given to send the same body, since a wallet may reach its node over Tor
+/// too.
+const DELIVERY_SECS: u64 = 600;
+
 /// How long a caller waits for `shard_show` (`SL-D18`): the daemon's whole
 /// fetch budget for one shard, so a caller never gives up on a fetch the
-/// daemon is still allowed to finish. Three holders, three fetches each
-/// (the first, one stall redial, one fresh anchor after a first 400), each
-/// at most 720 s (60 s to connect, 30 s to send the request, 30 s for the
-/// reply's head, 600 s for the body): 9 × 720 s = 108 minutes. Then the
-/// reply's way back, given the 600 s a holder is given for the same body: a
-/// wallet may reach its node over Tor too. 118 minutes in all.
+/// daemon is still allowed to finish, and then the reply's delivery. That is
+/// 48 minutes and 10, inside the hour after which a channel with no record
+/// on it closes (`shekyl_rpc_stream::RECORD_IDLE`). That hour counts from
+/// the last record the session received, so a handoff sent on a session
+/// already quiet can be cut off sooner, and is then asked for again
+/// (`RPC_CHANNEL.md` §6.3).
 ///
-/// The figures are the fetch scheduler's `NeedBudget::DEFAULT` and the
-/// fetch client's `Timeouts::DEFAULT`, which this crate may not reach
-/// (`check_p_fetch_dep_cut.py`); `shekyl-node`, which sees all three,
-/// holds this value equal to them. Nothing else is waited for: a handoff
-/// with no fetch slot free is refused at once ([`codes::BOUND`]), and the
-/// channel sets no limit of its own on an answer the node owes.
-pub const SHARD_SHOW_WAIT: Duration = Duration::from_secs(9 * 720 + 600);
+/// The figures are the node's `VIEW_BUDGET` and the fetch client's
+/// `Timeouts::DEFAULT`, which this crate may not reach
+/// (`check_p_fetch_dep_cut.py`); `shekyl-node`, which sees them all, holds
+/// this value equal to them and below the idle. Nothing else is waited for:
+/// a handoff the node cannot start at once is refused ([`codes::BOUND`]).
+pub const SHARD_SHOW_WAIT: Duration =
+    Duration::from_secs(VIEW_HOLDERS * FETCHES_PER_HOLDER * ATTEMPT_LIMIT_SECS + DELIVERY_SECS);
 
 /// The dotted codes (`INPUT_GRAMMAR.md` IG-Q86).
 pub mod codes {
@@ -55,11 +68,14 @@ pub mod codes {
     /// This node runs with Tor off and has no client to fetch a shard
     /// through (IG-Q90).
     pub const TOR_OFF: &str = "shard.tor-off";
+    /// This node runs with Tor on, and its own Tor is down. Nobody was
+    /// dialled, so no holder is blamed for it.
+    pub const TOR_DOWN: &str = "shard.tor-down";
     /// As many shard fetches are running as may run at once for this
     /// call, under class `OverResourceBound`: a bound, not one of the
-    /// shard's states. For a bounded caller that is one (IG-Q90); for a
-    /// handoff, whoever asks, the node's two. The `bound` parameter says
-    /// which.
+    /// shard's states. The bounded callers share one fetch (IG-Q90), and
+    /// one handoff runs at a time, whoever asks. The `bound` parameter is
+    /// the figure met.
     pub const BOUND: &str = "bound.shard";
 }
 
@@ -72,8 +88,9 @@ pub enum AttemptOutcome {
     Unreachable,
     /// The connection ended before the whole reply arrived.
     CutShort,
-    /// This node's own Tor was not running, so nothing was sent. It says
-    /// nothing about the holder.
+    /// This node's own Tor was lost while the fetch ran, so it stopped with
+    /// this attempt. It says nothing about the holder. A Tor that was down
+    /// before any dial is [`ShardRefusal::TorDown`].
     TorDown,
     /// The holder answered that it does not have the shard (404).
     Missing,
@@ -140,7 +157,7 @@ impl AttemptOutcome {
             Self::Timeout => "no answer in time",
             Self::Unreachable => "could not be reached",
             Self::CutShort => "the connection was cut",
-            Self::TorDown => "this node's Tor was not running",
+            Self::TorDown => "this node's own Tor was lost",
             Self::Missing => "did not have the shard",
             Self::Refused => "refused the request (our chain and its chain disagree)",
             Self::Faulted => "had a fault of its own",
@@ -190,16 +207,26 @@ impl FetchFailed {
         &self.outcomes
     }
 
-    /// The one line a person reads: both numbers, then each attempt in dial
-    /// order.
+    /// The one line a person reads: both numbers, then each way an attempt
+    /// ended, in the order it was first met. One that ended several attempts
+    /// is said once, with how many.
     #[must_use]
     pub fn summary(&self) -> String {
         let count =
             |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        let ends = self
-            .outcomes
-            .iter()
-            .map(|outcome| outcome.phrase())
+        let mut ends: Vec<(AttemptOutcome, usize)> = Vec::new();
+        for outcome in &self.outcomes {
+            match ends.iter_mut().find(|(met, _)| met == outcome) {
+                Some((_, times)) => *times += 1,
+                None => ends.push((*outcome, 1)),
+            }
+        }
+        let ends = ends
+            .into_iter()
+            .map(|(outcome, times)| match times {
+                1 => outcome.phrase().to_owned(),
+                times => format!("{} ({times} times)", outcome.phrase()),
+            })
             .collect::<Vec<_>>()
             .join("; ");
         format!(
@@ -235,6 +262,8 @@ pub enum ShardRefusal {
     Unavailable { id: u64, failed: FetchFailed },
     /// This node runs with Tor off.
     TorOff,
+    /// This node's own Tor is down. Nothing was dialled.
+    TorDown,
 }
 
 /// The separator of the `outcomes` parameter. No outcome word holds one.
@@ -250,6 +279,7 @@ impl ShardRefusal {
             Self::Unheld { .. } => codes::UNHELD,
             Self::Unavailable { .. } => codes::UNAVAILABLE,
             Self::TorOff => codes::TOR_OFF,
+            Self::TorDown => codes::TOR_DOWN,
         }
     }
 
@@ -283,6 +313,9 @@ impl ShardRefusal {
             }
             Self::TorOff => {
                 "this node runs with Tor off and has no client to fetch a shard through".to_owned()
+            }
+            Self::TorDown => {
+                "this node's own Tor is not running, so it could not fetch the shard".to_owned()
             }
         }
     }
@@ -329,7 +362,7 @@ impl ShardRefusal {
                         .collect::<Vec<_>>()
                         .join(OUTCOME_SEPARATOR),
                 ),
-            Self::TorOff => diagnostic,
+            Self::TorOff | Self::TorDown => diagnostic,
         }
     }
 
@@ -371,6 +404,7 @@ impl ShardRefusal {
                 })
             }
             codes::TOR_OFF => Some(Self::TorOff),
+            codes::TOR_DOWN => Some(Self::TorDown),
             _ => None,
         }
     }
@@ -416,6 +450,7 @@ mod tests {
                 failed: failed(),
             },
             ShardRefusal::TorOff,
+            ShardRefusal::TorDown,
         ]
     }
 
@@ -449,7 +484,7 @@ mod tests {
                     "outcomes": "timeout,timeout,missing",
                 },
                 "message": "shard 3 could not be fetched: 2 holders tried in 3 attempts: no \
-                            answer in time; no answer in time; did not have the shard",
+                            answer in time (2 times); did not have the shard",
             })
         );
     }
@@ -518,6 +553,20 @@ mod tests {
             ShardRefusal::read(&Diagnostic::new("block.missing", "another subject")),
             None
         );
+    }
+
+    /// The list keeps every attempt; the sentence says each way one ended
+    /// once. Red edit: join one phrase for each attempt, or count only
+    /// attempts that follow each other.
+    #[test]
+    fn a_repeated_failure_is_said_once_with_its_count() {
+        use AttemptOutcome::{Missing, Timeout};
+        let failed = FetchFailed::new(2, vec![Timeout, Missing, Timeout, Timeout]).unwrap();
+        assert_eq!(
+            failed.summary(),
+            "2 holders tried in 4 attempts: no answer in time (3 times); did not have the shard"
+        );
+        assert_eq!(failed.outcomes(), [Timeout, Missing, Timeout, Timeout]);
     }
 
     #[test]

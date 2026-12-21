@@ -19,7 +19,9 @@ pub use consensus_constants::ARCHIVAL_BOND_FLOOR_ATOMIC;
 pub use engine::balance_view::{BalanceSnapshot, BalanceView, BalanceViewError, StakedTotals};
 pub use engine::creation_floor;
 pub use engine::local_ledger_ops::{AbandonTxError, AbandonTxOutcome, SetTxNoteError};
-pub use engine::payment_requests::{NewPaymentRequest, PaymentRequestFilter};
+pub use engine::payment_requests::{
+    CreatePaymentRequestError, NewPaymentRequest, PaymentRequestFilter,
+};
 pub use engine::{
     AcknowledgeOutcomeError, Capability, CapabilityInput, CollectOutcome, CollectUnstakedError,
     Credentials, CurveTreeIngestFault, DaemonClient, DaemonExpectation, DaemonOp, DiagnosticSink,
@@ -34,7 +36,7 @@ pub use engine::{
     ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardProgress, ShardRefill,
     SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb, StakeError, StakeOutcome,
     StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError,
-    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass,
+    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
     TracingDiagnosticSink, TxDestination, TxHash, TxRecipient, TxRecipientSummary, TxRequest,
     TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
 };
@@ -245,6 +247,7 @@ pub mod __test_helpers {
     ) -> shekyl_engine_state::pscan_state::PFundingOutputRecord {
         shekyl_engine_state::pscan_state::PFundingOutputRecord {
             p_slot: shekyl_types::PSlot::from_raw(p_slot),
+            tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
             index_in_transaction: 0,
             gindex: shekyl_types::GlobalOutputIndex::from_raw(gindex),
             output_key: [1u8; 32],

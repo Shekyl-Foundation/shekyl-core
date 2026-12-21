@@ -219,18 +219,17 @@ impl std::fmt::Debug for BondPostMatch {
 /// and *is* the on-disk format gated by `PSCAN_STATE_VERSION` — changing it is a
 /// persisted-schema event (rule 142: version bump + snapshot check). This
 /// transform twin is the in-memory scan-extraction result crossing the actor
-/// boundary, version-free, so the live scan path can evolve without touching the
-/// frozen persisted format. That decoupling is also the seam along which the two
-/// are expected to **diverge** once the P posture settles post-GF-7 (a transient
-/// scan-time field the disk form should not carry, or vice-versa). The sibling
-/// [`BondPostMatch`]/`BondPostRecord` pair is twinned at the same boundary for
-/// the same reason. The duplication hazard is compiler-guarded: both `From`
-/// impls are exhaustive struct literals, so a field added to either type fails to
-/// compile until both types and both impls carry it.
+/// boundary, version-free. The sibling [`BondPostMatch`]/`BondPostRecord` pair
+/// is twinned at the same boundary for the same reason. Both `From` impls are
+/// exhaustive struct literals, so a field added to either type fails to compile
+/// until both types and both impls carry it.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct FundingOutputMatch {
     /// The owning persona's slot ordinal (selects the re-derivation keys).
     pub(crate) p_slot: shekyl_types::PSlot,
+    /// The transaction that created the output: what tells a plan's own
+    /// funding from a coin anyone else sent to the persona's address.
+    pub(crate) tx_hash: TxHash,
     /// The output's index within its transaction — the KEM derivation index.
     pub(crate) index_in_transaction: u64,
     /// The global (chain-wide) output index — the curve-tree leaf position.
@@ -261,10 +260,8 @@ pub(crate) struct FundingOutputMatch {
     /// carry a `BondPost` or emission input).
     pub(crate) lineage: MintLineageOutput,
     /// The height this output becomes spendable (its curve-tree insertion
-    /// height) — the shared `transfer::eligible_height` result, computed
-    /// here at the seam from the block height and the output's
-    /// `additional_timelock` (GF4b-6, `ARCHIVAL_GF4B_BACKING_LINEAGE.md`
-    /// §3.6). The GF-4b sweep filters on it.
+    /// height): `transfer::eligible_height` of the block height and the
+    /// output's `additional_timelock` (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.6).
     pub(crate) spendable_height: BlockHeight,
 }
 
@@ -280,6 +277,7 @@ impl From<&FundingOutputMatch> for PFundingOutputRecord {
     fn from(m: &FundingOutputMatch) -> Self {
         PFundingOutputRecord {
             p_slot: m.p_slot,
+            tx_hash: m.tx_hash,
             index_in_transaction: m.index_in_transaction,
             gindex: m.gindex,
             output_key: m.output_key,
@@ -300,6 +298,7 @@ impl From<&PFundingOutputRecord> for FundingOutputMatch {
     fn from(r: &PFundingOutputRecord) -> Self {
         FundingOutputMatch {
             p_slot: r.p_slot,
+            tx_hash: r.tx_hash,
             index_in_transaction: r.index_in_transaction,
             gindex: r.gindex,
             output_key: r.output_key,
@@ -853,6 +852,7 @@ pub(crate) fn run_dual_extractor(
 
                 funding_outputs.push(FundingOutputMatch {
                     p_slot: shekyl_types::PSlot::from_raw(*slot),
+                    tx_hash,
                     index_in_transaction: wo.index_in_transaction(),
                     gindex: shekyl_types::GlobalOutputIndex::from_raw(wo.index_on_blockchain()),
                     output_key: wo.key().compress().to_bytes(),

@@ -74,7 +74,8 @@ use shekyl_engine_state::PendingPostBlock;
 
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
-use super::dispatch::{BondBroadcast, DispatchConfig, DispatchDriver, PendingPostStore};
+use super::dispatch::{DispatchConfig, DispatchDriver, PendingPostStore};
+use super::offer::SealedBroadcast;
 use super::pending_file::{open_pending_records, PendingFileError, WalletFilePendingSealStore};
 use super::pending_store::OpenCover;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
@@ -410,11 +411,11 @@ where
 }
 
 /// Dispatch a persisted bond transaction through this wallet's operator-owned daemon.
-struct LocalBondBroadcast<D> {
+struct LocalSealedBroadcast<D> {
     daemon: Arc<D>,
 }
 
-impl<D: DaemonEngine> BondBroadcast for LocalBondBroadcast<D> {
+impl<D: DaemonEngine> SealedBroadcast for LocalSealedBroadcast<D> {
     fn submit_bound(
         &self,
         handoff: crate::engine::transaction_submitter::BoundForSend,
@@ -647,7 +648,7 @@ where
 
         // The WI-3 dispatch driver's broadcast seam shares the daemon (one more
         // clone before `daemon` moves into the block source).
-        let broadcast = LocalBondBroadcast {
+        let broadcast = LocalSealedBroadcast {
             daemon: Arc::new(daemon.clone()),
         };
         let block_source = DaemonBlockSource::new(daemon);

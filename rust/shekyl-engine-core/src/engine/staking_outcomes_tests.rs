@@ -62,7 +62,7 @@ fn claim(b: u8, g: &[u64]) -> PendingEmissionClaim {
     PendingEmissionClaim {
         persona: persona(b),
         tx_bytes: vec![b],
-        fee_gindexes: gindexes(g),
+        spent_gindexes: gindexes(g),
         state: PendingPostState::Pending,
         reference_height: REFERENCE,
         terminal: None,
@@ -120,10 +120,10 @@ fn a_sealed_record_reads_pending_then_dispatched_with_its_height() {
     );
 
     assert!(block
-        .mark_dispatched(&persona(1), ChainCount::from_raw(5_011))
+        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_011))
         .is_some());
     assert!(block
-        .mark_dispatched(&persona(1), ChainCount::from_raw(5_012))
+        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_012))
         .is_some());
     let dispatched = in_flight(&block, at(5_020), ScanEvidence::unscanned())[0];
     assert_eq!(dispatched.state, InFlightState::Dispatched);
@@ -158,7 +158,7 @@ fn an_unsent_post_shows_why_its_re_sign_is_blocked() {
     );
 
     assert!(block
-        .mark_dispatched(&persona(1), ChainCount::from_raw(5_011))
+        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_011))
         .is_some());
     let sent = in_flight(&block, at(5_020), ScanEvidence::unscanned())[0];
     assert_eq!(sent.state, InFlightState::Dispatched);
@@ -413,6 +413,7 @@ fn an_in_flight_record_reports_what_it_still_holds() {
 
     let funding = |g: u64, amount: u64| PFundingOutputRecord {
         p_slot: PSlot::from_raw(0),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(g),
         output_key: [0; 32],
@@ -514,6 +515,7 @@ fn a_stake_with_every_input_spent_reads_held() {
     seal(&mut block, Record::Post(post(0x83, &[42, 43])));
     let funding = |g: u64| PFundingOutputRecord {
         p_slot: PSlot::from_raw(0),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(g),
         output_key: [0; 32],
@@ -740,7 +742,7 @@ fn an_expired_record_reads_the_same_after_a_reload() {
     let mut block = PendingPostBlock::empty();
     seal(&mut block, Record::Post(post(8, &[8])));
     assert!(block
-        .mark_dispatched(&persona(8), ChainCount::from_raw(5_011))
+        .mark_offered(RecordKind::Post, &persona(8), ChainCount::from_raw(5_011))
         .is_some());
     let reloaded =
         PendingPostBlock::from_postcard_bytes(&block.to_postcard_bytes().expect("encode"))

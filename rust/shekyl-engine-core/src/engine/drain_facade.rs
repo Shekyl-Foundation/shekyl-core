@@ -61,12 +61,19 @@ use shekyl_engine_file::WalletFile;
 
 /// What one drain did, projected public: the network verdict plus the
 /// locally-computed tx id. The wallet-RPC `drain` handler renders this
-/// directly (`BROADCAST` / `ALREADY_IN_CHAIN` + `confirmed_height`).
+/// directly (`BROADCAST` / `QUEUED` / `ALREADY_IN_CHAIN` +
+/// `confirmed_height`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrainOutcome {
-    /// The bytes are held by the daemon and network-exposed (accepted or
-    /// already pooled), not yet settled.
+    /// The daemon admitted the bytes, or its pool already held them; not yet
+    /// settled.
     Broadcast {
+        /// The locally computed tx id.
+        tx_hash: TxHash,
+    },
+    /// The daemon holds the bytes and has not judged them yet. The wallet
+    /// offers the same bytes again until it has (`pscan/offer.rs`).
+    Queued {
         /// The locally computed tx id.
         tx_hash: TxHash,
     },
@@ -111,22 +118,10 @@ pub enum DrainToPrincipalError {
         detail: String,
     },
     /// A live pending drain already exists for this persona — one live drain
-    /// per persona (`-29511`). Releasing the seal is the drain lifecycle
-    /// driver's job, and that driver is **half wired** as of PR #572: a drain
-    /// that CONFIRMS now releases its seal (retired against its reserved inputs
-    /// leaving the wallet's live funding set), so this refusal no longer
-    /// outlives a successful drain. It still persists across sessions on the
-    /// failure path, by **two** routes — a drain the network rejects
-    /// **terminally**, and a drain whose submit was **ambiguous** (a transport
-    /// error leaves the sealed record live on purpose, because the bytes may
-    /// already have reached the network; if they did not, nothing resubmits
-    /// them — the driver resubmits bond posts only). Either way the inputs are
-    /// never spent, so the drain never settles and the lane stays shut until
-    /// terminal-reject prune and byte-identical resubmit land
-    /// (`docs/FOLLOWUPS.md` "Drain/claim dispatch driver — terminal-reject
-    /// prune + byte-identical resubmit", target V3.0 pre-genesis). A stall
-    /// alarm names the stuck lane in the operator log rather than leaving it
-    /// silent.
+    /// per persona (`-29511`). It ends by itself: when its transaction is
+    /// mined, or at its end date, after which no block can include it. Until
+    /// the node has judged it the wallet offers the same bytes again
+    /// (`pscan/offer.rs`).
     #[error("a pending drain already exists for this persona; one live drain per persona")]
     InFlight,
     /// This drain's swept inputs are no longer current — either a concurrent
@@ -283,10 +278,12 @@ impl From<DrainRequestError> for DrainToPrincipalError {
                 // Unreachable through this façade (it only ever sends a
                 // `Payment` intent — the structural test pins that); mapped
                 // for totality, as a defect rather than a user remedy.
-                e @ DrainOrchestrationError::SweepOnLivePersona => Self::State {
-                    context: "drain intent",
-                    detail: e.to_string(),
-                },
+                DrainOrchestrationError::SweepOnLivePersona | DrainOrchestrationError::Pair(_) => {
+                    Self::State {
+                        context: "drain intent",
+                        detail: "a payment was refused as an exit drain".to_owned(),
+                    }
+                }
             },
             DrainRequestError::Submit(
                 super::transaction_submitter::BroadcastSubmitError::SealNotSaved(error),
@@ -422,6 +419,7 @@ where
 
         Ok(match receipt.submit {
             SubmitSuccess::Broadcast { hash, .. } => DrainOutcome::Broadcast { tx_hash: hash },
+            SubmitSuccess::Queued { hash } => DrainOutcome::Queued { tx_hash: hash },
             SubmitSuccess::AlreadyInChain { hash, height } => DrainOutcome::AlreadyInChain {
                 tx_hash: hash,
                 height,

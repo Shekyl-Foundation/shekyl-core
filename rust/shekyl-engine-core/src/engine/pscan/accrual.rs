@@ -581,14 +581,17 @@ impl PScanAccrual {
     /// framing pin).
     ///
     /// **Funded-gate invariant.** The actor refuses to wipe a slot that still
-    /// holds unspent funding (returns `RetireOutcome::SkippedFunded` instead of
-    /// `Retired`), so a slot reaching this call is already drained and the
-    /// `funding_outputs` retain below drops *zero* rows. That is the load-bearing
-    /// property: the actor wipe is irreversible and the open path stops deriving
-    /// a retired slot, so wiping a *funded* slot would strand spendable `P`
-    /// funds. The retain is kept as defense-in-depth (a future path that bypassed
-    /// the gate must not leave a phantom, unspendable funding row behind a wiped,
-    /// never-re-derived slot), guarded by a `debug_assert` that the invariant held.
+    /// holds a coin owed to the principal (returns
+    /// `RetireOutcome::SkippedFunded` instead of `Retired`), so a slot reaching
+    /// this call holds none. That is the load-bearing property: the actor wipe
+    /// is irreversible and the open path stops deriving a retired slot, so
+    /// wiping a *funded* slot would strand the owner's funds. The
+    /// `funding_outputs` retain below drops what is left: a coin anyone else
+    /// sent to the persona, which is never recovered
+    /// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3), so that no unspendable
+    /// row stays behind a wiped, never-re-derived slot. The `debug_assert`
+    /// holds the gate for the coins that are the persona's by lineage; an
+    /// ended plan's funding is the gate's own operand.
     pub(crate) fn retire_persona(
         &mut self,
         id: PCanonicalId,
@@ -600,8 +603,11 @@ impl PScanAccrual {
             return false; // idempotent: already durably retired (O(log n) index).
         }
         debug_assert!(
-            !self.funding_outputs.iter().any(|f| f.p_slot == slot),
-            "funded-gate: a retiring slot must hold no unspent funding output",
+            !self
+                .funding_outputs
+                .iter()
+                .any(|f| f.p_slot == slot && f.lineage.is_personas_own()),
+            "funded-gate: a retiring slot must hold no unspent coin of the persona's own",
         );
         self.bond_post_matches.retain(|m| m.p_canonical_id != id);
         self.funding_outputs.retain(|f| f.p_slot != slot);

@@ -279,6 +279,26 @@ pub(crate) enum TxSubmitOutcome {
         height: u64,
     },
 
+    /// Delivered, and not judged yet: the daemon is behind the chain, or
+    /// no proof worker was free for it, and its pool holds the bytes in
+    /// their turn. Same wallet disposition as [`Self::Submitted`] (§2.5):
+    /// the awaiting-confirmation lock is placed, and the watchdog's
+    /// resubmit of the same bytes collects the verdict.
+    Queued {
+        /// Locally computed hash of the delivered bytes.
+        hash: TxHash,
+    },
+
+    /// Not taken, and not judged: the daemon cannot judge the bytes now,
+    /// and this wallet already has as many waiting there as the daemon
+    /// queues for one client (`bound.queued`). The send is held and the
+    /// same bytes are offered again (§2.5), so nothing is lost and nothing
+    /// is rebuilt.
+    NotTaken {
+        /// Locally computed hash of the offered bytes.
+        hash: TxHash,
+    },
+
     /// Not in pool, not in chain, and not admitted — `cause` says why.
     /// Under the single-egress theorem (§7.1) this carries the proof
     /// that the bytes were not relayed by this daemon, so lock release

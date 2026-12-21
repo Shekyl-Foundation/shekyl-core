@@ -35,7 +35,7 @@ mod executor;
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
-use executor::{BuiltKind, Forge, Options};
+use executor::{BuiltKind, Forge, JoinSpend, Options};
 use shekyl_archival_retention::{BundleBody, BundleRef, CHALLENGE_READS};
 use shekyl_chain_forge::Plan;
 use shekyl_chain_ingest::admitted_draws::{bundle_for, every_draw_passes, DrawnBundle};
@@ -342,7 +342,10 @@ async fn identity_locks(forge: &mut Forge) {
         }
         let leg = match &item.kind {
             BuiltKind::Spend { coinbases } if coinbases.len() == 1 => Some(CenRow::I15),
-            BuiltKind::Join { .. } => Some(CenRow::J27),
+            BuiltKind::Join {
+                spends: JoinSpend::Funding { .. },
+                ..
+            } => Some(CenRow::J27),
             BuiltKind::Claim { .. } => Some(CenRow::J26),
             _ => None,
         };
@@ -351,15 +354,13 @@ async fn identity_locks(forge: &mut Forge) {
             continue;
         }
         let claims = claims_for(&chain, block);
-        let spender = Spender::on(
-            regtest,
-            &chain[..usize::try_from(item.connecting.to_raw()).expect("fits")],
-        );
+        let below = &chain[..usize::try_from(item.connecting.to_raw()).expect("fits")];
         let (row, signed): (CenRow, Resign) = match &item.kind {
             BuiltKind::Spend { coinbases } if coinbases.len() == 1 => {
                 let coinbase = coinbases[0];
                 let body = item.body.clone();
                 let connecting = item.connecting;
+                let spender = Spender::on(regtest, below).anchored_as_a_wallet();
                 (
                     CenRow::I15,
                     Box::new(move |id| {
@@ -368,7 +369,11 @@ async fn identity_locks(forge: &mut Forge) {
                 )
             }
             BuiltKind::Join {
-                coinbase,
+                spends:
+                    JoinSpend::Funding {
+                        output_key,
+                        paid_at,
+                    },
                 slot,
                 shards,
             } => {
@@ -379,15 +384,16 @@ async fn identity_locks(forge: &mut Forge) {
                     shard_set(shards.clone())
                 };
                 let join = persona.join(holdings, ENDPOINT);
+                let owner = Owner::persona(persona.keys());
+                let spender = spender_owning_before(regtest, below, *paid_at, &[*output_key])
+                    .anchored_as_a_wallet();
                 let bodies: Vec<(NetworkId, Transaction)> = OTHERS
                     .iter()
                     .map(|other| {
                         let id = other.network_id();
-                        let signed = spender.signed_under(
+                        let signed = spender.owned_signed_under(
                             &item.body,
-                            wallet,
-                            *coinbase,
-                            item.connecting,
+                            vec![spender.owned_input(&owner, *output_key, item.connecting)],
                             Some(&join),
                             &id,
                         );
@@ -407,22 +413,17 @@ async fn identity_locks(forge: &mut Forge) {
             }
             BuiltKind::Claim {
                 slot,
-                join_height,
-                backing_key,
-                fee_key,
+                paid_at,
+                pair,
             } => {
                 let persona = forge.persona(*slot).expect("the plan joined it");
                 let owner = Owner::persona(persona.keys());
-                let owned = spender_owning_before(
-                    regtest,
-                    &chain[..usize::try_from(item.connecting.to_raw()).expect("fits")],
-                    *join_height,
-                    &[*backing_key, *fee_key],
-                );
+                let owned = spender_owning_before(regtest, below, *paid_at, &pair.into_spends())
+                    .anchored_as_a_wallet();
                 let backing = owned
-                    .owned_input(&owner, *backing_key, item.connecting)
+                    .owned_input(&owner, pair.backing, item.connecting)
                     .input;
-                let fee = owned.owned_input(&owner, *fee_key, item.connecting).input;
+                let other_coin = owned.owned_input(&owner, pair.other, item.connecting).input;
                 let bodies: Vec<(NetworkId, Transaction)> = OTHERS
                     .iter()
                     .map(|other| {
@@ -430,8 +431,8 @@ async fn identity_locks(forge: &mut Forge) {
                         let signed = claim_signed_under(
                             &item.body,
                             persona.keys(),
-                            std::slice::from_ref(&fee),
                             &backing,
+                            &other_coin,
                             &id,
                         );
                         (id, signed)
@@ -449,8 +450,9 @@ async fn identity_locks(forge: &mut Forge) {
                 )
             }
             // Each of these rows has its leg above: a post is a bond post
-            // like a join, an owned spend a spend like a coinbase's.
+            // like a funded join, an owned spend a spend like a coinbase's.
             BuiltKind::Spend { .. }
+            | BuiltKind::Join { .. }
             | BuiltKind::Paying { .. }
             | BuiltKind::Funding { .. }
             | BuiltKind::Post { .. }

@@ -242,6 +242,7 @@ async fn every_refusal_reaches_the_caller_typed() {
             height: Height(700),
         },
         ShardRefusal::TorOff,
+        ShardRefusal::TorDown,
     ];
     for refusal in refusals {
         let sent = Refusal::new(ErrorClass::RefusedByMethod, refusal.diagnostic());

@@ -12,7 +12,7 @@
 //! the chain's own, and the relayed lane never takes the budget's last
 //! permit ([`WorkClass::permit_class`]; `OWNERSHIP_ROUND.md` `OW-R7`).
 //! **The relayed lane** is everything that will be relayed: a peer session,
-//! an RPC connection and the operator are each one [`Source`], and none has
+//! an RPC client key and the operator are each one [`Source`], and none has
 //! priority. The operator's own transaction waits its turn like anyone's: a
 //! node whose own stems kept flowing while relayed ones were refused would
 //! tell a watcher which stems were its own.
@@ -85,19 +85,34 @@ pub const fn proof_workers(permits: NonZeroUsize) -> usize {
 pub enum Source {
     /// A peer's session, by its socket id.
     Peer(u64),
-    /// A foreign caller's RPC connection.
+    /// A foreign RPC caller: one client key, every session of its together,
+    /// by the number its place at the pool was given. Never the key.
     Rpc(u64),
     /// This node's operator.
     Operator,
 }
 
+impl Source {
+    /// Whether an offer from this source that the owner cannot judge at
+    /// once is told so ([`OfferReply::queued`](super::reading::OfferReply::queued)):
+    /// a caller's, whose call answers at once and collects the verdict by
+    /// offering the same bytes again. A peer's offer waits as it always has.
+    #[must_use]
+    pub const fn answers_queued(self) -> bool {
+        match self {
+            Self::Rpc(_) | Self::Operator => true,
+            Self::Peer(_) => false,
+        }
+    }
+}
+
 /// A source from outside this node: what a door for a peer's session or a
-/// foreign caller's connection is made for. The operator is not one.
+/// foreign caller's client key is made for. The operator is not one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Outside {
     /// A peer's session, by its socket id.
     Peer(u64),
-    /// A foreign caller's RPC connection.
+    /// A foreign RPC caller, one client key ([`Source::Rpc`]).
     Rpc(u64),
 }
 
@@ -275,6 +290,45 @@ impl<T> RelayedLane<T> {
             .remove(&source)
             .map(Vec::from)
             .unwrap_or_default()
+    }
+
+    /// Take out what `whose` sources have waiting and `pick` picks. The
+    /// rest keep their order and their turns.
+    pub fn take_where(
+        &mut self,
+        whose: impl Fn(Source) -> bool,
+        mut pick: impl FnMut(&T) -> bool,
+    ) -> Vec<T> {
+        let mut taken = Vec::new();
+        self.sources.retain(|source, queue| {
+            if whose(*source) {
+                for item in std::mem::take(queue) {
+                    if pick(&item) {
+                        taken.push(item);
+                    } else {
+                        queue.push_back(item);
+                    }
+                }
+            }
+            !queue.is_empty()
+        });
+        let sources = &self.sources;
+        self.turns.retain(|turn| sources.contains_key(turn));
+        taken
+    }
+
+    /// Every waiting offer, in no particular order across sources.
+    pub fn for_each_mut(&mut self, mut f: impl FnMut(Source, &mut T)) {
+        for (source, queue) in &mut self.sources {
+            for item in queue {
+                f(*source, item);
+            }
+        }
+    }
+
+    /// What `source` has waiting, oldest first.
+    pub fn waiting_mut(&mut self, source: Source) -> impl Iterator<Item = &mut T> {
+        self.sources.get_mut(&source).into_iter().flatten()
     }
 
     /// Whether anything is waiting.

@@ -25,14 +25,26 @@ fn mature(gindex: u64, amount: u64) -> PFundingOutputRecord {
 /// The first reference height at which [`mature`] records are provable.
 const REF: u64 = 101;
 
-/// This bites against the remainder being summed over the projection's
-/// mature-only candidates: a pass that empties
-/// the mature subset while an IMMATURE payout still sits on the slot
-/// must report that payout as remainder — never `0`, which the CLI
-/// renders as "collection complete" while the immature output holds the
-/// funded retirement gate with nothing telling the caller to return.
-/// Another slot's record must not leak into the figure. It does NOT
-/// cover the wire rendering (the facade's).
+/// A coin somebody else sent to the persona's address.
+fn sent_by_a_stranger(gindex: u64, amount: u64) -> PFundingOutputRecord {
+    funding_record(0, gindex, 90, amount, MintLineageOutput::ExternalTransfer)
+}
+
+/// The witness of an exited persona.
+fn exited() -> NoExitOwed {
+    NoExitOwed {
+        p_canonical_id: PCanonicalId::from_bytes([1; 32]),
+        owed: OwedCoins::PersonasOwn {
+            claims: NoClaimOwed::for_test(shekyl_types::PSlot::from_raw(0)),
+        },
+    }
+}
+
+/// The remainder is everything the slot owes back past what the sweep spent,
+/// an immature coin included: `0` is read as "the collection is complete", so
+/// it must not be reported while a coin of the persona's is still there.
+/// Another slot's record and a stranger's coin never enter the figure. It does
+/// NOT cover the wire rendering (the facade's).
 #[test]
 fn sweep_remainder_counts_the_immature_residue_never_zero() {
     use super::super::stake_engine::PSlot;
@@ -44,18 +56,25 @@ fn sweep_remainder_counts_the_immature_residue_never_zero() {
     // The pass swept the two mature records (40 + 60).
     let records = [mature(1, 40), mature(2, 60), immature, other_slot];
 
-    let remainder = sweep_slot_remainder(&records, PSlot::from_raw(0), AtomicUnits::from_raw(100))
-        .expect("sums are small");
+    let remainder = sweep_slot_remainder(
+        &records,
+        PSlot::from_raw(0),
+        &exited(),
+        AtomicUnits::from_raw(100),
+    )
+    .expect("sums are small");
     assert_eq!(
         remainder,
         AtomicUnits::from_raw(1_000_000),
         "the immature payout IS the remainder; a zero here forges completion"
     );
 
-    // Completion is exactly the whole slot swept — the genuine zero.
+    // Completion is exactly what the slot owes swept — the genuine zero,
+    // whatever somebody else has sent there.
     let remainder = sweep_slot_remainder(
-        &[mature(1, 40), mature(2, 60)],
+        &[mature(1, 40), mature(2, 60), sent_by_a_stranger(5, 9_000)],
         PSlot::from_raw(0),
+        &exited(),
         AtomicUnits::from_raw(100),
     )
     .expect("sums are small");
@@ -200,6 +219,154 @@ fn scoped_records_keeps_own_slot_and_drops_reserved() {
     );
 }
 
+/// A drain's evidence is of one persona: the exit and the settled claims are
+/// the same slot's. Red edit: drop the slot comparison, and slot 1's settled
+/// claims stand for slot 0's.
+#[test]
+fn a_drains_witness_is_of_one_persona() {
+    use shekyl_types::PSlot;
+    let id = PCanonicalId::from_bytes([1; 32]);
+    assert!(exited().names(PSlot::from_raw(0), &id));
+    assert!(!exited().names(PSlot::from_raw(1), &id));
+    assert!(!exited().names(PSlot::from_raw(0), &PCanonicalId::from_bytes([2; 32])));
+}
+
+/// The coins a terminal sweep under `witness` spends, by index.
+fn swept(
+    records: &[PFundingOutputRecord],
+    witness: &NoExitOwed,
+    reserved: &[u64],
+) -> Result<Vec<u64>, DrainOrchestrationError> {
+    let reserved = reserved
+        .iter()
+        .copied()
+        .map(GlobalOutputIndex::from_raw)
+        .collect();
+    witness
+        .coins(
+            &SpentRecordsDurablyPruned::for_test(),
+            records,
+            shekyl_types::PSlot::from_raw(0),
+            &reserved,
+            BlockHeight::from_raw(REF + 6),
+            BlockHeight::from_raw(REF),
+        )
+        .map(|coins| coins.iter().map(|r| r.gindex.to_raw()).collect())
+}
+
+/// The exit drain spends exactly the persona's two coins, the same pair its
+/// claim and its release designate (`MARKET_STAKE_ENTRY.md` SL-D13, conditions
+/// 2 and 3). A stranger's coins, sent before or after and worth more, do not
+/// add an input: a third would mark the drain, and consensus would not refuse
+/// it.
+#[test]
+fn the_exit_drain_spends_two_inputs_beside_a_strangers_coins() {
+    let records = [
+        sent_by_a_stranger(3, 9_000),
+        mature(10, 40),
+        mature(11, 60),
+        sent_by_a_stranger(20, 9_000),
+    ];
+    assert_eq!(swept(&records, &exited(), &[]).expect("a pair"), [10, 11]);
+}
+
+/// The pair drains whole or not at all. A claim made after the exit holds the
+/// two coins until it confirms, and one that has not matured waits; neither
+/// leaves a one-input drain behind. Three coins are a wallet state no persona
+/// transaction makes.
+#[test]
+fn an_exit_drain_never_spends_part_of_the_pair() {
+    let pair = [mature(10, 40), mature(11, 60)];
+    assert!(matches!(
+        swept(&pair, &exited(), &[11]),
+        Err(DrainOrchestrationError::Pair(PersonaPairError::InFlight))
+    ));
+
+    let mut half = pair.clone();
+    half[1].spendable_height = BlockHeight::from_raw(REF); // matures at the reference: not in its tree
+    assert!(matches!(
+        swept(&half, &exited(), &[]),
+        Err(DrainOrchestrationError::Pair(
+            PersonaPairError::NotYetProvable { .. }
+        ))
+    ));
+
+    let three = [mature(10, 40), mature(11, 60), mature(12, 5)];
+    assert!(matches!(
+        swept(&three, &exited(), &[]),
+        Err(DrainOrchestrationError::Pair(PersonaPairError::NotAPair {
+            coins: 3
+        }))
+    ));
+}
+
+/// An ended plan returns the funding its own transaction paid. That coin has
+/// the same lineage as a stranger's: only its index tells them apart. Until it
+/// is spendable there is nothing to send back.
+#[test]
+fn an_ended_plans_drain_returns_its_own_funding() {
+    let ended = NoExitOwed {
+        owed: OwedCoins::PlanFunding(vec![GlobalOutputIndex::from_raw(4)]),
+        ..exited()
+    };
+    let records = [sent_by_a_stranger(3, 9_000), sent_by_a_stranger(4, 500)];
+    assert_eq!(swept(&records, &ended, &[]).expect("funded"), [4]);
+
+    let waits = |records: &[PFundingOutputRecord], reserved: &[u64]| {
+        assert!(matches!(
+            swept(records, &ended, reserved),
+            Err(DrainOrchestrationError::Plan(
+                DrainError::SweepNothingSpendable
+            ))
+        ));
+    };
+    waits(&records[..1], &[]);
+    waits(&records, &[4]);
+}
+
+/// A plan's funding partly spent by another transaction still returns the
+/// rest, in one drain. The wallet funds a stake with one coin, so it does not
+/// make this state itself. Red edit: compare the coins with the plan's whole
+/// list, and the coin that is gone holds the rest for good.
+#[test]
+fn an_ended_plans_drain_returns_what_is_left_of_its_funding() {
+    let ended = NoExitOwed {
+        owed: OwedCoins::PlanFunding([4, 5, 6].map(GlobalOutputIndex::from_raw).to_vec()),
+        ..exited()
+    };
+    // Coin 5 was spent, so the scan holds no record of it.
+    let mut records = [sent_by_a_stranger(4, 500), sent_by_a_stranger(6, 700)];
+    assert_eq!(swept(&records, &ended, &[]).expect("the rest"), [4, 6]);
+
+    records[1].spendable_height = BlockHeight::from_raw(REF);
+    assert!(
+        matches!(
+            swept(&records, &ended, &[]),
+            Err(DrainOrchestrationError::Plan(
+                DrainError::SweepNothingSpendable
+            ))
+        ),
+        "one of the rest has not matured: they go back together"
+    );
+}
+
+/// The sweep pays everything past the fee, and what cannot give both principal
+/// outputs one atomic unit is dust. Boundary exact: net 1 is still dust, net 2
+/// is the smallest sweep. Red edit: drop the split filter, and net 1 reaches
+/// the assembly, which refuses it as an internal fault.
+#[test]
+fn a_sweep_pays_its_total_less_the_fee_or_is_dust() {
+    let pays = |total: u64, fee: u64| {
+        sweep_payment(AtomicUnits::from_raw(total), AtomicUnits::from_raw(fee))
+            .map(AtomicUnits::to_raw)
+    };
+    assert_eq!(pays(500, 50), Ok(450));
+    assert_eq!(pays(52, 50), Ok(2));
+    for total in [49, 50, 51] {
+        assert_eq!(pays(total, 50), Err(DrainError::SweepDustPool), "{total}");
+    }
+}
+
 #[test]
 fn exit_reserve_maps_liveness_to_the_floor() {
     // A live persona holds the pinned reserve; a retired one holds nothing.
@@ -285,14 +452,13 @@ fn retired_sweep_ignores_the_reserve() {
 ///    still defined here as the public planner (so grepping the *file* is
 ///    vacuous) and anything defined *below* the function would otherwise
 ///    be scanned as if it were inside it — routes the payment arm through
-///    the F-D1 amount+select half ([`select_from_operands`]) and the sweep
-///    arm through [`select_for_sweep`], never the bond sweep
-///    (`sweep_funding_outputs`), which would bypass the §12.3 drain-amount
-///    taint-carve.
+///    the F-D1 amount+select half ([`select_from_operands`]) and takes the
+///    sweep arm's coins from its witness ([`NoExitOwed::coins`]), which is
+///    where the pair is designated.
 ///
 /// Named edits that make this red: delete the `select_from_operands(` call
-/// from the payment arm; delete the `select_for_sweep(` call from the
-/// sweep arm; add a `sweep_funding_outputs(` call in the body.
+/// from the payment arm; delete the `witness.coins(` call from the sweep
+/// arm.
 #[test]
 fn orchestrate_drain_is_a_free_function_over_the_fd1_carve() {
     let (src, _tests) = include_str!("drain_orchestrator.rs")
@@ -345,14 +511,10 @@ fn orchestrate_drain_is_a_free_function_over_the_fd1_carve() {
          (select_from_operands) — grepping the file for plan_drain is vacuous \
          because this module still defines that wrapper"
     );
-    let sweep_select = concat!("select_for", "_sweep(");
+    let witness_coins = concat!("witness", ".coins(");
     assert!(
-        body.contains(sweep_select),
-        "the sweep arm must route through select_for_sweep"
-    );
-    let bond_sweep = concat!("sweep", "_funding_outputs(");
-    assert!(
-        !body.contains(bond_sweep),
-        "the drain must not select via the bond sweep (it bypasses the §12.3 carve)"
+        body.contains(witness_coins),
+        "the sweep arm must spend the witness's coins, the one place the exit \
+         drain's pair is designated"
     );
 }

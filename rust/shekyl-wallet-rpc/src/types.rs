@@ -682,6 +682,11 @@ pub enum SubmitVerdictView {
     /// `confirmed_height` carries the claimed height (display metadata —
     /// refresh remains the settlement authority).
     AlreadyInChain,
+    /// Delivered, verdict pending: the daemon holds the bytes and has not
+    /// judged them yet (it is behind the chain, or busy). The send is held
+    /// as an accepted one is, and the wallet collects the verdict by
+    /// offering the same bytes again.
+    Queued,
 }
 
 /// `submit_pending_tx` result, and `tx_resend`'s.
@@ -1482,10 +1487,11 @@ pub struct InFlightEntry {
     pub kind: String,
     /// `pending`, `dispatched`, `refused`, `expired` or `held`.
     pub state: String,
-    /// The tip height of the record's first send; `null` when it was never
-    /// sent.
+    /// The tip height the record was first offered to the node at; `null`
+    /// when it was never offered.
     pub dispatched_at_height: Nullable<i64>,
-    /// Sends so far, the first included; `0` when never sent.
+    /// Times it was offered to the node, the first included; `0` when never
+    /// offered.
     pub attempts: u32,
     /// For `refused` and `expired`: the end date, after which the
     /// transaction can never be mined. What the record holds (`reserved`)
@@ -1605,14 +1611,17 @@ wire_names!(["stake"] enum GetDrainBalanceResult tag "status" {
 
 /// Success verdict projection for `drain` — the client image of the
 /// Engine's `DrainOutcome` (WI-RPC-5). A distinct vocabulary from
-/// [`SubmitVerdictView`]: the drain pipeline seals before dispatch, so its
-/// success arms are the terminal dispatch facts, not the mempool-visibility
-/// ladder `submit_pending_tx` reports.
+/// [`SubmitVerdictView`]: the drain pipeline seals before dispatch, so it
+/// does not report the mempool-visibility ladder `submit_pending_tx` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DrainVerdictView {
-    /// Fresh broadcast success (the normal arm).
+    /// The daemon admitted the drain, or its pool already held it (the
+    /// normal arm).
     Broadcast,
+    /// The daemon holds the drain and has not judged it yet. The wallet
+    /// offers the same bytes again until it has.
+    Queued,
     /// A previously-sealed identical drain was found confirmed at submit
     /// time; `confirmed_height` carries the daemon-claimed height.
     AlreadyInChain,
@@ -1666,48 +1675,46 @@ wire_names!(["stake"] enum UnstakeResult tag "verdict" {
     Withdrawn,
 });
 
-/// One sweep pass (`collect_unstaked`, status `SWEPT`). A plain struct so
-/// its field names are the ones serde reads; the result enum flattens it
-/// beside `status`. **The completion fact is two-part**: `remainder` is
-/// the swept persona's (`"0"` = nothing remains beyond this pass; nonzero
-/// = call again once the residue matures or this pass confirms), and
-/// `another_pool_remains` is the lane's (`true` = another exited persona
-/// still holds an uncollected pool — call again).
+/// One pass of `collect_unstaked`, as its `SWEPT` and `QUEUED` arms carry it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CollectUnstakedSwept {
+pub struct SweepPassView {
     /// The pass's transaction hash (lowercase hex).
     pub tx_hash: String,
     /// What this pass moves to the principal.
     pub swept: AtomicUnitsString,
-    /// What the pool still holds beyond this pass (immature payouts
-    /// plus mature overflow past the input cap). `"0"` is THIS
-    /// persona's completion — see `another_pool_remains` for the lane.
+    /// What the pool still holds beyond this pass: always `"0"`, since a
+    /// pass spends all the persona holds. It is THIS persona's
+    /// completion — see `another_pool_remains` for the lane.
     pub remainder: AtomicUnitsString,
     /// Whether any OTHER exited persona still holds an uncollected pool
     /// (dust-skipped slots count). `false` + `remainder "0"` = the exit
     /// lane is fully collected; `true` = call `collect_unstaked` again.
     pub another_pool_remains: bool,
 }
-wire_names!(["stake"] struct CollectUnstakedSwept {
+wire_names!(["stake"] struct SweepPassView {
     tx_hash, swept, remainder, another_pool_remains,
 });
 
 /// `collect_unstaked` result (PR-C). Internally tagged to match
-/// [`shekyl_engine_core::CollectOutcome`]: a `SWEPT` arm *requires*
-/// `tx_hash` / `swept` / `remainder` / `another_pool_remains`, so
+/// [`shekyl_engine_core::CollectOutcome`]: the `SWEPT` and `QUEUED` arms
+/// *require* `tx_hash` / `swept` / `remainder` / `another_pool_remains`, so
 /// neither half of the completion fact can be omitted and rendered as
 /// silent completion.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CollectUnstakedResult {
-    /// One sweep pass was dispatched.
-    Swept(CollectUnstakedSwept),
+    /// One sweep pass was sent: the daemon admitted it, or already had it.
+    Swept(SweepPassView),
+    /// One sweep pass was delivered, and the daemon has not judged it yet.
+    /// The wallet offers the same bytes again until it has.
+    Queued(SweepPassView),
     /// The exited pool is already empty — collection is complete and the
     /// funded-gated retirement proceeds on its own.
     NothingLeft,
 }
 wire_names!(["stake"] enum CollectUnstakedResult tag "status" {
     Swept(swept),
+    Queued(queued),
     NothingLeft,
 });
 

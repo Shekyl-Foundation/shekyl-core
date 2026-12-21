@@ -39,7 +39,7 @@ use crate::tor_facts::TorHandle;
 /// Structural floor, the same pair the transport runtime is built with.
 /// Tokio's unset worker count and its 512 blocking cap are the defaults
 /// D5 refuses. These are not a measured budget; the D5 pin replaces them.
-fn daemon_rpc_budget() -> RuntimeBudget {
+pub(crate) fn daemon_rpc_budget() -> RuntimeBudget {
     RuntimeBudget {
         workers: NonZeroUsize::new(2).expect("workers"),
         blocking: NonZeroUsize::new(1).expect("blocking"),
@@ -459,9 +459,10 @@ pub fn start(
 }
 
 impl Running {
-    /// Stops the server: no new connections, the in-flight handlers
-    /// drained, the runtime released. Blocks until the drain finishes;
-    /// `shutdown_background` would free the runtime under a running submit.
+    /// Stops the server: no new connections, the submits still waiting at
+    /// the pool ended, the in-flight handlers drained, the runtime released.
+    /// Blocks until the drain finishes; `shutdown_background` would free the
+    /// runtime under a running handler.
     pub fn stop(self) {
         let Self {
             shutdown,
@@ -492,6 +493,9 @@ impl Running {
         // Every acceptor observes this, polled yet or not (`watch` is
         // level-triggered; `notify_waiters` was not and could lose a stop).
         shutdown.send_replace(true);
+        // The drain waits for every running call, and the pool is stopped
+        // after it, so a submit the pool holds would keep the stop waiting.
+        crate::submit::clear_production();
         drop(rt.block_on(serve));
         // The console's leg after its last connection has ended; a later
         // start replaces a leg a crash left.
@@ -505,5 +509,68 @@ impl Running {
         drop(presence);
         drop(rt);
         drop(shutdown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::installed_pool_tests::{provable_spend, submit_fixtures, InstalledPool};
+
+    /// How long an answer that is coming may take.
+    const SOON: Duration = Duration::from_secs(10);
+
+    /// **The stop ends a submission the pool is still judging, rather than
+    /// draining for it.** The chain holds the processor, so a worker has the
+    /// submission and waits, and its call waits with it. The server's drain
+    /// waits for every running call: here the serve task is that one call.
+    /// [`Running::stop`] ends it with no verdict while the processor is
+    /// still held.
+    ///
+    /// Red edit: leave the pool installed in [`Running::stop`], and the call
+    /// has no answer until the processor is free.
+    #[test]
+    fn the_stop_ends_a_submission_still_being_judged() {
+        let pool = InstalledPool::start();
+        let processor = pool.processor_held();
+        let name = ThreadName::new("test-stop").expect("a name");
+        let rt = runtime(daemon_rpc_budget(), &name).expect("runs");
+        let client = crate::submit::client_place([1; 32]).expect("the pool is installed");
+        let tx = submit_fixtures::tx_bytes(&provable_spend(1));
+        let (answer, answered) = std::sync::mpsc::channel();
+        let serve = rt.spawn(async move {
+            let _gone = answer.send(crate::submit::tx_submit(false, Some(client), tx).await);
+        });
+        let waited = answered.recv_timeout(Duration::from_millis(500));
+        let (shutdown, _) = watch::channel(false);
+        let running = Running {
+            shutdown,
+            rt,
+            serve,
+            owner: None,
+            service_rendezvous: None,
+            console_dir: None,
+            #[cfg(unix)]
+            presence: None,
+        };
+        let stop = std::thread::spawn(move || running.stop());
+        let ended = answered.recv_timeout(SOON);
+        drop(processor);
+        stop.join().expect("the stop finishes");
+
+        assert_eq!(
+            waited,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+            "the pool was judging it"
+        );
+        let refusal = ended
+            .expect("ended by the stop, the processor still held")
+            .expect_err("no verdict");
+        assert_eq!(
+            refusal.class,
+            shekyl_rpc_types::errors::ErrorClass::Internal
+        );
     }
 }

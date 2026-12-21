@@ -23,13 +23,15 @@ pub(super) enum Policy {
     Scheduled { period: usize },
 }
 
+pub(super) const KEYED: Policy = Policy::Scheduled { period: 12 };
+
 pub(super) const POLICIES: [Policy; 6] = [
     Policy::Covered,
     Policy::Share10,
     Policy::Share25,
     Policy::Window { margin: 0 },
     Policy::Window { margin: 2 },
-    Policy::Scheduled { period: 12 },
+    KEYED,
 ];
 
 #[derive(Clone, Copy, Serialize)]
@@ -39,7 +41,7 @@ pub(super) struct Arm {
     pub offline_pct: u8,
 }
 
-fn expired(earned: usize, now: usize, window: usize) -> bool {
+pub(super) fn expired(earned: usize, now: usize, window: usize) -> bool {
     let mut params = *archival_params();
     params.max_claim_age_w = window as u64;
     shekyl_archival_retention::epoch_is_claim_expired(earned as u64, now as u64, &params)
@@ -54,7 +56,7 @@ impl Arm {
         }
     }
 
-    fn accepts(self, gross: u64, tx: Tx) -> bool {
+    pub(super) fn accepts(self, gross: u64, tx: Tx) -> bool {
         let divisor = match self.policy {
             Policy::Share10 => 10,
             Policy::Share25 => 4,

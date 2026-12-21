@@ -5,14 +5,43 @@
 
 //! Payment-request bookkeeping API (FA-8d engine surface).
 
-use shekyl_address::{format_payment_uri, parse_payment_uri, PaymentUri};
-use shekyl_engine_state::{LocalLabel, PaymentRequest, PaymentRequestId, PaymentRequestState};
+use shekyl_address::{format_payment_uri, parse_payment_uri, PaymentUri, MAX_ADDRESS_LEN};
+use shekyl_engine_state::{
+    check_payment_request_label, LocalLabel, PaymentRequest, PaymentRequestId,
+    PaymentRequestLabelTooLong, PaymentRequestState, PAYMENT_REQUEST_LABEL_MAX_CHARS,
+};
 use shekyl_units::AtomicUnits;
 
 use super::error::PersistenceError;
 use super::lifecycle::drive_persistence;
 use super::traits::{DaemonEngine, PendingTxEngine, PersistenceEngine, RefreshEngine};
 use super::{Engine, EngineSignerKind, LocalLedger};
+use crate::wallet_rpc_limits::{json_request_len, WALLET_RPC_BODY_LIMIT};
+
+/// The longest link this wallet writes: the longest address, a label of
+/// [`PAYMENT_REQUEST_LABEL_MAX_CHARS`] characters whose every UTF-8 byte is
+/// percent-encoded, and the longest number in each numeric field.
+const MAX_PAYMENT_URI_LEN: usize = "shekyl:?amount=&label=&rid=&expiry=".len()
+    + MAX_ADDRESS_LEN
+    + PAYMENT_REQUEST_LABEL_MAX_CHARS * char::MAX.len_utf8() * "%XX".len()
+    + 3 * MAX_U64_DIGITS;
+/// The digits of the largest `u64`.
+const MAX_U64_DIGITS: usize = u64::MAX.ilog10() as usize + 1;
+// A link to a Shekyl address is one the wallet RPC reads back.
+const _: () = assert!(
+    json_request_len("parse_uri", &[("uri", MAX_PAYMENT_URI_LEN)]) <= WALLET_RPC_BODY_LIMIT
+);
+
+/// Why [`Engine::create_payment_request_persisted`] made no request.
+#[derive(Debug, thiserror::Error)]
+pub enum CreatePaymentRequestError {
+    /// The label is over its bound. Nothing was recorded.
+    #[error(transparent)]
+    LabelTooLong(#[from] PaymentRequestLabelTooLong),
+    /// The save failed, and the request was taken back out of memory.
+    #[error(transparent)]
+    Persistence(#[from] PersistenceError),
+}
 
 /// Input for creating an off-chain payment request.
 #[derive(Clone, Debug)]
@@ -97,13 +126,15 @@ impl<
     ///
     /// # Errors
     ///
-    /// [`PersistenceError`] if the durable save fails. The in-memory request
-    /// is rolled back in that case, so a failed create leaves no phantom
+    /// [`CreatePaymentRequestError::LabelTooLong`] before anything is
+    /// recorded. [`CreatePaymentRequestError::Persistence`] if the durable
+    /// save fails. The in-memory request is rolled back in that case, so a failed create leaves no phantom
     /// request that would silently vanish at the next restart (fail closed).
     pub fn create_payment_request_persisted(
         &self,
         req: NewPaymentRequest,
-    ) -> Result<PaymentRequestId, PersistenceError> {
+    ) -> Result<PaymentRequestId, CreatePaymentRequestError> {
+        check_payment_request_label(&req.label)?;
         let id = self.record_payment_request(req);
 
         let save_result = {
@@ -123,6 +154,7 @@ impl<
                 .bookkeeping
                 .payment_requests
                 .retain(|r| r.id != id);
+            let e: PersistenceError = e.into();
             return Err(e.into());
         }
 

@@ -7,8 +7,8 @@
 //!
 //! One engine-owned loop that schedules the wallet's non-interactive
 //! maintenance legs — the entry points that were built with no scheduler
-//! (submit lifecycle, serving liveness, per-epoch claim, terminal-reject
-//! prune/resubmit), and the stopped persona's exit. The design doc §1
+//! (submit lifecycle, serving liveness, per-epoch claim), and the stopped
+//! persona's exit. The design doc §1
 //! records why this overturns the prior "cadence is the embedding
 //! runtime's" policy: none of these legs
 //! is interactive, all of them fail silently when unstarted, and the
@@ -178,34 +178,6 @@ pub(crate) type ServingSlot = Arc<std::sync::Mutex<Option<ServingHandle>>>;
 /// holds — upgrade per fire, never a strong clone, so close is never
 /// blocked (§1 "Ownership and close").
 pub(crate) type WeakEngine<S, D, L, E, R, P, F> = Weak<RwLock<Engine<S, D, L, E, R, P, F>>>;
-
-/// Leg 4's registered slot (`ENGINE_CADENCE_DRIVER.md` §3 leg 4): the
-/// byte-identical resubmit body is unbuilt — `docs/FOLLOWUPS.md`
-/// "Drain/claim/release dispatch driver — byte-identical resubmit
-/// remains" (pre-genesis). Its prune half landed as the dispatch tick's
-/// end-date release (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). The slot is
-/// registered **now** so the
-/// body lands into proven wiring (tick, ordering, isolation) and must not
-/// grow its own timer; it is a STAGED surface with a named consumer
-/// (rule 23), not dead code. Its registration-and-invocation is asserted
-/// by test (§7): an empty leg that no-ops must stay distinguishable from
-/// a leg never registered.
-pub(crate) struct TerminalRejectSlot;
-
-impl CadenceLeg for TerminalRejectSlot {
-    fn name(&self) -> &'static str {
-        "terminal-reject"
-    }
-
-    fn park_conditions(&self) -> WatchedRows {
-        WatchedRows::NONE
-    }
-
-    fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
-        // Empty by design until the FOLLOWUPS body lands; see the type doc.
-        Box::pin(async {})
-    }
-}
 
 /// The embedder-held driver handle: cancel-on-drop token + join handle
 /// (the [`PScanHandle`] shape), parked beside the pscan/serving handles
@@ -392,11 +364,12 @@ where
 
 /// The production leg registry, in fire order (§3: retire before
 /// assemble — leg 1 releases reservations before leg 3 snapshots the
-/// funding set; leg 4's prune is retire-class and precedes leg 3 too).
+/// funding set).
 ///
-/// Leg 1 (submit lifecycle), leg 2 (serving liveness), the leg-4 slot
-/// (terminal-reject), then the pending-outcomes read, then leg 3 (per-epoch
-/// claim), then the stopped persona's Release. Claim precedes that Release
+/// Leg 1 (submit lifecycle), leg 2 (serving liveness), then the
+/// pending-outcomes read, then leg 3 (per-epoch claim), then the stopped
+/// persona's Release. Leg 4 is retired: the P-scan's dispatch tick offers the
+/// sealed staking records again and ends them (`pscan/offer.rs`). Claim precedes that Release
 /// so a reopen on which both are due reserves the claim's inputs first
 /// (SV-Q5). The submit-lifecycle leg still retires old reservations before
 /// either assembles.
@@ -437,7 +410,6 @@ where
             turn: Arc::default(),
             watcher: Arc::default(),
         }),
-        Box::new(TerminalRejectSlot),
         Box::new(outcomes::PendingOutcomeLeg {
             engine: Weak::clone(&engine),
             alarms: Arc::clone(alarms),
@@ -462,13 +434,15 @@ where
     ]
 }
 
-/// The stopped persona's exit leg alone, as [`production_legs`] builds it,
-/// for a walk that drives the exit without the claim leg, which would race
-/// the walk's own collect.
+/// The epoch-claim leg and the stopped persona's exit leg, in the order and as
+/// [`production_legs`] builds them, for a walk that drives the exit itself. The
+/// exit waits for the claim leg's finding, so neither is given alone; the walk
+/// fires them apart when it makes its own collect.
 #[cfg(test)]
-pub(crate) fn release_leg<S, D, L, E, R, P>(
+pub(crate) fn exit_legs<S, D, L, E, R, P>(
     engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-) -> Box<dyn CadenceLeg>
+    alarms: &Arc<OperatorAlarms>,
+) -> [Box<dyn CadenceLeg>; 2]
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
@@ -478,10 +452,17 @@ where
     P: PendingTxEngine,
     Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
 {
-    Box::new(release::StoppedReleaseLeg {
-        engine,
-        state: Arc::default(),
-    })
+    [
+        Box::new(EpochClaimLeg {
+            engine: Weak::clone(&engine),
+            alarms: Arc::clone(alarms),
+            state: Arc::default(),
+        }),
+        Box::new(release::StoppedReleaseLeg {
+            engine,
+            state: Arc::default(),
+        }),
+    ]
 }
 
 /// Convenience for production spawns: the default fixed-rate poll.

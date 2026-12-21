@@ -18,7 +18,7 @@
 //! premise was refuted, not rescheduled). This method still fires once
 //! per caller intent, never on a loop of its own — the leg is the caller.
 //!
-//! Mirrors [`Engine::sweep_bond_funding`](super::bond_orchestrator)'s shape:
+//! Mirrors [`Engine::bond_funding_at`](super::bond_orchestrator)'s shape:
 //! a self-arc method that clones its actor handles under one brief read
 //! lock, loads the sealed P-scan state and the live reservation set through
 //! the same independent stores the bond path uses, and hands everything to
@@ -32,12 +32,12 @@
 //! holds them (pin P-2's sibling). The record carries the fee-gindex
 //! reservation (it feeds the shared
 //! [`reserved_gindexes`](shekyl_engine_state::PendingPostBlock::reserved_gindexes)
-//! union, so neither a bond sweep nor a second claim sweep can double-spend
-//! the fee inputs while the claim is in flight) and the claimed epochs; one
-//! live claim per persona is the in-flight epoch dedup. Retirement
-//! (confirmation observe / terminal-reject prune, and byte-identical
-//! resubmit) is the claim dispatch driver — the WI-3 sibling slice this
-//! seam's record shape already serves.
+//! union, so no post, release, drain or second claim can spend the claim's
+//! two coins while it is in flight) and the claimed epochs; one
+//! live claim per persona is the in-flight epoch dedup. What follows the
+//! first send is the dispatch tick's: it offers the same bytes again until
+//! the node has judged them, and retires the record when its transaction is
+//! mined or its end date passes (`pscan/offer.rs`, `pscan/dispatch.rs`).
 //!
 //! ## The claimant identity
 //!
@@ -64,8 +64,8 @@ use shekyl_engine_state::pending_post_block::{
     PendingEmissionClaim, PendingPostState, RecordKind, SealAdmission,
 };
 
-use super::pscan::dispatch::terminal_cause;
-use shekyl_engine_state::pscan_state::{BondPostRecord, PFundingOutputRecord};
+use super::pscan::offer::{settle_answer, FIRST_OFFER};
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
 use tokio::sync::RwLock;
 
@@ -73,6 +73,7 @@ use super::bond_assembly::SpentRecordsDurablyPruned;
 use super::claim_orchestrator::{
     orchestrate_emission_claim, ClaimAssemblyContext, ClaimOrchestrationError,
 };
+use super::error::AmbiguousErrorKind;
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
@@ -81,7 +82,9 @@ use super::stake_engine::{AssembledEmissionClaim, PSlot, StakeEngineError};
 use super::traits::{
     DaemonEngine, EconomicsEngine, FeeEstimates, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
-use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
+use super::transaction_submitter::{
+    BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess, SubmitterError,
+};
 use super::Engine;
 
 /// What one dispatched emission claim did: the assembled claim's public
@@ -97,7 +100,7 @@ pub(crate) struct EmissionClaimReceipt {
     /// claimed/deferred epochs, total reward) — the actor's reply embedded
     /// whole, not field-restated.
     pub claim: AssembledEmissionClaim,
-    /// The daemon's submit verdict (network-exposed / already mined).
+    /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
 }
 
@@ -143,7 +146,7 @@ pub(crate) enum EmissionClaimRequestError {
         "a pending emission claim already exists for this persona; one live claim per persona"
     )]
     ClaimPending,
-    /// This claim's fee inputs are no longer selectable, for either of the two
+    /// This claim's two coins are no longer selectable, for either of the two
     /// reasons the seal-time re-check can find:
     ///
     /// - a concurrent **bond post or drain** now reserves one of them
@@ -159,7 +162,7 @@ pub(crate) enum EmissionClaimRequestError {
     /// the message names both because naming only one sends a caller looking
     /// for a collision that may not exist.
     #[error(
-        "this claim's fee inputs are no longer current — another live record \
+        "this claim's inputs are no longer current — another live record \
          holds one, or a reservation was released mid-assembly; retry"
     )]
     InputRaced,
@@ -201,8 +204,9 @@ pub(crate) enum ClaimTickOutcome {
     /// Nothing claimable — the idle state, not a fault.
     Idle,
     /// Not this tick, and not a fault: a live claim is already in flight
-    /// (`ClaimPending`), user work won an input race (`InputRaced`), or
-    /// the foreground gauge was raised at seal (`ForegroundHold`).
+    /// (`ClaimPending`), the node had no room to queue the one just sealed,
+    /// user work won an input race (`InputRaced`), or the foreground gauge
+    /// was raised at seal (`ForegroundHold`).
     Yield,
     /// A real refusal (transport, state read, assembly, dispatch).
     Fault,
@@ -226,11 +230,25 @@ impl EmissionClaimRequestError {
 
     /// Map this refusal onto the claim tick's branches.
     pub(crate) fn tick_outcome(&self) -> ClaimTickOutcome {
+        use super::backing_set::PersonaPairError;
         use super::claim_orchestrator::ClaimOrchestrationError as O;
         use super::emission_claim::EmissionClaimError as C;
         use super::stake_engine::StakeEngineError as SE;
         match self {
-            Self::ClaimPending | Self::InputRaced | Self::ForegroundHold => ClaimTickOutcome::Yield,
+            Self::ClaimPending
+            | Self::InputRaced
+            | Self::ForegroundHold
+            // The node had no room to queue the claim. It is sealed, and
+            // the dispatch tick offers it again.
+            | Self::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
+                kind: AmbiguousErrorKind::NotTaken,
+            }))
+            // The persona's two coins are in a transaction not yet
+            // confirmed, or were paid too recently to be proved: blocks
+            // lift both, so the same close is tried again.
+            | Self::Claim(O::Pair(
+                PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
+            )) => ClaimTickOutcome::Yield,
             Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
                 C::NoClaimableEpochs => ClaimTickOutcome::Idle,
                 C::ValueDeferred { value_deferred, .. } => {
@@ -264,12 +282,9 @@ where
     /// refuted: the node already sees both reads as one client key (RT-W12).
     /// `estimates` is the live fee
     /// snapshot the claim is priced from, on its own weight
-    /// ([`orchestrate_emission_claim`]); the fee is funded from swept `ToKey`
-    /// inputs (structurally mandatory: the reward is fully consumed by the
-    /// loud vout). Go-live remains
-    /// compile-blocked on a production [`SpentRecordsDurablyPruned`] mint
-    /// (SP-R0), exactly as the bond path; tests pass
-    /// `SpentRecordsDurablyPruned::for_test`.
+    /// ([`orchestrate_emission_claim`]); the fee comes from the mint
+    /// (`MARKET_STAKE_ENTRY.md` SL-D13). [`SpentRecordsDurablyPruned`] is the
+    /// witness that a spent coin's record is gone, as on the bond path.
     ///
     /// The production caller is the cadence driver's epoch-claim leg
     /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 3) — the `claim` RPC method
@@ -303,7 +318,7 @@ where
         // actor projection — module docs; never a caller-supplied id that
         // could disagree with the slot), the sealed P-scan state, and the
         // live gindex reservations (outputs committed to in-flight bond
-        // posts OR live claims must not be swept as claim fee inputs —
+        // posts OR live claims must not be spent by this claim —
         // WI-2 F-1: an independent store over the engine-held write lock).
         // The seal basis is ONE ordered read — pending block, then pscan seal
         // (see `load_seal_basis`: reading them concurrently pairs stale funding
@@ -324,14 +339,11 @@ where
             .map_err(EmissionClaimRequestError::Identity)?;
         let p_canonical_id = p_canonical_id_from_hybrid_pubkey(&bond_id_bytes);
 
-        // Sealed funding records + confirmed bond-post matches, borrowed
-        // from the loaded seal (empty sets when no P-scan seal exists yet —
-        // a wallet that never scanned has nothing to claim WITH, and the
-        // pipeline refuses loudly downstream).
-        let (funding_records, bond_posts): (&[PFundingOutputRecord], &[BondPostRecord]) = basis
-            .pscan()
-            .map(|s| (s.funding_outputs(), s.bond_post_matches()))
-            .unwrap_or((&[], &[]));
+        // Sealed funding records, borrowed from the loaded seal (empty when
+        // no P-scan seal exists yet — a wallet that never scanned has nothing
+        // to claim WITH, and the pipeline refuses loudly downstream).
+        let funding_records: &[PFundingOutputRecord] =
+            basis.pscan().map_or(&[], |s| s.funding_outputs());
         let snapshot_generation = basis.generation();
         let reserved = basis.reserved();
 
@@ -360,7 +372,6 @@ where
                 tree: &curve_tree,
                 pruning_landed,
                 funding_records,
-                bond_posts,
                 reserved,
                 p_canonical_id,
             },
@@ -391,7 +402,7 @@ where
         let sealed = PendingEmissionClaim {
             persona,
             tx_bytes: assembled.bound_tx.bytes().to_vec(),
-            fee_gindexes: assembled.fee_gindexes.clone(),
+            spent_gindexes: assembled.spent_gindexes.clone(),
             state: PendingPostState::Pending,
             reference_height,
             terminal: None,
@@ -457,15 +468,15 @@ where
         // Dispatch through the pre-bound ① `Local` posture (the audited
         // posture→submitter choke point) — the privacy default: loopback on
         // the operator's own box, same as the WI-3 driver's
-        // `LocalBondBroadcast`. The operator's explicit ② posture choice
+        // `LocalSealedBroadcast`. The operator's explicit ② posture choice
         // plugs in via the 2c config-source slice, which swaps this call,
-        // not this seam. A submit failure leaves the sealed record live —
-        // the bytes may have reached the network; the claim ends at its end
-        // date (`release_ended`), and leg 4 owns any byte-identical resubmit.
-        // A terminal verdict is recorded on the record, which stays sealed
-        // with its reservation (BD-Q3 Rule 2): the daemon holds valid bytes,
-        // so only the record's end date ends it, and the cause names the
-        // outcome there.
+        // not this seam.
+        //
+        // No answer releases the sealed record: the bytes may have reached
+        // the network, so the claim ends when it is mined or at its end date
+        // (`release_ended`). `settle_answer` writes the answer down, and the
+        // dispatch tick offers the same bytes again until there is a verdict
+        // (`pscan/offer.rs`).
         let submitter = BroadcastSubmitter::for_wallet(persona, Arc::new(daemon));
         let sent = submitter
             .submit_bound(super::transaction_submitter::BoundForSend::Fresh(
@@ -473,15 +484,9 @@ where
                 durability,
             ))
             .await;
-        if let Some(cause) = sent.as_ref().err().and_then(terminal_cause) {
-            store
-                .mutate(|block| {
-                    let recorded = block.record_terminal(RecordKind::Claim, &persona, cause);
-                    (recorded, ())
-                })
-                .await
-                .map_err(|e| EmissionClaimRequestError::state("terminal verdict", e))?;
-        }
+        settle_answer(&store, RecordKind::Claim, persona, FIRST_OFFER, &sent)
+            .await
+            .map_err(|e| EmissionClaimRequestError::state("node's answer", e))?;
         let submit = sent?;
 
         Ok(EmissionClaimReceipt {
@@ -543,6 +548,12 @@ mod tests {
         assert!(
             seam.contains(choke_submit),
             "dispatch must ride submit_bound's pairing check"
+        );
+        // The answer goes to the one owner of the next offer.
+        let settle_call = "settle_answer(&store, RecordKind::Claim, persona, FIRST_OFFER, &sent)";
+        assert!(
+            seam.contains(settle_call),
+            "the node's answer must be settled by the one owner of the next offer"
         );
         // A plain literal is safe here: the split above already excluded this
         // test module from the searched text, so the needle cannot self-match.

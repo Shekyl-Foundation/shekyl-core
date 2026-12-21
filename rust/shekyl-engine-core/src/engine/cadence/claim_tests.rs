@@ -17,7 +17,7 @@ use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm};
 use shekyl_types::PCanonicalId;
 
-use super::super::release::tests::bonded;
+use super::super::release::tests::{bonded, pooled};
 use super::super::Engine;
 use super::*;
 
@@ -37,6 +37,10 @@ fn claim_classify_maps_the_refusal_taxonomy() {
     ));
     assert!(matches!(
         E::InputRaced.tick_outcome(),
+        ClaimTickOutcome::Yield
+    ));
+    assert!(matches!(
+        E::Submit(not_taken()).tick_outcome(),
         ClaimTickOutcome::Yield
     ));
     assert!(matches!(
@@ -106,7 +110,7 @@ fn claimant_complete_forfeits_only_expired_missing_epochs() {
     // The new evaluation claims one held epoch, re-defers nothing, and
     // drops the other two: one expired (forfeit), one not (no record).
     claimant_complete(&state, &alarms, settled, slot, &[settled - 2], Vec::new());
-    evaluation_complete(&state, &alarms, settled, &[slot].into());
+    evaluation_complete(&state, &alarms, settled, &[slot].into(), &BTreeSet::new());
 
     let s = state.lock().expect("state");
     assert_eq!(s.forfeited_total, 111, "only the expired epoch's reward");
@@ -163,7 +167,13 @@ fn a_departed_persona_forfeits_what_it_held_at_the_floor() {
         completed: [(departed, settled - 1)].into(),
         ..ClaimLegState::default()
     });
-    evaluation_complete(&state, &alarms, settled, &[serving].into());
+    evaluation_complete(
+        &state,
+        &alarms,
+        settled,
+        &[serving].into(),
+        &BTreeSet::new(),
+    );
 
     let s = state.lock().expect("state");
     assert_eq!(s.forfeited_total, 7, "only the departed expired epoch");
@@ -245,7 +255,7 @@ fn claim_fault_threshold_raises_and_complete_clears() {
         "a fault does not sweep the forfeit floor, so that row stays unreported"
     );
 
-    evaluation_complete(&state, &alarms, settled, &BTreeSet::new());
+    evaluation_complete(&state, &alarms, settled, &BTreeSet::new(), &BTreeSet::new());
     assert!(
         alarms
             .board()
@@ -357,6 +367,17 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
         assert_eq!(s.evaluated_at_epoch, Some(settled));
     }
 
+    // A stopped persona that has since retired left the stopped set. That is
+    // not a new stop, so it reopens nothing. Red edit: compare the two sets
+    // for equality, and the leg looks again on every advance.
+    state.lock().expect("state").evaluated_stops = [7].into();
+    leg.fire(tip + 2).await;
+    assert_eq!(
+        state.lock().expect("state").consecutive_faults,
+        0,
+        "a retired slot is not a new stop"
+    );
+
     // The next settlement close opens the gate (observable on this rig
     // as the daemon round-trip faulting).
     leg.fire(tip + blocks).await;
@@ -432,12 +453,15 @@ async fn seal_scan(
     id
 }
 
-/// SV-Q5: a stopped persona keeps claiming the epochs it served until its
-/// exit is observed, by its own slot, with no persona serving. Observable on
-/// this rig as the fire reaching the unreachable daemon. Red edit: take only
-/// the serving persona as a claimant, and the first fire does nothing.
+/// A stopped persona keeps claiming, by its own slot, with no persona serving,
+/// for as long as it holds the coins a claim spends: while bonded (SV-Q5), and
+/// after its exit until its drain is sent (SL-D13, build condition 1).
+/// Observable on this rig as the fire reaching the unreachable daemon. Red
+/// edits: take only the serving persona as a claimant, and the first fire does
+/// nothing; take only bonded ones, and the second does nothing, so a reward
+/// the exit overtook is stranded by the drain.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_persona_claims_until_its_exit_is_observed() {
+async fn a_stopped_persona_claims_until_its_drain_is_sent() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 61).await;
     let slot = PSlot::from_raw(3);
     let id = seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
@@ -464,12 +488,152 @@ async fn a_stopped_persona_claims_until_its_exit_is_observed() {
         "the stopped, still-bonded persona is a claimant"
     );
 
-    seal_scan(&*arc.read().await, slot, |_| bonded(&[], &[id])).await;
+    seal_scan(&*arc.read().await, slot, |_| pooled(&[], &[id], &[3])).await;
+    assert_eq!(
+        fire(&arc).await,
+        (1, None),
+        "exited with its coins still there: what it is owed is claimed first"
+    );
+
+    seal_scan(&*arc.read().await, slot, |_| pooled(&[], &[id], &[])).await;
     assert_eq!(
         fire(&arc).await,
         (0, None),
-        "once its exit is observed it claims nothing"
+        "drained: it has nothing to claim with"
     );
+}
+
+/// A stopped persona's claim leaves it due until the claim has settled: its
+/// exit and its drain wait for an evaluation that finds nothing owed, and a
+/// claim the node refuses is owed again. Red edit: mark it completed as a
+/// serving persona's claim is, and nothing is evaluated again before the next
+/// close, by when the exit has gone.
+#[test]
+fn a_stopped_personas_claim_leaves_it_due() {
+    let settled = 1_000;
+    let (slot, alarms) = (PSlot::from_raw(3), OperatorAlarms::new());
+    let state = std::sync::Mutex::new(ClaimLegState {
+        held: [(slot, vec![(settled - 1, 40), (settled - 2, 9)])].into(),
+        ..ClaimLegState::default()
+    });
+    claim_on_its_way(&state, &alarms, settled, slot, &[settled - 1, settled - 2]);
+    let s = state.lock().expect("state");
+    assert!(s.completed.is_empty(), "still due this close");
+    assert!(s.held.is_empty(), "what it claimed is no longer held");
+    assert_eq!(s.forfeited_total, 0);
+}
+
+/// A claim the node only queued leaves its persona due, serving or stopped:
+/// it can end with no verdict, and its epochs are then still owed. An admitted
+/// one completes a serving persona's close and not a stopped one's. Red edit:
+/// complete on `Queued` as on a broadcast, and a queued claim that dies is not
+/// claimed again before the next close.
+#[test]
+fn a_queued_claim_leaves_its_persona_due() {
+    let hash = shekyl_types::TxHash::from_bytes([1; 32]);
+    let admitted = SubmitSuccess::Broadcast {
+        hash,
+        kind: crate::engine::transaction_submitter::BroadcastKind::Accepted,
+    };
+    let mined = SubmitSuccess::AlreadyInChain { hash, height: 9 };
+    let queued = SubmitSuccess::Queued { hash };
+    for (submit, stopped, completes) in [
+        (&queued, false, false),
+        (&queued, true, false),
+        (&admitted, false, true),
+        (&admitted, true, false),
+        (&mined, false, true),
+        (&mined, true, false),
+    ] {
+        assert_eq!(
+            claim_completes(submit, stopped),
+            completes,
+            "{submit:?}, stopped {stopped}"
+        );
+    }
+}
+
+/// What the leg does with each standing. A refusal is not an admission: the
+/// persona stays due while the record is held, and so does a stopped one
+/// whatever the node said.
+#[test]
+fn a_standing_decides_whether_the_leg_waits_completes_or_assembles() {
+    use crate::engine::pscan::offer::{claim_step, ClaimStep, OfferStanding};
+    use shekyl_engine_state::pending_post_block::TerminalCause;
+
+    let admitted = Some(OfferStanding::Admitted);
+    let queued = Some(OfferStanding::Unjudged);
+    let refused = Some(OfferStanding::Closed {
+        cause: Some(TerminalCause::DoubleSpend),
+    });
+    for (standing, this_close, stopped, step) in [
+        (admitted, true, false, ClaimStep::Complete),
+        (admitted, true, true, ClaimStep::Wait),
+        (admitted, false, false, ClaimStep::Wait),
+        (queued, true, false, ClaimStep::Wait),
+        (refused, true, false, ClaimStep::Wait),
+        (None, true, false, ClaimStep::Assemble),
+        (None, false, true, ClaimStep::Assemble),
+    ] {
+        assert_eq!(
+            claim_step(standing, this_close, stopped),
+            step,
+            "{standing:?}, this close {this_close}, stopped {stopped}"
+        );
+    }
+}
+
+/// A claim the node admits on a later offer completes the close it was sent
+/// for, and only that one. Sent for the close before and still unconfirmed, it
+/// does not claim the epoch that settled since, so its persona stays due; with
+/// its record gone, the persona is evaluated again. That last is seen here as
+/// the fire reaching the unreachable daemon. Red edits: ignore the close the
+/// claim was sent for, and the second fire completes a close nothing claimed;
+/// read an admission as `Wait`, and the first never completes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_admission_completes_only_the_close_its_claim_was_sent_for() {
+    use crate::engine::pscan::offer::OfferStanding;
+    use shekyl_engine_state::pending_post_block::{PendingPostBlock, RecordKind};
+
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 62).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let slot = PSlot::from_raw(3);
+    let id = engine
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(slot)
+        .await
+        .expect("persona id");
+    let gate = engine.pending_gate.clone();
+    let arc = Arc::new(RwLock::new(engine));
+    let blocks = shekyl_archival_retention::effective_settlement_epoch_blocks();
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::clone(&state),
+    };
+    let read = || {
+        let s = state.lock().expect("state");
+        (s.consecutive_faults, s.evaluated_at_epoch)
+    };
+
+    claim_on_its_way(&state, &OperatorAlarms::new(), 10, slot, &[]);
+    gate.offers
+        .remember(RecordKind::Claim, id, OfferStanding::Unjudged);
+    leg.fire(10 * blocks).await;
+    assert_eq!(read(), (0, None), "queued: still due");
+    gate.offers
+        .remember(RecordKind::Claim, id, OfferStanding::Admitted);
+    leg.fire(10 * blocks + 1).await;
+    assert_eq!(read(), (0, Some(10)), "admitted: this close is done");
+
+    leg.fire(11 * blocks).await;
+    assert_eq!(read(), (0, Some(10)), "the next close is not claimed by it");
+
+    gate.offers.keep_held(&PendingPostBlock::empty());
+    leg.fire(11 * blocks + 1).await;
+    assert_eq!(read(), (1, Some(10)), "its record gone: evaluated again");
 }
 
 /// A fire retried because one claimant faulted does not evaluate again a
@@ -503,26 +667,20 @@ async fn a_claimant_completed_this_close_is_not_evaluated_again() {
     assert_eq!(s.evaluated_at_epoch, Some(settled));
 }
 
-/// **A bond with no settled epoch has nothing to claim, so nothing is
-/// behind.** The stake a first bond spends leaves its persona with no output
-/// to back a claim until its change is spendable. A fire that asked for the
-/// backing first counted that as a fault, and on the third one told a new
-/// staker their epochs were unclaimed before any had settled. The tree has
-/// ingested the daemon's tip, so nothing but the missing backing stands
-/// between the old order and its fault. Red edit: take the epochs after the
-/// backing in `anchor_claim`.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
+/// A chain past the reference anchor's age and far inside its first epoch.
+const CHAIN_COUNT: u64 = 40;
+
+/// `engine` on a daemon at [`CHAIN_COUNT`] whose chain has settled no epoch,
+/// with the curve tree at that daemon's tip: a claim evaluation runs to its
+/// end and finds nothing owed.
+async fn with_no_settled_epoch(
+    engine: Engine<crate::engine::SoloSigner>,
+) -> Engine<crate::engine::SoloSigner, crate::engine::test_support::TestDaemon> {
     use crate::engine::emission_claim::test_fixtures::source_at_count;
     use crate::engine::test_support::{
-        make_synthetic_block, serve_persona, staker_engine, test_block_hash_at, test_block_link,
-        TestDaemon, DEFAULT_TEST_SEED,
+        make_synthetic_block, test_block_hash_at, test_block_link, TestDaemon, DEFAULT_TEST_SEED,
     };
-    /// Past the reference anchor's age, far inside the first epoch.
-    const CHAIN_COUNT: u64 = 40;
 
-    let (_tmp, engine) = staker_engine(3, 71).await;
-    serve_persona(&engine, 3).await;
     for height in 0..CHAIN_COUNT {
         engine
             .curve_tree
@@ -540,7 +698,68 @@ async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
             .collect(),
     );
     daemon.set_claim_source(&source_at_count(CHAIN_COUNT, Vec::new(), Vec::new()));
-    let arc = Arc::new(RwLock::new(engine.replace_daemon(daemon)));
+    engine.replace_daemon(daemon)
+}
+
+/// Claim, stop, confirmation, all inside one settled epoch: the stop reopens
+/// the evaluation the claim had completed, and the finding that nothing more
+/// is owed is what the persona's exit waits for. Without it an exit whose
+/// cooldown had already elapsed waited for the next close. Red edits: drop
+/// `evaluated_stops` from the once-per-close return, or the gate's reading
+/// from the due filter, and the stopped persona is never evaluated again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_after_a_claim_reopens_the_evaluation() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 83).await;
+    seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
+    let engine = with_no_settled_epoch(engine).await;
+    let gate = engine.pending_gate.clone();
+    let arc = Arc::new(RwLock::new(engine));
+    let tip = CHAIN_COUNT - 1;
+    let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+
+    // What a claim sent while serving leaves behind.
+    let alarms = Arc::new(OperatorAlarms::new());
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    claimant_complete(&state, &alarms, settled, slot, &[], Vec::new());
+    evaluation_complete(&state, &alarms, settled, &[slot].into(), &BTreeSet::new());
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms,
+        state: Arc::clone(&state),
+    };
+    leg.fire(tip).await;
+    assert_eq!(
+        gate.no_claim_owed(slot, settled),
+        None,
+        "no stop: evaluated once this close"
+    );
+
+    arc.read().await.persist_stop(slot).expect("save the stop");
+    leg.fire(tip).await;
+    assert!(
+        gate.no_claim_owed(slot, settled).is_some(),
+        "the exit has its finding inside the same settled epoch"
+    );
+    let s = state.lock().expect("state");
+    assert_eq!(s.consecutive_faults, 0);
+    assert_eq!(s.evaluated_stops, [slot.index()].into(), "quiet again");
+}
+
+/// **A bond with no settled epoch has nothing to claim, so nothing is
+/// behind.** The stake a first bond spends leaves its persona with no output
+/// to back a claim until its change is spendable. A fire that asked for the
+/// backing first counted that as a fault, and on the third one told a new
+/// staker their epochs were unclaimed before any had settled. The tree has
+/// ingested the daemon's tip, so nothing but the missing backing stands
+/// between the old order and its fault. Red edit: take the epochs after the
+/// backing in `anchor_claim`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 71).await;
+    crate::engine::test_support::serve_persona(&engine, 3).await;
+    let engine = with_no_settled_epoch(engine).await;
+    let arc = Arc::new(RwLock::new(engine));
 
     let alarms = Arc::new(OperatorAlarms::new());
     let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
@@ -566,4 +785,12 @@ async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
         "the claims were checked and are current, not merely unreported"
     );
     assert_eq!(state.lock().expect("state").evaluated_at_epoch, Some(0));
+}
+
+/// The node had no room to queue what was just sealed (`bound.queued`).
+fn not_taken() -> crate::engine::transaction_submitter::BroadcastSubmitError {
+    crate::engine::transaction_submitter::SubmitterError::Ambiguous {
+        kind: crate::engine::error::AmbiguousErrorKind::NotTaken,
+    }
+    .into()
 }

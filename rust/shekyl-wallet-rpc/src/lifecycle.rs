@@ -1273,7 +1273,7 @@ mod tests {
         let claim = PendingEmissionClaim {
             persona: PCanonicalId::from_bytes([7; 32]),
             tx_bytes: vec![7; 4],
-            fee_gindexes: Vec::new(),
+            spent_gindexes: Vec::new(),
             state: PendingPostState::Pending,
             reference_height: BlockHeight::from_raw(1_000),
             terminal: None,

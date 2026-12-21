@@ -5,13 +5,16 @@
 //! canonical in `docs/design/V3_STAKER_ARCHIVAL.md`; the test plan (sub-claims,
 //! sweeps, success/failure/finding) is `docs/design/STAKER_ARCHIVAL_SIM.md`.
 //!
-//! With no arguments (or `--coupled`), run the EUP-3 production snapshots
+//! With no arguments, run the balanced free-entry comparison. With `--coupled`,
+//! run the EUP-3 production snapshots
 //! and write one JSON object per snapshot and capital level. The named
 //! historical scenario axes run the iteration-1 sweep set and emit:
 //! - machine-readable JSON (the full per-scenario results) to **stdout**, and
 //! - a human-readable summary table + an interpretation header to **stderr**,
 //!
 //! matching the `shekyl-economics-sim` stdout/stderr convention.
+//! Production scenarios impute no yield on locked SKL. Pass
+//! `--capital-carry=baseline` to replay the 1.5% per epoch sensitivity.
 //!
 //! Optional filter: `--axis=<prefix>` runs only scenarios whose `axis` field starts with
 //! the prefix (e.g. `--axis=gate4_fine` for the iteration-2 bond window sweep).
@@ -54,7 +57,7 @@ mod timing_cluster;
 mod transport;
 mod wallclock_leg;
 
-use scenarios::{build_scenarios, run_sim, ScenarioResult};
+use scenarios::{build_scenarios, run_sim, CapitalCarry, ScenarioResult};
 
 fn yn(b: bool) -> &'static str {
     if b {
@@ -835,17 +838,18 @@ fn print_clustering_report() {
 /// renders `budget_throttle`'s computed evidence: table and thresholds to
 /// stderr, full per-point JSON to stdout. See `budget_throttle.rs` for the
 /// model, the emis_frac weighting, and the reopen framing.
-fn print_budget_throttle_report() {
+fn print_budget_throttle_report(carry: CapitalCarry) {
     use budget_throttle::{
         evaluate_point, points_spec, read_budget, transfer_template, BudgetThrottleReport,
         COVERED_BAR, SEEDS, TRANSFER_BUDGETS,
     };
 
     let release_min = budget_throttle::release_min_floor();
-    let template = transfer_template();
+    let mut template = transfer_template();
+    template.capital_carry = carry;
 
     eprintln!(
-        "shekyl-staking-sim --budget-throttle — F-B1c-c2 disposition-(b) coverage cross-check"
+        "shekyl-staking-sim --budget-throttle — F-B1c-c2 disposition-(b) coverage cross-check, capital carry {carry:?}"
     );
     eprintln!("(Part 2; Part 1 = shekyl-economics-sim --fb1c-c2. See budget_throttle.rs header.)");
     eprintln!(
@@ -916,17 +920,61 @@ fn print_budget_throttle_report() {
     println!("{json}");
 }
 
+/// Parse once for the full matrix, single cells, matched fee traces and
+/// abstract production scenarios. Reject flags that a different mode would ignore.
+fn take_capital_carry(args: &mut Vec<String>) -> Result<CapitalCarry, &'static str> {
+    let Some(index) = args.iter().position(|s| s.starts_with("--capital-carry")) else {
+        return Ok(CapitalCarry::default());
+    };
+    let carry = match args.remove(index).as_str() {
+        "--capital-carry=off" => CapitalCarry::Off,
+        "--capital-carry=baseline" => CapitalCarry::Baseline,
+        _ => return Err("expected --capital-carry=off|baseline"),
+    };
+    if args.iter().any(|s| s.starts_with("--capital-carry")) {
+        return Err("specify --capital-carry only once");
+    }
+    if !args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "--coupled" | "--persona-fees" | "--free-entry" | "--thin-market"
+        )
+    }) && !args.iter().all(|s| {
+        s.starts_with("--axis=")
+            || matches!(s.as_str(), "--budget-throttle" | "--reward-arm=production")
+    }) {
+        return Err("--capital-carry requires a production population or persona fee run");
+    }
+    Ok(carry)
+}
+
 fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|s| s == "--persona-fees") {
-        if let Err(message) = coupled::fees::run(&args[1..]) {
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let carry = take_capital_carry(&mut args).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
+    if args.is_empty() || args.first().is_some_and(|s| s == "--free-entry") {
+        if let Err(message) =
+            coupled::fees::free_entry::run(args.get(1..).unwrap_or_default(), carry)
+        {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "--persona-fees" | "--thin-market"))
+    {
+        if let Err(message) = coupled::fees::run(&args[1..], carry) {
             eprintln!("{message}");
             std::process::exit(2);
         }
         return;
     }
     if args.len() > 1 && args[0] == "--coupled" {
-        match coupled::selected_report(&args[1..]) {
+        match coupled::selected_report(&args[1..], carry) {
             Ok(row) => println!("{row}"),
             Err(error) => {
                 eprintln!("{error}");
@@ -935,10 +983,9 @@ fn main() {
         }
         return;
     }
-    if args.is_empty()
-        || matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
+    if matches!(args.as_slice(), [mode] if mode == "--coupled" || mode == "--reward-arm=production")
     {
-        for row in coupled::report() {
+        for row in coupled::report(carry) {
             println!("{row}");
         }
         return;
@@ -994,7 +1041,7 @@ fn main() {
     }
 
     if std::env::args().any(|a| a == "--budget-throttle") {
-        print_budget_throttle_report();
+        print_budget_throttle_report(carry);
         return;
     }
 
@@ -1006,7 +1053,7 @@ fn main() {
     }
 
     // The reward arm. Production pays linear credited work on its integer
-    // operands, bonds every held shard and carries capital on the bond; it is
+    // operands and bonds every held shard. It is
     // the default. The registered arm runs the configuration L11/L13 were
     // published on (plateau, deep-only bonds, flat carry; `arm_defaults`),
     // reproduces their pins, and is on the retirement list (Appendix B, D1).
@@ -1057,7 +1104,7 @@ fn main() {
     };
     match reward_arm {
         RewardArm::Production => eprintln!(
-            "shekyl-staking-sim: reward arm = Production (linear credited work, production integer arithmetic; every held shard bonds; capital carry on the bond; the exit waits the release cooldown)"
+            "shekyl-staking-sim: reward arm = Production (linear credited work, production integer arithmetic; every held shard bonds; capital carry {carry:?}; the exit waits the release cooldown)"
         ),
         RewardArm::RegisteredPlateau => eprintln!(
             "shekyl-staking-sim: reward arm = RegisteredPlateau (retired plateau, deep-only bonds, flat carry, exit refunded at once; L11/L13 pins' control), curve backend = {curve_impl:?}{}",
@@ -1081,6 +1128,7 @@ fn main() {
     for c in &mut cfgs {
         c.curve_impl = curve_impl;
         c.reward_arm = reward_arm;
+        c.capital_carry = carry;
     }
 
     if cfgs.is_empty() {
@@ -1113,9 +1161,30 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use super::{take_capital_carry, CapitalCarry};
     use crate::metrics::gini;
     use crate::model::{bond_age, bond_duration, g_age, r_target, World, AGE_WEIGHT};
     use crate::model::{Actor, Shard};
+
+    #[test]
+    fn capital_carry_is_opt_in_and_cannot_be_silently_ignored() {
+        let mut args = vec!["--coupled".to_string()];
+        assert_eq!(take_capital_carry(&mut args), Ok(CapitalCarry::Off));
+        args.push("--capital-carry=baseline".into());
+        assert_eq!(take_capital_carry(&mut args), Ok(CapitalCarry::Baseline));
+        assert_eq!(args, ["--coupled"]);
+        for other in [
+            "--capital-carry=off",
+            "--reward-arm=registered-plateau",
+            "--clustering",
+        ] {
+            assert!(
+                take_capital_carry(&mut vec![other.into(), "--capital-carry=baseline".into()])
+                    .is_err()
+            );
+        }
+        assert!(take_capital_carry(&mut vec!["--capital-carry=1".into()]).is_err());
+    }
 
     #[test]
     fn voluntary_exits_reach_the_market_coverage_mean() {

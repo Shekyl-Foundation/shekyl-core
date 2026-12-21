@@ -9,15 +9,25 @@
 //! **The pool's door is the only judge** (Step 0, ruled 2026-11-23). A
 //! submission is parsed here (Phase A), a Release's possession pre-gate
 //! runs here, and then it is one offer at the pool's owner, through the
-//! caller's door: the operator's for the host, the connection's own for a
+//! caller's door: the operator's for the host, the client key's own for a
 //! foreign caller. The owner runs, in order, the identity answers the caller
 //! may know, the policy step, the proofs and the door, and answers with the
 //! facts it read. [`classify`] names the wire verdict from that answer and
 //! the facts at the two readings, in today's precedence: a refusal is
 //! matched on the door's row, and the facts only split it. A refusal no fact
 //! explains is a fault, never a guessed verdict.
+//!
+//! An offer the pool cannot judge at once (the node is behind, or no proof
+//! worker is free for it) is answered `queued` at once: the call ends, the
+//! pool keeps the offer, and its verdict comes when its turn does. Offering
+//! the same bytes again answers `queued` until then ([`PendingTxids`]), and
+//! the verdict after: the pool's own duplicate answer, or a judgement. The
+//! offer is its client key's, not its session's: it waits on after the
+//! session closes, and ends at its verdict, when its reference block ages
+//! out ([`Answer::AgedOut`]), when the key is removed, or when the node
+//! stops.
 
-use std::sync::mpsc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use shekyl_chain_rules::{CenRow, PolicyRow};
@@ -28,12 +38,13 @@ use shekyl_rpc_types::kinds::{Height, Text};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_wire::Transaction;
+use tokio::sync::oneshot;
 
 use crate::consensus::{FCMP_REFERENCE_BLOCK_MAX_AGE, FCMP_REFERENCE_BLOCK_MIN_AGE};
 use crate::submit::facts::{KeyImageConflict, OriginPublication, SubmitFacts};
 use crate::submit::phase_a::{parse_submission, ParsedSubmission, SubmitTxKind};
 use crate::submit::possession::verify_debit_slot_possession;
-use crate::submit::reply::{OriginHold, SubmitReply};
+use crate::submit::reply::{OriginHold, PendingTxids, SubmitReply};
 
 /// Where a submit spent its time: each phase's end, measured from the
 /// request's arrival at the engine. The one `info` line per answer carries
@@ -80,12 +91,13 @@ impl core::fmt::Display for SubmitClock {
 }
 
 /// The verdict's kind for the log line: never its row or height.
-fn verdict_name(verdict: &Verdict) -> &'static str {
+pub(crate) fn verdict_name(verdict: &Verdict) -> &'static str {
     match verdict {
         Verdict::Accepted => "accepted",
         Verdict::AlreadyInPool { .. } => "already-in-pool",
         Verdict::AlreadyInChain { .. } => "already-in-chain",
         Verdict::Rejected { .. } => "rejected",
+        Verdict::Queued => "queued",
     }
 }
 
@@ -94,7 +106,7 @@ fn verdict_name(verdict: &Verdict) -> &'static str {
 /// `none` for every verdict that is not a rejection. Without it the log
 /// said "rejected" and an operator could not tell a double spend from a
 /// fee refusal (alpha.11 bug hunt §A19, sends 7–9).
-fn cause_name(verdict: &Verdict) -> &'static str {
+pub(crate) fn cause_name(verdict: &Verdict) -> &'static str {
     match verdict {
         Verdict::Rejected { cause } => match cause {
             Rejection::Malformed => "malformed",
@@ -106,9 +118,10 @@ fn cause_name(verdict: &Verdict) -> &'static str {
             Rejection::ConsensusRule(_) => "consensus-rule",
             Rejection::Unrecognized => "unrecognized",
         },
-        Verdict::Accepted | Verdict::AlreadyInPool { .. } | Verdict::AlreadyInChain { .. } => {
-            "none"
-        }
+        Verdict::Accepted
+        | Verdict::AlreadyInPool { .. }
+        | Verdict::AlreadyInChain { .. }
+        | Verdict::Queued => "none",
     }
 }
 
@@ -117,17 +130,14 @@ fn cause_name(verdict: &Verdict) -> &'static str {
 /// so a daemon defect is not converted into a wallet rebuild.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum EngineFault {
-    /// The pool's owner has stopped: the daemon is shutting down.
+    /// The pool's owner has stopped, or the server has and no longer waits
+    /// for it: the daemon is shutting down.
     #[error("submit: the pool has stopped")]
     PoolStopped,
-    /// The pool could not judge the offer (the chain was unreadable, or the
-    /// connection closed while it waited). It released nothing.
+    /// The pool could not judge the offer (the chain was unreadable, or its
+    /// client key was removed while it waited). It released nothing.
     #[error("submit: the pool could not judge the transaction")]
     PoolFault,
-    /// The offer was past the connection's bound. Submits on one connection
-    /// are taken one at a time, so this is a daemon defect.
-    #[error("submit: the offer was past the connection's bound")]
-    PastBound,
     /// The facts the verdict is named from could not be read.
     #[error("submit: the facts could not be read")]
     FactsUnread,
@@ -136,6 +146,21 @@ pub enum EngineFault {
     /// teach the wallet to act on garbage.
     #[error("submit: unexplained door answer: {0}")]
     Unexplained(&'static str),
+}
+
+/// Why a submit has no verdict to answer with: the call is refused, and the
+/// client holds the bytes and offers them again.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum NoVerdict {
+    /// The caller's offers waiting for a verdict already hold all its
+    /// source may hold at the pool (its bound, one message's worth). The
+    /// newest is refused at once, never held: offering it again once one
+    /// of them is judged may succeed.
+    #[error("submit: the caller's waiting offers fill its share of the pool")]
+    TooManyPending,
+    /// An internal fault.
+    #[error(transparent)]
+    Fault(#[from] EngineFault),
 }
 
 /// The trust tier of the transport endpoint a submission arrived on — the
@@ -267,12 +292,16 @@ impl OfferDoor for OutsideDoor {
 /// guarantee.
 pub type RelayNudge = std::sync::Arc<dyn Fn(&TxHash, &[u8]) + Send + Sync>;
 
-/// The Rust admission engine (§3). One instance per daemon; `submit` is
-/// synchronous and waits for the pool's answer.
+/// The Rust admission engine (§3). One instance per daemon. [`offer`] works
+/// and never waits; [`Offered::answered`] waits and holds no thread.
+///
+/// [`offer`]: SubmitEngine::offer
 pub struct SubmitEngine {
     network: NetworkId,
     origins: Option<OriginHold>,
     nudge: Option<RelayNudge>,
+    /// What a caller was told is queued and is not judged yet.
+    pending: Arc<PendingTxids>,
 }
 
 impl core::fmt::Debug for SubmitEngine {
@@ -290,59 +319,45 @@ impl SubmitEngine {
             network,
             origins,
             nudge,
+            pending: Arc::default(),
         }
     }
 
-    /// Submit one transaction (its bytes) through `door`.
-    ///
-    /// `Ok(verdict)` is the atomic wire verdict; `Err(EngineFault)` is the
-    /// transport-level internal-fault arm, never a verdict.
-    ///
-    /// # Errors
-    ///
-    /// [`EngineFault`].
-    pub fn submit(
-        &self,
-        tx: &[u8],
-        caller: SubmitCaller,
-        door: &dyn OfferDoor,
-    ) -> Result<Verdict, EngineFault> {
+    /// Whether `txid` is queued at the pool and not judged yet.
+    #[cfg(test)]
+    pub(crate) fn pending(&self, txid: &TxHash) -> bool {
+        self.pending.holds(txid)
+    }
+
+    /// Parse one transaction (its bytes) and offer it through `door`. The
+    /// parse and a Release's signature check are this thread's work; the
+    /// pool's answer is [`Offered::answered`]'s to wait for. A transaction
+    /// already queued at the pool is not offered again: it answers
+    /// `queued`. A closed door's waiting offers are dropped, its queued
+    /// ones too: a door outlives every session that offers through it.
+    pub fn offer(&self, tx: &[u8], caller: SubmitCaller, door: &dyn OfferDoor) -> Offered {
         let mut clock = SubmitClock::start();
-        let answer = self.submit_phased(tx, caller, door, &mut clock);
-        let total_ms = clock.elapsed().as_millis();
-        match &answer {
-            Ok(verdict) => tracing::info!(
-                verdict = verdict_name(verdict),
-                cause = cause_name(verdict),
-                bytes = tx.len(),
-                total_ms,
-                phases = %clock,
-                "submit answered"
-            ),
-            Err(fault) => tracing::warn!(
-                %fault,
-                bytes = tx.len(),
-                total_ms,
-                phases = %clock,
-                "submit faulted"
-            ),
+        let stage = self.offer_phased(tx, caller, door, &mut clock);
+        Offered {
+            stage,
+            clock,
+            bytes: tx.len(),
         }
-        answer
     }
 
-    fn submit_phased(
+    fn offer_phased(
         &self,
         tx: &[u8],
         caller: SubmitCaller,
         door: &dyn OfferDoor,
         clock: &mut SubmitClock,
-    ) -> Result<Verdict, EngineFault> {
+    ) -> Stage {
         // ── Phase A: parse, before anything reaches the pool (§3.1) ─────
         let parsed = match parse_submission(tx) {
             Ok(parsed) => parsed,
             Err(reject) => {
                 tracing::info!(reason = %reject.reason(), "submit rejected at Phase A");
-                return Ok(reject.verdict());
+                return Stage::Judged(reject.verdict());
             }
         };
         // ── The debit arm's possession pre-gate (§8.7.1.1 UB0) ──────────
@@ -352,15 +367,22 @@ impl SubmitEngine {
                     reason = %reject.reason(),
                     "submit rejected: release bond-post slot failed the possession pre-gate"
                 );
-                return Ok(Verdict::Rejected {
+                return Stage::Judged(Verdict::Rejected {
                     cause: reject.into(),
                 });
             }
         }
         clock.admitted = Some(clock.elapsed());
+        // ── One pending offer per txid ──────────────────────────────────
+        // These bytes already wait their turn at the pool: this offer would
+        // add nothing. Only a caller holding the whole transaction can ask,
+        // so the answer tells no one where it came from.
+        if self.pending.holds(&parsed.txid) {
+            return Stage::Judged(Verdict::Queued);
+        }
         // ── One offer at the pool's owner ──────────────────────────────
-        let (done, wait) = mpsc::channel();
-        let (txid, blob) = (parsed.txid, parsed.blob.clone());
+        let (done, wait) = oneshot::channel();
+        let (queued, told) = oneshot::channel();
         let offered = parsed.tx.clone();
         door.offer(
             offered,
@@ -370,17 +392,108 @@ impl SubmitEngine {
                 caller,
                 origins: self.origins.clone(),
                 baseline: None,
+                nudge: self.nudge.clone(),
+                pending: Arc::clone(&self.pending),
+                mark: None,
+                queued: Some(queued),
                 done,
             }),
         );
-        let (verdict, admitted) = wait.recv().map_err(|_| EngineFault::PoolStopped)?;
-        clock.answered = Some(clock.elapsed());
-        if admitted {
-            if let Some(nudge) = &self.nudge {
-                nudge(&txid, &blob);
-            }
+        Stage::AtPool { wait, told }
+    }
+}
+
+/// A submission the engine has done its work on: judged at Phase A, or
+/// offered at the pool and not answered yet.
+#[must_use = "the verdict is in `answered`"]
+pub struct Offered {
+    stage: Stage,
+    clock: SubmitClock,
+    bytes: usize,
+}
+
+enum Stage {
+    /// Refused before the pool.
+    Judged(Verdict),
+    /// The client key was removed before the offer was sent.
+    Closed,
+    /// The pool has the offer.
+    AtPool {
+        wait: oneshot::Receiver<Result<Verdict, NoVerdict>>,
+        /// Fires when the pool could not judge it at once.
+        told: oneshot::Receiver<()>,
+    },
+}
+
+impl Offered {
+    /// The client key's door is gone: the offer was not sent.
+    pub(crate) fn key_removed(bytes: usize) -> Self {
+        Self {
+            stage: Stage::Closed,
+            clock: SubmitClock::start(),
+            bytes,
         }
-        verdict
+    }
+
+    /// The verdict, once the pool has answered, or `queued` once the pool
+    /// has said it cannot judge the offer at once. It waits only while the
+    /// offer is being judged: the parse at the owner, and the proofs when
+    /// a worker was free for them. It is a future, and the wait holds no
+    /// thread.
+    ///
+    /// `Ok(verdict)` is the atomic wire verdict; `Err` is the refusal of
+    /// the call, never a verdict.
+    ///
+    /// # Errors
+    ///
+    /// [`NoVerdict`].
+    pub async fn answered(self) -> Result<Verdict, NoVerdict> {
+        let Self {
+            stage,
+            mut clock,
+            bytes,
+        } = self;
+        let answer = match stage {
+            Stage::Judged(verdict) => Ok(verdict),
+            Stage::Closed => Err(EngineFault::PoolFault.into()),
+            Stage::AtPool { mut wait, mut told } => {
+                // The verdict first: one given as the pool also said the
+                // offer waits is the answer. A `told` whose sender went
+                // without a word (the reply was answered) does not count.
+                let answer = tokio::select! {
+                    biased;
+                    verdict = &mut wait => verdict.unwrap_or(Err(EngineFault::PoolStopped.into())),
+                    Ok(()) = &mut told => Ok(Verdict::Queued),
+                };
+                clock.answered = Some(clock.elapsed());
+                answer
+            }
+        };
+        let total_ms = clock.elapsed().as_millis();
+        match &answer {
+            Ok(verdict) => tracing::info!(
+                verdict = verdict_name(verdict),
+                cause = cause_name(verdict),
+                bytes,
+                total_ms,
+                phases = %clock,
+                "submit answered"
+            ),
+            Err(NoVerdict::TooManyPending) => tracing::info!(
+                bytes,
+                total_ms,
+                phases = %clock,
+                "submit refused: the caller's waiting offers fill its share of the pool"
+            ),
+            Err(NoVerdict::Fault(fault)) => tracing::warn!(
+                %fault,
+                bytes,
+                total_ms,
+                phases = %clock,
+                "submit faulted"
+            ),
+        }
+        answer
     }
 }
 
@@ -394,6 +507,7 @@ fn rejected(cause: Rejection) -> Verdict {
 ///
 /// # Errors
 ///
+/// [`NoVerdict::TooManyPending`] for an offer past its source's bound.
 /// [`EngineFault`] for an answer that is not a judgement, a fact that could
 /// not be read, or a refusal no fact explains.
 pub fn classify(
@@ -402,7 +516,7 @@ pub fn classify(
     baseline: Option<&SubmitFacts>,
     fresh: Option<&SubmitFacts>,
     caller: SubmitCaller,
-) -> (Result<Verdict, EngineFault>, bool) {
+) -> (Result<Verdict, NoVerdict>, bool) {
     let verdict = match answer {
         Answer::Settled(Admission::Admitted { .. }) => return (Ok(Verdict::Accepted), true),
         Answer::Settled(Admission::PoolFull) => Ok(rejected(Rejection::FeeTooLow)),
@@ -439,10 +553,16 @@ pub fn classify(
         Answer::Settled(Admission::Refused(judged)) => fresh
             .ok_or(EngineFault::FactsUnread)
             .and_then(|fresh| refused(parsed, judged, baseline, fresh, caller)),
-        Answer::Ignored => Err(EngineFault::PastBound),
+        // Past the source's bound: its waiting offers hold its share.
+        Answer::Ignored => return (Err(NoVerdict::TooManyPending), false),
+        // Its reference left the window while it waited: the door's own
+        // CEN-I11 refusal, named as that is, whatever moved first.
+        Answer::AgedOut => fresh.ok_or(EngineFault::FactsUnread).map(|fresh| {
+            moved(parsed, baseline, fresh, caller).unwrap_or_else(|| rejected(Rejection::StaleRoot))
+        }),
         Answer::Dropped | Answer::Fault => Err(EngineFault::PoolFault),
     };
-    (verdict, false)
+    (verdict.map_err(NoVerdict::Fault), false)
 }
 
 /// The proof rows: a proof the door could not verify.

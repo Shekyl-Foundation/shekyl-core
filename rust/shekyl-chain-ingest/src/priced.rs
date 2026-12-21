@@ -20,15 +20,88 @@
 //! the two weigh the same at one fee, and [`assert_priced`] holds the
 //! seeded build to it.
 
-use shekyl_wire::Transaction;
+//!
+//! A claim pays its fee from its mint and writes the rest as a public
+//! amount, so its fee moves its weight twice. It is priced by the wallet's
+//! rule for one (`shekyl_tx_weight::converge_claim_fee_by`).
+
+use shekyl_wire::varint::varint_len;
+use shekyl_wire::{Input, Transaction};
 
 /// The fee a sizing build is built at. Any fee would do: it reaches the
-/// weight only through its varint, which [`fee_at`] accounts for.
+/// weight only through its varint and, on a claim, through the public
+/// amount's, and [`fee_at`] accounts for both.
 pub const SIZING_FEE: u64 = 0;
 
-/// The fee a transaction shaped as `sized` pays at `rate` per weight:
-/// the lattice price of its weight at that fee (`sized` was built at its
-/// own fee, which reaches the weight only through its varint).
+/// What a sizing build says of every build of its shape.
+struct Sized {
+    weight: u64,
+    fee: u64,
+    /// The mint of a claim: its public amount and its fee. `None` for a
+    /// transaction with no emission input.
+    mint: Option<u64>,
+}
+
+impl Sized {
+    fn of(tx: &Transaction) -> Self {
+        let fee = carried_fee(tx);
+        let claims = tx
+            .prefix
+            .inputs
+            .iter()
+            .any(|input| matches!(input, Input::ArchivalRewardEmission { .. }));
+        // A confidential output's prefix amount is zero, so the sum is the
+        // claim's one public amount.
+        let mint = claims.then(|| {
+            tx.prefix
+                .outputs
+                .iter()
+                .try_fold(fee, |sum, output| sum.checked_add(output.amount))
+                .expect("a claim's mint fits u64")
+        });
+        Self {
+            weight: u64::try_from(tx.weight()).expect("a weight fits u64"),
+            fee,
+            mint,
+        }
+    }
+
+    /// The weight of a build paying `fee` whose public amount, if it has one,
+    /// is written in `loud_width` bytes.
+    fn weight_at(&self, fee: u64, loud_width: usize) -> Option<u64> {
+        let weight = shekyl_tx_weight::weight_at_fee(self.weight, self.fee, fee)?;
+        let Some(mint) = self.mint else {
+            return Some(weight);
+        };
+        let measured = u64::try_from(varint_len(mint - self.fee)).ok()?;
+        weight
+            .checked_sub(measured)?
+            .checked_add(u64::try_from(loud_width).ok()?)
+    }
+
+    /// The weight of the build that pays `fee`.
+    fn weight_paying(&self, fee: u64) -> Option<u64> {
+        let public = self.mint.map_or(0, |mint| mint.saturating_sub(fee));
+        self.weight_at(fee, varint_len(public))
+    }
+
+    fn fee_at(&self, rate: u64) -> u64 {
+        let price = |weight| shekyl_economics::quantized_fee(weight, rate);
+        match self.mint {
+            Some(mint) => shekyl_tx_weight::converge_claim_fee_by(
+                mint,
+                |fee, loud_width| self.weight_at(fee, loud_width),
+                price,
+            ),
+            None => shekyl_tx_weight::converge_fee_by(|fee| self.weight_paying(fee), 0, price),
+        }
+        .expect("a forged transaction's fee is priceable")
+    }
+}
+
+/// The fee a transaction shaped as `sized` pays at `rate` per weight: the
+/// lattice price of its weight at that fee, and for a claim whose public
+/// amount no such fee fits, the least fee that covers it (module docs).
 ///
 /// # Panics
 ///
@@ -36,14 +109,7 @@ pub const SIZING_FEE: u64 = 0;
 /// forged transaction weighs that much at any rate a chain serves.
 #[must_use]
 pub fn fee_at(sized: &Transaction, rate: u64) -> u64 {
-    let measured = u64::try_from(sized.weight()).expect("a weight fits u64");
-    let measured_fee = carried_fee(sized);
-    shekyl_tx_weight::converge_fee_by(
-        |fee| shekyl_tx_weight::weight_at_fee(measured, measured_fee, fee),
-        0,
-        |weight| shekyl_economics::quantized_fee(weight, rate),
-    )
-    .expect("a forged transaction's fee is priceable")
+    Sized::of(sized).fee_at(rate)
 }
 
 /// The fee field of a transaction the forge built. A sizing build and the
@@ -61,8 +127,8 @@ fn carried_fee(tx: &Transaction) -> u64 {
 /// If either does not hold: the seeded build's shape is not the sizing
 /// build's, so its fee was priced for another weight.
 pub fn assert_priced(built: &Transaction, sized: &Transaction, rate: u64) {
-    let fee = fee_at(sized, rate);
-    let measured = u64::try_from(sized.weight()).expect("a weight fits u64");
+    let sized = Sized::of(sized);
+    let fee = sized.fee_at(rate);
     assert_eq!(
         built.fee(),
         Some(fee),
@@ -70,7 +136,11 @@ pub fn assert_priced(built: &Transaction, sized: &Transaction, rate: u64) {
     );
     assert_eq!(
         u64::try_from(built.weight()).ok(),
-        shekyl_tx_weight::weight_at_fee(measured, carried_fee(sized), fee),
+        sized.weight_paying(fee),
         "the listed transaction weighs what its sizing build weighs at its fee"
     );
 }
+
+#[cfg(test)]
+#[path = "priced_tests.rs"]
+mod tests;

@@ -29,11 +29,13 @@ use shekyl_types::{BlockCount, ChainCount, PSlot, TxHash};
 
 use super::*;
 use crate::engine::bond_plan::{canonical_reference, PlanAttempt};
-use crate::engine::transaction_submitter::BroadcastKind;
-use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait};
-use shekyl_engine_state::PendingPostBlock;
+use crate::engine::transaction_submitter::{
+    BroadcastKind, BroadcastSubmitError, SubmitSuccess, SubmitterError,
+};
+use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding, PlanWait, TerminalCause};
+use shekyl_engine_state::{PendingBondPost, PendingPostBlock};
 
-/// One scripted submit verdict (the `BondBroadcast` return shape).
+/// One scripted submit verdict (the `SealedBroadcast` return shape).
 type Verdict = Result<SubmitSuccess, BroadcastSubmitError>;
 /// The driver under test: in-memory seal store + scripted broadcast +
 /// scripted signer.
@@ -95,7 +97,7 @@ impl PendingSealStore for std::sync::Arc<MemStore> {
     }
 }
 
-/// Scripted [`BondBroadcast`]: pops the next verdict per call and records
+/// Scripted [`SealedBroadcast`]: pops the next verdict per call and records
 /// every `(persona, bytes)` it was handed.
 #[derive(Default)]
 struct ScriptedBroadcast {
@@ -116,7 +118,7 @@ impl ScriptedBroadcast {
     }
 }
 
-impl BondBroadcast for std::sync::Arc<ScriptedBroadcast> {
+impl SealedBroadcast for std::sync::Arc<ScriptedBroadcast> {
     async fn submit_bound(
         &self,
         handoff: crate::engine::transaction_submitter::BoundForSend,
@@ -469,6 +471,13 @@ fn accepted() -> Verdict {
     })
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn queued() -> Verdict {
+    Ok(SubmitSuccess::Queued {
+        hash: TxHash::from_bytes([1u8; 32]),
+    })
+}
+
 fn ambiguous() -> Verdict {
     Err(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
         kind: crate::engine::error::AmbiguousErrorKind::DaemonTimeout,
@@ -715,6 +724,39 @@ async fn resubmit_sends_identical_bytes_and_bumps_attempts() {
     );
 }
 
+/// A queued post is not held: this driver is its only sender, and the
+/// daemon drops a queued offer with its connection or its stop. The next
+/// tick offers the same bytes, and the verdict that answers it is handled as
+/// a first answer is: an accept holds the post, a refusal records its cause.
+/// Red edit: hold the post on `Queued`, as on a broadcast.
+#[tokio::test]
+async fn a_queued_post_is_offered_again_until_it_is_judged() {
+    let refused = || {
+        Err(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: crate::engine::error::TerminalErrorKind::DoubleSpend,
+            },
+        ))
+    };
+    for (judged, cause) in [
+        (accepted(), None),
+        (refused(), Some(TerminalCause::DoubleSpend)),
+    ] {
+        let (mut driver, store, broadcast) =
+            driver_with_posts(vec![post(1, 100, 0, &[7])], vec![queued(), judged]);
+
+        tick(&mut driver, 100).await;
+        tick(&mut driver, 101).await;
+        let sent = broadcast.sent();
+        assert_eq!(sent.len(), 2, "a queued post is offered again");
+        assert_eq!(sent[0], sent[1], "with the same bytes");
+        assert_eq!(sealed_block(&store).posts()[0].terminal, cause);
+
+        tick(&mut driver, 102).await;
+        assert_eq!(broadcast.sent().len(), 2, "and not once it is judged");
+    }
+}
+
 /// A success-equivalent hold is session-scoped by design: a restarted
 /// driver re-probes once with the same bytes (safe by P-2), then holds
 /// again — the watchdog's probe discipline.
@@ -808,7 +850,7 @@ fn driver_with_reservations() -> (TestDriver, std::sync::Arc<MemStore>) {
             PendingEmissionClaim {
                 persona: persona(1),
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -990,7 +1032,7 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
             PendingEmissionClaim {
                 persona: p,
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -1121,7 +1163,7 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
             PendingEmissionClaim {
                 persona: p,
                 tx_bytes: vec![0xCD; 8],
-                fee_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
+                spent_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(11)],
                 state: PendingPostState::Pending,
                 reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
                 terminal: None,
@@ -1340,11 +1382,11 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     // fails loudly with instructions instead of quietly widening the scan.
     //
     // The fifth column is how the seam takes its seal basis: directly
-    // through `load_seal_basis`, or through `sweep_bond_funding`, the one
-    // stake's sweep, whose own use of it is asserted below. The stake's one
-    // writer of a reservation is the due block, which replaces the plan with
-    // its signed post (`sign_plan`, which rechecks the generation and every
-    // other record's reservation itself): a plan is recorded with no input
+    // through `load_seal_basis`, or through `bond_funding_at`, the post's
+    // funding read, which takes it there. The stake's one writer of a
+    // reservation is the due block, which replaces the plan with its signed
+    // post (`sign_plan`, which rechecks the generation and every other
+    // record's reservation itself): a plan is recorded with no input
     // reserved.
     const TESTS_MARKER: &str = "\n#[cfg(test)]\nmod tests {";
     for (name, src, seal, inline_tests, basis) in [
@@ -1367,7 +1409,7 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
             include_str!("../bond_due.rs"),
             ".sign_plan(",
             false,
-            "sweep_bond_funding(",
+            "bond_funding_at(",
         ),
         (
             "release_dispatch.rs",
@@ -1988,3 +2030,6 @@ async fn a_post_whose_mark_is_unconfirmed_is_not_sent() {
 
 #[path = "plan_dispatch_tests.rs"]
 mod plan_dispatch;
+
+#[path = "offer_tests.rs"]
+mod offer_tests;

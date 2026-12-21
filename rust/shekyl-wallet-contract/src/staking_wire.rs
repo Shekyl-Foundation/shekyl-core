@@ -65,7 +65,7 @@ pub enum StakingRecordState {
     /// Saved, not yet sent: a planned stake, or a sealed post. While it is
     /// due and cannot be sent, the record's reason says why.
     Pending,
-    /// Sent and still able to land.
+    /// Offered to the node and still able to land.
     Dispatched,
     /// A node refused it and its end date has not passed.
     Refused,

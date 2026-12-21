@@ -130,9 +130,7 @@ use shekyl_chain_ingest::{ChainRules, Metrics, ProductionPow, SubstrateFault};
 pub use shekyl_chain_ingest::{ChainTip, TipChanged};
 use shekyl_chain_rules::{AdmissionPolicy, CappedEpoch, GenesisPin, RuleSet};
 use shekyl_chain_store::apply_policy::ApplyPolicy;
-use shekyl_chain_store::store::{
-    ChainStore, CutShort, Horizons, OpenProgress, OpenStep, SnapshotView,
-};
+use shekyl_chain_store::store::{ChainStore, Horizons, OpenProgress, OpenStep, SnapshotView};
 use shekyl_chain_sync::{Requesting, SyncState};
 use shekyl_daemon_config::sections::{DaemonConfig, Dev};
 use shekyl_daemon_rpc::handles::Handles;
@@ -336,10 +334,9 @@ impl Node {
     /// opened would leave that other one changed. [`open`](Self::open) runs
     /// this first. A daemon runs it before anything of its own is written
     /// (its network marker, its RPC channel), so a start a store refuses on
-    /// its file writes nothing. A file the engine must repair first, an
-    /// unfinished initialization and the older chain layout the pre-genesis
-    /// wipe replaces are not refusals: only their open can act on them, and
-    /// it writes.
+    /// its file writes nothing. A file the engine must repair first and the
+    /// older chain layout the pre-genesis wipe replaces are not refusals:
+    /// only their open can act on them, and it writes.
     ///
     /// # Errors
     ///
@@ -372,7 +369,7 @@ impl Node {
             &store_path,
             horizons,
             &genesis,
-            &store_progress(Arc::clone(&args.progress)),
+            &store_progress(store_path.clone(), Arc::clone(&args.progress)),
         )?);
         tracing::info!("{}", store_durability_line());
         let parallelism = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
@@ -940,16 +937,21 @@ fn abandon_open(runtime: shekyl_runtime::Pool, unwind: OpenUnwind) {
     runtime.shutdown(RUNTIME_SHUTDOWN);
 }
 
-/// The chain store's open progress: a repair's marks are logged, and every
-/// step is handed to `progress` ([`OpenArgs::progress`]).
-fn store_progress(progress: Arc<dyn Fn() + Send + Sync>) -> OpenProgress {
+/// The open progress of the chain store at `path`: a repair's marks and a
+/// creation not confirmed durable are logged, and every step is handed to
+/// `progress` ([`OpenArgs::progress`]).
+fn store_progress(path: std::path::PathBuf, progress: Arc<dyn Fn() + Send + Sync>) -> OpenProgress {
     OpenProgress::to(move |step| {
-        if let OpenStep::Repair { done } = step {
-            tracing::warn!(
+        match step {
+            OpenStep::Repair { done } => tracing::warn!(
                 "the chain file was not closed by the last stop; repairing it, which reads the \
                  whole file: {:.0}% done",
                 done * 100.0
-            );
+            ),
+            OpenStep::CreateUnconfirmed(why) => {
+                shekyl_daemon_rpc::channel::files::warn_unconfirmed(&path, &why);
+            }
+            OpenStep::Io => {}
         }
         progress();
     })
@@ -963,10 +965,7 @@ fn open_chain(
 ) -> Result<ChainStore, OpenError> {
     let refused =
         match ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis, progress) {
-            Ok((store, cut)) => {
-                log_chain_cut(cut);
-                return Ok(store);
-            }
+            Ok(store) => return Ok(store),
             Err(error) => error,
         };
     match chain_refusal(refused) {
@@ -982,10 +981,13 @@ fn open_chain(
                 "the chain file's layout is older than this release's layout; removing it and opening a fresh store"
             );
             std::fs::remove_file(path).map_err(OpenError::Wipe)?;
-            let (store, cut) =
-                ChainStore::with_genesis(path, ApplyPolicy::Full, horizons, genesis, progress)?;
-            log_chain_cut(cut);
-            Ok(store)
+            Ok(ChainStore::with_genesis(
+                path,
+                ApplyPolicy::Full,
+                horizons,
+                genesis,
+                progress,
+            )?)
         }
     }
 }
@@ -1066,23 +1068,6 @@ impl StoreSites {
                 .map_err(OpenError::Directory)?;
         }
         Ok(())
-    }
-}
-
-/// The chain file's creation log: a seal finished in place, or an
-/// initialization moved aside.
-fn log_chain_cut(cut: Option<CutShort>) {
-    match cut {
-        Some(CutShort::Unsealed) => tracing::info!(
-            "the chain file's creation was cut short (a power loss on an earlier start); \
-             it was finished empty"
-        ),
-        Some(CutShort::Uninitialized { to }) => tracing::warn!(
-            moved_to = %to.display(),
-            "the chain file was a creation cut short before the engine finished it (a power \
-             loss on an earlier start); it was moved aside and a fresh store created"
-        ),
-        None => {}
     }
 }
 

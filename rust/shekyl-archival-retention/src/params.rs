@@ -26,8 +26,8 @@
 
 use crate::bond_floor::{
     ARCHIVAL_BOND_FLOOR_ATOMIC, ARCHIVAL_REORG_DEPTH_BLOCKS, ARCHIVAL_REWARD_AGE_WEIGHT_MILLI,
-    BOND_DURATION_AGE_SCALE, BOND_DURATION_BASE_EPOCHS, MAX_CLAIM_AGE_W, RELEASE_COOLDOWN_EPOCHS,
-    SETTLEMENT_EPOCH_BLOCKS,
+    ARCHIVAL_TREE_BOND_ATOMIC, BOND_DURATION_AGE_SCALE, BOND_DURATION_BASE_EPOCHS, MAX_CLAIM_AGE_W,
+    RELEASE_COOLDOWN_EPOCHS, SETTLEMENT_EPOCH_BLOCKS,
 };
 use crate::constants::{
     SLASH_GRACE_EPOCHS, W2_EPOCH_DIVISOR, W2_MAX_DEFENSIBLE_BLOCKS, W2_MIN_DEFENSIBLE_BLOCKS,
@@ -54,10 +54,15 @@ use shekyl_types::archival::SettlementEpochBlocks;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "ArchivalParamsWire")]
 pub struct ArchivalParams {
-    /// One bond rung, atomic units (gate-4 §3.2): the per-shard bond floor,
-    /// the whole floor of a `CompleteTree` holding, and the cover draw's
-    /// exclusive bound. `archival_bond_floor_atomic`.
+    /// One bond rung, atomic units (gate-4 §3.2): the per-shard bond floor
+    /// of a market holding, and the cover draw's exclusive bound.
+    /// `archival_bond_floor_atomic`.
     pub bond_floor_atomic: u64,
+    /// The whole bond of a `CompleteTree` holding, atomic units, whatever
+    /// the number of shards (ABS-D1): what a tree posts, what its demotion
+    /// burns, and the per-member lock bounding the support roster.
+    /// `archival_tree_bond_atomic`.
+    pub tree_bond_atomic: u64,
     /// Blocks per settlement epoch. `settlement_epoch_blocks`.
     pub settlement_epoch_blocks: u64,
     /// The claim window `W`, in settlement epochs: an emission may claim an
@@ -185,15 +190,26 @@ pub enum ArchivalParamsError {
     /// A bond floor below 2 has no cover strictly inside one rung.
     #[error("bond floor {0} is below 2 atomic units")]
     BondFloorBelowTwo(u64),
-    /// At the most pairs and support members bonds can lock under this
-    /// floor, `u64::MAX ÷ floor` each, the section byte bound would pass
+    /// A tree bond below 2 lets the support roster's bondable maximum reach
+    /// `u64::MAX`, so a running total of trees plus one block's could
+    /// overflow.
+    #[error("complete-tree bond {0} is below 2 atomic units")]
+    TreeBondBelowTwo(u64),
+    /// At the most pairs bonds can lock under the floor (`u64::MAX ÷ floor`)
+    /// and the most support members under the tree bond
+    /// (`u64::MAX ÷ tree bond`), the section byte bound would pass
     /// [`crate::SECTION_BYTES_MAX`] at one block an epoch: the caps built on
     /// it would need a refusal for counts a chain under this set can hold
     /// (`SO-D12u`, [`crate::section_byte_bound`]).
     #[error(
-        "bond floor {0} lets the section byte bound pass SECTION_BYTES_MAX at the bondable maximum"
+        "bond floor {floor} and tree bond {tree_bond} let the section byte bound pass SECTION_BYTES_MAX at the bondable maximum"
     )]
-    SectionBoundTooLarge(u64),
+    SectionBoundTooLarge {
+        /// The set's per-shard floor.
+        floor: u64,
+        /// The set's complete-tree bond.
+        tree_bond: u64,
+    },
 }
 
 /// [`ArchivalParams`]' serde wire: the same fields, converted through
@@ -203,6 +219,7 @@ pub enum ArchivalParamsError {
 #[serde(rename = "ArchivalParams", deny_unknown_fields)]
 struct ArchivalParamsWire {
     bond_floor_atomic: u64,
+    tree_bond_atomic: u64,
     settlement_epoch_blocks: u64,
     max_claim_age_w: u64,
     reward_age_weight_milli: u64,
@@ -223,6 +240,7 @@ impl TryFrom<ArchivalParamsWire> for ArchivalParams {
     fn try_from(w: ArchivalParamsWire) -> Result<Self, Self::Error> {
         let params = Self {
             bond_floor_atomic: w.bond_floor_atomic,
+            tree_bond_atomic: w.tree_bond_atomic,
             settlement_epoch_blocks: w.settlement_epoch_blocks,
             max_claim_age_w: w.max_claim_age_w,
             reward_age_weight_milli: w.reward_age_weight_milli,
@@ -248,6 +266,7 @@ impl ArchivalParams {
     /// Production reads it through [`archival_params`].
     pub const SHIPPED: Self = Self {
         bond_floor_atomic: ARCHIVAL_BOND_FLOOR_ATOMIC,
+        tree_bond_atomic: ARCHIVAL_TREE_BOND_ATOMIC,
         settlement_epoch_blocks: SETTLEMENT_EPOCH_BLOCKS,
         max_claim_age_w: MAX_CLAIM_AGE_W,
         reward_age_weight_milli: ARCHIVAL_REWARD_AGE_WEIGHT_MILLI,
@@ -385,12 +404,16 @@ impl ArchivalParams {
                 self.bond_floor_atomic,
             ));
         }
-        // After the floor, the cap multiple and the section multiple are
+        if self.tree_bond_atomic < 2 {
+            return Err(ArchivalParamsError::TreeBondBelowTwo(self.tree_bond_atomic));
+        }
+        // After both bonds, the cap multiple and the section multiple are
         // checked: the bound's terms are then far inside `u128`.
         if !crate::section_bytes::fits_at_bondable_max(self) {
-            return Err(ArchivalParamsError::SectionBoundTooLarge(
-                self.bond_floor_atomic,
-            ));
+            return Err(ArchivalParamsError::SectionBoundTooLarge {
+                floor: self.bond_floor_atomic,
+                tree_bond: self.tree_bond_atomic,
+            });
         }
         Ok(())
     }
@@ -461,14 +484,22 @@ impl ValidArchivalParams {
         &self.0
     }
 
-    /// The most drawable pairs, and the most support members, a chain
-    /// under this set can hold: `u64::MAX ÷ bond_floor_atomic`. Every pair
-    /// locks at least the floor for its shard, every complete tree at least
-    /// one floor, and every amount is a `u64`.
+    /// The most drawable pairs a chain under this set can hold:
+    /// `u64::MAX ÷ bond_floor_atomic`. Every pair locks at least the floor
+    /// for its shard, and every amount is a `u64`.
     #[must_use]
-    pub const fn bondable_max(&self) -> u64 {
+    pub const fn pairs_max(&self) -> u64 {
         // `validate` refuses a floor below 2.
         u64::MAX / self.0.bond_floor_atomic
+    }
+
+    /// The most support members a chain under this set can hold:
+    /// `u64::MAX ÷ tree_bond_atomic`. Every complete tree locks the tree
+    /// bond, and every amount is a `u64`.
+    #[must_use]
+    pub const fn support_max(&self) -> u64 {
+        // `validate` refuses a tree bond below 2.
+        u64::MAX / self.0.tree_bond_atomic
     }
 }
 
@@ -499,6 +530,13 @@ mod tests {
     #[test]
     fn the_shipped_bond_floor_is_the_gate4_pin() {
         assert_eq!(ArchivalParams::SHIPPED.bond_floor_atomic, 750_000_000);
+    }
+
+    /// ABS-D1: the complete tree posts 100 SKL, apart from the market
+    /// floor.
+    #[test]
+    fn the_shipped_tree_bond_is_the_abs_d1_amount() {
+        assert_eq!(ArchivalParams::SHIPPED.tree_bond_atomic, 100_000_000_000);
     }
 
     /// The Round-1 provisional failure window (ARCHIVAL_FAILURE_CONFIRMATION_PIN.md
@@ -639,6 +677,10 @@ mod tests {
             with(|p| p.bond_floor_atomic = 1),
             Err(ArchivalParamsError::BondFloorBelowTwo(1))
         );
+        assert_eq!(
+            with(|p| p.tree_bond_atomic = 1),
+            Err(ArchivalParamsError::TreeBondBelowTwo(1))
+        );
         // The band's edges are inside it.
         assert_eq!(with(|p| p.settlement_epoch_blocks = 4_000), Ok(()));
         assert_eq!(with(|p| p.settlement_epoch_blocks = 10_000), Ok(()));
@@ -710,6 +752,24 @@ mod tests {
         assert_eq!(
             bond_floor_of(HoldingsKind::ShardSetCompact, 3, &floor),
             3_000_000_000
+        );
+        // The market floor does not move the tree, and the tree bond does
+        // not move the market.
+        assert_eq!(
+            bond_floor_of(HoldingsKind::CompleteTree, 0, &floor),
+            bond_floor_of(HoldingsKind::CompleteTree, 0, &shipped)
+        );
+        let tree = ArchivalParams {
+            tree_bond_atomic: 7_000_000_000,
+            ..shipped
+        };
+        assert_eq!(
+            bond_floor_of(HoldingsKind::CompleteTree, 0, &tree),
+            7_000_000_000
+        );
+        assert_eq!(
+            bond_floor_of(HoldingsKind::ShardSetCompact, 3, &tree),
+            2_250_000_000
         );
 
         let window = ArchivalParams {

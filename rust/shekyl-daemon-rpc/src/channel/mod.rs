@@ -26,6 +26,7 @@ pub mod files;
 pub mod listener;
 mod message;
 pub mod rendezvous;
+mod repeats;
 pub mod sessions;
 pub mod store;
 
@@ -156,6 +157,8 @@ pub struct Channel {
     pub(crate) store: Store,
     pub(crate) sessions: Arc<Sessions>,
     pub(crate) budget: HandshakeBudget,
+    /// What the listener has logged lately about handshakes.
+    repeats: repeats::Repeats,
     /// Where a service publishes its rendezvous record, when it listens.
     pub(crate) service_rendezvous: Option<shekyl_rpc_rendezvous::ServiceRecordAt>,
     /// Where a service binds its presence socket (RT-W14 §3.1); `None`
@@ -239,6 +242,7 @@ impl Channel {
             store,
             sessions: Arc::new(Sessions::default()),
             budget: HandshakeBudget::new(Instant::now()),
+            repeats: repeats::Repeats::default(),
             service_rendezvous: service_record_at(setup),
             #[cfg(unix)]
             service_presence: service_presence_path(setup),
@@ -358,7 +362,8 @@ impl Channel {
     }
 
     /// `rpc_client_remove`: revoke an enrollment within the caller's grant,
-    /// and close every session the fingerprint holds (§5).
+    /// close every session the fingerprint holds (§5), and give up its
+    /// place at the pool with what it has queued there.
     ///
     /// # Errors
     ///
@@ -373,6 +378,7 @@ impl Channel {
             within_caller(caller, held.ceiling)?;
             self.store.remove(&fingerprint).map_err(store_fault)?;
             changing.close(&fingerprint);
+            crate::submit::forget_client(&fingerprint);
             Ok(())
         })
     }

@@ -126,7 +126,7 @@
 use std::time::{Duration, Instant};
 
 use shekyl_archival_retention::settlement_select::issued_draw_term;
-use shekyl_archival_retention::{ARCHIVAL_BOND_FLOOR_ATOMIC, FAILURE_WINDOW_M, FAILURE_WINDOW_N};
+use shekyl_archival_retention::{ARCHIVAL_TREE_BOND_ATOMIC, FAILURE_WINDOW_M, FAILURE_WINDOW_N};
 use shekyl_chain_rules::{CappedEpoch, Corrupt, RuleSet, SettlementCheck, SlashLogFloor};
 use shekyl_crypto_hash::keccak256;
 use shekyl_harness_spender::Persona;
@@ -612,7 +612,7 @@ impl SlashedChain {
             Some(slashing_epoch),
             "the watermark is the slashing epoch"
         );
-        let floor = AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC);
+        let bond = AtomicUnits::from_raw(ARCHIVAL_TREE_BOND_ATOMIC);
         let mut burned = self.prefix_burned;
         for p in ids_in_table_order(self.personas) {
             let record = snap
@@ -623,7 +623,7 @@ impl SlashedChain {
             assert_eq!(
                 record.bonded_total,
                 AtomicUnits::ZERO,
-                "one floor left the bond"
+                "the whole bond burned"
             );
             assert!(
                 snap.slash_applied(&p, ShardId::from_raw(0), slashing_epoch, EpochFloor::NONE)
@@ -645,7 +645,7 @@ impl SlashedChain {
                 "the open bad interval [M, ∞) was appended: {:?}",
                 record.bad_intervals
             );
-            burned = burned.checked_add(floor).expect("fits");
+            burned = burned.checked_add(bond).expect("fits");
         }
         assert_eq!(
             snap.total_burned().expect("read"),

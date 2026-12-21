@@ -42,6 +42,8 @@ pub(crate) struct Under {
     pub(crate) rules: ChainRules,
     pub(crate) network: shekyl_network::NetworkId,
     pub(crate) limits: Option<shekyl_mempool::Limits>,
+    /// What one source may hold waiting, in bytes.
+    pub(crate) source_budget: usize,
     /// The processor budget the owner's workers take their permits from:
     /// the floor device's, unless a test holds permits on its own.
     pub(crate) budget: Budget,
@@ -59,6 +61,7 @@ impl Under {
             rules: RULES,
             network: shekyl_network::HARNESS_NETWORK_ID,
             limits: None,
+            source_budget: 1 << 20,
             budget: floor_budget(),
             workers: proof_workers(FLOOR_PERMITS),
         }
@@ -99,7 +102,7 @@ fn owner_parts(store: &Arc<ChainStore>, wall: UnixSeconds, under: &Under) -> Own
         policy: AdmissionPolicy::GENESIS,
         wall: Arc::new(move || wall),
         events: Arc::new(|_| {}),
-        source_budget: 1 << 20,
+        source_budget: under.source_budget,
         workers: Capacity::new(under.workers).expect("at least two workers"),
         budget: under.budget.clone(),
     }

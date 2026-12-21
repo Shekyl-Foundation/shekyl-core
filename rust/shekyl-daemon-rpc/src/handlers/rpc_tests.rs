@@ -16,11 +16,12 @@ use shekyl_rpc_types::method::{Grant, GrantSet, RpcMethod, UNARMED};
 use shekyl_rpc_types::wire::{self, TABLE};
 use tokio::sync::Semaphore;
 
-use super::{answer, codes};
+use super::{answer, codes, Caller};
 use crate::authority::{codes as grant, Authority};
 use crate::conn_limit::{ConnLimits, ConnTracker};
 use crate::handles::Handles;
 use crate::hash_budget::HashBudget;
+use crate::installed_pool_tests::InstalledPool;
 use crate::options::OptionsAbsent;
 use crate::server::AppState;
 use crate::shard_view::{ShardViewAbsent, ShardViewHandle, TorOff};
@@ -30,6 +31,22 @@ use crate::shard_view::{ShardViewAbsent, ShardViewHandle, TorOff};
 /// the same absence.
 pub(crate) fn state() -> Arc<AppState> {
     state_with(Arc::new(ShardViewAbsent))
+}
+
+/// `state`, its shard fetches and its ingest door held by the test.
+pub(crate) fn state_holding(held: &Arc<crate::hangup_tests::Held>) -> Arc<AppState> {
+    let mut state = Arc::into_inner(state_with(Arc::clone(held) as ShardViewHandle))
+        .expect("the state's one owner");
+    state.handles.door = Arc::clone(held) as crate::handles::DoorHandle;
+    Arc::new(state)
+}
+
+/// `state`, its chain reads the test's.
+pub(crate) fn state_reading(chain: crate::handles::ChainReadHandle) -> Arc<AppState> {
+    let mut state =
+        Arc::into_inner(state_with(Arc::new(ShardViewAbsent))).expect("the state's one owner");
+    state.handles.chain = chain;
+    Arc::new(state)
 }
 
 /// `state`, with the shard view the test names. A node that was not
@@ -57,7 +74,7 @@ fn call(method: &str, params: Value) -> Value {
 /// The reply to `body`, as JSON. Every reply is a result or an error,
 /// never both and never neither: a refusal is never a result.
 async fn reply_to(state: &Arc<AppState>, authority: Authority, body: &[u8]) -> Value {
-    let reply = serde_json::to_value(answer(state, authority, None, false, None, body).await)
+    let reply = serde_json::to_value(answer(state, authority, Caller::default(), body).await)
         .expect("serializes");
     assert_eq!(reply["jsonrpc"], "2.0", "{reply}");
     assert!(
@@ -69,61 +86,6 @@ async fn reply_to(state: &Arc<AppState>, authority: Authority, body: &[u8]) -> V
 
 async fn send(state: &Arc<AppState>, authority: Authority, request: &Value) -> Value {
     reply_to(state, authority, request.to_string().as_bytes()).await
-}
-
-/// A pool owner over an empty chain, installed as the node's open installs
-/// it, so `tx_submit` reaches the engine through dispatch. Dropped, it
-/// clears the installation and stops the owner before its directory goes.
-struct InstalledPool {
-    owner: Option<shekyl_mempool::owner::OwnerThread>,
-    _dir: tempfile::TempDir,
-}
-
-impl InstalledPool {
-    fn start() -> Self {
-        use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
-        use shekyl_chain_store::store::{ChainStore, SnapshotView};
-        use shekyl_mempool::owner::{Capacity, OwnerParts};
-        let dir = tempfile::tempdir().expect("a directory");
-        let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("non-zero");
-        let store =
-            Arc::new(ChainStore::create(dir.path().join("chain.db"), epoch).expect("a store"));
-        let pool = {
-            let snap = store.begin_read().expect("a read");
-            shekyl_mempool::Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID)
-                .expect("an empty pool")
-        };
-        let budget = shekyl_processor_budget::testing::floor_budget();
-        let owner = shekyl_mempool::owner::spawn(OwnerParts {
-            pool,
-            store,
-            rules: Arc::new(|_| RuleSet::GENESIS),
-            policy: AdmissionPolicy::GENESIS,
-            wall: Arc::new(|| shekyl_types::UnixSeconds::from_raw(7_200)),
-            events: Arc::new(|_| {}),
-            source_budget: 1 << 20,
-            workers: Capacity::for_budget(&budget),
-            budget,
-        })
-        .expect("the owner starts");
-        crate::submit::install_production(
-            owner.doors(),
-            crate::submit::SubmitEngine::new(HARNESS_NETWORK_ID, None, None),
-        );
-        Self {
-            owner: Some(owner),
-            _dir: dir,
-        }
-    }
-}
-
-impl Drop for InstalledPool {
-    fn drop(&mut self) {
-        crate::submit::clear_production();
-        if let Some(owner) = self.owner.take() {
-            owner.stop();
-        }
-    }
 }
 
 /// The refusal's JSON-RPC code and dotted diagnostic code, or `None` for a
@@ -145,6 +107,9 @@ fn refusal(reply: &Value) -> Option<(i64, String)> {
 /// call sent with it here carries no owner's-leg mark, which only
 /// enrollment reads.
 const HOST: Authority = Authority::owner(true);
+
+/// A foreign caller. The submit-queue tests enroll this key.
+const CLIENT: [u8; 32] = [1; 32];
 
 /// An enrolled channel key holding `submit` alone: a foreign caller that
 /// may submit, which the view listener no longer is (RT-O33).
@@ -303,9 +268,10 @@ async fn enrollment_is_refused_off_the_owners_leg_and_the_channel() {
         answer(
             &state,
             Authority::owner(false),
-            None,
-            true,
-            None,
+            Caller {
+                owner: true,
+                ..Caller::default()
+            },
             request.to_string().as_bytes(),
         )
         .await,
@@ -602,16 +568,17 @@ async fn one_refusal_per_class_through_dispatch() {
 
     // A verdict is an answer: bytes that are no transaction are `rejected`
     // with `malformed`, in `result`, never an error. The caller is foreign,
-    // so it submits through its connection's own door at the pool.
+    // so it submits through its client key's own place at the pool.
     let _pool = InstalledPool::start();
     let body = call(wire::TxSubmit::NAME, json!({"body": "AAEC"})).to_string();
     let verdict = serde_json::to_value(
         answer(
             &state,
             SUBMITTER,
-            None,
-            false,
-            crate::submit::connection(),
+            Caller {
+                client: crate::submit::client_place(CLIENT),
+                ..Caller::default()
+            },
             body.as_bytes(),
         )
         .await,
@@ -683,3 +650,6 @@ async fn an_unparseable_hash_is_a_params_refusal() {
         "quotes what was sent: {message}"
     );
 }
+
+#[path = "submit_queue_tests.rs"]
+mod submit_queue_tests;

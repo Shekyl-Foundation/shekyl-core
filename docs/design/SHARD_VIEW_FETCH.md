@@ -4,7 +4,8 @@
 `SV-D9` **RULED** (Rick, 2026-10-08, in review of the shard-view plan);
 `SV-D4`…`SV-D8` **PROPOSED** with defaults, built as proposed and reopened on
 review. `SV-D10` **PROPOSED 2026-10-10** (byte-derived texture layer; default
-not now). `SV-D9` is **LIFTED 2026-11-12** (#1344): every node with a Tor
+not now). `SV-D11` **REJECTED 2026-12-21** (one deadline for a whole fetch
+attempt). `SV-D9` is **LIFTED 2026-11-12** (#1344): every node with a Tor
 serves the view through its fetch scheduler; a node with Tor off refuses it.
 Landing order §4: steps 1, 2a, 2b, 3 and 4 **landed** (2026-10-08/09).
 2c's serve read landed 2026-10-10: `StoreShardProvider` over a
@@ -205,16 +206,35 @@ operand CEN-J15 admits a join by. `holders` is how many holders were tried
 and `attempts` how many attempts that took: a redial is another attempt on
 the same holder. `outcomes` is one word for each attempt, in dial order,
 joined by commas: `timeout`, `unreachable`, `cut-short`, `tor-down` (this
-node's own), `missing` (404), `refused` (400), `faulted` (503), `unsigned`,
-`malformed`, `bad-countersignature`, `mismatch` (the body is not the `R_k`
-the chain records). The message says the same in plain words.
+node's own, lost while the fetch ran), `missing` (404), `refused` (400),
+`faulted` (503), `unsigned`, `malformed`, `bad-countersignature`, `mismatch` (the body is not the `R_k` the chain
+records). The message says the same in plain words, each way an attempt
+ended once, with how many it ended.
+
+**This node's own Tor down is no state of the shard** (Rick, 2026-12-20).
+A fetch that finds it down before any dial refuses `shard.tor-down`, with no
+parameters, and no attempt is recorded against a holder: not on the wire,
+not in the attempts' log lines. Tor lost while the fetch runs ends it with
+one `tor-down`, the last outcome of its `shard.unavailable`. Neither goes on
+to another holder, whose dial the same Tor would carry. The client reads it
+two ways, the managed Tor having no address or Tor's address taking no
+connection (`Stall::NoRoute`). A holder the proxy answered for and could not
+reach is `unreachable`. `shard.tor-off` is a node configured to run no Tor.
 
 **Identities stay in the daemon's log (`SF-D12`); outcomes go on the wire.**
-The persona's id, its onion address and the time of an attempt never cross,
+The persona's id, its onion address and an attempt's times never cross,
 because the caller has no use for them: it acts on the state and the
 outcomes, and minimal disclosure keeps the rest in the log.
-The log line for each attempt is written at `info` under the `archival`
-subsystem, and the base level is `warn`, so an operator turns it on with
+Each attempt writes one log line as it ends, the one that serves included:
+the shard, the caller's lane when it is a view or a handoff, the persona, the
+error if it failed, and how long it took in milliseconds. `dial_ms` is the
+proxy and the rendezvous, `head_ms` the request and the answer's head,
+`body_ms` the rest of the answer, and `total_ms` all of it with the receipt's
+check. A step the attempt never reached has no field, and the wait for a
+fetch slot is in none of them. The bundle producer's reads write the same
+line with no lane. An attempt whose caller has gone writes none.
+The line is at `info` under the `archival` subsystem, and the base level is
+`warn`, so an operator turns it on with
 `log-category = { archival = "info" }`, without a restart.
 When a shard has a single holder, the bond records say who that is, so an
 outcome for that shard is an outcome for that persona. That is accepted and
@@ -236,7 +256,8 @@ SUPERSEDED: `shard_fetch` is in the `chain` grant (IG-Q91), so a wallet on
 the view listener reads a closed shard's view. The cost this section kept
 the method restricted for — a call spends an archivist's Tor bandwidth on a
 3 MB body — is bounded instead (IG-Q90, `RPC_CHANNEL.md` §6.3): bounded
-callers share one flight, a cached view and a joined flight are free, a
+callers share one flight, which ends when the last of them has left
+(ruled 2026-12-19), a cached view and a joined flight are free, a
 refused caller is `bound.shard` and is not queued, and the bundle
 producer's reads hold slots no view takes. Built 2026-11-12 (#1344).
 
@@ -351,6 +372,95 @@ rust/shekyl-rpc-types rust/shekyl-wallet-contract rust/shekyl-shard-visual`
 returns a production field or renderer input before this question is
 RULED admit.
 
+### `SV-D11` — REJECTED 2026-12-21: one 240 s deadline for a whole fetch attempt
+
+**The proposal** (#1922, 2026-12-19). An attempt would end 240 s after its
+dial began, with an outcome word of its own, `too-slow`. For the largest shard
+that is a floor of 13.1 KB/s on the holder's rate. Its purpose was a holder
+that drips: any byte restarts the 30 s stall bound, so one byte every 29 s
+holds an attempt for the whole 600 s body bound (`Timeouts::DEFAULT`,
+`rust/shekyl-p-fetch/src/client.rs`).
+
+**Why it is rejected** (Rick).
+
+- **It would cut honest holders the serving end is built for.** #1928 sized
+  serving for a reader at 5,000 B/s, the pace that takes a whole shard to the
+  600 s bound. Through an onion whose Tor was held to 10 KB/s, it measured
+  whole shards served in 412 s and 423 s. A 240 s deadline cuts both.
+- **The 600 s body total already bounds a holder that drips.**
+- **A dripping holder in a view does not take the handoff's slot.** #1935
+  reserves one of the view desk's two slots for a handoff, so the host's own
+  handoff runs beside it. Bounded callers also share one permit between them
+  (`BOUNDED_FLIGHTS`, `rust/shekyl-archival-fetch-sched/src/view.rs`), so a
+  bounded caller's handoff is still refused as busy while a bounded view
+  drips, until that view's fetch ends.
+
+**The measurements,** kept because any later bound starts from them.
+
+*The testnet, 2026-12-20.* One node fetched every closed shard three times,
+restarting between passes: 142 attempts that reached a holder's body. 123
+served. The other 19 were cut by the holder, whose send buffer hid a slow
+reader's progress (#1928). They are counted here at the time the whole shard
+would have taken at their own pace:
+
+| | Attempts | Over 120 s | Over 150 s | Over 180 s | Over 240 s | Over 300 s | Slowest |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Served | 123 | 8 | 5 | 2 | 1 | 0 | 292 s |
+| Cut, at their own pace | 19 | 14 | 8 | 3 | 0 | 0 | 206 s |
+| **Both** | **142** | **22** | **13** | **5** | **1** | **0** | |
+
+The typical fetch took 11 s. The slow ones came together: the first pass had
+21 of the 22 over 120 s. One node's Tor was slow for an hour, across all six
+holders, and the next two passes were not.
+
+*The record behind `W`.* Its five runs fetched a 3,326,976-byte object, larger
+than any shard:
+
+| Run | Finished | Over 90 s | Over 120 s | Over 150 s | Over 180 s | Slowest |
+|---|---:|---:|---:|---:|---:|---:|
+| 2026-09-30, the worst day | 397 | 14 | 6 | 1 | 1 | 196 s |
+| 2026-10-01, proof of work off | 303 | 6 | 2 | 1 | 0 | 152 s |
+| 2026-10-01, proof of work on | 307 | 2 | 1 | 0 | 0 | 130 s |
+| 2026-10-02, floor device serving | 608 | 8 | 4 | 2 | 2 | 210 s |
+| 2026-10-02, its control | 621 | 6 | 1 | 0 | 0 | 147 s |
+| **All** | **2,236** | **36** | **14** | **4** | **3** | |
+
+A 240 s deadline would have cut 1 of the testnet run's 142 and none of the
+record's 2,236.
+
+*Four nodes, 2026-12-20T16:04Z to 2026-12-21T04:35Z.* Two build machines, a
+seed host and a miner host, each running a node of its own at `dev`
+`3d97e39fa3`, fetched every closed shard (0 to 60, 2.89 to 3.11 MB) in thirteen
+passes about an hour apart: 3,307 attempts at six holders, 3,155 served. Of
+those served, 21 took over 60 s, 7 over 120 s and 2 over 240 s: 313 s at
+9.7 KB/s and 336 s at 8.9 KB/s.
+
+| Served attempts | p50 | p90 | p99 | Extreme |
+|---|---|---|---|---|
+| Total time | 10.5 s | 19.2 s | 52.3 s | 335.8 s |
+| Dial | 2.1 s | | 17.8 s | 58.2 s |
+
+| Served attempts | p50 | p10 | p1 | Slowest |
+|---|---|---|---|---|
+| Rate over the body | 409 KB/s | 199 | 73 | 8.9 |
+
+Slowness was the circuit's more than the holder's: five of the six holders each
+served at least one shard below 30 KB/s, and every holder's median was 366 KB/s
+or more. Of the 152 attempts that failed, 103 were one node asking while it was
+behind the chain, 18 were answered 503, 17 were dials that timed out at 60 s,
+ten were truncated bodies and four stalled. Five of the truncated bodies were
+slow, the cut #1928 fixes, which these nodes and holders ran without. The other
+five were quick, and their cause was not looked into.
+
+**Reopening criterion.** Either attempt times from several nodes show that
+honest fetches finish well inside a lower bound, or a holder that drips is seen
+on the testnet. The four-node run does not meet the first: two honest fetches
+took over 300 s. Decided by Rick.
+
+**Falsifier of a silent land.** `rg 'too-slow|TooSlow' rust/shekyl-p-fetch
+rust/shekyl-archival-fetch-sched` returns a production outcome before this
+entry is reopened.
+
 ---
 
 ## 3. What the view does not add
@@ -374,12 +484,13 @@ branch.
 | 2b | the scheduler: `shekyl-archival-fetch-sched` as a real `fetch()` scheduler (holder draw `SF-D10`, `MAX_INFLIGHT = 8`, `SF-D6` outcomes), the view caller folding `SV-D1`/`SV-D4`, the `SV-D5` cache | this round | 2a |
 | 2c | the serve read: `StoreShardProvider` over a `BodyStoreReader` streams the tx-range frame. The writer is `StakeEngine`'s (`WSS-Q1`(a)). Fill (`WSS-Q4`) is not written, so an empty store answers 404 until fill. Erase (`WSS-Q8`) runs when the pin-release gate clears a shard. The reader decrypted (`WSS-Q13` unmet) until 2026-11-02, when the reads moved to the store's owning actor (#1261) | the wallet lane (`WSS-`) | fill `WSS-Q4`, erase `WSS-Q8` |
 | 3 | the method natively in `shekyl-daemon-rpc` (`shard_fetch` since 4.0); C++ deleted (`SV-D3`); `close_height` on the wire — **landed 2026-10-08** over the interim refusing facts (deleted 2026-11-12); the `ViewDesk` adapter in `rust/shekyl-node` — **landed 2026-11-12** (#1344, `SV-D9` lifted) | this round | 2b |
-| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
+| 4 | wallet RPC method (contract registry), CLI and GUI local render, shekyl-web server PNG route — **landed 2026-10-09**: `get_shard_view` SPECIFIED (`wallet_rpc.yaml` 0.11.0; codes `-29534` `SHARD_STILL_OPEN`, `-29535` `SHARD_UNAVAILABLE`, `-29536` `SHARD_VIEW_NOT_OFFERED` with `data.cause` `restricted` \| `skeleton_absent`; 0.17.0 adds the cause `tor_off` and `-29537` `SHARD_VIEW_BUSY` for `bound.shard`; 0.42.0 adds `-29548` `SHARD_NOT_FINAL` for `shard.unfinal` and `-29549` `SHARD_NO_HOLDER` for `shard.unheld`, and `-29535` carries the holders, the attempts and the outcomes; 0.45.0 adds `-29558` `SHARD_NODE_TOR_DOWN` for `shard.tor-down`), the daemon call and refusal mapping once in `shekyl-wallet-contract::shard_view::fetch_shard_view`, served by `shekyl-wallet-rpc`; CLI `shard fetch <id> [--png <path>] [--size <n>]`; GUI `get_shard_view` contract adapter drawing locally; `shekyl-shard-render` (`shekyl-shard-visual`, feature `cli`) for shekyl-web, whose `/api/shards/{id}/view[/png]` routes call the site daemon's unrestricted listener; the `ArchivalShardSource` stub deleted | this round | 3 |
 
 **What a viewer shows today.** A daemon with a Tor fetches the view, so a
 viewer shows the picture or one of the states below. A daemon with Tor off
 answers `shard.tor-off`, and the viewer shows *not offered by this
-daemon*. A bounded caller turned away while another's flight is out sees
+daemon*. One whose Tor is on and not running answers `shard.tor-down`
+(`-29558`), to retry once it is. A bounded caller turned away while another's flight is out sees
 `-29537`, a transient state to retry.
 
 A fetch against the serve reads the tx-range frame from `P`'s body store

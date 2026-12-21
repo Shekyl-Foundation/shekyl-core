@@ -2035,3 +2035,9 @@ async fn a_rescan_after_a_reorg_below_the_birthday_walks_the_daemon_to_the_fork(
         "the merge followed chain B to its tip"
     );
 }
+
+// Copies the tree's file while the wallet holds it open, which Windows'
+// file lock refuses. Nothing in the rule under test depends on the platform.
+#[cfg(unix)]
+#[path = "tree_durability_tests.rs"]
+mod tree_durability;

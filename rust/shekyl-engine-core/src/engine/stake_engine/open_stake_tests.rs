@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
-use shekyl_engine_state::pending_post_block::{OutcomeKind, PlanEnding};
+use shekyl_engine_state::pending_post_block::{OutcomeKind, UnsentEnding};
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
 use shekyl_engine_state::PendingPostBlock;
@@ -277,7 +277,7 @@ impl StakeServices for Wallet {
     fn end_unpaid(&self, persona: PCanonicalId) -> Boxed<'_, ()> {
         Box::pin(async move {
             let at = BlockHeight::from_raw(TIP);
-            let _ended = self.write(|b| b.end_plan(&persona, PlanEnding::Unfunded, at));
+            let _ended = self.write(|b| b.end_plan(&persona, UnsentEnding::Unfunded, at));
         })
     }
 

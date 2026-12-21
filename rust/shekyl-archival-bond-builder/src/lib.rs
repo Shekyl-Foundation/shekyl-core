@@ -34,6 +34,9 @@
 //!    the consensus [`Input::BondPost`](shekyl_wire::Input::BondPost). Every
 //!    [`shekyl_archival_retention::BondKind`] has an image, Reinstate included. A wallet that has no
 //!    producer for a kind refuses that kind before it calls the map.
+//! 5. [`PersonaPair`]: which two coins a persona's claim, release and exit
+//!    drain spend, and which of them a claim proves
+//!    (`MARKET_STAKE_ENTRY.md` SL-D13).
 //!
 //! ## What this crate does NOT do
 //!
@@ -56,9 +59,11 @@
 #![deny(unsafe_code)]
 
 mod error;
+mod persona_pair;
 mod wire_input;
 
 pub use error::BondBuildError;
+pub use persona_pair::{NotAPair, PersonaPair};
 pub use wire_input::bond_post_input;
 
 use shekyl_archival_retention::{

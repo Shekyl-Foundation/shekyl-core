@@ -693,6 +693,10 @@
                               {
                                 "name": "NodeTorOff",
                                 "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "NodeTorDown",
+                                "ty": "UnitVariant"
                               }
                             ]
                           }
@@ -967,8 +971,29 @@
                           {
                             "name": "Unfunded",
                             "ty": "UnitVariant"
+                          },
+                          {
+                            "name": "NeverLanded",
+                            "ty": "UnitVariant"
                           }
                         ]
+                      }
+                    }
+                  },
+                  {
+                    "name": "funding_gindexes",
+                    "ty": {
+                      "name": "Vec<T>",
+                      "ty": {
+                        "Seq": {
+                          "name": "GlobalOutputIndex",
+                          "ty": {
+                            "NewtypeStruct": {
+                              "name": "u64",
+                              "ty": "U64"
+                            }
+                          }
+                        }
                       }
                     }
                   },
@@ -1625,6 +1650,10 @@
                               {
                                 "name": "NodeTorOff",
                                 "ty": "UnitVariant"
+                              },
+                              {
+                                "name": "NodeTorDown",
+                                "ty": "UnitVariant"
                               }
                             ]
                           }
@@ -1803,7 +1832,7 @@
                     }
                   },
                   {
-                    "name": "fee_gindexes",
+                    "name": "spent_gindexes",
                     "ty": {
                       "name": "Vec<T>",
                       "ty": {

@@ -156,8 +156,10 @@ pub struct EmissionClaimParts<'a> {
     pub spender: &'a Spender,
     pub owner: &'a Owner<'a>,
     pub keys: &'a ArchivalPKeys,
+    /// The persona's two coins (`MARKET_STAKE_ENTRY.md` SL-D13): the one
+    /// proved as the backing, and the other. The claim spends both.
     pub backing_key: [u8; 32],
-    pub fee_key: [u8; 32],
+    pub other_key: [u8; 32],
     pub terms: ClaimTerms,
     pub connecting: BlockHeight,
     pub tx_key: [u8; 32],
@@ -185,15 +187,15 @@ pub async fn priced_emission_claim(
         let backing = parts
             .spender
             .owned_input(parts.owner, parts.backing_key, parts.connecting);
-        let fee_input = parts
+        let other = parts
             .spender
-            .owned_input(parts.owner, parts.fee_key, parts.connecting);
+            .owned_input(parts.owner, parts.other_key, parts.connecting);
         let claim = assemble_emission_claim_drawing(
             seeds,
             parts.keys,
             tx_key,
-            vec![fee_input.input],
             backing.input,
+            other.input,
             parts.terms.clone(),
             fee,
             &backing.network,

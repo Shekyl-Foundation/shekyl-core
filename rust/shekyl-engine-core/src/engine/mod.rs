@@ -198,9 +198,8 @@ pub(crate) mod curve_tree_decode;
 // `BackingSet` constructor-mint gate — the sole enforcement layer for
 // backing-lineage eligibility (consensus is lineage-blind and spend-blind
 // for backing) — and the C-1 designated-backing selector
-// (`designate_backing`, most-recent-eligible, arity-1), which consumes
-// candidates exclusively through it and owns the Q11 fee-exclusion
-// (`DesignatedBacking::fee_sweep`).
+// (`designate_pair`: exactly the persona's two coins, the later of them
+// the backing; SL-D13), which consumes candidates exclusively through it.
 pub(crate) mod backing_set;
 pub mod balance_view;
 // F-D1 amount stage (`ARCHIVAL_FIREWALL_GATE6.md` §12.3): the drain amount
@@ -222,8 +221,8 @@ pub(crate) mod bond_orchestrator;
 pub(crate) mod bond_watch;
 // The engine cadence driver (`ENGINE_CADENCE_DRIVER.md`): the one
 // engine-owned loop scheduling the non-interactive maintenance legs
-// (submit lifecycle, serving liveness, per-epoch claim, terminal-reject
-// prune/resubmit). Chain-progress tick base + wall-clock watchdog;
+// (submit lifecycle, serving liveness, per-epoch claim, a stopped persona's
+// exit, sync). Chain-progress tick base + wall-clock watchdog;
 // `Weak` upgrade per tick so close is never blocked.
 pub(crate) mod cadence;
 // PR-4's CB-3 dispatch seam (`EMISSION_CLAIM_BUILDER.md` §8): the Engine-side
@@ -396,9 +395,8 @@ pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
 pub mod sync;
-// PR 2b/2c-2a (`docs/design/ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): the
-// archival staking actor that owns the pre-derived archival personas `P` (the
-// Model D derive-forward set), not the seed, and the open stake.
+// The archival staking actor (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): owns the
+// pre-derived personas `P`, not the seed, and the open stake.
 pub(crate) mod stake_engine;
 pub mod stake_facade;
 // PR 2c-2a (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, typed contract #1): the
@@ -552,7 +550,9 @@ pub use staking_outcomes::{
 pub use staking_read::{
     StakedBalance, StakedOutput, StakingLedgerSnapshot, StakingReadError, StakingReadView,
 };
-pub use unstake_facade::{CollectOutcome, CollectUnstakedError, UnstakeError, UnstakeOutcome};
+pub use unstake_facade::{
+    CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
+};
 pub use view_material::ViewMaterial;
 
 use std::marker::PhantomData;

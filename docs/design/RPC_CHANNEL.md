@@ -2,6 +2,8 @@
 
 **Status:** R1 — **RULED 2026-10-09** (Rick). Design of record. It
 authorizes no implementation; slices are authorized one at a time (§13).
+One question is open: `RT-O38`, the node's progress record, **PROPOSED
+2026-12-20** (§10).
 RT-W8 and RT-W9 have landed (RT-W9 on 2026-10-25); no listener is built.
 §3's rulings were given on 2026-10-08 and 2026-10-09; §4–§8 (mechanism,
 failure modes, keys, authorization, listeners, tunnel) were ratified whole
@@ -35,7 +37,8 @@ by the daemon-configuration cutover and ruled 2026-10-14. `RT-O28` and
 `RT-O29` are RT-W9 step 5's, ruled 2026-10-20 (the pre-flight's §4a).
 `RT-O30…RT-O36` are the RT-W10 pre-flight's
 ([`RPC_CHANNEL_RT_W10_PREFLIGHT.md`](RPC_CHANNEL_RT_W10_PREFLIGHT.md)),
-ruled 2026-10-25.
+ruled 2026-10-25. `RT-O37` is RT-W11's (§6.3), ruled 2026-11-15. `RT-O38`
+is the progress record (§10), proposed 2026-12-20, with its probe `RT-P11`.
 Slice `RT-W15` is the daemon console's move to `shekyl-cli` (§13). No new
 family (rule 194).
 **Decision authority:** Rick.
@@ -740,8 +743,7 @@ of four bounds on who could use it:
 - **Only a bundle holder reaches decapsulation.** mac1 is checked first,
   so a stranger is refused before the static key is used, and the bundle
   goes only to clients that are enrolled (§5).
-- **The budget caps the rate** at about 115 handshakes a second, each one
-  logged.
+- **The budget caps the rate** at about 115 handshakes a second.
 - **The key is hybrid.** Recovering the ML-KEM-768 key alone breaks the
   post-quantum half only. Reading a session or impersonating the daemon
   also takes the X25519 key, which only a quantum computer gives.
@@ -1269,19 +1271,29 @@ log**; the client's message names the possible causes it cannot tell
 apart and points there. End-user wording follows rule 81 (no protocol
 internals); the log may be specific.
 
+A sender can fail a handshake as often as it likes, so four of the lines
+below are limited: a message 1 not accepted, a busy answer, a deadline
+passed, and a request past the ceiling. The first from an address (for the
+last, from a client) is written at once. Later ones within a minute are
+counted, and the next line after that says how many. The node remembers 64
+such places. When all are taken, one older than a minute is given up, its
+count with it; with none that old, the rest share one line a minute for each kind
+(`rust/shekyl-daemon-rpc` `channel/repeats.rs`). Over Tor every address is
+the local proxy's.
+
 | Failure | Client can distinguish? | Client says | Daemon log says |
 |---|---|---|---|
-| Client holds a stale or wrong daemon bundle; client is on another network; version mismatch | No — all close after message 1, no reply | "The node at ADDRESS closed the connection before sending its proof. Check daemon-bundle-file, the network, and the channel version against that node. The node's log records which." | Rate-limited, aggregated per source: "unauthenticated channel handshake from IP: the sender does not hold this node's current key, is on another network, or speaks another channel version" |
+| Client holds a stale or wrong daemon bundle; client is on another network; version mismatch | No — all close after message 1, no reply | "The node closed before sending its proof. Check daemon-bundle-file, the network and the channel version against your node." and the address | "unauthenticated channel handshake from IP: the sender does not hold this node's current key, is on another network, speaks another channel version, or sent a message this node has seen before" (a replay, which only a captured message can be). One line for every cause: §4.3 lets the log say no more |
 | Client fingerprint not enrolled | Yes — daemon answered, then closed after message 3 | "The node answered but has not enrolled this client. Enroll it on the node with: `shekyl-cli [--network NETWORK] rpc client add FINGERPRINT wallet` (`--network` left out on mainnet)." | "refused unenrolled client FINGERPRINT from IP" — the fingerprint is printed so the operator can enroll it |
 | Client fails the post-quantum confirmation (first record does not decrypt) | Yes — closed after message 4 | "The node rejected this client's identity. Its key files may be damaged; regenerate and re-enroll." | **Warning:** "client FINGERPRINT from IP passed classical authentication and failed post-quantum confirmation" — security-significant |
 | Message 2 does not decrypt at the client | Yes | "Something answered at ADDRESS that is not the node in daemon-bundle-file. Do not connect; check the address and obtain the bundle from your node." No retry | Nothing — a daemon with a different key never sends message 2 |
-| Requested grant exceeds the ceiling | Yes — message 4 carries the ceiling, and the client clamps its request to it | "Connected with GRANT; this client is enrolled for at most CEILING." | "client FINGERPRINT requested REQUEST, granted GRANT" |
+| Requested grant exceeds the ceiling | Yes — message 4 carries the ceiling, and the client clamps its request to it | "Connected with GRANT; this client is enrolled for at most CEILING." | "client FINGERPRINT from IP requested REQUEST, granted GRANT" |
 | A call for host-only data or an armed test lever from an enrolled key, whatever its ceiling | Yes | "METHOD is served only on the node's own computer, to its administrator." | — |
 | A request over a resource bound (§6.3) | Yes | "This request asks for N; the node serves at most LIMIT per request." Never truncated | — |
 | A session past its key's cap, `SESSIONS_PER_CLIENT` (§6.3, RT-O37) | Yes — the session's first request is answered `bound.sessions`, then the connection closes | "This client already holds N connections to the node, the most one client may hold." | "refused client FINGERPRINT from IP: it already holds N sessions" |
 | A call outside the connection's grant | Yes | "This connection is not granted METHOD (granted: GRANT)." — never "method not found" | — |
-| Handshake deadline expired | Yes, after one retry with a fresh ephemeral that also ran out (§4.3) | "The node did not complete the handshake in time." | Timeout, with the stage reached |
-| The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | Aggregated: "answered N handshakes busy in the last minute (budget: B a second)" |
+| Handshake deadline expired | Yes, after one retry with a fresh ephemeral that also ran out (§4.3) | "The node did not complete the handshake in time." | "channel handshake from IP not finished in time: this node was waiting for" its first message, its proof (message 3), or its first request |
+| The node's handshake budget is spent (§4.3) | Yes — a busy reply, verified, in place of message 2. The client backs off and retries, and says so only when its handshake deadline expires | "The node is busy and did not accept the connection in time. Try again shortly." | "answered a channel handshake from IP busy: this node's budget of B handshakes a second is spent" |
 | Both a service and a run-as-me default daemon answer for one network (the overlap before the run-as-me daemon stands down) | Yes — the service is present and both rendezvous answer | Nothing: "this computer" resolves to the service (RT-16). A client enrolled only with the run-as-me node is told "The node answered but has not enrolled this client", as that row | Run-as-me daemon: "a service node for NETWORK is now running on this computer; shutting down" then a clean shutdown |
 | Starting a run-as-me default daemon while a service default instance is present for its network | Yes — presence | (Daemon, at start, `config.service.present`) "a Shekyl node is already running on this computer as a service for NETWORK (STATE); this computer's node is the service, so a node run as this user starts beside it only as a named `--instance` with its own `--data-dir`". Refuses to start, exit 2 | Same line |
 | The service says it serves no client now (starting, stopping, or on Windows another state but stopped and running) | Yes — presence | "The Shekyl node on this computer for NETWORK runs as a service and is starting. Try again shortly." (or stopping, or not serving clients). The client tries nothing else | — |
@@ -1747,16 +1759,72 @@ full-access authority.
   keeps, sends on one as the listener closes it and loses the request
   unanswered, which makes a submit ambiguous. A channel connection does not set that timer: idle is the record
   stream's, one hour, and a record already started still fails after 4
-  seconds without progress. Idle is a session with nothing asked of it. A
-  client waiting for an answer sets no channel limit on the wait
-  (`RecordStream::await_answers`): the call's own bound ends it, or the
-  transport does when the path has died. On a direct connection that is
-  `DEAD_PATH`. Through Tor the local proxy answers the keepalive, so
-  `DEAD_PATH` covers only the proxy, and past it the wait ends when Tor
-  closes the stream. The kept session's first request has no call behind
-  it, and the pool bounds it by `HANDSHAKE_DEADLINE`. The node reads nothing while it
-  answers, so its idle does not run then either. A response write that makes no progress for
+  seconds without progress. A client waiting for an answer waits under the
+  same idle, so a call's own bound has to be shorter: the longest, a
+  `shard_show`, is 58 minutes (`SHARD_SHOW_WAIT`), and a test holds it
+  below `RECORD_IDLE`. The idle counts from the last record this end
+  received, not from the question. The wallet asks for a `shard_show` right
+  after the node's answer that the shard is archived, and its pool lends
+  the session used last, so the wait usually starts with the idle.
+  **A handoff on a session that was already quiet can be cut off before
+  `SHARD_SHOW_WAIT`** (ruled 2026-12-20: documented, and the timer is not
+  changed for it). It needs another of the wallet's calls to take the
+  session used last, so that the handoff goes out on the pool's kept
+  session, the only one that can have been quiet for long: an extra closes
+  after 30 seconds. The client's end then closes once that session's quiet
+  before the question and the node's fetch together reach the hour. The
+  answer's own records start the idle again, and the fetch takes 48 minutes
+  at most, so a session quiet for under 12 minutes is never cut. The node
+  hears the close and drops the fetch. The wallet reads it as a node it
+  could not reach: a plan waits and asks again at its next pass, on another
+  session, and a `stake` asked directly fails with that answer. The
+  same-machine leg has no record stream and no such idle.
+  *Tried and withdrawn: no idle while an answer is owed* (`ffacc9c28`,
+  withdrawn 2026-12-20). The client's end ran no idle from its question to
+  the first record of the answer, so that a `shard_show` could outlast the
+  hour. With the exemption, every call has to end itself or its session
+  hangs for good: the pool's own first request did not, and held the
+  tunnel's start and the pool's upkeep until it was given a bound
+  (`b4cd1f044`). That bound stays.
+  A path that has died ends the wait sooner. On a
+  direct connection that is `DEAD_PATH`. Through Tor the local proxy
+  answers the keepalive, so `DEAD_PATH` covers only the proxy, and past it
+  the wait ends when Tor closes the stream. The kept session's first
+  request has no call behind it, and the pool bounds it by
+  `HANDSHAKE_DEADLINE`. The node takes no next request while it
+  answers, and its idle does not run then: it watches the stream only for the
+  caller's end (*A caller that hangs up*, below). A response write that makes no progress for
   4 seconds closes the connection, on every listener.
+- **A caller that hangs up** (ruled 2026-12-19). The node watches each
+  connection for its caller's end while a call runs, on every listener. The
+  end is the close record or the transport's end on a channel, and the
+  transport's end on a plaintext connection. On a channel, that watch opens
+  at most one record and does not admit it. A data record stops the watch:
+  the record, and an end behind it, belong to the next read. The wallet
+  sends nothing while it waits for an answer, so its hang-up arrives with
+  nothing ahead of it. What it does to the call is the
+  method's own mark in the method table (`OnHangUp`,
+  `rust/shekyl-rpc-types/src/method.rs`), which every row states:
+  - **`Ends`**: the node drops the call, and what the call held is free.
+    `shard_show`, `shard_fetch` and `chain_coinbase_sum` are marked so. A
+    `shard_fetch` gives up only its own wait: the fetch, its permit and its
+    slot end when the last caller waiting for that shard has left.
+  - **`Finishes`**: the call runs to its end, whoever is left to hear it,
+    once it has started. Every submission and every method that changes state
+    is marked so. So is every other read: those run on the blocking pool,
+    where a dropped call goes on working, so ending one would free its
+    caller's connection while its work still ran, and a client could stack
+    reads past its cap. A hang-up that arrives with the request, before the
+    call has started, means no call is made.
+
+  A connection, its session and its place under the caps are counted until
+  its call is done, hung up on or not. A caller that ends only its sending
+  side is a caller that hung up: a plaintext client that half-closes, or a
+  channel client that sends its close record and then waits, is answered by
+  a method that finishes and not by one that ends. A revoked session's
+  running call is dropped at once, whatever its mark (§5). A node that
+  stops waits for the calls still running, and a wait that could outlast the
+  stop ends with it: `dev_block_generate` answers `mine.stopping`.
 - **Sessions per client key** (RT-O37, ruled 2026-11-15). One key holds at
   most `SESSIONS_PER_CLIENT` (4, `shekyl-rpc-channel`) live channel
   sessions; the console key too. The count is read where a session joins
@@ -1782,7 +1850,7 @@ full-access authority.
   the console's reserve is reached through a leg only an administrator can
   open, not through a peer address: an onion service or a tunnel ending on
   the daemon's host delivers a remote client from loopback too.
-- **A shard fetch** (`INPUT_GRAMMAR.md` IG-Q90). Bounded callers share one shard-fetch permit, taken at the view desk's cache miss (`rust/shekyl-archival-fetch-sched/src/view.rs`). A cached view takes none, and neither does a call that joins a flight already in the air. `shard_show` (SL-D18) caches nothing and shares no flight, so a bounded `shard_show` takes the permit every time, in the views' lane. A view waits for a lane slot; a `shard_show`, whoever asks, does not, because its caller's wait is the fetch's budget (`SHARD_SHOW_WAIT`): with no slot free it is refused under the same code, whose `bound` parameter names the limit met (one for the permit, two for the lane). A bounded call that would open a flight while the permit is out is `OverResourceBound`, `bound.shard`, and the flight is not queued. The host takes no permit. The bundle producer's challenge reads come first by reservation, not priority: the node's one fetch client has exactly the slots its lanes use, `READS_AT_ONCE` for the producer when the node mines and `VIEW_SLOTS` (two: the bounded permit's flight and one host flight beside it) for every view flight, the host's included (`rust/shekyl-node/src/producer.rs`). Views never hold more than their lane, so a started producer read never waits for a slot and its read ceiling holds; a missed read is a missed witness duty. Every node with a Tor builds the scheduler and serves the view; a node with Tor off has no client to read through and refuses with `RefusedByMethod`, `shard.tor-off`.
+- **A shard fetch** (`INPUT_GRAMMAR.md` IG-Q90). Bounded callers share one shard-fetch permit, taken at the view desk's cache miss (`rust/shekyl-archival-fetch-sched/src/view.rs`). A cached view takes none, and neither does a call that joins a flight already in the air. A flight belongs to the callers waiting for it, and the last to leave ends it and frees its permit. `shard_show` (SL-D18) caches nothing and shares no flight, so a bounded `shard_show` takes the permit every time, in the views' lane. One of the lane's two slots is reserved for it, whoever asks, and no view takes it: its caller's wait is the fetch's budget (`SHARD_SHOW_WAIT`), so it does not wait for a slot, and with another `shard_show` running it is refused under the same code. Views, the host's and the bounded caller's alike, run one at a time on the other slot and wait for it. A bounded call that would open a flight while the permit is out is `OverResourceBound`, `bound.shard`, and the flight is not queued. The host takes no permit. The bundle producer's challenge reads come first by reservation, not priority: the node's one fetch client has exactly the slots its lanes use, `READS_AT_ONCE` for the producer when the node mines and `VIEW_SLOTS` (two: the `shard_show`'s and the views') for every view flight, the host's included (`rust/shekyl-node/src/producer.rs`). Views never hold more than their lane, so a started producer read never waits for a slot and its read ceiling holds; a missed read is a missed witness duty. Every node with a Tor builds the scheduler and serves the view; a node with Tor off has no client to read through and refuses with `RefusedByMethod`, `shard.tor-off`.
 - **A request over a bound is refused with the bound named**, never silently truncated. Each bound has its own dotted code (`INPUT_GRAMMAR.md` IG-Q79).
 
 ### 6.4 Runtime options: `option_set` and `option_show` (RT-O23…RT-O27)
@@ -2184,10 +2252,13 @@ and closes it (Rick, 2026-11-18), so a reader of the old record that
 shares delete keeps reading it. A program that opens the staged file
 without delete sharing (an antivirus scanner, a search indexer) fails its
 own open while that handle is held, so the staged file is never waited
-for; a program that holds the record without delete sharing is: the
-removal of a leftover staged file and the rename share one deadline,
-`REPLACE_WAIT`, 2 s in all (Rick, 2026-11-18; the 2 s is an Assumption,
-basis at the constant). Past it the start refuses with
+for; a program that holds the record without delete sharing is, for at most
+`REPLACE_WAIT`, 2 s (an Assumption, basis at the constant). The wait covers
+only waiting for another holder (Rick, 2026-12-19): it starts at the commit,
+and the last attempt begins once it has run out, so neither the staged
+file's own write nor a slow rename spends it. A leftover staged file being
+removed is waited for as long, before the write. Past the wait the start
+refuses with
 `config.replace.held-open`, naming the file held and the directory to
 exclude from scanning. A record whose read-only attribute is set refuses
 the rename at once, `config.replace.read-only`, which no wait changes
@@ -2594,6 +2665,7 @@ the settings are written. The launch-recipe gate holds the macOS files
 | RT-P8 | Windows: does RT-15's same-user pipe and RT-16's service shape hold on a real box? | Windows lane, on the built daemon: (1) the GUI dials its `shekyld` child through the rendezvous file and the peer check passes; (2) another user's pipe pre-created under a guessed daemon-style name has no effect on startup or dial; (3) a same-user client in a second logon session is refused by the pipe and the client reports it from the rendezvous without dialling; (4) every Windows-side caller of the daemon RPC (GUI backend including its mining control, `shekyld <command>`, the wallet stack) is named with its leg; (5) per-service virtual account: network access, restricted service-SID type, minimal required-privilege list, the bundled Tor as its child; (6) the `%ProgramData%` data home is created with its owner and protected DACL in one `CreateDirectoryW` call, reads back as admitting the service account and Administrators only, and an unelevated process racing the creation cannot place an entry inside; (7) the side-by-side refusal between the two modes; (8) the service's rendezvous record, a value under `HKLM\SOFTWARE\Shekyl\Rendezvous` (Rick, 2026-11-18, replacing the 2026-11-14 directory): the installer creates the key once, with the service account, owned by Administrators or SYSTEM, readable by every account, writable by the service account, Administrators and SYSTEM only; the daemon refuses a missing or exposed key; an unelevated user reads the record and cannot write it; a reader holding the key does not stop a publish or a removal; a client denied the record reports an access failure, not "not running" | RT-15, RT-16; RT-W10; RT-W14 |
 | RT-P9 | How long does the handshake take on a real network leg to the floor device, over Tor and over a LAN? | The real handshake, mac1 and the budget in place, one TCP connection per sample from the development workstation to a daemon role on the floor device: through Tor to a temporary onion service, each connection on its own circuit, and directly over the LAN, 300 each. Each side stamps each message; the daemon's clock starts at `accept`. **Registered and run 2026-10-20** ([`rt_p9_handshake_round_trips_20261020.md`](../benchmarks/rt_p9_handshake_round_trips_20261020.md)), with the derivation fixed before the run: each deadline is twice the onion leg's 99th percentile from `accept`, rounded up to a whole second, the LAN figure beside it. **Attempt 2 met its gates:** message 1 within 4 s (onion p99 1,803.4 ms; LAN 0.7 ms), the whole handshake within 11 s (onion p99 5,231.9 ms; LAN 8.6 ms). Attempt 1 was void: the client looped without pause on the LAN and the handshake budget dropped part of it, as designed | The message-1 deadline and the whole-handshake deadline (derived from this, not chosen) |
 | RT-P10 | Is the tunnel's pool, `SESSIONS_PER_CLIENT` sessions with extras closing after `EXTRA_SESSION_IDLE`, the right size under load? | Tunnels on a build VM against a regtest daemon on the floor device, through a loopback consumer that does not keep HTTP connections alive, at stepped request rates: requests per second served, each consumer's wait from its connect, the sessions the tunnel opens (counted by a forwarder before the daemon), and the daemon's CPU; a two-key arm, a churn series, bursts that must show no reset, and held strangers whose memory and descriptors are the input to `rpc-connections-max`'s share. **Registered 2026-12-11** ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md), BA-T51; pass lines ruled 2026-12-10 and 2026-12-11), with the handshake's daemon cost re-measured at rustc 1.97.1 on the same claim | `SESSIONS_PER_CLIENT`, `EXTRA_SESSION_IDLE` |
+| RT-P11 | How long can a healthy onion leg deliver nothing? (`RT-O38`, §10) | On an onion leg to the floor device, a record sent every `PROGRESS_INTERVAL` for several hours, from several client hosts: the gaps between arrivals, and the node's CPU for sending them; and the whole first silence (the request's last record sent to the first progress record's arrival) for a submission and for the largest ordinary request a client sends. **Not run**; registered 2026-12-20 with `RT-O38`, and run only once that is ruled | `PROGRESS_INTERVAL`, `PROGRESS_MISSED` |
 
 ---
 
@@ -2869,7 +2941,7 @@ each other row says why the device does not enter it.
 | `MESSAGE1_DEADLINE` | 4 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to message 1 (1,803.4 ms), rounded up. It is also the plaintext listeners' header read, the tunnel's request-body read, and the stall of a record already started on a channel session: the record stream does not depend on the handshake (RT-O19), so each caller hands it this bound |
 | `HANDSHAKE_DEADLINE` | 11 s | `shekyl-rpc-channel` (`deadline`) | Measured: RT-P9, twice the onion leg's 99th percentile to the first record (5,231.9 ms), rounded up |
 | `WRITE_STALL` | 4 s | `shekyl-rpc-stream` | No device measurement: it runs only while the transport takes no bytes, and a byte taken starts it again, so it times the peer and the path, never the node's work |
-| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work, and a session waiting for an answer is not idle. What it holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
+| `RECORD_IDLE` | 1 h | `shekyl-rpc-stream` | No device measurement: an idle session does no work. It also bounds a client's wait for an answer, counted from the last record received, so the longest call's own bound, `SHARD_SHOW_WAIT`, stays below it; a call sent on a session already quiet has less (§6.3). What an idle session holds is a place, which `SESSIONS_PER_CLIENT` and `rpc-connections-max` bound |
 | `EXTRA_SESSION_IDLE` | 30 s | `shekyl-rpc-transport` (`channel`) | An Assumption; RT-P10 measures the pool under load (§8) |
 | `KEEPALIVE_IDLE`, `KEEPALIVE_INTERVAL`, `KEEPALIVE_PROBES`, and `DEAD_PATH` from them | 60 s, 10 s, 3; 90 s | `shekyl-rpc-transport` (`channel`) | No device measurement: the kernel answers a probe whatever the node is doing, and a peer that answers keeps its session however long its own answer takes. The lengths decide only how soon a dead path's place is given back. The plaintext HTTP client takes `KEEPALIVE_IDLE` as its keepalive idle |
 | `POOLED_CONNECTION_IDLE` | 60 s | `shekyl-rpc-transport` (HTTP client) | No device measurement: an idle pooled connection does no work, and a node's plaintext listeners close each connection once they have answered, so against a node the pool holds none |
@@ -2878,8 +2950,8 @@ each other row says why the device does not enter it.
 
 ## 10. Open items
 
-Every item is ruled. What message 4 carries is RT-O30 (§6.2), ruled
-2026-10-25 with the rest of the RT-W10 pre-flight's questions.
+Every item but RT-O38 is ruled; it is the last in this section. What message 4 carries is RT-O30 (§6.2),
+ruled 2026-10-25 with the rest of the RT-W10 pre-flight's questions.
 
 - **RT-O30…RT-O36 — the RT-W10 pre-flight's questions. RULED 2026-10-25**
   ([`RPC_CHANNEL_RT_W10_PREFLIGHT.md`](RPC_CHANNEL_RT_W10_PREFLIGHT.md) §4).
@@ -3019,6 +3091,205 @@ Every item is ruled. What message 4 carries is RT-O30 (§6.2), ruled
   re-run on the Windows laptop with the shipped flags. **Ruled
   2026-10-25:** the time-bound message 1 is not built; it is out of scope
   (§12).
+
+### RT-O38 — PROPOSED 2026-12-20: the node's progress record
+
+**The question.** How does a caller waiting for an answer know that its
+node is still there?
+
+**What happens today.** It does not know. The node sends nothing between a
+request and its answer, so a node that is working and a node that has died
+look the same until a timer ends the wait. On a direct connection the
+keepalive finds a dead path in 90 seconds (`DEAD_PATH`). Through Tor the
+keepalive reaches only the local proxy. What is left is the record idle,
+one hour, which therefore does two jobs: it gives back the place of a
+session nobody uses, and it ends a wait for an answer that never comes
+(§6.3). The longest call, `shard_show`, is sized to fit under it.
+
+**The constraints** (Rick, 2026-12-20). They are fixed. The design below
+is proposed inside them.
+
+1. The record is part of the channel. The node's call dispatcher sends it
+   during any call still running. No method sends one or knows of it.
+2. Every call keeps its own time limit. A progress record proves that the
+   node is alive. It does not prove that the call is getting anywhere.
+3. It is end to end, so a dead node is noticed over Tor too.
+4. Records are a fixed size.
+5. Hanging up still cancels the call, and the node keeps nothing.
+
+Once records exist, the idle's only job is to give back a session nobody
+uses.
+
+**Default (proposed).**
+
+1. **Who sends, and when.** The node's side of a channel session sends a
+   progress record every `PROGRESS_INTERVAL` from the request's last
+   record until it seals the first record of the answer. It sends none
+   inside an answer and none on a session with no call running. The
+   sender is the layer that already watches the connection while a call
+   runs (the channel's one-message wrapper, `rust/shekyl-daemon-rpc`
+   `channel`), below HTTP, so every method is covered and none can forget.
+   Sealing a record tells the stream's inbound cursor that the caller's
+   message has ended (`Frame::sent`), which is already so while a call
+   runs.
+2. **What the client does with one.** The record stream consumes it below
+   HTTP: it yields no bytes and starts the limit on silence again (item
+   3). It does not begin the answer: the stream knows that an answer is
+   owed from its question's last record until the answer's first, and only
+   the answer's first record ends that. Otherwise the limit on silence
+   would stop after the first progress record. A progress record at any
+   other place (inside an answer, or with no question asked) is refused
+   like any record out of place, and the session ends.
+3. **How a dead node is noticed.** A client that has asked, on a session
+   whose node sends progress records, ends the session when no record of
+   any kind has arrived for `PROGRESS_MISSED`. This is a limit on silence
+   while an answer is owed. It is not the exemption withdrawn on
+   2026-12-20: that took the limit away, and this one is shorter than the
+   idle it replaces for a wait. The limit starts when the client hands the
+   question's last record to its transport, and the node's first interval
+   starts only when the whole question has arrived, so the upload comes
+   out of the first `PROGRESS_MISSED`. So the first silence is the
+   longest: what is left of the upload, then one `PROGRESS_INTERVAL`, then
+   the first progress record's own trip. A submission is four
+   largest-class records, about 262 KB. An ordinary request has no cap of
+   the channel's own: the channel's router takes a body up to
+   `DEFAULT_BODY_LIMIT`, 10 MiB. The inventory of item 4 also names the
+   largest request each client sends.
+4. **Every call's own limit** (constraint 2). With records arriving, the
+   idle no longer ends a wait, so a call with no limit of its own would
+   wait for as long as its node lives. The build therefore starts with an
+   inventory: every way a client sends a request on a channel names a
+   limit, and a test fails when one does not. Read at `dev` `721140bf1d`
+   with #1935's change, which puts the idle back on a wait:
+   - `Pool::post` takes the caller's limit (`within`) and holds to it;
+   - the kept session's first request is bounded by `HANDSHAKE_DEADLINE`;
+   - `Pool::send`, which the tunnel forwards a consumer's request with,
+     takes no limit. Its wait ends when the consumer hangs up, when the
+     transport ends, or at the idle. For a consumer that stays, the idle
+     is the only one of the three. It needs a limit of its own.
+5. **Hanging up** (constraint 5) is unchanged. The client still sends
+   nothing while it waits, so the node's watch for the caller's end (§6.3)
+   reads what it reads today. A progress record carries no state and the
+   node keeps none for it.
+6. **A stalled write.** A progress record is written under `WRITE_STALL`
+   like any record, so a path that takes no bytes for 4 seconds fails the
+   write. What follows is the call's mark in the method table (§6.3):
+   - a call that **ends** with its caller is dropped, and its session
+     closes. Today such a call learns of the dead path only when it
+     answers;
+   - a call that **finishes** is not dropped (ruled 2026-12-19). The
+     sender keeps the failed write from HTTP until the call is done, and
+     the connection, its session and its place stay counted until then.
+     The wrapper does not read the stream during such a call, so the
+     sender has a timer of its own there.
+
+   The build names a test for the second case: a call marked `Finishes`
+   whose progress write stalls still completes, and its session is counted
+   until it has.
+
+**Open question 1: the interval.** Proposed: `PROGRESS_INTERVAL` 30
+seconds and `PROGRESS_MISSED` 90 seconds, both Assumptions until measured.
+
+- 30 seconds is the limit a call has when its caller names none
+  (`CALL_WITHIN`). A call that ends inside it never sends a record, so
+  only the long calls do.
+- 90 seconds is three intervals, and the same length as `DEAD_PATH`. A
+  dead node is then noticed through Tor as soon as a dead path is noticed
+  without it.
+- The cost is one 529-byte record each 30 seconds for each running call: a
+  `shard_show` that runs its whole 58 minutes sends 116 of them, about 61
+  KB, beside an answer of about 4 MB.
+- What is not known: how long a live onion leg can deliver nothing. RT-P9
+  timed a handshake's round trips, not a quiet stream's gaps. If gaps over
+  90 seconds occur on a healthy leg, `PROGRESS_MISSED` cuts live calls.
+  **RT-P11** (registered here, not run): on an onion leg to the floor
+  device, the gaps between records sent every `PROGRESS_INTERVAL` for
+  several hours, from several client hosts, and the node's CPU for
+  sending them; and the whole first silence, from the request's last
+  record handed to the transport to the first progress record's arrival,
+  for a submission and for the largest ordinary request a client sends.
+  `PROGRESS_MISSED` is the longer of the longest first silence and the
+  longest later gap, plus one `PROGRESS_INTERVAL` as margin. The margin is
+  fixed here, before the run.
+
+**Open question 2: the version bump.** An old client refuses a record it
+does not know, and that ends its session. An old node sends none, and a
+client that expected them would end every long call. So each side has to
+say what it does, before the first request.
+
+- *Proposed:* the prologue becomes `shekyl/rpc-channel-v2`, and every
+  session of that version reads and sends progress records. A peer of the
+  other version then fails at message 1, which §4.5 already has a row
+  for: the client is told to check its bundle, the network and the
+  channel version, the three causes it cannot tell apart. A node and the
+  wallets that reach it update together.
+  The cost is a new registered string and the handshake's known answers
+  made again.
+- *Not proposed: a new version of the 16-byte payload alone* (messages 3
+  and 4, RT-O30, RT-O31). A node refuses a payload version it does not
+  read by closing after message 3, and a client reads that close as "the
+  node has not enrolled this client" (§4.5). The person would be sent to
+  enroll a key that is enrolled.
+- *If the two versions must work together,* the payload's version 2
+  carries one byte that says "progress records", and both payload
+  versions are read. Records flow, and `PROGRESS_MISSED` applies, only
+  when both sides said so; with an older peer a session behaves as it does
+  today, idle included. That keeps two behaviours alive in every client
+  and node until version 1 is dropped.
+- *How the record is told from the others* is part of this question,
+  because the three classes leave no free small record: occupancy 0 in the
+  smallest class is the close record, occupancy 0 in the largest is a
+  submission's padding, and occupancy 0 in the middle class is refused
+  (§4.4; the stream's `frame.rs`). The candidates:
+
+  | Encoding | Size on the wire | Cost |
+  |---|---:|---|
+  | A reserved occupancy value in the smallest class. The occupancy field is 16 bits and no class holds more than 65,533 bytes, so two values are unused | 529 bytes, the close record's size | A third outcome of opening a record in `shekyl-noise`, beside data and refusal, and new known answers |
+  | Occupancy 0 in the middle class | 16,401 bytes | No change to `shekyl-noise`; 31 times the bytes, 1.9 MB for a whole `shard_show` |
+  | A fourth class | Its own | Every class index a peer holds moves, or the table stops being ordered by size (RT-O20) |
+
+  Proposed: the first. It has not been checked against `shekyl-noise`'s
+  vectors or the P2P framer that shares its direction types.
+
+**Open question 3: whether a record carries the attempt number.**
+Proposed: no. A record carries nothing.
+
+- A number that a method supplies breaks constraint 1, and a caller would
+  read it as progress, which constraint 2 says a record is not.
+- What a person wants to see, such as "second holder, first try", is the
+  method's to say. It belongs in the method's own reply or in a read made
+  beside the call, as `shard_fetch`'s failure already lists its attempts.
+- If a count is wanted on the record itself, the form that keeps
+  constraint 1 is a number the dispatcher owns: how many records this call
+  has sent. It tells the caller how long the node has been working and
+  nothing more.
+
+**What it costs beyond bytes.**
+
+- *A path observer* sees a 529-byte record each 30 seconds for as long as
+  a call runs. It already sees the session's silence and then the answer's
+  size and time, so it learns that a long call is running sooner, and
+  nothing about which. Cover traffic stays out of scope (§4.4).
+- *The floor device* seals one record each interval for each running
+  call. RT-P11 reads the node's CPU for it.
+
+**Considered.**
+
+- *Start the idle again when a question is sent.* Refused (Rick,
+  2026-12-20): it moves a timer so that the longest call fits, and the
+  wait stays silent.
+- *Two calls, start and collect.* No call would be long. The node would
+  hold the shard between them, against constraint 5, and the hang-up that
+  ends a fetch today would have no connection to arrive on. Not proposed.
+- *A keepalive both ways.* A client's record while it waits is what the
+  node's hang-up watch reads as the next request (§6.3). Not proposed: the
+  node already learns of a dead client from the path's end.
+
+**Decided by.** Rick. The ruling names the slice that builds it; nothing is
+built before it.
+
+**Falsifier of a silent land.** `rg 'PROGRESS_INTERVAL|PROGRESS_MISSED|rpc-channel-v2' rust/`
+returns a line before this question is RULED.
 
 ---
 

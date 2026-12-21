@@ -363,13 +363,18 @@ entry with:
   | `ended_unconfirmed` | the end date passed for a record with **no** reserved inputs, the Q11 zero-fee claim, whose landing the scan cannot see (WR-Q3). It takes precedence over `rejected` when a terminal verdict was seen | none were held |
   | `spent_elsewhere` | the end date passed with the record's reserved inputs **partly** spent by another transaction (WR-Q3) | the unspent rest is `returned` |
 
+  A stake's `returned` is the principal's balance: the stake's persona ends
+  with it, and a drain sends back what it held
+  (`ARCHIVAL_BOND_POST_DELAY.md` §3.6). Any other kind's is the persona's
+  own, free for its next record.
+
 - **`reason`**: a user sentence, never an enum name (rule 81):
   - `rejected`: chosen from `TerminalErrorKind`; every kind has a row
     (`staking_outcomes.rs` `refusal`).
   - `expired`: one sentence that does not blame the user, since under
     §1.1 the cause is usually the wallet's own timing. For example: "The
     stake was not accepted in time and has been withdrawn. Its funds are
-    spendable again."
+    being returned to this wallet."
   - `ended_unconfirmed`: "This reward claim could not be confirmed. If it
     was accepted, the reward it earned will appear in your balance." When
     a terminal verdict was recorded, the daemon's refusal sentence is kept
@@ -637,7 +642,9 @@ including the empty and the partly spent reservation.
   alone". That row's security note names the reference age window as the
   other bound on the replay channel. Past the end date the retained copy
   cannot be mined by anyone, so pruning it then loses nothing.
-- **What leg 4 keeps.** Byte-identical resubmit within the lifetime.
+- **Resubmit within the lifetime** landed apart from this round, in the
+  dispatch tick (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4), and cadence leg 4
+  is retired.
 - **No daemon verdict releases a submitted record, of any kind** (the
   amendment of 2026-10-16, [`ARCHIVAL_BOND_POST_DELAY.md`](ARCHIVAL_BOND_POST_DELAY.md) BD-Q3 Rule 2). From the first
   submit the daemon holds valid bytes; a lying daemon can report a
@@ -864,8 +871,8 @@ the honest outcome for that one case.
 - No wallet-contract removal in this round.
 - No change to when or how a bond post is signed. That belongs to the
   bond lane's Round 0 (§1.1).
-- No byte-identical resubmit for claims, drains or exits. That stays
-  leg 4's.
+- No byte-identical resubmit for claims, drains or exits. The dispatch
+  tick has it since 2026-12-21 (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4).
 - No claim-match set (§5).
 - The rulings are implemented in #1109 (§7), with the falsifiers above as
   its acceptance tests.

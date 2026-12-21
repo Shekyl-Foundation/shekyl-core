@@ -1,11 +1,10 @@
 # Engine cadence driver
 
-**Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live;
-leg 4 slot registered, body staged per FOLLOWUPS); leg 5, pending
-outcomes, live in #1109; one alarm board per open wallet and its reader,
-2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
+**Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live);
+leg 4 retired 2026-12-21 (§3); leg 5, pending outcomes, live in #1109;
+one alarm board per open wallet and its reader, 2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
 (`SINGLE_STAKE_ENTRY.md` SV-Q5); leg 7, sync, ruled 2026-12-15 and
-2026-12-16, in build; last verified 2026-12-16.**
+2026-12-16, in build; last verified 2026-12-21.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
@@ -31,12 +30,8 @@ surfaces that need one are built and idle:
 - Serving first-publish (`serving/start.rs` / `task.rs`) — one attempt,
   deliberately; a failed start ends the serving lifecycle for the
   session and the remedy is a wallet reopen.
-- Byte-identical resubmit for the claim/drain/release lanes — unbuilt
-  (`docs/FOLLOWUPS.md` "Drain/claim/release dispatch driver" entry). Its
-  prune half is the dispatch tick's end-date release
-  (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3), which also ended
-  `-29522 UNSTAKE_FATE_UNKNOWN` (that code is retired since 2026-12-10:
-  `unstake` sends nothing, and leg 6 sends the exit).
+- Offering a sent claim, drain or exit again, and ending it — the P-scan's
+  dispatch tick does both, not this driver (§3 leg 4).
 
 A per-leg scheduler (one timer per concern) is the wrong shape: four
 timers with four ownership stories, four close paths, and four chances
@@ -392,18 +387,15 @@ recorded as a named consumer on the `P` transport row in
 this leg with it. `USER_GUIDE.md` carries the operator-facing
 qualifier.
 
-### Leg 4 — byte-identical resubmit (slot registered, body unimplemented; its prune half landed as the end-date release)
+### Leg 4 — RETIRED 2026-12-21
 
-The leg is **registered at construction with an empty body** that
-no-ops and names its debt: the `docs/FOLLOWUPS.md` "Drain/claim/release
-dispatch driver — byte-identical resubmit remains" entry (pre-genesis).
-The prune half is the dispatch tick's end-date release (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3, #1109): every
-claim, drain and exit is released at its end date, past which its
-retained bytes can never be mined, which closes the replay channel the
-retained copy was. Registering the slot now is the point: when the body
-lands it inherits this driver's tick, ordering, and isolation, and
-**must not grow its own timer**. The empty leg is a STAGED surface with
-a named consumer (rule 23), not dead code.
+The number is not reused. A sealed bond post, claim, drain or exit is
+offered again, and ended, by one owner: the P-scan's dispatch tick
+(`pscan/dispatch.rs`, `pscan/offer.rs`;
+[`ARCHIVAL_BOND_WI3_DISPATCH.md`](ARCHIVAL_BOND_WI3_DISPATCH.md) §3.4). A
+second loop here would have offered the same records on another clock, and
+the bond post's schedule (one a tick, after its dispersal draw, while its
+onion is up) is pinned to that tick.
 
 ### Leg 5 — pending outcomes (every tick; reads one seal) — live in #1109
 
@@ -416,7 +408,7 @@ its reservation spent by another transaction, which nothing outside the
 wallet can do (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). Re-deriving on
 every fire raises the alarm again after a restart and drops it once the
 outcome is acknowledged or replaced. The leg only reads, so it sits
-outside retire-before-assemble; it is registered after leg 4 and before
+outside retire-before-assemble; it is registered after leg 2 and before
 leg 3.
 
 ### Leg 6 — a stopped persona's exit (every tick; may no-op) — live 2026-12-10
@@ -439,6 +431,15 @@ it. When it looks again is read off the seam's own refusal:
 - any other refusal is a fault: logged at warn the first time per persona
   and rendering, at debug after, and tried again on the next advance. No
   alarm is raised for a repeating fault.
+
+A persona that can still be owed a claim waits for it: the claim, the
+release and the exit drain spend the same two coins, so the order is the
+remaining claims, then the release, then the drain
+([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13, condition 1). The
+claim leg records that a persona is owed no claim
+(`PendingPostGate::record_no_claim_owed`), and both the exit and the drain
+ask for that evidence. A claim that keeps faulting holds the exit back, and
+the claim leg's own alarm names it.
 
 A persona whose exit is already sealed or confirmed is not a candidate. The
 leg is registered after leg 5 and before leg 3: it seals a pending record,
@@ -693,24 +694,25 @@ caller chose.
 
 ### The floor and the window
 
-- **Value gate:** the claim's reward covers **its own fee at the current
-  rate** (ruled 2026-11-28). The fee is the standard rate on the
+- **Value gate:** the claim's reward exceeds **its own fee at the current
+  rate** (ruled 2026-11-28; strict since SL-D13, whose claim pays the fee
+  from the mint, so a reward equal to the fee would leave a zero public
+  output, which `CEN-H22` refuses). The fee is the standard rate on the
   claim's own weight, priced from the claim's shape before anything is
   proved, so each claim is proved once (Rick, 2026-11-28). The
   orchestrator sizes the kept epochs, reads the emission input they
-  complete into, counts the eligible fee spends (the sweep takes every
-  one of them), and prices the claim's shape (`PLaneShape` over
-  `PLaneLeg::Claim`) before any membership path is assembled. It sweeps
-  once at that fee. The stake engine derives the same shape and refuses
-  a swept fee that is not the claim's own (`FeeNotTheClaimsOwn`, a caller
-  defect; nothing is proved and nothing is retried). After building, the
+  complete into, designates the persona's pair (its two spends,
+  `MARKET_STAKE_ENTRY.md` SL-D13), and prices the claim's shape
+  (`PLaneShape` over `PLaneLeg::Claim`, two spends and two outputs) before
+  any membership path is assembled. The stake engine pays that fee from
+  the mint. After building, the
   priced shape confirms the claim weighs what its fee paid for and
   refuses by name if it does not (`WeightMispredicted`). The drain, the
   bond post and the exit carry the same priced shape to their builds.
   The exit is the same contract: one price at the eligible count, one
   proof, and a weight that is not the prediction is refused rather than
   rebuilt. A claim at the gate
-  nets zero or more. The live fee is chain state, so every wallet reaches
+  nets more than zero. The live fee is chain state, so every wallet reaches
   the same decision — anti-fingerprint: a per-wallet knob or a config
   value partitions the anonymity set by fee policy. Not a per-wallet
   setting (rule 00 §2: privacy is never a setting).
@@ -754,8 +756,10 @@ caller chose.
   alarm; retry next tick. Nothing user-visible is pending yet, so
   retry is safe.
 - **Post-seal** failures follow the sealed record's lifecycle (WI-3
-  settles it, or leg 4's future body prunes/resubmits). The driver's
-  own observability duty is the aggregate: **"epoch E unclaimed after
+  settles it, and the dispatch tick offers its bytes again until the
+  daemon has judged them). A claim the daemon has only queued leaves its
+  persona due, so one that ends with no verdict is claimed again at once,
+  not at the next close. The driver's own observability duty is the aggregate: **"epoch E unclaimed after
   N ticks"** raises the epoch-unclaimed alarm.
 
 ## 5. Alarms
@@ -915,8 +919,8 @@ Item 6's text is retained as written for the record.
 1. `shekyl-operator-alarm`: chain-progress + epoch-claim conditions
    (§5's named surface).
 2. Driver skeleton in `engine/cadence/`: loop, tip poll, watchdog,
-   leg registry, isolation, `CadenceHandle`; leg 4 empty slot with
-   FOLLOWUPS citation and the §7 registered-and-invoked test.
+   leg registry, isolation, `CadenceHandle`; the §7
+   registered-and-invoked test.
 3. `Engine::into_shared`; wallet-rpc `wrap_and_start_tasks` adopts;
    `OpenTasks` gains the cadence handle; shutdown order. Ordered
    directly after the skeleton so every subsequent leg commit lands

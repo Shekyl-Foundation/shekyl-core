@@ -38,13 +38,9 @@
 //!
 //! The sink tests assert the bound as an equality. The socket tests assert
 //! it as an inequality with every term named, which needs the two kernel
-//! buffers to be known: left alone, Linux autotunes the persona's send
-//! buffer up to `net.ipv4.tcp_wmem`'s maximum (4 MiB by default, larger
-//! than a whole shard), and a test that hoped it stayed small would pass
-//! or fail on the kernel's mood. So those tests bind the endpoint with its
-//! send buffer pinned ([`PServeEndpoint::bind_with_send_buffer`]) and
-//! connect with a pinned receive buffer; setting either turns its
-//! autotuning off. What the persona can have written that the requester
+//! buffers to be known. The endpoint sets its own ([`SEND_BUFFER_BYTES`]),
+//! and the requester sets its receive buffer; setting either turns the
+//! kernel's own sizing off. What the persona can have written that the requester
 //! has not read is then at most the two buffers, and
 //!
 //! ```text
@@ -65,7 +61,8 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{
     fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
-    PServeEndpoint, Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    PServeEndpoint, Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, SEND_BUFFER_BYTES,
+    WRITE_CHUNK_BYTES, WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
 use crate::provider::{ProviderError, ShardBody, ShardProvider};
@@ -385,15 +382,14 @@ async fn a_requester_that_takes_everything_costs_every_chunk_and_one_signature()
     );
 }
 
-/// `SO_SNDBUF` asked of the persona's accepted sockets, and `SO_RCVBUF`
-/// asked of the requester's. Small, so that both together are a small
-/// fraction of a shard.
-const PINNED_BUFFER_BYTES: u32 = 32 * 1024;
+/// `SO_RCVBUF` asked of the requester's socket. Small, so that both buffers
+/// together are a small fraction of a shard.
+const PINNED_RECEIVE_BUFFER_BYTES: u32 = 32 * 1024;
 
 /// Linux doubles a requested socket buffer to leave room for bookkeeping
 /// (`socket(7)`, `SO_SNDBUF`), so the persona's send buffer holds at most
 /// this. The requester's side is read back from its own socket instead.
-const SEND_BUFFER_CEILING_BYTES: usize = 2 * PINNED_BUFFER_BYTES as usize;
+const SEND_BUFFER_CEILING_BYTES: usize = 2 * SEND_BUFFER_BYTES as usize;
 
 /// A receive queue may run past its limit by the segment that crossed it,
 /// and on loopback one segment can be as large as one chunk. One chunk of
@@ -412,16 +408,16 @@ async fn serve_a_shard_to_a_requester_that_reads(
     let total_chunks = body_bytes.div_ceil(WRITE_CHUNK_BYTES);
     let provider = CountingProvider::new(filler(body_bytes, 0x44));
     let signer = CountingSigner::new();
-    let ep = PServeEndpoint::bind_with_send_buffer(
+    let ep = PServeEndpoint::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
-        PINNED_BUFFER_BYTES,
     )
+    .await
     .expect("bind");
 
     let socket = tokio::net::TcpSocket::new_v4().expect("socket");
     socket
-        .set_recv_buffer_size(PINNED_BUFFER_BYTES)
+        .set_recv_buffer_size(PINNED_RECEIVE_BUFFER_BYTES)
         .expect("pin the receive buffer");
     let receive_buffer = socket.recv_buffer_size().expect("read it back") as usize;
     let mut s = socket.connect(ep.addr()).await.expect("connect");
@@ -516,4 +512,86 @@ async fn a_requester_that_reads_half_and_closes_costs_about_half_and_no_signatur
     assert_eq!(signer.asked_to_sign(), 0, "half a body is not signed for");
     assert_eq!(ep.served_count(), 0);
     assert_eq!(ep.late_sign_failure_count(), 0);
+}
+
+/// A requester that reads at the slowest pace the endpoint serves is seen to
+/// be reading inside one stall bound, so the stall clock never runs out on
+/// it. No clock here: what is checked is that the persona's next write goes
+/// through once the requester has taken what that pace takes in the bound.
+/// The requester's receive buffer stays at a fixed size. Left to grow,
+/// as a reader that takes a great deal at once makes it, that buffer opens
+/// its window only after a share of its own size has been read, which this
+/// end neither sees nor sets.
+///
+/// Red edit: drop `set_send_buffer_size`, which leaves the send buffer to
+/// the kernel. Linux then accepts most of the shard at once and reports no
+/// room until about a third of that has drained. The edit is red on Linux
+/// only: Windows gives a socket 64 KiB to begin with, and reports room as
+/// soon as any of it drains.
+#[tokio::test]
+async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound() {
+    let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
+    let in_one_bound = pace * WRITE_STALL_TIMEOUT.as_secs();
+    let provider = CountingProvider::new(filler(full_body_bytes(), 0x66));
+    let ep = PServeEndpoint::bind(
+        Arc::clone(&provider) as Arc<dyn ShardProvider>,
+        CountingSigner::new() as Arc<dyn PassSigner>,
+    )
+    .await
+    .expect("bind");
+    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+    let given = socket.recv_buffer_size().expect("read it back");
+    // Linux doubles what is asked for, so half asks for the size it gave.
+    // Elsewhere the requester runs with half.
+    socket
+        .set_recv_buffer_size(given / 2)
+        .expect("fix the receive buffer");
+    let mut s = socket.connect(ep.addr()).await.expect("connect");
+    s.write_all(good_get_shard_0().as_bytes())
+        .await
+        .expect("write request");
+
+    let mut taken = Vec::new();
+    let mut bounds_checked = 0;
+    loop {
+        // Every buffer between the two ends is full once the reads stop.
+        let mut reads = provider.reads();
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if provider.reads() == reads {
+                break;
+            }
+            reads = provider.reads();
+        }
+        if provider.bodies_open() == 0 {
+            break;
+        }
+        (&mut s)
+            .take(in_one_bound)
+            .read_to_end(&mut taken)
+            .await
+            .expect("read body");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while provider.reads() == reads && provider.bodies_open() > 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!("{in_one_bound} bytes were read and the persona saw none of it")
+        });
+        bounds_checked += 1;
+    }
+    assert!(
+        bounds_checked > 1,
+        "the body outlasts the buffers, or nothing was checked"
+    );
+    // The body was closed because it was served, not because it was given up.
+    s.read_to_end(&mut taken).await.expect("read the rest");
+    assert_eq!(
+        taken.len(),
+        bytes_ahead_of_the_body(full_body_bytes()) + full_body_bytes() + RECEIPT_ENVELOPE_LEN,
+        "the whole response arrived"
+    );
+    assert_eq!(ep.served_count(), 1);
 }

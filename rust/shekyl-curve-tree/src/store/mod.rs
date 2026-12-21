@@ -17,5 +17,5 @@ pub(crate) use held::HeldBody;
 pub use ops::{mixed_composition_root, recompute_segment_r_k, MixedRootError};
 pub use redb_backend::{
     BlockRecord, CapturedChunk, FrozenSegmentBody, FrozenSegmentRecord, LeafStore,
-    PostureDeclaration, SegmentPin, StoreError, StoreOpenFault,
+    PostureDeclaration, SegmentPin, StoreError, StoreOpenFault, SYNC_EVERY_BLOCKS,
 };

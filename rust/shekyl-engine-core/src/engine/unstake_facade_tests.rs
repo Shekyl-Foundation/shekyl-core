@@ -48,6 +48,7 @@ fn bond_match(id: u8, kind: u8) -> BondPostRecord {
 fn funding(slot: u32, gindex: u64, amount: u64) -> PFundingOutputRecord {
     PFundingOutputRecord {
         p_slot: PSlot::from_raw(slot),
+        tx_hash: shekyl_types::TxHash::from_bytes([0xF7; 32]),
         index_in_transaction: 0,
         gindex: GlobalOutputIndex::from_raw(gindex),
         output_key: [0; 32],
@@ -282,6 +283,28 @@ fn collect_resolves_lowest_exited_slot_with_rows_and_completes_on_empty() {
         resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
         CollectTarget::NoExit
     );
+}
+
+/// A coin somebody else sent to an exited persona is never collected
+/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3): a pool of nothing else is a
+/// finished collection, for its own slot and for the lane. Red edit: read the
+/// pool's rows rather than the persona's own coins, and the collection never
+/// completes.
+#[test]
+fn a_strangers_coin_does_not_hold_the_collection_open() {
+    let stray = PFundingOutputRecord {
+        lineage: MintLineageOutput::ExternalTransfer,
+        ..funding(1, 9, 400)
+    };
+    let mut both = exited(1);
+    both.extend(exited(2));
+    let state = pscan(Vec::new(), both, Vec::new(), vec![stray]);
+    let ev = evidence(Some(state), None, &[(1, 1), (2, 2)]);
+    assert_eq!(
+        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
+        CollectTarget::NothingLeft
+    );
+    assert!(!other_exited_pools_remain(&ev, PSlot::from_raw(2)));
 }
 
 /// The façade's structural pins, `drain_facade`-tripwire style (comment
@@ -863,36 +886,6 @@ fn collect_skips_a_slot_the_caller_proved_unsweepable() {
         resolve_collect_target(&ev, &skip_all).expect("resolvable"),
         CollectTarget::NothingLeft,
         "all candidates skipped: nothing resolvable (the loop reports the dust residual)"
-    );
-}
-
-/// The maturing-rows gate is what keeps the dust skip from advancing past a
-/// slot that is about to become collectable: a slot with any row not yet
-/// spendable at the scanned frontier is maturing (wait), a slot whose rows are
-/// all spendable is permanent-dust territory (skippable).
-#[test]
-fn a_slot_still_maturing_is_not_permanent_dust() {
-    let mut maturing = funding(1, 9, 500);
-    maturing.spendable_height = BlockHeight::from_raw(6_000); // > cursor 5_000
-    let has_maturing = pscan(
-        vec![bond_match(1, JOIN)],
-        exited(1),
-        Vec::new(),
-        vec![funding(1, 7, 500), maturing],
-    );
-    assert!(
-        slot_has_maturing_rows(&has_maturing, PSlot::from_raw(1)),
-        "a row not yet spendable at the frontier is maturing — the dust is transient"
-    );
-    let all_mature = pscan(
-        vec![bond_match(2, JOIN)],
-        exited(2),
-        Vec::new(),
-        vec![funding(2, 8, 500)],
-    );
-    assert!(
-        !slot_has_maturing_rows(&all_mature, PSlot::from_raw(2)),
-        "all rows spendable at the frontier: no maturing value, dust here is permanent"
     );
 }
 

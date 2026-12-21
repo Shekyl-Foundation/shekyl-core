@@ -444,6 +444,7 @@ fn handoff_outcome(refusal: &shekyl_rpc_client::Refusal) -> (ShardRefill, &'stat
             (ShardRefill::Failed, "no holder served it to the node")
         }
         Some(ShardRefusal::TorOff) => (ShardRefill::Failed, "the node runs without Tor"),
+        Some(ShardRefusal::TorDown) => (ShardRefill::Failed, "the node's own Tor is down"),
         Some(ShardRefusal::Unfinal { .. } | ShardRefusal::Open { .. }) => {
             (ShardRefill::Failed, "the node does not find it final")
         }
@@ -616,7 +617,7 @@ mod tests {
     }
 
     /// Only a shard nobody holds reads as unheld; a failed fetch, a node
-    /// without Tor and an unreachable node are failed refills the next pass
+    /// whose Tor is off or down and an unreachable node are failed refills the next pass
     /// retries. Red edit: map `shard.unavailable` to `Unheld`.
     #[test]
     fn only_a_shard_nobody_holds_reads_as_unheld() {
@@ -631,6 +632,7 @@ mod tests {
                 failed: FetchFailed::new(1, vec![AttemptOutcome::Timeout]).unwrap(),
             },
             ShardRefusal::TorOff,
+            ShardRefusal::TorDown,
         ] {
             assert_eq!(
                 refill_outcome(&handoff(&refusal)),

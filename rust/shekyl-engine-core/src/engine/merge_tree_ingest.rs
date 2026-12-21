@@ -483,5 +483,13 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
             .await
             .map_err(|e| map_curve_tree_handle_error(&e))?;
     }
+    // The tree must be on disk to `range_end` before the ledger merges and
+    // saves this result (ack-before-commit): the store does not sync every
+    // block. Also when this call ingested nothing, since a refresh that
+    // failed part way can have left blocks this one finds in the tree.
+    curve_tree
+        .persist()
+        .await
+        .map_err(|e| map_curve_tree_handle_error(&e))?;
     Ok(ownership)
 }

@@ -2736,6 +2736,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2893,6 +2894,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "shekyl-address",
+ "shekyl-archival-bond-builder",
  "shekyl-archival-fetch-sched",
  "shekyl-archival-retention",
  "shekyl-block-template",
@@ -2992,9 +2994,12 @@ dependencies = [
  "shekyl-harness-spender",
  "shekyl-harness-wallet",
  "shekyl-network",
+ "shekyl-os-account",
  "shekyl-store-codec",
+ "shekyl-store-image",
  "shekyl-types",
  "shekyl-units",
+ "shekyl-win-sec",
  "shekyl-wire",
  "tempfile",
  "toml",
@@ -3040,6 +3045,7 @@ dependencies = [
  "shekyl-transport-layer",
  "shekyl-types",
  "shekyl-wire",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -3282,6 +3288,7 @@ dependencies = [
 name = "shekyl-daemon"
 version = "3.1.0"
 dependencies = [
+ "curve25519-dalek",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3293,6 +3300,7 @@ dependencies = [
  "sha2",
  "shekyl-address",
  "shekyl-archival-retention",
+ "shekyl-crypto-pq",
  "shekyl-daemon-config",
  "shekyl-daemon-rpc",
  "shekyl-difficulty",
@@ -3325,6 +3333,7 @@ dependencies = [
  "shekyl-types",
  "shekyl-version",
  "shekyl-win-sec",
+ "shekyl-wire",
  "socket2",
  "tempfile",
  "tokio",
@@ -4123,6 +4132,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-relay",
+ "shekyl-rpc-stream",
  "shekyl-rpc-types",
  "shekyl-runtime",
  "shekyl-store-codec",
@@ -4279,6 +4289,7 @@ dependencies = [
  "shekyl-runtime",
  "shekyl-thread-priority",
  "shekyl-types",
+ "socket2",
  "subtle",
  "tokio",
 ]

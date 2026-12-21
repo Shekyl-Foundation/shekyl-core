@@ -160,9 +160,10 @@ impl RetryableRejectCause {
 /// Ambiguous submit-side daemon-rejection sub-discriminant. R9
 /// Finding 2 closure per `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §5.6.4:
 /// the daemon round-trip did not produce a definitive outcome
-/// (timeout, transport failure). The inputs stay locked, because the
-/// daemon may still relay the transaction — releasing them here would
-/// race the daemon's eventual mempool-accept.
+/// (timeout, transport failure, no room to queue). The inputs stay
+/// locked: after a lost answer the daemon may still relay the
+/// transaction, and releasing them would race its eventual
+/// mempool-accept.
 ///
 /// The lock moves from the reservation to the send journal: the row
 /// takes its F14 lock at its dispatch height before the reservation lets
@@ -182,6 +183,14 @@ pub enum AmbiguousErrorKind {
     /// `DaemonTimeout` — the daemon's authoritative state is
     /// unknown to the engine.
     DaemonUnavailable,
+
+    /// The daemon refused to queue the transaction
+    /// (`bound.queued`): this wallet already has as much waiting there
+    /// as the daemon holds for one client. The daemon has not taken the
+    /// bytes, and it has not judged them. The inputs stay locked and the
+    /// same bytes are offered again, as with a lost answer, so the send
+    /// needs nothing from the user.
+    NotTaken,
 }
 
 /// Failures from `PendingTxEngine::submit` (the trait surface that

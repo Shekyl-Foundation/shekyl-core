@@ -34,6 +34,11 @@
 //! [`run::start`] binds and serves the configured section.
 #![deny(unsafe_code)]
 
+// The submit fixtures name this crate as the integration tests do, and the
+// unit tests read them too.
+#[cfg(test)]
+extern crate self as shekyl_daemon_rpc;
+
 pub mod authority;
 pub mod ban_methods;
 pub mod bind;
@@ -83,9 +88,14 @@ pub mod conn_limit;
 pub mod core;
 pub mod handlers;
 pub mod handles;
+pub mod hangup;
+#[cfg(test)]
+mod hangup_tests;
 pub mod hash_budget;
 pub mod info;
 pub mod info_facts;
+#[cfg(test)]
+mod installed_pool_tests;
 mod listener_http;
 pub mod methods;
 pub mod middleware;

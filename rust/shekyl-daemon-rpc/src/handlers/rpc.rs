@@ -83,20 +83,24 @@ pub async fn handle(
     Extension(authority): Extension<Authority>,
     call: Option<Extension<crate::channel::ChannelCall>>,
     owner: Option<Extension<crate::authority::OwnerLeg>>,
-    conn: Option<Extension<Arc<crate::submit::SubmitConnection>>>,
+    client: Option<Extension<crate::submit::ClientPlace>>,
+    watch: Option<Extension<crate::hangup::CallWatch>>,
     body: Bytes,
 ) -> (StatusCode, Json<JsonRpcResponse>) {
     let call = call.map(|Extension(call)| call);
-    let conn = conn.map(|Extension(conn)| conn);
+    let client = client.map(|Extension(client)| client);
     (
         StatusCode::OK,
         Json(
             answer(
                 &state,
                 authority,
-                call.as_ref(),
-                owner.is_some(),
-                conn,
+                Caller {
+                    channel: call.as_ref(),
+                    owner: owner.is_some(),
+                    client,
+                    watch: watch.as_deref(),
+                },
                 &body,
             )
             .await,
@@ -104,13 +108,25 @@ pub async fn handle(
     )
 }
 
+/// What a call's connection says about who makes it. The default is a
+/// caller on no connection at all.
+#[derive(Default)]
+struct Caller<'a> {
+    /// The channel's client, on a channel connection.
+    channel: Option<&'a crate::channel::ChannelCall>,
+    /// The call arrived on the owner's leg.
+    owner: bool,
+    /// The client key's own place at the pool.
+    client: Option<crate::submit::ClientPlace>,
+    /// The connection's watch on its running call.
+    watch: Option<&'a crate::hangup::CallWatch>,
+}
+
 /// One call, from the body to its answer.
 async fn answer(
     state: &Arc<AppState>,
     authority: Authority,
-    call: Option<&crate::channel::ChannelCall>,
-    owner: bool,
-    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    caller: Caller<'_>,
     body: &[u8],
 ) -> JsonRpcResponse {
     let refused = |id: Value, error: RpcError| refusal(id, &error);
@@ -154,7 +170,10 @@ async fn answer(
         return refused(id, error);
     }
     note_admitted(authority, row);
-    match dispatch(state, authority, call, owner, conn, called, params).await {
+    // Held across the call, so a hang-up sees this method's mark. Dropping
+    // it tells the connection the call is done.
+    let running = caller.watch.map(|watch| watch.begin(row.on_hang_up));
+    let response = match dispatch(state, authority, caller, called, params).await {
         Ok(result) => JsonRpcResponse::success(id, result),
         Err(Failure::Error(error)) => {
             if matches!(error.class, ErrorClass::Internal | ErrorClass::StoreFault) {
@@ -166,7 +185,9 @@ async fn answer(
             let (class, message, data) = fault.into_parts();
             JsonRpcResponse::error_with_data(id, class.code(), message, Some(data))
         }
-    }
+    };
+    drop(running);
+    response
 }
 
 /// The envelope's three parts, strictly (RW-Q2), or the refusal with the
@@ -263,12 +284,16 @@ fn channel_of(state: &AppState) -> Result<&crate::channel::Channel, RpcError> {
 async fn dispatch(
     state: &Arc<AppState>,
     authority: Authority,
-    call: Option<&crate::channel::ChannelCall>,
-    owner: bool,
-    conn: Option<Arc<crate::submit::SubmitConnection>>,
+    caller: Caller<'_>,
     called: Id,
     params: Value,
 ) -> Result<Value, Failure> {
+    let Caller {
+        channel: call,
+        owner,
+        client,
+        watch,
+    } = caller;
     let bounded = authority.bounded();
     let host = authority.host();
     match called {
@@ -574,7 +599,7 @@ async fn dispatch(
                 }
             }
             let req = request::<wire::TxSubmit>(params)?;
-            framed(crate::submit::tx_submit(host, conn, req.body.into_vec()).await?)
+            framed(crate::submit::tx_submit(host, client, req.body.into_vec()).await?)
         }
         Id::BlockTemplate => {
             request::<wire::BlockTemplate>(params)?;
@@ -631,6 +656,9 @@ async fn dispatch(
         Id::DevBlockGenerate => {
             let req = request::<wire::DevBlockGenerate>(params)?;
             let armed = admit_armed(called.row(), authority.armed_switch())?;
+            // The connection's watch, or one nobody stops when the call has
+            // no connection. The listener stops the connection's.
+            let stopping = watch.cloned().unwrap_or_default();
             framed(
                 crate::mining_methods::dev_block_generate(
                     &state.handles.mining,
@@ -638,6 +666,7 @@ async fn dispatch(
                     state.handles.chain.as_chain_facts(),
                     armed,
                     req,
+                    &stopping,
                 )
                 .await?,
             )

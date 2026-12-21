@@ -11,19 +11,15 @@
 //! can include the transaction. The state half
 //! (`PendingPostBlock::release_ended`) releases a record once the sealed scan
 //! has covered its end date and writes its outcome in the same seal. This
-//! module holds what the dispatch driver and the seams share around it: the
-//! pinned age limit, the mapping from a submit failure to the cause a record
-//! keeps, and the log lines a release writes.
+//! module holds the pinned age limit the dispatch driver and the send journal
+//! share.
 //!
 //! A dispatched send ends on the same date (Rick, 2026-12-07), once it is
 //! final on the wallet's own chain: [`send_end_rule`] gives the send journal
 //! the pinned limit, so the sentinel below covers sends too.
 
-use shekyl_engine_state::pending_post_block::TerminalCause;
 use shekyl_engine_state::SendEndRule;
 use shekyl_types::BlockCount;
-
-use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitterError};
 
 #[cfg(doc)]
 use shekyl_engine_state::pending_post_block::end_date;
@@ -63,18 +59,6 @@ pub(crate) const fn send_end_rule(max_reorg_depth: BlockCount) -> SendEndRule {
     }
 }
 
-/// Map a submit failure to the cause a pending record keeps (BD-Q3 Rule 2),
-/// or `None` when the failure is not a terminal daemon verdict. The record is
-/// held either way; a terminal cause stops sends and names the outcome.
-pub(crate) fn terminal_cause(e: &BroadcastSubmitError) -> Option<TerminalCause> {
-    match e {
-        BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal { kind }) => {
-            Some(TerminalCause::from(*kind))
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,24 +81,5 @@ mod tests {
                 + shekyl_curve_tree::PROOF_VALIDITY_HORIZON.to_raw(),
             "the wallet's proof horizon and the release's limit are one number"
         );
-    }
-
-    /// Only a terminal verdict becomes a recorded cause; every other submit
-    /// failure leaves the record as it is.
-    #[test]
-    fn only_a_terminal_verdict_maps_to_a_cause() {
-        use crate::engine::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
-        let terminal = BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal {
-            kind: TerminalErrorKind::DoubleSpend,
-        });
-        assert_eq!(terminal_cause(&terminal), Some(TerminalCause::DoubleSpend));
-        let retryable = BroadcastSubmitError::Submit(SubmitterError::RejectedRetryable {
-            cause: RetryableRejectCause::StaleRoot,
-        });
-        assert_eq!(terminal_cause(&retryable), None);
-        let ambiguous = BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
-            kind: AmbiguousErrorKind::DaemonTimeout,
-        });
-        assert_eq!(terminal_cause(&ambiguous), None);
     }
 }

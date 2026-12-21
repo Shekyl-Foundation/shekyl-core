@@ -333,10 +333,11 @@ then.
   spending the same key images. A sent post that expires on a healthy
   network is a real failure the user should see (rule 82): its outcome is
   `expired`.
-- **Re-staking after `expired`.** The new post goes on its first tick,
-  with no fresh draw. The first broadcast already showed network observers
-  when the post went out, so a second delay hides nothing and only adds
-  latency.
+- **A post that never lands ends its persona** (Rick, 2026-12-20). The end
+  date's release writes the persona's `EndedPlan` (`NeverLanded`) in the
+  mutation that removes the post, and the ended plan's drain returns the
+  funding to the principal with no action by the owner. Staking again is a
+  new persona with its own funding and its own draw.
 
 **Rule 2 — no daemon verdict releases a submitted record.**
 
@@ -401,7 +402,8 @@ funding, a new delay draw). Nothing is ever re-staked from an old funding.
 
 **How a plan ends.** Each ending has its own outcome value and sentence.
 
-1. Signed and sent: as BD-Q3 has it (the end date ends it, Rule 2).
+1. Signed, and unmined at its end date: the end date ends it (Rule 2), as
+   `expired`, or `rejected` when a daemon refused it.
 2. Funding spent elsewhere: ends at once, `spent_elsewhere`.
 3. Withdrawn by the owner: allowed at any time before the post is signed,
    including while it waits past its due block; refused once it is signed
@@ -410,8 +412,10 @@ funding, a new delay draw). Nothing is ever re-staked from an old funding.
 5. Maximum wait reached: a plan still blocked by a limited reason when the
    maximum passes ends (`waited_out`).
 
-Endings 2–5 do the same thing: the plan is dropped and the persona's
-funding is drained to the principal.
+Every ending does the same thing: the plan or the post is dropped and the
+persona's funding is drained to the principal. Ending 1's post was sent, so
+whoever saw it can link the drain to it: both spend the same coin, and the
+outcome's sentence says so (WR-Q5).
 
 **Which fill failures are which** (asked by the ruling; **the slice's
 proposal**, `bond_due.rs` `DueBlock`, awaiting Rick):
@@ -419,7 +423,7 @@ proposal**, `bond_due.rs` `DueBlock`, awaiting Rick):
 | At due | Class | Why |
 | --- | --- | --- |
 | the node had discarded the shard and nobody holds it (the handoff's `shard.unheld`) | ending 4, at once | there is nobody to fetch it from (`MARKET_STAKE_ENTRY.md` SL-D11, SL-D18) |
-| the node had discarded the shard and no holder served it, or the node runs without Tor (`shard.unavailable`, `shard.tor-off`) | limited | holders come and go; Tor can be turned on |
+| the node had discarded the shard and no holder served it, or the node runs without Tor, or its own Tor is down (`shard.unavailable`, `shard.tor-off`, `shard.tor-down`) | limited | holders come and go; Tor can be turned on, or come back |
 | the node had discarded the shard and was already running as many shard fetches as it may (`bound.shard`) | temporary | it clears when the other fetch ends |
 | the node calls the shard open or not final (`shard.open`, `shard.unfinal`) | limited (`NodeMismatch`) | the scan found it final, so the node disagrees with the scanned chain (SL-D11) |
 | the node's reply does not match the scanned chain (`DaemonMismatch`) | limited | a reorg or a bad node; either can clear |
@@ -758,7 +762,7 @@ object from a window ("uniform from funding").
 | **O5.** Fingerprint wallets by window cohort after a window change. | BD-Q4: the window is fixed at genesis. |
 | **O6.** A remote daemon (no own node) receives both the funding transfer and the bond post from one client. | No window helps: it sees the post submitted. Conceded under the own-node posture (`engine/transaction_submitter.rs:479-483`). The routes are the principal-side Tor flip (`ARCHIVAL_BOND_WI4_MEASUREMENT.md:1988`) and the per-`P` submit posture (2d-2). Recorded, not absorbed. |
 | **O7.** A malicious daemon reports a terminal verdict to make the wallet release its reservation and drop the slot while the bond can still land. | Absorbed by Rule 2: no daemon verdict releases a submitted record; the chain decides at the end date. |
-| **O8.** Censor or falsely reject the post to deny the stake. | Bounded, not absorbed: one window per attempt, surfaced at once as the `in_flight` state `refused` (or `expired` past the end date) and at the end date as the outcome `rejected` or `expired`, each with `funds_return_at`. The route is the own-node posture (O6). Repeated denial costs the user latency, never funds. |
+| **O8.** Censor or falsely reject the post to deny the stake. | Bounded, not absorbed: one window per attempt, surfaced at once as the `in_flight` state `refused` (or `expired` past the end date) and at the end date as the outcome `rejected` or `expired`, each with `funds_return_at`. The route is the own-node posture (O6). Repeated denial costs the user latency and one drain's fee per attempt, never the stake. |
 
 ---
 
@@ -843,8 +847,12 @@ unless named):
   re-signed before its first send at reference age 6, including after a
   restart ten blocks later (below `REBUILD_AT`).
 - A sent post is resent unchanged to its end date and is never re-signed;
-  at the end date the record ends `expired` and the reservation is
-  released.
+  at the end date the record ends `expired`, and the same tick sends the
+  drain of its funding to the principal
+  (`a_sent_post_that_never_lands_is_drained_once_and_its_persona_retired`,
+  for a post nobody mined and for one a daemon refused; live,
+  `a_sent_post_that_never_lands_returns_its_coin_to_the_principal` on the
+  acceptance lane).
 - A crash between recording the send and the submit call leaves the
   record treated as sent.
 - A terminal verdict stops sending and keeps the record and the
@@ -852,7 +860,6 @@ unless named):
   `funds_return_at` until the end date, then `expired` with the same
   reason; at the release the outcome is `rejected` with the reason.
 - A post that lands after a terminal verdict takes the confirmed path.
-- Re-staking after `expired` posts on the first tick, with no draw.
 - **Instant staker, at production depth:** a funding output found by the
   P-scan at its 720-block horizon anchors at `a = h_f + 720`; a request at
   `a` produces a post at `a + 1 + s` with `s` drawn in full over `[0, W]`,

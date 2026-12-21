@@ -11,7 +11,31 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** Section demand grows with market pairs outside transaction weight. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
+- **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
+  - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
+  - Target: pre-genesis
+
+- **Check the economics sim input census for drift (2026-12-19).** Build a CI check that rejects unrecorded changes and unclassified numerical inputs in both simulations and prove it fails on a changed assignment, an inline multiplier and a new default.
+  - Owner: economics sim lane, [input census](design/ECONOMICS_SIM_INPUTS.md#scope-and-a-falsifiable-check)
+  - Target: pre-genesis
+
+- **Measure unpaid organic service on market personas (2026-12-19).** At each epoch boundary subtract the persona's chain-issued challenge draws from the change in its existing served total. Report the residual and reconcile retries and failed service before pricing it. Exclude seeds.
+  - Owner: serving lane, [alpha.14 staking plan](design/ALPHA_14_STAKING_PLAN.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §9
+  - Target: pre-genesis (after market personas run on alpha.14)
+
+- **Disclose exit funding before posting (updated 2026-12-20).** Quote the Principal's send, post, release and drain at Standard and disclose the margin if rates rise. Count claimed proceeds toward exit. Quote the mint-funded claim in SL-D13 (#1908). Reserving a separate backing coin first would leave at most 1.665764500 SKL for a 3.363032 SKL fee in the [one-floor comparison](design/ARCHIVAL_BOND_SIZING.md#market-claim-design-input). **SUPERSEDED** as defaults are both the bond-only check and prefunding both exit legs without rewards. Under #1920's historical shapes the year-one inherited release cost 0.885672 SKL against 0.75 and 76 of 80 one-floor wallets could not drain at year ten.
+  - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
+  - Target: pre-genesis (market entry)
+
+- **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule. In the reward emission leg, decide whether to budget the backing at its actual proof depth or its 65,536-byte maximum. At 4,096 holdings the sim fits three fully credited epochs at the snapshot depths and one at the maximum. Check that the selected spends, proof depth at assembly and oldest-first claim still fit, then verify the attainable cadence with 4,096 credited holdings.
+  - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §§11 and 13
+  - Target: pre-genesis (market claims)
+
+- **Measure whole-shard Tor response time at 3, 12, 30 and 100 MB (2026-12-20).** Repeat the deadline and sustained egress checks on the floor device. The [W₂ and U1b runs](completed/ARCHIVAL_SHARD_T_DERIVATION.md) §§9.3a, 10.5 and 10.8 covered 831,744, 1,663,488 and 3,326,976 bytes. They cannot establish the upper bound for the larger lengths.
+  - Owner: settlement lane, [serve credit](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13
+  - Target: pre-genesis (before ruling on shard length)
+
+- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** At three market holders per pruned shard in the inherited zone, the year-10 ten-floor model with SL-D13 shapes and a one-year life offers 349 kB of sections outside weight per block. Persona transactions add 48 to 60 kB of weight on the keyed schedule or 327 kB under Covered. See [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
   - Target: pre-genesis (before the zone and maximum block weight are fixed)
 
@@ -307,6 +331,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q10 (CS, with RD's relay entry)
   - Target: pre-genesis
 
+- **Derive `HEADERS_PER_PROOF_JOB` from the floor device's hash time.** The cap on a header proof job (256, `shekyl-chain-sync` `model.rs`) is an `Assumption` (Rick, 2026-12-20, shekyl-dev #65): about 85 s at 1.33 s of CPU per header (`HASH_CPU_NANOS`, `shekyl-daemon-rpc`) on the floor device's 4 permits. It sets how long a new node waits for its first verified headers and HA-R8's worst wait for a cache place. Named blocker: a floor-device reading of a header proof job's wall time under the node's own hasher, taken on a chain long enough to fill one (past height 320). Falsify by: the constant's doc citing that reading and the value derived from it, still dividing the 2,048-block seed epoch.
+  - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q2 step 3
+  - Target: pre-genesis
+
 - **The store-backed harness never serves the proof paths a tampered `tx_list` reply.** The wallet binds each served transaction to the txid it asked for by recomputing the identity from the served skeleton (`bind_served`, `shekyl-engine-core/src/engine/block_fetch.rs`, called from `proofs_chain_facts.rs`); the substitution refusal is unit-tested (`block_fetch_tests.rs`, `a_valid_body_under_the_requested_label_is_refused`), and the store-backed below-horizon test (`shekyl-chain-ingest/src/rpc_store_facts_tests/below_horizon.rs`) tampers only the block-fetch replies, while its proof fetch is the honest one. *Falsifier:* that test serving a tampered `tx_list` reply for the pruned spend, and the proof fetch refusing it by the binding.
   - Owner: [`ARCHIVAL_SHARD_COUNT_CUTOVER.md`](design/ARCHIVAL_SHARD_COUNT_CUTOVER.md) §F
   - Target: pre-genesis
@@ -460,15 +488,16 @@ Default. Lands before genesis if it should exist at launch.
 - **Forfeited-claim record does not survive a wallet restart.** The cadence driver's evaluate-and-forfeit (`ENGINE_CADENCE_DRIVER.md` §4) raises `ClaimForfeited` as a session-lifetime alarm; nothing re-detects the forfeit after a restart, so it is the `AlarmLifetime::LatchedRederived` reopening criterion's named third-class candidate — durable acknowledgment state the channel deliberately does not have yet.
   - Target: pre-genesis
 
-- **Drain/claim/release dispatch driver — byte-identical resubmit remains.** The prune half landed as WR-Q3's end-date release (#1109): every kind ends at its end date, and no daemon verdict releases a sent record (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 Rule 2). The retained copy is pruned once no block can include it, which closes the replay channel a terminal `DoubleSpendConflict` on a Release left open (`DAEMON_SUBMIT_VERDICT.md` §8.7.1.1), and a Release's fate ends there (`staking_info` names the height; `-29522` itself retired 2026-12-10, since `unstake` no longer sends, `SINGLE_STAKE_ENTRY.md` SV-Q5). What remains is leg 4's resubmit within the lifetime, for a record whose bytes may not have reached the network (cadence driver leg 4, `TerminalRejectSlot`). A seal whose save is unconfirmed sends nothing and is removed under the seal's own guard so its lane reopens (Rick, 2026-11-19; `PendingPostStore::seal_reporting`). The removal is itself a save, and if that save is unconfirmed too, a power loss can bring the seal back. At open such a seal is indistinguishable from a sent one, so whether to send it is the user's decision, never a driver's. A record read back from disk is sent only once a save of the pending records confirmed in this process covers it, and the open saves them once for that (Rick, 2026-11-19; `PendingPostStore::mutate_covering`, `cover_at_open`), so on storage that never confirms a save nothing is sent. The one place a driver still decides is the bond post that comes back: on NTFS, its seal's flush fails, its removal's flush fails too, and power is lost before any confirmed save; the next open's save then confirms, covers the returned `Pending` post, and the dispatch driver sends it. The fix, not built: a sealed → dispatched state, saved and confirmed before the send, so a returned post that never reached that state is not sent by a driver.
-  - Owner: [`ENGINE_CADENCE_DRIVER.md`](design/ENGINE_CADENCE_DRIVER.md) (§3 leg 4)
+- **The wallet RPC spells its verdicts in upper case.** IG-Q86 (`INPUT_GRAMMAR.md`) rules every keyword on the wire lower-case and hyphenated, and the node's `tx_submit` answers `queued` and `already-in-pool`; the wallet RPC answers `QUEUED` and `ALREADY_IN_POOL` for the same facts, in `submit_pending_tx`, `tx_resend`, `drain`, `collect_unstaked` and `unstake`. Renaming them changes the contract for every client at once, the GUI included, so it is one change of its own with a contract bump and a paired GUI change.
+  - Owner: [`INPUT_GRAMMAR.md`](design/INPUT_GRAMMAR.md) (IG-Q86)
   - Target: pre-genesis
 
-- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward covers its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
+- **A staking seal that comes back after a power loss can be sent by a driver.** A seal whose save is unconfirmed sends nothing and is removed under the seal's own guard so its lane reopens (Rick, 2026-11-19; `PendingPostStore::seal_reporting`). The removal is itself a save, and if that save is unconfirmed too, a power loss can bring the seal back. At open such a seal is indistinguishable from a sent one, so whether to send it is the user's decision, never a driver's. A record read back from disk is sent only once a save of the pending records confirmed in this process covers it, and the open saves them once for that (`PendingPostStore::mutate_covering`, `cover_at_open`), so on storage that never confirms a save nothing is sent; and a claim, drain or exit is offered only in the session that sent it (`pscan/offer.rs`). The one place a driver still decides is the bond post that comes back: on NTFS, its seal's flush fails, its removal's flush fails too, and power is lost before any confirmed save; the next open's save then confirms, covers the returned `Pending` post, and the dispatch driver sends it. The fix, not built: a sealed → dispatched state, saved and confirmed before the send, so a returned post that never reached that state is not sent by a driver.
+  - Owner: [`ARCHIVAL_BOND_WI3_DISPATCH.md`](design/ARCHIVAL_BOND_WI3_DISPATCH.md) (§3.3)
+  - Target: pre-genesis
+
+- **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward exceeds its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
   - Owner: [`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md) §1 — EUP-5 G (FL-R13's round)
-  - Target: pre-genesis
-
-- **Q11 zero-fee-input emission claim has no settlement evidence** (destitute mint-pays-fee; named blocker: accrual has no claim-match set).
   - Target: pre-genesis
 
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
@@ -492,6 +521,14 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Release verify: record-floor belt (the `ReinstateRecordFloorBroken` twin)**
+  - Target: pre-genesis
+
+- **A fully slashed persona has no exit.** SL-D13 rules that a persona whose whole bond was slashed stops its service and then makes the exit drain, with no release. The wallet's exit leg reads the node's `NothingToRelease` as a fault and tries again on every advance (`rust/shekyl-engine-core/src/engine/cadence/release.rs`), and the drain's witness exists only for a confirmed release or an ended plan (`NoExitOwed`, `drain_orchestrator.rs`), so the persona's two coins stay where they are. Found on #1908; older than it. Blocker: SL-D13's deletion of the mid-life drain rewrites that witness and the drain facade, and this is its third case. Falsify by: a test in which a persona slashed to zero stops, posts no release, and its drain pays the principal its two coins.
+  - Owner: the wallet lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, "A fully slashed persona exits with no release")
+  - Target: pre-genesis
+
+- **Reinstatement's shape is not fixed.** SL-D13 fixes the post (two outputs), the claim and the release (two spends, two outputs each), and consensus refuses any other count. A reinstatement is unchanged: its spend and output counts are whatever its builder chose, so one reinstatement can differ from another by shape (Rick, 2026-12-18: "add one open row naming it, rather than an unmarked gap"). Falsify by: a ruling fixing the reinstatement's shape, or one recording that it needs none.
+  - Owner: the archival consensus lane — [`MARKET_STAKE_ENTRY.md`](design/MARKET_STAKE_ENTRY.md) (SL-D13, fixed shapes)
   - Target: pre-genesis
 
 - **Daemon Axum: onion-as-remote-RPC docs + operator story** (added 2026-07-10, epee HTTP listener deletion).
@@ -732,9 +769,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **The wallet-RPC server parses every request into a `serde_json::Value`**
-  - Target: pre-genesis
-
-- **Q11 balance-exclusion KAT — blob-boundary invariant arm** [`EMISSION_CLAIM_BUILDER.md`](./design/EMISSION_CLAIM_BUILDER.md)
   - Target: pre-genesis
 
 - **Raw-import archival/burn bookkeeping parity** (surfaced 2026-07-09,
@@ -1335,7 +1369,7 @@ Exceptional deferral with a named blocker. This list stays tiny.
 - **Horizontal scaling via stateless actor pools / signed actor-patch over staker P2P.** Named blocker: no production load or staker P2P distribution surface at genesis; not a lattice/V4 item.
   - Target: post-genesis
 
-- **Transaction replacement / fee-bump (RBF/CPFP-equivalent).** Named blocker: fee-bump only matters under fee competition, and genesis launches on the adaptive floor with empty mempools; the submit lifecycle already keeps a stuck transaction funds-safe (terminal-reject prune/resubmit is the cadence driver's leg 4). Reopen on observed stuck-transaction incidence on the live network.
+- **Transaction replacement / fee-bump (RBF/CPFP-equivalent).** Named blocker: fee-bump only matters under fee competition, and genesis launches on the adaptive floor with empty mempools; the submit lifecycle already keeps a stuck transaction funds-safe (it is offered again until judged, and ends at its end date). Reopen on observed stuck-transaction incidence on the live network.
   - Target: post-genesis
 
 - **MFA / hardware-token integration for wallet file decryption.** Named blocker: same vendor/device class as the hardware-offload deferral above — no token decision exists to design against, and the wallet file already ships Argon2 passphrase encryption at genesis.

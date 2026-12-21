@@ -84,10 +84,11 @@ pub const WRITE_STALL: Duration = Duration::from_secs(4);
 /// Idle between records when the caller has not set one: the daemon's
 /// channel connections and a client pool's sessions (`RPC_CHANNEL.md`
 /// §6.3, ruled 2026-11-15). An hour is long enough that a session is not
-/// closed and opened again through a new handshake. It times a session
-/// nothing is asked of: an end that waits for its answer is not idle
-/// ([`RecordStream::await_answers`]). The plaintext listeners do not use
-/// this: their idle is the 4-second header timer.
+/// closed and opened again through a new handshake. A client waiting for an
+/// answer waits under it too, counted from the last record received and
+/// not from its question, so no call may be one whose node can take this
+/// long to begin its answer. The plaintext listeners do not use this:
+/// their idle is the 4-second header timer.
 pub const RECORD_IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// How much the adapter asks of the transport at once when reading.
@@ -239,6 +240,10 @@ pub struct RecordStream<T> {
     wire_len: usize,
     /// The length of the record at the front of `wire`, once known.
     next_len: Option<usize>,
+    /// One data record opened while the peer's end was watched for
+    /// ([`Self::poll_peer_end`]). Finding it answers [`PeerEnd::Ahead`] and
+    /// the watch stops; the record's shape is admitted when it is read.
+    ahead: Option<(ClassId, Zeroizing<Vec<u8>>)>,
     /// An opened payload not yet read, from `plain_pos`.
     plain: Zeroizing<Vec<u8>>,
     plain_pos: usize,
@@ -252,11 +257,6 @@ pub struct RecordStream<T> {
     peer_closed: bool,
     eof: bool,
     idle: Duration,
-    /// This end asks and the peer answers ([`Self::await_answers`]).
-    asks: bool,
-    /// This end asks, and has sent a record since the peer's last: the
-    /// peer owes the answer, and no idle runs.
-    answer_owed: bool,
     /// How long a record already started may go without a byte: the
     /// caller's, which is the handshake's message-1 deadline. The adapter
     /// does not depend on the handshake (RT-O19), so the caller names it.
@@ -267,6 +267,19 @@ pub struct RecordStream<T> {
     write_wait_for: Duration,
     #[cfg(test)]
     counters: Arc<std::sync::Mutex<Counters>>,
+}
+
+/// What watching for the peer's end found, without reading a request.
+///
+/// [`Poll::Pending`] from [`RecordStream::poll_peer_end`] is only "the
+/// socket will wake this task". Both of these are ready answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerEnd {
+    /// The close record, or the transport's end.
+    Ended,
+    /// One data record is ahead. The watch stops; the next read takes the
+    /// record, and an end behind it.
+    Ahead,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
@@ -315,6 +328,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             wire_len: unread_wire.len(),
             wire: unread_wire,
             next_len: None,
+            ahead: None,
             plain: Zeroizing::new(first_payload),
             plain_pos: 0,
             frame: Frame::new(),
@@ -324,8 +338,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             peer_closed: false,
             eof: false,
             idle: RECORD_IDLE,
-            asks: false,
-            answer_owed: false,
             read_stall,
             read_wait: None,
             read_wait_for: RECORD_IDLE,
@@ -370,24 +382,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     }
 
     /// An idle other than [`RECORD_IDLE`]. A session waits this long with
-    /// no record in progress and no answer owed before it is closed. A
-    /// record already started still fails at the read stall the stream was
-    /// given.
+    /// no record in progress before it is closed. A record already started
+    /// still fails at the read stall the stream was given.
     pub fn set_idle(&mut self, idle: Duration) {
         self.idle = idle;
-    }
-
-    /// This end asks and the peer answers: the client's end of a channel.
-    ///
-    /// From the last record this end sends to the first of the answer, the
-    /// session is not idle and the stream sets no limit on the wait. How
-    /// long an answer may take is the call's to say, and only the call
-    /// knows it, so every call must have an end of its own; a path that has
-    /// died is the transport's to give up. The idle runs again from the answer's first record. The answering end
-    /// needs no such state: what it waits for after it has sent is the next
-    /// question, which is the idle.
-    pub fn await_answers(&mut self) {
-        self.asks = true;
     }
 
     /// The transport, once this stream's session is over. Nothing more is
@@ -398,6 +396,60 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
     #[must_use]
     pub fn into_transport(self) -> T {
         self.io
+    }
+
+    /// Whether the peer has ended the session, asked without reading a
+    /// request from it. The daemon asks while it answers a call that ends
+    /// with its caller.
+    ///
+    /// [`Poll::Pending`] means the socket will wake this task: no record is
+    /// buffered yet. A finished watch is [`Poll::Ready`]:
+    ///
+    /// - [`PeerEnd::Ended`] — the close record, or the transport's end;
+    /// - [`PeerEnd::Ahead`] — one data record is held for the next read, and
+    ///   the watch stops. Its shape is not admitted, so the claim the
+    ///   running call reads is still its own message's
+    ///   ([`InboundShape::message_is_submission`]). An end behind that
+    ///   record is the next read's. The wallet sends nothing while it
+    ///   waits: its padding belongs to a submission, and its next message
+    ///   follows the answer.
+    ///
+    /// No idle and no stall runs. The peer owes nothing while it waits for
+    /// an answer.
+    ///
+    /// # Errors
+    ///
+    /// The transport's, or a record that does not open. The stream is then
+    /// over, as after any error.
+    pub fn poll_peer_end(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<PeerEnd>> {
+        let ended = self.peer_end_step(cx);
+        self.guard(ended)
+    }
+
+    fn peer_end_step(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<PeerEnd>> {
+        if let Some(error) = self.poisoned_error() {
+            return Poll::Ready(Err(error));
+        }
+        // Ready, not pending: the socket is not being watched. A later
+        // close stays buffered until the record ahead is read.
+        if self.ahead.is_some() {
+            return Poll::Ready(Ok(PeerEnd::Ahead));
+        }
+        while !self.peer_closed && !self.eof {
+            match self.open_buffered()? {
+                // The close, where a sender may close. Anywhere else the
+                // shape refuses it, as a read would.
+                Some((CLOSE_CLASS, payload)) if payload.is_empty() => {
+                    self.peer_closed = self.admit_shape(CLOSE_CLASS, 0)?;
+                }
+                Some(early) => {
+                    self.ahead = Some(early);
+                    return Poll::Ready(Ok(PeerEnd::Ahead));
+                }
+                None => ready!(self.poll_fill(cx))?,
+            }
+        }
+        Poll::Ready(Ok(PeerEnd::Ended))
     }
 
     /// The switch that arms this stream's next unclassified message.
@@ -518,7 +570,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         );
         self.out = wire;
         self.out_pos = 0;
-        self.answer_owed = self.asks;
         // Whatever this side sends ends the peer's message before it.
         self.frame.sent();
     }
@@ -670,7 +721,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         match self.frame.admit(class, empty, largest) {
             Ok(Admit::Close) => Ok(true),
             Ok(Admit::Data) => {
-                self.answer_owed = false;
                 if payload_len > 0 && opens {
                     self.origin = self.queued;
                 }
@@ -707,44 +757,28 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
             if self.peer_closed {
                 return self.read_after_close(cx);
             }
-            if self.next_len.is_none() && self.wire_len > 0 {
-                let header = self.wire[0];
-                self.next_len = Some(self.recv.record_len(header).map_err(read_error)?);
-            }
-            if let Some(len) = self.next_len {
-                if self.wire_len >= len {
-                    let opened = self
-                        .recv
-                        .open(&self.wire[..self.wire_len])
-                        .map_err(read_error)?;
-                    self.wire.copy_within(opened.consumed..self.wire_len, 0);
-                    self.wire_len -= opened.consumed;
-                    self.next_len = None;
-                    #[cfg(test)]
-                    {
-                        let index = usize::from(opened.class.0);
-                        let mut counters = self.counters.lock().unwrap();
-                        debug_assert!(index < counters.received.len());
-                        counters.received[index] += 1;
-                    }
-                    let payload_len = opened.payload.len();
-                    if self.admit_shape(opened.class, payload_len)? {
-                        self.peer_closed = true;
-                        return self.read_after_close(cx);
-                    }
-                    self.plain = Zeroizing::new(opened.payload);
-                    self.plain_pos = 0;
-                    if payload_len == 0 {
-                        // Padding delivers nothing and is not the end of
-                        // the stream. A run of it yields now and then.
-                        empty_run += 1;
-                        if empty_run >= EMPTY_RECORDS_PER_POLL {
-                            cx.waker().wake_by_ref();
-                            return Poll::Pending;
-                        }
-                    }
-                    continue;
+            let next = match self.ahead.take() {
+                Some(early) => Some(early),
+                None => self.open_buffered()?,
+            };
+            if let Some((class, payload)) = next {
+                let payload_len = payload.len();
+                if self.admit_shape(class, payload_len)? {
+                    self.peer_closed = true;
+                    return self.read_after_close(cx);
                 }
+                self.plain = payload;
+                self.plain_pos = 0;
+                if payload_len == 0 {
+                    // Padding delivers nothing and is not the end of
+                    // the stream. A run of it yields now and then.
+                    empty_run += 1;
+                    if empty_run >= EMPTY_RECORDS_PER_POLL {
+                        cx.waker().wake_by_ref();
+                        return Poll::Pending;
+                    }
+                }
+                continue;
             }
             if self.eof {
                 // The peer ends the stream with its close record. A
@@ -752,21 +786,53 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
                 // boundary or inside one.
                 return Poll::Ready(Err(read_error(ClassedError::Truncated)));
             }
-            if self.wire.len() - self.wire_len < READ_CHUNK {
-                self.wire.resize(self.wire_len + READ_CHUNK, 0);
-            }
-            let mut read = ReadBuf::new(&mut self.wire[self.wire_len..]);
-            ready!(Pin::new(&mut self.io).poll_read(cx, &mut read))?;
-            let got = read.filled().len();
-            self.wire_len += got;
-            if got == 0 {
-                self.eof = true;
-            } else {
-                // Ciphertext arrived. A record that is still short starts
-                // its stall again; the previous wait did see progress.
-                self.read_wait = None;
-            }
+            ready!(self.poll_fill(cx))?;
         }
+    }
+
+    /// Open the record at the front of the buffer, once all of it is there.
+    fn open_buffered(&mut self) -> io::Result<Option<(ClassId, Zeroizing<Vec<u8>>)>> {
+        if self.next_len.is_none() && self.wire_len > 0 {
+            let header = self.wire[0];
+            self.next_len = Some(self.recv.record_len(header).map_err(read_error)?);
+        }
+        if self.next_len.is_none_or(|len| self.wire_len < len) {
+            return Ok(None);
+        }
+        let opened = self
+            .recv
+            .open(&self.wire[..self.wire_len])
+            .map_err(read_error)?;
+        self.wire.copy_within(opened.consumed..self.wire_len, 0);
+        self.wire_len -= opened.consumed;
+        self.next_len = None;
+        #[cfg(test)]
+        {
+            let index = usize::from(opened.class.0);
+            let mut counters = self.counters.lock().unwrap();
+            debug_assert!(index < counters.received.len());
+            counters.received[index] += 1;
+        }
+        Ok(Some((opened.class, Zeroizing::new(opened.payload))))
+    }
+
+    /// Read what the transport has, or learn that it has ended.
+    fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if self.wire.len() - self.wire_len < READ_CHUNK {
+            self.wire.resize(self.wire_len + READ_CHUNK, 0);
+        }
+        let mut read = ReadBuf::new(&mut self.wire[self.wire_len..]);
+        ready!(Pin::new(&mut self.io).poll_read(cx, &mut read))?;
+        let got = read.filled().len();
+        self.wire_len += got;
+        if got == 0 {
+            self.eof = true;
+        } else {
+            // Ciphertext arrived. A record that is still short starts
+            // its stall again; the previous wait did see progress.
+            self.read_wait = None;
+        }
+        Poll::Ready(Ok(()))
     }
 
     /// The peer's close has been read. Bytes already buffered, or readable
@@ -801,15 +867,11 @@ impl<T: AsyncRead + AsyncWrite + Unpin> RecordStream<T> {
         }
     }
 
-    /// How long the next byte may take, or `None` while the peer owes an
-    /// answer it has not begun.
-    fn read_limit(&self) -> Option<Duration> {
+    fn read_limit(&self) -> Duration {
         if self.wire_len > 0 || self.next_len.is_some() {
-            Some(self.read_stall)
-        } else if self.answer_owed {
-            None
+            self.read_stall
         } else {
-            Some(self.idle)
+            self.idle
         }
     }
 }
@@ -883,10 +945,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for RecordStream<T> {
         let this = self.get_mut();
         let result = this.read_step(cx, buf);
         if matches!(result, Poll::Pending) {
-            let Some(limit) = this.read_limit() else {
-                this.read_wait = None;
-                return Poll::Pending;
-            };
+            let limit = this.read_limit();
             if let Poll::Ready(timed_out) = poll_deadline(
                 &mut this.read_wait,
                 &mut this.read_wait_for,

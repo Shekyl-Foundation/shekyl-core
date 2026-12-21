@@ -49,10 +49,9 @@
 //! (pin P-2's sibling). The record carries the funding-input reservation (it
 //! feeds the shared
 //! [`reserved_gindexes`](shekyl_engine_state::PendingPostBlock::reserved_gindexes)
-//! union, so no bond sweep, claim fee sweep, or drain can double-spend an
-//! input while the exit is in flight — and because the exit sweeps the
-//! persona's whole eligible pool, any concurrent same-persona spender
-//! collides on the union and refuses). One live exit per persona: the exit
+//! union, so no claim or drain can double-spend an input while the exit is in
+//! flight: each spends the persona's own two coins, as the exit does, so any
+//! concurrent same-persona spender collides on the union and refuses). One live exit per persona: the exit
 //! debits the record's whole bonded total, so a second is doomed by
 //! construction and "wait" is its only correct remedy. Retirement is the
 //! dispatch driver's reservation-settlement pass, exactly as for a drain.
@@ -71,10 +70,9 @@
 //! settlement) or at its end date, where the dispatch tick releases it
 //! with an outcome (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3); past the end
 //! date the retained bytes can never be mined, which closes their replay
-//! channel. No driver resubmits claims, drains or releases within that
-//! lifetime: that is leg 4's resubmit (`docs/FOLLOWUPS.md`
-//! "Drain/claim/release dispatch driver — byte-identical resubmit
-//! remains").
+//! channel. Until then the dispatch tick offers the same bytes again on
+//! every tick, for as long as the node has not judged them
+//! (`pscan/offer.rs`).
 //!
 //! ## Reachability (the gate PR-C lifted)
 //!
@@ -99,16 +97,13 @@ use shekyl_engine_state::pending_post_block::{
     PendingPostState, PendingRelease, RecordKind, SealAdmission,
 };
 
-use super::pscan::dispatch::terminal_cause;
+use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
-use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::bond_assembly::{
-    select_exit_funding, BondAssemblyError, FundingCharge, FundingInputContext, PricedFunding,
-    SpentRecordsDurablyPruned,
-};
+use super::backing_set::{BackingSet, PersonaPairError};
+use super::bond_assembly::{BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned};
 use super::bond_orchestrator::anchored_reference_block;
 use super::curve_tree_actor::CurveTreeHandleError;
 use super::daemon::synced_chain_facts::TimelineBreak;
@@ -116,13 +111,14 @@ use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSou
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::p_lane_fee::{PLaneLeg, PLaneShape};
+use super::pending_post_gate::NoClaimOwed;
 use super::prpc::WalletChainReader;
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::signer::EngineSignerKind;
 use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
-    AssembleRelease, AssembledReleasePost, PSlot, ReleaseRecordState, StakeEngineError,
+    AssembleRelease, AssembledReleasePost, ReleaseRecordState, StakeEngineError,
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
@@ -139,15 +135,10 @@ use super::Engine;
 pub(crate) struct ReleaseReceipt {
     /// The dispatched exit exactly as assembled (bytes + funding
     /// reservation) — the actor's reply embedded whole, not field-restated.
-    // Staging (not tolerated dead code, `15-deletion-and-debt.mdc`): this
-    // field's production reader is the dispatch driver's recovery slice
-    // (leg 4's byte-identical resubmit, `docs/FOLLOWUPS.md`
-    // "Drain/claim/release dispatch driver")
-    // — the same reader `DrainReceipt::drain` stages for; the daemon-walk
-    // regtest e2e is the test consumer. The façade reads only `submit`.
+    // The daemon-walk regtest e2e reads it; production reads `submit`.
     #[allow(dead_code)]
     pub release: AssembledReleasePost,
-    /// The daemon's submit verdict (network-exposed / already mined).
+    /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
 }
 
@@ -257,6 +248,11 @@ pub(crate) enum ReleaseRequestError {
          bonded total the exit debits — wait for it to confirm, then release"
     )]
     BondPostPending,
+    /// The persona's two coins are not there to spend: none, not two, in an
+    /// unconfirmed transaction, or paid too recently to be proved
+    /// ([`PersonaPairError`] names which, and which of them blocks lift).
+    #[error("the exit's two coins: {0}")]
+    Pair(#[from] PersonaPairError),
     /// This exit's funding inputs are no longer selectable: a concurrent
     /// record now reserves one of them (`SealAdmission::InputRaced`), or a
     /// reservation was released between the pre-assembly snapshot and the
@@ -371,8 +367,13 @@ where
     P: PendingTxEngine,
     Self: Send + Sync,
 {
-    /// Assemble and dispatch the terminal `Release` exit for the persona at
-    /// `p_slot` — the exit's request path (module docs).
+    /// Assemble and dispatch the terminal `Release` exit for the persona
+    /// `claims` names — the exit's request path (module docs).
+    ///
+    /// **Takes the claims-first evidence, which names the slot.** The exit
+    /// spends the coins a claim would, so it is built only for a persona the
+    /// epoch-claim leg found owed no claim (`MARKET_STAKE_ENTRY.md` SL-D13,
+    /// build condition 1; [`NoClaimOwed`]).
     ///
     /// **Takes a slot, not the active persona, on purpose** — the anti-shape
     /// is `drain_to_principal`'s `active_persona()` resolution, which is
@@ -385,22 +386,16 @@ where
     /// post and drain quote; §3.5 rule 3: a tunable fee on a `P`-attributed
     /// transaction is a wallet-fingerprint channel in a cleartext field).
     ///
-    /// **Takes as much of the persona's eligible funding pool as it can
-    /// fund, bounded at the vin headroom.** The exit is the terminal post,
-    /// so it is the one constructor permitted to spend below the exit-fee
-    /// reserve — that reserve exists to keep *this* transaction fundable —
-    /// and it consolidates the pool into the exit's two payout outputs (to
-    /// `P`'s own base address), which is what the composed `unstake`'s
-    /// decorrelated drain then sweeps to zero for the funded-gated
-    /// retirement. The selection ([`select_exit_funding`]) is the longest
-    /// largest-first prefix, at most the exit's funding limit (its own
-    /// legal shape at the reference depth, the `Release` vin beside the
-    /// funding: `max_spends_beside`), that funds itself at its own price.
-    /// What it leaves stays spendable for the drain's own capped passes.
-    /// The sources' shortfall bound is the fee beyond the released
-    /// collateral (zero in practice: the debit is at least the bond floor),
-    /// but the selection does not rely on that; the actor's
-    /// `verify_debit_funding` is the authoritative sufficiency check.
+    /// **Spends exactly the persona's two coins** — the two outputs of the
+    /// last transaction that paid it, its post or its last claim
+    /// (`MARKET_STAKE_ENTRY.md` SL-D13). Consensus admits a `Release` at two
+    /// spends and two outputs only; which two is this wallet's, and it is the
+    /// pair a claim would spend ([`BackingSet`], the one designation both
+    /// use). The exit pays the bond and the pair, less the fee, back to `P`'s
+    /// own base address as two outputs, which the drain then spends. A coin
+    /// somebody else sent to the persona is never among them. The fee comes
+    /// from the bond, which is far above it; the actor's
+    /// `verify_debit_funding` is the authoritative balance check.
     ///
     /// `release_rpc` is the wallet's daemon, re-bounded for this read
     /// (`EMISSION_CLAIM_BUILDER.md` §7.4). [`WalletChainReader`] keeps the
@@ -415,9 +410,10 @@ where
     pub(crate) async fn submit_release<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         release_rpc: &T,
-        p_slot: PSlot,
+        claims: NoClaimOwed,
         pruning_landed: &SpentRecordsDurablyPruned,
     ) -> Result<ReleaseReceipt, ReleaseRequestError> {
+        let p_slot = claims.p_slot();
         // Brief read: clone the actor handles + the ledger snapshot the
         // assembly needs (same discipline as submit_drain). The exit anchors
         // off the wallet's own synced tip, like a bond post.
@@ -535,91 +531,45 @@ where
         // not restated, at both sites, so the two verdicts cannot drift).
         record.ensure_exit_ready().map_err(StakeEngineError::from)?;
 
-        // Anchor + selection + membership paths (the WI-2 shape). The
-        // selection is the bond module's (`select_exit_funding`), over the
-        // bond path's own eligibility: reserved and immature records
-        // excluded, bounded at the vin headroom.
-        // `required` is what the sources must cover beyond the released
-        // collateral: the debit is a SOURCE on the exit (`sum(funding) +
-        // debit == outputs + fee`), and the payout splits across the
-        // consensus minimum of outputs, which the tx builder refuses at zero,
-        // so the sources owe the fee plus one atomic unit per mandatory vout —
-        // without that, a record within those units of the fee passes
-        // every named check and then fails in the builder as a zero-amount
-        // vout, an unnamed refusal on the one path rule 82 most cares about.
+        // Anchor, the persona's pair, then membership paths (the WI-2 shape).
+        let chain_tip = chain_tip.ok_or_else(|| {
+            StakeEngineError::from(BondAssemblyError::ReferenceResyncing {
+                detail: "wallet has not scanned any block yet",
+            })
+        })?;
         let (reference, tree_depth) =
-            anchored_reference_block(&curve_tree, chain_tip, block_hash_at)
+            anchored_reference_block(&curve_tree, Some(chain_tip), block_hash_at)
                 .await
                 .map_err(StakeEngineError::from)?;
         let reference_height = reference.height;
 
-        // The exit's fee is the `P`-lane fee on its own weight: the
-        // extra-input model over its `Release` vin. The fee grows with the
-        // count, so the selection prices each count it weighs and returns
-        // the records with the shape priced at their count. The actor
-        // refuses a built weight that is not that prediction.
-        let spend_layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
-            StakeEngineError::from(BondAssemblyError::build(
-                "reference tree depth",
-                "the reference tree has nothing to spend",
-            ))
-        })?;
-        let layers = spend_layers.as_proof();
-        let exit_leg = PLaneLeg::exit(record.bonded_total_atomic());
-        // What the sources must cover beyond the released collateral at
-        // `fee`, one atomic unit for each payout output: see the paragraph
-        // above `anchored_reference_block`.
-        let required_at = |fee: AtomicUnits| {
-            AtomicUnits::from_raw(
-                fee.to_raw()
-                    .saturating_add(exit_leg.outputs().get() as u64)
-                    .saturating_sub(record.bonded_total_atomic()),
-            )
-        };
-        // The exit owes no consume-everything invariant, so a pool
-        // fragmented past the exit's funding limit — its own legal shape at
-        // this depth, the Release beside the funding — caps to a
-        // largest-first prefix instead of refusing; leftovers go to the
-        // retired persona's drain.
-        // The Release vin at its widest debit, so the amounts the exit
-        // computes cannot push the selection over CEN-H3; the heaviest legal
-        // Release (`ICD-R10`) is priced on the same vin.
-        let release_widest = shekyl_tx_weight::BesideSpend::new(
-            shekyl_wire::transaction::weight::release_input_len(u64::MAX),
-            shekyl_wire::transaction::weight::pqc_auth_weight(),
-        )
-        .expect("a Release input is a vin");
-        let funding_limit = super::bond_assembly::FundingSpendLimit::within_cap(
-            shekyl_tx_weight::max_spends_beside(
-                shekyl_tx_weight::NonCoinbaseOutputs::FEWEST,
-                spend_layers,
-                release_widest,
-            ),
-        )
-        .expect("a beside vin occupies one slot of the input cap");
-        let PricedFunding {
-            selection,
-            priced: exit,
-        } = select_exit_funding(
-            pruning_landed,
-            funding_records,
-            p_slot,
-            reserved,
-            reference_height,
-            funding_limit,
-            |count| {
-                let priced = PLaneShape::new(exit_leg, InputCount::clamped(count), layers)
-                    .price(fee_estimates)
-                    .map_err(ReleaseRequestError::Fee)?;
-                Ok::<_, ReleaseRequestError>(FundingCharge {
-                    required: required_at(priced.fee()),
-                    priced,
-                })
-            },
-        )?;
+        // The coins the exit spends: the pair, by the one designation the
+        // claim uses. The count is judged over every coin of the persona's
+        // own, so a wallet that holds one or three refuses by name before
+        // anything is proved.
+        let pair = BackingSet::of_persona(funding_records, p_slot, chain_tip)
+            .designate_pair(pruning_landed, reserved, reference_height)?
+            .into_records();
 
-        let assemble_inputs: Vec<AssembleInput> = selection
-            .records
+        // The exit's fee is the `P`-lane fee on its own weight: the
+        // extra-input model over its `Release` vin and its two spends. The
+        // actor refuses a built weight that is not that prediction.
+        let layers = shekyl_tx_weight::SpendLayers::new(tree_depth)
+            .ok_or_else(|| {
+                StakeEngineError::from(BondAssemblyError::build(
+                    "reference tree depth",
+                    "the reference tree has nothing to spend",
+                ))
+            })?
+            .as_proof();
+        let exit = PLaneShape::new(
+            PLaneLeg::exit(record.bonded_total_atomic()),
+            InputCount::clamped(pair.len()),
+            layers,
+        )
+        .price(fee_estimates)?;
+
+        let assemble_inputs: Vec<AssembleInput> = pair
             .iter()
             .map(crate::engine::ownership::p_assemble_input)
             .collect();
@@ -644,15 +594,16 @@ where
             .map_err(StakeEngineError::from)?;
         // One path per input asked for, in that order, all to one tree: the
         // batch's own properties (R-26), so the records zip with its paths.
-        let tree_ctx = tree_context_from(&paths.tree());
         // The operands copy each path; the batch stays for
         // [`super::signing_assembly::map_path_fault`] if the sign fails.
-        let funding: Vec<FundingInputContext> = selection
-            .records
-            .into_iter()
-            .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext { record, path })
-            .collect();
+        let tree_ctx = tree_context_from(&paths.tree());
+        let mut path_of = paths.paths().map(|(_, path)| membership_path_from(path));
+        let funding = pair.map(|record| FundingInputContext {
+            record,
+            path: path_of
+                .next()
+                .expect("the batch answers one path per input"),
+        });
 
         // Assemble inside the actor — the reply comes back unbroadcast; the
         // handler re-proves the record↔handle persona binding, re-runs the
@@ -771,42 +722,39 @@ where
         //   bytes and can relay them inside the window. The record ends at
         //   its end date (`release_ended`), which also keeps the one-live-exit
         //   lane from bricking: the lane reopens there, with the outcome.
-        // - `RejectedRetryable` and `Ambiguous` keep the record live as
-        //   before; the end date ends them too.
+        // - `Queued`, `RejectedRetryable` and `Ambiguous` are no verdict: the
+        //   record stays live, and the dispatch tick offers the same bytes
+        //   until there is one or the end date passes (`pscan/offer.rs`).
         let submitter = BroadcastSubmitter::for_wallet(persona, Arc::new(daemon));
-        match submitter
+        let sent = submitter
             .submit_bound(super::transaction_submitter::BoundForSend::Fresh(
                 assembled.bound_tx.clone(),
                 durability,
             ))
-            .await
+            .await;
+        if sent
+            .as_ref()
+            .err()
+            .is_some_and(released_on_first_send_failure)
         {
-            Ok(submit) => Ok(ReleaseReceipt {
-                release: assembled,
-                submit,
-            }),
-            Err(e) => {
-                if released_on_first_send_failure(&e) {
-                    store
-                        .mutate(|block| {
-                            let removed = block.remove_release(&persona);
-                            (removed.is_some(), ())
-                        })
-                        .await
-                        .map_err(|e| ReleaseRequestError::state("pre-transport release", e))?;
-                } else if let Some(cause) = terminal_cause(&e) {
-                    store
-                        .mutate(|block| {
-                            let recorded =
-                                block.record_terminal(RecordKind::Release, &persona, cause);
-                            (recorded, ())
-                        })
-                        .await
-                        .map_err(|e| ReleaseRequestError::state("terminal verdict", e))?;
-                }
-                Err(e.into())
-            }
+            store
+                .mutate(|block| {
+                    let removed = block.remove_release(&persona);
+                    (removed.is_some(), ())
+                })
+                .await
+                .map_err(|e| ReleaseRequestError::state("pre-transport release", e))?;
+        } else {
+            settle_answer(&store, RecordKind::Release, persona, FIRST_OFFER, &sent)
+                .await
+                .map_err(|e| ReleaseRequestError::state("node's answer", e))?;
         }
+        let submit = sent?;
+
+        Ok(ReleaseReceipt {
+            release: assembled,
+            submit,
+        })
     }
 }
 
@@ -861,11 +809,6 @@ mod tests {
             !released_on_first_send_failure(&terminal),
             "a terminal verdict holds the record to its end date (BD-Q3 Rule 2)"
         );
-        assert_eq!(
-            crate::engine::pscan::dispatch::terminal_cause(&terminal),
-            Some(shekyl_engine_state::pending_post_block::TerminalCause::DoubleSpend),
-            "and is recorded on it"
-        );
 
         let mismatch = BroadcastSubmitError::PersonaMismatch {
             bytes_persona: PCanonicalId::from_bytes([1; 32]),
@@ -911,8 +854,8 @@ mod tests {
     ///    of whose they are;
     /// 2. the fee is ONLY the shared canonical P-lane quote
     ///    (`p_lane_fee`) — the fee-uniformity contract pin;
-    /// 3. the funding selection is ONLY the bond module's own
-    ///    (`select_exit_funding`) — one eligibility definition, no local
+    /// 3. the coins spent come ONLY from the pair designation
+    ///    (`BackingSet::designate_pair`) — the one the claim uses, no local
     ///    re-derivation;
     /// 4. dispatch rides ONLY the audited posture→submitter choke point
     ///    (`BroadcastSubmitter::for_wallet` + `submit_bound`) — never a bare
@@ -952,10 +895,10 @@ mod tests {
             "the fee must be the exit's own shape, priced at the shared P-lane fee"
         );
 
-        let selection = "select_exit_funding(";
+        let designation = ".designate_pair(";
         assert!(
-            code.contains(selection),
-            "the funding selection must be the bond module's own"
+            code.contains("BackingSet::of_persona(") && code.contains(designation),
+            "the exit spends the persona's designated pair"
         );
 
         let choke_construct = "BroadcastSubmitter::for_wallet(";
@@ -983,17 +926,17 @@ mod tests {
         // releases the seal it just took; a terminal verdict is recorded on
         // the held record, never released. The one-live-exit lane reopens
         // at the record's end date instead (`release_ended`).
-        let record_call = ".record_terminal(RecordKind::Release";
+        let settle_call = "settle_answer(&store, RecordKind::Release, persona, FIRST_OFFER, &sent)";
         assert!(
-            code.contains(record_call),
-            "a terminal verdict must be recorded on the held record"
+            code.contains(settle_call),
+            "every other answer must be settled by the one owner of the next offer"
         );
         let release_call = ".remove_release(";
         assert!(
             code.contains(release_call),
             "the pre-transport refusal must release the sealed record"
         );
-        let guard = "if released_on_first_send_failure(&e) {";
+        let guard = ".is_some_and(released_on_first_send_failure)";
         let guard_at = code
             .find(guard)
             .expect("the release must be gated on the tested predicate, not inlined");
@@ -1004,7 +947,7 @@ mod tests {
             + code[guard_at..]
                 .find(release_call)
                 .expect("the predicate's branch releases the sealed record");
-        let record_at = code.find(record_call).expect("checked non-empty above");
+        let record_at = code.find(settle_call).expect("checked non-empty above");
         assert!(
             guard_at < release_at && release_at < record_at,
             "the release call must sit behind the predicate the behavioral test covers, \

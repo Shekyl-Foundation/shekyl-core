@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 
 use shekyl_chain_rules::{CenRow, InvalidBlock, Locus, PolicyRefused, PolicyRow};
 use shekyl_daemon_rpc::submit::{
-    classify, parse_submission, EngineFault, KeyImageConflict, OfferDoor, OriginPublication,
-    ParsedSubmission, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
+    classify, parse_submission, EngineFault, KeyImageConflict, NoVerdict, OfferDoor,
+    OriginPublication, ParsedSubmission, RelayNudge, SubmitCaller, SubmitEngine, SubmitFacts,
 };
 use shekyl_mempool::owner::{Answer, OfferReply};
 use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
@@ -86,7 +86,7 @@ fn verdict(
     baseline: &SubmitFacts,
     fresh: &SubmitFacts,
     caller: SubmitCaller,
-) -> Result<Verdict, EngineFault> {
+) -> Result<Verdict, NoVerdict> {
     classify(&spend(), answer, Some(baseline), Some(fresh), caller).0
 }
 
@@ -159,12 +159,14 @@ fn engine() -> (SubmitEngine, Nudged) {
 
 // ── Control flow ────────────────────────────────────────────────────────
 
-#[test]
-fn phase_a_failure_never_reaches_the_door() {
+#[tokio::test]
+async fn phase_a_failure_never_reaches_the_door() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(admitted));
     let verdict = engine
-        .submit(b"not a transaction", SubmitCaller::Owner, &door)
+        .offer(b"not a transaction", SubmitCaller::Owner, &door)
+        .answered()
+        .await
         .expect("verdict, not fault");
     assert_eq!(verdict, rejected(Rejection::Malformed));
     assert!(
@@ -176,13 +178,16 @@ fn phase_a_failure_never_reaches_the_door() {
 
 /// The one offer carries exactly the submitted bytes, and an admission
 /// nudges the relay with exactly this txid and these bytes (§4.3).
-#[test]
-fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
+#[tokio::test]
+async fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(admitted));
     let parsed = spend();
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Ok(Verdict::Accepted)
     );
     assert_eq!(
@@ -195,12 +200,15 @@ fn an_admission_is_accepted_and_nudges_exactly_these_bytes() {
 
 /// F23 / defect 0.7: a pool full at this rate is `FeeTooLow`, and what the
 /// pool did not admit is never nudged.
-#[test]
-fn a_full_pool_is_fee_too_low_and_never_nudged() {
+#[tokio::test]
+async fn a_full_pool_is_fee_too_low_and_never_nudged() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(|| Answer::Settled(Admission::PoolFull)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
         Ok(rejected(Rejection::FeeTooLow))
     );
     assert!(nudged.lock().unwrap().is_empty());
@@ -208,26 +216,32 @@ fn a_full_pool_is_fee_too_low_and_never_nudged() {
 
 /// A door that drops the reply unanswered has stopped: a fault, never a
 /// verdict, and nothing is nudged.
-#[test]
-fn an_unanswered_offer_is_the_pool_stopping() {
+#[tokio::test]
+async fn an_unanswered_offer_is_the_pool_stopping() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Drop);
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
-        Err(EngineFault::PoolStopped)
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
+        Err(NoVerdict::Fault(EngineFault::PoolStopped))
     );
     assert!(nudged.lock().unwrap().is_empty());
 }
 
 /// A refusal answered with no facts read cannot be named: a fault, never
 /// a guessed verdict (§3.4's loud failure), and nothing is nudged.
-#[test]
-fn a_refusal_without_its_facts_is_a_fault() {
+#[tokio::test]
+async fn a_refusal_without_its_facts_is_a_fault() {
     let (engine, nudged) = engine();
     let door = ScriptedDoor::new(Script::Answer(|| chain(CenRow::I7)));
     assert_eq!(
-        engine.submit(&spend_bytes(), SubmitCaller::Owner, &door),
-        Err(EngineFault::FactsUnread)
+        engine
+            .offer(&spend_bytes(), SubmitCaller::Owner, &door)
+            .answered()
+            .await,
+        Err(NoVerdict::Fault(EngineFault::FactsUnread))
     );
     assert!(nudged.lock().unwrap().is_empty());
 }
@@ -235,16 +249,66 @@ fn a_refusal_without_its_facts_is_a_fault() {
 #[test]
 fn answers_that_are_not_judgements_are_faults() {
     let facts = base_facts();
-    for (answer, fault) in [
-        (Answer::Fault, EngineFault::PoolFault),
-        (Answer::Dropped, EngineFault::PoolFault),
-        (Answer::Ignored, EngineFault::PastBound),
-    ] {
+    for answer in [Answer::Fault, Answer::Dropped] {
         assert_eq!(
             verdict(&answer, &facts, &facts, SubmitCaller::Owner),
-            Err(fault)
+            Err(NoVerdict::Fault(EngineFault::PoolFault))
         );
     }
+}
+
+/// **An offer past its source's bound is refused with its own code, never
+/// a fault** (`DAEMON_SUBMIT_VERDICT.md` §2.4). A queued offer keeps its
+/// bytes charged to its connection until it is judged, so a caller whose
+/// waiting offers fill its share reaches the bound in ordinary use. Red
+/// edit: classify `Answer::Ignored` as the pool's fault, and the caller is
+/// told `daemon.internal`.
+#[test]
+fn an_offer_past_its_bound_is_too_many_pending() {
+    let facts = base_facts();
+    for caller in [SubmitCaller::Owner, SubmitCaller::Foreign] {
+        assert_eq!(
+            classify(
+                &spend(),
+                &Answer::Ignored,
+                Some(&facts),
+                Some(&facts),
+                caller
+            ),
+            (Err(NoVerdict::TooManyPending), false)
+        );
+    }
+}
+
+/// An offer whose reference aged out while it waited is `stale-root`, as the
+/// door names the same reference refused; one that reached the chain by
+/// another way is told that instead.
+#[test]
+fn an_aged_out_offer_is_stale_root_unless_it_is_already_in_the_chain() {
+    let facts = base_facts();
+    let told = |fresh: &SubmitFacts| {
+        classify(
+            &spend(),
+            &Answer::AgedOut,
+            None,
+            Some(fresh),
+            SubmitCaller::Foreign,
+        )
+    };
+    assert_eq!(told(&facts), (Ok(rejected(Rejection::StaleRoot)), false));
+    let mined = SubmitFacts {
+        in_chain: Some(BlockHeight::from_raw(7)),
+        ..facts
+    };
+    assert_eq!(
+        told(&mined),
+        (
+            Ok(Verdict::AlreadyInChain {
+                mined_height: Height(7)
+            }),
+            false
+        )
+    );
 }
 
 /// Only an admission nudges: every other answer reports `false`.
@@ -314,7 +378,7 @@ fn on_chain_without_a_height_is_a_fault() {
             &base_facts(),
             SubmitCaller::Owner
         ),
-        Err(EngineFault::FactsUnread)
+        Err(NoVerdict::Fault(EngineFault::FactsUnread))
     );
 }
 
@@ -600,7 +664,7 @@ fn an_embargoed_conflict_is_the_owners_alone() {
                 &embargoed,
                 SubmitCaller::Foreign
             ),
-            Err(EngineFault::Unexplained(_))
+            Err(NoVerdict::Fault(EngineFault::Unexplained(_)))
         ),
         "a foreign caller is never told it"
     );
@@ -820,7 +884,7 @@ fn a_concealed_answer_to_the_owner_is_a_fault() {
             &stem,
             SubmitCaller::Owner
         ),
-        Err(EngineFault::Unexplained(_))
+        Err(NoVerdict::Fault(EngineFault::Unexplained(_)))
     ));
 }
 
@@ -839,7 +903,7 @@ fn an_unsealed_duplicate_to_conceal_is_a_fault() {
     assert!(
         matches!(
             verdict(&unsealed, &base_facts(), &stem, SubmitCaller::Foreign),
-            Err(EngineFault::Unexplained(_))
+            Err(NoVerdict::Fault(EngineFault::Unexplained(_)))
         ),
         "an unsealed stem duplicate was concealed"
     );

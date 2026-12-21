@@ -388,7 +388,7 @@ The handling is already structural, inherited from M1:
   fails the zero-tolerance economics compare. No new verifier logic.
 - **Builder (forward obligation, extends M1's builder row):** the wallet
   claim-builder derives claimable epochs from the positive-share recompute
-  `floor(budget(E)·capped_P(E)/Σwork(E)) > 0` — **one predicate** that
+  `floor(budget(E)·credited_P(E)/Σwork(E)) > 0` — **one predicate** that
   uniformly omits `budget == 0`, `Σwork == 0` (M1-gated), and
   floored-to-zero epochs. This names explicitly what M1's builder
   obligation implies: the predicate includes the budget factor, so a
@@ -399,8 +399,8 @@ The handling is already structural, inherited from M1:
 ## 6. Integer determinism — three pins
 
 All budget arithmetic is integer fixed-point, and that is load-bearing,
-not hygiene: the conservation argument (§2.2, and Form-C's
-`reward_P = floor(budget · capped_P / Σwork)`) is a theorem about integer
+not hygiene: the conservation argument (§2.2, and the payout
+`reward_P = floor(budget · credited_P / Σwork)`) is a theorem about integer
 arithmetic with a fixed rounding direction. Two nodes must compute the
 **bit-identical** mint or the zero-tolerance recompute rejects honest
 claims (or admits divergent ones) — floats do not reproduce across
