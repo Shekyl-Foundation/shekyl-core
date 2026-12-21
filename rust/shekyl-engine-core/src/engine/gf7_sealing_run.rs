@@ -32,7 +32,8 @@
 //!   synthetic post cannot be re-signed: one seeded at a count the tick no
 //!   longer reads would never be sent. The receipt emit precedes the send
 //!   (dispatch phase 3), so the receipt instant is outcome-independent. The
-//!   daemon refuses the synthetic bytes terminally, and the record holds its
+//!   wallet's own parse check refuses the synthetic bytes terminally, before
+//!   any request reaches the daemon, and the record holds its
 //!   slot to its end date (BD-Q3 Rule 2): the seeder seals the slot's next
 //!   round only once that record has left the block. Each round has its own
 //!   synthetic persona, because a persona stakes once: a post that never
@@ -77,7 +78,9 @@ use tokio::sync::RwLock;
 use super::bond_plan::canonical_reference;
 use super::pscan::dispatch::{DispatchConfig, SealingSeeder};
 use super::pscan::end_date::REFERENCE_MAX_AGE;
-use super::pscan::start::{PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE};
+use super::pscan::start::{
+    pending_post_store_for_engine, PScanHandle, SealingRunOverrides, DEFAULT_PSCAN_CADENCE,
+};
 use super::pscan::task::PScanConfig;
 use super::regtest_e2e::{staker_wallet, try_generate_blocks, RegtestDaemon};
 use super::{Engine, SoloSigner};
@@ -123,7 +126,7 @@ const MINER_MAX_CONSECUTIVE_FAILURES: u32 = 3;
 const CADENCE_MS: u64 =
     DEFAULT_PSCAN_CADENCE.as_secs() * 1000 + DEFAULT_PSCAN_CADENCE.subsec_millis() as u64;
 /// Blocks a round's record holds its slot past the tip it was sealed at.
-/// The daemon refuses the synthetic bytes terminally, and BD-Q3 Rule 2 holds
+/// The synthetic bytes are refused terminally, and BD-Q3 Rule 2 holds
 /// a terminally refused record to its end date, `REFERENCE_MAX_AGE` blocks
 /// past its reference, which sits `REF_ANCHOR_AGE` below the sealing tip.
 /// The release reads the scan's frontier, which trails the tip by the scan's
@@ -490,6 +493,26 @@ fn receipt_count(sink: &Arc<Mutex<Vec<Receipt>>>, wallet: usize, slot: usize) ->
         .count()
 }
 
+/// Save a fresh wallet's empty pending seal, so its ticks may seed.
+///
+/// A dispatch tick seeds and sends only from a seal this process has saved
+/// with confirmation (`Coverage`). A real wallet's stake makes that save. A
+/// synthetic post is sealed by the tick itself, and a fresh wallet has no
+/// seal for the task's start to save, so without this one no tick would ever
+/// seed. An unconfirmed save would leave the run just as silent, so it
+/// panics.
+async fn cover_fresh_seal(arc: &Arc<RwLock<Engine<SoloSigner>>>) {
+    let gate = arc.read().await.pending_gate.clone();
+    let ((), durability) = pending_post_store_for_engine(arc.clone(), gate)
+        .mutate_reporting(|_| (true, ()))
+        .await
+        .expect("save the fresh wallet's empty pending seal");
+    assert!(
+        matches!(durability, shekyl_engine_file::Durability::Confirmed),
+        "the pending seal's save is not confirmed ({durability:?}): no post would be seeded"
+    );
+}
+
 /// One graded run (§19.8.2): `N` fresh staker wallets, each spawning the
 /// production P-scan task through the sealing seam at a fresh `φ` stagger;
 /// `m` rounds of synthetic posts per persona, re-seeded receipt-by-receipt;
@@ -517,6 +540,7 @@ async fn one_run(
         let seed = wallet_seed(arm_tag, run, wallet);
         let (arc, tmp, _principal) =
             staker_wallet(daemon.wallet_rpc(), &seed, PSlot::from_raw(0)).await;
+        cover_fresh_seal(&arc).await;
         wallets.push((arc, tmp));
     }
 
@@ -580,7 +604,7 @@ async fn one_run(
                 assert!(
                     got <= seeded,
                     "wallet {wallet} slot {slot}: {got} receipts for {seeded} seeded posts — \
-                     a resubmit re-emitted (non-terminal daemon verdict on synthetic bytes); \
+                     a resubmit re-emitted (non-terminal verdict on synthetic bytes); \
                      the run is ungradeable"
                 );
                 if got < POSTS_PER_PERSONA {
